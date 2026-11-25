@@ -1,0 +1,3 @@
+run ended: (35, :maxsteps); jstep 35 jstepe 1e+07 timen 8.976623e+09 tmax 1.543789e+15
+DTERR statistics Dict(:neg_old => 0, :be => 0, :rej_err => 0, :nofsal => 1, :steps => 35, :fail_newton => 25, :nonfinite => 0, :nonfinite_est => 0); limiting variable (accepted steps) Dict("T" => 5, "11" => 29); TR-BDF2 Dict(:fail_tr => 22, :fail_bdf => 3, :steps => 35, :be_fallback => 0)
+===== EXIT 0 wall 629.459703780 =====

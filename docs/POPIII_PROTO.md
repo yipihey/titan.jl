@@ -260,3 +260,42 @@ Findings and flags.
 2026-11-03 worktree-agent-ae6e6abb954d04790 | Add a 20-minute talk beside the books
 2026-11-03 worktree-agent-aec56e491469126f3 | Add a 20-minute talk beside the books
 ```
+
+## Stage 4: TDC under MG (25 Nov 2026)
+
+Gates and an ablation for e3c308a (TDC row returns a non-finite value, instead of throwing, where P = p_gas + f E_r <= 0 or g delta/H_P <= 0; replaces bb7e1c4's E_eq pressure) against 15f3b51. No julia code changed. `git archive` trees and images tree-e3c308a[-mg], tree-15f3b51[-mg] (nodes 8-10, cores 64-87, 8 threads, one job per node). Logs: docs/logs/proto/stage4/ (`lane.sh` driver, `*.perf.csv`, `perfsum.py/.txt`, `snapsum.jl`, `core_track.jl`, `*.snapsum.txt`, `*.core18.txt`, `bitid.txt`, NKCHECK and NWTRACE exception lists); runs in .../proto/stage4/ (the ablation runs: `PRINTEVERY=1 CONVDIAG=1 SNAPEVERY=2`; CONVDIAG did not abort any run).
+
+**1. Bit-identity, 50 steps, grey** (compare_snaps.jl, 10 snapshots x 30 fields).
+
+| state | result |
+|---|---|
+| zie3 z19zie3S8 | BIT-IDENTICAL (0 of 300 fields differ); no rejected non-physical iterate |
+| zie1 S16_tdc (z19zie1S16_tdc) | NOT identical: first difference between steps 65085 and 65090, grows to 1e-3..1e-4 relative by 65130 (189 of 300 fields). Cause: 8 Newton attempts hit a non-physical iterate in BOTH trees, the same 8 (attempt 12 = jstep 65088, then 65094, 65100, 65106, 65112, 65118, 65125, 65131; NWTRACE): 15f3b51 throws `DomainError sqrt(-3.1e-14)` (caught by the Newton wrapper as a failed attempt), e3c308a gets `non-finite J v` and rejects. Both runs complete 50 steps with identical step counts and dt; the state differs at round-off after the first rejected iterate. Each tree reproduces itself bit for bit (old2 = old, new2 = new, with and without NWTRACE). |
+
+So valid iterates are identical, and the only differences come from the rejected iterates (the two rejection paths leave different round-off in the retry); where it is not exercised (S8) the commits are bit-identical.
+
+**2. Reproducer** (MG from the IC, zie1, MGROUPS=4, e3c308a, 35 steps, tree-e3c308a-mg image): no DomainError; 35 steps in 629 s, 25 Newton failures (22 TR + 3 BDF), 0 error rejections. dt at steps 17 / 18 / 19 / 20: 8.2e-2 / 2.83e-1 (rejected, retried at 7.1e-2) / 1.4e-2 / 7.1e-2 s; limiter T@3,4,99,100 and rho@4 (the IC dt is 1e-2..0.3 s from step 5 on, median 0.10 s). A second run with NWTRACE (22 steps): 23 failed attempts, 12 `LAPACKException(23)` (band-LU zero pivot) and 11 `non-finite J v` (jstep 4, 6, 21). The attempt at jstep 18 (the formerly fatal step) is a LAPACKException(23), not the TDC domain. The multigroup session's checkpoint m2c_icdom cannot be restarted here: all 60 attempts fail with LAPACKException(23) (the README marks the restart untested).
+
+**3. NKCHECK=2 (5 steps, NKCHECKN=1 NKROWPROBE=0), 2-norm rel (eps x1):** grey S6_auto1 3.034e-10 (ref 3.03e-10); MGROUPS=4 on c5_dA 4.118e-07 (ref 4.11e-7; the MG reference of Stage 3 is c5_dA). Both pass.
+
+**4. Ablation, zie1 under MGROUPS=4, 50 steps** from S6_auto1 (A, step 23300) and c5_dA (B, step 23420): default TDCPAR; TDC source off (`TDCPAR=0,1,1,1,0.01,1,0`, w stays 0); grey (TDC on, MGROUPS unset).
+
+| run | accepted | Newton failures (TR+BDF) | dt median / min / max [s] | t_sim [s] | limiter (var, top zones) | w_max [cm/s] (zone) | max F_c/F_tot (zone) | max P_t/P (zone) |
+|---|---|---|---|---|---|---|---|---|
+| A MG default | 50 | 0+5 | 13.8 / 0.074 / 37.8 | 7.7e2 | rho 34, T 10, E_r 6; rho@14-18, E_r@18, T@46,47 | 3.9e7 (19) | 1 (core 13-20; 1.4 transient at interface 2) | 3.6e-2 (19) |
+| A MG source off | 50 | 0+1 | 459 / 0.045 / 9.4e3 | 1.15e5 | T 50; T@42-47, 51 | 0 | 0 | 0 |
+| A grey | 50 | 1+1 | 6.9e3 / 2.7e3 / 2.5e4 | 4.3e5 | rho 24, T 15, E_r 11; T@50,51, rho@40,41 | 7.4e6 (18) | 1 (13) | 1.4e-3 (18) |
+| B MG default | 5, then STOP (60 attempts, step 23425) | 0+1 | 10.6 / 6.7 / 19.3 | 58 | E_r 5; E_r@18, 16, 14, 1 | 1.5e7 (20) | 1 (19) | 4.8e-3 (19) |
+| B MG source off | 50 | 0+4 | 3.8e3 / 212 / 8.3e3 | 1.9e5 | T 50; T@44-47 (T@45 32x) | 0 | 0 | 0 |
+| B grey | 50 | 0+1 | 253 / 34 / 7.5e3 | 7.6e4 | rho 22, E_r 22, m 6; m@2, rho@1,10,16,18 | 3.8e7 (19) | 1 (22) | 3.4e-2 (19) |
+
+(Zones are 1-based; w, F_c, P_t are the snapshot maxima over SNAPEVERY=2 snapshots; "limiter" is the dtlim column of perf.csv per accepted step.)
+
+Zones 18 and 47 (snapshots of the default MG run A, step 23302 -> 23350; the other runs agree):
+- zone 18: r = 0.5995 Rsun, T = 1.37e8 -> 1.29e8 K, rho = 10.7 -> 27.9 g/cm3 (grey: 33.9 after its first step), tau_out about 6e11 (optical depth to the surface, kap of CONVDIAG), EOS branch 3 (hot stellar), F_c/F_tot = 1: the convective core. With TDC the core overturns (w: 4.5e3 -> 3.7e7 cm/s, P_t/P up to 3.2e-2; source off: ρ stays 10.71, T 1.372e8 K for all 50 steps).
+- zone 47: r = 1000 Rsun, T = 8.0e3 K (source off 7.9e3, grey 6-12e3), rho = 1.12e-13, tau_out about 1.5 (a CONVDIAG estimate; the run's photosphere is zone 52, r 1668 Rsun, T_eff 7.2e3 K), u = -218 km/s, Mach 15.7 (peak Mach 22.7 at zone 51), EOS branch 1 (cold network), w <= 1e2, F_c/F_tot <= 1e-9: the supersonic infall layer upstream of the shock, in the H/H+ ionization front (zones 44-47). No convection there; it limits dt through T (T@46, 47) in every MG run.
+
+Conclusions.
+- TDC is the cause of the small MG step of the default run relative to source off: dt median 13.8 s vs 459 s (A) and 10.6 s (stopped) vs 3.8e3 s (B), while grey with the same TDC is 6.9e3 s / 253 s. The limiter moves from T@44-47 (front; source off: all 50 steps) to rho@14-18 and E_r@14,16,18 (core; default). The term is the TDC source of the convective core (zones 14-20, w_max at zones 19-20, F_c/F_tot = 1): the unrelaxed core (S6_auto1 and c5_dA have rho_c = 10.7, w = 0) overturns, rho_c 10.7 -> 28 in 630 s of the MG run (w grows over three decades in the first 100 s). Grey takes this overturn in its first step (dt about 4e3 s) and MG resolves it at dt of 10-40 s, because the MG dt starts from the front-limited ramp (dt 0.07 -> 2.6 s in steps 1-5 with or without TDC) and then the core limits it. This is the physical overturn (as in Stage 2b), not a defect of the TDC rows.
+- B stops, not because of TDC code: step 23425 fails 60 attempts (dt to 1e-59) with the species rows x_H+ / x_H2 of zones 43-46 (equations 8, 9: corrections +-0.5 at dt -> 0, 23 Newton iterations alternating), the w row correction is 1e-2. There are no `NWT exception` lines (0 of 104 attempts), i.e. no TDC-domain rejection, and 15f3b51 (tree-15f3b51-mg image) fails identically (same dt sequence, same 60 attempts, 0 exceptions). It is the ionization-front chemistry under MG (the same zones as the T@45-47 limiter), reached only on the trajectory with the TDC core overturn; it goes to the multigroup session together with the front-limited start-up dt.
+- e3c308a does what it should (no throw; S8 bit-identical; the S16_tdc rejections are the same 8 attempts as the old DomainErrors); the old DomainError of the multigroup reproducer (jstep 19 from the IC) does not occur, and the rejections there are LAPACKException(23) at the front/start-up (jstep 4-6, 18) and non-finite J v at the same places.

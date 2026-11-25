@@ -1,0 +1,8 @@
+12 65088 NWT exception DomainError with -3.143186530112269e-14:
+26 65094 NWT exception DomainError with -1.9905060107661602e-13:
+40 65100 NWT exception DomainError with -1.9539576378565938e-13:
+54 65106 NWT exception DomainError with -2.0651281041615438e-13:
+68 65112 NWT exception DomainError with -1.0462798136055103e-13:
+82 65118 NWT exception DomainError with -9.488860101511718e-16:
+98 65125 NWT exception DomainError with -1.6740624203174379e-13:
+112 65131 NWT exception DomainError with -2.2320139420168054e-13:

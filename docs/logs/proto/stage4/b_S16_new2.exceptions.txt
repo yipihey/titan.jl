@@ -1,0 +1,8 @@
+12 65088 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+26 65094 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+40 65100 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+54 65106 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+68 65112 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+82 65118 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+98 65125 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)
+112 65131 NWT exception NKRYLOV: non-finite J v (944 entries; first row 1@0; ε NaN)

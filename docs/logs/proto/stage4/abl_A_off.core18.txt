@@ -1,0 +1,13 @@
+step 23302 dt 0.224 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23306 dt 0.599 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23310 dt 9.98 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23314 dt 52.2 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23318 dt 128 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23322 dt 235 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23326 dt 487 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23330 dt 1.43e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23334 dt 2.41e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23338 dt 6.67e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23342 dt 6.43e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23346 dt 7.19e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
+step 23350 dt 2.27e+03 | zone 18 rho 10.71 T 1.372e+08 w 0 Fc/Ft 0 Pt/P 0
