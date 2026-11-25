@@ -54,6 +54,8 @@ r(s) = ROUTINES[s]()
 band-Jacobian correction in `rhs` by the GMRES solution of the true Newton system, preconditioned by the band Jacobian. `nothing`: the two routine calls only (bit-identical).
 """
 const KRYLOV = Ref{Any}(nothing)
+"`DIAGHOOK[]` (diagnostic, default `nothing`; MGC13DIR in NewtonKrylov.jl): called at the start of `JuliaSolver.matslv!`, after the band matrices are assembled. Inert."
+const DIAGHOOK = Ref{Any}(nothing)
 "The linear part of a Newton iteration: assemble the band Jacobian and residual, solve for the correction in `rhs` (and, with NKRYLOV, refine it on the true Jacobian)."
 newton_linear!() = (r(:matgen); r(:matslv); KRYLOV[] === nothing || KRYLOV[](); nothing)
 

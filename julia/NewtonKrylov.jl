@@ -1065,4 +1065,65 @@ glob_text() = @sprintf(" | NKGLOB: %d globalised steps, %d Krylov-truncated, %d 
 summary_text() = @sprintf("NKRYLOV (eta %g, mmax %d, eps %g): %d Newton linear solves (%d J_b reused), %d matrix-vector products (%.2f per solve), %d GMRES non-convergences, %d state-drift events (max %.2e), %.1f s",
                           OPT.eta, OPT.mmax, OPT.eps, CNT.solves, CNT.jb_reused, CNT.mv, CNT.solves == 0 ? 0.0 : CNT.mv / CNT.solves, CNT.nonconv, CNT.ndrift, CNT.maxdrift, CNT.secs) * glob_text()
 
+
+# ---------------------------------------------------------------- MGC13DIR (diagnostic, default off; no behaviour change): dump of the band Jacobian and the group state at every matslv!
+# of the MGROUPS initial radiation solve (docs §33); at the iterations in MGC13CK also exact (AD) and central-FD J v for a set of unit vectors, against the band J_b.
+const MGC13DIR = get(ENV, "MGC13DIR", "")
+const MGC13N = Ref(0)
+const MGC13CK = isempty(get(ENV, "MGC13CK", "")) ? Int[] : parse.(Int, split(ENV["MGC13CK"], ","))
+function mgc13_sys()
+    c = TX.context(); ne, nb, k0 = c.neqn, c.nb, c.k0
+    act = activeset(c); snap = SNAP; snap.taken = false; OPT.ad || take!(snap)
+    TX.FREEZE[] = 1
+    R0 = try resid(ne, nb) finally TX.FREEZE[] = 0 end
+    wt = weights(c, act); code = nkcode(c); wtr = [code[(r-1)%ne+1] in LOGCODES ? 1.0 : wt[r] for r in 1:ne*nb]
+    Sys(ne, nb, k0, ne * nb, c, code, act, wt, wtr, R0, snap, zeros(0, 0), LinearAlgebra.BlasInt[], Float64[], 0, 0)
+end
+function mgc13_hook!()
+    isempty(MGC13DIR) && return nothing
+    RADONLY[] || return nothing
+    it = gi(:iter); ne = gi(:neqn); k0 = gi(:ngrs) - 2; k1 = gi(:ngre) + 2; G = TX.MGN[]
+    E = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2))
+    nt = (; iter = it, ne, k0, k1, ngrs = gi(:ngrs), ngre = gi(:ngre), band = [copy(M[:, :, k0:k1]) for M in E], rhs = copy(TF.var(:rhs)[:, k0:k1]),
+          Eg = [copy(TX.MGEN[][g]) for g in 1:G], Fg = [copy(TX.MGFN[][g]) for g in 1:G], sc = [copy(TX.MGSC[][g]) for g in 1:G], nom = [copy(TX.MGFNOM[][g]) for g in 1:G],
+          EO = [copy(TX.MGEO[][g]) for g in 1:G], FO = [copy(TX.MGFO[][g]) for g in 1:G], fedd = [copy(TX.MGFEDD[][g]) for g in 1:G], hedd = [copy(TX.MGHEDD[][g]) for g in 1:G],
+          tiew = [copy(TX.MGTIEW[][g]) for g in 1:G], gr = copy(TX.MGGEDDR[]), bcmb = copy(TX.MGBCMB_), dt0 = TX.MGDT0[], ximr = TF.getscalar(:ximr), cpi = TF.getscalar(:cpi),
+          rn = copy(vf(:rn)), dn = copy(vf(:dn)), tn = copy(vf(:tn)), ern = copy(vf(:ern)), frn = copy(vf(:frn)), chifn = copy(vf(:chifn)), vn = copy(TX.MGVN[]), qd = TC.QDHITS[])
+    TC.QDHITS[] = 0
+    ck = nothing
+    if it in MGC13CK
+        S = mgc13_sys(); n = S.n; nb = S.nb
+        cols = Int[]
+        for kb in (nb, nb-1, nb-2, nb-30), j in (TX.mgiE(3), TX.mgiF(3), TX.mgiE(4), TX.mgiF(4), TX.mgiE(2), TX.mgiF(2))
+            push!(cols, (kb - 1) * ne + j)
+        end
+        ADc = zeros(n, length(cols)); FDc = zeros(n, length(cols)); v = zeros(n); y = zeros(n)
+        for (ic, r) in enumerate(cols)
+            fill!(v, 0.0); v[r] = 1.0
+            try adjv!(y, S, v); ADc[:, ic] .= y catch e; ADc[:, ic] .= NaN; println("MGC13: adjv! failed ", first(sprint(showerror, e), 200)) end
+            try fdjv!(y, S, v, 1e-5); FDc[:, ic] .= y catch e; FDc[:, ic] .= NaN; println("MGC13: fdjv! failed ", first(sprint(showerror, e), 200)) end
+        end
+        TX.FREEZE[] = 0; TX.AD_JV[] = false; S.snap.taken && restore!(S.snap)
+        # the band-Jacobian Newton step x = J_b⁻¹(−R) (as matslv!), its residual R + J x under the band J_b and under the exact (AD) J
+        xs = nothing; rad = nothing; rjb = nothing; scl = nothing
+        try
+            AB, ipiv, sc, kl, ku = bandlu(ne, nb, k0)
+            w = [-S.R0[r] * sc[r] for r in 1:n]
+            LAPACK.gbtrs!('N', kl, ku, n, AB, ipiv, reshape(w, n, 1))
+            v = [S.act[r] ? w[r] : 0.0 for r in 1:n]
+            S2 = Sys(S.ne, S.nb, S.k0, S.n, S.c, S.code, S.act, S.wt, S.wtr, S.R0, S.snap, AB, ipiv, sc, kl, ku)
+            y = zeros(n); adjv!(y, S2, v); TX.FREEZE[] = 0; TX.AD_JV[] = false
+            zb, _ = bandmul(S2, v)
+            xs = v; rad = S.R0 .+ y; rjb = S.R0 .+ zb; scl = sc
+        catch e
+            println("MGC13: step check failed ", first(sprint(showerror, e), 200))
+        end
+        ck = (; cols, AD = ADc, FD = FDc, R0 = S.R0, act = S.act, wt = S.wt, xs, rad, rjb, scl)
+    end
+    MGC13N[] += 1; serialize(joinpath(MGC13DIR, @sprintf("it_%03d_%02d.jls", it, MGC13N[])), merge(nt, (; ck)))
+    println("MGC13: dumped iteration ", it, ck === nothing ? "" : " with J v columns")
+    nothing
+end
+isempty(MGC13DIR) || (TD.DIAGHOOK[] = mgc13_hook!; TC.QDON[] = true)
+
 end # module

@@ -1086,34 +1086,38 @@ function mg_install!()
     nothing
 end
 """
-(MGROUPS, restart from a checkpoint without group fields; docs §26) Solve the radiation rows alone at the held gas state: the unknowns E_g, F_g of all groups and zones, the gas
-state (ρ, T, u, r, m, x_H⁺, x_H₂, E_r, F_r) held, to the true-residual tolerance of the Newton iteration. The residual is the group rows of the step (`mg_rows!`) with their own time
-derivatives removed (`TX.MGSTEADY`: Δt → ∞ in the E_g time term, the flux inertia and the tie's grid term), at θ = 1; the band Jacobian is that of the full system with the rows and columns of the
-non-radiation unknowns removed (`TX.mg_restrict_band!`), the Krylov iteration (exact J·v by AD) runs on the group unknowns only (`NewtonKrylov.RADONLY`). The split of `mg_init_from_grey!` is the Newton
-initial guess. Afterwards the old level is the new one (groups and the grey E_r, F_r), and the report line gives ΣE_g − E_r against the gas and the total energy.
+(MGROUPS, restart from a checkpoint without group fields; docs §26, §32) One implicit-Euler step of the radiation rows at the held gas state: the unknowns E_g, F_g of all groups and zones, the gas
+state (ρ, T, u, r, m, x_H⁺, x_H₂, E_r, F_r) held, to the true-residual tolerance of the Newton iteration. The residual is the group rows of the step (`mg_rows!`) with the Δt of their own time
+derivatives (E_g term, flux inertia, the tie's grid term) set to Δt_0 (`TX.MGDT0`; default t_lc = R_out/c, env `MGRSDT` = tlc | 100tlc | dt selects the diagnostics), at θ = 1; the old level is the split of `mg_init_from_grey!`,
+which is also the Newton initial guess. The band Jacobian is that of the full system with the rows and columns of the
+non-radiation unknowns removed (`TX.mg_restrict_band!`), the Krylov iteration (exact J·v by AD) runs on the group unknowns only (`NewtonKrylov.RADONLY`). Afterwards the old level is the new one (groups and the grey E_r, F_r), and the report line gives ΣE_g − E_r against the gas and the total energy.
 """
 function mg_radsolve!()
     a_, b_ = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); G = TX.MGN[]
-    ern = TF.var(:ern); frn = TF.var(:frn); dvn = TF.var(:dvoln); dn = TF.var(:dn); un = TF.var(:un); egn = TF.var(:egn); cc = TF.getscalar(:cc)
+    rn_ = TF.var(:rn); ern = TF.var(:ern); frn = TF.var(:frn); dvn = TF.var(:dvoln); dn = TF.var(:dn); un = TF.var(:un); egn = TF.var(:egn); cc = TF.getscalar(:cc)
     Er0 = [ern[k] for k in 1:length(ern)]; Fr0 = copy(frn)
     split_ = [copy(TX.MGEN[][g]) for g in 1:G]; fsplit = [copy(TX.MGFN[][g]) for g in 1:G]
     thet0 = TF.getscalar(:thet); dt0 = TF.getscalar(:dtime); nit0 = TF.getscalar(:niter)
     pr("MGRADSOLVE: start; timeo %.6e timen %.6e dtime %.4e thet %.3f conv %.3g niter %d | max|xmen-xmeo|/xmen %.3e\n", TF.getscalar(:timeo), TF.getscalar(:timen), dt0, thet0, TF.getscalar(:conv), Int(nit0),
        maximum(abs((TF.var(:xmen)[k] - TF.var(:xmeo)[k]) / max(abs(TF.var(:xmen)[k]), 1e-300)) for k in a_:b_))
     TX.mg_predicted!()                                 # scales at the state the solve starts from (records after cpl_prepare!)
+    tlc = rn_[b_+1] / cc                               # light-crossing time of the domain R_out/c
+    dtsel = get(ENV, "MGRSDT", "tlc")                  # Δt_0: "tlc" = t_lc (the criterion); diagnostics: "dt" = the run's first dt, "100tlc"
+    dtr = dtsel == "tlc" ? tlc : dtsel == "100tlc" ? 100tlc : dtsel == "dt" ? dt0 : error("MGRSDT must be tlc, 100tlc or dt")
+    pr("MGRADSOLVE: one implicit-Euler radiation step, dt_0 = %.6e s (%s; t_lc = R_out/c = %.6e s, first dt %.4e s), iteration cap %d\n", dtr, dtsel, tlc, dt0, parse(Int, get(ENV, "MGRSNITER", "1000")))
     g0 = TD.ROUTINES[:matgen]; ok = false; t0 = time()
-    TX.MGSTEADY[] = true; NewtonKrylov.RADONLY[] = true
+    TX.MGDT0[] = dtr; NewtonKrylov.RADONLY[] = true
     TD.ROUTINES[:matgen] = () -> (g0(); TX.mg_restrict_band!())
     chk0 = NewtonKrylov.OPT.check; NewtonKrylov.OPT.check = 0           # (NKCHECK belongs to the first step's iteration, not to this solve)
     TF.setscalar!(:thet, 1.0); TF.setscalar!(:niter, typeof(nit0)(parse(Int, get(ENV, "MGRSNITER", "1000"))))
     try
         ok = Trbdf2.newton0!()
     finally
-        TX.MGSTEADY[] = false; NewtonKrylov.RADONLY[] = false; TD.ROUTINES[:matgen] = g0; NewtonKrylov.OPT.check = chk0
+        TX.MGDT0[] = 0.0; NewtonKrylov.RADONLY[] = false; TD.ROUTINES[:matgen] = g0; NewtonKrylov.OPT.check = chk0
         TF.setscalar!(:thet, thet0); TF.setscalar!(:dtime, dt0); TF.setscalar!(:niter, nit0)
     end
-    pr("MGRADSOLVE: newton %s in %d iterations, true residual %.3e (conv %.3g), last dmax %.3e, %.1f s\n", ok ? "converged" : "FAILED", Int(TF.getscalar(:iter)), Trbdf2.TRLAST[], TF.getscalar(:conv), TF.getscalar(:dmax), time() - t0)
-    ok || error("MGRADSOLVE: the steady radiation solve did not converge")
+    pr("MGRADSOLVE: newton %s in %d iterations, true residual %.3e (max |R|/largest J_b entry at the last iterate; conv %.3g), last dmax %.3e, %.1f s\n", ok ? "converged" : "FAILED", Int(TF.getscalar(:iter)), Trbdf2.TRUERES[][1], TF.getscalar(:conv), TF.getscalar(:dmax), time() - t0)
+    ok || error("MGRADSOLVE: the initial radiation step did not converge" * (isempty(Trbdf2.NEWTONERR[]) ? "" : " (Newton exception: " * Trbdf2.NEWTONERR[] * ")"))
     for g in 1:G; copyto!(TX.MGEO[][g], TX.MGEN[][g]); copyto!(TX.MGFO[][g], TX.MGFN[][g]); end
     copyto!(TF.var(:ero), ern); copyto!(TF.var(:fro), frn)
     size(TX.MGVO[]) == size(TX.MGVN[]) && copyto!(TX.MGVO[], TX.MGVN[])
