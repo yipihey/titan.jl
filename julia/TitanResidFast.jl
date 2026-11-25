@@ -936,7 +936,7 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
     dn, tn, ern, pgn = W.dn, W.tn, W.ern, W.pgn
     tw, two, ta, tU, tsup, tell, trz, tez = W.tw, W.two, W.ta, W.tU, W.tsup, W.tell, W.trhoz, W.tellz
     tHP, trho, tT, tcp, tdel, tg = W.tHP, W.trho, W.tT, W.tcp, W.tdel, W.tg
-    fcv = W.fcv; cvp = CVD_ON[] && T === Float64; Erc = 4P.csigr / P.cc      # E_eq = Erc T⁴
+    fcv = W.fcv; cvp = CVD_ON[] && T === Float64
     @inbounds for k in k0:ngre+2
         tw[k] = wtn[k] + x[(kb(k) - 1) * neqn + iw] * c.nomu[k]; two[k] = wto[k]
     end
@@ -945,9 +945,12 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
     z0 = zero(T)
     @inbounds for k in ngrs:ngre+1; fcv[k] = z0; W.vcv[k] = z0; W.lcv[k] = z0; W.nabv[k] = z0; W.nadv[k] = z0; ta[k] = one(T); tU[k] = z0; tsup[k] = z0; tell[k] = one(T); end
     @inbounds for k in ngrs+1:ngre
-        # buoyancy pressure P_b = p_gas + f E_eq, E_eq = 4σT⁴/c: positive for every iterate (ρ, T > 0 by their maps) and the blob's own EOS (gas + EQUILIBRIUM radiation, `material_lrzone`).
-        # The iterate's f E_r (MGROUPS: sum of asinh group unknowns) can be negative in Newton iterates, which made log(Pp/Pm) and H_P = P/(ρg) (→ sqrt(gδ/8H_P)) undefined (docs/POPIII_PROTO.md Stage 4).
-        Pm = pgn[k-1] + (AD_JV[] ? fedd[k-1] : c.fedd[k-1]) * (Erc * tn[k-1]^4); Pp = pgn[k] + (AD_JV[] ? fedd[k] : c.fedd[k]) * (Erc * tn[k]^4)
+        Pm = pgn[k-1] + (AD_JV[] ? fedd[k-1] : c.fedd[k-1]) * ern[k-1]; Pp = pgn[k] + (AD_JV[] ? fedd[k] : c.fedd[k]) * ern[k]
+        # Domain of the TDC row: P = p_gas + f E_r > 0 (the pressure of the momentum row). Under MGROUPS the group energies are asinh unknowns and
+        # a NEWTON ITERATE can have f E_r < −p_gas (never an accepted state). There the row is not defined: return a non-finite pressure, so the
+        # residual is non-finite and the Newton iteration rejects the iterate (as for every other non-finite residual); log/sqrt do not throw.
+        # Valid iterates are unchanged (bit-identical). (Stage 4)
+        (ForwardDiff.value(Pm) > 0 && ForwardDiff.value(Pp) > 0) || (Pm = Pp = T(NaN))
         Ti = 0.5 * (tn[k-1] + tn[k]); ρi = 0.5 * (dn[k-1] + dn[k]); Pi = 0.5 * (Pm + Pp)
         gk = 2xmu * P.cpi * P.cgrav * xm[k] / rmu[k] + (1 - 0.5xmu) * P.g
         ForwardDiff.value(gk) > 0 || continue                       # no gravity → no buoyancy: trivial row, no flux
@@ -1085,7 +1088,7 @@ zones keep their frozen = equilibrium values. Interface values are the means of 
 """
 function buoy_blob(zA, zB, ΔlnP, Δlnρ, lph, gk, HP)
     hm(a, b) = 0.5 * (a + b)
-    ω = sqrt(gk * hm(zA.fr.del, zB.fr.del) / (8HP))
+    ω = TDC._sqrtd(gk * hm(zA.fr.del, zB.fr.del) / (8HP))   # non-finite outside the domain (Stage 4)
     tA = zA.cpl ? lresp(zA.d, ω) : zA.fr; tB = zB.cpl ? lresp(zB.d, ω) : zB.fr
     Γb = hm(tA.gam1, tB.gam1); δb = hm(tA.del, tB.del); cpb = hm(tA.cp, tB.cp)
     sup, _ = blob_sup(ΔlnP, Δlnρ, Γb, δb, lph)

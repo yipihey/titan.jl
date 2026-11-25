@@ -73,6 +73,9 @@ end
 Fischer–Burmeister function: fb = 0 ⇔ w ≥ 0, F ≥ 0, w F = 0. For F ≥ 0 the cancellation-free form w − w²/(F + √(w²+F²)) is
 used. At exactly (0,0) the kink is resolved by the element (1,1) of the generalised Jacobian (returns w + F).
 """
+# Domain of the buoyancy rows: gδ/H_P > 0. Outside it (a non-physical Newton iterate) the value is non-finite, so the residual is non-finite and
+# the Newton iteration rejects the iterate; it never throws. Inside the domain identical to sqrt.
+@inline _sqrtd(x) = x > 0 ? sqrt(x) : x * NaN
 @inline function fb(w, F)
     s2 = w * w + F * F
     iszero(s2) && return w + F
@@ -93,7 +96,7 @@ t_loss = c_P/(16σT³κ)) limit, independent of y, finite as κ → 0. Derivatio
 """
 const HENYEY_Y = 1 / 3
 @inline function tdc_ay(ℓ, g, δ, H_P, c_P, ρ, κ, T, ac = AC_CGS; y = HENYEY_Y)
-    a = ℓ * sqrt(g * δ / (8H_P))
+    a = ℓ * _sqrtd(g * δ / (8H_P))
     ω = κ * ρ * ℓ
     U = ac * T^3 * κ * ℓ / (c_P * a * (1 + y * ω^2))
     return a, U
@@ -105,8 +108,8 @@ end
 The previous (optically thick, Kippenhahn–Weigert) form U = 3acT³/(c_Pρ²κℓ²)√(8H_P/(gδ)); the ω → ∞ limit of `tdc_ay` for y = 1/3.
 """
 @inline function tdc_ay_kw(ℓ, g, δ, H_P, c_P, ρ, κ, T, ac = AC_CGS)
-    a = ℓ * sqrt(g * δ / (8H_P))
-    U = 3ac * T^3 / (c_P * ρ^2 * κ * ℓ^2) * sqrt(8H_P / (g * δ))
+    a = ℓ * _sqrtd(g * δ / (8H_P))
+    U = 3ac * T^3 / (c_P * ρ^2 * κ * ℓ^2) * _sqrtd(8H_P / (g * δ))
     return a, U
 end
 
