@@ -60,12 +60,12 @@ function means(ρ, T; n1, n2, nH2, nHe, nHep = 0.0, nHepp = 0.0, nHp, ne, nHm, h
     Nion = nHp + nHep + nHepp; Nneu = n1 + nHe + nH2
     χH = Z0.χH; χ2 = Z0.χHe2; KR = Z0.KRAMERS
     # level populations: H n ≥ 2 from n2 (Boltzmann relative to n = 2, occupation probabilities w_n/w_2); He II from He⁺ in LTE
-    wH = ntuple(n -> Z0.occupation(n, 1, Nion, Nneu), NLEV); wHe = ntuple(n -> Z0.occupation(n, 2, Nion, Nneu), NLEV)
-    pH0 = ntuple(n -> n == 1 ? 0.0 : n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT) * wH[n] / max(wH[2], 1e-300), NLEV)
+    lwH = ntuple(n -> Z0.ln_occupation(n, 1, Nion, Nneu), NLEV); lwHe = ntuple(n -> Z0.ln_occupation(n, 2, Nion, Nneu), NLEV)   # (quotients of occupation probabilities from ln differences: w_n itself underflows for n_e ≳ 1e25)
+    pH0 = ntuple(n -> n == 1 ? 0.0 : n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT + (lwH[n] - lwH[2])), NLEV)
     ng = max(n1 - sum(pH0), 0.0)                                  # ground state
     pH = ntuple(n -> n == 1 ? ng : pH0[n], NLEV)
-    UHe = sum(n^2 * exp(-χ2 * (1 - 1 / n^2) / kT) * wHe[n] for n in 1:NLEV)
-    pHe = ntuple(n -> nHep * n^2 * exp(-χ2 * (1 - 1 / n^2) / kT) * wHe[n] / max(UHe, 1e-300), NLEV)
+    UHe = sum(n^2 * exp(-χ2 * (1 - 1 / n^2) / kT + (lwHe[n] - lwHe[1])) for n in 1:NLEV)
+    pHe = ntuple(n -> nHep * n^2 * exp(-χ2 * (1 - 1 / n^2) / kT + (lwHe[n] - lwHe[1])) / UHe, NLEV)
     νH = χH / COp.h; νHe = χ2 / COp.h
     @inbounds for i in eachindex(F.ν)
         ν = F.ν[i]; dν = F.dν[i]; σ = F.σ[i]; λμ = F.λμ[i]; ν3 = F.ν3[i]
@@ -84,7 +84,7 @@ function means(ρ, T; n1, n2, nH2, nHe, nHep = 0.0, nHepp = 0.0, nHp, ne, nHm, h
             elseif n < NLEV
                 q = 1 / n^2 - ν / νH
                 if q <= 1 / 1600
-                    d = 1 - Z0.occupation(1 / sqrt(max(q, 1e-12)), 1, Nion, Nneu) / max(wH[n], 1e-300)
+                    d = 1 - exp(Z0.ln_occupation(1 / sqrt(max(q, 1e-12)), 1, Nion, Nneu) - lwH[n])
                     d > 0 && (ab += d * pH[n] * KR / (n^5 * ν3) * Z0.gaunt_bf(n, 1.0))
                 end
             end
@@ -116,9 +116,9 @@ LTE population of H n = 2 [cm⁻³] for `nH0` neutral H atoms (all levels): Bolt
 """
 function n2_lte(T, nH0, Nion, Nneu)
     kT = COp.kB * T; χH = Z0.χH
-    w = ntuple(n -> Z0.occupation(n, 1, Nion, Nneu), NLEV)
-    U = sum(n^2 * exp(-χH * (1 - 1 / n^2) / kT) * w[n] / w[1] for n in 1:NLEV)
-    nH0 * 4 * exp(-χH * 0.75 / kT) * w[2] / w[1] / U
+    lw = ntuple(n -> Z0.ln_occupation(n, 1, Nion, Nneu), NLEV)         # (ln w_n: the ratios w_n/w_1 as exp of ln differences — w_1 itself underflows for n_e ≳ 9e24 cm⁻³)
+    U = sum(n^2 * exp(-χH * (1 - 1 / n^2) / kT + (lw[n] - lw[1])) for n in 1:NLEV)
+    nH0 * 4 * exp(-χH * 0.75 / kT + (lw[2] - lw[1])) / U
 end
 
 # ------------------------------------------------------------------ fast form (G2OPAC=2): ~280 frequency nodes, T tables
@@ -223,12 +223,13 @@ function _means_fast(F, ρ, T, n1, n2, nH2, nHe, nHep, nHepp, nHp, ne, nHm, hbfP
     mws = get_mws(Tp, N)
     wH = mws.wH; wHe = mws.wHe; pH = mws.pH; pHe = mws.pHe; dis = mws.dis
     lwH = ntuple(n -> Z0.ln_occupation(n, 1, Nion, Nneu), NLEV)
-    for n in 1:NLEV; wH[n] = exp(lwH[n]); wHe[n] = Z0.occupation(n, 2, Nion, Nneu); end
+    lwHe = ntuple(n -> Z0.ln_occupation(n, 2, Nion, Nneu), NLEV)
+    for n in 1:NLEV; wH[n] = exp(lwH[n]); wHe[n] = exp(lwHe[n]); end        # (stored only; the populations below use ln differences)
     sx = zero(Tp)
-    for n in 2:NLEV; pH[n] = n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT) * wH[n] / max(wH[2], 1e-300); sx += pH[n]; end
+    for n in 2:NLEV; pH[n] = n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT + (lwH[n] - lwH[2])); sx += pH[n]; end
     ng = max(n1 - sx, zero(Tp)); pH[1] = ng
     UHe = zero(Tp)
-    for n in 1:NLEV; pHe[n] = n^2 * exp(-χ2 * (1 - 1 / n^2) / kT) * wHe[n]; UHe += pHe[n]; end
+    for n in 1:NLEV; pHe[n] = n^2 * exp(-χ2 * (1 - 1 / n^2) / kT + (lwHe[n] - lwHe[1])); UHe += pHe[n]; end
     for n in 1:NLEV; pHe[n] *= nHep / UHe; end
     lT = log10(ForwardDiff_value(T)); x = clamp((lT - FLT0) / FDLT, 0.0, FNT - 1 - 1e-9); j = floor(Int, x) + 1
     a = clamp((log10(T) - FLT0) / FDLT - (j - 1), 0.0, 1.0)            # (generic weight; clamped at the table ends)
@@ -357,12 +358,12 @@ function _group_fast(F, ρ, T, gidx::Vector{Int}, G::Int, n1, n2, nH2, nHe, nHep
     Nion = nHp + nHep + nHepp; Nneu = n1 + nHe + nH2
     χH = Z0.χH; χ2 = Z0.χHe2
     lwH = ntuple(n -> Z0.ln_occupation(n, 1, Nion, Nneu), NLEV)       # (as means_fast: the same populations, so Σ_g b_g κ_g is the grey mean)
-    wH = [exp(lwH[n]) for n in 1:NLEV]; wHe = [Z0.occupation(n, 2, Nion, Nneu) for n in 1:NLEV]
+    lwHe = ntuple(n -> Z0.ln_occupation(n, 2, Nion, Nneu), NLEV)
     pH = zeros(Tp, NLEV); pHe = zeros(Tp, NLEV); sx = zero(Tp)
-    for n in 2:NLEV; pH[n] = n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT) * wH[n] / max(wH[2], 1e-300); sx += pH[n]; end
+    for n in 2:NLEV; pH[n] = n2 * (n^2 / 4) * exp(-χH * (0.25 - 1 / n^2) / kT + (lwH[n] - lwH[2])); sx += pH[n]; end
     ng = max(n1 - sx, zero(Tp)); pH[1] = ng
     UHe = zero(Tp)
-    for n in 1:NLEV; pHe[n] = n^2 * exp(-χ2 * (1 - 1 / n^2) / kT) * wHe[n]; UHe += pHe[n]; end
+    for n in 1:NLEV; pHe[n] = n^2 * exp(-χ2 * (1 - 1 / n^2) / kT + (lwHe[n] - lwHe[1])); UHe += pHe[n]; end
     for n in 1:NLEV; pHe[n] *= nHep / UHe; end
     x = clamp((log10(T) - FLT0) / FDLT, 0.0, FNT - 1 - 1e-9); j = floor(Int, ForwardDiff_value(x)) + 1; a = clamp(x - (j - 1), 0.0, 1.0)
     wJ = Tw != T

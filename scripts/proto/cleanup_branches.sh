@@ -7,7 +7,7 @@
 set -u
 TARGET=$1; DO=${2:-}
 REPO=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "run inside the repository"; exit 1; }
-PROTECT=" $TARGET popiii-subconv subconv-mg tdc-henyey proto-gate iedef logmass mgprod mgsmooth prodpkg pkgstart gasheat popiii-combined popiii-s6 ${PROTECT_EXTRA:-} "
+PROTECT=" $TARGET iedef logmass mgprod mgsmooth prodpkg popiii-combined popiii-s6 ${PROTECT_EXTRA:-} "
 # cwd of every process -> set of busy worktree paths
 busy=$(for p in /proc/[0-9]*; do readlink $p/cwd 2>/dev/null; done | sort -u)
 declare -A WT LOCK

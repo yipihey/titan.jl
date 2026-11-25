@@ -1,0 +1,7 @@
+NKCHECK AD J v vs FD (eps x1): per row |J v(AD) - J v(FD)| / row scale: max 6.550e+00, median 3.184e-11, rows > 1e-4: 53, > 1e-2: 40 | 2-norm rel 3.054e-10
+NKCHECK AD J v vs FD (eps x0.1): per row |J v(AD) - J v(FD)| / row scale: max 9.938e-01, median 8.207e-11, rows > 1e-4: 54, > 1e-2: 33 | 2-norm rel 1.186e-10
+NKCHECK AD J v vs FD (eps x10): per row |J v(AD) - J v(FD)| / row scale: max 2.482e+01, median 1.760e-09, rows > 1e-4: 62, > 1e-2: 50 | 2-norm rel 3.055e-08
+NKCHECK AD J v vs FD (eps x100): per row |J v(AD) - J v(FD)| / row scale: max 3.281e+01, median 1.648e-07, rows > 1e-4: 74, > 1e-2: 59 | 2-norm rel 3.055e-06
+NKCHECK AD J v vs FD (eps x0.01): per row |J v(AD) - J v(FD)| / row scale: max 9.377e-01, median 7.917e-10, rows > 1e-4: 59, > 1e-2: 20 | 2-norm rel 9.102e-10
+NKCHECK AD J v vs FD (eps x0.001): per row |J v(AD) - J v(FD)| / row scale: max 4.379e-01, median 7.053e-09, rows > 1e-4: 49, > 1e-2: 10 | 2-norm rel 6.329e-09
+NKCHECK AD J v vs FD (eps x0.0001): per row |J v(AD) - J v(FD)| / row scale: max 5.915e+00, median 6.657e-08, rows > 1e-4: 44, > 1e-2: 19 | 2-norm rel 9.730e-08

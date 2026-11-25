@@ -63,3 +63,200 @@ Wall includes ~400-700 s start-up (no TITAN_PKG image used); per-step wall not s
 - Non-coupled network species (Y of the stellar network outside the coupled x_H+, x_H2): not mixed by TDC rows, only by mix!.
 - Legacy MLT drivers break: s5_run.jl, qstar_run.jl (TX.MLT_* assignments), QuasiStarSetup/ProblemSetup/extend_grid/newtrace (CONVECTION without w), popiii_regress SUBC, stellareos_test uses only material_thermo (kept). scripts/subconv diag_*.jl, abnfig.py read removed cv_* fields.
 - No TITAN_PKG image built for this commit; NKCHECK w rows at the FB kink are not FD-testable (tol.json 'w rows info').
+
+## Stage 2b (24 Nov 2026): the zie1 S16 dt collapse is a real overturn, not a TDC defect
+
+Diagnosis (scripts and profiles in docs/logs/proto/stage2b/; runs in .../proto/s16diag/, d0 = 12 steps with SNAPEVERY=1, d1 = 90+ steps with SNAPEVERY=10; no julia code changed).
+
+**The S16 start state is a convectively unstable core that Stage 1 never mixed.** In the Stage-1 snapshot (ref_r16, step 63335) zones 2-20 (r < 7e10 cm, T = 1.4e8 K, beta = 0.035) have ∇ = dlnT/dlnP = 6.0 against ∇_ad = 0.25, delta = 114, and the density RISES outward (rho 2.5 at the centre, 5 at k = 17, 30 at k = 20, constant T, radiation-dominated so P hydrostatic at any rho): an entropy-inverted core. Stage-1 MLT had no flux there (CONVDIAG sup = NaN, F_c = 0), so the star sat in it with dt 6.5e6 s. TDC (w free) correctly finds sup = 3-12 at every core interface.
+
+Hypotheses:
+- H1 hot-branch blob thermodynamics: NEGATIVE. `lr_zone` hot class = `h.gas` differentiated; `LResp.lresp_derivs` adds P_rad = aT^4/3, e_rad = aT^4/rho (same as conv_thermo, same as the residual's energy row with fedd = 1/3, E_r/aT^4 − 1 = −2e-5 uniform in the Stage-1 state). Core interfaces: Gamma1,b = 1.3389, delta_b = 113.7, c_P,b = 1.21e12 = h.thermo's frozen values (nad_fr = 0.2500, 1/Gamma1 = alpha − delta ∇_ad holds); the blob sup = 3.3-5 against ∇ − ∇_ad = 5.75 differs by the mu-gradient term of the Ledoux form, as designed. Only the blend band T1..T2 (not populated here, T > 1e8) uses h.gas without the table blend in `lr_zone`: a known inconsistency, irrelevant at S16.
+- H2 ΔlnP_hs/RCAP: NEGATIVE as a cause. lph = −6.6e-7 … −3e-6 in the core (matches −rho g Δr/P to 9 %), l = 1.0e9 (= r) ≈ alpha·r by the RCAP form; ΔlnP (actual) / lph = 1.09 in the Stage-1 state. The normalisation is tiny (delta |lph| ~ 1e-4) so sup is a sensitive indicator, but it is the true density contrast Δln rho = 2.5e-4 … 2.8e-3 per zone, not noise.
+- H3 real fast transient: POSITIVE. The ℓ = r, a = 3.4e3 cm/s … 1e8 cm/s (zone 2 … 20) and sup = 3-12 give growth within ~1e3 s at r > 1e10 cm; w reaches 3-4e7 cm/s (Mach 0.06), P_t/P 0.04, and the core overturns: rho_c 2.5 → 40 (monotone, uniform core by step 63420), u = ±1e8 cm/s breathing of period ~150 s (T at k = 9 swings 5 %), i.e. the sound-crossing time r/c_s = 100 s of the radiation-dominated core. dt follows this dynamics, TR-BDF2 error control on w/u/F_r at 3 %: 13 s at start, 20 s (steps 63335-63370), 117 s (63380), 323 s (63399), 1.45e3 (63409), 3.4e3 s (63419), 0.7-3e3 s afterwards. At step 63430: w 4e4 … 1.5e6 cm/s, sup 0.9 … 4e-5 (≈ MLT, w/(a zeta) ≈ 0.5 … 1), P_t/P < 1e-4, F_c/F_tot = 1 only because the core is adiabatic and carries its own energy. No Stage-2 defect: the Stage-1 "dt 6.5e6 s" was the unmixed unstable state.
+- H4 w ≫ a zeta: only in the first steps (w/(a zeta) = 13 at k = 2, 4 at k = 5, 1.7 at k = 11, 0.4 at k = 20): w at the inner interfaces is fed by diffusion/advection from the violently growing outer part, not by the local source (a²sup/ℓ·dt = 0.7 cm/s in 13 s); it relaxes to a zeta on ℓ/w = 1e4 s. Not a units/limit error: U = 2.4e-4 … 1e-9 = U_KW limit at large omega (omega = kappa rho l = 0.26·2.5·1e9 = 7e8).
+- SWDIAG / FB flips (coordinator): the limiting w zones (3, 5, 9, 14, 43, 51) are all deep in the w > 0 branch (w = 1e5 … 4e7 ≫ the F scale; F ≈ 0 at the solution, fb ≈ F smooth); the w ≈ 0 kink only sits at the convective boundary (zone 22-23), never the limiting zone. No switch flipping seen; the decide(:up) donor records are untouched by w ≥ 0.
+
+Gate rows (no code change, so the Stage 2 rows above stand; HEAD cdaf476):
+| gate | result |
+|---|---|
+| S16 50 steps | dt 13 s start, 117 s at step 45; 90 steps (d1): dt 3.4e3 s at step 85, core rho uniform 40, P_t/P 1.6e-4, w ≈ 0.5-1 × a zeta |
+| NKCHECK grey S16 / zie3 S8 50 steps | unchanged (no code change; Stage 2 rows) |
+
+Consequence for production: restart a TDC production run from a state that was evolved without convection (S16) pays ~100 steps (~1500 s sim, ~1 h wall at 8 threads) for the overturn of the entropy-inverted core; this is the physical response, not a stall. Starting TDC from the S6/S8 windows, where the hot core is stable, has no such transient (zie3 S8: dt 8e3 s).
+
+## Stage 2c (24 Nov 2026)
+
+### B. Why the Stage-1 (700e60e) MLT gave F_c = 0 in the S16 core: NaN optical-depth gate, a PRODUCTION BUG (not "sup = NaN")
+
+Evaluation: `docs/logs/proto/stage2c/diagB.jl` (hook after one step of the S16 restart in a 700e60e scratch tree, production defaults COLDMLT=1e4, MLT_AD/HS/RCAP/HSDISC, MLT_NOINFALL; output `diagB.out`; Float64, 1 step, no long run). The `sup` column of CONVDIAG is NaN only because the non-BUOY path never writes `:sup` (the recorder's initial NaN); the real NaN is `cvw` (the τ gate):
+
+- Every core interface is evaluated correctly: k = 6 … 25 (r < 1.2e11 cm) ∇ = 5.3 … 6.06, ∇_ad = 0.25 (h.thermo, identical to the value the block used), c_P = 1.2e12 … 4e9, δ = 114 … 4.3, κ = 0.263 … 0.279 (identical to a fresh `material_opac` at ZONE = k), lp_raw = lph (hs_w = sw = 1, hydrostatic), sup = ∇ − ∇_ad = 5.75 … 0.016, U = 2e-4 … 1e-10, ζ = 2.4 … 0.13, gate-free flux F_pot = 1.8e19 … 5.7e26. No NaN in h.thermo, in the blend, in κ, in the logs.
+- The flux is `fconv = wτ · F_pot` and **wτ = cvw[k] = NaN for all interfaces k ≤ 25** (τ = NaN), so `wτ > 0 || continue` (TitanResidFast.jl:1868, production cc7b8dc:1557) skips the interface: fcv = 0, no MLT in the whole hot core.
+- τ is the Rosseland depth integrated from the outside in (`convcoef`, :453 / production :411), first NaN at k = 25 (ρ = 22.9, T = 9.95e7), then k = 24 (ρ = 31.3, T = 1.14e8); everything inside inherits it.
+- Origin of the NaN, step by step: `convcoef` computes the zone opacities χ_k for the τ integral with `ZONE[]` not set to k. The threaded pre-sweep sets `ZONE[] = z0` (TitanResidFast.jl:436, production :398), z0 = the stale `ZONE0[]` left by the last material sweep = 104 (the outermost, a network zone, cold), and the serial tail (:452, production :410) calls `material_opac(m, ρ_k, T_k)` with whatever ZONE[] is current. `material_opac(::NetGas)` then takes the NLOIT network branch (`nlo_it`, `!eqzone[z0]`) with zone 104's populations (NLOST) applied at the hot core state: for the core zones that is a nonsense value already without NaN (χ = 0.048 or 0.149 instead of 0.263 at k = 6 … 23), and NaN where n_e is large: `nlo_ratio → nlo_base` (PopIIIMaterial.jl:633, production :572) calls `G2O.n2_lte(T, n1e, nee, …)`, G2Opacity.jl:117-121 (identical in production):
+
+      w = ntuple(n -> Z0.occupation(n, 1, Nion, Nneu), NLEV)
+      U = sum(n^2 * exp(…) * w[n] / w[1] for n in 1:NLEV);  nH0 * 4 * exp(…) * w[2] / w[1] / U
+
+  `Z0.occupation = exp(ln_occupation)`, ln w_1 = −(4π/3)·16·N_ion·q³ with q = e²/χ_1: it underflows to exactly 0 for **N_ion = n_e > 9.4e24 cm⁻³** (ln w_1 < −745), i.e. fully ionised gas of ρ ≳ 20 g cm⁻³; then w[1] = 0, `w[2]/w[1] = 0/0 = NaN` (U and the result). Checked: ln w_1 = −1152 (ρ = 31.3, n_e = 1.4e25), −797 (ρ = 22.9), −274 (ρ = 7.45, fine). `nlo_base` is NaN at (31.32, any T) and finite for ρ ≤ 20 at T = 1.14e8. `means_fast` already uses `ln_occupation` differences for exactly this reason (G2Opacity.jl:225, 238); `n2_lte` was not converted.
+- Condition: a hot zone with n_e > 9.4e24 cm⁻³ (ρ ≳ 20, T above NLOITW) inside the τ integral. In the S16 state zones 20 and 21 (ρ = 31.3, 22.9) trigger it, and NaN propagates to the centre. zie3 S8 (ρ_max 0.48, hot zones ρ < 0.5): τ finite everywhere, not affected.
+- Production impact: `prodpkg` cc7b8dc has the same `convcoef` τ loop (:398/:410), the same `nlo_base` call (:572) and a byte-identical G2Opacity.jl (`git diff 700e60e cc7b8dc -- julia/G2Opacity.jl` empty; 700e60e only adds CONVDIAG recording to convcoef). So **zie1 (S16 and any state with a ρ > 20 hot zone) runs with NO convective flux in its core: the entropy-inverted core stays unmixed, and the dt of ~6.5e6 s is that unmixed state (Stage 2b)**; any production run whose hot core reaches ρ ≳ 20 g cm⁻³ is affected, zie3 only if it gets there. TDC (Stage 2, HEAD) has no τ gate and no `convcoef` (not affected by this line).
+- Proposed fixes (not applied; production is not touched): (1) `n2_lte`: `lw = ntuple(n -> Z0.ln_occupation(n,1,Nion,Nneu), NLEV)`, `w[n]/w[1] = exp(lw[n]-lw[1])`; (2) `convcoef`: set `ZONE[] = k` (the zone's own) before each χ_k, in the pre-sweep task and in the serial loop; the table zones then take `OPAC[]` (0.263) and the τ values become right.
+
+### A. Long TDC run from S16 (HEAD 6241f5a code, image popiii-proto-6241f5a, cores 64-71, 8 threads)
+
+Run: `scripts/proto/stage2c_runA.sh` (250-step segments, CKEVERY 50, SAVE tdcA, SNAPEVERY 10, CONVDIAG, ETOTMON), outputs `.../proto/stage2c/A/`; record `docs/logs/proto/stage2c/A_table.tsv` (175 snapshots, one per 10 steps: dt, rho_c, T_c, w_max/zone, P_t/P max, F_c/F_tot core, u_core_max, r_cb, t_sound, l/w, sub-shock layer, ETOT; table script `scripts/proto/stage2c_table.jl`) and `A_fine.txt` (40 steps, SNAPEVERY=1, run by `stage2c_fine.sh`). Stopped by hand at the segment end of step 65084 (1750 steps of the 2000 cap; 4.4 h wall; "steady" criterion never met, dt still falling slowly, see below).
+
+dt trajectory (median per 100 steps, t_sim since start): 63334-63440 dt 16 s -> 3.4e3 s (t 5e4 s), the overturn of Stage 2b (rho_c 2.2 -> 40, w_max 4e7 -> 1.5e6); 63440-63840 (t 5e4-1.1e5 s) dt 8-300 s, median 30-100 s; 63940 median 5.9e3 s (max 3.9e4 s; t 1.1e6 s, the one interval where the front stalls); 64040-65084 (t 1.75e6 -> 2.0e6 s) median 2.4e3, 630, 356, 326, 319, 255, 217, 229, 176, 172, 166 s, i.e. falling slowly towards ~1.5e2 s. **dt does NOT return towards the Stage-1 6.5e6 s** (factor 4e4 below).
+
+What limits dt: not the core. After the overturn the core is quiescent: u_core,max 1e8 cm/s (start) -> 4e3 (step 63340+100) -> 0.1-1 cm/s from step 63940 (Mach 1e-9; A_fine: u 0.13 -> 0.6 cm/s over 5e3 s, a slow secular drift, no oscillation; T_c, rho_c constant to 1e-8), w_max 6.2e4 cm/s, P_t/P 1e-7, F_c/F_tot 0.47-1 in the core (0.47 at the convective boundary interface, 1 inside), no sub-shock unstable layer (layer_n 0). Core breathing: the 150 s breathing of Stage 2b is gone within ~100 steps (u 1e8 -> 6e6 by t = 640 s, 3e4 cm/s by t = 3.5e4 s), amplitude is far below any dt effect; no period left to measure. Time scales (core r_cb = 8.99e10 cm, c_s = 1.77e8 cm/s): sound crossing r_cb/c_s = 509 s (innermost zone dr/c_s ~ 4 s); convective turnover l/w = 1.0e6 s (l = 6e10, w = 6e4) at the end, 7e3 s right after the overturn (w 1e6); both are not limiting (dt 1.7e2 s). The limiting variable of the DTERR controller over the 1750 steps (counts): T 695, z_H 920, w 101, F_r 85, u 32, others ~0: it is **T and z_H (hydrogen ionisation) of envelope zones 51 -> 56**, a heating/ionisation front moving outward, 1 zone per ~1.5e4-5e4 s (zone 51 at t 6e4 s, 52 at 7.5e4, 53 at 9e4 ... 54 at 1.9e6), driven by the luminosity increase after the core mixed (F_r at zone 50: 5.8e10 -> 3.1e12 erg/cm2/s, T[50] 6.6e3 -> 1.3e4 K in 7e4 s). dt follows the thermal/ionisation time of the zone the front is in (a sawtooth of 65 -> 270 s, growth factor 1.3 per step then reset, is the step controller on that zone). It will rise again when the front has crossed the envelope zones (dt jumped to 3.9e4 s during one stalled interval at step 64020). So the answer to the question: a physical process of the envelope, neither core breathing nor convective turnover; reaching a dt comparable to Stage 1 needs the envelope to settle (many 1e6 s of simulated time, beyond the 2000 steps).
+
+Counters (cumulative since S16): Newton failures 17468 -> 17702 (234 in 1750 steps, 13 %); error-control rejections 250 -> 251 (1). ETOTMON (per 10 steps): |sum G| median 2-5e-3, max|G| <= 1.4e-2 of the stage throughput in the first 950 steps (later lines carry no ETOT text: the ledger prints only at Newton-solve counts that are logged; see A_table columns etot_*, NaN = no text).
+
+Checkpoint: `/zpool/nvme/data/tabel_scratch/titan_popiii/cklib/zie1/S16_tdc/m2c_z19zie1S16_tdc.{aux,tstate.gz}` (step 65084, t_sim 2.0e6 s after S16; w carried in aux.tdc; env files run_zie1.env, run.env there; README line appended). Use `CKSRC=cklib/zie1/S16_tdc RESTART=z19zie1S16_tdc` as the TDC gate-3 state: it starts with dt ~100-300 s (envelope front), core relaxed, so gate-3 on it measures the envelope front, not the S16 transient.
+
+## Stage 2d: n2_lte fix and stale-ZONE audit (24 Nov 2026, branch g2fix from 5f88312)
+
+### n2_lte / occupation-probability quotients (fix of Stage 2c B)
+`Z0.occupation = exp(ln_occupation)` underflows to 0 for N_ion > 9.4e24 cm⁻³, so every quotient `w_n/w_1` formed from `exp(ln w)` is 0/0 = NaN. All quotients are now `exp(ln w_n − ln w_m)` (generic in the number type; ForwardDiff Duals pass, derivatives exact):
+- `julia/G2Opacity.jl` `n2_lte` (L117-123): partition sum and `w_2/w_1` from ln differences. Where level 2 is wholly dissolved the result is a correct 0 (exp(−1e3) underflows, no NaN).
+- `means` (slow reference): `pH0` (L64, w_n/w_2), `UHe`/`pHe` (L67-68, He II w_n/w_1; the clamp `max(UHe,1e-300)` is no longer needed, UHe ≥ 1), dissolved-level factor `d` (L87, w(n*)/w_n).
+- `means_fast` (L225-233): `pH[n]` (w_n/w_2) and `pHe[n]` (He II w_n/w_1, normalised by UHe) from ln differences (the `d` of the DIS loop was already a ln difference); `mws.wH/wHe` are still stored (unused).
+- `group_fast` (L359-366): same `pH`, `pHe`. (Its `d` at L371 was already a ln difference.)
+- `julia/z0/opacity.jl` `level_pops` (Z0Physics): `occupation(n)/w1H`, `/w1He` as ln differences (was 0/0 for n_e > 9.4e24). The other `occupation(...)/max(s.wH[n],1e-300)` sites there (L145, L158, L191, L220) already clamp the denominator: no NaN (r → 0 or d → 1 for flushed levels), left unchanged.
+- PopIIIMaterial.jl has no occupation quotient (only calls `G2O.n2_lte`, `nlte_means_fast`); ChemNet.jl HM88 `w_n` is its own code (not changed).
+Test: `julia/tdc_tests/t12_n2lte.jl` (log `docs/logs/proto/stage2d/t12_n2lte.log`, exit code 1 on FAIL): finite on n_e 1e10…1e27 × T 1e4…1e9 × 3 neutral regimes (1155 states, old formula NaN/0 in 264 of them); vs a 300-bit BigFloat evaluation of the old formula ≤ 1e-13 relative (worst 9.9e-14, the generic rounding of exp(−|ln w|) with |ln w| ~ 1e3; the old double formula agrees with the new at ≤ 5.5e-14 where it is finite, so the 1e-14 target is not reachable in double for n_e ≳ 1e23, and is met elsewhere); ForwardDiff vs central FD ≤ 1e-5; means/means_fast/group_fast finite incl. Dual derivatives at n_e up to 1e27.
+
+### Bit-identity (40 steps zie1 from the IC, proto config, `scripts/proto/gate_run.sh`, 8 threads, SNAPEVERY=5; old = 5f88312, new = this change)
+BIT-IDENTICAL: 10 snapshots, 300 fields, 0 differences (`scripts/proto/cmp_snaps.jl`). The IC run has no zone with n_e > 9.4e24, and in its (cold, low-density) zones ln w_n − ln w_1 is ~1e-10 or smaller; the reformulation caused no round-off difference in any stored field (the change is a reformulation: exp(lnw_2−lnw_1) vs exp(lnw_2)/exp(lnw_1) differ by ≤ 5.5e-14 relative where both are finite, and not at all here). Outputs: `/zpool/nvme/data/tabel_scratch/titan_popiii/proto/stage2d/out/{old,new}`.
+
+### State of the diagB core with the fix (S16 restart, 1 step, `docs/logs/proto/stage2d/diagC.jl`, evaluate only)
+Hook = first timestep of the S16 restart (z19zie1S16, scratch copy of this tree with the LRESPTEST hook moved to a DT hook, because the Krylov path never calls `matgen`; the julia/ code compared is this commit's). Output `docs/logs/proto/stage2d/diagC.out`. All 100 zone opacities (outside in, ZONE[] = k) are finite and positive, χ = 0.254 … 0.335 cm² g⁻¹ (electron-scattering/Kramers range, 0.2543 in the core), τ(centre) = 1.267e12, 0 non-finite zones (Stage 2c B: NaN from k = 25 inward). `nlo_base` at (ρ, T) = (31.32, 1.142e8), (7.451, 1.385e8), (22.9, 9.95e7), n_e = 1.4e25, 3.4e24, 1.1e25: finite (23.73/11.02, 228.0/5.59, 23.66/11.20); `n2_lte` = 0 there (H n = 2 completely dissolved at this density: ln(w_2/w_1) < −745, the correct value, not NaN); `nlo_base` NaN scans over ρ (2…31.3 at T 1.142e8) and T (1e6…1.4e8 at ρ 31.32): no NaN. (The state of this restart is the S16 state after the setup, core ρ = 57.7, not the post-step diagB state with ρ_c = 28.)
+
+### Audit: readers of `TX.ZONE[]` (ZONE0 / task-local cell) outside the loop that sets it
+`ZONE[]` is read by `material_gas/opac/source` of NetGas (PopIIIMaterial.jl:110 PrimordialGas, :203 `material_gas0`, :231 `material_source`, :908/:923/:933 `material_opac`/`material_opacg!`), StarMaterial.jl:114/142/169, StellarMaterial.jl:35. Callers of those functions in this tree (HEAD):
+| caller | ZONE set for k? | risk |
+|---|---|---|
+| TitanResidFast.jl:1042 `_matzone!` → material_gas/gasne/source/opac(g) at :1044-1051 | `ZONE[] = k` first | none |
+| TitanResidFast.jl:811 `source_old!` (material_source) | `zone_sweep!` sets ZONE[]=k (task-local on threads) | none |
+| TitanResidFast.jl:1067-1069 `_buoy_zone` (material_lrzone, explicit j) | `ZONE[] = j` | none; leaves ZONE0 = j (stale for later readers, none read it unset) |
+| TitanResidFast.jl:1425 CPL_ZONE sweep | inside `zone_sweep!`, ZONE0 restored after | none (cpl_zone takes k explicitly, does not read ZONE) |
+| TitanResidFast.jl:2465 `closure_lift` material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:1341 `lift`-opacity (chiD) material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:121 `fill_eos!(PrimordialGas)` | `TX.ZONE[] = k` | none |
+| PopIIIMaterial.jl:299 `fill_eos!(NetGas)`, :953 `fill_opac!`, MGOpac.jl:193 `mg_fill!` | `zone_sweep!` (serial NLOITDIAG variant sets ZONE[]=k explicitly) | none |
+| PopIIIMaterial.jl:2349-2350 serial `cpl_zone` loop after the prefetch sweep | ZONE0 restored to the stale z0, but `cpl_zone`/`cpl_g` take k as argument and never read ZONE (grep: no ZONE reads in cpl_*, lr_*, conv_thermo) | none; on a cache miss the value is computed from k, not ZONE |
+| PopIIIMaterial.jl:262 `conv_thermo` (explicit k, `h.thermo(ρ,T,k)`), :2310 `lr_zone` | explicit k | none |
+| PopIIIRun.jl:992 TABAUD4 diagnostic | `ZONE[] = k` | none |
+| TitanMaterials.jl:74/85, StellarMaterial.jl:64-76, StarMaterial.jl:178-190 (Z0Gas/stellar fill loops) | `ZONE[] = k` | none |
+| s4_star.jl:92 (`Lprofile`, test script) | `ZONE[] = 1` for every interface j | low: uses zone 1's composition for all interfaces (fine for the uniform-composition test star) |
+| docs/logs/proto/stage2c/diagB.jl | sets ZONE explicitly, prints both | diagnostic |
+STALE callers found in HEAD: none live. The only stale-ZONE reader (convcoef's τ pre-sweep and serial tail, `ZONE[] = z0` from the last sweep) was in the old MLT path that Stage 2 removed; its vestiges remain unused: `TX.opac_pure` (TitanResidFast.jl:792, PopIIIMaterial.jl:905) and `TX.OPAC_NOCACHE` (TitanResidFast.jl:402, read at PopIIIMaterial.jl:766, never set true now). Production cc7b8dc/prodpkg still has the convcoef bug (not touched here). Residual hazard to keep in mind: `ZONE[]` after any `zone_sweep!` is the last zone of the serial order (or restored z0 by the callers listed above), so a NEW call of a ZONE-dependent material function outside a sweep must set `ZONE[] = k` first.
+
+## Stage 3: bezier merge (25 Nov 2026)
+
+Merge 213c78f = bezier 75305b2 (monotone Bézier formal-solution source; f/g guards and EDD_POSITIVE clamps deleted; docs/POPIII_MULTIGROUP.md §34) onto bd54a03 (Stage 2 + n2_lte fix). A deliberate physics change, gated like Stage 2 against bd54a03 (reference runs re-done, same box/nodes, `git archive` trees, images tree-213c78f[-mg] and tree-bd54a03[-mg]; nodes 13-15, cores 104-127). Logs: docs/logs/proto/stage3/ (`run_stage3.sh` driver, `m.sh` metrics, `*.metrics.txt`, `*.nkcheck.txt`, `*.dterr.txt`, ETOT logs, MG `perf.csv`); runs in .../proto/stage3/. No julia code changed.
+
+States: zie1 gate 3 uses the TDC-relaxed S16 (cklib/zie1/S16_tdc, z19zie1S16_tdc, step 65084), pre and post alike (so no core-overturn transient; the dt ~1e2 s limiter is the envelope front); zie3 S8 (32000); NKCHECK grey on S6_auto1, MG on c5_dA; MG window zie3 fp3a1.
+
+| gate | pre (bd54a03) | post (213c78f) |
+|---|---|---|
+| 1 NKCHECK=2 grey S6_auto1, 2-norm rel (eps x1) | 3.054e-10 | 2.972e-10 |
+| 1 NKCHECK=2 MGROUPS=4 c5_dA | 4.118e-07 | 4.118e-07 (worst row 1.04 vs 8.28: w-near-0 rows) |
+| 3 zie1 S16_tdc, 50 steps (accepted / err rej / Newton failures in window) | 50 / 0 / ~7 | 50 / 0 / ~8 |
+| 3 S16_tdc: dt median, t_sim | 104.5 s, 5.06e3 s | 146.7 s, 5.82e3 s |
+| 3 S16_tdc: F_c/F_tot, P_t/P (max) | 0.836, 1.416e-3 (22 steps only, see below) | 0.836, 1.416e-3 |
+| 3 zie3 S8, 50 steps (acc / err rej / Newton fail) | 50 / 0 / ~4 | 50 / 0 / ~4 |
+| 3 S8: dt median, t_sim | 8.26e3 s, 4.81e5 s | 5.22e5 s, 2.55e7 s (63x) |
+| 3 S8: F_c/F_tot, P_t/P (max) | 0.974, 1.18e-2 | 0.999, 8.8e-2 |
+| 4 ETOTMON imb/thr S16_tdc | 2.89e-3 | 3.19e-3 (+10.6 %, > the 1.05x rule) |
+| 4 ETOTMON imb/thr S8 | 1.18e-3 | 5.64e-4 |
+| 5 zie3 fp3a1 MG, 40 steps: accepted, dt median, t_sim, fail_tr | 39 intervals (40 steps), 9.76e3 s, 3.79e5 s, 1 | 39 intervals (40 steps), 8.75e4 s, 5.30e6 s, 5 |
+| walls (S16 / S8 / MG, s) | 759 / 1148 / 2752 | 758 / 1437 / 2735 |
+
+Findings and flags.
+- Gate 1 (both) equal to pre-merge; grey -3 %, MG identical to 4 digits.
+- Gate 3: all runs complete 50 steps, no step rejections by error, Newton failure counts as before; dt larger in all three windows (S16_tdc 1.4x, S8 63x, MG 9x), the expected Bézier effect (§34.2: 70x and 11x). S8 F_c/F_tot 0.999 and P_t/P 8.8e-2 are 7x the pre-merge value because the 63x larger dt covers 53x more simulated time (the windows are not the same physical interval).
+- Gate 4 S16_tdc: +10.6 % over the pre-merge ledger, outside the 1.05x rule; window covers 15 % more sim time, 100 stages in both, max G 4.92e-3 vs 4.45e-3. S8 improved 2x. Not investigated further.
+- Pre-merge defect seen: bd54a03 with CONVDIAG=1 on S16_tdc stops at step 65103 with `DomainError: sqrt of -1.49e-13` (run s16c, state restored to the last accepted step); 213c78f completes all 50 steps with the same settings. The F_c/F_tot and P_t/P rows of S16_tdc pre-merge are therefore from the first 22 steps (they agree with post to 4 digits). The runs without CONVDIAG (s16) are complete in both; dt/ETOT rows above are from those.
+- Gate 5 with the TitanStack images (tree-*-mg, zie3 fp3a1 MGROUPS=4) did NOT finish for either commit: the first step sits in Julia type inference (`is_derived_type`/`type_more_complex`, then LLVM SLP) for 3.3 h (main thread 100 % cpu, 2 attempts each, killed). The same job on the include path (`run_stage3i.sh`, proto/jlenv) completed for both (rows above; wall 2.7e3 s as in Stage 2). It is independent of the merge (pre-merge image hangs equally); cause not diagnosed; use the include path for gate 5 until the image runtime-compile hang is understood. The initial MGRADSOLVE takes 551 s there.
+- MG window: dt max 5.76e5 s; negative group fields of g2-g4 exist as in §34.2.6 (not examined here).
+
+## Branch cleanup (25 Nov 2026)
+
+- `scripts/proto/cleanup_branches.sh popiii-proto --do`: every local branch fully merged into popiii-proto was tagged `archive/<name>`. The branch and its worktree were then deleted: 53 branches considered, 53 archive tags.
+- Kept: protected branches (iedef, logmass, mgprod, mgsmooth, prodpkg, popiii-combined, popiii-s6, and the multigroup session's live branches bezier, devtools, ruiz, noclamp, mgstart, prodfix, bezier-mgcufl), plus locked worktrees, worktrees with running processes, and worktrees with uncommitted or untracked files (e.g. combined, dynrelax). A few branches reported "not fully merged" by `git branch -d` keep their branch next to the archive tag.
+- Remote branches were not touched.
+- Restore any archived branch with `git branch <name> archive/<name>`.
+
+### Branches NOT merged into popiii-proto (for Tom; nothing was deleted)
+
+```
+2026-11-24 prodfix2 | C12.4: SWDIAG census of c u_g <= 0 per group and zone with the most negative value (diagnostic; the MGCUFL floor stays
+2026-11-24 prodfix | MLT tau gate: convcoef evaluates every chi_k with ZONE[] = k; occupation-probability quotients from ln differences (G2O
+2026-11-24 ruiz | mg_scales! at the start-up step's own Delta t_0: the time term 1/(c rho dt) of the scale uses MGDT0 inside the initial rad
+2026-11-24 bezier-mgcufl | C12.3 (side branch, NOT for merge): delete MGCUFL: c u_g carried as it is, q_g through _qd. MG steady solve fails
+2026-11-24 mgstart | MGROUPS: inert zero-pivot diagnostics (MGC13DIR band/state dump, AD/FD J v columns, _qd underflow counter), docs 33 (C1
+2026-11-24 noclamp | C11: audit of EDD_POSITIVE and MGCUFL (both fire; nothing deleted); SWEVER census, MGCUFL census switches, MGES own def
+2026-11-24 mgsmooth | mgsmooth (diagnostic): van Albada for the source slope (all groups, grey), grey advection ids 3,4,5; docs 30.2
+2026-11-22 roots | roots: closure-ablation diagnostics (ROOTSABL=A,B,C,D: SLEB off, SLIMP off, lagged NLOIT opacity ratio, star light off in
+2026-11-22 mmfront | remap_lagfirst!: map the gas state through ln T (energy-content map gave zones without a temperature at the infall shoc
+2026-11-22 frontband | popiii_m2c: ENVBAND=rc,s,f (static smooth band of finer zones in envlr, default off) and ENVREMAP=1 (one-time rebuild
+2026-11-22 nlelim | NKRYLOV: NLELIM=1 nonlinear elimination of per-zone (T, E_r, x_H+, x_H2) before the global step (experimental, default o
+2026-11-22 logratio | SPECVAR=alr (comparison switch): additive log-ratio unknowns for x_H+, x_H2 relative to atomic H; residual, update and
+2026-11-22 failpat | failpat: diagnostics only (default off, bit-identical): CPLXFLOOR/CPLXFLOORHP/CPLXFLOORH2 species weight floors, FRDMAX
+2026-11-22 precond | NKRYLOV preconditioner: Woodbury low-rank closure coupling (J = J_b + U E P)
+2026-11-21 jaccheck | NKCHECK: exact AD J v (taken before any FD) against band and FD; AD column in the row probe
+2026-11-21 tregion | NKGLOB: complete the trust region with the actual/predicted reduction test (reject + re-solve in a smaller radius; cap-
+2026-11-21 ntrace2 | NWTRACE/NKSCAN diagnostics: per-iterate branch-decision flips (SDDEC=1) and a 1-D residual scan along the largest step 
+2026-11-21 frdiag | diagnostics: NKCHECKJ (NKCHECK only from this jstep), ZFACE (ZEROSTEP F-row faces)
+2026-11-20 run-zeul25 | popiii_m2c: zone abundance store sized max(2000, MGR) (2500-zone runs)
+2026-11-20 rsremap | Restart into the moving mesh: conservative remap onto the Lagrangian first interface; mesh mode stored in the checkpoin
+2026-11-20 linecons | ledger summary printed at end of run
+2026-11-20 ciaaudit | CIA/H2-line opacity audit diagnostics (read-only, opt-in): per-process G2Opacity decomposition, frequency-resolved CIA
+2026-11-20 z2fdiag | ZEROSTEP: zones 13-18 Er/F rows, zone state print, item4 old/new arrays at the start state
+2026-11-20 dtdiag | SDTIE diagnostic: per-zone TIEW, h, f, dtau, chi, F/cE printed with SDSTATE (SDZONES)
+2026-11-20 ctemp | ZDIAG4 opt-in diagnostic: per-zone energy budget + H2 line escape (applied vs thin vs free-fall Sobolev) (default off)
+2026-11-20 jac22 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-20 run-zbase1 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-20 diag495 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-19 perfprobe | Merge remote-tracking branch 'origin/popiii-combined' into perfprobe
+2026-11-18 lagfix | docs: convergence note of the lagged-input removal
+2026-11-18 z128fix | Merge stagecons d2bea37 (peq! :refresh of end-of-step derived arrays) into the z128 run line
+2026-11-17 advgeo | Provisional switch ADVGEO: geometry-consistent interface values in advect!
+2026-11-16 photfluct-38f | Trbdf2: DTSCHEME=sdirk2|be (default trbdf2, bit-identical off): L-stable alternatives under the DTERR controller,
+2026-11-16 ionfs-v2 | docs: ionfs_post.jl usage, alarm, results over z300mm/z300g2/z100mm
+2026-11-16 mm-evolved | docs: z300mm failure diagnosis and the fsz test (t_mm32/33): not recommended
+2026-11-16 g2-sz-test | Merge branch 'g2-material' into g2-sz-test
+2026-11-15 worktree-agent-a0ae5bb178304ed55 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a102c01264220092f | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a188c3cafd02dce75 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a64ed232211a7f2b0 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-aac888e0e76d133fd | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ab7961937d307d4a1 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ab80e8acf277a6463 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-acacdde9ac8de52b0 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ae373cfa566e7b118 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 ionfs-implicit | docs: POPIII_IONFS_IMPLICIT (method, LW normalisation, tests, open issues)
+2026-11-14 g6-globnewton | DTERRP2 opt-in (default off): it detects both orbit signatures but rejecting them does not let the step grow in t
+2026-11-14 g6-grideq | Test branch: merge g6-globnewton cc749a6
+2026-11-14 ionray-fs | POPIII_IONPRECURSOR: IONFS test results (t_ion1, 2040 steps)
+2026-11-14 lagimp-gs | Merge branch 'lagimp' into lagimp-gs
+2026-11-14 gridseg | GRIDSEG: non-finite interface velocities fall back to the gas velocity / rest (and reset the filter state), with a warn
+2026-11-14 analysis-ionizing-precursor | Ionizing-precursor analysis: EUV formal solution, network photo-rate audit, note (t_c128c)
+2026-11-14 radgroups-3g | docs/POPIII_RADGROUPS.md: trial results (t_mg3 vs t_c128c over 9161 yr), Z0Physics LW-band check, what remains
+2026-11-03 main | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a01f0494aa6459ae1 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a1e2978e8c35d31a8 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a2b8d0e565206a671 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a384e97b1fa33acaa | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a39df282c14d0e8be | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a5c3af01183d195df | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a62cb3a7d5489050b | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a851f78b887e7f78e | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a9a71b59ab7e13e7f | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-ad8f13f5155565a4d | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-ae6e6abb954d04790 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-aec56e491469126f3 | Add a 20-minute talk beside the books
+```

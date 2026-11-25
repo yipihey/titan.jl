@@ -7,9 +7,9 @@ set -u
 DATA=/zpool/nvme/data/tabel_scratch/titan_popiii; T=$DATA/subconv/m4; C=$1; START=$2; PINC=$3; shift 3
 PROD=${PROD:-zie1}; SEG=${SEG:-400}; MSTOP=${MSTOP:-34}; NSEGMAX=${NSEGMAX:-40}; WT=${CODE:?set CODE}
 R=$T/$C; mkdir -p $R/ck; log() { echo "$(date '+%F %T') $*" >> $R/procedure.log; }
-[ -f $R/eqeos_he_xe.jls ] || cp $DATA/runs/${PROD:-zie1}/eqeos_he_xe.jls $R/
+[ -f $R/eqeos_he_xe.jls ] || cp $DATA/subconv/runs/${PROD}rp/eqeos_he_xe.jls $R/
 for e in aux tstate.gz; do [ -f $R/ck/m2c_$START.$e ] || cp $DATA/subconv/runs/${PROD}rp/ck/m2c_$START.$e $R/ck/; done
-RUNENV="$(cat $DATA/runs/$PROD/run.env)"
+RUNENV="$(cat $DATA/subconv/prodcfg/$PROD/run.env)"   # frozen copies (never read runs/zie* directly)
 n=$(grep -c "segment done" $R/procedure.log 2>/dev/null); n=${n:-0}; ck=$START; [ "$n" -gt 0 ] && ck=$(grep 'segment done' $R/procedure.log | tail -1 | awk '{print $5}')
 log "lane start: case $C from $ck, code $(git -C $WT rev-parse --short HEAD) (+TitanCore aace2a0), cores $PINC, env: $*"
 cd $WT/julia
