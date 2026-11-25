@@ -115,3 +115,70 @@ What limits dt: not the core. After the overturn the core is quiescent: u_core,m
 Counters (cumulative since S16): Newton failures 17468 -> 17702 (234 in 1750 steps, 13 %); error-control rejections 250 -> 251 (1). ETOTMON (per 10 steps): |sum G| median 2-5e-3, max|G| <= 1.4e-2 of the stage throughput in the first 950 steps (later lines carry no ETOT text: the ledger prints only at Newton-solve counts that are logged; see A_table columns etot_*, NaN = no text).
 
 Checkpoint: `/zpool/nvme/data/tabel_scratch/titan_popiii/cklib/zie1/S16_tdc/m2c_z19zie1S16_tdc.{aux,tstate.gz}` (step 65084, t_sim 2.0e6 s after S16; w carried in aux.tdc; env files run_zie1.env, run.env there; README line appended). Use `CKSRC=cklib/zie1/S16_tdc RESTART=z19zie1S16_tdc` as the TDC gate-3 state: it starts with dt ~100-300 s (envelope front), core relaxed, so gate-3 on it measures the envelope front, not the S16 transient.
+
+## Stage 2d: n2_lte fix and stale-ZONE audit (24 Nov 2026, branch g2fix from 5f88312)
+
+### n2_lte / occupation-probability quotients (fix of Stage 2c B)
+`Z0.occupation = exp(ln_occupation)` underflows to 0 for N_ion > 9.4e24 cm⁻³, so every quotient `w_n/w_1` formed from `exp(ln w)` is 0/0 = NaN. All quotients are now `exp(ln w_n − ln w_m)` (generic in the number type; ForwardDiff Duals pass, derivatives exact):
+- `julia/G2Opacity.jl` `n2_lte` (L117-123): partition sum and `w_2/w_1` from ln differences. Where level 2 is wholly dissolved the result is a correct 0 (exp(−1e3) underflows, no NaN).
+- `means` (slow reference): `pH0` (L64, w_n/w_2), `UHe`/`pHe` (L67-68, He II w_n/w_1; the clamp `max(UHe,1e-300)` is no longer needed, UHe ≥ 1), dissolved-level factor `d` (L87, w(n*)/w_n).
+- `means_fast` (L225-233): `pH[n]` (w_n/w_2) and `pHe[n]` (He II w_n/w_1, normalised by UHe) from ln differences (the `d` of the DIS loop was already a ln difference); `mws.wH/wHe` are still stored (unused).
+- `group_fast` (L359-366): same `pH`, `pHe`. (Its `d` at L371 was already a ln difference.)
+- `julia/z0/opacity.jl` `level_pops` (Z0Physics): `occupation(n)/w1H`, `/w1He` as ln differences (was 0/0 for n_e > 9.4e24). The other `occupation(...)/max(s.wH[n],1e-300)` sites there (L145, L158, L191, L220) already clamp the denominator: no NaN (r → 0 or d → 1 for flushed levels), left unchanged.
+- PopIIIMaterial.jl has no occupation quotient (only calls `G2O.n2_lte`, `nlte_means_fast`); ChemNet.jl HM88 `w_n` is its own code (not changed).
+Test: `julia/tdc_tests/t12_n2lte.jl` (log `docs/logs/proto/stage2d/t12_n2lte.log`, exit code 1 on FAIL): finite on n_e 1e10…1e27 × T 1e4…1e9 × 3 neutral regimes (1155 states, old formula NaN/0 in 264 of them); vs a 300-bit BigFloat evaluation of the old formula ≤ 1e-13 relative (worst 9.9e-14, the generic rounding of exp(−|ln w|) with |ln w| ~ 1e3; the old double formula agrees with the new at ≤ 5.5e-14 where it is finite, so the 1e-14 target is not reachable in double for n_e ≳ 1e23, and is met elsewhere); ForwardDiff vs central FD ≤ 1e-5; means/means_fast/group_fast finite incl. Dual derivatives at n_e up to 1e27.
+
+### Bit-identity (40 steps zie1 from the IC, proto config, `scripts/proto/gate_run.sh`, 8 threads, SNAPEVERY=5; old = 5f88312, new = this change)
+BIT-IDENTICAL: 10 snapshots, 300 fields, 0 differences (`scripts/proto/cmp_snaps.jl`). The IC run has no zone with n_e > 9.4e24, and in its (cold, low-density) zones ln w_n − ln w_1 is ~1e-10 or smaller; the reformulation caused no round-off difference in any stored field (the change is a reformulation: exp(lnw_2−lnw_1) vs exp(lnw_2)/exp(lnw_1) differ by ≤ 5.5e-14 relative where both are finite, and not at all here). Outputs: `/zpool/nvme/data/tabel_scratch/titan_popiii/proto/stage2d/out/{old,new}`.
+
+### State of the diagB core with the fix (S16 restart, 1 step, `docs/logs/proto/stage2d/diagC.jl`, evaluate only)
+Hook = first timestep of the S16 restart (z19zie1S16, scratch copy of this tree with the LRESPTEST hook moved to a DT hook, because the Krylov path never calls `matgen`; the julia/ code compared is this commit's). Output `docs/logs/proto/stage2d/diagC.out`. All 100 zone opacities (outside in, ZONE[] = k) are finite and positive, χ = 0.254 … 0.335 cm² g⁻¹ (electron-scattering/Kramers range, 0.2543 in the core), τ(centre) = 1.267e12, 0 non-finite zones (Stage 2c B: NaN from k = 25 inward). `nlo_base` at (ρ, T) = (31.32, 1.142e8), (7.451, 1.385e8), (22.9, 9.95e7), n_e = 1.4e25, 3.4e24, 1.1e25: finite (23.73/11.02, 228.0/5.59, 23.66/11.20); `n2_lte` = 0 there (H n = 2 completely dissolved at this density: ln(w_2/w_1) < −745, the correct value, not NaN); `nlo_base` NaN scans over ρ (2…31.3 at T 1.142e8) and T (1e6…1.4e8 at ρ 31.32): no NaN. (The state of this restart is the S16 state after the setup, core ρ = 57.7, not the post-step diagB state with ρ_c = 28.)
+
+### Audit: readers of `TX.ZONE[]` (ZONE0 / task-local cell) outside the loop that sets it
+`ZONE[]` is read by `material_gas/opac/source` of NetGas (PopIIIMaterial.jl:110 PrimordialGas, :203 `material_gas0`, :231 `material_source`, :908/:923/:933 `material_opac`/`material_opacg!`), StarMaterial.jl:114/142/169, StellarMaterial.jl:35. Callers of those functions in this tree (HEAD):
+| caller | ZONE set for k? | risk |
+|---|---|---|
+| TitanResidFast.jl:1042 `_matzone!` → material_gas/gasne/source/opac(g) at :1044-1051 | `ZONE[] = k` first | none |
+| TitanResidFast.jl:811 `source_old!` (material_source) | `zone_sweep!` sets ZONE[]=k (task-local on threads) | none |
+| TitanResidFast.jl:1067-1069 `_buoy_zone` (material_lrzone, explicit j) | `ZONE[] = j` | none; leaves ZONE0 = j (stale for later readers, none read it unset) |
+| TitanResidFast.jl:1425 CPL_ZONE sweep | inside `zone_sweep!`, ZONE0 restored after | none (cpl_zone takes k explicitly, does not read ZONE) |
+| TitanResidFast.jl:2465 `closure_lift` material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:1341 `lift`-opacity (chiD) material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:121 `fill_eos!(PrimordialGas)` | `TX.ZONE[] = k` | none |
+| PopIIIMaterial.jl:299 `fill_eos!(NetGas)`, :953 `fill_opac!`, MGOpac.jl:193 `mg_fill!` | `zone_sweep!` (serial NLOITDIAG variant sets ZONE[]=k explicitly) | none |
+| PopIIIMaterial.jl:2349-2350 serial `cpl_zone` loop after the prefetch sweep | ZONE0 restored to the stale z0, but `cpl_zone`/`cpl_g` take k as argument and never read ZONE (grep: no ZONE reads in cpl_*, lr_*, conv_thermo) | none; on a cache miss the value is computed from k, not ZONE |
+| PopIIIMaterial.jl:262 `conv_thermo` (explicit k, `h.thermo(ρ,T,k)`), :2310 `lr_zone` | explicit k | none |
+| PopIIIRun.jl:992 TABAUD4 diagnostic | `ZONE[] = k` | none |
+| TitanMaterials.jl:74/85, StellarMaterial.jl:64-76, StarMaterial.jl:178-190 (Z0Gas/stellar fill loops) | `ZONE[] = k` | none |
+| s4_star.jl:92 (`Lprofile`, test script) | `ZONE[] = 1` for every interface j | low: uses zone 1's composition for all interfaces (fine for the uniform-composition test star) |
+| docs/logs/proto/stage2c/diagB.jl | sets ZONE explicitly, prints both | diagnostic |
+STALE callers found in HEAD: none live. The only stale-ZONE reader (convcoef's τ pre-sweep and serial tail, `ZONE[] = z0` from the last sweep) was in the old MLT path that Stage 2 removed; its vestiges remain unused: `TX.opac_pure` (TitanResidFast.jl:792, PopIIIMaterial.jl:905) and `TX.OPAC_NOCACHE` (TitanResidFast.jl:402, read at PopIIIMaterial.jl:766, never set true now). Production cc7b8dc/prodpkg still has the convcoef bug (not touched here). Residual hazard to keep in mind: `ZONE[]` after any `zone_sweep!` is the last zone of the serial order (or restored z0 by the callers listed above), so a NEW call of a ZONE-dependent material function outside a sweep must set `ZONE[] = k` first.
+
+## Stage 3: bezier merge (25 Nov 2026)
+
+Merge 213c78f = bezier 75305b2 (monotone Bézier formal-solution source; f/g guards and EDD_POSITIVE clamps deleted; docs/POPIII_MULTIGROUP.md §34) onto bd54a03 (Stage 2 + n2_lte fix). A deliberate physics change, gated like Stage 2 against bd54a03 (reference runs re-done, same box/nodes, `git archive` trees, images tree-213c78f[-mg] and tree-bd54a03[-mg]; nodes 13-15, cores 104-127). Logs: docs/logs/proto/stage3/ (`run_stage3.sh` driver, `m.sh` metrics, `*.metrics.txt`, `*.nkcheck.txt`, `*.dterr.txt`, ETOT logs, MG `perf.csv`); runs in .../proto/stage3/. No julia code changed.
+
+States: zie1 gate 3 uses the TDC-relaxed S16 (cklib/zie1/S16_tdc, z19zie1S16_tdc, step 65084), pre and post alike (so no core-overturn transient; the dt ~1e2 s limiter is the envelope front); zie3 S8 (32000); NKCHECK grey on S6_auto1, MG on c5_dA; MG window zie3 fp3a1.
+
+| gate | pre (bd54a03) | post (213c78f) |
+|---|---|---|
+| 1 NKCHECK=2 grey S6_auto1, 2-norm rel (eps x1) | 3.054e-10 | 2.972e-10 |
+| 1 NKCHECK=2 MGROUPS=4 c5_dA | 4.118e-07 | 4.118e-07 (worst row 1.04 vs 8.28: w-near-0 rows) |
+| 3 zie1 S16_tdc, 50 steps (accepted / err rej / Newton failures in window) | 50 / 0 / ~7 | 50 / 0 / ~8 |
+| 3 S16_tdc: dt median, t_sim | 104.5 s, 5.06e3 s | 146.7 s, 5.82e3 s |
+| 3 S16_tdc: F_c/F_tot, P_t/P (max) | 0.836, 1.416e-3 (22 steps only, see below) | 0.836, 1.416e-3 |
+| 3 zie3 S8, 50 steps (acc / err rej / Newton fail) | 50 / 0 / ~4 | 50 / 0 / ~4 |
+| 3 S8: dt median, t_sim | 8.26e3 s, 4.81e5 s | 5.22e5 s, 2.55e7 s (63x) |
+| 3 S8: F_c/F_tot, P_t/P (max) | 0.974, 1.18e-2 | 0.999, 8.8e-2 |
+| 4 ETOTMON imb/thr S16_tdc | 2.89e-3 | 3.19e-3 (+10.6 %, > the 1.05x rule) |
+| 4 ETOTMON imb/thr S8 | 1.18e-3 | 5.64e-4 |
+| 5 zie3 fp3a1 MG, 40 steps: accepted, dt median, t_sim, fail_tr | 39 intervals (40 steps), 9.76e3 s, 3.79e5 s, 1 | 39 intervals (40 steps), 8.75e4 s, 5.30e6 s, 5 |
+| walls (S16 / S8 / MG, s) | 759 / 1148 / 2752 | 758 / 1437 / 2735 |
+
+Findings and flags.
+- Gate 1 (both) equal to pre-merge; grey -3 %, MG identical to 4 digits.
+- Gate 3: all runs complete 50 steps, no step rejections by error, Newton failure counts as before; dt larger in all three windows (S16_tdc 1.4x, S8 63x, MG 9x), the expected Bézier effect (§34.2: 70x and 11x). S8 F_c/F_tot 0.999 and P_t/P 8.8e-2 are 7x the pre-merge value because the 63x larger dt covers 53x more simulated time (the windows are not the same physical interval).
+- Gate 4 S16_tdc: +10.6 % over the pre-merge ledger, outside the 1.05x rule; window covers 15 % more sim time, 100 stages in both, max G 4.92e-3 vs 4.45e-3. S8 improved 2x. Not investigated further.
+- Pre-merge defect seen: bd54a03 with CONVDIAG=1 on S16_tdc stops at step 65103 with `DomainError: sqrt of -1.49e-13` (run s16c, state restored to the last accepted step); 213c78f completes all 50 steps with the same settings. The F_c/F_tot and P_t/P rows of S16_tdc pre-merge are therefore from the first 22 steps (they agree with post to 4 digits). The runs without CONVDIAG (s16) are complete in both; dt/ETOT rows above are from those.
+- Gate 5 with the TitanStack images (tree-*-mg, zie3 fp3a1 MGROUPS=4) did NOT finish for either commit: the first step sits in Julia type inference (`is_derived_type`/`type_more_complex`, then LLVM SLP) for 3.3 h (main thread 100 % cpu, 2 attempts each, killed). The same job on the include path (`run_stage3i.sh`, proto/jlenv) completed for both (rows above; wall 2.7e3 s as in Stage 2). It is independent of the merge (pre-merge image hangs equally); cause not diagnosed; use the include path for gate 5 until the image runtime-compile hang is understood. The initial MGRADSOLVE takes 551 s there.
+- MG window: dt max 5.76e5 s; negative group fields of g2-g4 exist as in §34.2.6 (not examined here).

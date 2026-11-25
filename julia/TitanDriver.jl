@@ -192,6 +192,8 @@ dt DT name=sides ...` with the sides of zones ks of every switch that was evalua
 const SWON = Ref(get(ENV, "SWDIAG", "0") == "1")
 const SWNAMES = String[]; const SWMAX = 1000
 const SWCUR = SWON[] ? zeros(Int8, SWMAX, TF.MGR) : zeros(Int8, 0, 0)
+"SWDIAG: cumulative number of evaluations (every attempt, every Newton iterate, J·v sweeps) at which the condition of switch id was TRUE at zone k, printed by `swever_report` at exit"
+const SWEVER = SWON[] ? zeros(Int32, SWMAX, TF.MGR) : zeros(Int32, 0, 0)
 const SWGRP = Ref(0)
 function swreg(name::AbstractString)
     push!(SWNAMES, String(name)); length(SWNAMES) <= SWMAX || error("swreg: too many switches")
@@ -200,9 +202,17 @@ end
 "ids of a switch registered for the grey solution and each of 6 groups (index group + 1)"
 swreg_grp(name::AbstractString) = [swreg(string(name, "@g", g)) for g in 0:6]
 @inline function sw(id::Int, k::Int, c::Bool)
-    SWON[] && (@inbounds SWCUR[id, k] = c ? Int8(1) : Int8(2))
+    SWON[] && (@inbounds SWCUR[id, k] = c ? Int8(1) : Int8(2); c && (@inbounds SWEVER[id, k] += Int32(1)))
     c
 end
+"SWDIAG: one line `SWE name zone:count ...` per switch that was ever true (cumulative over the whole run); registered with atexit when SWDIAG=1"
+function swever_report()
+    for id in 1:length(SWNAMES)
+        nz = findall(!=(0), view(SWEVER, id, :)); isempty(nz) && continue
+        println("SWE ", SWNAMES[id], " total ", sum(Int, view(SWEVER, id, :)), " zones ", join(("$k:$(SWEVER[id, k])" for k in nz), ' '))
+    end
+end
+SWON[] && atexit(swever_report)
 "sw for a switch registered per group (ids from `swreg_grp`), group SWGRP[]"
 @inline swg(ids::Vector{Int}, k::Int, c::Bool) = sw(ids[SWGRP[] + 1], k, c)
 const SWDEC = Dict{Tuple{Symbol,Int},Int}()

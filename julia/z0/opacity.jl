@@ -63,9 +63,9 @@ function level_pops(T, s)
     hasproperty(s, :pH) && return s.pH, s.pHe
     kT = kB * T
     Nion = s.nHp + s.nHe1 + s.nHe2; Nneu = s.nH0 + s.nHe0
-    w1H = occupation(1, 1, Nion, Nneu); w1He = occupation(1, 2, Nion, Nneu)
-    pH  = [s.nH0  * n^2 * exp(-χH  * (1 - 1 / n^2) / kT) * occupation(n, 1, Nion, Nneu) / w1H  for n in 1:NLEV_H]
-    pHe = [s.nHe1 * n^2 * exp(-χHe2 * (1 - 1 / n^2) / kT) * occupation(n, 2, Nion, Nneu) / w1He for n in 1:NLEV_HE2]
+    lw1H = ln_occupation(1, 1, Nion, Nneu); lw1He = ln_occupation(1, 2, Nion, Nneu)     # (ratios w_n/w_1 from ln differences: w_1 underflows at n_e ≳ 9e24)
+    pH  = [s.nH0  * n^2 * exp(-χH  * (1 - 1 / n^2) / kT + (ln_occupation(n, 1, Nion, Nneu) - lw1H))  for n in 1:NLEV_H]
+    pHe = [s.nHe1 * n^2 * exp(-χHe2 * (1 - 1 / n^2) / kT + (ln_occupation(n, 2, Nion, Nneu) - lw1He)) for n in 1:NLEV_HE2]
     return pH, pHe
 end
 

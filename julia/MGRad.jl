@@ -41,7 +41,7 @@ linear, and the column of E_g in its own rows is s ∂R/∂E_g, the size of the 
 scale (the former constant MGES = MGCUFL/c = 3.3e-71, then 1e-150 E_r for ln E_g) left the diagonal at 1e-49 of the row's largest entry (docs §22.3, §23). `MGES` remains only as the value of s where the
 balance is undefined (no emission or no absorption in the group: s ≤ 0 or not finite), which is where the choice of s is immaterial by the bijection.
 """
-const MGES = MGCUFL / 2.99792458e10
+const MGES = 3.3356409519815203e-71               # a SCALE (unit of E_g where no balance exists: any s > 0 gives the same solution), not a floor; its value is that of the former 1e-60/c, independent of MGCUFL since docs §33
 const MGSTEADY = Ref(false)                     # true only inside `mg_radsolve!` (popiii_m2c): the group rows without their time derivatives (docs §26)
 const MGSC = Ref(Vector{Vector{Float64}}())     # per-zone scale s_g,k of each group's unknown (see above)
 const MGTCMB = Ref(0.0)

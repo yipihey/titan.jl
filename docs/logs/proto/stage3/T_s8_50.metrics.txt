@@ -1,0 +1,30 @@
+T_s8_50.ended_maxsteps 1
+T_s8_50.steps 50
+T_s8_50.newton_fail_rej 0
+T_s8_50.err_rej 0
+T_s8_50.etot.imb_over_thr 0.0005636811399546914
+T_s8_50.etot.max_G 0.001728791382
+T_s8_50.etot.median_G 0.00069682520308
+T_s8_50.etot.stages 100
+T_s8_50.etot.steps 50
+T_s8_50.snaps 10
+T_s8_50.step_first 32005
+T_s8_50.step_last 32050
+T_s8_50.t_sim_s 25543599.2
+T_s8_50.dt_min 71329.66836
+T_s8_50.dt_median 521748.7559
+T_s8_50.dt_last 1489412.324
+ERROR: LoadError: FieldError: type NamedTuple has no field `cd`, available fields: `step`, `t`, `dt`, `a`, `b`, `r`, `u`, `m`, `ρ`, `T`, `e`, `pg`, `er`, `fr`, `chi`, `kp`, `fedd`, `qf`, `eq`, `Λext`, `spn`, `Y`, `gasq`, `hotY`, `Lnuc`, `Llines`, `nchemfb`, `kph`, `Teff`, `hd`
+Stacktrace:
+ [1] getproperty(x::@NamedTuple{step::Int64, t::Float64, dt::Float64, a::Int64, b::Int64, r::Vector{Float64}, u::Vector{Float64}, m::Vector{Float64}, ρ::Vector{Float64}, T::Vector{Float64}, e::Vector{Float64}, pg::Vector{Float64}, er::Vector{Float64}, fr::Vector{Float64}, chi::Vector{Float64}, kp::Vector{Float64}, fedd::Vector{Float64}, qf::Vector{Float64}, eq::Vector{Bool}, Λext::Vector{Float64}, spn::Vector{Symbol}, Y::Matrix{Float64}, gasq::Vector{Float64}, hotY::Matrix{Float64}, Lnuc::Float64, Llines::Float64, nchemfb::Int64, kph::Int64, Teff::Float64, hd::@NamedTuple{Dp::Vector{Float64}, HD::Vector{Float64}, Λ::Vector{Float64}}}, f::Symbol)
+   @ Base ./Base_compiler.jl:54
+ [2] top-level scope
+   @ ~/Projects/titan.jl/.claude/worktrees/g2fix/scripts/proto/pilot_snap.jl:23
+ [3] include(mod::Module, _path::String)
+   @ Base ./Base.jl:306
+ [4] exec_options(opts::Base.JLOptions)
+   @ Base ./client.jl:317
+ [5] _start()
+   @ Base ./client.jl:550
+in expression starting at /home/tabel/Projects/titan.jl/.claude/worktrees/g2fix/scripts/proto/pilot_snap.jl:22
+T_s8_50.dterr_lines 2
