@@ -71,7 +71,7 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
 
 1. **NKCHECK=2** (AD vs FD J·v), grey **and** `MGROUPS=4`, on the fixed state set.
    - The set includes the zie1 ionisation-front checkpoint (front zones 44–47).
-   - References: grey 1.5e-10 (cc7b8dc zie1: 1.64e-10); MG 2.306e-7 (mgprod 063452c).
+   - References: grey 3.03e-10, MG 4.11e-7 (popiii-proto 5bf25fe, after TDC + bezier + ruiz; earlier: grey 1.5e-10 at cc7b8dc, MG 2.306e-7 at mgprod 063452c).
    - FAIL if either worsens.
 2. **Bit-identity with `MGROUPS` unset** against the previous gated commit: step lines plus decompressed tstate.
    - Exception: a deliberate physics change (e.g. Stage 2: TDC as the convection path). It is gated by gates 1, 3, 4 and 5 against the previous metrics (gate 5: steps accepted and median dt vs Stage 1, because TDC changes the energy row MG also uses) and recorded as a new reference.

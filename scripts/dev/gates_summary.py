@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gates_summary.py <tested-out> <ref-out|-> <gates e.g. 1,2,3,4,5>  : the summary table of scripts/dev/gates.sh.
 Evaluates the five default merge gates of docs/POPIII_PROTO_GATE.md from the run directories (job label <name>_<steps>):
-  1 NKCHECK=2 (AD vs FD J.v, 2-norm) grey and MGROUPS=4, zie1 S6_auto1 : worse than the documented value by > 15 % FAILS (grey 1.5e-10, MG 2.306e-7)
+  1 NKCHECK=2 (AD vs FD J.v, 2-norm) grey and MGROUPS=4, zie1 S6_auto1 : worse than the documented value by > 15 % FAILS (grey 3.03e-10, MG 4.11e-7 at 5bf25fe)
   2 bit-identity MGROUPS unset vs the reference commit: step lines (cmp.sh's filter) + decompressed tstate of the 40-step IC run
   3 late restarts zie1 S16, zie3 S8, 50 steps: completes, 50 steps, step lines + tstate identical to the reference commit's run
   4 ETOTMON ledger |sum imb|/sum thr over the same 50-step windows: must not exceed the reference commit's (+5 % noise margin)
@@ -10,7 +10,7 @@ Exit status 1 if any row FAILs. The step-line filter and the tstate comparison a
 import sys, os, re, csv, gzip, statistics as S
 
 T, R, GATES = sys.argv[1], sys.argv[2], set(sys.argv[3].split(","))
-NK_GREY, NK_MG, NK_SLACK = 1.5e-10, 2.306e-7, 1.15
+NK_GREY, NK_MG, NK_SLACK = 3.03e-10, 4.11e-7, 1.15   # references of popiii-proto 5bf25fe (ruiz 55737bc gate); TDC w rows near w=0 dominate the 2-norm
 MG_DT_REF, MG_DT_SLACK = 9e3, 0.8
 STEPRE = re.compile(r"^ +[0-9]+ +[0-9.]+ +[0-9.e+]+ |^DTERR|^ *divergence")
 

@@ -3,7 +3,7 @@
 # The five default merge gates of docs/POPIII_PROTO_GATE.md for <worktree>, against the reference commit (default: the first parent of the
 # tree's HEAD = the previous gated commit on popiii-proto). Extends scripts/proto/gate_run.sh (the runner) and the P5 harness (prod_env/cmp.sh,
 # metrics.py); needs scripts/dev/mkimage.sh (TitanStack image per commit) and the checkpoint library $DATA/cklib (README there).
-#   gate 1  NKCHECK=2 grey and MGROUPS=4, zie1 S6_auto1 (5 steps)        refs 1.5e-10 / 2.306e-7 (doc constants)
+#   gate 1  NKCHECK=2 grey and MGROUPS=4, zie1 S6_auto1 (5 steps)        refs 3.03e-10 / 4.11e-7 (popiii-proto 5bf25fe)
 #   gate 2  bit-identity IC 40 steps, MGROUPS off, vs reference commit    (step lines + decompressed tstate)
 #   gate 3  late restarts zie1 S16 and zie3 S8, 50 steps                  (completes; identical to the reference commit's run)
 #   gate 4  ETOTMON ledger over those two 50-step windows                 (no worse than the reference commit)
