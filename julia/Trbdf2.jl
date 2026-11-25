@@ -152,6 +152,7 @@ in units of its own largest Jacobian entry, i.e. as the smallest correction of i
 which is the unit of the convergence measure `dmax`; no floor, no weight. `TRTOL` = 1: the convergence needs this ≤ CONV (the largest residual of a converged state in the 300-step zie1 grey window is 1.35e-3 = CONV/7, docs §23.3). `TRSTATS`: Newton convergences refused by it.
 """
 const TRUERES = Ref((0.0, 0, 0.0)); const TRLAST = Ref(0.0); const TRTOL = 1.0; const TRSTATS = Dict(:rejected => 0, :worst => 0.0)
+const NEWTONERR = Ref("")      # the exception that ended the last `newton0!` (empty if none): reported by the callers of a failed solve
 const JB_REUSE = Ref(get(ENV, "NKREUSEJB", "1") != "0")
 const LAST_KRYLOV_SOLVE = Ref((false, 0, 0.0))
 function _newton_linear!(reuse::Bool)
@@ -170,7 +171,7 @@ function _newton_linear!(reuse::Bool)
     TD.newton_linear!()
 end
 function newton0!()
-    s!(:iter, 1); dm = Float64[]; LAST_KRYLOV_SOLVE[] = (false, 0, 0.0)
+    NEWTONERR[] = ""; s!(:iter, 1); dm = Float64[]; LAST_KRYLOV_SOLVE[] = (false, 0, 0.0)
     try
         while true
             ls = LAST_KRYLOV_SOLVE[]
@@ -203,6 +204,7 @@ function newton0!()
     catch e
         e isa InterruptException && rethrow()
         NWTRACE[] === nothing || println(NWTRACE[], "NWT exception ", first(sprint(showerror, e, catch_backtrace()), 700))
+        NEWTONERR[] = first(sprint(showerror, e), 300)
         s!(:lboos, 0); newton_quality!(dm); return false
     end
     newton_quality!(dm)

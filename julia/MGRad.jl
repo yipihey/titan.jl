@@ -42,7 +42,7 @@ scale (the former constant MGES = MGCUFL/c = 3.3e-71, then 1e-150 E_r for ln E_g
 balance is undefined (no emission or no absorption in the group: s ≤ 0 or not finite), which is where the choice of s is immaterial by the bijection.
 """
 const MGES = MGCUFL / 2.99792458e10
-const MGSTEADY = Ref(false)                     # true only inside `mg_radsolve!` (popiii_m2c): the group rows without their time derivatives (docs §26)
+const MGDT0 = Ref(0.0)                          # > 0 only inside `mg_radsolve!` (popiii_m2c): the Δt_0 of the one implicit-Euler radiation step that makes the initial group state (docs §32)
 const MGSC = Ref(Vector{Vector{Float64}}())     # per-zone scale s_g,k of each group's unknown (see above)
 const MGTCMB = Ref(0.0)
 vvec(n, m) = [zeros(m) for _ in 1:n]
@@ -606,7 +606,7 @@ function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie) wher
     X(i, k) = x[(kb(k) - 1) * neqn + i]
     ern, frn, rn, dn, dvoln, u, r, rmu, d, dvol, dmdt, urel = W.ern, W.frn, W.rn, W.dn, W.dvoln, W.u, W.r, W.rmu, W.d, W.dvol, W.dmdt, W.urel
     G = MGN[]
-    dts = MGSTEADY[] ? Inf : dt                     # the group rows' own time derivatives (E_g, the flux inertia, the grid term of the tie): 0 in the steady solve of the initial state (`MGSTEADY`)
+    dts = MGDT0[] > 0 ? MGDT0[] : dt                # the Δt of the group rows' own time derivatives (E_g, the flux inertia, the grid term of the tie): Δt_0 in the initial radiation step (`MGDT0`)
     # grey rows → sums
     # (identities, boundary and ghost rows included: E_r, F_r are the sums of the group unknowns, see `mg_esum!`; their grey ghost rows E_r(k±1) − E_r(k), … would read the sums too, leave the ghost
     #  unknowns of E_r, F_r in no row, and the band matrix singular)
