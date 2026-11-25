@@ -604,18 +604,9 @@ branch (lribc = 2): the return sweep `do 9 kp = ngre, ngrs, -1` uses the stale o
 instead of kp. Off by default (faithful translation). Not used by SUBC/SUPC, which are spherical.
 """
 const FIX_EDDFAC_PLANAR = Ref(false)
-"""
-`EDD_POSITIVE[]` (spherical formal solution): keep the linear-in-τ source reconstruction and the ray intensities
-non-negative (the former f = 1/3 and g = 1/2 guards for a vanishing mean intensity are deleted: a non-finite quotient is a non-finite iterate, rejected by the Newton iteration, docs 34.1). Without it a steep source-function jump made
-intensities negative, f = K/J came out 0 in a run of zones above the accretion shock, and the radiation field there
-broke up zone by zone (run K1 stopped at 9.5e7 s). On whenever a tabulated material is installed
-(`TitanDriver.EDD_MATERIAL_SOURCE`, default :auto), or set true/false explicitly; off for TITAN's built-in physics (bit-reproducible benchmarks).
-"""
-const EDD_POSITIVE = Ref{Any}(:auto)        # :auto (follow EDD_MATERIAL_SOURCE), true or false
-edpos() = EDD_POSITIVE[] === :auto ? TD.EDD_MATERIAL_SOURCE[] : EDD_POSITIVE[]::Bool
 # SWDIAG census ids of the formal solution, per group (TitanDriver.swg, group TD.SWGRP[]; 0 = grey); side 1 = condition true
-const SW_CSLIM = TD.swreg_grp("cl_srcslope_limiter_prod>=0"); const SW_CSDEN = TD.swreg_grp("cl_srcslope_den_sm>=0"); const SW_CSCAT = TD.swreg_grp("cl_source_scat_branch")
-const SW_CCLS = TD.swreg_grp("cl_clamp_source"); const SW_CCLI = TD.swreg_grp("cl_clamp_ray_in"); const SW_CCLO = TD.swreg_grp("cl_clamp_ray_out")
+const SW_BZY0 = TD.swreg_grp("bz_node_slope_zero"); const SW_BZLIM = TD.swreg_grp("bz_ctrl_limited"); const SW_CSCAT = TD.swreg_grp("cl_source_scat_branch")
+const SW_RNI = TD.swreg_grp("ray_total<0_in"); const SW_RNO = TD.swreg_grp("ray_total<0_out")      # (counted, never clamped)
 const SW_CFLO = TD.swreg_grp("cl_f<0_clamped"); const SW_CFHI = TD.swreg_grp("cl_f>1_clamped")
 const SW_CHFIN = TD.swreg_grp("cl_h_nonfinite"); const SW_CHCL = TD.swreg_grp("cl_h_clamped")
 const SW_CGLO = TD.swreg_grp("cl_g<0.5_clamped"); const SW_CGHI = TD.swreg_grp("cl_g>1_clamped")
@@ -712,13 +703,76 @@ outgoing half moment H⁺_k = ½∫₀¹ I μ dμ of the outward sweep (the ligh
 """
 
 """
-(1 - (1 + d) e^-d)/d without the cancellation of the direct form: in the thin outer zones (d ~ 1e-6..1e-3 on the tangent rays) 1 - (1 + d)e^-d ~ d^2/2 is
-a difference of two numbers of order one, and the quotient carried a relative round-off of 1e-16/d^2 (up to 1e-6 and more in f, h and g of the outer
-zones, the noise floor of the finite-difference J v). Series for d < 0.05 (terms to d^8, relative truncation < 1e-15).
+Monotone quadratic Bezier source for the formal solution (de la Cruz Rodriguez & Piskunov 2013, ApJ 764, 33, "DELO-Bezier", arXiv:1212.2737; equation numbers are the paper's).
+The nodes are the zone-centre source values S_k = sf[k] at the abscissae tau_c(k) of the zone centres, so the node spacing is h_k = (dtau_k + dtau_{k+1})/2. On the interval (k, k+1) the source is
+  S(u) = (1-u)^2 S_k + u^2 S_{k+1} + 2u(1-u) C_k                                                     (Eq. 7)
+with C_k = (C0_k + C1_k)/2 (Eq. 10), C0_k = S_k + h_k/2 y'_k (Eq. 8), C1_k = S_{k+1} - h_k/2 y'_{k+1} (Eq. 9). The node derivative is the weighted harmonic mean (Fritsch & Butland 1984)
+  y'_k = d_- d_+ / (alpha d_+ + (1-alpha) d_-) if d_- d_+ > 0, else 0,  alpha = (1 + h_k/(h_k + h_{k-1}))/3,  d_+ = (S_{k+1}-S_k)/h_k,  d_- = (S_k-S_{k-1})/h_{k-1}   (Eqs. 11-14)
+(written as d_- d_+/(alpha d_+ + (1-alpha) d_-) = d_- * [d_+/(alpha d_+ + (1-alpha) d_-)], the bracket in `_qd`, so that nothing underflows for the tiny sources of the empty groups). At the end nodes only one
+control point exists: the first interval uses C1 only and the last C0 only (paper, Sec. 4.1: "for the top point only one approximation for the control point is available"), and the half zones outside the
+outermost nodes carry the end node value (y' = 0 there: no two-sided estimate, the paper's rule for Eq. 14). "Rare cases of minor overshooting are suppressed by forcing min(S_k,S_{k+1}) <= C_k <= max(S_k,S_{k+1})"
+(paper, Sec. 6, text after Eq. 31); that limit is a switch, census `bz_ctrl_limited`. S then stays between its neighbouring node values, hence non-negative where they are.
+The zone interface between k and k+1 lies at u = dtau_k/(dtau_k + dtau_{k+1}); the half-zone layers of the ray sweeps are the sub-segments of the interval Beziers on either side of the nodes (de Casteljau:
+[0,t] has control (1-t)S_k + t C_k, [t,1] has (1-t)C_k + t S_{k+1}), each again a quadratic Bezier with its own control point `cl[l]`. Layer l = 2(k-a)+1 is the inner half of zone k, l+1 the outer half.
 """
-@inline function omde_over(d)
-    d < 0.05 && return d * (0.5 + d * (-1 / 3 + d * (1 / 8 + d * (-1 / 30 + d * (1 / 144 + d * (-1 / 840 + d / 5760))))))
-    (1.0 - (1.0 + d) * exp(-d)) / d
+const BZA = (0.0, 1 / 3, -1 / 12, 1 / 60, -1 / 360, 1 / 2520, -1 / 20160, 1 / 181440, -1 / 1814400, 1 / 19958400, -1 / 239500800, 1 / 3113510400, -1 / 43589145600, 1 / 653837184000, -1 / 10461394944000, 1 / 177843714048000)
+const BZB = (0.0, 1 / 3, -1 / 4, 1 / 10, -1 / 36, 1 / 168, -1 / 960, 1 / 6480, -1 / 50400, 1 / 443520, -1 / 4354560, 1 / 47174400, -1 / 558835200, 1 / 7185024000, -1 / 99632332800, 1 / 1482030950400)
+const BZG = (0.0, 1 / 3, -1 / 6, 1 / 20, -1 / 90, 1 / 504, -1 / 3360, 1 / 25920, -1 / 226800, 1 / 2217600, -1 / 23950080, 1 / 283046400, -1 / 3632428800, 1 / 50295168000, -1 / 747242496000, 1 / 11856247603200)
+"""
+Integration coefficients of the quadratic Bezier source over a layer of optical depth d, along a ray, the paper's Eq. 19 coefficients (alpha, beta, gamma; the page after Eq. 19):
+I_exit = I_entry e^-d + alpha S_exit + beta S_entry + gamma C, with alpha = (2 + d^2 - 2d - 2e^-d)/d^2, beta = (2 - (2 + 2d + d^2) e^-d)/d^2, gamma = (2d - 4 + (2d + 4) e^-d)/d^2
+(alpha + beta + gamma = 1 - e^-d). For d < 1/2 the Taylor series of Appendix B (the first three terms are the paper's, to d^15 here; truncation < 1e-18) replaces the closed forms, which cancel to d^3/3 of O(1) terms.
+Returns (e^-d, alpha, beta, gamma).
+"""
+@inline function _bzcoef(d)
+    ex = exp(-d)
+    d < 0.5 && return (ex, evalpoly(d, BZA), evalpoly(d, BZB), evalpoly(d, BZG))
+    d2 = d * d
+    (ex, (2 + d2 - 2d - 2ex) / d2, (2 - (2 + 2d + d2) * ex) / d2, (2d - 4 + (2d + 4) * ex) / d2)
+end
+@inline _bzv(x) = ForwardDiff.value(x)
+"Node derivative y'_k (Eqs. 11-14), a < k < b."
+@inline function _bzyp(sf, dtau, k)
+    hm = 0.5 * (dtau[k-1] + dtau[k]); hp = 0.5 * (dtau[k] + dtau[k+1])
+    dm = (sf[k] - sf[k-1]) / hm; dp = (sf[k+1] - sf[k]) / hp                       # (13), (12)
+    ((_bzv(dm) > 0 && _bzv(dp) > 0) || (_bzv(dm) < 0 && _bzv(dp) < 0)) || return zero(dm)
+    al = (1 + hp / (hp + hm)) / 3                                                   # (11)
+    dm * _qd(dp, al * dp + (1 - al) * dm)                                           # (14)
+end
+"The layer sources (sl, cl, sr per half-zone layer, see `_bzcoef` docs above) from the zone-centre sources sf and optical depths dtau of zones a:b."
+function bezier_layers!(sl, sr, cl, sf, dtau, a, b)
+    swon = TD.SWON[]
+    if swon
+        @inbounds for k in a+1:b-1
+            hm = 0.5 * (dtau[k-1] + dtau[k]); hp = 0.5 * (dtau[k] + dtau[k+1])
+            dm = (sf[k] - sf[k-1]) / hm; dp = (sf[k+1] - sf[k]) / hp
+            TD.swg(SW_BZY0, k, !((_bzv(dm) > 0 && _bzv(dp) > 0) || (_bzv(dm) < 0 && _bzv(dp) < 0)))
+        end
+    end
+    @inbounds for i in a:b-1
+        hi = 0.5 * (dtau[i] + dtau[i+1]); Si = sf[i]; Sj = sf[i+1]
+        c = if i > a && i + 1 < b
+            0.5 * ((Si + 0.5 * hi * _bzyp(sf, dtau, i)) + (Sj - 0.5 * hi * _bzyp(sf, dtau, i + 1)))      # (8), (9), (10)
+        elseif i > a
+            Si + 0.5 * hi * _bzyp(sf, dtau, i)                                                           # C0 only
+        elseif i + 1 < b
+            Sj - 0.5 * hi * _bzyp(sf, dtau, i + 1)                                                       # C1 only
+        else
+            0.5 * (Si + Sj)
+        end
+        lo, up = _bzv(Si) <= _bzv(Sj) ? (Si, Sj) : (Sj, Si)
+        swon && TD.swg(SW_BZLIM, i, _bzv(c) < _bzv(lo) || _bzv(c) > _bzv(up))
+        c = _bzv(c) < _bzv(lo) ? lo : (_bzv(c) > _bzv(up) ? up : c)
+        t = dtau[i] / (dtau[i] + dtau[i+1]); u = 1 - t
+        Bt = u * u * Si + 2 * t * u * c + t * t * Sj; Q = u * Si + t * c; R = u * c + t * Sj
+        li = 2 * (i - a) + 1
+        sl[li+1] = Si; cl[li+1] = Q; sr[li+1] = Bt
+        sl[li+2] = Bt; cl[li+2] = R; sr[li+2] = Sj
+    end
+    lmax = 2 * (b - a + 1) + 1
+    sl[1] = sf[a]; cl[1] = sf[a]; sr[1] = sf[a]
+    sl[lmax-1] = sf[b]; cl[lmax-1] = sf[b]; sr[lmax-1] = sf[b]
+    nothing
 end
 const HPON = Ref(false); const HPLUS = Float64[]
 "Eddington factors f = K/J and boundary factors g from a formal solution (eddfac.f)."
@@ -742,12 +796,11 @@ function eddfac!()
                       ((chifn[k] * dn[k] - csige * xnen[k]) * plfn[k] + csige * xnen[k] * ern[k] * cc / (4.0 * cpi)) /
                           (chifn[k] * dn[k]);
                   dtau[k] = chifn[k] * dn[k] * (rn[k+1] - rn[k]))
-    function slopes!(withasf)
+    function slopes!(withasf)      # (planar mu = 0 only: TITAN's own harmonic slope, kept for the Fortran-parity planar benchmarks; the spherical solution uses `bezier_layers!`)
         @inbounds for k in a:b-1; dsf[k] = sf[k] - sf[k+1]; end
         @inbounds for k in a+1:b-1
             dxm = 0.5 * (dtau[k-1] + dtau[k]); dxp = 0.5 * (dtau[k] + dtau[k+1])
             sm = dxm * dsf[k] + dxp * dsf[k-1]; prod = dsf[k-1] * dsf[k]
-            TD.SWON[] && (TD.swg(SW_CSLIM, k, prod >= 0); TD.swg(SW_CSDEN, k, sm >= 0))
             denom = cvmgm(sm - eps, sm + eps, sm)
             bsf[k] = cvmgp(2.0 * prod / denom, 0.0, prod)
             withasf && (asf[k] = sf[k] - 0.5 * dtau[k] * bsf[k])
@@ -819,19 +872,14 @@ function eddfac!()
     for k in b:-1:a; source!(k); end
     # VEF_BG (TitanDriver.VEF_BG): the formal solution of the excess I − I_b over the isotropic background I_b = ximr: source S − I_b,
     # nothing incoming; the positivity clamps act on the total, I_x ≥ −I_b
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? gf(:ximr) : 0.0; ep = edpos(); lo = bg ? -Ib : 0.0
+    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? gf(:ximr) : 0.0; lo = bg ? -Ib : 0.0
     bg && (@inbounds for k in a:b; sf[k] -= Ib; end)
     function sweep2!()
-        slopes!(false)
+        length(BZC) < length(sl) && resize!(BZC, length(sl)); cl = BZC
+        bezier_layers!(sl, sr, cl, sf, dtau, a, b)
         @inbounds for k in a:b
             l = 2 * (k - a) + 1
             rp[l] = rn[k]; rp[l+1] = 0.5 * (rn[k] + rn[k+1])
-            sl[l] = sf[k] + 0.5 * dtau[k] * bsf[k]; sr[l] = sf[k]
-            sl[l+1] = sf[k]; sr[l+1] = sf[k] - 0.5 * dtau[k] * bsf[k]
-            if ep     # a source function reconstructed linearly in τ must not go negative
-                TD.SWON[] && TD.swg(SW_CCLS, k, sl[l] < lo || sr[l+1] < lo)
-                sl[l] = max(sl[l], lo); sr[l+1] = max(sr[l+1], lo)
-            end
         end
         lmax = 2 * (b - a + 1) + 1
         rp[lmax] = rn[b+1]
@@ -842,20 +890,18 @@ function eddfac!()
         for j in ncor+1:nray; p[j] = rp[j - ncor]; end
         lrobc == 1 && (xim[1:nray] .= bg ? 0.0 : gf(:ximr))
         FX = TD.FXEDD; bg && length(FX) < length(fedd) && resize!(FX, length(fedd))
-        exb, em1b, omdb, xangb = _sweep_bufs(nray, lmax)
+        exb, alb, beb, gab, xangb = _sweep_bufs(nray, lmax)
         # inward sweep along tangent rays
         for l in lmax-1:-1:1
             k = a + (l - 1) ÷ 2; nj = ncor + l
             @inbounds for j in 1:nj
                 xjl = sqrt(rp[l]^2 - p[j]^2); xjlp1 = sqrt(rp[l+1]^2 - p[j]^2)
-                dtjl = dn[k] * chifn[k] * (xjlp1 - xjl); ex = exp(-dtjl)
-                em1 = -expm1(-dtjl); omd = omde_over(dtjl)
-                xip[j] = em1 * sl[l] + omd * (sr[l] - sl[l]) + ex * xim[j]
-                TD.SWON[] && ep && xip[j] < lo && (SWMARK[1, k] = true)
-                ep && (xip[j] = max(xip[j], lo))
+                dtjl = dn[k] * chifn[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
+                xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
+                TD.SWON[] && xip[j] < lo && (SWMARK[1, k] = true)
                 xa = sqrt(1.0 - p[j]^2 / rp[l]^2)
                 xang[j] = xa
-                exb[j, l] = ex; em1b[j, l] = em1; omdb[j, l] = omd; xangb[j, l] = xa
+                exb[j, l] = ex; alb[j, l] = al; beb[j, l] = be; gab[j, l] = ga; xangb[j, l] = xa
             end
             for j in 1:nj; xim[j] = xip[j]; end
             if iseven(l)
@@ -880,16 +926,14 @@ function eddfac!()
             m = l - 1; nj = ncor + m
             if l < lmax
                 @inbounds for j in 1:nj
-                    xip[j] = em1b[j, m] * sr[m] + omdb[j, m] * (sl[m] - sr[m]) + exb[j, m] * xim[j]
-                    TD.SWON[] && ep && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                    ep && (xip[j] = max(xip[j], lo))
+                    xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
+                    TD.SWON[] && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
                     xang[j] = xangb[j, l]
                 end
             else
                 @inbounds for j in 1:nj
-                    xip[j] = em1b[j, m] * sr[m] + omdb[j, m] * (sl[m] - sr[m]) + exb[j, m] * xim[j]
-                    TD.SWON[] && ep && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                    ep && (xip[j] = max(xip[j], lo))
+                    xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
+                    TD.SWON[] && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
                     xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
                 end
             end
@@ -938,7 +982,7 @@ function eddfac!()
     TD.SWON[] && fill!(SWMARK, false)
     sweep2!()
     if TD.SWON[]
-        @inbounds for k in a:b; TD.swg(SW_CCLI, k, SWMARK[1, k]); TD.swg(SW_CCLO, k, SWMARK[2, k]); end
+        @inbounds for k in a:b; TD.swg(SW_RNI, k, SWMARK[1, k]); TD.swg(SW_RNO, k, SWMARK[2, k]); end
     end
     if CSENS_REQ[]
         swon_ = TD.SWON[]; TD.SWON[] = false      # (the sensitivity sweeps are perturbed evaluations: not part of the census)
@@ -949,17 +993,19 @@ end
 "SWDIAG scratch: per zone, a ray of the inward (row 1) / outward (row 2) sweep was clamped to −I_b (any layer of the zone)"
 const SWMARK = TD.SWON[] ? zeros(Bool, 2, TF.MGR) : zeros(Bool, 0, 0)
 const SWEEP_EX = Ref(zeros(0, 0))
-const SWEEP_EM1 = Ref(zeros(0, 0))
-const SWEEP_OMD = Ref(zeros(0, 0))
+const SWEEP_AL = Ref(zeros(0, 0))
+const SWEEP_BE = Ref(zeros(0, 0))
+const SWEEP_GA = Ref(zeros(0, 0))
 const SWEEP_XANG = Ref(zeros(0, 0))
+const BZC = Float64[]          # control points of the Bezier layers (eddfac!)
 @inline function _sweep_bufs(nray::Int, lmax::Int)
     exb = SWEEP_EX[]
     if size(exb, 1) < nray || size(exb, 2) < lmax
         nr = max(nray, size(exb, 1)); lm = max(lmax, size(exb, 2))
-        SWEEP_EX[] = zeros(nr, lm); SWEEP_EM1[] = zeros(nr, lm)
-        SWEEP_OMD[] = zeros(nr, lm); SWEEP_XANG[] = zeros(nr, lm)
+        SWEEP_EX[] = zeros(nr, lm); SWEEP_AL[] = zeros(nr, lm); SWEEP_BE[] = zeros(nr, lm)
+        SWEEP_GA[] = zeros(nr, lm); SWEEP_XANG[] = zeros(nr, lm)
     end
-    (SWEEP_EX[], SWEEP_EM1[], SWEEP_OMD[], SWEEP_XANG[])
+    (SWEEP_EX[], SWEEP_AL[], SWEEP_BE[], SWEEP_GA[], SWEEP_XANG[])
 end
 
 "FLUXTIE weights per interface from the flux-mean optical depth measured from the outer boundary (TD.FLUXTIE)."
@@ -992,12 +1038,12 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
         return (fedd, HE, HX, FX, TW, T(0.5))
     end
     c.mu == 2 || error("eddfac_dual: only mu = 2 supported")
-    sf = vbuf(:sf, mgr); dtau = vbuf(:dtau, mgr); dsf = vbuf(:dsf, mgr); bsf = vbuf(:bsf, mgr)
+    sf = vbuf(:sf, mgr); dtau = vbuf(:dtau, mgr)
     xmom0 = vbuf(:xmom0, mgr); xmom2 = vbuf(:xmom2, mgr)
     lmax = 2 * (b - a + 1) + 1; ncor = gi(:ncor); nray = (ncor + 1) + 2 * (b + 1 - a)
-    rp = vbuf(:rp, lmax); sl = vbuf(:sl, lmax); sr = vbuf(:sr, lmax)
+    rp = vbuf(:rp, lmax); sl = vbuf(:sl, lmax); sr = vbuf(:sr, lmax); cl = vbuf(:cl, lmax)
     p = vbuf(:p, nray + 2); xim = vbuf(:xim, nray + 2); xip = vbuf(:xip, nray + 2); xang = vbuf(:xang, nray + 2)
-    exb = mbuf(:ex, nray + 2, lmax); em1b = mbuf(:em1, nray + 2, lmax); omdb = mbuf(:omd, nray + 2, lmax); xangb = mbuf(:xang, nray + 2, lmax)
+    exb = mbuf(:ex, nray + 2, lmax); alb = mbuf(:al, nray + 2, lmax); beb = mbuf(:be, nray + 2, lmax); gab = mbuf(:ga, nray + 2, lmax); xangb = mbuf(:xang, nray + 2, lmax)
     chiL, kpL = if material !== nothing && slimp
         loc = get(slqbuf, (:locop, T, length(xs1)), nothing)
         (loc !== nothing && length(loc[1]) >= b) ? (loc::Tuple{Vector{T},Vector{T}}) : (chifn, xkpn)
@@ -1005,7 +1051,7 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
         (chifn, xkpn)
     end
     neL = (material !== nothing && slimp) ? get(slqbuf, (:locop_ne, T), nothing) : nothing
-    xnen = vf(:xnen); csige = P.csige; cc = P.cc; cpi = P.cpi; eps = gf(:epsedf)
+    xnen = vf(:xnen); csige = P.csige; cc = P.cc; cpi = P.cpi
     lribc, lrobc = P.lribc, P.lrobc; matsrc = TD.EDD_MATERIAL_SOURCE[]; scat = EDD_SCATTER[]
     @inbounds for k in b:-1:a
         chi = chiL[k]; kp = kpL[k]; pl = plfn[k]; ρ = dn[k]; E = ern[k]
@@ -1019,27 +1065,13 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
             ((chi * ρ - csige * ne) * pl + csige * ne * E * cc / (4.0 * cpi)) / (chi * ρ)
         dtau[k] = chi * ρ * (rn[k+1] - rn[k])
     end
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0; ep = edpos(); lo = bg ? -Ib : 0.0
+    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0; lo = bg ? -Ib : 0.0
     TD.SWON[] && fill!(SWMARK, false)
     bg && (@inbounds for k in a:b; sf[k] -= Ib; end)
-    @inbounds for k in a:b-1; dsf[k] = sf[k] - sf[k+1]; end
-    @inbounds for k in a+1:b-1
-        dxm = 0.5 * (dtau[k-1] + dtau[k]); dxp = 0.5 * (dtau[k] + dtau[k+1])
-        sm = dxm * dsf[k] + dxp * dsf[k-1]; prod = dsf[k-1] * dsf[k]
-        TD.SWON[] && (TD.swg(SW_CSLIM, k, ForwardDiff.value(prod) >= 0); TD.swg(SW_CSDEN, k, ForwardDiff.value(sm) >= 0))
-        denom = cvmgm(sm - eps, sm + eps, sm)
-        bsf[k] = cvmgp(2.0 * prod / denom, zero(T), prod)
-    end
-    bsf[a] = bsf[a+1]; bsf[b] = bsf[b-1]
+    bezier_layers!(sl, sr, cl, sf, dtau, a, b)
     @inbounds for k in a:b
         l = 2 * (k - a) + 1
         rp[l] = rn[k]; rp[l+1] = 0.5 * (rn[k] + rn[k+1])
-        sl[l] = sf[k] + 0.5 * dtau[k] * bsf[k]; sr[l] = sf[k]
-        sl[l+1] = sf[k]; sr[l+1] = sf[k] - 0.5 * dtau[k] * bsf[k]
-        if ep
-            TD.SWON[] && TD.swg(SW_CCLS, k, ForwardDiff.value(sl[l]) < lo || ForwardDiff.value(sr[l+1]) < lo)
-            sl[l] = max(sl[l], lo); sr[l+1] = max(sr[l+1], lo)
-        end
     end
     rp[lmax] = rn[b+1]
     tie = TD.FLUXTIE[][2] > 0
@@ -1059,13 +1091,11 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
             else
                 xjl = sqrt(rp[l]^2 - p[j]^2); xa = sqrt(1.0 - p[j]^2 / rp[l]^2)
             end
-            dtjl = dn[k] * chiL[k] * (xjlp1 - xjl); ex = exp(-dtjl)
-            em1 = -expm1(-dtjl); omd = omde_over(dtjl)
-            xip[j] = em1 * sl[l] + omd * (sr[l] - sl[l]) + ex * xim[j]
-            TD.SWON[] && ep && xip[j] < lo && (SWMARK[1, k] = true)
-            ep && (xip[j] = max(xip[j], lo))
+            dtjl = dn[k] * chiL[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
+            xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
+            TD.SWON[] && ForwardDiff.value(xip[j]) < lo && (SWMARK[1, k] = true)
             xang[j] = xa
-            exb[j, l] = ex; em1b[j, l] = em1; omdb[j, l] = omd; xangb[j, l] = xa
+            exb[j, l] = ex; alb[j, l] = al; beb[j, l] = be; gab[j, l] = ga; xangb[j, l] = xa
         end
         @inbounds for j in 1:nj; xim[j] = xip[j]; end
         if iseven(l)
@@ -1090,16 +1120,14 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
         m = l - 1; nj = ncor + m
         if l < lmax
             @inbounds for j in 1:nj
-                xip[j] = em1b[j, m] * sr[m] + omdb[j, m] * (sl[m] - sr[m]) + exb[j, m] * xim[j]
-                TD.SWON[] && ep && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                ep && (xip[j] = max(xip[j], lo))
+                xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
+                TD.SWON[] && ForwardDiff.value(xip[j]) < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
                 xang[j] = xangb[j, l]
             end
         else
             @inbounds for j in 1:nj
-                xip[j] = em1b[j, m] * sr[m] + omdb[j, m] * (sl[m] - sr[m]) + exb[j, m] * xim[j]
-                TD.SWON[] && ep && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                ep && (xip[j] = max(xip[j], lo))
+                xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
+                TD.SWON[] && ForwardDiff.value(xip[j]) < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
                 xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
             end
         end
@@ -1145,7 +1173,7 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
         end
     end
     if TD.SWON[]
-        @inbounds for k in a:b; TD.swg(SW_CCLI, k, SWMARK[1, k]); TD.swg(SW_CCLO, k, SWMARK[2, k]); end
+        @inbounds for k in a:b; TD.swg(SW_RNI, k, SWMARK[1, k]); TD.swg(SW_RNO, k, SWMARK[2, k]); end
     end
     (fedd, HE, HX, FX, TW, geddr)
 end
@@ -1198,8 +1226,8 @@ end
 function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
     rn, dn, ern, frn, ang = vf(:rn), vf(:dn), vf(:ern), vf(:frn), vf(:ang)
     ncor = gi(:ncor); lribc, lrobc = gi(:lribc), gi(:lrobc)
-    cc, cpi, eps = gf(:cc), gf(:cpi), gf(:epsedf); xipl, ximr = gf(:xipl), gf(:ximr)
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0; ep = edpos(); lo = bg ? -Ib : 0.0
+    cc, cpi = gf(:cc), gf(:cpi); xipl, ximr = gf(:xipl), gf(:ximr)
+    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0
     tie = TD.FLUXTIE[][2] > 0; tiex = tie && bg && TD.TIEX[]; mu0 = EDDG_MU0[]
     lmax = 2 * (b - a + 1) + 1; nray = (ncor + 1) + 2 * (b + 1 - a); mgr = length(sf0)
     rp = zeros(lmax); p = zeros(nray)
@@ -1211,7 +1239,7 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
     @sync for _ in 1:nt
         Threads.@spawn begin
             sf = copy(sf0); dtau = copy(dtau0); chif = copy(chif0)
-            dsf = zeros(mgr); bsf = zeros(mgr); sl = zeros(lmax); sr = zeros(lmax)
+            sl = zeros(lmax); sr = zeros(lmax); cl = zeros(lmax)
             xim = zeros(nray + 2); xip = zeros(nray + 2); xang = zeros(nray + 2)
             xmom0 = zeros(mgr); xmom2 = zeros(mgr)
             fedd = zeros(mgr); HE = zeros(mgr); HX = zeros(mgr); FX = zeros(mgr); TW = zeros(mgr)
@@ -1222,29 +1250,15 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
                 for typ in (:S, :T)
                     x0 = typ === :S ? sf0[i] : dtau0[i]; c0 = chif0[i]; d0 = dtau0[i]; δ = 1e-4 * abs(x0) + 1e-300
                     if typ === :S; sf[i] = x0 + δ; else; dtau[i] = d0 * (1 + 1e-4); chif[i] = c0 * (1 + 1e-4); end
-                    @inbounds for k in a:b-1; dsf[k] = sf[k] - sf[k+1]; end
-                    @inbounds for k in a+1:b-1
-                        dxm = 0.5 * (dtau[k-1] + dtau[k]); dxp = 0.5 * (dtau[k] + dtau[k+1])
-                        sm = dxm * dsf[k] + dxp * dsf[k-1]; prod = dsf[k-1] * dsf[k]
-                        denom = cvmgm(sm - eps, sm + eps, sm)
-                        bsf[k] = cvmgp(2.0 * prod / denom, 0.0, prod)
-                    end
-                    bsf[a] = bsf[a+1]; bsf[b] = bsf[b-1]
-                    @inbounds for k in a:b
-                        l = 2 * (k - a) + 1
-                        sl[l] = sf[k] + 0.5 * dtau[k] * bsf[k]; sr[l] = sf[k]
-                        sl[l+1] = sf[k]; sr[l+1] = sf[k] - 0.5 * dtau[k] * bsf[k]
-                        if ep; sl[l] = max(sl[l], lo); sr[l+1] = max(sr[l+1], lo); end
-                    end
+                    bezier_layers!(sl, sr, cl, sf, dtau, a, b)      # (TD.SWON is off here: eddfac! switches the census off around the sensitivity sweeps)
                     tie && fill!(HE, 0.0)
                     lrobc == 1 && (xim[1:nray] .= bg ? 0.0 : ximr)
                     for l in lmax-1:-1:1
                         k = a + (l - 1) ÷ 2; nj = ncor + l
                         @inbounds for j in 1:nj
                             xjl = sqrt(rp[l]^2 - p[j]^2); xjlp1 = sqrt(rp[l+1]^2 - p[j]^2)
-                            dtjl = dn[k] * chif[k] * (xjlp1 - xjl); ex = exp(-dtjl)
-                            xip[j] = -expm1(-dtjl) * sl[l] + omde_over(dtjl) * (sr[l] - sl[l]) + ex * xim[j]
-                            ep && (xip[j] = max(xip[j], lo))
+                            dtjl = dn[k] * chif[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
+                            xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
                             xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
                         end
                         @inbounds for j in 1:nj; xim[j] = xip[j]; end
@@ -1267,9 +1281,8 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
                         k = a + (l - 2) ÷ 2; nj = ncor + l - 1
                         @inbounds for j in 1:nj
                             xjl = sqrt(rp[l]^2 - p[j]^2); xjlm1 = sqrt(rp[l-1]^2 - p[j]^2)
-                            dtjl = dn[k] * chif[k] * (xjl - xjlm1); ex = exp(-dtjl)
-                            xip[j] = -expm1(-dtjl) * sr[l-1] + omde_over(dtjl) * (sl[l-1] - sr[l-1]) + ex * xim[j]
-                            ep && (xip[j] = max(xip[j], lo))
+                            dtjl = dn[k] * chif[k] * (xjl - xjlm1); (ex, al, be, ga) = _bzcoef(dtjl)
+                            xip[j] = al * sr[l-1] + be * sl[l-1] + ga * cl[l-1] + ex * xim[j]
                             xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
                         end
                         @inbounds for j in 1:nj; xim[j] = xip[j]; end
