@@ -270,7 +270,8 @@ W_g = c u_g/(4σT_c⁴ b_g(T_c)). No free-streaming floor (SLWFLUX), no cap at 1
 all of that (docs/POPIII_MULTIGROUP.md §18).
 """
 const MGCUFL = TX.MGCUFL  # (MGRad.jl: 1e-60) [erg cm⁻² s⁻¹] (photo-rates below 1e-66 s⁻¹; products of four such factors in the rate partials stay representable: 1e-240 gave 0·∞)
-mg_cu(k, Ecmb) = (E = TX.MGEN[]; ntuple(g -> max(CNn.c * (E[g][k] - Ecmb * TX.MGBCMB_[g]), MGCUFL), TX.MGN[]))
+const SW_MGCUFL = [TD.swreg("mgcufl_floor_cu@g$g") for g in 1:6]; const SW_MGCUFQ = [TD.swreg("mgcufl_floor_qs@g$g") for g in 1:6]       # (SWDIAG census, read only)
+mg_cu(k, Ecmb) = (E = TX.MGEN[]; ntuple(g -> (r = CNn.c * (E[g][k] - Ecmb * TX.MGBCMB_[g]); TD.SWON[] && TD.sw(SW_MGCUFL[g], k, ForwardDiff.value(r) < MGCUFL); max(r, MGCUFL)), TX.MGN[]))
 mg_wg(cu, Tc) = (nrm = 4 * 5.670374419e-5 * Tc^4; ntuple(g -> (b = TX.mg_bfrac(g, Tc); b > 1e-180 ? G2O._qd(cu[g], nrm * b) : zero(cu[g])), length(cu)))
 
 """
@@ -285,7 +286,8 @@ function sl_qt_mg(M, k, Tc)
         return o
     end
     @inbounds for g in 1:G
-        qs[g, k] = max(CNn.c * (M.egn[g][k] - r.Ecmb * TX.MGBCMB_[g]), MGCUFL) / r.cu0[g]
+        rr = CNn.c * (M.egn[g][k] - r.Ecmb * TX.MGBCMB_[g]); TD.SWON[] && TD.sw(SW_MGCUFQ[g], k, ForwardDiff.value(rr) < MGCUFL)
+        qs[g, k] = max(rr, MGCUFL) / r.cu0[g]
     end
     @inbounds qs[G+1, k] = r.s0 + zero(o)
     qs[TX.MGSLG[], k]

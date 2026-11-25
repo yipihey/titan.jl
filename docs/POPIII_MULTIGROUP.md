@@ -1909,3 +1909,63 @@ Runs: `e_gnew`, `e_kg`, `e_km`, `e_z3`, `e_dA`, `e_ic3`, `e_ic100` (and the firs
 
 ### 31.4 Open items this audit found (not changed)
 (1) Li photoionisation energy (≤ 2e-9 of H⁻). (2) H₂⁺ photodissociation is not in the network. (3) The grey LW heat is lagged one step (GASQ); negligible at zie3 (7e-10 against 1e5 erg g⁻¹ s⁻¹ in the infall), exact in MG.
+
+## 33. The positivity guard `EDD_POSITIVE` and the floor `MGCUFL`: audit; neither can be deleted (branch `noclamp` from 3eb90bc; Task C11, Tom's decision 24 Nov: no clamps)
+
+**Result.** Both guards fire at the production states, so by the rule "delete where it never fires, report where it does" nothing was deleted and **no number changes**. The audit gave the trigger of every
+firing and the principled replacement, below; Tom decides the scheme changes. What was added: (a) the census extension `SWEVER` (diagnostic, SWDIAG only), (b) census switches `mgcufl_floor_cu@g`, `mgcufl_floor_qs@g`,
+(c) `MGES` got its own definition (same value). Bit-identity of the default path: §33.5.
+
+### 33.1 Census method
+`SWDIAG=1` (§29) records the side of a switch at the converged stage only. `SWEVER` (TitanDriver.jl `sw`, `swever_report`) is cumulative: the number of evaluations at which the condition of a switch was true, per zone,
+over the whole run, every attempt, Newton iterate and J·v sweep included; one `SWE name total N zones k:count ...` line per switch at exit. A guard that never appears there never acted. Counts below are evaluations (the same
+zone is evaluated about 100 times per step). Runs: `runs/t_noclamp/r_au_*` (code = this branch, NUMA 5 and 7); parser `swe.py`. "g0" is the grey closure, g1..g4 the four MGROUPS=4 groups (IR, optical, LW, ionising).
+
+The guards behind `edpos()` are four: the **source clamp** (`cl_clamp_source`: the reconstructed edge values sl, sr of S − I_b clamped at −I_b), the **ray clamps** (`cl_clamp_ray_in/out`: ray intensities clamped at −I_b),
+the **f guard** (f = 1/3 where K/J is not finite) and the **g guard** (g = 1/2 likewise). `MGCUFL` is applied at two places: `mg_cu` (c u_g of the zone's group fields, the star-light closure) and `sl_qt_mg` (q_g = c u_g / c u_g(step start)).
+
+### 33.2 Where they fire (evaluations; zone: count)
+| state | source clamp | ray clamps | f / g guard | MGCUFL |
+|---|---|---|---|---|
+| IC `lines 128`, 3 steps, grey | g0 zone 104 (outermost): 40 | 0 | f: all 100 zones, once; g: zone 104, once | n/a |
+| zie1 S6_auto1, grey, 50 steps | g0 zones 39, 40: 5924 each (every evaluation) | 0 | 0 / 0 | n/a |
+| zie1 S6_auto1, MG, 50 steps | g0 39, 40: 1498; g2 103–104: 52; g3 99–104: 4095 (104: 4011); g4 39–49: 12060 (39, 40: 4011, 41: 3993, 49: 45) | g4 zone 49: 45 (in) and 45 (out) | 0 / 0 | cu: g3 28 zones (77–104) once each; qs: g1 zones 87–103: 2176, g3 28 zones: 84, g4 zones 49–54: 386 |
+| zie3 z19zie3S8, grey, 50 steps | g0 zone 123: 3028 | 0 | 0 / 0 | n/a |
+| zie3 fp3a1, MG, 40 steps | g3: 7 zones 112–117 and 302 (112, 113, 302: 5284, 115: 5250, 117: 4664); g4 zones 113–117 (113, 114: 5284; 115: 4877; 116: 3959; 117: 1010) | g4 zones 115 (29) and 117 (1001) | 0 / 0 | cu: g1 44 zones (221–300), g3 114 zones (189–302); qs: g1 83 zones (219–301): 36204 (zones 290–300: 8642 each), g3 114 zones: 342, g4 zones 115, 117: 3556 |
+
+### 33.3 What triggers each (values from instrumented copies, `wt_dbg`; the numbers are not kept in the tree)
+- **Source clamp.** S is reconstructed in each zone as linear in τ, sl = S_k + ½Δτ_k σ_k, sr = S_k − ½Δτ_k σ_k, with the harmonic slope σ_k = 2ab/(Δ_m b + Δ_p a) (a = S_{k−1} − S_k, b = S_k − S_{k+1},
+  Δ_m, Δ_p the half-sums of the optical depths). It is monotone only on equal Δτ: σ_k ≤ 2b/Δ_p, but the edge drop ½Δτ_k σ_k then exceeds b by up to Δτ_k/Δ_p ≤ 2 when Δτ_{k+1} ≪ Δτ_k. The edge value overshoots the
+  neighbour and goes negative although S_{k+1} > 0. Measured: zie1 zone 39: S = (1.7e19, 1.4e18, 7.6e16), Δτ = (7.0e5, 1.1e5, 9.9e3), sr = −1.3e17; zie3 zone 123: S = (5.2e12, 8.2e11, 1.1e10), Δτ = (1.6e6, 2.6e6, 3.4),
+  sr = −4.3e11 (S_{k+1} = 1.1e10). The groups g3, g4 (zie3 zones 113–117, S falling 4e9 → 1.3e7 → 19 over Δτ 1e6 → 4e3 → 3e2) are the same mechanism. At the outermost zone (IC zone 104, zie1 MG zone 104) the
+  outer slope is bsf[b] = bsf[b−1] (a copy), applied over a zone whose Δτ is 1e-9 against S falling by 600: sr = −596 against S_b = 1.0. All of it: a steep exponential fall of S (T⁴ in the outer envelope, the
+  ionised/neutral edge) over zones of very different Δτ. The clamp is active in every evaluation at zie1 zones 39, 40 and at zie3 zone 123, i.e. it is part of the production discrete solution there.
+  **Replacement:** a positivity-preserving formal solution of the same (second) order: quadratic Bézier source with the control point limited to the interval of the neighbouring values (monotone, hence positive where S is),
+  de la Cruz Rodríguez & Piskunov 2013, ApJ 764, 33 (DELO-Bézier: second- and third-order, no overshoot; verified on SciX as refereed, bibcode 2013ApJ...764...33D). It replaces the slope σ_k, the edge values and the
+  clamp together; the discrete solution changes (at zie1 zones 39, 40 and zie3 123 everywhere), so it is a scheme change and not a deletion.
+- **Ray clamps** (g4 only: zie3 zones 115, 117; zie1 MG zone 49). They fire in the same zones and groups as the source clamp and the negative c u_g of the ionising group (next item), i.e. where the group
+  field itself is negative at the iterate. The trigger was not separated further (not instrumented): with a non-negative source and a non-negative incoming ray the exponential form of the ray cannot go negative, so
+  the clamp is the same defect as the source clamp and should go with it if the replacement above keeps S and the inner-boundary ray non-negative (to be verified, not assumed).
+- **f and g guards.** They never fire at any production state or MG state, including all groups. They fire at the IC only: one evaluation with **num = den = NaN at every zone** (the first Newton attempt of step 1,
+  where the iterate diverged; the step is rejected afterwards: "divergence. jtry = 1"). The guard returns 1/3 (1/2) for a non-finite iterate, which the Newton failure then rejects as before. Without it fedd would be
+  NaN in that attempt; whether the attempt is then rejected through the same path was not tested. **Replacement:** reject a non-finite iterate at the Newton level (a failure of the attempt, no quantity is invented);
+  then the guard can go. That changes the control flow at the IC, not the solution of any accepted step.
+- **MGCUFL, `mg_cu` and `sl_qt_mg`.** Two different triggers.
+  (i) **c u_g negative:** raw c(E_g − E_cmb b_g) = −53 … −228 erg cm⁻² s⁻¹ in g1 (IR) at zie3 zones 221–223 and the outer zones 290–300 (the gas colder than the CMB absorbs the background: a
+  physical deficit, not star light); −2.4e-7 against cu0 = 2.0e-6 in g4 at zie3 zone 117 and −18 against 29 in g4 at zie1 zone 54 (negative E_g of the ionising group at the front iterate, same zones as the source and ray
+  clamps). The star-light closure cannot take a negative c u; the floor makes it 1e-60.
+  (ii) **c u_g positive but below 1e-60:** g3 (LW) in the shielded gas, 6e-61 … 1e-67 at zie3 zones 189–207, smaller further out: below the photo-rates' relevance (1e-66 s⁻¹), floored to 1e-60.
+  **Replacement:** the closure needs c u_g only through q_g = c u_g / c u_g,0 and W_g = c u_g/(4σT_c⁴ b_g). Carry q_g and W_g in the form of C9's `_qd` (value and partials in units of the denominator), with no
+  floor: (ii) then needs no floor at all (a small positive q is a small positive q; the partials are formed in units of q, so the 0·∞ of four 1e-60 factors, the reason for 1e-60, does not arise);
+  (i) is a case of the clamp problem above (negative E_g is a transport defect, to be removed at its cause, not floored in the consumer): where the group excess over the CMB is a real deficit (g1) the
+  closure's star-light part should be defined as max(·, 0) of an excess, which is a (smooth) definition of the star-light fraction, not a floor on a divisor, and needs Tom's decision.
+- **`MGES`.** A scale, not a floor: y = asinh(E/s) is a bijection for every s > 0, the solution does not depend on it, and it is used only where no balance exists (docs §22.3, MGRad.jl `mg_scales!`). It was
+  *defined* as MGCUFL/c, which made it look like a consequence of the floor. It now has its own definition (the literal 3.3356409519815203e-71, the same double as before: bit-identical) and stays when MGCUFL is replaced.
+
+### 33.4 Not touched
+The other clamps seen in the same code stay as they are (not part of this task): `max(0, min(f, 1))`, the h clamp to [−1, 1], `clamp(s1/s0, 0, 1)` of GXEDD, `MGBFLOOR`, `MGEFL`. The census shows them (`cl_f<0_clamped` etc.) if wanted.
+
+### 33.5 Gates
+No guard was deleted, so the deletion gates (NKCHECK=2, restarts, ETOTMON, fp3a1 window) were not re-run: they are unchanged by construction (every edit is behind `SWDIAG`, or the equal constant).
+Default path against 3eb90bc (`git archive` copy, same inputs, step lines and decompressed tstate compared with `cmp`): see the commit message and the line below.
+Measured (SWDIAG off, 20 steps from zie1 S6_auto1, `runs/t_noclamp/cmp2.sh`): **grey** 28 step lines and the decompressed tstate identical to 3eb90bc; **MGROUPS=4** 36 step lines and tstate identical (the MGES literal and the census hooks change nothing).
