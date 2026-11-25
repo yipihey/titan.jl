@@ -141,3 +141,32 @@ Hook = first timestep of the S16 restart (z19zie1S16, scratch copy of this tree 
 | s4_star.jl:92 (`Lprofile`, test script) | `ZONE[] = 1` for every interface j | low: uses zone 1's composition for all interfaces (fine for the uniform-composition test star) |
 | docs/logs/proto/stage2c/diagB.jl | sets ZONE explicitly, prints both | diagnostic |
 STALE callers found in HEAD: none live. The only stale-ZONE reader (convcoef's τ pre-sweep and serial tail, `ZONE[] = z0` from the last sweep) was in the old MLT path that Stage 2 removed; its vestiges remain unused: `TX.opac_pure` (TitanResidFast.jl:792, PopIIIMaterial.jl:905) and `TX.OPAC_NOCACHE` (TitanResidFast.jl:402, read at PopIIIMaterial.jl:766, never set true now). Production cc7b8dc/prodpkg still has the convcoef bug (not touched here). Residual hazard to keep in mind: `ZONE[]` after any `zone_sweep!` is the last zone of the serial order (or restored z0 by the callers listed above), so a NEW call of a ZONE-dependent material function outside a sweep must set `ZONE[] = k` first.
+
+## Stage 3: bezier merge (25 Nov 2026)
+
+Merge 213c78f = bezier 75305b2 (monotone Bézier formal-solution source; f/g guards and EDD_POSITIVE clamps deleted; docs/POPIII_MULTIGROUP.md §34) onto bd54a03 (Stage 2 + n2_lte fix). A deliberate physics change, gated like Stage 2 against bd54a03 (reference runs re-done, same box/nodes, `git archive` trees, images tree-213c78f[-mg] and tree-bd54a03[-mg]; nodes 13-15, cores 104-127). Logs: docs/logs/proto/stage3/ (`run_stage3.sh` driver, `m.sh` metrics, `*.metrics.txt`, `*.nkcheck.txt`, `*.dterr.txt`, ETOT logs, MG `perf.csv`); runs in .../proto/stage3/. No julia code changed.
+
+States: zie1 gate 3 uses the TDC-relaxed S16 (cklib/zie1/S16_tdc, z19zie1S16_tdc, step 65084), pre and post alike (so no core-overturn transient; the dt ~1e2 s limiter is the envelope front); zie3 S8 (32000); NKCHECK grey on S6_auto1, MG on c5_dA; MG window zie3 fp3a1.
+
+| gate | pre (bd54a03) | post (213c78f) |
+|---|---|---|
+| 1 NKCHECK=2 grey S6_auto1, 2-norm rel (eps x1) | 3.054e-10 | 2.972e-10 |
+| 1 NKCHECK=2 MGROUPS=4 c5_dA | 4.118e-07 | 4.118e-07 (worst row 1.04 vs 8.28: w-near-0 rows) |
+| 3 zie1 S16_tdc, 50 steps (accepted / err rej / Newton failures in window) | 50 / 0 / ~7 | 50 / 0 / ~8 |
+| 3 S16_tdc: dt median, t_sim | 104.5 s, 5.06e3 s | 146.7 s, 5.82e3 s |
+| 3 S16_tdc: F_c/F_tot, P_t/P (max) | 0.836, 1.416e-3 (22 steps only, see below) | 0.836, 1.416e-3 |
+| 3 zie3 S8, 50 steps (acc / err rej / Newton fail) | 50 / 0 / ~4 | 50 / 0 / ~4 |
+| 3 S8: dt median, t_sim | 8.26e3 s, 4.81e5 s | 5.22e5 s, 2.55e7 s (63x) |
+| 3 S8: F_c/F_tot, P_t/P (max) | 0.974, 1.18e-2 | 0.999, 8.8e-2 |
+| 4 ETOTMON imb/thr S16_tdc | 2.89e-3 | 3.19e-3 (+10.6 %, > the 1.05x rule) |
+| 4 ETOTMON imb/thr S8 | 1.18e-3 | 5.64e-4 |
+| 5 zie3 fp3a1 MG, 40 steps: accepted, dt median, t_sim, fail_tr | 39 intervals (40 steps), 9.76e3 s, 3.79e5 s, 1 | 39 intervals (40 steps), 8.75e4 s, 5.30e6 s, 5 |
+| walls (S16 / S8 / MG, s) | 759 / 1148 / 2752 | 758 / 1437 / 2735 |
+
+Findings and flags.
+- Gate 1 (both) equal to pre-merge; grey -3 %, MG identical to 4 digits.
+- Gate 3: all runs complete 50 steps, no step rejections by error, Newton failure counts as before; dt larger in all three windows (S16_tdc 1.4x, S8 63x, MG 9x), the expected Bézier effect (§34.2: 70x and 11x). S8 F_c/F_tot 0.999 and P_t/P 8.8e-2 are 7x the pre-merge value because the 63x larger dt covers 53x more simulated time (the windows are not the same physical interval).
+- Gate 4 S16_tdc: +10.6 % over the pre-merge ledger, outside the 1.05x rule; window covers 15 % more sim time, 100 stages in both, max G 4.92e-3 vs 4.45e-3. S8 improved 2x. Not investigated further.
+- Pre-merge defect seen: bd54a03 with CONVDIAG=1 on S16_tdc stops at step 65103 with `DomainError: sqrt of -1.49e-13` (run s16c, state restored to the last accepted step); 213c78f completes all 50 steps with the same settings. The F_c/F_tot and P_t/P rows of S16_tdc pre-merge are therefore from the first 22 steps (they agree with post to 4 digits). The runs without CONVDIAG (s16) are complete in both; dt/ETOT rows above are from those.
+- Gate 5 with the TitanStack images (tree-*-mg, zie3 fp3a1 MGROUPS=4) did NOT finish for either commit: the first step sits in Julia type inference (`is_derived_type`/`type_more_complex`, then LLVM SLP) for 3.3 h (main thread 100 % cpu, 2 attempts each, killed). The same job on the include path (`run_stage3i.sh`, proto/jlenv) completed for both (rows above; wall 2.7e3 s as in Stage 2). It is independent of the merge (pre-merge image hangs equally); cause not diagnosed; use the include path for gate 5 until the image runtime-compile hang is understood. The initial MGRADSOLVE takes 551 s there.
+- MG window: dt max 5.76e5 s; negative group fields of g2-g4 exist as in §34.2.6 (not examined here).

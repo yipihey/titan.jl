@@ -1,0 +1,5 @@
+DTERR jstep 65083 t 2.773336e+05 yr: dt 6.699e+01 err 0.0221 (max 0.256: T zone 54; resid 1.2e-08, 1st filter 0.0695) next 8.999e+01 | heuristic 8.385e+01 | steps 66680 rej 251 fail 17702 | Newton true residual 1e-08 | network zones 63, coupled 63 | line cap NaN | NK 2.17 Krylov its/Newton it, 0.0 mv/step, nonconv 0 | ETOT 2 solves: G(last bdf) -9.75e-04, sum -9.50e-04, max|G| 9.75e-04 (step 65083
+DTERR jstep 65103 t 2.773336e+05 yr: dt 1.230e+02 err 0.0169 (max 0.257: z_H zone 54; resid 2.7e-08, 1st filter 0.0643) next 1.679e+02 | heuristic 1.557e+02 | steps 66700 rej 251 fail 17705 | Newton true residual 1.8e-08 | network zones 63, coupled 63 | line cap 8.422e+09 | NK 2.43 Krylov its/Newton it, 33.9 mv/step, nonconv 0 | ETOT 43 solves: G(last bdf) -2.70e-03, sum -1.90e-03, max|G| 2.70e-03
+stopped: DomainError with -1.4856622940797476e-13:
+run ended: nothing; jstep 65103 jstepe 1e+07 timen 8.752648e+12 tmax 1.543789e+15
+===== EXIT 0 wall 622.176851704 =====
