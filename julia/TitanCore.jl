@@ -606,8 +606,7 @@ instead of kp. Off by default (faithful translation). Not used by SUBC/SUPC, whi
 const FIX_EDDFAC_PLANAR = Ref(false)
 """
 `EDD_POSITIVE[]` (spherical formal solution): keep the linear-in-τ source reconstruction and the ray intensities
-non-negative, and use f = 1/3 if the mean intensity vanishes (the moments are accumulated over decreasing μ, so
-xmom0 < 0 is the normal sign). Without it a steep source-function jump made
+non-negative (the former f = 1/3 and g = 1/2 guards for a vanishing mean intensity are deleted: a non-finite quotient is a non-finite iterate, rejected by the Newton iteration, docs 34.1). Without it a steep source-function jump made
 intensities negative, f = K/J came out 0 in a run of zones above the accretion shock, and the radiation field there
 broke up zone by zone (run K1 stopped at 9.5e7 s). On whenever a tabulated material is installed
 (`TitanDriver.EDD_MATERIAL_SOURCE`, default :auto), or set true/false explicitly; off for TITAN's built-in physics (bit-reproducible benchmarks).
@@ -617,20 +616,20 @@ edpos() = EDD_POSITIVE[] === :auto ? TD.EDD_MATERIAL_SOURCE[] : EDD_POSITIVE[]::
 # SWDIAG census ids of the formal solution, per group (TitanDriver.swg, group TD.SWGRP[]; 0 = grey); side 1 = condition true
 const SW_CSLIM = TD.swreg_grp("cl_srcslope_limiter_prod>=0"); const SW_CSDEN = TD.swreg_grp("cl_srcslope_den_sm>=0"); const SW_CSCAT = TD.swreg_grp("cl_source_scat_branch")
 const SW_CCLS = TD.swreg_grp("cl_clamp_source"); const SW_CCLI = TD.swreg_grp("cl_clamp_ray_in"); const SW_CCLO = TD.swreg_grp("cl_clamp_ray_out")
-const SW_CFBAD = TD.swreg_grp("cl_f_guard_1/3"); const SW_CFLO = TD.swreg_grp("cl_f<0_clamped"); const SW_CFHI = TD.swreg_grp("cl_f>1_clamped")
-const SW_CHFIN = TD.swreg_grp("cl_h_nonfinite"); const SW_CHCL = TD.swreg_grp("cl_h_clamped"); const SW_CGBAD = TD.swreg_grp("cl_g_guard_1/2")
+const SW_CFLO = TD.swreg_grp("cl_f<0_clamped"); const SW_CFHI = TD.swreg_grp("cl_f>1_clamped")
+const SW_CHFIN = TD.swreg_grp("cl_h_nonfinite"); const SW_CHCL = TD.swreg_grp("cl_h_clamped")
 const SW_CGLO = TD.swreg_grp("cl_g<0.5_clamped"); const SW_CGHI = TD.swreg_grp("cl_g>1_clamped")
-"SWDIAG: the sides of the f closure at zone k from the numerator and denominator of K/J (excess moments with VEF_BG), the guard of `edpos()` and the clamps to [0, 1]"
-@inline function _swf(k, num, den, ep)
-    r = ForwardDiff.value(num) / ForwardDiff.value(den); bad = ep && !(abs(ForwardDiff.value(den)) > 0 && isfinite(r))
-    TD.swg(SW_CFBAD, k, bad); bad || (TD.swg(SW_CFLO, k, r < 0); TD.swg(SW_CFHI, k, r > 1))
+"SWDIAG: the sides of the f closure at zone k from the numerator and denominator of K/J (excess moments with VEF_BG), and the clamps to [0, 1]"
+@inline function _swf(k, num, den)
+    r = ForwardDiff.value(num) / ForwardDiff.value(den)
+    TD.swg(SW_CFLO, k, r < 0); TD.swg(SW_CFHI, k, r > 1)
 end
 @inline function _swh(k, h)
     hv = ForwardDiff.value(h); TD.swg(SW_CHFIN, k, !isfinite(hv)); isfinite(hv) && TD.swg(SW_CHCL, k, abs(hv) > 1)
 end
 @inline function _swg(k, num, den)
-    nv = ForwardDiff.value(num); dv = ForwardDiff.value(den); r = nv / dv; bad = edpos() && !(abs(dv) > 0 && isfinite(r))
-    TD.swg(SW_CGBAD, k, bad); bad || (TD.swg(SW_CGLO, k, r < 0.5); TD.swg(SW_CGHI, k, r > 1))
+    r = ForwardDiff.value(num) / ForwardDiff.value(den)
+    TD.swg(SW_CGLO, k, r < 0.5); TD.swg(SW_CGHI, k, r > 1)
 end
 
 "eddf.f: accumulate the 0th and 2nd angular moments of xi over ang[1:n] into xmom0[k], xmom2[k]."
@@ -693,12 +692,10 @@ end
     ForwardDiff.Dual{Tg}(q, -q * ForwardDiff.partials(d) / dv)
 end
 """
-Outer-boundary factor g = num/den. Where the ratio is not finite (den = 0 or a non-finite quotient: J = K = 0, the
-0/0 of an empty outgoing hemisphere) g = 1/2, the value of an isotropic outgoing hemisphere; same condition and gate (edpos()) as f in eddfac.
+Outer-boundary factor g = num/den (`_qd`; no guard: a non-finite quotient is a non-finite iterate, which the Newton iteration rejects).
 """
 @inline function _gout(num, den)
-    r = _qd(num, den)
-    edpos() && !(abs(den) > 0 && isfinite(r)) ? oftype(r, 0.5) : r
+    _qd(num, den)
 end
 "g of the outer boundary from the formal solution (the non-bg branch: s1/s0)."
 @inline function _eddgr(n, ang, xi)
@@ -912,13 +909,11 @@ function eddfac!()
                 tie && (h = (HE[k] + _mom1(nj + 1, xang, xim)) / (xmom0[k] - 2Ib); TD.SWON[] && _swh(k, h); HE[k] = isfinite(h) ? clamp(h, -1.0, 1.0) : 0.0)
                 if bg      # excess moments; xmom0, xmom2 are −2J_x, −2K_x (μ decreases along the ray index), the background's −2I_b, −2I_b/3
                     FX[k] = abs(xmom0[k]) > 1e-10 * Ib && isfinite(xmom2[k] / xmom0[k]) ? max(0.0, min(xmom2[k] / xmom0[k], 1.0)) : 1.0 / 3.0
-                    fedd[k] = ep && !(abs(xmom0[k] - 2Ib) > 0 && isfinite((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib))) ? 1.0 / 3.0 :
-                              max(0.0, min((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib), 1.0))
-                    TD.SWON[] && _swf(k, xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib, ep)
+                    fedd[k] = max(0.0, min((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib), 1.0))
+                    TD.SWON[] && _swf(k, xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib)
                 else
-                fedd[k] = edpos() && !(abs(xmom0[k]) > 0 && isfinite(xmom2[k] / xmom0[k])) ? 1.0 / 3.0 :
-                          max(0.0, min(xmom2[k] / xmom0[k], 1.0))
-                TD.SWON[] && _swf(k, xmom2[k], xmom0[k], edpos())
+                fedd[k] = max(0.0, min(xmom2[k] / xmom0[k], 1.0))
+                TD.SWON[] && _swf(k, xmom2[k], xmom0[k])
                 end
             end
             if l == lmax
@@ -1120,13 +1115,11 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
             tie && (h = _qd(HE[k] + _mom1(nj + 1, xang, xim), xmom0[k] - 2Ib); TD.SWON[] && _swh(k, h); HE[k] = isfinite(h) ? clamp(h, -1.0, 1.0) : zero(T))
             if bg
                 FX[k] = abs(xmom0[k]) > 1e-10 * Ib && isfinite(xmom2[k] / xmom0[k]) ? max(0.0, min(_qd(xmom2[k], xmom0[k]), 1.0)) : T(1.0 / 3.0)
-                fedd[k] = ep && !(abs(xmom0[k] - 2Ib) > 0 && isfinite((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib))) ? T(1.0 / 3.0) :
-                              max(0.0, min(_qd(xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib), 1.0))
-                TD.SWON[] && _swf(k, xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib, ep)
+                fedd[k] = max(0.0, min(_qd(xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib), 1.0))
+                TD.SWON[] && _swf(k, xmom2[k] - 2Ib / 3, xmom0[k] - 2Ib)
             else
-                fedd[k] = ep && !(abs(xmom0[k]) > 0 && isfinite(xmom2[k] / xmom0[k])) ? T(1.0 / 3.0) :
-                          max(0.0, min(_qd(xmom2[k], xmom0[k]), 1.0))
-                TD.SWON[] && _swf(k, xmom2[k], xmom0[k], ep)
+                fedd[k] = max(0.0, min(_qd(xmom2[k], xmom0[k]), 1.0))
+                TD.SWON[] && _swf(k, xmom2[k], xmom0[k])
             end
         end
         if l == lmax
@@ -1289,10 +1282,9 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
                             tie && (h = (HE[k] + _mom1(nj + 1, xang, xim)) / (xmom0[k] - 2Ib); HE[k] = isfinite(h) ? clamp(h, -1.0, 1.0) : 0.0)
                             if bg
                                 FX[k] = abs(xmom0[k]) > 1e-10 * Ib && isfinite(xmom2[k] / xmom0[k]) ? max(0.0, min(xmom2[k] / xmom0[k], 1.0)) : 1.0 / 3.0
-                                fedd[k] = ep && !(abs(xmom0[k] - 2Ib) > 0 && isfinite((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib))) ? 1.0 / 3.0 :
-                              max(0.0, min((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib), 1.0))
+                                fedd[k] = max(0.0, min((xmom2[k] - 2Ib / 3) / (xmom0[k] - 2Ib), 1.0))
                             else
-                                fedd[k] = ep && !(abs(xmom0[k]) > 0 && isfinite(xmom2[k] / xmom0[k])) ? 1.0 / 3.0 : max(0.0, min(xmom2[k] / xmom0[k], 1.0))
+                                fedd[k] = max(0.0, min(xmom2[k] / xmom0[k], 1.0))
                             end
                         end
                         if l == lmax
