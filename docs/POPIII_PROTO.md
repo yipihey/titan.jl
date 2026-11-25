@@ -182,3 +182,81 @@ Findings and flags.
 - Pre-merge defect seen: bd54a03 with CONVDIAG=1 on S16_tdc stops at step 65103 with `DomainError: sqrt of -1.49e-13` (run s16c, state restored to the last accepted step); 213c78f completes all 50 steps with the same settings. The F_c/F_tot and P_t/P rows of S16_tdc pre-merge are therefore from the first 22 steps (they agree with post to 4 digits). The runs without CONVDIAG (s16) are complete in both; dt/ETOT rows above are from those.
 - Gate 5 with the TitanStack images (tree-*-mg, zie3 fp3a1 MGROUPS=4) did NOT finish for either commit: the first step sits in Julia type inference (`is_derived_type`/`type_more_complex`, then LLVM SLP) for 3.3 h (main thread 100 % cpu, 2 attempts each, killed). The same job on the include path (`run_stage3i.sh`, proto/jlenv) completed for both (rows above; wall 2.7e3 s as in Stage 2). It is independent of the merge (pre-merge image hangs equally); cause not diagnosed; use the include path for gate 5 until the image runtime-compile hang is understood. The initial MGRADSOLVE takes 551 s there.
 - MG window: dt max 5.76e5 s; negative group fields of g2-g4 exist as in §34.2.6 (not examined here).
+
+## Branch cleanup (25 Nov 2026)
+
+- `scripts/proto/cleanup_branches.sh popiii-proto --do`: every local branch fully merged into popiii-proto was tagged `archive/<name>`. The branch and its worktree were then deleted: 53 branches considered, 53 archive tags.
+- Kept: protected branches (iedef, logmass, mgprod, mgsmooth, prodpkg, popiii-combined, popiii-s6, and the multigroup session's live branches bezier, devtools, ruiz, noclamp, mgstart, prodfix, bezier-mgcufl), plus locked worktrees, worktrees with running processes, and worktrees with uncommitted or untracked files (e.g. combined, dynrelax). A few branches reported "not fully merged" by `git branch -d` keep their branch next to the archive tag.
+- Remote branches were not touched.
+- Restore any archived branch with `git branch <name> archive/<name>`.
+
+### Branches NOT merged into popiii-proto (for Tom; nothing was deleted)
+
+```
+2026-11-24 prodfix2 | C12.4: SWDIAG census of c u_g <= 0 per group and zone with the most negative value (diagnostic; the MGCUFL floor stays
+2026-11-24 prodfix | MLT tau gate: convcoef evaluates every chi_k with ZONE[] = k; occupation-probability quotients from ln differences (G2O
+2026-11-24 ruiz | mg_scales! at the start-up step's own Delta t_0: the time term 1/(c rho dt) of the scale uses MGDT0 inside the initial rad
+2026-11-24 bezier-mgcufl | C12.3 (side branch, NOT for merge): delete MGCUFL: c u_g carried as it is, q_g through _qd. MG steady solve fails
+2026-11-24 mgstart | MGROUPS: inert zero-pivot diagnostics (MGC13DIR band/state dump, AD/FD J v columns, _qd underflow counter), docs 33 (C1
+2026-11-24 noclamp | C11: audit of EDD_POSITIVE and MGCUFL (both fire; nothing deleted); SWEVER census, MGCUFL census switches, MGES own def
+2026-11-24 mgsmooth | mgsmooth (diagnostic): van Albada for the source slope (all groups, grey), grey advection ids 3,4,5; docs 30.2
+2026-11-22 roots | roots: closure-ablation diagnostics (ROOTSABL=A,B,C,D: SLEB off, SLIMP off, lagged NLOIT opacity ratio, star light off in
+2026-11-22 mmfront | remap_lagfirst!: map the gas state through ln T (energy-content map gave zones without a temperature at the infall shoc
+2026-11-22 frontband | popiii_m2c: ENVBAND=rc,s,f (static smooth band of finer zones in envlr, default off) and ENVREMAP=1 (one-time rebuild
+2026-11-22 nlelim | NKRYLOV: NLELIM=1 nonlinear elimination of per-zone (T, E_r, x_H+, x_H2) before the global step (experimental, default o
+2026-11-22 logratio | SPECVAR=alr (comparison switch): additive log-ratio unknowns for x_H+, x_H2 relative to atomic H; residual, update and
+2026-11-22 failpat | failpat: diagnostics only (default off, bit-identical): CPLXFLOOR/CPLXFLOORHP/CPLXFLOORH2 species weight floors, FRDMAX
+2026-11-22 precond | NKRYLOV preconditioner: Woodbury low-rank closure coupling (J = J_b + U E P)
+2026-11-21 jaccheck | NKCHECK: exact AD J v (taken before any FD) against band and FD; AD column in the row probe
+2026-11-21 tregion | NKGLOB: complete the trust region with the actual/predicted reduction test (reject + re-solve in a smaller radius; cap-
+2026-11-21 ntrace2 | NWTRACE/NKSCAN diagnostics: per-iterate branch-decision flips (SDDEC=1) and a 1-D residual scan along the largest step 
+2026-11-21 frdiag | diagnostics: NKCHECKJ (NKCHECK only from this jstep), ZFACE (ZEROSTEP F-row faces)
+2026-11-20 run-zeul25 | popiii_m2c: zone abundance store sized max(2000, MGR) (2500-zone runs)
+2026-11-20 rsremap | Restart into the moving mesh: conservative remap onto the Lagrangian first interface; mesh mode stored in the checkpoin
+2026-11-20 linecons | ledger summary printed at end of run
+2026-11-20 ciaaudit | CIA/H2-line opacity audit diagnostics (read-only, opt-in): per-process G2Opacity decomposition, frequency-resolved CIA
+2026-11-20 z2fdiag | ZEROSTEP: zones 13-18 Er/F rows, zone state print, item4 old/new arrays at the start state
+2026-11-20 dtdiag | SDTIE diagnostic: per-zone TIEW, h, f, dtau, chi, F/cE printed with SDSTATE (SDZONES)
+2026-11-20 ctemp | ZDIAG4 opt-in diagnostic: per-zone energy budget + H2 line escape (applied vs thin vs free-fall Sobolev) (default off)
+2026-11-20 jac22 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-20 run-zbase1 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-20 diag495 | tl3_heat: scale-invariant P12/(Q12+P12) so cold-gas Dual partials are finite
+2026-11-19 perfprobe | Merge remote-tracking branch 'origin/popiii-combined' into perfprobe
+2026-11-18 lagfix | docs: convergence note of the lagged-input removal
+2026-11-18 z128fix | Merge stagecons d2bea37 (peq! :refresh of end-of-step derived arrays) into the z128 run line
+2026-11-17 advgeo | Provisional switch ADVGEO: geometry-consistent interface values in advect!
+2026-11-16 photfluct-38f | Trbdf2: DTSCHEME=sdirk2|be (default trbdf2, bit-identical off): L-stable alternatives under the DTERR controller,
+2026-11-16 ionfs-v2 | docs: ionfs_post.jl usage, alarm, results over z300mm/z300g2/z100mm
+2026-11-16 mm-evolved | docs: z300mm failure diagnosis and the fsz test (t_mm32/33): not recommended
+2026-11-16 g2-sz-test | Merge branch 'g2-material' into g2-sz-test
+2026-11-15 worktree-agent-a0ae5bb178304ed55 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a102c01264220092f | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a188c3cafd02dce75 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-a64ed232211a7f2b0 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-aac888e0e76d133fd | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ab7961937d307d4a1 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ab80e8acf277a6463 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-acacdde9ac8de52b0 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 worktree-agent-ae373cfa566e7b118 | Merge popiii-s6 into main (15 Nov 2026): Pop III accretion work — coupled implicit chemistry, 
+2026-11-15 ionfs-implicit | docs: POPIII_IONFS_IMPLICIT (method, LW normalisation, tests, open issues)
+2026-11-14 g6-globnewton | DTERRP2 opt-in (default off): it detects both orbit signatures but rejecting them does not let the step grow in t
+2026-11-14 g6-grideq | Test branch: merge g6-globnewton cc749a6
+2026-11-14 ionray-fs | POPIII_IONPRECURSOR: IONFS test results (t_ion1, 2040 steps)
+2026-11-14 lagimp-gs | Merge branch 'lagimp' into lagimp-gs
+2026-11-14 gridseg | GRIDSEG: non-finite interface velocities fall back to the gas velocity / rest (and reset the filter state), with a warn
+2026-11-14 analysis-ionizing-precursor | Ionizing-precursor analysis: EUV formal solution, network photo-rate audit, note (t_c128c)
+2026-11-14 radgroups-3g | docs/POPIII_RADGROUPS.md: trial results (t_mg3 vs t_c128c over 9161 yr), Z0Physics LW-band check, what remains
+2026-11-03 main | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a01f0494aa6459ae1 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a1e2978e8c35d31a8 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a2b8d0e565206a671 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a384e97b1fa33acaa | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a39df282c14d0e8be | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a5c3af01183d195df | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a62cb3a7d5489050b | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a851f78b887e7f78e | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-a9a71b59ab7e13e7f | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-ad8f13f5155565a4d | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-ae6e6abb954d04790 | Add a 20-minute talk beside the books
+2026-11-03 worktree-agent-aec56e491469126f3 | Add a 20-minute talk beside the books
+```
