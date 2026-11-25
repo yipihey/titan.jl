@@ -1100,13 +1100,13 @@ function mg_radsolve!()
     thet0 = TF.getscalar(:thet); dt0 = TF.getscalar(:dtime); nit0 = TF.getscalar(:niter)
     pr("MGRADSOLVE: start; timeo %.6e timen %.6e dtime %.4e thet %.3f conv %.3g niter %d | max|xmen-xmeo|/xmen %.3e\n", TF.getscalar(:timeo), TF.getscalar(:timen), dt0, thet0, TF.getscalar(:conv), Int(nit0),
        maximum(abs((TF.var(:xmen)[k] - TF.var(:xmeo)[k]) / max(abs(TF.var(:xmen)[k]), 1e-300)) for k in a_:b_))
-    TX.mg_predicted!()                                 # scales at the state the solve starts from (records after cpl_prepare!)
     tlc = rn_[b_+1] / cc                               # light-crossing time of the domain R_out/c
     dtsel = get(ENV, "MGRSDT", "tlc")                  # Δt_0: "tlc" = t_lc (the criterion); diagnostics: "dt" = the run's first dt, "100tlc"
     dtr = dtsel == "tlc" ? tlc : dtsel == "100tlc" ? 100tlc : dtsel == "dt" ? dt0 : error("MGRSDT must be tlc, 100tlc or dt")
     pr("MGRADSOLVE: one implicit-Euler radiation step, dt_0 = %.6e s (%s; t_lc = R_out/c = %.6e s, first dt %.4e s), iteration cap %d\n", dtr, dtsel, tlc, dt0, parse(Int, get(ENV, "MGRSNITER", "1000")))
     g0 = TD.ROUTINES[:matgen]; ok = false; t0 = time()
     TX.MGDT0[] = dtr; NewtonKrylov.RADONLY[] = true
+    try TX.mg_predicted!() catch; TX.MGDT0[] = 0.0; NewtonKrylov.RADONLY[] = false; rethrow() end   # scales at the state the solve starts from (records after cpl_prepare!), at the solve's own Δt_0 (`mg_scales!`)
     TD.ROUTINES[:matgen] = () -> (g0(); TX.mg_restrict_band!())
     chk0 = NewtonKrylov.OPT.check; NewtonKrylov.OPT.check = 0           # (NKCHECK belongs to the first step's iteration, not to this solve)
     TF.setscalar!(:thet, 1.0); TF.setscalar!(:niter, typeof(nit0)(parse(Int, get(ENV, "MGRSNITER", "1000"))))

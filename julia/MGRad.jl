@@ -285,7 +285,7 @@ The H₂ fluorescence is not in it. (The chemistry's energy moves of group MGQG,
 """
 function mg_scales!()
     ngrs = gi(:ngrs); ngre = gi(:ngre); cc = gf(:cc); to = v(:tn); do_ = v(:dn); rn = v(:rn); gv = MGVN[]; xh = MGXH[]; gH = MGGH[]
-    dt = gf(:dtime); chifo = v(:chifn); xkeo = v(:xken); xkpo = v(:xkpn); plfo = v(:plfn); c4pi = cc / (4π); G = MGN[]
+    dt = MGDT0[] > 0 ? MGDT0[] : gf(:dtime); chifo = v(:chifn); xkeo = v(:xken); xkpo = v(:xkpn); plfo = v(:plfn); c4pi = cc / (4π); G = MGN[]   # (the sink's time term 1/(cρΔt) is that of the step the scales serve: Δt_0 inside the start-up solve, `MGDT0`)
     em0 = [zeros(ngre + 2) for _ in 1:G]; ke0 = [zeros(ngre + 2) for _ in 1:G]; qm = mg_sources!(G)
     @inbounds for g in 1:G
         j = mgv(g, 1); sc = MGSC[][g]
