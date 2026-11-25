@@ -2101,3 +2101,28 @@ Commits on `bezier` (all `git archive` trees tested, images `tree-<sha>`): f3cd0
 
 ### 34.4 Hand-over
 `bezier` = f3cd0c2, 496f3c0, 0a3aec9, e8461cc (+ this section). The merge sha for the convection session is the docs commit on top (see the final report). Not done: a Δt convergence test of the Bézier front at zie3; the cause of the NaN closure at IC attempt 4 (34.1); the planar μ = 0 branch keeps TITAN's harmonic slope.
+
+## 36. The MG start-up holds every non-group unknown; `ruiz` merged with popiii-proto 3484968 (branch `ruiz`, Task C15)
+
+Section numbers: the merge brought proto's §33 (EDD_POSITIVE/MGCUFL audit) and §34 next to mgstart's §33 (zero pivot); both are kept as they came. `MGES` is proto's value (independent of MGCUFL); `MGSTEADY` (declared, unused since §32) is gone.
+
+### 36.1 Change (commit 75e9a2c)
+`MGRad.mg_restrict_band!` (the band of the start-up solve, §26/§32) held unknowns 1 … `MGI0` only. It now holds **every unknown that is not a group E_g or F_g**, derived from the layout: group unknowns are `MGI0+1 … MGI0+2G`; every other index (1 … MGI0 and everything above, i.e. the TDC w = unknown `neqn`) has its row replaced by the identity with zero right-hand side and its column zeroed in the group rows. No index is hard-coded. This is Tom's C5 decision (hold the whole gas state), not a scheme change; with the old range the w row (eq 18) was free in the "gas held" solve (§35.5a). The residual side is the same loop: held rows are identity rows, rhs 0. Merge (0cf7f41): conflict only in `MGRad.jl` constants and the docs.
+
+### 36.2 Gates against popiii-proto 3484968 (`scripts/dev/gates.sh`, `--include-path --nocache`, nodes 2,3, proto mode; run dir `runs/t_mgc15/gates_out`, trees `trees/new` = 0cf7f41, `trees/ref` = 3484968)
+* **Gate 1 NKCHECK=2 (zie1 S6_auto1, 5 steps)**: grey **3.034e-10** (about 3e-10 of the reference value; the table constant 1.5e-10 is stale); **MGROUPS=4 4.109e-7** (table constant 2.306e-7; no earlier base reached NKCHECK in MG, so this is the first value; start-up solve converged in 5 iterations, true residual 1.9e-8, 627 s).
+* **Gate 3**: both 50-step windows complete; the step lines differ from 3484968 (by design: Ruiz).
+* **Gate 4 ETOTMON (imb/thr)**: S16 **2.175e-3 vs 2.172e-3 (+0.1 %) PASS**, S8 5.637e-4 vs 5.637e-4 PASS. At 3484968 the S16 window is a different one from C14's 22f3996 ref (1.09e-3): the +23 % of C14 is not reproduced against the new reference. Per unit simulated time (`sc/etpt.py`; sum over the 50 steps of the tr+bdf ledger): S16 new covers Σdt 2.71e5 against 1.76e5 for ref (50 steps each) at the same summed |imbalance| (8.85e48 vs 8.84e48), so the imbalance per unit time is 3.3e43 vs 5.0e43 (0.65 ×); S8 identical (Σdt 2.26e7, 2.764e36). The converged solutions at fixed Δt were shown equal in §35.4 (T 7e-10).
+### 36.3 MG states (include path, ref-mode env, node pins 16–23 / 24–31; `runs/t_mgc15/n_*`)
+| state | start-up solve | steps |
+|---|---|---|
+| zie1 `S6_auto1`, 50 steps | **converged, 4 iterations, true residual 2.5e-3**, 629 s (C14: 1001 iterations, not converged) | all 50 steps complete (EXIT 0, 2619 s); printed rows (22 of them): Δt median 6.9 s (0.07 – 26), `fail_newton` counter 5452 at the end, TR-stage failures 4781 → 4781 and BDF 609 → 611 over the printed rows; limiter mix T@47, E_r@18, rho@17 |
+| zie3 `fp3a1`, 40 steps (gate 5) | 13 iterations, 1.6e-7 | **40 accepted**, Δt median **8.6e4 s** (1.5e4 – 3.6e5; gate ≥ 7.2e3), Newton failures 784 → 787, limiter E_r@110 |
+| zie3 `S9` (FLUXTIE 0.1,1), 40 steps | 6 iterations, 1.5e-5 | 40 accepted, Δt median 3.7e4 s (1.8e3 – 1.1e5), TR-stage failures 6, BDF 0, limiter T@122 (24), rho@118 (7) |
+| IC, 100 steps | 3 iterations, 7.6e-4 | **stops after step 18 with DomainError in `_tdc!`** (Δt 1.5e9 → 0.03 s, 21 Newton failures; Δt median 0.18 s) |
+
+### 36.4 The IC DomainError in `_tdc!` (reported, not fixed; belongs to the convection session)
+Reproduced identically (same argument −0.7341623053385138). Instrumented copy `trees/dbg` (adds a print before TitanResidFast.jl:963). **The failing statement is not in the buoyancy formulas (gδ/H_P, δ_b, a, ω, U) but before them, `ΔlnP = log(Pp / Pm)` at line 963** (the first quantity of the interface loop; it throws before `buoy_blob` is reached). Interface k = 6: Pm = pgn[5] + f_Edd ern[5] = **−1.5824e-8** (pgn 3.1636e-8, ern[5] = **−1.4238e-7**, f·ern = −4.746e-8), Pp = +1.1617e-8 (ern[6] = −6.006e-8), Pp/Pm = −0.73416. The Newton iterate has **negative E_r in zones 5–6 (interfaces 5–10 in the 28 reports), large enough that p_gas + f E_r < 0**; `gk > 0`, T and ρ ratios are fine (tn ratio 1.0000, dn ratio 1.0000). 28 such lines in the failing attempts at interfaces k = 6 – 12 (15 at k = 6). The accepted state (step 18) has E_r > 0; the negative value is the iterate of the next attempt. Reproducer: `runs/t_mgc15/repro_ic_tdc/` (checkpoint `m2c_icdom.*` at step 18, `README.txt`: env and command; restart from the checkpoint not tested).
+
+### 36.5 Open
+Same as §35.5(b)(c)(d) except (a) (cured). The IC TDC failure is a negative-E_r iterate reaching the TDC pressure log; the gas/radiation band step in the innermost zones is what makes it, as in §35.5(b). Scripts: `runs/t_mgc15/sc/` (`g134.sh`, `qN2.sh`, `qN3.sh`, `qD.sh`, `etpt.py`).
