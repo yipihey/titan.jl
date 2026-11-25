@@ -936,7 +936,7 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
     dn, tn, ern, pgn = W.dn, W.tn, W.ern, W.pgn
     tw, two, ta, tU, tsup, tell, trz, tez = W.tw, W.two, W.ta, W.tU, W.tsup, W.tell, W.trhoz, W.tellz
     tHP, trho, tT, tcp, tdel, tg = W.tHP, W.trho, W.tT, W.tcp, W.tdel, W.tg
-    fcv = W.fcv; cvp = CVD_ON[] && T === Float64
+    fcv = W.fcv; cvp = CVD_ON[] && T === Float64; Erc = 4P.csigr / P.cc      # E_eq = Erc T⁴
     @inbounds for k in k0:ngre+2
         tw[k] = wtn[k] + x[(kb(k) - 1) * neqn + iw] * c.nomu[k]; two[k] = wto[k]
     end
@@ -945,7 +945,9 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
     z0 = zero(T)
     @inbounds for k in ngrs:ngre+1; fcv[k] = z0; W.vcv[k] = z0; W.lcv[k] = z0; W.nabv[k] = z0; W.nadv[k] = z0; ta[k] = one(T); tU[k] = z0; tsup[k] = z0; tell[k] = one(T); end
     @inbounds for k in ngrs+1:ngre
-        Pm = pgn[k-1] + (AD_JV[] ? fedd[k-1] : c.fedd[k-1]) * ern[k-1]; Pp = pgn[k] + (AD_JV[] ? fedd[k] : c.fedd[k]) * ern[k]
+        # buoyancy pressure P_b = p_gas + f E_eq, E_eq = 4σT⁴/c: positive for every iterate (ρ, T > 0 by their maps) and the blob's own EOS (gas + EQUILIBRIUM radiation, `material_lrzone`).
+        # The iterate's f E_r (MGROUPS: sum of asinh group unknowns) can be negative in Newton iterates, which made log(Pp/Pm) and H_P = P/(ρg) (→ sqrt(gδ/8H_P)) undefined (docs/POPIII_PROTO.md Stage 4).
+        Pm = pgn[k-1] + (AD_JV[] ? fedd[k-1] : c.fedd[k-1]) * (Erc * tn[k-1]^4); Pp = pgn[k] + (AD_JV[] ? fedd[k] : c.fedd[k]) * (Erc * tn[k]^4)
         Ti = 0.5 * (tn[k-1] + tn[k]); ρi = 0.5 * (dn[k-1] + dn[k]); Pi = 0.5 * (Pm + Pp)
         gk = 2xmu * P.cpi * P.cgrav * xm[k] / rmu[k] + (1 - 0.5xmu) * P.g
         ForwardDiff.value(gk) > 0 || continue                       # no gravity → no buoyancy: trivial row, no flux
@@ -969,12 +971,16 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
         end
         a, U = tdc_ay(l, gk, δb, HP, cpb, ρi, κk, Ti, 4P.csigr)
         ta[k] = a; tU[k] = U; tsup[k] = sup; tHP[k] = HP; trho[k] = ρi; tT[k] = Ti; tcp[k] = cpb; tdel[k] = δb; tg[k] = gk; tok[k] = true
-        if cvp
+        if cvp          # CONVDIAG recording: diagnostic only, it must never abort a solve (a throw here is reported once and the interface's record is left as it is)
+          try
             cvrec!(:rhoi, k, ρi); cvrec!(:Ti, k, Ti); cvrec!(:Pi, k, Pi); cvrec!(:g, k, gk); cvrec!(:HP, k, HP); cvrec!(:lmix, k, l); cvrec!(:frad, k, Mg_ === nothing ? W.fr[k] : sum(Mg_.fg[g][k] for g in 1:MGN[])); cvrec!(:kap_grey, k, avchi[k])
             cvrec!(:lp_raw, k, ΔlnP); cvrec!(:lph, k, lph); cvrec!(:sup, k, sup); let bd = buoy_diag(zv[k-1], zv[k], ωb); cvrec!(:gam1b, k, Γb); cvrec!(:gam1_0, k, bd.gam1_0); cvrec!(:gam1_inf, k, bd.gam1_inf); cvrec!(:wtau, k, bd.wtau); cvrec!(:tchem, k, bd.tau); end; cvrec!(:delb, k, δb); cvrec!(:cpb, k, cpb)
             cvrec!(:nab_raw, k, ΔlnT / ΔlnP); cvrec!(:kap, k, κk); cvrec!(:cp_used, k, cpb); cvrec!(:del_used, k, δb)
             cvrec!(:fpot, k, sup > 0 ? kw_mlt_flux(ρi, cpb, Ti, gk, δb, l, HP, U, sup) : 0.0); cvrec!(:vpot, k, sup > 0 ? tdc_mlt_w(a, U, sup) : 0.0)
             cvrec!(:tdc_a, k, a); cvrec!(:tdc_U, k, U)
+          catch e
+              CVD_WARNED[] || (CVD_WARNED[] = true; @warn "CONVDIAG: interface record failed (diagnostic only; solve unaffected)" k exception = e)
+          end
         end
         W.nabv[k] = sup; W.lcv[k] = l
     end
@@ -1069,6 +1075,7 @@ function _buoy_zone(m, W, dn, tn, j, ::Type{S}) where {S}
     BUOYT[S === Float64 ? 1 : 2] += 1; BUOYT[S === Float64 ? 3 : 4] += time_ns() - t0
     r
 end
+const CVD_WARNED = Ref(false)
 const BUOYT = zeros(Int, 4)       # (calls, ns) of the Float64 and of the Dual zone thermodynamics
 buoy_summary() = @sprintf("TDC zone thermodynamics: %d Float64 evaluations %.1f s, %d with derivatives %.1f s (incl. the cached local data)", BUOYT[1], BUOYT[3] * 1e-9, BUOYT[2], BUOYT[4] * 1e-9)
 """
