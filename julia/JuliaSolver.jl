@@ -35,6 +35,7 @@ end
 "Pivoted banded LU of TITAN's block-pentadiagonal system with row equilibration."
 function matslv!()
     bindarrays!()
+    TD.DIAGHOOK[] === nothing || TD.DIAGHOOK[]()
     neqn = gi(:neqn); ngrs = gi(:ngrs); ngre = gi(:ngre)
     k0 = ngrs - 2; nb = ngre - ngrs + 5; n = neqn * nb
     kl = ku = 3neqn - 1
