@@ -14,7 +14,7 @@ Julia replacements for parts of the Newton step:
 module JuliaSolver
 
 using LinearAlgebra, ForwardDiff
-import ..TitanDriver
+import ..TitanDriver, ..BlockSolver
 const TD = TitanDriver
 const TF = TD.TF
 
@@ -32,7 +32,7 @@ function bindarrays!()
     RHS[] = TF.var(:rhs)
 end
 
-"Pivoted banded LU of TITAN's block-pentadiagonal system with row equilibration."
+"Pivoted banded LU of TITAN's block-pentadiagonal system, Ruiz two-sided equilibrated first (`BlockSolver.ruiz!`: D_r J_b D_c, x = D_c y)."
 function matslv!()
     bindarrays!()
     TD.DIAGHOOK[] === nothing || TD.DIAGHOOK[]()
@@ -41,8 +41,9 @@ function matslv!()
     kl = ku = 3neqn - 1
     AB = get!(() -> zeros(2kl + ku + 1, n), BUF, (:AB, n))::Matrix{Float64}
     b  = get!(() -> zeros(n), BUF, (:b, n))::Vector{Float64}
-    sc = get!(() -> zeros(n), BUF, (:sc, n))::Vector{Float64}
-    _assemble!(AB, b, sc, A3[], RHS[], neqn, k0, nb, kl, ku)
+    sc = get!(() -> zeros(n), BUF, (:sc, n))::Vector{Float64}           # sc = D_r (the row scales of the equilibration)
+    dc = get!(() -> zeros(n), BUF, (:dc, n))::Vector{Float64}           # D_c
+    _assemble!(AB, b, sc, dc, A3[], RHS[], neqn, k0, nb, kl, ku)
     ABd = get(ENV, "MGPIV", "0") == "1" ? copy(AB) : nothing
     if ABd !== nothing                                   # MGPIV=1: non-finite matrix entries or right-hand sides (which unknown, which row)
         nmx(i) = "eq$((i - 1) % neqn + 1)@z$(k0 + (i - 1) ÷ neqn - ngrs + 1)"
@@ -70,7 +71,7 @@ function matslv!()
         end
         for c in idx[1:2], rr in (c - 1, c)                # the absolute (unscaled) entries of the unknown's own row and of the row before it (E_g before F_g)
             nm(i) = "eq$((i - 1) % neqn + 1)@z$(k0 + (i - 1) ÷ neqn - ngrs + 1)"
-            rowu = [(cc, ABd[kl + ku + 1 + rr - cc, cc] / sc[rr]) for cc in max(1, rr - kl):min(n, rr + ku)]; sort!(rowu, by = x -> -abs(x[2]))
+            rowu = [(cc, ABd[kl + ku + 1 + rr - cc, cc] / (sc[rr] * dc[cc])) for cc in max(1, rr - kl):min(n, rr + ku)]; sort!(rowu, by = x -> -abs(x[2]))
             println("MGPIV abs row of ", nm(rr), " (sc ", sc[rr], "): ", join(("$(nm(c_)):$(round(v, sigdigits = 3))" for (c_, v) in rowu[1:min(8, length(rowu))]), "  "))
         end
         println("MGPIV: smallest |U_ii| (row-equilibrated): ", join(("$(d[i]) @ eq $((i - 1) % neqn + 1) zone $(k0 + (i - 1) ÷ neqn - ngrs + 1)" for i in idx), " | "), "; median ", sort(d)[n ÷ 2])
@@ -88,28 +89,20 @@ function matslv!()
     end
     rhs = RHS[]
     @inbounds for kb in 1:nb, i in 1:neqn
-        rhs[i, k0 + kb - 1] = b[(kb - 1) * neqn + i]
+        rhs[i, k0 + kb - 1] = dc[(kb - 1) * neqn + i] * b[(kb - 1) * neqn + i]
     end
     nothing
 end
 
-function _assemble!(AB, b, sc, E, rhs, neqn, k0, nb, kl, ku)
-    fill!(AB, 0.0); fill!(sc, 0.0)
-    @inbounds for kb in 1:nb, o in -2:2                 # row maxima for equilibration
-        cb = kb + o; (1 <= cb <= nb) || continue
-        k = k0 + kb - 1; M = E[o+3]
-        for j in 1:neqn, i in 1:neqn
-            r = (kb - 1) * neqn + i
-            sc[r] = max(sc[r], abs(M[i, j, k]))
-        end
-    end
-    @inbounds for r in eachindex(sc); sc[r] = sc[r] > 0 ? inv(sc[r]) : 1.0; end
+function _assemble!(AB, b, sc, dc, E, rhs, neqn, k0, nb, kl, ku)
+    fill!(AB, 0.0)
+    BlockSolver.ruiz!(sc, dc, E, neqn, k0, nb)
     @inbounds for kb in 1:nb, o in -2:2
         cb = kb + o; (1 <= cb <= nb) || continue
         k = k0 + kb - 1; M = E[o+3]
         for j in 1:neqn, i in 1:neqn
             r = (kb - 1) * neqn + i; c = (cb - 1) * neqn + j
-            AB[kl + ku + 1 + r - c, c] = M[i, j, k] * sc[r]
+            AB[kl + ku + 1 + r - c, c] = M[i, j, k] * sc[r] * dc[c]
         end
     end
     @inbounds for kb in 1:nb, i in 1:neqn

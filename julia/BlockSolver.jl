@@ -5,7 +5,7 @@ Replacement for TITAN's matslv: solves the block-pentadiagonal Newton system
 (em2..ep2, rhs in COMMON; solution overwrites rhs, as matslv does) by pairing zones so
 that the system becomes block-TRIdiagonal with (2·neqn)×(2·neqn) blocks, then block
 Thomas elimination with partial pivoting inside each diagonal (Schur-complement) block.
-Rows are equilibrated (scaled by 1/max|row|) first, as in JuliaSolver.matslv!.
+The matrix is equilibrated first by `ruiz!` (two-sided, D_r J_b D_c; see there), as in JuliaSolver.matslv! and NewtonKrylov.bandlu.
 No pivoting across blocks (TITAN's own matslv does none either); all buffers are
 preallocated and reused; zero allocations in steady state.
 """
@@ -90,6 +90,46 @@ end
 
 const MINPIV = Ref(Inf)
 
+"""
+    ruiz!(dr, dc, E, neqn, k0, nb; sweeps = 10, tol = 1e-3) -> sweeps used
+
+Ruiz two-sided equilibration of the block-pentadiagonal band matrix J_b (blocks `E[o+3][i, j, k0+kb-1]`, row (kb-1)neqn+i, column (kb+o-1)neqn+j):
+diagonal `dr`, `dc` (length neqn*nb) such that D_r J_b D_c has every row and column max-norm in [1-tol, 1+tol], or after `sweeps` sweeps. Each sweep divides
+the current scales by the square roots of the max-norms of the rows and columns of the scaled matrix. An empty row or column keeps the scale 1, a non-finite entry is
+left out of the norms (it stays in the matrix). The linear system J_b x = b is then solved as (D_r J_b D_c) y = D_r b, x = D_c y: the same equations and the same solution,
+only the rounding (and the pivot choice) changes. The one scaling of every factorization of J_b (`BlockSolver.Penta`, `BlockSolver._solve!`, `JuliaSolver.matslv!`, `NewtonKrylov.bandlu`).
+"""
+function ruiz!(dr::AbstractVector{Float64}, dc::AbstractVector{Float64}, E, neqn, k0, nb; sweeps::Int = 10, tol::Float64 = 1e-3)
+    n = neqn * nb; fill!(dr, 1.0); fill!(dc, 1.0)
+    rm = zeros(n); cm = zeros(n); used = 0
+    for sw in 1:sweeps
+        fill!(rm, 0.0); fill!(cm, 0.0)
+        @inbounds for kb in 1:nb, o in -2:2
+            cb = kb + o; (1 <= cb <= nb) || continue
+            M = E[o+3]; k = k0 + kb - 1
+            for j in 1:neqn
+                c = (cb - 1) * neqn + j; dcj = dc[c]; cmx = cm[c]
+                for i in 1:neqn
+                    r = (kb - 1) * neqn + i; a = M[i, j, k]; isfinite(a) || continue
+                    a = abs(a) * dr[r] * dcj
+                    a > rm[r] && (rm[r] = a); a > cmx && (cmx = a)
+                end
+                cm[c] = cmx
+            end
+        end
+        done = true
+        @inbounds for r in 1:n
+            (rm[r] > 0 && abs(rm[r] - 1) > tol) && (done = false); (cm[r] > 0 && abs(cm[r] - 1) > tol) && (done = false)
+        end
+        done && break
+        used = sw
+        @inbounds for r in 1:n
+            rm[r] > 0 && (dr[r] /= sqrt(rm[r])); cm[r] > 0 && (dc[r] /= sqrt(cm[r]))
+        end
+    end
+    used
+end
+
 function matslv!()
     neqn = Int(TF.getscalar(:neqn)); ngrs = Int(TF.getscalar(:ngrs)); ngre = Int(TF.getscalar(:ngre))
     k0 = ngrs - 2; nb = ngre - ngrs + 5; m = 2neqn; np = (nb + 1) ÷ 2
@@ -171,6 +211,7 @@ end
 module Penta
 using StaticArrays, LinearAlgebra
 import ...TitanDriver
+import ..ruiz!
 const TF = TitanDriver.TF
 const CACHE = Dict{Any,Any}()
 const REUSE_LU = Ref(false)
@@ -183,8 +224,8 @@ function matslv!()
     neqn == 5 ? _solve!(Val(5), E, rhs, k0, nb) : _solve!(Val(neqn), E, rhs, k0, nb)
 end
 
-@inline function loadblk(::Val{N}, M, k, sc) where {N}
-    SMatrix{N,N,Float64}(ntuple(l -> (j = (l - 1) ÷ N + 1; i = l - (j - 1) * N; @inbounds M[i, j, k] * sc[i]), Val(N * N)))
+@inline function loadblk(::Val{N}, M, k, sc, dcc) where {N}      # D_r J_b D_c block: row scale sc (of the block's row), column scale dcc (of the block's column)
+    SMatrix{N,N,Float64}(ntuple(l -> (j = (l - 1) ÷ N + 1; i = l - (j - 1) * N; @inbounds M[i, j, k] * sc[i] * dcc[j]), Val(N * N)))
 end
 
 function _solve!(::Val{N}, E, rhs, k0, nb) where {N}
@@ -195,6 +236,7 @@ function _solve!(::Val{N}, E, rhs, k0, nb) where {N}
          Vector{SM}(undef, nb), Vector{SV}(undef, nb), Vector{SV}(undef, nb), Vector{Any}(undef, nb))
     end::Tuple{Vector{SM},Vector{SM},Vector{SM},Vector{SM},Vector{SM},Vector{SV},Vector{SV},Vector{Any}}
     L2, L1, D, U1, U2, y, scv, Fv = bufs
+    dcv = get!(() -> Vector{SV}(undef, nb), CACHE, (:dc, N, nb))::Vector{SV}      # column scales of the Ruiz equilibration (scv: the row scales)
     Z = zero(SM)
     if REUSE_LU[] && isassigned(Fv, 1)
         @inbounds for kb in 1:nb
@@ -207,23 +249,20 @@ function _solve!(::Val{N}, E, rhs, k0, nb) where {N}
             kb + 2 <= nb && (y[kb+2] -= L2[kb+2] * yy)
         end
     else
+        let dr = get!(() -> zeros(N * nb), CACHE, (:dr, N, nb))::Vector{Float64}, dc = get!(() -> zeros(N * nb), CACHE, (:dcf, N, nb))::Vector{Float64}
+            ruiz!(dr, dc, E, N, k0, nb)
+            @inbounds for kb in 1:nb
+                scv[kb] = SV(ntuple(i -> dr[(kb-1)*N+i], Val(N))); dcv[kb] = SV(ntuple(i -> dc[(kb-1)*N+i], Val(N)))
+            end
+        end
         @inbounds for kb in 1:nb
             k = k0 + kb - 1
-            sc = SV(ntuple(i -> begin
-                s = 0.0
-                for o in -2:2
-                    (1 <= kb + o <= nb) || continue
-                    M = E[o+3]
-                    for j in 1:N; s = max(s, abs(M[i, j, k])); end
-                end
-                s > 0 ? inv(s) : 1.0
-            end, Val(N)))
-            scv[kb] = sc
-            L2[kb] = kb > 2 ? loadblk(Val(N), em2, k, sc) : Z
-            L1[kb] = kb > 1 ? loadblk(Val(N), em1, k, sc) : Z
-            D[kb] = loadblk(Val(N), e00, k, sc)
-            U1[kb] = kb < nb ? loadblk(Val(N), ep1, k, sc) : Z
-            U2[kb] = kb < nb - 1 ? loadblk(Val(N), ep2, k, sc) : Z
+            sc = scv[kb]
+            L2[kb] = kb > 2 ? loadblk(Val(N), em2, k, sc, dcv[kb-2]) : Z
+            L1[kb] = kb > 1 ? loadblk(Val(N), em1, k, sc, dcv[kb-1]) : Z
+            D[kb] = loadblk(Val(N), e00, k, sc, dcv[kb])
+            U1[kb] = kb < nb ? loadblk(Val(N), ep1, k, sc, dcv[kb+1]) : Z
+            U2[kb] = kb < nb - 1 ? loadblk(Val(N), ep2, k, sc, dcv[kb+2]) : Z
             y[kb] = SV(ntuple(i -> -rhs[i, k] * sc[i], Val(N)))
         end
         @inbounds for kb in 1:nb
@@ -245,8 +284,8 @@ function _solve!(::Val{N}, E, rhs, k0, nb) where {N}
         kb + 1 <= nb && (x -= U1[kb] * y[kb+1])
         kb + 2 <= nb && (x -= U2[kb] * y[kb+2])
         y[kb] = x
-        k = k0 + kb - 1
-        for i in 1:N; rhs[i, k] = x[i]; end
+        k = k0 + kb - 1; dcb = dcv[kb]
+        for i in 1:N; rhs[i, k] = dcb[i] * x[i]; end
     end
     nothing
 end
