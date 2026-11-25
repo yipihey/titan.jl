@@ -103,3 +103,41 @@ Evaluation: `docs/logs/proto/stage2c/diagB.jl` (hook after one step of the S16 r
 - Condition: a hot zone with n_e > 9.4e24 cm⁻³ (ρ ≳ 20, T above NLOITW) inside the τ integral. In the S16 state zones 20 and 21 (ρ = 31.3, 22.9) trigger it, and NaN propagates to the centre. zie3 S8 (ρ_max 0.48, hot zones ρ < 0.5): τ finite everywhere, not affected.
 - Production impact: `prodpkg` cc7b8dc has the same `convcoef` τ loop (:398/:410), the same `nlo_base` call (:572) and a byte-identical G2Opacity.jl (`git diff 700e60e cc7b8dc -- julia/G2Opacity.jl` empty; 700e60e only adds CONVDIAG recording to convcoef). So **zie1 (S16 and any state with a ρ > 20 hot zone) runs with NO convective flux in its core: the entropy-inverted core stays unmixed, and the dt of ~6.5e6 s is that unmixed state (Stage 2b)**; any production run whose hot core reaches ρ ≳ 20 g cm⁻³ is affected, zie3 only if it gets there. TDC (Stage 2, HEAD) has no τ gate and no `convcoef` (not affected by this line).
 - Proposed fixes (not applied; production is not touched): (1) `n2_lte`: `lw = ntuple(n -> Z0.ln_occupation(n,1,Nion,Nneu), NLEV)`, `w[n]/w[1] = exp(lw[n]-lw[1])`; (2) `convcoef`: set `ZONE[] = k` (the zone's own) before each χ_k, in the pre-sweep task and in the serial loop; the table zones then take `OPAC[]` (0.263) and the τ values become right.
+
+## Stage 2d: n2_lte fix and stale-ZONE audit (24 Nov 2026, branch g2fix from 5f88312)
+
+### n2_lte / occupation-probability quotients (fix of Stage 2c B)
+`Z0.occupation = exp(ln_occupation)` underflows to 0 for N_ion > 9.4e24 cm⁻³, so every quotient `w_n/w_1` formed from `exp(ln w)` is 0/0 = NaN. All quotients are now `exp(ln w_n − ln w_m)` (generic in the number type; ForwardDiff Duals pass, derivatives exact):
+- `julia/G2Opacity.jl` `n2_lte` (L117-123): partition sum and `w_2/w_1` from ln differences. Where level 2 is wholly dissolved the result is a correct 0 (exp(−1e3) underflows, no NaN).
+- `means` (slow reference): `pH0` (L64, w_n/w_2), `UHe`/`pHe` (L67-68, He II w_n/w_1; the clamp `max(UHe,1e-300)` is no longer needed, UHe ≥ 1), dissolved-level factor `d` (L87, w(n*)/w_n).
+- `means_fast` (L225-233): `pH[n]` (w_n/w_2) and `pHe[n]` (He II w_n/w_1, normalised by UHe) from ln differences (the `d` of the DIS loop was already a ln difference); `mws.wH/wHe` are still stored (unused).
+- `group_fast` (L359-366): same `pH`, `pHe`. (Its `d` at L371 was already a ln difference.)
+- `julia/z0/opacity.jl` `level_pops` (Z0Physics): `occupation(n)/w1H`, `/w1He` as ln differences (was 0/0 for n_e > 9.4e24). The other `occupation(...)/max(s.wH[n],1e-300)` sites there (L145, L158, L191, L220) already clamp the denominator: no NaN (r → 0 or d → 1 for flushed levels), left unchanged.
+- PopIIIMaterial.jl has no occupation quotient (only calls `G2O.n2_lte`, `nlte_means_fast`); ChemNet.jl HM88 `w_n` is its own code (not changed).
+Test: `julia/tdc_tests/t12_n2lte.jl` (log `docs/logs/proto/stage2d/t12_n2lte.log`, exit code 1 on FAIL): finite on n_e 1e10…1e27 × T 1e4…1e9 × 3 neutral regimes (1155 states, old formula NaN/0 in 264 of them); vs a 300-bit BigFloat evaluation of the old formula ≤ 1e-13 relative (worst 9.9e-14, the generic rounding of exp(−|ln w|) with |ln w| ~ 1e3; the old double formula agrees with the new at ≤ 5.5e-14 where it is finite, so the 1e-14 target is not reachable in double for n_e ≳ 1e23, and is met elsewhere); ForwardDiff vs central FD ≤ 1e-5; means/means_fast/group_fast finite incl. Dual derivatives at n_e up to 1e27.
+
+### Bit-identity (40 steps zie1 from the IC, proto config, `scripts/proto/gate_run.sh`, 8 threads, SNAPEVERY=5; old = 5f88312, new = this change)
+BIT-IDENTICAL: 10 snapshots, 300 fields, 0 differences (`scripts/proto/cmp_snaps.jl`). The IC run never reaches a zone with n_e > 9.4e24 and the reformulated ratio is evaluated in non-underflowing zones only in the opacity of the cold/warm zones where the NLTE path (`nlo_base`) is not used or w_n/w_1 = 1 to the last bit; no round-off difference appeared. Outputs: `/zpool/nvme/data/tabel_scratch/titan_popiii/proto/stage2d/out/{old,new}`.
+
+### State of the diagB core with the fix (S16 restart, 1 step, `docs/logs/proto/stage2d/diagC.jl`, evaluate only)
+DIAGC_PLACEHOLDER
+
+### Audit: readers of `TX.ZONE[]` (ZONE0 / task-local cell) outside the loop that sets it
+`ZONE[]` is read by `material_gas/opac/source` of NetGas (PopIIIMaterial.jl:110 PrimordialGas, :203 `material_gas0`, :231 `material_source`, :908/:923/:933 `material_opac`/`material_opacg!`), StarMaterial.jl:114/142/169, StellarMaterial.jl:35. Callers of those functions in this tree (HEAD):
+| caller | ZONE set for k? | risk |
+|---|---|---|
+| TitanResidFast.jl:1042 `_matzone!` → material_gas/gasne/source/opac(g) at :1044-1051 | `ZONE[] = k` first | none |
+| TitanResidFast.jl:811 `source_old!` (material_source) | `zone_sweep!` sets ZONE[]=k (task-local on threads) | none |
+| TitanResidFast.jl:1067-1069 `_buoy_zone` (material_lrzone, explicit j) | `ZONE[] = j` | none; leaves ZONE0 = j (stale for later readers, none read it unset) |
+| TitanResidFast.jl:1425 CPL_ZONE sweep | inside `zone_sweep!`, ZONE0 restored after | none (cpl_zone takes k explicitly, does not read ZONE) |
+| TitanResidFast.jl:2465 `closure_lift` material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:1341 `lift`-opacity (chiD) material_opac | inside `zone_sweep!(a:b)` | none |
+| PopIIIMaterial.jl:121 `fill_eos!(PrimordialGas)` | `TX.ZONE[] = k` | none |
+| PopIIIMaterial.jl:299 `fill_eos!(NetGas)`, :953 `fill_opac!`, MGOpac.jl:193 `mg_fill!` | `zone_sweep!` (serial NLOITDIAG variant sets ZONE[]=k explicitly) | none |
+| PopIIIMaterial.jl:2349-2350 serial `cpl_zone` loop after the prefetch sweep | ZONE0 restored to the stale z0, but `cpl_zone`/`cpl_g` take k as argument and never read ZONE (grep: no ZONE reads in cpl_*, lr_*, conv_thermo) | none; on a cache miss the value is computed from k, not ZONE |
+| PopIIIMaterial.jl:262 `conv_thermo` (explicit k, `h.thermo(ρ,T,k)`), :2310 `lr_zone` | explicit k | none |
+| PopIIIRun.jl:992 TABAUD4 diagnostic | `ZONE[] = k` | none |
+| TitanMaterials.jl:74/85, StellarMaterial.jl:64-76, StarMaterial.jl:178-190 (Z0Gas/stellar fill loops) | `ZONE[] = k` | none |
+| s4_star.jl:92 (`Lprofile`, test script) | `ZONE[] = 1` for every interface j | low: uses zone 1's composition for all interfaces (fine for the uniform-composition test star) |
+| docs/logs/proto/stage2c/diagB.jl | sets ZONE explicitly, prints both | diagnostic |
+STALE callers found in HEAD: none live. The only stale-ZONE reader (convcoef's τ pre-sweep and serial tail, `ZONE[] = z0` from the last sweep) was in the old MLT path that Stage 2 removed; its vestiges remain unused: `TX.opac_pure` (TitanResidFast.jl:792, PopIIIMaterial.jl:905) and `TX.OPAC_NOCACHE` (TitanResidFast.jl:402, read at PopIIIMaterial.jl:766, never set true now). Production cc7b8dc/prodpkg still has the convcoef bug (not touched here). Residual hazard to keep in mind: `ZONE[]` after any `zone_sweep!` is the last zone of the serial order (or restored z0 by the callers listed above), so a NEW call of a ZONE-dependent material function outside a sweep must set `ZONE[] = k` first.
