@@ -270,7 +270,19 @@ W_g = c u_g/(4σT_c⁴ b_g(T_c)). No free-streaming floor (SLWFLUX), no cap at 1
 all of that (docs/POPIII_MULTIGROUP.md §18).
 """
 const MGCUFL = TX.MGCUFL  # (MGRad.jl: 1e-60) [erg cm⁻² s⁻¹] (photo-rates below 1e-66 s⁻¹; products of four such factors in the rate partials stay representable: 1e-240 gave 0·∞)
-mg_cu(k, Ecmb) = (E = TX.MGEN[]; ntuple(g -> max(CNn.c * (E[g][k] - Ecmb * TX.MGBCMB_[g]), MGCUFL), TX.MGN[]))
+const SW_MGCUFL = [TD.swreg("mgcufl_floor_cu@g$g") for g in 1:6]; const SW_MGCUFQ = [TD.swreg("mgcufl_floor_qs@g$g") for g in 1:6]       # (SWDIAG census, read only)
+# SWDIAG: c u_g <= 0 (the floor's case (i) of docs 33.3: a group below its CMB part, or a negative E_g): counted per zone and group (`mgcu_le0_*`), with the most negative value seen (printed at exit, `MGCU0MIN`)
+const SW_MGCU0 = [TD.swreg("mgcu_le0_cu@g$g") for g in 1:6]; const SW_MGCUQ0 = [TD.swreg("mgcu_le0_qs@g$g") for g in 1:6]
+const MGCU0MIN = TD.SWON[] ? zeros(6, TF.MGR) : zeros(0, 0)
+@inline function _mgcu0!(g, k, r, rec)
+    v = ForwardDiff.value(r)
+    TD.sw(rec, k, v <= 0); (v <= 0 && v < MGCU0MIN[g, k]) && (MGCU0MIN[g, k] = v)
+end
+function mgcu0_report()
+    for g in 1:6, k in 1:size(MGCU0MIN, 2); MGCU0MIN[g, k] < 0 && println("MGCU0 g", g, " zone ", k, " min c u_g ", MGCU0MIN[g, k], " erg cm-2 s-1"); end
+end
+TD.SWON[] && atexit(mgcu0_report)
+mg_cu(k, Ecmb) = (E = TX.MGEN[]; ntuple(g -> (r = CNn.c * (E[g][k] - Ecmb * TX.MGBCMB_[g]); TD.SWON[] && (TD.sw(SW_MGCUFL[g], k, ForwardDiff.value(r) < MGCUFL); _mgcu0!(g, k, r, SW_MGCU0[g])); max(r, MGCUFL)), TX.MGN[]))
 mg_wg(cu, Tc) = (nrm = 4 * 5.670374419e-5 * Tc^4; ntuple(g -> (b = TX.mg_bfrac(g, Tc); b > 1e-180 ? G2O._qd(cu[g], nrm * b) : zero(cu[g])), length(cu)))
 
 """
@@ -285,7 +297,8 @@ function sl_qt_mg(M, k, Tc)
         return o
     end
     @inbounds for g in 1:G
-        qs[g, k] = max(CNn.c * (M.egn[g][k] - r.Ecmb * TX.MGBCMB_[g]), MGCUFL) / r.cu0[g]
+        rr = CNn.c * (M.egn[g][k] - r.Ecmb * TX.MGBCMB_[g]); TD.SWON[] && (TD.sw(SW_MGCUFQ[g], k, ForwardDiff.value(rr) < MGCUFL); _mgcu0!(g, k, rr, SW_MGCUQ0[g]))
+        qs[g, k] = max(rr, MGCUFL) / r.cu0[g]
     end
     @inbounds qs[G+1, k] = r.s0 + zero(o)
     qs[TX.MGSLG[], k]
