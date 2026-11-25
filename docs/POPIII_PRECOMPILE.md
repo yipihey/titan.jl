@@ -106,3 +106,12 @@ statements flagged `# recompile` (cached code that Julia invalidated when Forwar
 statements as before this step), 12 s are specialisations on closures the body still creates at run time (`PopIIIRun.var"#NNN#MMM"`: the
 HOT block's lambdas, the `TX.CPL_ZONE[]`-type closures, generators in the IC), 7 s are `Printf.format` specialisations for the format
 strings of `pr`. Nothing in Main compiles any more.
+
+## ForwardDiff tag order in the image (dev2, 25 Nov 2026)
+MGROUPS=4 from fp3a1 on the image never reached its first step (hours in inference and in the LLVM SLP vectorizer, in `mg_wg` of `lr_data`'s Hessian).
+Cause: ForwardDiff nests Duals by `tagcount(Tag)`, assigned when a Tag type is first seen and restarting at 0 in every process. The image caches the counts of
+the Tags its precompiled code saw (build order, e.g. 26); a Tag created at run time (the inner jacobian of `lr_data`) got a fresh, *older* count, so
+`vcat(w, z[5:end])` promoted to Dual{outer, Dual{inner, Dual{outer}}} (12x4x12 partials) instead of Dual{inner, Dual{outer}}. The include path creates Tags in
+order, so run-time Tags are newer. Fix (TitanStack.jl): `TAGMAX` = `ForwardDiff.TAGCOUNT[]` at the end of the build; `__init__` raises the counter to it.
+Tooling only: 10 MG steps from fp3a1 (step lines and decompressed tstate) and 10 grey steps are byte-identical to the include path.
+First step (compile included), 10-step wall: MG image 713 s (1187 s) vs include 816 s (1357 s); grey image 333 s (490 s) vs include 475 s (674 s). Image build 440-447 s.

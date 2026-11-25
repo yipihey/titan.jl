@@ -75,12 +75,21 @@ let ok = 0, bad = 0, f = joinpath(@__DIR__, "pc.jl")
     PC_APPLIED[] = (ok, bad)
 end
 
+# ForwardDiff orders nested Duals by `tagcount(Tag)`, a counter that is assigned when a Tag type is first seen and that restarts at 0 in every
+# process. The image stores the counts of the Tags its precompiled code saw (the build's order, up to TAGMAX); a Tag created at run time
+# would get a fresh count from 0, i.e. an *older* one than every cached Tag. Nested Duals mixing the two (lr_data's Hessian: cached Tag of
+# the outer jacobian, fresh Tag of the inner one) then promote with the nesting inverted: a Dual{outer, Dual{inner, Dual{outer}}} three
+# layers deep, whose specialisations took the compiler hours (MGROUPS=4 never reached its first step). The include path creates Tags in
+# creation order, so run-time Tags are always newer. `__init__` restores this: new Tags count above every cached one.
+const TAGMAX = Int(ForwardDiff.TAGCOUNT[])
+
 "The keys that differ now (empty: the image can be used)."
 check() = mismatches(BAKED)
 
 function __init__()
     # the directories TitanFortran creates when it is loaded (done at build time otherwise)
     for d in ("jl_runs", "p2_runs", "p3_runs", "p4_runs", "p4_legs"); mkpath(joinpath(TitanDriver.TitanFortran.ROOT, "lib", d)); end
+    ForwardDiff.TAGCOUNT[] < TAGMAX && (ForwardDiff.TAGCOUNT[] = UInt(TAGMAX))      # (see TAGMAX)
     bad = check()
     isempty(bad) || error(mismatch_message(bad, length(BAKED)))
 end
