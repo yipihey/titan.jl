@@ -668,21 +668,25 @@ d² = 0 → 0/0 partials, docs §29.1) the partials are formed in units of the d
 Same device as `mg_esurf` (MGRad.jl), whose quotient is evaluated in units of σ = max(|E|, |E_b|). The two forms are the same function (the exact derivative); only the arithmetic differs.
 Non-Dual arguments: plain n/d.
 """
+const QDON = Ref(false); const QDHITS = Ref(0)      # (diagnostic, MGC13DIR) number of times the underflow branch of `_qd` was taken since the last dump (racy under threads: a count, not a record)
 @inline _qd(n, d) = n / d
 @inline function _qd(n::ForwardDiff.Dual{Tg}, d::ForwardDiff.Dual{Tg}) where {Tg}
     dv = ForwardDiff.value(d)
     dv * dv >= floatmin(dv) && return n / d
+    QDON[] && (QDHITS[] += 1)
     q = ForwardDiff.value(n) / dv
     ForwardDiff.Dual{Tg}(q, (ForwardDiff.partials(n) - q * ForwardDiff.partials(d)) / dv)
 end
 @inline function _qd(n::ForwardDiff.Dual{Tg}, d::Real) where {Tg}
     d * d >= floatmin(float(d)) && return n / d
+    QDON[] && (QDHITS[] += 1)
     q = ForwardDiff.value(n) / d
     ForwardDiff.Dual{Tg}(q, ForwardDiff.partials(n) / d)
 end
 @inline function _qd(n::Real, d::ForwardDiff.Dual{Tg}) where {Tg}
     dv = ForwardDiff.value(d)
     dv * dv >= floatmin(dv) && return n / d
+    QDON[] && (QDHITS[] += 1)
     q = n / dv
     ForwardDiff.Dual{Tg}(q, -q * ForwardDiff.partials(d) / dv)
 end

@@ -42,7 +42,7 @@ scale (the former constant MGES = MGCUFL/c = 3.3e-71, then 1e-150 E_r for ln E_g
 balance is undefined (no emission or no absorption in the group: s ≤ 0 or not finite), which is where the choice of s is immaterial by the bijection.
 """
 const MGES = 3.3356409519815203e-71               # a SCALE (unit of E_g where no balance exists: any s > 0 gives the same solution), not a floor; its value is that of the former 1e-60/c, independent of MGCUFL since docs §33
-const MGSTEADY = Ref(false)                     # true only inside `mg_radsolve!` (popiii_m2c): the group rows without their time derivatives (docs §26)
+const MGDT0 = Ref(0.0)                          # > 0 only inside `mg_radsolve!` (popiii_m2c): the Δt_0 of the one implicit-Euler radiation step that makes the initial group state (docs §32)
 const MGSC = Ref(Vector{Vector{Float64}}())     # per-zone scale s_g,k of each group's unknown (see above)
 const MGTCMB = Ref(0.0)
 vvec(n, m) = [zeros(m) for _ in 1:n]
@@ -285,7 +285,7 @@ The H₂ fluorescence is not in it. (The chemistry's energy moves of group MGQG,
 """
 function mg_scales!()
     ngrs = gi(:ngrs); ngre = gi(:ngre); cc = gf(:cc); to = v(:tn); do_ = v(:dn); rn = v(:rn); gv = MGVN[]; xh = MGXH[]; gH = MGGH[]
-    dt = gf(:dtime); chifo = v(:chifn); xkeo = v(:xken); xkpo = v(:xkpn); plfo = v(:plfn); c4pi = cc / (4π); G = MGN[]
+    dt = MGDT0[] > 0 ? MGDT0[] : gf(:dtime); chifo = v(:chifn); xkeo = v(:xken); xkpo = v(:xkpn); plfo = v(:plfn); c4pi = cc / (4π); G = MGN[]   # (the sink's time term 1/(cρΔt) is that of the step the scales serve: Δt_0 inside the start-up solve, `MGDT0`)
     em0 = [zeros(ngre + 2) for _ in 1:G]; ke0 = [zeros(ngre + 2) for _ in 1:G]; qm = mg_sources!(G)
     @inbounds for g in 1:G
         j = mgv(g, 1); sc = MGSC[][g]
@@ -606,7 +606,7 @@ function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie) wher
     X(i, k) = x[(kb(k) - 1) * neqn + i]
     ern, frn, rn, dn, dvoln, u, r, rmu, d, dvol, dmdt, urel = W.ern, W.frn, W.rn, W.dn, W.dvoln, W.u, W.r, W.rmu, W.d, W.dvol, W.dmdt, W.urel
     G = MGN[]
-    dts = MGSTEADY[] ? Inf : dt                     # the group rows' own time derivatives (E_g, the flux inertia, the grid term of the tie): 0 in the steady solve of the initial state (`MGSTEADY`)
+    dts = MGDT0[] > 0 ? MGDT0[] : dt                # the Δt of the group rows' own time derivatives (E_g, the flux inertia, the grid term of the tie): Δt_0 in the initial radiation step (`MGDT0`)
     # grey rows → sums
     # (identities, boundary and ghost rows included: E_r, F_r are the sums of the group unknowns, see `mg_esum!`; their grey ghost rows E_r(k±1) − E_r(k), … would read the sums too, leave the ghost
     #  unknowns of E_r, F_r in no row, and the band matrix singular)
@@ -770,19 +770,25 @@ end
 mg_lum(k) = [4π * v(:rn)[k]^2 * MGFN[][g][k] for g in 1:MGN[]]
 
 """
-Restrict the band Jacobian and the residual in COMMON to the radiation unknowns (the steady solve of the initial group fields, docs §26): every row of a non-radiation unknown (1 … MGI0: the
-state variables, E_r, F_r, the coupled species) becomes the identity with a zero right-hand side (its correction is 0: the gas state is held), and the columns of those unknowns are zeroed in the group
-rows. What remains is the Jacobian of the group rows (E_g, F_g of all zones, ghosts included) with respect to the group unknowns, exactly the entries the full band matrix holds.
+Restrict the band Jacobian and the residual in COMMON to the radiation unknowns (the steady solve of the initial group fields, docs §26): every row of an unknown that is not a group E_g or F_g
+(the unknowns 1 … MGI0: the state variables, E_r, F_r, the coupled species, and every unknown above MGI0 + 2G, e.g. the TDC turbulent velocity w) becomes the identity with a zero right-hand side
+(its correction is 0: the whole gas state is held), and the columns of those unknowns are zeroed in the group rows. What remains is the Jacobian of the group rows (E_g, F_g of all zones, ghosts
+included) with respect to the group unknowns, exactly the entries the full band matrix holds.
 """
 function mg_restrict_band!()
-    E = (v(:em2), v(:em1), v(:e00), v(:ep1), v(:ep2)); rhs = v(:rhs); i0 = MGI0[]; ne = gi(:neqn)
+    E = (v(:em2), v(:em1), v(:e00), v(:ep1), v(:ep2)); rhs = v(:rhs); ne = gi(:neqn)
+    g1 = MGI0[] + 1; g2 = MGI0[] + 2 * MGN[]                     # the group unknowns E_g, F_g
+    ishold(i) = i < g1 || i > g2
     k0 = gi(:ngrs) - 2; k1 = gi(:ngre) + 2
     @inbounds for k in k0:k1
         for M in E
-            for j in 1:ne, i in 1:i0; M[i, j, k] = 0.0; end
-            for j in 1:i0, i in i0+1:ne; M[i, j, k] = 0.0; end
+            for j in 1:ne, i in 1:ne
+                (ishold(i) || ishold(j)) && (M[i, j, k] = 0.0)
+            end
         end
-        for i in 1:i0; E[3][i, i, k] = 1.0; rhs[i, k] = 0.0; end
+        for i in 1:ne
+            ishold(i) && (E[3][i, i, k] = 1.0; rhs[i, k] = 0.0)
+        end
     end
     nothing
 end
