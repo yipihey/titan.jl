@@ -1090,7 +1090,7 @@ end
 """
 (MGROUPS, restart from a checkpoint without group fields; docs §26, §32) One implicit-Euler step of the radiation rows at the held gas state: the unknowns E_g, F_g of all groups and zones, the gas
 state (ρ, T, u, r, m, x_H⁺, x_H₂, E_r, F_r) held, to the true-residual tolerance of the Newton iteration. The residual is the group rows of the step (`mg_rows!`) with the Δt of their own time
-derivatives (E_g term, flux inertia, the tie's grid term) set to Δt_0 (`TX.MGDT0`; default t_lc = R_out/c, env `MGRSDT` = tlc | 100tlc | dt selects the diagnostics), at θ = 1; the old level is the split of `mg_init_from_grey!`,
+derivatives (E_g term, flux inertia, the tie's grid term) set to Δt_0 (`TX.MGDT0`; Δt_0 = 100 t_lc, t_lc = R_out/c), at θ = 1; the old level is the split of `mg_init_from_grey!`,
 which is also the Newton initial guess. The band Jacobian is that of the full system with the rows and columns of the
 non-radiation unknowns removed (`TX.mg_restrict_band!`), the Krylov iteration (exact J·v by AD) runs on the group unknowns only (`NewtonKrylov.RADONLY`). Afterwards the old level is the new one (groups and the grey E_r, F_r), and the report line gives ΣE_g − E_r against the gas and the total energy.
 """
@@ -1103,9 +1103,8 @@ function mg_radsolve!()
     pr("MGRADSOLVE: start; timeo %.6e timen %.6e dtime %.4e thet %.3f conv %.3g niter %d | max|xmen-xmeo|/xmen %.3e\n", TF.getscalar(:timeo), TF.getscalar(:timen), dt0, thet0, TF.getscalar(:conv), Int(nit0),
        maximum(abs((TF.var(:xmen)[k] - TF.var(:xmeo)[k]) / max(abs(TF.var(:xmen)[k]), 1e-300)) for k in a_:b_))
     tlc = rn_[b_+1] / cc                               # light-crossing time of the domain R_out/c
-    dtsel = get(ENV, "MGRSDT", "tlc")                  # Δt_0: "tlc" = t_lc (the criterion); diagnostics: "dt" = the run's first dt, "100tlc"
-    dtr = dtsel == "tlc" ? tlc : dtsel == "100tlc" ? 100tlc : dtsel == "dt" ? dt0 : error("MGRSDT must be tlc, 100tlc or dt")
-    pr("MGRADSOLVE: one implicit-Euler radiation step, dt_0 = %.6e s (%s; t_lc = R_out/c = %.6e s, first dt %.4e s), iteration cap %d\n", dtr, dtsel, tlc, dt0, parse(Int, get(ENV, "MGRSNITER", "1000")))
+    dtr = 100tlc                                       # Δt_0 = 100 t_lc (docs §41)
+    pr("MGRADSOLVE: one implicit-Euler radiation step, dt_0 = 100 t_lc = %.6e s (t_lc = R_out/c = %.6e s, first dt %.4e s), iteration cap %d\n", dtr, tlc, dt0, parse(Int, get(ENV, "MGRSNITER", "1000")))
     g0 = TD.ROUTINES[:matgen]; ok = false; t0 = time()
     TX.MGDT0[] = dtr; NewtonKrylov.RADONLY[] = true
     try TX.mg_predicted!() catch; TX.MGDT0[] = 0.0; NewtonKrylov.RADONLY[] = false; rethrow() end   # scales at the state the solve starts from (records after cpl_prepare!), at the solve's own Δt_0 (`mg_scales!`)
