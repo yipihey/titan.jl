@@ -299,3 +299,49 @@ Conclusions.
 - TDC is the cause of the small MG step of the default run relative to source off: dt median 13.8 s vs 459 s (A) and 10.6 s (stopped) vs 3.8e3 s (B), while grey with the same TDC is 6.9e3 s / 253 s. The limiter moves from T@44-47 (front; source off: all 50 steps) to rho@14-18 and E_r@14,16,18 (core; default). The term is the TDC source of the convective core (zones 14-20, w_max at zones 19-20, F_c/F_tot = 1): the unrelaxed core (S6_auto1 and c5_dA have rho_c = 10.7, w = 0) overturns, rho_c 10.7 -> 28 in 630 s of the MG run (w grows over three decades in the first 100 s). Grey takes this overturn in its first step (dt about 4e3 s) and MG resolves it at dt of 10-40 s, because the MG dt starts from the front-limited ramp (dt 0.07 -> 2.6 s in steps 1-5 with or without TDC) and then the core limits it. This is the physical overturn (as in Stage 2b), not a defect of the TDC rows.
 - B stops, not because of TDC code: step 23425 fails 60 attempts (dt to 1e-59) with the species rows x_H+ / x_H2 of zones 43-46 (equations 8, 9: corrections +-0.5 at dt -> 0, 23 Newton iterations alternating), the w row correction is 1e-2. There are no `NWT exception` lines (0 of 104 attempts), i.e. no TDC-domain rejection, and 15f3b51 (tree-15f3b51-mg image) fails identically (same dt sequence, same 60 attempts, 0 exceptions). It is the ionization-front chemistry under MG (the same zones as the T@45-47 limiter), reached only on the trajectory with the TDC core overturn; it goes to the multigroup session together with the front-limited start-up dt.
 - e3c308a does what it should (no throw; S8 bit-identical; the S16_tdc rejections are the same 8 attempts as the old DomainErrors); the old DomainError of the multigroup reproducer (jstep 19 from the IC) does not occur, and the rejections there are LAPACKException(23) at the front/start-up (jstep 4-6, 18) and non-finite J v at the same places.
+
+## Integration of main 6e912d8 (26 Nov 2026, branch `integ`, merge 2fffa0f of main into popiii-proto 478a3ab)
+
+**What merged.** `git merge main`, no conflicts (the 3-way merge-tree check was right). Upstream adds: landmark drivers lm01-lm08, the validation drivers (`val_const_mdot`, `val_op03_acc`, `val_op03_henyey`, `val_hii_breakout_rhd`, `gr_instability_test`, `optionA_full_verify`), the modules IonRay (FullGroups), UnifiedNonLTE, ModelAtom (l-resolved), SpecFull (opt-in SPECFULL_LRES), explorer v82, plot scripts and the book. The only core-solver change is `TitanResidFast.jl` (+96 lines): opt-in `GR_CORR` (TOV/1PN gravity, `_gr_factors!`, applied in the momentum rows, the outer boundary row and `_tdc!`) and `HYDROSTATIC`. Both default off. The merged tree (git tree 267b91d7) is identical to the convection session's uncommitted trial `proto/wt_maintrial`, so its bit-identity runs (zie1 IC 40 steps and zie3 S8 50 steps against 478a3ab, 300 fields each, 0 differences, `proto/mainbit/cmp.txt`) apply to this tree. Option `GR_CORR`/`HYDROSTATIC` are read nowhere in `PopIIIRun`/`popiii_stack` (only the val_*/landmark drivers set them): the production stack cannot switch them on from the environment.
+
+**Audit (read, not run).** Every interaction of the new upstream code with the proto changes since a7f37ef:
+
+| interaction | verdict |
+|---|---|
+| `_gr_factors!` runs before `_tdc!` and uses `fedd` (= `c.fedd` when not AD_JV, the dual closure under AD_JV, as `_tdc!`'s own `AD_JV[] ? fedd : c.fedd`) | consistent |
+| fgr multiplies `gk` and the gravity part of `lph` in `_tdc!` (the `(1-0.5mu) P.g` term stays unscaled in both the momentum row and TDC) and `fgk` in the momentum rows: the same factor where main applies it | consistent |
+| Stage-4 TDC domain rejection (`Pm,Pp` non-finite) with GR on | holds in the common case: `_gr_factors!` has no log/sqrt and never throws, and NaN P reaches `HP`, `l`, the buoyancy. Gap: `_gr_factors!` forms its own `Pi` without the rejection, and `fgr` can become negative (`p_src` = 1 + r^3 P/(m_g c^2) with P < 0 big enough, or `w_rel` < 0). Then `gk <= 0` takes the `continue` in `_tdc!` AFTER the NaN was set: the row is trivial (R = w) and the iterate is not rejected. Without GR `gk > 0` always, so the rejection always propagates. Rare, not reached in the runs below. To fix: put the same domain test in `_gr_factors!` |
+| fgr is evaluated on theta-centred `W.d,pg,er` (as the momentum row), `_tdc!` buoyancy uses the n-level state | the time-centring differs only between the two stages' factors, not a lag. Noted |
+| GR gravity work in the energy row / ETOTMON | missing: only the momentum row sees fgr. The ETOTMON ledger with GR on does not close the GR work. The convection session fixes it |
+| HYDROSTATIC vs the momentum row | the row drops inertia, advection and qf and keeps `pg` difference, gravity, `Sum chibar_g F_g / c` (MG: `Mg.frc`) and TDC `P_t`: the radiation and P_t couplings of the default row are kept. It breaks the momentum/energy pairing (the energy row keeps -P dV/dt with u = Delta r/Delta t while the momentum row has no u dependence: u rows have no u diagonal) |
+| HYDROSTATIC vs Ruiz/band LU, NKCHECK | the u rows then have no diagonal entry in u: the band LU pivot order is the question. Not exercised by any proto gate. The upstream drivers that use it (val_op03_acc) run NKRYLOV without NKCHECK |
+| main's use of `sc`, `trueres`, MGROUPS, FreeEnergyEOS | upstream drivers call `NewtonKrylov.configure!(...; activate = true)`, `TX.TDC_ON`, `tdc_alloc!`, `ALPHA_MLT`, `TX.TDCP`: all still exist; the drivers include the proto's TitanCore/Trbdf2 unchanged. `newton0!` now records `NEWTONERR` (inert). No driver uses MLTBUOY, COLDMLT, MLT_* or the deleted MLT block (grep: only comments and `ALPHA_MLT`, which is the TDC mixing length) |
+| default-path coverage not in proto's gates | `val_const_mdot.jl` runs FreeEnergyEOS + TDC + ECOMPAT through `TitanDriver` directly, not through PopIIIRun: it is not covered by the five gates (smoke-tested below). GR with MGROUPS (fgr uses grey `er` and `fedd`; under MGROUPS `fedd` is the E_g-weighted mean): untested. ModelAtom/SpecFull/UnifiedNonLTE/IonRay: opt-in, not on the PopIIIRun path |
+
+**Gates, integ (2fffa0f) vs 478a3ab, every new option off (nodes 4 and 11, TitanStack image, `scripts/dev/gates.sh --nocache`; gate 1 ran on the include path, "falling back", as for any NKCHECK run).** Output: `runs/t_integ/gates/summary.txt`.
+
+| gate | result |
+|---|---|
+| 1 NKCHECK=2 zie1 S6_auto1 grey / MGROUPS=4 | 3.034e-10 / 4.109e-07 (refs 3.03e-10 / 4.11e-7) PASS |
+| 2 IC 40 steps | step lines and tstate (12016356 B) identical to 478a3ab; also 0/300 fields differ (mainbit) |
+| 3 restarts S16 / zie3 S8, 50 steps | identical to 478a3ab (tstate 12016356 B each); mainbit: 0/300 fields differ at S8 |
+| 4 ETOTMON | S16 2.175e-03, S8 5.637e-04, both equal to 478a3ab |
+| 5 MG fp3a1 40 steps | 40 accepted, step lines identical to a fresh 478a3ab run (`runs/t_integ/gates/ref/mgz3_40`), perf.csv dt identical (median 7.4e4 s; 775 tr failures cumulative). The documented "dt ~9e3 s" reference is stale; the criterion passes |
+
+**Opt-in: GR_CORR=1, zie1 S16 grey (a wrapper, `runs/t_integ/wrap/m2c_gr.jl`, a copy of popiii_m2c.jl that sets `TitanResidFast.GR_CORR[]` before `PopIIIRun.main`).**
+- NKCHECK=2, 3 steps: 2-norm rel 3.032e-10 with GR on, 3.038e-10 with GR off. The same noisy rows in both (w row zone 77 0.9986, the documented FB-kink row; F_r 4e-3). The AD J v is exact with GR on.
+- 20 steps with ETOTMON=1: |sum imb|/sum thr 2.166e-3 (GR on) vs 2.180e-3 (GR off, same 20 steps); step count and simulated time agree to the printed 7 digits (the 20 steps span 6e4 s of an 8.75e12 s state); dt at step 63350: 2.96e3 s. At this state (R of order 10^3 Rsun) GR is a tiny perturbation, as expected; this does not test the strong-field regime. The ledger does not include the GR work (above).
+
+**Driver smoke tests, merged tree** (`subconv/jlenv`, node 11, outputs in `runs/t_integ/smoke`, no driver edited; the drivers that hard-code `val/runs` ran through sed copies in `runs/t_integ/wrap` with the path and `@__DIR__` replaced):
+- `val_const_mdot.jl` fiducial, MAXSTEPS=20: PASS (20 steps, t = 0.107 yr, dt 4.049e5 s); with `GR_CORR=1` also passes, same numbers to 5 digits (GR negligible at 0.5 Msun).
+- `val_hii_breakout_rhd.jl`: hard-codes the output dir (wrapped); TEND_YR=30 PASS (11 steps) and TEND_YR=600 PASS (244 steps through the breakout, 287 s).
+- `optionA_full_verify.jl`: hard-codes the output (wrapped); 12/12 PASSED.
+- `landmarks/lm01`: hard-codes the output (wrapped); 6/6 PASS.
+- Not run: val_op03_acc, val_op03_henyey, gr_instability_test, lm02-lm08 (campaigns).
+
+**Floors, clamps and hard switches on the opt-in paths (core code; not changed, Tom decides).**
+- `_gr_factors!`: density floor `d > 1e-40 ? d : 1e-40` (three places: the mass-energy loop, the interface loop, the outer interface); denominator clamp `gam2 > 0.05 ? gam2 : 0.05` (the 1 + u^2/c^2 - 2G m_g/(r c^2) factor); `val(rk) > 0 && val(xmk) > 0 && val(xmgk) > 0 || continue` leaves fgr = 1 (a silent switch to Newtonian gravity at that interface); `val(rmid) > 0 ? ... : 0` potential switch; `c.mu == 2 && P.cgrav > 0 || return` (any other geometry is silently Newtonian). All are non-smooth: the clamps have zero derivative in the Jacobian where active.
+- `HYDROSTATIC`: a hard switch of the momentum row (not a clamp; see the pairing note above).
+- Not core path: `val_op03_acc` clamps `dtime` to [1e3, 0.05 Tdyn] when not HYDROSTATIC; landmark drivers carry their own tolerances.
+
+Also flagged for the convection session: explorer v82 lacks the v81 convection panels.
