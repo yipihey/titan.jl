@@ -1704,6 +1704,16 @@ function output_step(k0)
             pr("%7d %8.3f %10.4e %9.1f %9.1f %10.3e %10.3f %9.2e %9.2e%s\n", k, ln, TF.getscalar(:timen) / 3.156e7, Tc_, on98T(ln),
                2ycomp(a)[3], umin, dT, TF.getscalar(:dtime), cool == "lines" ? @sprintf("  L_lines %.3e  bins %d, thick lines %d", LLINE[], H2Lines.LAST[].nbins, H2Lines.LAST[].nthick) : "")
             ln >= nextln[] && (nextln[] += 0.25)
+            if TX.MG[]                                  # MGROUPS: |F_g/(c E_g) − h_g| at the tied interfaces (tie weight > 0; E_g the mean of the adjacent zones), and the largest |F_g/(c E_g)|
+                tq = 0.0; tg = 0; tk = 0; tF = 0.0; tFg = 0; tFk = 0
+                for g in 1:TX.MGN[], kk in a+1:b
+                    v = TX.MGFN[][g][kk] / (ChemNet.c * 0.5(TX.MGEN[][g][kk-1] + TX.MGEN[][g][kk]))
+                    abs(v) > tF && (tF = abs(v); tFg = g; tFk = kk)
+                    TX.MGTIEW[][g][kk] > 0 || continue
+                    d_ = abs(v - TX.MGHEDD[][g][kk]); d_ > tq && (tq = d_; tg = g; tk = kk)
+                end
+                pr("        MGTIE: max |F/cE - h| %.3e (group %d, zone %d); max |F/cE| %.3e (group %d, zone %d)\n", tq, tg, tk - a + 1, tF, tFg, tFk - a + 1)
+            end
             if HOTON
                 g_ = SG[]; tn_ = TF.var(:tn); un_ = TF.var(:un); jc_ = findfirst(<(-2e5), un_[a:b+1]); ms_ = jc_ === nothing ? NaN : 4π * xmi(a+jc_-1) / Msun; rs_ = jc_ === nothing ? NaN : TF.var(:rn)[a+jc_-1] / 6.957e10
                 REC.mstar[] = ms_; REC.rstar[] = rs_

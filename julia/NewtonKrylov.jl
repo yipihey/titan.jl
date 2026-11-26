@@ -845,6 +845,14 @@ function check!(S::Sys)
     nd = count(isfinite.(z) .& (sa .> 0)) - count(ok)
     relof(yy) = [ok[r] ? abs(yy[r] - z[r]) / sa[r] : 0.0 for r in 1:S.n]
     rel = relof(y)
+    let E_ = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2)), rmax = 0.0, rmin = Inf, kmax = 0, kmin = 0       # grey F_r row (equation 7): row maximum against |dR/dF_r| (diagonal), over the active rows
+        for kb in 1:S.nb
+            r = (kb - 1) * S.ne + 7; S.act[r] || continue
+            mx = maximum(abs(E_[o][7, j, S.k0+kb-1]) for o in 1:5 for j in 1:S.ne if 1 <= kb + o - 3 <= S.nb); dg = abs(E_[3][7, 7, S.k0+kb-1])
+            q = mx / dg; q > rmax && (rmax = q; kmax = kb); q < rmin && (rmin = q; kmin = kb)
+        end
+        rmax > 0 && @printf("NKCHECK grey F_r rows: max|row| / |dR/dF_r| over the active rows: min %.3e (block %d), max %.3e (block %d)\n", rmin, kmin, rmax, kmax)
+    end
     @printf("NKCHECK ne %d nb %d active %d eps %.3e; rows compared %d (%d Dirichlet rows R = delta left out); |Jv - J_b w| / sum_j |J_b,ij w_j| per row: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d\n",
             ne, nb, count(S.act), ε, count(ok), nd, maximum(rel), median(rel[ok]), count(>(1e-4), rel), count(>(1e-2), rel))
     nm = ("r", "m", "rho", "u", "T", "E_r", "F_r", "z_H", "x_H2")
