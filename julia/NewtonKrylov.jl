@@ -144,7 +144,7 @@ struct Sys
     R0::Vector{Float64}                         # residual at the base state (Float64 path)
     snap::Snap
     AB::Matrix{Float64}; ipiv::Vector{LinearAlgebra.BlasInt}; sc::Vector{Float64}; kl::Int; ku::Int
-    dr::Vector{Float64}; dc::Vector{Float64}    # the Ruiz scales of the factorization: AB holds the LU of D_r J_b D_c (`sc` is 1/max|row of J_b|: the residual measure of `trueres` and the diagnostics, not a scaling)
+    dr::Vector{Float64}; dc::Vector{Float64}    # the Ruiz scales of the factorization: AB holds the LU of D_r J_b D_c (`sc` is 1/max|row of J_b|, for the MG flux rows 1/|∂R/∂F_g|: the residual measure of `trueres` and the diagnostics, not a scaling)
 end
 
 const XZ_BUF = Float64[]
@@ -205,8 +205,8 @@ function weights(c, act)
     [isfinite(x) ? max(abs(x), 1e-60) : 1.0 for x in wt]       # (a 0/0 at a boundary interface: weight 1)
 end
 
-"Pivoted banded LU of the Ruiz-equilibrated band Jacobian D_r J_b D_c in COMMON (em2..ep2), as JuliaSolver.matslv!: the preconditioner. Returns (AB, ipiv, sc, kl, ku, dr, dc); sc = 1/max|row of J_b| (measure only)."
-function bandlu(ne, nb, k0)
+"Pivoted banded LU of the Ruiz-equilibrated band Jacobian D_r J_b D_c in COMMON (em2..ep2), as JuliaSolver.matslv!: the preconditioner. Returns (AB, ipiv, sc, kl, ku, dr, dc); sc = 1/max|row of J_b| (measure only), except the MG flux rows (code 9, active): sc = 1/|∂R_r/∂F_g| (the diagonal entry of J_b; the row maximum there is the 1e41 mass-coordinate entry of the TIEFRAME term and hides the F residual, docs §41); a zero diagonal of an active flux row is an error (no floor)."
+function bandlu(ne, nb, k0, code, act)
     E = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2)); n = ne * nb; kl = ku = 3ne - 1
     AB = zeros(2kl + ku + 1, n); sc = zeros(n); dr = zeros(n); dc = zeros(n)
     @inbounds for kb in 1:nb, o in -2:2
@@ -217,6 +217,14 @@ function bandlu(ne, nb, k0)
         end
     end
     @inbounds for r in 1:n; sc[r] = sc[r] > 0 ? inv(sc[r]) : 1.0; end
+    @inbounds for kb in 1:nb, i in 1:ne
+        code[i] == 9 || continue
+        r = (kb - 1) * ne + i; act[r] || continue
+        d = abs(E[3][i, i, k0 + kb - 1])
+        (d > 0 && isfinite(d)) || error("NKRYLOV: the diagonal ∂R/∂F_g of the flux row ", i, " at block ", kb, " is ", d, " (no floor)")
+        q = d * sc[r]; q < FDIAG[3] && (FDIAG[3] = q; FDIAG[4] = kb; FDIAG[5] = i)       # (sc[r] = 1/max|row| here: q = |diagonal| / row maximum)
+        sc[r] = inv(d); FDIAG[1] = min(FDIAG[1], d); FDIAG[2] = max(FDIAG[2], d)
+    end
     BlockSolver.ruiz!(dr, dc, E, ne, k0, nb)
     @inbounds for kb in 1:nb, o in -2:2
         cb = kb + o; (1 <= cb <= nb) || continue
@@ -236,6 +244,8 @@ function bandlu(ne, nb, k0)
     AB, ipiv = LAPACK.gbtrf!(kl, ku, n, AB)
     AB, ipiv, sc, kl, ku, dr, dc
 end
+"Range (min, max, min diagonal/row-maximum, its block and equation) of the flux-row diagonals |∂R/∂F_g| used as the row measure, over all band builds (reported by NKCHECK)."
+const FDIAG = [Inf, 0.0, Inf, 0.0, 0.0]
 vf2(s) = TF.var(s)::Array{Float64,3}
 
 "w = J_b⁻¹ y"
@@ -339,7 +349,7 @@ function setup()
         CNT.jb_reused += 1
         LUCACHE[]::Tuple{Matrix{Float64},Vector{LinearAlgebra.BlasInt},Vector{Float64},Int,Int,Vector{Float64},Vector{Float64}}
     else
-        lu_ = bandlu(ne, nb, k0)
+        lu_ = bandlu(ne, nb, k0, nkcode(c), act)
         LUCACHE[] = lu_
         lu_
     end
@@ -647,7 +657,7 @@ function globalize(S::Sys, s, rel)
     return λ
 end
 
-"True residual of the iterate: max over the active rows of |R_r| / (the row's largest band-Jacobian entry) (`Trbdf2.TRUERES`); a non-finite row counts as Inf."
+"True residual of the iterate: max over the active rows of |R_r| / (the row's largest band-Jacobian entry; the MG flux rows: their own ∂R/∂F_g) (`Trbdf2.TRUERES`); a non-finite row counts as Inf."
 function trueres(S::Sys)
     m = 0.0; rr = 0
     @inbounds for r in 1:S.n
@@ -845,6 +855,21 @@ function check!(S::Sys)
     nd = count(isfinite.(z) .& (sa .> 0)) - count(ok)
     relof(yy) = [ok[r] ? abs(yy[r] - z[r]) / sa[r] : 0.0 for r in 1:S.n]
     rel = relof(y)
+    FDIAG[2] > 0 && @printf("NKCHECK MG flux-row measure: |dR/dF_g| over the active F_g rows: min %.3e max %.3e; smallest |diagonal| / row maximum %.3e (block %d, equation %d)\n", FDIAG[1], FDIAG[2], FDIAG[3], Int(FDIAG[4]), Int(FDIAG[5]))
+    let E_ = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2)), rmax = 0.0, rmin = Inf, kmax = 0, kmin = 0, tn = 0, tmin = Inf, tmax = 0.0, tkm = 0, dhm = 0.0, dhk = 0       # grey F_r row (equation 7): row maximum against |dR/dF_r| (diagonal), over the active rows
+        for kb in 1:S.nb
+            r = (kb - 1) * S.ne + 7; S.act[r] || continue
+            mx = maximum(abs(E_[o][7, j, S.k0+kb-1]) for o in 1:5 for j in 1:S.ne if 1 <= kb + o - 3 <= S.nb); dg = abs(E_[3][7, 7, S.k0+kb-1])
+            q = mx / dg; q > rmax && (rmax = q; kmax = kb); q < rmin && (rmin = q; kmin = kb)
+            k = S.k0 + kb - 1
+            if k <= length(TD.TIEW) && TD.TIEW[k] > 0 && k > 1
+                tn += 1; q > tmax && (tmax = q; tkm = kb); q < tmin && (tmin = q)
+                dh = abs(TF.var(:frn)[k] / (2.99792458e10 * 0.5 * (TF.var(:ern)[k-1] + TF.var(:ern)[k])) - TD.HEDD[k]); dh > dhm && (dhm = dh; dhk = kb)
+            end
+        end
+        tn > 0 && @printf("NKCHECK grey F_r tie rows (tie weight > 0): %d rows, max|row| / |dR/dF_r| min %.3e max %.3e (block %d); max |F/cE - h| %.3e (block %d)\n", tn, tmin, tmax, tkm, dhm, dhk)
+        rmax > 0 && @printf("NKCHECK grey F_r rows: max|row| / |dR/dF_r| over the active rows: min %.3e (block %d), max %.3e (block %d)\n", rmin, kmin, rmax, kmax)
+    end
     @printf("NKCHECK ne %d nb %d active %d eps %.3e; rows compared %d (%d Dirichlet rows R = delta left out); |Jv - J_b w| / sum_j |J_b,ij w_j| per row: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d\n",
             ne, nb, count(S.act), ε, count(ok), nd, maximum(rel), median(rel[ok]), count(>(1e-4), rel), count(>(1e-2), rel))
     nm = ("r", "m", "rho", "u", "T", "E_r", "F_r", "z_H", "x_H2")
@@ -1110,7 +1135,7 @@ function mgc13_hook!()
         # the band-Jacobian Newton step x = J_b⁻¹(−R) (as matslv!), its residual R + J x under the band J_b and under the exact (AD) J
         xs = nothing; rad = nothing; rjb = nothing; scl = nothing
         try
-            AB, ipiv, sc, kl, ku, dr, dc = bandlu(ne, nb, k0)
+            AB, ipiv, sc, kl, ku, dr, dc = bandlu(ne, nb, k0, S.code, S.act)
             w = [-S.R0[r] * dr[r] for r in 1:n]
             LAPACK.gbtrs!('N', kl, ku, n, AB, ipiv, reshape(w, n, 1)); w .*= dc
             v = [S.act[r] ? w[r] : 0.0 for r in 1:n]
