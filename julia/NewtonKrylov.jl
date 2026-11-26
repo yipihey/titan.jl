@@ -563,7 +563,7 @@ Newton globalisation (always on with NKRYLOV; docs/POPIII_SWITCH_AUDIT2.md). One
   (the regime switch of zone 1), and a step that is exact for the branch it differentiates then shows no decrease however small it is (tested: stall at |step| 2e-4 for 25 iterations);
   a flip is resolved by the next iteration, whose base state records the new decisions. It is the residual in the units of the corrections, i.e. the size of the Newton step the base Jacobian would take from the trial state. s is the GMRES step.
 * Trust region: the largest entry of the applied step λ s, measured as ln ψ(λ s) for ρ, T, E_r and |λ s| for the species (both δ ln x), and in the GMRES weights for the others (u against
-  max(|u|, c_s), F_r against cE, m against the zone mass, r against the zone width), is limited to the radius Δ (start `delta0` = 0.5 in every Newton solve (4 with MGROUPS), at most `deltamax`):
+  max(|u|, c_s), F_r against cE, m against the zone mass, r against the zone width), is limited to the radius Δ (start `delta0` = 0.5 in every Newton solve, at most `deltamax`):
   λ_cap = min(1, largest λ with size ≤ Δ) (`capfraction`).
 * The step is first truncated componentwise to the box |δ ln x| ≤ `deltamax` for the logarithmic unknowns (`boxclip!`).
 * Armijo backtracking from λ_cap: halve λ until T(λ) ≤ (1 − c λ + ν) T(0) (c = 1e-4; ν = 1e-6 the round-off of the residual: a step that changes only entries the weights all but ignore leaves T(λ) = T(0) to 9 digits and must not be a failure), at most down to smin·λ_cap (smin = 1e-3); no such λ is a Newton failure (the caller retries
@@ -688,7 +688,7 @@ function krylov!()
         end
         b = zeros(S.n)
         @inbounds for r in 1:S.n; S.act[r] && (b[r] = δ0[(r-1)%ne+1, (r-1)÷ne+1]); end
-        gi(:iter) == 1 && (TRR[] = TX.MG[] ? 4.0 : GLOB.delta0)      # (MGROUPS: 4, docs §41; deltamax = 4)
+        gi(:iter) == 1 && (TRR[] = GLOB.delta0)
         x, m, conv, rel, trunc = gmres(S, b, TRR[])
         if TX.RESID_ONLY[] && (!conv || m > 6)
             # the cached band factorisation no longer preconditions J at this state (the estimate's solves run at a perturbed old state):
