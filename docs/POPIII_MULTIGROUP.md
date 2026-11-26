@@ -2171,3 +2171,14 @@ At fp3a1 every decision moves the numbers (decision 1: more Newton work and TR f
 
 ### 41.4 Files
 Run dir `runs/t_mgc21` (`job.sh`, `q?.sh`, `met.py`, `cmb.jl`, `et.py`, `fz.jl` in the session scratchpad); logs `<label>/run.out`; labels: `nkg_s6 nkm_s6 nkm_c5 nkg_s8 nkg_s16` (NKCHECK, pre-diagnostics), `nk2_*` (NKCHECK of 2d6e158), `mgz3_{r,n} mgs9_{r,n} s16mg_{r,n} s8mg_{r,n} c5_{r,n} s8g_{r,n}`, `ab_*` (ablations). Nothing pushed.
+
+### 41.x Decision update (Tom, 26 Nov 2026)
+- **Decision 2 is reverted (828ed0c).** The initial trust radius stays at 0.5 for MG and grey alike. The ablation shows
+  radius 4 alone halves the MG Δt: S9 4.15e4 → 1.31e4 s, S8 5.16e5 → 2.15e5 s, S16_tdc 235 → 127 s. The extra failures
+  are all plain Newton divergences after an undamped first step.
+- **The merged code is decisions 1 + 3,** which is tree A of the ablation. Δt median against 59339e5:
+  - fp3a1 7.87e4 vs 8.35e4 s;
+  - S9 3.78e4 vs 4.15e4 s;
+  - S8 MG 4.25e5 vs 5.16e5 s;
+  - S16_tdc 234.8 vs 235 s.
+- **zie1 c5_dA step k = 23425 still fails** at radius 0.5. Next step: a trust-region growth (ratio-test) study.
