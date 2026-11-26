@@ -7,3 +7,4 @@ Files: `panel_all.sh`, `panel_refresh.sh`, `panel_refresh2.sh`, `panel_refresh_o
 
 The scripts still contain absolute paths into that scratchpad (`S=/tmp/claude-1002/...`); they were not made relocatable.
 `panel_index_v81.html` (M1) adds the CONVDIAG convection panel group, see `docs/POPIII_CONVECTION.md`. Nothing here publishes by itself.
+`panel_index_v83.html` = v82 + the v81 convection group on the current `cv_*` field list (∇ vs ∇_ad/∇_L, N², F_c/F_tot, TDC w, P_t/P, D_mix, sup, Re Γ₁,b and its ω→0/∞ limits, ωτ_max, timescales, gas-energy row, layer-history cards) and a Kippenhahn overlay of TDC zones (F_c/F_tot > 0.5 or w > 0). Each panel is shown only if the frame has one of its fields; the whole group is hidden for runs without `cv_*` fields. All v82 views are unchanged. Fields dropped in Stage 2 (`cv_hs_w`, `cv_w_tau`, `cv_w_inf`, `cv_w_th`, `cv_nad_used`) are not used.
