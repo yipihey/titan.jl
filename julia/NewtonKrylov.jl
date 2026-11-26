@@ -222,6 +222,7 @@ function bandlu(ne, nb, k0, code, act)
         r = (kb - 1) * ne + i; act[r] || continue
         d = abs(E[3][i, i, k0 + kb - 1])
         (d > 0 && isfinite(d)) || error("NKRYLOV: the diagonal ∂R/∂F_g of the flux row ", i, " at block ", kb, " is ", d, " (no floor)")
+        q = d * sc[r]; q < FDIAG[3] && (FDIAG[3] = q; FDIAG[4] = kb; FDIAG[5] = i)       # (sc[r] = 1/max|row| here: q = |diagonal| / row maximum)
         sc[r] = inv(d); FDIAG[1] = min(FDIAG[1], d); FDIAG[2] = max(FDIAG[2], d)
     end
     BlockSolver.ruiz!(dr, dc, E, ne, k0, nb)
@@ -243,8 +244,8 @@ function bandlu(ne, nb, k0, code, act)
     AB, ipiv = LAPACK.gbtrf!(kl, ku, n, AB)
     AB, ipiv, sc, kl, ku, dr, dc
 end
-"Range (min, max) of the flux-row diagonals |∂R/∂F_g| used as the row measure, over all band builds (reported by NKCHECK)."
-const FDIAG = [Inf, 0.0]
+"Range (min, max, min diagonal/row-maximum, its block and equation) of the flux-row diagonals |∂R/∂F_g| used as the row measure, over all band builds (reported by NKCHECK)."
+const FDIAG = [Inf, 0.0, Inf, 0.0, 0.0]
 vf2(s) = TF.var(s)::Array{Float64,3}
 
 "w = J_b⁻¹ y"
@@ -854,13 +855,19 @@ function check!(S::Sys)
     nd = count(isfinite.(z) .& (sa .> 0)) - count(ok)
     relof(yy) = [ok[r] ? abs(yy[r] - z[r]) / sa[r] : 0.0 for r in 1:S.n]
     rel = relof(y)
-    FDIAG[2] > 0 && @printf("NKCHECK MG flux-row measure: |dR/dF_g| over the active F_g rows: min %.3e max %.3e\n", FDIAG[1], FDIAG[2])
-    let E_ = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2)), rmax = 0.0, rmin = Inf, kmax = 0, kmin = 0       # grey F_r row (equation 7): row maximum against |dR/dF_r| (diagonal), over the active rows
+    FDIAG[2] > 0 && @printf("NKCHECK MG flux-row measure: |dR/dF_g| over the active F_g rows: min %.3e max %.3e; smallest |diagonal| / row maximum %.3e (block %d, equation %d)\n", FDIAG[1], FDIAG[2], FDIAG[3], Int(FDIAG[4]), Int(FDIAG[5]))
+    let E_ = (vf2(:em2), vf2(:em1), vf2(:e00), vf2(:ep1), vf2(:ep2)), rmax = 0.0, rmin = Inf, kmax = 0, kmin = 0, tn = 0, tmin = Inf, tmax = 0.0, tkm = 0, dhm = 0.0, dhk = 0       # grey F_r row (equation 7): row maximum against |dR/dF_r| (diagonal), over the active rows
         for kb in 1:S.nb
             r = (kb - 1) * S.ne + 7; S.act[r] || continue
             mx = maximum(abs(E_[o][7, j, S.k0+kb-1]) for o in 1:5 for j in 1:S.ne if 1 <= kb + o - 3 <= S.nb); dg = abs(E_[3][7, 7, S.k0+kb-1])
             q = mx / dg; q > rmax && (rmax = q; kmax = kb); q < rmin && (rmin = q; kmin = kb)
+            k = S.k0 + kb - 1
+            if k <= length(TD.TIEW) && TD.TIEW[k] > 0 && k > 1
+                tn += 1; q > tmax && (tmax = q; tkm = kb); q < tmin && (tmin = q)
+                dh = abs(TF.var(:frn)[k] / (2.99792458e10 * 0.5 * (TF.var(:ern)[k-1] + TF.var(:ern)[k])) - TD.HEDD[k]); dh > dhm && (dhm = dh; dhk = kb)
+            end
         end
+        tn > 0 && @printf("NKCHECK grey F_r tie rows (tie weight > 0): %d rows, max|row| / |dR/dF_r| min %.3e max %.3e (block %d); max |F/cE - h| %.3e (block %d)\n", tn, tmin, tmax, tkm, dhm, dhk)
         rmax > 0 && @printf("NKCHECK grey F_r rows: max|row| / |dR/dF_r| over the active rows: min %.3e (block %d), max %.3e (block %d)\n", rmin, kmin, rmax, kmax)
     end
     @printf("NKCHECK ne %d nb %d active %d eps %.3e; rows compared %d (%d Dirichlet rows R = delta left out); |Jv - J_b w| / sum_j |J_b,ij w_j| per row: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d\n",
