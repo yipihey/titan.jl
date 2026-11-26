@@ -272,6 +272,8 @@ Interface vectors have length n+1 with index j = k−a+1 (interface k between zo
 - `e_*`: stor, pdv, av, kin, adv, dfe, rad, conv, chem, src and their sum `e_res` for the gas-energy row of each zone [erg s⁻¹ sr⁻¹]. [test] The ten terms sum to `e_res` to 3e-16 of the largest term in every zone (IC step 2 and 40).
 - **Sub-shock unstable layer** (`cd.layer` = [r_in/R*, r_out/R*, m_layer/M☉, max(−N²)t_dyn², max F_conv/F_tot, max F_pot/F_tot, n, R*/R☉]): the run of interfaces just inside the shock (R* = first interface from the centre with u < −2 km/s, as in `runrec.jl`), contiguous inwards, with Mach < 0.5 and N²_L < 0 or N²_eq < 0. Bounds = outermost and innermost interface of the run; N² is the smaller of the two; t_dyn² = r³/Gm.
 
+[read] **Explorer.** `scripts/explorer/panel_index_v83.html` shows the convection panels (and the layer-history cards) for runs that export `cv_*` fields, using the current field list (M1 + TDC `cv_w, cv_PtP, cv_Dmix, cv_Q` + MLTBUOY `cv_sup` + M6 `cv_gam1b, cv_gam1_0, cv_gam1_inf, cv_wtau, cv_tchem`); a panel whose fields a run lacks is skipped. The Kippenhahn view can overlay the TDC zones (`cv_Fconv_Ftot > 0.5` or `cv_w > 0`).
+
 ### M1.3 Tests
 
 [test] **Bit-identity**, `scripts/subconv/bitid.sh` + `compare_snaps.jl` (every field of every snapshot `isequal` bitwise, `cd` excluded; the Newton counters of the two runs are equal too):
