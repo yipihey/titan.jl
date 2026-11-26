@@ -936,51 +936,71 @@ to the grey diffusion flux, docs/POPIII_MULTIGROUP.md §17); where a zone is thi
     end
     den / num
 end
-"Exact 1D spherical TOV / Misner-Sharp 1PN GR gravity multiplier into W.fgr[ngrs+1:ngre+1] (zero alloc, concrete Vector{T})."
+"""
+Exact 1D spherical TOV / Misner-Sharp 1PN GR gravity multiplier into W.fgr[ngrs:ngre+1] (zero alloc, concrete Vector{T}).
+
+No floors, clamps or silent fallbacks (docs/POPIII_PROTO.md, Stage 5). The multiplier is defined where the iterate is physical: ρ > 0 and P = p_gas + f E_r > 0 in the zones
+(the Stage-4 rule of `_tdc!`), r, the enclosed masses > 0, 1 + u²/c² − 2 G m_g/(r c²) > 0, and the factors w = 1 + (ε + P/ρ)/c² and 1 + 4π r³ P/(m_g c²) > 0. Elsewhere fgr is
+NaN, so every row that uses it is non-finite and the Newton iteration rejects the iterate. A regular centre (r = 0, interface ngrs) takes the exact limit r → 0 of the
+formula (m_g/m → 1 + ε_c/c², 4π r³ P/(m_g c²) → 3P_c/(ρ_c c² (1 + ε_c/c²)), 2 G m_g/(r c²) → 0) from the first zone's centre values.
+"""
 function _gr_factors!(W, c::Ctx, fedd, ::Type{T}) where {T}
     P = c.p; ngrs = c.ngrs; ngre = c.ngre
     fgr = W.fgr; xmg = W.xmg
     @inbounds for k in ngrs:ngre+1; fgr[k] = one(T); end
     (c.mu == 2 && P.cgrav > 0) || return nothing
+    nan = T(NaN)
     cc2 = P.cc^2
     G4 = 4.0 * P.cpi * P.cgrav   # 4π G (since xm is mass per steradian)
     r, u, d, pg, eg, er, xm, dvol = W.r, W.u, W.d, W.pg, W.eg, W.er, W.xm, W.dvol
+    # zone pressure P = p_gas + f E_r and specific energy ε = e_g + E_r/ρ; non-physical (P <= 0, ρ <= 0) -> NaN
+    zP(j) = pg[j] + (c.lrad ? fedd[j] * er[j] : zero(T))
+    zε(j) = eg[j] + (c.lrad ? er[j] / d[j] : zero(T))
     # Accumulate 1PN gravitational mass-energy excess per steradian: Δm_g = Δm_b (ε/c² − G m / (r c²))
     xmg[ngrs] = xm[ngrs]
     cum_dmg = zero(T)
     @inbounds for j in ngrs:ngre
-        dj = val(d[j]) > 1e-40 ? d[j] : T(1e-40)
-        epsj = eg[j] + (c.lrad ? er[j] / dj : zero(T))
+        if !(val(d[j]) > 0 && val(zP(j)) > 0 && val(r[j]) >= 0 && val(r[j+1]) > 0)
+            cum_dmg = nan                                   # non-physical iterate: all factors NaN (rejected)
+        end
+        epsj = zε(j)
         dmj = d[j] * dvol[j]
         rmid = 0.5 * (r[j] + r[j+1])
         xmid = 0.5 * (xm[j] + xm[j+1])
-        potj = val(rmid) > 0 ? G4 * xmid / rmid : zero(T)
+        potj = G4 * xmid / rmid                              # rmid > 0 whenever r[j+1] > 0, r[j] >= 0
         cum_dmg += dmj * (epsj - potj) / cc2
         xmg[j+1] = xm[j+1] + cum_dmg
     end
-    @inbounds for k in ngrs+1:ngre+1
+    @inbounds for k in ngrs:ngre+1
         rk = r[k]; xmk = xm[k]; xmgk = xmg[k]
-        (val(rk) > 0 && val(xmk) > 0 && val(xmgk) > 0) || continue
+        if k == ngrs && val(rk) == 0                         # regular centre: the exact r -> 0 limit
+            ρc = d[k]; Pc = zP(k); ec = zε(k)
+            ok = val(ρc) > 0 && val(Pc) > 0
+            mgm = one(T) + ec / cc2
+            w_rel = one(T) + (ec + Pc / ρc) / cc2
+            p_src = one(T) + 3 * Pc / (ρc * cc2 * mgm)
+            gam2 = one(T) + (u[k] / P.cc)^2
+            fgr[k] = (ok && val(mgm) > 0 && val(w_rel) > 0 && val(p_src) > 0 && val(gam2) > 0) ? mgm * w_rel * p_src / gam2 : nan
+            continue
+        end
+        if !(val(rk) > 0 && val(xmk) > 0 && val(xmgk) > 0); fgr[k] = nan; continue; end
         if k <= ngre
-            dm1 = val(d[k-1]) > 1e-40 ? d[k-1] : T(1e-40)
-            dp1 = val(d[k])   > 1e-40 ? d[k]   : T(1e-40)
-            Pm = pg[k-1] + (c.lrad ? fedd[k-1] * er[k-1] : zero(T))
-            Pp = pg[k]   + (c.lrad ? fedd[k]   * er[k]   : zero(T))
-            em = eg[k-1] + (c.lrad ? er[k-1] / dm1 : zero(T))
-            ep = eg[k]   + (c.lrad ? er[k]   / dp1 : zero(T))
-            ρi = 0.5 * (dm1 + dp1); Pi = 0.5 * (Pm + Pp); ei = 0.5 * (em + ep)
+            ok = k == ngrs || (val(d[k-1]) > 0 && val(zP(k-1)) > 0)
+            ok &= val(d[k]) > 0 && val(zP(k)) > 0
+            if k == ngrs                                     # non-regular inner boundary: one-sided (first zone)
+                ρi = d[k]; Pi = zP(k); ei = zε(k)
+            else
+                ρi = 0.5 * (d[k-1] + d[k]); Pi = 0.5 * (zP(k-1) + zP(k)); ei = 0.5 * (zε(k-1) + zε(k))
+            end
         else
-            dm1 = val(d[k-1]) > 1e-40 ? d[k-1] : T(1e-40)
-            ρi = dm1
-            Pi = pg[k-1] + (c.lrad ? fedd[k-1] * er[k-1] : zero(T))
-            ei = eg[k-1] + (c.lrad ? er[k-1] / dm1 : zero(T))
+            ok = val(d[k-1]) > 0 && val(zP(k-1)) > 0
+            ρi = d[k-1]; Pi = zP(k-1); ei = zε(k-1)
         end
         w_rel = one(T) + (ei + Pi / ρi) / cc2
         p_src = one(T) + (rk^3 * Pi) / (xmgk * cc2)
         ξ_gr  = 2.0 * G4 * xmgk / (rk * cc2)
         gam2  = one(T) + (u[k] / P.cc)^2 - ξ_gr
-        denom = val(gam2) > 0.05 ? gam2 : T(0.05)
-        fgr[k] = (xmgk / xmk) * w_rel * p_src / denom
+        fgr[k] = (ok && val(w_rel) > 0 && val(p_src) > 0 && val(gam2) > 0) ? (xmgk / xmk) * w_rel * p_src / gam2 : nan
     end
     return nothing
 end
@@ -1019,7 +1039,9 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
         (ForwardDiff.value(Pm) > 0 && ForwardDiff.value(Pp) > 0) || (Pm = Pp = T(NaN))
         Ti = 0.5 * (tn[k-1] + tn[k]); ρi = 0.5 * (dn[k-1] + dn[k]); Pi = 0.5 * (Pm + Pp)
         gk = (2xmu * P.cpi * P.cgrav * xm[k] / rmu[k] + (1 - 0.5xmu) * P.g) * (GR_CORR[] ? W.fgr[k] : one(T))
-        ForwardDiff.value(gk) > 0 || continue                       # no gravity → no buoyancy: trivial row, no flux
+        # no gravity (g <= 0, e.g. the centre) → no buoyancy: trivial row, no flux. A NON-FINITE g (GR_CORR: fgr is NaN outside its physical domain, `_gr_factors!`) is NOT
+        # a trivial row: it falls through, so HP, ℓ and the row are non-finite and the Newton iteration rejects the iterate (Stage 5). NaN <= 0 is false.
+        ForwardDiff.value(gk) <= 0 && continue
         HP = Pi / (ρi * gk); l = c.alpha / sqrt(1 / HP^2 + 1 / r[k]^2)      # ℓ = α min(H_P, r) (smooth minimum; was MLT_RCAP)
         tell[k] = l
         for j in (k - 1, k)
@@ -1576,6 +1598,7 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
         qm = ql * (P.cq1 * as[k] - P.cq2 * ql * qv)
         qf[k] = -P.cqvis * d[k] * qm * dudr[k]
     end
+    HYDROSTATIC[] && fill!(qf, zero(T))      # Stage 5: no AV stress in the hydrostatic momentum rows, hence no viscous work/heating in any energy row, flux or monitor (the pairing)
     # advection
     db, dsn, fl, ub, usn, flu, fle, egb, egsn = W.db, W.dsn, W.fl, W.ub, W.usn, W.flu, W.fle, W.egb, W.egsn
     @inbounds for k in ngrs+1:ngre+1; fl[k] = urel[k]; end
@@ -1620,6 +1643,7 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
     # ---------------------------------------------------------------- GRID
     kb(k) = k - k0 + 1
     X(i, k) = AD_JV[] ? zero(T) : x[(kb(k) - 1) * neqn + i]
+    HYDROSTATIC[] && P.lgrid != 3 && error("HYDROSTATIC needs the Lagrangian grid (lgrid = 3): its u rows are u = Δr/Δt")
     GR_CORR[] && _gr_factors!(W, c, fedd, T)
     TDC_ON[] && _tdc!(R, W, c, x, fedd, kb)          # M3b: the w rows, F_c, P_t, the exchange Q and D_mix at the iterate (before the momentum, energy and species rows that use them)
     if P.lgrid == 1
@@ -1759,7 +1783,11 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
         end
         c.lrad && (w -= (Mg === nothing ? avchi[k] * fr[k] : Mg.frc[k]) / cc * mk)   # (MGROUPS: Σ_g χ̄_g F_g)
         TDC_ON[] && (w += rmu[k] * (W.tPt[k] - W.tPt[k-1]))                      # M3b: turbulent pressure, discretised as the p_g term
-        R[iu, kb(k)] = w
+        if HYDROSTATIC[]       # Stage 5: the hydrostatic balance determines the radius (row ir), the u row is u's definition, the grid velocity (rn − ro)/dt − u (lgrid = 3)
+            R[ir, kb(k)] = w; R[iu, kb(k)] = (rn[k] - c.ro[k]) / dt - u[k]
+        else
+            R[iu, kb(k)] = w
+        end
     end
     R[iu, kb(ngrs)] = X(iu, ngrs); R[iu, kb(ngre+1)] = X(iu, ngre + 1); R[iu, 1] = X(iu, k0)
     if !isnan(PEXT[])
@@ -1781,7 +1809,11 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
             r[k]^(-0.5xmu) * r3m * qf[k-1]
         end
         c.lrad && (w -= avchi[k] * fr[k] / cc * mk)
-        R[iu, kb(k)] = w
+        if HYDROSTATIC[]
+            R[ir, kb(k)] = w; R[iu, kb(k)] = (rn[k] - c.ro[k]) / dt - u[k]
+        else
+            R[iu, kb(k)] = w
+        end
     end
     (P.leibc in (1, 2) || P.llibc == 1) || error("gasmom inner BC")
     (P.leobc < 3 || P.llobc == 1) || error("gasmom outer BC")
@@ -1811,9 +1843,9 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
             w = (mn_ * egn[k] - mo_ * eold) / dt -
                 dfe[k+1] + dfe[k] + rmu[k+1] * fcv[k+1] - rmu[k] * fcv[k] +
                 pg[k] * (rmu[k+1] * u[k+1] - rmu[k] * u[k]) + qf[k] * (vhi - vlo) +
-                (-(2θ - 1) * 0.125 * (mn_ + mo_) + (θ^2 - θ + 0.5) * 0.25 * (mn_ - mo_)) * du2 / dt +
-                0.5 * (dmdt[k] + dmdt[k+1]) * (u[k+1] - u[k]) * (0.5 * (u[k] + u[k+1]) - W.ub[k]) -
-                (ksflux(k + 1, u, dmdt, ngrs, ngre) - ksflux(k, u, dmdt, ngrs, ngre)) + (isempty(KSTAR[]) ? 0.0 : KSTAR[][k] / dt) -
+                (HYDROSTATIC[] ? zero(T) : (-(2θ - 1) * 0.125 * (mn_ + mo_) + (θ^2 - θ + 0.5) * 0.25 * (mn_ - mo_)) * du2 / dt) +
+                (HYDROSTATIC[] ? zero(T) : 0.5 * (dmdt[k] + dmdt[k+1]) * (u[k+1] - u[k]) * (0.5 * (u[k] + u[k+1]) - W.ub[k])) -
+                (HYDROSTATIC[] ? zero(T) : (ksflux(k + 1, u, dmdt, ngrs, ngre) - ksflux(k, u, dmdt, ngrs, ngre))) + ((HYDROSTATIC[] || isempty(KSTAR[])) ? 0.0 : KSTAR[][k] / dt) -
                 (c.lrad ? (Mg === nothing ? excap(cc, xke[k], d[k], dt) * (cc * xke[k] * er[k] - 4P.cpi * xkp[k] * plf[k]) : Mg.xch[k]) * d[k] * dvol[k] -
                           compton(k, W, P) * dvol[k] : zero(T)) - src
             isempty(GASQ[]) || (w -= GASQ[][k] * dvol[k])
@@ -2112,20 +2144,22 @@ kinetic-energy, work and viscous pieces of the adjacent zone.
     Fl -= W.dfe[k]
     if k == ngrs
         Fl += c.lrad ? (P.phil2 + W.er[k] * W.urel[k]) * rmu : P.phil2 * rmu
-        Fl += -dmdt * 0.5 * u^2 + rmu * u * ptot(k, c, W, fedd) + rmu * u * W.qf[k]
+        Fl += (HYDROSTATIC[] ? zero(Fl) : -dmdt * 0.5 * u^2) + rmu * u * ptot(k, c, W, fedd) + rmu * u * W.qf[k]
     elseif k == ngre + 1
         if P.leobc != 3
             Fl += c.lrad ? rmu * (P.phir2 + W.urel[k] * W.er[k-1]) : rmu * P.phir2
         else
             Fl += -dmdt * W.egb[k]
         end
-        Fl += -dmdt * 0.5 * u^2 + rmu * u * ptot(k - 1, c, W, fedd) + rmu * u * W.qf[k-1]
+        Fl += (HYDROSTATIC[] ? zero(Fl) : -dmdt * 0.5 * u^2) + rmu * u * ptot(k - 1, c, W, fedd) + rmu * u * W.qf[k-1]
     else
-        Fl += -dmdt * (W.egb[k] + 0.5 * u^2) + rmu * u * 0.5 * (ptot(k - 1, c, W, fedd) + ptot(k, c, W, fedd)) +
+        Fl += -dmdt * (W.egb[k] + (HYDROSTATIC[] ? zero(u) : 0.5 * u^2)) + rmu * u * 0.5 * (ptot(k - 1, c, W, fedd) + ptot(k, c, W, fedd)) +
               u * W.r[k]^(-0.5xmu) * 0.5 * (r3(k - 1, W, xmu) * W.qf[k-1] + r3(k, W, xmu) * W.qf[k])
     end
     Fl
 end
+"Zone kinetic energy per unit mass ¼(u_k² + u_k+1²) of the total-energy ledger (zero in HYDROSTATIC mode, which has no inertia: its energy is internal + radiation + gravitational)."
+@inline kin4(a, b) = HYDROSTATIC[] ? zero(a) : 0.25 * (a^2 + b^2)
 "ETOT_GRAV[]: the total-energy row includes the work of gravity (self-gravity or P.g). Default false, as in the tests and ledgers that book the potential energy themselves."
 const ETOT_GRAV = Ref(false)
 "Run f with ECOMPAT off: the plain internal rows of the diagnostics (the independent check of the compatible rows)."
@@ -2153,10 +2187,22 @@ Spherical geometry, or no self-gravity.
     xmu == 2 || P.cgrav == 0 || error("gravity of the total-energy row: spherical geometry (or no self-gravity) only")
     φ(i) = (P.cgrav == 0 || val(r[i]) <= 0 ? zero(r[i]) : -G4 * (xm[i] - xe(i)) / r[i]) + (1 - 0.5xmu) * P.g * r[i]      # (regular centre: M/r → 0)
     mb = 0.5 * (W.d[j-1] * W.dvol[j-1] + W.d[j] * W.dvol[j])
-    gj = G4 * xm[j] / W.rmu[j] + (1 - 0.5xmu) * P.g
     gext = P.cgrav == 0 ? zero(r[j]) : G4 * xe(j) / W.rmu[j]
-    Δ = 0.5 * (φ(j + 1) - φ(j - 1)) + (P.cgrav == 0 ? zero(r[j]) : G4 * mb / r[j]) + gext * 0.5 * (r[j+1] - r[j-1])
     f = W.rmu[j] * W.db[j] * W.urel[j]
+    if GR_CORR[]
+        # GR_CORR (Stage 5): the momentum row's self-gravity force is multiplied by fgr_j (`_gr_factors!`; the uniform field P.g is not), so the work booked is the work of THAT force:
+        # g_j m̄_j (u_j − u_rel,j) with g_j = fgr_j G4 xm_j/r^μ + g₀, and the potential drop carried by the mass flux is the local effective one, fgr_j times the self-gravity
+        # part of Δ_j (+ the g₀ part unscaled). The 1PN force has no global potential, so there is no exact discrete binding energy to differ against; this is the explicit
+        # exchange term of the monitor (docs/POPIII_PROTO.md, Stage 5). For fgr = 1 it is the Newtonian expression above.
+        fg = W.fgr[j]
+        gj = G4 * xm[j] / W.rmu[j] * fg + (1 - 0.5xmu) * P.g
+        φs(i) = (P.cgrav == 0 || val(r[i]) <= 0 ? zero(r[i]) : -G4 * (xm[i] - xe(i)) / r[i])
+        Δs = 0.5 * (φs(j + 1) - φs(j - 1)) + (P.cgrav == 0 ? zero(r[j]) : G4 * mb / r[j]) + gext * 0.5 * (r[j+1] - r[j-1])
+        Δ = fg * Δs + (1 - 0.5xmu) * P.g * 0.5 * (r[j+1] - r[j-1])
+    else
+        gj = G4 * xm[j] / W.rmu[j] + (1 - 0.5xmu) * P.g
+        Δ = 0.5 * (φ(j + 1) - φ(j - 1)) + (P.cgrav == 0 ? zero(r[j]) : G4 * mb / r[j]) + gext * 0.5 * (r[j+1] - r[j-1])
+    end
     wl = (r[j] - r[j-1]) / (r[j+1] - r[j-1])          # half-width weights: the zone below gets (r_j − r_j-1)/(r_j+1 − r_j-1)
     (gj * mb * (W.u[j] - W.urel[j]) + f * Δ) * (lower ? wl : 1 - wl)
 end
@@ -2164,8 +2210,8 @@ end
 @inline function etot_row(k, c, W, ::Type{T}, fedd = c.fedd) where {T}
     dn, un, dvoln = W.dn, W.un, W.dvoln
     en = c.lrad ? W.egrn[k] : W.egn[k]; eo = c.lrad ? c.egro[k] : c.ego[k]
-    w = (dn[k] * dvoln[k] * (en + 0.25 * (un[k]^2 + un[k+1]^2)) -
-         c.do_[k] * c.dvolo[k] * (eo + 0.25 * (c.uo[k]^2 + c.uo[k+1]^2))) / c.p.dt +
+    w = (dn[k] * dvoln[k] * (en + kin4(un[k], un[k+1])) -
+         c.do_[k] * c.dvolo[k] * (eo + kin4(c.uo[k], c.uo[k+1]))) / c.p.dt +
         eflux(k + 1, c, W, T, fedd) - eflux(k, c, W, T, fedd)
     if ETOT_GRAV[]
         # Gravity of the monitor and of the dual-energy stack's total rows: the exact rate of change of the discrete binding energy W = Σ_j m̄_j φ_j of the node masses
@@ -2176,7 +2222,7 @@ end
         k < c.ngre && (w += gravface(k + 1, c, W, true))
         if k == c.ngre && !isnan(PEXT[])          # free surface (the momentum row of the last interface has the gas of zone ngre alone): the mesh carries half of its mass
             xmu = Float64(c.mu); P = c.p; j = k + 1
-            w += (2xmu * P.cpi * P.cgrav * W.xm[j] / W.rmu[j] + (1 - 0.5xmu) * P.g) * 0.5 * W.d[k] * W.dvol[k] * (W.u[j] - W.urel[j])
+            w += (2xmu * P.cpi * P.cgrav * W.xm[j] / W.rmu[j] * (GR_CORR[] ? W.fgr[j] : one(W.fgr[j])) + (1 - 0.5xmu) * P.g) * 0.5 * W.d[k] * W.dvol[k] * (W.u[j] - W.urel[j])
         end
     end
     w
@@ -2197,8 +2243,8 @@ function energy_imbalance(dt)
     etot_rows(() -> residual!(R, ws, c, zeros(neqn * nb)))
     it = c.ix[5]; W = ws.a
     imb = sum(R[it, k - c.k0 + 1] for k in c.ngrs:c.ngre) * dt
-    E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + 0.25 * (W.un[k]^2 + W.un[k+1]^2))
-    Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + 0.25 * (c.uo[k]^2 + c.uo[k+1]^2))
+    E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + kin4(W.un[k], W.un[k+1]))
+    Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + kin4(c.uo[k], c.uo[k+1]))
     dE = sum(E(k) - Eo(k) for k in c.ngrs:c.ngre)
     (; dE, Enew = sum(E(k) for k in c.ngrs:c.ngre), fin = eflux(c.ngrs, c, W, Float64) * dt,
        fout = eflux(c.ngre + 1, c, W, Float64) * dt, imb)
@@ -2226,8 +2272,8 @@ function etot_monitor(dt)
         R = zeros(neqn, nb); ws = getws(Float64, c.mgr)
         etot_rows(() -> residual!(R, ws, c, zeros(neqn * nb))); W = ws.a
         it = c.ix[5]; a, b = c.ngrs, c.ngre
-        E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + 0.25 * (W.un[k]^2 + W.un[k+1]^2))
-        Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + 0.25 * (c.uo[k]^2 + c.uo[k+1]^2))
+        E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + kin4(W.un[k], W.un[k+1]))
+        Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + kin4(c.uo[k], c.uo[k+1]))
         Φ = [eflux(k, c, W, Float64) for k in a:b+1]
         res = [R[it, k - c.k0 + 1] * dt for k in a:b]
         thrk = [abs(E(k) - Eo(k)) + dt * (abs(Φ[k-a+1]) + abs(Φ[k-a+2])) for k in a:b]
@@ -2298,8 +2344,8 @@ function stage_diag(dt)
     etot_rows(() -> residual!(R, ws, c, zeros(neqn * nb))); W = ws.a
     it = c.ix[5]
     imb = sum(R[it, k - c.k0 + 1] for k in c.ngrs:c.ngre) * dt
-    E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + 0.25 * (W.un[k]^2 + W.un[k+1]^2))
-    Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + 0.25 * (c.uo[k]^2 + c.uo[k+1]^2))
+    E(k) = W.dn[k] * W.dvoln[k] * ((c.lrad ? W.egrn[k] : W.egn[k]) + kin4(W.un[k], W.un[k+1]))
+    Eo(k) = c.do_[k] * c.dvolo[k] * ((c.lrad ? c.egro[k] : c.ego[k]) + kin4(c.uo[k], c.uo[k+1]))
     dE = sum(E(k) - Eo(k) for k in c.ngrs:c.ngre)
     (; srcw = copy(W.srcw), fcv = copy(W.fcv), vcv = copy(W.vcv), lcv = copy(W.lcv), nab = copy(W.nabv), nad = copy(W.nadv), dE,
        fin = eflux(c.ngrs, c, W, Float64) * dt, fout = eflux(c.ngre + 1, c, W, Float64) * dt, imb)

@@ -643,6 +643,17 @@ if get(ENV, "GVAR", "0") == "1"
     TX.GVAR[] = true
     pr("GVAR: gas momentum row with the gravity force dW/dr_j of the piecewise-constant density\n")
 end
+# GR_CORR=1 (opt-in, default off): 1PN/TOV gravity multiplier in the momentum rows and TDC (TX.GR_CORR, `_gr_factors!`; docs/POPIII_PROTO.md, Stage 5); spherical self-gravity only
+if get(ENV, "GR_CORR", "0") == "1"
+    TX.GR_CORR[] = true
+    pr("GR_CORR: 1PN/TOV gravity multiplier fgr in the gas momentum rows, the TDC gravity and the outer boundary row; ETOTMON books the work of the same force; non-physical iterates are rejected (no floors)\n")
+end
+# HYDROSTATIC=1 (opt-in, default off; lgrid = 3): quasi-hydrostatic mode (TX.HYDROSTATIC): the momentum row is the hydrostatic balance (no inertia, advection or AV), it determines the radii,
+# u is its definition (rn - ro)/dt, the energy rows drop the kinetic and viscous terms (docs/POPIII_PROTO.md, Stage 5)
+if get(ENV, "HYDROSTATIC", "0") == "1"
+    TX.HYDROSTATIC[] = true
+    pr("HYDROSTATIC: hydrostatic momentum rows (row ir), u = dr/dt rows, no kinetic/AV terms in the energy rows\n")
+end
 # JACCHK="k,z,iter": at step k, Newton iteration iter, finite differences of the residual against the assembled Jacobian for the variables of absolute zone z (debugging)
 if haskey(ENV, "JACCHK")
     let w = parse.(Int, split(ENV["JACCHK"], ",")), mg0 = TD.ROUTINES[:matgen], done = Ref(false)
