@@ -384,3 +384,21 @@ Question: why does `NKCHECK=2 MGROUPS=4` at zie1 S6_auto1 give an AD-vs-FD misma
 - Grey: `EDDFAC_DUAL` and the Float64 closure are the same function, no such value mismatch, no plateau.
 - The TDC code reads f the same way as all other rows (`AD_JV[] ? fedd[k] : c.fedd[k]`, TitanResidFast.jl `_tdc!`, the Pm/Pp line); kappa_eddy, buoyancy thermodynamics and P are consistent. No change made; defaults bit-identical by construction.
 - Not proven causally: an attempt to force the Dual path onto the Float64 f values in `_tdc!` only (probe6) altered the Newton path and used a stale `S.c.fedd`, so it is inconclusive and was discarded. The decisive test belongs to the closure owner: make `mg_eddfac!` and `mg_eddfac_dual!` agree in value at the iterate (f[49] 0.5245862 vs 0.5245352 at S6_auto1), then the w row (and F_g rows 1.5e-3..2.3e-2) should lose the plateau.
+
+## MG default (29 Nov 2026; Tom's decision, design of C23 §43)
+
+The production default is multigroup through the run launcher. `MGROUPS` is a load-time key, so it stays out of `popiii_stack.jl`.
+
+- **How a run proceeds** (`scripts/popiii_run/iceulrun.sh`):
+  - It starts grey from the IC.
+  - After every grey segment the launcher probes the checkpoint with `MGROUPS=$MGN MGSTART=probe`. `MGN` defaults to 4.
+  - When `MGSTART=criterion` holds, the stack's default criterion (min Δτ_g ≥ 1 in zones 1–10, §43), this segment and all later ones run with `MGROUPS=4`. The first of them takes the one implicit-Euler radiation step (`mg_radsolve!`).
+  - A checkpoint written by an MG run carries the sidecar `m2c_<name>.mgswitch`, so a restart from it stays MG.
+- **The launcher marker.** The launcher sets `TITAN_LAUNCHER=iceulrun`. A run of the production stack without it, and without `MGROUPS`, prints `grey: MG switch is done by the launcher (iceulrun.sh); this run was started without it and stays grey …` so that it cannot stay grey quietly. The line is print only and leaves the solution bit-identical. `MGROUPS=<n>` on an ineligible grey state is refused by `mg_start_check!`.
+- **An in-process switch** would need `MGROUPS` to stop being a load-time key. That is a separate design step and not done.
+- **Merged before the flip:** C25 (mgexact 2110fb3, merge 8be1e57):
+  - the lagged closure is deleted;
+  - the MG closure now reads the iterate's star light, so the F_g AD/FD rows are ≤ 1.8e-4 at S6_auto1;
+  - the MG checkpoint carries the held MG records.
+- **Gate changes** (6403460): the ε scan gains ×20, ×30 and ×50; F_r and F_g1–4 are off the known-open list.
+- **Known open:** restart bit-identity, grey and MG. The differences are 1e-4–1e-5 in the thin outer zones (NLOST, SLDIAG, GASQ, YQB). C26 is working on it, together with the grey star-light lag. Its fix will re-baseline the grey reference, as Tom approved.
