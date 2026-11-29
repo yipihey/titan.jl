@@ -242,7 +242,7 @@ number type, so ∂ε/∂T is in the Jacobian; 0 below T1).
 TX.has_source(::NetGas) = HOT[] !== nothing
 TX.material_source(::NetGas, ρ, T) = (h = HOT[]; ForwardDiff.value(T) > h.T1 ? h.eps(ρ, T, TX.ZONE[]) : zero(T))
 """
-CONVDIAG helper, generic in the number type and ForwardDiff-safe (it is also the thermodynamics of the M2 convection work). Not used by the solver (Stage 2: the NetGas `material_thermo` with its 1e30 network placeholder and `cold_thermo`/COLDMLT are deleted). Gas + equilibrium radiation (P_rad = aT⁴/3, e_rad = aT⁴/ρ) of zone k at (ρ, T):
+CONVDIAG helper, generic in the number type and ForwardDiff-safe (it is also the thermodynamics of the M2 convection work). Not used by the solver (Stage 2: the NetGas `material_thermo` with its 1e30 network placeholder and `cold_thermo` are deleted). Gas + equilibrium radiation (P_rad = aT⁴/3, e_rad = aT⁴/ρ) of zone k at (ρ, T):
 
 - `nad_eq, cp_eq, del_eq`: equilibrium chemistry, from the table EOS (`PopIIIEqEOS.eos`), the same formula.
 - `nad_fr, cp_fr, del_fr`: frozen chemistry, the zone's own network EOS at FIXED composition: a coupled zone (`TX.cplz(k)`) takes the CK EOS `cpl_g` at fixed (x₁, x₂) of
@@ -1018,7 +1018,7 @@ function nloit_diag(m, k, ρ, T, new)
             TF.getscalar(:jstep), k - Int(TF.getscalar(:ngrs)) + 1, T, ρ, s.d[:e], new[1], old[1], κR0, new[2], old[2], new[3], old[3], κP0); flush(stdout)
     nothing
 end
-# (PERF512) the Float64 opacity of NetGas in convcoef's parallel pre-sweep uses OPAC_NOCACHE so NLOC/NLONED are updated only by the final zone
+# (PERF512) the Float64 opacity of NetGas in the parallel pre-sweep of the opacities uses OPAC_NOCACHE so NLOC/NLONED are updated only by the final zone
 TX.opac_pure(::NetGas) = true
 @inline function TX.material_opac(m::NetGas, ρ, T)
     if NLOIT && NLOPAC[]

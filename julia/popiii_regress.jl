@@ -9,13 +9,18 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const POS_FRAC = 5e-3; const TEMP_REL = 1e-2; const STEP_REL = 3e-2
 # acceptance times as in tierc.jl; other reference times (SOD 0.5: after the wall reflection) are printed as "info"
 const ACCEPT_T = Dict("SOD" => (0.1, 0.2), "SUBC" => (5.4e3, 1.7e4, 3.8e4, 6.0e4), "SUPC" => (4.0e3, 7.5e3, 1.3e4))
-# steps = length(snaps)-1 (popiii_tests.jl's "steps = n" is one more). SUBC/SUPC: fixed Fortran reference (P4.1, P6).
-# SOD: new TITAN baseline 396 (= 397 steps), final t = 1.106993815, since the peq! :refresh of the end-of-step derived
-# arrays (2bb06eb/d2bea37; was 463 here = 464 steps, Fortran 452); it is also more accurate (L1 vs HLLC ref below).
-const REFSTEPS = Dict("SOD" => 396, "SUBC" => 587, "SUPC" => 713)
-# SOD accuracy vs the 4000-cell MUSCL-Hancock+HLLC reference at the run's final time (SodReference.jl), relative L1 per
-# cell: measured rho 8.20e-3, p 1.09e-2 (was 9.37e-3, 1.30e-2); limits ~4% above the new values. u is reported only.
-const SOD_L1_MAX = (rho = 8.5e-3, p = 1.15e-2); const SOD_TFINAL = 1.106993815
+# steps = length(snaps)-1 (popiii_tests.jl's "steps = n" is one more). The physics references are the fixed Fortran metrics (P4.1, P6; metrics_reference_fixed.csv) and the
+# 4000-cell HLLC solution (SOD); the STEP COUNTS and SOD's final time are solver baselines of the pure-Julia code, re-baselined at popiii-proto 361e47e (29 Nov 2026):
+#   SOD 396 -> 1938 (t_final 1.106993815 -> 1.100270952), SUBC 587 -> 899, SUPC 713 -> 703 (within 1.4 %).
+# Cause (bisected, docs/POPIII_PROTO.md Stage 8): b482bdc (22 Nov, peq predict!: zone widths and masses extrapolated in log, positive by construction) alone takes SOD 397 -> 1862
+# and SUBC 587 -> 896 steps (e3a6b8e, the internal-energy-only commit, and everything up to b482bdc^ still give 587); the Bezier source (0a3aec9) adds 896 -> 998 (SUBC), later
+# changes bring it to 899. Not a regression: every physics metric below stays within the unchanged tolerances, and SOD is more accurate (relative L1 vs the 4000-cell
+# HLLC reference at t_final: rho 8.20e-3 -> 5.66e-3, p 1.09e-2 -> 6.88e-3; at t = 0.5 / 0.8: rho 6.6e-3 / 8.3e-3 -> 6.1e-3 / 6.4e-3).
+# The SOD rows at the Fortran reference time 0.5 (after the wall reflection) are "info": the reflected-shock position jumps by 0.65 within 3e-3 of time, so they sample the phase.
+const REFSTEPS = Dict("SOD" => 1938, "SUBC" => 899, "SUPC" => 703)
+# SOD accuracy vs the 4000-cell MUSCL-Hancock+HLLC reference at the run's final time (SodReference.jl), relative L1 per cell. Limits unchanged (set 4 % above the old values);
+# measured at 361e47e: rho 5.66e-3, p 6.88e-3 (u 1.86e-2 is reported only). SOD_TFINAL is schedule-dependent (the run stops at the first step past tmax).
+const SOD_L1_MAX = (rho = 8.5e-3, p = 1.15e-2); const SOD_TFINAL = 1.100270952
 const OBS = Dict("SOD" => (Metrics.sod_metrics, (:r_shock, :r_contact, :r_head, :r_tail)),
                  "SUBC" => (Metrics.shock_metrics, (:r_shock, :r_spike, :precursor, :width)),
                  "SUPC" => (Metrics.shock_metrics, (:r_shock, :r_spike, :precursor, :width)))

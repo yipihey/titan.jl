@@ -8,8 +8,8 @@ envelopes, with a central black-hole luminosity. See `docs/PORTING_NOTES.md` for
 **The book:** https://yipihey.github.io/titan.jl/ documents every experiment: the steady quasi-star model (`steady/`,
 with an interactive WebAssembly port), the port of TITAN, and the quasi-star runs. Source in `report/`.
 
-**Phase 7 (quasi-star physics):** Z = 0 Saha material, MLT convective flux, quasi-star set-up (`julia/QuasiStarSetup.jl`,
-`julia/qstar_run.jl`). The hydrostatic test holds the interior to 0.5 % and validates the MLT flux. With four numerical
+**Phase 7 (quasi-star physics):** Z = 0 Saha material, MLT convective flux, quasi-star set-up (`QuasiStarSetup.jl`,
+`qstar_run.jl`; both deleted in Stage 8 with the local MLT they ran on, recover from git: docs/POPIII_PROTO.md). The hydrostatic test holds the interior to 0.5 % and validates the MLT flux. With four numerical
 defects fixed (artificial-viscosity length, gas energy by cancellation, Eddington-factor source for tabulated opacities,
 TITAN's gas + radiation energy row; P7.5) the infall runs are stable from 3e-3 to 3 M⊙/yr, to 2.6e8 s (run R2).
 P7.6 adds an inner mass sink (and fixes a sign error in TITAN 1.2's inner mass flux), second-order TR-BDF2 time stepping
@@ -21,7 +21,7 @@ and runs to 6e8 s that settle within 1.4e-3 R and 50 K of the steady model. P7.8
 correction, the shock's X-rays through the infall column, the Balmer jump, and bracketed Hα/Hβ profiles of the infall.
 P7.9: non-LTE hydrogen in the infall (`julia/NLTEH.jl`, `nlte_run.jl`): the star keeps the inner infall ionized and
 puts Hα into strong emission.
-P7.10: a wide-domain run with the outer boundary at 30 R (W30; `QS_XSCALE`, `MLT_NOINFALL`), whose photosphere matches
+P7.10: a wide-domain run with the outer boundary at 30 R (W30; `QS_XSCALE`; the run driver and its local MLT are gone, docs/POPIII_PROTO.md Stage 8), whose photosphere matches
 A220's and whose outer infall is close to dilute radiative equilibrium; the full non-LTE hydrogen line spectrum
 (`nlte_spectrum.jl`, 23 lines, Balmer decrement 5.1) with a per-line energy check (`nlte_linepower.jl`). Non-LTE on
 W30 reproduces the A220 results within the iteration drift: inside 30 R the assumed infall was adequate.
@@ -52,7 +52,7 @@ The initial states were produced once by TITAN's own set-up routines and are sto
 3. **`lopac = 5` opacity derivatives** are wrong below ~3×10⁵ K. No benchmark uses this option.
 
 **Genuine non-conservation** of the internal-energy scheme: 1.5–3×10⁻³, converging roughly as first order in the zone count and concentrated at
-shock formation and wall reflection. A **total-energy formulation** (`TitanResidFast.ETOTAL[] = true`) conserves to 1e-13 and
+shock formation and wall reflection. A **total-energy formulation** (an early experiment, since removed) conserves to 1e-13 and
 removes SOD wall heating. It is still a prototype: SUPC takes 2.4× more steps.
 
 ## Layout

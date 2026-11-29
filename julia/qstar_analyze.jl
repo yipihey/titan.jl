@@ -1,4 +1,4 @@
-# Summarise a quasi-star infall run from its snapshots (qstar_run.jl relax): per snapshot the shock radius and the
+# Summarise a quasi-star infall run from its snapshots (the deleted qstar_run.jl relax, docs/POPIII_PROTO.md Stage 8): per snapshot the shock radius and the
 # post-shock peak temperature, the photosphere (Rosseland τ = 2/3 from the outer boundary) and its effective temperature,
 # the emergent luminosity, the mass flux at the outer boundary and just outside the shock, and the mass on the grid.
 #   TITAN_NOLIB=1 Z0_TABLE=ext julia --project=env qstar_analyze.jl NAME [stride]

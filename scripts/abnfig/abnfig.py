@@ -961,8 +961,7 @@ def page_convection(pdf, run, sel, t0, header, frame=None):
         plot_xy(ax, x, y, **kw)
 
     def f1(ax, x):
-        line(ax, x, g("cv_nab"), sub, color=INK, lw=1.2, label=r"$\nabla$ (MLT, after HS blend)")
-        line(ax, x, g("cv_nab_raw"), sub, color=INK, lw=0.7, ls=(0, (1, 1.5)), label=r"$\nabla$ raw")
+        line(ax, x, g("cv_nab_raw"), sub, color=INK, lw=1.2, label=r"$\nabla = d\ln T/d\ln P$")
         line(ax, x, g("cv_nad_eq"), sub, color="#c0392b", lw=1.0, label=r"$\nabla_{\rm ad}$ equil.")
         line(ax, x, g("cv_nad_fr"), sub, color="#2471a3", lw=1.0, ls=(0, (6, 1.6)), label=r"$\nabla_{\rm ad}$ frozen")
         line(ax, x, g("cv_nab_L"), sub, color="#1e8449", lw=1.0, ls=(0, (3, 1.4)), label=r"$\nabla_{\rm L}$ (Ledoux)")
@@ -985,20 +984,19 @@ def page_convection(pdf, run, sel, t0, header, frame=None):
 
     def f3(ax, x):
         line(ax, x, g("cv_Fconv_Ftot"), None, color=INK, lw=1.2, label=r"$F_{\rm conv}/F_{\rm tot}$ (as used)")
-        line(ax, x, g("cv_Fpot_Ftot"), None, color="#c0392b", lw=1.0, ls=(0, (6, 1.6)), label=r"gate-free MLT flux$/F_{\rm tot}$")
+        line(ax, x, g("cv_Fpot_Ftot"), None, color="#c0392b", lw=1.0, ls=(0, (6, 1.6)), label=r"potential MLT flux of the TDC background$/F_{\rm tot}$")
         if ax is axs[2][0]:
             ax.legend(fontsize=FS - 2, loc="upper right")
     put(2, f3, r"$F_{\rm conv}/F_{\rm tot}$")
 
-    def f4(ax, x):
-        line(ax, x, g("cv_w_tau"), None, color=INK, lw=1.1, label=r"$w_\tau$")
-        line(ax, x, g("cv_w_inf"), None, color="#2471a3", lw=1.0, ls=(0, (6, 1.6)), label=r"$w_{\rm inf}$")
-        line(ax, x, g("cv_w_th"), None, color="#c0392b", lw=1.0, ls=(0, (3, 1.4)), label=r"$w_{\rm th}$ ($\nabla_{\rm ad}<10^{29}$)")
-        line(ax, x, g("cv_hs_w"), None, color="#1e8449", lw=0.9, ls=(0, (1.1, 1.3)), label=r"HS blend weight")
-        ax.set_ylim(-0.05, 1.1)
+    def f4(ax, x):      # TDC: the turbulent velocity w and the turbulent pressure fraction P_t/P (cv_w, cv_PtP; NaN without TDC)
+        line(ax, x, g("cv_w"), None, color=INK, lw=1.1, label=r"$w$ [km/s]")
+        line(ax, x, g("cv_vconv"), None, color="#2471a3", lw=1.0, ls=(0, (6, 1.6)), label=r"$w$ (interface mean) [km/s]")
+        line(ax, x, g("cv_PtP"), None, color="#c0392b", lw=1.0, ls=(0, (3, 1.4)), label=r"$P_t/P$")
+        ax.set_yscale("log")
         if ax is axs[3][0]:
-            ax.legend(fontsize=FS - 2, ncol=2, loc="center right")
-    put(3, f4, "MLT gates")
+            ax.legend(fontsize=FS - 2, ncol=2, loc="upper right")
+    put(3, f4, "TDC turbulence", ylog=True)
 
     def f5(ax, x):
         line(ax, x, g("cv_logt_settle"), None, color=INK, lw=1.1, label=r"$t_{\rm settle}=H_P/|u|$")

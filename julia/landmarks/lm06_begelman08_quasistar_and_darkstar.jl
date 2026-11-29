@@ -142,8 +142,7 @@ function run_live_quasistar_rhd()
     TF.load_state!(joinpath(INITDIR, "QSTAR.tstate.gz"))
     TM.use!(TM.Z0Gas())
     PS.install_julia!(BlockSolver)
-    TX.CONVECTION[] = true
-    TX.TDC_ON[]     = false
+    TX.CONVECTION[] = false     # Z0Gas has no convection since Stage 2 (TDC is the only convection path and needs the NetGas hot branch): the envelope is radiative here
     TX.GR_CORR[]    = false
     TD.MSGIO[]      = devnull
     TF.setscalar!(:jstepe, 500)

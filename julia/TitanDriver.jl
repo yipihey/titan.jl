@@ -104,7 +104,7 @@ iteration). The row is (1 − w) × moment equation + w × tie, w = 1 where the 
 """
 const FLUXTIE = Ref((0.0, 0.0))
 # Consistent variable-Eddington-factor (VEF) closure of the grey (and group) moments: the only path (the lagged closure and its
-# switch VEFIMP were deleted, docs/POPIII_MULTIGROUP.md §45.1). Always on:
+# switch were deleted, docs/POPIII_MULTIGROUP.md §45.1). Always on:
 #  * The Eddington factors f = K/J and the outer boundary factor g = H/J (and h, if FLUXTIE is set) come from the formal solution of
 #    the **Newton iterate** (TitanCore.eddfac! in every update!), so at convergence of every stage the moment equations are closed with
 #    the factors of their own solution: no lag over the step, nor between the TR and BDF stages. This is the variable-Eddington-factor

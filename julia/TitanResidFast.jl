@@ -370,7 +370,7 @@ const EXTMASS = Ref{Any}(nothing)
 "u/r at interface k, with the regular limit at the centre."
 @inline uor(u, r, k, ngrs) = REGULAR_CENTRE[] && k == ngrs ? u[k+1] / r[k+1] : u[k] / r[k]
 const MEC2 = 8.1871057769e-7            # m_e c² [erg]
-# (the dual-energy switch `dualswitch` and its ETASW* criteria are gone: one internal-energy row everywhere, docs/POPIII_ENERGY.md §11)
+# (the dual-energy switch and its criteria are gone: one internal-energy row everywhere, docs/POPIII_ENERGY.md §11)
 const SDTIEF = parse(Float64, get(ENV, "SDTIEF", "0"))   # (stalldiag, test) f of the SLABTIE correction replaced by this constant
 const SDFIN = Ref(parse(Float64, get(ENV, "SDFIN", "1")))   # (stalldiag, test only) factor on the radiation-momentum inertia term (1/c^2) dF/dt of the F_r row
 const SDFRZ = get(ENV, "SDFRZ", "0") == "1"; const SDFRZV = Float64[]
@@ -840,7 +840,7 @@ function material_lrzone end
 const CPLRAD = Ref{Any}(nothing)
 """
 CONVECTION[]: convection on. Stage 2: the ONLY convection is TDC (`_tdc!`, TDC.jl; docs/POPIII_CONVECTION.md D2, M3, M6, M7): the turbulent velocity w is the last Newton unknown
-(`TDC_ON[]`, set together with CONVECTION by the driver), ℓ = α_MLT (H_P⁻² + r⁻²)^(-1/2) (`ALPHA_MLT`). The old local time-independent MLT block (∇ = ΔlnT/ΔlnP, MLT_HS blend, τ gate, ∇_ad placeholder, MLT_NOINFALL, lagged MLT_AD coefficients) is deleted.
+(`TDC_ON[]`, set together with CONVECTION by the driver), ℓ = α_MLT (H_P⁻² + r⁻²)^(-1/2) (`ALPHA_MLT`). The old local time-independent MLT block is deleted (docs/POPIII_PROTO.md Stage 2).
 """
 const CONVECTION = Ref(false)
 const ALPHA_MLT = Ref(0.8)
@@ -1042,7 +1042,7 @@ function _tdc!(R, W, c::Ctx, x::AbstractVector{T}, fedd, kb) where {T}
         # no gravity (g <= 0, e.g. the centre) → no buoyancy: trivial row, no flux. A NON-FINITE g (GR_CORR: fgr is NaN outside its physical domain, `_gr_factors!`) is NOT
         # a trivial row: it falls through, so HP, ℓ and the row are non-finite and the Newton iteration rejects the iterate (Stage 5). NaN <= 0 is false.
         ForwardDiff.value(gk) <= 0 && continue
-        HP = Pi / (ρi * gk); l = c.alpha / sqrt(1 / HP^2 + 1 / r[k]^2)      # ℓ = α min(H_P, r) (smooth minimum; was MLT_RCAP)
+        HP = Pi / (ρi * gk); l = c.alpha / sqrt(1 / HP^2 + 1 / r[k]^2)      # ℓ = α min(H_P, r) (smooth minimum)
         tell[k] = l
         for j in (k - 1, k)
             zv[j] === nothing && ((ForwardDiff.value(dn[j]) > 0 && ForwardDiff.value(tn[j]) > 0) ? (zv[j] = _buoy_zone(MATERIAL[], W, dn, tn, j, Float64)) : (zv[j] = false))

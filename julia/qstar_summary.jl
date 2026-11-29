@@ -1,4 +1,4 @@
-# Per-snapshot summary of a quasi-star infall run (snapshots of qstar_run.jl relax), shared by qstar_analyze.jl and
+# Per-snapshot summary of a quasi-star infall run (snapshots of the deleted qstar_run.jl relax, docs/POPIII_PROTO.md Stage 8), shared by qstar_analyze.jl and
 # export_report_data.jl. Needs Z0Physics (with the same opacity table as the run) loaded at top level.
 module QSum
 import ..Z0Physics
