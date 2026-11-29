@@ -643,3 +643,10 @@ With HOT=1 (convection on) the turbulent velocity w is always the last Newton un
 | `PM.material_thermo(::NetGas)` (1e30 placeholder) | MLT thermodynamics of the hot branch | deleted; the `Z0Gas`/`StarGas`/`StellarGas` methods stay (stand-alone tests) |
 | StarMaterial.mix! D | v ℓ/3 of the MLT block | α_D ℓ w of TDC |
 | CONVDIAG fields hs_w, nad_used, nab, w_tau, w_inf, tau, w_th | MLT gates | dropped; fpot_th := fpot (TDC potential flux) |
+
+## Stage 5 of the popiii-proto tree (26-28 Nov 2026): GR_CORR / HYDROSTATIC (see docs/POPIII_PROTO.md, "Stage 5")
+
+| Key | Default | Reader | Effect |
+|---|---|---|---|
+| `GR_CORR` | 0 | `popiii_run_body.jl` -> `TX.GR_CORR[]` | 1: 1PN/TOV gravity multiplier fgr in the gas momentum rows, the outer boundary row and `_tdc!`; the ETOTMON ledger books the work of the same force. Spherical self-gravity (mu = 2) only. No floors: fgr is NaN where the iterate is non-physical and the Newton iteration rejects it; exact r -> 0 limit at a regular centre. Off: bit-identical to the Newtonian code |
+| `HYDROSTATIC` | 0 | `popiii_run_body.jl` -> `TX.HYDROSTATIC[]` | 1 (needs lgrid = 3): the momentum row is the hydrostatic balance and fills the radius row, the u row is `(rn - ro)/dt - u`; no inertia, advection or AV, and no kinetic or viscous term in the energy rows, fluxes and ETOTMON. Off: bit-identical. `val_op03_acc` sets it from its own env `HYDROSTATIC` (default 1) |

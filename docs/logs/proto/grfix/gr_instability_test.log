@@ -1,0 +1,18 @@
+=== Chandrasekhar (1964) GR Dynamical Instability Verification (M=1e5 Msun, n=3, Δγ=0.015) ===
+  Starting 1. Newtonian (below R_crit) (R=22.91 Rsun, tdyn=552.5 s)...
+    (step 1 OK, dt=13.81 s, ρc/ρc0=1.0003)
+1. Newtonian (below R_crit)  | R/Rcrit=0.72 | GR=0 | steps=104 | t/tdyn= 8.06 | ρc/ρc0∈[0.981,     1.02] | u_min=   -277.3 km/s | STABLE
+  Starting 2. GR (above R_crit) (R=42.96 Rsun, tdyn=1418.4 s)...
+    (step 1 OK, dt=35.46 s, ρc/ρc0=1.0003)
+2. GR (above R_crit)         | R/Rcrit=1.35 | GR=1 | steps=104 | t/tdyn= 8.06 | ρc/ρc0∈[0.995,     1.04] | u_min=   -103.5 km/s | STABLE
+  Starting 3. GR (below R_crit) (R=22.91 Rsun, tdyn=552.5 s)...
+    (step 1 OK, dt=13.81 s, ρc/ρc0=1.0003)
+3. GR (below R_crit)         | R/Rcrit=0.72 | GR=1 | steps=103 | t/tdyn= 7.98 | ρc/ρc0∈[1.000,    73.09] | u_min= -39494.8 km/s | COLLAPSED
+  Starting 4. GR (near R_crit +10%) (R=35.01 Rsun, tdyn=1043.3 s)...
+    (step 1 OK, dt=26.08 s, ρc/ρc0=1.0003)
+4. GR (near R_crit +10%)     | R/Rcrit=1.10 | GR=1 | steps=104 | t/tdyn= 8.06 | ρc/ρc0∈[1.000,     1.07] | u_min=   -132.2 km/s | STABLE
+  Starting 5. GR (near R_crit -15%) (R=27.05 Rsun, tdyn=708.7 s)...
+    (step 1 OK, dt=17.72 s, ρc/ρc0=1.0003)
+5. GR (near R_crit -15%)     | R/Rcrit=0.85 | GR=1 | steps=104 | t/tdyn= 8.06 | ρc/ρc0∈[1.000,     1.68] | u_min=  -1760.2 km/s | STABLE
+
+ALL CHANDRASEKHAR (1964) GR INSTABILITY BENCHMARKS PASSED!

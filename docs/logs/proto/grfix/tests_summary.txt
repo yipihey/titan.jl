@@ -1,0 +1,30 @@
+gr_domain_test PASS=1 FAIL=0
+mesa_compare PASS=2 FAIL=0
+t10_lresp PASS=15 FAIL=0
+t10_lresp_state PASS=0 FAIL=0
+t11_henyey PASS=15 FAIL=0
+t12_n2lte PASS=20 FAIL=0
+t4_layer PASS=9 FAIL=0
+t5_ledoux PASS=5 FAIL=0
+t6_transit PASS=3 FAIL=0
+t7_supersonic PASS=1 FAIL=0
+t8_energy PASS=3 FAIL=0
+t9_mlt PASS=16 FAIL=0
+gr_domain_test EXIT 0
+t4_layer EXIT 0
+t5_ledoux EXIT 0
+t6_transit EXIT 0
+t7_supersonic EXIT 0
+ALLDONE
+t8_energy EXIT 0
+t9_mlt EXIT 0
+t10_lresp EXIT 0
+t10_lresp_state EXIT 1
+t11_henyey EXIT 0
+t12_n2lte EXIT 0
+mesa_compare EXIT 0
+ALLDONE
+GR_CORR=0 EXIT 0
+GR_CORR=1 EXIT 0
+ALLDONE
+val_const_mdot MAXSTEPS=20: GR_CORR=0 t=1.066206e-01 yr dt=4.0490e+05 s; GR_CORR=1 t=1.066207e-01 yr dt=4.0491e+05 s (both EXIT 0)
