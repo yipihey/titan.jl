@@ -1111,13 +1111,14 @@ function TM.fill_opac!(m::NetGas)
                     length(rs), exp(lo[1]), lo[2] - a_ + 1, exp(hi[1]), hi[2] - a_ + 1, count(r -> abs(r[1]) > 0.1, rs), count(r -> abs(r[1]) > 1, rs))
         end
     end
-    # MGROUPS (docs §45.2): the closure of the group rows (mg_eddfac!) and the old-level record read what this fill writes. The residual evaluates the same zones with the
-    # iterate's star light (q_g of the group fields, colour temperature, LW factor; sl_sweep!): the second pass writes the opacities and group records under that state, so that
-    # the Float closure and the exact J v see one function of the iterate. The optical depth of the star-light sweep stays that of the first pass (`slchi`).
-    if TX.CPLSL[] === nothing && MGON && TX.MG[] && SLIMP && TX.COUPLED[] && STARLIGHT[] !== nothing && TX.SL_SWEEP[] !== nothing
+    # (docs §45.2, §46.2) The Float closure (mg_eddfac! under MGROUPS, the grey closure of update!) and the old-level record read what this fill writes; the residual evaluates the same
+    # zones with the iterate's star light (sl_sweep!: grey, or the group fields q_g, the colour temperature and the LW factor under MGROUPS). The second pass writes the opacities
+    # (and under MGROUPS the group records) under that state, so that the Float closure and the exact J v see one function of the iterate. The optical depth of the star-light sweep
+    # stays that of the first pass (`slchi`).
+    if TX.CPLSL[] === nothing && TX.COUPLED[] && SLIMP && STARLIGHT[] !== nothing && TX.SL_SWEEP[] !== nothing && (!MGON || TX.MG[]) && length(TX.XSN[][1]) >= length(dn)
         length(SLCHI[]) == length(chifn) || (SLCHI[] = zeros(length(chifn)))
         copyto!(SLCHI[], chifn)
-        S_, qs_ = mg_float_slstate()
+        S_, qs_ = float_slstate()
         TX.CPLSL[] = S_; TX.CPLMGQ[] = qs_
         try TM.fill_opac!(m) finally TX.CPLSL[] = nothing; TX.CPLMGQ[] = nothing end
     end
@@ -1127,9 +1128,14 @@ end
 const SLCHI = Ref(Float64[])
 slchi() = (c = TM.v(:chifn); length(SLCHI[]) == length(c) ? SLCHI[] : c)
 "MGROUPS: the star-light state of the Float iterate in the residual's form (`sl_sweep!` with the group fields as star light, the H₂ closure's LW factor): (S, qs)."
-function mg_float_slstate()
-    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); dn = TM.v(:dn); n = length(dn); G = TX.MGN[]
-    S = (; q = ones(n), t = ones(n), fs = zeros(n), g = ones(n), ts = zeros(n), wq = zeros(n), dp = zeros(n)); qs = ones(G + 1, n); Mq = (; egn = TX.MGEN[], qs)
+function float_slstate()
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); dn = TM.v(:dn); n = length(dn)
+    S = (; q = ones(n), t = ones(n), fs = zeros(n), g = ones(n), ts = zeros(n), wq = zeros(n), dp = zeros(n))
+    if !MGON
+        sl_sweep!(S, a, b, TM.v(:rn), dn, TM.v(:tn), TM.v(:un), TM.v(:ern), TM.v(:frn), TX.XSN[][1], TX.XSN[][2], TX.cplz)
+        return S, nothing
+    end
+    G = TX.MGN[]; qs = ones(G + 1, n); Mq = (; egn = TX.MGEN[], qs)
     sl_sweep!(S, a, b, TM.v(:rn), dn, TM.v(:tn), TM.v(:un), TM.v(:ern), TM.v(:frn), TX.XSN[][1], TX.XSN[][2], TX.cplz; mgqt = (k, Tc) -> sl_qt_mg(Mq, k, Tc))
     mg_h2fill!(S.t, qs, zeros(n), zeros(n))
     S, qs

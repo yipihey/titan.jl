@@ -2572,37 +2572,20 @@ function closure_lift(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, rn, xs1, xs2, 
     cs = TD.CSENS; xnen = v(:xnen); csige = P.csige; cc = P.cc; cpi = P.cpi
     Sd = get!(() -> zeros(T, b + 2), DBUF, (:clos_Sd, T, b + 2))::Vector{T}; fill!(Sd, zero(T))
     Td = get!(() -> zeros(T, b + 2), DBUF, (:clos_Td, T, b + 2))::Vector{T}; fill!(Td, zero(T))
-    z0_ = ZONE0[]; w0_ = CPLW[]; sl0_ = CPLSL[]
-    COUPLED[] && (CPLW[] = (xs1, xs2)); CPLSL[] = nothing
-    try
-        if MATERIAL[] !== nothing && SLIMP[]
-            loc = get(SLQBUF, (:locop, T, length(xs1)), nothing)
-            if loc !== nothing && length(loc[1]) >= b
-                chiL, kpL = loc::Tuple{Vector{T},Vector{T}}
-            else
-                chiL = get!(() -> zeros(T, b + 2), DBUF, (:clos_chiL, T, b + 2))::Vector{T}; fill!(chiL, zero(T))
-                kpL = get!(() -> zeros(T, b + 2), DBUF, (:clos_kpL, T, b + 2))::Vector{T}; fill!(kpL, zero(T))
-                zone_sweep!(a:b, _ -> true) do i
-                    ch_, _, kp_ = material_opac(MATERIAL[], dn[i], tn[i])
-                    @inbounds chiL[i] = ch_; @inbounds kpL[i] = kp_
-                end
-            end
+    # (docs §46.2) The opacities of the closure are those of the residual's own rows (`chifn`, `xkpn`: the material sweep at the iterate under the iterate's star light, Duals included), which
+    # are also what the Float closure of update! reads (TM.fill_opac!, second pass): at the iterate's value the lift is the Float closure, and its derivative is the residual's.
+    @inbounds for i in a:b
+        chi, kp = chifn[i], xkpn[i]
+        pl = plfn[i]; ρ = dn[i]; E = ern[i]
+        ne = xnen[i] * (ρ / val(ρ)) * (cplz(i) && val(xs1[i]) > 0 ? xs1[i] / val(xs1[i]) : one(T))
+        S = if cs.msrc
+            (cs.scat && chi * ρ > kp * ρ + csige * ne) ? (kp * pl + (chi - kp) * E * cc / (4cpi)) / chi :
+                                                          (kp * ρ * pl + csige * ne * E * cc / (4cpi)) / (kp * ρ + csige * ne)
+        else
+            ((chi * ρ - csige * ne) * pl + csige * ne * E * cc / (4cpi)) / (chi * ρ)
         end
-        @inbounds for i in a:b
-            chi, kp = (MATERIAL[] !== nothing && SLIMP[]) ? (chiL[i], kpL[i]) : (chifn[i], xkpn[i])
-            pl = plfn[i]; ρ = dn[i]; E = ern[i]
-            ne = xnen[i] * (ρ / val(ρ)) * (cplz(i) && val(xs1[i]) > 0 ? xs1[i] / val(xs1[i]) : one(T))
-            S = if cs.msrc
-                (cs.scat && chi * ρ > kp * ρ + csige * ne) ? (kp * pl + (chi - kp) * E * cc / (4cpi)) / chi :
-                                                              (kp * ρ * pl + csige * ne * E * cc / (4cpi)) / (kp * ρ + csige * ne)
-            else
-                ((chi * ρ - csige * ne) * pl + csige * ne * E * cc / (4cpi)) / (chi * ρ)
-            end
-            τ = chi * ρ * (rn[i+1] - rn[i])
-            Sd[i] = S - val(S); Td[i] = τ - val(τ)
-        end
-    finally
-        ZONE0[] = z0_; CPLW[] = w0_; CPLSL[] = sl0_
+        τ = chi * ρ * (rn[i+1] - rn[i])
+        Sd[i] = S - val(S); Td[i] = τ - val(τ)
     end
     function lift(name::Symbol, base::AbstractVector)
         out = get!(() -> Vector{T}(undef, length(base)), DBUF, (:clos_out, name, T, length(base)))::Vector{T}
