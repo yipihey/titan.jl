@@ -785,6 +785,11 @@ try
     end
     COUPLED && !PM.MGON && Int(TF.getscalar(:neqn)) > 9 && TF.setscalar!(:neqn, 9)   # (restart from an MGROUPS checkpoint without groups)
     PM.MGON && mg_install!()
+    # Production default = MG via the launcher (scripts/popiii_run/iceulrun.sh, docs/POPIII_PROTO.md "MG default"): a run starts grey and the
+    # launcher switches to MGROUPS=4 at the first segment boundary where MGSTART=criterion holds (MGROUPS is a load-time key). A grey run
+    # started without the launcher stays grey: say so, so it cannot stay grey quietly. (print only)
+    (!PM.MGON && get(ENV, "TITAN_LAUNCHER", "") == "") &&
+        println("grey: MG switch is done by the launcher (iceulrun.sh); this run was started without it and stays grey (set MGROUPS=<n> from an eligible checkpoint, or use the launcher)")
     if TX.CONVECTION[]                              # M3b: the turbulent velocity w as the last Newton unknown (neqn + 1), see TX.TDC_ON
         COUPLED || error("TDC (convection, HOT=1) needs COUPLED=1"); HOTON || error("TDC needs HOT=1 (the convection material)")
         Trbdf2.SCHEME[] === :trbdf2 || error("TDC: DTSCHEME=trbdf2 only (the old w of the other schemes' stages is not combined)")

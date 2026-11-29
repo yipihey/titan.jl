@@ -16,7 +16,7 @@ RUN=$1; ck=${2:-}; R=$DATA/runs/$RUN; CK=$R/ck; mkdir -p $CK
 [ -f $R/launch.env ] && . $R/launch.env
 TH=${3:-${TH:-8}}; SEG=${SEG:-1000}; NZ=${NZ:-128}; PIN=${PIN:-}; MGN=${MGN:-4}; MGON=
 sf() { if [ -f $R/$1 ]; then cat $R/$1; else cat $HERE/$1; fi; }
-COMMON="RUNREC=$R POPIII_OUT=$R CKDIR=$CK EQEOS_CACHE=$R/eqeos_he_xe.jls TIMING=1 DTDIAG=1 TAG=_$RUN $([ -f $R/run.env ] && cat $R/run.env)"
+COMMON="TITAN_LAUNCHER=iceulrun RUNREC=$R POPIII_OUT=$R CKDIR=$CK EQEOS_CACHE=$R/eqeos_he_xe.jls TIMING=1 DTDIAG=1 TAG=_$RUN $([ -f $R/run.env ] && cat $R/run.env)"
 cd $HERE/../../julia
 log() { echo "$(date '+%F %T') $*" >> $R/procedure.log; }
 # (MGROUPS is read at load: a TitanStack image is built per variant; JLENV_MG / DEPOT_MG name the MG image's project and depot when the run uses images)

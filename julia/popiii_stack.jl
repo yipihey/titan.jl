@@ -32,7 +32,7 @@ const POPIII_STACK = [
     "STARLIGHT" => "1", "SL3" => "1", "SLBLEND" => "1", "SLEB" => "1", "SLWFLUX" => "1", "SLSHIELD" => "sobolev", "LYABB" => "1",
     "SLIMP" => "2",
     # radiation
-    "MGSTART" => "criterion",   # grey -> MG start (docs/POPIII_MULTIGROUP.md §43): MG from a grey state only where every group is optically thick (dtau >= 1) in zones 1..10; else refused
+    "MGSTART" => "criterion",   # grey -> MG start (docs/POPIII_MULTIGROUP.md §43): MG from a grey state only where every group is optically thick (dtau >= 1) in zones 1..10; else refused   (production default = MG via the launcher iceulrun.sh, MGN=4: start grey, switch when this criterion holds; MGROUPS stays out of the stack: load-time key; docs/POPIII_PROTO.md "MG default")
     "SLABFLUX" => "1", "SLABTIE" => "1", "EDDGMU0" => "1", "EDDSCAT" => "1", "SUBZONE" => "0", "FLUXTIE" => "0.1,1", "ERTAUMIN" => "3000",
     # energy
     "EXCAP" => "1e8", "ETOTMON" => "1",   # one energy variable (internal energy, compatible rows, unconditional); ETOTMON only monitors the total
