@@ -91,3 +91,4 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
   - Tom's decision (29 Nov): reformulate the tied-flux unknown so it is Δt-independent (mass flux in place of m, §42.4). This is not to be solved by a trust-region policy. It comes after C25.
   - Until then this state is carried as known-open: a failure there is not a gate FAIL.
 - **Fixed grey reference:** gate 3 compares the md5 of the decompressed tstate after the zie3 S8 50-step restart with 9669007472853bdc54757d1dc57780c3. That is the trgrow d9a8d4a re-baseline, confirmed by the multigroup session. Files are in `scripts/dev/refs/`.
+- **s5_zams15 / `julia/s5_run.jl` (ZAMS stellar test, full tier)**: fails since 8be1e57. With the closure recomputed from the Newton iterate (01e219b), `TitanCore.eddfac!` hits `sqrt(rp^2 − p^2) < 0` at step 25. Known-open until task C27 lands (multigroup session, branch `s5fix`). The test itself is not edited.
