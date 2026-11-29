@@ -7,9 +7,11 @@ Evaluates the five default merge gates of docs/POPIII_PROTO_GATE.md from the run
   4 ETOTMON ledger |sum imb|/sum thr over the same 50-step windows: must not exceed the reference commit's (+5 % noise margin)
   5 MG window zie3 fp3a1 40 steps: all 40 accepted, median dt >= 0.8 * 9e3 s (063452c: all accepted, ~9e3 s)
 Exit status 1 if any row FAILs. The step-line filter and the tstate comparison are those of prod_env/cmp.sh; the ledger is ledger.py of scripts/proto (proto-gate)."""
+import hashlib
 import sys, os, re, csv, gzip, statistics as S
 
 T, R, GATES = sys.argv[1], sys.argv[2], set(sys.argv[3].split(","))
+GREY_REF_S8_MD5 = "9669007472853bdc54757d1dc57780c3"   # trgrow d9a8d4a grey re-baseline (zie3 S8 restart, 50 steps, decompressed tstate)
 NK_GREY, NK_MG, NK_SLACK = 3.03e-10, 4.11e-7, 1.15   # references of popiii-proto 5bf25fe (ruiz 55737bc gate); TDC w rows near w=0 dominate the 2-norm
 MG_DT_REF, MG_DT_SLACK = 9e3, 0.8
 STEPRE = re.compile(r"^ +[0-9]+ +[0-9.]+ +[0-9.e+]+ |^DTERR|^ *divergence")
@@ -100,6 +102,13 @@ if "3" in GATES:
         n = ended(T, lab); ok, msg = same(lab)
         done = exit_ok(T, lab) and n is not None and n >= 50
         add(3, nm, "%s; %s" % ("%d steps" % n if n is not None else "no result", msg), "50 steps, = ref", None if n is None else (done and ok is not False))
+    # fixed grey reference (re-baseline of trgrow d9a8d4a: grey F_r rows measured by their own column): md5 of the decompressed tstate of
+    # the zie3 S8 50-step restart, from runs/t_mgc22/grey_ref_s8_50.tstate.md5. Only meaningful for the grey default configuration (--mode proto);
+    # a deliberate grey physics change re-baselines it (update GREY_REF_S8_MD5 and record the commit here).
+    sa = tstate(T, "s8_50")
+    if sa is not None:
+        h = hashlib.md5(sa).hexdigest()
+        add(3, "zie3 S8 50 steps vs fixed grey reference", h[:12], GREY_REF_S8_MD5[:12] + " (d9a8d4a)", h == GREY_REF_S8_MD5)
 if "4" in GATES:
     for nm, lab in (("ETOTMON zie1 S16 window", "s16_50"), ("ETOTMON zie3 S8 window", "s8_50")):
         v, r = ledger(T, lab), (ledger(R, lab) if R != "-" else None)
