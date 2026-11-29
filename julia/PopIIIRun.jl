@@ -1503,7 +1503,7 @@ if HOTON
     The free species of the coupled zones are algebraic functions (CK) of the coupled x_H⁺, x_H₂, which carry the mixing in their Newton rows (M3b/M3d). No state is kept between steps.
     """
     function mixtail!(sd, dt)
-        (isfinite(dt) && dt > 0) || return (; n = 0, cons = 0.0)
+        (isfinite(dt) && dt > 0) || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
         nf = length(mat.net.free); n = b - a + 1
         dn, rn, dvoln = TF.var(:dn), TF.var(:rn), TF.var(:dvoln)
         Di = zeros(n + 1); aD = TX.TDCP[].α_D
@@ -1511,20 +1511,20 @@ if HOTON
             k = a + j - 1
             (sd.vcv[k] > 0 && !mat.eqzone[k-1] && !mat.eqzone[k]) && (Di[j] = aD * sd.lcv[k] * sd.vcv[k])
         end
-        any(>(0), Di) || return (; n = 0, cons = 0.0)
-        ntl = length(mat.x[a]) - nf; ntl > 0 || return (; n = 0, cons = 0.0)
+        any(>(0), Di) || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
+        ntl = length(mat.x[a]) - nf; ntl > 0 || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
         dm = [4π * dn[a+j-1] * dvoln[a+j-1] for j in 1:n]
         area = zeros(n + 1); for j in 2:n; k = a + j - 1; area[j] = 4π * rn[k]^2 * 0.5 * (dn[k-1] + dn[k]); end
-        Y = [mat.x[a+j-1][nf+i] for i in 1:ntl, j in 1:n]
+        Y = [mat.x[a+j-1][nf+i] for i in 1:ntl, j in 1:n]; Y0 = copy(Y)
         t0 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:ntl]
         SM.mix_species!(Y, Di, dm, area, dt)
         t1 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:ntl]
         for j in 1:n, i in 1:ntl; mat.x[a+j-1][nf+i] = Y[i, j]; end
         for k in 1:a-1; mat.x[k][nf+1:end] .= mat.x[a][nf+1:end]; end                 # ghosts as chem!
         for k in b+1:length(mat.x); mat.x[k][nf+1:end] .= mat.x[b][nf+1:end]; end
-        (; n = count(>(0), Di), cons = maximum(abs(t1[i] - t0[i]) / max(t0[i], 1e-300) for i in 1:ntl))
+        (; n = count(>(0), Di), cons = maximum(abs(t1[i] - t0[i]) / max(t0[i], 1e-300) for i in 1:ntl), dxmax = maximum(abs.(Y .- Y0)), xmax = maximum(abs.(Y0)))
     end
-    const HOTR = Ref{Any}((; Ebur = 0.0, corr = 0.0)); const HOTM = Ref{Any}((; nconv = 0)); const MIXTAIL = Ref{Any}((; n = 0, cons = 0.0)); const EBURN = Ref(0.0)
+    const HOTR = Ref{Any}((; Ebur = 0.0, corr = 0.0)); const HOTM = Ref{Any}((; nconv = 0)); const MIXTAIL = Ref{Any}((; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)); const EBURN = Ref(0.0)
     "S6-C1: after a converged step and chem!: burn! and mix! of the hot zones (S5)."
     function hotburn!(dt, sd = nothing)
         sg = SG[]
@@ -1748,7 +1748,7 @@ function output_step(k0)
         if HOTON
             dtq_ = TF.getscalar(:timen) - TF.getscalar(:timeo)
             sdq_ = tdc_mixing_on() ? TX.step_diag(dtq_) : nothing                    # Stage 7: w > 0 somewhere: one diagnostic residual at the converged state, shared with hotburn!
-            sdq_ === nothing || (MIXTAIL[] = mixtail!(sdq_, dtq_); haskey(ENV, "MIXLOG") && pr("MIXTAIL step %d dt %.4e interfaces %d cons %.3e\n", Int(TF.getscalar(:jstep)), dtq_, MIXTAIL[].n, MIXTAIL[].cons))
+            sdq_ === nothing || (MIXTAIL[] = mixtail!(sdq_, dtq_); haskey(ENV, "MIXLOG") && pr("MIXTAIL step %d dt %.4e interfaces %d cons %.3e max|dx| %.3e max|x| %.3e\n", Int(TF.getscalar(:jstep)), dtq_, MIXTAIL[].n, MIXTAIL[].cons, MIXTAIL[].dxmax, MIXTAIL[].xmax))
             LNUC[] = hotburn!(dtq_, sdq_)
         end
         TCHEM[] += time() - tc0

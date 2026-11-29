@@ -1,0 +1,24 @@
+== t2_A (S16_tdc 200 steps)
+steps 200 dt med 97.41 min 55.16 | dEmax med 0.16 max 0.319 | lambda min 0 med 0.0001 frac<1 1.00 | cons max 7.79e-16 | nconv 66..66
+[('251', '17702')] [('251', '17732')]
+== t2_B (S16_tdc 200 steps)
+steps 200 dt med 92.92 min 32.1 | dEmax med 0.148 max 0.282 | lambda min 1 med 1 frac<1 0.00 | cons max 7.79e-16 | nconv 57..59
+[('251', '17702')] [('251', '17732')]
+== t2_C (S16_tdc 200 steps)
+steps 200 dt med 92.92 min 32.1 | dEmax med 0.148 max 0.282 | lambda min 1 med 1 frac<1 0.00 | cons max 7.79e-16 | nconv 57..59
+[('251', '17702')] [('251', '17732')]
+== t7_cons (S16_tdc 200 steps)
+Traceback (most recent call last):
+  File "/zpool/nvme/data/tabel_scratch/titan_popiii/proto/finmix/an.py", line 5, in <module>
+== t2s16_A (S16 200 steps)
+steps 200 dt med 3491 min 199.1 | dEmax med 0.0741 max 1.97 | lambda min 0 med 0.0016 frac<1 0.94 | cons max 6.06e-16 | nconv 50..64
+[('237', '17465')] [('238', '17480')]
+        hot: t 2.773336e+05 yr, m* 204.16 Msun, R* 35.94 Rsun, L_nuc 1.034e+40 erg/s, X_c 0.74521, D_c/D_0 5.525e-14, CNO_c 3.74e-10, hot zones 35, conv 64, split 2.0e-04/1/1.8e-09, corr 2.0e-04
+
+== t2s16_B (S16 200 steps)
+steps 200 dt med 2061 min 160.6 | dEmax med 0.0703 max 1.97 | lambda min 1 med 1 frac<1 0.00 | cons max 4.33e-16 | nconv 50..61
+[('237', '17465')] [('237', '17480')]
+        hot: t 2.773335e+05 yr, m* 203.93 Msun, R* 27.83 Rsun, L_nuc 1.028e+40 erg/s, X_c 0.74535, D_c/D_0 5.528e-14, CNO_c 3.63e-10, hot zones 35, conv 56, split 6.0e-04/1/2.5e-09, corr 9.4e-04
+
+== t7_cons (S16_tdc 200 steps, final code, no patches): mix! cons max 7.79e-16, MIXTAIL cons max 4.52e-16 (200 steps, 35-37 interfaces), dt median 92.92, Newton fail 17702 -> 17732 (as t2_B)
+== MIXTAIL in the gate windows (02a37bc/5cff7f5 code, include path, MIXLOG=1): IC 40 steps: 38-67 interfaces with w > 0, max|dx| up to 8.4e-12 on x ~ 2.7e-7; S8 36+ steps: 55-60 interfaces, cons max 3.4e-16
