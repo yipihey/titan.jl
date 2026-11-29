@@ -819,7 +819,7 @@ function main()
         # Advect nuclear species conservatively (with pristine primordial inflow at r_out), then burn & mix!
         advect_nuc!(sg, xme_prev, Y_prim, a, b)
         SM.burn!(sg; sd)
-        SM.mix!(sg; sd, capmix = false, bridge = 4, tmax = 0.02)
+        SM.mix!(sg; sd)
 
         # Update outer inflow (ur, dr, phir0, phir2) for constant or episodic burst Mdot(t)!
         t_yr = TF.getscalar(:timen) / yr
