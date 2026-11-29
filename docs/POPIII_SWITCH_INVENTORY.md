@@ -346,11 +346,11 @@ Removal plan: once M4 accepts it, TDC becomes the convection path: delete the ML
 
 These are not read by `popiii_m2c.jl` or its includes. They have no bearing on the production run. Listed for completeness, by file.
 
-- `s5_run.jl` (S5 isolated stars): ATM BURNT DBGTO DETAIL DTWHY DUMPNOCORE DUMPREJ FCOUPLING HSDISC ITERTEST JACTEST LAGRHO NANREPORT NOCONV NORULE PREDICT PROFILE_RELAX PROFILE_X RCAP REGIONCAP RELAX RESDUMP VSPLIT ZONEDUMP, plus shared with s4_d.jl / popiii_tests.jl / s5_b.jl / s4_b.jl: ALPHA GROW KCAP TEND STOPZAMS TRACE INT N NENV DT0 CONV EVERY MFLOOR M OUT PROFILE.
+- `s5_run.jl` (S5 isolated stars): ATM BURNT DBGTO DETAIL DTWHY DUMPNOCORE DUMPREJ FCOUPLING ITERTEST JACTEST LAGRHO NANREPORT NOCONV NORULE PREDICT PROFILE_RELAX PROFILE_X REGIONCAP RELAX RESDUMP VSPLIT ZONEDUMP, plus shared with s4_d.jl / popiii_tests.jl / s5_b.jl / s4_b.jl: ALPHA GROW KCAP TEND STOPZAMS TRACE INT N NENV DT0 CONV EVERY MFLOOR M OUT PROFILE.
 - `s4_d.jl`, `s4_b.jl`, `s4_a.jl`, `s4_star.jl`, `s5_b.jl`: CAPDIAG DTMAX ITMAX MIX MIXTEST NUCSTEP PROFILE_AT RSUN SMAXF GEOM NUC TMAX RHO NSTEPS S4DBG T0.
 - `popiii_m1.jl`, `popiii_m2_onezone.jl`, `popiii_tests.jl`, `popiii_regimes.jl`: DECADES DUMPAT DUMPRHO FT Q RLIM XIMAX DLNRHO NMAX POPIII_PROJECT POPIII_SERIAL LI.
-- Quasi-star line (`qstar_run.jl`, `QuasiStarSetup.jl`, `stepdiag.jl`, `newtrace.jl`, `infall_tests.jl`, `qstar_analyze.jl`, `test_run_convention.jl`): QS_SET QS_GASROW QS_CONV QS_COMPTON QS_TRBDF2 QS_MSG QS_META QS_SAVE QS_FREEZE QS_DTRIG QS_MLT_OLD QS_GRIDTAU QS_GRIDW QS_XSCALE SCAN RUN_CHECK.
-- Phase/porting harness (`etotal_run.jl`, `phase3/5/6_run.jl`, `phase5_check.jl`, `newton_run.jl`, `energy_ledger.jl`, `order_test.jl`, `z0_jac_check.jl`, `av_test.jl`, `compton_box.jl`): TITAN_SET DN_SET ETOT_VERBOSE RUNTAG FOLLOW_JULIA PARITY TITAN_NCELL AMP CADV NLIST NREF SCHEMES AVC QL1P QL1S THET NOCOMPTON.
+- Quasi-star line (`stepdiag.jl`, `infall_tests.jl`, `qstar_analyze.jl`; `qstar_run.jl`, `QuasiStarSetup.jl`, `newtrace.jl`, `test_run_convention.jl` deleted in Stage 8): QS_SET QS_GASROW QS_COMPTON QS_TRBDF2 QS_MSG QS_META QS_SAVE QS_FREEZE QS_DTRIG (QS_CONV, QS_MLT_NOINFALL, QS_MLT_OLD gone) QS_GRIDTAU QS_GRIDW QS_XSCALE SCAN RUN_CHECK.
+- Phase/porting harness (`etotal_run.jl` (deleted, Stage 8), `phase3/5/6_run.jl`, `phase5_check.jl`, `newton_run.jl`, `energy_ledger.jl`, `order_test.jl`, `z0_jac_check.jl`, `av_test.jl`, `compton_box.jl`): TITAN_SET DN_SET ETOT_VERBOSE RUNTAG FOLLOW_JULIA PARITY TITAN_NCELL AMP CADV NLIST NREF SCHEMES AVC QL1P QL1S THET NOCOMPTON.
 - Analysis and spectra (`closed_form.jl`, `line_profile.jl`, `nlte_spectrum.jl`, `lrd_metrics.jl`, `snapspec.jl`, `snapfull.jl`, `SpecFull.jl`, `ionfront_*.jl`, `hdchem_check.jl`, `stellareos_test.jl`, `tierc.jl`): CF_FUV CF_L CF_NLTE CF_STAR CF_TEFF LP_NLTE LP_NZ LP_TAG LP_XI LRD_R LRD_STAR SPECMAX HDLINES OUTDIR SPEC CKPATH EKPATH HELMDIR TIERC_REF.
 
 ---
@@ -650,3 +650,16 @@ With HOT=1 (convection on) the turbulent velocity w is always the last Newton un
 |---|---|---|---|
 | `GR_CORR` | 0 | `popiii_run_body.jl` -> `TX.GR_CORR[]` | 1: 1PN/TOV gravity multiplier fgr in the gas momentum rows, the outer boundary row and `_tdc!`; the ETOTMON ledger books the work of the same force. Spherical self-gravity (mu = 2) only. No floors: fgr is NaN where the iterate is non-physical and the Newton iteration rejects it; exact r -> 0 limit at a regular centre. Off: bit-identical to the Newtonian code |
 | `HYDROSTATIC` | 0 | `popiii_run_body.jl` -> `TX.HYDROSTATIC[]` | 1 (needs lgrid = 3): the momentum row is the hydrostatic balance and fills the radius row, the u row is `(rn - ro)/dt - u`; no inertia, advection or AV, and no kinetic or viscous term in the energy rows, fluxes and ETOTMON. Off: bit-identical. `val_op03_acc` sets it from its own env `HYDROSTATIC` (default 1) |
+
+## Stage 8 of the popiii-proto tree (29 Nov 2026): legacy drivers (see docs/POPIII_PROTO.md, "Stage 8")
+
+| Key / file | Was | Now |
+|---|---|---|
+| `QS_MLT_NOINFALL` (qstar_run.jl `physics.mlt_noinfall`), `TX.MLT_NOINFALL[]` | no MLT in the quasi-star inflow | deleted with `qstar_run.jl`, `QuasiStarSetup.jl`, `extend_grid.jl`, `newtrace.jl`, `qstar_compare.jl`, `test_run_convention.jl` (they ran on the Z0Gas local MLT; recover from `1889108`) |
+| `QS_CONV` (stepdiag.jl, newtrace.jl) | `TX.CONVECTION[]` for a Z0Gas state | deleted: `CONVECTION[]` without the w unknown (TDC needs the NetGas hot branch) means no convection |
+| `RCAP`, `HSDISC` (s5_run.jl header) | MLT options | deleted from the header (s5_run installs TDC itself) |
+| `VEFIMP` guard (`popiii_run_body.jl`) and `VEFIMP=1` in `config_grey.env` | no-op accepted, any other value an error | deleted |
+| `CONV=1` block of `z0_jac_check.jl` | MLT convection in the Z0 Jacobian check | deleted |
+| `julia/outdated/` (`ETOTAL`, `ETASW` driver) | experiment of 21 Nov | deleted (`e3a6b8e`) |
+| `scripts/subconv` M1-M3 diag/pilot/wall scripts (`TDC=1`, `MLTBUOY`, `COLDMLT` in their run lines) | M1-M3 experiments | deleted (list and commits in docs/POPIII_PROTO.md Stage 8); `m4*`, `bitid.sh`, `compare_snaps.jl`, `replay.sh` kept |
+| `ECOMPAT` env in `noh_test.jl` | 1: compatible rows; unset: TITAN's own rows | deleted: the test always runs the compatible rows (the prototype's rows). `ECOMPAT=1` stays in `phase6_run.jl` and `selfgrav_energy_test.jl` (they test against TITAN's own rows, the Fortran reference) |
