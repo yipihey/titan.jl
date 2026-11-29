@@ -932,6 +932,7 @@ try
             end
         end
     end
+    haskey(ENV, "HELDPRE") && held_dump(ENV["HELDPRE"])      # (diagnostic, default off) the held state right before the first step: compare with the .held of the checkpoint it restarted from (docs §46)
     RUNEND[] = TD.run_julia!(maxsteps = parse(Int, get(ENV, "MAXSTEPS", "200000")), output = output_step)
 catch e
     pr("stopped: %s\n", first(sprint(showerror, e), 400))
