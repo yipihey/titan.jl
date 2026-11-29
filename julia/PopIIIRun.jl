@@ -465,6 +465,8 @@ function held_flat!(out, name, v, depth = 0)
     elseif v isa Ref; isassigned(v) && held_flat!(out, name, v[], depth + 1)
     elseif v isa AbstractArray; length(v) <= 200_000 && for (i, e) in enumerate(v); held_flat!(out, "$name[$i]", e, depth + 1); end
     elseif v isa Union{Tuple,NamedTuple}; for (i, e) in enumerate(v); held_flat!(out, "$name.$i", e, depth + 1); end
+    elseif isstructtype(typeof(v)) && !(v isa Union{Module,Function,Type,String,Symbol,IO}) && fieldcount(typeof(v)) > 0 && fieldcount(typeof(v)) < 64
+        for f_ in fieldnames(typeof(v)); isdefined(v, f_) && held_flat!(out, "$name.$f_", getfield(v, f_), depth + 1); end
     elseif v isa AbstractDict; length(v) <= 10_000 && for kk in sort(collect(keys(v)); by = string); held_flat!(out, "$name{$kk}", v[kk], depth + 1); end
     end
     nothing
@@ -485,6 +487,7 @@ function held_dump(path)
             try held_flat!(out, "$mn.$s_", v) catch; end
         end
     end
+    for (nm, arr) in TF.JSTATE; held_flat!(out, "COMMON.$nm", arr); end      # the COMMON blocks of the Julia backend
     serialize(path, Dict(out))
 end
 function checkpoint(name, k; jinc = 0)
