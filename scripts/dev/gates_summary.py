@@ -5,7 +5,7 @@ Evaluates the five default merge gates of docs/POPIII_PROTO_GATE.md from the run
   2 bit-identity MGROUPS unset vs the reference commit: step lines (cmp.sh's filter) + decompressed tstate of the 40-step IC run
   3 late restarts zie1 S16, zie3 S8, 50 steps: completes, 50 steps, step lines + tstate identical to the reference commit's run
   4 ETOTMON ledger |sum imb|/sum thr over the same 50-step windows: must not exceed the reference commit's (+5 % noise margin)
-  5 MG window zie3 fp3a1 40 steps: all 40 accepted, median dt >= 0.8 * 9e3 s (063452c: all accepted, ~9e3 s)
+  5 MG window zie3 fp3a1 40 steps: all 40 accepted, median dt >= 0.8 * MG_DT_REF (6403460: 5.39e4 s; 063452c: ~9e3 s)
 Exit status 1 if any row FAILs. The step-line filter and the tstate comparison are those of prod_env/cmp.sh; the ledger is ledger.py of scripts/proto (proto-gate)."""
 import hashlib
 import sys, os, re, csv, gzip, statistics as S
@@ -13,7 +13,7 @@ import sys, os, re, csv, gzip, statistics as S
 T, R, GATES = sys.argv[1], sys.argv[2], set(sys.argv[3].split(","))
 GREY_REF_S8_MD5 = "9669007472853bdc54757d1dc57780c3"   # trgrow d9a8d4a grey re-baseline (zie3 S8 restart, 50 steps, decompressed tstate)
 NK_GREY, NK_MG, NK_SLACK = 3.03e-10, 4.11e-7, 1.15   # references of popiii-proto 5bf25fe (ruiz 55737bc gate); TDC w rows near w=0 dominate the 2-norm
-MG_DT_REF, MG_DT_SLACK = 9e3, 0.8
+MG_DT_REF, MG_DT_SLACK = 5.39e4, 0.8   # C25 mgexact (MG closure reads the iterate star light): 5.39e4 s at popiii-proto 6403460 (was ~9e3 at 063452c)
 STEPRE = re.compile(r"^ +[0-9]+ +[0-9.]+ +[0-9.e+]+ |^DTERR|^ *divergence")
 
 def txt(d, lab, f="run.out"):
@@ -159,7 +159,7 @@ if "4" in GATES:
             None if v is None else (True if r is None else v <= 1.05 * r + 1e-12))
 if "5" in GATES:
     p = perf(T, "mgz3_40"); n5 = ended(T, "mgz3_40")
-    if p is None: add(5, "MG window zie3 fp3a1, 40 steps", "no result", "40 acc, dt~9e3", None)
+    if p is None: add(5, "MG window zie3 fp3a1, 40 steps", "no result", "40 acc, dt~%.2g" % MG_DT_REF, None)
     else: add(5, "MG window zie3 fp3a1, 40 steps", "%s accepted, dt med %.3e s, fails tr/bdf %d/%d" % (n5, p["med"], p["ftr"], p["fbd"]), "40 acc, dt~9e3 s",
               exit_ok(T, "mgz3_40") and n5 == 40 and p["med"] >= MG_DT_SLACK * MG_DT_REF)
 

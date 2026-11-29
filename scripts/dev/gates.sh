@@ -7,7 +7,7 @@
 #   gate 2  bit-identity IC 40 steps, MGROUPS off, vs reference commit    (step lines + decompressed tstate)
 #   gate 3  late restarts zie1 S16 and zie3 S8, 50 steps                  (completes; identical to the reference commit's run)
 #   gate 4  ETOTMON ledger over those two 50-step windows                 (no worse than the reference commit)
-#   gate 5  MG window zie3 fp3a1, 40 steps, MGROUPS=4                     (all accepted, dt median ~9e3 s)
+#   gate 5  MG window zie3 fp3a1, 40 steps, MGROUPS=4                     (all accepted, dt median >= 0.8 x 5.39e4 s, C25)
 # Runs on one julia process per NUMA node of --nodes (default 3,4; node n = cpus 8n..8n+7, 8 threads). Jobs are assigned to nodes
 # statically; results of the REFERENCE commit are cached in $DATA/dev/gcache/<tree>/ and reused (--nocache: everything in a fresh dir).
 #   --inproc        a node's jobs of one tree and image variant run in ONE julia process (scripts/dev/inproc.jl); default: one process per job
