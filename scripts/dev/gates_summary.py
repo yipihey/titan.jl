@@ -92,6 +92,8 @@ def same(lab):
 # Gate 1, per equation: max over the equation's rows of (min over the eps scan) of the AD-vs-FD mismatch must be <= NK_ROWMAX, except the known-open entries below
 # (equation name -> reason). The 2-norm alone hid row-level defects (F_r(101) 0.73, MG F_g1/F_g2 zone 55 at S16_tdc; C24, 28 Nov).
 NK_ROWMAX = 1e-3
+NK_FLAT, NK_PLATEAU = 1.5, 3   # >= 3 eps values within 1.5x of the row's minimum = plateau = a genuine AD defect
+NK_KINKONLY = {"w"}    # known-open only when the profile is NOT flat (FB kink); a flat w row is a defect (MG w z50 4.4e-3 flat, be7f939)
 NK_KNOWN = {
     "w":   "TDC w rows at the Fischer-Burmeister kink (w far below the FD step): verified by derivation, not testable by FD (M3b.3)",
     "F_r": "outer-boundary closure F_r(101), lagged-closure path (ltran=1 without VEFIMP): Tom 28 Nov: path to be deleted (C25)",
@@ -104,8 +106,16 @@ def nkrows(d, lab):
     # preferred: gate_eq = max over rows of (min over the NKCHECK eps scan) of |AD-FD|/scale ("mineps" lines, popiii-proto after 13adea7);
     # fallback for older trees: the worst row at eps x1 ("all eq" lines)
     t = txt(d, lab) or ""
-    r = [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD mineps eq (\S+)\s*: gate (\S+) \(zone (\d+)", t)]
-    return r if r else [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
+    r = []
+    for m in re.finditer(r"NKCHECK AD vs FD mineps eq (\S+)\s*: gate (\S+) \(zone (\d+); best eps \S+; profile ([^)]*)\)", t):
+        prof = [float(x.split(":")[1]) for x in m.group(4).split()]
+        nz = [v for v in prof if v > 0]
+        # plateau at the bottom: >= NK_PLATEAU eps values within NK_FLAT of the minimum = the same mismatch whatever the FD step = an AD defect
+        # (an FD-limited row or a kink falls towards its minimum at one end of the scan instead)
+        flat = bool(nz) and sum(v <= NK_FLAT * min(nz) for v in nz) >= NK_PLATEAU
+        r.append((m.group(1), float(m.group(2)), int(m.group(3)), flat))
+    if r: return r
+    return [(m.group(1), float(m.group(2)), int(m.group(3)), False) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
 rows = []
 def add(g, name, value, ref, ok): rows.append((g, name, value, ref, ok))
 
@@ -115,9 +125,10 @@ if "1" in GATES:
         add(1, nm, "%.3e" % v if v is not None else "no result", "%.3e (+15%%)" % ref, None if v is None else v <= NK_SLACK * ref)
         rws = nkrows(T, lab)
         if rws:
-            bad = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e not in NK_KNOWN]
-            known = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e in NK_KNOWN]
-            worst = max(rws, key=lambda q: q[1])
+            def excused(e, flat): return e in NK_KNOWN and not (e in NK_KINKONLY and flat)
+            bad = [(e, x, z) for (e, x, z, fl) in rws if x > NK_ROWMAX and not excused(e, fl)]
+            known = [(e, x, z) for (e, x, z, fl) in rws if x > NK_ROWMAX and excused(e, fl)]
+            worst = max(rws, key=lambda q: q[1])[:3]
             add(1, nm + ", per equation", "worst %s %.1e z%d; %d eq > %.0e%s" % (worst[0], worst[1], worst[2], len(bad), NK_ROWMAX,
                 (" (known-open: " + ", ".join("%s %.1e z%d" % k for k in known) + ")") if known else ""),
                 "all eq <= %.0e" % NK_ROWMAX, not bad)
