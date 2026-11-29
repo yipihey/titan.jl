@@ -2489,6 +2489,7 @@ TX.material_lrzone(m::NetGas, k, ρ, T, x, rs, dual::Bool) = lr_zone(m, k, ρ, T
 
 "Per zone (x_H⁺, x_H₂, x_HI) the last `cpl_finish!` wrote into the free vector m.x (whose entries cannot carry x_HI = 1e-9 to more than 1e-7): `cpl_prepare!` takes x_HI from it while m.x is unchanged."
 const XNKEEP = Ref(Any[])
+const PREPHOOK = Ref{Any}(nothing)      # (diagnostic, default off) called at the end of cpl_prepare!: popiii_run_body HELDPREP
 function cpl_prepare!(m::NetGas)
     a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); nf = length(m.net.free)
     dn, tn = TM.v(:dn), TM.v(:tn); mgr = length(dn); TX.cpl_alloc!(mgr)
@@ -2528,6 +2529,7 @@ function cpl_prepare!(m::NetGas)
         y = cpl_zone(m, k, dn[k], tn[k], TX.XSN[][1][k], TX.XSN[][2][k], TX.XSN[][3][k])
         TX.XSRCO[][1][k] = y[3]; TX.XSRCO[][2][k] = y[4]; TX.XLAMO[][k] = y[5]; MGON && (TX.MGLCO[][k] = y[8])
     end
+    PREPHOOK[] === nothing || PREPHOOK[]()
     nothing
 end
 "(diagnostic, SLSIZE=z1:z2) per zone of the range, the star-light inputs at the start of the step (prepare pass) and at the solved state: T_src, w_q, T_c, W, f_sh × on-weight, R_Lyα, k_LW."

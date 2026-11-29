@@ -452,7 +452,8 @@ matstate() = mat isa PM.NetGas ? (; x = deepcopy(mat.x), eqzone = copy(mat.eqzon
                                      star = HOTON ? (; fscale = copy(SG[].fscale), fslope = copy(SG[].fslope), fcur = copy(SG[].fcur), Dmix = copy(SG[].Dmix), dtcap = SG[].dtcap, capE = SG[].capE, ledger = SG[].ledger, Yprev = copy(SG[].Yprev)) : nothing,
                                      # lagged over one step (set in chemistry, used by the next hydro step): without them a restart is not exact
                                      lag = (; NLOPC = deepcopy(PM.NLOPC[]), GASQ = copy(TX.GASQ[]), RAYQ = copy(TX.RAYQ[]), CQB = copy(TX.CQB[]), YQB = copy(TX.YQB[]), SLDIAG = deepcopy(PM.SLDIAG[]), CHEMB = copy(TX.CHEMB[]),
-                                                 LIMODEL = [lim_plain(m_) for m_ in PM.LIMODEL[]], NLOST = deepcopy(PM.NLOST[]))) :   # (lag.LIMODEL: LINEIMP's H2 line models, set by the last transfer call, used by the next hydro step)
+                                                 LIMODEL = [lim_plain(m_) for m_ in PM.LIMODEL[]], NLOST = deepcopy(PM.NLOST[]),
+                                                 XNKEEP = deepcopy(PM.XNKEEP[]))) :   # (lag.LIMODEL: LINEIMP's H2 line models, set by the last transfer call, used by the next hydro step)
              error("checkpoint: only the NetGas material (CHEM=net*) is supported")
 # jinc: 1 for a checkpoint written inside the step loop's output callback, where TITAN's step counter jstep has not yet been advanced for the
 # step just done (run_julia! increments it after output()); the restart then continues with jstep + 1, as the uninterrupted run would
@@ -487,6 +488,7 @@ function held_dump(path)
             try held_flat!(out, "$mn.$s_", v) catch; end
         end
     end
+    held_flat!(out, "MAT", mat)                                                   # (mat is a non-const global of this module: skipped by the loop above)
     for (nm, arr) in TF.JSTATE; held_flat!(out, "COMMON.$nm", arr); end      # the COMMON blocks of the Julia backend
     serialize(path, Dict(out))
 end
@@ -504,6 +506,9 @@ function checkpoint(name, k; jinc = 0)
                ESTATS = copy(Trbdf2.ESTATS), LIMHIST = copy(Trbdf2.LIMHIST)),
         edd = (; HEDD = copy(TD.HEDD), HXEDD = copy(TD.HXEDD), FXEDD = copy(TD.FXEDD), TIEW = copy(TD.TIEW), HPLUS = copy(TC.HPLUS), GXEDD = TD.GXEDD[]),   # Eddington closure arrays held between steps
         geq = (; J0 = GEQJ0[], PREV = deepcopy(GEQPREV[]), HELD = deepcopy(TX.GRIDEQ[])), pswramp = (; J0 = PM.RAMPJ0[], K0 = PM.RAMPK0[]), PEXT = TX.PEXT[], env = Dict(k_ => v_ for (k_, v_) in ENV if k_ in CKENV))
+    # the Float64 residual workspace of the last residual evaluation (docs §46.2): the Newton start of the next step (TitanResidFast.cpl_local_all! -> tdc_mix_coef) reads its radii, geometry and
+    # eddy turnover times before the first residual of the step has rewritten them
+    let w_ = get(TX.WSCACHE, Float64, nothing); w_ === nothing || (ax = merge(ax, (; wsc = (; a = map(copy, w_.a), xnuo = copy(w_.xnuo))))); end
     # MGROUPS: the group fields, and the held MG state the next step's first residual reads (docs §45.3): the converged opacity records of the new and old level, the old-level
     # limiter slopes, the groups' closures (f, h, tie weight, outer g, H⁺) of the last Newton update, the old-level fields
     TX.MG[] && (ax = merge(ax, (; mg = (; edges = copy(TX.MGEDGE[]), E = deepcopy(TX.MGEN[]), F = deepcopy(TX.MGFN[]),
@@ -566,6 +571,11 @@ function restart!(name; allow = ())
             pr("WARNING: checkpoint %s has no H2 line models (older code): the first step after the restart has no line cooling until the first transfer call\n", name)
         end
         hasproperty(l_, :CHEMB) && length(l_.CHEMB) == length(TX.CHEMB[]) && (TX.CHEMB[] .= l_.CHEMB)
+        # XNKEEP (docs §46.1): the neutral hydrogen the last cpl_finish! took from the solved state; cpl_prepare! of the next step reads it as the third slow variable. Without it the
+        # restart takes 1 - 2x_H2 - x_H+ of the stored values, which differs at the round-off of 1 and in the thin zones (x_H ~ 1e-5) at 1e-11 relative
+        if hasproperty(l_, :XNKEEP); PM.XNKEEP[] = Any[deepcopy(e_) for e_ in l_.XNKEEP]
+        else pr("WARNING: checkpoint %s has no XNKEEP (written before docs §46.1): the neutral hydrogen of the first step is rebuilt from x_H+ and x_H2, the restart is not bit-identical to the uninterrupted run\n", name)
+        end
     end
     POPS0[] = hasproperty(aux, :POPS0) ? copy(aux.POPS0) : zeros(0, 0); NALICALL[] = aux.NALICALL; NIMP[] = aux.NIMP
     LLINE[] = aux.LLINE; nextln[] = aux.nextln; SNAPNEXT[] = aux.SNAPNEXT
@@ -588,6 +598,13 @@ function restart!(name; allow = ())
     end
     TX.PEXT[] = aux.PEXT; TX.XMINT[] = copy(TF.var(:xmn)::Vector{Float64})
     hasproperty(aux, :mg) && (MGAUX[] = aux.mg)
+    if hasproperty(aux, :wsc)                      # (docs §46.2) the workspace of the checkpointed step's last residual evaluation
+        w_ = TX.getws(Float64, length(TF.var(:dn)))
+        for k_ in keys(aux.wsc.a); length(w_.a[k_]) == length(aux.wsc.a[k_]) ? copyto!(w_.a[k_], aux.wsc.a[k_]) : error("restart: the workspace array $k_ of the checkpoint has another length"); end
+        copyto!(w_.xnuo, aux.wsc.xnuo)
+    else
+        pr("WARNING: checkpoint %s has no residual workspace (written before docs §46.2): the Newton start of the first step has no turbulent mixing terms, the restart is not bit-identical to the uninterrupted run\n", name)
+    end
     hasproperty(aux, :mgsw) && (MGSW[] = aux.mgsw)
     TF.setscalar!(:tmax, 1e3tff)                   # a run stopped by TSTOP/NSTOP has tmax = its last time
     CKAUX[] = aux

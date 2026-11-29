@@ -937,6 +937,8 @@ try
             end
         end
     end
+    haskey(ENV, "HELDATT") && (Trbdf2.NEWTHOOK[] = n_ -> n_ == parse(Int, ENV["HELDATT"]) && held_dump(ENV["HELDATT_PATH"]))      # HELDATT=<attempt>, HELDATT_PATH: the held state at the start of that Newton attempt (docs §46)
+    haskey(ENV, "HELDPREP") && (PM.PREPHOOK[] = () -> Int(TF.getscalar(:jstep)) == parse(Int, ENV["HELDPREP"]) && !isfile(ENV["HELDPREP_PATH"]) && held_dump(ENV["HELDPREP_PATH"]))      # HELDPREP=<jstep>: the held state at the end of the first cpl_prepare! of that step (docs §46)
     haskey(ENV, "HELDPRE") && held_dump(ENV["HELDPRE"])      # (diagnostic, default off) the held state right before the first step: compare with the .held of the checkpoint it restarted from (docs §46)
     RUNEND[] = TD.run_julia!(maxsteps = parse(Int, get(ENV, "MAXSTEPS", "200000")), output = output_step)
 catch e
