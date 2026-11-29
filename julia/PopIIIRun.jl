@@ -1754,6 +1754,14 @@ function output_step(k0)
             pr("%7d %8.3f %10.4e %9.1f %9.1f %10.3e %10.3f %9.2e %9.2e%s\n", k, ln, TF.getscalar(:timen) / 3.156e7, Tc_, on98T(ln),
                2ycomp(a)[3], umin, dT, TF.getscalar(:dtime), cool == "lines" ? @sprintf("  L_lines %.3e  bins %d, thick lines %d", LLINE[], H2Lines.LAST[].nbins, H2Lines.LAST[].nthick) : "")
             ln >= nextln[] && (nextln[] += 0.25)
+            let tq = 0.0, tk = 0, tn = 0       # grey F_r: |F/(c E) − h| at the tied interfaces (tie weight > 0; E the mean of the adjacent zones), diagnostic print
+                fr_ = TF.var(:frn); er_ = TF.var(:ern)
+                for kk in a+1:b
+                    (kk <= length(TD.TIEW) && TD.TIEW[kk] > 0) || continue
+                    tn += 1; d_ = abs(fr_[kk] / (ChemNet.c * 0.5(er_[kk-1] + er_[kk])) - TD.HEDD[kk]); d_ > tq && (tq = d_; tk = kk)
+                end
+                pr("        FRTIE: max |F/cE - h| %.3e (zone %d) over %d tied interfaces\n", tq, tk - a + 1, tn)
+            end
             if TX.MG[]                                  # MGROUPS: |F_g/(c E_g) − h_g| at the tied interfaces (tie weight > 0; E_g the mean of the adjacent zones), and the largest |F_g/(c E_g)|
                 tq = 0.0; tg = 0; tk = 0; tF = 0.0; tFg = 0; tFk = 0
                 for g in 1:TX.MGN[], kk in a+1:b
