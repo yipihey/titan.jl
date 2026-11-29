@@ -1,0 +1,12 @@
+gate check                              value                                                          reference          
+1    NKCHECK grey zie1 S6_auto1         3.034e-10                                                      3.030e-10 (+15%)   PASS
+1    NKCHECK grey zie1 S6_auto1, per equation worst w 6.4e-03 z98; 0 eq > 1e-03 (known-open: w 6.4e-03 z98)  all eq <= 1e-03    PASS
+1    NKCHECK MGROUPS=4 zie1 S6_auto1    4.109e-07                                                      4.110e-07 (+15%)   PASS
+1    NKCHECK MGROUPS=4 zie1 S6_auto1, per equation worst w 2.0e-03 z99; 0 eq > 1e-03 (known-open: w 2.0e-03 z99)  all eq <= 1e-03    PASS
+2    bit-identity IC 40 steps, MGROUPS off 15 step lines, tstate 12016356 B STEPS DIFFER                  ref commit         FAIL
+3    restart zie1 S16, 50 steps         50 steps; 17 step lines, tstate 12016356 B STEPS DIFFER        50 steps, = ref    FAIL
+3    restart zie3 S8, 50 steps          50 steps; 9 step lines, tstate 12016356 B STEPS DIFFER         50 steps, = ref    FAIL
+3    zie3 S8 50 steps vs fixed grey reference e10a8dc1cde9                                                   966900747285 (d9a8d4a) FAIL
+4    ETOTMON zie1 S16 window            2.138e-03                                                      2.175e-03          PASS
+4    ETOTMON zie3 S8 window             5.637e-04                                                      5.637e-04          PASS
+5    MG window zie3 fp3a1, 40 steps     40 accepted, dt med 6.623e+04 s, fails tr/bdf 9/0              40 acc, dt~9e3 s   PASS

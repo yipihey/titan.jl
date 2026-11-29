@@ -1484,14 +1484,55 @@ if HOTON
         end
         exp(lT), abs(f) / abs(e)
     end
-    const HOTR = Ref{Any}((; Ebur = 0.0, corr = 0.0)); const HOTM = Ref{Any}((; nconv = 0)); const EBURN = Ref(0.0)
+    "Stage 7 (species mixing): does `mixtail!` change anything this step? Exactly when some interface with the converged w > 0 (WTN, checkpointed in aux.tdc) has different tail values on its two sides: with equal values the flux F = c (x_k − x_{k−1}) is exactly 0 and the solve returns δ = 0, so then nothing is evaluated (no step_diag residual: a state without convection, or with a uniform tail, stays bit-identical)."
+    function tdc_mixing_on()
+        (TX.TDC_ON[] && TX.TDCP[].α_D != 0 && mat isa PM.NetGas && PM.HDCHEM[]) || return false
+        nf = length(mat.net.free); w = TX.WTN[]
+        for k in a+1:b
+            w[k] > 0 || continue
+            xa = mat.x[k-1]; xb = mat.x[k]
+            for i in nf+1:min(length(xa), length(xb)); xa[i] != xb[i] && return true; end
+        end
+        false
+    end
+    """
+    Stage 7: the species of the network that the hydro Newton does not carry — the HD tail (x_D⁺, x_HD) of every zone, advanced by the operator-split `chem!` — are mixed with the
+    converged turbulent diffusion coefficient D = α_D ℓ w of the step (`sd`, `TX.step_diag`), as `SM.mix!` mixes the stellar composition: ∂x/∂t = ∂_m[(4πr²ρ)² D ∂_m x], one implicit
+    tridiagonal solve over the step, Σ dm x conserved to round-off (and with it the D nuclei, x_D⁰ = D/H − x_D⁺ − x_HD, D/H uniform), at fixed e (the tail does not enter the EOS).
+    Interfaces with an equilibrium-branch zone (`eqzone`: table and hot zones, whose x is recomputed from (ρ, T) every step, hot zones' D is in the stellar Y of `mix!`) get D = 0.
+    The free species of the coupled zones are algebraic functions (CK) of the coupled x_H⁺, x_H₂, which carry the mixing in their Newton rows (M3b/M3d). No state is kept between steps.
+    """
+    function mixtail!(sd, dt)
+        (isfinite(dt) && dt > 0) || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
+        nf = length(mat.net.free); n = b - a + 1
+        dn, rn, dvoln = TF.var(:dn), TF.var(:rn), TF.var(:dvoln)
+        Di = zeros(n + 1); aD = TX.TDCP[].α_D
+        for j in 2:n
+            k = a + j - 1
+            (sd.vcv[k] > 0 && !mat.eqzone[k-1] && !mat.eqzone[k]) && (Di[j] = aD * sd.lcv[k] * sd.vcv[k])
+        end
+        any(>(0), Di) || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
+        ntl = length(mat.x[a]) - nf; ntl > 0 || return (; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)
+        dm = [4π * dn[a+j-1] * dvoln[a+j-1] for j in 1:n]
+        area = zeros(n + 1); for j in 2:n; k = a + j - 1; area[j] = 4π * rn[k]^2 * 0.5 * (dn[k-1] + dn[k]); end
+        Y = [mat.x[a+j-1][nf+i] for i in 1:ntl, j in 1:n]; Y0 = copy(Y)
+        t0 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:ntl]
+        SM.mix_species!(Y, Di, dm, area, dt)
+        t1 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:ntl]
+        for j in 1:n, i in 1:ntl; mat.x[a+j-1][nf+i] = Y[i, j]; end
+        for k in 1:a-1; mat.x[k][nf+1:end] .= mat.x[a][nf+1:end]; end                 # ghosts as chem!
+        for k in b+1:length(mat.x); mat.x[k][nf+1:end] .= mat.x[b][nf+1:end]; end
+        (; n = count(>(0), Di), cons = maximum(abs(t1[i] - t0[i]) / max(t0[i], 1e-300) for i in 1:ntl), dxmax = maximum(abs.(Y .- Y0)), xmax = maximum(abs.(Y0)))
+    end
+    const HOTR = Ref{Any}((; Ebur = 0.0, corr = 0.0)); const HOTM = Ref{Any}((; nconv = 0)); const MIXTAIL = Ref{Any}((; n = 0, cons = 0.0, dxmax = 0.0, xmax = 0.0)); const EBURN = Ref(0.0)
     "S6-C1: after a converged step and chem!: burn! and mix! of the hot zones (S5)."
-    function hotburn!(dt)
+    function hotburn!(dt, sd = nothing)
         sg = SG[]
         if !any(TF.var(:tn)[k] > PM.HOT[].T1 for k in a:b); sg.acc.nstage = 0; return 0.0; end
-        sd = TX.step_diag(dt)
+        sd === nothing && (sd = TX.step_diag(dt))
         HOTR[] = SM.burn!(sg; sd); EBURN[] += HOTR[].Ebur
-        HOTM[] = SM.mix!(sg; sd, capmix = false, bridge = 4, tmax = 0.02)
+        HOTM[] = SM.mix!(sg; sd)
+        haskey(ENV, "MIXLOG") && pr("MIXLOG step %d dt %.4e cons %.3e nconv %d Dmax %.3e dEmax %.4e\n", Int(TF.getscalar(:jstep)), dt, HOTM[].cons, HOTM[].nconv, HOTM[].Dmax, HOTM[].dEmax)
         dt > 0 ? HOTR[].Ebur / dt : 0.0      # a step of zero duration (Δt below the Float64 spacing of t) burns nothing
     end
 end
@@ -1704,7 +1745,12 @@ function output_step(k0)
                    TF.var(:dn)[kk] / (1.22PC.mH), TF.var(:pgn)[kk], string(mat.eqzone[kk]), ub4[kk], TF.var(:egn)[kk], TF.getscalar(:timen) - TF.getscalar(:timeo))
             end
         end
-        HOTON && (LNUC[] = hotburn!(TF.getscalar(:timen) - TF.getscalar(:timeo)))
+        if HOTON
+            dtq_ = TF.getscalar(:timen) - TF.getscalar(:timeo)
+            sdq_ = tdc_mixing_on() ? TX.step_diag(dtq_) : nothing                    # Stage 7: w > 0 somewhere: one diagnostic residual at the converged state, shared with hotburn!
+            sdq_ === nothing || (MIXTAIL[] = mixtail!(sdq_, dtq_); haskey(ENV, "MIXLOG") && pr("MIXTAIL step %d dt %.4e interfaces %d cons %.3e max|dx| %.3e max|x| %.3e\n", Int(TF.getscalar(:jstep)), dtq_, MIXTAIL[].n, MIXTAIL[].cons, MIXTAIL[].dxmax, MIXTAIL[].xmax))
+            LNUC[] = hotburn!(dtq_, sdq_)
+        end
         TCHEM[] += time() - tc0
         RAD && TC._ghost_and_derived!(:update, () -> TD.EOS[](), () -> TD.OPAC[]())   # T changed in chem!: Planck function, opacity, e_g + E_r/ρ
         REC.on && SNAPEVERY > 0 && (k <= 2 || k % SNAPEVERY == 0) && recsnap!(k)

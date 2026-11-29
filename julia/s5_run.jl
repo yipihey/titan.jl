@@ -174,7 +174,7 @@ function after_step(k)
     end
     if phase[] === :evol
         r = SM.burn!(mat; sd)
-        mixr = SM.mix!(mat; sd, capmix = false, bridge = envi("BRIDGE", 4), tmax = envf("MIXTMAX", 0.02))
+        mixr = SM.mix!(mat; sd)
         Ea = energies()
         get(ENV, "NORULE", "0") == "1" && pr("   TITAN timstp step %d dt=%.3e yr -> next %.3e yr: smax %.3e (stol %.2f) limited by %s\n", k, dt / yr, TF.getscalar(:dtime) / yr, TF.getscalar(:smax), TF.getscalar(:stol),
             join(["$(nmv[i]):zone $(TF.var(:kx)[i]) dx=$(round(TF.var(:dx)[i]; sigdigits = 2))" for i in 1:Int(TF.getscalar(:neqn))], ", "))

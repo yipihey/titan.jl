@@ -59,8 +59,7 @@ Wall includes ~400-700 s start-up (no TITAN_PKG image used); per-step wall not s
 
 ### Open items
 - zie1 S16 dt collapse above (longer run from a TDC checkpoint; carry w in checkpoint is implemented, `aux.tdc`).
-- mix! `bridge=4`/`tmax=0.02` patches kept: switching them off changed nothing on S16 but S16 is in the transient, no test on a state with a moving core boundary (gate 3 zie3 has no hot core effect). Delete once a TDC state is tested.
-- Non-coupled network species (Y of the stellar network outside the coupled x_H+, x_H2): not mixed by TDC rows, only by mix!.
+- (closed in Stage 7) mix! `bridge`/`tmax`/`capmix` patches: deleted. Non-coupled network species (HD tail): mixed by `mixtail!`.
 - Legacy MLT drivers break: s5_run.jl, qstar_run.jl (TX.MLT_* assignments), QuasiStarSetup/ProblemSetup/extend_grid/newtrace (CONVECTION without w), popiii_regress SUBC, stellareos_test uses only material_thermo (kept). scripts/subconv diag_*.jl, abnfig.py read removed cv_* fields.
 - No TITAN_PKG image built for this commit; NKCHECK w rows at the FB kink are not FD-testable (tol.json 'w rows info').
 
@@ -402,3 +401,45 @@ The production default is multigroup through the run launcher. `MGROUPS` is a lo
   - the MG checkpoint carries the held MG records.
 - **Gate changes** (6403460): the ε scan gains ×20, ×30 and ×50; F_r and F_g1–4 are off the known-open list.
 - **Known open:** restart bit-identity, grey and MG. The differences are 1e-4–1e-5 in the thin outer zones (NLOST, SLDIAG, GASQ, YQB). C26 is working on it, together with the grey star-light lag. Its fix will re-baseline the grey reference, as Tom approved.
+
+## Stage 7: species mixing (29 Nov 2026, branch `fin-mix` from popiii-proto 361e47e; commits 02a37bc, 5cff7f5 + diagnostics)
+
+Logs docs/logs/proto/finmix/ (gate summaries, patch-test metrics, `an.py`); runs in /zpool/.../proto/finmix/ (cores 64-87). Labels: [measured], [reasoned].
+
+### What changed
+- **Non-coupled network species are mixed (`mixtail!`, PopIIIRun.jl, in the `HOTON` block next to `hotburn!`).** The species the hydro Newton does not carry are the HD tail (x_D+, x_HD) of `m.x` (advanced by the operator-split `chem!`, HDCHEM). The free species of the coupled zones (H-, H2+, He+, He++, Li, ... ) are CK functions of the coupled x_H+, x_H2 [read], which carry the turbulent mixing in their Newton rows (M3b/M3d); they get no second mixing. After `cpl_chem!`, with the converged w of the step, the tail is mixed with D = α_D ℓ w (`sd.lcv`, `sd.vcv` of `TX.step_diag`, the same D as `SM.mix!`), by `SM.mix_species!` (∂x/∂t = ∂_m[(4πr²ρ)² D ∂_m x], one implicit tridiagonal solve, Σ dm x conserved). The tail does not enter the EOS, so e is fixed trivially. D nuclei: x_D0 = D/H − x_D+ − x_HD with D/H uniform, so Σ dm over the three D forms is conserved when the tail is.
+- **Where it acts.** Interfaces with w > 0 whose two zones are both network zones (`!eqzone`). Table and hot zones (eqzone = true) keep D = 0 at their interfaces: their x is recomputed from (ρ, T) every step (`x_from_table`, the HD fractions of an eqzone are the equilibrium of the step), their D lives in the stellar Y that `mix!` mixes. Decoupled network zones (Newton fallback, `CPLZ` false) get the tail mixing like the others; their free species are advanced by the split chemistry without a turbulent term [not changed].
+- **No-op where nothing changes [reasoned, checked].** `tdc_mixing_on()` is true only when some interface with WTN > 0 has different tail values on its two sides; otherwise F = c(x_k − x_k−1) = 0 and δ = 0 exactly, nothing is evaluated (no extra `step_diag` residual). Without convection (w = 0 everywhere) the run is therefore bit-identical to 361e47e (no code path touched).
+- **Persistent state: none added.** D is computed at the end of the step from the converged w (`TX.WTN`, already in `aux.tdc` of the checkpoint) and the same step's `step_diag`; `SG[].Dmix` (checkpointed in `matstate.star`) keeps its meaning. A restart reproduces the mixing from the checkpointed w.
+- **Deleted: `bridge`, `tmax`, `capmix` of `StarMaterial.mix!`** (StarMaterial.jl: the kwargs, the contiguity/gap-filling block, the partial-mixing λ block, the capmix dt cap, the `lambda_mix` field; the three validation drivers s5_run.jl, val_op03_acc.jl, val_const_mdot.jl call `mix!(m; sd)`). `hotburn!` calls `SM.mix!(sg; sd)`. `MIXLOG=1` (diagnostic print of mix! and mixtail! per step) is the only new key; no stack default.
+
+### Patch test (task 2; 200 steps, include path, 8 threads, MIXLOG): [measured]
+| window | variant | dt median / min [s] | Newton fail (Δ), rej | λ (tmax) | interfaces D>0 | X_c end | cons max |
+|---|---|---|---|---|---|---|---|
+| S16_tdc (TDC-relaxed, core mixed) | patches (bridge 4, tmax 0.02, capmix off) | 97.4 / 55 | +30, 0 | min 0, median 1e-4 (all 200 steps < 1) | 66 | 0.74534 | 7.8e-16 |
+| | bridge 0, tmax Inf, capmix on | 92.9 / 32 | +30, +1 | 1 | 57-59 | 0.74534 | 7.8e-16 |
+| | bridge 0, tmax Inf, capmix off | identical to the previous row (the dt cap never acted) | | | | | |
+| S16 (restart without w, core overturn) | patches | 3491 / 199 | +15, +1 | median 1.6e-3 (94 % of steps < 1) | 50-64 | 0.74521 | 6.1e-16 |
+| | no patches | 2061 / 161 | +15, 0 | 1 | 50-61 | 0.74535 | 4.3e-16 |
+- Newton failures, rejections and conservation do not differ. The dt differences are the phase of the sawtooth of the dt controller on the envelope front (zones 54-56, Stage 2c A), not a mixing effect: the S16_tdc trajectories are identical up to step 65225.
+- **`tmax` is harmful here, not protective.** λ ≈ 1e-4-1e-3: `maxdT` measures |ln T_new/T_old| of the whole fixed-e re-solve, which is 7-15 % (median `dEmax`; up to 0.32 in S16_tdc, 1.97 in S16) with and without the patch, even for round-off ΔY; the 2 % cap therefore shuts the mixing off (X_c stays 0.74521 where the unpatched core is homogenised to 0.74535, the TDC-relaxed value 0.74534).
+- **`bridge` invents D.** In S16_tdc it adds 8 interfaces with D > 0 where TDC has w = 0 (66 vs 58): an invented sub-grid rule against the repo rules; the TDC w row is continuous, so there are no flicker gaps to fill.
+- **`capmix` was already off** in every caller (identical runs).
+- Open [not changed]: the fixed-e T re-solve in `mix!` changes T of a zone by a median 7-15 % (max 2.0, a factor 3 in T) every step, with or without mixing. It is the re-solve of the stellar EOS against the e that the hydro step left (hot/table blend band suspected, not diagnosed); it is not a patch effect. Needs its own study.
+- Not tested: a state with a growing core boundary under TDC; the S16 overturn is the closest available. If one appears with rejected steps tied to ΔY, the answer is a fix of the T re-solve, not a re-introduced cap.
+
+### Gates (tree 5cff7f5 vs 361e47e, `scripts/dev/gates.sh --ref 361e47e --nodes 8,9,10 --nocache`; images fin-mix-5cff7f5[-mg]; tail diagnostics added after: no semantic change) [measured]
+| gate | result | 361e47e / reference |
+|---|---|---|
+| 1 NKCHECK grey S6_auto1 | 3.034e-10; per equation all <= 1e-3 (w 6.4e-03 z98 known-open) | 3.03e-10 PASS |
+| 1 NKCHECK MGROUPS=4 | 4.109e-07; all eq <= 1e-3 | 4.11e-7 PASS |
+| 2 bit-identity IC 40 steps | DIFFERS (step lines + tstate) | expected: w > 0 from step 0 (38-67 interfaces), tail non-uniform, max abs. change 8e-12 on x ~ 3e-7 |
+| 3 S16, S8 50 steps | complete, 50 steps, differ from 361e47e | S16 (hot core): patches removed + tail mixing; S8 (no hot zone): tail mixing only, 55-60 interfaces |
+| 3 S8 vs fixed grey md5 | **e10a8dc1cde9ecf7e521bb2b4c7641d1** | 9669007472853bdc54757d1dc57780c3 (361e47e reproduces it): a deliberate change by the tail mixing; re-baseline is the owner's decision |
+| 4 ETOTMON S16 / S8 | 2.138e-03 / 5.637e-04 | 2.175e-03 / 5.637e-04 PASS |
+| 5 MG window fp3a1 40 steps | 40 accepted, dt median 6.62e4 s, TR/BDF fails 9/0 | >= 0.8 x 5.39e4 PASS |
+- The gate's first run (commit 02a37bc, before the uniform-tail guard) gave the same table and the same S8 md5.
+- `julia/tdc_tests` t4-t12: all PASS (failures 0, exit 0; mesa_compare PASS lines).
+
+### Conservation [measured]
+S16_tdc window, 200 steps (`t7_cons`): per-step change of Σ dm Y_i over all stellar-network species (H, He, D, ... nuclei) in `mix!`: max 7.8e-16 relative; of Σ dm (x_D+, x_HD) in `mixtail!`: max 4.5e-16 (35-37 interfaces). A window ledger including the accretion/boundary fluxes was not built: the mixing steps are conservative to round-off, the advection (`advect_species!`) and burning are untouched.

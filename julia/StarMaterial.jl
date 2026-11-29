@@ -81,7 +81,6 @@ mutable struct StarGas{T} <: TM.Material
     ledger::NamedTuple{(:Einj, :Ebur, :dabs, :Eabs, :resid, :nsteps),NTuple{6,Float64}}   # cumulative totals (erg, 4π incl.); corr = dabs/Eabs
     last::NamedTuple
     Dmix::Vector{Float64}                 # diffusion coefficient at interfaces of the last mix!
-    lambda_mix::Float64                   # fraction of the composition change mixed in the last mix! (1 unless tmax limited it)
     fscale::Vector{Float64}               # S5: last measured E_bur/E_inj⁰ per zone (diagnostic)
     fslope::Vector{Float64}               # S5: d(E_bur/E_inj⁰)/dΔ [1/s]: predictor of the level factor, f = 1 + fslope·Δ, see solve_step!
     fcur::Vector{Float64}                 # S5: level factor on ε in the residual of the step being solved (iterated by solve_step!)
@@ -97,7 +96,7 @@ function StarGas(n::Integer; X = 0.76, Y = 0.24, Z = 0.0, zmix = SE.ZMIX, tab = 
         Yv[NN.IDX[:c12], k] = Z * zmix.C / s / 12; Yv[NN.IDX[:n14], k] = Z * zmix.N / s / 14; Yv[NN.IDX[:o16], k] = Z * zmix.O / s / 16
     end
     StarGas(Yv, zmix, tab, opac, grey, coulomb, pairs, kcap, nuc, screen, burnT, dXmax, efrac, Inf, Inf, copy(Yv), mixing,
-            (Einj = 0.0, Ebur = 0.0, dabs = 0.0, Eabs = 0.0, resid = 0.0, nsteps = 0.0), (;), zeros(n + 2), 1.0, ones(n + 2), zeros(n + 2), ones(n + 2), StageAcc(n), fcoupling)
+            (Einj = 0.0, Ebur = 0.0, dabs = 0.0, Eabs = 0.0, resid = 0.0, nsteps = 0.0), (;), zeros(n + 2), ones(n + 2), zeros(n + 2), ones(n + 2), StageAcc(n), fcoupling)
 end
 
 "Metal mass fractions below this are set to zero in the EOS/opacity composition (their effect is far below 1e-18)."
@@ -610,10 +609,12 @@ end
 """
     mix!(m; dt, sd = TX.step_diag(dt)) -> NamedTuple
 
-Convective mixing over the step just taken (see the module docstring). `tmax` (S5): partial mixing, at most the fraction of the composition change that shifts T of any zone by ≤ tmax in the fixed-e re-solve (the rest follows next step). `bridge = nb` (S5): convective regions are contiguous: gaps of ≤ nb interfaces (∇ ≤ ∇_ad at a single noisy interface) are filled with D = min of the neighbours, and a core is extended to the centre; without it the intermittently unmixed core drifted in composition and the next mixing re-solved T at fixed e (ΔT/T up to 24 % in the central zone). `capmix = false` (S5): mixing does not limit dt. The net (burn + mixing) change of X_H per zone limited dt to dXmax per step, but a redistribution of composition conserves the mass of every species: when the convective core switched off and on between steps (its flux is zero for ∇ ≤ ∇_ad), the step that mixed a core burnt unmixed for one step moved X_H by 0.1 in a zone and cut dt to 1e-6 yr, which kept the core unmixed: a death spiral (15 and 100 M☉ runs). Returns (cons = max_i |Δ(Σ dm Y_i)|/Σ dm Y_i,
-nconv = number of interfaces with D > 0, Dmax, t_turn = min over convective interfaces of ℓ/v, dEmax = max zone energy change).
+Convective mixing over the step just taken (see the module docstring): D = α_D ℓ w at the interfaces where the converged w > 0, nowhere else. Stage 7 deleted the S5 patches
+`bridge` (gap filling: it set D > 0 at interfaces where TDC has w = 0), `tmax` (partial mixing: λ ≈ 1e-3 in 94 % of the steps of the zie1 S16 overturn window, because the largest fixed-e
+T re-solve change of a zone, with and without the patches, is a median 7 %, up to a factor 2.9 (dEmax), which the 2 % limit read as a mixing-induced shift) and `capmix` (mixing limiting dt; it was already off in every caller): see docs/POPIII_PROTO.md Stage 7.
+Returns (cons = max_i |Δ(Σ dm Y_i)|/Σ dm Y_i, nconv = number of interfaces with D > 0, Dmax, t_turn = min over convective interfaces of ℓ/v, dEmax = max zone T change of the fixed-e re-solve).
 """
-function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd = nothing, D = nothing, capmix = true, bridge = 0, tmax = Inf)
+function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd = nothing, D = nothing)
     # A step of zero duration mixes nothing. It happens when the retry loop has halved Δt below the spacing of Float64 at the
     # current time (0.125 s at t = 7e14 s), so that timen == timeo; dm/dt in mix_species! is then infinite and the compositions
     # of the convective zones come back NaN (same case as the dt > 0 guard of burn_zone).
@@ -627,20 +628,6 @@ function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd =
         k = a + j - 1
         Di[j] = D === nothing ? (sd.vcv[k] > 0 ? TX.TDCP[].α_D * sd.lcv[k] * sd.vcv[k] : 0.0) : D[k]
     end
-    if bridge > 0 && D === nothing      # convective regions are contiguous: fill gaps of ≤ `bridge` interfaces and extend a core to the centre
-        jf = findfirst(>(0), view(Di, 2:n))
-        if jf !== nothing
-            jf += 1
-            jf <= 2 + 2bridge && (for j in 2:jf-1; Di[j] = Di[jf]; end)
-            j = jf
-            while j <= n
-                if Di[j] > 0; j += 1; continue; end
-                j2 = j; while j2 <= n && Di[j2] <= 0; j2 += 1; end
-                (j2 <= n && j2 - j <= bridge) && (for jj in j:j2-1; Di[jj] = min(Di[j-1], Di[j2]); end)
-                j = j2
-            end
-        end
-    end
     m.Dmix = zeros(length(dn)); for j in 2:n; m.Dmix[a+j-1] = Di[j]; end
     any(>(0), Di) || return (; cons = 0.0, nconv = 0, Dmax = 0.0, t_turn = Inf, dEmax = 0.0)    # (burn!'s local cap stands)
     dm = [4π * dn[a+j-1] * dvoln[a+j-1] for j in 1:n]
@@ -651,34 +638,6 @@ function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd =
     tot1 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:NS]
     cons = maximum(abs(tot1[i] - tot0[i]) / tot0[i] for i in 1:NS if tot0[i] > 0; init = 0.0)
     dEmax = 0.0
-    if tmax < Inf       # S5: partial mixing. Re-solving T at fixed e and ρ for a large composition change (the boundary of a growing core moves
-                        # over a zone: ΔX_H = 0.2) shifts T of that zone by 10–20 %, which the next hydro step must undo (rejected / diverging steps).
-                        # Mix only the fraction λ of the change that keeps max|Δ ln T| ≤ tmax; the rest follows in the next steps (Σ dm Y conserved: linear in λ).
-        Y0 = m.Y[:, a:b]; ΔY = Y .- Y0
-        function maxdT(λ)
-            Ys = copy(m.Y); mx = 0.0
-            for j in 1:n
-                any(ΔY[:, j] .!= 0) || continue
-                k = a + j - 1; Ys[:, k] .= Y0[:, j] .+ λ .* ΔY[:, j]
-                comp = (t = xyz(view(Ys, :, k)); SE.composition(t[1], t[2], t[3], m.zmix))
-                if !(isfinite(dn[k]) && isfinite(egn[k]) && isfinite(tn[k]) && all(isfinite, view(Ys, :, k)))
-                    println("mix!: non-finite state in zone $k (λ $λ): ρ $(dn[k]) e $(egn[k]) T $(tn[k]) Y $(Ys[:, k]) ΔY $(ΔY[:, j])"); flush(stdout)
-                    return Inf
-                end
-                Tn, _ = t_solve(m, dn[k], egn[k], tn[k], comp)
-                mx = max(mx, abs(log(Tn / tn[k])))
-            end
-            mx
-        end
-        mx1 = maxdT(1.0)
-        if mx1 > tmax
-            λ = clamp(tmax / mx1, 0.02, 1.0)
-            for _ in 1:3; mxl = maxdT(λ); mxl <= 1.05tmax && break; λ *= 0.7tmax / mxl; end
-            Y .= Y0 .+ λ .* ΔY; m.lambda_mix = λ
-        else
-            m.lambda_mix = 1.0
-        end
-    end
     for j in 1:n
         k = a + j - 1
         any(Y[:, j] .!= m.Y[:, k]) || continue
@@ -689,11 +648,6 @@ function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd =
     ghosts!(m)
     tn[a-1] = tn[a]; tn[b+1] = tn[b]; tn[b+2] = tn[b]
     refresh!()
-    if m.nuc && capmix             # net (burn + mixing) change of X_H per zone → time-step cap (S5: off, see below)
-        dXn = maximum(abs(hmass(m, k) - (NN.AA[IH] * m.Yprev[IH, k] + NN.AA[ID] * m.Yprev[ID, k])) for k in a:b)
-        m.dtcap = min(m.capE, dXn > 0 ? dt * m.dXmax / dXn : Inf)
-        TF.setscalar!(:dtime, min(TF.getscalar(:dtime), m.dtcap))
-    end
     tt = Inf
     for j in 2:n; k = a + j - 1; Di[j] > 0 && (tt = min(tt, sd.lcv[k] / sd.vcv[k])); end
     (; cons, nconv = count(>(0), Di), Dmax = maximum(Di), t_turn = tt, dEmax)

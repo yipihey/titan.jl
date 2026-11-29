@@ -680,7 +680,7 @@ function main()
         dt = TF.getscalar(:timen) - TF.getscalar(:timeo)
         sd = TX.step_diag(dt)
         SM.burn!(sg; sd)
-        SM.mix!(sg; sd, capmix = false, bridge = 4, tmax = 0.02)
+        SM.mix!(sg; sd)
 
         # Homologous mass accretion dM = Mdot * dt onto q = m / M_* grid!
         dM = Mdot * dt

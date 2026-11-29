@@ -650,3 +650,11 @@ With HOT=1 (convection on) the turbulent velocity w is always the last Newton un
 |---|---|---|---|
 | `GR_CORR` | 0 | `popiii_run_body.jl` -> `TX.GR_CORR[]` | 1: 1PN/TOV gravity multiplier fgr in the gas momentum rows, the outer boundary row and `_tdc!`; the ETOTMON ledger books the work of the same force. Spherical self-gravity (mu = 2) only. No floors: fgr is NaN where the iterate is non-physical and the Newton iteration rejects it; exact r -> 0 limit at a regular centre. Off: bit-identical to the Newtonian code |
 | `HYDROSTATIC` | 0 | `popiii_run_body.jl` -> `TX.HYDROSTATIC[]` | 1 (needs lgrid = 3): the momentum row is the hydrostatic balance and fills the radius row, the u row is `(rn - ro)/dt - u`; no inertia, advection or AV, and no kinetic or viscous term in the energy rows, fluxes and ETOTMON. Off: bit-identical. `val_op03_acc` sets it from its own env `HYDROSTATIC` (default 1) |
+
+## Stage 7 of the popiii-proto tree (29 Nov 2026): species mixing (see docs/POPIII_PROTO.md, "Stage 7")
+
+| Switch / code | Was | Now |
+|---|---|---|
+| `SM.mix!` kwargs `bridge` (hotburn! 4), `tmax` (0.02), `capmix` (false), field `lambda_mix` | S5 patches | deleted (measured unnecessary and harmful, Stage 7); `mix!(m; dt, sd, D)` |
+| `mixtail!` / `tdc_mixing_on` (PopIIIRun.jl) | HD tail never mixed | new, unconditional with HOT=1, TDC, HDCHEM; exact no-op where the tail is uniform across every w > 0 interface |
+| `MIXLOG` (env, diagnostic, no stack default) | - | 1: per-step print of the mix! and mixtail! results |
