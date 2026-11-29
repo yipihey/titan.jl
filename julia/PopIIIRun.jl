@@ -501,8 +501,10 @@ function checkpoint(name, k; jinc = 0)
         edd = (; HEDD = copy(TD.HEDD), HXEDD = copy(TD.HXEDD), FXEDD = copy(TD.FXEDD), TIEW = copy(TD.TIEW), HPLUS = copy(TC.HPLUS), GXEDD = TD.GXEDD[]),   # Eddington closure arrays held between steps
         geq = (; J0 = GEQJ0[], PREV = deepcopy(GEQPREV[]), HELD = deepcopy(TX.GRIDEQ[])), pswramp = (; J0 = PM.RAMPJ0[], K0 = PM.RAMPK0[]), PEXT = TX.PEXT[], env = Dict(k_ => v_ for (k_, v_) in ENV if k_ in CKENV))
     TX.MG[] && (ax = merge(ax, (; mg = (; edges = copy(TX.MGEDGE[]), E = deepcopy(TX.MGEN[]), F = deepcopy(TX.MGFN[])))))   # MGROUPS: the group fields
+    MGSW[] === nothing || (ax = merge(ax, (; mgsw = MGSW[])))   # (docs §43) the grey → MG switch of this run
     TX.TDC_ON[] && (ax = merge(ax, (; tdc = (; WTN = copy(TX.WTN[]), WTO = copy(TX.WTO[]), a = Int(TF.getscalar(:ngrs)), b = Int(TF.getscalar(:ngre))))))   # TDC: the turbulent velocity
     serialize(joinpath(CKDIR, "m2c_$(name).aux"), ax)
+    TX.MG[] && write(joinpath(CKDIR, "m2c_$(name).mgswitch"), "MGROUPS=$(ENV["MGROUPS"])\n")    # (docs §43) the launcher reads it: a restart from an MG checkpoint stays MG
 end
 const GEQHELD = Ref{Any}(nothing)
 const JNEXT = Ref(-1)
@@ -577,6 +579,7 @@ function restart!(name; allow = ())
     end
     TX.PEXT[] = aux.PEXT; TX.XMINT[] = copy(TF.var(:xmn)::Vector{Float64})
     hasproperty(aux, :mg) && (MGAUX[] = aux.mg)
+    hasproperty(aux, :mgsw) && (MGSW[] = aux.mgsw)
     TF.setscalar!(:tmax, 1e3tff)                   # a run stopped by TSTOP/NSTOP has tmax = its last time
     CKAUX[] = aux
     JNEXT[] = hasproperty(aux, :jnext) ? aux.jnext : -1     # (set after the grideq_step! below; older checkpoints: jstep stays that of the last step, one behind the uninterrupted run)
@@ -1076,7 +1079,7 @@ function mg_install!()
         TX.mg_init_from_grey!(); src = "the grey field (split by the local emission balance of each group, then solved: docs §26)"
         let f1 = TD.STEPFN[], first = Ref(true)       # the radiation-row solve runs once, inside the first step call: the chemistry's per-step preparation (cpl_prepare!) must have run
             TD.STEPFN[] = function ()
-                first[] && (first[] = false; PM.cpl_prepare!(mat); mg_radsolve!())
+                first[] && (first[] = false; PM.cpl_prepare!(mat); mg_start_check!(); mg_radsolve!())
                 f1()
             end
         end
@@ -1085,6 +1088,54 @@ function mg_install!()
     PM.mg_fill!(mat); copyto!(TX.MGVO[], TX.MGVN[])
     pr("MGROUPS: %d groups, edges %s eV, unknowns 10..%d (neqn %d, meqn %d), q from group %d, chemistry energy from group %d; fields from %s\n",
        G, join((@sprintf("%.4g", e) for e in edges), ","), 9 + 2G, 9 + 2G, TF.PARAMS[:meqn], TX.MGSLG[], TX.MGQG[], src)
+    nothing
+end
+"""
+(MGROUPS, docs §43) The start criterion of the grey → MG switch (stack key `MGSTART`). MG cannot start where the innermost zones are optically thin in a group: there the
+trapezoid stage has |R| = 1 for the streaming mode of that group (c Δt/Δr_1 ≫ 1), Σ E_g < 0 is a legal discrete solution, P < 0 and the TDC row is not finite. The measure is the zone
+optical depth of the group's flux extinction (the χ_g of the F_g row, `mg_level`) Δτ_g,k = χ_g,k ρ_k Δr_k at the group record of the held state (after `cpl_prepare!`), over the groups g and the
+zones k = 1 … `MGSTART_K` from the centre. The criterion is min_{g,k} Δτ_g,k ≥ `MGSTART_TAU`.
+"""
+const MGSTART_K = 10
+const MGSTART_TAU = 1.0
+function mg_start_measure(; K = MGSTART_K)
+    a_ = Int(TF.getscalar(:ngrs)); G = TX.MGN[]; cc = TF.getscalar(:cc)
+    dn = TF.var(:dn); tn = TF.var(:tn); rn = TF.var(:rn)
+    dt = Trbdf2.HNEXT[] > 0 ? Trbdf2.HNEXT[] : TF.getscalar(:dtime)
+    V = zeros(TX.mg_nv(), K); χs = zeros(K); κEs = zeros(K); κPs = zeros(K); τ = zeros(G, K)
+    TX.zone_sweep!(a_:a_+K-1, k -> true) do k
+        i = k - a_ + 1
+        χs[i], κEs[i], κPs[i] = TX.material_opacg!(view(V, :, i), mat, dn[k], tn[k])
+    end
+    for i in 1:K, g in 1:G
+        k = a_ + i - 1; m = dn[k] * (rn[k+1] - rn[k])
+        _, χf, _, _ = TX.mg_level(V, TX.mgv(g, 1), i, χs[i], κEs[i], κPs[i], m)
+        τ[g, i] = χf * m
+    end
+    (; τ, min = minimum(τ), x = cc * dt / (rn[a_+1] - rn[a_]), dt, K)
+end
+"The grey → MG switch of this process: the step, the time and the measure at which MG started from a grey state (in the checkpoint, `mgsw`; carried by every MG checkpoint)."
+const MGSW = Ref{Any}(nothing)
+"""
+(docs §43) Called once, inside the first step call after `cpl_prepare!`, when MG starts from a state without group fields. MGSTART=criterion (the stack's value): the run is refused unless the criterion holds;
+MGSTART=probe: print the measure and exit (status 0: holds, 3: does not; the launcher's segment-boundary test).
+"""
+function mg_start_check!()
+    mode = get(ENV, "MGSTART", "criterion")
+    mode in ("criterion", "probe") || error("MGSTART = $(repr(mode)): criterion or probe")
+    m_ = mg_start_measure(); a_ = Int(TF.getscalar(:ngrs)); ok = m_.min >= MGSTART_TAU
+    b_ = Int(TF.getscalar(:ngre)); nt_ = count(k -> mat.eqzone[k], a_:b_)
+    pr("MGSWITCH: step %d t %.6e yr rho_c %.6e T_c %.2f | min over groups and zones 1..%d of dtau = chi_g rho dr: %.4e (threshold %g) | dt %.4e, c dt/dr_1 %.4g | table zones %d of %d | criterion %s\n",
+       KOFF[], TF.getscalar(:timen) / 3.156e7, TF.var(:dn)[a_], TF.var(:tn)[a_], m_.K, m_.min, MGSTART_TAU, m_.dt, m_.x, nt_, b_ - a_ + 1, ok ? "holds" : "DOES NOT HOLD")
+    for g in 1:TX.MGN[]
+        pr("MGSWITCH: dtau group %d, zones 1..%d: %s\n", g, m_.K, join((@sprintf("%.3e", m_.τ[g, i]) for i in 1:m_.K), " "))
+    end
+    if mode == "probe"
+        pr("MGSWITCH: probe done, exit %d\n", ok ? 0 : 3); flush(stdout); exit(ok ? 0 : 3)
+    end
+    ok || error(@sprintf("MGSWITCH: the grey state of the restart does not satisfy the MG start criterion (min dtau = %.3e < %g in zones 1..%d: a group is optically thin there, the start-up would leave Sigma E_g < 0). Run grey until it holds (the launcher does this at every segment boundary).", m_.min, MGSTART_TAU, m_.K))
+    MGSW[] = (; step = KOFF[], t = TF.getscalar(:timen), tau = m_.min, theta = MGSTART_TAU, from = get(ENV, "RESTART", "IC"))
+    pr("MGSWITCH: switch grey -> MG groups at step %d (min dtau %.3e >= %g)\n", KOFF[], m_.min, MGSTART_TAU)
     nothing
 end
 """

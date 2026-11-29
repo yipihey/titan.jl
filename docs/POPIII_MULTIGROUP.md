@@ -2182,3 +2182,41 @@ Run dir `runs/t_mgc21` (`job.sh`, `q?.sh`, `met.py`, `cmb.jl`, `et.py`, `fz.jl` 
   - S8 MG 4.25e5 vs 5.16e5 s;
   - S16_tdc 234.8 vs 235 s.
 - **zie1 c5_dA step k = 23425 still fails** at radius 0.5. Next step: a trust-region growth (ratio-test) study.
+
+## 43. The grey → MG start-up rule: one reproducible path from the IC (branch `mgswitch` from popiii-proto 478a3ab; Task C23, Tom's decision 26 Nov)
+
+### 43.1 Why MG cannot start at the IC, and the measure
+The optically thin group in the inner zones has c Δt/Δr_1 = 1e7 – 1e13 at the grey states before the core is thick; the trapezoid stage has |R| = 1 for its streaming mode, Σ E_g < 0 is a legal discrete solution (§38). The measure is physical and dimensionless: the zone optical depth of every group in the innermost zones, **Δτ_g,k = χ_g,k ρ_k Δr_k**, with χ_g the extinction the group's flux row uses (`mg_level`, the Rosseland–absorption blend `mg_chif`) from the group record of the held state (after `cpl_prepare!`), k = 1 … 10 from the centre.
+**Criterion: min over g and k = 1..10 of Δτ_g,k ≥ 1** (every group optically thick in the inner zones; `mg_start_measure`, `mg_start_check!` in `PopIIIRun.jl`). The threshold is the optical-depth unity of a zone, not a fitted number.
+
+### 43.2 The grey trajectory from the IC (zie3 configuration, `lines 128`, TitanStack image of 478a3ab, run dir `runs/t_mgc23/g3_*`, `g4_*`; segments of 10 steps, then 2; probe = `MGSTART=probe`)
+| step | log n_c | ρ_c [g cm⁻³] | T_c [K] | min Δτ (group) | criterion | MG start-up (reference code, `mgt.sh`, 40 steps) |
+|---|---|---|---|---|---|---|
+| 10 (≈ IC) | 5.8 | 1.9e-18 | 254 | 5.7e-18 (g1) | no | — |
+| 100 | | 6.1e-15 | 710 | 3.6e-15 (g1) | no | — |
+| 110 | 12 | 1.0e-12 | 1015 | 9.6e-13 | no | **fails**: non-finite J·v in the start-up Newton (2 iterations) |
+| 120 | | 3.6e-11 | 1288 | 1.8e-10 | no | **fails**: non-finite J·v (3 iterations) |
+| 130 / 140 | | 2.2e-9 / 4.2e-9 | 1772 / 1836 | 1.1e-7 / 4.1e-7 | no | — |
+| 150 | 17.5 | 5.6e-7 | 2662 | 1.0e-3 (g2) | no | **fails**: 1001 iterations, true residual 1.0 |
+| 152 | 18.5 | 5.3e-6 | 3374 | 5.5e-2 (g2) | no | **fails**: 1001 iterations, true residual 1.0 |
+| **154** | 18.95 | 1.5e-5 | 3786 | **1.44 (g2)** | **yes (first)** | **converges (236 iterations, true residual 5.6e-3); 40 steps accepted** |
+| 156 | | 6.2e-5 | 4719 | 3.2e2 | yes | — (52 table zones) |
+| 160 | | 7.9e-4 | 8434 | 7.8e6 | yes | — |
+| 4000 (zie3 S1), fp3a1, S8, zie1 S4, S6_auto1 | | | 1.1e5 … 1.4e8 | 1.5e11, 1.5e11, 1.6e11, 7e11, 1.2e8 | yes | known to run (§26, §41) |
+**Bracket: false at step 152 (t = 2.386006e5 yr, ρ_c 5.3e-6, T_c 3374 K), first true at step 154 (ρ_c 1.5e-5, T_c 3786 K; no table zone yet, so no protostar mass is defined).** The limiting group is g2 (the optical H⁻ group) at zone 2; the deep interior jumps to Δτ ≥ 3e2 when the first zones switch to the table EOS (step 156). The measure rises 1e-3 → 5e-2 → 1.4 over steps 150, 152, 154, so the margin at the firing state is the factor 1.44 above 1 and **a factor 18 (steps 152) and 1e3 (step 150) below it at the states where MG fails**: the threshold sits where the MG start-up goes from "does not converge" to "converges" (236 iterations; later states converge much faster). Because the first firing is only 1.44 above the threshold, MG at that state is slow to start (236 iterations, against 8–14 at fp3a1/S9).
+
+### 43.3 Verification at the switch (the new path)
+* **40 MG steps from the firing state** (reference code, `m_g4_2`): 40 accepted, Δt median 1.7e4 s (min 3.7e3, max 1.2e5), 2 Newton failures and 2 rejected steps in the window, 0 non-finite; all 40 snapshot records have Σ_g E_g > 0 in every zone (min E_g 2.9e-35; `sume.jl`). The core becomes a table interior at steps 160–172 (T_c 5e4 K) without incident.
+* **NKCHECK=2 MG at the switch state** (`nkm_sw`, new tree, `MGROUPS=4`, step 154): AD J·v against FD, 2-norm relative 4.49e-8 (ε×1), 4.49e-9 (ε×0.1), 4.52e-7 (ε×10): first-order in ε, i.e. the AD product is exact (the gate value at S6_auto1 is 4.1e-7).
+* **Launcher end-to-end** (`iceulrun.sh`, `runs/t_mgc23/ldata/runs/c23`, images of the new tree, SEG = 2, from the grey step-152 checkpoint): probe at 152 exit 3 (Δτ_min 5.5e-2); grey segment to 154; probe exit 0 (1.441); log "SWITCH grey -> MG (MGROUPS=4)"; the next segment runs MGROUPS=4, `MGSWITCH: switch grey -> MG groups at step 154`, start-up 236 iterations (as the reference run), checkpoint with `mgsw` in the aux and the sidecar `m2c_<name>.mgswitch`.
+* **Refusal**: `MGROUPS=4 RESTART=<step 152>` stops with "MGSWITCH: the grey state of the restart does not satisfy the MG start criterion (min dtau = 5.507e-02 < 1 …)".
+* **Grey gate**: zie3 S8, 50 steps, MGROUPS off: decompressed `tstate` md5 28ccc8c2… identical to 478a3ab (the md5 of §41), DTERR lines identical (`runs/t_mgc23/s8g_{ref,new}`).
+
+### 43.4 Implementation
+* **Stack key `MGSTART`** (`popiii_stack.jl`, value `criterion`; documented in the `TitanStack.jl` header; read only at run time inside `mg_start_check!`, so no image is affected). `MGSTART=probe`: print the measure and exit with status 0 (holds) or 3. No other value, no bypass.
+* **Hook** (`PopIIIRun.jl`): in `mg_install!` the first step call becomes `cpl_prepare!` → `mg_start_check!()` → `mg_radsolve!()` (only for a start from a state without group fields; a checkpoint with group fields never evaluates it). `mg_start_check!` prints `MGSWITCH:` lines (min Δτ, per group and zone, Δt, c Δt/Δr_1, table zones), refuses (error) when the criterion fails, else records `MGSW` (step, t, min Δτ, threshold, source) in the checkpoint (`aux.mgsw`) and restores it at a restart. MG checkpoints also write `m2c_<name>.mgswitch` (`MGROUPS=<n>`).
+* **Segment boundary** (`scripts/popiii_run/iceulrun.sh`): after every grey segment (and for a grey checkpoint given to continue) the launcher runs the probe `MGROUPS=$MGN MGSTART=probe RESTART=<save>` (`MGN`, default 4); on exit 0 it logs the switch and runs this and all later segments with `MGROUPS=$MGN`; an MG checkpoint (sidecar) stays MG. `JLENV_MG`/`DEPOT_MG` select the MG image. The `MGROUPS` code default is unchanged (the convection session flips it separately).
+* The probe costs one process start (about 4 min) per grey segment.
+
+### 43.5 Limits
+The criterion is evaluated at segment boundaries only (here 2 steps from the first firing); K = 10 zones and threshold 1 were taken from the brief and the optical-depth meaning, not scanned: all states with a protostar have Δτ ≥ 1e8. States between the firing state and the table switch (steps 154–156) start MG slowly (236 iterations at 154); a later boundary is cheaper. Runs and scripts: `runs/t_mgc23` (`g3_*`, `g4_*` grey chain; `p3_*`, `p4_*`, `p5_*` probes; `m_*` reference MG starts; `nkm_sw`; `s8g_*`; `ldata`), scratchpad `c23/`. Nothing pushed.

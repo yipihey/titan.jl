@@ -5,6 +5,11 @@
 # What the image freezes: all load-time state of the modules (`const X = get(ENV, ...)`, conditional includes, ...). envguard.jl finds
 # the environment keys that matter mechanically from the sources and records their values at build time (BAKED); `__init__` compares
 # them with the loading process's environment and refuses to load on any difference (the driver then runs on the include path).
+#
+# Run-time key MGSTART (stack default `criterion`, docs/POPIII_MULTIGROUP.md §43): the grey -> MG start. Read only inside PopIIIRun.mg_start_check! (a run-time function), so it is not
+# baked into an image. MGROUPS started from a state without group fields is refused unless min over groups and zones 1..10 of dtau = chi_g rho dr is >= 1 (the criterion);
+# MGSTART=probe prints the measure and exits (status 0 holds, 3 does not): the launcher scripts/popiii_run/iceulrun.sh runs it at every grey segment boundary and
+# starts the next segment with MGROUPS once it holds. MGROUPS itself still selects the MG modules at load (the images are built per variant).
 module TitanStack
 
 const SRC = normpath(@__DIR__, "..", "..")      # julia/: where the module files are
