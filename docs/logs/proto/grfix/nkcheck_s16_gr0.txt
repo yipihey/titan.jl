@@ -1,0 +1,55 @@
+NKCHECK grey F_r tie rows (tie weight > 0): 52 rows, max|row| / |dR/dF_r| min 1.231e+03 max 2.021e+08 (block 102); max |F/cE - h| 1.224e-01 (block 53)
+NKCHECK grey F_r rows: max|row| / |dR/dF_r| over the active rows: min 1.000e+00 (block 3), max 2.021e+08 (block 102)
+NKCHECK ne 10 nb 104 active 935 eps 1.001e-05; rows compared 946 (5 Dirichlet rows R = delta left out); |Jv - J_b w| / sum_j |J_b,ij w_j| per row: max 1.662e+00, median 1.730e-06, rows > 1e-4: 65, > 1e-2: 50
+NKCHECK AD repeat: 1st vs 2nd call of J v: max 0.000e+00 (rows > 1e-4: 0); 2nd vs 3rd: max 0.000e+00; worst rows of the first pair: r z-1 0.00e+00; m z-1 0.00e+00; rho z-1 0.00e+00; u z-1 0.00e+00; T z-1 0.00e+00
+NKCHECK AD J v vs FD (eps x1): per row |J v(AD) - J v(FD)| / row scale: max 1.662e+00, median 2.760e-11, rows > 1e-4: 56, > 1e-2: 49 | 2-norm rel 3.078e-10
+NKCHECK AD vs FD outside zones 36:46: 836 rows, max 1.662e+00, median 2.682e-11, rows > 1e-4: 54, > 1e-2: 49
+NKCHECK AD vs FD outside eq r     : worst row 1.918e-10 (zone 86; J v AD +8.79550e+16 FD +8.79550e+16)
+NKCHECK AD vs FD outside eq m     : worst row 3.295e-11 (zone 17; J v AD -8.99958e+31 FD -8.99958e+31)
+NKCHECK AD vs FD outside eq rho   : worst row 8.882e-08 (zone 6; J v AD -9.23942e+22 FD -9.23942e+22)
+NKCHECK AD vs FD outside eq u     : worst row 4.897e-10 (zone 85; J v AD +1.33518e+34 FD +1.33518e+34)
+NKCHECK AD vs FD outside eq T     : worst row 1.837e-08 (zone 48; J v AD -9.41137e+40 FD -9.41136e+40)
+NKCHECK AD vs FD outside eq E_r   : worst row 7.531e-10 (zone 74; J v AD -5.40111e+41 FD -5.40111e+41)
+NKCHECK AD vs FD outside eq F_r   : worst row 3.182e-04 (zone 101; J v AD -5.16232e+02 FD -5.16397e+02)
+NKCHECK AD vs FD outside eq z_H   : worst row 1.491e-10 (zone 80; J v AD +2.72980e+24 FD +2.72980e+24)
+NKCHECK AD vs FD outside eq x_H2  : worst row 2.135e-09 (zone 74; J v AD -1.17200e+26 FD -1.17200e+26)
+NKCHECK AD vs FD outside eq w     : worst row 1.662e+00 (zone 50; J v AD -1.37901e+07 FD -3.67103e+07)
+NKCHECK AD vs FD eq r     : worst row 1.918e-10 (zone 86; J v AD +8.79550e+16 FD +8.79550e+16; row scale 8.795e+16)
+NKCHECK AD vs FD eq m     : worst row 3.295e-11 (zone 17; J v AD -8.99958e+31 FD -8.99958e+31; row scale 1.574e+32)
+NKCHECK AD vs FD eq rho   : worst row 8.882e-08 (zone 6; J v AD -9.23942e+22 FD -9.23942e+22; row scale 1.068e+23)
+NKCHECK AD vs FD eq u     : worst row 3.336e-08 (zone 36; J v AD +2.73502e+33 FD +2.73502e+33; row scale 7.878e+33)
+NKCHECK AD vs FD eq T     : worst row 1.837e-08 (zone 48; J v AD -9.41137e+40 FD -9.41136e+40; row scale 1.669e+41)
+NKCHECK AD vs FD eq E_r   : worst row 7.531e-10 (zone 74; J v AD -5.40111e+41 FD -5.40111e+41; row scale 7.399e+41)
+NKCHECK AD vs FD eq F_r   : worst row 3.182e-04 (zone 101; J v AD -5.16232e+02 FD -5.16397e+02; row scale 5.169e+02)
+NKCHECK AD vs FD eq z_H   : worst row 1.008e-09 (zone 36; J v AD -4.47209e+31 FD -4.47209e+31; row scale 2.786e+32)
+NKCHECK AD vs FD eq x_H2  : worst row 2.135e-09 (zone 74; J v AD -1.17200e+26 FD -1.17200e+26; row scale 1.765e+26)
+NKCHECK AD vs FD eq w     : worst row 1.662e+00 (zone 50; J v AD -1.37901e+07 FD -3.67103e+07; row scale 1.379e+07)
+NKCHECK AD J v vs FD (eps x0.1): per row |J v(AD) - J v(FD)| / row scale: max 9.999e-01, median 7.729e-11, rows > 1e-4: 49, > 1e-2: 44 | 2-norm rel 1.240e-10
+NKCHECK AD vs FD (eps x0.1): the worst rows of the eps x1 list: 10 z50 2.58e-03; 10 z99 1.00e+00; 10 z77 1.00e+00; 10 z98 1.00e+00; 10 z100 9.99e-01; 10 z93 9.99e-01
+NKCHECK AD J v vs FD (eps x10): per row |J v(AD) - J v(FD)| / row scale: max 2.054e+00, median 1.774e-09, rows > 1e-4: 61, > 1e-2: 53 | 2-norm rel 3.074e-08
+NKCHECK AD vs FD (eps x10): the worst rows of the eps x1 list: 10 z50 2.05e+00; 10 z99 1.00e+00; 10 z77 1.00e+00; 10 z98 1.00e+00; 10 z100 1.00e+00; 10 z93 1.00e+00
+NKCHECK AD J v vs FD (eps x100): per row |J v(AD) - J v(FD)| / row scale: max 2.280e+00, median 1.682e-07, rows > 1e-4: 74, > 1e-2: 58 | 2-norm rel 3.074e-06
+NKCHECK AD vs FD (eps x100): the worst rows of the eps x1 list: 10 z50 1.74e+00; 10 z99 1.01e+00; 10 z77 9.99e-01; 10 z98 9.99e-01; 10 z100 9.97e-01; 10 z93 9.98e-01
+NKCHECK AD J v vs FD (eps x0.01): per row |J v(AD) - J v(FD)| / row scale: max 9.988e-01, median 7.014e-10, rows > 1e-4: 49, > 1e-2: 38 | 2-norm rel 1.194e-09
+NKCHECK AD vs FD (eps x0.01): the worst rows of the eps x1 list: 10 z50 2.49e-05; 10 z99 9.96e-01; 10 z77 9.99e-01; 10 z98 9.98e-01; 10 z100 9.95e-01; 10 z93 9.93e-01
+NKCHECK AD J v vs FD (eps x0.001): per row |J v(AD) - J v(FD)| / row scale: max 9.881e-01, median 6.771e-09, rows > 1e-4: 54, > 1e-2: 26 | 2-norm rel 8.950e-09
+NKCHECK AD vs FD (eps x0.001): the worst rows of the eps x1 list: 10 z50 2.49e-07; 10 z99 9.63e-01; 10 z77 9.88e-01; 10 z98 9.78e-01; 10 z100 9.48e-01; 10 z93 9.30e-01
+NKCHECK AD J v vs FD (eps x0.0001): per row |J v(AD) - J v(FD)| / row scale: max 3.044e+00, median 6.223e-08, rows > 1e-4: 48, > 1e-2: 13 | 2-norm rel 1.451e-07
+NKCHECK AD vs FD (eps x0.0001): the worst rows of the eps x1 list: 10 z50 2.49e-09; 10 z99 6.42e-01; 10 z77 8.81e-01; 10 z98 7.80e-01; 10 z100 5.16e-01; 10 z93 3.85e-01
+NKCHECK eq r    : max rel 4.987e-06 (zone 93) | zones 28..34: max rel 4.655e-06 (zone 31)
+NKCHECK eq m    : max rel 4.416e-06 (zone 35) | zones 28..34: max rel 4.192e-06 (zone 28)
+NKCHECK eq rho  : max rel 4.923e-06 (zone 20) | zones 28..34: max rel 4.289e-06 (zone 30)
+NKCHECK eq u    : max rel 3.959e-06 (zone 46) | zones 28..34: max rel 2.505e-06 (zone 34)
+NKCHECK eq T    : max rel 1.751e-05 (zone 46) | zones 28..34: max rel 2.149e-06 (zone 30)
+NKCHECK eq E_r  : max rel 4.608e-06 (zone 14) | zones 28..34: max rel 2.149e-06 (zone 30)
+NKCHECK eq F_r  : max rel 3.236e-04 (zone 38) | zones 28..34: max rel 2.537e-06 (zone 30)
+NKCHECK eq z_H  : max rel 9.748e-06 (zone 36) | zones 28..34: max rel 0.000e+00 (zone 28)
+NKCHECK eq x_H2 : max rel 8.385e-05 (zone 47) | zones 28..34: max rel 0.000e+00 (zone 28)
+NKCHECK eq 10   : max rel 1.662e+00 (zone 50) | zones 28..34: max rel 6.041e-15 (zone 33)
+NKCHECK eps x0.01 (max|eps v| 1.0e-07): vs J_b w: max 9.988e-01 median 1.721e-06 rows>1e-4 61 >1e-2 39 | vs the eps run: |Jv - Jv(eps)|/|Jv(eps)| (2-norm) 1.156e-09, worst row (rel to rowscale) 1.662e+00
+NKCHECK eps x0.1 (max|eps v| 1.0e-06): vs J_b w: max 9.999e-01 median 1.722e-06 rows>1e-4 64 >1e-2 45 | vs the eps run: |Jv - Jv(eps)|/|Jv(eps)| (2-norm) 3.638e-10, worst row (rel to rowscale) 1.659e+00
+NKCHECK eps x10 (max|eps v| 1.0e-04): vs J_b w: max 2.054e+00 median 1.768e-06 rows>1e-4 70 >1e-2 52 | vs the eps run: |Jv - Jv(eps)|/|Jv(eps)| (2-norm) 3.044e-08, worst row (rel to rowscale) 1.967e+00
+NKCHECK eps x100 (max|eps v| 1.0e-03): vs J_b w: max 2.280e+00 median 1.857e-06 rows>1e-4 83 >1e-2 58 | vs the eps run: |Jv - Jv(eps)|/|Jv(eps)| (2-norm) 3.074e-06, worst row (rel to rowscale) 2.272e+00
+NKCHECK row probe: finite-difference rows against the band rows, one unit vector per active column (935 products)
+NKCHECK row probe: row 10 of zone 50
+NKCHECK AD residual vs Float64 residual: max |diff| / max |R| = 2.538e-22
