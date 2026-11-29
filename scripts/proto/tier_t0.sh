@@ -44,14 +44,14 @@ tier_t0() {
     kv $D/regress.kv t0.regress.failed $([ $rc -ne 0 ] || [ $nf -ne 0 ] && echo 1 || echo 0); kv $D/regress.kv t0.regress.fail_lines $nf
   else kv $D/regress.kv t0.regress.skipped 1; fi
   # ---- noh_test.jl needs TitanFortran with TITAN_NOLIB=1 (state in Julia arrays); SKIP if it cannot initialise
-  ( cd $D/sandbox/julia && TITAN_NOLIB=1 timeout ${GATE_NOH_TIMEOUT:-1800} numactl --physcpubind=$cores --localalloc julia -t $GATE_THREADS --project=$JLENV noh_test.jl ${GATE_NOH_N:-100} > $D/noh_test.out 2>&1 < /dev/null ); local rn=$?
+  ( cd $D/sandbox/julia && TITAN_NOLIB=1 timeout ${GATE_NOH_TIMEOUT:-1800} numactl --physcpubind=$cores --localalloc julia -t $GATE_THREADS --project=$JLENV noh_test.jl ${GATE_NOH_N:-50} > $D/noh_test.out 2>&1 < /dev/null ); local rn=$?
   if [ $rn -eq 124 ]; then
-    echo "SKIP noh_test: no result within ${GATE_NOH_TIMEOUT:-1800} s (timeout; the box is loaded or n is too large: GATE_NOH_N, GATE_NOH_TIMEOUT); it initialised and was stepping" >> $D/notes.txt; kv $D/noh.kv t0.noh.skipped 1
+    echo "SKIP noh_test: no result within ${GATE_NOH_TIMEOUT:-1800} s (timeout; the box is loaded or n is too large: GATE_NOH_N, GATE_NOH_TIMEOUT); it initialised and was stepping (n = 50 takes 5-6 min at load ~25; the cost is the step count, 33k at n = 50)" >> $D/notes.txt; kv $D/noh.kv t0.noh.skipped 1
   elif [ $rn -ne 0 ] && grep -qE "libtitan|TitanFortran|dlopen|could not load|not loadable|Fortran" $D/noh_test.out && ! grep -q "^Noh n=" $D/noh_test.out; then
     echo "SKIP noh_test: cannot initialise ($(grep -m1 -E 'ERROR|Error' $D/noh_test.out | cut -c1-200))" >> $D/notes.txt; kv $D/noh.kv t0.noh.skipped 1
   elif [ $rn -ne 0 ]; then kv $D/noh.kv t0.noh.failed 1; kv $D/noh.kv t0.noh.exit $rn
   else   # the printed shock-radius ratio and plateau medians against the exact solution
-    kv $D/noh.kv t0.noh.failed 0; kv $D/noh.kv t0.noh.exit 0
+    kv $D/noh.kv t0.noh.failed $(grep -c '^FAIL' $D/noh_test.out); kv $D/noh.kv t0.noh.exit 0      # noh_test.jl prints PASS/FAIL lines against the exact solution (bands in its header)
     sed -nE 's/^shock radius .*ratio ([0-9.]+)$/t0.noh.shock_ratio \1/p' $D/noh_test.out >> $D/noh.kv
     sed -nE 's/^plateau .*T\/T_RH median ([0-9.]+) min [0-9.]+ max [0-9.]+; .*rho\/\(64.0\) median ([0-9.]+).*/t0.noh.T_over_TRH \1\nt0.noh.rho_over_64rho0 \2/p' $D/noh_test.out >> $D/noh.kv
   fi
