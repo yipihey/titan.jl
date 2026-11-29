@@ -102,6 +102,10 @@ NK_KNOWN = {
     "F_g3": "MG flux-row closure AD/FD (2.3e-2 z62 at S6_auto1): C25",
     "F_g4": "MG flux-row closure AD/FD (1.5e-3 z40 at S6_auto1): C25",
 }
+# known-open only in the MGROUPS check (label nkm_5), with the reason:
+NK_KNOWN_MG = {
+    "w": "MG: total-row Eddington factor f differs in value between mg_eddfac! (Float64) and mg_eddfac_dual! (Dual) by ~1e-4; TDC's sup cancels, so the w row shows it (docs/POPIII_PROTO.md Stage 6; C25)",
+}
 def nkrows(d, lab):
     # preferred: gate_eq = max over rows of (min over the NKCHECK eps scan) of |AD-FD|/scale ("mineps" lines, popiii-proto after 13adea7);
     # fallback for older trees: the worst row at eps x1 ("all eq" lines)
@@ -125,7 +129,9 @@ if "1" in GATES:
         add(1, nm, "%.3e" % v if v is not None else "no result", "%.3e (+15%%)" % ref, None if v is None else v <= NK_SLACK * ref)
         rws = nkrows(T, lab)
         if rws:
-            def excused(e, flat): return e in NK_KNOWN and not (e in NK_KINKONLY and flat)
+            def excused(e, flat):
+                if lab == "nkm_5" and e in NK_KNOWN_MG: return True
+                return e in NK_KNOWN and not (e in NK_KINKONLY and flat)
             bad = [(e, x, z) for (e, x, z, fl) in rws if x > NK_ROWMAX and not excused(e, fl)]
             known = [(e, x, z) for (e, x, z, fl) in rws if x > NK_ROWMAX and excused(e, fl)]
             worst = max(rws, key=lambda q: q[1])[:3]
