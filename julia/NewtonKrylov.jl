@@ -894,6 +894,13 @@ function check!(S::Sys)
                     count(>(1e-4), rr), count(>(1e-2), rr), norm(ya .- yf) / max(norm(yf), 1e-300))
             ef == 1.0 && (worst1 = sortperm(rr; rev = true)[1:6])
             ef == 1.0 || @printf("NKCHECK AD vs FD (eps x%g): the worst rows of the eps x1 list: %s\n", ef, join((@sprintf("%s z%d %.2e", (i = (r - 1) % ne + 1; i <= length(nm) ? nm[i] : string(i)), k0 + (r - 1) ÷ ne - a + 1, rr[r]) for r in worst1), "; "))
+            if ef == 1.0                                 # per equation over ALL zones (gate 1 checks every equation's worst row, not only the 2-norm)
+                for i in 1:ne
+                    ri = [(kb - 1) * ne + i for kb in 1:nb]; kall = argmax([rr[r] for r in ri])
+                    nmi = i <= length(nm) ? nm[i] : (TX.TDC_ON[] && i == ne) ? "w" : (i - 9) % 2 == 1 ? "E_g$((i - 9 + 1) ÷ 2)" : "F_g$((i - 9) ÷ 2)"
+                    @printf("NKCHECK AD vs FD all eq %-6s: worst row %.3e (zone %d; J v AD %+.5e FD %+.5e)\n", nmi, rr[ri[kall]], k0 + kall - 1 - a + 1, ya[ri[kall]], yf[ri[kall]])
+                end
+            end
             if ef == 1.0                                 # the same outside the front zones NKZX (default 36:46: photosphere, H₂ and ionisation fronts, where the state is not smooth)
                 zx1, zx2 = parse.(Int, split(get(ENV, "NKZX", "36:46"), ":"))
                 out = [ok[r] && !(zx1 <= k0 + (r - 1) ÷ ne - a + 1 <= zx2) for r in 1:S.n]

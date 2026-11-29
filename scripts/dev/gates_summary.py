@@ -88,6 +88,17 @@ def same(lab):
     ok = a == b and sa == sb
     return ok, "%d step lines, tstate %d B %s" % (len(a), len(sa), "identical" if ok else ("STEPS DIFFER" if a != b else "TSTATE DIFFERS"))
 
+
+# Gate 1, per equation: every equation's worst AD-vs-FD row (all zones) must be <= NK_ROWMAX, except the known-open entries below
+# (equation name -> reason). The 2-norm alone hid row-level defects (F_r(101) 0.73, MG F_g1/F_g2 zone 55 at S16_tdc; C24, 28 Nov).
+NK_ROWMAX = 1e-3
+NK_KNOWN = {
+    "w":   "TDC w rows at the Fischer-Burmeister kink (w far below the FD step): verified by derivation, not testable by FD (M3b.3)",
+    "F_r": "outer-boundary closure F_r(101), lagged-closure path (ltran=1 without VEFIMP): Tom 28 Nov: path to be deleted (C25)",
+}
+def nkrows(d, lab):
+    t = txt(d, lab) or ""
+    return [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
 rows = []
 def add(g, name, value, ref, ok): rows.append((g, name, value, ref, ok))
 
@@ -95,6 +106,16 @@ if "1" in GATES:
     for nm, lab, ref in (("NKCHECK grey zie1 S6_auto1", "nkg_5", NK_GREY), ("NKCHECK MGROUPS=4 zie1 S6_auto1", "nkm_5", NK_MG)):
         v = nk2norm(T, lab)
         add(1, nm, "%.3e" % v if v is not None else "no result", "%.3e (+15%%)" % ref, None if v is None else v <= NK_SLACK * ref)
+        rws = nkrows(T, lab)
+        if rws:
+            bad = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e not in NK_KNOWN]
+            known = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e in NK_KNOWN]
+            worst = max(rws, key=lambda q: q[1])
+            add(1, nm + ", per equation", "worst %s %.1e z%d; %d eq > %.0e%s" % (worst[0], worst[1], worst[2], len(bad), NK_ROWMAX,
+                (" (known-open: " + ", ".join("%s %.1e z%d" % k for k in known) + ")") if known else ""),
+                "all eq <= %.0e" % NK_ROWMAX, not bad)
+        else:
+            add(1, nm + ", per equation", "no per-equation lines (tree older than the all-eq print)", "all eq <= %.0e" % NK_ROWMAX, None)
 if "2" in GATES:
     ok, msg = same("ic_40"); add(2, "bit-identity IC 40 steps, MGROUPS off", msg, "ref commit", ok)
 if "3" in GATES:
