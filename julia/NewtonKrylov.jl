@@ -882,7 +882,7 @@ function check!(S::Sys)
                     join((@sprintf("%s z%d %.2e", (i = (r - 1) % ne + 1; i <= length(nm) ? nm[i] : string(i)), k0 + (r - 1) ÷ ne - a + 1, d12[r]) for r in wr_), "; "))
         end
         worst1 = Int[]
-        EFS_ = (1.0, 0.1, 10.0, 100.0, 1e-2, 1e-3, 1e-4); RRS_ = Vector{Vector{Float64}}()      # (gate 1: every row's mismatch at every ε)
+        EFS_ = (1.0, 0.1, 10.0, 20.0, 30.0, 50.0, 100.0, 1e-2, 1e-3, 1e-4); RRS_ = Vector{Vector{Float64}}()      # (gate 1: every row's mismatch at every ε)
         for ef in EFS_      # (the FD at ε, ε/10, 10ε, … ε/1e4: the truncation and round-off of the difference itself; a kink of the residual at the iterate does not go away)
             yf = ef == 1.0 ? y : (yy = zeros(S.n); fdjv!(yy, S, v, ε * ef); yy)
             rr = [ok[r] ? abs(ya[r] - yf[r]) / sa[r] : 0.0 for r in 1:S.n]
