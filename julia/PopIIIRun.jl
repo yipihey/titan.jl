@@ -1484,8 +1484,17 @@ if HOTON
         end
         exp(lT), abs(f) / abs(e)
     end
-    "Stage 7 (species mixing): does the converged TDC state of this step have w > 0 anywhere (then `mixtail!` acts)? WTN is the converged w (checkpointed in aux.tdc)."
-    tdc_mixing_on() = TX.TDC_ON[] && TX.TDCP[].α_D != 0 && mat isa PM.NetGas && PM.HDCHEM[] && any(>(0), view(TX.WTN[], a:b+1))
+    "Stage 7 (species mixing): does `mixtail!` change anything this step? Exactly when some interface with the converged w > 0 (WTN, checkpointed in aux.tdc) has different tail values on its two sides: with equal values the flux F = c (x_k − x_{k−1}) is exactly 0 and the solve returns δ = 0, so then nothing is evaluated (no step_diag residual: a state without convection, or with a uniform tail, stays bit-identical)."
+    function tdc_mixing_on()
+        (TX.TDC_ON[] && TX.TDCP[].α_D != 0 && mat isa PM.NetGas && PM.HDCHEM[]) || return false
+        nf = length(mat.net.free); w = TX.WTN[]
+        for k in a+1:b
+            w[k] > 0 || continue
+            xa = mat.x[k-1]; xb = mat.x[k]
+            for i in nf+1:min(length(xa), length(xb)); xa[i] != xb[i] && return true; end
+        end
+        false
+    end
     """
     Stage 7: the species of the network that the hydro Newton does not carry — the HD tail (x_D⁺, x_HD) of every zone, advanced by the operator-split `chem!` — are mixed with the
     converged turbulent diffusion coefficient D = α_D ℓ w of the step (`sd`, `TX.step_diag`), as `SM.mix!` mixes the stellar composition: ∂x/∂t = ∂_m[(4πr²ρ)² D ∂_m x], one implicit
