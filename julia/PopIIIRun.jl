@@ -494,6 +494,7 @@ function checkpoint(name, k; jinc = 0)
     ax = (; k, jnext = Int(TF.getscalar(:jstep)) + jinc, mat = matstate(), POPS0 = copy(POPS0[]),
         NALICALL = NALICALL[], NIMP = NIMP[], LLINE = LLINE[], nextln = nextln[], SNAPNEXT = SNAPNEXT[], SNAPS,
         trb = (; STATS = copy(Trbdf2.STATS), BE_LEFT = Trbdf2.BE_LEFT[]),
+        h2last = deepcopy(H2Lines.LAST[]),      # the last line-transfer call (docs §45.3): read by the next step's line models before the next transfer call
         # solver / controller / held-input state that is not in the TITAN COMMON (without it the first steps after a restart differ: no FSAL error estimate,
         # no PI history, no mesh feature tracking, a restarting table-to-network ramp)
         ctl = (; HNEXT = Trbdf2.HNEXT[], ERRPREV = Trbdf2.ERRPREV[], HEUR = Trbdf2.HEUR[], LASTACC = Trbdf2.LASTACC[], DSAL = deepcopy(Trbdf2.DSAL[]),
@@ -567,6 +568,7 @@ function restart!(name; allow = ())
     LLINE[] = aux.LLINE; nextln[] = aux.nextln; SNAPNEXT[] = aux.SNAPNEXT
     SNAPS === nothing || aux.SNAPS === nothing || (empty!(SNAPS); append!(SNAPS, aux.SNAPS))
     empty!(Trbdf2.STATS); merge!(Trbdf2.STATS, aux.trb.STATS); Trbdf2.BE_LEFT[] = aux.trb.BE_LEFT
+    hasproperty(aux, :h2last) && (H2Lines.LAST[] = deepcopy(aux.h2last))
     if hasproperty(aux, :ctl)
         c_ = aux.ctl; Trbdf2.HNEXT[] = c_.HNEXT; Trbdf2.ERRPREV[] = c_.ERRPREV; Trbdf2.HEUR[] = c_.HEUR; Trbdf2.LASTACC[] = c_.LASTACC; Trbdf2.DSAL[] = deepcopy(c_.DSAL)
         empty!(Trbdf2.ESTATS); merge!(Trbdf2.ESTATS, c_.ESTATS); empty!(Trbdf2.LIMHIST); merge!(Trbdf2.LIMHIST, c_.LIMHIST)
