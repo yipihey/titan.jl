@@ -888,6 +888,23 @@ function check!(S::Sys)
             rr = [ok[r] ? abs(ya[r] - yf[r]) / sa[r] : 0.0 for r in 1:S.n]
             @printf("NKCHECK AD J v vs FD (eps x%g): per row |J v(AD) - J v(FD)| / row scale: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d | 2-norm rel %.3e\n", ef, maximum(rr), median(rr[ok]),
                     count(>(1e-4), rr), count(>(1e-2), rr), norm(ya .- yf) / max(norm(yf), 1e-300))
+            if get(ENV, "NKEQEPS", "0") == "1" || haskey(ENV, "NKROW")      # (diagnostic, env-gated; C24) the per-equation worst row and the NKROW rows at EVERY ε factor: an FD-limited error scales with ε, an AD defect does not
+                if get(ENV, "NKEQEPS", "0") == "1" && ef != 1.0
+                    for i in 1:ne
+                        ri = [(kb - 1) * ne + i for kb in 1:nb]; kall = argmax([rr[r] for r in ri])
+                        nmi = i <= length(nm) ? nm[i] : (TX.TDC_ON[] && i == ne) ? "w" : (i - 9) % 2 == 1 ? "E_g$((i - 9 + 1) ÷ 2)" : "F_g$((i - 9) ÷ 2)"
+                        @printf("NKCHECK eps x%g eq %-6s: worst row %.3e (zone %d; J v AD %+.5e FD %+.5e; row scale %.3e)\n", ef, nmi, rr[ri[kall]], k0 + kall - 1 - a + 1, ya[ri[kall]], yf[ri[kall]], sa[ri[kall]])
+                    end
+                end
+                if haskey(ENV, "NKROW")                                  # NKROW=eq,zone[;eq,zone...] (eq a name of the nine grey equations or its number)
+                    for spec in split(ENV["NKROW"], ";")
+                        f = split(spec, ","); ie = something(findfirst(==(f[1]), nm), tryparse(Int, f[1]), 0); zs = parse(Int, f[2]); kbs = zs + a - k0
+                        (1 <= ie <= ne && 1 <= kbs <= nb) || continue
+                        r = (kbs - 1) * ne + ie
+                        @printf("NKCHECK eps x%g row %s zone %d: AD %+.6e  FD %+.6e  rowscale %.3e  rel %.3e\n", ef, f[1], zs, ya[r], yf[r], sa[r], rr[r])
+                    end
+                end
+            end
             ef == 1.0 && (worst1 = sortperm(rr; rev = true)[1:6])
             ef == 1.0 || @printf("NKCHECK AD vs FD (eps x%g): the worst rows of the eps x1 list: %s\n", ef, join((@sprintf("%s z%d %.2e", (i = (r - 1) % ne + 1; i <= length(nm) ? nm[i] : string(i)), k0 + (r - 1) ÷ ne - a + 1, rr[r]) for r in worst1), "; "))
             if ef == 1.0                                 # the same outside the front zones NKZX (default 36:46: photosphere, H₂ and ionisation fronts, where the state is not smooth)
