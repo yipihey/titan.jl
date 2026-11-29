@@ -7,9 +7,11 @@ Evaluates the five default merge gates of docs/POPIII_PROTO_GATE.md from the run
   4 ETOTMON ledger |sum imb|/sum thr over the same 50-step windows: must not exceed the reference commit's (+5 % noise margin)
   5 MG window zie3 fp3a1 40 steps: all 40 accepted, median dt >= 0.8 * 9e3 s (063452c: all accepted, ~9e3 s)
 Exit status 1 if any row FAILs. The step-line filter and the tstate comparison are those of prod_env/cmp.sh; the ledger is ledger.py of scripts/proto (proto-gate)."""
+import hashlib
 import sys, os, re, csv, gzip, statistics as S
 
 T, R, GATES = sys.argv[1], sys.argv[2], set(sys.argv[3].split(","))
+GREY_REF_S8_MD5 = "9669007472853bdc54757d1dc57780c3"   # trgrow d9a8d4a grey re-baseline (zie3 S8 restart, 50 steps, decompressed tstate)
 NK_GREY, NK_MG, NK_SLACK = 3.03e-10, 4.11e-7, 1.15   # references of popiii-proto 5bf25fe (ruiz 55737bc gate); TDC w rows near w=0 dominate the 2-norm
 MG_DT_REF, MG_DT_SLACK = 9e3, 0.8
 STEPRE = re.compile(r"^ +[0-9]+ +[0-9.]+ +[0-9.e+]+ |^DTERR|^ *divergence")
@@ -86,6 +88,24 @@ def same(lab):
     ok = a == b and sa == sb
     return ok, "%d step lines, tstate %d B %s" % (len(a), len(sa), "identical" if ok else ("STEPS DIFFER" if a != b else "TSTATE DIFFERS"))
 
+
+# Gate 1, per equation: max over the equation's rows of (min over the eps scan) of the AD-vs-FD mismatch must be <= NK_ROWMAX, except the known-open entries below
+# (equation name -> reason). The 2-norm alone hid row-level defects (F_r(101) 0.73, MG F_g1/F_g2 zone 55 at S16_tdc; C24, 28 Nov).
+NK_ROWMAX = 1e-3
+NK_KNOWN = {
+    "w":   "TDC w rows at the Fischer-Burmeister kink (w far below the FD step): verified by derivation, not testable by FD (M3b.3)",
+    "F_r": "outer-boundary closure F_r(101), lagged-closure path (ltran=1 without VEFIMP): Tom 28 Nov: path to be deleted (C25)",
+    "F_g1": "MG flux-row closure AD/FD (2.1e-2 z101 at S6_auto1, 13adea7; C24 zone-55 family): MG closure consistency, C25",
+    "F_g2": "MG flux-row closure AD/FD (3.5e-3 z93 at S6_auto1): C25",
+    "F_g3": "MG flux-row closure AD/FD (2.3e-2 z62 at S6_auto1): C25",
+    "F_g4": "MG flux-row closure AD/FD (1.5e-3 z40 at S6_auto1): C25",
+}
+def nkrows(d, lab):
+    # preferred: gate_eq = max over rows of (min over the NKCHECK eps scan) of |AD-FD|/scale ("mineps" lines, popiii-proto after 13adea7);
+    # fallback for older trees: the worst row at eps x1 ("all eq" lines)
+    t = txt(d, lab) or ""
+    r = [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD mineps eq (\S+)\s*: gate (\S+) \(zone (\d+)", t)]
+    return r if r else [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
 rows = []
 def add(g, name, value, ref, ok): rows.append((g, name, value, ref, ok))
 
@@ -93,6 +113,16 @@ if "1" in GATES:
     for nm, lab, ref in (("NKCHECK grey zie1 S6_auto1", "nkg_5", NK_GREY), ("NKCHECK MGROUPS=4 zie1 S6_auto1", "nkm_5", NK_MG)):
         v = nk2norm(T, lab)
         add(1, nm, "%.3e" % v if v is not None else "no result", "%.3e (+15%%)" % ref, None if v is None else v <= NK_SLACK * ref)
+        rws = nkrows(T, lab)
+        if rws:
+            bad = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e not in NK_KNOWN]
+            known = [(e, x, z) for (e, x, z) in rws if x > NK_ROWMAX and e in NK_KNOWN]
+            worst = max(rws, key=lambda q: q[1])
+            add(1, nm + ", per equation", "worst %s %.1e z%d; %d eq > %.0e%s" % (worst[0], worst[1], worst[2], len(bad), NK_ROWMAX,
+                (" (known-open: " + ", ".join("%s %.1e z%d" % k for k in known) + ")") if known else ""),
+                "all eq <= %.0e" % NK_ROWMAX, not bad)
+        else:
+            add(1, nm + ", per equation", "no per-equation lines (tree older than the all-eq print)", "all eq <= %.0e" % NK_ROWMAX, None)
 if "2" in GATES:
     ok, msg = same("ic_40"); add(2, "bit-identity IC 40 steps, MGROUPS off", msg, "ref commit", ok)
 if "3" in GATES:
@@ -100,6 +130,13 @@ if "3" in GATES:
         n = ended(T, lab); ok, msg = same(lab)
         done = exit_ok(T, lab) and n is not None and n >= 50
         add(3, nm, "%s; %s" % ("%d steps" % n if n is not None else "no result", msg), "50 steps, = ref", None if n is None else (done and ok is not False))
+    # fixed grey reference (re-baseline of trgrow d9a8d4a: grey F_r rows measured by their own column): md5 of the decompressed tstate of
+    # the zie3 S8 50-step restart, from runs/t_mgc22/grey_ref_s8_50.tstate.md5. Only meaningful for the grey default configuration (--mode proto);
+    # a deliberate grey physics change re-baselines it (update GREY_REF_S8_MD5 and record the commit here).
+    sa = tstate(T, "s8_50")
+    if sa is not None:
+        h = hashlib.md5(sa).hexdigest()
+        add(3, "zie3 S8 50 steps vs fixed grey reference", h[:12], GREY_REF_S8_MD5[:12] + " (d9a8d4a)", h == GREY_REF_S8_MD5)
 if "4" in GATES:
     for nm, lab in (("ETOTMON zie1 S16 window", "s16_50"), ("ETOTMON zie3 S8 window", "s8_50")):
         v, r = ledger(T, lab), (ledger(R, lab) if R != "-" else None)

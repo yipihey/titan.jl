@@ -83,3 +83,11 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
 **Not in the default suite** (inert unless switched on; the code stays): SWDIAG, EIGDIAG, the DTERRDIAG group extension, the h2diag tables, photoheat_check.jl.
 
 **Speed:** run the suite with `TITAN_PKG=1` against one image built per gated commit. Time to first step falls from about 400 s to about 95 s per run (measured on the production restarts by the MG session).
+
+## Known open states (29 Nov 2026)
+
+- **zie1 c5_dA, step k = 23425, MGROUPS=4** (checkpoint `cklib/zie1/ck/m2c_c5_dA_j23424`): Newton fails at every Δt.
+  - Cause: the tied-flux unknown's scaling depends on Δt (POPIII_MULTIGROUP.md §42).
+  - Tom's decision (29 Nov): reformulate the tied-flux unknown so it is Δt-independent (mass flux in place of m, §42.4). This is not to be solved by a trust-region policy. It comes after C25.
+  - Until then this state is carried as known-open: a failure there is not a gate FAIL.
+- **Fixed grey reference:** gate 3 compares the md5 of the decompressed tstate after the zie3 S8 50-step restart with 9669007472853bdc54757d1dc57780c3. That is the trgrow d9a8d4a re-baseline, confirmed by the multigroup session. Files are in `scripts/dev/refs/`.
