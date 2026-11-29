@@ -887,9 +887,11 @@ function check!(S::Sys)
                     join((@sprintf("%s z%d %.2e", (i = (r - 1) % ne + 1; i <= length(nm) ? nm[i] : string(i)), k0 + (r - 1) ÷ ne - a + 1, d12[r]) for r in wr_), "; "))
         end
         worst1 = Int[]
-        for ef in (1.0, 0.1, 10.0, 100.0, 1e-2, 1e-3, 1e-4)      # (the FD at ε, ε/10, 10ε, … ε/1e4: the truncation and round-off of the difference itself; a kink of the residual at the iterate does not go away)
+        EFS_ = (1.0, 0.1, 10.0, 100.0, 1e-2, 1e-3, 1e-4); RRS_ = Vector{Vector{Float64}}()      # (gate 1: every row's mismatch at every ε)
+        for ef in EFS_      # (the FD at ε, ε/10, 10ε, … ε/1e4: the truncation and round-off of the difference itself; a kink of the residual at the iterate does not go away)
             yf = ef == 1.0 ? y : (yy = zeros(S.n); fdjv!(yy, S, v, ε * ef); yy)
             rr = [ok[r] ? abs(ya[r] - yf[r]) / sa[r] : 0.0 for r in 1:S.n]
+            push!(RRS_, rr)
             @printf("NKCHECK AD J v vs FD (eps x%g): per row |J v(AD) - J v(FD)| / row scale: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d | 2-norm rel %.3e\n", ef, maximum(rr), median(rr[ok]),
                     count(>(1e-4), rr), count(>(1e-2), rr), norm(ya .- yf) / max(norm(yf), 1e-300))
             ef == 1.0 && (worst1 = sortperm(rr; rev = true)[1:6])
@@ -927,6 +929,16 @@ function check!(S::Sys)
                 ri = [(kb - 1) * ne + i for kb in 1:nb]; kall = argmax([rr[r] for r in ri]); zn(kb) = k0 + kb - 1 - a + 1
                 nmi = i <= length(nm) ? nm[i] : (TX.TDC_ON[] && i == ne) ? "w" : (i - 9) % 2 == 1 ? "E_g$((i - 9 + 1) ÷ 2)" : "F_g$((i - 9) ÷ 2)"
                 @printf("NKCHECK AD vs FD eq %-6s: worst row %.3e (zone %d; J v AD %+.5e FD %+.5e; row scale %.3e)\n", nmi, rr[ri[kall]], zn(kall), ya[ri[kall]], yf[ri[kall]], sa[ri[kall]])
+            end
+        end
+        # gate 1 (per equation): g_row = min over ε of the row's AD-vs-FD mismatch, gate = max over the equation's rows of g_row (a row that is
+        # bad at EVERY ε is a defect; a row limited by the FD step drops at some ε). Printed with the argmax row, its best ε and its whole ε profile.
+        let G_ = [minimum(RRS_[e][r] for e in eachindex(RRS_)) for r in 1:S.n]
+            for i in 1:ne
+                ri = [(kb - 1) * ne + i for kb in 1:nb]; kr = ri[argmax([G_[r] for r in ri])]; eb = argmin([RRS_[e][kr] for e in eachindex(RRS_)])
+                nmi = i <= length(nm) ? nm[i] : (TX.TDC_ON[] && i == ne) ? "w" : (i - 9) % 2 == 1 ? "E_g$((i - 9 + 1) ÷ 2)" : "F_g$((i - 9) ÷ 2)"
+                @printf("NKCHECK AD vs FD mineps eq %-6s: gate %.3e (zone %d; best eps x%g; profile %s)\n", nmi, G_[kr], k0 + (kr - 1) ÷ ne - a + 1, EFS_[eb],
+                        join((@sprintf("x%g:%.1e", EFS_[e], RRS_[e][kr]) for e in eachindex(RRS_)), " "))
             end
         end
     end

@@ -89,7 +89,7 @@ def same(lab):
     return ok, "%d step lines, tstate %d B %s" % (len(a), len(sa), "identical" if ok else ("STEPS DIFFER" if a != b else "TSTATE DIFFERS"))
 
 
-# Gate 1, per equation: every equation's worst AD-vs-FD row (all zones) must be <= NK_ROWMAX, except the known-open entries below
+# Gate 1, per equation: max over the equation's rows of (min over the eps scan) of the AD-vs-FD mismatch must be <= NK_ROWMAX, except the known-open entries below
 # (equation name -> reason). The 2-norm alone hid row-level defects (F_r(101) 0.73, MG F_g1/F_g2 zone 55 at S16_tdc; C24, 28 Nov).
 NK_ROWMAX = 1e-3
 NK_KNOWN = {
@@ -101,8 +101,11 @@ NK_KNOWN = {
     "F_g4": "MG flux-row closure AD/FD (1.5e-3 z40 at S6_auto1): C25",
 }
 def nkrows(d, lab):
+    # preferred: gate_eq = max over rows of (min over the NKCHECK eps scan) of |AD-FD|/scale ("mineps" lines, popiii-proto after 13adea7);
+    # fallback for older trees: the worst row at eps x1 ("all eq" lines)
     t = txt(d, lab) or ""
-    return [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
+    r = [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD mineps eq (\S+)\s*: gate (\S+) \(zone (\d+)", t)]
+    return r if r else [(m.group(1), float(m.group(2)), int(m.group(3))) for m in re.finditer(r"NKCHECK AD vs FD all eq (\S+)\s*: worst row (\S+) \(zone (\d+)", t)]
 rows = []
 def add(g, name, value, ref, ok): rows.append((g, name, value, ref, ok))
 
