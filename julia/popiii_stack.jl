@@ -33,7 +33,7 @@ const POPIII_STACK = [
     "SLIMP" => "2",
     # radiation
     "MGSTART" => "criterion",   # grey -> MG start (docs/POPIII_MULTIGROUP.md §43): MG from a grey state only where every group is optically thick (dtau >= 1) in zones 1..10; else refused
-    "SLABFLUX" => "1", "SLABTIE" => "1", "VEFIMP" => "1", "EDDGMU0" => "1", "EDDSCAT" => "1", "SUBZONE" => "0", "FLUXTIE" => "0.1,1", "ERTAUMIN" => "3000",
+    "SLABFLUX" => "1", "SLABTIE" => "1", "EDDGMU0" => "1", "EDDSCAT" => "1", "SUBZONE" => "0", "FLUXTIE" => "0.1,1", "ERTAUMIN" => "3000",
     # energy
     "EXCAP" => "1e8", "ETOTMON" => "1",   # one energy variable (internal energy, compatible rows, unconditional); ETOTMON only monitors the total
     # hydro

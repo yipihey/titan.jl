@@ -113,7 +113,7 @@ function sd_clo()
     end
     println("SDCLO jstep ", Int(g(:jstep)), " thet ", g(:thet), " dt ", g(:dtime), " it ", Int(g(:iter)), " dmax ", g(:dmax), String(take!(io)))
 end
-# The filter solves of the estimate use the exact Krylov J v where NKRYLOV runs the Newton (the band J_b misses the nonlocal F_r flux-tie coupling, VEFIMP: h of the formal solution at the iterate; it left an h-independent F_r estimate, t_mf02 step 369).
+# The filter solves of the estimate use the exact Krylov J v where NKRYLOV runs the Newton (the band J_b misses the nonlocal F_r flux-tie coupling, the closure: h of the formal solution at the iterate; it left an h-independent F_r estimate, t_mf02 step 369).
 const SD_FLAGS = Ref{Any}(nothing)          # (popiii_m2c) k -> String: regime flags of zone k (table/network, coupled)
 const SDACC = Dict{Tuple{Symbol,Int,Int},Float64}(); const SDTAG = Ref(:e0)
 function nwtrace_it()

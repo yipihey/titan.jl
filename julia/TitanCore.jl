@@ -295,7 +295,7 @@ function update!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[]())
     _ghost_and_derived!(:update, eos!, opac!)
 end
 
-"Eddington-factor routine called by peq (always) and update (ltran = 0). [Fortran until ported]"
+"Eddington-factor routine called by peq and by every update. [Fortran until ported]"
 const EDDFAC = Ref{Function}(() -> TD.fcall(:eddfac_))
 
 
@@ -395,14 +395,13 @@ function _ghost_and_derived!(mode::Symbol, eos!, opac!)
             dplf[k] = 4.0 * plfn[k]
         end
         @inbounds for k in a:b+1; avchin[k] = 2.0 / (1.0 / chifn[k-1] + 1.0 / chifn[k]); end
-        if mode !== :update || gi(:ltran) == 0 || TD.VEF_ITER[]
-            if mode === :update && !isempty(NWFREEZE[])          # (NWFREEZE, diagnostic, default off) the named closure quantities keep the values they had before this update
-                sv_ = nw_freeze_save()
-                EDDFAC[]()
-                nw_freeze_restore(sv_)
-            else
-                EDDFAC[]()     # (VEF_ITER: f, g of the Newton iterate, TitanDriver.VEF_ITER)
-            end
+        # The closure is recomputed from the iterate in every update (f, g, h of the Newton iterate; no lagged closure, docs §45.1)
+        if mode === :update && !isempty(NWFREEZE[])          # (NWFREEZE, diagnostic, default off) the named closure quantities keep the values they had before this update
+            sv_ = nw_freeze_save()
+            EDDFAC[]()
+            nw_freeze_restore(sv_)
+        else
+            EDDFAC[]()
         end
     end
     mode === :refresh && return nothing        # (peq!'s refresh of the end-of-step state: no time-centred quantities, drdt/dmdt/urel stay those of the last step for predict!)
@@ -614,7 +613,7 @@ const SW_RNI = TD.swreg_grp("ray_total<0_in"); const SW_RNO = TD.swreg_grp("ray_
 const SW_CFLO = TD.swreg_grp("cl_f<0_clamped"); const SW_CFHI = TD.swreg_grp("cl_f>1_clamped")
 const SW_CHFIN = TD.swreg_grp("cl_h_nonfinite"); const SW_CHCL = TD.swreg_grp("cl_h_clamped")
 const SW_CGLO = TD.swreg_grp("cl_g<0.5_clamped"); const SW_CGHI = TD.swreg_grp("cl_g>1_clamped")
-"SWDIAG: the sides of the f closure at zone k from the numerator and denominator of K/J (excess moments with VEF_BG), and the clamps to [0, 1]"
+"SWDIAG: the sides of the f closure at zone k from the numerator and denominator of K/J (excess moments), and the clamps to [0, 1]"
 @inline function _swf(k, num, den)
     r = ForwardDiff.value(num) / ForwardDiff.value(den)
     TD.swg(SW_CFLO, k, r < 0); TD.swg(SW_CFHI, k, r > 1)
@@ -707,7 +706,7 @@ cvmgm(a, b, c) = c >= 0.0 ? b : a
 """
 HPON[] (diagnostic, set by the MGROUPS group formal solutions; default false: nothing changes): eddfac! also stores at every interface k the
 outgoing half moment H⁺_k = ½∫₀¹ I μ dμ of the outward sweep (the light leaving the layers inside r_k, whatever lies outside) in HPLUS
-(excess over the background with VEF_BG; the tangent ray of r_k itself is not in the quadrature).
+(excess over the background; the tangent ray of r_k itself is not in the quadrature).
 """
 
 """
@@ -878,9 +877,9 @@ function eddfac!()
     rp, sl, sr, p, xang = vf(:rp), vf(:sl), vf(:sr), vf(:p), vf(:xang)
     ncor = gi(:ncor)
     for k in b:-1:a; source!(k); end
-    # VEF_BG (TitanDriver.VEF_BG): the formal solution of the excess I − I_b over the isotropic background I_b = ximr: source S − I_b,
+    # Background split: the formal solution of the excess I − I_b over the isotropic background I_b = ximr: source S − I_b,
     # nothing incoming; the positivity clamps act on the total, I_x ≥ −I_b
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? gf(:ximr) : 0.0; lo = bg ? -Ib : 0.0
+    bg = lrobc == 1; Ib = bg ? gf(:ximr) : 0.0; lo = bg ? -Ib : 0.0
     bg && (@inbounds for k in a:b; sf[k] -= Ib; end)
     function sweep2!()
         length(BZC) < length(sl) && resize!(BZC, length(sl)); cl = BZC
@@ -1073,7 +1072,7 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
             ((chi * ρ - csige * ne) * pl + csige * ne * E * cc / (4.0 * cpi)) / (chi * ρ)
         dtau[k] = chi * ρ * (rn[k+1] - rn[k])
     end
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0; lo = bg ? -Ib : 0.0
+    bg = lrobc == 1; Ib = bg ? ximr : 0.0; lo = bg ? -Ib : 0.0
     TD.SWON[] && fill!(SWMARK, false)
     bg && (@inbounds for k in a:b; sf[k] -= Ib; end)
     bezier_layers!(sl, sr, cl, sf, dtau, a, b)
@@ -1235,7 +1234,7 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
     rn, dn, ern, frn, ang = vf(:rn), vf(:dn), vf(:ern), vf(:frn), vf(:ang)
     ncor = gi(:ncor); lribc, lrobc = gi(:lribc), gi(:lrobc)
     cc, cpi = gf(:cc), gf(:cpi); xipl, ximr = gf(:xipl), gf(:ximr)
-    bg = TD.VEF_BG[] && lrobc == 1; Ib = bg ? ximr : 0.0
+    bg = lrobc == 1; Ib = bg ? ximr : 0.0
     tie = TD.FLUXTIE[][2] > 0; tiex = tie && bg && TD.TIEX[]; mu0 = EDDG_MU0[]
     lmax = 2 * (b - a + 1) + 1; nray = (ncor + 1) + 2 * (b + 1 - a); mgr = length(sf0)
     rp = zeros(lmax); p = zeros(nray)

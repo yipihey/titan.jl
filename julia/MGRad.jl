@@ -126,7 +126,7 @@ const MGRAMP = Ref(Tuple{Int,Int,Float64,Float64}[])
 mg_rampairs!(pairs) = (MGRAMP[] = pairs; nothing)
 """
 Every group's own Eddington factors from a formal solution with the group's
-χ_g, κ_E,g, emission and background (popiii_m2c `mg_eddfac!`, run after the grey one wherever TITAN calls it: every Newton update with VEFIMP):
+χ_g, κ_E,g, emission and background (popiii_m2c `mg_eddfac!`, run after the grey one wherever TITAN calls it: every Newton update):
 f_g per zone (MGFEDD), the tie's h_g (MGHEDD) and weights (MGTIEW, from the group's own optical depth), the outer g_g (MGGEDDR). The grey
 array fedd then holds Σ_g f_g E_g / Σ_g E_g (the radiation pressure of the total rows, MLT, …). Frozen in the Jacobian, as the grey factors.
 """
@@ -585,7 +585,7 @@ function mg_eddfac_dual!(M::MGWS{T}, c, P, W, a, b, rn, dn, tn, dvoln, cplz) whe
     end
     fw
 end
-"VEF_SPH outer-boundary energy density of a group (vef_esurf with the group's E, F, χ and background E_b,g)."
+"Outer-boundary energy density of a group (vef_esurf with the group's E, F, χ and background E_b,g)."
 @inline function mg_esurf(rn, en, chn, dn, fn, fedd, N, xmu, cc, Eb)
     rc = 0.5 * (rn[N] + rn[N+1]); Ex = en[N] - Eb
     # f_x = (f E − E_b/3)/(E − E_b), evaluated in units of σ = max(|E|, |E_b|) (a constant of the evaluation: the same function). In Duals the quotient rule divides by (E − E_b)², which underflows to 0
@@ -600,7 +600,7 @@ end
 The radiation rows with MGROUPS: the grey rows ie/iF become identities in the (redundant) correction of E_r, F_r (interior zones / interfaces and the outer boundary
 flux; E_r, F_r read as the sums of the groups in the whole residual, `mg_esum!`), and the group rows (energy per zone, momentum per interface, boundary and ghost rows as the grey ones).
 """
-function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie) where {T}
+function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, tie) where {T}
     ngrs, ngre, neqn, k0, nb = c.ngrs, c.ngre, c.neqn, c.k0, c.nb
     ie, iF = c.ix[6], c.ix[7]
     X(i, k) = x[(kb(k) - 1) * neqn + i]
@@ -670,13 +670,8 @@ function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie) wher
                      qFo[k] * (c.do_[k-1] * c.dvolo[k-1] + c.do_[k] * c.dvolo[k])) / (2cc^2 * dts) -
                     ((dmdt[k] + dmdt[k+1]) * frb[k] - (dmdt[k-1] + dmdt[k]) * frb[k-1]) / (2cc^2)
             drag = 0.5 * (d[k] * dvol[k] + d[k-1] * dvol[k-1]) * av[k] * fg[k] / cc
-            w = if !sph
-                inert + rmu[k] * (fedd[k] * eg[k] - fedd[k-1] * eg[k-1]) + 0.5 * rmu[k] * (fg[k] / cc^2) * (u[k+1] - u[k-1]) +
-                (0.25xmu / r[k]) * ((3fedd[k-1] - 1) * eg[k-1] * dvol[k-1] + (3fedd[k] - 1) * eg[k] * dvol[k]) + drag
-            else
-                qs = vefq(fedd, r, xmu, k)
-                inert + rmu[k] * (qs * fedd[k] * eg[k] - fedd[k-1] * eg[k-1] / qs) + 0.5 * rmu[k] * (fg[k] / cc^2) * (u[k+1] - u[k-1]) + drag
-            end
+            qs = vefq(fedd, r, xmu, k)
+            w = inert + rmu[k] * (qs * fedd[k] * eg[k] - fedd[k-1] * eg[k-1] / qs) + 0.5 * rmu[k] * (fg[k] / cc^2) * (u[k+1] - u[k-1]) + drag
             wt = tie ? TW[k] : 0.0
             TD.SWON[] && TD.sw(SW_MGTWT[g], k, wt > 0)
             if wt > 0
@@ -700,7 +695,7 @@ function mg_rows!(R, M::MGWS{T}, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie) wher
         R[iFg, kb(ngrs)] = X(iFg, ngrs)
         bcmb = MGBCMB_[g]; ximg = P.ximr * bcmb
         R[iFg, kb(ngre+1)] = P.cpi * (2gr + 1) * ximg + fn[ngre+1] -
-                             cc * gr * (sph ? mg_esurf(rn, en, M.chifn[g], dn, fn, fedd, ngre, xmu, cc, 4P.cpi * ximg / cc) : en[ngre])
+                             cc * gr * mg_esurf(rn, en, M.chifn[g], dn, fn, fedd, ngre, xmu, cc, 4P.cpi * ximg / cc)
         if TIEFRAME[]                                # the boundary condition holds for the lab-frame flux
             ub_ = W.un[ngre+1]
             R[iFg, kb(ngre+1)] = (R[iFg, kb(ngre+1)] - fn[ngre+1]) * (1 + 2gr * ub_ / cc) + fn[ngre+1] + (1 + fedd[ngre]) * ub_ * en[ngre]
