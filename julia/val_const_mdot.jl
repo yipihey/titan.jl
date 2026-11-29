@@ -619,7 +619,7 @@ function main()
         TF.setscalar!(:xmtot, ε); TF.setscalar!(:xmext, ε - m[b+2])
     end
 
-    # Fixed Eulerian RHD + Stage-2 TDC + ECOMPAT + VEFIMP + FLUXTIE + SLABFLUX (+ opt-in GR_CORR=1!)
+    # Fixed Eulerian RHD + Stage-2 TDC + ECOMPAT + VEF closure + FLUXTIE + SLABFLUX (+ opt-in GR_CORR=1!)
     TX.GR_CORR[] = get(ENV, "GR_CORR", "0") == "1"
     TX.REGULAR_CENTRE[] = true
     empty!(TX.XMINT[])
@@ -630,9 +630,6 @@ function main()
     TX.TIEFRAME[] = true
     TX.SLABFLUX[] = true
     TX.SLABTIE[] = true
-    TD.VEF_ITER[] = true
-    TD.VEF_SPH[] = true
-    TD.VEF_BG[] = true
     TD.FLUXTIE[] = (0.1, 1.0)
     TX.ALPHA_MLT[] = envf("ALPHAMLT", 1.5)
     TX.TDC_ON[] = true

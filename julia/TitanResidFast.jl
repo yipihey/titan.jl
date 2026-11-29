@@ -2015,28 +2015,17 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
         # ------------------------------------------------------------ RADIATION MOMENTUM
         qF = W.qF
         tie = TD.FLUXTIE[][2] > 0 && length(TD.TIEW) >= ngre + 1 && length(TD.HEDD) >= ngre + 1
-        sph = TD.VEF_SPH[]                   # Auer's sphericality-factor form of the static terms (TitanDriver.VEF_SPH)
         @inbounds for k in ngrs+1:ngre
             qFo = c.fro[k] * 2 / (c.do_[k] + c.do_[k-1])
-            if !sph
+            # static terms in Auer's sphericality-factor form (vefq)
+            qs = vefq(fedd, r, xmu, k)
             R[iF, kb(k)] =
                 SDFIN[] * (qF[k] * (dn[k-1] * dvoln[k-1] + dn[k] * dvoln[k]) -
                  qFo * (c.do_[k-1] * c.dvolo[k-1] + c.do_[k] * c.dvolo[k])) / (2cc^2 * dt) -
                 ((dmdt[k] + dmdt[k+1]) * frb[k] - (dmdt[k-1] + dmdt[k]) * frb[k-1]) / (2cc^2) +
-                rmu[k] * (fedd[k] * er[k] - fedd[k-1] * er[k-1]) +
+                rmu[k] * (qs * fedd[k] * er[k] - fedd[k-1] * er[k-1] / qs) +
                 0.5 * rmu[k] * (fr[k] / cc^2) * (u[k+1] - u[k-1]) +
-                (0.25xmu / r[k]) * ((3fedd[k-1] - 1) * er[k-1] * dvol[k-1] + (3fedd[k] - 1) * er[k] * dvol[k]) +
                 0.5 * (d[k] * dvol[k] + d[k-1] * dvol[k-1]) * avchi[k] * fr[k] / cc
-            else                                     # VEF_SPH: static terms in the sphericality-factor form (TitanDriver.VEF_SPH)
-                qs = vefq(fedd, r, xmu, k)
-                R[iF, kb(k)] =
-                    SDFIN[] * (qF[k] * (dn[k-1] * dvoln[k-1] + dn[k] * dvoln[k]) -
-                     qFo * (c.do_[k-1] * c.dvolo[k-1] + c.do_[k] * c.dvolo[k])) / (2cc^2 * dt) -
-                    ((dmdt[k] + dmdt[k+1]) * frb[k] - (dmdt[k-1] + dmdt[k]) * frb[k-1]) / (2cc^2) +
-                    rmu[k] * (qs * fedd[k] * er[k] - fedd[k-1] * er[k-1] / qs) +
-                    0.5 * rmu[k] * (fr[k] / cc^2) * (u[k+1] - u[k-1]) +
-                    0.5 * (d[k] * dvol[k] + d[k-1] * dvol[k-1]) * avchi[k] * fr[k] / cc
-            end
             wt = tie ? TWl[k] : 0.0
             SDW[1] > 0 && SDW[1] <= k - ngrs + 1 <= SDW[2] && tie && (wt = SDW[3])      # stalldiag (SDW=lo:hi:w): tie weight forced at interfaces lo..hi (zone numbers)
             TD.SWON[] && TD.sw(SW_TIEWT, k, wt > 0)
@@ -2045,7 +2034,7 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
                 # upwind (donor cell): outward light from the zone inside, inward from the zone outside, diluted as r^-2. The centred
                 # average ½(hE_(k−1) + hE_k) cannot see an odd–even E mode, which nothing damps in thin gas (E → 0 at zone 214, step 87126)
                 # TIEX (TitanDriver.TIEX): the closure is for the excess over the isotropic background, h_x (E − E_b)
-                tx = TD.TIEX[] && TD.VEF_BG[] && length(TD.HXEDD) >= ngre + 1 && length(TD.FXEDD) >= ngre + 1
+                tx = TD.TIEX[] && length(TD.HXEDD) >= ngre + 1 && length(TD.FXEDD) >= ngre + 1
                 HT = tx ? HXl : HEl; Ebg = tx ? 4P.cpi * P.ximr / cc : 0.0; em = er[k-1] - Ebg; ep = er[k] - Ebg
                 TD.SWON[] && (TD.sw(SW_TIEHM, k, val(HT[k-1]) > 0); TD.sw(SW_TIEHP, k, val(HT[k]) < 0))
                 if !SLABTIE[]
@@ -2083,7 +2072,7 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
         end
         P.lribc in (2, 3) || error("lribc must be 2 or 3")
         R[iF, kb(ngrs)] = X(iF, ngrs)
-        R[iF, kb(ngre+1)] = P.cpi * (2gedr + 1) * P.ximr + frn[ngre+1] - cc * gedr * (sph ? vef_esurf(W, (length(FXl) >= ngre + 1 ? FXl[ngre] : fedd[ngre]), ngre, xmu, cc, 4P.cpi * P.ximr / cc) : ern[ngre])
+        R[iF, kb(ngre+1)] = P.cpi * (2gedr + 1) * P.ximr + frn[ngre+1] - cc * gedr * vef_esurf(W, (length(FXl) >= ngre + 1 ? FXl[ngre] : fedd[ngre]), ngre, xmu, cc, 4P.cpi * P.ximr / cc)
         if TIEFRAME[]                                # the boundary condition holds for the lab-frame flux (see TIEFRAME)
             ub_ = un[ngre+1]
             R[iF, kb(ngre+1)] = (R[iF, kb(ngre+1)] - frn[ngre+1]) * (1 + 2gedr * ub_ / cc) + frn[ngre+1] + (1 + fedd[ngre]) * ub_ * ern[ngre]
@@ -2092,13 +2081,13 @@ function residual!(R::AbstractMatrix{T}, ws::WS{T}, c::Ctx, x::AbstractVector{T}
         k = ngrs - 1
         R[iF, kb(k)] = P.lribc == 2 ? frn[k+2] + frn[k] : rn[k+1]^mu * frn[k+1] - rn[k]^mu * frn[k]
         R[iF, kb(ngre+2)] = -frn[ngre+1] + frn[ngre+2]
-        Mg === nothing || mg_rows!(R, Mg, c, W, x, kb, P, dt, θ, xmu, cc, sph, tie)   # MGROUPS: sum rows and the group rows
+        Mg === nothing || mg_rows!(R, Mg, c, W, x, kb, P, dt, θ, xmu, cc, tie)   # MGROUPS: sum rows and the group rows
     end
     nothing
 end
 
 """
-VEF_SPH: e^{s/2} at interface k, s = (μ/4)(3 − 1/f_k−1 + 3 − 1/f_k) ln(r_c,k/r_c,k−1), r_c the zone midpoints (TitanDriver.VEF_SPH).
+Sphericality factor: e^{s/2} at interface k, s = (μ/4)(3 − 1/f_k−1 + 3 − 1/f_k) ln(r_c,k/r_c,k−1), r_c the zone midpoints (Auer 1971).
 The momentum row's static terms are r_k² [e^{s/2} f_k E_k − e^{−s/2} f_k−1 E_k−1]: the ratio of Auer's sphericality factor at the
 zone centres to its value at the interface, so that q f E is differenced across the interface. f ≥ 0.01 only guards 1/f.
 """
@@ -2108,7 +2097,7 @@ zone centres to its value at the interface, so that q f E is differenced across 
     exp(0.125xmu * (gq(fedd[k-1]) + gq(fedd[k])) * log(rcp / rcm))
 end
 """
-VEF_SPH: energy density at the outer boundary radius r_N+1 from the outer zone's centre value (new time level, as TITAN's boundary
+Energy density at the outer boundary radius r_N+1 from the outer zone's centre value (new time level, as TITAN's boundary
 row). The incoming background (the CMB, intensity I_in = ximr, E_b = 4π I_in/c) is isotropic, K_b = E_b/3, and carried unchanged
 to r_N+1; only the excess E_x = E_N − E_b is carried by the static momentum equation d(q f_x E_x)/dr = −q χρ F/c over the half zone
 r_c,N → r_N+1 with its own Eddington factor f_x = K_x/J_x of the excess, taken from the formal solution of the excess (TD.FXEDD, a Dual through closure_lift;
@@ -2365,7 +2354,7 @@ and viscous stress against the face means that `eflux` uses), and u the θ-level
         + (Ψ_k − Ψ_k+1) + (Ψr_k − Ψr_k+1)                           a different energy flux, not a source: Ψ_j = ½ u_j (M_j^L − M_j^U)
         + K2a + K2b + K3a (+ Kbnd)                                  kinetic energy: time discretisation, mass change, upwinded momentum flux
         + prs + V4 + G5 + adv                                       pressure work (0), viscous work, gravity power, advection limiters
-        + R6a + R6b + R6c (+ Rbnd)                                  radiation: ½Σ u_j × (momentum row in moment form; VEF_SPH − TITAN static
+        + R6a + R6b + R6c (+ Rbnd)                                  radiation: ½Σ u_j × (momentum row in moment form; sphericality-factor static
                                                                     terms; −its inertia terms)
         + old                                                       the old arrays' e_gas+rad against e_gas + E/ρ (see below)
         + rem                                                       round-off
@@ -2429,7 +2418,6 @@ function zone_diag(dt)
     end
     nz = b - a + 1; nf = b - a + 2; o = 1 - a
     Mrow = zeros(nf); Ψ = zeros(nf); Ψr = zeros(nf); mchk = zeros(nf); sns = zeros(nf); ssp = zeros(nf); dyn = zeros(nf); rchk = zeros(nf)
-    sph = TD.VEF_SPH[]
     for j in a+1:b
         Mrow[j+o] = R[iu, kb(j)]
         L = sum(mp(j, j)); U = sum(mp(j - 1, j)); Ψ[j+o] = 0.5 * u[j] * (L - U); mchk[j+o] = L + U - Mrow[j+o]
@@ -2438,7 +2426,7 @@ function zone_diag(dt)
             RL = rmu[j] * (fE(j) - ft_) + gm(j) + cf(j); RU = rmu[j] * (ft_ - fE(j - 1)) + gm(j - 1) + cf(j - 1)
             Ψr[j+o] = 0.5 * u[j] * (RL - RU)
             sns[j+o] = rmu[j] * (fE(j) - fE(j - 1)) + gm(j) + gm(j - 1)
-            ssp[j+o] = sph ? (qs = vefq(fedd, r, xmu, j); rmu[j] * (qs * fE(j) - fE(j - 1) / qs)) : sns[j+o]
+            qs = vefq(fedd, r, xmu, j); ssp[j+o] = rmu[j] * (qs * fE(j) - fE(j - 1) / qs)
             qFo = c.fro[j] * 2 / (c.do_[j] + c.do_[j-1])
             dyn[j+o] = (W.qF[j] * (mn(j - 1) + mn(j)) - qFo * (mo(j - 1) + mo(j))) / (2cc^2 * dt) -
                        ((dm[j] + dm[j+1]) * W.frb[j] - (dm[j-1] + dm[j]) * W.frb[j-1]) / (2cc^2) + 0.5 * rmu[j] * (fr[j] / cc^2) * (u[j+1] - u[j-1])

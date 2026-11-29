@@ -707,43 +707,12 @@ if haskey(ENV, "FLUXTIE")
     end
 end
 TC.EDDG_MU0[] = get(ENV, "EDDGMU0", "0") == "1"
-# VEFIMP=1 (G4, default off): consistent closure of the gray moments. The formal solution's f, g and h (h with FLUXTIE) at every Newton
-# iterate (TitanDriver.VEF_ITER), the momentum row and outer boundary in Auer's sphericality-factor form (VEF_SPH), the CMB only as the
-# isotropic background, added to the moments analytically (VEF_BG); FLUXTIE, if set, then ties F = h c E with the h of the iterate.
-# VEFIMP=notie: the same with FLUXTIE off, the moment equations everywhere; nobg: notie without VEF_BG; it / sph: one part (tests).
-if get(ENV, "VEFIMP", "0") != "0"
-    let v = ENV["VEFIMP"]
-        v in ("1", "notie", "nobg", "it", "sph") || error("VEFIMP must be 1, notie, nobg, it or sph")
-        TD.VEF_ITER[] = v != "sph"; TD.VEF_SPH[] = v != "it"; TD.VEF_BG[] = v in ("1", "notie")
-        if v != "1" && TD.FLUXTIE[][2] > 0
-            pr("VEFIMP: FLUXTIE (%g,%g) switched off\n", TD.FLUXTIE[]...)
-            TD.FLUXTIE[] = (0.0, 0.0)
-        end
-        pr("VEFIMP=%s: Eddington factors f, g%s %s; radiation momentum row and outer boundary %s%s\n", v, TD.FLUXTIE[][2] > 0 ? " and the flux tie's h" : "",
-           TD.VEF_ITER[] ? "of the formal solution at every Newton iterate (not lagged)" : "lagged (formal solution of the predictor)",
-           TD.VEF_SPH[] ? "in Auer's sphericality-factor form (exact for chi = 0)" : "as TITAN",
-           TD.VEF_BG[] ? "; the CMB only as the isotropic background, added to the formal solution's moments analytically" : "")
-    end
-end
-# VEFBGCHK=n (diagnostic, default 0): at the first n formal solutions compare f, g (and h) of the background split (VEF_BG) with
-# those of the formal solution that carries the CMB along the rays; the two agree to the quadrature error where nothing is clamped
-if parse(Int, get(ENV, "VEFBGCHK", "0")) > 0 && TD.VEF_BG[]
-    let ef0 = TC.EDDFAC[], nchk = Ref(parse(Int, ENV["VEFBGCHK"]))
-        TC.EDDFAC[] = function ()
-            nchk[] <= 0 && return ef0()
-            nchk[] -= 1
-            a_, b_ = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); fe = TF.var(:fedd)
-            TD.VEF_BG[] = false; ef0(); f0 = fe[a_:b_]; g0 = TF.getscalar(:geddr); h0 = length(TD.HEDD) >= b_ ? TD.HEDD[a_:b_] : Float64[]
-            TD.VEF_BG[] = true; ef0(); f1 = fe[a_:b_]; g1 = TF.getscalar(:geddr); h1 = length(TD.HEDD) >= b_ ? TD.HEDD[a_:b_] : Float64[]
-            d = abs.(f1 .- f0); j = argmax(d)
-            pr("VEFBGCHK: g %.8f / %.8f; max |df| %.3e at zone %d (f %.6f / %.6f, f_x %.4f); |df| > 1e-3 in zones %s%s\n", g0, g1, d[j], j, f0[j], f1[j],
-               TD.FXEDD[a_+j-1], join(findall(>(1e-3), d), ","), isempty(h0) ? "" : @sprintf("; max |dh| %.3e", maximum(abs.(h1 .- h0))))
-        end
-    end
-end
+# VEFIMP (removed, docs §45.1): the consistent closure of the grey moments (f, g, h of the Newton iterate, sphericality-factor momentum row,
+# CMB as the isotropic background; TitanDriver) is the only path. VEFIMP=1 is accepted as a no-op; any other value is an error.
+get(ENV, "VEFIMP", "1") == "1" || error("VEFIMP was removed: the consistent closure is the only path (VEFIMP=" * ENV["VEFIMP"] * ")")
 # TIEX=1 (provisional, default off): FLUXTIE on the excess over the isotropic background (TD.TIEX, docs/POPIII_ENERGY.md §15)
 if get(ENV, "TIEX", "0") == "1"
-    (TD.VEF_BG[] && TD.FLUXTIE[][2] > 0) || error("TIEX=1 needs VEFIMP=1 (VEF_BG) and FLUXTIE")
+    TD.FLUXTIE[][2] > 0 || error("TIEX=1 needs FLUXTIE")
     TD.TIEX[] = true; pr("TIEX: FLUXTIE closes F = h_x c (E - E_b) with the flux factor h_x = H_x/J_x of the excess over the isotropic background\n")
 end
 # ERESTOL=<L_sun> (provisional, default 0 = off): residual-based stopping test of the stage Newton iterations in addition to the correction

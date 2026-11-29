@@ -555,25 +555,20 @@ function scan!(S::Sys, b, x)
     nothing
 end
 
-# ---------------------------------------------------------------- globalisation: trust region + Armijo line search on the weighted true residual
+# ---------------------------------------------------------------- globalisation: a fixed trust radius on the step (no line search, no radius update)
 """
-Newton globalisation (always on with NKRYLOV; docs/POPIII_SWITCH_AUDIT2.md). One method for every unknown:
+Newton globalisation (always on with NKRYLOV; docs/POPIII_SWITCH_AUDIT2.md; the Armijo line search and the ratio-test radius update were removed in a9e03af, docs §42.2). What the code does, per Newton iteration:
 
 * Positivity by construction: `update!` applies ρ, T, E_r (and the species) as x ← x e^δ with δ the relative Newton correction (the step in ln x), r and m as x(1 + δ);
-  a trial state that is non-finite, has x ≤ 0, or has interfaces that cross (r not increasing, m not decreasing) has merit Inf (`trial_ok`).
-* Merit function T(λ) = ‖W J_b⁻¹ R(x ⊕ λ s)‖₂ (J_b the band Jacobian of the iteration's base state, W the GMRES weights): the residual of all rows with the base state's branch
-  decisions (limiter, sign, upwind, viscosity) replayed, as in J v and J_b: the model the step solves. The residual with the decisions re-evaluated is discontinuous where one flips
-  (the regime switch of zone 1), and a step that is exact for the branch it differentiates then shows no decrease however small it is (tested: stall at |step| 2e-4 for 25 iterations);
-  a flip is resolved by the next iteration, whose base state records the new decisions. It is the residual in the units of the corrections, i.e. the size of the Newton step the base Jacobian would take from the trial state. s is the GMRES step.
-* Trust region: the largest entry of the applied step λ s, measured as ln ψ(λ s) for ρ, T, E_r and |λ s| for the species (both δ ln x), and in the GMRES weights for the others (u against
-  max(|u|, c_s), F_r against cE, m against the zone mass, r against the zone width), is limited to the radius Δ (start `delta0` = 0.5 in every Newton solve, at most `deltamax`):
-  λ_cap = min(1, largest λ with size ≤ Δ) (`capfraction`).
-* The step is first truncated componentwise to the box |δ ln x| ≤ `deltamax` for the logarithmic unknowns (`boxclip!`).
-* Armijo backtracking from λ_cap: halve λ until T(λ) ≤ (1 − c λ + ν) T(0) (c = 1e-4; ν = 1e-6 the round-off of the residual: a step that changes only entries the weights all but ignore leaves T(λ) = T(0) to 9 digits and must not be a failure), at most down to smin·λ_cap (smin = 1e-3); no such λ is a Newton failure (the caller retries
-  with a smaller dt). A step of size ≤ `tol` = 1e-4 is applied without the test: the merit cannot resolve a decrease there (round-off of the formal solution is 1e-6 in R and is amplified by J_b⁻¹; with the test every step of 1e-5 backtracked and shrank the radius), and it is the quadratic regime.
-* Radius update from the ratio ρ_TR of the actual to the predicted reduction (T(0) − T(λ))/(λ (1 − η_lin) T(0)), η_lin the GMRES relative residual: ρ_TR < 1/4 or a backtracked step
-  sets Δ to (1/2 of / the size of) the accepted step; ρ_TR > 1/2 with the step on the boundary doubles Δ.
+  a trial state that is non-finite, has x ≤ 0, or has interfaces that cross (r not increasing, m not decreasing) is rejected by `trial_ok` (used only by `merit`, below).
+* Trust radius Δ: `TRR[]`, set to `delta0` at the first iteration of every Newton solve (`gi(:iter) == 1`) and never changed afterwards (no ratio test, no growth or shrinking within or between solves).
+  The size of a step is its largest entry, measured as ln ψ(s) for ρ, T, E_r and |s| for the species (both δ ln x), and in the GMRES weights for the others (u against
+  max(|u|, c_s), F_r against cE, m against the zone mass, r against the zone width) (`stepsize`).
+* The GMRES iteration is truncated at the radius (Steihaug–Toint: the first Krylov iterate that leaves the region is replaced by the point where the segment from the last iterate inside it crosses the boundary).
+* The step is truncated componentwise to the box |δ ln x| ≤ `deltamax` for the logarithmic unknowns (`boxclip!`).
+* `globalize`: λ = min(1, `capfraction`), the largest fraction of the (truncated, boxed) step that keeps `stepsize` ≤ Δ. λ is applied as it is: there is no backtracking and no test of the residual at the trial state. A cut step (λ < 1) counts as "trust-region capped".
 * `maxdel!` then measures convergence on the full step s (TitanCore.STEP_FRAC = λ): a cut step is never converged.
+* `merit(S, s, λ)` = ‖W J_b⁻¹ R(x ⊕ λ s)‖₂ (J_b the band Jacobian of the iteration's base state, W the GMRES weights, the base state's branch decisions replayed) is not called anywhere any more (kept with `trial_ok` for a future line search). `GlobOpts.armijo`, `smin`, `tol`, `noise`, `rmin` belong to the removed line search and radius update and are not read by the step.
 """
 mutable struct GlobOpts
     delta0::Float64; deltamax::Float64; armijo::Float64; smin::Float64; tol::Float64; noise::Float64; rmin::Float64
@@ -894,6 +889,23 @@ function check!(S::Sys)
             push!(RRS_, rr)
             @printf("NKCHECK AD J v vs FD (eps x%g): per row |J v(AD) - J v(FD)| / row scale: max %.3e, median %.3e, rows > 1e-4: %d, > 1e-2: %d | 2-norm rel %.3e\n", ef, maximum(rr), median(rr[ok]),
                     count(>(1e-4), rr), count(>(1e-2), rr), norm(ya .- yf) / max(norm(yf), 1e-300))
+            if get(ENV, "NKEQEPS", "0") == "1" || haskey(ENV, "NKROW")      # (diagnostic, env-gated; C24) the per-equation worst row and the NKROW rows at EVERY ε factor: an FD-limited error scales with ε, an AD defect does not
+                if get(ENV, "NKEQEPS", "0") == "1" && ef != 1.0
+                    for i in 1:ne
+                        ri = [(kb - 1) * ne + i for kb in 1:nb]; kall = argmax([rr[r] for r in ri])
+                        nmi = i <= length(nm) ? nm[i] : (TX.TDC_ON[] && i == ne) ? "w" : (i - 9) % 2 == 1 ? "E_g$((i - 9 + 1) ÷ 2)" : "F_g$((i - 9) ÷ 2)"
+                        @printf("NKCHECK eps x%g eq %-6s: worst row %.3e (zone %d; J v AD %+.5e FD %+.5e; row scale %.3e)\n", ef, nmi, rr[ri[kall]], k0 + kall - 1 - a + 1, ya[ri[kall]], yf[ri[kall]], sa[ri[kall]])
+                    end
+                end
+                if haskey(ENV, "NKROW")                                  # NKROW=eq,zone[;eq,zone...] (eq a name of the nine grey equations or its number)
+                    for spec in split(ENV["NKROW"], ";")
+                        f = split(spec, ","); ie = something(findfirst(==(f[1]), nm), tryparse(Int, f[1]), 0); zs = parse(Int, f[2]); kbs = zs + a - k0
+                        (1 <= ie <= ne && 1 <= kbs <= nb) || continue
+                        r = (kbs - 1) * ne + ie
+                        @printf("NKCHECK eps x%g row %s zone %d: AD %+.6e  FD %+.6e  rowscale %.3e  rel %.3e\n", ef, f[1], zs, ya[r], yf[r], sa[r], rr[r])
+                    end
+                end
+            end
             ef == 1.0 && (worst1 = sortperm(rr; rev = true)[1:6])
             ef == 1.0 || @printf("NKCHECK AD vs FD (eps x%g): the worst rows of the eps x1 list: %s\n", ef, join((@sprintf("%s z%d %.2e", (i = (r - 1) % ne + 1; i <= length(nm) ? nm[i] : string(i)), k0 + (r - 1) ÷ ne - a + 1, rr[r]) for r in worst1), "; "))
             if ef == 1.0                                 # per equation over ALL zones (gate 1 checks every equation's worst row, not only the 2-norm)

@@ -494,13 +494,18 @@ function checkpoint(name, k; jinc = 0)
     ax = (; k, jnext = Int(TF.getscalar(:jstep)) + jinc, mat = matstate(), POPS0 = copy(POPS0[]),
         NALICALL = NALICALL[], NIMP = NIMP[], LLINE = LLINE[], nextln = nextln[], SNAPNEXT = SNAPNEXT[], SNAPS,
         trb = (; STATS = copy(Trbdf2.STATS), BE_LEFT = Trbdf2.BE_LEFT[]),
+        h2last = deepcopy(H2Lines.LAST[]),      # the last line-transfer call (docs §45.3): read by the next step's line models before the next transfer call
         # solver / controller / held-input state that is not in the TITAN COMMON (without it the first steps after a restart differ: no FSAL error estimate,
         # no PI history, no mesh feature tracking, a restarting table-to-network ramp)
         ctl = (; HNEXT = Trbdf2.HNEXT[], ERRPREV = Trbdf2.ERRPREV[], HEUR = Trbdf2.HEUR[], LASTACC = Trbdf2.LASTACC[], DSAL = deepcopy(Trbdf2.DSAL[]),
                ESTATS = copy(Trbdf2.ESTATS), LIMHIST = copy(Trbdf2.LIMHIST)),
         edd = (; HEDD = copy(TD.HEDD), HXEDD = copy(TD.HXEDD), FXEDD = copy(TD.FXEDD), TIEW = copy(TD.TIEW), HPLUS = copy(TC.HPLUS), GXEDD = TD.GXEDD[]),   # Eddington closure arrays held between steps
         geq = (; J0 = GEQJ0[], PREV = deepcopy(GEQPREV[]), HELD = deepcopy(TX.GRIDEQ[])), pswramp = (; J0 = PM.RAMPJ0[], K0 = PM.RAMPK0[]), PEXT = TX.PEXT[], env = Dict(k_ => v_ for (k_, v_) in ENV if k_ in CKENV))
-    TX.MG[] && (ax = merge(ax, (; mg = (; edges = copy(TX.MGEDGE[]), E = deepcopy(TX.MGEN[]), F = deepcopy(TX.MGFN[])))))   # MGROUPS: the group fields
+    # MGROUPS: the group fields, and the held MG state the next step's first residual reads (docs §45.3): the converged opacity records of the new and old level, the old-level
+    # limiter slopes, the groups' closures (f, h, tie weight, outer g, H⁺) of the last Newton update, the old-level fields
+    TX.MG[] && (ax = merge(ax, (; mg = (; edges = copy(TX.MGEDGE[]), E = deepcopy(TX.MGEN[]), F = deepcopy(TX.MGFN[]),
+        VN = copy(TX.MGVN[]), VO = copy(TX.MGVO[]), EO = deepcopy(TX.MGEO[]), FO = deepcopy(TX.MGFO[]), ESO = deepcopy(TX.MGESO[]), FSO = deepcopy(TX.MGFSO[]),
+        FEDD = deepcopy(TX.MGFEDD[]), HEDD = deepcopy(TX.MGHEDD[]), TIEW = deepcopy(TX.MGTIEW[]), GEDDR = copy(TX.MGGEDDR[]), HPLUS = deepcopy(TX.MGHPLUS[]), VEFOK = TX.MGVEFOK[]))))
     MGSW[] === nothing || (ax = merge(ax, (; mgsw = MGSW[])))   # (docs §43) the grey → MG switch of this run
     TX.TDC_ON[] && (ax = merge(ax, (; tdc = (; WTN = copy(TX.WTN[]), WTO = copy(TX.WTO[]), a = Int(TF.getscalar(:ngrs)), b = Int(TF.getscalar(:ngre))))))   # TDC: the turbulent velocity
     serialize(joinpath(CKDIR, "m2c_$(name).aux"), ax)
@@ -563,6 +568,7 @@ function restart!(name; allow = ())
     LLINE[] = aux.LLINE; nextln[] = aux.nextln; SNAPNEXT[] = aux.SNAPNEXT
     SNAPS === nothing || aux.SNAPS === nothing || (empty!(SNAPS); append!(SNAPS, aux.SNAPS))
     empty!(Trbdf2.STATS); merge!(Trbdf2.STATS, aux.trb.STATS); Trbdf2.BE_LEFT[] = aux.trb.BE_LEFT
+    hasproperty(aux, :h2last) && (H2Lines.LAST[] = deepcopy(aux.h2last))
     if hasproperty(aux, :ctl)
         c_ = aux.ctl; Trbdf2.HNEXT[] = c_.HNEXT; Trbdf2.ERRPREV[] = c_.ERRPREV; Trbdf2.HEUR[] = c_.HEUR; Trbdf2.LASTACC[] = c_.LASTACC; Trbdf2.DSAL[] = deepcopy(c_.DSAL)
         empty!(Trbdf2.ESTATS); merge!(Trbdf2.ESTATS, c_.ESTATS); empty!(Trbdf2.LIMHIST); merge!(Trbdf2.LIMHIST, c_.LIMHIST)
@@ -1070,9 +1076,18 @@ function mg_install!()
                  update = (rhs, a_, b_) -> (h0.update(rhs, a_, b_); TX.mg_update!(rhs, a_, b_)),
                  dmax = (rhs, a_, b_) -> max(h0.dmax(rhs, a_, b_), TX.mg_dmax!(rhs, a_, b_)), predicted = TX.mg_predicted!)
     a_, b_ = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
-    ax = MGAUX[]
+    ax = MGAUX[]; mg_held = false
     if ax !== nothing && ax.edges == TX.MGEDGE[]
         for g in 1:G; copyto!(TX.MGEN[][g], ax.E[g]); copyto!(TX.MGFN[][g], ax.F[g]); copyto!(TX.MGEO[][g], ax.E[g]); copyto!(TX.MGFO[][g], ax.F[g]); end
+        if hasproperty(ax, :VN) && size(ax.VN) == size(TX.MGVN[])        # (docs §45.3) the held records and closures of the checkpointed step
+            copyto!(TX.MGVN[], ax.VN); copyto!(TX.MGVO[], ax.VO)
+            for g in 1:G
+                copyto!(TX.MGFEDD[][g], ax.FEDD[g]); copyto!(TX.MGHEDD[][g], ax.HEDD[g]); copyto!(TX.MGTIEW[][g], ax.TIEW[g]); copyto!(TX.MGHPLUS[][g], ax.HPLUS[g])
+            end
+            copyto!(TX.MGGEDDR[], ax.GEDDR); TX.MGVEFOK[] = ax.VEFOK; mg_held = true
+        else
+            pr("WARNING: MG checkpoint without the held MG records (written before docs §45.3): the group opacity records and closures are rebuilt from the final state, the restart is not bit-identical to the uninterrupted run\n")
+        end
         TX.mg_newstep!(); src = "the checkpoint"
     else
         PM.nloc_reset!(length(mat.x)); PM.mg_fill!(mat)        # (the group records the balance split reads)
@@ -1085,7 +1100,7 @@ function mg_install!()
         end
     end
     PM.nloc_reset!(length(mat.x))                    # (a restart evaluated the opacities once before the groups existed: no group records in that cache)
-    PM.mg_fill!(mat); copyto!(TX.MGVO[], TX.MGVN[])
+    mg_held || (PM.mg_fill!(mat); copyto!(TX.MGVO[], TX.MGVN[]))
     pr("MGROUPS: %d groups, edges %s eV, unknowns 10..%d (neqn %d, meqn %d), q from group %d, chemistry energy from group %d; fields from %s\n",
        G, join((@sprintf("%.4g", e) for e in edges), ","), 9 + 2G, 9 + 2G, TF.PARAMS[:meqn], TX.MGSLG[], TX.MGQG[], src)
     nothing

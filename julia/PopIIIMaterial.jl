@@ -1111,7 +1111,28 @@ function TM.fill_opac!(m::NetGas)
                     length(rs), exp(lo[1]), lo[2] - a_ + 1, exp(hi[1]), hi[2] - a_ + 1, count(r -> abs(r[1]) > 0.1, rs), count(r -> abs(r[1]) > 1, rs))
         end
     end
+    # MGROUPS (docs §45.2): the closure of the group rows (mg_eddfac!) and the old-level record read what this fill writes. The residual evaluates the same zones with the
+    # iterate's star light (q_g of the group fields, colour temperature, LW factor; sl_sweep!): the second pass writes the opacities and group records under that state, so that
+    # the Float closure and the exact J v see one function of the iterate. The optical depth of the star-light sweep stays that of the first pass (`slchi`).
+    if TX.CPLSL[] === nothing && MGON && TX.MG[] && SLIMP && TX.COUPLED[] && STARLIGHT[] !== nothing && TX.SL_SWEEP[] !== nothing
+        length(SLCHI[]) == length(chifn) || (SLCHI[] = zeros(length(chifn)))
+        copyto!(SLCHI[], chifn)
+        S_, qs_ = mg_float_slstate()
+        TX.CPLSL[] = S_; TX.CPLMGQ[] = qs_
+        try TM.fill_opac!(m) finally TX.CPLSL[] = nothing; TX.CPLMGQ[] = nothing end
+    end
     nothing
+end
+"Optical depth source of the star-light sweep: the continuum opacity of the first (star-light-free) pass of `fill_opac!` under MGROUPS, TITAN's chifn otherwise."
+const SLCHI = Ref(Float64[])
+slchi() = (c = TM.v(:chifn); length(SLCHI[]) == length(c) ? SLCHI[] : c)
+"MGROUPS: the star-light state of the Float iterate in the residual's form (`sl_sweep!` with the group fields as star light, the H₂ closure's LW factor): (S, qs)."
+function mg_float_slstate()
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre)); dn = TM.v(:dn); n = length(dn); G = TX.MGN[]
+    S = (; q = ones(n), t = ones(n), fs = zeros(n), g = ones(n), ts = zeros(n), wq = zeros(n), dp = zeros(n)); qs = ones(G + 1, n); Mq = (; egn = TX.MGEN[], qs)
+    sl_sweep!(S, a, b, TM.v(:rn), dn, TM.v(:tn), TM.v(:un), TM.v(:ern), TM.v(:frn), TX.XSN[][1], TX.XSN[][2], TX.cplz; mgqt = (k, Tc) -> sl_qt_mg(Mq, k, Tc))
+    mg_h2fill!(S.t, qs, zeros(n), zeros(n))
+    S, qs
 end
 
 "Free-species vector from the equilibrium table's composition (H₂, H⁺; H⁻ and Li⁺ in Saha with the table's electrons)."
@@ -1447,7 +1468,7 @@ Non-local sums keep the Duals of the zones in the band window of the consumer zo
 `mgqt` (MGROUPS): `mgqt(k, T_c)` fills zone k's group fields q_g (the star light of the zone's chemistry, MGOpac.jl `sl_qt_mg`) and returns the optical group's; T_c, T_src, w_q are the iterate's as in the grey path; f_sh is not used (the H₂ closure).
 """
 function sl_sweep!(S, a, b, rn, dn, tn, un, ern, frn, xs1, xs2, cplz; mgqt = nothing)
-    sl = STARLIGHT[]; arad = 7.565723e-15; σ = 5.670374419e-5; chi = TM.v(:chifn); isD = eltype(dn) <: ForwardDiff.Dual; CMBE = arad * sl.tcmb^4
+    sl = STARLIGHT[]; arad = 7.565723e-15; σ = 5.670374419e-5; chi = slchi(); isD = eltype(dn) <: ForwardDiff.Dual; CMBE = arad * sl.tcmb^4
     T = eltype(dn); isD1 = T <: ForwardDiff.Dual{<:Any,<:Any,1}; inv_mu = 1 / CNn.μH()
     # optical depth: τ[j] by values, and the Dual corrections (zero value) that a consumer zone k picks up from the zones i that depend on
     # blocks inside its window (zone i = k−3 reaches block k−2 through r_{i+1}; the partials of block k−3 land in a seed slot the band never reads)
