@@ -4,14 +4,14 @@
 # DT_RULE: step control on the relative change of T, ρ, r), stopping at X_c < XSTOP. Output: lib/popiii/s5_<OUT>.log and .csv.
 #   TITAN_NOLIB=1 julia -t 4 --project=env s5_run.jl        configuration through environment variables (default):
 #   star:       M [100] Msun, X [0.75], R0 [6.5] Rsun (initial polytrope radius; ≈ 1.3-1.5 × ZAMS), N [140] zones, NENV [60] log-spaced envelope zones,
-#               QSPLIT [0.05] exterior mass fraction where they start, MFLOOR [1e-10] exterior mass fraction of the surface zone, ALPHA [1.5] MLT,
+#               QSPLIT [0.05] exterior mass fraction where they start, MFLOOR [1e-10] exterior mass fraction of the surface zone, ALPHA [1.5] mixing length (TDC),
 #               ATM [1] grey-atmosphere offset of the initial T (see s4_star.jl), KCAP [Inf] soft κ cap (not needed)
 #   physics:    FCOUPLING [1] level factor f on ε in the residual (0 = S4 coupling), BURNT [path|end] T history of the network integration,
 #               EFRAC [0.5], DXMAX [2e-3] caps of dt on the energy / hydrogen change per step (S5 runs: 5, 4e-3)
 #   numerics:   INT [trbdf2|theta] integrator of the evolution phase, TOL [0.03] target of max |Δ ln T, ρ, r| per step, GROW [1.6] dt growth per step,
 #               CONV [1e-5] Newton tolerance (1e-7 … 1e-8 for smooth near-adiabatic ∇), NITER [25], SPLITTOL [3e-3] / SPLITIT [4] solve_step!,
 #               SPLITREJ [0.02] / REJECT [0.15] step rejection, FAILTFAC [0.5] dt factor after a Newton failure, EXTRAP [0.3] max grid
-#               extrapolation in zone widths, PREDICT [1] T/E_r time extrapolation, LAGRHO [1], RCAP [1] / HSDISC [1] MLT options (TitanResidFast)
+#               extrapolation in zone widths, PREDICT [1] T/E_r time extrapolation, LAGRHO [1]
 #   run:        MAXSTEPS, TEND [yr], XSTOP [1e-3], EVERY [20] log interval, PROFILE_X [list of X_c] profile dumps, RELAX [1], STOPZAMS [0],
 #               SAVE [name] checkpoint in /tmp/s5 at the end (+ every CKEVERY [400] steps as <name>_auto), RESTART [name]
 #   debugging:  DETAIL, DTWHY, NORULE, TRACE, ZONEDUMP [n], RESDUMP, JACTEST, ITERTEST, DUMPNOCORE, NANREPORT, VSPLIT

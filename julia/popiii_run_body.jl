@@ -707,9 +707,6 @@ if haskey(ENV, "FLUXTIE")
     end
 end
 TC.EDDG_MU0[] = get(ENV, "EDDGMU0", "0") == "1"
-# VEFIMP (removed, docs §45.1): the consistent closure of the grey moments (f, g, h of the Newton iterate, sphericality-factor momentum row,
-# CMB as the isotropic background; TitanDriver) is the only path. VEFIMP=1 is accepted as a no-op; any other value is an error.
-get(ENV, "VEFIMP", "1") == "1" || error("VEFIMP was removed: the consistent closure is the only path (VEFIMP=" * ENV["VEFIMP"] * ")")
 # TIEX=1 (provisional, default off): FLUXTIE on the excess over the isotropic background (TD.TIEX, docs/POPIII_ENERGY.md §15)
 if get(ENV, "TIEX", "0") == "1"
     TD.FLUXTIE[][2] > 0 || error("TIEX=1 needs FLUXTIE")

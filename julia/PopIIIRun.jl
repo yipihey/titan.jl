@@ -1215,7 +1215,7 @@ function mg_radsolve!()
 end
 """
 (MGROUPS) Eddington factors per group: after the grey formal solution `f0`, the same formal solution (TitanCore.eddfac!,
-tangent rays, linear-in-τ source, VEF_BG background, EDDSCAT) once per group on the group's arrays, swapped into the state arrays it reads:
+tangent rays, linear-in-τ source, isotropic CMB background, EDDSCAT) once per group on the group's arrays, swapped into the state arrays it reads:
 χ → χ_g, absorption κ_P → κ_E,g, B → emission/κ_E,g of the zone's group record (TX.mg_level on MGVN: the same values as the rows;
 the source is (emission + (χ_g − κ_E,g) J_g)/χ_g: absorption κ_E,g, the rest of χ_g scattering), E_r → E_g, F_r → F_g, I_cmb → I_cmb b_g(T_cmb).
 Out: f_g, h_g, the tie weights of the group's own depth, g_g. Then the grey state is restored and fedd := Σ f_g E_g / Σ E_g.
