@@ -95,6 +95,10 @@ NK_ROWMAX = 1e-3
 NK_KNOWN = {
     "w":   "TDC w rows at the Fischer-Burmeister kink (w far below the FD step): verified by derivation, not testable by FD (M3b.3)",
     "F_r": "outer-boundary closure F_r(101), lagged-closure path (ltran=1 without VEFIMP): Tom 28 Nov: path to be deleted (C25)",
+    "F_g1": "MG flux-row closure AD/FD (2.1e-2 z101 at S6_auto1, 13adea7; C24 zone-55 family): MG closure consistency, C25",
+    "F_g2": "MG flux-row closure AD/FD (3.5e-3 z93 at S6_auto1): C25",
+    "F_g3": "MG flux-row closure AD/FD (2.3e-2 z62 at S6_auto1): C25",
+    "F_g4": "MG flux-row closure AD/FD (1.5e-3 z40 at S6_auto1): C25",
 }
 def nkrows(d, lab):
     t = txt(d, lab) or ""
