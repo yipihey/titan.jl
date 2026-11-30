@@ -11,7 +11,7 @@ import hashlib
 import sys, os, re, csv, gzip, statistics as S
 
 T, R, GATES = sys.argv[1], sys.argv[2], set(sys.argv[3].split(","))
-GREY_REF_S8_MD5 = "4733d50f0b2dcd0b62d5736896159a83"   # popiii-proto 4930d39: fin-mix (HD-tail mixing, patches deleted) + rsexact item 2 (eddfac_dual opacities); re-measured on the combined head (zie3 S8 restart, 50 steps, decompressed tstate)
+GREY_REF_S8_MD5 = "73c3f9e6f673cc423f262128b1203b2b"   # popiii-proto 7f8e6b5: + rsfresh (C31: refresh! after reset! in Trbdf2.step_err!); re-measured on that head (zie3 S8 restart, 50 steps, decompressed tstate); earlier 4733d50f (4930d39), 9669007 (d9a8d4a)
 NK_GREY, NK_MG, NK_SLACK = 3.03e-10, 4.11e-7, 1.15   # references of popiii-proto 5bf25fe (ruiz 55737bc gate); TDC w rows near w=0 dominate the 2-norm
 MG_DT_REF, MG_DT_SLACK = 6.62e4, 0.8   # popiii-proto 4930d39 (after fin-mix): fp3a1 40 steps dt median 6.623e4 s (C25 6403460: 5.39e4; 063452c: ~9e3)
 STEPRE = re.compile(r"^ +[0-9]+ +[0-9.]+ +[0-9.e+]+ |^DTERR|^ *divergence")
@@ -151,7 +151,7 @@ if "3" in GATES:
     sa = tstate(T, "s8_50")
     if sa is not None:
         h = hashlib.md5(sa).hexdigest()
-        add(3, "zie3 S8 50 steps vs fixed grey reference", h[:12], GREY_REF_S8_MD5[:12] + " (4930d39)", h == GREY_REF_S8_MD5)
+        add(3, "zie3 S8 50 steps vs fixed grey reference", h[:12], GREY_REF_S8_MD5[:12] + " (7f8e6b5)", h == GREY_REF_S8_MD5)
 if "4" in GATES:
     for nm, lab in (("ETOTMON zie1 S16 window", "s16_50"), ("ETOTMON zie3 S8 window", "s8_50")):
         v, r = ledger(T, lab), (ledger(R, lab) if R != "-" else None)

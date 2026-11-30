@@ -90,7 +90,7 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
   - Cause: the tied-flux unknown's scaling depends on Δt (POPIII_MULTIGROUP.md §42).
   - Tom's decision (29 Nov): reformulate the tied-flux unknown so it is Δt-independent (mass flux in place of m, §42.4). This is not to be solved by a trust-region policy. It comes after C25.
   - Until then this state is carried as known-open: a failure there is not a gate FAIL.
-- **Fixed grey reference:** gate 3 compares the md5 of the decompressed tstate after the zie3 S8 50-step restart with 4733d50f0b2dcd0b62d5736896159a83. It was re-measured on popiii-proto 4930d39 after fin-mix and rsexact item 2; earlier values were 9669007… (trgrow d9a8d4a) and 973a0367… (rsexact alone). Gate 5 MG dt reference: 6.62e4 s. Files are in `scripts/dev/refs/`.
+- **Fixed grey reference:** gate 3 compares the md5 of the decompressed tstate after the zie3 S8 50-step restart with 73c3f9e6f673cc423f262128b1203b2b. It was re-measured on popiii-proto 7f8e6b5 after rsfresh (C31); earlier values were 4733d50f… (4930d39), 9669007… (trgrow d9a8d4a) and 973a0367… (rsexact alone). Gate 5 MG dt reference: 6.62e4 s. Files are in `scripts/dev/refs/`.
 - **s5_zams15 / `julia/s5_run.jl` (ZAMS stellar test, full tier)**: fails since 8be1e57. With the closure recomputed from the Newton iterate (01e219b), `TitanCore.eddfac!` hits `sqrt(rp^2 − p^2) < 0` at step 25. Known-open until task C27 lands (multigroup session, branch `s5fix`). The test itself is not edited.
 
 ## Gate 6: restart bit-identity (standing, C26 §46.3; added 29 Nov 2026)
