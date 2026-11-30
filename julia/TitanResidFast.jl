@@ -97,12 +97,11 @@ and u/r at the centre takes its regular limit u(ngrs+1)/r(ngrs+1) (u ∝ r near 
 """
 const REGULAR_CENTRE = Ref(false)
 """
-XMINT[] (Lagrangian grid, lgrid = 3): interior mass per steradian of each interface, fixed in time, used for gravity
-instead of x_mtot − x_me. The exterior mass is known only to the Newton tolerance (δ ln x_me ≤ conv) times x_mtot,
-far more than the central shells' masses; on a Lagrangian grid the interior mass of an interface never changes.
-Empty (default) = TITAN's x_mtot − x_me.
+XMINT[] (Lagrangian grid, lgrid = 3): interior mass per steradian of each interface, fixed in time (defined in TitanDriver), used for gravity
+instead of x_mtot − x_me, and x_me = x_mtot − XMINT is not an unknown (identity row, `TitanCore.xme_fixed!`: the predictor, update! and the
+TR-BDF2 old state all set it to that value, dm/dt ≡ 0). Empty (default) = TITAN's x_mtot − x_me.
 """
-const XMINT = Ref(Float64[])
+const XMINT = TD.XMINT
 """
 PEXT[] (lgrid = 3, llobc = 1): free outer boundary. The outermost interface obeys the momentum equation of its half
 zone with a constant external pressure PEXT[] outside (RHFC02 App. A2.3) instead of the piston u = uextr. NaN

@@ -400,6 +400,7 @@ let sd = lastsd[]
     pr("centre MLT: L_conv/L_nuc(<r) [Lsun] at the first 4 interfaces: %s;  L_conv(1)/L_conv(2) = %.3f (r^3 law: %.3f)\n", join(vals, "  "), sd.fcv[a+1] * rn[a+1]^2 / (sd.fcv[a+2] * rn[a+2]^2 + 1e-300), (rn[a+1] / rn[a+2])^3)
 end
 pr("integrator stats: %s\n", integ == "trbdf2" ? string(Trbdf2.STATS) : "theta")
+pr("posviol rejections: %s\n", isempty(TD.POSREJ) ? "none" : string(TD.POSREJ))
 get(ENV, "PROFILE", "0") == "1" && profile()
 haskey(ENV, "SAVE") && checkpoint(ENV["SAVE"])
 if haskey(ENV, "ZONEDUMP")       # diagnostic: zone table of the centre (convective flux, gradients, nuclear luminosity inside)

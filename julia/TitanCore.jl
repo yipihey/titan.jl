@@ -88,7 +88,7 @@ end
 refresh!(): everything derived from the state (EOS/opacity, closure f, g, h, time-centred arrays) of the state `reset!` has just restored. The derived
 arrays are rewritten by every update!, so after a reset they still hold the failed iterate; the first iteration of the retry (`step!`, DampedNewton) reads
 the time-centred arrays and the closure, which a non-finite iterate (a crossed zone makes f NaN, `_sqrtdom`) left non-finite: every retry then failed at
-its first iteration (docs/POPIII_PROTO.md Stage 8b). TR-BDF2 does not need it: its reset is followed by predict!, which rebuilds them.
+its first iteration (docs/POPIII_PROTO.md Stage 8b). TR-BDF2 needs it as well (Stage 8d): predict! rebuilds only the peq-mode derived state, and db, dudr, the closure etc. of the failed iterate stayed non-finite in every retry.
 """
 refresh!() = _ghost_and_derived!(:update, () -> TD.EOS[](), () -> TD.OPAC[]())
 
@@ -309,7 +309,7 @@ function update!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[]())
     xmup1, rxm1 = gf(:xmup1), gf(:rxm1)
     @inbounds for k in a:b+1
         rn[k] = (1.0 + rhs[ir, k]) * rn[k]
-        xmen[k] = (1.0 + rhs[im, k]) * xmen[k]
+        isempty(TD.XMINT[]) && (xmen[k] = (1.0 + rhs[im, k]) * xmen[k])      # (XMINT: x_me is not an unknown)
         un[k] = un[k] + rhs[iu, k] * unom[k]
         lrad && (frn[k] = frn[k] + rhs[iff, k] * frnom[k])
     end
@@ -537,6 +537,16 @@ function peq!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[]())
 end
 
 """
+`xme_fixed!(x, lo, hi)`: x_me of a grid with fixed interior masses (`TD.XMINT`, lgrid = 3: the shells keep their mass): x[k] = x_mtot − XMINT[k], the very relation
+of `update!` (xmn = x_mtot − x_me) read the other way. x_me is then not extrapolated, not combined by TR-BDF2 and has no rate (dm/dt ≡ 0), and is monotone because XMINT is.
+"""
+function xme_fixed!(x::Vector{Float64}, lo::Int, hi::Int)
+    xi = TD.XMINT[]; xmt = gf(:xmtot)
+    @inbounds for k in lo:hi; x[k] = xmt - xi[k]; end
+    x
+end
+
+"""
 Second half of peq: the initial guess of a Newton solve for the time level `timeo + dtime` from the old state: radii and
 mass coordinates extrapolated with the grid velocities (rn = ro + drdt·dt, with TITAN's halving of dtime when the grid
 would become non-monotonic), boundary values, ghost zones, derived and time-centred quantities. Needs the old arrays
@@ -552,6 +562,7 @@ function predict!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[](), halve::B
     mu = gi(:mu)
     leibc, llibc, leobc, llobc = gi(:leibc), gi(:llibc), gi(:leobc), gi(:llobc)
     jext = 1; nnext = gi(:next); s!(:jext, jext); dtfac = 1.0
+    lagm = !isempty(TD.XMINT[])          # fixed interior masses: x_me = x_mtot − XMINT, no extrapolation of it (`xme_fixed!`)
     while true
         leibc > 0 && (drdt[a] = 0.0)
         leibc > 0 && (dmdt[a] = -rn[a]^mu * gf(:phil0))
@@ -565,6 +576,7 @@ function predict!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[](), halve::B
                 wl = k > a ? ro[k] - ro[k-1] : Inf; wr = k <= b ? ro[k+1] - ro[k] : Inf; w = min(wl, wr)
                 v = abs(drdt[k]); dtk = (v > 0 && w > 0 && v * dt > EXTRAP_FRAC[] * w) ? EXTRAP_FRAC[] * w / v : dt
                 rn[k] = ro[k] + drdt[k] * dtk
+                lagm && continue
                 wml = k > a ? xmeo[k-1] - xmeo[k] : Inf; wmr = k <= b ? xmeo[k] - xmeo[k+1] : Inf; wm = min(wml, wmr)
                 vm = abs(dmdt[k]); dtm = (vm > 0 && wm > 0 && vm * dt > EXTRAP_FRAC[] * wm) ? EXTRAP_FRAC[] * wm / vm : dt
                 xmen[k] = xmeo[k] - dmdt[k] * dtm
@@ -573,13 +585,14 @@ function predict!(; eos! = () -> TD.EOS[](), opac! = () -> TD.OPAC[](), halve::B
             # zone widths and zone masses extrapolated in log (positive by construction, equal to the linear extrapolation to first order in dt),
             # interfaces rebuilt by cumulative sums from the inner interface a, whose own (boundary) rate is extrapolated linearly
             rn[a] = ro[a] + drdt[a] * dt
-            xmen[a] = xmeo[a] - dmdt[a] * dt
+            lagm || (xmen[a] = xmeo[a] - dmdt[a] * dt)
             @inbounds for k in a:b
                 dr = ro[k+1] - ro[k]; dm = xmeo[k] - xmeo[k+1]
                 rn[k+1] = rn[k] + dr * exp((drdt[k+1] - drdt[k]) / dr * dt)
-                xmen[k+1] = xmen[k] - dm * exp((dmdt[k] - dmdt[k+1]) / dm * dt)
+                lagm || (xmen[k+1] = xmen[k] - dm * exp((dmdt[k] - dmdt[k+1]) / dm * dt))
             end
         end
+        lagm && xme_fixed!(xmen, a, b + 1)
         mono = true
         @inbounds for k in a:b
             (rn[k+1] <= rn[k] || xmen[k+1] > xmen[k] * (1 + 100eps())) && (mono = false; break)
