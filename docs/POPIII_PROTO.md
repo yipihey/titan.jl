@@ -615,3 +615,47 @@ Runs: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_c29/` (nodes 4 and 11)
 | `val_const_mdot` MAXSTEPS=40 | csv md5 637b4bdc… | identical | same |
 | `val_op03_acc` MAXSTEPS=40 (XMINT driver) | step 25: t 1.021 yr, R 34.90, Teff 6361; step 40: t 1.620 yr, R 34.80, Teff 6366, T_c 1.4463e5 | step 25: t 0.993 yr, R 34.95, Teff 6360; step 40: t 1.448 yr, R 34.94, Teff 6362, T_c 1.4437e5 | **changed** (expected: an XMINT grid; step 1 identical; the old x_me drift fed spurious dm/dt into its momentum/energy rows; R moves 0.4 %, T_c 0.2 %, the adaptive dt sequence 10 % in t) |
 
+
+## Stage 8f: refresh! after reset! in the DTERR driver `Trbdf2.step_err!` (29 Nov 2026, branch `rsfresh` = popiii-proto 9b47862 + posdesign a1d3b85; task C31)
+
+Runs: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_c31/` (nodes 2, 3, 4, 11). The merge of posdesign into 9b47862 was clean (no conflicts); B = the merge (f23660a), A = B + this change.
+
+### Change
+`r(:refresh)` after every `r(:reset)` in `Trbdf2.step_err!` (the same routine C27/C29 use): `Trbdf2.jl:829` (NWPROBE diagnostic: a retry-like trapezoidal attempt), `:888` (the testing backward-Euler retry, `o.be`) and `:907` (the retry after a rejected or failed attempt, the production path). The rewind `restore!` at `:885` restores the old-level arrays and is followed by `reset!` on both paths that continue. 3 lines.
+Audit of all `reset!` calls of Trbdf2/TitanDriver/DampedNewton: `TitanDriver.jl:258 :279`, `DampedNewton.jl:111 :122 :128`, `Trbdf2.jl:320 :340 :349 :829 :888 :907` all have `r(:refresh)` directly after. The only `r(:reset)` without one is `StageCons.jl:346` (`zerostep`, a diagnostic that re-evaluates the residual after `NK.restore!`; not a production path, not changed). The phase3/5/6 check scripts call `TC.reset!` directly (single-routine parity checks, no Newton retry).
+
+### The inconsistency, measured
+Diagnostic (not kept; patch on a scratch copy, `t_c31/diag_tree`), grey zie3 S8, first rejected attempt (jstep 32014, retry dt 1.674e5 s): the state right after `reset!` (stale derived arrays) against the same state after `refresh!`.
+- 51 arrays differ; max relative difference 1.24 (`u`; `urel` 1.18, `dmdt` 1.0 (9.7e23 absolute), `xkp`/`xke` 0.99, `dtau` 0.96, `unom`/`bri` 0.92, closure `chif`/`avchi` 0.92, `fr` 0.88, `xip` 0.76).
+- First iteration of the retry (`predict!` then one `_newton_linear!`): without refresh the Newton step differs from the one with refresh by 0.279 (max |step| 1.635, 17 %); the true residual (TRUERES) is 1.225 stale vs 1.107 fresh (row 7, zone 298). The convergence measure of the first iteration agrees to 7 digits (3.966069, set by another row). With refresh the first residual is the fresh evaluation from the reset state by construction.
+- Output: `t_c31/c31diag.txt`.
+
+### Gates, A against B (B = f23660a)
+| gate | B (before) | A (after, c6d99df) |
+|---|---|---|
+| zie3 S8 50 steps, tstate md5 | 4733d50f0b2dcd0b62d5736896159a83 (= GREY_REF_S8_MD5) | **73c3f9e6f673cc423f262128b1203b2b** |
+| S8 50: dt median (first 50 steps of the 300-step run) / failures TR,BDF / Newton linear solves per step | 5.35e5 s / 6, 0 / 21.9 | 5.35e5 s / 6, 0 / 21.5 |
+| S8 50: DTERR counters (rej_err, fail_newton) | 55, 3892 | 55, 3892 |
+| S8 50: end T_c / T_eff / L_ph / r_ph | 1.214419e5 K / 4481.876 K / 1.369997e38 erg/s / 2.500166e13 cm | 1.214419e5 / 4481.876 / 1.369997e38 / 2.500166e13 |
+| S8 50: max relative state difference A vs B | rho 2.6e-6, T 5.8e-7, u 3.1e-5, E_r 2.3e-6, F 1.4e-3 (thin zones), r 0 | |
+| fp3a1 MGROUPS=4, 40 steps: dt median (MG_DT_REF 6.62e4) / failures TR,BDF / Newton solves per step | 6.623e4 s / 9, 0 / 43.9 | 6.623e4 s / 9, 0 / 38.2 |
+| fp3a1 end T_c / T_eff / L_ph / r_ph | 1.15634e5 / 4379 / 2.555e37 / 1.0656e13 | 1.15636e5 / 4345 / 2.539e37 / 1.0656e13 |
+| fp3a1 max relative state difference | T 0.26 (zone 113), rho 5.1e-2, E_r 7.3e-2: all in the photospheric ionisation front, zones 103-118 (T differs by > 1e-3 in 10 zones); r 0 | |
+| S8 300 steps: dt median / failures TR,BDF / Newton solves per step / ETOTMON imb/thr | 4.81e5 s / 36, 0 / 24.22 / 6.93e-4 | 5.28e5 s / 34, 0 / 24.14 / 6.96e-4 |
+| S8 300: end (step 32300) T_c / T_eff / L_ph / r_ph | 1.21543e5 / 4173 / 1.259e38 / 2.2958e13 | 1.21547e5 / 4023 / 1.168e38 / 2.2958e13 |
+| S8 300: max relative state difference | rho 3.2e-3, T 0.147 (photosphere), r 0 | |
+| S16_tdc 300 steps: dt median / failures TR,BDF / Newton solves per step / ETOTMON imb/thr | 130.9 s / 1, 49 / 13.62 / 5.65e-3 | 129.6 s / 0, 50 / 13.61 / 5.68e-3 |
+| S16_tdc 300: end (step 65380) T_c / T_eff / L_ph / r_ph | 1.402667e8 / 4109.1 / 6.048e40 / 8.985e14 | 1.402667e8 / 4110.2 / 6.041e40 / 8.985e14 |
+| S16_tdc 300: max relative state difference | rho 1.8e-3, T 4.7e-3 | |
+| NKCHECK=2 grey, S6_auto1 (per-equation lines, 80) | md5 147f1849f896, total 2.998e-10 | identical |
+| NKCHECK=2 MGROUPS=4, S6_auto1 (121 lines) | md5 39e7d4a98cfb, total 4.109e-7 | identical |
+| restart gate (scripts/dev/restart_gate.sh) grey S8, MG fp3a1 | | 20/20, 20/20 (GATE6 PASS) |
+| gates.sh (nodes 2,3,4,11, --ref f23660a) | | 1 PASS, 4 PASS, 5 PASS; 2 and 3 "STEPS DIFFER" by construction (production path changed; a different iteration path, the same discrete solution to the Newton tolerance) |
+| `s5_zams15` MAXSTEPS=600 | | completes: 677 steps (77 relax), t = 2.1806e4 yr, X_c = 0.74870, R = 1.7113 Rsun, 274 TR failures, `posviol` none (as before: s5 uses `Trbdf2.step!`) |
+| smoke tests | | `lm01` 6/6 PASS; `optionA_full_verify` 12/12, csv md5 1e585c2d… (as C29); `val_const_mdot` MAXSTEPS=40 csv md5 e172d059… (identical to B; it differs from C29's 637b4bdc…, so that change came with the 9b47862 merge, not this commit); `val_op03_acc` step 25: t 0.993 yr, R 34.95, Teff 6360 (identical to B and C29) |
+
+### New references (projects-41)
+`GREY_REF_S8_MD5` = **73c3f9e6f673cc423f262128b1203b2b** (S8 50 steps, decompressed tstate, rsfresh c6d99df). `MG_DT_REF` unchanged: 6.62e4 s (6.623e4, identical to B). `gates.sh`/`gates_summary.py` not edited.
+
+### Reading
+The retry of a failed or rejected attempt in production now starts from derived arrays consistent with the restored state. A and B are the same discrete solution to the Newton tolerance but different iteration paths: after 50 steps the primary variables agree to 1e-6..1e-5 (F 1.4e-3 in thin zones); in the 300-step windows and in the MG fp3a1 window the trajectories separate in the photospheric layer (T_eff 4023 vs 4173 K at S8 step 300, 4345 vs 4379 K for fp3a1), where the solution is stiff; dt medians, failure counts, Newton work and the energy ledger agree to 10 % or better. Neither is the "reference" solution of that layer.
