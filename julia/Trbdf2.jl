@@ -124,9 +124,10 @@ function nwtrace_it()
             join(("$(i):$(round(dx[i], sigdigits = 4))@$(kx[i])" for i in 1:n), " "))
     flush(io)
 end
+const NEWTHOOK = Ref{Any}(nothing)      # (diagnostic, default off) called at the start of every Newton attempt with the attempt number: popiii_run_body HELDATT
 function newton!()
+    NWATT[] += 1; NEWTHOOK[] === nothing || NEWTHOOK[](NWATT[])
     NWTRACE[] === nothing && return newton0!()
-    NWATT[] += 1
     println(NWTRACE[], "NWT head att ", NWATT[], " jstep ", Int(g(:jstep)), " thet ", g(:thet), " dtime ", g(:dtime), " niter ", Int(g(:niter)))
     ok = newton0!()
     println(NWTRACE[], "NWT end att ", NWATT[], " ok ", ok, " iter ", Int(g(:iter))); flush(NWTRACE[])
