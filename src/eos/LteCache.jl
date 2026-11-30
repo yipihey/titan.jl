@@ -156,7 +156,11 @@ function lte_eos(tab::LTETable, ρ, T)
     end
     x = _gx(tab, lρ); y = _gy(tab, lT)
     u_tab = 10.0^bspline2d(tab.c_lus, x, y) - tab.u_off
-    p_tab = 10.0^bspline2d(tab.c_lp, x, y)
+    lp_val = bspline2d(tab.c_lp, x, y)
+    if lρv < tab.lρ0
+        lp_val += (lρ - tab.lρ0)
+    end
+    p_tab = 10.0^lp_val
     if lTv <= 6.3 && lρv <= 1.5
         return u_tab, p_tab
     end
@@ -198,13 +202,18 @@ end
 
 """
 Exact analytical `(u, p, du_dρ, du_dT, dp_dρ, dp_dT)` inside the `LTETable` interior
-(`log10(T) ≤ 6.3 && log10(ρ) ≤ 1.5`), with ZERO nested ForwardDiff!
+(`log10(T) ≤ 6.3 && log10(ρ) ≤ 1.5`), with ideal-gas `p ∝ ρ` continuation below `tab.lρ0`
+and ZERO nested ForwardDiff!
 """
 function lte_eos_table_derivs(tab::LTETable, ρ, T)
     lρ = log10(ρ); lT = log10(T)
     x  = _gx(tab, lρ); y = _gy(tab, lT)
     lus, dlus_dx, dlus_dy = bspline2d_val_grad(tab.c_lus, x, y)
     lp,  dlp_dx,  dlp_dy  = bspline2d_val_grad(tab.c_lp,  x, y)
+    if pval(lρ) < tab.lρ0
+        lp     += (lρ - tab.lρ0)
+        dlp_dx  = tab.dlρ * one(dlp_dx) # exact ideal-gas d(log10 P)/d(log10 ρ) = 1
+    end
     us = 10.0^lus
     u  = us - tab.u_off
     p  = 10.0^lp

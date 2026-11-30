@@ -11,6 +11,7 @@ using ..Constants: G_NEWTON
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
+using ..Gravity: ExternalHalo, halo_potential
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
 using ..Residuals: eval_eos, comp_moments, BoundarySpec
@@ -25,7 +26,8 @@ struct EnergySnapshot
 end
 
 """Compute discrete total energy components [erg] (or [erg cm⁻²] in planar geometry)."""
-function energy_snapshot(st::SimState, cfg::TitanConfig)
+function energy_snapshot(st::SimState, cfg::TitanConfig;
+                         ext_halo::Union{Nothing,ExternalHalo} = nothing)
     nz  = st.nz
     ng  = st.ngroups
     sph = is_spherical(cfg.mesh)
@@ -60,15 +62,20 @@ function energy_snapshot(st::SimState, cfg::TitanConfig)
         E_turb += 0.5 * dm[1] * st.w[1]^2 + 0.5 * dm[nz] * st.w[nz + 1]^2
     end
 
-    # Exact node-mass gravitational binding energy: -∑_j G m_j M_j / r_j
+    # Exact node-mass gravitational binding energy: -∑_j G m_j M_j / r_j (+ static DM halo potential)
     E_grav = 0.0
     if sph && cfg.hydro.gravity != :none
         for j in 2:nz
             Mj = 0.5 * (dm[j - 1] + dm[j])
             st.r[j] > 0.0 && (E_grav -= G_NEWTON * st.m[j] * Mj / st.r[j])
+            ext_halo !== nothing && (E_grav += Mj * halo_potential(ext_halo, st.r[j]))
         end
         if st.r[nz + 1] > 0.0
             E_grav -= G_NEWTON * st.m[nz + 1] * (0.5 * dm[nz]) / st.r[nz + 1]
+        end
+        if ext_halo !== nothing
+            E_grav += (0.5 * dm[1])  * halo_potential(ext_halo, st.r[1]) +
+                      (0.5 * dm[nz]) * halo_potential(ext_halo, st.r[nz + 1])
         end
     end
 
@@ -89,8 +96,8 @@ Check total energy conservation over a single step of duration `dt` from `st_old
 """
 function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
                            bc::BoundarySpec, dt::Float64, θ::Float64)
-    s0 = energy_snapshot(st_old, cfg)
-    s1 = energy_snapshot(st_new, cfg)
+    s0 = energy_snapshot(st_old, cfg; ext_halo = bc.ext_halo)
+    s1 = energy_snapshot(st_new, cfg; ext_halo = bc.ext_halo)
     dE = s1.E_tot - s0.E_tot
 
     nz  = st_new.nz

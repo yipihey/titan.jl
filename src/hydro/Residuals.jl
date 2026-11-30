@@ -21,7 +21,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
-using ..Gravity: grav_accel
+using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
@@ -55,6 +55,7 @@ Base.@kwdef struct BoundarySpec
     rad_outer::Symbol    = :cmb       # :cmb (F = c g_out (E - E_cmb)), :reflect (F = 0), :marshak
     T_rad_inner::Float64 = 0.0        # incident temperature at inner boundary if :incident
     T_rad_outer::Float64 = -1.0       # if < 0, uses cfg.radiation.t_cmb
+    ext_halo::Union{Nothing,ExternalHalo} = nothing # optional static spherical DM halo
 end
 
 """Equation index layout within each block `b ∈ 1 .. nz + 1`."""
@@ -296,13 +297,14 @@ function compute_scales(st::SimState, cfg::TitanConfig)
     return NewtonScales(s_r, s_m, s_u, s_F, s_w)
 end
 
-"""C² strictly positive, zero-overshoot map: `1 + δ + 0.5 (δ/(1+δ))²` for `δ ≥ 0`, `exp(δ)` for `δ < 0`."""
+"""C² strictly positive, zero-overflow/zero-underflow bijection ℝ → (0, ∞):
+`1 + δ + 0.5 (δ/(1+δ))²` for `δ ≥ 0`, `1 / (1 - δ + 0.5 δ²)` for `δ < 0`."""
 @inline function posmap(δ)
     if value(δ) >= 0.0
         r = δ / (one(δ) + δ)
         return one(δ) + δ + 0.5 * r * r
     end
-    return exp(δ)
+    return one(δ) / (one(δ) - δ + 0.5 * δ * δ)
 end
 
 """Apply dimensionless Newton step `α * δ` to `st` in place (positivity- & element-preserving)."""
@@ -441,10 +443,9 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
     χρ  = rho * dP_dρ / P_tot
     χT  = Tgas * PT / P_tot
     δ   = χT / χρ
-    cP  = eT - (eρ - P_tot / (rho * rho)) * PT / dP_dρ
-    ∇ad = (P_tot * δ) / (Tgas * rho * cP)
-    α   = 1.0 / χρ
-    Γ1  = 1.0 / (α - δ * ∇ad)
+    # Exact subtraction-free Mayer/Maxwell forms (zero 1e10 - 1e10 cancellation when P_rad >> P_gas!)
+    cP  = eT + (Tgas * PT * PT) / (rho * rho * dP_dρ)
+    Γ1  = χρ + (Tgas * PT * PT) / (rho * P_tot * eT)
     cs  = sqrt(max(Γ1 * P_tot / rho, zero(P_tot / rho)))
     return (Γ1, δ, cP, P_tot, cs)
 end
@@ -456,7 +457,8 @@ end
                                     wn::Vector{T}, wθ::Vector{T}, w_old::Vector{Float64}, Ptθ::Vector{T},
                                     chi_m::Matrix{T}, st::SimState, cfg::TitanConfig,
                                     lte_tab::Union{Nothing,LTETable}, tdc_par::TDCPar,
-                                    dt::Float64, sph::Bool, lrad::Bool, has_nuc::Bool) where {T<:Real}
+                                    dt::Float64, sph::Bool, lrad::Bool, has_nuc::Bool,
+                                    ext_halo::Union{Nothing,ExternalHalo}) where {T<:Real}
     nz = st.nz
     nb = nz + 1
     gam1_z = Vector{T}(undef, nz)
@@ -497,7 +499,8 @@ end
         cs_j   = 0.5 * (cs_z[j - 1] + cs_z[j])
         drc    = rcθ[j] - rcθ[j - 1]
 
-        g_raw  = grav_accel(rθ[j], mθ[j], rho_j, P_j, 0.5 * (eθ[j - 1] + eθ[j]), cfg.hydro.gravity, sph)
+        m_gj   = ext_halo === nothing ? mθ[j] : (mθ[j] + halo_mass(ext_halo, rθ[j]))
+        g_raw  = grav_accel(rθ[j], m_gj, rho_j, P_j, 0.5 * (eθ[j - 1] + eθ[j]), cfg.hydro.gravity, sph)
         g_eff  = sqrt(g_raw * g_raw + 1e-20)
         HP_raw = P_j / (rho_j * g_eff)
         HP_j   = sph ? (HP_raw * rθ[j] / (HP_raw + rθ[j])) : HP_raw
@@ -978,7 +981,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     if ltdc
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
                          dmn, old.dm, dmdt, wn, wθ, old.w, Ptθ, chi_m,
-                         st, cfg, lte_tab, tdc_par, dt, sph, lrad, has_nuc)
+                         st, cfg, lte_tab, tdc_par, dt, sph, lrad, has_nuc, bc.ext_halo)
     end
 
     # --- 6. Assemble Residual Rows ---
@@ -1050,7 +1053,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             P_tot += 0.5 * (P_rad_m + P_rad_p)
             e_tot += 0.5 * (E_rad_m / dθ[j - 1] + E_rad_p / dθ[j])
         end
-        g_j = grav_accel(rθ[j], mθ[j], rho_f, P_tot, e_tot, cfg.hydro.gravity, sph)
+        m_gj = bc.ext_halo === nothing ? mθ[j] : (mθ[j] + halo_mass(bc.ext_halo, rθ[j]))
+        g_j = grav_accel(rθ[j], m_gj, rho_f, P_tot, e_tot, cfg.hydro.gravity, sph)
 
         rad_frc = zero(T)
         if lrad
@@ -1090,7 +1094,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             Mb_n = 0.5 * dmn[nz]
             Mb_o = 0.5 * old.dm[nz]
             Mb_θ = 0.5 * dmθ[nz]
-            g_b  = grav_accel(rθ[nb], mθ[nb], dθ[nz], pθ[nz] + Ptθ[nz], eθ[nz], cfg.hydro.gravity, sph)
+            m_gb = bc.ext_halo === nothing ? mθ[nb] : (mθ[nb] + halo_mass(bc.ext_halo, rθ[nb]))
+            g_b  = grav_accel(rθ[nb], m_gb, dθ[nz], pθ[nz] + Ptθ[nz], eθ[nz], cfg.hydro.gravity, sph)
             rad_frc = zero(T)
             if lrad
                 for g in 1:ng
@@ -1246,9 +1251,13 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                                   dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
                 wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
                 if value(wt) > 0.0
-                    wh = 0.5 * (one(T) + h_edd[g, j] / sqrt(h_edd[g, j] * h_edd[g, j] + 1.0e-4))
-                    E_up = (wh * Eθ[g, j - 1] + (one(T) - wh) * Eθ[g, j]) - E_cmb[g]
-                    R_tie = Aθ[j] * (Fθ[g, j] / C_LIGHT - h_edd[g, j] * E_up)
+                    # Exact C∞ M-matrix upwind splitting h = h_pos - h_neg:
+                    # guarantees strictly positive E_g even across 10^20 Wien-tail gradients!
+                    h_abs = sqrt(h_edd[g, j] * h_edd[g, j] + 1.0e-6)
+                    h_pos = 0.5 * (h_abs + h_edd[g, j])
+                    h_neg = 0.5 * (h_abs - h_edd[g, j])
+                    R_tie = Aθ[j] * (Fθ[g, j] / C_LIGHT -
+                                     (h_pos * (Eθ[g, j - 1] - E_cmb[g]) - h_neg * (Eθ[g, j] - E_cmb[g])))
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
                     R[off + iF] = R_mom_rad

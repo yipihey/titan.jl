@@ -1235,7 +1235,7 @@ function thermo_from_up(up_fn, ρ, T; radiation::Bool = false)
     cP  = cV + (P / (ρ * T)) * (χT * χT / χρ)
     ∇ad = (P * δ) / (T * ρ * cP)
     α   = 1.0 / χρ
-    Γ1  = 1.0 / (α - δ * ∇ad)
+    Γ1  = χρ + (P / (ρ * T * cV)) * (χT * χT)
     cs  = sqrt(max(Γ1 * P / ρ, zero(P / ρ)))
     return (; P, e, cV, cP, dedρ = de_dρ, χρ, χT, Γ1, ∇ad, δ, α, cs,
               dP_dρ, dP_dT, de_dρ, de_dT)

@@ -348,13 +348,13 @@ end
 # ==============================================================================
 # 4. Unpack Coupled Species (Exact Softmax) + Algebraic Trace Intermediates
 # ==============================================================================
-"""C² strictly positive, zero-overshoot map matching `Residuals.posmap`."""
+"""C² strictly positive, zero-overflow/zero-underflow bijection ℝ → (0, ∞)."""
 @inline function _posmap(δ)
     if pval(δ) >= 0.0
         r = δ / (one(δ) + δ)
         return one(δ) + δ + 0.5 * r * r
     end
-    return exp(δ)
+    return one(δ) / (one(δ) - δ + 0.5 * δ * δ)
 end
 
 """

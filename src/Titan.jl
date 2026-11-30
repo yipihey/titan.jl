@@ -82,6 +82,7 @@ export StepControllerState, SimState, SimWorkspace, n_coupled_species, n_unknown
 export save_checkpoint, load_checkpoint
 export BoundarySpec, EqLayout, NewtonScales, OldStageData, build_old_stage, residual!,
        eval_eos, eval_opacity
+export ExternalHalo, halo_mass, halo_potential
 export energy_snapshot, check_step_energy
 export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
 
