@@ -104,6 +104,13 @@ function step!()
             s!(:lboos, 1)
             r(:matgen); r(:matslv); r(:maxdel); r(:update)
             s!(:lboos, 0)
+            if TD.posrej!()
+                STATS[:dtcuts] += 1
+                s!(:tfac, TFAC[]); s!(:dtime, g(:tfac) * g(:dtime)); s!(:timen, g(:timeo) + g(:dtime))
+                s!(:jtry, g(:jtry) + 1); g(:jtry) > g(:ntry) && TD.fmsg(2)
+                r(:reset); r(:refresh); TD.FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
+                continue
+            end
             TD.FIX_ENERGY[] && r(:totnrg)
             r(:timstp)
             xs = g(:smax) / g(:stol)

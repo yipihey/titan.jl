@@ -456,3 +456,52 @@ The full `s5_zams15` settings (`MAXSTEPS=600`) do not reach the ZAMS **at f91d12
 | NKCHECK=2 MG at S6_auto1 | max 17.21 (w), median 1.74e-6, rows > 1e-4: 282 | identical | no change |
 | `s5_run` (bisect settings) | dies at step 25 (8be1e57 and HEAD) | relaxes and completes 157 steps | fixed |
 No gate file was edited. For C25/projects-41: s5_run (MAXSTEPS=30, relaxation + 30 evolution steps) is a usable smoke; the full `s5_zams15` fails at f91d128 as well (class (c) above), so it is not a regression gate until that is fixed.
+
+## Stage 8c: positivity by design (29 Nov 2026, branch `posdesign` from s5fix e1a3666; task C28)
+
+Tom: "Densities need to remain positive by design." Runs: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_c28/` (nodes 4 and 11). Line numbers are of this branch.
+
+### Inventory (what is positive by construction, rejected, or unprotected)
+| unknown | where formed | production: ICEUL fixed Eulerian log grid, lgrid 2 (grey, MG) | lgrid 1, 3 (Lagrangian) | s5 star (lgrid 3, XMINT, GRIDEQ/peq) | moving mesh (GRIDEQ/GRIDVEL, `TC.GRIDMOVE`) |
+|---|---|---|---|---|---|
+| ρ, T, E_r | `TitanCore.update!` :317-319, x ← x ψ(δ), `posfac` :275 | by construction | by construction | by construction | by construction |
+| ρ, T, E_r of the predictor | `predict!` :605 (`dvn > 0 &&` guard), carried over otherwise | inherits the old state | same | same | same |
+| Δr = r_{k+1} − r_k | `update!` :311, r ← r(1 + δ) | not an unknown (row `rn − ro`, TitanResidFast :1703) | unprotected; the domain rejection is only the C27 NaN closure geometry (intermediate iterates) | unprotected (same) | unprotected (r an unknown, GRIDEQ rows divide by Δr) |
+| Δm = x_me,k − x_me,k+1 | `update!` :312, x_me ← x_me(1 + δ) (sign-preserving, not monotone-preserving) | unknown; row `x_me,k−1 − x_me,k − ρΔV` (:1725), so Δm = ρΔV > 0 only at a solved row | unknown, same row | **frozen**: row = identity (`XMINT`, :1735), x_me = the predictor's `xmeo − dmdt·dt` (:570), so nothing ties it to ρΔV | as production |
+| species x_s | `CPLH.update` | by construction (e^δ) | same | same | same |
+| acceptance test | none before this stage. `NewtonKrylov.trial_ok` (r increasing, m decreasing, ρ, T, E_r, x_s > 0) is dead code (not called). `Trbdf2.bdf_old!` :230 checks only y*'s ρΔV > 0 | **new `TitanCore.posviol`** (below) | same | same | same |
+
+### The s5_zams15 cause
+- x_me is not an unknown in the s5 star: `TitanResidFast.jl:1735` replaces the mass row by the identity (fixed interior masses, `s4_star.jl:113`), so the Newton iteration cannot change it and its convergence test (`maxdel!`, relative corrections of r, x_me, ρ, T, E_r) never sees it. x_me at the new level is only the predictor's linear extrapolation `xmen = xmeo − dmdt·dtm` (`TitanCore.jl:570`, per-node cap EXTRAP_FRAC · min adjacent old width), with a dmdt that is itself `−(xmen − xmeo)/dt` of the previous step (`_ghost_and_derived!`): a self-sustaining, stale per-node rate. The per-node cap keeps one predicted zone ≥ 0.4 of its old width, but TR-BDF2's `y* = A y_γ − B y_n` (`Trbdf2.bdf_old!` :244, A = 1.707, B = 0.707) extrapolates a zone that lost > 59 % in the TR stage to a negative mass, and the next predictor starts from that non-monotone old state; `bdf_old!` checks only ρΔV of y*.
+- Numbers (`posviol` on the C27 settings, the rejected attempts of one step, jstep 78, dt trials of 1e9 – 3.3e9 s ≈ 30 – 100 yr): zone 141, dt 9.6e8 s: x_me zone mass −6.57e21 g, ρΔV +4.13e21, old x_me zone mass 2.83e21; zone 137, dt 1.64e9 s: −2.02e22 vs ρΔV 2.13e22 (old 1.78e22); zone 131: −7.9e23 vs 2.5e23. x_me ≈ 2.37356e30 g sr⁻¹ there, so these differences are 3e-9 … 3e-7 of x_me: **the Newton measure CONV = 1e-8 on δx_me cannot see a thin zone's mass** (2.4e30 · 1e-8 = 2.4e22 g, the size of the zone masses themselves). The state is accepted; at step 340 (C27) the old state has x_me[137] < x_me[138] by 3.6e20 g and `peq` cannot build a monotone grid.
+- ρΔV and r are positive and consistent (continuity row); the disease is confined to the frozen kinematic x_me.
+
+### Implemented: the acceptance test (no switch)
+- `TitanCore.posviol()` (:101): first zone of the converged new level with ρ, T or E_r ≤ 0, r_{k+1} ≤ r_k or x_me,k ≤ x_me,k+1; ρ, T, E_r are included although `posfac` guarantees them (the test is the single definition of a valid state).
+- Called after the last (boost) iteration of every solve: `Trbdf2.newton0!` (every TR-BDF2 stage, `step_err!` too), `TitanDriver.step!` (via `posrej!`, new label `failed`: dt cut, `reset!` + C27's `refresh!`), `DampedNewton.step!`. A violation is a failed attempt: dt × TFAC and the state restored, exactly as a Newton failure. `TD.ROUTINES[:posviol]` defaults to a no-op (Fortran backend).
+- Bit-identical wherever no state is violated (gates below).
+
+### Result on s5_zams15 (MAXSTEPS=600)
+With the test, the run stops EARLIER than at e1a3666: `STOPPED at step 116` (t = 534 yr, vs step 340, 5185 yr), `robust_step!: 8 attempts failed`, with a **different, undiagnosed failure**: non-finite r, ρ, T, E_r, F, u at the inner zones 4-11 after the failed attempts of one step (`t0` = 1.6866 on the log's time axis, 6 × 8 attempts down to dt ~ 1e-5 of the step, none of them a positivity rejection: only 9 attempts of the whole run were rejected by `posviol`, all `dm` in zones 131-142 at trial dt 1e9 – 3.3e9 s, each repaired by the dt cut). After the first rejection the trajectory differs from e1a3666 (different dt sequence), and the run reaches a state from which the inner Newton iteration fails; I did not trace it (it is not an outer-envelope x_me problem). So the acceptance test removes the accepted negative zone mass (the 9 states above would have been accepted at e1a3666) but does not by itself carry s5_zams15 to ZAMS; the structural fix (design 1) is the prerequisite for that comparison. s5_run with the bisect settings (MAXSTEPS=30): 107 steps instead of 157 (3 rejected attempts at the first dt growths), the state agrees with e1a3666 at equal t (t = 126.8 yr, interpolated: R 2.2152 vs 2.2153 Rsun, T_c 7.5041e7 vs 7.50413e7 K, ρ_c 109.77 vs 109.767).
+
+### Design (not implemented: Tom decides)
+1. **s5 (XMINT mode), cost ~40 lines, changes the s5 discrete solution only.** In a Lagrangian grid with u_rel = 0 the shell masses are fixed, so x_me = x_mtot − XMINT and dmdt ≡ 0 identically; set `xmen := xmtot − XMINT` in `predict!`/`bdf_old!` (they are then monotone by the construction of XMINT) and drop the stale per-node dmdt. This removes the only positivity hole of s5. It changes the dmdt terms of the momentum/energy rows (today a stale, non-zero rate), so s5 results move at the level of the dmdt effect; production (lgrid 2, no XMINT) is untouched.
+2. **Production/fixed Eulerian grid and lgrid 1.** ρ is positive by construction and Δr is not an unknown, so only Δm = ρΔV is at risk and only through an unsolved mass row. By-construction form: unknown ln Δm_k (zone masses) with x_me by the cumulative sum from the outer boundary. Cost: x_me,k = x_me,b+1 + Σ_{j≥k} Δm_j makes the Jacobian columns of the x_me rows dense below the diagonal; the 5-diagonal band solver (`bandlu`, `Penta`) and the Ruiz/`sc` scaling and `weights` code 2 (`NewtonKrylov.jl:201`) assume the band, so this is a rewrite of the Jacobian assembly (~500+ lines, an AD-J·v-compatible dense lower-triangular column block or a Henyey-style m_k unknown with the gravity row rewritten). The cheaper equivalent: keep x_me, but add the mass row's own residual in zone-mass units to the convergence test (|R_im| ≤ conv · ρΔV): unsatisfiable at the central zones of the production mesh (zone mass 1e-17 of the cloud, ulp of x_me 4.5e20 vs the zone 4.5e20, docs XMZERO), so it needs the x_me zero point of ICEUL (`xmzero!`) and changes the iteration count: not bit-identical.
+3. **Moving meshes (GRIDEQ/GRIDVEL).** ln Δr as the unknown (r by the cumulative sum from the centre): dense in the same way; the cheap form is the same acceptance test plus the C27 domain rejection of intermediate iterates.
+4. **TIEFRAME reformulation (mass flux instead of m, docs §42.4).** Compatible with all three: the tie unknown is a flux at one interface, x_me stays the exterior mass; with design 1, dmdt ≡ 0 removes the s5 contribution of the stale rate to the tie (c5_dA k = 23425, the 1/Δt gain −dmdt·e_rb/c vanishes in s5 and is unchanged in production). A ln Δm unknown (design 2) would make the tie's dm/dt a difference of zone-mass unknowns and so keep the tie row banded. Checkpoint format: designs 1 and 3 add nothing (x_me recomputed); design 2 stores ln Δm (or recomputes it from x_me on restart, exact).
+
+### Gates (one process per node 4 / 11, include path; reference = the C27 s5fix results at e1a3666 = 361e47e on these windows, `runs/t_c27/g`)
+| gate | e1a3666 | posdesign | result |
+|---|---|---|---|
+| zie3 S8 50 steps, grey | snaps md5 79a68a909ee8ddaea6de43f3fbc8973f, etot.log da7748bf2a3ba222ce7d2178769d1b6e | identical | bit-identical |
+| zie3 fp3a1 40 steps, MGROUPS=4 | snaps md5 cea2ba9c7287e75d6b1fa82aba2bd68a, perf.csv step/dt/Newton-failure columns | identical | bit-identical (no `posviol` rejection in the window) |
+| NKCHECK=2 grey at S6_auto1, 5 steps | per-equation values | all `NKCHECK` lines identical (md5) | no change |
+| NKCHECK=2 MG at S6_auto1, 5 steps | per-equation values | all `NKCHECK` lines identical (md5) | no change |
+| `s5_run` bisect settings (MAXSTEPS=30) | relaxed at step 77, 157 steps, t = 126.8 yr: R 2.2153, T_c 7.50413e7, ρ_c 109.7668 | relaxed at step 77, 107 steps (3 rejected attempts), at equal t (interpolated) R 2.2152, T_c 7.5041e7, ρ_c 109.77 | agrees to ~1e-5 |
+| `s5_zams15` MAXSTEPS=600 | stops at step 340 (peq nonmonotonic; negative x_me zone masses accepted earlier) | stops at step 116 (non-finite inner zones 4-11), 9 `dm` rejections | not a regression gate (failed before); see above |
+| `lm01` | 6/6 PASS | 6/6 PASS | same |
+| `optionA_full_verify` | 12/12, csv md5 1e585c2d… | 12/12, csv identical | same |
+| `val_const_mdot` MAXSTEPS=40 | csv md5 637b4bdc… | identical | same |
+| `val_op03_acc` MAXSTEPS=40 | step 25: t 1.021 yr, R 34.90, Teff 6361 | identical | same |
+
+For projects-41 (not edited here): nothing changes in the existing gates; `s5_zams15` stays a known-failing test until design 1 is decided. A new cheap gate is the `posviol` count (0 in every production window above).

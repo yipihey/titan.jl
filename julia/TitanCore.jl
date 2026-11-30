@@ -92,6 +92,25 @@ its first iteration (docs/POPIII_PROTO.md Stage 8b). TR-BDF2 does not need it: i
 """
 refresh!() = _ghost_and_derived!(:update, () -> TD.EOS[](), () -> TD.OPAC[]())
 
+"""
+posviol(): acceptance test of a converged state (docs/POPIII_PROTO.md Stage 8c). Returns `(what, k)` for the first zone `k` of the new time level with a non-positive
+density, temperature or radiation energy density (`:rho`, `:T`, `:Er`), a non-positive zone width (`:dr`: r_{k+1} ≤ r_k) or a non-positive zone mass (`:dm`: x_me,k ≤ x_me,k+1,
+the exterior mass decreases outward); `(:none, 0)` for a valid state. ρ, T, E_r are positive by construction of `update!` (`posfac`); Δr and Δm are not (r and x_me are
+updated as x(1 + δ)), so the drivers call this after the last Newton iteration and treat a violation as a failed attempt (dt cut, state reset, `refresh!`).
+"""
+function posviol()
+    a, b = gi(:ngrs), gi(:ngre); lrad = gi(:lrad) == 1
+    rn, xmen, dn, tn, ern = vf(:rn), vf(:xmen), vf(:dn), vf(:tn), vf(:ern)
+    @inbounds for k in a:b
+        dn[k] > 0 || return (:rho, k)
+        tn[k] > 0 || return (:T, k)
+        lrad && !(ern[k] > 0) && return (:Er, k)
+        rn[k+1] > rn[k] || return (:dr, k)
+        xmen[k] > xmen[k+1] || return (:dm, k)
+    end
+    (:none, 0)
+end
+
 # ------------------------------------------------------------------ maxdel (maxdel.f)
 """
 EDD_SCATTER[]: in the formal solution all of chi above kappa_P is scattering: S = (kappa_P B + (chi - kappa_P) J) / chi. Otherwise only electrons scatter, so where chi >> kappa_P + sigma_e (cool thin gas) chi emits at S ~ B:

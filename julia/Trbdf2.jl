@@ -209,7 +209,9 @@ function newton0!()
         s!(:lboos, 0); newton_quality!(dm); return false
     end
     newton_quality!(dm)
-    all(isfinite, vf(:dn)) && all(isfinite, vf(:tn))
+    all(isfinite, vf(:dn)) && all(isfinite, vf(:tn)) || return false
+    TD.posrej!() && (NEWTONERR[] = "positivity"; return false)
+    true
 end
 
 "Old arrays := y* = A·y_γ − B·y_n on conserved combinations (y_n in SAVE, y_γ in the new arrays). false if m* ≤ 0."
