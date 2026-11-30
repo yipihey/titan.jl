@@ -83,3 +83,5 @@ using Titan
         end
     end
 end
+
+include("test_phase1.jl")

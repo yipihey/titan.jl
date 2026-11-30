@@ -1,0 +1,384 @@
+"""
+Single generic Float64 / ForwardDiff.Dual monotone quadratic Bézier formal solution
+for Variable Eddington Factors (f_edd = K/J, h_edd = H/J, boundary factors g_in, g_out).
+
+Implements de la Cruz Rodríguez & Piskunov (2013, ApJ 764, 33) DELO-Bézier with
+Fritsch-Butland harmonic slopes, 15th-order Taylor coefficients for small optical depth,
+and domain-safe `_sqrtdom` ray geometry. Because Float64 and ForwardDiff.Dual execute
+the exact same function on the residual's own opacities, there is zero closure mismatch.
+"""
+module BezierVEF
+
+using ForwardDiff: Dual, value, partials
+
+# 15th-order Taylor coefficients for Bézier integration (d < 0.5, truncation < 1e-18)
+const BZA = (0.0, 1/3, -1/12, 1/60, -1/360, 1/2520, -1/20160, 1/181440,
+             -1/1814400, 1/19958400, -1/239500800, 1/3113510400,
+             -1/43589145600, 1/653837184000, -1/10461394944000, 1/177843714048000)
+const BZB = (0.0, 1/3, -1/4, 1/10, -1/36, 1/168, -1/960, 1/6480,
+             -1/50400, 1/443520, -1/4354560, 1/47174400,
+             -1/558835200, 1/7185024000, -1/99632332800, 1/1482030950400)
+const BZG = (0.0, 1/3, -1/6, 1/20, -1/90, 1/504, -1/3360, 1/25920,
+             -1/226800, 1/2217600, -1/23950080, 1/283046400,
+             -1/3632428800, 1/50295168000, -1/747242496000, 1/11856247603200)
+
+# 8-point Gauss-Legendre quadrature on [0, 1] for planar formal solution
+const GL8_MU = (
+    0.019855071751231884, 0.10166676129318663, 0.23723379504183550, 0.40828267875217510,
+    0.59171732124782490,  0.76276620495816450, 0.89833323870681340, 0.98014492824876810,
+)
+const GL8_W = (
+    0.05061426814518813, 0.11119051722668724, 0.15685332293894364, 0.18134189168918100,
+    0.18134189168918100, 0.15685332293894364, 0.11119051722668724, 0.05061426814518813,
+)
+
+@inline _sqrtdom(x) = value(x) < 0.0 ? x * NaN : sqrt(x)
+
+@inline function _qd(a::Float64, d::Float64)
+    return a / d
+end
+
+@inline function _qd(a::Dual{Tg,V,N}, d::Dual{Tg,V,N}) where {Tg,V,N}
+    av, dv = value(a), value(d)
+    q = av / dv
+    return Dual{Tg}(q, (partials(a) - q * partials(d)) / dv)
+end
+
+@inline function _qd(a::Dual{Tg,V,N}, d::Float64) where {Tg,V,N}
+    return a / d
+end
+
+@inline function _qd(a::Float64, d::Dual{Tg,V,N}) where {Tg,V,N}
+    dv = value(d)
+    q = a / dv
+    return Dual{Tg}(q, -q * partials(d) / dv)
+end
+
+"""Integration coefficients `(e^-d, α, β, γ)` for quadratic Bézier source over optical depth `d`."""
+@inline function bzcoef(d)
+    ex = exp(-d)
+    if value(d) < 0.5
+        return (ex, evalpoly(d, BZA), evalpoly(d, BZB), evalpoly(d, BZG))
+    end
+    d2 = d * d
+    return (ex,
+            (2.0 + d2 - 2.0 * d - 2.0 * ex) / d2,
+            (2.0 - (2.0 + 2.0 * d + d2) * ex) / d2,
+            (2.0 * d - 4.0 + (2.0 * d + 4.0) * ex) / d2)
+end
+
+@inline function _bzyp(sf, dtau, k::Int)
+    hm = 0.5 * (dtau[k - 1] + dtau[k])
+    hp = 0.5 * (dtau[k] + dtau[k + 1])
+    dm = (sf[k] - sf[k - 1]) / hm
+    dp = (sf[k + 1] - sf[k]) / hp
+    ((value(dm) > 0.0 && value(dp) > 0.0) || (value(dm) < 0.0 && value(dp) < 0.0)) || return zero(dm)
+    al = (1.0 + hp / (hp + hm)) / 3.0
+    return dm * _qd(dp, al * dp + (1.0 - al) * dm)
+end
+
+"""
+Construct half-zone monotone quadratic Bézier source segments `(sl, cl, sr)` of length `2*nz`
+from zone-centre source values `sf[1:nz]` and optical depths `dtau[1:nz]`.
+Layer `2k - 1` is the inner half of zone `k`, layer `2k` is the outer half of zone `k`.
+"""
+function bezier_layers!(sl::AbstractVector{T}, cl::AbstractVector{T}, sr::AbstractVector{T},
+                        sf::AbstractVector{T}, dtau::AbstractVector{T}, nz::Int) where {T<:Real}
+    @inbounds for i in 1:(nz - 1)
+        hi = 0.5 * (dtau[i] + dtau[i + 1])
+        Si = sf[i]
+        Sj = sf[i + 1]
+        c = if i > 1 && i + 1 < nz
+            0.5 * ((Si + 0.5 * hi * _bzyp(sf, dtau, i)) + (Sj - 0.5 * hi * _bzyp(sf, dtau, i + 1)))
+        elseif i > 1
+            Si + 0.5 * hi * _bzyp(sf, dtau, i)
+        elseif i + 1 < nz
+            Sj - 0.5 * hi * _bzyp(sf, dtau, i + 1)
+        else
+            0.5 * (Si + Sj)
+        end
+        lo, up = value(Si) <= value(Sj) ? (Si, Sj) : (Sj, Si)
+        c = value(c) < value(lo) ? lo : (value(c) > value(up) ? up : c)
+        t = dtau[i] / (dtau[i] + dtau[i + 1])
+        u = 1.0 - t
+        Bt = u * u * Si + 2.0 * t * u * c + t * t * Sj
+        Q  = u * Si + t * c
+        R  = u * c + t * Sj
+        li = 2 * i - 1
+        sl[li + 1] = Si; cl[li + 1] = Q; sr[li + 1] = Bt
+        sl[li + 2] = Bt; cl[li + 2] = R; sr[li + 2] = Sj
+    end
+    @inbounds begin
+        sl[1] = sf[1]; cl[1] = sf[1]; sr[1] = sf[1]
+        sl[2 * nz] = sf[nz]; cl[2 * nz] = sf[nz]; sr[2 * nz] = sf[nz]
+    end
+    return nothing
+end
+
+"""
+Compute Eddington factors `f_edd[1:nz] = K/J`, interface flux factors `h_edd[1:nz+1] = H/J`,
+and boundary factors `(g_in, g_out)` for a single radiation group using monotone quadratic
+Bézier formal solution. Generic over `T <: Real` (`Float64` or `ForwardDiff.Dual`).
+
+Arguments:
+- `r[1:nz+1]`: interface radii [cm]
+- `chi_R[1:nz]`: total extinction coefficient [cm⁻¹] (already `ρ * χ_R_mass`)
+- `sf[1:nz]`: zone-centre total source function `S = (emiss/(4π) + σ_s c E/(4π)) / chi_R`
+- `I_in`, `I_out`: isotropic incoming intensities at inner/outer boundary
+- `inner_reflect`: if `true`, reflecting inner boundary (`I⁺(μ) = I⁻(μ)`, e.g. spherical centre or planar wall)
+- `spherical`: `false` for planar (`μ = 0`), `true` for spherical (`μ = 2`)
+"""
+function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
+                        r::AbstractVector{T}, chi_R::AbstractVector{T}, sf_in::AbstractVector{T};
+                        I_in::T = zero(T), I_out::T = zero(T),
+                        inner_reflect::Bool = true, spherical::Bool = true,
+                        ncor::Int = 4) where {T<:Real}
+    nz = length(chi_R)
+    nl = 2 * nz
+    dtau = Vector{T}(undef, nz)
+    sf   = Vector{T}(undef, nz)
+    sl   = Vector{T}(undef, nl)
+    cl   = Vector{T}(undef, nl)
+    sr   = Vector{T}(undef, nl)
+
+    # Background split over isotropic outer incident intensity I_out
+    @inbounds for k in 1:nz
+        dtau[k] = chi_R[k] * (r[k + 1] - r[k])
+        sf[k]   = sf_in[k] - I_out
+    end
+    bezier_layers!(sl, cl, sr, sf, dtau, nz)
+
+    if !spherical
+        # --- Planar 8-angle Gauss-Legendre formal solution ---
+        nang = length(GL8_MU)
+        Im = Vector{T}(undef, nang)
+        Ip = Vector{T}(undef, nang)
+        J_z = zeros(T, nz)
+        K_z = zeros(T, nz)
+        J_i = zeros(T, nz + 1)
+        H_i = zeros(T, nz + 1)
+
+        # Inward sweep from outer boundary (index nz+1) to inner boundary (index 1)
+        @inbounds for a in 1:nang
+            Im[a] = zero(T) # excess over I_out
+            w = 0.5 * GL8_W[a]
+            mu = GL8_MU[a]
+            J_i[nz + 1] += w * Im[a]
+            H_i[nz + 1] -= w * mu * Im[a]
+        end
+        @inbounds for k in nz:-1:1
+            dt_half = 0.5 * dtau[k]
+            l_out = 2 * k
+            l_in  = 2 * k - 1
+            for a in 1:nang
+                mu = GL8_MU[a]
+                w  = 0.5 * GL8_W[a]
+                # Outer half-zone (interface k+1 -> centre k)
+                ex, al, be, ga = bzcoef(dt_half / mu)
+                Ic = ex * Im[a] + al * sl[l_out] + be * sr[l_out] + ga * cl[l_out]
+                J_z[k] += w * Ic
+                K_z[k] += w * mu * mu * Ic
+                # Inner half-zone (centre k -> interface k)
+                Ii = ex * Ic + al * sl[l_in] + be * sr[l_in] + ga * cl[l_in]
+                Im[a] = Ii
+                J_i[k] += w * Ii
+                H_i[k] -= w * mu * Ii
+            end
+        end
+
+        # Inner boundary condition for outward sweep
+        @inbounds for a in 1:nang
+            Ip[a] = inner_reflect ? Im[a] : (I_in - I_out)
+            w = 0.5 * GL8_W[a]
+            mu = GL8_MU[a]
+            J_i[1] += w * Ip[a]
+            H_i[1] += w * mu * Ip[a]
+        end
+
+        # Outward sweep from inner boundary (1) to outer boundary (nz+1)
+        @inbounds for k in 1:nz
+            dt_half = 0.5 * dtau[k]
+            l_in  = 2 * k - 1
+            l_out = 2 * k
+            for a in 1:nang
+                mu = GL8_MU[a]
+                w  = 0.5 * GL8_W[a]
+                ex, al, be, ga = bzcoef(dt_half / mu)
+                Ic = ex * Ip[a] + al * sr[l_in] + be * sl[l_in] + ga * cl[l_in]
+                J_z[k] += w * Ic
+                K_z[k] += w * mu * mu * Ic
+                Io = ex * Ic + al * sr[l_out] + be * sl[l_out] + ga * cl[l_out]
+                Ip[a] = Io
+                J_i[k + 1] += w * Io
+                H_i[k + 1] += w * mu * Io
+            end
+        end
+
+        # Boundary Eddington flux factors g_in (inward/left), g_out (outward/right) on excess
+        s0_out = zero(T); s1_out = zero(T)
+        s0_in  = zero(T); s1_in  = zero(T)
+        @inbounds for a in 1:nang
+            w = GL8_W[a]; mu = GL8_MU[a]
+            s0_out += w * Ip[a]; s1_out += w * mu * Ip[a]
+            s0_in  += w * Im[a]; s1_in  += w * mu * Im[a]
+        end
+        g_out = abs(value(s0_out)) > 1e-300 ? _qd(s1_out, s0_out) : T(0.5)
+        g_in  = abs(value(s0_in))  > 1e-300 ? _qd(s1_in, s0_in)   : T(0.5)
+
+        # Add back isotropic background I_out: J_tot = J_exc + I_out, K_tot = K_exc + I_out/3, H_tot = H_exc
+        @inbounds for k in 1:nz
+            Jt = J_z[k] + I_out
+            Kt = K_z[k] + I_out / 3.0
+            f_edd[k] = abs(value(Jt)) > 1e-300 ? _qd(Kt, Jt) : T(1.0 / 3.0)
+        end
+        @inbounds for j in 1:(nz + 1)
+            Jt = J_i[j] + I_out
+            h_edd[j] = abs(value(Jt)) > 1e-300 ? _qd(H_i[j], Jt) : zero(T)
+        end
+        return (g_in = g_in, g_out = g_out)
+    end
+
+    # --- Spherical tangent-ray formal solution (μ = 2) ---
+    # Half-zone radial nodes: rp[1..nl+1], odd indices = interfaces, even = zone centres
+    rp = Vector{T}(undef, nl + 1)
+    @inbounds for k in 1:nz
+        l = 2 * k - 1
+        rp[l]     = r[k]
+        rp[l + 1] = 0.5 * (r[k] + r[k + 1])
+    end
+    rp[nl + 1] = r[nz + 1]
+
+    # Impact parameters: ncor core rays inside r[1] + tangent rays to every radial node rp[1..nl+1]
+    has_core = value(rp[1]) > 0.0
+    nc = has_core ? ncor : 0
+    nray = nc + (nl + 1)
+    p = Vector{T}(undef, nray)
+    @inbounds for j in 1:nc
+        p[j] = T(j - 1) * rp[1] / T(nc)
+    end
+    @inbounds for j in 1:(nl + 1)
+        p[nc + j] = rp[j]
+    end
+
+    # Precompute layer Bézier factors and cosines for both inward & outward sweeps
+    Im = zeros(T, nray)
+    Ip = zeros(T, nray)
+    exb = Matrix{T}(undef, nray, nl)
+    alb = Matrix{T}(undef, nray, nl)
+    beb = Matrix{T}(undef, nray, nl)
+    gab = Matrix{T}(undef, nray, nl)
+    xmu = Matrix{T}(undef, nray, nl + 1)
+    Im_node = Matrix{T}(undef, nray, nl + 1)
+
+    # Outer node cosines (l = nl + 1)
+    @inbounds begin
+        ro = rp[nl + 1]
+        for j in 1:nray
+            xmu[j, nl + 1] = j == nray ? zero(T) : _sqrtdom(one(T) - (p[j] / ro)^2)
+            Im_node[j, nl + 1] = zero(T)
+        end
+    end
+
+    # Inward sweep: l = nl down to 1
+    @inbounds for l in nl:-1:1
+        k = (l + 1) >> 1
+        nj = nc + l # rays reaching node rp[l] (ray nj is tangent at rp[l], mu = 0)
+        rl = rp[l]
+        rl1 = rp[l + 1]
+        for j in 1:nj
+            xjl  = j == nj ? zero(T) : _sqrtdom(rl * rl - p[j] * p[j])
+            xjl1 = _sqrtdom(rl1 * rl1 - p[j] * p[j])
+            dtjl = chi_R[k] * (xjl1 - xjl)
+            ex, al, be, ga = bzcoef(dtjl)
+            exb[j, l] = ex; alb[j, l] = al; beb[j, l] = be; gab[j, l] = ga
+            Im[j] = ex * Im[j] + al * sl[l] + be * sr[l] + ga * cl[l]
+            Im_node[j, l] = Im[j]
+            xmu[j, l] = (j == nj || value(rl) <= 0.0) ? zero(T) : _sqrtdom(one(T) - (p[j] / rl)^2)
+        end
+    end
+
+    # Inner boundary reflection / incidence for core rays + tangent ray at r[1]
+    @inbounds for j in 1:(nc + 1)
+        Ip[j] = inner_reflect ? Im[j] : (I_in - I_out)
+    end
+
+    # Helper for trapezoidal angular quadrature on mu[1..nj] (descending from 1 to 0)
+    @inline function _sph_moments(Ip_v, Im_v, mu_col, nj::Int)
+        J_acc = zero(T); H_acc = zero(T); K_acc = zero(T)
+        if nj <= 1
+            # Single ray at r = 0 (isotropic)
+            I0 = 0.5 * (Ip_v[1] + Im_v[1])
+            return (I0, zero(T), I0 / 3.0)
+        end
+        @inbounds for j in 1:(nj - 1)
+            m1 = mu_col[j]; m2 = mu_col[j + 1]
+            dm = m1 - m2
+            s1 = 0.5 * (Ip_v[j] + Im_v[j])
+            s2 = 0.5 * (Ip_v[j + 1] + Im_v[j + 1])
+            d1 = 0.5 * (Ip_v[j] - Im_v[j])
+            d2 = 0.5 * (Ip_v[j + 1] - Im_v[j + 1])
+            J_acc += 0.5 * (s1 + s2) * dm
+            H_acc += 0.5 * (m1 * d1 + m2 * d2) * dm
+            K_acc += 0.5 * (m1 * m1 * s1 + m2 * m2 * s2) * dm
+        end
+        return (J_acc, H_acc, K_acc)
+    end
+
+    # Moments at inner boundary (node 1)
+    @inbounds begin
+        J1, H1, _ = _sph_moments(Ip, view(Im_node, :, 1), view(xmu, :, 1), nc + 1)
+        Jt1 = J1 + I_out
+        h_edd[1] = abs(value(Jt1)) > 1e-300 ? _qd(H1, Jt1) : zero(T)
+    end
+
+    # Outward sweep: l = 1 to nl
+    @inbounds for l in 1:nl
+        nj = nc + l
+        for j in 1:nj
+            Ip[j] = exb[j, l] * Ip[j] + alb[j, l] * sr[l] + beb[j, l] * sl[l] + gab[j, l] * cl[l]
+        end
+        # Newly tangent ray at node l + 1 enters outward sweep with inward value (symmetry)
+        Ip[nj + 1] = Im_node[nj + 1, l + 1]
+
+        J_l, H_l, K_l = _sph_moments(Ip, view(Im_node, :, l + 1), view(xmu, :, l + 1), nj + 1)
+        Jt = J_l + I_out
+        if iseven(l + 1)
+            # Zone centre of zone k = (l + 1) ÷ 2
+            k = (l + 1) >> 1
+            Kt = K_l + I_out / 3.0
+            f_edd[k] = abs(value(Jt)) > 1e-300 ? _qd(Kt, Jt) : T(1.0 / 3.0)
+        else
+            # Interface j = (l + 1 + 1) ÷ 2 = l ÷ 2 + 1
+            j_if = (l >> 1) + 1
+            h_edd[j_if] = abs(value(Jt)) > 1e-300 ? _qd(H_l, Jt) : zero(T)
+        end
+    end
+
+    # Outer boundary g_out = ∫₀¹ I_exc⁺ μ dμ / ∫₀¹ I_exc⁺ dμ
+    s0_out = zero(T); s1_out = zero(T)
+    @inbounds for j in 1:(nray - 1)
+        m1 = xmu[j, nl + 1]; m2 = xmu[j + 1, nl + 1]
+        dm = m1 - m2
+        s0_out += 0.5 * (Ip[j] + Ip[j + 1]) * dm
+        s1_out += 0.5 * (m1 * Ip[j] + m2 * Ip[j + 1]) * dm
+    end
+    g_out = abs(value(s0_out)) > 1e-300 ? _qd(s1_out, s0_out) : T(0.5)
+
+    # Inner boundary g_in
+    s0_in = zero(T); s1_in = zero(T)
+    if nc >= 1
+        @inbounds for j in 1:nc
+            m1 = xmu[j, 1]; m2 = xmu[j + 1, 1]
+            dm = m1 - m2
+            s0_in += 0.5 * (Im_node[j, 1] + Im_node[j + 1, 1]) * dm
+            s1_in += 0.5 * (m1 * Im_node[j, 1] + m2 * Im_node[j + 1, 1]) * dm
+        end
+    end
+    g_in = abs(value(s0_in)) > 1e-300 ? _qd(s1_in, s0_in) : T(0.5)
+
+    return (g_in = g_in, g_out = g_out)
+end
+
+export bzcoef, bezier_layers!, bezier_eddfac!
+
+end # module BezierVEF

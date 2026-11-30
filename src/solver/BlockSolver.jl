@@ -1,0 +1,317 @@
+"""
+Zero-global block-pentadiagonal linear solver with two-sided Ruiz equilibration.
+
+Solves `(D_r J_b D_c) y = D_r b`, `x = D_c y` for block-pentadiagonal matrices
+`E = (Em2, Em1, E00, Ep1, Ep2)` with arbitrary runtime block size `neqn × neqn`
+over `nb` blocks. Reusable across direct solves and right-preconditioned GMRES.
+"""
+module BlockSolver
+
+using LinearAlgebra
+
+mutable struct PentaSolver
+    neqn::Int
+    nb::Int
+    # Ruiz row/column scaling vectors (length neqn * nb)
+    dr::Vector{Float64}
+    dc::Vector{Float64}
+    rm::Vector{Float64}
+    cm::Vector{Float64}
+    # Equilibrated & factored blocks: each (neqn, neqn, nb)
+    L2::Array{Float64,3}
+    L1::Array{Float64,3}
+    D::Array{Float64,3}
+    U1::Array{Float64,3}
+    U2::Array{Float64,3}
+    piv::Matrix{Int}
+    # Scratch vector for solve!
+    y::Matrix{Float64}
+    minpiv::Float64
+end
+
+function PentaSolver(neqn::Int, nb::Int)
+    n = neqn * nb
+    return PentaSolver(
+        neqn, nb,
+        ones(n), ones(n), zeros(n), zeros(n),
+        zeros(neqn, neqn, nb), zeros(neqn, neqn, nb), zeros(neqn, neqn, nb),
+        zeros(neqn, neqn, nb), zeros(neqn, neqn, nb),
+        zeros(Int, neqn, nb),
+        zeros(neqn, nb),
+        Inf,
+    )
+end
+
+"""Two-sided Ruiz equilibration: `dr`, `dc` make row/col max-norms of `D_r J_b D_c` approach 1."""
+function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 10, tol::Float64 = 1e-3)
+    neqn, nb = S.neqn, S.nb
+    n = neqn * nb
+    dr, dc, rm, cm = S.dr, S.dc, S.rm, S.cm
+    fill!(dr, 1.0)
+    fill!(dc, 1.0)
+    used = 0
+    for sw in 1:sweeps
+        fill!(rm, 0.0)
+        fill!(cm, 0.0)
+        @inbounds for kb in 1:nb, o in -2:2
+            cb = kb + o
+            (1 <= cb <= nb) || continue
+            M = E[o + 3]
+            for j in 1:neqn
+                c = (cb - 1) * neqn + j
+                dcj = dc[c]
+                cmx = cm[c]
+                for i in 1:neqn
+                    r = (kb - 1) * neqn + i
+                    a = M[i, j, kb]
+                    isfinite(a) || continue
+                    a = abs(a) * dr[r] * dcj
+                    a > rm[r] && (rm[r] = a)
+                    a > cmx && (cmx = a)
+                end
+                cm[c] = cmx
+            end
+        end
+        done = true
+        @inbounds for r in 1:n
+            (rm[r] > 0.0 && abs(rm[r] - 1.0) > tol) && (done = false)
+            (cm[r] > 0.0 && abs(cm[r] - 1.0) > tol) && (done = false)
+        end
+        done && break
+        used = sw
+        @inbounds for r in 1:n
+            rm[r] > 0.0 && (dr[r] /= sqrt(rm[r]))
+            cm[r] > 0.0 && (dc[r] /= sqrt(cm[r]))
+        end
+    end
+    return used
+end
+
+# In-place dense LU with partial pivoting on A[:, :, kb]
+@inline function _lu_block!(A::Array{Float64,3}, piv::Matrix{Int}, kb::Int, m::Int)
+    mn = Inf
+    @inbounds for j in 1:m
+        ip = j
+        amax = abs(A[j, j, kb])
+        for i in (j + 1):m
+            a = abs(A[i, j, kb])
+            if a > amax
+                amax = a
+                ip = i
+            end
+        end
+        piv[j, kb] = ip
+        if ip != j
+            for c in 1:m
+                A[j, c, kb], A[ip, c, kb] = A[ip, c, kb], A[j, c, kb]
+            end
+        end
+        d = A[j, j, kb]
+        mn = min(mn, abs(d))
+        (d == 0.0 || !isfinite(d)) && return 0.0
+        id = inv(d)
+        for i in (j + 1):m
+            A[i, j, kb] *= id
+        end
+        for c in (j + 1):m
+            ajc = A[j, c, kb]
+            ajc == 0.0 && continue
+            @simd for i in (j + 1):m
+                A[i, c, kb] -= A[i, j, kb] * ajc
+            end
+        end
+    end
+    return mn
+end
+
+# Solve L U X = X in place for m × m block X[:, :, kb]
+@inline function _lus_mat!(X::Array{Float64,3}, A::Array{Float64,3}, piv::Matrix{Int}, kb::Int, m::Int)
+    @inbounds for c in 1:m
+        for j in 1:m
+            ip = piv[j, kb]
+            ip != j && ((X[j, c, kb], X[ip, c, kb]) = (X[ip, c, kb], X[j, c, kb]))
+        end
+        for j in 1:m
+            xj = X[j, c, kb]
+            xj == 0.0 && continue
+            @simd for i in (j + 1):m
+                X[i, c, kb] -= A[i, j, kb] * xj
+            end
+        end
+        for j in m:-1:1
+            X[j, c, kb] /= A[j, j, kb]
+            xj = X[j, c, kb]
+            @simd for i in 1:(j - 1)
+                X[i, c, kb] -= A[i, j, kb] * xj
+            end
+        end
+    end
+    return nothing
+end
+
+# Solve L U y = y in place for column y[:, kb]
+@inline function _lus_vec!(y::Matrix{Float64}, A::Array{Float64,3}, piv::Matrix{Int}, kb::Int, m::Int)
+    @inbounds begin
+        for j in 1:m
+            ip = piv[j, kb]
+            ip != j && ((y[j, kb], y[ip, kb]) = (y[ip, kb], y[j, kb]))
+        end
+        for j in 1:m
+            yj = y[j, kb]
+            yj == 0.0 && continue
+            @simd for i in (j + 1):m
+                y[i, kb] -= A[i, j, kb] * yj
+            end
+        end
+        for j in m:-1:1
+            y[j, kb] /= A[j, j, kb]
+            yj = y[j, kb]
+            @simd for i in 1:(j - 1)
+                y[i, kb] -= A[i, j, kb] * yj
+            end
+        end
+    end
+    return nothing
+end
+
+"""Equilibrate and block-LU factorize `E = (Em2, Em1, E00, Ep1, Ep2)`. Returns `ok::Bool`."""
+function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
+    neqn, nb = S.neqn, S.nb
+    em2, em1, e00, ep1, ep2 = E
+    ruiz!(S, E)
+    dr, dc = S.dr, S.dc
+    L2, L1, D, U1, U2, piv = S.L2, S.L1, S.D, S.U1, S.U2, S.piv
+
+    # Load Ruiz-scaled blocks D_r * J_b * D_c
+    @inbounds for kb in 1:nb
+        r0 = (kb - 1) * neqn
+        for j in 1:neqn, i in 1:neqn
+            sc = dr[r0 + i]
+            L2[i, j, kb] = kb > 2     ? em2[i, j, kb] * sc * dc[(kb - 3) * neqn + j] : 0.0
+            L1[i, j, kb] = kb > 1     ? em1[i, j, kb] * sc * dc[(kb - 2) * neqn + j] : 0.0
+            D[i, j, kb]  =              e00[i, j, kb] * sc * dc[(kb - 1) * neqn + j]
+            U1[i, j, kb] = kb < nb    ? ep1[i, j, kb] * sc * dc[kb * neqn + j]       : 0.0
+            U2[i, j, kb] = kb < nb - 1 ? ep2[i, j, kb] * sc * dc[(kb + 1) * neqn + j] : 0.0
+        end
+    end
+
+    mn = Inf
+    @inbounds for kb in 1:nb
+        mp = _lu_block!(D, piv, kb, neqn)
+        mn = min(mn, mp)
+        if mp == 0.0 || !isfinite(mp)
+            S.minpiv = 0.0
+            return false
+        end
+        kb < nb     && _lus_mat!(U1, D, piv, kb, neqn)
+        kb < nb - 1 && _lus_mat!(U2, D, piv, kb, neqn)
+
+        if kb + 1 <= nb
+            # D[kb+1] -= L1[kb+1] * U1[kb]; U1[kb+1] -= L1[kb+1] * U2[kb]
+            for c in 1:neqn, l in 1:neqn
+                u1 = U1[l, c, kb]
+                if u1 != 0.0
+                    @simd for i in 1:neqn
+                        D[i, c, kb + 1] -= L1[i, l, kb + 1] * u1
+                    end
+                end
+                if kb + 1 < nb
+                    u2 = U2[l, c, kb]
+                    if u2 != 0.0
+                        @simd for i in 1:neqn
+                            U1[i, c, kb + 1] -= L1[i, l, kb + 1] * u2
+                        end
+                    end
+                end
+            end
+        end
+
+        if kb + 2 <= nb
+            # L1[kb+2] -= L2[kb+2] * U1[kb]; D[kb+2] -= L2[kb+2] * U2[kb]
+            for c in 1:neqn, l in 1:neqn
+                u1 = U1[l, c, kb]
+                if u1 != 0.0
+                    @simd for i in 1:neqn
+                        L1[i, c, kb + 2] -= L2[i, l, kb + 2] * u1
+                    end
+                end
+                u2 = U2[l, c, kb]
+                if u2 != 0.0
+                    @simd for i in 1:neqn
+                        D[i, c, kb + 2] -= L2[i, l, kb + 2] * u2
+                    end
+                end
+            end
+        end
+    end
+    S.minpiv = mn
+    return isfinite(mn) && mn > 0.0
+end
+
+"""Solve `J_b * x = b` using the cached Ruiz-equilibrated LU factorization in `S`."""
+function solve!(x::AbstractVector{Float64}, S::PentaSolver, b::AbstractVector{Float64})
+    neqn, nb = S.neqn, S.nb
+    dr, dc, y = S.dr, S.dc, S.y
+    L2, L1, D, U1, U2, piv = S.L2, S.L1, S.D, S.U1, S.U2, S.piv
+
+    @inbounds for kb in 1:nb
+        r0 = (kb - 1) * neqn
+        for i in 1:neqn
+            y[i, kb] = dr[r0 + i] * b[r0 + i]
+        end
+    end
+
+    # Forward substitution
+    @inbounds for kb in 1:nb
+        _lus_vec!(y, D, piv, kb, neqn)
+        if kb + 1 <= nb
+            for l in 1:neqn
+                yl = y[l, kb]
+                yl == 0.0 && continue
+                @simd for i in 1:neqn
+                    y[i, kb + 1] -= L1[i, l, kb + 1] * yl
+                end
+            end
+        end
+        if kb + 2 <= nb
+            for l in 1:neqn
+                yl = y[l, kb]
+                yl == 0.0 && continue
+                @simd for i in 1:neqn
+                    y[i, kb + 2] -= L2[i, l, kb + 2] * yl
+                end
+            end
+        end
+    end
+
+    # Back substitution + unscale x = D_c * y
+    @inbounds for kb in nb:-1:1
+        if kb + 1 <= nb
+            for l in 1:neqn
+                yl = y[l, kb + 1]
+                yl == 0.0 && continue
+                @simd for i in 1:neqn
+                    y[i, kb] -= U1[i, l, kb] * yl
+                end
+            end
+        end
+        if kb + 2 <= nb
+            for l in 1:neqn
+                yl = y[l, kb + 2]
+                yl == 0.0 && continue
+                @simd for i in 1:neqn
+                    y[i, kb] -= U2[i, l, kb] * yl
+                end
+            end
+        end
+        r0 = (kb - 1) * neqn
+        for i in 1:neqn
+            x[r0 + i] = dc[r0 + i] * y[i, kb]
+        end
+    end
+    return x
+end
+
+export PentaSolver, ruiz!, factorize!, solve!
+
+end # module BlockSolver
