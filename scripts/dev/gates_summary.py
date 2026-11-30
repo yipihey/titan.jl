@@ -160,7 +160,7 @@ if "4" in GATES:
 if "5" in GATES:
     p = perf(T, "mgz3_40"); n5 = ended(T, "mgz3_40")
     if p is None: add(5, "MG window zie3 fp3a1, 40 steps", "no result", "40 acc, dt~%.2g" % MG_DT_REF, None)
-    else: add(5, "MG window zie3 fp3a1, 40 steps", "%s accepted, dt med %.3e s, fails tr/bdf %d/%d" % (n5, p["med"], p["ftr"], p["fbd"]), "40 acc, dt~9e3 s",
+    else: add(5, "MG window zie3 fp3a1, 40 steps", "%s accepted, dt med %.3e s, fails tr/bdf %d/%d" % (n5, p["med"], p["ftr"], p["fbd"]), "40 acc, dt~%.2g s" % MG_DT_REF,
               exit_ok(T, "mgz3_40") and n5 == 40 and p["med"] >= MG_DT_SLACK * MG_DT_REF)
 
 fail = 0

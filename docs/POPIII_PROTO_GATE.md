@@ -92,3 +92,13 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
   - Until then this state is carried as known-open: a failure there is not a gate FAIL.
 - **Fixed grey reference:** gate 3 compares the md5 of the decompressed tstate after the zie3 S8 50-step restart with 9669007472853bdc54757d1dc57780c3. That is the trgrow d9a8d4a re-baseline, confirmed by the multigroup session. Files are in `scripts/dev/refs/`.
 - **s5_zams15 / `julia/s5_run.jl` (ZAMS stellar test, full tier)**: fails since 8be1e57. With the closure recomputed from the Newton iterate (01e219b), `TitanCore.eddfac!` hits `sqrt(rp^2 − p^2) < 0` at step 25. Known-open until task C27 lands (multigroup session, branch `s5fix`). The test itself is not edited.
+
+## Gate 6: restart bit-identity (standing, C26 §46.3; added 29 Nov 2026)
+
+`scripts/dev/restart_gate.sh <tree> [--nodes 8,9]` checks that a restart reproduces the uninterrupted run bit for bit.
+
+- **Run A:** 40 steps from a checkpoint-library state, writing full checkpoints at steps N…N+20.
+- **Run B:** 20 steps restarted from A's step-N checkpoint.
+- **Pass rule:** for every step N+1…N+20, A and B must have the same decompressed tstate (md5).
+- **Cases:** grey zie3 S8 (N = 32020) and MG zie3 fp3a1 (N = 5760, MGROUPS=4).
+- **Status:** passes since rsexact 1e99d25, which carries the Float64 residual workspace (`aux.wsc`) and XNKEEP in the checkpoint.
