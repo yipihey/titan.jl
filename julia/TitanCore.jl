@@ -1066,12 +1066,9 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
     rp = vbuf(:rp, lmax); sl = vbuf(:sl, lmax); sr = vbuf(:sr, lmax); cl = vbuf(:cl, lmax)
     p = vbuf(:p, nray + 2); xim = vbuf(:xim, nray + 2); xip = vbuf(:xip, nray + 2); xang = vbuf(:xang, nray + 2)
     exb = mbuf(:ex, nray + 2, lmax); alb = mbuf(:al, nray + 2, lmax); beb = mbuf(:be, nray + 2, lmax); gab = mbuf(:ga, nray + 2, lmax); xangb = mbuf(:xang, nray + 2, lmax)
-    chiL, kpL = if material !== nothing && slimp
-        loc = get(slqbuf, (:locop, T, length(xs1)), nothing)
-        (loc !== nothing && length(loc[1]) >= b) ? (loc::Tuple{Vector{T},Vector{T}}) : (chifn, xkpn)
-    else
-        (chifn, xkpn)
-    end
+    # (docs §46.2) the opacities of the closure are the residual's own (chifn, xkpn at the iterate under its star light, Duals included), the ones the Float closure reads after the second
+    # pass of fill_opac!; the local default-star-light opacities of sl_sweep! (slqbuf (:locop)) are the optical depth of the star-light sweep only
+    chiL, kpL = chifn, xkpn
     neL = (material !== nothing && slimp) ? get(slqbuf, (:locop_ne, T), nothing) : nothing
     xnen = vf(:xnen); csige = P.csige; cc = P.cc; cpi = P.cpi
     lribc, lrobc = P.lribc, P.lrobc; matsrc = TD.EDD_MATERIAL_SOURCE[]; scat = EDD_SCATTER[]

@@ -2317,7 +2317,7 @@ So carrying `MGVN/MGVO`, the closures and `H2Lines.LAST` is not sufficient, and 
 
 Run dir `runs/t_rs26` (include path, nodes 2, 3, 5, 7, `C26TAG=1`, scripts `pair.sh`, `cmp.sh`, `nk.sh`, `win.sh`). Nothing pushed.
 
-### 46.1 Item 1: restart bit-identity (commit: see the table at the end)
+### 46.1 Item 1: restart bit-identity (commit 1e99d25)
 **Method.** Diagnostics (all default off): `HELDDUMP=1` (§45.3) now also walks struct fields and the COMMON blocks; `HELDPRE=<file>` dumps the held state right before the first step of a restart; `HELDPREP=<jstep>` + `HELDPREP_PATH` at the end of the first `cpl_prepare!` of that step; `HELDATT=<n>` + `HELDATT_PATH` at the start of Newton attempt n (`Trbdf2.NEWTHOOK`). `tools/ckheld.jl` compares two dumps. The §45.3 comparison after one step was dominated by consequences. Comparing A (uninterrupted, at the start of step N+1) with B (restart from A's checkpoint) at three points showed: (i) the pre-step state of B equals A's except workspaces and caches; (ii) at the end of `cpl_prepare!` all walked state is equal; (iii) at the start of the first Newton attempt the species initial guess `XSN` of the coupled zones 122–129 (the photosphere, T 2e3–2e4 K) differs by up to 1e-3 relative (x_H⁺ of zone 125), and with it `NLOC`, the opacities and the first residual (1e-5). The Newton start is `cpl_local_all!` (a 2×2 local solve per coupled zone, converged to 1e-4 in ln x, so its result depends on its inputs at the 1e-3 level); a print of the inputs of `cpl_local!` for zone 125 (`CPLLOCDBG`, removed again) showed the difference in the turbulent mixing coefficients `cl, cu` = `TX.tdc_mix_coef(k, dn)`: 2.6e20 and 132 in A, 0 and 0 in B.
 **Cause (found, TitanResidFast.jl:907-917).** `tdc_mix_coef` reads the Float64 residual workspace of the *previous residual evaluation* (`WSCACHE[Float64]`: the radii `r`, the geometry `rmu`, the eddy turnover time `tell`) and returns (0, 0) while that workspace does not exist. The initial guess of every step therefore reads a quantity that the step's own first residual has not yet written (the ordering issue of the brief); a restart has no workspace. It changes only Newton's start, but the 2×2 solves stop at 1e-4, and the first-iteration differences of 1e-5 then give different step sequences (dt of the next step differs at 1e-7–1e-6, the outer zones 1e-4).
 **Second missing state (PopIIIMaterial.jl:2512).** `cpl_prepare!` takes the neutral hydrogen of the third species slot from `XNKEEP` (what the last `cpl_finish!` solved) when it matches x_H⁺, x_H₂, else from 1 − 2x_H₂ − x_H⁺; the checkpoint did not carry `XNKEEP`, so the restart used the fallback (1e-16 of 1, but relative 1e-5 – 1e-11 in the ionised zones where x_H ~ 1e-5).
@@ -2329,3 +2329,40 @@ Run dir `runs/t_rs26` (include path, nodes 2, 3, 5, 7, `C26TAG=1`, scripts `pair
 | grey zie3 S8 (`z19zie3S8`) | 32020 | 20 of 20 | 0 of 20 |
 | MG fp3a1 (`fp3a1`, MGROUPS=4) | 5760 | 20 of 20 | 0 of 20 |
 | MG, C24 switch case (`t_mgc24/ck23` g4_2, MGROUPS=4) | 174 | 20 of 20 | 0 of 20 |
+
+Also verified on the final tree of 46.2 (grey zie3 S8, `g4`, 20 of 20). Old checkpoints of MG runs: the same two warnings (§45.3's MG-record warning stays).
+
+### 46.2 Item 2: the grey closure reads the iterate's star light (commit: see the hand-over)
+**Cause** (the grey counterpart of §45.2). `update!`'s Float closure (f, g, h, tie weights) reads the opacity arrays that `TM.fill_opac!` wrote, and `fill_opac!` evaluated the network zones under the default star-light state (`TX.CPLSL[] === nothing`: q = 1, T_c/T_c0 = 1), while the residual evaluates the same zones under the iterate's star light (`sl_sweep!` from E_r, F_r and the species of the iterate). The lift of the closure into the exact J v (`closure_lift`, CLOSJ) took its opacities from a third place: `material_opac` evaluated again with `CPLSL = nothing` (the lagged state, Dual in ρ, T and the species). The first Newton iteration (q = 1 everywhere) hides the difference; later iterates and the converged state do not.
+**Fix** (PopIIIMaterial.jl, TitanResidFast.jl). (i) The second pass of `fill_opac!` that §45.2 added for MGROUPS is generalised: for every COUPLED run with SLIMP `fill_opac!` makes a second pass with `CPLSL` set to the Float star-light state of the iterate (`float_slstate`: `sl_sweep!` at the COMMON arrays and `XSN`; with the group fields and the H₂ closure's LW factor under MGROUPS, as `mg_float_slstate` did, which is deleted); the star-light optical depth stays that of the first pass (`slchi`). (ii) `closure_lift` takes the opacities of the closure from the residual's own arrays (`chifn`, `xkpn` at the iterate under its star light, Duals included); the separate default-star-light sweep (`chiL`/`kpL`, `SLQBUF (:locop)`) and the `CPLSL`/`CPLW` juggling around it are deleted. No switch. MG fp3a1 40 steps: step lines identical to the tree before this commit (dt median 5.39e4 s, 10/0 failures).
+**This changes the grey discrete solution** (re-baseline, Tom 29 Nov): the closure and the opacity record of the iterate of every coupled zone with a star-light state different from q = 1. The old checkpoints without the new state still restart as before.
+**Second cause, found after the first version of this fix (commit 40e209d, TitanCore.jl `eddfac_dual`, was line 1050).** With the first version (4d82fd4) the grey F_r row of the exact J v failed the gate (S8 z121 2.0e-2, S16_tdc z54 4.8e-3, flat in ε). In production (NKAD) the grey exact product takes `TC.eddfac_dual`, not `closure_lift`. `eddfac_dual` built its source function and optical depth from `slqbuf (:locop)`, the local default-star-light opacities `chiL`, `kpL` that `sl_sweep!` stores for the optical depth of the star-light sweep (`CPLSL = nothing`), instead of the residual's own `chifn`, `xkpn`: the Float closure (second pass) read the iterate's star light, the Dual one the default. Fixed: `chiL, kpL = chifn, xkpn` (the local-opacity branch is deleted; `neL`, the n_e of the sweep, stays, it does not depend on the star light). The earlier reading in this section (3-point CSENS sensitivities) was wrong.
+**NKCHECK=2, per-equation min-ε gate, grey** (one first Newton iteration of a restart, `NKCHECKN=1`; before = tree of 46.1 (1e99d25), after = this commit; runs `nk_before_*`, `nk4_*`):
+
+| state | 2-norm before / after | F_r before | F_r after | other rows (after, worst) |
+|---|---|---|---|---|
+| S6_auto1 | 3.034e-10 / 2.998e-10 | 1.9e-4 z101 | 3.5e-4 z101 | w 6.4e-3 z98 (FB kink, as before), u 1.1e-7 |
+| zie3 S8 | 3.611e-10 / 3.577e-10 | 5.2e-4 z118 | 5.2e-4 z118 | w 9.8e-1 z288 (FB kink, as before), u 1.2e-5, rho 1.0e-8 |
+| S16_tdc | 3.072e-10 / 3.072e-10 | 3.6e-5 z101 | 1.3e-5 z101 | w 1.0 z100 (FB kink, as before), rho 8.1e-9 |
+
+(The intermediate version 4d82fd4 gave F_r 5.2e-4, 2.0e-2, 4.8e-3; with the second pass but `eddfac_dual` unchanged 3.6e-2 at S8.)
+**Windows, 300 steps, grey** (before = 46.1 tree, after = this commit; `runs/t_rs26/w_{before,after}_*`; dt median of the accepted steps, TR/BDF failures, Newton linear solves per step, ETOTMON as Σ imbalance / Σ throughput and |Σ imbalance| / t_sim [erg/s], end state; L_ph = 4π r_ph² σ T_eff⁴ from the last `light:` line):
+
+| window | dt median [s] | failures TR/BDF | NL solves/step | ETOT rel; per t_sim | end T_c [K] | T_eff [K] | L_ph [L_sun] | r_ph [R_sun] |
+|---|---|---|---|---|---|---|---|---|
+| zie3 S8 before | 4.588e5 | 34/0 | 24.8 | 6.9e-4; 2.391e36 | 1.215e5 | 4115 | 1.693e4 | 256 |
+| zie3 S8 after | 4.931e5 | 37/0 | 24.09 | 6.9e-4; 2.388e36 | 1.215e5 | 4055 | 1.596e4 | 256 |
+| zie1 S16_tdc before | 128.9 | 0/49 | 13.59 | 5.72e-3; 8.40e39 | 1.403e8 | 4097 | 9.12e6 | 5995 |
+| zie1 S16_tdc after | 129.8 | 0/50 | 13.58 | 5.71e-3; 8.42e39 | 1.403e8 | 4111 | 1.54e7 | 7742 |
+| zie1 S4 (cklib) before | 4.694e5 | 6/53 | 25.36 | 3.95e-3; 1.638e38 | 2.971e5 | 6848 | 1.187e6 | 774 |
+| zie1 S4 (cklib) after | 6.879e5 | 0/120 | 30.68 | 3.96e-3; 1.640e38 | 2.972e5 | 6848 | 1.187e6 | 774 |
+
+(The windows cover different t_sim because the dt differ. S4 loses its 6 TR failures but has 120 BDF failures against 53; S16_tdc's photosphere zone at the end moved from 5995 to 7742 R_sun, T_eff and T_c are the same within 0.4 %.)
+**New grey reference.** zie3 S8, 50 steps (`RESTART=z19zie3S8 SAVE=sv ETOTMON=1`, tree of this commit, include path): decompressed tstate md5 **973a0367667291010cd196430f376926** (was 9669007472853bdc54757d1dc57780c3). Files: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_rs26/s8_g/ck/m2c_sv.tstate.gz` (+ `grey_ref_s8_50.tstate.md5`), step lines `s8_g/run.out`, ledger `s8_g/etot.log`. Gates 2 and 3 compare against a reference commit and need the reference built from a tree with this commit.
+**Restart gate on the final grey path** (`g5`): 20 of 20.
+
+### 46.3 Hand-over (gates are the convection session's; nothing in `gates.sh`, `gates_summary.py` edited here)
+* Restart gate (add as gate 6): `runs/t_rs26/pair.sh <tag> <node> zie3 <ckname> <ckdir> <N> [MGROUPS=4]` (run A 40 steps from the library checkpoint with `CKDUMP=N:N+20`; run B restarts from A's `a_k<N>`, 20 steps), then `cmp2.sh <tag> <N>`: the decompressed tstate md5 of A and B at N+1 … N+20 must all agree. Cases: grey `z19zie3S8` N = 32020; MG `fp3a1` N = 5760; MG switch case `g4_2` (`t_mgc24/ck23`) N = 174. About 25–40 min each at 8 threads.
+* `GREY_REF_S8_MD5` in `gates_summary.py` becomes 973a0367667291010cd196430f376926 once this commit is merged.
+* NKCHECK gate 1: grey F_r is below 1e-3 at S6_auto1, S8 and S16_tdc (46.2); nothing to add to the known-open list.
+* Not done / left: checkpoints written before this commit restart with the two warnings of 46.1.
