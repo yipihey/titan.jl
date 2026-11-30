@@ -1,0 +1,319 @@
+"""
+Self-generated C² bicubic B-spline LTE table cache built directly from `FreeEnergyEOS.eos_lte`.
+
+Eliminates hardcoded `X = 0.75` energy-zero offsets (`u_offset(X)` is stored per table)
+and smoothly blends into exact analytic `FreeEnergyEOS.eos_full_ion` at high temperatures
+(`T > 10^5.7 K`, up to `10^10 K` with relativistic `e±` pairs and arbitrary nuclear cores).
+"""
+module LteCache
+
+using LinearAlgebra
+using HDF5
+using ..Constants: M_H, M_HE
+using ..FermiDirac: pval
+using ..FreeEnergyEOS: u_offset, equilibrate, _pes_from_z, eos_full_ion, eos_full_ion_nuc,
+                       DEFAULT_HSPAR, HSPar
+
+function _bspline1d_prefilter(y::AbstractVector{Float64})
+    n = length(y)
+    c = zeros(Float64, n + 2)
+    if n == 1
+        c .= y[1]; return c
+    elseif n == 2
+        c[2] = y[1]; c[3] = y[2]; c[1] = 2.0 * c[2] - c[3]; c[4] = 2.0 * c[3] - c[2]; return c
+    end
+    m = n - 2
+    dl = ones(Float64, m - 1); d = fill(4.0, m); du = ones(Float64, m - 1)
+    rhs = [6.0 * y[i] for i in 2:(n - 1)]
+    rhs[1] -= y[1]; rhs[end] -= y[n]
+    sol = Tridiagonal(dl, d, du) \ rhs
+    c[2] = y[1]; c[n + 1] = y[n]
+    @inbounds for i in 1:m; c[i + 2] = sol[i]; end
+    c[1] = 2.0 * c[2] - c[3]
+    c[n + 2] = 2.0 * c[n + 1] - c[n]
+    return c
+end
+
+function _bspline2d_prefilter(A::Matrix{Float64})
+    n, m = size(A)
+    tmp = zeros(Float64, n + 2, m)
+    for j in 1:m
+        tmp[:, j] .= _bspline1d_prefilter(view(A, :, j))
+    end
+    C = zeros(Float64, n + 2, m + 2)
+    for i in 1:(n + 2)
+        C[i, :] .= _bspline1d_prefilter(view(tmp, i, :))
+    end
+    return C
+end
+
+@inline function _bs3(c0, c1, c2, c3, t)
+    om = 1.0 - t; t2 = t * t; t3 = t2 * t
+    return ((om * om * om) * c0 + (3.0 * t3 - 6.0 * t2 + 4.0) * c1 +
+            (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * c2 + t3 * c3) / 6.0
+end
+
+@inline function bspline2d(C::Matrix{Float64}, x, y)
+    n = size(C, 1) - 2; m = size(C, 2) - 2
+    xc = clamp(x, 1.0, Float64(n)); yc = clamp(y, 1.0, Float64(m))
+    i = clamp(floor(Int, pval(xc)), 1, n - 1); tx = xc - i
+    j = clamp(floor(Int, pval(yc)), 1, m - 1); ty = yc - j
+    @inbounds begin
+        r0 = _bs3(C[i,     j], C[i,     j + 1], C[i,     j + 2], C[i,     j + 3], ty)
+        r1 = _bs3(C[i + 1, j], C[i + 1, j + 1], C[i + 1, j + 2], C[i + 1, j + 3], ty)
+        r2 = _bs3(C[i + 2, j], C[i + 2, j + 1], C[i + 2, j + 2], C[i + 2, j + 3], ty)
+        r3 = _bs3(C[i + 3, j], C[i + 3, j + 1], C[i + 3, j + 2], C[i + 3, j + 3], ty)
+    end
+    return _bs3(r0, r1, r2, r3, tx)
+end
+
+struct LTETable
+    X::Float64
+    Y::Float64
+    Z::Float64
+    u_off::Float64
+    lρ0::Float64; dlρ::Float64; nρ::Int
+    lT0::Float64; dlT::Float64; nT::Int
+    c_lp::Matrix{Float64}
+    c_lus::Matrix{Float64}
+    c_fH2::Matrix{Float64}
+    c_xHp::Matrix{Float64}
+    c_zHe1::Matrix{Float64}
+    c_zHe2::Matrix{Float64}
+end
+
+"""
+    build_lte_table(; X=0.75, Y=0.25, Z=0.0, lρ0=-20.0, lρ1=2.0, dlρ=0.1, lT0=1.5, lT1=6.2, dlT=0.04)
+
+Build an immutable C² bicubic B-spline LTE table directly from `FreeEnergyEOS.equilibrate`.
+"""
+function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
+                         lρ0::Float64 = -20.0, lρ1::Float64 = 2.0, dlρ::Float64 = 0.1,
+                         lT0::Float64 = 1.5, lT1::Float64 = 6.6, dlT::Float64 = 0.04,
+                         par::HSPar = DEFAULT_HSPAR)
+    nρ = round(Int, (lρ1 - lρ0) / dlρ) + 1
+    nT = round(Int, (lT1 - lT0) / dlT) + 1
+    u_off = u_offset(X)
+    lp   = zeros(Float64, nρ, nT)
+    lus  = zeros(Float64, nρ, nT)
+    fH2  = zeros(Float64, nρ, nT)
+    xHp  = zeros(Float64, nρ, nT)
+    zHe1 = zeros(Float64, nρ, nT)
+    zHe2 = zeros(Float64, nρ, nT)
+
+    Threads.@threads for j in 1:nT
+        T = 10.0^(lT0 + (j - 1) * dlT)
+        z_prev = nothing
+        for i in 1:nρ
+            ρ = 10.0^(lρ0 + (i - 1) * dlρ)
+            eq = (ρ > 0.2 && T < 2e5) ? equilibrate(ρ, T; X, Y, Z, par) :
+                                        equilibrate(ρ, T; X, Y, Z, z0 = z_prev, par)
+            if !eq.ok
+                eq = equilibrate(ρ, T; X, Y, Z, par)
+            end
+            z_prev = eq.ok ? eq.z : nothing
+            p_, e_, _ = _pes_from_z(ρ, T, eq.z, X, Y, Z; par)
+            nH_tot = ρ * X / M_H
+            lp[i, j]   = log10(max(p_, 1e-300))
+            lus[i, j]  = log10(max(e_ + u_off, 1.0))
+            fH2[i, j]  = nH_tot > 0.0 ? clamp(2.0 * eq.nH2 / nH_tot, 0.0, 1.0) : 0.0
+            xHp[i, j]  = nH_tot > 0.0 ? clamp(eq.nHp / nH_tot, 0.0, 1.0) : 0.0
+            zHe1[i, j] = nH_tot > 0.0 ? max(eq.nHep / nH_tot, 0.0) : 0.0
+            zHe2[i, j] = nH_tot > 0.0 ? max(eq.nHepp / nH_tot, 0.0) : 0.0
+        end
+    end
+
+    return LTETable(
+        X, Y, Z, u_off,
+        lρ0, dlρ, nρ, lT0, dlT, nT,
+        _bspline2d_prefilter(lp),
+        _bspline2d_prefilter(lus),
+        _bspline2d_prefilter(fH2),
+        _bspline2d_prefilter(xHp),
+        _bspline2d_prefilter(zHe1),
+        _bspline2d_prefilter(zHe2),
+    )
+end
+
+@inline _gx(t::LTETable, lρ) = (lρ - t.lρ0) / t.dlρ + 1.0
+@inline _gy(t::LTETable, lT) = (lT - t.lT0) / t.dlT + 1.0
+@inline _smoother5(x) = (x = clamp(x, zero(x), one(x)); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x))
+
+"""
+    lte_eos(tab::LTETable, ρ, T) -> (u, p)
+
+Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, seamlessly blending into exact
+analytic `FreeEnergyEOS.eos_full_ion` above `log10(T) ∈ [6.3, 6.6]` (or high `ρ > 10^1.8`)
+so `T` up to `10¹⁰ K` and relativistic `e±` pairs are exact! Nested-ForwardDiff safe.
+"""
+function lte_eos(tab::LTETable, ρ, T)
+    lT  = log10(T)
+    lρ  = log10(ρ)
+    lTv = pval(lT)
+    lρv = pval(lρ)
+    if lTv >= 6.6 || lρv >= 2.0
+        return eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
+    end
+    x = _gx(tab, lρ); y = _gy(tab, lT)
+    u_tab = 10.0^bspline2d(tab.c_lus, x, y) - tab.u_off
+    p_tab = 10.0^bspline2d(tab.c_lp, x, y)
+    if lTv <= 6.3 && lρv <= 1.5
+        return u_tab, p_tab
+    end
+    wT = _smoother5((lT - 6.3) / 0.3)
+    wρ = _smoother5((lρ - 1.5) / 0.5)
+    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
+    u_fi, p_fi = eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
+    return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
+end
+
+@inline function _bs3_d(c0, c1, c2, c3, t)
+    om = 1.0 - t; t2 = t * t; t3 = t2 * t
+    v = ((om * om * om) * c0 + (3.0 * t3 - 6.0 * t2 + 4.0) * c1 +
+         (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * c2 + t3 * c3) / 6.0
+    d = (-0.5 * om * om) * c0 + (1.5 * t2 - 2.0 * t) * c1 +
+        (-1.5 * t2 + t + 0.5) * c2 + (0.5 * t2) * c3
+    return v, d
+end
+
+"""Evaluate 2D C² cubic B-spline value and exact partial derivatives `(v, dv_dx, dv_dy)` (zero nested AD!)."""
+@inline function bspline2d_val_grad(C::Matrix{Float64}, x, y)
+    n = size(C, 1) - 2; m = size(C, 2) - 2
+    xv = pval(x); yv = pval(y)
+    in_x = 1.0 <= xv <= Float64(n)
+    in_y = 1.0 <= yv <= Float64(m)
+    xc = clamp(x, 1.0, Float64(n)); yc = clamp(y, 1.0, Float64(m))
+    i = clamp(floor(Int, pval(xc)), 1, n - 1); tx = xc - i
+    j = clamp(floor(Int, pval(yc)), 1, m - 1); ty = yc - j
+    @inbounds begin
+        r0, dr0 = _bs3_d(C[i,     j], C[i,     j + 1], C[i,     j + 2], C[i,     j + 3], ty)
+        r1, dr1 = _bs3_d(C[i + 1, j], C[i + 1, j + 1], C[i + 1, j + 2], C[i + 1, j + 3], ty)
+        r2, dr2 = _bs3_d(C[i + 2, j], C[i + 2, j + 1], C[i + 2, j + 2], C[i + 2, j + 3], ty)
+        r3, dr3 = _bs3_d(C[i + 3, j], C[i + 3, j + 1], C[i + 3, j + 2], C[i + 3, j + 3], ty)
+    end
+    v, dv_dx = _bs3_d(r0, r1, r2, r3, tx)
+    dv_dy    = _bs3(dr0, dr1, dr2, dr3, tx)
+    return v, (in_x ? dv_dx : zero(dv_dx)), (in_y ? dv_dy : zero(dv_dy))
+end
+
+"""
+Exact analytical `(u, p, du_dρ, du_dT, dp_dρ, dp_dT)` inside the `LTETable` interior
+(`log10(T) ≤ 6.3 && log10(ρ) ≤ 1.5`), with ZERO nested ForwardDiff!
+"""
+function lte_eos_table_derivs(tab::LTETable, ρ, T)
+    lρ = log10(ρ); lT = log10(T)
+    x  = _gx(tab, lρ); y = _gy(tab, lT)
+    lus, dlus_dx, dlus_dy = bspline2d_val_grad(tab.c_lus, x, y)
+    lp,  dlp_dx,  dlp_dy  = bspline2d_val_grad(tab.c_lp,  x, y)
+    us = 10.0^lus
+    u  = us - tab.u_off
+    p  = 10.0^lp
+    # d(10^f)/dρ = 10^f * ln(10) * (df/dx) / (dlρ * ρ * ln(10)) = 10^f * (df/dx) / (dlρ * ρ)
+    du_dρ = us * dlus_dx / (tab.dlρ * ρ)
+    du_dT = us * dlus_dy / (tab.dlT * T)
+    dp_dρ = p  * dlp_dx  / (tab.dlρ * ρ)
+    dp_dT = p  * dlp_dy  / (tab.dlT * T)
+    return (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
+end
+
+"""LTE composition `(xHp, xH2, nHep/nH, nHepp/nH)` from `tab::LTETable`."""
+function lte_composition(tab::LTETable, ρ, T)
+    lT = log10(T); lρ = log10(ρ)
+    yHe = tab.X > 0.0 ? (tab.Y / M_HE) / (tab.X / M_H) : 0.0
+    if pval(lT) >= 6.6
+        o = one(ρ * T); z = zero(ρ * T)
+        return (tab.X > 0.0 ? o : z, z, z, yHe * o)
+    end
+    x = _gx(tab, lρ); y = _gy(tab, lT)
+    xp = clamp(bspline2d(tab.c_xHp, x, y), zero(ρ * T), one(ρ * T))
+    f2 = clamp(bspline2d(tab.c_fH2, x, y), zero(ρ * T), one(ρ * T))
+    z1 = clamp(bspline2d(tab.c_zHe1, x, y), zero(ρ * T), yHe * one(ρ * T))
+    z2 = clamp(bspline2d(tab.c_zHe2, x, y), zero(ρ * T), yHe * one(ρ * T))
+    return (xp, 0.5 * f2, z1, z2)
+end
+
+# Thread-safe memoization + clean HDF5 cache in data/ (zero ENV!)
+const _LTE_CACHE = Dict{Tuple{Int,Int,Int},LTETable}()
+const _LTE_LOCK  = ReentrantLock()
+const _DATA_DIR  = normpath(joinpath(@__DIR__, "..", "..", "data"))
+
+function _lte_cache_file(key::Tuple{Int,Int,Int})
+    return joinpath(_DATA_DIR, "fe_lte_X$(key[1])_Y$(key[2])_Z$(key[3])_v2.h5")
+end
+
+function _save_lte_h5(path::String, t::LTETable)
+    mkpath(dirname(path))
+    tmp = path * ".tmp.$(getpid())"
+    try
+        h5open(tmp, "w") do f
+            attrs(f)["X"] = t.X; attrs(f)["Y"] = t.Y; attrs(f)["Z"] = t.Z
+            attrs(f)["u_off"] = t.u_off
+            attrs(f)["lrho0"] = t.lρ0; attrs(f)["dlrho"] = t.dlρ; attrs(f)["nrho"] = t.nρ
+            attrs(f)["lT0"]   = t.lT0; attrs(f)["dlT"]   = t.dlT; attrs(f)["nT"]   = t.nT
+            f["c_lp"]   = t.c_lp
+            f["c_lus"]  = t.c_lus
+            f["c_fH2"]  = t.c_fH2
+            f["c_xHp"]  = t.c_xHp
+            f["c_zHe1"] = t.c_zHe1
+            f["c_zHe2"] = t.c_zHe2
+        end
+        mv(tmp, path; force = true)
+    catch
+        isfile(tmp) && rm(tmp; force = true)
+    end
+end
+
+function _load_lte_h5(path::String)
+    return h5open(path, "r") do f
+        a = attrs(f)
+        LTETable(
+            Float64(a["X"]),
+            Float64(a["Y"]),
+            Float64(a["Z"]),
+            Float64(a["u_off"]),
+            Float64(a["lrho0"]),
+            Float64(a["dlrho"]),
+            Int(a["nrho"]),
+            Float64(a["lT0"]),
+            Float64(a["dlT"]),
+            Int(a["nT"]),
+            read(f["c_lp"]),
+            read(f["c_lus"]),
+            read(f["c_fH2"]),
+            read(f["c_xHp"]),
+            read(f["c_zHe1"]),
+            read(f["c_zHe2"]),
+        )
+    end
+end
+
+"""Return (loading from `data/` or building once if needed) the immutable `LTETable` for `(X, Y, Z)`."""
+function get_lte_table(X::Float64, Y::Float64, Z::Float64 = 0.0)
+    key = (round(Int, 1e6 * X), round(Int, 1e6 * Y), round(Int, 1e6 * Z))
+    lock(_LTE_LOCK) do
+        tab = get(_LTE_CACHE, key, nothing)
+        if tab === nothing
+            path = _lte_cache_file(key)
+            tab = if isfile(path)
+                try
+                    _load_lte_h5(path)
+                catch
+                    tb = build_lte_table(; X, Y, Z)
+                    _save_lte_h5(path, tb)
+                    tb
+                end
+            else
+                tb = build_lte_table(; X, Y, Z)
+                _save_lte_h5(path, tb)
+                tb
+            end
+            _LTE_CACHE[key] = tab
+        end
+        return tab
+    end
+end
+
+export LTETable, build_lte_table, bspline2d, bspline2d_val_grad,
+       lte_eos, lte_eos_table_derivs, lte_composition, get_lte_table
+
+end # module LteCache

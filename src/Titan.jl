@@ -16,6 +16,15 @@ include("hydro/MeshMotion.jl")
 include("hydro/Gravity.jl")
 include("radiation/BezierVEF.jl")
 include("radiation/MultigroupRad.jl")
+include("eos/FermiDirac.jl")
+include("eos/FreeEnergyEOS.jl")
+include("eos/LteCache.jl")
+include("kinetics/NucNet.jl")
+include("kinetics/Neutrinos.jl")
+include("opacity/HighTOpacity.jl")
+include("convection/TDC.jl")
+include("convection/LinearResponse.jl")
+include("convection/Mixing.jl")
 include("hydro/Residuals.jl")
 include("hydro/EnergyLedger.jl")
 include("solver/NewtonKrylov.jl")
@@ -31,6 +40,15 @@ using .MeshMotion
 using .Gravity
 using .BezierVEF
 using .MultigroupRad
+using .FermiDirac
+using .FreeEnergyEOS
+using .LteCache
+using .NucNet
+using .Neutrinos
+using .HighTOpacity
+using .TDC
+using .LinearResponse
+using .Mixing
 using .Residuals
 using .EnergyLedger
 using .NewtonKrylov
@@ -38,13 +56,16 @@ using .Trbdf2
 using .Driver
 
 export Constants, Config, State, IO, BlockSolver, MeshMotion, Gravity,
-       BezierVEF, MultigroupRad, Residuals, EnergyLedger, NewtonKrylov, Trbdf2, Driver
+       BezierVEF, MultigroupRad, FermiDirac, FreeEnergyEOS, LteCache,
+       NucNet, Neutrinos, HighTOpacity, TDC, LinearResponse, Mixing,
+       Residuals, EnergyLedger, NewtonKrylov, Trbdf2, Driver
 export TitanConfig, MeshConfig, HydroConfig, RadiationConfig, MicrophysicsConfig,
        ConvectionConfig, SolverConfig, OutputConfig,
        validate_config, load_config, save_config, config_to_toml, config_from_toml
 export StepControllerState, SimState, SimWorkspace, n_coupled_species, n_unknowns_per_zone
 export save_checkpoint, load_checkpoint
-export BoundarySpec, EqLayout, NewtonScales, OldStageData, build_old_stage, residual!
+export BoundarySpec, EqLayout, NewtonScales, OldStageData, build_old_stage, residual!,
+       eval_eos, eval_opacity
 export energy_snapshot, check_step_energy
 export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
 

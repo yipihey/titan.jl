@@ -59,13 +59,16 @@ end
 """
 Exact directional derivative `Jv = (∂R/∂δ)|_{δ=0} · v` via a single ForwardDiff pass.
 """
+struct _NKJvTag end
+struct _NKBandTag end
+
 function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
                 st::SimState, old::OldStageData, sc::NewtonScales,
                 cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                 dt::Float64, θ::Float64;
                 u_grid_prescribed = nothing)
     n = length(v)
-    D = Dual{Nothing,Float64,1}
+    D = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
     δd = Vector{D}(undef, n)
     @inbounds for i in 1:n
         δd[i] = D(0.0, ForwardDiff.Partials((v[i],)))
@@ -95,7 +98,7 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
     end
 
     C = _BAND_CHUNK
-    D = Dual{Nothing,Float64,C}
+    D = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,C}
     δd = Vector{D}(undef, n)
     Rd = Vector{D}(undef, n)
     zero_p = ForwardDiff.Partials(ntuple(_ -> 0.0, Val(C)))
@@ -340,6 +343,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             for g in 1:L.ng
                 dmax = max(dmax, abs(nk.δ[off + L.iF0 + 2 * g]))
+            end
+            if L.iw > 0
+                dmax = max(dmax, abs(nk.δ[off + L.iw]))
             end
         end
         if !isfinite(dmax) || !isfinite(dmax_exp)

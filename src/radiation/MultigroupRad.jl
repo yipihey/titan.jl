@@ -16,6 +16,17 @@ using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, SIGMA_SB
 const _INV_PI4_15 = 15.0 / (π^4)
 
 """
+Exact cumulative low-frequency Planck fraction `∫_0^x t³/(e^t - 1) dt / (π⁴/15)` for `0 ≤ x ≤ 1`
+via the Bernoulli series (exact to < 1e-16, zero subtraction from 1.0!).
+"""
+@inline function planck_below(x)
+    x2 = x * x
+    s = x^3 * (1/3 - x/8 + x2/60 - x2*x2/5040 + (x2^3)/272160 - (x2^4)/13305600 +
+               (x2^5)/622702080 - (x2^6)*691.0/(2730.0*479001600.0*15.0))
+    return _INV_PI4_15 * s
+end
+
+"""
 Exact cumulative Planck tail fraction `∫_x^∞ t³/(e^t - 1) dt / (π⁴/15)` for `x = hν / (k_B T)`.
 C∞ smooth and ForwardDiff-safe across all `x ≥ 0`.
 """
@@ -24,11 +35,7 @@ C∞ smooth and ForwardDiff-safe across all `x ≥ 0`.
     xv <= 0.0 && return one(x)
     xv > 700.0 && return zero(x)
     if xv < 1.0
-        # Complementary small-x integral ∫_0^x t³/(e^t - 1) dt via Bernoulli series (exact to <1e-16 for x < 1)
-        x2 = x * x
-        s = x^3 * (1/3 - x/8 + x2/60 - x2*x2/5040 + (x2^3)/272160 - (x2^4)/13305600 +
-                   (x2^5)/622702080 - (x2^6)*691.0/(2730.0*479001600.0*15.0))
-        return max(zero(x), one(x) - _INV_PI4_15 * s)
+        return max(zero(x), one(x) - planck_below(x))
     end
     # Convergent Bose-Einstein series for x ≥ 1 (38 terms -> e^-38 < 3e-17 accuracy at x = 1)
     s = zero(x)
@@ -48,31 +55,37 @@ end
 
 """
 Fill `b[1:ng]` with exact normalized Planck fractions `b_g(T)` for `ng` groups defined
-by `ng - 1` ascending interior edges `edges_ev` [eV]. Guarantees `∑ b_g(T) ≡ 1`.
+by `ng - 1` ascending interior edges `edges_ev` [eV]. Guarantees `∑ b_g(T) ≡ 1` and
+zero catastrophic cancellation in both the Rayleigh–Jeans (`x ≪ 1`) and Wien (`x ≫ 1`) tails.
 """
 function planck_group_fracs!(b::AbstractVector{T}, Tgas, ng::Int, edges_ev::Vector{Float64}) where {T<:Real}
     if ng == 1
         b[1] = one(T)
         return b
     end
-    kT_ev = (K_BOLTZ / EV_ERG) * Tgas
-    prev = one(T)
-    @inbounds for g in 1:(ng - 1)
-        x = edges_ev[g] / kT_ev
-        if g == 1 && value(x) < 1.0
-            # Cancellation-free low-frequency group integral ∫_0^x directly!
-            x2 = x * x
-            s = x^3 * (1/3 - x/8 + x2/60 - x2*x2/5040 + (x2^3)/272160 - (x2^4)/13305600 +
-                       (x2^5)/622702080 - (x2^6)*691.0/(2730.0*479001600.0*15.0))
-            b[1] = _INV_PI4_15 * s
-            prev = one(T) - b[1]
+    inv_kT = EV_ERG / (K_BOLTZ * Tgas)
+    @inbounds for g in 1:ng
+        if g == 1
+            x_hi = edges_ev[1] * inv_kT
+            b[1] = value(x_hi) < 1.0 ? planck_below(x_hi) : (one(T) - planck_tail(x_hi))
+        elseif g == ng
+            x_lo = edges_ev[ng - 1] * inv_kT
+            b[ng] = planck_tail(x_lo)
         else
-            tail = planck_tail(x)
-            b[g] = prev - tail
-            prev = tail
+            x_lo = edges_ev[g - 1] * inv_kT
+            x_hi = edges_ev[g] * inv_kT
+            if value(x_hi) < 1.0
+                # Both edges in Rayleigh–Jeans tail: subtract small integrals directly (zero 1 - 1 cancellation!)
+                b[g] = planck_below(x_hi) - planck_below(x_lo)
+            elseif value(x_lo) < 1.0
+                # Straddles x = 1: both terms O(1), zero cancellation
+                b[g] = (one(T) - planck_below(x_lo)) - planck_tail(x_hi)
+            else
+                # Both edges in Wien tail: subtract small tails directly
+                b[g] = planck_tail(x_lo) - planck_tail(x_hi)
+            end
         end
     end
-    @inbounds b[ng] = prev
     return b
 end
 

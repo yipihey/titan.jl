@@ -106,7 +106,7 @@ function validate_config(cfg::TitanConfig)
     cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
     cfg.hydro.gravity in (:none, :newtonian, :tov_1pn) || error("Invalid hydro.gravity: $(cfg.hydro.gravity)")
     cfg.microphysics.eos in (:ideal, :free_energy) || error("Invalid microphysics.eos: $(cfg.microphysics.eos)")
-    cfg.microphysics.opacity in (:constant, :powerlaw, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
+    cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
     cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
     if cfg.radiation.enabled
