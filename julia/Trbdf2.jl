@@ -826,7 +826,7 @@ function step_err!()
     if !isempty(NWPROBE[])        # (NWPROBE, diagnostic, default off) one trapezoidal-stage attempt at each given step size from this state, as a retry after a failure would start it
         NWDUMP[] === nothing || NWDUMP[]()
         for dtp in NWPROBE[]
-            restore!(); s!(:thet, θ0); s!(:dtime, dtp); s!(:tfac, dtp / Δ0); r(:reset); s!(:timen, t0 + dtp)
+            restore!(); s!(:thet, θ0); s!(:dtime, dtp); s!(:tfac, dtp / Δ0); r(:reset); r(:refresh); s!(:timen, t0 + dtp)
             TitanCore.predict!(; halve = false, dtscale = γ1)
             s!(:thet, 0.5); s!(:dtime, γ * dtp); s!(:timen, t0 + γ * dtp)
             tw = time(); okp = newton!()
@@ -885,7 +885,7 @@ function step_err!()
         restore!(); s!(:thet, θ0); s!(:dtime, Δ); s!(:timen, t0 + Δ)
         ok && (SDFIXDT > 0 || !(err > 1)) && break
         if !ok && o.be                    # (testing) the same Δ with backward Euler, accepted without an estimate, not sticky
-            r(:reset); s!(:thet, 1.0); s!(:timen, t0 + Δ); TitanCore.predict!(; halve = false)
+            r(:reset); r(:refresh); s!(:thet, 1.0); s!(:timen, t0 + Δ); TitanCore.predict!(; halve = false)
             okb = newton!() && finite_new()
             okb && TD.STAGE_HOOK[] !== nothing && TD.STAGE_HOOK[](:be, Δ)
             s!(:thet, θ0)
@@ -904,7 +904,7 @@ function step_err!()
             ok ? @sprintf("err %.3g (max %.3g: %s zone %d; resid %.2g, 1st filter %.3g)", err, info[3], info[1], info[2], ERR0[], ERR1[]) : "Newton failure", fac * Δ, etrace(:rej, Δ, err, info))
         s!(:tfac, fac); s!(:dtime, fac * Δ)
         s!(:jtry, g(:jtry) + 1); g(:jtry) > g(:ntry) && TD.msg(2)
-        r(:reset); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false, dtscale = γ1)
+        r(:reset); r(:refresh); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false, dtscale = γ1)
     end
     Δ = g(:dtime); LASTACC[] = Δ
     DSAL[] = Dnew
