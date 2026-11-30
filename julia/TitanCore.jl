@@ -84,6 +84,14 @@ function reset!()
     nothing
 end
 
+"""
+refresh!(): everything derived from the state (EOS/opacity, closure f, g, h, time-centred arrays) of the state `reset!` has just restored. The derived
+arrays are rewritten by every update!, so after a reset they still hold the failed iterate; the first iteration of the retry (`step!`, DampedNewton) reads
+the time-centred arrays and the closure, which a non-finite iterate (a crossed zone makes f NaN, `_sqrtdom`) left non-finite: every retry then failed at
+its first iteration (docs/POPIII_PROTO.md Stage 8b). TR-BDF2 does not need it: its reset is followed by predict!, which rebuilds them.
+"""
+refresh!() = _ghost_and_derived!(:update, () -> TD.EOS[](), () -> TD.OPAC[]())
+
 # ------------------------------------------------------------------ maxdel (maxdel.f)
 """
 EDD_SCATTER[]: in the formal solution all of chi above kappa_P is scattering: S = (kappa_P B + (chi - kappa_P) J) / chi. Otherwise only electrons scatter, so where chi >> kappa_P + sigma_e (cool thin gas) chi emits at S ~ B:
@@ -782,6 +790,13 @@ function bezier_layers!(sl, sr, cl, sf, dtau, a, b)
     nothing
 end
 const HPON = Ref(false); const HPLUS = Float64[]
+"""
+Ray geometry sqrt(r² − p²) and sqrt(1 − p²/r²) of the formal solutions (eddfac!, eddfac_dual, the sensitivity sweeps). The radii are those of the
+Newton iterate: where two interfaces have crossed (r_{k+1} ≤ r_k, a non-physical iterate; a tangent ray p = r_k then lies outside the next
+shell) the argument is negative and the geometry is undefined. It returns NaN there (as TDC._sqrtd, Stage 4), so f, g and h are non-finite
+and the Newton iteration rejects the iterate (dt is reduced by the step control) instead of throwing a DomainError. Identical for x ≥ 0 and for a NaN (bits included).
+"""
+@inline _sqrtdom(x) = x < 0 ? x * NaN : sqrt(x)
 "Eddington factors f = K/J and boundary factors g from a formal solution (eddfac.f)."
 function eddfac!()
     a, b = gi(:ngrs), gi(:ngre); fedd = vf(:fedd)
@@ -902,11 +917,11 @@ function eddfac!()
         for l in lmax-1:-1:1
             k = a + (l - 1) ÷ 2; nj = ncor + l
             @inbounds for j in 1:nj
-                xjl = sqrt(rp[l]^2 - p[j]^2); xjlp1 = sqrt(rp[l+1]^2 - p[j]^2)
+                xjl = _sqrtdom(rp[l]^2 - p[j]^2); xjlp1 = _sqrtdom(rp[l+1]^2 - p[j]^2)
                 dtjl = dn[k] * chifn[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
                 xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
                 TD.SWON[] && xip[j] < lo && (SWMARK[1, k] = true)
-                xa = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                xa = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
                 xang[j] = xa
                 exb[j, l] = ex; alb[j, l] = al; beb[j, l] = be; gab[j, l] = ga; xangb[j, l] = xa
             end
@@ -941,7 +956,7 @@ function eddfac!()
                 @inbounds for j in 1:nj
                     xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
                     TD.SWON[] && xip[j] < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                    xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                    xang[j] = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
                 end
             end
             for j in 1:nj; xim[j] = xip[j]; end
@@ -1089,14 +1104,14 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
     for l in lmax-1:-1:1
         k = a + (l - 1) ÷ 2; nj = ncor + l
         @inbounds for j in 1:nj
-            xjlp1 = sqrt(rp[l+1]^2 - p[j]^2)
+            xjlp1 = _sqrtdom(rp[l+1]^2 - p[j]^2)
             if j == nj
                 xjl = zero(T); xa = zero(T)
             elseif l == 1
                 q = Float64(j - 1) / Float64(ncor)
                 xa = T(sqrt(1.0 - q^2)); xjl = rp[1] * xa
             else
-                xjl = sqrt(rp[l]^2 - p[j]^2); xa = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                xjl = _sqrtdom(rp[l]^2 - p[j]^2); xa = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
             end
             dtjl = dn[k] * chiL[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
             xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
@@ -1135,7 +1150,7 @@ function eddfac_dual(c, P, a, b, chifn, xkpn, plfn, dn, tn, ern, frn, rn, xs1, x
             @inbounds for j in 1:nj
                 xip[j] = alb[j, m] * sr[m] + beb[j, m] * sl[m] + gab[j, m] * cl[m] + exb[j, m] * xim[j]
                 TD.SWON[] && ForwardDiff.value(xip[j]) < lo && (SWMARK[2, a + (m - 1) ÷ 2] = true)
-                xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                xang[j] = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
             end
         end
         @inbounds for j in 1:nj; xim[j] = xip[j]; end
@@ -1263,10 +1278,10 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
                     for l in lmax-1:-1:1
                         k = a + (l - 1) ÷ 2; nj = ncor + l
                         @inbounds for j in 1:nj
-                            xjl = sqrt(rp[l]^2 - p[j]^2); xjlp1 = sqrt(rp[l+1]^2 - p[j]^2)
+                            xjl = _sqrtdom(rp[l]^2 - p[j]^2); xjlp1 = _sqrtdom(rp[l+1]^2 - p[j]^2)
                             dtjl = dn[k] * chif[k] * (xjlp1 - xjl); (ex, al, be, ga) = _bzcoef(dtjl)
                             xip[j] = al * sl[l] + be * sr[l] + ga * cl[l] + ex * xim[j]
-                            xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                            xang[j] = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
                         end
                         @inbounds for j in 1:nj; xim[j] = xip[j]; end
                         if iseven(l)
@@ -1287,10 +1302,10 @@ function closure_sens_mt!(a, b, sf0, dtau0, chif0, base, base_g, arrs, cs, nt)
                     for l in 2:lmax
                         k = a + (l - 2) ÷ 2; nj = ncor + l - 1
                         @inbounds for j in 1:nj
-                            xjl = sqrt(rp[l]^2 - p[j]^2); xjlm1 = sqrt(rp[l-1]^2 - p[j]^2)
+                            xjl = _sqrtdom(rp[l]^2 - p[j]^2); xjlm1 = _sqrtdom(rp[l-1]^2 - p[j]^2)
                             dtjl = dn[k] * chif[k] * (xjl - xjlm1); (ex, al, be, ga) = _bzcoef(dtjl)
                             xip[j] = al * sr[l-1] + be * sl[l-1] + ga * cl[l-1] + ex * xim[j]
-                            xang[j] = sqrt(1.0 - p[j]^2 / rp[l]^2)
+                            xang[j] = _sqrtdom(1.0 - p[j]^2 / rp[l]^2)
                         end
                         @inbounds for j in 1:nj; xim[j] = xip[j]; end
                         if iseven(l)

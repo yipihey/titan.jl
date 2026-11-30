@@ -112,13 +112,13 @@ function step!()
                 return nothing
             end
             TD.fmsg(3, xs); s!(:jback, g(:jback) + 1); g(:jback) > g(:nback) && TD.fmsg(4); TD.fmsg(5)
-            r(:reset); TD.FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
+            r(:reset); r(:refresh); TD.FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
         else
             STATS[:dtcuts] += 1
             TD.fmsg(1)
             s!(:tfac, TFAC[]); s!(:dtime, g(:tfac) * g(:dtime)); s!(:timen, g(:timeo) + g(:dtime))
             s!(:jtry, g(:jtry) + 1); g(:jtry) > g(:ntry) && TD.fmsg(2)
-            r(:reset); TD.FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
+            r(:reset); r(:refresh); TD.FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
         end
     end
 end

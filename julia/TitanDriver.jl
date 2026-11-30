@@ -48,6 +48,7 @@ const OPAC = Ref{Function}(() -> fcall(:opac_))
 const ROUTINES = Dict{Symbol,Function}(
     s => (() -> fcall(Symbol(s, "_"))) for s in
     (:peq, :matgen, :matslv, :maxdel, :update, :timstp, :reset, :totnrg))
+ROUTINES[:refresh] = () -> nothing      # (TitanCore.refresh!, installed with the Julia routines; Fortran: the stale derived arrays of reset.f)
 r(s) = ROUTINES[s]()
 """
 `KRYLOV[]` (NKRYLOV, NewtonKrylov.jl, docs/POPIII_NEWTON_KRYLOV.md; default `nothing` = plain Newton): a function called right after matslv in `newton_linear!` that replaces the
@@ -230,7 +231,7 @@ function step!()
     newton_linear!(); r(:maxdel); r(:update)
     g(:dmax) <= g(:conv) && @goto seven
     s!(:iter, g(:iter) + 1)
-    g(:iter) <= g(:niter) && @goto three
+    g(:iter) <= g(:niter) && isfinite(g(:dmax)) && @goto three      # (a non-finite correction is a rejected iterate: no further iterations)
     # failure to converge: reduce timestep
     msg(1)
     s!(:tfac, FAIL_TFAC[])
@@ -238,7 +239,7 @@ function step!()
     s!(:timen, g(:timeo) + g(:dtime))
     s!(:jtry, g(:jtry) + 1)
     g(:jtry) > g(:ntry) && msg(2)          # Fortran writes, writout, clzfil, STOP
-    r(:reset)
+    r(:reset); r(:refresh)
     FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
     @goto two
     @label seven
@@ -258,7 +259,7 @@ function step!()
     s!(:jback, g(:jback) + 1)
     g(:jback) > g(:nback) && msg(4)
     msg(5)
-    r(:reset)                               # (restores tes/tew/tel/teq, so an early totnrg is undone)
+    r(:reset); r(:refresh)                  # (restores tes/tew/tel/teq, so an early totnrg is undone)
     FIX_CLOCK[] && s!(:timen, g(:timeo) + g(:dtime))
     @goto two
 end

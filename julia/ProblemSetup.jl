@@ -154,6 +154,7 @@ function install_julia!(BS)
                    (:timstp, TC.timstp!), (:totnrg, TC.totnrg!))
         TD.ROUTINES[s] = f
     end
+    TD.ROUTINES[:refresh] = TC.refresh!
     TC.EDDFAC[] = TC.eddfac!
     nothing
 end
