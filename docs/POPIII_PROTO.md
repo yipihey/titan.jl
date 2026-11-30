@@ -505,3 +505,34 @@ With the test, the run stops EARLIER than at e1a3666: `STOPPED at step 116` (t =
 | `val_op03_acc` MAXSTEPS=40 | step 25: t 1.021 yr, R 34.90, Teff 6361 | identical | same |
 
 For projects-41 (not edited here): nothing changes in the existing gates; `s5_zams15` stays a known-failing test until design 1 is decided. A new cheap gate is the `posviol` count (0 in every production window above).
+
+## Stage 8e: is the production mass row converged in each zone's own measure? (29 Nov 2026, branch `massnorm` from posdesign 4f2977a; task C30)
+
+Question (Tom, 29 Nov): C28 found that the s5 test `CONV` on δx_me is relative to the total mass (1e-8 × 2.4e30 g = 2.4e22 g, a thin zone's own mass). On the production fixed Eulerian grid (lgrid 2, ICEUL, 100 zones, grey and MG), is Δm_k = x_me,k − x_me,k+1 equal to ρ_kΔV_k to a tolerance relative to ρ_kΔV_k at the accepted states? Runs: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_c30/` (nodes 2 and 3; trees `ref` = 4f2977a, `refd` = 4f2977a plus a read-only diagnostic hook `diag.patch`, a `TD.STAGE_HOOK` that reads xmen, dn, dvoln after every converged stage; not committed). Line numbers are of 4f2977a.
+
+### Where convergence of x_me and of the mass row is judged
+| what | where | measure |
+|---|---|---|
+| Newton convergence test (all three drivers) | `TitanCore.maxdel!` :142/:145 (`pick!(im, ni)`, `dmax = max(|dx[ir]|, |dx[im]|, |dx[id]|, |dx[it]|, |dx[ie]|)`), then `Trbdf2.newton0!` :181, `TitanDriver.step!` :240, `DampedNewton.step!` :74, :91 (`dmax ≤ CONV`) | `rhs[im,k]` is the correction δ of x_me,k in `x_me ← x_me(1+δ)` (`update!` :312), i.e. relative to the interface's own x_me (total exterior mass). CONV = 0.01 in the production runs (DTERR line) |
+| true residual, the second condition of `newton0!` | `Trbdf2.newton0!` :187 (`TRUERES[][1] ≤ TRTOL·CONV`), `NewtonKrylov.trueres` :659-663 (`|sc[r]·R0[r]|` over the active rows) | row scale `sc` = 1/(largest band-Jacobian entry of the row), `NewtonKrylov.bandlu` :219. The mass row's largest entry is ∂R/∂δx_me = x_me,k (the unknown is relative), so |R_im|/|x_me|: again total-mass relative |
+| Ruiz scaling | `BlockSolver.ruiz!` (called from `bandlu`) | equilibrates the matrix for the preconditioner only; the convergence test uses `sc` |
+| GMRES norm weight of x_me | `NewtonKrylov.weights` :201 (code 2): `xmen/max(|xmen|, adjacent ρΔV)` | the same measure as the DTERR weight |
+| DTERR error weight of x_me | `Trbdf2.wnorm` :669: `rhs[im,k]·xmen[k]/(rt·mz)`, `mz = max(|xmen|, ρΔV of the two adjacent zones)` | total-mass relative (`mz` is `|xmen|` wherever the zone is thinner than the exterior mass); the docstring at Trbdf2.jl:396 records that a zone-mass weight here is a Courant test (it held the accretion-shock state at Δt 1e5 s against 1.3e8 s) |
+
+So the test is blind **by construction**: it accepts |R_im| up to CONV·|x_me,k|, a zone-relative error of CONV·|x_me|/ρΔV.
+
+### Measured on real states (no production change)
+At every converged stage (TR and BDF stages, rejected attempts included), over zones k of the new level: e = max_k |Δm_k − ρ_kΔV_k|/(ρ_kΔV_k), q = min_k Δm_k/(ρ_kΔV_k), range = max Δm/min Δm, blind = max_k max(|x_me,k|, |x_me,k+1|)/(ρ_kΔV_k) (the factor between the test's measure and the zone-relative one).
+
+| window (CONV 0.01, 100 zones, `lines 128`) | stages (steps) | max e (where) | median e | min Δm/ρΔV | Δm range | blind factor | posviol rejections |
+|---|---|---|---|---|---|---|---|
+| grey zie3 S8, 50 steps | 100 (50) | 1.8e-9 (zone 120, step 32012, BDF) | 3.1e-12 | 1.000000000 | 4.6e9 | ≥ 2.3e4 (zone 124, first stage; 3-step probe) | 0 |
+| MG fp3a1 (MGROUPS=4), 40 steps | 80 (40) | 1.8e-12 (zone 115, step 5753, BDF) | 8.0e-13 | 1.000000000 | 4.9e9 | 7.1e3 (zone 114; 3-step probe, 1.2e-12 max e) | 0 |
+| grey zie1 S16 (late, 2.77e5 yr), 50 steps | 158 (50) | 7.2e-9 (zone 40, step 63368, BDF) | 7.2e-10 | 1.000000000 | 1.1e8 | 9.5e6 (zone 42, the ionisation front) | 0 |
+
+### Answer
+- The measure is blind by 4 to 7 orders of magnitude (blind factor up to 9.5e6 at the S16 front): CONV·blind = 9.5e4 would be a zone-relative error the test tolerates.
+- **The accepted states do not use it.** Every accepted state has the mass row solved to the round-off floor of the difference x_me,k − x_me,k+1: max e / blind = 7.6e-16 in S16, about 7 ulp (e = blind × 2.2e-16 is the floor from forming a zone mass as a difference of two exterior masses; the centre-referenced x_me of `xmzero!` keeps that floor at 1e-9 even for the 1e8–1e9 Δm range of the mesh). The zone-relative error at every accepted state is ≤ 7.2e-9, 6 orders below CONV and 9 orders below 1; Δm_k/ρ_kΔV_k ≥ 1 − 1e-8 everywhere.
+- **Why that is not luck.** On the fixed grid (lgrid 2: r is not an unknown, ΔV constant) the mass row is linear in x_me and linear in ρΔV; the Newton step solves the linearised row exactly, and the only nonlinearity is the update ρ ← ρ ψ(δρ) (`posfac`), which leaves a residual ρΔV·δρ²/2. The convergence test bounds |δρ| ≤ CONV on the last full step (`dmax` includes the ρ correction), and the boost iteration then repeats a full Newton step from the converged state, so the guaranteed zone-relative error is CONV²/2 = 5e-5 at worst, in practice the square of the last correction (≤ 1e-8 here). Δm > 0 at an accepted state thus follows from ρΔV > 0 (positive by construction, `update!` :317) with a margin of 4 to 9 orders of magnitude. In s5 (XMINT mode) none of this holds because the mass row is the identity there (`TitanResidFast.jl:1735`): that is the C28 cause, and the structural fix for it is design 1 of Stage 8c, not a change of the production convergence measure.
+- **Decision: no code change.** A zone-relative weight in `maxdel!`, `trueres` and `Trbdf2.wnorm` would be non-binding at every accepted state above (e ≤ 7.2e-9 against CONV = 0.01), would add Newton iterations only where a predictor error in x_me (a physical mass flux through a fixed interface, not a convergence failure) exceeds CONV of a zone, and in the DTERR weight would be the Courant limit that Trbdf2.jl:396 records (Δt 1e5 s against 1.3e8 s). No gate run was needed for an unchanged tree: the production solution is untouched. If Tom still wants the zone-relative measure (for example as insurance against a future mesh with a smaller floor), the form is a weight on the mass row only (δΔm_k = x_k δ_k − x_{k+1} δ_{k+1} against ρ_kΔV_k in `maxdel!`/`wnorm`, row scale ρΔV in `bandlu` for code 2), and it must be gated for dt and iteration counts since it is the one change here that can alter the production trajectory.
+- New cheap monitor (not committed, `diag.patch`): `max_k |Δm_k − ρ_kΔV_k|/(ρ_kΔV_k)` at every converged stage; any value above 1e-6 would mean the argument above fails.
