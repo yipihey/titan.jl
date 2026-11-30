@@ -24,6 +24,11 @@ fcall(s::Symbol) = ccall(fptr(s), Cvoid, ())
 fmsg(code, xs = 0.0) = ccall(fptr(:port_msg_), Cvoid, (Ref{Int32}, Ref{Float64}), Int32(code), xs)
 "Where Julia-backend messages go (TITAN writes them to the terminal and the .out file)."
 const MSGIO = Ref{IO}(stdout)
+"""
+XMINT[] (Lagrangian grid, lgrid = 3): interior mass per steradian of each interface, fixed in time. The exterior mass is then not an unknown:
+x_me = x_mtot − XMINT exactly (`TitanCore.xme_fixed!`), the shell masses never change (u_rel = 0), dm/dt ≡ 0. Empty (default) = TITAN's exterior mass unknown.
+"""
+const XMINT = Ref(Float64[])
 "step.f messages; Fortran port_msg on the COMMON backend, Julia text (and errors instead of STOP) on the Julia backend."
 # counts of Newton divergences (msg 1) and repeated steps (msg 5) on the Julia backend, for cost accounting (RUNREC)
 const NDIV = Ref(0); const NREP = Ref(0)
@@ -48,6 +53,7 @@ const OPAC = Ref{Function}(() -> fcall(:opac_))
 const ROUTINES = Dict{Symbol,Function}(
     s => (() -> fcall(Symbol(s, "_"))) for s in
     (:peq, :matgen, :matslv, :maxdel, :update, :timstp, :reset, :totnrg))
+ROUTINES[:posviol] = () -> (:none, 0)    # (TitanCore.posviol: acceptance test of a converged state, installed with the Julia routines)
 ROUTINES[:refresh] = () -> nothing      # (TitanCore.refresh!, installed with the Julia routines; Fortran: the stale derived arrays of reset.f)
 r(s) = ROUTINES[s]()
 """
@@ -220,6 +226,15 @@ end
 const FULL_DT = Ref(0.0)
 "Factor on dtime after a Newton failure in `step!` (TITAN: 0.05; S5 star runs: 0.5, so that dt hovers near the largest step Newton can take instead of dropping 20×)."
 const FAIL_TFAC = Ref(5.0e-2)
+"Acceptance test of a converged state (Stage 8c): true (and a line in the message stream) if a zone has ρ, T, E_r, Δr or Δm ≤ 0, `TitanCore.posviol`. The attempt then fails like a Newton failure."
+const POSREJ = Dict{Symbol,Int}()      # number of attempts rejected by the acceptance test, by what was violated
+function posrej!()
+    what, k = r(:posviol)
+    what === :none && return false
+    POSREJ[what] = get(POSREJ, what, 0) + 1
+    println(MSGIO[], "  positivity: ", what, " violated in zone ", k, " of the converged state (jstep ", g(:jstep), ", dt ", g(:dtime), "): attempt rejected")
+    true
+end
 "Julia version of subroutine step (step.f), same control flow and arithmetic."
 function step!()
     r(:peq)
@@ -233,6 +248,7 @@ function step!()
     s!(:iter, g(:iter) + 1)
     g(:iter) <= g(:niter) && isfinite(g(:dmax)) && @goto three      # (a non-finite correction is a rejected iterate: no further iterations)
     # failure to converge: reduce timestep
+    @label failed
     msg(1)
     s!(:tfac, FAIL_TFAC[])
     s!(:dtime, g(:tfac) * g(:dtime))
@@ -246,6 +262,7 @@ function step!()
     s!(:lboos, 1)
     newton_linear!(); r(:maxdel); r(:update)
     s!(:lboos, 0)
+    posrej!() && @goto failed
     STAGE_HOOK[] === nothing || STAGE_HOOK[](:single, g(:dtime))
     FIX_ENERGY[] && r(:totnrg)              # book with the dt actually taken
     r(:timstp)

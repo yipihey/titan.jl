@@ -210,7 +210,9 @@ function newton0!()
         s!(:lboos, 0); newton_quality!(dm); return false
     end
     newton_quality!(dm)
-    all(isfinite, vf(:dn)) && all(isfinite, vf(:tn))
+    all(isfinite, vf(:dn)) && all(isfinite, vf(:tn)) || return false
+    TD.posrej!() && (NEWTONERR[] = "positivity"; return false)
+    true
 end
 
 "Old arrays := y* = A·y_γ − B·y_n on conserved combinations (y_n in SAVE, y_γ in the new arrays). false if m* ≤ 0."
@@ -240,7 +242,8 @@ function bdf_old!()
         ego[k] = cb(mγ(k) * egn[k], mn(k) * eg0[k]) / ms[k]
         do_[k] = ms[k] / dvo[k]
     end
-    @inbounds for k in a-1:b+2; xmeo[k] = cb(xmen[k], xm0[k]); end
+    if isempty(TD.XMINT[]); @inbounds for k in a-1:b+2; xmeo[k] = cb(xmen[k], xm0[k]); end
+    else; xmeo[a-1] = xmen[a-1]; xmeo[b+2] = xmen[b+2]; TitanCore.xme_fixed!(xmeo, a, b + 1); end      # (fixed interior masses: x_me is no combination, ghosts follow it)
     if TX.TDC_ON[]                     # TDC: the turbulent velocity w (linear in the row: w* = w_γ + B (w_γ − w_n), also on the interfaces a … b+1)
         wn_, wo_, w0_ = TX.WTN[], TX.WTO[], TX.SAVEW[]
         @inbounds for k in a:b+1; wo_[k] = cb(wn_[k], w0_[k]); end
@@ -314,7 +317,7 @@ function step!()
             if ok; STATS[:be_sticky] = get(STATS, :be_sticky, 0) + 1; break; end
             restore!(); TD.msg(1)
             s!(:tfac, TFAC[]); s!(:dtime, TFAC[] * Δ); s!(:jtry, g(:jtry) + 1); g(:jtry) > g(:ntry) && TD.msg(2)
-            r(:reset); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false); continue
+            r(:reset); r(:refresh); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false); continue
         end
         s!(:thet, 0.5); s!(:dtime, γ * Δ); s!(:timen, t0 + γ * Δ)
         ok = newton!()
@@ -334,7 +337,7 @@ function step!()
         restore!(); s!(:thet, θ0); s!(:dtime, Δ); s!(:timen, t0 + Δ)
         ok && break
         if FALLBACK_BE[]          # same Δ with backward Euler from y_n before cutting the step
-            r(:reset); s!(:thet, 1.0); s!(:timen, t0 + Δ); TitanCore.predict!(; halve = false)
+            r(:reset); r(:refresh); s!(:thet, 1.0); s!(:timen, t0 + Δ); TitanCore.predict!(; halve = false)
             ok = newton!()
             ok && TD.STAGE_HOOK[] !== nothing && TD.STAGE_HOOK[](:be, Δ)
             s!(:thet, θ0)
@@ -343,7 +346,7 @@ function step!()
         TD.msg(1)
         s!(:tfac, TFAC[]); s!(:dtime, TFAC[] * Δ)
         s!(:jtry, g(:jtry) + 1); g(:jtry) > g(:ntry) && TD.msg(2)
-        r(:reset); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false, dtscale = γ)   # next: the TR stage
+        r(:reset); r(:refresh); s!(:timen, t0 + g(:dtime)); TitanCore.predict!(; halve = false, dtscale = γ)   # next: the TR stage
     end
     STATS[:steps] += 1
     r(:totnrg)
@@ -481,7 +484,8 @@ function old_from!(C)
         @inbounds for k in a:b; dvo[k] = (ro[k+1]^mu1 - ro[k]^mu1) / xmup1; dvo[k] > 0 || return false; end
     end
     @inbounds for k in a:b; ego[k] = C[:me][k] / ms[k]; do_[k] = ms[k] / dvo[k]; end
-    @inbounds for k in a-1:b+2; xmeo[k] = C[:xme][k]; end
+    if isempty(TD.XMINT[]); @inbounds for k in a-1:b+2; xmeo[k] = C[:xme][k]; end
+    else; xmeo[a-1] = vf(:xmen)[a-1]; xmeo[b+2] = vf(:xmen)[b+2]; TitanCore.xme_fixed!(xmeo, a, b + 1); end
     if TX.COUPLED[]
         for i in 1:3
             xo_ = TX.XSO[][i]; x = C[XKEYS[i]]
