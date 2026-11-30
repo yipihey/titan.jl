@@ -402,3 +402,57 @@ The production default is multigroup through the run launcher. `MGROUPS` is a lo
   - the MG checkpoint carries the held MG records.
 - **Gate changes** (6403460): the ε scan gains ×20, ×30 and ×50; F_r and F_g1–4 are off the known-open list.
 - **Known open:** restart bit-identity, grey and MG. The differences are 1e-4–1e-5 in the thin outer zones (NLOST, SLDIAG, GASQ, YQB). C26 is working on it, together with the grey star-light lag. Its fix will re-baseline the grey reference, as Tom approved.
+
+## Stage 8b: s5_run after the lagged-closure deletion (29 Nov 2026, branch `s5fix` from popiii-proto 361e47e; task C27)
+
+`s5_run.jl` (the S4/S5 ZAMS star, also `popiii_tests.jl` `s5_zams15`: `M=15 R0=2.2 MFLOOR=1e-12 INT=trbdf2 CONV=1e-8 EFRAC=5 DXMAX=4e-3`) relaxed at a7f37ef, 699cb5d and f91d128 (step 49) and died at step 25 from 8be1e57 (mgexact item 1, 01e219b: the closure is recomputed from the Newton iterate in every `update!`) on with `DomainError sqrt(-1.5e18)` in `eddfac!`. Runs: `/zpool/nvme/data/tabel_scratch/titan_popiii/runs/t_c27/` (nodes 4 and 11). Instrumented scratch trees (env `C27DIAG`, not committed) print, per `update!`, the minimum of (r_{k+1} − r_k)/r_{k+1} of the iterate.
+
+### Diagnosis
+1. **The iterate has crossed zones; there is no geometry inconsistency.** `rp` (TitanCore.jl at 361e47e :889, now :904: `rp[l] = rn[k]`, `rp[l+1] = (rn[k] + rn[k+1])/2`) and the impact parameters `p` (361e47e :895-897, now :910-912: `p[j] = rp[j - ncor]`) are built from the same `rn` in the same sweep, so `rp[l+1]² − p[j]²` with p up to `rp[l]` (the tangent ray of `rp[l]`) is negative exactly when `rn[k+1] < rn[k]`, and nowhere else. The throw is the sqrt at 361e47e :905 (now :920). Same geometry in `eddfac_dual` (361e47e :1092, :1099) and `closure_sens_mt!` (:1266-1293); `closure_sens!` reuses `eddfac!`'s sweep; the MG closure has no geometry of its own: `mg_eddfac!` (PopIIIRun.jl:1223) calls the grey `eddfac!` once per group and `mg_eddfac_dual!` (MGRad.jl:547) calls `eddfac_dual`, so the one fix covers MG. Class (b).
+2. **Newton history** (relaxation, BE; the zone of the minimum is always 139, the thin surface zone, converged Δr/r = 1.99e-4):
+
+   | step | dt [s] | iterations | dmax by iteration (it 1, 2, 3, 6, 9, final) | min Δr/r of the first iterate | limiting rows |
+   |---|---|---|---|---|---|
+   | 24 | 351 | 12 | | 1.1e-5 | |
+   | 25 | 526 | 13 | 0.167, 0.047, 0.200, 1.2e-3, 3.6e-6, 5.7e-10 | 6.0e-5 (zone 139) | it 1: ρ zone 94, u 81, T 140, E_r 140, F_r 140; it 3-5: ρ, E_r, T zone 140 (outer layer); r corrections ≤ 6e-3 (zone 85) |
+   | 26 | 789 | it 1 only | 0.111 | **−3.2e-5** (zone 139) | it 1: r +8.6e-3 (zone 90), ρ −4.9e-2 (89), u 2.0 (87), E_r −0.11 (91), F_r +0.21 (140); interfaces 139, 140 move by +1.67e-3, +1.43e-3 of r |
+
+   The converged state of step 25 has Δr/r = 1.99e-4 in zone 139; the first Newton iterate of step 26 (dt 1.5 × the previous) moves the two bounding interfaces by 1.67e-3 and 1.43e-3 of r, a differential 2.3e-4 r, more than the zone width: the zone is crossed by 3.2e-5 r. The step is a full linearised displacement, a CFL violation of a thin surface zone; the Newton iteration would return to an uncrossed state.
+3. **Did the earlier commits converge to a different discrete solution, or avoid evaluating the closure at the bad iterate? The latter.** a7f37ef instrumented with the same hook (`runs/t_c27/a7.txt`): of 191 Newton attempts, 5 have crossed iterates (min Δr/r −7e-7 … −1.9e-4); three of them (dt 468, 701, 711 s, crossed already at iteration 1: −7e-7, −3.8e-5, −4.8e-6) converged in 9 iterations and were accepted, two (dt 1578, 789; crossed from iteration 6-7) hit the 25-iteration limit. With the lagged closure nothing evaluated the ray geometry at those iterates. The accepted solutions agree: tracks of f91d128 and of the fix at equal t (R [Rsun], log L, log Teff, T_c [K], ρ_c) t = 1 yr 2.2086 4.5177 4.71869 7.49088e7 109.426 / 2.2087 4.5179 4.71874 7.49089e7 109.426; t = 100 yr 2.2159 4.5443 4.72463 7.50131e7 109.694 / 2.2159 4.5443 4.72464 7.50131e7 109.694; t = 1000 yr 2.1806 4.5412 4.72735 7.59514e7 112.129 / 2.1806 4.5412 4.72735 7.59516e7 112.130; t = 2300 yr 2.1320 4.5341 4.73046 7.72631e7 115.549 / same (differences ≤ 3e-5 relative, the lag of f).
+
+### Fix (class (b), no switch, no damping)
+- `TitanCore._sqrtdom(x) = x < 0 ? x * NaN : sqrt(x)` at the ten ray-geometry sqrts of `eddfac!` (3), `eddfac_dual` (3) and `closure_sens_mt!` (4) (as `TDC._sqrtd`, Stage 4): a crossed iterate gives f, g, h = NaN, so the residual is non-finite and the Newton iteration rejects the iterate. Bit-identical to `sqrt` for x ≥ 0 and for NaN (first version `x >= 0 ? sqrt(x) : x*NaN` changed the sign bit of one NaN of the saved tstate, md5 of the S8 window; replaced).
+- `TitanDriver.step!`: a non-finite `dmax` ends the attempt (the `iter <= niter` loop continued 25 iterations on NaN corrections before halving dt).
+- **The retries need the state they restore.** With only the first change, step 26 failed all six attempts (dt 789 … 24.7 s): `reset!` (a faithful port of reset.f) restores the state arrays but leaves every derived and time-centred array (`r u d t xm xme rmu dvol er fr plf egr dplfdltn unom frnom`, the ray work arrays and `fedd`; 23 arrays, scan in the diagnostic run) as the failed iterate left them, and the first matgen of the retry reads them: NaN at iteration 1 of every retry. With the lagged closure the stale arrays of a finite failed iterate were wrong but finite (and f was not rewritten by `update!`). New `TitanCore.refresh!` (`_ghost_and_derived!(:update, …)` of the restored state: EOS, opacity, closure, time-centred arrays), routine `TD.ROUTINES[:refresh]` (no-op default, installed by `ProblemSetup.install_julia!`), called after `r(:reset)` in `TD.step!` (2 places) and `DampedNewton` (2 places). Not in `reset!`: TR-BDF2 follows its reset with `predict!`, which rebuilds the derived arrays, and putting the refresh in `reset!` changed zie1 S6_auto1 (40 steps, one Newton failure in the window; first DTERR line resid 1.3e-8 → 1.4e-8, snapshot md5 differs): the extra EOS/opacity evaluation is not idempotent for the NLOST warm start.
+- Result: step 26 is rejected once (dt 789 → 394), then all steps are accepted; relaxed at step 77 (49 before: the exact closure rejects every first iterate that crosses a zone, so dt follows the surface zone's crossing time). `s5_run` MAXSTEPS=30 settings of the bisect: the relaxation and 80 evolution steps complete (157 steps, 354 s).
+
+### s5_run end state against f91d128 (same settings, `MAXSTEPS=30`, the bisect's run)
+| | f91d128 | fix (s5fix) |
+|---|---|---|
+| relaxation | relaxed at step 49 (t 4.564e4 s, max\|u\|/c_s 9.3e-4) | relaxed at step 77 (t 4.188e4 s, 9.9e-4) |
+| state at t = 126.81 yr | R 2.2153 Rsun, log L 4.5450, log Teff 4.72485, T_c 7.50412e7 K, ρ_c 109.7665 | 2.2153, 4.54497, 4.72485, 7.50413e7, 109.7668 |
+| ledger closure | 3.27e-7 (ends at step 79: peq failure, below) | 1.06e-6 over 80 evolution steps (157 steps, 354 s) |
+
+### Not fixed here: the full-length test (class (c))
+The full `s5_zams15` settings (`MAXSTEPS=600`) do not reach the ZAMS **at f91d128 either** (the earlier "passes" was the 30-step bisect run): f91d128 stops at step 118 (t = 2302 yr), the fix at step 340 (t = 5185 yr, R 2.0388 Rsun, log L 4.5209, log Teff 4.73687, T_c 8.0016e7 K), both with `robust_step!: 8 attempts failed` from `peq: grid extrapolation nonmonotonic after 6 attempts` in the outer envelope (first bad interface 137-142). The old state itself has a non-monotone exterior mass there: kb = 137: xmeo[137] = 2.373561289175e30 g < xmeo[138] = 2.373561289532e30 g (a zone mass of −3.6e20 g, −2 % of the zone) with dmdt 1.0e11 and −1.6e13 g/s: an accepted step left a negative zone mass in the Lagrangian mass coordinate (the same disease as the crossed radius, in `xme`), and the predictor then cannot build a monotone grid at any dt. It is independent of the closure and of this fix; log `runs/t_c27/tree4/lib/popiii/s5_zams_new2.log`. Needs its own task (the `im` row / `xmen` update of the thin surface zones: reject a Newton iterate with xme non-monotone as for r).
+
+### Scope (short smoke, 40 steps, base 361e47e vs fix; `runs/t_c27/drv/{base,new}`)
+| driver | 361e47e | fix |
+|---|---|---|
+| `val_op03_acc` (MAXSTEPS=40) | EXIT 0, step-25 row t 1.036 yr, R 34.84, Teff 6362 | EXIT 0, 1.021 yr, 34.90, 6361 (differs at step 1: dt of a retried step; the refresh) |
+| `val_op03_henyey` | STOPPED at step 1 (convergence failure, err 54) | same (own Henyey solver, no TitanCore closure; pre-existing) |
+| `val_const_mdot` (MAXSTEPS=40) | EXIT 0 | EXIT 0, csv byte-identical |
+| `landmarks/lm01` | 6/6 PASS | 6/6 PASS (SUPC compression 6.48) |
+| `optionA_full_verify` | 12/12 PASS | 12/12 PASS, csv identical |
+`val_hii_breakout_rhd`, `lm02-08`, `gr_*` were not run (not in the C25 §45 list of ZAMS/accretion drivers that took the lagged path).
+
+### Gates (grey and MG windows from the restart library; include path, one process per node 4 / 11, reference = a git archive of 361e47e)
+| gate | 361e47e | s5fix | result |
+|---|---|---|---|
+| zie3 S8 50 steps, grey | snaps md5 79a68a90…, decompressed tstate md5 9669007472853bdc54757d1dc57780c3 (the grey reference), etot.log md5 da7748bf… | identical | bit-identical |
+| zie3 fp3a1 40 steps, MGROUPS=4 | snaps md5 cea2ba9c7287e75d6b1fa82aba2bd68a, DTERR lines d5b81c77… | identical (6 Newton failures in the window, TR-BDF2 path unchanged) | bit-identical |
+| zie1 S6_auto1 40 steps, grey (one Newton failure in the window) | snaps md5 44520565…, DTERR lines identical | identical | bit-identical |
+| NKCHECK=2 grey at S6_auto1 (5 steps) | max 7.383 (w row, the known plateau), median 1.78e-6, rows > 1e-4: 104 | identical (every per-equation value) | no change |
+| NKCHECK=2 MG at S6_auto1 | max 17.21 (w), median 1.74e-6, rows > 1e-4: 282 | identical | no change |
+| `s5_run` (bisect settings) | dies at step 25 (8be1e57 and HEAD) | relaxes and completes 157 steps | fixed |
+No gate file was edited. For C25/projects-41: s5_run (MAXSTEPS=30, relaxation + 30 evolution steps) is a usable smoke; the full `s5_zams15` fails at f91d128 as well (class (c) above), so it is not a regression gate until that is fixed.
