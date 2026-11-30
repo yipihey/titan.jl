@@ -102,3 +102,7 @@ Every merge into `popiii-proto` must pass these five gates. Everything else in T
 - **Pass rule:** for every step N+1…N+20, A and B must have the same decompressed tstate (md5).
 - **Cases:** grey zie3 S8 (N = 32020) and MG zie3 fp3a1 (N = 5760, MGROUPS=4).
 - **Status:** passes since rsexact 1e99d25, which carries the Float64 residual workspace (`aux.wsc`) and XNKEEP in the checkpoint.
+- **s5_zams15, updated 30 Nov 2026.** After C27, C28 and C29 the test runs all 600 steps with POSREJ 0. From step ~158, when a very marginal convective core appears (2 interfaces, sup ≈ 1e-7, w ≈ 750 cm/s, F_c/F ≈ 1 %), dt collapses to ~0.1 yr (274 TR failures). That is a numerical limit cycle of the TDC w rows' Fischer–Burmeister active set: sup is a difference of O(1) numbers, so a change of 1.5e-8 in ln T flips it, while the Jacobian is correct (AD vs FD 3 %). Diagnosis files: `/zpool/nvme/data/tabel_scratch/titan_popiii/proto/s5diag/`.
+  - An active-set Newton (branch `tdc-activeset`, not merged; Stage 9 in that branch's docs/POPIII_PROTO.md) made the test worse: abort at step 287–410. It also changed the gate-3 states beyond Newton tolerance, which is not explained.
+  - Decision (Tom, 30 Nov): leave it known-open. Revisit if a production run shows the same core-onset cycle.
+  - The envelope E_r failures in zones 135–141 are a separate open item (multigroup session).
