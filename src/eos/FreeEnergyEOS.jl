@@ -577,10 +577,37 @@ function f_excess_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     return f_ub_shift + f_e_ex + f_c + f_h
 end
 
+@inline function _atom_g_gp(data::Vector{Tuple{Float64,Float64,Float64}}, T, nc, α3::Float64 = 1.0)
+    kT = K_BOLTZ * T
+    v1 = data[1][3]
+    z_id = zero(T + nc)
+    z_ub = zero(T + nc)
+    dv   = zero(T + nc)
+    @inbounds for i in eachindex(data)
+        Ei, gi, vi = data[i]
+        arg0 = -Ei / kT
+        if pval(arg0) > -700.0
+            t0 = gi * exp(arg0)
+            z_id += t0
+            arg = arg0 - nc * α3 * (vi - v1)
+            if pval(arg) > -700.0
+                t = gi * exp(arg)
+                z_ub += t
+                dv   += t * (vi - v1)
+            end
+        end
+    end
+    g  = nc * α3 * v1 + log(z_id) - log(z_ub)
+    gp = α3 * (v1 + dv / z_ub)
+    return g, gp
+end
+
 """
     delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; ...) -> NTuple{7}
 
 Dimensionless non-ideal chemical potential shifts `(Δμ_H2, Δμ_H, Δμ_Hp, Δμ_He, Δμ_Hep, Δμ_Hepp, Δμ_e) / (k_B T)`.
+Uses exact analytical unbounding & Fermi–Dirac electron derivatives plus single-pass non-`Real`
+`SDual{7,T}` for Coulomb and hard-sphere terms — ZERO nested ForwardDiff tags!
 """
 function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
                        hi::HeavyIons = empty_heavy_ions(promote_type(typeof(T), typeof(nH), Float64)),
@@ -588,11 +615,59 @@ function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
                        par::HSPar = DEFAULT_HSPAR)
     ET = promote_type(typeof(T), typeof(nH2), typeof(nH), typeof(nHp),
                       typeof(nHe), typeof(nHep), typeof(nHepp), typeof(ne), Float64)
-    v0 = ET[nH2, nH, nHp, nHe, nHep, nHepp, ne]
-    g = ForwardDiff.gradient(v -> f_excess_7(T, v[1], v[2], v[3], v[4], v[5], v[6], v[7];
-                                             hi, pairs, coulomb, hs, par), v0)
-    ikT = 1.0 / (K_BOLTZ * T)
-    return (g[1] * ikT, g[2] * ikT, g[3] * ikT, g[4] * ikT, g[5] * ikT, g[6] * ikT, g[7] * ikT)
+    kT  = K_BOLTZ * T
+    ikT = one(ET) / kT
+    ne_pos = pval(ne) > 0.0 ? convert(ET, ne) : zero(ET)
+    nc  = ne_pos + nH + nH2 + nHe + nHep
+
+    # 1. Analytical Potekhin unbounding shift derivatives
+    gp_H2 = convert(ET, par.α_ub_H2^3 * V_H2_UNIT)
+    g_H2  = nc * gp_H2
+    g_H,   gp_H   = _atom_g_gp(HI_DATA,   T, nc, par.α_ub_H^3)
+    g_He,  gp_He  = _atom_g_gp(HEI_DATA,  T, nc, par.α_ub_He^3)
+    g_Hep, gp_Hep = _atom_g_gp(HEII_DATA, T, nc, par.α_ub_He^3)
+    S_nc = nH2 * gp_H2 + nH * gp_H + nHe * gp_He + nHep * gp_Hep
+
+    d1 = g_H2 + S_nc
+    d2 = g_H  + S_nc
+    d3 = zero(ET)
+    d4 = g_He + S_nc
+    d5 = g_Hep + S_nc
+    d6 = zero(ET)
+    d7 = pval(ne) > 0.0 ? S_nc : zero(ET)
+
+    # 2. Exact analytical Fermi–Dirac / relativistic e± excess electron chemical potential
+    if pval(ne) > 1e-100
+        _, μe, _, _ = electron_f(ne_pos, T; pairs)
+        nQe = 2.0 / _lam3(M_E, T)
+        d7 += μe * ikT - log(ne_pos / nQe)
+    end
+
+    # 3. Single-pass non-Real SDual{7,ET} for Coulomb + BMCSL hard-sphere excess free energy
+    need_c = coulomb && pval(ne) > 1e-30
+    need_h = hs && pval(nH2 + nH + nHe) > 1e-30
+    if need_c || need_h
+        s1 = _sdual_var(Val(7), convert(ET, nH2),   1)
+        s2 = _sdual_var(Val(7), convert(ET, nH),    2)
+        s3 = _sdual_var(Val(7), convert(ET, nHp),   3)
+        s4 = _sdual_var(Val(7), convert(ET, nHe),   4)
+        s5 = _sdual_var(Val(7), convert(ET, nHep),  5)
+        s6 = _sdual_var(Val(7), convert(ET, nHepp), 6)
+        s7 = _sdual_var(Val(7), convert(ET, ne),    7)
+        t_s = _sdual_const(Val(7), convert(ET, T))
+        hi_s = _sdual_heavy_ions(Val(7), hi, ET)
+        fc = need_c ? f_coulomb(s7, s3, s5, s6, hi_s, t_s) : zero(SDual{7,ET})
+        fh = need_h ? f_hs_bmcsl(s1, s2, s4, s3, s5, s6, t_s; par) : zero(SDual{7,ET})
+        fs = fc + fh
+        d1 += fs.d[1] * ikT
+        d2 += fs.d[2] * ikT
+        d3 += fs.d[3] * ikT
+        d4 += fs.d[4] * ikT
+        d5 += fs.d[5] * ikT
+        d6 += fs.d[6] * ikT
+        d7 += fs.d[7] * ikT
+    end
+    return (d1, d2, d3, d4, d5, d6, d7)
 end
 
 # ==============================================================================
@@ -917,92 +992,102 @@ function _h2_ep(T, nc; par::HSPar = DEFAULT_HSPAR)
     return ep / zp, nc * α3 * V_H2_UNIT
 end
 
-# Lightweight non-Real 2-component dual number (v, d1 = ∂/∂λ, d2 = ∂/∂T) for single-pass
-# Coulomb + hard-sphere pressure/energy differentiation without ForwardDiff tag nesting!
-struct SDual2{T}
+# Lightweight non-Real N-component dual number (v, d::NTuple{N,T}) for single-pass
+# Coulomb + hard-sphere differentiation (N=2 in eos_nonlte_dens, N=7 in delta_mu_ex_7)
+# with ZERO ForwardDiff tag nesting!
+struct SDual{N,T}
     v::T
-    d1::T
-    d2::T
+    d::NTuple{N,T}
 end
-@inline SDual2{T}(x::Real) where {T} = SDual2{T}(convert(T, x), zero(T), zero(T))
 
-@inline Base.zero(::Type{SDual2{T}}) where {T} = SDual2{T}(zero(T), zero(T), zero(T))
-@inline Base.zero(x::SDual2{T}) where {T}      = SDual2{T}(zero(T), zero(T), zero(T))
-@inline Base.one(::Type{SDual2{T}}) where {T}  = SDual2{T}(one(T),  zero(T), zero(T))
-@inline Base.one(x::SDual2{T}) where {T}       = SDual2{T}(one(T),  zero(T), zero(T))
-@inline Base.convert(::Type{SDual2{T}}, x::SDual2{T}) where {T} = x
-@inline Base.convert(::Type{SDual2{T}}, x::Real) where {T} = SDual2{T}(convert(T, x), zero(T), zero(T))
+@inline _sdual_const(::Val{N}, x::T) where {N,T} = SDual{N,T}(x, ntuple(_ -> zero(T), Val(N)))
+@inline _sdual_var(::Val{N}, x::T, k::Int) where {N,T} = SDual{N,T}(x, ntuple(i -> i == k ? one(T) : zero(T), Val(N)))
+@inline function _sdual_heavy_ions(::Val{N}, hi::HeavyIons, ::Type{ET}) where {N,ET}
+    !hi.active && return empty_heavy_ions(SDual{N,ET})
+    c(x) = _sdual_const(Val(N), convert(ET, x))
+    return HeavyIons{SDual{N,ET}}(true, c(hi.n_I), c(hi.n_I_ion), c(hi.ne_I),
+                                  c(hi.zbar_I), c(hi.z53_I), c(hi.f_id_I), c(hi.e_ion_I), c(hi.de_ion_dlnT))
+end
 
-@inline Base.:+(a::SDual2, b::SDual2) = SDual2(a.v + b.v, a.d1 + b.d1, a.d2 + b.d2)
-@inline Base.:+(a::SDual2, b::Real)   = SDual2(a.v + b, a.d1, a.d2)
-@inline Base.:+(a::Real, b::SDual2)   = SDual2(a + b.v, b.d1, b.d2)
-@inline Base.:-(a::SDual2)            = SDual2(-a.v, -a.d1, -a.d2)
-@inline Base.:-(a::SDual2, b::SDual2) = SDual2(a.v - b.v, a.d1 - b.d1, a.d2 - b.d2)
-@inline Base.:-(a::SDual2, b::Real)   = SDual2(a.v - b, a.d1, a.d2)
-@inline Base.:-(a::Real, b::SDual2)   = SDual2(a - b.v, -b.d1, -b.d2)
-@inline Base.:*(a::SDual2, b::SDual2) = SDual2(a.v * b.v, a.d1 * b.v + a.v * b.d1, a.d2 * b.v + a.v * b.d2)
-@inline Base.:*(a::SDual2, b::Real)   = SDual2(a.v * b, a.d1 * b, a.d2 * b)
-@inline Base.:*(a::Real, b::SDual2)   = SDual2(a * b.v, a * b.d1, a * b.d2)
-@inline function Base.:/(a::SDual2, b::SDual2)
+@inline Base.zero(::Type{SDual{N,T}}) where {N,T} = SDual{N,T}(zero(T), ntuple(_ -> zero(T), Val(N)))
+@inline Base.zero(::SDual{N,T}) where {N,T}       = SDual{N,T}(zero(T), ntuple(_ -> zero(T), Val(N)))
+@inline Base.one(::Type{SDual{N,T}}) where {N,T}  = SDual{N,T}(one(T),  ntuple(_ -> zero(T), Val(N)))
+@inline Base.one(::SDual{N,T}) where {N,T}        = SDual{N,T}(one(T),  ntuple(_ -> zero(T), Val(N)))
+@inline Base.convert(::Type{SDual{N,T}}, x::SDual{N,T}) where {N,T} = x
+@inline Base.convert(::Type{SDual{N,T}}, x::Real) where {N,T} = _sdual_const(Val(N), convert(T, x))
+@inline SDual{N,T}(x::SDual{N,T}) where {N,T} = x
+@inline SDual{N,T}(x::Real) where {N,T} = _sdual_const(Val(N), convert(T, x))
+
+@inline Base.:+(a::SDual{N}, b::SDual{N}) where {N} = SDual(a.v + b.v, ntuple(i -> a.d[i] + b.d[i], Val(N)))
+@inline Base.:+(a::SDual{N}, b::Real)     where {N} = SDual(a.v + b, a.d)
+@inline Base.:+(a::Real, b::SDual{N})     where {N} = SDual(a + b.v, b.d)
+@inline Base.:-(a::SDual{N})              where {N} = SDual(-a.v, ntuple(i -> -a.d[i], Val(N)))
+@inline Base.:-(a::SDual{N}, b::SDual{N}) where {N} = SDual(a.v - b.v, ntuple(i -> a.d[i] - b.d[i], Val(N)))
+@inline Base.:-(a::SDual{N}, b::Real)     where {N} = SDual(a.v - b, a.d)
+@inline Base.:-(a::Real, b::SDual{N})     where {N} = SDual(a - b.v, ntuple(i -> -b.d[i], Val(N)))
+@inline Base.:*(a::SDual{N}, b::SDual{N}) where {N} = SDual(a.v * b.v, ntuple(i -> a.d[i] * b.v + a.v * b.d[i], Val(N)))
+@inline Base.:*(a::SDual{N}, b::Real)     where {N} = SDual(a.v * b, ntuple(i -> a.d[i] * b, Val(N)))
+@inline Base.:*(a::Real, b::SDual{N})     where {N} = SDual(a * b.v, ntuple(i -> a * b.d[i], Val(N)))
+@inline function Base.:/(a::SDual{N}, b::SDual{N}) where {N}
     iv = inv(b.v); q = a.v * iv
-    return SDual2(q, (a.d1 - q * b.d1) * iv, (a.d2 - q * b.d2) * iv)
+    return SDual(q, ntuple(i -> (a.d[i] - q * b.d[i]) * iv, Val(N)))
 end
-@inline Base.:/(a::SDual2, b::Real) = (iv = inv(b); SDual2(a.v * iv, a.d1 * iv, a.d2 * iv))
-@inline function Base.:/(a::Real, b::SDual2)
+@inline Base.:/(a::SDual{N}, b::Real) where {N} = (iv = inv(b); SDual(a.v * iv, ntuple(i -> a.d[i] * iv, Val(N))))
+@inline function Base.:/(a::Real, b::SDual{N}) where {N}
     iv = inv(b.v); q = a * iv; f = -q * iv
-    return SDual2(q, f * b.d1, f * b.d2)
+    return SDual(q, ntuple(i -> f * b.d[i], Val(N)))
 end
-@inline function Base.sqrt(a::SDual2)
+@inline function Base.sqrt(a::SDual{N}) where {N}
     s = sqrt(a.v); f = 0.5 / s
-    return SDual2(s, f * a.d1, f * a.d2)
+    return SDual(s, ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.cbrt(a::SDual2)
+@inline function Base.cbrt(a::SDual{N}) where {N}
     c = cbrt(a.v); f = (1.0 / 3.0) / (c * c)
-    return SDual2(c, f * a.d1, f * a.d2)
+    return SDual(c, ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.log(a::SDual2)
+@inline function Base.log(a::SDual{N}) where {N}
     iv = inv(a.v)
-    return SDual2(log(a.v), iv * a.d1, iv * a.d2)
+    return SDual(log(a.v), ntuple(i -> iv * a.d[i], Val(N)))
 end
-@inline function Base.log1p(a::SDual2)
+@inline function Base.log1p(a::SDual{N}) where {N}
     iv = inv(one(a.v) + a.v)
-    return SDual2(log1p(a.v), iv * a.d1, iv * a.d2)
+    return SDual(log1p(a.v), ntuple(i -> iv * a.d[i], Val(N)))
 end
-@inline function Base.exp(a::SDual2)
+@inline function Base.exp(a::SDual{N}) where {N}
     e = exp(a.v)
-    return SDual2(e, e * a.d1, e * a.d2)
+    return SDual(e, ntuple(i -> e * a.d[i], Val(N)))
 end
-@inline function Base.tanh(a::SDual2)
+@inline function Base.tanh(a::SDual{N}) where {N}
     t = tanh(a.v); f = one(t) - t * t
-    return SDual2(t, f * a.d1, f * a.d2)
+    return SDual(t, ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.atan(a::SDual2)
+@inline function Base.atan(a::SDual{N}) where {N}
     f = inv(one(a.v) + a.v * a.v)
-    return SDual2(atan(a.v), f * a.d1, f * a.d2)
+    return SDual(atan(a.v), ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.asinh(a::SDual2)
+@inline function Base.asinh(a::SDual{N}) where {N}
     f = inv(sqrt(one(a.v) + a.v * a.v))
-    return SDual2(asinh(a.v), f * a.d1, f * a.d2)
+    return SDual(asinh(a.v), ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.:^(a::SDual2, p::Real)
+@inline function Base.:^(a::SDual{N}, p::Real) where {N}
     v = a.v^p
     f = p * (a.v^(p - 1))
-    return SDual2(v, f * a.d1, f * a.d2)
+    return SDual(v, ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.:^(a::SDual2, p::Int)
+@inline function Base.:^(a::SDual{N}, p::Int) where {N}
     v = a.v^p
     f = p * (a.v^(p - 1))
-    return SDual2(v, f * a.d1, f * a.d2)
+    return SDual(v, ntuple(i -> f * a.d[i], Val(N)))
 end
-@inline function Base.:^(a::SDual2, b::SDual2)
+@inline function Base.:^(a::SDual{N}, b::SDual{N}) where {N}
     v = a.v^b.v
     lv = log(a.v)
     fa = b.v * v / a.v
     fb = v * lv
-    return SDual2(v, fa * a.d1 + fb * b.d1, fa * a.d2 + fb * b.d2)
+    return SDual(v, ntuple(i -> fa * a.d[i] + fb * b.d[i], Val(N)))
 end
 
-FermiDirac.pval(x::SDual2) = pval(x.v)
+FermiDirac.pval(x::SDual) = pval(x.v)
 
 """
     eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp; ...) -> (u, p)
@@ -1058,18 +1143,17 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
 
     if (coulomb && pval(ne_pos) > 1e6) || (hs && pval(nH2 + nH + nHe + nD + nHD) > 1e12)
         S_sd = promote_type(typeof(ρ), typeof(T), typeof(ne_pos), Float64)
-        zS = zero(S_sd); oS = one(S_sd)
-        λ_s = SDual2{S_sd}(oS, oS, zS)
-        t_s = SDual2{S_sd}(convert(S_sd, T), zS, oS)
+        λ_s = _sdual_var(Val(2), one(S_sd), 1)
+        t_s = _sdual_var(Val(2), convert(S_sd, T), 2)
         fc = (coulomb && pval(ne_pos) > 1e6) ?
             f_coulomb(λ_s * ne_pos, λ_s * nHp, λ_s * nHep, λ_s * nHepp,
-                      scale_heavy_ions(hi, λ_s), t_s; n_extra1 = λ_s * n_extra1) : zero(SDual2{S_sd})
+                      scale_heavy_ions(hi, λ_s), t_s; n_extra1 = λ_s * n_extra1) : zero(SDual{2,S_sd})
         fh = (hs && pval(nH2 + nH + nHe + nD + nHD) > 1e12) ?
             f_hs_bmcsl(λ_s * (nH2 + nHD), λ_s * (nH + nD), λ_s * nHe, λ_s * (nHp + nDp),
-                       λ_s * nHep, λ_s * nHepp, t_s; par) : zero(SDual2{S_sd})
+                       λ_s * nHep, λ_s * nHepp, t_s; par) : zero(SDual{2,S_sd})
         f_s = fc + fh
-        p += f_s.d1 - f_s.v
-        E += f_s.v - T * f_s.d2
+        p += f_s.d[1] - f_s.v
+        E += f_s.v - T * f_s.d[2]
     end
     return E / ρ, p
 end

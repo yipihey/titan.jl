@@ -15,6 +15,7 @@ module NewtonKrylov
 using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
+using ..Constants: C_LIGHT
 using ..Config: TitanConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
@@ -337,12 +338,30 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         dEg = nk.δ[off + L.iE0 + 2 * g - 1]
                         w_e = st.E[g, j] / max(st.E[g, j], efloor)
                         dmax = max(dmax, w_e * abs(dEg))
-                        # Only negative dEg uses exp(dEg) (and exp(-40) safely underflows to tiny positive)
+                    end
+                end
+                if L.ns > 0
+                    for s in 1:L.ns
+                        dxs = nk.δ[off + L.ix0 + s]
+                        xs  = st.x_chem[s, j]
+                        w_x = xs / max(xs, 1e-8)
+                        dmax = max(dmax, w_x * abs(dxs))
                     end
                 end
             end
-            for g in 1:L.ng
-                dmax = max(dmax, abs(nk.δ[off + L.iF0 + 2 * g]))
+            if L.ng > 0
+                Etot_j = 0.0
+                for g in 1:L.ng
+                    Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
+                    Etot_j += Eg_j
+                end
+                fflr = 1e-10 * C_LIGHT * max(Etot_j, 1e-30)
+                for g in 1:L.ng
+                    Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
+                    Fg_s = max(abs(st.F[g, j]), C_LIGHT * Eg_j)
+                    w_f  = Fg_s / max(Fg_s, fflr)
+                    dmax = max(dmax, w_f * abs(nk.δ[off + L.iF0 + 2 * g]))
+                end
             end
             if L.iw > 0
                 dmax = max(dmax, abs(nk.δ[off + L.iw]))
@@ -361,13 +380,13 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             merit0 += r_sc * r_sc
         end
         merit0 = sqrt(merit0)
-        # Cap only exponential ρ/T jumps to <= 4.0 (factor e^4 ≈ 55) so linear posmap E_g jumps take α = 1!
+        # Cap only exponential ρ/T jumps to <= 4.0 (factor e^4 ≈ 55) so linear posmap E_g/x_s jumps take α = 1!
         α = min(1.0, 4.0 / max(dmax_exp, 4.0))
         accepted = false
         for _ in 1:12
             copyto!(st_try, st)
             apply_update!(st_try, nk.δ, sc, L; α = α)
-            # Check positive cell widths (r[k+1] > r[k]) and finite positive E_g
+            # Check positive cell widths (r[k+1] > r[k]) and finite positive E_g, x_chem
             geom_ok = true
             @inbounds for k in 1:st.nz
                 if !(st_try.r[k + 1] > st_try.r[k]) || !isfinite(st_try.rho[k]) || !isfinite(st_try.T[k])
@@ -375,7 +394,13 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     break
                 end
                 for g in 1:L.ng
-                    if !(st_try.E[g, k] >= 0.0) || !isfinite(st_try.E[g, k])
+                    if !(st_try.E[g, k] > 0.0) || !isfinite(st_try.E[g, k])
+                        geom_ok = false
+                        break
+                    end
+                end
+                for s in 1:L.ns
+                    if !(st_try.x_chem[s, k] > 0.0) || !isfinite(st_try.x_chem[s, k])
                         geom_ok = false
                         break
                     end
@@ -428,15 +453,15 @@ end
 Hard CI Gate 1 (`nkcheck`): verify exact ForwardDiff `J·v` against central finite
 differences `(R(ε v) - R(-ε v)) / (2ε)` on EVERY equation and EVERY zone!
 
-Scans `eps_list` (default `(1e-5, 1e-6, 1e-7)`) and takes the per-row minimum over `ε`
-(the exact truncation-vs-roundoff V-minimum) so pure FD cancellation never causes false
-alarms while any genuine AD defect fails at every `ε`.
+Scans `eps_list` (default `(1e-4, 1e-5, 1e-6, 1e-7, 1e-8)`) and takes the per-row minimum
+over `ε` (the exact truncation-vs-roundoff V-minimum) so pure FD cancellation never causes
+false alarms while any genuine AD defect fails at every `ε`.
 
 Returns `(max_rel_err, worst_eq, worst_block, per_eq_max)`.
 """
 function nkcheck(st::SimState, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
                  dt::Float64, θ::Float64;
-                 eps_list = (1e-5, 1e-6, 1e-7), u_grid_prescribed = nothing)
+                 eps_list = (1e-4, 1e-5, 1e-6, 1e-7, 1e-8), u_grid_prescribed = nothing)
     L = EqLayout(cfg)
     nb = st.nz + 1
     n = L.neqn * nb

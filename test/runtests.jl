@@ -86,3 +86,4 @@ end
 
 include("test_phase1.jl")
 include("test_phase2.jl")
+include("test_phase3.jl")

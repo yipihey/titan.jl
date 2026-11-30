@@ -19,18 +19,25 @@ module Residuals
 using ForwardDiff: value
 using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG
 using ..Config: TitanConfig
-using ..State: SimState, SimWorkspace
+using ..State: SimState, SimWorkspace, n_coupled_species
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
 using ..Gravity: grav_accel
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
-using ..FreeEnergyEOS: eos_full_ion_nuc, thermo_from_up
+using ..FreeEnergyEOS: eos_nonlte_dens, eos_full_ion_nuc, thermo_from_up
 using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_table_derivs
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, eps_nuc
 using ..Neutrinos: eps_nu
 using ..HighTOpacity: high_t_kappas, stellar_z0_kappas
+using ..ModelAtom: atomic_line_cooling
+using ..H2Levels: h2_cooling_analytic
+using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
+                       get_photo_table, unpack_species_softmax, species_densities,
+                       primordial_rhs, hd_cooling
+using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
+using ..LyaPressure: lya_sigma0_av, lya_escape_prob, lya_force_multiplier
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
 using ..LinearResponse: fe_conv_thermo
@@ -54,6 +61,7 @@ end
 struct EqLayout
     neqn::Int
     ng::Int
+    ns::Int    # number of coupled implicit chemical species (0, 4, or 6)
     ir::Int
     im::Int
     iu::Int
@@ -61,22 +69,26 @@ struct EqLayout
     it::Int
     iE0::Int   # group g energy is iE0 + 2g - 1
     iF0::Int   # group g flux   is iF0 + 2g
+    ix0::Int   # species s is ix0 + s (s = 1..ns)
     iw::Int    # TDC turbulent velocity w (0 if convection disabled)
 end
 
 function EqLayout(cfg::TitanConfig)
-    ng = cfg.radiation.enabled ? cfg.radiation.ngroups : 0
-    n  = 5 + 2 * ng
-    iw = 0
+    ng  = cfg.radiation.enabled ? cfg.radiation.ngroups : 0
+    ns  = n_coupled_species(cfg)
+    ix0 = 5 + 2 * ng
+    n   = ix0 + ns
+    iw  = 0
     if cfg.convection.enabled
         n += 1
         iw = n
     end
-    return EqLayout(n, ng, 1, 2, 3, 4, 5, 5, 5, iw)
+    return EqLayout(n, ng, ns, 1, 2, 3, 4, 5, 5, 5, ix0, iw)
 end
 
 @inline idx_E(L::EqLayout, g::Int) = L.iE0 + 2 * g - 1
 @inline idx_F(L::EqLayout, g::Int) = L.iE0 + 2 * g
+@inline idx_x(L::EqLayout, s::Int) = L.ix0 + s
 
 """Dimensionless column scales for the Newton correction vector `δ` (length `neqn * (nz + 1)`)."""
 struct NewtonScales
@@ -113,10 +125,12 @@ end
 
 """
 Unified EOS returning `(p [dyn cm⁻²], e_int [erg g⁻¹], cs_est [cm s⁻¹])`.
-Dispatches cleanly between `:ideal` and `:free_energy` (`FreeEnergyEOS` + `LteCache`).
+Dispatches cleanly between `:ideal`, `:free_energy` LTE (`LteCache`/`eos_full_ion_nuc`),
+and `:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens`).
 """
 function eval_eos(rho, Tgas, cfg::TitanConfig;
                   Y_nuc::Union{Nothing,AbstractVector} = nothing,
+                  x_chem::Union{Nothing,AbstractVector} = nothing,
                   lte_tab::Union{Nothing,LTETable} = nothing)
     if cfg.microphysics.eos == :ideal
         return ideal_eos(rho, Tgas, cfg)
@@ -125,6 +139,19 @@ function eval_eos(rho, Tgas, cfg::TitanConfig;
     has_nuc = Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
     if has_nuc && _use_nuc_full_ion(Y_nuc, cfg)
         u, p = eos_full_ion_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
+        cs = sqrt(max((5.0 / 3.0) * p / rho, 1e-20))
+        return (p, u, cs)
+    end
+    # Coupled primordial non-LTE: direct exact FreeEnergyEOS.eos_nonlte_dens (zero EOS jump at LTE!)
+    if cfg.microphysics.kinetics == :primordial_coupled && x_chem !== nothing && length(x_chem) >= 4
+        inc_D = cfg.microphysics.include_deuterium && length(x_chem) >= 6
+        xDp = inc_D ? x_chem[I_DP] : zero(x_chem[I_HP])
+        xHD = inc_D ? x_chem[I_HD] : zero(x_chem[I_HP])
+        d = species_densities(rho, cfg.microphysics.x_primordial, cfg.microphysics.y_primordial,
+                              x_chem[I_HP], x_chem[I_H2], x_chem[I_HEP], x_chem[I_HEPP];
+                              xDp, xHD, include_D = inc_D)
+        u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
+                               nD = d.nD, nDp = d.nDp, nHD = d.nHD)
         cs = sqrt(max((5.0 / 3.0) * p / rho, 1e-20))
         return (p, u, cs)
     end
@@ -207,7 +234,9 @@ end
     if cfg.microphysics.eos != :free_energy
         return nothing
     end
-    # Skip building H/He table if every zone is a pure metal core
+    if cfg.microphysics.kinetics == :primordial_coupled && !cfg.convection.enabled
+        return nothing
+    end
     if st.nnuc == NNUC_NS && _use_nuc_full_ion(view(st.Y_nuc, :, 1), cfg)
         return nothing
     end
@@ -237,7 +266,8 @@ function compute_scales(st::SimState, cfg::TitanConfig)
     cs = Vector{Float64}(undef, nz)
     for k in 1:nz
         Yk = st.nnuc == NNUC_NS ? view(st.Y_nuc, :, k) : nothing
-        _, _, cs[k] = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, lte_tab)
+        xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
+        _, _, cs[k] = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk, lte_tab)
     end
 
     for j in 1:(nz + 1)
@@ -253,23 +283,37 @@ function compute_scales(st::SimState, cfg::TitanConfig)
         cs_j   = j == 1 ? cs[1] : (j == nz + 1 ? cs[nz] : max(cs[j - 1], cs[j]))
         s_u[j] = max(abs(st.u[j]), cs_j, 1e-10)
         s_w[j] = max(abs(st.w[j]), cfg.convection.w_floor * cs_j, 1e-10)
+        Etot_j = 0.0
         for g in 1:ng
             Eg_j = j == 1 ? st.E[g, 1] : (j == nz + 1 ? st.E[g, nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
-            s_F[g, j] = max(abs(st.F[g, j]), C_LIGHT * max(Eg_j, 1e-40))
+            Etot_j += Eg_j
+        end
+        for g in 1:ng
+            Eg_j = j == 1 ? st.E[g, 1] : (j == nz + 1 ? st.E[g, nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
+            s_F[g, j] = max(abs(st.F[g, j]), C_LIGHT * max(Eg_j, 1e-12 * Etot_j, 1e-35))
         end
     end
     return NewtonScales(s_r, s_m, s_u, s_F, s_w)
 end
 
-"""C² strictly positive map: `1 + δ + 0.5 δ (δ / (1 + δ))` for `δ ≥ 0`, `exp(δ)` for `δ < 0`."""
-@inline posmap(δ) = value(δ) >= 0.0 ? (one(δ) + δ + 0.5 * δ * (δ / (one(δ) + δ))) : exp(δ)
+"""C² strictly positive, zero-overshoot map: `1 + δ + 0.5 (δ/(1+δ))²` for `δ ≥ 0`, `exp(δ)` for `δ < 0`."""
+@inline function posmap(δ)
+    if value(δ) >= 0.0
+        r = δ / (one(δ) + δ)
+        return one(δ) + δ + 0.5 * r * r
+    end
+    return exp(δ)
+end
 
-"""Apply dimensionless Newton step `α * δ` to `st` in place (positivity-preserving by construction)."""
+"""Apply dimensionless Newton step `α * δ` to `st` in place (positivity- & element-preserving)."""
 function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScales,
                        L::EqLayout; α::Float64 = 1.0)
     nz   = st.nz
     ng   = L.ng
+    ns   = L.ns
     neqn = L.neqn
+    inc_D = ns >= 6
+    δx_buf = ns > 0 ? Vector{Float64}(undef, ns) : Float64[]
     @inbounds for j in 1:(nz + 1)
         off = (j - 1) * neqn
         st.r[j] += α * sc.s_r[j] * δ[off + L.ir]
@@ -282,10 +326,24 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.w[j] += α * sc.s_w[j] * δ[off + L.iw]
         end
         if j <= nz
-            st.rho[j] *= exp(α * δ[off + L.id])
-            st.T[j]   *= exp(α * δ[off + L.it])
+            st.rho[j] = max(st.rho[j] * exp(α * δ[off + L.id]), 1e-250)
+            st.T[j]   = max(st.T[j]   * exp(α * δ[off + L.it]), 1e-30)
             for g in 1:ng
-                st.E[g, j] *= posmap(α * δ[off + idx_E(L, g)])
+                st.E[g, j] = max(st.E[g, j] * posmap(α * δ[off + idx_E(L, g)]), 1e-250)
+            end
+            if ns > 0
+                for s in 1:ns
+                    δx_buf[s] = α * δ[off + idx_x(L, s)]
+                end
+                sp = unpack_species_softmax(view(st.x_chem, :, j), δx_buf, inc_D)
+                st.x_chem[I_HP, j]   = sp.xHp
+                st.x_chem[I_H2, j]   = sp.xH2
+                st.x_chem[I_HEP, j]  = sp.xHep
+                st.x_chem[I_HEPP, j] = sp.xHepp
+                if inc_D
+                    st.x_chem[I_DP, j] = sp.xDp
+                    st.x_chem[I_HD, j] = sp.xHD
+                end
             end
         end
     end
@@ -307,6 +365,7 @@ struct OldStageData
     rho::Vector{Float64}
     T::Vector{Float64}
     E::Matrix{Float64}
+    x_chem::Matrix{Float64}        # old coupled species fractions (ns × nz)
     kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
 end
 
@@ -326,7 +385,8 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         dV[k] = zone_volume(st.r[k], st.r[k + 1], sph)
         dm[k] = st.rho[k] * dV[k]
         Yk = st.nnuc == NNUC_NS ? view(st.Y_nuc, :, k) : nothing
-        _, e_int[k], _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, lte_tab)
+        xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
+        _, e_int[k], _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk, lte_tab)
         if cfg.convection.enabled
             P_turb[k] = tdc_pturb(st.w[k], st.w[k + 1], st.rho[k], par)
         end
@@ -337,7 +397,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
     return OldStageData(
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, P_turb, E_vol, copy(st.F),
-        copy(st.rho), copy(st.T), copy(st.E),
+        copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem),
         copy(kstar),
     )
 end
@@ -482,6 +542,119 @@ end
     return nothing
 end
 
+@noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
+                                         chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
+                                         emiss::Matrix{T},
+                                         rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
+                                         Eθ::Matrix{T}, xθ::Matrix{T},
+                                         cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool) where {T<:Real}
+    nz = length(dθ)
+    X  = cfg.microphysics.x_primordial
+    Y  = cfg.microphysics.y_primordial
+    inc_D = cfg.microphysics.include_deuterium && ns >= 6
+    ot = get_opacity_table(max(ng, 1), cfg.radiation.edges_ev)
+    pt = ot.pt
+    use_mg_opac = lrad && (cfg.microphysics.opacity == :multigroup_primordial)
+    E_RAD_FLOOR = 1e-35
+
+    # Outward-accumulated H₂ column density N_H2_col[k] = Σ_{m≥k} n_H2[m] * Δr[m] (smooth in rθ, dθ, xθ!)
+    N_H2_col = Vector{T}(undef, nz)
+    acc = zero(T)
+    @inbounds for k in nz:-1:1
+        nH2_k = 0.5 * (dθ[k] * X / M_H) * xθ[I_H2, k]
+        acc += nH2_k * (rθ[k + 1] - rθ[k])
+        N_H2_col[k] = acc
+    end
+
+    ng_eff = max(ng, 1)
+    b_g   = Vector{T}(undef, ng_eff)
+    E_col = Vector{T}(undef, ng_eff)
+    χ_col = Vector{T}(undef, ng_eff)
+    κP_c  = Vector{T}(undef, ng_eff)
+    κE_c  = Vector{T}(undef, ng_eff)
+    em_c  = Vector{T}(undef, ng_eff)
+
+    @inbounds for k in 1:nz
+        planck_group_fracs!(b_g, Tθ[k], ng_eff, cfg.radiation.edges_ev)
+        if lrad
+            for g in 1:ng
+                E_col[g] = Eθ[g, k]
+            end
+        else
+            E_col[1] = zero(T)
+        end
+
+        xHp_k   = xθ[I_HP, k]
+        xH2_k   = xθ[I_H2, k]
+        xHep_k  = xθ[I_HEP, k]
+        xHepp_k = xθ[I_HEPP, k]
+        xDp_k   = inc_D ? xθ[I_DP, k] : zero(T)
+        xHD_k   = inc_D ? xθ[I_HD, k] : zero(T)
+
+        sp = species_densities(dθ[k], X, Y, xHp_k, xH2_k, xHep_k, xHepp_k;
+                               xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
+        nH_z[k] = sp.nH
+
+        rhs = primordial_rhs(dθ[k], Tθ[k], xHp_k, xH2_k, xHep_k, xHepp_k,
+                             E_col, b_g, pt;
+                             X, Y, xDp = xDp_k, xHD = xHD_k, include_D = inc_D,
+                             N_H2_col = N_H2_col[k])
+        dx_dt[I_HP, k]   = rhs.dx_Hp
+        dx_dt[I_H2, k]   = rhs.dx_H2
+        dx_dt[I_HEP, k]  = rhs.dx_Hep
+        dx_dt[I_HEPP, k] = rhs.dx_Hepp
+        if inc_D
+            dx_dt[I_DP, k] = rhs.dx_Dp
+            dx_dt[I_HD, k] = rhs.dx_HD
+        end
+
+        if use_mg_opac
+            eval_multigroup_opacity!(χ_col, κP_c, κE_c, em_c,
+                                     dθ[k], Tθ[k], E_col, b_g,
+                                     sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp,
+                                     sp.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot;
+                                     X, Y, N_H2_col = N_H2_col[k],
+                                     K_H_noexp = rhs.K_H_noexp,
+                                     K_He1_noexp = rhs.K_He1_noexp,
+                                     K_He2_noexp = rhs.K_He2_noexp)
+            for g in 1:ng
+                chi_m[g, k] = χ_col[g]
+                kap_P[g, k] = κP_c[g]
+                kap_E[g, k] = κE_c[g]
+                emiss[g, k] = em_c[g] + C_LIGHT * κE_c[g] * E_RAD_FLOOR
+            end
+        end
+
+        # Non-LTE H₂ + HD + atomic line cooling (vanishes identically in LTE!)
+        # Coupled conservatively to radiation groups g_ir (H₂/HD) and g_opt (H I/He I/He II)!
+        E_ir  = lrad ? E_col[pt.g_ir]  : zero(T)
+        b_ir  = b_g[pt.g_ir]
+        E_opt = lrad ? E_col[pt.g_opt] : zero(T)
+        b_opt = b_g[pt.g_opt]
+        g_lw  = pt.g_lw > 0 ? pt.g_lw : pt.g_opt
+        E_lw  = lrad ? E_col[g_lw] : zero(T)
+        b_lw  = b_g[g_lw]
+
+        Λ_ir = h2_cooling_analytic(Tθ[k], sp.nH, sp.nH2, sp.nHe, sp.nHp, sp.ne, E_ir, b_ir)
+        if inc_D
+            Λ_ir += hd_cooling(Tθ[k], sp.nH, sp.nH2, sp.nHD, E_ir, b_ir)
+        end
+        σ0_k, _ = lya_sigma0_av(Tθ[k])
+        τ0_k    = sp.nH * σ0_k * (rθ[k + 1] - rθ[k])
+        β_lya_k = lya_escape_prob(τ0_k, Tθ[k])
+        nc_k    = sp.ne + sp.nH + sp.nH2 + sp.nHe + sp.nHep
+        Λ_at    = atomic_line_cooling(Tθ[k], sp.nH, sp.nHe, sp.nHep, sp.ne,
+                                      E_opt, E_lw, b_opt, b_lw; β_lya = β_lya_k, nc = nc_k)
+
+        for g in 1:ng_eff
+            Λ_line[g, k] = zero(T)
+        end
+        Λ_line[pt.g_ir,  k] += Λ_ir
+        Λ_line[pt.g_opt, k] += Λ_at
+    end
+    return nothing
+end
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -494,14 +667,17 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
+    ns   = L.ns
     neqn = L.neqn
     sph  = is_spherical(cfg.mesh)
     lrad = cfg.radiation.enabled && ng > 0
+    lchem = ns > 0
+    inc_D = lchem && cfg.microphysics.include_deuterium && ns >= 6
     ltdc = cfg.convection.enabled && L.iw > 0
     lte_tab = _lte_tab_for(cfg, st)
     has_nuc = st.nnuc == NNUC_NS
 
-    # --- 1. Unpack trial state (strictly positive ρ, T, E_g) ---
+    # --- 1. Unpack trial state (strictly positive ρ, T, E_g, softmax x_chem) ---
     rn  = Vector{T}(undef, nb)
     mn  = Vector{T}(undef, nb)
     un  = Vector{T}(undef, nb)
@@ -510,6 +686,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     Tn  = Vector{T}(undef, nz)
     En  = Matrix{T}(undef, ng, nz)
     Fn  = Matrix{T}(undef, ng, nb)
+    xn  = Matrix{T}(undef, ns, nz)
 
     @inbounds for j in 1:nb
         off = (j - 1) * neqn
@@ -525,6 +702,18 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             Tn[j] = st.T[j]   * exp(δ[off + L.it])
             for g in 1:ng
                 En[g, j] = st.E[g, j] * posmap(δ[off + idx_E(L, g)])
+            end
+            if lchem
+                sp = unpack_species_softmax(view(st.x_chem, :, j),
+                                            view(δ, (off + L.ix0 + 1):(off + L.ix0 + ns)), inc_D)
+                xn[I_HP, j]   = sp.xHp
+                xn[I_H2, j]   = sp.xH2
+                xn[I_HEP, j]  = sp.xHep
+                xn[I_HEPP, j] = sp.xHepp
+                if inc_D
+                    xn[I_DP, j] = sp.xDp
+                    xn[I_HD, j] = sp.xHD
+                end
             end
         end
     end
@@ -555,6 +744,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     Azθ = Vector{T}(undef, nz)
     dθ  = Vector{T}(undef, nz)
     Tθ  = Vector{T}(undef, nz)
+    xθ  = Matrix{T}(undef, ns, nz)
     pn  = Vector{T}(undef, nz)
     en  = Vector{T}(undef, nz)
     pθ  = Vector{T}(undef, nz)
@@ -572,12 +762,20 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         Azθ[k] = face_area(rcθ[k], sph)
         dθ[k]  = θ * dn[k] + (1.0 - θ) * old.rho[k]
         Tθ[k]  = θ * Tn[k] + (1.0 - θ) * old.T[k]
-        Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
-        pn[k], en[k], _ = eval_eos(dn[k], Tn[k], cfg; Y_nuc = Yk, lte_tab)
-        po, _, _        = eval_eos(old.rho[k], old.T[k], cfg; Y_nuc = Yk, lte_tab)
+        if lchem
+            for s in 1:ns
+                xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
+            end
+        end
+        Yk  = has_nuc ? view(st.Y_nuc, :, k) : nothing
+        xnk = lchem ? view(xn, :, k) : nothing
+        xok = lchem ? view(old.x_chem, :, k) : nothing
+        xθk = lchem ? view(xθ, :, k) : nothing
+        pn[k], en[k], _ = eval_eos(dn[k], Tn[k], cfg; Y_nuc = Yk, x_chem = xnk, lte_tab)
+        po, _, _        = eval_eos(old.rho[k], old.T[k], cfg; Y_nuc = Yk, x_chem = xok, lte_tab)
         pθ[k]           = θ * pn[k] + (1.0 - θ) * po
         eθ[k]           = θ * en[k] + (1.0 - θ) * old.e_int[k]
-        _, _, csθ[k]    = eval_eos(dθ[k], Tθ[k], cfg; Y_nuc = Yk, lte_tab)
+        _, _, csθ[k]    = eval_eos(dθ[k], Tθ[k], cfg; Y_nuc = Yk, x_chem = xθk, lte_tab)
         if ltdc
             Pt_n   = tdc_pturb(wn[k], wn[k + 1], dn[k], tdc_par)
             Ptθ[k] = θ * Pt_n + (1.0 - θ) * old.P_turb[k]
@@ -617,7 +815,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     if bc.outer_kind == :inflow
         rho_in = bc.rho_outer
         Y_out  = has_nuc ? view(st.Y_nuc, :, nz) : nothing
-        _, e_in, _ = eval_eos(rho_in, bc.T_outer, cfg; Y_nuc = Y_out, lte_tab)
+        x_out  = lchem ? view(old.x_chem, :, nz) : nothing
+        _, e_in, _ = eval_eos(rho_in, bc.T_outer, cfg; Y_nuc = Y_out, x_chem = x_out, lte_tab)
         v_out = ur[nb]
         if value(v_out) < 0.0
             dmdt[nb]   = Aθ[nb] * v_out * rho_in
@@ -657,22 +856,41 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
-    # --- 5. Radiation opacities, single Float/Dual Bézier VEF & interface closures ---
-    Eθ    = Matrix{T}(undef, ng, nz)
-    Fθ    = Matrix{T}(undef, ng, nb)
-    chi_m = Matrix{T}(undef, ng, nz)
-    kap_P = Matrix{T}(undef, ng, nz)
-    kap_E = Matrix{T}(undef, ng, nz)
-    emiss = Matrix{T}(undef, ng, nz)
-    f_edd = Matrix{T}(undef, ng, nz)
-    h_edd = Matrix{T}(undef, ng, nb)
-    avchi = Matrix{T}(undef, ng, nb)
-    g_out = Vector{T}(undef, ng)
-    E_cmb = Vector{Float64}(undef, ng)
+    # --- 5. Radiation opacities, primordial kinetics, Bézier VEF & interface closures ---
+    Eθ     = Matrix{T}(undef, ng, nz)
+    Fθ     = Matrix{T}(undef, ng, nb)
+    chi_m  = Matrix{T}(undef, ng, nz)
+    kap_P  = Matrix{T}(undef, ng, nz)
+    kap_E  = Matrix{T}(undef, ng, nz)
+    emiss  = Matrix{T}(undef, ng, nz)
+    f_edd  = Matrix{T}(undef, ng, nz)
+    h_edd  = Matrix{T}(undef, ng, nb)
+    avchi  = Matrix{T}(undef, ng, nb)
+    chi_mom = Matrix{T}(undef, ng, nb)
+    g_out  = Vector{T}(undef, ng)
+    E_cmb  = Vector{Float64}(undef, ng)
     E_in_rad = Vector{Float64}(undef, ng)
 
     if lrad
-        E_RAD_FLOOR = 1e-200
+        @inbounds for k in 1:nz, g in 1:ng
+            Eθ[g, k] = θ * En[g, k] + (1.0 - θ) * old.E[g, k]
+        end
+        @inbounds for j in 1:nb, g in 1:ng
+            Fθ[g, j] = θ * Fn[g, j] + (1.0 - θ) * old.F[g, j]
+        end
+    end
+
+    # Coupled primordial kinetics + direct multigroup continuum opacities + non-LTE line cooling
+    dx_dt  = Matrix{T}(undef, ns, nz)
+    Λ_line = zeros(T, max(ng, 1), nz)
+    nH_z   = zeros(T, nz)
+    if lchem
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, chi_m, kap_P, kap_E, emiss,
+                              rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad)
+    end
+
+    if lrad
+        E_RAD_FLOOR = 1e-35
         T_cmb = bc.T_rad_outer >= 0.0 ? bc.T_rad_outer : cfg.radiation.t_cmb
         b_cmb = Vector{Float64}(undef, ng)
         planck_group_fracs!(b_cmb, max(T_cmb, 1e-30), ng, cfg.radiation.edges_ev)
@@ -683,28 +901,29 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             E_in_rad[g] = max(bc.T_rad_inner > 0.0 ? A_RAD * bc.T_rad_inner^4 * b_in[g] : 0.0, E_RAD_FLOOR)
         end
 
-        b_g = Vector{T}(undef, ng)
-        @inbounds for k in 1:nz
-            planck_group_fracs!(b_g, Tθ[k], ng, cfg.radiation.edges_ev)
-            Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
-            χk, κPk, κEk = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
-            Btot4pi = 4.0 * SIGMA_SB * Tθ[k]^4
-            for g in 1:ng
-                Eθ[g, k]    = θ * En[g, k] + (1.0 - θ) * old.E[g, k]
-                chi_m[g, k] = χk
-                kap_P[g, k] = κPk
-                kap_E[g, k] = κEk
-                emiss[g, k] = κPk * b_g[g] * Btot4pi + C_LIGHT * κEk * E_RAD_FLOOR
+        if !(lchem && cfg.microphysics.opacity == :multigroup_primordial)
+            b_g = Vector{T}(undef, ng)
+            @inbounds for k in 1:nz
+                planck_group_fracs!(b_g, Tθ[k], ng, cfg.radiation.edges_ev)
+                Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
+                χk, κPk, κEk = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
+                Btot4pi = 4.0 * SIGMA_SB * Tθ[k]^4
+                for g in 1:ng
+                    chi_m[g, k] = χk
+                    kap_P[g, k] = κPk
+                    kap_E[g, k] = κEk
+                    emiss[g, k] = κPk * b_g[g] * Btot4pi + C_LIGHT * κEk * E_RAD_FLOOR
+                end
             end
-        end
-        @inbounds for j in 1:nb, g in 1:ng
-            Fθ[g, j] = θ * Fn[g, j] + (1.0 - θ) * old.F[g, j]
         end
 
         chi_vol = Vector{T}(undef, nz)
         sf_g    = Vector{T}(undef, nz)
         f_col   = Vector{T}(undef, nz)
         h_col   = Vector{T}(undef, nb)
+        pt_rad  = get_photo_table(ng, cfg.radiation.edges_ev)
+        g_opt_r = pt_rad.g_opt
+        use_lya = cfg.radiation.lya_pressure && lchem
         for g in 1:ng
             @inbounds for k in 1:nz
                 chi_vol[k] = dθ[k] * chi_m[g, k]
@@ -727,9 +946,26 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             @inbounds begin
                 avchi[g, 1]  = chi_m[g, 1]
                 avchi[g, nb] = chi_m[g, nz]
+                chi_mom[g, 1]  = avchi[g, 1]
+                chi_mom[g, nb] = avchi[g, nb]
                 for j in 2:nz
                     avchi[g, j] = interface_chi(chi_m[g, j - 1], chi_m[g, j],
                                                 dmθ[j - 1], dmθ[j], Aθ[j], cfg.radiation.slab_flux)
+                    chi_mom[g, j] = avchi[g, j]
+                end
+                # Opt-in Lyα trapping force multiplier on optical group (conserves ETOTMON identically!)
+                if use_lya && g == g_opt_r
+                    for j in 2:nz
+                        nH_j = 0.5 * (nH_z[j - 1] + nH_z[j])
+                        T_j  = 0.5 * (Tθ[j - 1] + Tθ[j])
+                        dr_j = rcθ[j] - rcθ[j - 1]
+                        σ0_j, _ = lya_sigma0_av(T_j)
+                        MF_j = lya_force_multiplier(nH_j * σ0_j * dr_j, T_j)
+                        chi_mom[g, j] = avchi[g, j] * (1.0 + 0.15 * (MF_j - 1.0))
+                    end
+                    σ0_b, _ = lya_sigma0_av(Tθ[nz])
+                    MF_b = lya_force_multiplier(nH_z[nz] * σ0_b * (rθ[nb] - rθ[nz]), Tθ[nz])
+                    chi_mom[g, nb] = avchi[g, nb] * (1.0 + 0.15 * (MF_b - 1.0))
                 end
             end
         end
@@ -819,7 +1055,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         rad_frc = zero(T)
         if lrad
             for g in 1:ng
-                rad_frc += avchi[g, j] * Fθ[g, j] / C_LIGHT
+                rad_frc += chi_mom[g, j] * Fθ[g, j] / C_LIGHT
             end
         end
 
@@ -858,7 +1094,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             rad_frc = zero(T)
             if lrad
                 for g in 1:ng
-                    rad_frc += avchi[g, nb] * Fθ[g, nb] / C_LIGHT
+                    rad_frc += chi_mom[g, nb] * Fθ[g, nb] / C_LIGHT
                 end
             end
             av_b = -Aθ[nb] * q_av[nz]
@@ -908,8 +1144,13 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         rad_xch = zero(T)
         if lrad
             for g in 1:ng
-                rad_xch += (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k]
+                # Exact gas-radiation exchange including conservative H₂/HD/atomic line emission!
+                rad_xch += (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
+                           Λ_line[g, k] * dVθ[k]
             end
+        elseif lchem
+            # Pure hydro (no radiation field): line cooling acts as optically-thin volumetric loss
+            rad_xch -= Λ_line[1, k] * dVθ[k]
         end
 
         # Implicit nuclear heating and thermal neutrino cooling
@@ -966,13 +1207,14 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
                 wk = Aθ[k + 1] * uθ[k + 1] * fE_hi - Aθ[k] * uθ[k] * fE_lo
                 if k > 1
-                    wk += 0.5 * dmθ[k] * uθ[k] * avchi[g, k] * Fθ[g, k] / C_LIGHT
+                    wk += 0.5 * dmθ[k] * uθ[k] * chi_mom[g, k] * Fθ[g, k] / C_LIGHT
                 end
                 if k < nz || bc.outer_kind in (:free, :constant_p)
-                    wk += 0.5 * dmθ[k] * uθ[k + 1] * avchi[g, k + 1] * Fθ[g, k + 1] / C_LIGHT
+                    wk += 0.5 * dmθ[k] * uθ[k + 1] * chi_mom[g, k + 1] * Fθ[g, k + 1] / C_LIGHT
                 end
 
-                xch_g = (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k]
+                xch_g = (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
+                        Λ_line[g, k] * dVθ[k]
 
                 R[off + ie] = (En[g, k] * dVn[k] - old.E_vol[g, k]) / dt +
                               (Aθ[k + 1] * Fθ[g, k + 1] - Aθ[k] * Fθ[g, k]) +
@@ -1004,7 +1246,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                                   dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
                 wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
                 if value(wt) > 0.0
-                    E_up = value(h_edd[g, j]) >= 0.0 ? (Eθ[g, j - 1] - E_cmb[g]) : (Eθ[g, j] - E_cmb[g])
+                    wh = 0.5 * (one(T) + h_edd[g, j] / sqrt(h_edd[g, j] * h_edd[g, j] + 1.0e-4))
+                    E_up = (wh * Eθ[g, j - 1] + (one(T) - wh) * Eθ[g, j]) - E_cmb[g]
                     R_tie = Aθ[j] * (Fθ[g, j] / C_LIGHT - h_edd[g, j] * E_up)
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
@@ -1023,7 +1266,35 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
-    # 6g. TDC TURBULENT VELOCITY ROW (IW) for j = 1..nb
+    # 6g. COUPLED PRIMORDIAL CHEMICAL SPECIES CONTINUITY ROWS (s = 1..ns)
+    if lchem
+        xs_row = Vector{T}(undef, nz)
+        xf_row = Vector{T}(undef, nb)
+        for s in 1:ns
+            ix = idx_x(L, s)
+            @inbounds for k in 1:nz
+                xs_row[k] = xθ[s, k]
+            end
+            xf_row[1] = xs_row[1]
+            @inbounds for j in 2:nz
+                if cfg.mesh.mode == :lagrangian
+                    xf_row[j] = zero(T)
+                else
+                    xf_row[j] = vanleer_face(xs_row, rθ, rcθ, ur[j], j, nz)
+                end
+            end
+            xf_row[nb] = xs_row[nz]
+            @inbounds for k in 1:nz
+                off = (k - 1) * neqn
+                R[off + ix] = (dmn[k] * xn[s, k] - old.dm[k] * old.x_chem[s, k]) / dt +
+                              (dmdt[k + 1] * xf_row[k + 1] - dmdt[k] * xf_row[k]) -
+                              dmθ[k] * dx_dt[s, k]
+            end
+            R[(nb - 1) * neqn + ix] = δ[(nb - 1) * neqn + ix]
+        end
+    end
+
+    # 6h. TDC TURBULENT VELOCITY ROW (IW) for j = 1..nb
     if ltdc
         @inbounds for j in 1:nb
             off = (j - 1) * neqn
@@ -1034,7 +1305,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     return R
 end
 
-export BoundarySpec, EqLayout, idx_E, idx_F, NewtonScales, compute_scales, apply_update!,
+export BoundarySpec, EqLayout, idx_E, idx_F, idx_x, NewtonScales, compute_scales, apply_update!,
        ideal_eos, eval_eos, comp_moments, phase1_opacity, eval_opacity,
        OldStageData, build_old_stage, residual!
 

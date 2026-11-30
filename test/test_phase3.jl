@@ -1,0 +1,542 @@
+using Test
+using LinearAlgebra
+using ForwardDiff
+using Titan
+using Titan.Constants
+using Titan.Config
+using Titan.State
+using Titan.IO
+using Titan.FreeEnergyEOS
+using Titan.MultigroupRad
+using Titan.AtomicData
+using Titan.LyaPressure
+using Titan.ModelAtom
+using Titan.H2Levels
+using Titan.H2Lines
+using Titan.PrimordialNet
+using Titan.MultigroupOpacity
+using Titan.Residuals
+using Titan.EnergyLedger
+using Titan.NewtonKrylov
+using Titan.Trbdf2
+
+@testset "Phase 3: Primordial Non-LTE Kinetics, 6-Group Opacities & RHD Benchmarks" begin
+
+    # ==========================================================================
+    # 1. AtomicData & LyaPressure unit verification
+    # ==========================================================================
+    @testset "AtomicData & LyaPressure" begin
+        # John (1988) H⁻ bound-free: peak ~ 4.4e-17 cm² near 0.85 μm, zero beyond 1.6419 μm
+        ν_peak = C_LIGHT / (0.85e-4)
+        σ_peak = sigma_hm_bf(ν_peak)
+        @test 3.8e-17 < σ_peak < 4.8e-17
+        @test sigma_hm_bf(C_LIGHT / 1.7e-4) == 0.0
+        @test k_hm_ff(C_LIGHT / 1.0e-4, 3000.0) > 0.0
+        # AD-safe k_hm_ff, gaunt_ff, cia_coeffs
+        @test isfinite(ForwardDiff.derivative(T -> k_hm_ff(C_LIGHT / 1.0e-4, T), 3000.0))
+        @test isfinite(ForwardDiff.derivative(T -> gaunt_ff(1, T, 1e15), 1e4))
+        @test isfinite(ForwardDiff.derivative(T -> cia_coeffs(C_LIGHT * 4200.0, T)[1], 2000.0))
+
+        # Stobbe/Seaton H I, Verner He I, He II photoionization thresholds
+        ν_H  = (13.65 * EV_ERG) / H_PLANCK
+        ν_He1 = (24.7 * EV_ERG) / H_PLANCK
+        ν_He2 = (54.6 * EV_ERG) / H_PLANCK
+        @test 5.5e-18 < sigma_hyd_bf(1, 1, ν_H) < 7.0e-18
+        @test sigma_hyd_bf(1, 1, 0.9 * ν_H) == 0.0
+        @test 6.5e-18 < sigma_he1_bf(ν_He1) < 8.5e-18
+        @test 1.3e-18 < sigma_hyd_bf(2, 1, ν_He2) < 1.8e-18
+
+        # Audited Kokubo (2024) H(1s) Rayleigh + Raman & Pachucki (2000) He I Rayleigh
+        sr_lo, sram_lo = kokubo_h_scatter(0.2)
+        sr_expect = SIGMA_T * (81.0 / 64.0) * 0.2^4
+        @test 0.9 < sr_lo / sr_expect < 1.2
+        @test sram_lo == 0.0
+        sr_lw, sram_lw = kokubo_h_scatter(0.86)
+        @test sr_lw > 0.0 && sram_lw > 0.0
+        @test sigma_ray_He(C_LIGHT / 2000e-8) > 0.0
+        @test sigma_ray_H2(C_LIGHT / 2000e-8) > 0.0
+
+        # CIA multi-band absorption & WHB11 LW shielding
+        k22, k2he, k2h = cia_coeffs(C_LIGHT * 4300.0, 2000.0)
+        @test k22 > 1e-46 && k2he > 0.0 && k2h > 0.0
+        @test h2_lw_shield(0.0, 1000.0) == 1.0
+        @test 0.0 < h2_lw_shield(1e22, 1000.0) < 1e-3
+        @test IMPACT_CAL == 0.2
+
+        # LyaPressure smooth, AD-safe, physical scaling
+        @test isapprox(lya_escape_prob(0.0, 1e4), 1.0; atol = 1e-4)
+        @test lya_escape_prob(1e7, 1e4) < 0.05
+        @test isapprox(lya_force_multiplier(0.0, 1e4), 1.0; atol = 1e-4)
+        @test 2.0 < lya_force_multiplier(1e7, 1e4) < 300.0
+        @test isfinite(ForwardDiff.derivative(t -> lya_force_multiplier(t, 1e4), 1e6))
+    end
+
+    # ==========================================================================
+    # 2. ModelAtom: Exact LTE Detailed Balance with Potekhin Unbounding
+    # ==========================================================================
+    @testset "ModelAtom Exact LTE Detailed Balance" begin
+        Bnu(ν, T) = (2.0 * H_PLANCK * ν^3 / C_LIGHT^2) / expm1(min(H_PLANCK * ν / (K_BOLTZ * T), 700.0))
+        for (atom, T, ne, ntot, nc) in (
+            (ATOM_HI,   1.2e4, 1e12, 1e13, 1e18),
+            (ATOM_HEI,  2.5e4, 1e13, 1e14, 1e17),
+            (ATOM_HEII, 6.0e4, 1e14, 1e14, 1e17),
+        )
+            res = solve_atom(atom, T, ne, ntot; J = ν -> Bnu(ν, T), β = (l, u) -> 0.37, nc = nc)
+            # Exact LTE zero: net radiative cooling vanishes to machine precision!
+            @test abs(res.Λ_net) < 1e-10 * max(1.0, ntot * K_BOLTZ * T)
+            # Check excited-to-ground ratio matches exact Boltzmann * Potekhin unbounding w_2/w_1!
+            lv1, lv2 = atom.levels[1], atom.levels[2]
+            rat_num = res.n_lev[2] / res.n_lev[1]
+            rat_eq  = (lv2.g / lv1.g) * exp(-(lv2.E - lv1.E) / (K_BOLTZ * T) - nc * (lv2.v_ub - lv1.v_ub))
+            @test isapprox(rat_num, rat_eq; rtol = 1e-10)
+        end
+
+        # Runtime AD-safe atomic_line_cooling: exact zero in LTE, strong cooling when thin!
+        T = 1.5e4
+        b6 = zeros(6)
+        planck_group_fracs!(b6, T, 6, collect(DEFAULT_MG6_EDGES_EV))
+        E_opt_eq = A_RAD * T^4 * b6[2]
+        E_lw_eq  = A_RAD * T^4 * b6[3]
+        @test abs(atomic_line_cooling(T, 1e4, 1e3, 1e2, 1e3, E_opt_eq, E_lw_eq, b6[2], b6[3])) < 1e-25
+        @test atomic_line_cooling(T, 1e4, 1e3, 1e2, 1e3, 0.0, 0.0, b6[2], b6[3]) > 0.0
+        @test isfinite(ForwardDiff.derivative(t -> atomic_line_cooling(t, 1e4, 1e3, 1e2, 1e3, 0.0, 0.0, b6[2], b6[3]), T))
+    end
+
+    # ==========================================================================
+    # 3. Extended H2Levels (v=0..4, e⁻, no 6000 K clamp) & H2Lines ALI + Continuum
+    # ==========================================================================
+    @testset "H2Levels & H2Lines Tangent-Ray ALI with Continuum" begin
+        m = DEFAULT_H2_MODEL
+        @test maximum(lv.v for lv in m.levels) == 4
+        @test count(lv -> lv.v >= 3, m.levels) > 20
+        @test length(m.transitions) > 200
+
+        # Electron collisions affect populations & cooling; smooth above 6000 K (no clamp!)
+        ws = H2Workspace(m)
+        p1 = zeros(length(m.levels))
+        p2 = zeros(length(m.levels))
+        r1 = h2_populations!(p1, ws, 8000.0, 1e4, 1e2, 1e3, 0.0, 0.0)
+        r2 = h2_populations!(p2, ws, 8000.0, 1e4, 1e2, 1e3, 0.0, 1e3)
+        @test isapprox(sum(p1), 1.0; atol = 1e-13)
+        @test all(p1 .>= 0.0)
+        @test r2.Λ_rad > r1.Λ_rad # electron collisions enhance H₂ ro-vibrational excitation!
+        @test abs(r1.Λ_rad - r1.Λ_coll) / max(abs(r1.Λ_rad), 1e-30) < 1e-10
+
+        # Exact LTE zero at J = B_ν(T)
+        T_lte = 2000.0
+        Btr = [(2.0 * H_PLANCK * tr.ν^3 / C_LIGHT^2) / expm1(min(H_PLANCK * tr.ν / (K_BOLTZ * T_lte), 700.0))
+               for tr in m.transitions]
+        rlte = h2_populations!(p1, ws, T_lte, 1e6, 1e5, 1e5, 0.0, 1e2; Jbar = Btr)
+        @test abs(rlte.Λ_rad) < 1e-12 * max(1.0, abs(r1.Λ_rad))
+
+        # Analytic cooling vanishes identically in LTE and is smooth across 6000 K!
+        b6 = zeros(6)
+        planck_group_fracs!(b6, 2000.0, 6, collect(DEFAULT_MG6_EDGES_EV))
+        @test abs(h2_cooling_analytic(2000.0, 1e6, 1e5, 1e5, 1.0, 1.0, A_RAD * 2000.0^4 * b6[1], b6[1])) < 1e-25
+        @test h2_cooling_analytic(2000.0, 1e6, 1e5, 1e5, 1.0, 1.0, 0.0, b6[1]) > 0.0
+        @test isfinite(ForwardDiff.derivative(t -> h2_cooling_analytic(t, 1e6, 1e5, 1e5, 1.0, 1.0, 0.0, b6[1]), 7500.0))
+
+        # H2Lines 1D spherical tangent-ray ALI including continuum opacity chi_c
+        nz = 6
+        r  = collect(range(0.0, 1.0e15; length = nz + 1))
+        T_vec  = fill(1200.0, nz)
+        nH_v   = fill(1e6, nz)
+        nH2_v  = fill(1e5, nz)
+        nHe_v  = fill(1e5, nz)
+        nHp_v  = fill(1e1, nz)
+        ne_v   = fill(1e1, nz)
+        chic_thin  = fill(1e-22, nz)
+        chic_thick = fill(1e-12, nz) # τ_c ~ 1e3 >> 1!
+
+        # (a) Isothermal LTE: T_cmb = T => Λ_net == 0 identically!
+        ali = H2ALIWorkspace(nz, m)
+        solve_h2_ali!(ali, r, T_vec, nH_v, nH2_v, nHe_v, nHp_v, ne_v, chic_thin;
+                      T_cmb = 1200.0, max_iter = 10, tol = 1e-8)
+        @test maximum(abs, ali.Λ_net) < 1e-10
+
+        # (b) Optically thin escape (T_cmb = 54.5 K): Λ_net > 0 and Λ_net == Λ_coll!
+        ali2 = H2ALIWorkspace(nz, m)
+        solve_h2_ali!(ali2, r, T_vec, nH_v, nH2_v, nHe_v, nHp_v, ne_v, chic_thin;
+                      T_cmb = 54.5, max_iter = 15, tol = 1e-6)
+        @test all(ali2.Λ_net .> 0.0)
+        @test maximum(abs.(ali2.Λ_net .- ali2.Λ_coll) ./ max.(abs.(ali2.Λ_net), 1e-30)) < 1e-3
+
+        # (c) Optically thick continuum chi_c suppresses net cooling toward LTE!
+        ali3 = H2ALIWorkspace(nz, m)
+        solve_h2_ali!(ali3, r, T_vec, nH_v, nH2_v, nHe_v, nHp_v, ne_v, chic_thick;
+                      T_cmb = 54.5, max_iter = 15, tol = 1e-6)
+        @test ali3.Λ_net[1] < 0.05 * ali2.Λ_net[1]
+    end
+
+    # ==========================================================================
+    # 4. FreeEnergyEOS.delta_mu_ex_7 (SDual{7}) Exactness & Zero Nesting
+    # ==========================================================================
+    @testset "SDual7 delta_mu_ex_7 Exactness vs ForwardDiff.gradient" begin
+        for (T, nH2, nH, nHp, nHe, nHep, nHepp) in (
+            (3000.0, 1e14, 1e15, 1e11, 1e14, 1e8, 1e5),
+            (2.0e4,  1e10, 1e16, 1e18, 1e15, 1e17, 1e14),
+            (1.0e5,  1e6,  1e12, 1e20, 1e10, 1e18, 1e19),
+            (5000.0, 1e21, 1e20, 1e16, 1e20, 1e12, 1e8), # dense BMCSL + Coulomb!
+        )
+            ne = nHp + nHep + 2.0 * nHepp
+            g_sd = delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne)
+            v0   = [nH2, nH, nHp, nHe, nHep, nHepp, ne]
+            g_fd = ForwardDiff.gradient(v -> f_excess_7(T, v[1], v[2], v[3], v[4], v[5], v[6], v[7]), v0) ./ (K_BOLTZ * T)
+            for i in 1:7
+                @test isapprox(g_sd[i], g_fd[i]; rtol = 1e-11, atol = 1e-12)
+            end
+        end
+        # Works inside outer ForwardDiff.Dual with ZERO tag conflict!
+        dT = ForwardDiff.derivative(t -> delta_mu_ex_7(t, 1e18, 1e19, 1e17, 1e18, 1e16, 1e15, 1e17 + 1e16 + 2e15)[2], 1.5e4)
+        @test isfinite(dT)
+    end
+
+    # ==========================================================================
+    # 5. HARD CI GATE 4: Continuous Non-LTE -> LTE Limit (Zero Jump!)
+    # ==========================================================================
+    @testset "HARD CI GATE 4: Continuous Non-LTE -> LTE Limit" begin
+        pt = DEFAULT_PHOTO_MG6
+        ot = DEFAULT_OPAC_MG6
+        edges = collect(DEFAULT_MG6_EDGES_EV)
+        X, Y = 0.75, 0.25
+
+        # (a) Exact detailed balance: primordial_rhs === 0 at FreeEnergyEOS.equilibrate & E_g = a T⁴ b_g(T)!
+        for (ρ, T) in (
+            (1e-16, 1200.0),
+            (1e-12, 3500.0),
+            (1e-10, 1.2e4),
+            (1e-8,  3.5e4),
+            (1e-5,  8.0e4),
+            (1e-3,  1.5e4),
+        )
+            eq = equilibrate(ρ, T; X, Y, Z = 0.0)
+            nH_tot  = ρ * X / M_H
+            nHe_tot = ρ * Y / M_HE
+            xHp   = eq.nHp / nH_tot
+            xH2   = 2.0 * eq.nH2 / nH_tot
+            xHep  = eq.nHep / nHe_tot
+            xHepp = eq.nHepp / nHe_tot
+            b_g = zeros(6)
+            planck_group_fracs!(b_g, T, 6, edges)
+            E_eq = A_RAD * T^4 .* b_g
+
+            rhs = primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_eq, b_g, pt; X, Y)
+            rate_scale = max(1.0, nH_tot * 1e-10, abs(rhs.Γ_h1), abs(rhs.Γ_he1), abs(rhs.Γ_he2))
+            @test abs(rhs.dx_Hp)   < 1e-10 * rate_scale
+            @test abs(rhs.dx_H2)   < 1e-10 * rate_scale
+            @test abs(rhs.dx_Hep)  < 1e-10 * rate_scale
+            @test abs(rhs.dx_Hepp) < 1e-10 * rate_scale
+
+            # Exact EOS identity: eos_nonlte_dens(x_eq) == eos_lte(ρ, T) to < 1e-11!
+            u_nl, p_nl = eos_nonlte_dens(ρ, T, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp)
+            lte = eos_lte(ρ, T; X, Y, Z = 0.0)
+            @test isapprox(u_nl, lte.e; rtol = 1e-11)
+            @test isapprox(p_nl, lte.P; rtol = 1e-11)
+
+            # Exact MultigroupOpacity LTE identity: κ_E == κ_P and c κ_E E_eq == emiss!
+            χR = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6)
+            eval_multigroup_opacity!(χR, κP, κE, em, ρ, T, E_eq, b_g,
+                                     eq.nH, eq.nHp, eq.nH2, eq.nHe, eq.nHep, eq.nHepp,
+                                     eq.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot; X, Y)
+            for g in 1:6
+                @test isapprox(κE[g], κP[g]; rtol = 1e-12)
+                if E_eq[g] > 1e-150
+                    @test isapprox(C_LIGHT * κE[g] * E_eq[g], em[g]; rtol = 1e-11)
+                end
+            end
+        end
+
+        # (b) Dynamic relaxation of coupled 6-group RHD box from far-from-equilibrium IC to exact FreeEnergyEOS LTE!
+        cfg_lte = TitanConfig(
+            mesh = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
+            hydro = HydroConfig(gravity = :none),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = 1.0e4),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = false, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :be, dt_init = 1e-2, dt_max = 1e8, dt_min = 1e-10,
+                                  max_steps = 50, newton_tol = 1e-7, use_krylov = true),
+        )
+        nz_b = 4
+        st = SimState(nz_b, cfg_lte)
+        st.r .= collect(range(0.0, 1.0e12; length = nz_b + 1))
+        st.rho .= 1.0e-8
+        st.T   .= 1.2e4
+        st.m   .= [0.0; cumsum(st.rho .* diff(st.r))]
+        b_eq = zeros(6)
+        planck_group_fracs!(b_eq, 1.2e4, 6, edges)
+        for k in 1:nz_b, g in 1:6
+            st.E[g, k] = A_RAD * (1.2e4)^4 * b_eq[g]
+        end
+        # Start FAR from equilibrium (nearly neutral instead of mostly ionized!)
+        st.x_chem[I_HP, :]   .= 0.05
+        st.x_chem[I_H2, :]   .= 1e-3
+        st.x_chem[I_HEP, :]  .= 1e-4
+        st.x_chem[I_HEPP, :] .= 1e-8
+        bc_box = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                              rad_inner = :reflect, rad_outer = :reflect)
+        L_b = EqLayout(cfg_lte)
+        nk_b = NKWorkspace(L_b.neqn, nz_b + 1; max_gmres = 30)
+        for _ in 1:25
+            res = advance_step!(st, nk_b, cfg_lte, bc_box, L_b)
+            @test res.ok
+            st.time > 1e6 && break
+        end
+        # At final settled (ρ, T), verify coupled non-LTE species & EOS match FreeEnergyEOS.eos_lte to < 1e-5!
+        T_fin = st.T[2]
+        ρ_fin = st.rho[2]
+        lte_fin = eos_lte(ρ_fin, T_fin; X, Y, Z = 0.0)
+        @test isapprox(st.x_chem[I_HP, 2],  lte_fin.xHp;  atol = 1e-5, rtol = 1e-4)
+        @test isapprox(st.x_chem[I_H2, 2],  lte_fin.fH2;  atol = 1e-5, rtol = 1e-4)
+        @test isapprox(st.x_chem[I_HEP, 2], lte_fin.xHep; atol = 1e-5, rtol = 1e-4)
+        p_fin, u_fin, _ = eval_eos(ρ_fin, T_fin, cfg_lte; x_chem = view(st.x_chem, :, 2))
+        @test isapprox(p_fin, lte_fin.P; rtol = 1e-5)
+        @test isapprox(u_fin, lte_fin.e; rtol = 1e-5)
+    end
+
+    # ==========================================================================
+    # 6. HARD CI GATES 1-3 on Full 24-Unknown/Zone System
+    #    (5 hydro + 12 MG6 + 6 primordial species incl. D/HD + 1 TDC w + Lyα!)
+    # ==========================================================================
+    @testset "HARD CI GATES 1-3: Full 24-Unknown/Zone Coupled System" begin
+        edges = collect(DEFAULT_MG6_EDGES_EV)
+        cfg_full = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true),
+            hydro = HydroConfig(gravity = :newtonian),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges),
+                                        t_cmb = 54.5, lya_pressure = true),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5),
+            solver = SolverConfig(integrator = :be, dt_init = 1e3, dt_min = 1e-8,
+                                  newton_tol = 1e-6, use_krylov = true),
+        )
+        L_full = EqLayout(cfg_full)
+        @test L_full.neqn == 24 # 5 + 12 + 6 + 1!
+        nz = 8
+        st = SimState(nz, cfg_full)
+        st.r .= collect(range(0.0, 4.0e14; length = nz + 1))
+        for k in 1:nz
+            frac = (k - 0.5) / nz
+            st.rho[k] = 1e-10 * exp(-1.5 * frac)
+            st.T[k]   = 8000.0 * exp(-0.8 * frac)
+            b_k = zeros(6)
+            planck_group_fracs!(b_k, st.T[k], 6, edges)
+            for g in 1:6
+                st.E[g, k] = max(0.8 * A_RAD * st.T[k]^4 * b_k[g], 1e-30)
+            end
+        end
+        st.m[1] = 0.0
+        for k in 1:nz
+            dV = (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
+            st.m[k + 1] = st.m[k] + st.rho[k] * dV
+        end
+        for j in 2:nz
+            st.u[j] = -1e6 * (j / nz)
+            st.w[j] = 5e3
+        end
+        # Non-equilibrium coupled primordial abundances (including D+, HD!)
+        st.x_chem[I_HP, :]   .= 0.15
+        st.x_chem[I_H2, :]   .= 0.08
+        st.x_chem[I_HEP, :]  .= 0.02
+        st.x_chem[I_HEPP, :] .= 1e-5
+        st.x_chem[I_DP, :]   .= 0.12
+        st.x_chem[I_HD, :]   .= 0.10
+
+        bc_full = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                               rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = 54.5)
+        old_full = build_old_stage(st, cfg_full)
+
+        # HARD CI GATE 1: nkcheck < 1e-6 on ALL 24 equations (ZERO exemptions!)
+        chk = nkcheck(st, old_full, cfg_full, bc_full, 1e6, 1.0)
+        @test chk.max_rel_err < 1e-6
+
+        # HARD CI GATE 2: Closed ETOTMON on closed spherical 6-group non-LTE coupled step (convection off for exact step ledger)
+        cfg_cons = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
+            hydro = HydroConfig(gravity = :newtonian),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges),
+                                        t_cmb = 54.5, lya_pressure = true),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :be, theta_be = 0.5, dt_init = 1e2,
+                                  newton_tol = 1e-8, use_krylov = true),
+        )
+        L_c = EqLayout(cfg_cons)
+        st_c = SimState(nz, cfg_cons)
+        st_c.r .= st.r; st_c.m .= st.m; st_c.rho .= st.rho; st_c.T .= st.T
+        st_c.E .= st.E; st_c.x_chem .= st.x_chem
+        bc_c = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                            rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = 54.5)
+        nk_c = NKWorkspace(L_c.neqn, nz + 1; max_gmres = 40)
+        st_before = copy(st_c)
+        r_step = advance_step!(st_c, nk_c, cfg_cons, bc_c, L_c)
+        @test r_step.ok
+        rep = check_step_energy(st_before, st_c, cfg_cons, bc_c, r_step.dt_used, 0.5)
+        @test rep.rel_imbalance < 1e-9
+
+        # HARD CI GATE 3: Exact HDF5 Restart Bit-Identity (with x_chem + h2_pops!)
+        st_r = SimState(nz, cfg_cons; nh2lev = length(DEFAULT_H2_MODEL.levels))
+        st_r.r .= st.r; st_r.m .= st.m; st_r.rho .= st.rho; st_r.T .= st.T
+        st_r.E .= st.E; st_r.x_chem .= st.x_chem
+        st_r.h2_pops[1, :] .= 1.0
+        advance_step!(st_r, nk_c, cfg_cons, bc_c, L_c)
+        tmp = tempname() * ".h5"
+        save_checkpoint(tmp, st_r, cfg_cons)
+        st_r2, cfg_r2 = load_checkpoint(tmp)
+        rm(tmp; force = true)
+        @test isequal(st_r, st_r2)
+        @test cfg_r2 == cfg_cons
+        for _ in 1:3
+            advance_step!(st_r,  nk_c, cfg_cons, bc_c, L_c)
+            advance_step!(st_r2, nk_c, cfg_r2,   bc_c, L_c)
+        end
+        @test isequal(st_r, st_r2)
+    end
+
+    # ==========================================================================
+    # 7. Benchmark 1: Omukai (1998/2001) Spherical Primordial Collapse
+    #    (Actual v2 1D Implicit RHD + N=6 from IC + Coupled Primordial Kinetics)
+    # ==========================================================================
+    @testset "RHD Benchmark: Omukai98/01 6-Group Primordial Collapse" begin
+        edges = collect(DEFAULT_MG6_EDGES_EV)
+        cfg_om = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
+            hydro = HydroConfig(gravity = :newtonian, av_coeff = 2.0),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = 54.5),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :trbdf2, dt_init = 1e8, dt_min = 1e-4, dt_max = 1e12,
+                                  newton_tol = 1e-6, dterr_rtol = 0.05, use_krylov = true),
+        )
+        nz = 16
+        st = SimState(nz, cfg_om)
+        # Classic Omukai (1998) Jeans-unstable uniform primordial cloud: M ~ 18 M☉ >> M_J, n_H ~ 1e9 cm⁻³, T = 300 K
+        ρ_0   = 2.5e-15
+        R_out = 1.5e16
+        st.r .= [R_out * ((j - 1) / nz)^1.25 for j in 1:(nz + 1)]
+        st.m[1] = 0.0
+        b_cmb = zeros(6)
+        planck_group_fracs!(b_cmb, 54.5, 6, edges)
+        for k in 1:nz
+            st.rho[k] = ρ_0
+            st.T[k]   = 300.0
+            dV = (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
+            st.m[k + 1] = st.m[k] + st.rho[k] * dV
+            for g in 1:6
+                st.E[g, k] = max(A_RAD * 54.5^4 * b_cmb[g], 1e-30)
+            end
+        end
+        # Primordial pre-collapse non-LTE abundances: low H₂ (1e-3), residual free electrons (1e-5)
+        st.x_chem[I_HP, :]   .= 1e-5
+        st.x_chem[I_H2, :]   .= 1e-3
+        st.x_chem[I_HEP, :]  .= 1e-10
+        st.x_chem[I_HEPP, :] .= 1e-14
+        st.x_chem[I_DP, :]   .= 1e-5
+        st.x_chem[I_HD, :]   .= 1e-5
+
+        bc_om = BoundarySpec(inner_kind = :wall, outer_kind = :constant_p,
+                             p_outer = eval_eos(st.rho[nz], st.T[nz], cfg_om; x_chem = view(st.x_chem, :, nz))[1],
+                             rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = 54.5)
+        L_om  = EqLayout(cfg_om)
+        nk_om = NKWorkspace(L_om.neqn, nz + 1; max_gmres = 40)
+
+        ρ0_c = st.rho[1]
+        xH2_0 = st.x_chem[I_H2, 1]
+        n_ok = 0
+        for _ in 1:45
+            res = advance_step!(st, nk_om, cfg_om, bc_om, L_om)
+            res.ok || break
+            n_ok += 1
+            st.rho[1] > 10.0 * ρ0_c && break
+        end
+        @test n_ok >= 15
+        @test st.rho[1] > 2.0 * ρ0_c
+        @test minimum(st.u) < -1e4
+        @test st.x_chem[I_H2, 1] > 5.0 * xH2_0
+        @test st.F[1, nz + 1] > 0.0
+    end
+
+    # ==========================================================================
+    # 8. Benchmark 2: Whalen (2004) H II / He III Ionization-Front Breakout
+    #    (Actual v2 1D Implicit RHD + N=6 from IC + Central 8×10⁴ K Pop III Source)
+    # ==========================================================================
+    @testset "RHD Benchmark: Whalen04 6-Group H II / He III I-Front Breakout" begin
+        edges = collect(DEFAULT_MG6_EDGES_EV)
+        cfg_wh = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = false),
+            hydro = HydroConfig(gravity = :none, av_coeff = 2.0),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges),
+                                        t_cmb = 54.5, lya_pressure = false),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = false, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 1e-1, dt_min = 1e-6, dt_max = 1e9,
+                                  newton_tol = 1e-6, use_krylov = true),
+        )
+        nz = 16
+        st = SimState(nz, cfg_wh)
+        R_in  = 1.0e13
+        R_out = 5.0e14
+        st.r .= [R_in * (R_out / R_in)^((j - 1) / nz) for j in 1:(nz + 1)]
+        st.rho .= 2.2e-20 # n_H ~ 1e4 cm⁻³
+        st.T   .= 500.0
+        st.m[1] = 0.0
+        b_cmb = zeros(6)
+        planck_group_fracs!(b_cmb, 54.5, 6, edges)
+        for k in 1:nz
+            dV = (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
+            st.m[k + 1] = st.m[k] + st.rho[k] * dV
+            for g in 1:6
+                st.E[g, k] = max(A_RAD * 54.5^4 * b_cmb[g], 1e-30)
+            end
+        end
+        st.x_chem[I_HP, :]   .= 1e-6
+        st.x_chem[I_H2, :]   .= 1e-5
+        st.x_chem[I_HEP, :]  .= 1e-8
+        st.x_chem[I_HEPP, :] .= 1e-10
+
+        bc_wh = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                             rad_inner = :incident, T_rad_inner = 8.0e4,
+                             rad_outer = :cmb, T_rad_outer = 54.5)
+        L_wh  = EqLayout(cfg_wh)
+        nk_wh = NKWorkspace(L_wh.neqn, nz + 1; max_gmres = 40)
+
+        # Verify Gate 1 (nkcheck) on this ionizing-front configuration too!
+        old_wh = build_old_stage(st, cfg_wh)
+        chk_wh = nkcheck(st, old_wh, cfg_wh, bc_wh, 1e3, 1.0)
+        @test chk_wh.max_rel_err < 1e-6
+
+        n_ok = 0
+        max_imb = 0.0
+        for _ in 1:120
+            st_prev = copy(st)
+            res = advance_step!(st, nk_wh, cfg_wh, bc_wh, L_wh)
+            res.ok || break
+            n_ok += 1
+            rep = check_step_energy(st_prev, st, cfg_wh, bc_wh, res.dt_used, 1.0)
+            max_imb = max(max_imb, rep.rel_imbalance)
+            (st.x_chem[I_HP, 1] > 0.9 && st.T[1] > 1.1e4 && maximum(st.u) > 5e4) && break
+        end
+        @test n_ok >= 3
+        @test st.x_chem[I_HP, 1] > 0.9
+        @test (st.x_chem[I_HEP, 1] + st.x_chem[I_HEPP, 1]) > 0.5
+        @test st.T[1] > 1.1e4 # Lyα-thermostatted primordial H II region (~1.2-1.5e4 K)
+        @test st.x_chem[I_H2, 1] < 1e-6
+        @test maximum(st.u) > 1e4
+        @test max_imb < 1e-6
+    end
+
+end

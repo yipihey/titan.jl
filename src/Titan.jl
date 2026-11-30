@@ -22,6 +22,13 @@ include("eos/LteCache.jl")
 include("kinetics/NucNet.jl")
 include("kinetics/Neutrinos.jl")
 include("opacity/HighTOpacity.jl")
+include("opacity/AtomicData.jl")
+include("opacity/LyaPressure.jl")
+include("kinetics/ModelAtom.jl")
+include("kinetics/H2Levels.jl")
+include("kinetics/H2Lines.jl")
+include("kinetics/PrimordialNet.jl")
+include("opacity/MultigroupOpacity.jl")
 include("convection/TDC.jl")
 include("convection/LinearResponse.jl")
 include("convection/Mixing.jl")
@@ -46,6 +53,13 @@ using .LteCache
 using .NucNet
 using .Neutrinos
 using .HighTOpacity
+using .AtomicData
+using .LyaPressure
+using .ModelAtom
+using .H2Levels
+using .H2Lines
+using .PrimordialNet
+using .MultigroupOpacity
 using .TDC
 using .LinearResponse
 using .Mixing
@@ -57,7 +71,9 @@ using .Driver
 
 export Constants, Config, State, IO, BlockSolver, MeshMotion, Gravity,
        BezierVEF, MultigroupRad, FermiDirac, FreeEnergyEOS, LteCache,
-       NucNet, Neutrinos, HighTOpacity, TDC, LinearResponse, Mixing,
+       NucNet, Neutrinos, HighTOpacity, AtomicData, LyaPressure,
+       ModelAtom, H2Levels, H2Lines, PrimordialNet, MultigroupOpacity,
+       TDC, LinearResponse, Mixing,
        Residuals, EnergyLedger, NewtonKrylov, Trbdf2, Driver
 export TitanConfig, MeshConfig, HydroConfig, RadiationConfig, MicrophysicsConfig,
        ConvectionConfig, SolverConfig, OutputConfig,

@@ -37,7 +37,8 @@ function energy_snapshot(st::SimState, cfg::TitanConfig)
     E_rad = 0.0
     for k in 1:nz
         Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
-        _, ek, _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk)
+        xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
+        _, ek, _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk)
         E_int += dm[k] * ek
         for g in 1:ng
             E_rad += st.E[g, k] * dV[k]
@@ -104,9 +105,11 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
     A1 = face_area(r1, sph)
     Ab = face_area(rb, sph)
 
-    Y1 = has_nuc ? view(st_new.Y_nuc, :, 1) : nothing
-    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1)
-    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1)
+    Y1  = has_nuc ? view(st_new.Y_nuc, :, 1) : nothing
+    x1n = st_new.nspecies > 0 ? view(st_new.x_chem, :, 1) : nothing
+    x1o = st_old.nspecies > 0 ? view(st_old.x_chem, :, 1) : nothing
+    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1, x_chem = x1n)
+    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1, x_chem = x1o)
     p1 = θ * p1n + (1.0 - θ) * p1o
 
     q1 = 0.0
@@ -114,7 +117,7 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
     if du1 < 0.0
         d1 = θ * st_new.rho[1] + (1.0 - θ) * st_old.rho[1]
         T1 = θ * st_new.T[1] + (1.0 - θ) * st_old.T[1]
-        _, _, cs1 = eval_eos(d1, T1, cfg; Y_nuc = Y1)
+        _, _, cs1 = eval_eos(d1, T1, cfg; Y_nuc = Y1, x_chem = x1n)
         q1 = d1 * (cfg.hydro.av_coeff * du1^2 + cfg.hydro.av_linear * cs1 * (-du1))
     end
 
@@ -124,7 +127,8 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
         P_out += Ab * bc.p_outer * ub
     elseif bc.outer_kind == :inflow && ub < 0.0
         Yz = has_nuc ? view(st_new.Y_nuc, :, nz) : nothing
-        p_in, e_in, _ = eval_eos(bc.rho_outer, bc.T_outer, cfg; Y_nuc = Yz)
+        xz = st_old.nspecies > 0 ? view(st_old.x_chem, :, nz) : nothing
+        p_in, e_in, _ = eval_eos(bc.rho_outer, bc.T_outer, cfg; Y_nuc = Yz, x_chem = xz)
         P_out += Ab * ub * (bc.rho_outer * (e_in + 0.5 * ub^2) + p_in)
     end
 
