@@ -1,0 +1,223 @@
+"""
+Typed, immutable configuration structs and TOML serialization for Titan.jl v2.
+
+Zero ENV-based physics switches: every numerical, mesh, radiation, microphysics,
+convection, and solver parameter is an explicit typed field of `TitanConfig`.
+"""
+module Config
+
+using TOML
+using ..Constants: DEFAULT_MG6_EDGES_EV
+
+Base.@kwdef struct MeshConfig
+    geometry::Symbol       = :spherical    # :planar or :spherical
+    mode::Symbol           = :eulerian     # :eulerian, :lagrangian, :prescribed, :adaptive
+    regular_centre::Bool   = true          # r[1] = 0, u[1] = 0, F[g,1] = 0
+    inner_mass::Float64    = 0.0           # central point mass [g]
+    outer_bc::Symbol       = :free         # :free, :wall, :constant_p, :infall
+    outer_pressure::Float64 = 0.0          # boundary gas pressure [dyn cm⁻²]
+end
+
+Base.@kwdef struct HydroConfig
+    av_coeff::Float64      = 2.0           # von Neumann-Richtmyer artificial viscosity C_Q
+    av_linear::Float64     = 0.0           # optional linear AV coefficient
+    av_zone_width::Bool    = true          # zone-width AV length (Δr) vs local length
+    gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
+    hydrostatic::Bool      = false         # drop du/dt in momentum row
+end
+
+Base.@kwdef struct RadiationConfig
+    enabled::Bool          = true
+    ngroups::Int           = 6             # 1 = grey, 6 = default Pop III (IR|opt|LW|HI|HeI|HeII)
+    edges_ev::Vector{Float64} = collect(DEFAULT_MG6_EDGES_EV)
+    t_cmb::Float64         = 54.5          # outer incident blackbody temperature [K]
+    outer_bc::Symbol       = :cmb          # :cmb, :zero_incident, :marshak
+    slab_flux::Bool        = true          # Scharfetter-Gummel sub-zone interface opacity
+    slab_tie::Bool         = true          # thin-zone flux tie on slab operator
+    flux_tie_lo::Float64   = 0.1           # lower optical-depth ramp for flux tie
+    flux_tie_hi::Float64   = 1.0           # upper optical-depth ramp for flux tie
+    lya_pressure::Bool     = false         # opt-in AD-safe analytic Lyα trapping & force
+    compton::Bool          = false         # Compton energy exchange
+end
+
+Base.@kwdef struct MicrophysicsConfig
+    eos::Symbol            = :free_energy  # :ideal or :free_energy
+    gamma_ideal::Float64   = 5.0 / 3.0     # only used when eos == :ideal
+    mu_ideal::Float64      = 1.0           # mean molecular weight for :ideal [m_H]
+    x_primordial::Float64  = 0.75          # hydrogen mass fraction X
+    y_primordial::Float64  = 0.25          # helium mass fraction Y
+    opacity::Symbol        = :multigroup_primordial # :constant, :powerlaw, :multigroup_primordial
+    kappa_const::Float64   = 0.4           # cm² g⁻¹ for :constant
+    kappa_scat_frac::Float64 = 0.0         # scattering fraction for :constant
+    kinetics::Symbol       = :primordial_coupled # :none, :lte, :primordial_coupled
+    include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
+    include_h2_ali::Bool   = true          # tangent-ray ALI H₂ line cooling
+    include_nucnet::Bool   = true          # α-chain + photodisintegration through ⁵⁶Ni
+    include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
+end
+
+Base.@kwdef struct ConvectionConfig
+    enabled::Bool          = true
+    alpha_mlt::Float64     = 1.5           # mixing length l / H_P
+    alpha_d::Float64       = 1.0           # species mixing D = α_D l w / 3
+    alpha_t::Float64       = 1.0           # turbulent diffusion of w²
+    fb_eps::Float64        = 1.0e-6        # C∞ smoothed Fischer-Burmeister ε (in units of c_s)
+    w_floor::Float64       = 1.0e-4        # DTERR / Newton scaling floor w_floor * c_s
+end
+
+Base.@kwdef struct SolverConfig
+    integrator::Symbol     = :trbdf2       # :trbdf2 or :be
+    theta_be::Float64      = 1.0           # implicitness for :be (1.0 = backward Euler, 0.5 = CN)
+    dt_init::Float64       = 1.0e3         # initial step size [s]
+    dt_min::Float64        = 1.0e-9        # minimum allowed dt [s]
+    dt_max::Float64        = 1.0e14        # maximum allowed dt [s]
+    t_stop::Float64        = 1.0e14        # stop time [s]
+    max_steps::Int         = 10_000        # max accepted steps
+    newton_tol::Float64    = 1.0e-6        # relative step + residual tolerance
+    newton_max_iter::Int   = 25
+    max_retries::Int       = 40            # step halvings before abort
+    dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
+    use_krylov::Bool       = true          # matrix-free GMRES with Ruiz-equilibrated band precond
+    gmres_tol::Float64     = 1.0e-3
+    gmres_max_iter::Int    = 40
+    nchunks::Int           = 1             # deterministic chunk count for parallel sweeps
+end
+
+Base.@kwdef struct OutputConfig
+    checkpoint_every::Int  = 100
+    snapshot_every::Int    = 50
+    print_every::Int       = 10
+    out_dir::String        = "output"
+end
+
+Base.@kwdef struct TitanConfig
+    mesh::MeshConfig                 = MeshConfig()
+    hydro::HydroConfig               = HydroConfig()
+    radiation::RadiationConfig       = RadiationConfig()
+    microphysics::MicrophysicsConfig = MicrophysicsConfig()
+    convection::ConvectionConfig     = ConvectionConfig()
+    solver::SolverConfig             = SolverConfig()
+    output::OutputConfig             = OutputConfig()
+end
+
+"""Validate cross-field invariants of a `TitanConfig` and throw an informative error on mismatch."""
+function validate_config(cfg::TitanConfig)
+    cfg.mesh.geometry in (:planar, :spherical) || error("Invalid mesh.geometry: $(cfg.mesh.geometry)")
+    cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
+    cfg.hydro.gravity in (:none, :newtonian, :tov_1pn) || error("Invalid hydro.gravity: $(cfg.hydro.gravity)")
+    cfg.microphysics.eos in (:ideal, :free_energy) || error("Invalid microphysics.eos: $(cfg.microphysics.eos)")
+    cfg.microphysics.opacity in (:constant, :powerlaw, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
+    cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
+    cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
+    if cfg.radiation.enabled
+        cfg.radiation.ngroups >= 1 || error("radiation.ngroups must be ≥ 1")
+        if cfg.radiation.ngroups > 1
+            length(cfg.radiation.edges_ev) == cfg.radiation.ngroups - 1 ||
+                error("radiation.edges_ev length ($(length(cfg.radiation.edges_ev))) must equal ngroups - 1 ($(cfg.radiation.ngroups - 1))")
+            issorted(cfg.radiation.edges_ev; lt = <) || error("radiation.edges_ev must be strictly increasing")
+        end
+    end
+    cfg.solver.dt_min > 0 && cfg.solver.dt_max >= cfg.solver.dt_min || error("Invalid solver dt bounds")
+    cfg.solver.nchunks >= 1 || error("solver.nchunks must be ≥ 1")
+    return cfg
+end
+
+# --- TOML serialization / deserialization ---------------------------------------------------------
+
+_toml_val(x::Symbol) = String(x)
+_toml_val(x) = x
+
+function _struct_to_dict(s)
+    d = Dict{String,Any}()
+    for f in fieldnames(typeof(s))
+        d[String(f)] = _toml_val(getfield(s, f))
+    end
+    return d
+end
+
+function config_to_dict(cfg::TitanConfig)
+    return Dict{String,Any}(
+        "mesh"         => _struct_to_dict(cfg.mesh),
+        "hydro"        => _struct_to_dict(cfg.hydro),
+        "radiation"    => _struct_to_dict(cfg.radiation),
+        "microphysics" => _struct_to_dict(cfg.microphysics),
+        "convection"   => _struct_to_dict(cfg.convection),
+        "solver"       => _struct_to_dict(cfg.solver),
+        "output"       => _struct_to_dict(cfg.output),
+    )
+end
+
+function _dict_to_struct(::Type{T}, d::AbstractDict) where {T}
+    kwargs = Pair{Symbol,Any}[]
+    allowed = Set(fieldnames(T))
+    for (k, v) in d
+        sk = Symbol(k)
+        sk in allowed || error("Unknown config key `$k` in $(nameof(T))")
+        ft = fieldtype(T, sk)
+        val = if ft === Symbol
+            Symbol(v)
+        elseif ft === Vector{Float64}
+            Float64.(v)
+        elseif ft === Float64
+            Float64(v)
+        elseif ft === Int
+            Int(v)
+        elseif ft === Bool
+            Bool(v)
+        else
+            convert(ft, v)
+        end
+        push!(kwargs, sk => val)
+    end
+    return T(; kwargs...)
+end
+
+function config_from_dict(d::AbstractDict)
+    allowed_sections = Set(("mesh", "hydro", "radiation", "microphysics", "convection", "solver", "output"))
+    for k in keys(d)
+        k in allowed_sections || error("Unknown top-level config section `$k`")
+    end
+    cfg = TitanConfig(
+        mesh         = haskey(d, "mesh")         ? _dict_to_struct(MeshConfig, d["mesh"])                 : MeshConfig(),
+        hydro        = haskey(d, "hydro")        ? _dict_to_struct(HydroConfig, d["hydro"])               : HydroConfig(),
+        radiation    = haskey(d, "radiation")    ? _dict_to_struct(RadiationConfig, d["radiation"])       : RadiationConfig(),
+        microphysics = haskey(d, "microphysics") ? _dict_to_struct(MicrophysicsConfig, d["microphysics"]) : MicrophysicsConfig(),
+        convection   = haskey(d, "convection")   ? _dict_to_struct(ConvectionConfig, d["convection"])     : ConvectionConfig(),
+        solver       = haskey(d, "solver")       ? _dict_to_struct(SolverConfig, d["solver"])             : SolverConfig(),
+        output       = haskey(d, "output")       ? _dict_to_struct(OutputConfig, d["output"])             : OutputConfig(),
+    )
+    return validate_config(cfg)
+end
+
+config_to_toml(cfg::TitanConfig) = sprint(io -> TOML.print(io, config_to_dict(cfg); sorted = true))
+config_from_toml(s::AbstractString) = config_from_dict(TOML.parse(s))
+
+function load_config(path::AbstractString)
+    return config_from_dict(TOML.parsefile(path))
+end
+
+function save_config(path::AbstractString, cfg::TitanConfig)
+    validate_config(cfg)
+    open(path, "w") do io
+        TOML.print(io, config_to_dict(cfg); sorted = true)
+    end
+    return path
+end
+
+function Base.:(==)(a::TitanConfig, b::TitanConfig)
+    return a.mesh == b.mesh && a.hydro == b.hydro && a.radiation == b.radiation &&
+           a.microphysics == b.microphysics && a.convection == b.convection &&
+           a.solver == b.solver && a.output == b.output
+end
+Base.:(==)(a::RadiationConfig, b::RadiationConfig) =
+    a.enabled == b.enabled && a.ngroups == b.ngroups && a.edges_ev == b.edges_ev &&
+    a.t_cmb == b.t_cmb && a.outer_bc == b.outer_bc && a.slab_flux == b.slab_flux &&
+    a.slab_tie == b.slab_tie && a.flux_tie_lo == b.flux_tie_lo &&
+    a.flux_tie_hi == b.flux_tie_hi && a.lya_pressure == b.lya_pressure && a.compton == b.compton
+
+export MeshConfig, HydroConfig, RadiationConfig, MicrophysicsConfig, ConvectionConfig,
+       SolverConfig, OutputConfig, TitanConfig, validate_config,
+       config_to_dict, config_from_dict, config_to_toml, config_from_toml,
+       load_config, save_config
+
+end # module Config

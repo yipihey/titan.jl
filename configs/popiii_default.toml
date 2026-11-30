@@ -1,0 +1,75 @@
+# Default Pop III 6-group radiation-hydrodynamics configuration (Titan.jl v2)
+
+[mesh]
+geometry = "spherical"
+mode = "eulerian"
+regular_centre = true
+inner_mass = 0.0
+outer_bc = "free"
+outer_pressure = 0.0
+
+[hydro]
+av_coeff = 2.0
+av_linear = 0.0
+av_zone_width = true
+gravity = "newtonian"
+hydrostatic = false
+
+[radiation]
+enabled = true
+ngroups = 6
+edges_ev = [0.7551, 11.2, 13.58993546844375, 24.5873888, 54.417765]
+t_cmb = 54.5
+outer_bc = "cmb"
+slab_flux = true
+slab_tie = true
+flux_tie_lo = 0.1
+flux_tie_hi = 1.0
+lya_pressure = false
+compton = false
+
+[microphysics]
+eos = "free_energy"
+gamma_ideal = 1.6666666666666667
+mu_ideal = 1.0
+x_primordial = 0.75
+y_primordial = 0.25
+opacity = "multigroup_primordial"
+kappa_const = 0.4
+kappa_scat_frac = 0.0
+kinetics = "primordial_coupled"
+include_deuterium = true
+include_h2_ali = true
+include_nucnet = true
+include_neutrinos = true
+
+[convection]
+enabled = true
+alpha_mlt = 1.5
+alpha_d = 1.0
+alpha_t = 1.0
+fb_eps = 1.0e-6
+w_floor = 1.0e-4
+
+[solver]
+integrator = "trbdf2"
+theta_be = 1.0
+dt_init = 1000.0
+dt_min = 1.0e-9
+dt_max = 1.0e14
+t_stop = 2.0e8
+max_steps = 10000
+newton_tol = 1.0e-6
+newton_max_iter = 25
+max_retries = 40
+dterr_rtol = 0.03
+use_krylov = true
+gmres_tol = 1.0e-3
+gmres_max_iter = 40
+nchunks = 1
+
+[output]
+checkpoint_every = 100
+snapshot_every = 50
+print_every = 10
+out_dir = "output"
