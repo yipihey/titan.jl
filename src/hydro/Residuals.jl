@@ -27,11 +27,12 @@ using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
 using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
-using ..MultigroupRad: planck_group_fracs!, vefq, interface_chi, flux_tie_weight
+using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_full_ion_nuc, thermo_from_up,
                        HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
-using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_nuc, lte_eos_table_derivs
+using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_nuc, lte_eos_table_derivs,
+                  eos_full_ion_nuc_derivs, lte_eos_nuc_table_derivs, _eos_full_ion_derivs
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
@@ -463,7 +464,9 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
     )
 end
 
-"""Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` 100% analytically (zero FD, zero nested AD)."""
+"""Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` matching `eval_eos` consistently
+across every EOS branch (`:ideal`, `lte_eos_nuc_table_derivs`, `lte_eos_table_derivs`,
+`eos_full_ion_nuc_derivs` with PC00/KSDT14 Coulomb & pairs, and `_eos_full_ion_derivs`)."""
 function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable}, lrad::Bool)
     if cfg.microphysics.eos == :ideal
         p, e, _ = ideal_eos(rho, Tgas, cfg)
@@ -471,29 +474,17 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
         dP_dT = p / Tgas
         de_dρ = zero(p / rho)
         de_dT = e / Tgas
-    elseif lte_tab !== nothing && !(Yk !== nothing && _has_heavy_metals(Yk))
-        # Unified LteCache derivatives (smoothly covers table interior + [6.3, 6.6] transition + high T/ρ!)
+    elseif Yk !== nothing && length(Yk) == NNUC_NS
+        if _has_heavy_metals(Yk) || lte_tab === nothing
+            e, p, de_dρ, de_dT, dP_dρ, dP_dT = eos_full_ion_nuc_derivs(rho, Tgas, Yk, NUC_ZZ, NUC_AA)
+        else
+            e, p, de_dρ, de_dT, dP_dρ, dP_dT = lte_eos_nuc_table_derivs(lte_tab, rho, Tgas, Yk, NUC_ZZ, NUC_AA)
+        end
+    elseif lte_tab !== nothing
         e, p, de_dρ, de_dT, dP_dρ, dP_dT = lte_eos_table_derivs(lte_tab, rho, Tgas)
     else
-        # Exact analytical fully-ionized ions + relativistic Fermi–Dirac e± pairs
-        Ye, _, X, Yhe = comp_moments(cfg, Yk)
-        ν_ion = if Yk !== nothing && length(Yk) == NNUC_NS
-            s = zero(eltype(Yk))
-            @inbounds for i in 1:NNUC_NS; s += Yk[i]; end
-            s * N_AVOG
-        else
-            (X / M_H + Yhe / M_HE) * one(rho)
-        end
-        ν_e = Ye * N_AVOG
-        ne  = rho * ν_e
-        kT  = K_BOLTZ * Tgas
-        Pe, Ee, dPe_dne, dPe_dT, dEe_dne, dEe_dT = electron_pe_derivs(ne, Tgas; pairs = true)
-        p     = rho * ν_ion * kT + Pe
-        e     = 1.5 * ν_ion * kT + Ee / rho
-        dP_dρ = ν_ion * kT + ν_e * dPe_dne
-        dP_dT = rho * ν_ion * K_BOLTZ + dPe_dT
-        de_dρ = (ν_e * dEe_dne - Ee / rho) / rho
-        de_dT = 1.5 * ν_ion * K_BOLTZ + dEe_dT / rho
+        _, _, X, Yhe = comp_moments(cfg, nothing)
+        e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eos_full_ion_derivs(rho, Tgas, X, Yhe, 0.0)
     end
     P_tot = lrad ? (p + A_RAD * Tgas^4 / 3.0) : p
     PT    = lrad ? (dP_dT + (4.0 / 3.0) * A_RAD * Tgas^3) : dP_dT
@@ -542,7 +533,7 @@ end
 """
 Non-LTE coupled species linear-response zone thermodynamics `(Γ₁(ω), δ(ω), c_P(ω), P_tot, c_s)`
 for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`).
-Eliminates the LTE-table fallback completely and preserves exact `nkcheck < 1e-6`!
+Eliminates the LTE-table fallback completely and preserves `nkcheck < 1e-6`.
 """
 function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                  N_H2_k::T, r_lo::T, r_hi::T, m_c::T, w_c::T,
@@ -615,6 +606,7 @@ end
     Ptot_z = Vector{T}(undef, nz)
     cs_z   = Vector{T}(undef, nz)
     kap_z  = Vector{T}(undef, nz)
+    w_ross = lrad && ng > 1 ? Vector{T}(undef, ng) : Vector{T}(undef, 0)
     @inbounds for k in 1:nz
         Yk = ny == NNUC_NS ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         if lchem
@@ -633,7 +625,19 @@ end
         Ptot_z[k] = Pk
         cs_z[k]   = csk
         if lrad
-            kap_z[k] = chi_m[1, k]
+            if ng == 1
+                kap_z[k] = chi_m[1, k]
+            else
+                # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
+                planck_dB_group_fracs!(w_ross, Tθ[k], ng, cfg.radiation.edges_ev)
+                inv_kR = zero(T)
+                w_sum  = zero(T)
+                for g in 1:ng
+                    inv_kR += w_ross[g] / chi_m[g, k]
+                    w_sum  += w_ross[g]
+                end
+                kap_z[k] = w_sum / inv_kR
+            end
         else
             χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
             kap_z[k] = χk

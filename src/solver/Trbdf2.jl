@@ -129,6 +129,13 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         kstar[j - 1] -= 0.5 * dk
         kstar[j]     -= 0.5 * dk
     end
+    # Outer boundary node (active for :free / :constant_p moving boundaries; vanishes identically for :wall)
+    let Mn_b = 0.5 * dm_n[nz], Mg_b = 0.5 * dm_g[nz], Ms_b = 0.5 * dm_s[nz]
+        u_sb = _cb(Mg_b * st_g.u[nz + 1], Mn_b * st_n.u[nz + 1]) / Ms_b
+        u_s[nz + 1] = u_sb
+        dk_b = 0.5 * (_cb(Mg_b * st_g.u[nz + 1]^2, Mn_b * st_n.u[nz + 1]^2) - Ms_b * u_sb^2)
+        kstar[nz] -= dk_b
+    end
 
     w_s = zeros(Float64, nz + 1)
     P_turb_s = zeros(Float64, nz)
@@ -275,7 +282,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
                        evolve_composition::Bool = true,
                        trace_x_weight::Float64 = 1e-8,
-                       underflow_guard::Float64 = 1e-250)
+                       underflow_guard::Float64 = 1e-250,
+                       st_g_out::Union{Nothing,SimState} = nothing)
     st_n = copy(st)
     st_g = copy(st)
     dt = min(st.dt_next, cfg.solver.dt_max, dt_cap)
@@ -307,6 +315,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         err = estimate_error(st_n, st_g, st, cfg)
                         if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
                             evolve_composition && _post_step_diagnostics!(st, cfg)
+                            st_g_out !== nothing && copyto!(st_g_out, st_g)
                             st.step += 1
                             st.time += dt
                             st.dt    = dt

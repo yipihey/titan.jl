@@ -404,18 +404,18 @@ end
         function _run_sms(grav_mode::Symbol)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-                hydro = HydroConfig(gravity = grav_mode, av_coeff = 0.5),
+                hydro = HydroConfig(gravity = grav_mode, av_coeff = 1.5, av_linear = 0.1),
                 radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
                 microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
                                                   kinetics = :lte, include_deuterium = false,
                                                   include_h2_ali = false, include_nucnet = false,
                                                   include_neutrinos = false),
                 convection = ConvectionConfig(enabled = false),
-                solver = SolverConfig(integrator = :trbdf2, dt_init = 1.0e2, dt_min = 1e-2,
+                solver = SolverConfig(integrator = :trbdf2, dt_init = 1.0e2, dt_min = 1e-4,
                                       dt_max = 1.0e5, dterr_rtol = 0.05),
             )
             # Compact radiation-dominated 10^5 M_sun SMS (R = 2e13 cm => 2GM/Rc^2 ≈ 0.015, GR-unstable!)
-            st, p_out = _build_polytrope_state(18, 1.0e5 * M_SUN, 2.0e13, 3.0, cfg)
+            st, p_out = _build_polytrope_state(24, 1.0e5 * M_SUN, 2.0e13, 3.0, cfg)
             bc = BoundarySpec(inner_kind = :wall, outer_kind = :free, p_outer = p_out,
                               rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = st.T[end])
             L = EqLayout(cfg)

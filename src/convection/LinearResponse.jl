@@ -224,16 +224,8 @@ end
     w0  = z_full[1:m_resp]
     ext = z_full[(m_resp + 1):end]
     sf  = _LRSubF{F}(f_local, ext)
-    if m_resp == 6
-        cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk{6}())
-        return ForwardDiff.jacobian(sf, w0, cfg)
-    elseif m_resp == 8
-        cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk{8}())
-        return ForwardDiff.jacobian(sf, w0, cfg)
-    else
-        cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk{4}())
-        return ForwardDiff.jacobian(sf, w0, cfg)
-    end
+    cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk(min(m_resp, 12)))
+    return ForwardDiff.jacobian(sf, w0, cfg)
 end
 
 """

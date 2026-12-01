@@ -52,7 +52,9 @@ as `ε → 0⁺` while remaining infinitely differentiable at the marginal onset
 Uses the cancellation-free rational form when `w + F > 0`.
 """
 @inline function fb_smooth(w, F, ε)
-    s = sqrt(w * w + F * F + ε * ε)
+    s2 = w * w + F * F + ε * ε
+    pval(s2) == 0.0 && return w + F
+    s = sqrt(s2)
     wpF = w + F
     if pval(wpF) > 0.0
         return (2.0 * w * F - ε * ε) / (wpF + s)

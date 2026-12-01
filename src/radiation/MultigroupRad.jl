@@ -208,7 +208,43 @@ or overflows even in the deep Wien tail (`x_lo ≫ 700`).
     end
 end
 
-export planck_tail, planck_frac_scaled, planck_group_fracs!, vefq, interface_chi,
-       smooth_ramp, flux_tie_weight
+@inline function _x4_over_expm1(x)
+    xv = value(x)
+    if xv <= 0.0 || xv > 700.0
+        return zero(x)
+    elseif xv < 1e-4
+        return x^3 * (one(x) - 0.5 * x + x * x / 12.0)
+    end
+    return (x * x * x * x) / expm1(x)
+end
+
+"""
+    planck_dB_group_fracs!(w, Tgas, ng, edges_ev) -> w
+
+Exact normalized Rosseland weight fractions
+`w_g(T) = ∫_{ν_g}^{ν_{g+1}} (∂B_ν/∂T) dν / ∫_0^∞ (∂B_ν/∂T) dν`
+via the exact integration-by-parts identity
+`w_g = b_g - (15 / (4 π⁴)) [x_hi⁴/(e^{x_hi} - 1) - x_lo⁴/(e^{x_lo} - 1)]`.
+Strictly non-negative, sums identically to 1, C∞ smooth, ForwardDiff-safe, and equals `[1.0]` for `ng == 1`.
+"""
+function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::Vector{Float64}) where {T<:Real}
+    if ng == 1
+        w[1] = one(T)
+        return w
+    end
+    planck_group_fracs!(w, Tgas, ng, edges_ev)
+    inv_kT = EV_ERG / (K_BOLTZ * Tgas)
+    c4 = 0.25 * _INV_PI4_15
+    t_prev = zero(T)
+    @inbounds for g in 1:ng
+        t_next = g < ng ? _x4_over_expm1(edges_ev[g] * inv_kT) : zero(T)
+        w[g] = max(w[g] - c4 * (t_next - t_prev), zero(T))
+        t_prev = t_next
+    end
+    return w
+end
+
+export planck_tail, planck_frac_scaled, planck_group_fracs!, planck_dB_group_fracs!,
+       vefq, interface_chi, smooth_ramp, flux_tie_weight
 
 end # module MultigroupRad

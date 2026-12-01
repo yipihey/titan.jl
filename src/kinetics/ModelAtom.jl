@@ -1404,12 +1404,129 @@ end
     return pval(x) > 700.0 ? zero(x) : exp(-x)
 end
 
+@inline _lift_t(::Type{S}, x::Float64, Ts::S) where {S} = convert(S, x)
+@inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag,Float64,1}, Ts::S) where {S<:ForwardDiff.Dual,Tag}
+    return S(ForwardDiff.value(x), ForwardDiff.partials(x)[1] * ForwardDiff.partials(Ts))
+end
+
+function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st::Matrix{S}, I_E_sp::Matrix{S},
+                        cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
+                        r_sc_g::AbstractVector, caseB::Bool) where {S,T1T}
+    N = cr.N
+    kT1     = K_BOLTZ * T1
+    inv_kT1 = one(T1) / kT1
+    inv_sT1 = one(T1) / sqrt(T1)
+
+    if pval(nes) > 0.0
+        @inbounds for cl in cr.colls
+            w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
+            if cl.kind == UInt8(1)
+                Υ1 = zero(T1)
+                for sc in cl.scups
+                    Υ1 += chianti_ups(sc, T1)
+                end
+                q_dn1 = 8.629e-6 * Υ1 * cl.scale * inv_sT1
+                q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
+                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
+                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
+            elseif cl.kind == UInt8(2)
+                q_ne1 = johnson_exc_noexp(cl.ni, cl.nj, T1; Z = cl.Z)
+                q_dn1 = q_ne1 * cl.scale
+                q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
+                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
+                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
+            elseif cl.kind == UInt8(3)
+                q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts, nes, cl.A_life)
+                P[cl.l, cl.u] += nes * q_up * w_ul
+                P[cl.u, cl.l] += nes * (q_up / cl.g_ratio)
+            else
+                y1    = cl.ΔE * inv_kT1
+                q_ne1 = (1.2521e-4 * inv_sT1) * (CHI_H_ERG / cl.ΔE) * cl.scale * 0.2 * expE1(y1)
+                q_dn1 = q_ne1 / cl.g_ratio
+                q_up1 = q_ne1 * _exp_neg_safe(y1)
+                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
+                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
+            end
+        end
+    end
+
+    lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
+    Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
+    Γ_1    = zero(S)
+
+    @inbounds for i in 1:N
+        Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
+        Φ[i] = Φ_i
+        χ_i  = cr.χ[i]
+        R_i  = zero(S)
+        α_i  = zero(S)
+        if !(caseB && i == 1)
+            for pan in cr.bf_panels[i]
+                g = pan.g
+                rg = r_sc_g[g]
+                Elo = pan.E_lo_erg
+                E_anchor = max(Elo, χ_i)
+                sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT1)
+                sh_χ  = _exp_neg_safe((E_anchor - χ_i) * inv_kT1)
+                sh_0  = _exp_neg_safe(E_anchor * inv_kT1)
+                hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
+                r_p1 = zero(T1); a_sp1 = zero(T1); a_st1 = zero(T1)
+                ie_a1 = zero(T1); ie_sp1 = zero(T1); ie_st1 = zero(T1)
+                for q in eachindex(hνv)
+                    hν = hνv[q]
+                    du = (hν - E_anchor) * inv_kT1
+                    pval(du) > 700.0 && continue
+                    e_u   = exp(-du)
+                    ex_lo = e_u * sh_lo
+                    ex_χ  = e_u * sh_χ
+                    ex_0  = e_u * sh_0
+                    x = hν * inv_kT1
+                    om = pval(x) > 35.0 ? one(T1) : (pval(x) < 1e-2 ? -expm1(-x) : (one(T1) - ex_0))
+                    Bp    = Bpv[q]
+                    fac_abs = Bp * ex_lo / om
+                    w4  = w4v[q]
+                    w4h = w4hv[q]
+                    r_p1   += w4h * fac_abs
+                    a_sp1  += w4h * Bp * ex_χ
+                    a_st1  += w4h * fac_abs * ex_χ
+                    ie_a1  += w4  * fac_abs
+                    ie_sp1 += w4  * Bp * ex_χ
+                    ie_st1 += w4  * fac_abs * ex_χ
+                end
+                r_p = _lift_t(S, r_p1, Ts)
+                R_i += rg * r_p
+                α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
+                I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
+                I_E_sp[i, g]  += Φ_i * _lift_t(S, ie_sp1, Ts)
+                I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+            end
+        end
+        i == 1 && (Γ_1 = R_i)
+        P[i, N + 1] += R_i
+        P[N + 1, i] += nes * α_i
+
+        if pval(nes) > 0.0
+            io = cr.ions[i]
+            q_ne1 = if io.kind == UInt8(1)
+                U1 = io.χ * inv_kT1
+                1.75e-8 * (U1^0.35) / (0.180 + U1)
+            else
+                johnson_ion_noexp(io.n_eff, T1; Z = io.Z, In = io.χ)
+            end
+            q_ne = _lift_t(S, q_ne1, Ts)
+            P[i, N + 1] += nes * _lift_t(S, q_ne1 * _exp_neg_safe(χ_i * inv_kT1), Ts)
+            P[N + 1, i] += nes * nes * q_ne * Φ_i
+        end
+    end
+    return Γ_1
+end
+
 """
     solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion, E_g, r_sc_g;
                    β_lya=one(T), nc=zero(T), α3=1.0, dmu_nonub=zero(T), caseB=false)
 
 Solve the hybrid Bates–Kingston–McWhirter (1962) collisional–radiative excited-state QSS
-system for `cr::CRAtom` with exact analytical IFT `ForwardDiff.Dual` support.
+system for `cr::CRAtom` with analytical IFT `ForwardDiff.Dual` support.
 Returns a NamedTuple with:
 - `n_lev::Vector{S}`: level populations `1..N` [cm⁻³]
 - `n_tail::S`: Rydberg tail population `n > nmax` [cm⁻³]
@@ -1527,116 +1644,25 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    # 3. Collisional excitation/de-excitation (exact detailed balance, zero exp(±y) overflow)
-    if pval(nes) > 0.0
-        inv_sT = one(S) / sqrt(Ts)
-        @inbounds for cl in cr.colls
-            w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
-            if cl.kind == UInt8(1)
-                Υ = zero(S)
-                for sc in cl.scups
-                    Υ += chianti_ups(sc, Ts)
-                end
-                q_dn = 8.629e-6 * Υ * cl.scale * inv_sT
-                q_up = q_dn * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT)
-                P[cl.u, cl.l] += nes * q_dn
-                P[cl.l, cl.u] += nes * q_up * w_ul
-            elseif cl.kind == UInt8(2)
-                q_ne = johnson_exc_noexp(cl.ni, cl.nj, Ts; Z = cl.Z)
-                q_dn = q_ne * cl.scale
-                q_up = q_dn * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT)
-                P[cl.u, cl.l] += nes * q_dn
-                P[cl.l, cl.u] += nes * q_up * w_ul
-            elseif cl.kind == UInt8(3)
-                q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts, nes, cl.A_life)
-                P[cl.l, cl.u] += nes * q_up * w_ul
-                P[cl.u, cl.l] += nes * (q_up / cl.g_ratio)
-            else
-                # van Regemorter (1962, ApJ 136, 906, ḡ = 0.2)
-                y = cl.ΔE * inv_kT
-                q_ne = (1.2521e-4 * inv_sT) * (CHI_H_ERG / cl.ΔE) * cl.scale * 0.2 * expE1(y)
-                q_dn = q_ne / cl.g_ratio
-                q_up = q_ne * _exp_neg_safe(y)
-                P[cl.u, cl.l] += nes * q_dn
-                P[cl.l, cl.u] += nes * q_up * w_ul
-            end
-        end
-    end
-
-    # 4. Level-by-level Saha prefactor Φ_i(T, nc) & bound–free radiative + collisional rates
-    lam_e3 = _lam_e3(Ts)
-    Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
     Φ = Vector{S}(undef, N)
     I_E_abs = zeros(S, N, ng)
     I_E_st  = zeros(S, N, ng)
     I_E_sp  = zeros(S, N, ng)
-    Γ_1     = zero(S)
-
-    @inbounds for i in 1:N
-        Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
-        Φ[i] = Φ_i
-        χ_i  = cr.χ[i]
-        # Radiative bound–free on threshold-clustered Float64 panels (1 exp() per node, exact Milne DB!)
-        R_i  = zero(S)
-        α_i  = zero(S)
-        if !(caseB && i == 1)
-            for pan in cr.bf_panels[i]
-                g = pan.g
-                rg = r_sc_g[g]
-                Elo = pan.E_lo_erg
-                E_anchor = max(Elo, χ_i)
-                # Shift factors (both arguments ≥ 0 => strictly in (0, 1], zero overflow!)
-                sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT)
-                sh_χ  = _exp_neg_safe((E_anchor - χ_i) * inv_kT)
-                sh_0  = _exp_neg_safe(E_anchor * inv_kT)
-                hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
-                r_p = zero(S); a_sp_p = zero(S); a_st_p = zero(S)
-                ie_a = zero(S); ie_sp = zero(S); ie_st = zero(S)
-                for q in eachindex(hνv)
-                    hν = hνv[q]
-                    du = (hν - E_anchor) * inv_kT
-                    pval(du) > 700.0 && continue
-                    e_u   = exp(-du)
-                    ex_lo = e_u * sh_lo
-                    ex_χ  = e_u * sh_χ
-                    ex_0  = e_u * sh_0
-                    # 1 / (1 - exp(-x)) using exact exp(-x) = ex_0 (for small x use -expm1(-x) for accuracy!)
-                    x = hν * inv_kT
-                    om = pval(x) > 35.0 ? one(S) : (pval(x) < 1e-2 ? -expm1(-x) : (one(S) - ex_0))
-                    Bp    = Bpv[q]
-                    fac_abs = Bp * ex_lo / om
-                    w4  = w4v[q]
-                    w4h = w4hv[q]
-                    r_p    += w4h * fac_abs
-                    a_sp_p += w4h * Bp * ex_χ
-                    a_st_p += w4h * fac_abs * ex_χ
-                    ie_a   += w4  * fac_abs
-                    ie_sp  += w4  * Bp * ex_χ
-                    ie_st  += w4  * fac_abs * ex_χ
-                end
-                R_i += rg * r_p
-                α_i += Φ_i * (a_sp_p + rg * a_st_p)
-                I_E_abs[i, g] += ie_a
-                I_E_sp[i, g]  += Φ_i * ie_sp
-                I_E_st[i, g]  += Φ_i * ie_st
+    t_act = false
+    if S <: ForwardDiff.Dual
+        for p in ForwardDiff.partials(Ts)
+            if p != 0.0
+                t_act = true; break
             end
         end
-        i == 1 && (Γ_1 = R_i)
-        P[i, N + 1] += R_i
-        P[N + 1, i] += nes * α_i
-
-        # Collisional ionization + exact 3-body recombination (analytic exp(±χ_i/kT) cancellation!)
-        if pval(nes) > 0.0
-            io = cr.ions[i]
-            q_ne = if io.kind == UInt8(1)
-                U = io.χ / kT
-                1.75e-8 * (U^0.35) / (0.180 + U)
-            else
-                johnson_ion_noexp(io.n_eff, Ts; Z = io.Z, In = io.χ)
-            end
-            P[i, N + 1] += nes * q_ne * _exp_neg_safe(χ_i / kT)
-            P[N + 1, i] += nes * nes * q_ne * Φ_i
-        end
+    end
+    Γ_1 = if t_act
+        _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
+                       ForwardDiff.Dual{Nothing}(pval(Ts), 1.0),
+                       Ts, nes, ncs, dm, α3, r_sc_g, caseB)
+    else
+        _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
+                       pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g, caseB)
     end
 
     # 5. Assemble & solve strictly diagonally dominant (N-1)×(N-1) excited-state M-matrix via exact IFT
