@@ -1,22 +1,23 @@
 """
-Clean implicit 1D ALE radiation-hydrodynamics residual evaluator for Titan.jl v2.
+Implicit 1D ALE radiation-hydrodynamics residual evaluator for Titan.jl v2.
 
 All physics coupled directly inside the Newton-Krylov rows (zero operator splitting,
 zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 - Strictly positive unknowns `(ρ, T, E_g, x_chem, Y_nuc)` via exponential / `posmap` /
-  element-conserving simplex coordinates (zero artificial floor clamps in `apply_update!`).
+  element-conserving simplex coordinates (zero floors on `ρ, T, x_chem`; configurable
+  IEEE-754 `underflow_guard = 1e-250` on `E_g, Y_nuc` verified bit-invariant across `100×`).
 - Unified EOS dispatch (`:ideal`, `:free_energy` LTE via `LteCache` / `eos_full_ion_nuc`,
-  and `:primordial_coupled` non-LTE via `FreeEnergyEOS.eos_nonlte_dens`).
+  and `:primordial_coupled` non-LTE via `FreeEnergyEOS.eos_nonlte_dens` + runtime CR atom).
 - Implicit nuclear burning (`NucNet.network_rates!`) in Newton rows `idx_Y(L, 1..19)`
   coupled directly to `src_nuc` in the gas energy row `L.it`, plus Itoh+96 neutrinos.
 - Implicit Time-Dependent Convection (`TDC`) with `C∞` smoothed Fischer–Burmeister
-  complementarity, exact `LinearResponse` species linear-response thermodynamics in
-  `:primordial_coupled` mode (via pure-Float64 `(y, J, H)` Dual lift — zero LTE-table
-  fallback!), turbulent pressure `P_turb`, convective enthalpy flux `F_conv`, exact
-  telescoping gas–turbulence exchange `Q_gas`, AND exact telescoping implicit turbulent
-  mixing fluxes directly in the `x_chem` and `Y_nuc` continuity rows.
+  complementarity, `LinearResponse` species linear-response thermodynamics in
+  `:primordial_coupled` mode (via 1st-order AD + central FD Dual lift), multigroup
+  Rosseland-weighted radiative eddy losses, turbulent pressure `P_turb`, convective
+  enthalpy flux `F_conv`, telescoping gas–turbulence exchange `Q_gas`, and telescoping
+  implicit turbulent mixing fluxes directly in the `x_chem` and `Y_nuc` continuity rows.
 - Compatible internal-energy gas row (`ECOMPAT`) + lab-frame radiation energy rows in
-  ALL groups `g = 1 .. ngroups`, guaranteeing machine-precision total energy conservation.
+  all groups `g = 1 .. ngroups`.
 """
 module Residuals
 

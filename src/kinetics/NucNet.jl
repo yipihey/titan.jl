@@ -1,19 +1,20 @@
 """
-Extended 19-isotope thermonuclear burning network (`approx19`-style + deuterium) for Titan.jl v2.
+19-isotope thermonuclear burning network (`p, d, ³He, ⁴He, ¹²C, ¹⁴N, ¹⁶O, ²⁰Ne, ²⁴Mg, ²⁸Si, ...`)
+for Titan.jl v2.
 
-Covers the full Pop III stellar lifecycle:
+Active published reaction channels (all Caughlan & Fowler 1988, ADNDT 40, 283, with
+LUNA/Imbriani et al. 2005 ¹⁴N(p,γ) calibration and AME2020 mass-excess Q-values):
 - Primordial deuterium burning & pp-chains (`p, d, ³He, ⁴He`)
 - Hot/cold CNO cycle (`¹²C, ¹⁴N, ¹⁶O`) with β-decay saturation caps
 - Helium burning (`3α ⇌ ¹²C`, `¹²C(α,γ)¹⁶O`)
 - Carbon, neon, and oxygen burning (`¹²C+¹²C`, `¹²C+¹⁶O`, `¹⁶O+¹⁶O`)
-- Full α-chain with exact detailed-balance `(γ,α)` photodisintegration through `⁵⁶Ni`
-  (`¹⁶O ⇌ ²⁰Ne ⇌ ²⁴Mg ⇌ ²⁸Si ⇌ ³²S ⇌ ³⁶Ar ⇌ ⁴⁰Ca ⇌ ⁴⁴Ti ⇌ ⁴⁸Cr ⇌ ⁵²Fe ⇌ ⁵⁶Ni`)
-- Alpha photodisintegration (`⁴He ⇌ 2p + 2n`) at extreme `T₉ ≳ 5`
-- Chugunov, DeWitt & Yakovlev (2007) multi-component plasma screening
+- Published CF88 α-chain with detailed-balance `(γ,α)` photodisintegration through `²⁸Si`
+  (`¹⁶O ⇌ ²⁰Ne ⇌ ²⁴Mg ⇌ ²⁸Si`); α-captures above `²⁸Si` (`³²S … ⁵⁶Ni`) are intentionally
+  omitted until tabulated REACLIB/NON-SMOKER rates are bundled (see `docs/MISSING_PHYSICS.md`).
+- Alpha photodisintegration (`⁴He ⇌ 2p + 2n`) at `T₉ ≳ 5`
+- Chugunov, DeWitt & Yakovlev (2007, PRD 76, 025028) multi-component plasma screening
 
-All rates are self-contained analytical Caughlan & Fowler (1988) / Timmes (1999) fits with
-exact AME2020 Q-values (zero external file or ENV dependencies), fully generic in
-`ForwardDiff.Dual` numbers for implicit RHD Jacobians.
+Fully generic in `ForwardDiff.Dual` numbers for coupled implicit RHD Jacobians.
 """
 module NucNet
 

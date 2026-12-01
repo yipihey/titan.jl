@@ -1000,7 +1000,7 @@ function eos_lte(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, 
 end
 
 # ==============================================================================
-# 8. Fast, Exact Non-LTE & Fully-Ionised EOS Directly from f_total
+# 8. Non-LTE & Fully-Ionised EOS Directly from f_total
 # ==============================================================================
 function _atom_ep(data::Vector{Tuple{Float64,Float64,Float64}}, T, nc, α3::Float64 = 1.0)
     kT = K_BOLTZ * T; v1 = data[1][3]

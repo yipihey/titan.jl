@@ -125,7 +125,7 @@ Thermally averaged relativistic free–free Gaunt factor `g_ff(Z, T, ν)` from v
 (2014, MNRAS 444, 420) merged tables (`data/gauntff/gauntff_merged_Z0{1,2}.dat`) via
 4-point Lagrange interpolation in `(log10 γ², log10 u)`.
 - Validity range: `log10(γ²) ∈ [-6, +10]`, `log10(u) ∈ [-16, +13]` (`T ~ 10 – 10¹⁰ K`).
-- AD-safe (`ForwardDiff.Dual` in `T`); exact at all grid nodes with zero artificial floor.
+- AD-safe (`ForwardDiff.Dual` in `T`); 4-point Lagrange interpolated from the van Hoof et al. (2014) table.
 """
 gaunt_ff(Z::Int, T, ν::Float64) = gaunt_ff_eval(gaunt_ff_table(Z), Z, T, ν)
 
@@ -349,8 +349,8 @@ H₂ Rayleigh scattering cross section (Victor & Dalgarno 1969; Tarafdar & Vardy
     return (87.79 + (1.323e6 + 2.245e10 * l2) * l2) * (l2 * l2) * 1.0e-18
 end
 
-# Exact 5-branch Kokubo (2024, MNRAS 529, 2131) Kramers–Heisenberg–Waller cross sections
-# Ported verbatim from validated Titan v1 `HScatter.jl` (bound n ≤ 1000 + 6000-pt continuum).
+# 5-branch Kokubo (2024, MNRAS 529, 2131) Kramers–Heisenberg–Waller cross sections
+# Ported from Titan v1 `HScatter.jl` (bound n ≤ 1000 + 6000-pt continuum).
 const KOKUBO_NMAX = 250
 const KOKUBO_NQ   = 1000
 const KOKUBO_EPS0 = 0.80

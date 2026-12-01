@@ -8,6 +8,7 @@ using Titan.FreeEnergyEOS
 using Titan.AtomicData
 using Titan.HighTOpacity
 using Titan.NucNet
+using Titan.Neutrinos
 using Titan.H2Levels
 using Titan.ModelAtom
 using Titan.PrimordialNet
@@ -343,5 +344,145 @@ using Titan.Trbdf2
             bsum = sum(NucNet.AA[i] * st_n.Y_nuc[i, k] for i in 1:NucNet.NS)
             @test isapprox(bsum, 1.0; rtol = 1e-10)
         end
+    end
+
+    # ==========================================================================
+    # 7. Independent Published Numerical Reference Values (≥ 3 T Points Each)
+    #    & Non-LTE Departure Tests (§7)
+    # ==========================================================================
+    @testset "7. Independent Published Numerical Reference Values (≥ 3 T Points Each) & Non-LTE Departures" begin
+        # 7a. Voronov (1997, ADNDT 65, 1) collisional ionization [cm³ s⁻¹] at 4 T points
+        for (T, refH, refHe1, refHe2) in (
+            (2.0e4, 3.002e-12, 1.957e-15, 1.958e-23),
+            (5.0e4, 5.727e-10, 1.818e-11, 4.467e-15),
+            (1.0e5, 3.964e-9,  4.801e-10, 3.139e-12),
+            (3.0e5, 1.766e-8,  5.873e-9,  3.111e-10),
+        )
+            @test isapprox(k_coll_ion_H(T),   refH;   rtol = 1e-2)
+            @test isapprox(k_coll_ion_He1(T), refHe1; rtol = 1e-2)
+            @test isapprox(k_coll_ion_He2(T), refHe2; rtol = 1e-2)
+        end
+
+        # 7b. Hui & Gnedin (1997) / Storey & Hummer (1995) Case-B recombination [cm³ s⁻¹] at 4 T points
+        for (T, refH, refHe1, refHe2) in (
+            (1.0e3, 1.499e-12, 1.471e-12, 7.679e-12),
+            (1.0e4, 2.592e-13, 2.616e-13, 1.545e-12),
+            (3.0e4, 9.893e-14, 1.148e-13, 6.572e-13),
+            (1.0e5, 3.056e-14, 4.652e-14, 2.338e-13),
+        )
+            @test isapprox(alpha_rad_H(T),   refH;   rtol = 2e-2)
+            @test isapprox(alpha_rad_He1(T), refHe1; rtol = 2e-2)
+            @test isapprox(alpha_rad_He2(T), refHe2; rtol = 2e-2)
+        end
+
+        # 7c. Runtime CR Atom optically thin H I Case-A recombination vs Verner & Ferland (1996) at 3 T points
+        #     Verner & Ferland (1996, ApJS 103, 467) H I Case-A: 4.192e-13 (1e4), 1.852e-13 (3e4), 6.925e-14 (1e5)
+        edges6 = collect(DEFAULT_MG6_EDGES_EV)
+        cr_H6, _, _ = get_cr_atoms(6, edges6)
+        for (T, vf96_ref) in ((1.0e4, 4.192e-13), (3.0e4, 1.852e-13), (1.0e5, 6.925e-14))
+            kT = K_BOLTZ * T; Btot = A_RAD * T^4
+            inv_n = [1.0 / (Btot * planck_frac_scaled(cr_H6.lo_ev[g] * EV_ERG / kT,
+                     isfinite(cr_H6.hi_ev[g]) ? cr_H6.hi_ev[g] * EV_ERG / kT : Inf)) for g in 1:6]
+            cr = solve_atom_qss(cr_H6, T, 1.0e2, 0.0, 1.0, zeros(6), zeros(6), inv_n; caseB = false)
+            α_A_cr = cr.α_CR_ne / 1.0e2
+            @test isapprox(α_A_cr, vf96_ref; rtol = 0.08)
+        end
+
+        # 7d. Primordial H₂/H⁻/H₂⁺ rates: AAZN97 k7, Kreckel+10, PSS83 k4 (5.5e-32 * 1000/T), GA08 k32 at 4 T points
+        for (T, ref_k7, ref_krek, ref_k4, ref_k32) in (
+            (100.0,  1.062e-16, 4.461e-9, 5.5e-32 * (1000.0 / 100.0),  6.9e-32 * 100.0^(-0.4)),
+            (300.0,  3.016e-16, 3.814e-9, 5.5e-32 * (1000.0 / 300.0),  6.9e-32 * 300.0^(-0.4)),
+            (1000.0, 8.467e-16, 2.557e-9, 5.5e-32 * (1000.0 / 1000.0), 6.9e-32 * 1000.0^(-0.4)),
+            (3000.0, 1.860e-15, 1.753e-9, 5.5e-32 * (1000.0 / 3000.0), 6.9e-32 * 3000.0^(-0.4)),
+        )
+            @test isapprox(k_hm_attach(T), ref_k7;   rtol = 1e-2)
+            @test isapprox(k_hm_assoc(T),  ref_krek; rtol = 1e-2)
+            @test isapprox(k4_pss(T),      ref_k4;   rtol = 1e-6)
+            @test isapprox(k32_ga08(T),    ref_k32;  rtol = 1e-6)
+        end
+        # AAZN97 k18 (H₂⁺ dissociative recombination) at 3 T points
+        for (T, ref_k18) in ((300.0, 1.0e-8), (1000.0, 1.32e-6 * 1000.0^(-0.76)), (3000.0, 1.32e-6 * 3000.0^(-0.76)))
+            @test isapprox(k_h2p_dr(T), ref_k18; rtol = 1e-6)
+        end
+
+        # 7e. Hollenbach & McKee (1979) LTE H₂ cooling + Glover & Abel (2008) Table 8 at 4 T points
+        for (T, ref_hm79) in (
+            (300.0,  9.9307e-24),
+            (1000.0, 2.7718e-21),
+            (3000.0, 1.5420e-19),
+            (6000.0, 6.0979e-19),
+        )
+            @test isapprox(hm79_h2_cool_lte(T), ref_hm79; rtol = 1e-3)
+        end
+        # GA08 Table 8 low-density H-H₂ cooling increases monotonically over 300..3000 K
+        LH_300  = ga08_h2_cool_low(300.0)[1]
+        LH_1000 = ga08_h2_cool_low(1000.0)[1]
+        LH_3000 = ga08_h2_cool_low(3000.0)[1]
+        @test 1e-27 < LH_300 < LH_1000 < LH_3000 < 1e-21
+        @test isapprox(log10(LH_1000), -24.311209; atol = 1e-6)
+
+        # 7f. Deuterium / HD chemistry: Savin+04 (hd_k50) & Gerlich82 (hd_k52, hd_k53) at 4 T points
+        for (T, ref50, ref52, ref53) in (
+            (100.0,  8.788e-10, 1.561e-9, 8.357e-12),
+            (300.0,  1.750e-9,  1.672e-9, 2.162e-10),
+            (1000.0, 3.096e-9,  1.722e-9, 6.752e-10),
+            (3000.0, 4.932e-9,  1.702e-9, 9.349e-10),
+        )
+            @test isapprox(hd_k50(T), ref50; rtol = 1e-2)
+            @test isapprox(hd_k52(T), ref52; rtol = 1e-2)
+            @test isapprox(hd_k53(T), ref53; rtol = 1e-2)
+        end
+
+        # 7g. Caughlan & Fowler (1988, ADNDT 40, 283) nuclear rates at 4 T9 points each
+        for (T9, ref3a) in ((0.1, 2.113e-24), (0.2, 9.598e-16), (0.3, 4.372e-13), (1.0, 3.416e-10))
+            @test isapprox(NucNet.rate_3a(T9), ref3a; rtol = 1e-2)
+        end
+        for (T9, ref_c12a) in ((0.2, 4.735e-15), (0.3, 2.475e-12), (1.0, 2.217e-6), (2.0, 1.089e-3))
+            @test isapprox(NucNet.rate_c12a(T9), ref_c12a; rtol = 1e-2)
+        end
+        for (T9, ref_o16) in ((1.5, 3.044e-16), (2.0, 7.813e-12), (3.0, 1.727e-6), (5.0, 3.334e-1))
+            @test isapprox(NucNet.rate_o16o16(T9), ref_o16; rtol = 1e-2)
+        end
+
+        # 7h. Itoh et al. (1996, ApJS 102, 411) thermal neutrino rates at 3 (ρ, T) points (Ye = 0.5)
+        for (ρ, T, ref_pair, ref_photo, ref_plas) in (
+            (1.0e4, 1.0e9, 8.883e13, 7.584e10, 1.234e5),
+            (1.0e6, 3.0e9, 4.990e19, 2.392e16, 1.654e12),
+            (1.0e8, 5.0e8, 2.674e-1, 2.081e9,  1.469e14),
+        )
+            @test isapprox(Neutrinos.q_pair(ρ, T, 0.5),   ref_pair;  rtol = 1e-2)
+            @test isapprox(Neutrinos.q_photo(ρ, T, 0.5),  ref_photo; rtol = 1e-2)
+            @test isapprox(Neutrinos.q_plasma(ρ, T, 0.5), ref_plas;  rtol = 1e-2)
+        end
+        # Omitted bremsstrahlung returns exact 0 (documented in docs/MISSING_PHYSICS.md)
+        @test Neutrinos.q_brem(1.0e6, 1.0e9, 0.5, 3.0) == 0.0
+
+        # 7i. John (1988) H⁻ bound–free & free–free at 3 wavelengths each
+        for (λ_um, ref_bf) in ((0.50, 2.925e-17), (0.85, 3.994e-17), (1.40, 1.488e-17))
+            @test isapprox(sigma_hm_bf(C_LIGHT / (λ_um * 1.0e-4)), ref_bf; rtol = 1e-2)
+        end
+        for (λ_um, ref_ff) in ((1.0, 6.840e-27), (2.0, 2.591e-26), (5.0, 1.576e-25))
+            @test isapprox(k_hm_ff(C_LIGHT / (λ_um * 1.0e-4), 5040.0), ref_ff; rtol = 1e-2)
+        end
+
+        # 7j. Non-LTE Departure Tests: thin recombination/cooling (E_g = 0) vs strong photoionization (E_g = 100 E_eq)
+        pt = DEFAULT_PHOTO_MG6
+        T_nlte = 1.5e4
+        ρ_nlte = 1.0e-18
+        b6 = zeros(6); planck_group_fracs!(b6, T_nlte, 6, edges6)
+        E_eq = A_RAD * T_nlte^4 .* b6
+
+        # (i) Optically thin (E_g = 0) ionized plasma: net radiative cooling > 0 & net recombination (dx_Hp < 0)
+        rhs_thin = primordial_rhs(ρ_nlte, T_nlte, 0.9, 1e-12, 0.5, 1e-4, zeros(6), b6, pt; X = 0.75, Y = 0.25)
+        @test rhs_thin.dx_Hp < 0.0
+        @test sum(rhs_thin.cr_trip.H.Λ_bb_g) > 0.0
+        @test rhs_thin.Γ_h1 == 0.0 && rhs_thin.Γ_he1 == 0.0 && rhs_thin.Γ_he2 == 0.0
+
+        # (ii) Strongly irradiated (E_g = 100 E_eq) mostly-neutral gas: strong photoionization (dx_Hp > 0)
+        #      and strong Lyman/bound–free radiation absorption (CR net line cooling < 0, i.e. heating!)
+        rhs_irr = primordial_rhs(ρ_nlte, T_nlte, 0.01, 1e-12, 0.01, 1e-6, 100.0 .* E_eq, b6, pt; X = 0.75, Y = 0.25)
+        @test rhs_irr.dx_Hp > 0.0
+        @test rhs_irr.Γ_h1 > 0.0 && rhs_irr.Γ_he1 > 0.0
+        @test sum(rhs_irr.cr_trip.H.Λ_bb_g) < 0.0
     end
 end

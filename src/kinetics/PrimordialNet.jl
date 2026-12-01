@@ -1,19 +1,19 @@
 """
-First-class coupled non-LTE primordial chemical network (`H⁺, H₂, He⁺, He²⁺` + optional
-`D⁺, HD`) with validated Titan v1 literature rates, exact `FreeEnergyEOS` detailed balance,
-and algebraic steady-state elimination of fast trace intermediates (`H⁻, H₂⁺, Li⁺`).
+Coupled non-LTE primordial chemical network (`H⁺, H₂, He⁺, He²⁺` + optional `D⁺, HD`)
+with published literature rates, `FreeEnergyEOS` detailed balance, runtime multilevel CR
+atomic ionization/recombination (`ModelAtom.solve_cr_triplet`), and algebraic steady-state
+elimination of fast trace intermediates (`H⁻, H₂⁺, Li⁺`).
 
-Audited physical sources and validity ranges:
-- Collisional ionization `H I, He I, He II, Li I`: Voronov (1997, ADNDT 65, 1, `10³–10⁸ K`,
-  verified against Verner `cfit.dat` & Cloudy `coll_ion.dat`) with exact analytical `exp(±χ/kT)`
-  cancellation for 3-body recombination (plus exported AAZN97 k1 / Janev et al. 1987).
-- Radiative recombination (excited states, Case B): Hui & Gnedin (1997, MNRAS 292, 27) /
-  Ferland et al. (1992) (`1–10⁹ K` for H⁺ & He²⁺; `100–10⁹ K` for He⁺ `1.26e-14 λ^0.75`);
-  ground-state `α_1` computed by exact Milne relation from the same composite quadrature
-  cross sections as `Γ_1` (Stobbe/Verner) with zero double subtraction.
+Physical sources and validity ranges:
+- Atomic H I, He I, He II ionization/recombination & line cooling: unified runtime
+  multilevel collisional–radiative QSS solver (`ModelAtom.solve_cr_triplet`, Bates–Kingston–
+  McWhirter 1962) with CHIANTI v10.1 / Johnson (1972) / Pengelly–Seaton (1964) collisions,
+  Stobbe/Verner bound–free cross sections, and `FreeEnergyEOS` Potekhin unbounding.
+- Reference collisional ionization (`k_coll_ion_*`): Voronov (1997, ADNDT 65, 1, `10³–10⁸ K`)
+  plus AAZN97 `k1_aazn` (Janev et al. 1987); reference Case-B recombination (`alpha_rad_*`):
+  Hui & Gnedin (1997, MNRAS 292, 27) / Ferland et al. (1992).
 - H⁻ channel:
-  - `H + e⁻ → H⁻ + γ`: Abel et al. (1997, New Astron. 2, 181, k7; Wishart 1979, `10–10⁵ K`).
-  - `H⁻ + γ → H + e⁻`: John (1988, A&A 193, 189) exact Milne pair.
+  - `H(1s) + γ ⇌ H⁻ + e⁻`: John (1988, A&A 193, 189) Milne pair (with AAZN97 k7 fallback when `E_g = 0`).
   - `H⁻ + H → H₂ + e⁻`: Kreckel et al. (2010, Science 329, 69, `1–10⁵ K`).
   - `H⁻ + H⁺ → 2 H`: Croft, Dickinson & Gadea (1999) / GA08 k5 (`10–10⁵ K`).
   - `H⁻ + e⁻ → H + 2 e⁻`: Abel et al. (1997, k14; Janev et al. 1987, `10³–10⁸ K`).
@@ -22,13 +22,13 @@ Audited physical sources and validity ranges:
   - `H + H⁺ → H₂⁺ + γ`: Stancil, Babb & Dalgarno (1993) / GA08 k3 (`1–32000 K`).
   - `H₂⁺ + H → H₂ + H⁺`: Karpas et al. (1979) / AAZN97 k10 (`6.4e-10`).
   - `H₂⁺ + e⁻ → 2 H`: Schneider et al. (1994) / AAZN97 k18 (`10–10⁵ K`).
-- Three-body H₂ formation ⇌ collisional dissociation (zero double counting, exact DB):
+- Three-body H₂ formation ⇌ collisional dissociation (detailed-balance paired, no double counting):
   - `3 H → H₂ + H`: Palla, Salpeter & Stahler (1983, ApJ 271, 632, k4 = `5.5e-29 / T`).
   - `2 H + H₂ → 2 H₂`: PSS83 k6 = `k4 / 8`.
   - `2 H + He → H₂ + He`: Walkauskas & Kaufman (1975) / GA08 k32 (`6.9e-32 T^-0.4`).
   - `H₂ + e⁻ → 2 H + e⁻`: Trevisan & Tennyson (2002a) / GA08 k8.
-- Lyman–Werner H₂ photodissociation: Wolcott-Green, Haiman & Bryan (2011, MNRAS 418, 838)
-  self-shielding + exact log-space DB reverse.
+- Lyman–Werner H₂ photodissociation: local LW-group `E_g` (self-shielding applied once in
+  the LW opacity via Wolcott-Green, Haiman & Bryan 2011, MNRAS 418, 838) + log-space DB reverse.
 - Deuterium / HD network & cooling: Savin (2002) `k50–k51`, Gerlich (1982) / Galli & Palla
   (2002) `k52–k53`, Clark et al. (2011) `k54–k55`, Kreckel et al. (2010) `k56`, Coppola et al.
   (2011) `hd_lte` (`10–30000 K`), Wrathmall, Gusdorf & Flower (2007) `hd_low` (`10–6000 K`).
@@ -1017,9 +1017,9 @@ end
 """
     hd_cooling(T, nH, nH2, nHD, E_ir, b_ir) -> Λ_HD [erg cm⁻³ s⁻¹]
 
-Validated v1 HD ro-vibrational cooling rate (Coppola et al. 2011 `hd_lte` + Wrathmall,
-Gusdorf & Flower 2007 `hd_low` for HD–H collisions) with exact LTE radiation balance
-`(1 - E_ir / (a_rad T⁴ b_ir))` (zero artificial floors or rational damping).
+HD ro-vibrational cooling rate (Coppola et al. 2011 `hd_lte` + Wrathmall,
+Gusdorf & Flower 2007 `hd_low` for HD–H collisions) with LTE radiation balance
+`(1 - E_ir / (a_rad T⁴ b_ir))`.
 - Validity range: `10 K ≤ T ≤ 3×10⁴ K`.
 """
 function hd_cooling(T, nH, nH2, nHD, E_ir, b_ir)
