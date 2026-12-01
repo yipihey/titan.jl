@@ -23,13 +23,14 @@ module MultigroupOpacity
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
 using ..FermiDirac: pval
-using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar
+using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar, lnZ_atom
 using ..HighTOpacity: thermal_factor, degen_factor, kappa_cond_comp, FF_B, FF_P
 using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma_hyd_bf,
                     sigma_he1_bf, gaunt_ff, gaunt_ff_table, gaunt_ff_eval,
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
                     KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
-using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T
+using ..ModelAtom: solve_cr_triplet
+using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants
 using ..MultigroupRad: planck_tail, planck_frac_scaled
 
 const _INV_PI4_15 = 15.0 / (π^4)
@@ -286,83 +287,41 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     αH3    = par.α_ub_H^3
     αHe3   = par.α_ub_He^3
 
-    has_cr = cr_trip !== nothing
-    fH   = Vector{T}(undef, _NLEV_BF)
-    fHe2 = Vector{T}(undef, _NLEV_BF)
-    nH_sh   = Vector{T}(undef, _NLEV_BF)
-    nHe2_sh = Vector{T}(undef, _NLEV_BF)
-    if has_cr
-        # Exact solved multilevel CR shell densities [cm⁻³] (summed over l sublevels!)
-        fill!(nH_sh,   zero(T))
-        fill!(nHe2_sh, zero(T))
-        mH, mHe1, mHe2 = cr_trip.models
-        @inbounds for i in 1:mH.N
-            sn = mH.shell_n[i]
-            sn <= _NLEV_BF && (nH_sh[sn] += cr_trip.H.n_lev[i])
-        end
-        @inbounds for i in 1:mHe2.N
-            sn = mHe2.shell_n[i]
-            sn <= _NLEV_BF && (nHe2_sh[sn] += cr_trip.He2.n_lev[i])
-        end
-        nHe1_1_cr = cr_trip.He1.n_lev[1]
-        nHe1_2_cr = zero(T)
-        @inbounds for i in 2:mHe1.N
-            mHe1.shell_n[i] == 2 && (nHe1_2_cr += cr_trip.He1.n_lev[i])
-        end
-        inv_nH   = pval(nH)   > 0.0 ? one(T) / nH   : zero(T)
-        inv_nHep = pval(nHep) > 0.0 ? one(T) / nHep : zero(T)
-        @inbounds for n in 1:_NLEV_BF
-            fH[n]   = nH_sh[n] * inv_nH
-            fHe2[n] = nHe2_sh[n] * inv_nHep
-        end
-        fHe1_1 = pval(nHe) > 0.0 ? (nHe1_1_cr / nHe) : one(T)
-        fHe1_2 = pval(nHe) > 0.0 ? (nHe1_2_cr / nHe) : zero(T)
+    # Unified multilevel CR atom populations (compute if caller did not pass pre-solved cr_trip)
+    cr = if cr_trip !== nothing
+        cr_trip
     else
-        ZH_s = zero(T)
-        @inbounds for n in 1:_NLEV_BF
-            En, gn, vn = HI_DATA[n]
-            arg = -En / kT - nc * αH3 * (vn - HI_DATA[1][3])
-            val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
-            fH[n] = val
-            ZH_s += val
-        end
-        inv_ZH = one(T) / ZH_s
-        @inbounds for n in 1:_NLEV_BF
-            fH[n] *= inv_ZH
-            nH_sh[n] = nH * fH[n]
-        end
-
-        ZHe2_s = zero(T)
-        @inbounds for n in 1:_NLEV_BF
-            En, gn, vn = HEII_DATA[n]
-            arg = -En / kT - nc * αHe3 * (vn - HEII_DATA[1][3])
-            val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
-            fHe2[n] = val
-            ZHe2_s += val
-        end
-        inv_ZHe2 = one(T) / ZHe2_s
-        @inbounds for n in 1:_NLEV_BF
-            fHe2[n] *= inv_ZHe2
-            nHe2_sh[n] = nHep * fHe2[n]
-        end
-
-        r_he1_2 = zero(T)
-        for idx in 2:min(5, length(HEI_DATA))
-            En, gn, vn = HEI_DATA[idx]
-            arg = -En / kT - nc * αHe3 * (vn - HEI_DATA[1][3])
-            pval(arg) > -700.0 && (r_he1_2 += gn * exp(arg))
-        end
-        fHe1_1 = one(T) / (one(T) + r_he1_2)
-        fHe1_2 = r_he1_2 * fHe1_1
-        nHe1_1_cr = nHe * fHe1_1
-        nHe1_2_cr = nHe * fHe1_2
+        eqk = equilibrium_constants(Tgas, nH2, nH, nHp, nHe, nHep, nHepp, ne; par)
+        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+        dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, αH3)  - eqk.lnZH_id
+        dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, αHe3) - eqk.lnZHe_id
+        dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, αHe3) - eqk.lnZHep_id
+        dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+        dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * αHe3 * HEII_DATA[1][3]
+        solve_cr_triplet(Tgas, ne, nH, nHp, nHe, nHep, nHepp,
+                         E_g, ng, pt.edges_ev;
+                         nc = nc, α3_H = αH3, α3_He = αHe3,
+                         dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+    end
+    nH_sh   = zeros(T, _NLEV_BF)
+    nHe2_sh = zeros(T, _NLEV_BF)
+    mH, mHe1, mHe2 = cr.models
+    @inbounds for i in 1:mH.N
+        sn = mH.shell_n[i]
+        sn <= _NLEV_BF && (nH_sh[sn] += cr.H.n_lev[i])
+    end
+    @inbounds for i in 1:mHe2.N
+        sn = mHe2.shell_n[i]
+        sn <= _NLEV_BF && (nHe2_sh[sn] += cr.He2.n_lev[i])
+    end
+    nHe1_1_cr = cr.He1.n_lev[1]
+    nHe1_2_cr = zero(T)
+    @inbounds for i in 2:mHe1.N
+        mHe1.shell_n[i] == 2 && (nHe1_2_cr += cr.He1.n_lev[i])
     end
 
-    # Exact Milne recombination prefactors (exponentially cancelled with _b_group_scaled_chi!)
-    has_noexp = (K_H_noexp !== nothing) && (K_He1_noexp !== nothing) && (K_He2_noexp !== nothing)
-    cH_rec    = has_noexp ? (nHp   * ne_pos / K_H_noexp)   : (pval(K_H)   > 1e-200 ? (nHp   * ne_pos / K_H)   : zero(T))
-    cHe1_rec  = has_noexp ? (nHep  * ne_pos / K_He1_noexp) : (pval(K_He1) > 1e-200 ? (nHep  * ne_pos / K_He1) : zero(T))
-    cHe2_rec  = has_noexp ? (nHepp * ne_pos / K_He2_noexp) : (pval(K_He2) > 1e-200 ? (nHepp * ne_pos / K_He2) : zero(T))
+    # H⁻ Milne radiative attachment prefactor (exponentially cancelled with _b_group_scaled_chi)
     K_Hm1_val = K_Hm1_noexp !== nothing ? K_Hm1_noexp : (4.0 * (2.0 * π * M_E * kT / (H_PLANCK * H_PLANCK))^1.5)
     cHm_rec   = (nH_sh[1] * ne_pos) / K_Hm1_val
 
@@ -387,7 +346,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         E_lo_erg = pt.lo_ev[g] * EV_ERG
 
         wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T)
-        sH1_sum = zero(T); sHe1_sum = zero(T); sHe2_sum = zero(T)
         sHm_sum = zero(T); em_hm_sum = zero(T)
         wE_sum  = zero(T); aE_sum  = zero(T); aSc_sum = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
@@ -431,7 +389,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             α_ff = (FF_KRAMERS * ne_pos / sqrtT) * inv_ν3 * stim * f_ff_deg *
                    (n_z1 * gff1 + 4.0 * nHepp * gff2)
 
-            # 4. Excited-state bound–free (H I n=2..16, He I n=2, He II n=2..16)
+            # 4. Excited-state bound–free (for harmonic Rosseland extinction; Planck/energy bf comes from unified CR)
             σH_exc   = zero(T)
             σHe2_exc = zero(T)
             for n in 2:_NLEV_BF
@@ -461,10 +419,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
             α_dis_st = α_dis * stim
 
-            # 5. Ground-state bound–free cross sections (absorption vs exact Milne recombination)
-            s_h1  = fH[1]   * ot.σ_h_bf[1, q]   * stim
-            s_he1 = fHe1_1  * ot.σ_he1_1[q]     * stim
-            s_he2 = fHe2[1] * ot.σ_he2_bf[1, q] * stim
+            # 5. Ground-state bound–free extinction (for harmonic Rosseland mean; exact CR bf added below)
             α_bf1_abs = nH_sh[1] * ot.σ_h_bf[1, q] * stim +
                         nHe1_1_cr * ot.σ_he1_1[q] * stim +
                         nHe2_sh[1] * ot.σ_he2_bf[1, q] * stim
@@ -473,10 +428,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             # PrimordialNet's photodissociation rate (not duplicated into continuum opacity).
             # H⁻ bound–free absorption (α_hm_bf) is non-LTE and emits via exact Milne radiative
             # attachment (cHm_rec * ...), NEVER via thermal LTE nHm * 4π B_ν(T)!
+            # All H I, He I, He II bound–free absorption/stimulated/recombination come from the unified CR atom.
             α_cont_th  = α_cia + α_hm_ff + α_ff + α_dis_st
             α_cont_abs = α_cont_th + α_hm_bf
-            α_th    = has_cr ? α_cont_th  : (α_cont_th  + α_bf_exc)
-            α_abs_P = has_cr ? α_cont_abs : (α_cont_abs + α_bf_exc + α_bf1_abs)
+            α_th    = α_cont_th
+            α_abs_P = α_cont_abs
             α_abs_R = α_cont_abs + α_bf_exc + α_bf1_abs
 
             # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh [+ H(1s) if non-LW])
@@ -497,9 +453,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             wP_sum   += wP
             aTh_sum  += wP * α_th
             aP_sum   += wP * α_abs_P
-            sH1_sum  += wP * s_h1
-            sHe1_sum += wP * s_he1
-            sHe2_sum += wP * s_he2
             sHm_sum  += wP * s_hm_st
             wE_sum   += wE
             aE_sum   += wE * α_abs_P
@@ -539,38 +492,17 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         # Fold Cassisi (2007) electron conduction directly into χ_R[g] (zero gate!)
         χR_g = one(T) / (one(T) / χR_rad + inv_κ_cond)
 
-        # Exact Milne recombination emissivity (H⁻ radiative attachment + CR/Milne H I, He I, He II!)
+        # Exact Milne recombination emissivity (H⁻ radiative attachment + unified CR H I, He I, He II!)
         em_hm_g = if E_lo_erg >= 0.99 * CHI_HM_ERG
             cHm_rec * (sHm_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_HM_ERG) * Btot4pi * inv_rho
         else
             (cHm_rec * em_hm_sum) * inv_rho
         end
-        em_g = κTh_g * b_g[g] * Btot4pi + em_hm_g
-        if has_cr
-            κ_bf_cr = (cr_trip.H.α_bf_net_g[g] + cr_trip.He1.α_bf_net_g[g] + cr_trip.He2.α_bf_net_g[g]) * inv_rho
-            em_bf_cr = (cr_trip.H.α_E_sp_g[g] + cr_trip.He1.α_E_sp_g[g] + cr_trip.He2.α_E_sp_g[g]) * inv_rho
-            κP_g += κ_bf_cr
-            κE_g += κ_bf_cr
-            em_g += em_bf_cr
-        elseif has_noexp
-            if g > 1 && E_lo_erg >= 0.99 * CHI_H_ERG
-                em_g += cH_rec * (sH1_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_H_ERG) * Btot4pi * inv_rho
-            elseif pval(sH1_sum) > 0.0 && pval(K_H) > 1e-200
-                em_g += (nHp * ne_pos / K_H) * (sH1_sum * inv_wP) * b_g[g] * Btot4pi * inv_rho
-            end
-            if g > 1 && E_lo_erg >= 0.99 * CHI_HE1_ERG
-                em_g += cHe1_rec * (sHe1_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_HE1_ERG) * Btot4pi * inv_rho
-            elseif pval(sHe1_sum) > 0.0 && pval(K_He1) > 1e-200
-                em_g += (nHep * ne_pos / K_He1) * (sHe1_sum * inv_wP) * b_g[g] * Btot4pi * inv_rho
-            end
-            if g > 1 && E_lo_erg >= 0.99 * CHI_HE2_ERG
-                em_g += cHe2_rec * (sHe2_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_HE2_ERG) * Btot4pi * inv_rho
-            elseif pval(sHe2_sum) > 0.0 && pval(K_He2) > 1e-200
-                em_g += (nHepp * ne_pos / K_He2) * (sHe2_sum * inv_wP) * b_g[g] * Btot4pi * inv_rho
-            end
-        else
-            em_g += (cH_rec * sH1_sum + cHe1_rec * sHe1_sum + cHe2_rec * sHe2_sum) * inv_wP * b_g[g] * Btot4pi * inv_rho
-        end
+        κ_bf_cr  = (cr.H.α_bf_net_g[g] + cr.He1.α_bf_net_g[g] + cr.He2.α_bf_net_g[g]) * inv_rho
+        em_bf_cr = (cr.H.α_E_sp_g[g]   + cr.He1.α_E_sp_g[g]   + cr.He2.α_E_sp_g[g])   * inv_rho
+        κP_g += κ_bf_cr
+        κE_g += κ_bf_cr
+        em_g  = κTh_g * b_g[g] * Btot4pi + em_hm_g + em_bf_cr
 
         chi_R[g] = χR_g
         kap_P[g] = κP_g

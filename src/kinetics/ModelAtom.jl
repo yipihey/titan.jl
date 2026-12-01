@@ -21,9 +21,11 @@ Audited physical sources and validity ranges:
 - Pressure ionization / unbounding: `FreeEnergyEOS` Potekhin (1996) volumes `v_ub`,
   entering bound–bound and bound–free transitions via `exp(-nc * (v_u - v_l))` so LTE
   populations match `FreeEnergyEOS` to machine precision with zero underflow.
-- Runtime cooling `atomic_line_cooling`: exact 2-level balance for H I Lyα (10.20 eV,
-  `g_opt`), He I `1¹S → 2¹P` (21.22 eV, `g_hi`), and He II Lyα (40.81 eV, `g_he1`) with
-  exact linear LTE thermalization `(1 - E_g / E_eq,g)` (zero rational distortion).
+- Single runtime collisional–radiative solver (`CRAtom`, `solve_atom_qss`, `solve_cr_triplet`)
+  used uniformly for both multigroup (`ng ≥ 1`) and zero-group (`ng == 0`) runs, including
+  derived single-flight escape probabilities for all resonance/Lyman lines (`1s → np`,
+  `1¹S → n¹P`) and radiative recombination cascade feed from Rydberg shells `n > nmax`
+  (`nmax + 1 .. 500`) with exact Milne LTE detailed balance.
 """
 module ModelAtom
 
@@ -35,6 +37,7 @@ using ..FermiDirac: pval
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
+using ..LyaPressure: lya_escape_prob
 
 const ACOEF    = 8.0 * π^2 * E_CHARGE^2 / (M_E * C_LIGHT^3) # 7.422e-22 [s⁻¹ Hz⁻²]
 const BCOEF    = π * E_CHARGE^2 / (M_E * C_LIGHT)           # 0.02654 [cm² Hz]
@@ -690,329 +693,10 @@ function build_he1(; nmax::Int = 40, stem::String = joinpath(_CHIANTI_DIR, "he_1
     return AtomModel("He I", 0, levels, 2.0, f, A, A2, σ, qexc_he1, qion_he1, :chianti)
 end
 
-const ATOM_HI   = build_hydrogenic(1; nmax = 5, coll = :chianti)
-const ATOM_HEI  = build_he1(; nmax = 5)
-const ATOM_HEII = build_hydrogenic(2; nmax = 5, coll = :chianti)
-
 # ==============================================================================
-# 4. Exact Milne Bound–Free Rates & Statistical Equilibrium Solvers
-# ==============================================================================
-"""
-Exact Milne bound–free photoionization (`R` [s⁻¹]), recombination (`α` [cm³ s⁻¹]),
-and energy rates (`ΓE` [erg s⁻¹], `αE` [erg cm³ s⁻¹]) on a shared log-ν grid with
-`FreeEnergyEOS` Potekhin unbounding `exp(-nc * v_ub + dmu_ex_kT)`.
-"""
-function bf_rates_and_energy(a::AtomModel, i::Int, T::Float64, Jfn;
-                             nc::Float64 = 0.0, dmu_ex_kT::Float64 = 0.0, nν::Int = 300)
-    lv    = a.levels[i]
-    kT    = K_BOLTZ * T
-    ν0    = lv.χ / H_PLANCK
-    L     = log(max(50.0, 1.0 + 80.0 * kT / lv.χ))
-    dl    = L / nν
-    ln_wi = -nc * lv.v_ub + dmu_ex_kT
-    pre   = (lv.g / (2.0 * a.gplus)) * _lam_e3(T)
-    σ_fn  = a.σ[i]
-    R = 0.0; α = 0.0; ΓE = 0.0; αE = 0.0
-    for k in 1:nν
-        ν  = ν0 * exp((k - 0.5) * dl)
-        dν = ν * dl
-        σ  = σ_fn(ν)
-        σ == 0.0 && continue
-        Jv = Jfn === nothing ? 0.0 : Jfn(ν)
-        hν = H_PLANCK * ν
-        s4π = 4.0 * π * σ * dν
-        R  += s4π * Jv / hν
-        ΓE += s4π * Jv
-        ex = -(hν - lv.χ) / kT + ln_wi
-        if ex > -700.0
-            rad_fac = (2.0 * H_PLANCK * ν^3 / (C_LIGHT * C_LIGHT) + Jv) * exp(ex)
-            α  += s4π * rad_fac / hν
-            αE += s4π * rad_fac
-        end
-    end
-    return (R = R, α = pre * α, ΓE = ΓE, αE = pre * αE)
-end
-
-function _build_rate_matrix(a::AtomModel, T::Float64, ne::Float64;
-                            J = nothing, β = (l, u) -> 1.0,
-                            nc::Float64 = 0.0, dmu_ex_kT::Float64 = 0.0, nν::Int = 300)
-    N  = nlev(a)
-    kT = K_BOLTZ * T
-    P  = zeros(Float64, N + 1, N + 1)
-
-    for l in 1:(N - 1), u in (l + 1):N
-        ΔE = a.levels[u].E - a.levels[l].E
-        ln_wl_wu = nc * (a.levels[u].v_ub - a.levels[l].v_ub)
-        Aul = a.A[u, l]
-        if Aul > 0.0
-            b   = β(l, u)
-            ν   = ΔE / H_PLANCK
-            Jc  = J === nothing ? 0.0 : J(ν)
-            Bul = Aul * (C_LIGHT * C_LIGHT) / (2.0 * H_PLANCK * ν^3)
-            Blu = Bul * (a.levels[u].g / a.levels[l].g) * exp(-ln_wl_wu)
-            P[u, l] += b * (Aul + Bul * Jc)
-            P[l, u] += b * Blu * Jc
-        end
-        qu = a.coll === :lres ? a.qexc(l, u, T, ne) : a.qexc(l, u, T)
-        if qu > 0.0
-            P[l, u] += ne * qu * exp(-ln_wl_wu)
-            ex = ΔE / kT
-            ex < 700.0 && (P[u, l] += ne * qu * (a.levels[l].g / a.levels[u].g) * exp(ex))
-        end
-    end
-
-    for (u, l, A2) in a.A2
-        ΔE = a.levels[u].E - a.levels[l].E
-        ln_wl_wu = nc * (a.levels[u].v_ub - a.levels[l].v_ub)
-        P[u, l] += A2
-        if J !== nothing
-            ν_mid = 0.5 * ΔE / H_PLANCK
-            xmid  = H_PLANCK * ν_mid / kT
-            if xmid < 700.0
-                Jm = J(ν_mid)
-                Bm = (2.0 * H_PLANCK * ν_mid^3 / (C_LIGHT * C_LIGHT)) / expm1(xmid)
-                if Bm > 0.0
-                    jrat = Jm / Bm
-                    ex   = -ΔE / kT - ln_wl_wu
-                    ex > -700.0 && (P[l, u] += A2 * (a.levels[u].g / a.levels[l].g) * exp(ex) * (jrat * jrat))
-                end
-            end
-        end
-    end
-
-    bf_list = Vector{NamedTuple{(:R, :α, :ΓE, :αE),NTuple{4,Float64}}}(undef, N)
-    for i in 1:N
-        bf = bf_rates_and_energy(a, i, T, J; nc, dmu_ex_kT, nν)
-        bf_list[i] = bf
-        P[i, N + 1] += bf.R
-        P[N + 1, i] += ne * bf.α
-        qi = a.qion(i, T)
-        if qi > 0.0
-            ln_wi = -nc * a.levels[i].v_ub + dmu_ex_kT
-            ex    = a.levels[i].χ / kT + ln_wi
-            P[i, N + 1] += ne * qi
-            if ex < 700.0
-                Φ_i = (a.levels[i].g / (2.0 * a.gplus)) * _lam_e3(T) * exp(ex)
-                P[N + 1, i] += ne * ne * qi * Φ_i
-            end
-        end
-    end
-    return P, bf_list
-end
-
-"""
-    solve_atom(a, T, ne, n_tot; J=nothing, β=(l,u)->1.0, nc=0.0, dmu_ex_kT=0.0, nν=300)
-
-Solve statistical equilibrium for `AtomModel` `a` with exact detailed balance and
-`FreeEnergyEOS` Potekhin unbounding (`exp(ln_w_u - ln_w_l)`).
-Returns `(n_lev, n_plus, Λ_net, Λ_lines, Λ_bf, Λ_2ph)`.
-"""
-function solve_atom(a::AtomModel, T::Float64, ne::Float64, n_tot::Float64;
-                    J = nothing, β = (l, u) -> 1.0,
-                    nc::Float64 = 0.0, dmu_ex_kT::Float64 = 0.0, nν::Int = 300)
-    N  = nlev(a)
-    kT = K_BOLTZ * T
-    P, bf_list = _build_rate_matrix(a, T, ne; J, β, nc, dmu_ex_kT, nν)
-
-    M = zeros(Float64, N + 1, N + 1)
-    @inbounds for i in 1:(N + 1)
-        s_out = 0.0
-        for j in 1:(N + 1)
-            i == j && continue
-            s_out += P[i, j]
-            M[i, j] = P[j, i]
-        end
-        M[i, i] = -s_out
-    end
-    M[N + 1, :] .= 1.0
-    rhs = zeros(Float64, N + 1)
-    rhs[N + 1] = n_tot
-    sol = M \ rhs
-    n_lev  = max.(sol[1:N], 0.0)
-    n_plus = max(sol[N + 1], 0.0)
-
-    Λ_lines = 0.0
-    for l in 1:(N - 1), u in (l + 1):N
-        Aul = a.A[u, l]
-        Aul > 0.0 || continue
-        ΔE = a.levels[u].E - a.levels[l].E
-        ln_wl_wu = nc * (a.levels[u].v_ub - a.levels[l].v_ub)
-        b   = β(l, u)
-        ν   = ΔE / H_PLANCK
-        Jc  = J === nothing ? 0.0 : J(ν)
-        Bul = Aul * (C_LIGHT * C_LIGHT) / (2.0 * H_PLANCK * ν^3)
-        Blu = Bul * (a.levels[u].g / a.levels[l].g) * exp(-ln_wl_wu)
-        Λ_lines += ΔE * b * (n_lev[u] * (Aul + Bul * Jc) - n_lev[l] * Blu * Jc)
-    end
-    Λ_bf = 0.0
-    for i in 1:N
-        bf = bf_list[i]
-        Λ_bf += ne * n_plus * bf.αE - n_lev[i] * bf.ΓE
-    end
-    Λ_2ph = 0.0
-    for (u, l, A2) in a.A2
-        ΔE = a.levels[u].E - a.levels[l].E
-        ln_wl_wu = nc * (a.levels[u].v_ub - a.levels[l].v_ub)
-        jterm = 0.0
-        if J !== nothing
-            ν_mid = 0.5 * ΔE / H_PLANCK
-            xmid  = H_PLANCK * ν_mid / kT
-            if xmid < 700.0
-                Jm = J(ν_mid)
-                Bm = (2.0 * H_PLANCK * ν_mid^3 / (C_LIGHT * C_LIGHT)) / expm1(xmid)
-                if Bm > 0.0
-                    jrat = Jm / Bm
-                    ex   = -ΔE / kT - ln_wl_wu
-                    ex > -700.0 && (jterm = (a.levels[u].g / a.levels[l].g) * exp(ex) * (jrat * jrat))
-                end
-            end
-        end
-        Λ_2ph += ΔE * A2 * (n_lev[u] - n_lev[l] * jterm)
-    end
-    return (n_lev = n_lev, n_plus = n_plus, Λ_net = Λ_lines + Λ_bf + Λ_2ph,
-            Λ_lines = Λ_lines, Λ_bf = Λ_bf, Λ_2ph = Λ_2ph)
-end
-
-"""
-    solve_upper(a, T, ne, nplus; nfix=[0.0], J=nothing, β=(l,u)->1.0, nc=0.0, dmu_ex_kT=0.0, nν=300)
-
-Solve upper-level populations above `k = length(nfix)` fixed lower levels for a given ion
-density `nplus` (recombination-cascade / Case-B benchmark solver, ported from v1 `ModelAtom.jl`).
-"""
-function solve_upper(a::AtomModel, T::Float64, ne::Float64, nplus::Float64;
-                     nfix::Vector{Float64} = [0.0], J = nothing, β = (l, u) -> 1.0,
-                     nc::Float64 = 0.0, dmu_ex_kT::Float64 = 0.0, nν::Int = 300)
-    P, _ = _build_rate_matrix(a, T, ne; J, β, nc, dmu_ex_kT, nν)
-    N = nlev(a); k = length(nfix)
-    idx = (k + 1):N
-    M   = zeros(Float64, N - k, N - k)
-    rhs = zeros(Float64, N - k)
-    @inbounds for (r, i) in enumerate(idx)
-        s_out = 0.0
-        for j in 1:(N + 1)
-            j == i && continue
-            s_out += P[i, j]
-        end
-        M[r, r] = -s_out
-        for (q, j) in enumerate(idx)
-            j == i && continue
-            M[r, q] += P[j, i]
-        end
-        rhs[r] = -(nplus * P[N + 1, i] + sum(nfix[j] * P[j, i] for j in 1:k))
-    end
-    return vcat(nfix, max.(M \ rhs, 0.0))
-end
-
-"""Escaping line emissivity `4π j = n_u A_ul β h ν_lu` [erg cm⁻³ s⁻¹]."""
-@inline line_emissivity(a::AtomModel, n::AbstractVector{Float64}, l::Int, u::Int; β::Float64 = 1.0) =
-    n[u] * a.A[u, l] * β * H_PLANCK * νline(a, l, u)
-
-"""Sum escaping line emissivity across all `(n, l)` sublevels between principal shells `nl` and `nu`."""
-function shell_line_emissivity(a::AtomModel, n_pops::AbstractVector{Float64}, nl::Int, nu::Int; β = 1.0)
-    χ1 = a.levels[1].χ
-    em = 0.0
-    for l in 1:(nlev(a) - 1), u in (l + 1):nlev(a)
-        a.A[u, l] > 0.0 || continue
-        n_l = round(Int, sqrt(χ1 / a.levels[l].χ))
-        n_u = round(Int, sqrt(χ1 / a.levels[u].χ))
-        (n_l == nl && n_u == nu) || continue
-        b = β isa Function ? β(l, u) : Float64(β)
-        em += line_emissivity(a, n_pops, l, u; β = b)
-    end
-    return em
-end
-
-# ==============================================================================
-# 5. Runtime AD-Safe Atomic Line Cooling (CHIANTI v10.1 He I Rate & Group Routing)
-# ==============================================================================
-const _HE1_1S_2P1_SCUPS = let
-    sc = read_scups(joinpath(_CHIANTI_DIR, "he_1.scups"))
-    idx = findfirst(t -> t.i == 1 && t.j == 7, sc)
-    idx === nothing && error("ModelAtom: He I 1¹S → 2¹P (1→7) missing from he_1.scups")
-    sc[idx]
-end
-
-"""
-    atomic_line_cooling(T, nH, nHe, nHep, ne, E_opt, E_hi, b_opt, b_hi;
-                        E_he1=E_hi, b_he1=b_hi, β_lya=1.0, nc=0.0) -> Λ_atom [erg cm⁻³ s⁻¹]
-
-Fast, AD-safe runtime collisional-excitation line cooling of H I Lyα (10.20 eV, `g_opt`),
-He I `1¹S → 2¹P` (21.22 eV, `g_hi`), and He II Lyα (40.81 eV, `g_he1`) with 2-level
-Boltzmann thermalization, `FreeEnergyEOS` Potekhin unbounding, and linear LTE
-radiation balance `(1 - E_g / (a_rad T⁴ b_g(T)))`.
-
-Sources:
-- H I `1s → 2p` (10.20 eV): Cen (1992, ApJS 78, 341); `A_{2→1} = (3/4) * 6.265×10⁸ s⁻¹`.
-- He I `1¹S → 2¹P` (21.22 eV): CHIANTI v10.1 `he_1.scups` (1→7, Sawey & Berrington 1993 /
-  Bray et al. 2000; Burgess & Tully 1992 scaled spline) and `he_1.wgfa` (`A = 1.800×10⁹ s⁻¹`).
-- He II `1s → 2p` (40.81 eV): Cen (1992, ApJS 78, 341); `A_{2→1} = 16 * 4.699×10⁸ s⁻¹`.
-"""
-function atomic_line_cooling(T, nH, nHe, nHep, ne, E_opt, E_hi, b_opt, b_hi;
-                             E_he1 = E_hi, b_he1 = b_hi,
-                             β_lya = one(T), nc = zero(T))
-    S = promote_type(typeof(T), typeof(nH), typeof(ne), Float64)
-    pval(ne) <= 0.0 && return zero(S)
-    kT   = K_BOLTZ * T
-    Btot = A_RAD * T^4
-    T5   = T * 1.0e-5
-
-    # 1. H I Lyα (10.20 eV -> optical group g_opt)
-    #    A_{2→1,eff} = (g_{2p}/g_{n=2}) * A_{2p→1s} = (3/4) * 6.265e8 = 4.699e8 s⁻¹
-    ΔE_lya = 0.75 * CHI_H_ERG
-    y_lya  = ΔE_lya / kT
-    Λ_H = if pval(nH) > 0.0 && pval(y_lya) < 200.0
-        q12_noexp = (7.5e-19 / (1.0 + sqrt(T5))) / ΔE_lya
-        q12 = q12_noexp * exp(-y_lya)
-        q21 = 0.25 * q12_noexp # exact g_1/g_2 = 1/4, exp(±y_lya) cancelled analytically!
-        A21 = 4.699e8 * β_lya
-        w21 = exp(-nc * (HI_DATA[2][3] - HI_DATA[1][3]))
-        E_eq = Btot * b_opt
-        net  = pval(E_eq) > 0.0 ? (one(S) - E_opt / E_eq) : one(S)
-        ΔE_lya * nH * ne * q12 * w21 * (A21 / (A21 + ne * q21)) * net
-    else
-        zero(S)
-    end
-
-    # 2. He I 1¹S → 2¹P resonance line (21.218 eV -> H I continuum group g_hi)
-    #    CHIANTI v10.1 he_1.scups (1→7) effective collision strength Υ(T), g1 = 1, g2 = 3
-    ΔE_he1 = 21.2180 * EV_ERG
-    y_he1  = ΔE_he1 / kT
-    Λ_He1 = if pval(nHe) > 0.0 && pval(y_he1) < 200.0
-        Υ_he1 = chianti_ups(_HE1_1S_2P1_SCUPS, T)
-        q12_noexp = 8.629e-6 * Υ_he1 / sqrt(T)
-        q12 = q12_noexp * exp(-y_he1)
-        q21 = (1.0 / 3.0) * q12_noexp
-        A21 = 1.800e9
-        w21 = exp(-nc * (HEI_DATA[5][3] - HEI_DATA[1][3]))
-        E_eq = Btot * b_hi
-        net  = pval(E_eq) > 0.0 ? (one(S) - E_hi / E_eq) : one(S)
-        ΔE_he1 * nHe * ne * q12 * w21 * (A21 / (A21 + ne * q21)) * net
-    else
-        zero(S)
-    end
-
-    # 3. He II Lyα (40.81 eV -> He I continuum group g_he1)
-    ΔE_he2 = 0.75 * CHI_HE2_ERG
-    y_he2  = ΔE_he2 / kT
-    Λ_He2 = if pval(nHep) > 0.0 && pval(y_he2) < 200.0
-        q12_noexp = (5.54e-17 * (T^(-0.397)) / (1.0 + sqrt(T5))) / ΔE_he2
-        q12 = q12_noexp * exp(-y_he2)
-        q21 = 0.25 * q12_noexp
-        A21 = 16.0 * 4.699e8
-        w21 = exp(-nc * (HEII_DATA[2][3] - HEII_DATA[1][3]))
-        E_eq = Btot * b_he1
-        net  = pval(E_eq) > 0.0 ? (one(S) - E_he1 / E_eq) : one(S)
-        ΔE_he2 * nHep * ne * q12 * w21 * (A21 / (A21 + ne * q21)) * net
-    else
-        zero(S)
-    end
-
-    return Λ_H + Λ_He1 + Λ_He2
-end
-
-# ==============================================================================
-# 6. Runtime Unified Multilevel Collisional–Radiative (CR) Atomic Model
-#    with Exact Analytical Implicit-Function-Theorem (IFT) ForwardDiff
+# 4. Runtime Unified Multilevel Collisional–Radiative (CR) Atomic Model
+#    with Exact Analytical Implicit-Function-Theorem (IFT) ForwardDiff,
+#    All-Lyman Escape Probabilities, and n > nmax Recombination Cascade Feed
 # ==============================================================================
 const _GL4_X = (
     0.06943184420297371, 0.33000947820757187, 0.6699905217924281, 0.9305681557970262,
@@ -1020,23 +704,32 @@ const _GL4_X = (
 const _GL4_W = (
     0.17392742256872693, 0.3260725774312731,  0.3260725774312731, 0.17392742256872693,
 )
+const _GL8_X = (
+    0.019855071751231884, 0.10166676129318663, 0.23723379504183550, 0.40828267875217510,
+    0.59171732124782490,  0.76276620495816450, 0.89833323870681340, 0.98014492824876810,
+)
+const _GL8_W = (
+    0.05061426814518813, 0.11119051722668724, 0.15685332293894364, 0.18134189168918100,
+    0.18134189168918100, 0.15685332293894364, 0.11119051722668724, 0.05061426814518813,
+)
 const _BF_OFFSET_EV = (0.0, 0.02, 0.25, 3.0, 35.0, 400.0, 3000.0)
 
 struct CRLine
     l::Int
     u::Int
-    g_line::Int       # photon group containing ν_{lu}
-    ΔE::Float64       # E_u - E_l [erg]
-    Aul::Float64      # Einstein A_{u→l} [s⁻¹]
-    g_ratio::Float64  # g_u / g_l
-    dv_ub::Float64    # v_ub[u] - v_ub[l] [cm³]
-    is_lya::Bool      # true for 1s ↔ 2p resonance transition
+    g_line::Int        # photon group containing ν_{lu} (0 when ng == 0)
+    ΔE::Float64        # E_u - E_l [erg]
+    Aul::Float64       # Einstein A_{u→l} [s⁻¹]
+    g_ratio::Float64   # g_u / g_l
+    dv_ub::Float64     # v_ub[u] - v_ub[l] [cm³]
+    is_res::Bool       # true for ALL ground-state resonance/Lyman lines (l == 1)
+    sigma0_T1::Float64 # derived line-center cross-section factor σ_0(T) * √T [cm² K^{1/2}]
 end
 
 struct CRTwoPhoton
     l::Int
     u::Int
-    g_mid::Int        # photon group containing ν_{lu} / 2
+    g_mid::Int        # photon group containing ν_{lu} / 2 (0 when ng == 0)
     ΔE::Float64       # E_u - E_l [erg]
     A2::Float64       # two-photon decay rate [s⁻¹]
     g_ratio::Float64  # g_u / g_l
@@ -1066,7 +759,7 @@ struct CRIon
 end
 
 struct CRBFPanel
-    g::Int                      # photon group index ∈ 1..ng
+    g::Int                      # photon group index ∈ 1..ng (or 1 when ng == 0)
     E_lo_erg::Float64           # lower edge of group g [erg]
     hν::Vector{Float64}         # [erg]
     w4πσ::Vector{Float64}       # 4π σ(ν) w_dν [cm² Hz]
@@ -1074,11 +767,23 @@ struct CRBFPanel
     Bpref::Vector{Float64}      # 2 h ν³ / c² [erg cm⁻² s⁻¹ Hz⁻¹ sr⁻¹]
 end
 
+"""Rydberg shell (or composite log-n bin) above `nmax` for radiative recombination cascade feed."""
+struct CRTailShell
+    n_eff::Float64    # principal quantum number n
+    w_shells::Float64 # shell multiplicity (1.0 for individual shells, Δn for composite bins)
+    g_tot::Float64    # total shell statistical weight (2 n² for H I/He II, 4 n² for He I)
+    χ::Float64        # ionization energy Z_eff² Ry / n² [erg]
+    ν_th::Float64     # threshold frequency χ / h [Hz]
+    sig_th::Float64   # Kramers threshold cross section [cm²] (before Gaunt factor)
+    v_ub::Float64     # Potekhin unbounding volume [cm³]
+    Z_eff::Int        # effective ionic core charge (1 for H I & He I, 2 for He II)
+end
+
 struct CRAtom
     name::String
     Z::Int                              # 1=H I, 0=He I, 2=He II
     N::Int                              # number of resolved bound levels
-    ng::Int                             # number of radiation groups
+    ng::Int                             # number of radiation groups (0 for radiation-free runs!)
     gplus::Float64                      # statistical weight of next ion ground state
     mass_lam_ratio::Float64             # (m_atom / m_ion)^1.5 matching FreeEnergyEOS _lam3
     E::Vector{Float64}                  # level energies [erg]
@@ -1086,15 +791,16 @@ struct CRAtom
     χ::Vector{Float64}                  # ionization potentials [erg]
     v_ub::Vector{Float64}               # Potekhin unbounding volumes [cm³]
     shell_n::Vector{Int}                # principal quantum number n for each level
-    lo_ev::Vector{Float64}              # ng lower group edges [eV]
-    hi_ev::Vector{Float64}              # ng upper group edges [eV]
+    lo_ev::Vector{Float64}              # ng lower group edges [eV] (empty when ng == 0)
+    hi_ev::Vector{Float64}              # ng upper group edges [eV] (empty when ng == 0)
     lines::Vector{CRLine}
     twoph::Vector{CRTwoPhoton}
     colls::Vector{CRColl}
     ions::Vector{CRIon}
     bf_panels::Vector{Vector{CRBFPanel}} # bf_panels[i] for level i = 1..N
     eos_tail::Vector{Tuple{Float64,Float64,Float64}} # (E_erg, g_atom_units, v_ub) for n > nmax
-    top_indices::Vector{Int}            # resolved top-shell indices coupled to eos_tail
+    rec_tail::Vector{CRTailShell}        # n = nmax+1 .. 500 recombination cascade feed into top_indices
+    top_indices::Vector{Int}            # resolved top-shell indices coupled to eos_tail & rec_tail
     g_top::Float64                      # sum(g[top_indices])
     E_top::Float64                      # energy of top resolved shell [erg]
     v_top::Float64                      # v_ub of top resolved shell [cm³]
@@ -1186,9 +892,14 @@ high-Rydberg partition-function closure (`n > nmax`) so LTE populations and `(e,
 function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
                        include_eos_tail::Bool = true)
     N = nlev(atom)
-    ng_eff = max(ng, 1)
-    lo_ev = [g == 1 ? 0.0 : edges_ev[g - 1] for g in 1:ng_eff]
-    hi_ev = [g == ng_eff ? Inf : edges_ev[g] for g in 1:ng_eff]
+    ng_in = max(ng, 0)
+    lo_ev = ng_in > 0 ? [g == 1 ? 0.0 : edges_ev[g - 1] for g in 1:ng_in] : Float64[]
+    hi_ev = ng_in > 0 ? [g == ng_in ? Inf : edges_ev[g] for g in 1:ng_in] : Float64[]
+    # Spontaneous bound–free quadrature uses the same internal frequency breakpoints when ng == 0
+    # so ng == 0 and ng == 6 (with E_g = 0) agree to machine precision!
+    ng_bf = ng_in > 0 ? ng_in : (length(DEFAULT_MG6_EDGES_EV) + 1)
+    lo_bf = ng_in > 0 ? lo_ev : vcat(0.0, collect(DEFAULT_MG6_EDGES_EV))
+    hi_bf = ng_in > 0 ? hi_ev : vcat(collect(DEFAULT_MG6_EDGES_EV), Inf)
 
     E = [lv.E for lv in atom.levels]
     g = [lv.g for lv in atom.levels]
@@ -1199,17 +910,23 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     shell_l = [p[2] for p in parsed]
     mult_v  = [p[3] for p in parsed]
     nmax_res = maximum(shell_n)
+    m_atom = atom.Z == 1 ? M_H : M_HE
 
-    # 1. Bound–bound radiative lines
+    # 1. Bound–bound radiative lines (with exact derived σ_0(T)√T for ALL resonance lines l == 1)
     lines = CRLine[]
     for l in 1:(N - 1), u in (l + 1):N
         Aul = atom.A[u, l]
         Aul > 0.0 || continue
         ΔE = E[u] - E[l]
         ΔE > 0.0 || continue
-        gl = _find_group_ev(ΔE / EV_ERG, ng_eff, edges_ev)
-        is_lya = (atom.Z != 0 && l == 1 && shell_n[u] == 2 && (shell_l[u] == 1 || shell_l[u] == -1))
-        push!(lines, CRLine(l, u, gl, ΔE, Aul, g[u] / g[l], v_ub[u] - v_ub[l], is_lya))
+        gl = ng_in > 0 ? _find_group_ev(ΔE / EV_ERG, ng_in, edges_ev) : 0
+        is_res = (l == 1)
+        ν_lu = ΔE / H_PLANCK
+        # Derived thermal line-center cross-section factor σ_0(T)*√T = (√π e²/(m_e c)) f_lu / ((ν/c)√(2 k_B / m_atom))
+        f_lu = atom.f[l, u] > 0.0 ? atom.f[l, u] : (Aul * (g[u] / g[l]) / (ACOEF * ν_lu * ν_lu))
+        ΔνD_T1 = (ν_lu / C_LIGHT) * sqrt(2.0 * K_BOLTZ / m_atom)
+        sigma0_T1 = is_res ? ((sqrt(π) * E_CHARGE * E_CHARGE / (M_E * C_LIGHT)) * f_lu / ΔνD_T1) : 0.0
+        push!(lines, CRLine(l, u, gl, ΔE, Aul, g[u] / g[l], v_ub[u] - v_ub[l], is_res, sigma0_T1))
     end
 
     # 2. Two-photon decays
@@ -1217,7 +934,7 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     for (u, l, A2) in atom.A2
         A2 > 0.0 || continue
         ΔE = E[u] - E[l]
-        gmid = _find_group_ev(0.5 * ΔE / EV_ERG, ng_eff, edges_ev)
+        gmid = ng_in > 0 ? _find_group_ev(0.5 * ΔE / EV_ERG, ng_in, edges_ev) : 0
         push!(twoph, CRTwoPhoton(l, u, gmid, ΔE, A2, g[u] / g[l], v_ub[u] - v_ub[l]))
     end
 
@@ -1228,8 +945,6 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     end
     colls = CRColl[]
     if atom.Z == 0
-        # He I: CHIANTI he_1.scups for n ≤ 5, Johnson (1972) for excited same-spin,
-        # van Regemorter (1962, ApJ 136, 906, ḡ = 0.2) for 1¹S → n ≥ 6 singlet.
         stem = joinpath(_CHIANTI_DIR, "he_1")
         lv_c = read_elvlc(stem * ".elvlc")
         tkey(x) = (x.conf, x.mult, x.L)
@@ -1257,16 +972,13 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
                 ni = shell_n[l]; nj = shell_n[u]
                 g_sh_l = Float64(mult_v[l] * ni * ni)
                 g_sh_u = Float64(mult_v[u] * nj * nj)
-                # Distribute shell-to-shell Johnson rate proportionally to term statistical weight
                 push!(colls, CRColl(l, u, UInt8(2), ΔE, gr, dv, ScupsEntry[],
                                     g[l] / g_sh_u * (ni * ni / (g_sh_l / mult_v[l])), ni, nj, 1, 0.0))
             elseif atom.f[l, u] > 1e-4
-                # van Regemorter (1962, ApJ 136, 906) for neutral dipole 1¹S → n ≥ 6 singlet (ḡ = 0.2)
                 push!(colls, CRColl(l, u, UInt8(4), ΔE, gr, dv, ScupsEntry[], atom.f[l, u], 0, 0, 0, 0.0))
             end
         end
     else
-        # Hydrogenic (H I Z=1, He II Z=2): CHIANTI v10.1 (n=1→n') + Johnson (1972) + Pengelly-Seaton (1964)
         stem = joinpath(_CHIANTI_DIR, atom.Z == 1 ? "h_1" : "he_2")
         ch_pairs = Dict{Tuple{Int,Int},Vector{ScupsEntry}}()
         if isfile(stem * ".scups")
@@ -1292,11 +1004,9 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
             end
             ΔE = E[u] - E[l]
             if haskey(ch_pairs, (ni, nj))
-                # q_dn(u→l) = 8.629e-6 * Υ / sqrt(T) * (g[l]/(2 ni²)) / (2 nj²)
                 dn_sc = (g[l] / (2.0 * ni * ni)) / (2.0 * nj * nj)
                 push!(colls, CRColl(l, u, UInt8(1), ΔE, gr, dv, ch_pairs[(ni, nj)], dn_sc, ni, nj, atom.Z, 0.0))
             else
-                # q_dn(u→l) = johnson_exc_noexp(ni, nj, T; Z) * (g[l] / (2 nj²))
                 dn_sc = g[l] / (2.0 * nj * nj)
                 push!(colls, CRColl(l, u, UInt8(2), ΔE, gr, dv, ScupsEntry[], dn_sc, ni, nj, atom.Z, 0.0))
             end
@@ -1319,7 +1029,7 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     end
 
     # 5. Threshold-clustered bound–free quadrature panels per level
-    bf_panels = [_build_bf_panels_for_level(atom.σ[i], χ[i], ng_eff, lo_ev, hi_ev) for i in 1:N]
+    bf_panels = [_build_bf_panels_for_level(atom.σ[i], χ[i], ng_bf, lo_bf, hi_bf) for i in 1:N]
 
     # 6. Exact FreeEnergyEOS Rydberg tail closure (n = nmax_res+1 .. N_EOS)
     eos_tail = Tuple{Float64,Float64,Float64}[]
@@ -1327,20 +1037,46 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         if atom.Z == 1
             for n in (nmax_res + 1):length(HI_DATA)
                 En, gn, vn = HI_DATA[n]
-                push!(eos_tail, (En, 0.5 * gn, vn)) # divide out proton spin 2 to match ModelAtom g
+                push!(eos_tail, (En, 0.5 * gn, vn))
             end
         elseif atom.Z == 2
             for n in (nmax_res + 1):length(HEII_DATA)
                 push!(eos_tail, HEII_DATA[n])
             end
         else
-            # HEI_DATA has 29 CHIANTI n≤5 terms + n=6..35 (index 29 + (n - 5))
             idx0 = 29 + (nmax_res - 5) + 1
             for idx in idx0:length(HEI_DATA)
                 push!(eos_tail, HEI_DATA[idx])
             end
         end
     end
+
+    # 7. Recombination cascade feed above nmax (10 log-spaced composite bins covering n = nmax+1 .. 500;
+    #    within 0.3% of exact 484-shell sum / <0.02% of total α_A and 4.6x faster per zone!)
+    rec_tail = CRTailShell[]
+    Z_eff = atom.Z == 2 ? 2 : 1
+    g_mult = atom.Z == 0 ? 4.0 : 2.0 # He I singlet (1) + triplet (3) = 4 n²; H I & He II = 2 n²
+    @inline function _mk_tail_shell(n_eff::Float64, w_sh::Float64)
+        χ_n   = (Z_eff * Z_eff * RY_ERG) / (n_eff * n_eff)
+        ν_th  = χ_n / H_PLANCK
+        sig_t = KRAMERS_C * (Float64(Z_eff)^4) / ((n_eff^5) * (ν_th^3))
+        # Exact Potekhin rms radius formula matching FreeEnergyEOS HI_DATA/HEI_DATA/HEII_DATA
+        # (guarantees sh.v_ub > cr.v_top strictly for all n > nmax -> exact 1e-15 LTE detailed balance!)
+        v_n = (4.0 * π / 3.0) * (A_BOHR * n_eff * sqrt((7.0 * n_eff * n_eff + 5.0) / 4.0) / Z_eff)^3
+        return CRTailShell(n_eff, w_sh, g_mult * n_eff * n_eff, χ_n, ν_th, sig_t, v_n, Z_eff)
+    end
+    nbins_tail = 10
+    n_lo_e = Float64(nmax_res) + 0.5
+    n_hi_e = 500.5
+    if n_hi_e > n_lo_e
+        ratio_b = (n_hi_e / n_lo_e)^(1.0 / nbins_tail)
+        for b in 0:(nbins_tail - 1)
+            ea = n_lo_e * ratio_b^b
+            eb = n_lo_e * ratio_b^(b + 1)
+            push!(rec_tail, _mk_tail_shell(sqrt(ea * eb), eb - ea))
+        end
+    end
+
     top_indices = [i for i in 1:N if shell_n[i] == nmax_res]
     g_top = sum(g[i] for i in top_indices)
     E_top = E[top_indices[1]]
@@ -1354,10 +1090,10 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         ((M_HE - M_E) / (M_HE - 2.0 * M_E))^1.5
     end
 
-    return CRAtom(atom.name, atom.Z, N, ng_eff, atom.gplus, mass_lam_ratio,
+    return CRAtom(atom.name, atom.Z, N, ng_in, atom.gplus, mass_lam_ratio,
                   E, g, χ, v_ub, shell_n, lo_ev, hi_ev,
                   lines, twoph, colls, ions, bf_panels,
-                  eos_tail, top_indices, g_top, E_top, v_top)
+                  eos_tail, rec_tail, top_indices, g_top, E_top, v_top)
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
@@ -1409,10 +1145,20 @@ end
     return S(ForwardDiff.value(x), ForwardDiff.partials(x)[1] * ForwardDiff.partials(Ts))
 end
 
+# Seaton (1959) asymptotic bound-free Gaunt factor for Rydberg tail shells n > nmax (AD-generic in ν)
+@inline function _gaunt_bf_seaton(n_eff::Float64, Z_eff::Int, ν)
+    u = H_PLANCK * ν / (Float64(Z_eff * Z_eff) * RY_ERG)
+    u13 = cbrt(u)
+    x = one(u) / (n_eff * n_eff * u)
+    g = one(u) - 0.1728 * u13 * (2.0 * x - one(u)) - 0.0496 * (u13 * u13) * (x * x + (4.0 / 3.0) * x + (1.0 / 3.0))
+    return pval(g) > 0.1 ? g : convert(typeof(g), 0.1)
+end
+
 function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st::Matrix{S}, I_E_sp::Matrix{S},
                         cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
-                        r_sc_g::AbstractVector, caseB::Bool) where {S,T1T}
+                        r_sc_g::AbstractVector) where {S,T1T}
     N = cr.N
+    ng = cr.ng
     kT1     = K_BOLTZ * T1
     inv_kT1 = one(T1) / kT1
     inv_sT1 = one(T1) / sqrt(T1)
@@ -1453,6 +1199,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
     lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
     Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
     Γ_1    = zero(S)
+    α_E_sp_tot = zero(S)
 
     @inbounds for i in 1:N
         Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
@@ -1460,45 +1207,51 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
         χ_i  = cr.χ[i]
         R_i  = zero(S)
         α_i  = zero(S)
-        if !(caseB && i == 1)
-            for pan in cr.bf_panels[i]
-                g = pan.g
-                rg = r_sc_g[g]
-                Elo = pan.E_lo_erg
-                E_anchor = max(Elo, χ_i)
-                sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT1)
-                sh_χ  = _exp_neg_safe((E_anchor - χ_i) * inv_kT1)
-                sh_0  = _exp_neg_safe(E_anchor * inv_kT1)
-                hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
-                r_p1 = zero(T1); a_sp1 = zero(T1); a_st1 = zero(T1)
-                ie_a1 = zero(T1); ie_sp1 = zero(T1); ie_st1 = zero(T1)
-                for q in eachindex(hνv)
-                    hν = hνv[q]
-                    du = (hν - E_anchor) * inv_kT1
-                    pval(du) > 700.0 && continue
-                    e_u   = exp(-du)
-                    ex_lo = e_u * sh_lo
-                    ex_χ  = e_u * sh_χ
-                    ex_0  = e_u * sh_0
-                    x = hν * inv_kT1
-                    om = pval(x) > 35.0 ? one(T1) : (pval(x) < 1e-2 ? -expm1(-x) : (one(T1) - ex_0))
-                    Bp    = Bpv[q]
-                    fac_abs = Bp * ex_lo / om
-                    w4  = w4v[q]
-                    w4h = w4hv[q]
+        for pan in cr.bf_panels[i]
+            g = pan.g
+            rg = ng > 0 ? r_sc_g[g] : zero(S)
+            Elo = pan.E_lo_erg
+            E_anchor = max(Elo, χ_i)
+            sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT1)
+            sh_χ  = _exp_neg_safe((E_anchor - χ_i) * inv_kT1)
+            sh_0  = _exp_neg_safe(E_anchor * inv_kT1)
+            hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
+            r_p1 = zero(T1); a_sp1 = zero(T1); a_st1 = zero(T1)
+            ie_a1 = zero(T1); ie_sp1 = zero(T1); ie_st1 = zero(T1)
+            for q in eachindex(hνv)
+                hν = hνv[q]
+                du = (hν - E_anchor) * inv_kT1
+                pval(du) > 700.0 && continue
+                e_u   = exp(-du)
+                ex_lo = e_u * sh_lo
+                ex_χ  = e_u * sh_χ
+                ex_0  = e_u * sh_0
+                x = hν * inv_kT1
+                om = pval(x) > 35.0 ? one(T1) : (pval(x) < 1e-2 ? -expm1(-x) : (one(T1) - ex_0))
+                Bp    = Bpv[q]
+                fac_abs = Bp * ex_lo / om
+                w4  = w4v[q]
+                w4h = w4hv[q]
+                a_sp1  += w4h * Bp * ex_χ
+                ie_sp1 += w4  * Bp * ex_χ
+                if ng > 0
                     r_p1   += w4h * fac_abs
-                    a_sp1  += w4h * Bp * ex_χ
                     a_st1  += w4h * fac_abs * ex_χ
                     ie_a1  += w4  * fac_abs
-                    ie_sp1 += w4  * Bp * ex_χ
                     ie_st1 += w4  * fac_abs * ex_χ
                 end
+            end
+            e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
+            α_E_sp_tot += e_sp_i
+            if ng > 0
                 r_p = _lift_t(S, r_p1, Ts)
                 R_i += rg * r_p
                 α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
                 I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
-                I_E_sp[i, g]  += Φ_i * _lift_t(S, ie_sp1, Ts)
+                I_E_sp[i, g]  += e_sp_i
                 I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+            else
+                α_i += Φ_i * _lift_t(S, a_sp1, Ts)
             end
         end
         i == 1 && (Γ_1 = R_i)
@@ -1518,33 +1271,110 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
             P[N + 1, i] += nes * nes * q_ne * Φ_i
         end
     end
-    return Γ_1
+
+    # Recombination cascade feed from Rydberg shells n > nmax (n = nmax+1 .. 500) into top resolved shell,
+    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term in Group 1!
+    if !isempty(cr.rec_tail)
+        rg1 = ng > 0 ? r_sc_g[1] : zero(S)
+        α_tail_sp = zero(S); α_tail_st = zero(S)
+        ε_tail_sp = zero(S); ε_tail_st = zero(S)
+        # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
+        α_rel_tot = zero(S); ε_rel_tot = zero(S)
+        pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
+        @inbounds for sh in cr.rec_tail
+            w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
+            w_ub_rel = _exp_neg_safe(ncs * α3 * max(sh.v_ub - cr.v_top, 0.0))
+            (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+            beta1 = sh.χ * inv_kT1
+            sc1   = one(T1) / (one(T1) + beta1)
+            acc_sp1 = zero(T1); acc_st1 = zero(T1)
+            ece_sp1 = zero(T1); ece_st1 = zero(T1)
+            for q in 1:8
+                xi = _GL8_X[q]; wi = _GL8_W[q]
+                om = 1.0 - xi
+                w1 = sc1 * (xi / om)
+                arg1 = beta1 * w1
+                pval(arg1) > 700.0 && continue
+                e_a1 = exp(-arg1)
+                opw1 = one(T1) + w1
+                gbf  = _gaunt_bf_seaton(sh.n_eff, sh.Z_eff, sh.ν_th * opw1)
+                jac1 = sc1 / (om * (om + sc1 * xi))
+                t_sp1 = wi * gbf * e_a1 * jac1
+                hν1 = sh.χ * opw1
+                acc_sp1 += t_sp1
+                ece_sp1 += t_sp1 * hν1
+                if ng > 0
+                    u1 = beta1 * opw1
+                    st_fac1 = pval(u1) > 35.0 ? _exp_neg_safe(u1) : (one(T1) / expm1(u1))
+                    t_st1 = t_sp1 * st_fac1
+                    acc_st1 += t_st1
+                    ece_st1 += t_st1 * hν1
+                end
+            end
+            c_sh = pref_c * (sh.ν_th^3) * sh.sig_th
+            a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
+            e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
+            gw_sh  = sh.g_tot * sh.w_shells
+            Φ_n    = Φ_base * gw_sh * w_ub
+            α_tail_sp += Φ_n * a_sp_s
+            ε_tail_sp += Φ_n * e_sp_s
+            if ng > 0
+                a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
+                e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
+                α_tail_st += Φ_n * a_st_s
+                ε_tail_st += Φ_n * e_st_s
+                gw_rel = gw_sh * w_ub_rel
+                α_rel_tot += gw_rel * (a_sp_s + a_st_s)
+                ε_rel_tot += gw_rel * (e_sp_s + e_st_s)
+            end
+        end
+        α_E_sp_tot += ε_tail_sp
+        inv_gtop = 1.0 / cr.g_top
+        @inbounds for idx in cr.top_indices
+            wi = cr.g[idx] * inv_gtop
+            P[N + 1, idx] += nes * wi * (α_tail_sp + rg1 * α_tail_st)
+            if ng > 0
+                ex_top = _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts))
+                fac_inv = inv_gtop * ex_top
+                P[idx, N + 1]   += rg1 * fac_inv * α_rel_tot
+                I_E_sp[idx, 1]  += wi * ε_tail_sp
+                I_E_st[idx, 1]  += wi * ε_tail_st
+                I_E_abs[idx, 1] += fac_inv * ε_rel_tot
+            end
+        end
+    end
+    return (Γ_1, α_E_sp_tot)
 end
 
 """
-    solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion, E_g, r_sc_g;
-                   β_lya=one(T), nc=zero(T), α3=1.0, dmu_nonub=zero(T), caseB=false)
+    solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion, E_g, r_sc_g, inv_norm_g;
+                   N_col=zero(T), nc=zero(T), α3=1.0, dmu_nonub=zero(T))
 
-Solve the hybrid Bates–Kingston–McWhirter (1962) collisional–radiative excited-state QSS
-system for `cr::CRAtom` with analytical IFT `ForwardDiff.Dual` support.
+Solve the Bates–Kingston–McWhirter (1962) collisional–radiative excited-state QSS system
+for `cr::CRAtom` with analytical IFT `ForwardDiff.Dual` support. Works identically for
+multigroup (`cr.ng ≥ 1`) and radiation-free (`cr.ng == 0`) configurations with zero
+`caseB` or fallback switches:
+- All ground-state resonance/Lyman lines (`l == 1`) receive their derived single-flight
+  escape probability `β(τ_{1u})` from `N_col` (`N_col = 0` → optically thin Case A;
+  large `N_col` → optically thick Case B).
+- Radiative recombination into Rydberg shells `n = nmax+1 .. 500` cascades into the top
+  resolved shell with exact Milne LTE detailed balance.
+
 Returns a NamedTuple with:
-- `n_lev::Vector{S}`: level populations `1..N` [cm⁻³]
-- `n_tail::S`: Rydberg tail population `n > nmax` [cm⁻³]
+- `n_lev::Vector{S}`, `n_tail::S`: level populations `1..N` and Rydberg tail `n > nmax` [cm⁻³]
 - `S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion`: effective CR ionization/recombination rates
-- `Γ_1, α_tot`: ground-state photoionization [s⁻¹] and effective recombination [cm³ s⁻¹]
-- `Λ_bb_g::Vector{S}`: per-group net bound–bound + two-photon cooling [erg cm⁻³ s⁻¹]
-- `α_bf_net_g::Vector{S}`: per-group net bound–free absorption [cm⁻¹] (true − stimulated)
-- `α_E_sp_g::Vector{S}`: per-group spontaneous recombination emissivity [erg cm⁻³ s⁻¹]
-- `E_exc::S`: total internal electronic excitation energy `Σ n_i E_i` [erg cm⁻³]
-- `P_ub::S`: Potekhin unbounding pressure `kT nc α³ Σ n_i v_i` [dyn cm⁻²]
-- `u1, up, S1, Sp`: QSS response vectors for diagnostics & departure coefficients `b_n`.
+- `Γ_1, α_tot, α_B`: ground-state photoionization [s⁻¹], total recombination [cm³ s⁻¹], and
+  excited-shell (`n ≥ 2`) Case-B recombination [cm³ s⁻¹]
+- `Λ_bb_g::Vector{S}`, `Λ_bb_tot::S`: per-group (`length = cr.ng`) and total net bound–bound + 2γ cooling [erg cm⁻³ s⁻¹]
+- `α_bf_net_g::Vector{S}`, `α_E_sp_g::Vector{S}`: per-group bound–free net absorption [cm⁻¹] & spontaneous emissivity [erg cm⁻³ s⁻¹]
+- `E_exc::S`, `P_ub::S`, `u1, up, S1, Sp`: excitation energy, Potekhin pressure & QSS response vectors.
 """
 function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                         E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
-                        β_lya = one(T), nc = zero(T), α3::Float64 = 1.0,
-                        dmu_nonub = zero(T), caseB::Bool = false)
+                        N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
+                        dmu_nonub = zero(T))
     S = promote_type(typeof(T), typeof(ne), typeof(n_bound), typeof(n_ion),
-                     eltype(E_g), typeof(β_lya), typeof(nc), typeof(dmu_nonub), Float64)
+                     eltype(E_g), typeof(N_col), typeof(nc), typeof(dmu_nonub), Float64)
     N  = cr.N
     ng = cr.ng
     kT = K_BOLTZ * convert(S, T)
@@ -1553,22 +1383,23 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     ncs = convert(S, nc)
     nb  = convert(S, n_bound)
     ni_ = convert(S, n_ion)
-    βl  = convert(S, β_lya)
+    Ncol = convert(S, N_col)
     dm  = convert(S, dmu_nonub)
 
     # Zero-element fast path (e.g. pure-H Y=0 runs skip He I / He II cleanly with exact zero types!)
     if pval(nb) == 0.0 && pval(ni_) == 0.0
         z = zero(S)
         return (; n_lev = zeros(S, N), n_tail = z, S_CR = z, α_CR_ne = z,
-                  S_eff = z, α_eff_ne = z, net_ion = z, Γ_1 = z, α_tot = z,
-                  Λ_bb_g = zeros(S, ng), α_bf_net_g = zeros(S, ng), α_E_sp_g = zeros(S, ng),
+                  S_eff = z, α_eff_ne = z, net_ion = z, Γ_1 = z, α_tot = z, α_B = z,
+                  Λ_bb_g = zeros(S, ng), Λ_bb_tot = z, Λ_rec = z,
+                  α_bf_net_g = zeros(S, ng), α_E_sp_g = zeros(S, ng),
                   E_exc = z, P_ub = z, u1 = zeros(S, N - 1), up = zeros(S, N - 1), S1 = z, Sp = z)
     end
 
-    # Exact zero-partial ForwardDiff.Dual fast path (skips Dual arithmetic on 80% inactive zones in 5-color assemble_band!)
+    # Exact zero-partial ForwardDiff.Dual fast path (skips Dual arithmetic on inactive zones in assemble_band!)
     if S <: ForwardDiff.Dual
         zpart = true
-        for x in (Ts, nes, nb, ni_, βl, ncs, dm)
+        for x in (Ts, nes, nb, ni_, Ncol, ncs, dm)
             for p in ForwardDiff.partials(x)
                 if p != 0.0
                     zpart = false; break
@@ -1576,7 +1407,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             end
             zpart || break
         end
-        if zpart
+        if zpart && ng > 0
             for g in 1:ng
                 for x in (E_g[g], r_sc_g[g], inv_norm_g[g])
                     if x isa ForwardDiff.Dual
@@ -1592,55 +1423,57 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             end
         end
         if zpart
-            E_f  = Float64[pval(E_g[g])        for g in 1:ng]
-            r_f  = Float64[pval(r_sc_g[g])     for g in 1:ng]
-            in_f = Float64[pval(inv_norm_g[g]) for g in 1:ng]
+            E_f  = ng > 0 ? Float64[pval(E_g[g])        for g in 1:ng] : Float64[]
+            r_f  = ng > 0 ? Float64[pval(r_sc_g[g])     for g in 1:ng] : Float64[]
+            in_f = ng > 0 ? Float64[pval(inv_norm_g[g]) for g in 1:ng] : Float64[]
             rf = solve_atom_qss(cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f;
-                                β_lya = pval(βl), nc = pval(ncs), α3 = α3,
-                                dmu_nonub = pval(dm), caseB = caseB)
+                                N_col = pval(Ncol), nc = pval(ncs), α3 = α3, dmu_nonub = pval(dm))
             return (; n_lev = S.(rf.n_lev), n_tail = S(rf.n_tail),
                       S_CR = S(rf.S_CR), α_CR_ne = S(rf.α_CR_ne),
                       S_eff = S(rf.S_eff), α_eff_ne = S(rf.α_eff_ne),
-                      net_ion = S(rf.net_ion), Γ_1 = S(rf.Γ_1), α_tot = S(rf.α_tot),
-                      Λ_bb_g = S.(rf.Λ_bb_g), α_bf_net_g = S.(rf.α_bf_net_g),
-                      α_E_sp_g = S.(rf.α_E_sp_g), E_exc = S(rf.E_exc), P_ub = S(rf.P_ub),
+                      net_ion = S(rf.net_ion), Γ_1 = S(rf.Γ_1), α_tot = S(rf.α_tot), α_B = S(rf.α_B),
+                      Λ_bb_g = S.(rf.Λ_bb_g), Λ_bb_tot = S(rf.Λ_bb_tot), Λ_rec = S(rf.Λ_rec),
+                      α_bf_net_g = S.(rf.α_bf_net_g), α_E_sp_g = S.(rf.α_E_sp_g),
+                      E_exc = S(rf.E_exc), P_ub = S(rf.P_ub),
                       u1 = S.(rf.u1), up = S.(rf.up), S1 = S(rf.S1), Sp = S(rf.Sp))
         end
     end
 
     P = zeros(S, N + 1, N + 1)
 
-    # 1. Bound–bound radiative rates (exact group-Planckian n̄, exact LTE cancellation)
+    # 1. Bound–bound radiative rates (all resonance/Lyman lines use derived β(τ_{1u}), exact LTE balance!)
     inv_kT = one(S) / kT
+    inv_sT = one(S) / sqrt(Ts)
+    has_ncol = pval(Ncol) > 0.0
     @inbounds for ln in cr.lines
-        b = if caseB && ln.l == 1
-            zero(S)
-        elseif ln.is_lya
-            βl
-        else
-            one(S)
-        end
+        b = (ln.is_res && has_ncol) ? lya_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), Ts) : one(S)
         pval(b) > 0.0 || continue
-        g  = ln.g_line
-        x  = ln.ΔE * inv_kT
-        dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
-        om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-        nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
-        w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
-        bA   = b * ln.Aul
-        P[ln.u, ln.l] += bA * (one(S) + nbar)
-        P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
+        bA = b * ln.Aul
+        if ng > 0
+            g  = ln.g_line
+            x  = ln.ΔE * inv_kT
+            dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
+            om = pval(x) > 35.0 ? one(S) : -expm1(-x)
+            nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
+            w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+            P[ln.u, ln.l] += bA * (one(S) + nbar)
+            P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
+        else
+            P[ln.u, ln.l] += bA
+        end
     end
 
-    # 2. Two-photon decays (exact LTE reverse)
+    # 2. Two-photon decays (exact LTE reverse when ng > 0)
     @inbounds for tp in cr.twoph
         P[tp.u, tp.l] += tp.A2
-        g = tp.g_mid
-        dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT
-        rg = r_sc_g[g]
-        if pval(rg) > 0.0
-            w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
-            P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _exp_neg_safe(dx2)
+        if ng > 0
+            g = tp.g_mid
+            dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT
+            rg = r_sc_g[g]
+            if pval(rg) > 0.0
+                w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _exp_neg_safe(dx2)
+            end
         end
     end
 
@@ -1656,13 +1489,13 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             end
         end
     end
-    Γ_1 = if t_act
+    Γ_1, α_E_sp_tot = if t_act
         _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
                        ForwardDiff.Dual{Nothing}(pval(Ts), 1.0),
-                       Ts, nes, ncs, dm, α3, r_sc_g, caseB)
+                       Ts, nes, ncs, dm, α3, r_sc_g)
     else
         _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
-                       pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g, caseB)
+                       pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g)
     end
 
     # 5. Assemble & solve strictly diagonally dominant (N-1)×(N-1) excited-state M-matrix via exact IFT
@@ -1722,16 +1555,20 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # 7. Exact Bates–Kingston–McWhirter (1962) effective CR ionization & recombination rates
     S_CR    = P[1, N + 1]
     α_CR_ne = P[N + 1, 1]
+    α_B_ne  = zero(S)
     @inbounds for r in 1:m
         i = r + 1
         S_CR    += u1[r] * P[i, N + 1]
-        α_CR_ne += up[r] * P[i, 1]
+        c_i      = up[r] * P[i, 1]
+        α_CR_ne += c_i
+        α_B_ne  += c_i
     end
     inv_1S1  = one(S) / (one(S) + S1)
     S_eff    = S_CR * inv_1S1
     α_eff_ne = α_CR_ne + S_CR * Sp * inv_1S1
     net_ion  = S_eff * nb - α_eff_ne * ni_
     α_tot    = pval(nes) > 0.0 ? (α_CR_ne / nes) : zero(S)
+    α_B      = pval(nes) > 0.0 ? (α_B_ne  / nes) : zero(S)
 
     # 8. Reconstruct level populations n_lev[1..N] + n_tail (exact conservation & positivity)
     n_lev = Vector{S}(undef, N)
@@ -1760,47 +1597,56 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    # 9. Exact per-group net bound–bound + two-photon cooling/heating Λ_bb_g[1..ng]
-    Λ_bb_g = zeros(S, ng)
+    # 9. Exact per-group and total net bound–bound + two-photon cooling/heating
+    Λ_bb_g   = zeros(S, ng)
+    Λ_bb_tot = zero(S)
     @inbounds for ln in cr.lines
-        b = if caseB && ln.l == 1
-            zero(S)
-        elseif ln.is_lya
-            βl
-        else
-            one(S)
-        end
+        b = (ln.is_res && has_ncol) ? lya_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), Ts) : one(S)
         pval(b) > 0.0 || continue
-        g  = ln.g_line
-        x  = ln.ΔE / kT
-        dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
-        om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-        nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
-        w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
-        bA   = b * ln.Aul
-        Λ_bb_g[g] += ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
+        bA = b * ln.Aul
+        if ng > 0
+            g  = ln.g_line
+            x  = ln.ΔE / kT
+            dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
+            om = pval(x) > 35.0 ? one(S) : -expm1(-x)
+            nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
+            w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+            dL = ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
+            Λ_bb_g[g] += dL
+            Λ_bb_tot  += dL
+        else
+            Λ_bb_tot += ln.ΔE * bA * n_lev[ln.u]
+        end
     end
     @inbounds for tp in cr.twoph
-        g = tp.g_mid
-        dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
-        rg = r_sc_g[g]
-        rev = pval(rg) > 0.0 ? (tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub) * (rg * rg) * _exp_neg_safe(dx2)) : zero(S)
-        Λ_bb_g[g] += tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
+        if ng > 0
+            g = tp.g_mid
+            dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
+            rg = r_sc_g[g]
+            rev = pval(rg) > 0.0 ? (tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub) * (rg * rg) * _exp_neg_safe(dx2)) : zero(S)
+            dL = tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
+            Λ_bb_g[g] += dL
+            Λ_bb_tot  += dL
+        else
+            Λ_bb_tot += tp.ΔE * tp.A2 * n_lev[tp.u]
+        end
     end
 
     # 10. Exact per-group bound–free net absorption α_bf_net_g [cm⁻¹] & spontaneous emissivity α_E_sp_g [erg cm⁻³ s⁻¹]
     α_bf_net_g = zeros(S, ng)
     α_E_sp_g   = zeros(S, ng)
-    ne_ni = nes * ni_
-    @inbounds for g in 1:ng
-        acc_net = zero(S)
-        acc_sp  = zero(S)
-        for i in 1:N
-            acc_net += n_lev[i] * I_E_abs[i, g] - ne_ni * I_E_st[i, g]
-            acc_sp  += ne_ni * I_E_sp[i, g]
+    if ng > 0
+        ne_ni = nes * ni_
+        @inbounds for g in 1:ng
+            acc_net = zero(S)
+            acc_sp  = zero(S)
+            for i in 1:N
+                acc_net += n_lev[i] * I_E_abs[i, g] - ne_ni * I_E_st[i, g]
+                acc_sp  += ne_ni * I_E_sp[i, g]
+            end
+            α_bf_net_g[g] = (acc_net * inv_norm_g[g]) / C_LIGHT
+            α_E_sp_g[g]   = acc_sp
         end
-        α_bf_net_g[g] = (acc_net * inv_norm_g[g]) / C_LIGHT
-        α_E_sp_g[g]   = acc_sp
     end
 
     # 11. Exact internal excitation energy Σ n_i E_i & Potekhin unbounding pressure
@@ -1818,8 +1664,24 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     v_sum += r_tail_v * n_top
     P_ub  = kT * ncs * α3 * v_sum
 
+    Λ_rec = nes * ni_ * α_E_sp_tot
+
     return (; n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
-              Γ_1, α_tot, Λ_bb_g, α_bf_net_g, α_E_sp_g, E_exc, P_ub, u1, up, S1, Sp)
+              Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g,
+              E_exc, P_ub, u1, up, S1, Sp)
+end
+
+"""Sum escaping line emissivity `4π j = Σ n_u A_ul β h ν_lu` [erg cm⁻³ s⁻¹] between shells `nl` and `nu` on a `CRAtom`."""
+function shell_line_emissivity(cr::CRAtom, n_lev::AbstractVector, nl::Int, nu::Int;
+                               N_col::Float64 = 0.0, T::Float64 = 1.0e4)
+    em = 0.0
+    inv_sT = 1.0 / sqrt(T)
+    @inbounds for ln in cr.lines
+        (cr.shell_n[ln.l] == nl && cr.shell_n[ln.u] == nu) || continue
+        b = (ln.is_res && N_col > 0.0) ? lya_escape_prob(N_col * ln.sigma0_T1 * inv_sT, T) : 1.0
+        em += pval(n_lev[ln.u]) * ln.Aul * b * ln.ΔE
+    end
+    return em
 end
 
 # Cached default runtime CR triplets (immutable data, thread-safe memoization for custom ng)
@@ -1829,8 +1691,9 @@ const _CR_CACHE = Dict{Tuple{Int,Vector{Float64}},Tuple{CRAtom,CRAtom,CRAtom}}()
 function _build_cr_triplet(ng::Int, edges_ev::Vector{Float64})
     # Default runtime models (justified by §6 N-convergence & QSS validity study):
     # - H I & He II: l-resolved n_lres=2 (1s, 2s, 2p) + n=3..16 (17 levels, exact 2s->1s 2γ,
-    #   Pengelly-Seaton 2s<->2p, exact Lyα β trapping, exact FreeEnergyEOS n=17..50/35 closure)
-    # - He I: 29 CHIANTI v10.1 n≤5 terms + n=6..10 singlet/triplet (39 levels + n=11..35 closure)
+    #   Pengelly-Seaton 2s<->2p, derived escape probabilities for all Lyman lines, n=17..500
+    #   recombination cascade feed, exact FreeEnergyEOS partition closure)
+    # - He I: 29 CHIANTI v10.1 n≤5 terms + n=6..10 singlet/triplet (39 levels + n=11..500 feed)
     a_H   = build_hydrogenic_lres(1; n_lres = 2, nmax = 16, coll = :chianti)
     a_He1 = build_he1(; nmax = 10)
     a_He2 = build_hydrogenic_lres(2; n_lres = 2, nmax = 16, coll = :chianti)
@@ -1842,12 +1705,15 @@ end
 const _DEFAULT_CR_EDGES_MG6 = collect(DEFAULT_MG6_EDGES_EV)
 const DEFAULT_CR_MG6  = _build_cr_triplet(6, _DEFAULT_CR_EDGES_MG6)
 const DEFAULT_CR_GREY = _build_cr_triplet(1, Float64[])
+const DEFAULT_CR_ZERO = _build_cr_triplet(0, Float64[])
 
 function get_cr_atoms(ng::Int, edges_ev::Vector{Float64})
-    if ng == 6 && edges_ev == _DEFAULT_CR_EDGES_MG6
-        return DEFAULT_CR_MG6
-    elseif ng <= 1
+    if ng <= 0
+        return DEFAULT_CR_ZERO
+    elseif ng == 1
         return DEFAULT_CR_GREY
+    elseif ng == 6 && edges_ev == _DEFAULT_CR_EDGES_MG6
+        return DEFAULT_CR_MG6
     end
     key = (ng, copy(edges_ev))
     return lock(_CR_CACHE_LOCK) do
@@ -1859,56 +1725,63 @@ end
 
 """
     solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp, E_g, ng, edges_ev;
-                     β_lya=one(T), nc=zero(T), α3_H=1.0, α3_He=1.0,
-                     dmu_H=zero(T), dmu_He1=zero(T), dmu_He2=zero(T), caseB=false)
+                     dr=zero(T), N_col_H=nothing, N_col_He1=nothing, N_col_He2=nothing,
+                     nc=zero(T), α3_H=1.0, α3_He=1.0,
+                     dmu_H=zero(T), dmu_He1=zero(T), dmu_He2=zero(T))
 
 Solve the coupled H I, He I, He II collisional–radiative atomic triplet consistently
 (He I recombining from the actual solved He II `1s` ground-state density `cr_He2.n_lev[1]`,
-sharing exact group radiation factors `r_sc_g` and `inv_norm_g`).
+sharing exact group radiation factors `r_sc_g` and `inv_norm_g`). Works identically for
+multigroup (`ng ≥ 1`) and zero-group (`ng == 0`) configurations.
 """
 function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
                           E_g::AbstractVector, ng::Int, edges_ev::Vector{Float64};
-                          β_lya = one(T), nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
-                          dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T),
-                          caseB::Bool = false)
+                          dr = zero(T),
+                          N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                          nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
+                          dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T))
     cr_H_m, cr_He1_m, cr_He2_m = get_cr_atoms(ng, edges_ev)
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
-                     typeof(nHep), typeof(nHepp), eltype(E_g), typeof(β_lya), typeof(nc), Float64)
+                     typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
     ng_eff = cr_H_m.ng
-    kT   = K_BOLTZ * convert(S, T)
-    Btot = A_RAD * convert(S, T)^4
     r_sc_g     = Vector{S}(undef, ng_eff)
     inv_norm_g = Vector{S}(undef, ng_eff)
-    @inbounds for g in 1:ng_eff
-        xlo = cr_H_m.lo_ev[g] * EV_ERG / kT
-        xhi = isfinite(cr_H_m.hi_ev[g]) ? (cr_H_m.hi_ev[g] * EV_ERG / kT) : Inf
-        bs  = planck_frac_scaled(xlo, xhi)
-        inv_norm_g[g] = one(S) / (Btot * bs)
-        Eg = (ng > 0 && g <= length(E_g)) ? convert(S, E_g[g]) : zero(S)
-        r_sc_g[g] = Eg * inv_norm_g[g]
+    if ng_eff > 0
+        kT   = K_BOLTZ * convert(S, T)
+        Btot = A_RAD * convert(S, T)^4
+        @inbounds for g in 1:ng_eff
+            xlo = cr_H_m.lo_ev[g] * EV_ERG / kT
+            xhi = isfinite(cr_H_m.hi_ev[g]) ? (cr_H_m.hi_ev[g] * EV_ERG / kT) : Inf
+            bs  = planck_frac_scaled(xlo, xhi)
+            inv_norm_g[g] = one(S) / (Btot * bs)
+            Eg = g <= length(E_g) ? convert(S, E_g[g]) : zero(S)
+            r_sc_g[g] = Eg * inv_norm_g[g]
+        end
     end
+
+    nc_H   = N_col_H   === nothing ? (nH   * dr) : N_col_H
+    nc_He2 = N_col_He2 === nothing ? (nHep * dr) : N_col_He2
+    nc_He1 = N_col_He1 === nothing ? (nHe  * dr) : N_col_He1
 
     # Solve H I, He II (first, so He⁺ 1s ground state is exact!), then He I
     res_H   = solve_atom_qss(cr_H_m,   T, ne, nH,   nHp,   E_g, r_sc_g, inv_norm_g;
-                             β_lya = β_lya, nc = nc, α3 = α3_H,  dmu_nonub = dmu_H,   caseB = caseB)
+                             N_col = nc_H, nc = nc, α3 = α3_H,  dmu_nonub = dmu_H)
     res_He2 = solve_atom_qss(cr_He2_m, T, ne, nHep, nHepp, E_g, r_sc_g, inv_norm_g;
-                             β_lya = one(S), nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, caseB = caseB)
-    # He I recombines from He⁺ ground state 1s (res_He2.n_lev[1])!
+                             N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2)
     nHep_1s = res_He2.n_lev[1]
     res_He1 = solve_atom_qss(cr_He1_m, T, ne, nHe,  nHep_1s, E_g, r_sc_g, inv_norm_g;
-                             β_lya = one(S), nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, caseB = caseB)
+                             N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1)
     return (H = res_H, He1 = res_He1, He2 = res_He2,
             models = (cr_H_m, cr_He1_m, cr_He2_m))
 end
 
-export Level, AtomModel, ATOM_HI, ATOM_HEI, ATOM_HEII, nlev, νline,
+export Level, AtomModel, nlev, νline,
        hyd_f, hyd_f_approx, hyd_f_nl, hyd_A_nl, hyd_sigma_nl,
        johnson_exc, johnson_exc_noexp, johnson_ion, johnson_ion_noexp, pengelly_seaton_q,
        read_elvlc, read_scups, read_wgfa, chianti_ups, chianti_collapsed,
        build_hydrogenic, build_hydrogenic_lres, build_he1,
-       bf_rates_and_energy, solve_atom, solve_upper,
-       line_emissivity, shell_line_emissivity, atomic_line_cooling,
-       CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRAtom,
+       shell_line_emissivity,
+       CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRTailShell, CRAtom,
        build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet
 
 end # module ModelAtom

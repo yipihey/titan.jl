@@ -74,34 +74,51 @@ using Titan.Trbdf2
     end
 
     # ==========================================================================
-    # 2. ModelAtom: Exact LTE Detailed Balance with Potekhin Unbounding
+    # 2. ModelAtom: Unified CRAtom Exact LTE Detailed Balance & Zero-Group Cooling
     # ==========================================================================
-    @testset "ModelAtom Exact LTE Detailed Balance" begin
-        Bnu(ν, T) = (2.0 * H_PLANCK * ν^3 / C_LIGHT^2) / expm1(min(H_PLANCK * ν / (K_BOLTZ * T), 700.0))
-        for (atom, T, ne, ntot, nc) in (
-            (ATOM_HI,   1.2e4, 1e12, 1e13, 1e18),
-            (ATOM_HEI,  2.5e4, 1e13, 1e14, 1e17),
-            (ATOM_HEII, 6.0e4, 1e14, 1e14, 1e17),
-        )
-            res = solve_atom(atom, T, ne, ntot; J = ν -> Bnu(ν, T), β = (l, u) -> 0.37, nc = nc)
-            # Exact LTE zero: net radiative cooling vanishes to machine precision!
-            @test abs(res.Λ_net) < 1e-10 * max(1.0, ntot * K_BOLTZ * T)
-            # Check excited-to-ground ratio matches exact Boltzmann * Potekhin unbounding w_2/w_1!
-            lv1, lv2 = atom.levels[1], atom.levels[2]
-            rat_num = res.n_lev[2] / res.n_lev[1]
-            rat_eq  = (lv2.g / lv1.g) * exp(-(lv2.E - lv1.E) / (K_BOLTZ * T) - nc * (lv2.v_ub - lv1.v_ub))
-            @test isapprox(rat_num, rat_eq; rtol = 1e-10)
+    @testset "ModelAtom Unified CRAtom LTE Detailed Balance & ng == 0 Cooling" begin
+        edges6 = collect(DEFAULT_MG6_EDGES_EV)
+        cr_H, cr_He1, cr_He2 = get_cr_atoms(6, edges6)
+        for (T, ρ) in ((1.2e4, 1e-10), (2.5e4, 1e-8), (6.0e4, 1e-6))
+            eq = equilibrate(ρ, T; X = 0.75, Y = 0.25, Z = 0.0)
+            b6 = zeros(6)
+            planck_group_fracs!(b6, T, 6, edges6)
+            E_eq = A_RAD * T^4 .* b6
+            nc = eq.ne + eq.nH + eq.nH2 + eq.nHe + eq.nHep
+            par = DEFAULT_HSPAR
+            α3_H = par.α_ub_H^3; α3_He = par.α_ub_He^3
+            eqk = equilibrium_constants(T, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp, eq.ne; par)
+            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+            dlnZ_H   = lnZ_atom(HI_DATA,   T, nc, α3_H)  - eqk.lnZH_id
+            dlnZ_He  = lnZ_atom(HEI_DATA,  T, nc, α3_He) - eqk.lnZHe_id
+            dlnZ_Hep = lnZ_atom(HEII_DATA, T, nc, α3_He) - eqk.lnZHep_id
+            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+            cr_t = solve_cr_triplet(T, eq.ne, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp,
+                                    E_eq, 6, edges6; dr = 1e14, nc, α3_H, α3_He,
+                                    dmu_H, dmu_He1, dmu_He2)
+            # Exact LTE zero: net bound-bound cooling vanishes to machine precision!
+            for (cm, res) in ((cr_H, cr_t.H), (cr_He1, cr_t.He1), (cr_He2, cr_t.He2))
+                gross = max(1.0, sum(res.n_lev[ln.u] * ln.Aul * ln.ΔE for ln in cm.lines))
+                @test abs(res.Λ_bb_tot) < 1e-10 * gross
+                res.n_lev[1] > 1e-100 || continue
+                rat_num = res.n_lev[2] / res.n_lev[1]
+                rat_eq  = (cm.g[2] / cm.g[1]) * exp(-(cm.E[2] - cm.E[1]) / (K_BOLTZ * T) - nc * (cm.v_ub[2] - cm.v_ub[1]))
+                @test isapprox(rat_num, rat_eq; rtol = 1e-10)
+            end
         end
 
-        # Runtime AD-safe atomic_line_cooling: exact zero in LTE, strong cooling when thin!
+        # Zero-group (ng == 0) unified CR cooling: positive when thin & smooth ForwardDiff derivative!
         T = 1.5e4
-        b6 = zeros(6)
-        planck_group_fracs!(b6, T, 6, collect(DEFAULT_MG6_EDGES_EV))
-        E_opt_eq = A_RAD * T^4 * b6[2]
-        E_lw_eq  = A_RAD * T^4 * b6[3]
-        @test abs(atomic_line_cooling(T, 1e4, 1e3, 1e2, 1e3, E_opt_eq, E_lw_eq, b6[2], b6[3])) < 1e-25
-        @test atomic_line_cooling(T, 1e4, 1e3, 1e2, 1e3, 0.0, 0.0, b6[2], b6[3]) > 0.0
-        @test isfinite(ForwardDiff.derivative(t -> atomic_line_cooling(t, 1e4, 1e3, 1e2, 1e3, 0.0, 0.0, b6[2], b6[3]), T))
+        cr0 = solve_cr_triplet(T, 1e3, 1e4, 1e3, 1e3, 1e2, 10.0, Float64[], 0, Float64[]; dr = 1e12)
+        @test cr0.H.Λ_bb_tot + cr0.He1.Λ_bb_tot + cr0.He2.Λ_bb_tot > 0.0
+        @test cr0.H.Λ_rec + cr0.He1.Λ_rec + cr0.He2.Λ_rec > 0.0
+        dΛ_dT = ForwardDiff.derivative(t -> begin
+            r = solve_cr_triplet(t, 1e3, 1e4, 1e3, 1e3, 1e2, 10.0, Float64[], 0, Float64[]; dr = 1e12)
+            r.H.Λ_bb_tot + r.He1.Λ_bb_tot + r.He2.Λ_bb_tot + r.H.Λ_rec
+        end, T)
+        @test isfinite(dΛ_dT)
     end
 
     # ==========================================================================

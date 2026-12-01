@@ -710,21 +710,23 @@ Guaranteed mathematical invariants:
 3. Smooth ForwardDiff-safe with nesting depth strictly 1 (uses non-`Real` `SDual{7}`).
 """
 function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
-                        E_g::AbstractVector, b_g::AbstractVector, pt::GroupPhotoTable;
+                        E_g::AbstractVector, b_g::AbstractVector,
+                        pt::Union{Nothing,GroupPhotoTable} = nothing;
                         X::Float64 = 0.75, Y::Float64 = 0.25,
                         xDp = zero(xHp), xHD = zero(xHp), include_D::Bool = false,
                         include_Li::Bool = false,
                         N_H2_col = zero(ρ),
                         pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                         par::HSPar = DEFAULT_HSPAR,
-                        cr_trip = nothing, β_lya = one(ρ), use_cr::Bool = true)
+                        cr_trip = nothing, dr = zero(ρ),
+                        N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing)
     S = promote_type(typeof(ρ), typeof(T), typeof(xHp), eltype(E_g), Float64)
     d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D)
     nH_tot  = d.nH_tot
     nHe_tot = d.nHe_tot
     nH, nHp, nH2 = d.nH, d.nHp, d.nH2
     nHe, nHep, nHepp = d.nHe, d.nHep, d.nHepp
-    ng = pt.ng
+    ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
     kT = K_BOLTZ * T
 
     # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
@@ -755,35 +757,17 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     K_Hm  = _exp_safe(eqk.lnK_Hm)
     K_H2p = _exp_safe(eqk.lnK_H2p)
 
-    # 2. Multigroup photoionization / photodetachment rates & exact Milne ground-state α_1
+    # 2. Multigroup H⁻ photodetachment rate & exact Milne radiative attachment
     Btot   = A_RAD * T^4
     T_spec = ng > 0 ? radiation_spectral_T(T, E_g, b_g, pt) : T
 
-    Γ_hm  = zero(S); Γ_hm_eq  = zero(S)
-    Γ_h1  = zero(S); Γ_h1_eq  = zero(S)
-    Γ_he1 = zero(S); Γ_he1_eq = zero(S)
-    Γ_he2 = zero(S); Γ_he2_eq = zero(S)
-
+    Γ_hm = zero(S)
     if ng > 0
         @inbounds for g in 1:ng
-            Eg    = E_g[g]
-            Eg_eq = Btot * b_g[g]
-            shm_s, sh1_s, she1_s, she2_s = group_sigma_over_hnu(pt, g, T_spec)
-            shm_t, sh1_t, she1_t, she2_t = group_sigma_over_hnu(pt, g, T)
-            cE    = C_LIGHT * Eg
-            cE_eq = C_LIGHT * Eg_eq
-            Γ_hm  += cE * shm_s;  Γ_hm_eq  += cE_eq * shm_t
-            Γ_h1  += cE * sh1_s;  Γ_h1_eq  += cE_eq * sh1_t
-            Γ_he1 += cE * she1_s; Γ_he1_eq += cE_eq * she1_t
-            Γ_he2 += cE * she2_s; Γ_he2_eq += cE_eq * she2_t
+            shm_s, _, _, _ = group_sigma_over_hnu(pt, g, T_spec)
+            Γ_hm += (C_LIGHT * E_g[g]) * shm_s
         end
     end
-
-    # Ground-state Milne radiative recombination α_1 from exact ground-state Saha constants
-    # (no Z(T)/g_1 inflation at T > 1.5e4 K; matches Γ_1 * f1_neutral to machine precision in LTE!)
-    α_1_H   = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_h1,  CHI_H_ERG,   eqk.lnK_H1_noexp)    : zero(S)
-    α_1_He1 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he1, CHI_HE1_ERG, eqk.lnK_He1_1_noexp) : zero(S)
-    α_1_He2 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he2, CHI_HE2_ERG, eqk.lnK_He2_1_noexp) : zero(S)
 
     # Helper: group radiation ratio E_g / E_eq,g (exact 1 in LTE; safe scaled Planck at low T)
     @inline function _group_rad_scaled_inv(g::Int)
@@ -793,11 +777,10 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         xlo = elo * EV_ERG / kT
         xhi = isfinite(ehi) ? ehi * EV_ERG / kT : Inf
         bs  = planck_frac_scaled(xlo, xhi)
-        # E_eq,g = Btot * exp(-xlo) * bs  =>  E_g / E_eq,g = (E_g / (Btot * bs)) * exp(+xlo)
         return (E_g[g] / (Btot * bs), xlo)
     end
 
-    # 3. Algebraic steady-state trace intermediates: H⁻ and H₂⁺ (validated v1 rates + exact DB!)
+    # 3. Algebraic steady-state trace intermediates: H⁻ and H₂⁺
     # 3a. H⁻ channel: ground-state H(1s) + e⁻ ⇌ H⁻ + γ (John 1988 σ_hm_bf via exact Milne relation)
     α_hm_milne = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_hm, CHI_HM_ERG, eqk.lnK_Hm1_noexp) : zero(S)
     k_att      = pval(α_hm_milne) > 0.0 ? α_hm_milne : k_hm_attach(T)
@@ -806,7 +789,6 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     k_mn   = k_hm_mutneut(T)
     k_ed   = k_hm_edetach(T)
     k_h2p  = k_hm_hp_h2p(T)
-    # Exact log-space detailed balance reverse rates for H⁻:
     k_da      = k_ad * _exp_safe(eqk.lnK_H2 - eqk.lnK_Hm)
     k_mn_rev  = k_mn * _exp_safe(eqk.lnK_H  - eqk.lnK_Hm)
     k_ed_rev  = pval(k_ed) > 0.0 ? (k_ed * _exp_safe(-eqk.lnK_Hm)) : zero(S)
@@ -818,7 +800,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     k56          = include_D ? hd_k56(T) : zero(S)
     k56_rev      = include_D ? (k56 * _exp_safe(lnK_HD - eqk.lnK_Hm)) : zero(S)
 
-    # 3b. H₂⁺ channel (validated v1 rates + exact DB!):
+    # 3b. H₂⁺ channel:
     k_ra = k_h2p_radassoc(T)
     k_ct = convert(S, 6.4e-10) # Karpas et al. (1979) / AAZN97 k10
     k_dr = k_h2p_dr(T)         # Schneider et al. (1994) / AAZN97 k18
@@ -853,7 +835,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_H2_Hm  = k_ad * nHm * nH - k_da * nH2 * ne
     R_H2_H2p = k_ct * nH2p * nH - k_ct_rev * nH2 * nHp
 
-    # 4. Three-body H₂ formation ⇌ collisional dissociation (NO DOUBLE COUNTING, exact DB!)
+    # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
     k4 = k4_pss(T)
     R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
     R_H2_3b_neu = R_3b_neu * ((nH * nH) - K_H2 * nH2)
@@ -862,8 +844,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_H2_e  = ne * (ke_form * (nH * nH) - ke_d * nH2)
     R_H2_3b = R_H2_3b_neu + R_H2_e
 
-    # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1: k_LW = 1.38e-12 * f_sh * J_LW,21,
-    #    where J_LW = c E_lw / (4π Δν_lw) uses the actual LW group width Δν_lw; f_sh applied ONCE here!)
+    # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1; f_sh applied ONCE here!)
     R_H2_lw = zero(S)
     c_lw_eff = zero(S)
     if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
@@ -878,77 +859,38 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         R_H2_lw  = c_lw_eff * (r_lw_rev * (nH * nH) - E_lw * nH2)
     end
 
-    # 6 & 7. H I, He I, He II ionization/recombination via Unified Multilevel CR Atomic Model
-    #        (exact FreeEnergyEOS Potekhin unbounding & non-ideal chemical potentials!)
+    # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
+    #        (runs identically for multigroup ng ≥ 1 AND zero-group ng == 0 — zero fallback!)
     ne_pos_cr = pval(ne) > 0.0 ? ne : zero(ne)
     nc_cr = ne_pos_cr + nH + nH2 + nHe + nHep
     dlnZ_H_ub = lnZ_atom(HI_DATA, T, nc_cr, par.α_ub_H^3) - eqk.lnZH_id
     cr_used = cr_trip
-    if use_cr && ng > 0
-        if cr_used === nothing
-            α3_H  = par.α_ub_H^3
-            α3_He = par.α_ub_He^3
-            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
-            dlnZ_H   = dlnZ_H_ub
-            dlnZ_He  = lnZ_atom(HEI_DATA,  T, nc_cr, α3_He) - eqk.lnZHe_id
-            dlnZ_Hep = lnZ_atom(HEII_DATA, T, nc_cr, α3_He) - eqk.lnZHep_id
-            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
-            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
-            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc_cr * α3_He * HEII_DATA[1][3]
-            cr_used = solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
-                                       E_g, ng, pt.edges_ev;
-                                       β_lya = β_lya, nc = nc_cr, α3_H = α3_H, α3_He = α3_He,
-                                       dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
-        end
-        R_Hp_tot = cr_used.H.net_ion
-        R_He1    = cr_used.He1.net_ion
-        R_He2    = cr_used.He2.net_ion
-        Γ_h1     = cr_used.H.Γ_1
-        Γ_he1    = cr_used.He1.Γ_1
-        Γ_he2    = cr_used.He2.Γ_1
-        α_1_H    = cr_used.H.α_tot
-        α_1_He1  = cr_used.He1.α_tot
-        α_1_He2  = cr_used.He2.α_tot
-    else
-        pref_H = voronov_pref(T, CHI_H_ERG, 0.0, 2.91e-8, 0.232, 0.39)
-        kci_H  = pref_H * _exp_safe(-CHI_H_ERG / kT)
-        k3r_H  = pref_H * exp(-eqk.lnK_H_noexp)
-        α_B_H  = alpha_rad_H(T)
-        Γ_exc_H = if ng > 0
-            r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
-            α_B_H * r_opt_sc * _exp_safe(eqk.lnK_H_noexp + xlo_opt - CHI_H_ERG / kT)
-        else
-            zero(S)
-        end
-        R_Hp_tot = ne * (kci_H * nH - k3r_H * nHp * ne) +
-                   (Γ_h1 * eqk.f1_H + Γ_exc_H) * nH - (α_1_H + α_B_H) * nHp * ne
-
-        pref_He1 = voronov_pref(T, CHI_HE1_ERG, 0.0, 1.75e-8, 0.180, 0.35)
-        kci_He1  = pref_He1 * _exp_safe(-CHI_HE1_ERG / kT)
-        k3r_He1  = pref_He1 * exp(-eqk.lnK_He1_noexp)
-        α_B_He1  = alpha_rad_He1(T)
-        Γ_exc_He1 = if ng > 0
-            r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
-            α_B_He1 * r_opt_sc * _exp_safe(eqk.lnK_He1_noexp + xlo_opt - CHI_HE1_ERG / kT)
-        else
-            zero(S)
-        end
-        R_He1 = ne * (kci_He1 * nHe - k3r_He1 * nHep * ne) +
-                (Γ_he1 * eqk.f1_He1 + Γ_exc_He1) * nHe - (α_1_He1 * eqk.f1_He2 + α_B_He1) * nHep * ne
-
-        pref_He2 = voronov_pref(T, CHI_HE2_ERG, 1.0, 2.05e-9, 0.265, 0.25)
-        kci_He2  = pref_He2 * _exp_safe(-CHI_HE2_ERG / kT)
-        k3r_He2  = pref_He2 * exp(-eqk.lnK_He2_noexp)
-        α_B_He2  = alpha_rad_He2(T)
-        Γ_exc_He2 = if ng > 0
-            r_hi_sc, xlo_hi = _group_rad_scaled_inv(pt.g_hi)
-            α_B_He2 * r_hi_sc * _exp_safe(eqk.lnK_He2_noexp + xlo_hi - CHI_HE2_ERG / kT)
-        else
-            zero(S)
-        end
-        R_He2 = ne * (kci_He2 * nHep - k3r_He2 * nHepp * ne) +
-                (Γ_he2 * eqk.f1_He2 + Γ_exc_He2) * nHep - (α_1_He2 + α_B_He2) * nHepp * ne
+    if cr_used === nothing
+        α3_H  = par.α_ub_H^3
+        α3_He = par.α_ub_He^3
+        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+        dlnZ_H   = dlnZ_H_ub
+        dlnZ_He  = lnZ_atom(HEI_DATA,  T, nc_cr, α3_He) - eqk.lnZHe_id
+        dlnZ_Hep = lnZ_atom(HEII_DATA, T, nc_cr, α3_He) - eqk.lnZHep_id
+        dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+        dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc_cr * α3_He * HEII_DATA[1][3]
+        edges_cr = ng > 0 ? pt.edges_ev : Float64[]
+        cr_used = solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
+                                   E_g, ng, edges_cr;
+                                   dr = dr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                   nc = nc_cr, α3_H = α3_H, α3_He = α3_He,
+                                   dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
     end
+    R_Hp_tot = cr_used.H.net_ion
+    R_He1    = cr_used.He1.net_ion
+    R_He2    = cr_used.He2.net_ion
+    Γ_h1     = cr_used.H.Γ_1
+    Γ_he1    = cr_used.He1.Γ_1
+    Γ_he2    = cr_used.He2.Γ_1
+    α_1_H    = cr_used.H.α_tot
+    α_1_He1  = cr_used.He1.α_tot
+    α_1_He2  = cr_used.He2.α_tot
 
     dx_Hep  = pval(nHe_tot) > 0.0 ? (R_He1 - R_He2) / nHe_tot : zero(S)
     dx_Hepp = pval(nHe_tot) > 0.0 ? R_He2 / nHe_tot : zero(S)
@@ -966,22 +908,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
         R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
         R_hd_hm = k56 * nD * nHm - k56_rev * nHD * ne
-        R_D_ion = if cr_used !== nothing
-            cr_used.H.S_eff * nD - cr_used.H.α_eff_ne * nDp
-        else
-            pref_H = voronov_pref(T, CHI_H_ERG, 0.0, 2.91e-8, 0.232, 0.39)
-            kci_H  = pref_H * _exp_safe(-CHI_H_ERG / kT)
-            k3r_H  = pref_H * exp(-eqk.lnK_H_noexp)
-            α_B_H  = alpha_rad_H(T)
-            Γ_exc_H = if ng > 0
-                r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
-                α_B_H * r_opt_sc * _exp_safe(eqk.lnK_H_noexp + xlo_opt - CHI_H_ERG / kT)
-            else
-                zero(S)
-            end
-            ne * (kci_H * nD - k3r_H * nDp * ne) +
-                (Γ_h1 * eqk.f1_H + Γ_exc_H) * nD - (α_1_H + α_B_H) * nDp * ne
-        end
+        R_D_ion = cr_used.H.S_eff * nD - cr_used.H.α_eff_ne * nDp
         R_HD_3b = R_3b_neu * (nH * nD - _exp_safe(lnK_HD) * nHD)
         R_HD_lw = zero(S)
         if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])

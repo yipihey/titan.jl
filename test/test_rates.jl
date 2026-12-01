@@ -198,44 +198,53 @@ using Titan.Trbdf2
         @test nlev(he2_lres) == 36 + 32
         @test nlev(he1_99)   == 99
 
-        # Exact LTE detailed balance (J = B_ν(T)) with Potekhin unbounding for l-resolved H I & CHIANTI He I
+        # Exact LTE detailed balance on unified CRAtom with Potekhin unbounding & all-Lyman escape
+        edges6 = collect(DEFAULT_MG6_EDGES_EV)
         T_lte = 1.5e4; ne_lte = 1.0e14; nc_lte = 1.0e15
-        B_fn(ν) = (x = H_PLANCK * ν / (K_BOLTZ * T_lte); x > 700.0 ? 0.0 : (2.0 * H_PLANCK * ν^3 / C_LIGHT^2) / expm1(x))
-        res_hi = solve_atom(hi_lres, T_lte, ne_lte, 1.0e14; J = B_fn, nc = nc_lte)
-        # Gross emission scale at ne = n_tot = 1e14 is ~ 1e6 erg cm⁻³ s⁻¹, so 1e-9 is ~1e-15 relative DB!
-        @test abs(res_hi.Λ_net) < 1e-8
-        res_he1 = solve_atom(ATOM_HEI, T_lte, ne_lte, 1.0e13; J = B_fn, nc = nc_lte)
-        @test abs(res_he1.Λ_net) < 1e-8
+        b6_lte = zeros(6); planck_group_fracs!(b6_lte, T_lte, 6, edges6)
+        E6_lte = A_RAD * T_lte^4 .* b6_lte
+        cr_hi_lres = build_cr_atom(hi_lres, 6, edges6; include_eos_tail = false)
+        kT_l = K_BOLTZ * T_lte; Btot_l = A_RAD * T_lte^4
+        inv_l = [1.0 / (Btot_l * planck_frac_scaled(cr_hi_lres.lo_ev[g] * EV_ERG / kT_l,
+                 isfinite(cr_hi_lres.hi_ev[g]) ? cr_hi_lres.hi_ev[g] * EV_ERG / kT_l : Inf)) for g in 1:6]
+        rsc_l = E6_lte .* inv_l
+        # Exact Saha equilibrium n_bound for the same l-resolved atom with Potekhin unbounding nc_lte
+        lam_e3_l = (H_PLANCK^2 / (2.0 * π * M_E * kT_l))^1.5 * cr_hi_lres.mass_lam_ratio
+        n_ion_l = 1.0e14
+        n_bnd_l = sum(n_ion_l * ne_lte * (lam_e3_l / (2.0 * cr_hi_lres.gplus)) * cr_hi_lres.g[i] *
+                      exp(cr_hi_lres.χ[i] / kT_l - nc_lte * cr_hi_lres.v_ub[i]) for i in 1:cr_hi_lres.N)
+        res_hi = solve_atom_qss(cr_hi_lres, T_lte, ne_lte, n_bnd_l, n_ion_l, E6_lte, rsc_l, inv_l;
+                                N_col = 1.0e18, nc = nc_lte)
+        gross_hi = max(1.0, sum(res_hi.n_lev[ln.u] * ln.Aul * ln.ΔE for ln in cr_hi_lres.lines))
+        @test abs(res_hi.Λ_bb_tot) < 1e-10 * gross_hi
 
-        # Storey & Hummer (1995) Case-B recombination line benchmark (data/chianti/caseB_reference.csv):
-        # Case B: Lyman transitions (1s, idx 1) optically thick (β = 0), 1s/2s/2p sinks (matching v1 optionA_full_verify)
-        β_caseB = (l, u) -> l == 1 ? 0.0 : 1.0
-        n_hi_cb = solve_upper(hi_lres, 1.0e4, 1.0e4, 1.0; nfix = [0.0, 0.0, 0.0], β = β_caseB)
-        emis_Hbeta = shell_line_emissivity(hi_lres, n_hi_cb, 2, 4; β = β_caseB) / 1.0e4
+        # Storey & Hummer (1995) Case-B recombination line benchmark (data/chianti/caseB_reference.csv)
+        # via unified CRAtom at optically thick Lyman column N_col = 1e25 cm⁻² (ZERO caseB switch!)
+        N_thick = 1.0e25
+        cr_hi0   = build_cr_atom(hi_lres,  0, Float64[]; include_eos_tail = false)
+        cr_he2_0 = build_cr_atom(he2_lres, 0, Float64[]; include_eos_tail = false)
+        cr_he2_c = build_cr_atom(build_hydrogenic(2; nmax = 40, coll = :chianti), 0, Float64[]; include_eos_tail = false)
+
+        s_hi_cb = solve_atom_qss(cr_hi0, 1.0e4, 1.0e4, 0.0, 1.0, Float64[], Float64[], Float64[]; N_col = N_thick)
+        emis_Hbeta = shell_line_emissivity(cr_hi0, s_hi_cb.n_lev, 2, 4; N_col = N_thick, T = 1.0e4) / 1.0e4
         # SH95 Hβ at T=1e4 K, ne=1e4 cm⁻³: 1.240e-25 erg cm³ s⁻¹
-        @test isapprox(emis_Hbeta, 1.240e-25; rtol = 0.08)
+        @test isapprox(emis_Hbeta, 1.240e-25; rtol = 0.05)
 
-        # SH95 He II λ4686 at T=1e4 K: l-resolved (n_lres=8, nmax=40) beats l-collapsed & hits <10% at ne=1e10
-        he2_coll = build_hydrogenic(2; nmax = 40, coll = :chianti)
-        n_he2_e4  = solve_upper(he2_lres, 1.0e4, 1.0e4,  1.0; nfix = [0.0, 0.0, 0.0], β = β_caseB)
-        n_he2_e10 = solve_upper(he2_lres, 1.0e4, 1.0e10, 1.0; nfix = [0.0, 0.0, 0.0], β = β_caseB)
-        n_he2_co  = solve_upper(he2_coll, 1.0e4, 1.0e10, 1.0; nfix = [0.0, 0.0],      β = β_caseB)
-        emis_4686_e4  = shell_line_emissivity(he2_lres, n_he2_e4,  3, 4; β = β_caseB) / 1.0e4
-        emis_4686_e10 = shell_line_emissivity(he2_lres, n_he2_e10, 3, 4; β = β_caseB) / 1.0e10
-        emis_4686_co  = shell_line_emissivity(he2_coll, n_he2_co,  3, 4; β = β_caseB) / 1.0e10
-        @test isapprox(emis_4686_e4,  1.495e-24; rtol = 0.28)
+        # SH95 He II λ4686 at T=1e4 K: l-resolved (n_lres=8, nmax=40) beats l-collapsed & hits <12% at ne=1e10
+        s_he2_e4  = solve_atom_qss(cr_he2_0, 1.0e4, 1.0e4,  0.0, 1.0, Float64[], Float64[], Float64[]; N_col = N_thick)
+        s_he2_e10 = solve_atom_qss(cr_he2_0, 1.0e4, 1.0e10, 0.0, 1.0, Float64[], Float64[], Float64[]; N_col = N_thick)
+        s_he2_co  = solve_atom_qss(cr_he2_c, 1.0e4, 1.0e10, 0.0, 1.0, Float64[], Float64[], Float64[]; N_col = N_thick)
+        emis_4686_e4  = shell_line_emissivity(cr_he2_0, s_he2_e4.n_lev,  3, 4; N_col = N_thick, T = 1.0e4) / 1.0e4
+        emis_4686_e10 = shell_line_emissivity(cr_he2_0, s_he2_e10.n_lev, 3, 4; N_col = N_thick, T = 1.0e4) / 1.0e10
+        emis_4686_co  = shell_line_emissivity(cr_he2_c, s_he2_co.n_lev,  3, 4; N_col = N_thick, T = 1.0e4) / 1.0e10
+        @test isapprox(emis_4686_e4,  1.495e-24; rtol = 0.25)
         @test isapprox(emis_4686_e10, 1.320e-24; rtol = 0.12)
         @test abs(emis_4686_e10 / 1.320e-24 - 1.0) < abs(emis_4686_co / 1.320e-24 - 1.0)
 
-        # Fixed runtime atomic_line_cooling: He I 21.2 eV cooling physical magnitude & exact LTE zero
-        Λ_he1_30k = atomic_line_cooling(3.0e4, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5)
-        @test 1e-24 < Λ_he1_30k < 5e-22 # was 1e-31 with broken Cen 92 3-body rate!
-        T_c = 2.0e4
-        b_c = zeros(6); planck_group_fracs!(b_c, T_c, 6, collect(DEFAULT_MG6_EDGES_EV))
-        E_c = A_RAD * T_c^4 .* b_c
-        Λ_lte = atomic_line_cooling(T_c, 1e5, 1e4, 1e3, 1e5, E_c[2], E_c[4], b_c[2], b_c[4];
-                                    E_he1 = E_c[5], b_he1 = b_c[5])
-        @test abs(Λ_lte) < 1e-25
+        # Unified CR He I CHIANTI cooling at 30,000 K (ng == 0, replaces deleted atomic_line_cooling)
+        _, cr_He1_0, _ = get_cr_atoms(0, Float64[])
+        s_he1_30k = solve_atom_qss(cr_He1_0, 3.0e4, 1.0, 1.0, 0.0, Float64[], Float64[], Float64[])
+        @test 5e-24 < s_he1_30k.Λ_bb_tot < 2e-22
     end
 
     # ==========================================================================
@@ -383,9 +392,9 @@ using Titan.Trbdf2
             kT = K_BOLTZ * T; Btot = A_RAD * T^4
             inv_n = [1.0 / (Btot * planck_frac_scaled(cr_H6.lo_ev[g] * EV_ERG / kT,
                      isfinite(cr_H6.hi_ev[g]) ? cr_H6.hi_ev[g] * EV_ERG / kT : Inf)) for g in 1:6]
-            cr = solve_atom_qss(cr_H6, T, 1.0e2, 0.0, 1.0, zeros(6), zeros(6), inv_n; caseB = false)
+            cr = solve_atom_qss(cr_H6, T, 1.0e2, 0.0, 1.0, zeros(6), zeros(6), inv_n; N_col = 0.0)
             α_A_cr = cr.α_CR_ne / 1.0e2
-            @test isapprox(α_A_cr, vf96_ref; rtol = 0.08)
+            @test isapprox(α_A_cr, vf96_ref; rtol = 0.02)
         end
 
         # 7d. Primordial H₂/H⁻/H₂⁺ rates: AAZN97 k7, Kreckel+10, PSS83 k4 (5.5e-32 * 1000/T), GA08 k32 at 4 T points

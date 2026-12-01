@@ -38,7 +38,7 @@ using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
 using ..HighTOpacity: high_t_kappas, stellar_z0_kappas
-using ..ModelAtom: atomic_line_cooling, solve_cr_triplet
+using ..ModelAtom: solve_cr_triplet
 using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
@@ -156,7 +156,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (p, u, cs, nothing)
     end
-    # Coupled primordial non-LTE: direct exact FreeEnergyEOS.eos_nonlte_dens with CR level (E_exc, P_ub)!
+    # Coupled primordial non-LTE: direct FreeEnergyEOS.eos_nonlte_dens with unified CR atom (ng ≥ 0)!
     if cfg.microphysics.kinetics == :primordial_coupled && x_chem !== nothing && length(x_chem) >= 4
         inc_D = cfg.microphysics.include_deuterium && length(x_chem) >= 6
         xDp = inc_D ? x_chem[I_DP] : zero(x_chem[I_HP])
@@ -164,35 +164,29 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         d = species_densities(rho, cfg.microphysics.x_primordial, cfg.microphysics.y_primordial,
                               x_chem[I_HP], x_chem[I_H2], x_chem[I_HEP], x_chem[I_HEPP];
                               xDp, xHD, include_D = inc_D)
-        cr_E_exc = nothing; cr_P_ub = nothing; cr_out = nothing
-        if E_g !== nothing && cfg.radiation.enabled && cfg.radiation.ngroups > 0
-            ng = cfg.radiation.ngroups
-            par = DEFAULT_HSPAR
-            ne_pos = pval(d.ne) > 0.0 ? d.ne : zero(d.ne)
-            nc = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep
-            α3_H  = par.α_ub_H^3
-            α3_He = par.α_ub_He^3
-            eqk = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne; par)
-            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
-            dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
-            dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
-            dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
-            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
-            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
-            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
-            β_lya = if dr !== nothing
-                σ0_k, _ = lya_sigma0_av(Tgas)
-                lya_escape_prob(d.nH * σ0_k * dr, Tgas)
-            else
-                one(Tgas)
-            end
-            cr_out = solve_cr_triplet(Tgas, d.ne, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
-                                      E_g, ng, cfg.radiation.edges_ev;
-                                      β_lya = β_lya, nc = nc, α3_H = α3_H, α3_He = α3_He,
-                                      dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
-            cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
-            cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
-        end
+        ng_cr = (E_g !== nothing && cfg.radiation.enabled && cfg.radiation.ngroups > 0) ? cfg.radiation.ngroups : 0
+        E_cr  = ng_cr > 0 ? E_g : Float64[]
+        edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
+        par = DEFAULT_HSPAR
+        ne_pos = pval(d.ne) > 0.0 ? d.ne : zero(d.ne)
+        nc = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep
+        α3_H  = par.α_ub_H^3
+        α3_He = par.α_ub_He^3
+        eqk = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne; par)
+        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+        dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
+        dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
+        dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
+        dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+        dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+        dr_cr = dr === nothing ? zero(Tgas) : dr
+        cr_out = solve_cr_triplet(Tgas, d.ne, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                  E_cr, ng_cr, edges_cr;
+                                  dr = dr_cr, nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                  dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+        cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
+        cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
         u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
                                nD = d.nD, nDp = d.nDp, nHD = d.nHD,
                                cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
@@ -784,15 +778,15 @@ end
                                xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
         nH_z[k] = sp.nH
 
-        σ0_k, _ = lya_sigma0_av(Tθ[k])
-        τ0_k    = sp.nH * σ0_k * (rθ[k + 1] - rθ[k])
-        β_lya_k = lya_escape_prob(τ0_k, Tθ[k])
+        dr_k    = rθ[k + 1] - rθ[k]
         cr_k    = cr_trips_in === nothing ? nothing : cr_trips_in[k]
+        E_rhs   = lrad ? E_col : T[]
+        pt_rhs  = lrad ? pt : nothing
 
         rhs = primordial_rhs(dθ[k], Tθ[k], xHp_k, xH2_k, xHep_k, xHepp_k,
-                             E_col, b_g, pt;
+                             E_rhs, b_g, pt_rhs;
                              X, Y, xDp = xDp_k, xHD = xHD_k, include_D = inc_D,
-                             N_H2_col = N_H2_col[k], β_lya = β_lya_k, cr_trip = cr_k)
+                             N_H2_col = N_H2_col[k], dr = dr_k, cr_trip = cr_k)
         dx_dt[I_HP, k]   = rhs.dx_Hp
         dx_dt[I_H2, k]   = rhs.dx_H2
         dx_dt[I_HEP, k]  = rhs.dx_Hep
@@ -823,7 +817,7 @@ end
             end
         end
 
-        # Non-LTE H₂ + HD + unified multilevel CR atomic line + 2-photon cooling routed to exact groups!
+        # Non-LTE H₂ + HD + unified multilevel CR atomic line + 2-photon cooling (ng ≥ 1 AND ng == 0)!
         E_ir  = lrad ? E_col[pt.g_ir] : zero(T); b_ir = b_g[pt.g_ir]
         Λ_ir = h2_cooling_analytic(Tθ[k], sp.nH, sp.nH2, sp.nHe, sp.nHp, sp.ne, E_ir, b_ir)
         if inc_D
@@ -833,23 +827,15 @@ end
             Λ_line[g, k] = zero(T)
         end
         Λ_line[pt.g_ir, k] += Λ_ir
-        if rhs.cr_trip !== nothing
-            cr_t = rhs.cr_trip
+        cr_t = rhs.cr_trip
+        if lrad
             for g in 1:ng_eff
                 Λ_line[g, k] += cr_t.H.Λ_bb_g[g] + cr_t.He1.Λ_bb_g[g] + cr_t.He2.Λ_bb_g[g]
             end
         else
-            E_opt = lrad ? E_col[pt.g_opt] : zero(T); b_opt = b_g[pt.g_opt]
-            E_hi  = lrad ? E_col[pt.g_hi]  : zero(T); b_hi  = b_g[pt.g_hi]
-            E_he1 = lrad ? E_col[pt.g_he1] : zero(T); b_he1 = b_g[pt.g_he1]
-            nc_k  = sp.ne + sp.nH + sp.nH2 + sp.nHe + sp.nHep
-            z0    = zero(T)
-            Λ_line[pt.g_opt, k] += atomic_line_cooling(Tθ[k], sp.nH, z0, z0, sp.ne, E_opt, E_hi, b_opt, b_hi;
-                                                       E_he1, b_he1, β_lya = β_lya_k, nc = nc_k)
-            Λ_line[pt.g_hi,  k] += atomic_line_cooling(Tθ[k], z0, sp.nHe, z0, sp.ne, E_opt, E_hi, b_opt, b_hi;
-                                                       E_he1, b_he1, β_lya = β_lya_k, nc = nc_k)
-            Λ_line[pt.g_he1, k] += atomic_line_cooling(Tθ[k], z0, z0, sp.nHep, sp.ne, E_opt, E_hi, b_opt, b_hi;
-                                                       E_he1, b_he1, β_lya = β_lya_k, nc = nc_k)
+            # Zero radiation groups: total atomic line + 2-photon + recombination cooling goes into gas cooling
+            Λ_line[1, k] += cr_t.H.Λ_bb_tot + cr_t.He1.Λ_bb_tot + cr_t.He2.Λ_bb_tot +
+                            cr_t.H.Λ_rec + cr_t.He1.Λ_rec + cr_t.He2.Λ_rec
         end
     end
     return nothing
@@ -964,7 +950,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     csθ = Vector{T}(undef, nz)
     Ptθ = zeros(T, nz)
     tdc_par = _tdc_par(cfg)
-    reuse_cr = (lchem && lrad && θ == 1.0)
+    reuse_cr = lchem
     cr_trips = reuse_cr ? Vector{Any}(undef, nz) : nothing
 
     @inbounds for k in 1:nz
@@ -996,15 +982,18 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         xnk = lchem ? view(xn, :, k) : nothing
         xθk = lchem ? view(xθ, :, k) : nothing
         Enk = lrad ? view(En, :, k) : nothing
+        Eθk = lrad ? view(Eθ, :, k) : nothing
         pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
                                                 E_g = Enk, dr = rn[k + 1] - rn[k])
-        reuse_cr && (cr_trips[k] = cr_k)
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
             csθ[k] = cs_n
+            reuse_cr && (cr_trips[k] = cr_k)
         else
-            _, _, csθ[k] = eval_eos(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab)
+            _, _, csθ[k], cr_θ = _eval_eos_cr(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab,
+                                              E_g = Eθk, dr = rθ[k + 1] - rθ[k])
+            reuse_cr && (cr_trips[k] = cr_θ)
         end
         if ltdc
             Pt_n   = tdc_pturb(wn[k], wn[k + 1], dn[k], tdc_par)
