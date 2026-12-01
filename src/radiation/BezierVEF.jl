@@ -214,7 +214,9 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             end
         end
 
-        # Boundary Eddington flux factors g_in (inward/left), g_out (outward/right) on excess
+        # Boundary Eddington flux factors g_in (inward/left), g_out (outward/right) on total
+        # non-negative hemispherical intensity I⁺ = I_exc⁺ + I_out (prevents zero-crossing poles
+        # when I_exc changes sign across μ while reproducing exact 0.5 isotropic & free-streaming limits).
         s0_out = zero(T); s1_out = zero(T)
         s0_in  = zero(T); s1_in  = zero(T)
         @inbounds for a in 1:nang
@@ -222,8 +224,10 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             s0_out += w * Ip[a]; s1_out += w * mu * Ip[a]
             s0_in  += w * Im[a]; s1_in  += w * mu * Im[a]
         end
-        g_out = abs(value(s0_out)) > 1e-300 ? _qd(s1_out, s0_out) : T(0.5)
-        g_in  = abs(value(s0_in))  > 1e-300 ? _qd(s1_in, s0_in)   : T(0.5)
+        s0_out_t = s0_out + I_out; s1_out_t = s1_out + 0.5 * I_out
+        s0_in_t  = s0_in  + I_out; s1_in_t  = s1_in  + 0.5 * I_out
+        g_out = value(s0_out_t) > 1e-300 ? _qd(s1_out_t, s0_out_t) : T(0.5)
+        g_in  = value(s0_in_t)  > 1e-300 ? _qd(s1_in_t,  s0_in_t)  : T(0.5)
 
         # Add back isotropic background I_out: J_tot = J_exc + I_out, K_tot = K_exc + I_out/3, H_tot = H_exc
         @inbounds for k in 1:nz
@@ -354,7 +358,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         end
     end
 
-    # Outer boundary g_out = ∫₀¹ I_exc⁺ μ dμ / ∫₀¹ I_exc⁺ dμ
+    # Outer boundary g_out = ∫₀¹ I⁺ μ dμ / ∫₀¹ I⁺ dμ where I⁺ = I_exc⁺ + I_out ≥ 0
     s0_out = zero(T); s1_out = zero(T)
     @inbounds for j in 1:(nray - 1)
         m1 = xmu[j, nl + 1]; m2 = xmu[j + 1, nl + 1]
@@ -362,9 +366,11 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         s0_out += 0.5 * (Ip[j] + Ip[j + 1]) * dm
         s1_out += 0.5 * (m1 * Ip[j] + m2 * Ip[j + 1]) * dm
     end
-    g_out = abs(value(s0_out)) > 1e-300 ? _qd(s1_out, s0_out) : T(0.5)
+    s0_out_t = s0_out + I_out
+    s1_out_t = s1_out + 0.5 * I_out
+    g_out = value(s0_out_t) > 1e-300 ? _qd(s1_out_t, s0_out_t) : T(0.5)
 
-    # Inner boundary g_in
+    # Inner boundary g_in on total non-negative inward intensity I⁻ = I_exc⁻ + I_out ≥ 0
     s0_in = zero(T); s1_in = zero(T)
     if nc >= 1
         @inbounds for j in 1:nc
@@ -373,8 +379,12 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             s0_in += 0.5 * (Im_node[j, 1] + Im_node[j + 1, 1]) * dm
             s1_in += 0.5 * (m1 * Im_node[j, 1] + m2 * Im_node[j + 1, 1]) * dm
         end
+        s0_in_t = s0_in + I_out
+        s1_in_t = s1_in + 0.5 * I_out
+        g_in = value(s0_in_t) > 1e-300 ? _qd(s1_in_t, s0_in_t) : T(0.5)
+    else
+        g_in = T(0.5)
     end
-    g_in = abs(value(s0_in)) > 1e-300 ? _qd(s1_in, s0_in) : T(0.5)
 
     return (g_in = g_in, g_out = g_out)
 end

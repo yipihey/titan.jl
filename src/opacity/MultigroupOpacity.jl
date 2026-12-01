@@ -5,11 +5,11 @@ from non-LTE kinetic populations + `FreeEnergyEOS` Potekhin unbounding for Titan
 Upgrades from Titan v1 validation & cross-module consistency pass:
 - Composite multi-interval Gauss-Legendre quadrature shared with `PrimordialNet.GroupPhotoTable`
   (splits every group at physical photoionization thresholds — zero grey/wide-group aliasing!).
-- Exact van Hoof et al. (2014) relativistic free–free Gaunt tables (`data/gauntff/`).
+- Tabulated van Hoof et al. (2014) relativistic free–free Gaunt tables (`data/gauntff/`).
 - Shared `FreeEnergyEOS` partition functions (`n = 1..16` H I & He II + NIST ASD He I
   multiplets `data/hei_multiplets.tsv`) + Hubeny, Hummer & Lanz (1994) dissolved-level
   bound–free continuum with Potekhin (1996) unbounding `w_n`.
-- Exact 5-branch Kokubo (2024) harmonic Lyman–Werner subgrid (`LWSTRIDE = 32` over 8000 cells,
+- 5-branch Kokubo (2024) harmonic Lyman–Werner subgrid (`LWSTRIDE = 32` over 8000 cells,
   ported from v1 `G2Opacity.jl:270–335`) eliminating Lyman-series pole aliasing and adding
   convergent Raman absorption `κ_Ram,g`.
 - Direct physical folding of Klein–Nishina (`thermal_factor`), electron degeneracy
@@ -576,7 +576,13 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         kap_P[g] = κP_g
         kap_E[g] = κE_g
         emiss[g] = em_g
-        sig_s_out !== nothing && (sig_s_out[g] = σS_g)
+        if sig_s_out !== nothing
+            # Consistent Rosseland-basis scattering opacity via group single-scattering albedo:
+            # σ_s,eff = χR_rad * σS_g / (σS_g + κE_g) ∈ [0, χR_rad] — conserves photons identically
+            # in pure scattering (κE_g = 0 => σ_s,eff = χR_rad) and vanishes for pure absorption (σS_g = 0).
+            ext_E = σS_g + κE_g
+            sig_s_out[g] = pval(ext_E) > 0.0 ? χR_rad * (σS_g / ext_E) : zero(T)
+        end
     end
     return nothing
 end
