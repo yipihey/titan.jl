@@ -1448,6 +1448,49 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                   E_exc = z, P_ub = z, u1 = zeros(S, N - 1), up = zeros(S, N - 1), S1 = z, Sp = z)
     end
 
+    # Exact zero-partial ForwardDiff.Dual fast path (skips Dual arithmetic on 80% inactive zones in 5-color assemble_band!)
+    if S <: ForwardDiff.Dual
+        zpart = true
+        for x in (Ts, nes, nb, ni_, βl, ncs, dm)
+            for p in ForwardDiff.partials(x)
+                if p != 0.0
+                    zpart = false; break
+                end
+            end
+            zpart || break
+        end
+        if zpart
+            for g in 1:ng
+                for x in (E_g[g], r_sc_g[g], inv_norm_g[g])
+                    if x isa ForwardDiff.Dual
+                        for p in ForwardDiff.partials(x)
+                            if p != 0.0
+                                zpart = false; break
+                            end
+                        end
+                    end
+                    zpart || break
+                end
+                zpart || break
+            end
+        end
+        if zpart
+            E_f  = Float64[pval(E_g[g])        for g in 1:ng]
+            r_f  = Float64[pval(r_sc_g[g])     for g in 1:ng]
+            in_f = Float64[pval(inv_norm_g[g]) for g in 1:ng]
+            rf = solve_atom_qss(cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f;
+                                β_lya = pval(βl), nc = pval(ncs), α3 = α3,
+                                dmu_nonub = pval(dm), caseB = caseB)
+            return (; n_lev = S.(rf.n_lev), n_tail = S(rf.n_tail),
+                      S_CR = S(rf.S_CR), α_CR_ne = S(rf.α_CR_ne),
+                      S_eff = S(rf.S_eff), α_eff_ne = S(rf.α_eff_ne),
+                      net_ion = S(rf.net_ion), Γ_1 = S(rf.Γ_1), α_tot = S(rf.α_tot),
+                      Λ_bb_g = S.(rf.Λ_bb_g), α_bf_net_g = S.(rf.α_bf_net_g),
+                      α_E_sp_g = S.(rf.α_E_sp_g), E_exc = S(rf.E_exc), P_ub = S(rf.P_ub),
+                      u1 = S.(rf.u1), up = S.(rf.up), S1 = S(rf.S1), Sp = S(rf.Sp))
+        end
+    end
+
     P = zeros(S, N + 1, N + 1)
 
     # 1. Bound–bound radiative rates (exact group-Planckian n̄, exact LTE cancellation)

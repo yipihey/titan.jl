@@ -346,7 +346,6 @@ end
 
 function f_hs_bmcsl(nH2, nH, nHe, nHp, nHep, nHepp, T; par::HSPar = DEFAULT_HSPAR)
     ξ0 = nH2 + nH + nHe
-    pval(ξ0) <= 1e-30 && return zero(ξ0 * T)
     d2 = d_H2(T, par); d1 = d_H(T, par); dhe = d_He(T, par)
     ξ1_0 = 0.5 * (nH2 * d2 + nH * d1 + nHe * dhe)
     ξ2_0 = π * (nH2 * d2 * d2 + nH * d1 * d1 + nHe * dhe * dhe)
@@ -689,7 +688,7 @@ function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
 
     # 3. Single-pass non-Real SDual{7,ET} for Coulomb + BMCSL hard-sphere excess free energy
     need_c = coulomb && pval(ne) > 1e-30
-    need_h = hs && pval(nH2 + nH + nHe) > 1e-30
+    need_h = hs
     if need_c || need_h
         s1 = _sdual_var(Val(7), convert(ET, nH2),   1)
         s2 = _sdual_var(Val(7), convert(ET, nH),    2)
@@ -843,12 +842,13 @@ function _solve_newton(z_start::Vector{Float64}, ρ::Float64, T::Float64, X::Flo
     ok = false
     rnorm = Inf
     res = ForwardDiff.DiffResults.JacobianResult(z)
-    for _ in 1:80
+    for _ in 1:100
         ForwardDiff.jacobian!(res, rf, z)
         R = ForwardDiff.DiffResults.value(res)
         J = ForwardDiff.DiffResults.jacobian(res)
         rnorm = maximum(abs, R)
-        if rnorm < 1e-11
+        tol = 1e-10 * max(1.0, maximum(abs, z))
+        if rnorm < tol
             ok = true; break
         end
         ϕ = 0.5 * sum(abs2, R)
@@ -863,14 +863,14 @@ function _solve_newton(z_start::Vector{Float64}, ρ::Float64, T::Float64, X::Flo
             λ = max(1e-6 * tr(A), 1e-10)
             δ = -((A + λ * I) \ gϕ)
         end
-        for k in 1:4
-            cap = abs(z[k]) > 40.0 ? 200.0 : 10.0
-            abs(δ[k]) > cap && (δ[k] = copysign(cap, δ[k]))
-        end
+        # Direction-preserving step cap (never componentwise, which destroys J δ = -R!)
+        mδ = maximum(abs, δ)
+        cap = maximum(abs, z) > 40.0 ? 1.0e6 : max(20.0, 2.0 * maximum(abs, z))
+        mδ > cap && (δ .*= cap / mδ)
         α = 1.0
         slope = dot(gϕ, δ)
         moved = false
-        for _ in 1:25
+        for _ in 1:30
             zt = z .+ α .* δ
             Rt = rf(zt)
             if all(isfinite, Rt)
@@ -906,22 +906,18 @@ function equilibrate(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.
                      z0 = nothing, par::HSPar = DEFAULT_HSPAR)
     z_init = z0 === nothing ? _init_z(ρ, T, X, Y, Z; par) : copy(z0)
     z, ok, rnorm, fval = _solve_newton(z_init, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
-    if z0 === nothing && ρ > 0.2 && T < 2e5
+    if (z0 === nothing && ρ > 0.2) || !ok
         for z_seed in (
-            [X > 0.0 ? -1.0 : 0.0, X > 0.0 ? 0.5 : 0.0, Y > 0.0 ? -5.0 : 0.0, Y > 0.0 ? -10.0 : 0.0],
-            [X > 0.0 ? -15.0 : 0.0, X > 0.0 ? 8.0 : 0.0, Y > 0.0 ? 4.0 : 0.0, Y > 0.0 ? 2.0 : 0.0],
+            [X > 0.0 ? -1.0 : 0.0,  X > 0.0 ? 0.5 : 0.0,  Y > 0.0 ? -5.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
+            [X > 0.0 ? -15.0 : 0.0, X > 0.0 ? 8.0 : 0.0,  Y > 0.0 ? 4.0 : 0.0,   Y > 0.0 ? 2.0 : 0.0],
+            [X > 0.0 ? -35.0 : 0.0, X > 0.0 ? 30.0 : 0.0, Y > 0.0 ? 30.0 : 0.0,  Y > 0.0 ? 30.0 : 0.0],
+            [X > 0.0 ? 10.0 : 0.0,  X > 0.0 ? 10.0 : 0.0, Y > 0.0 ? 10.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
+            [X > 0.0 ? -5.0 : 0.0,  X > 0.0 ? -2.0 : 0.0, Y > 0.0 ? -5.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
         )
             zi, oki, ri, fi = _solve_newton(z_seed, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
             if oki && (!ok || fi < fval)
                 z, ok, rnorm, fval = zi, oki, ri, fi
             end
-        end
-    end
-    if !ok
-        z_alt = [X > 0.0 ? -5.0 : 0.0, X > 0.0 ? -2.0 : 0.0, Y > 0.0 ? -5.0 : 0.0, Y > 0.0 ? -10.0 : 0.0]
-        za, oka, ra, fa = _solve_newton(z_alt, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
-        if oka && (!ok || fa < fval)
-            z, ok, rnorm, fval = za, oka, ra, fa
         end
     end
     nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE

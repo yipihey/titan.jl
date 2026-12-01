@@ -269,7 +269,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   K_H_noexp = nothing, K_He1_noexp = nothing, K_He2_noexp = nothing,
                                   K_Hm1_noexp = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
-                                  cr_trip = nothing) where {T<:Real}
+                                  cr_trip = nothing,
+                                  sig_s_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
     pt = ot.pt
     ng = pt.ng
     kT = K_BOLTZ * Tgas
@@ -365,12 +366,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     K_Hm1_val = K_Hm1_noexp !== nothing ? K_Hm1_noexp : (4.0 * (2.0 * π * M_E * kT / (H_PLANCK * H_PLANCK))^1.5)
     cHm_rec   = (nH_sh[1] * ne_pos) / K_Hm1_val
 
-    # Relativistic Klein–Nishina + electron degeneracy + Cassisi conduction folded directly!
+    # Relativistic Klein–Nishina + electron degeneracy + ungated Cassisi (2007) conduction!
+    # (1 / κ_cond naturally vanishes as ~10⁻²³ at low ρ/T without any regime gate.)
     f_kn_deg = thermal_factor(Tgas) * degen_factor(ρ, Tgas)
     f_ff_deg = one(T) / (one(T) + FF_B * 2.7e11 * ρ / (Tgas * Tgas))^FF_P
-    lT = log10(Tgas); lρ = log10(ρ)
-    wc = _smoothstep(lρ + 6.0) * _smoothstep(lT - 4.0)
-    inv_κ_cond = pval(wc) > 0.0 ? (wc / kappa_cond_comp(ρ, Tgas, X, Y, X + Y)) : zero(T)
+    inv_κ_cond = one(T) / kappa_cond_comp(ρ, Tgas, X, Y, X + Y)
 
     sqrtT = sqrt(Tgas)
     n_z1  = nHp + nHep
@@ -389,7 +389,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T)
         sH1_sum = zero(T); sHe1_sum = zero(T); sHe2_sum = zero(T)
         sHm_sum = zero(T); em_hm_sum = zero(T)
-        wE_sum  = zero(T); aE_sum  = zero(T)
+        wE_sum  = zero(T); aE_sum  = zero(T); aSc_sum = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
 
         lws   = ot.lw_sub[g]
@@ -484,7 +484,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             if xo_lw !== nothing
                 xo_lw[q - i1 + 1] = α_abs_R + α_scat_smooth
             end
-            α_ext = α_abs_R + α_scat_smooth + (lws === nothing ? nH_sh[1] * ot.σ_ray_h[q] : zero(T))
+            α_scat_tot = α_scat_smooth + (lws === nothing ? nH_sh[1] * ot.σ_ray_h[q] : zero(T))
+            α_ext = α_abs_R + α_scat_tot
 
             BP, _   = _planck_B_dB_shifted(ν, ν_ref, Tgas)
             BE, dBE = _planck_B_dB_shifted(ν, ν_ref, T_spec)
@@ -502,6 +503,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             sHm_sum  += wP * s_hm_st
             wE_sum   += wE
             aE_sum   += wE * α_abs_P
+            aSc_sum  += wE * α_scat_tot
             if lws === nothing && pval(α_ext) > 0.0
                 wR_sum += wR
                 iR_sum += wR / α_ext
@@ -512,6 +514,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         κP_g  = (aP_sum  * inv_wP) * inv_rho
         κTh_g = (aTh_sum * inv_wP) * inv_rho
         κE_g  = (aE_sum  / wE_sum) * inv_rho
+        σS_g  = (aSc_sum / wE_sum) * inv_rho
 
         # Exact harmonic Kokubo (2024) H(1s) Rayleigh + 5-branch Raman extinction in LW group!
         if lws !== nothing
@@ -533,8 +536,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             χR_rad = pval(iR_sum) > 0.0 ? (wR_sum / iR_sum) * inv_rho : κE_g
         end
 
-        # Fold Cassisi (2007) electron conduction directly into χ_R[g] (no T-blend!)
-        χR_g = pval(inv_κ_cond) > 0.0 ? one(T) / (one(T) / χR_rad + inv_κ_cond) : χR_rad
+        # Fold Cassisi (2007) electron conduction directly into χ_R[g] (zero gate!)
+        χR_g = one(T) / (one(T) / χR_rad + inv_κ_cond)
 
         # Exact Milne recombination emissivity (H⁻ radiative attachment + CR/Milne H I, He I, He II!)
         em_hm_g = if E_lo_erg >= 0.99 * CHI_HM_ERG
@@ -573,6 +576,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         kap_P[g] = κP_g
         kap_E[g] = κE_g
         emiss[g] = em_g
+        sig_s_out !== nothing && (sig_s_out[g] = σS_g)
     end
     return nothing
 end

@@ -438,12 +438,12 @@ const _AAZN_K14_C = (-18.01849334, 2.3608522, -0.28274430, 1.62331664e-2, -3.365
                       1.17832978e-2, -1.65619470e-3, 1.06827520e-4, -2.63128581e-6)
 """
 H⁻ + e⁻ → H + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, k14; Janev et al. 1987).
-- Validity range: `500 K ≤ T ≤ 10⁸ K`.
+- Published fit range: `500 K ≤ T ≤ 10⁸ K` (smoothly decays as `exp(-109) ≈ 5×10⁻⁴⁸` at 100 K with no hard cutoff).
 """
 @inline function k_hm_edetach(T)
-    pval(T) < 500.0 && return zero(T)
     Tc = min(T, 1.0e8)
-    return exp(_lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C))
+    p  = _lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C)
+    return pval(p) > -700.0 ? exp(p) : zero(p)
 end
 
 """
@@ -479,10 +479,11 @@ end
 """
 Radiative attachment `H + e⁻ → H⁻ + γ` [cm³ s⁻¹]
 (Abel et al. 1997, New Astron. 2, 181, k7; Wishart 1979).
-- Validity range: `1 K ≤ T ≤ 10⁶ K` (clamped above `10⁶ K` to prevent polynomial divergence).
+- Validity range: `1 K ≤ T ≤ 10⁶ K`. Only used when `ng == 0` (when radiation is enabled,
+  exact Milne attachment from John 1988 `σ_hm_bf` is used at all temperatures without clamping).
 """
 @inline function k_hm_attach(T)
-    Tc = clamp(T, 1.0, 1.0e6)
+    Tc = min(T, 1.0e6)
     l  = log10(Tc)
     if pval(Tc) <= 6000.0
         return 1.429e-18 * (Tc^0.7620) * (Tc^(0.1523 * l)) * (Tc^(-3.274e-2 * l * l))
@@ -1042,22 +1043,46 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
                           X::Float64, Y::Float64; include_D::Bool = false)
     nz = length(rho)
     ns = size(x_chem, 1)
+    # Softmax unknowns require strictly positive fractions inside the open simplex; preserve
+    # true LTE abundances down to 1e-200 without artificially truncating trace species at 1e-20.
+    _pos_open(v) = v > 0.0 ? min(v, 1.0 - 1e-15) : 1e-200
     @inbounds for k in 1:nz
         eq = equilibrate(rho[k], T[k]; X, Y, Z = 0.0)
         nH_tot  = rho[k] * X / M_H
         nHe_tot = rho[k] * Y / M_HE
-        x_chem[I_HP, k]   = nH_tot  > 0.0 ? clamp(eq.nHp / nH_tot,       1e-20, 1.0 - 2e-20) : 1e-20
-        x_chem[I_H2, k]   = nH_tot  > 0.0 ? clamp(2.0 * eq.nH2 / nH_tot, 1e-20, 1.0 - x_chem[I_HP, k] - 1e-20) : 1e-20
-        x_chem[I_HEP, k]  = nHe_tot > 0.0 ? clamp(eq.nHep / nHe_tot,     1e-20, 1.0 - 2e-20) : 1e-20
-        x_chem[I_HEPP, k] = nHe_tot > 0.0 ? clamp(eq.nHepp / nHe_tot,    1e-20, 1.0 - x_chem[I_HEP, k] - 1e-20) : 1e-20
+        xHp  = nH_tot  > 0.0 ? _pos_open(eq.nHp / nH_tot)       : 1e-200
+        xH2  = nH_tot  > 0.0 ? _pos_open(2.0 * eq.nH2 / nH_tot) : 1e-200
+        sH   = xHp + xH2
+        if sH >= 1.0
+            fac = (1.0 - 1e-15) / sH
+            xHp *= fac; xH2 *= fac
+        end
+        xHep  = nHe_tot > 0.0 ? _pos_open(eq.nHep / nHe_tot)  : 1e-200
+        xHepp = nHe_tot > 0.0 ? _pos_open(eq.nHepp / nHe_tot) : 1e-200
+        sHe   = xHep + xHepp
+        if sHe >= 1.0
+            fac = (1.0 - 1e-15) / sHe
+            xHep *= fac; xHepp *= fac
+        end
+        x_chem[I_HP, k]   = xHp
+        x_chem[I_H2, k]   = xH2
+        x_chem[I_HEP, k]  = xHep
+        x_chem[I_HEPP, k] = xHepp
         if include_D && ns >= 6
             # Stationary (D, D⁺, HD) from Savin/Gerlich fractionation ratios
-            xH_k = max(1.0 - x_chem[I_HP, k] - x_chem[I_H2, k], 1e-20)
-            r_cx = (hd_k50(T[k]) / max(hd_k51(T[k]), 1e-30)) * (x_chem[I_HP, k] / xH_k)
-            r_hd = (hd_k54(T[k]) / max(hd_k55(T[k]), 1e-30)) * (0.5 * x_chem[I_H2, k] / xH_k)
+            xH_k = 1.0 - xHp - xH2
+            r_cx = (hd_k50(T[k]) / hd_k51(T[k])) * (xHp / xH_k)
+            r_hd = (hd_k54(T[k]) / hd_k55(T[k])) * (0.5 * xH2 / xH_k)
             denom = 1.0 + r_cx + r_hd
-            x_chem[I_DP, k] = clamp(r_cx / denom, 1e-20, 1.0 - 2e-20)
-            x_chem[I_HD, k] = clamp(r_hd / denom, 1e-20, 1.0 - x_chem[I_DP, k] - 1e-20)
+            xDp = _pos_open(r_cx / denom)
+            xHD = _pos_open(r_hd / denom)
+            sD  = xDp + xHD
+            if sD >= 1.0
+                fac = (1.0 - 1e-15) / sD
+                xDp *= fac; xHD *= fac
+            end
+            x_chem[I_DP, k] = xDp
+            x_chem[I_HD, k] = xHD
         end
     end
     return x_chem

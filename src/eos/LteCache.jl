@@ -87,13 +87,14 @@ struct LTETable
 end
 
 """
-    build_lte_table(; X=0.75, Y=0.25, Z=0.0, lρ0=-20.0, lρ1=2.0, dlρ=0.1, lT0=1.5, lT1=6.6, dlT=0.04)
+    build_lte_table(; X=0.75, Y=0.25, Z=0.0, lρ0=-20.0, lρ1=2.0, dlρ=0.1, lT0=1.5, lT1=6.6, dlT=0.05)
 
 Build an immutable C² bicubic B-spline LTE table directly from `FreeEnergyEOS.equilibrate`.
+Fails loudly if any `(ρ, T)` grid node fails to converge (`!eq.ok`).
 """
 function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
                          lρ0::Float64 = -20.0, lρ1::Float64 = 2.0, dlρ::Float64 = 0.1,
-                         lT0::Float64 = 1.5, lT1::Float64 = 6.6, dlT::Float64 = 0.04,
+                         lT0::Float64 = 1.5, lT1::Float64 = 6.6, dlT::Float64 = 0.05,
                          par::HSPar = DEFAULT_HSPAR)
     nρ = round(Int, (lρ1 - lρ0) / dlρ) + 1
     nT = round(Int, (lT1 - lT0) / dlT) + 1
@@ -114,7 +115,9 @@ function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.
             if !eq.ok
                 eq = equilibrate(ρ, T; X, Y, Z, par)
             end
-            z_prev = eq.ok ? eq.z : nothing
+            eq.ok || error("LteCache.build_lte_table: FreeEnergyEOS.equilibrate failed to converge at " *
+                           "ρ=$ρ, T=$T (X=$X, Y=$Y, Z=$Z, rnorm=$(eq.rnorm))")
+            z_prev = eq.z
             p_, e_, _ = _pes_from_z(ρ, T, eq.z, X, Y, Z; par)
             nH_tot = ρ * X / M_H
             lp[i, j]   = log10(p_)
@@ -126,7 +129,7 @@ function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.
         end
     end
 
-    # Choose energy shift strictly above -minimum(eraw) so log10(e + u_off) never hits a clamp
+    # Choose energy shift strictly above -minimum(eraw) so log10(e + u_off) is strictly positive
     u_off = max(u_offset(X), -minimum(eraw) + 1.0e12)
     lus   = log10.(eraw .+ u_off)
 
@@ -163,9 +166,9 @@ end
 """
     lte_eos(tab::LTETable, ρ, T) -> (u, p)
 
-Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, seamlessly transitioning into exact
-analytic `FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]`
-so `T` up to `10¹⁰ K` and relativistic `e±` pairs are exact. AD-safe.
+Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, transitioning smoothly into analytic
+`FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]` (where
+`equilibrate` is Mott pressure-ionized and agrees with `eos_full_ion` to `< 10⁻⁸` at `log10(ρ)=2`).
 """
 function lte_eos(tab::LTETable, ρ, T)
     lT  = log10(T)
@@ -189,6 +192,39 @@ function lte_eos(tab::LTETable, ρ, T)
     wρ = _smoother5((lρ - 1.5) / 0.5)
     w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
     u_fi, p_fi = eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
+    return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
+end
+
+"""
+    lte_eos_nuc(tab::LTETable, ρ, T, Y_nuc, Z_nuc, A_nuc) -> (u, p)
+
+Single-transition C² B-spline LTE EOS for nuclear-composition states: uses the exact same
+`[6.3, 6.6]` / `[1.5, 2.0]` smootherstep window ONCE (never double-blended!) to transition
+from the B-spline table directly into `eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)`.
+"""
+function lte_eos_nuc(tab::LTETable, ρ, T, Y_nuc::AbstractVector,
+                     Z_nuc::AbstractVector{Float64}, A_nuc::AbstractVector{Float64})
+    lT  = log10(T)
+    lρ  = log10(ρ)
+    lTv = pval(lT)
+    lρv = pval(lρ)
+    if lTv >= 6.6 || lρv >= 2.0
+        return eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)
+    end
+    x = _gx(tab, lρ); y = _gy(tab, lT)
+    u_tab = 10.0^bspline2d(tab.c_lus, x, y) - tab.u_off
+    lp_val = bspline2d(tab.c_lp, x, y)
+    if lρv < tab.lρ0
+        lp_val += (lρ - tab.lρ0)
+    end
+    p_tab = 10.0^lp_val
+    if lTv <= 6.3 && lρv <= 1.5
+        return u_tab, p_tab
+    end
+    wT = _smoother5((lT - 6.3) / 0.3)
+    wρ = _smoother5((lρ - 1.5) / 0.5)
+    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
+    u_fi, p_fi = eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)
     return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
 end
 
@@ -240,8 +276,8 @@ function _eos_full_ion_derivs(ρ::D, T::D, X::Float64, Y::Float64, Z::Float64) w
         u0, p0 = eos_full_ion(v[1], v[2], X, Y, Z)
         return (u0, p0, J0[1, 1], J0[1, 2], J0[2, 1], J0[2, 2])
     end
-    # Exact 1-level outer Dual lift: (u, p) via native 1-level eos_full_ion,
-    # directional derivatives of J0 via scale-invariant central FD along active outer lanes!
+    # 1-level outer Dual lift: (u, p) via native 1-level eos_full_ion,
+    # directional derivatives of J0 via central FD (h=1e-6) along active outer lanes
     u_D, p_D = eos_full_ion(ρ, T, X, Y, Z)
     C = ForwardDiff.npartials(D)
     Pρ = ForwardDiff.partials(ρ); PT = ForwardDiff.partials(T)
@@ -265,7 +301,7 @@ end
 """
     lte_eos_table_derivs(tab::LTETable, ρ, T) -> (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
 
-Exact analytical value and first derivatives matching `lte_eos(tab, ρ, T)` identically
+Analytical value and first derivatives matching `lte_eos(tab, ρ, T)` identically
 across the entire `(ρ, T)` domain (table interior, low-ρ ideal continuation, smooth C²
 transition `[6.3, 6.6]` / `[1.5, 2.0]`, and high-T/ρ `eos_full_ion`) with zero nested ForwardDiff.
 """
@@ -325,13 +361,14 @@ function lte_composition(tab::LTETable, ρ, T)
     return (xp, 0.5 * f2, z1, z2)
 end
 
-# Thread-safe memoization + clean HDF5 cache in data/ (zero ENV!)
-const _LTE_CACHE = Dict{Tuple{Int,Int,Int},LTETable}()
-const _LTE_LOCK  = ReentrantLock()
-const _DATA_DIR  = normpath(joinpath(@__DIR__, "..", "..", "data"))
+# Thread-safe memoization + physics-versioned HDF5 cache in data/ (zero ENV!)
+const _LTE_CACHE     = Dict{Tuple{Int,Int,Int},LTETable}()
+const _LTE_LOCK      = ReentrantLock()
+const _DATA_DIR      = normpath(joinpath(@__DIR__, "..", "..", "data"))
+const _LTE_CACHE_VER = "v4_chianti_dr10_dt05"
 
 function _lte_cache_file(key::Tuple{Int,Int,Int})
-    return joinpath(_DATA_DIR, "fe_lte_X$(key[1])_Y$(key[2])_Z$(key[3])_v3.h5")
+    return joinpath(_DATA_DIR, "fe_lte_X$(key[1])_Y$(key[2])_Z$(key[3])_$(_LTE_CACHE_VER).h5")
 end
 
 function _save_lte_h5(path::String, t::LTETable)
@@ -339,6 +376,7 @@ function _save_lte_h5(path::String, t::LTETable)
     tmp = path * ".tmp.$(getpid())"
     try
         h5open(tmp, "w") do f
+            attrs(f)["version"] = _LTE_CACHE_VER
             attrs(f)["X"] = t.X; attrs(f)["Y"] = t.Y; attrs(f)["Z"] = t.Z
             attrs(f)["u_off"] = t.u_off
             attrs(f)["lrho0"] = t.lρ0; attrs(f)["dlrho"] = t.dlρ; attrs(f)["nrho"] = t.nρ
@@ -351,14 +389,19 @@ function _save_lte_h5(path::String, t::LTETable)
             f["c_zHe2"] = t.c_zHe2
         end
         mv(tmp, path; force = true)
-    catch
+    catch err
         isfile(tmp) && rm(tmp; force = true)
+        @warn "LteCache: failed to write HDF5 cache file $path" exception = err
+        rethrow(err)
     end
 end
 
 function _load_lte_h5(path::String)
     return h5open(path, "r") do f
         a = attrs(f)
+        if !haskey(a, "version") || String(a["version"]) != _LTE_CACHE_VER
+            error("LteCache: stale cache version in $path")
+        end
         LTETable(
             Float64(a["X"]),
             Float64(a["Y"]),
@@ -390,7 +433,8 @@ function get_lte_table(X::Float64, Y::Float64, Z::Float64 = 0.0)
             tab = if isfile(path)
                 try
                     _load_lte_h5(path)
-                catch
+                catch err
+                    @warn "LteCache: rebuilding unreadable/stale cache $path" exception = err
                     tb = build_lte_table(; X, Y, Z)
                     _save_lte_h5(path, tb)
                     tb
@@ -407,6 +451,6 @@ function get_lte_table(X::Float64, Y::Float64, Z::Float64 = 0.0)
 end
 
 export LTETable, build_lte_table, bspline2d, bspline2d_val_grad,
-       lte_eos, lte_eos_table_derivs, lte_composition, get_lte_table
+       lte_eos, lte_eos_nuc, lte_eos_table_derivs, lte_composition, get_lte_table
 
 end # module LteCache

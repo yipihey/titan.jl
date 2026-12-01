@@ -255,7 +255,9 @@ Returns `(converged::Bool, niters::Int, dmax::Float64, trueres::Float64)`.
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                        cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                        dt::Float64, θ::Float64;
-                       u_grid_prescribed = nothing)
+                       u_grid_prescribed = nothing,
+                       trace_x_weight::Float64 = 1e-8,
+                       underflow_guard::Float64 = 1e-250)
     tol    = cfg.solver.newton_tol
     maxit  = cfg.solver.newton_max_iter
     n      = nk.n
@@ -313,10 +315,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         v *= st.E[g, j] / max(st.E[g, j], efloor)
                     elseif L.ns > 0 && L.ix0 < i <= L.ix0 + L.ns
                         xs = st.x_chem[i - L.ix0, j]
-                        v *= xs / max(xs, 1e-8)
+                        v *= xs / max(xs, trace_x_weight)
                     elseif L.ny > 0 && L.iy0 < i <= L.iy0 + L.ny
                         Yi = st.Y_nuc[i - L.iy0, j]
-                        v *= Yi / max(Yi, 1e-8)
+                        v *= Yi / max(Yi, trace_x_weight)
                     end
                 end
                 v > trueres && (trueres = v)
@@ -369,7 +371,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         dxs = nk.δ[off + L.ix0 + s]
                         xs  = st.x_chem[s, j]
                         xr  = s <= 2 ? xH_rem : (s <= 4 ? xHe_rem : xD_rem)
-                        w_x = (xs / max(xs, 1e-8)) * (xr / max(xr, 1e-8))
+                        w_x = (xs / max(xs, trace_x_weight)) * (xr / max(xr, trace_x_weight))
                         dmax = max(dmax, w_x * abs(dxs))
                     end
                 end
@@ -377,7 +379,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     for i in 1:L.ny
                         dYi = nk.δ[off + L.iy0 + i]
                         Yi  = st.Y_nuc[i, j]
-                        w_y = Yi / max(Yi, 1e-8)
+                        w_y = Yi / max(Yi, trace_x_weight)
                         dmax = max(dmax, w_y * abs(dYi))
                     end
                 end
@@ -420,11 +422,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             for s in 1:L.ns
                 xs = st.x_chem[s, j]
-                w_row[off + L.ix0 + s] = xs / max(xs, 1e-8)
+                w_row[off + L.ix0 + s] = xs / max(xs, trace_x_weight)
             end
             for i in 1:L.ny
                 Yi = st.Y_nuc[i, j]
-                w_row[off + L.iy0 + i] = Yi / max(Yi, 1e-8)
+                w_row[off + L.iy0 + i] = Yi / max(Yi, trace_x_weight)
             end
         end
         merit0 = 0.0
@@ -439,7 +441,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         accepted = false
         for _ in 1:12
             copyto!(st_try, st)
-            apply_update!(st_try, nk.δ, sc, L; α = α)
+            apply_update!(st_try, nk.δ, sc, L; α = α, underflow_guard = underflow_guard)
             # Check positive cell widths (r[k+1] > r[k]) and finite positive E_g, x_chem, Y_nuc
             geom_ok = true
             @inbounds for k in 1:st.nz
@@ -513,10 +515,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                             v *= st.E[g, j] / max(st.E[g, j], efloor)
                         elseif L.ns > 0 && L.ix0 < i <= L.ix0 + L.ns
                             xs = st.x_chem[i - L.ix0, j]
-                            v *= xs / max(xs, 1e-8)
+                            v *= xs / max(xs, trace_x_weight)
                         elseif L.ny > 0 && L.iy0 < i <= L.iy0 + L.ny
                             Yi = st.Y_nuc[i - L.iy0, j]
-                            v *= Yi / max(Yi, 1e-8)
+                            v *= Yi / max(Yi, trace_x_weight)
                         end
                     end
                     v > tr_f && (tr_f = v)

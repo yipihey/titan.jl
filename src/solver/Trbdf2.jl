@@ -47,12 +47,21 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
 
     dV_n = [zone_volume(st_n.r[k], st_n.r[k + 1], sph) for k in 1:nz]
     dV_g = [zone_volume(st_g.r[k], st_g.r[k + 1], sph) for k in 1:nz]
-    dV_s = [zone_volume(r_s[k],    r_s[k + 1],    sph) for k in 1:nz]
-
-    dm_n  = [st_n.rho[k] * dV_n[k] for k in 1:nz]
-    dm_g  = [st_g.rho[k] * dV_g[k] for k in 1:nz]
-    dm_s  = [_cb(dm_g[k], dm_n[k]) for k in 1:nz]
-    rho_s = [dm_s[k] / dV_s[k] for k in 1:nz]
+    dV_s = Vector{Float64}(undef, nz)
+    dm_n = Vector{Float64}(undef, nz)
+    dm_g = Vector{Float64}(undef, nz)
+    dm_s = Vector{Float64}(undef, nz)
+    rho_s = Vector{Float64}(undef, nz)
+    for k in 1:nz
+        r_s[k + 1] > r_s[k] || return nothing
+        dV_s[k] = zone_volume(r_s[k], r_s[k + 1], sph)
+        dV_s[k] > 0.0 || return nothing
+        dm_n[k] = st_n.rho[k] * dV_n[k]
+        dm_g[k] = st_g.rho[k] * dV_g[k]
+        dm_s[k] = _cb(dm_g[k], dm_n[k])
+        dm_s[k] > 0.0 || return nothing
+        rho_s[k] = dm_s[k] / dV_s[k]
+    end
 
     e_s = Vector{Float64}(undef, nz)
     p_s = Vector{Float64}(undef, nz)
@@ -71,40 +80,34 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)
-        T_s[k] = max(_cb(st_g.T[k], st_n.T[k]), 1e-30)
+        Ts_k   = _cb(st_g.T[k], st_n.T[k])
+        Ts_k > 0.0 || return nothing
+        T_s[k] = Ts_k
     end
 
     x_s = Matrix{Float64}(undef, ns, nz)
-    for k in 1:nz, s in 1:ns
-        mx = _cb(dm_g[k] * st_g.x_chem[s, k], dm_n[k] * st_n.x_chem[s, k])
-        x_s[s, k] = clamp(mx / dm_s[k], 1e-300, 1.0 - 1e-15)
-    end
     for k in 1:nz
+        for s in 1:ns
+            mx = _cb(dm_g[k] * st_g.x_chem[s, k], dm_n[k] * st_n.x_chem[s, k])
+            xs = mx / dm_s[k]
+            (xs > 0.0 && xs < 1.0) || return nothing
+            x_s[s, k] = xs
+        end
         if ns >= 4
-            sH = x_s[I_HP, k] + x_s[I_H2, k]
-            if sH > 1.0 - 1e-12
-                fac = (1.0 - 1e-12) / sH
-                x_s[I_HP, k] *= fac; x_s[I_H2, k] *= fac
-            end
-            sHe = x_s[I_HEP, k] + x_s[I_HEPP, k]
-            if sHe > 1.0 - 1e-12
-                fac = (1.0 - 1e-12) / sHe
-                x_s[I_HEP, k] *= fac; x_s[I_HEPP, k] *= fac
-            end
+            (x_s[I_HP, k] + x_s[I_H2, k] < 1.0) || return nothing
+            (x_s[I_HEP, k] + x_s[I_HEPP, k] < 1.0) || return nothing
         end
         if ns >= 6
-            sD = x_s[I_DP, k] + x_s[I_HD, k]
-            if sD > 1.0 - 1e-12
-                fac = (1.0 - 1e-12) / sD
-                x_s[I_DP, k] *= fac; x_s[I_HD, k] *= fac
-            end
+            (x_s[I_DP, k] + x_s[I_HD, k] < 1.0) || return nothing
         end
     end
 
     Y_s = Matrix{Float64}(undef, ny, nz)
     for k in 1:nz, i in 1:ny
         mY = _cb(dm_g[k] * st_g.Y_nuc[i, k], dm_n[k] * st_n.Y_nuc[i, k])
-        Y_s[i, k] = max(mY / dm_s[k], 0.0)
+        Ys = mY / dm_s[k]
+        Ys >= 0.0 || return nothing
+        Y_s[i, k] = Ys
     end
 
     u_s = zeros(Float64, nz + 1)
@@ -132,7 +135,9 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     if cfg.convection.enabled
         par = TDCPar(α_p = 2.0 / 3.0, α_t = cfg.convection.alpha_t, α_D = cfg.convection.alpha_d)
         for j in 1:(nz + 1)
-            w_s[j] = max(_cb(st_g.w[j], st_n.w[j]), 0.0)
+            ws_j = _cb(st_g.w[j], st_n.w[j])
+            ws_j >= 0.0 || return nothing
+            w_s[j] = ws_j
         end
         for k in 1:nz
             P_turb_s[k] = tdc_pturb(w_s[k], w_s[k + 1], rho_s[k], par)
@@ -153,8 +158,9 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     for g in 1:ng
         for k in 1:nz
             Ev = _cb(st_g.E[g, k] * dV_g[k], st_n.E[g, k] * dV_n[k])
+            Ev > 0.0 || return nothing
             E_vol_s[g, k] = Ev
-            E_s[g, k]     = max(Ev / dV_s[k], 1e-300)
+            E_s[g, k]     = Ev / dV_s[k]
         end
         for j in 1:(nz + 1)
             F_s[g, j] = _cb(st_g.F[g, j], st_n.F[g, j])
@@ -234,21 +240,6 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
     return emax
 end
 
-"""Keep positive-by-construction `E_g` and active `Y_nuc` above IEEE-754 subnormal underflow (1e-250 ≫ floatmin)."""
-@inline function _guard_subnormals!(st::SimState)
-    @inbounds for k in 1:st.nz
-        for g in 1:st.ngroups
-            st.E[g, k] < 1.0e-250 && (st.E[g, k] = 1.0e-250)
-        end
-        for i in 1:st.nnuc
-            if st.Y_nuc[i, k] > 0.0 && st.Y_nuc[i, k] < 1.0e-250
-                st.Y_nuc[i, k] = 1.0e-250
-            end
-        end
-    end
-    return nothing
-end
-
 """
 Optional post-step H₂ ro-vibrational ALI warm-start update (nuclear burning and turbulent
 mixing are solved implicitly inside `Residuals.residual!`, never operator-split here!).
@@ -277,12 +268,14 @@ end
 
 """
 Advance `st` by one accepted time step (with automatic retry halving, BE fallback on
-TR-BDF2 shock stiffness, and error-controlled `dt_next`). Nuclear burning and turbulent
-mixing are integrated fully implicitly inside every Newton solve.
+TR-BDF2 shock stiffness or non-positive BDF2 extrapolation, and error-controlled `dt_next`).
+Nuclear burning and turbulent mixing are integrated fully implicitly inside every Newton solve.
 """
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
-                       evolve_composition::Bool = true)
+                       evolve_composition::Bool = true,
+                       trace_x_weight::Float64 = 1e-8,
+                       underflow_guard::Float64 = 1e-250)
     st_n = copy(st)
     st_g = copy(st)
     dt = min(st.dt_next, cfg.solver.dt_max, dt_cap)
@@ -297,7 +290,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             if cfg.mesh.mode == :lagrangian
                 @. st_g.r = st_n.r + st_n.u * (GAMMA * dt)
             end
-            res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5; u_grid_prescribed)
+            res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
+                                 u_grid_prescribed, trace_x_weight, underflow_guard)
 
             if res1.converged
                 copyto!(st, st_g)
@@ -305,29 +299,31 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
                 end
                 old_s = combine_bdf2_old(st_n, st_g, cfg)
-                res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0; u_grid_prescribed)
+                if old_s !== nothing
+                    res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                                         u_grid_prescribed, trace_x_weight, underflow_guard)
 
-                if res2.converged
-                    err = estimate_error(st_n, st_g, st, cfg)
-                    if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
-                        _guard_subnormals!(st)
-                        evolve_composition && _post_step_diagnostics!(st, cfg)
-                        st.step += 1
-                        st.time += dt
-                        st.dt    = dt
-                        fac = err > 0.0 ? clamp(0.9 * err^(-1.0 / 3.0), 0.5, 1.5) : 1.5
-                        st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
-                        st.ctrl.dt_prev  = dt
-                        st.ctrl.err_prev = err
-                        st.ctrl.n_accept += 1
-                        return (ok = true, dt_used = dt, mode = :trbdf2,
-                                niters = res1.niters + res2.niters, err_est = err)
-                    else
-                        copyto!(st, st_n)
-                        st.ctrl.n_reject_err += 1
-                        fac = clamp(0.8 * err^(-1.0 / 3.0), 0.2, 0.7)
-                        dt = max(dt * fac, cfg.solver.dt_min)
-                        continue
+                    if res2.converged
+                        err = estimate_error(st_n, st_g, st, cfg)
+                        if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
+                            evolve_composition && _post_step_diagnostics!(st, cfg)
+                            st.step += 1
+                            st.time += dt
+                            st.dt    = dt
+                            fac = err > 0.0 ? clamp(0.9 * err^(-1.0 / 3.0), 0.5, 1.5) : 1.5
+                            st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
+                            st.ctrl.dt_prev  = dt
+                            st.ctrl.err_prev = err
+                            st.ctrl.n_accept += 1
+                            return (ok = true, dt_used = dt, mode = :trbdf2,
+                                    niters = res1.niters + res2.niters, err_est = err)
+                        else
+                            copyto!(st, st_n)
+                            st.ctrl.n_reject_err += 1
+                            fac = clamp(0.8 * err^(-1.0 / 3.0), 0.2, 0.7)
+                            dt = max(dt * fac, cfg.solver.dt_min)
+                            continue
+                        end
                     end
                 end
             end
@@ -337,9 +333,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             if cfg.mesh.mode == :lagrangian
                 @. st.r = st_n.r + st_n.u * dt
             end
-            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0; u_grid_prescribed)
+            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
+                                   u_grid_prescribed, trace_x_weight, underflow_guard)
             if res_be.converged
-                _guard_subnormals!(st)
                 evolve_composition && _post_step_diagnostics!(st, cfg)
                 st.step += 1
                 st.time += dt
@@ -358,9 +354,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             if cfg.mesh.mode == :lagrangian
                 @. st.r = st_n.r + st_n.u * dt
             end
-            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ; u_grid_prescribed)
+            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
+                                   u_grid_prescribed, trace_x_weight, underflow_guard)
             if res_be.converged
-                _guard_subnormals!(st)
                 evolve_composition && _post_step_diagnostics!(st, cfg)
                 st.step += 1
                 st.time += dt

@@ -31,7 +31,7 @@ using ..MultigroupRad: planck_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_full_ion_nuc, thermo_from_up,
                        HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
-using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_table_derivs
+using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_nuc, lte_eos_table_derivs
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
@@ -124,8 +124,6 @@ end
     return (p, e, cs)
 end
 
-@inline _smoother5(x) = (x = clamp(x, zero(x), one(x)); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x))
-
 @inline function _has_heavy_metals(Y_col::Union{Nothing,AbstractVector})
     Y_col === nothing && return false
     length(Y_col) == NNUC_NS || return false
@@ -136,9 +134,9 @@ end
 
 """
 Unified EOS returning `(p [dyn cm⁻²], e_int [erg g⁻¹], cs_est [cm s⁻¹])`.
-Dispatches cleanly between `:ideal`, `:free_energy` LTE (`LteCache` / `eos_full_ion_nuc`
-using the single `LteCache` transition window `[6.3, 6.6]` / `[1.5, 2.0]`), and
-`:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens`).
+Dispatches cleanly between `:ideal`, `:free_energy` LTE (`LteCache` / `lte_eos_nuc` /
+`eos_full_ion_nuc` with a single `LteCache` transition window `[6.3, 6.6]` / `[1.5, 2.0]`),
+and `:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens`).
 """
 function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
@@ -201,21 +199,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
     end
     tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
     if has_nuc
-        lT  = log10(Tgas); lρ = log10(rho)
-        lTv = pval(lT);    lρv = pval(lρ)
-        if lTv >= 6.6 || lρv >= 2.0
-            u, p = eos_full_ion_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
-        elseif lTv <= 6.3 && lρv <= 1.5
-            u, p = lte_eos(tab, rho, Tgas)
-        else
-            wT = _smoother5((lT - 6.3) / 0.3)
-            wρ = _smoother5((lρ - 1.5) / 0.5)
-            w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
-            u1, p1 = lte_eos(tab, rho, Tgas)
-            u2, p2 = eos_full_ion_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
-            u = (1.0 - w) * u1 + w * u2
-            p = (1.0 - w) * p1 + w * p2
-        end
+        u, p = lte_eos_nuc(tab, rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
     else
         u, p = lte_eos(tab, rho, Tgas)
     end
@@ -365,9 +349,13 @@ end
     return one(δ) / (one(δ) + u + 0.5 * r * r)
 end
 
-"""Apply dimensionless Newton step `α * δ` to `st` in place (positive-by-construction, zero floors!)."""
+"""Apply dimensionless Newton step `α * δ` to `st` in place (positive-by-construction via `exp`,
+`posmap`, and `unpack_species_softmax`). `underflow_guard` (default `1e-250`, well above
+`floatmin(Float64) ≈ 2.2e-308`) prevents unpopulated Wien-tail `E_g` groups and depleted trace
+`Y_nuc` isotopes from rounding to exact `0.0` in IEEE-754 `Float64` arithmetic."""
 function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScales,
-                       L::EqLayout; α::Float64 = 1.0)
+                       L::EqLayout; α::Float64 = 1.0,
+                       underflow_guard::Float64 = 1e-250)
     nz   = st.nz
     ng   = L.ng
     ns   = L.ns
@@ -390,26 +378,27 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.rho[j] *= exp(α * δ[off + L.id])
             st.T[j]   *= exp(α * δ[off + L.it])
             for g in 1:ng
-                st.E[g, j] = max(st.E[g, j] * posmap(α * δ[off + idx_E(L, g)]), 1.0e-250)
+                Eg_new = st.E[g, j] * posmap(α * δ[off + idx_E(L, g)])
+                st.E[g, j] = max(Eg_new, underflow_guard)
             end
             if ns > 0
                 for s in 1:ns
                     δx_buf[s] = α * δ[off + idx_x(L, s)]
                 end
                 sp = unpack_species_softmax(view(st.x_chem, :, j), δx_buf, inc_D)
-                st.x_chem[I_HP, j]   = max(sp.xHp,   1.0e-250)
-                st.x_chem[I_H2, j]   = max(sp.xH2,   1.0e-250)
-                st.x_chem[I_HEP, j]  = max(sp.xHep,  1.0e-250)
-                st.x_chem[I_HEPP, j] = max(sp.xHepp, 1.0e-250)
+                st.x_chem[I_HP, j]   = sp.xHp
+                st.x_chem[I_H2, j]   = sp.xH2
+                st.x_chem[I_HEP, j]  = sp.xHep
+                st.x_chem[I_HEPP, j] = sp.xHepp
                 if inc_D
-                    st.x_chem[I_DP, j] = max(sp.xDp, 1.0e-250)
-                    st.x_chem[I_HD, j] = max(sp.xHD, 1.0e-250)
+                    st.x_chem[I_DP, j] = sp.xDp
+                    st.x_chem[I_HD, j] = sp.xHD
                 end
             end
             if ny > 0 && st.nnuc == ny
                 for i in 1:ny
-                    y0 = st.Y_nuc[i, j] > 0.0 ? st.Y_nuc[i, j] : 1.0e-30
-                    st.Y_nuc[i, j] = max(y0 * posmap(α * δ[off + idx_Y(L, i)]), 1.0e-250)
+                    y0 = st.Y_nuc[i, j] > 0.0 ? st.Y_nuc[i, j] : underflow_guard
+                    st.Y_nuc[i, j] = max(y0 * posmap(α * δ[off + idx_Y(L, i)]), underflow_guard)
                 end
             end
         end
@@ -686,7 +675,7 @@ end
 
         ΔlnP    = log(Ptot_z[j] / Ptot_z[j - 1])
         Δlnρ    = log(dθ[j] / dθ[j - 1])
-        ΔlnP_hs = max(drc / HP_j, 1e-12)
+        ΔlnP_hs = drc / HP_j
         sup_j, _ = blob_sup(ΔlnP, Δlnρ, gam1_j, del_j, ΔlnP_hs)
         a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
         a_if[j]   = a_j
@@ -729,7 +718,7 @@ end
 @noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
-                                         emiss::Matrix{T},
+                                         emiss::Matrix{T}, sig_s_m::Matrix{T},
                                          rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
                                          Eθ::Matrix{T}, xθ::Matrix{T},
                                          cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool;
@@ -767,6 +756,7 @@ end
     κP_c  = Vector{T}(undef, ng_eff)
     κE_c  = Vector{T}(undef, ng_eff)
     em_c  = Vector{T}(undef, ng_eff)
+    sigS_c = Vector{T}(undef, ng_eff)
 
     @inbounds for k in 1:nz
         planck_group_fracs!(b_g, Tθ[k], ng_eff, cfg.radiation.edges_ev)
@@ -817,12 +807,14 @@ end
                                      K_He1_noexp = rhs.K_He1_noexp,
                                      K_He2_noexp = rhs.K_He2_noexp,
                                      K_Hm1_noexp = rhs.K_Hm1_noexp,
-                                     cr_trip = rhs.cr_trip)
+                                     cr_trip = rhs.cr_trip,
+                                     sig_s_out = sigS_c)
             for g in 1:ng
-                chi_m[g, k] = χ_col[g]
-                kap_P[g, k] = κP_c[g]
-                kap_E[g, k] = κE_c[g]
-                emiss[g, k] = em_c[g]
+                chi_m[g, k]   = χ_col[g]
+                kap_P[g, k]   = κP_c[g]
+                kap_E[g, k]   = κE_c[g]
+                emiss[g, k]   = em_c[g]
+                sig_s_m[g, k] = sigS_c[g]
             end
         end
 
@@ -1094,6 +1086,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     kap_P   = Matrix{T}(undef, ng, nz)
     kap_E   = Matrix{T}(undef, ng, nz)
     emiss   = Matrix{T}(undef, ng, nz)
+    sig_s_m = zeros(T, ng, nz)
     f_edd   = Matrix{T}(undef, ng, nz)
     h_edd   = Matrix{T}(undef, ng, nb)
     avchi   = Matrix{T}(undef, ng, nb)
@@ -1113,7 +1106,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     nH_z     = zeros(T, nz)
     N_H2_col = zeros(T, nz)
     if lchem
-        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss,
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               freeze_nonlocal, cr_trips_in = cr_trips)
     end
@@ -1153,11 +1146,13 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 Yk = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
                 χk, κPk, κEk = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
                 Btot4pi = 4.0 * SIGMA_SB * Tθ[k]^4
+                σsk = χk - κPk
                 for g in 1:ng
-                    chi_m[g, k] = χk
-                    kap_P[g, k] = κPk
-                    kap_E[g, k] = κEk
-                    emiss[g, k] = κPk * b_g[g] * Btot4pi
+                    chi_m[g, k]   = χk
+                    kap_P[g, k]   = κPk
+                    kap_E[g, k]   = κEk
+                    emiss[g, k]   = κPk * b_g[g] * Btot4pi
+                    sig_s_m[g, k] = pval(σsk) > 0.0 ? σsk : zero(σsk)
                 end
             end
         end
@@ -1180,7 +1175,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 @inbounds for k in 1:nz
                     χk = value(chi_m[g, k])
                     chi_vf[k] = value(dθ[k]) * χk
-                    sig_s = max(χk - value(kap_P[g, k]), 0.0)
+                    sig_s = value(sig_s_m[g, k])
                     sf_gf[k] = (value(emiss[g, k]) + sig_s * C_LIGHT * value(Eθ[g, k])) / (4.0 * π * χk)
                 end
                 res_vef = bezier_eddfac!(f_colf, h_colf, r_f, chi_vf, sf_gf;
@@ -1197,7 +1192,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             else
                 @inbounds for k in 1:nz
                     chi_vol[k] = dθ[k] * chi_m[g, k]
-                    sig_s = max(chi_m[g, k] - kap_P[g, k], zero(T))
+                    sig_s = sig_s_m[g, k]
                     sf_g[k] = (emiss[g, k] + sig_s * C_LIGHT * Eθ[g, k]) / (4.0 * π * chi_m[g, k])
                 end
                 res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
