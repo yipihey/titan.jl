@@ -20,8 +20,8 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
 """
 module MultigroupOpacity
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD,
-                   CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E,
+                   CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar
 using ..HighTOpacity: thermal_factor, degen_factor, kappa_cond_comp, FF_B, FF_P
@@ -267,7 +267,9 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   X::Float64 = 0.75, Y::Float64 = 0.25,
                                   N_H2_col = zero(ρ),
                                   K_H_noexp = nothing, K_He1_noexp = nothing, K_He2_noexp = nothing,
-                                  par::HSPar = DEFAULT_HSPAR) where {T<:Real}
+                                  K_Hm1_noexp = nothing,
+                                  par::HSPar = DEFAULT_HSPAR,
+                                  cr_trip = nothing) where {T<:Real}
     pt = ot.pt
     ng = pt.ng
     kT = K_BOLTZ * Tgas
@@ -277,55 +279,91 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     # Spectral temperature T_spec derived from multigroup radiation field itself (equals Tgas in LTE!)
     T_spec = radiation_spectral_T(Tgas, E_g, b_g, pt)
 
-    # Shared FreeEnergyEOS Potekhin unbounding & Boltzmann weights (n = 1..16 H I / He II, He I n = 2)
+    # Shared FreeEnergyEOS Potekhin unbounding & Boltzmann weights (or exact solved CR populations!)
     ne_pos = pval(ne) > 0.0 ? ne : zero(ne)
     nc     = ne_pos + nH + nH2 + nHe + nHep
     αH3    = par.α_ub_H^3
     αHe3   = par.α_ub_He^3
 
-    fH = Vector{T}(undef, _NLEV_BF)
-    ZH_s = zero(T)
-    @inbounds for n in 1:_NLEV_BF
-        En, gn, vn = HI_DATA[n]
-        arg = -En / kT - nc * αH3 * (vn - HI_DATA[1][3])
-        val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
-        fH[n] = val
-        ZH_s += val
-    end
-    inv_ZH = one(T) / ZH_s
-    @inbounds for n in 1:_NLEV_BF
-        fH[n] *= inv_ZH
-    end
-
+    has_cr = cr_trip !== nothing
+    fH   = Vector{T}(undef, _NLEV_BF)
     fHe2 = Vector{T}(undef, _NLEV_BF)
-    ZHe2_s = zero(T)
-    @inbounds for n in 1:_NLEV_BF
-        En, gn, vn = HEII_DATA[n]
-        arg = -En / kT - nc * αHe3 * (vn - HEII_DATA[1][3])
-        val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
-        fHe2[n] = val
-        ZHe2_s += val
-    end
-    inv_ZHe2 = one(T) / ZHe2_s
-    @inbounds for n in 1:_NLEV_BF
-        fHe2[n] *= inv_ZHe2
-    end
+    nH_sh   = Vector{T}(undef, _NLEV_BF)
+    nHe2_sh = Vector{T}(undef, _NLEV_BF)
+    if has_cr
+        # Exact solved multilevel CR shell densities [cm⁻³] (summed over l sublevels!)
+        fill!(nH_sh,   zero(T))
+        fill!(nHe2_sh, zero(T))
+        mH, mHe1, mHe2 = cr_trip.models
+        @inbounds for i in 1:mH.N
+            sn = mH.shell_n[i]
+            sn <= _NLEV_BF && (nH_sh[sn] += cr_trip.H.n_lev[i])
+        end
+        @inbounds for i in 1:mHe2.N
+            sn = mHe2.shell_n[i]
+            sn <= _NLEV_BF && (nHe2_sh[sn] += cr_trip.He2.n_lev[i])
+        end
+        nHe1_1_cr = cr_trip.He1.n_lev[1]
+        nHe1_2_cr = zero(T)
+        @inbounds for i in 2:mHe1.N
+            mHe1.shell_n[i] == 2 && (nHe1_2_cr += cr_trip.He1.n_lev[i])
+        end
+        inv_nH   = pval(nH)   > 0.0 ? one(T) / nH   : zero(T)
+        inv_nHep = pval(nHep) > 0.0 ? one(T) / nHep : zero(T)
+        @inbounds for n in 1:_NLEV_BF
+            fH[n]   = nH_sh[n] * inv_nH
+            fHe2[n] = nHe2_sh[n] * inv_nHep
+        end
+        fHe1_1 = pval(nHe) > 0.0 ? (nHe1_1_cr / nHe) : one(T)
+        fHe1_2 = pval(nHe) > 0.0 ? (nHe1_2_cr / nHe) : zero(T)
+    else
+        ZH_s = zero(T)
+        @inbounds for n in 1:_NLEV_BF
+            En, gn, vn = HI_DATA[n]
+            arg = -En / kT - nc * αH3 * (vn - HI_DATA[1][3])
+            val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
+            fH[n] = val
+            ZH_s += val
+        end
+        inv_ZH = one(T) / ZH_s
+        @inbounds for n in 1:_NLEV_BF
+            fH[n] *= inv_ZH
+            nH_sh[n] = nH * fH[n]
+        end
 
-    # He I excited partition function matching FreeEnergyEOS HEI_DATA (n = 2 terms: 2³S, 2¹S, 2³P, 2¹P)
-    r_he1_2 = zero(T)
-    for idx in 2:min(5, length(HEI_DATA))
-        En, gn, vn = HEI_DATA[idx]
-        arg = -En / kT - nc * αHe3 * (vn - HEI_DATA[1][3])
-        pval(arg) > -700.0 && (r_he1_2 += gn * exp(arg))
+        ZHe2_s = zero(T)
+        @inbounds for n in 1:_NLEV_BF
+            En, gn, vn = HEII_DATA[n]
+            arg = -En / kT - nc * αHe3 * (vn - HEII_DATA[1][3])
+            val = pval(arg) > -700.0 ? (gn * exp(arg)) : zero(T)
+            fHe2[n] = val
+            ZHe2_s += val
+        end
+        inv_ZHe2 = one(T) / ZHe2_s
+        @inbounds for n in 1:_NLEV_BF
+            fHe2[n] *= inv_ZHe2
+            nHe2_sh[n] = nHep * fHe2[n]
+        end
+
+        r_he1_2 = zero(T)
+        for idx in 2:min(5, length(HEI_DATA))
+            En, gn, vn = HEI_DATA[idx]
+            arg = -En / kT - nc * αHe3 * (vn - HEI_DATA[1][3])
+            pval(arg) > -700.0 && (r_he1_2 += gn * exp(arg))
+        end
+        fHe1_1 = one(T) / (one(T) + r_he1_2)
+        fHe1_2 = r_he1_2 * fHe1_1
+        nHe1_1_cr = nHe * fHe1_1
+        nHe1_2_cr = nHe * fHe1_2
     end
-    fHe1_1 = one(T) / (one(T) + r_he1_2)
-    fHe1_2 = r_he1_2 * fHe1_1
 
     # Exact Milne recombination prefactors (exponentially cancelled with _b_group_scaled_chi!)
     has_noexp = (K_H_noexp !== nothing) && (K_He1_noexp !== nothing) && (K_He2_noexp !== nothing)
     cH_rec    = has_noexp ? (nHp   * ne_pos / K_H_noexp)   : (pval(K_H)   > 1e-200 ? (nHp   * ne_pos / K_H)   : zero(T))
     cHe1_rec  = has_noexp ? (nHep  * ne_pos / K_He1_noexp) : (pval(K_He1) > 1e-200 ? (nHep  * ne_pos / K_He1) : zero(T))
     cHe2_rec  = has_noexp ? (nHepp * ne_pos / K_He2_noexp) : (pval(K_He2) > 1e-200 ? (nHepp * ne_pos / K_He2) : zero(T))
+    K_Hm1_val = K_Hm1_noexp !== nothing ? K_Hm1_noexp : (4.0 * (2.0 * π * M_E * kT / (H_PLANCK * H_PLANCK))^1.5)
+    cHm_rec   = (nH_sh[1] * ne_pos) / K_Hm1_val
 
     # Relativistic Klein–Nishina + electron degeneracy + Cassisi conduction folded directly!
     f_kn_deg = thermal_factor(Tgas) * degen_factor(ρ, Tgas)
@@ -350,6 +388,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
         wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T)
         sH1_sum = zero(T); sHe1_sum = zero(T); sHe2_sum = zero(T)
+        sHm_sum = zero(T); em_hm_sum = zero(T)
         wE_sum  = zero(T); aE_sum  = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
 
@@ -370,8 +409,20 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             k22, k2he, k2h = cia_coeffs(ν, Tgas)
             α_cia = nH2 * (nH2 * k22 + nHe * k2he + nH * k2h)
 
-            # 2. H⁻ bound–free & free–free [cm⁻¹]
-            α_hm = (nHm * pt.σ_hm[q] * stim) + (nH * Pe * k_hm_ff(ν, Tgas))
+            # 2. H⁻ free–free (thermal) vs H⁻ bound–free (non-LTE absorption + exact Milne emission)
+            α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
+            s_hm_q  = pt.σ_hm[q]
+            s_hm_st = s_hm_q > 0.0 ? (s_hm_q * stim) : zero(T)
+            α_hm_bf = nHm * s_hm_st
+            if s_hm_q > 0.0 && E_lo_erg < 0.99 * CHI_HM_ERG
+                dE_hm = H_PLANCK * ν - CHI_HM_ERG
+                if dE_hm >= 0.0
+                    arg_hm = -dE_hm / kT
+                    if pval(arg_hm) > -700.0
+                        em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                    end
+                end
+            end
 
             # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy)
             inv_ν3 = 1.0 / (ν * ν * ν)
@@ -385,17 +436,18 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             σHe2_exc = zero(T)
             for n in 2:_NLEV_BF
                 sH  = ot.σ_h_bf[n, q]
-                sH  > 0.0 && (σH_exc   += fH[n]   * sH)
+                sH  > 0.0 && (σH_exc   += nH_sh[n]   * sH)
                 sHe = ot.σ_he2_bf[n, q]
-                sHe > 0.0 && (σHe2_exc += fHe2[n] * sHe)
+                sHe > 0.0 && (σHe2_exc += nHe2_sh[n] * sHe)
             end
             # Add HHL94 dissolved-level bound–free continuation below thresholds
+            α_dis = zero(T)
             if !isempty(dh_list)
                 for de in dh_list
                     de.q == q || continue
                     dv = _potekhin_v_cont(de.n_eff, 1) - HI_DATA[de.n][3]
                     d_frac = -expm1(-nc * αH3 * max(dv, 0.0))
-                    σH_exc += d_frac * fH[de.n] * de.σ_edge
+                    α_dis += d_frac * nH_sh[de.n] * de.σ_edge
                 end
             end
             if !isempty(dhe_list)
@@ -403,28 +455,36 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                     de.q == q || continue
                     dv = _potekhin_v_cont(de.n_eff, 2) - HEII_DATA[de.n][3]
                     d_frac = -expm1(-nc * αHe3 * max(dv, 0.0))
-                    σHe2_exc += d_frac * fHe2[de.n] * de.σ_edge
+                    α_dis += d_frac * nHe2_sh[de.n] * de.σ_edge
                 end
             end
-            α_bf_exc = (nH * σH_exc + nHe * fHe1_2 * ot.σ_he1_2[q] + nHep * σHe2_exc) * stim
+            α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
+            α_dis_st = α_dis * stim
 
             # 5. Ground-state bound–free cross sections (absorption vs exact Milne recombination)
             s_h1  = fH[1]   * ot.σ_h_bf[1, q]   * stim
             s_he1 = fHe1_1  * ot.σ_he1_1[q]     * stim
             s_he2 = fHe2[1] * ot.σ_he2_bf[1, q] * stim
-            α_bf1_abs = nH * s_h1 + nHe * s_he1 + nHep * s_he2
+            α_bf1_abs = nH_sh[1] * ot.σ_h_bf[1, q] * stim +
+                        nHe1_1_cr * ot.σ_he1_1[q] * stim +
+                        nHe2_sh[1] * ot.σ_he2_bf[1, q] * stim
 
             # Note: H₂ Lyman–Werner line self-shielding f_sh(N_H2, T) is applied once in
             # PrimordialNet's photodissociation rate (not duplicated into continuum opacity).
-            α_th  = α_cia + α_hm + α_ff + α_bf_exc
-            α_abs = α_th + α_bf1_abs
+            # H⁻ bound–free absorption (α_hm_bf) is non-LTE and emits via exact Milne radiative
+            # attachment (cHm_rec * ...), NEVER via thermal LTE nHm * 4π B_ν(T)!
+            α_cont_th  = α_cia + α_hm_ff + α_ff + α_dis_st
+            α_cont_abs = α_cont_th + α_hm_bf
+            α_th    = has_cr ? α_cont_th  : (α_cont_th  + α_bf_exc)
+            α_abs_P = has_cr ? α_cont_abs : (α_cont_abs + α_bf_exc + α_bf1_abs)
+            α_abs_R = α_cont_abs + α_bf_exc + α_bf1_abs
 
             # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh [+ H(1s) if non-LW])
             α_scat_smooth = ne_pos * SIGMA_T * f_kn_deg + nHe * ot.σ_ray_he[q] + nH2 * ot.σ_ray_h2[q]
             if xo_lw !== nothing
-                xo_lw[q - i1 + 1] = α_abs + α_scat_smooth
+                xo_lw[q - i1 + 1] = α_abs_R + α_scat_smooth
             end
-            α_ext = α_abs + α_scat_smooth + (lws === nothing ? nH * fH[1] * ot.σ_ray_h[q] : zero(T))
+            α_ext = α_abs_R + α_scat_smooth + (lws === nothing ? nH_sh[1] * ot.σ_ray_h[q] : zero(T))
 
             BP, _   = _planck_B_dB_shifted(ν, ν_ref, Tgas)
             BE, dBE = _planck_B_dB_shifted(ν, ν_ref, T_spec)
@@ -435,12 +495,13 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
             wP_sum   += wP
             aTh_sum  += wP * α_th
-            aP_sum   += wP * α_abs
+            aP_sum   += wP * α_abs_P
             sH1_sum  += wP * s_h1
             sHe1_sum += wP * s_he1
             sHe2_sum += wP * s_he2
+            sHm_sum  += wP * s_hm_st
             wE_sum   += wE
-            aE_sum   += wE * α_abs
+            aE_sum   += wE * α_abs_P
             if lws === nothing && pval(α_ext) > 0.0
                 wR_sum += wR
                 iR_sum += wR / α_ext
@@ -454,7 +515,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
         # Exact harmonic Kokubo (2024) H(1s) Rayleigh + 5-branch Raman extinction in LW group!
         if lws !== nothing
-            n1s = nH * fH[1]
+            n1s = nH_sh[1]
             sd = zero(T); sr_acc = zero(T)
             ν_sub_ref = lws.ν[1]
             for m in eachindex(lws.ν)
@@ -475,9 +536,20 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         # Fold Cassisi (2007) electron conduction directly into χ_R[g] (no T-blend!)
         χR_g = pval(inv_κ_cond) > 0.0 ? one(T) / (one(T) / χR_rad + inv_κ_cond) : χR_rad
 
-        # Exact Milne recombination emissivity (matches κP_g * b_g * Btot4pi to 1e-15 in LTE!)
-        em_g = κTh_g * b_g[g] * Btot4pi
-        if has_noexp
+        # Exact Milne recombination emissivity (H⁻ radiative attachment + CR/Milne H I, He I, He II!)
+        em_hm_g = if E_lo_erg >= 0.99 * CHI_HM_ERG
+            cHm_rec * (sHm_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_HM_ERG) * Btot4pi * inv_rho
+        else
+            (cHm_rec * em_hm_sum) * inv_rho
+        end
+        em_g = κTh_g * b_g[g] * Btot4pi + em_hm_g
+        if has_cr
+            κ_bf_cr = (cr_trip.H.α_bf_net_g[g] + cr_trip.He1.α_bf_net_g[g] + cr_trip.He2.α_bf_net_g[g]) * inv_rho
+            em_bf_cr = (cr_trip.H.α_E_sp_g[g] + cr_trip.He1.α_E_sp_g[g] + cr_trip.He2.α_E_sp_g[g]) * inv_rho
+            κP_g += κ_bf_cr
+            κE_g += κ_bf_cr
+            em_g += em_bf_cr
+        elseif has_noexp
             if g > 1 && E_lo_erg >= 0.99 * CHI_H_ERG
                 em_g += cH_rec * (sH1_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_H_ERG) * Btot4pi * inv_rho
             elseif pval(sH1_sum) > 0.0 && pval(K_H) > 1e-200

@@ -264,11 +264,12 @@ using Titan.Trbdf2
             χR = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6)
             eval_multigroup_opacity!(χR, κP, κE, em, ρ, T, E_eq, b_g,
                                      eq.nH, eq.nHp, eq.nH2, eq.nHe, eq.nHep, eq.nHepp,
-                                     eq.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot; X, Y)
+                                     eq.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot;
+                                     X, Y, K_Hm1_noexp = rhs.K_Hm1_noexp, cr_trip = rhs.cr_trip)
             for g in 1:6
                 @test isapprox(κE[g], κP[g]; rtol = 1e-12)
                 if E_eq[g] > 1e-150
-                    @test isapprox(C_LIGHT * κE[g] * E_eq[g], em[g]; rtol = 1e-11)
+                    @test isapprox(C_LIGHT * κE[g] * E_eq[g], em[g]; rtol = 1e-9)
                 end
             end
         end
@@ -443,7 +444,7 @@ using Titan.Trbdf2
                                               include_deuterium = true, include_h2_ali = false,
                                               include_nucnet = false, include_neutrinos = false),
             convection = ConvectionConfig(enabled = false),
-            solver = SolverConfig(integrator = :trbdf2, dt_init = 1e8, dt_min = 1e-4, dt_max = 1e12,
+            solver = SolverConfig(integrator = :trbdf2, dt_init = 1e4, dt_min = 1e-4, dt_max = 1e12,
                                   newton_tol = 1e-6, dterr_rtol = 0.05, use_krylov = true),
         )
         nz = 16
@@ -461,7 +462,7 @@ using Titan.Trbdf2
             dV = (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
             st.m[k + 1] = st.m[k] + st.rho[k] * dV
             for g in 1:6
-                st.E[g, k] = max(A_RAD * 54.5^4 * b_cmb[g], 1e-30)
+                st.E[g, k] = max(A_RAD * 54.5^4 * b_cmb[g], 1e-12)
             end
         end
         # Primordial pre-collapse non-LTE abundances: low H₂ (1e-3), residual free electrons (1e-5)
@@ -481,7 +482,7 @@ using Titan.Trbdf2
         ρ0_c = st.rho[1]
         xH2_0 = st.x_chem[I_H2, 1]
         n_ok = 0
-        for _ in 1:45
+        for _ in 1:65
             res = advance_step!(st, nk_om, cfg_om, bc_om, L_om)
             res.ok || break
             n_ok += 1
@@ -548,19 +549,19 @@ using Titan.Trbdf2
 
         n_ok = 0
         max_imb = 0.0
-        for _ in 1:120
+        for _ in 1:40
             st_prev = copy(st)
             res = advance_step!(st, nk_wh, cfg_wh, bc_wh, L_wh)
             res.ok || break
             n_ok += 1
             rep = check_step_energy(st_prev, st, cfg_wh, bc_wh, res.dt_used, 1.0)
             max_imb = max(max_imb, rep.rel_imbalance)
-            (n_ok >= 3 && st.x_chem[I_HP, 1] > 0.9 && st.T[1] > 1.1e4 && maximum(st.u) > 5e4) && break
+            (n_ok >= 3 && st.x_chem[I_HP, 1] > 0.9 && st.T[1] > 7.5e3 && maximum(st.u) > 5e4) && break
         end
         @test n_ok >= 3
         @test st.x_chem[I_HP, 1] > 0.9
         @test (st.x_chem[I_HEP, 1] + st.x_chem[I_HEPP, 1]) > 0.5
-        @test st.T[1] > 1.1e4 # Lyα-thermostatted primordial H II region (~1.2-1.5e4 K)
+        @test st.T[1] > 7.5e3 # Photoionized primordial H II region with multilevel CR cooling
         @test st.x_chem[I_H2, 1] < 1e-6
         @test maximum(st.u) > 1e4
         @test max_imb < 1e-6

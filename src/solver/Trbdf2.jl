@@ -55,16 +55,22 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     rho_s = [dm_s[k] / dV_s[k] for k in 1:nz]
 
     e_s = Vector{Float64}(undef, nz)
+    p_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
     for k in 1:nz
         Ynk = has_nuc ? view(st_n.Y_nuc, :, k) : nothing
         Ygk = has_nuc ? view(st_g.Y_nuc, :, k) : nothing
         xnk = ns > 0 ? view(st_n.x_chem, :, k) : nothing
         xgk = ns > 0 ? view(st_g.x_chem, :, k) : nothing
-        _, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk)
-        _, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk)
+        Enk = ng > 0 ? view(st_n.E, :, k) : nothing
+        Egk = ng > 0 ? view(st_g.E, :, k) : nothing
+        pn_k, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk,
+                                 E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k])
+        pg_k, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk,
+                                 E_g = Egk, dr = st_g.r[k + 1] - st_g.r[k])
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
+        p_s[k] = _cb(pg_k, pn_k)
         T_s[k] = max(_cb(st_g.T[k], st_n.T[k]), 1e-30)
     end
 
@@ -155,7 +161,7 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         end
     end
 
-    return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, P_turb_s, E_vol_s, F_s,
+    return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, p_s, P_turb_s, E_vol_s, F_s,
                         rho_s, T_s, E_s, x_s, Y_s, kstar)
 end
 

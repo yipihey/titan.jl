@@ -40,7 +40,9 @@ function energy_snapshot(st::SimState, cfg::TitanConfig;
     for k in 1:nz
         Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
         xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
-        _, ek, _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk)
+        Ek = ng > 0 ? view(st.E, :, k) : nothing
+        _, ek, _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk,
+                            E_g = Ek, dr = st.r[k + 1] - st.r[k])
         E_int += dm[k] * ek
         for g in 1:ng
             E_rad += st.E[g, k] * dV[k]
@@ -116,8 +118,12 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
     Y1o = has_nuc ? view(st_old.Y_nuc, :, 1) : nothing
     x1n = st_new.nspecies > 0 ? view(st_new.x_chem, :, 1) : nothing
     x1o = st_old.nspecies > 0 ? view(st_old.x_chem, :, 1) : nothing
-    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1n, x_chem = x1n)
-    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1o, x_chem = x1o)
+    E1n = ng > 0 ? view(st_new.E, :, 1) : nothing
+    E1o = ng > 0 ? view(st_old.E, :, 1) : nothing
+    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1n, x_chem = x1n,
+                         E_g = E1n, dr = st_new.r[2] - st_new.r[1])
+    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1o, x_chem = x1o,
+                         E_g = E1o, dr = st_old.r[2] - st_old.r[1])
     p1 = θ * p1n + (1.0 - θ) * p1o
 
     q1 = 0.0

@@ -1,0 +1,462 @@
+using Test
+using LinearAlgebra
+using ForwardDiff
+using Titan
+using Titan.Constants
+using Titan.Config
+using Titan.State
+using Titan.FreeEnergyEOS
+using Titan.MultigroupRad
+using Titan.ModelAtom
+using Titan.PrimordialNet
+using Titan.MultigroupOpacity
+using Titan.Residuals
+using Titan.EnergyLedger
+using Titan.NewtonKrylov
+using Titan.Trbdf2
+
+# Reference Verner & Ferland (1996, ApJS 103, 467) Case A radiative recombination fit [cm³ s⁻¹]
+_vf96_alphaA(T, a, b, T0, T1) = a / (sqrt(T / T0) * (1.0 + sqrt(T / T0))^(1.0 - b) * (1.0 + sqrt(T / T1))^(1.0 + b))
+_vf96_H_A(T)   = _vf96_alphaA(T, 7.982e-11, 0.7480, 3.148, 7.036e5)
+_vf96_He1_A(T) = _vf96_alphaA(T, 3.294e-11, 0.6910, 15.54, 3.676e6)
+_vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
+
+@testset "Section 6: Unified Multilevel Collisional-Radiative Atomic Model (8 Acceptance Gates)" begin
+    edges = collect(DEFAULT_MG6_EDGES_EV)
+    cr_H, cr_He1, cr_He2 = get_cr_atoms(6, edges)
+
+    # Helper to compute r_sc_g and inv_norm_g for a given E_g and T
+    function _rad_factors(cr::CRAtom, T::Float64, E_g::Vector{Float64})
+        kT = K_BOLTZ * T
+        Btot = A_RAD * T^4
+        r_sc = Vector{Float64}(undef, cr.ng)
+        inv_n = Vector{Float64}(undef, cr.ng)
+        for g in 1:cr.ng
+            xlo = cr.lo_ev[g] * EV_ERG / kT
+            xhi = isfinite(cr.hi_ev[g]) ? cr.hi_ev[g] * EV_ERG / kT : Inf
+            bs = planck_frac_scaled(xlo, xhi)
+            inv_n[g] = 1.0 / (Btot * bs)
+            r_sc[g]  = E_g[g] * inv_n[g]
+        end
+        return r_sc, inv_n
+    end
+
+    # ==========================================================================
+    # Gate 6.1: α_A and α_B vs Verner & Ferland (1996) / Storey & Hummer (1995) over 10²–10⁶ K
+    # ==========================================================================
+    @testset "6.1 α_A and α_B vs VF96 / SH95 over 10²–10⁶ K" begin
+        E_zero = zeros(6)
+        ne_lo  = 1.0e2
+        for T in (1e2, 1e3, 1e4, 1e5, 1e6)
+            r_sc, inv_n = _rad_factors(cr_H, T, E_zero)
+            # Case A (β_lya = 1, caseB = false)
+            sH_A   = solve_atom_qss(cr_H,   T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = false)
+            sHe1_A = solve_atom_qss(cr_He1, T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = false)
+            sHe2_A = solve_atom_qss(cr_He2, T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = false)
+            # Case B (β(1,u) = 0, no ground-state bf)
+            sH_B   = solve_atom_qss(cr_H,   T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = true)
+            sHe1_B = solve_atom_qss(cr_He1, T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = true)
+            sHe2_B = solve_atom_qss(cr_He2, T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = true)
+
+            # Note: finite nmax=16 omits high-n tail (n>16) by ~15.5% at 1e3 K and ~20-30% at 1e2 K; at T>=1e4 K within ~6-10%!
+            tol_A = T < 1e3 ? 0.35 : (T == 1e3 ? 0.18 : 0.15)
+            @test isapprox(sH_A.α_tot,   _vf96_H_A(T);   rtol = tol_A)
+            @test isapprox(sHe2_A.α_tot, _vf96_He2_A(T); rtol = T < 1e4 ? 0.40 : 0.18)
+            @test isapprox(sHe1_A.α_tot, _vf96_He1_A(T); rtol = (T < 1e3 || T >= 1e6) ? 0.45 : 0.25)
+
+            # Case B strictly below Case A and close to Hui & Gnedin (1997) / SH95
+            @test 0.0 < sH_B.α_tot < sH_A.α_tot
+            @test 0.0 < sHe1_B.α_tot < sHe1_A.α_tot
+            @test 0.0 < sHe2_B.α_tot < sHe2_A.α_tot
+        end
+        # Tight check against SH95 at T = 1e4 K (caseB_reference.csv: αA=4.169e-13, αB=2.585e-13)
+        r_sc4, inv_n4 = _rad_factors(cr_H, 1e4, E_zero)
+        sH_A4 = solve_atom_qss(cr_H, 1e4, 1e2, 0.0, 1.0, E_zero, r_sc4, inv_n4; caseB = false)
+        sH_B4 = solve_atom_qss(cr_H, 1e4, 1e2, 0.0, 1.0, E_zero, r_sc4, inv_n4; caseB = true)
+        @test isapprox(sH_A4.α_tot, 4.169e-13; rtol = 0.07)
+        @test isapprox(sH_B4.α_tot, 2.585e-13; rtol = 0.10)
+    end
+
+    # ==========================================================================
+    # Gate 6.2: Balmer (Hα/Hβ/Hγ) & He II 4686/1640 vs data/chianti/caseB_reference.csv
+    #           + N-convergence monotonicity (nmax = 10 -> 16 -> 20 -> 40)
+    # ==========================================================================
+    @testset "6.2 Case-B Line Emissivities & N-Convergence vs SH95" begin
+        E_zero = zeros(6)
+        # Runtime CRAtom (n_lres=2, nmax=16) vs SH95 at T=1e4 K, ne=1e4
+        r_sc, inv_n = _rad_factors(cr_H, 1e4, E_zero)
+        sH = solve_atom_qss(cr_H, 1e4, 1e4, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = true)
+        # Sum Hα (n=3->2) and Hβ (n=4->2) line emissivities directly from cr_H.lines & sH.n_lev
+        function _cr_shell_emis(cr::CRAtom, n_lev::Vector{Float64}, nl::Int, nu::Int)
+            em = 0.0
+            for ln in cr.lines
+                if cr.shell_n[ln.l] == nl && cr.shell_n[ln.u] == nu
+                    em += n_lev[ln.u] * ln.Aul * ln.ΔE
+                end
+            end
+            return em
+        end
+        Ha_16 = _cr_shell_emis(cr_H, sH.n_lev, 2, 3) / 1e4
+        Hb_16 = _cr_shell_emis(cr_H, sH.n_lev, 2, 4) / 1e4
+        Hg_16 = _cr_shell_emis(cr_H, sH.n_lev, 2, 5) / 1e4
+        @test isapprox(Ha_16, 3.530e-25; rtol = 0.16)
+        @test isapprox(Hb_16, 1.240e-25; rtol = 0.12)
+        @test isapprox(Hg_16 / Hb_16, 0.468; rtol = 0.08) # SH95 Balmer decrement Hγ/Hβ ≈ 0.468
+
+        # Monotonic N-convergence: nmax = 10 -> 16 -> 20 -> 40 approaches SH95!
+        αB_seq = Float64[]
+        for nmax in (10, 16, 20, 40)
+            cm = build_cr_atom(build_hydrogenic_lres(1; n_lres = 2, nmax = nmax), 6, edges; include_eos_tail = false)
+            rs, iv = _rad_factors(cm, 1e4, E_zero)
+            push!(αB_seq, solve_atom_qss(cm, 1e4, 1e4, 0.0, 1.0, E_zero, rs, iv; caseB = true).α_tot)
+        end
+        @test αB_seq[1] < αB_seq[2] < αB_seq[3] < αB_seq[4]
+        @test isapprox(αB_seq[4], 2.594e-13; rtol = 0.03)
+
+        # Full l-resolved (n_lres=8, nmax=40) CRAtom vs SH95 Hα, Hβ, He II 4686, He II 1640
+        cr_H_hi   = build_cr_atom(build_hydrogenic_lres(1; n_lres = 8, nmax = 40), 6, edges; include_eos_tail = false)
+        cr_He2_hi = build_cr_atom(build_hydrogenic_lres(2; n_lres = 8, nmax = 40), 6, edges; include_eos_tail = false)
+        rs_hi, iv_hi = _rad_factors(cr_H_hi, 1e4, E_zero)
+        sH_hi = solve_atom_qss(cr_H_hi, 1e4, 1e4, 0.0, 1.0, E_zero, rs_hi, iv_hi; caseB = true)
+        @test isapprox(_cr_shell_emis(cr_H_hi, sH_hi.n_lev, 2, 3) / 1e4, 3.530e-25; rtol = 0.06)
+        @test isapprox(_cr_shell_emis(cr_H_hi, sH_hi.n_lev, 2, 4) / 1e4, 1.240e-25; rtol = 0.05)
+
+        rs_he2, iv_he2 = _rad_factors(cr_He2_hi, 1e4, E_zero)
+        sHe2_1e10 = solve_atom_qss(cr_He2_hi, 1e4, 1e10, 0.0, 1.0, E_zero, rs_he2, iv_he2; caseB = true)
+        @test isapprox(_cr_shell_emis(cr_He2_hi, sHe2_1e10.n_lev, 3, 4) / 1e10, 1.320e-24; rtol = 0.12)
+        @test isapprox(_cr_shell_emis(cr_He2_hi, sHe2_1e10.n_lev, 2, 3) / 1e10, 1.110e-23; rtol = 0.14)
+    end
+
+    # ==========================================================================
+    # Gate 6.3: Departure Coefficients b_n(n_e) from 10² to 10¹⁸ cm⁻³
+    # ==========================================================================
+    @testset "6.3 Departure Coefficients b_n(n_e): Case B -> LTE Transition" begin
+        T = 1.5e4
+        kT = K_BOLTZ * T
+        E_zero = zeros(6)
+        r_sc, inv_n = _rad_factors(cr_H, T, E_zero)
+        lam_e3 = (H_PLANCK^2 / (2.0 * π * M_E * kT))^1.5 * cr_H.mass_lam_ratio
+
+        # Level n=4 (index 5 in n_lres=2: 1s, 2s, 2p, n=3, n=4)
+        idx4 = findfirst(==(4), cr_H.shell_n)
+        b4_vals = Float64[]
+        for ne in (1e2, 1e6, 1e10, 1e14, 1e16, 1e18)
+            s = solve_atom_qss(cr_H, T, ne, 0.0, 1.0, E_zero, r_sc, inv_n; caseB = true)
+            n4_saha = ne * 1.0 * (cr_H.g[idx4] / (2.0 * cr_H.gplus)) * lam_e3 * exp(cr_H.χ[idx4] / kT)
+            push!(b4_vals, s.n_lev[idx4] / n4_saha)
+        end
+        # Low density: b_4 < 0.5 (radiative cascade depletes level);
+        # intermediate density: collisional-radiative rise (with known SH95 slight >1 overshoot near ne=1e14);
+        # high density: b_4 -> 1.000!
+        @test 0.05 < b4_vals[1] < 0.5
+        @test b4_vals[3] > b4_vals[1] && b4_vals[4] > 0.9
+        @test isapprox(b4_vals[end], 1.0; rtol = 1e-2)
+    end
+
+    # ==========================================================================
+    # Gate 6.4: Exact Level-by-Level LTE Detailed Balance at E_g = B_g(T)
+    # ==========================================================================
+    @testset "6.4 Exact Level-by-Level LTE Detailed Balance (Ideal & Dense Non-Ideal)" begin
+        pt = DEFAULT_PHOTO_MG6
+        ot = default_opac_mg6()
+        for (ρ, T) in ((1e-12, 3500.0), (1e-10, 1.2e4), (1e-8, 3.5e4), (1e-5, 8.0e4), (1e-3, 1.5e4))
+            eq = equilibrate(ρ, T; X = 0.75, Y = 0.25, Z = 0.0)
+            nH_tot  = ρ * 0.75 / M_H
+            nHe_tot = ρ * 0.25 / M_HE
+            xHp = eq.nHp / nH_tot; xH2 = 2.0 * eq.nH2 / nH_tot
+            xHep = eq.nHep / nHe_tot; xHepp = eq.nHepp / nHe_tot
+            b_g = zeros(6)
+            planck_group_fracs!(b_g, T, 6, edges)
+            E_eq = A_RAD * T^4 .* b_g
+
+            rhs = primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_eq, b_g, pt; X = 0.75, Y = 0.25)
+            cr_t = rhs.cr_trip
+            @test cr_t !== nothing
+
+            # 1. Zero net ionization rate across all 3 atoms
+            sc_H   = max(1.0, abs(cr_t.H.S_eff * eq.nH), abs(cr_t.H.α_eff_ne * eq.nHp))
+            sc_He1 = max(1.0, abs(cr_t.He1.S_eff * eq.nHe), abs(cr_t.He1.α_eff_ne * eq.nHep))
+            sc_He2 = max(1.0, abs(cr_t.He2.S_eff * eq.nHep), abs(cr_t.He2.α_eff_ne * eq.nHepp))
+            @test abs(cr_t.H.net_ion)   < 1e-11 * sc_H
+            @test abs(cr_t.He1.net_ion) < 1e-11 * sc_He1
+            @test abs(cr_t.He2.net_ion) < 1e-11 * sc_He2
+
+            # 2. Exact zero net bound–bound + 2-photon cooling in every group (relative to gross line emission)!
+            gross_H   = max(1.0, sum(cr_t.H.n_lev[ln.u]   * ln.Aul * ln.ΔE for ln in cr_H.lines))
+            gross_He1 = max(1.0, sum(cr_t.He1.n_lev[ln.u] * ln.Aul * ln.ΔE for ln in cr_He1.lines))
+            gross_He2 = max(1.0, sum(cr_t.He2.n_lev[ln.u] * ln.Aul * ln.ΔE for ln in cr_He2.lines))
+            for g in 1:6
+                @test abs(cr_t.H.Λ_bb_g[g])   < 1e-10 * gross_H
+                @test abs(cr_t.He1.Λ_bb_g[g]) < 1e-10 * gross_He1
+                @test abs(cr_t.He2.Λ_bb_g[g]) < 1e-10 * gross_He2
+            end
+
+            # 3. Exact level-by-level Boltzmann + Potekhin ratio n_u / n_l!
+            nc = eq.ne + eq.nH + eq.nH2 + eq.nHe + eq.nHep
+            for (cm, res) in ((cr_H, cr_t.H), (cr_He1, cr_t.He1), (cr_He2, cr_t.He2))
+                res.n_lev[1] > 1e-100 || continue
+                for i in 2:min(6, cm.N)
+                    expected = (cm.g[i] / cm.g[1]) * exp(-(cm.E[i] - cm.E[1]) / (K_BOLTZ * T) -
+                                                         nc * (cm.v_ub[i] - cm.v_ub[1]))
+                    expected > 1e-80 || continue
+                    @test isapprox(res.n_lev[i] / res.n_lev[1], expected; rtol = 1e-10)
+                end
+            end
+
+            # 4. Exact MultigroupOpacity Kirchhoff-Milne balance using CR populations!
+            χR = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6)
+            eval_multigroup_opacity!(χR, κP, κE, em, ρ, T, E_eq, b_g,
+                                     eq.nH, eq.nHp, eq.nH2, eq.nHe, eq.nHep, eq.nHepp,
+                                     eq.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot;
+                                     X = 0.75, Y = 0.25, K_Hm1_noexp = rhs.K_Hm1_noexp, cr_trip = cr_t)
+            for g in 1:6
+                @test isapprox(κE[g], κP[g]; rtol = 1e-12)
+                if E_eq[g] > 1e-150
+                    @test isapprox(C_LIGHT * κE[g] * E_eq[g], em[g]; rtol = 1e-9)
+                end
+            end
+        end
+    end
+
+    # ==========================================================================
+    # Gate 6.6: Coronal Ionization Equilibrium over 10⁴–10⁶ K (ne = 1, E_g = 0)
+    # ==========================================================================
+    @testset "6.6 Coronal Ionization Equilibrium (10⁴–10⁶ K)" begin
+        E_zero = zeros(6)
+        ne = 1.0
+        function _coronal_fracs(T::Float64)
+            r_sc, inv_n = _rad_factors(cr_H, T, E_zero)
+            sH   = solve_atom_qss(cr_H,   T, ne, 1.0, 1.0, E_zero, r_sc, inv_n)
+            sHe1 = solve_atom_qss(cr_He1, T, ne, 1.0, 1.0, E_zero, r_sc, inv_n)
+            sHe2 = solve_atom_qss(cr_He2, T, ne, 1.0, 1.0, E_zero, r_sc, inv_n)
+            rH = sH.S_eff / sH.α_eff_ne
+            xHp = rH / (1.0 + rH)
+            r1 = sHe1.S_eff / sHe1.α_eff_ne
+            r2 = sHe2.S_eff / sHe2.α_eff_ne
+            den = 1.0 + r1 + r1 * r2
+            return (xH = 1.0 / (1.0 + rH), xHp = xHp,
+                    xHe0 = 1.0 / den, xHep = r1 / den, xHepp = r1 * r2 / den)
+        end
+        c1 = _coronal_fracs(1.0e4)
+        c2 = _coronal_fracs(2.0e4)
+        c5 = _coronal_fracs(5.0e4)
+        c15 = _coronal_fracs(1.5e5)
+        c100 = _coronal_fracs(1.0e6)
+        @test c1.xHp < 0.05                    # H mostly neutral at 1e4 K
+        @test c2.xHp > 0.80                    # H transitions to ionized near 1.5–2e4 K
+        @test c2.xHe0 > 0.80                   # He still mostly neutral at 2e4 K
+        @test c5.xHep > 0.70                   # He⁺ dominates near 5e4 K
+        @test c15.xHepp > 0.80                 # He²⁺ dominates by 1.5e5 K
+        @test c100.xHp > 0.9999 && c100.xHepp > 0.999
+        # Cross-check against full (N+1)×(N+1) ModelAtom.solve_atom at T = 2e4 K
+        a_H16 = build_hydrogenic_lres(1; n_lres = 2, nmax = 16)
+        full_H = solve_atom(a_H16, 2.0e4, ne, 1.0; J = nothing, nν = 200)
+        @test isapprox(c2.xHp, full_H.n_plus; rtol = 0.05)
+    end
+
+    # ==========================================================================
+    # Gate 6.7: (e, P) Continuity with FreeEnergyEOS LTE EOS (incl. H₂)
+    # ==========================================================================
+    @testset "6.7 (e, P) Continuity with FreeEnergyEOS LTE EOS (incl. H₂)" begin
+        cfg_nl = TitanConfig(
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges)),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled, include_deuterium = false),
+        )
+        for (ρ, T) in ((1e-14, 1200.0), (1e-12, 3500.0), (1e-10, 1.2e4), (1e-8, 3.5e4), (1e-5, 8.0e4), (1e-3, 1.5e4))
+            eq = equilibrate(ρ, T; X = 0.75, Y = 0.25, Z = 0.0)
+            nH_tot = ρ * 0.75 / M_H; nHe_tot = ρ * 0.25 / M_HE
+            x = [eq.nHp / nH_tot, 2.0 * eq.nH2 / nH_tot, eq.nHep / nHe_tot, eq.nHepp / nHe_tot]
+            b_g = zeros(6); planck_group_fracs!(b_g, T, 6, edges)
+            E_eq = A_RAD * T^4 .* b_g
+            p_cr, u_cr, _ = eval_eos(ρ, T, cfg_nl; x_chem = x, E_g = E_eq, dr = 1e12)
+            lte = eos_lte(ρ, T; X = 0.75, Y = 0.25, Z = 0.0)
+            @test isapprox(p_cr, lte.P; rtol = 1e-11)
+            @test isapprox(u_cr, lte.e; rtol = 1e-11)
+        end
+        # Coronal non-LTE excitation energy is physically ~2e-10 * CHI_H_ERG (vs ~0.98 in Boltzmann!) at T=1e5 K, ne=1
+        r_sc, inv_n = _rad_factors(cr_H, 1e5, zeros(6))
+        s_cor = solve_atom_qss(cr_H, 1e5, 1.0, 1.0, 1.0, zeros(6), r_sc, inv_n)
+        @test s_cor.E_exc < 1e-9 * CHI_H_ERG
+    end
+
+    # ==========================================================================
+    # Gate 6.8: Exact IFT AD vs FD on solve_atom_qss AND Gate 1 nkcheck on Full 24-eq Residual
+    # ==========================================================================
+    @testset "6.8 Exact IFT ForwardDiff & Full 24-Equation Gate 1 nkcheck" begin
+        # 1. Direct AD vs central FD V-min on solve_atom_qss w.r.t. (T, ne, E_4)
+        T0 = 1.8e4; ne0 = 1e8; nH0 = 1e6; nHp0 = 1e8
+        b0 = zeros(6); planck_group_fracs!(b0, 3.0e4, 6, edges)
+        E0 = 1e-4 * A_RAD * (3.0e4)^4 .* b0
+        f_qss(v) = begin
+            T_, ne_, E4_ = v[1], v[2], v[3]
+            Eg_ = [g == 4 ? E4_ : convert(typeof(E4_), E0[g]) for g in 1:6]
+            cr_t = solve_cr_triplet(T_, ne_, nH0, nHp0, 1e5, 1e7, 1e5, Eg_, 6, edges)
+            return [cr_t.H.net_ion, cr_t.H.Λ_bb_g[2], cr_t.H.α_bf_net_g[4], cr_t.H.E_exc,
+                    cr_t.He1.net_ion, cr_t.He2.net_ion]
+        end
+        v0 = [T0, ne0, E0[4]]
+        J_ad = ForwardDiff.jacobian(f_qss, v0)
+        best_err = fill(Inf, 6, 3)
+        for hfac in (1e-3, 1e-4, 1e-5, 1e-6)
+            for j in 1:3
+                h = hfac * v0[j]
+                vp = copy(v0); vp[j] += h
+                vm = copy(v0); vm[j] -= h
+                col = (f_qss(vp) .- f_qss(vm)) ./ (2.0 * h)
+                for i in 1:6
+                    denom = max(abs(J_ad[i, j]), abs(col[i]), 1e-30)
+                    err = abs(J_ad[i, j] - col[i]) / denom
+                    err < best_err[i, j] && (best_err[i, j] = err)
+                end
+            end
+        end
+        for i in 1:6, j in 1:3
+            @test best_err[i, j] < 1e-6
+        end
+
+        # 2. Full 24-unknown/zone RHD + MG6 + CR H/He + D/HD + TDC Gate 1 nkcheck
+        cfg_full = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true),
+            hydro = HydroConfig(gravity = :newtonian),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = 54.5),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled, include_deuterium = true,
+                                              include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5),
+            solver = SolverConfig(integrator = :be, dt_init = 1e3, newton_tol = 1e-6, use_krylov = true),
+        )
+        nz = 8
+        st = SimState(nz, cfg_full)
+        st.r .= collect(range(0.0, 4.0e14; length = nz + 1))
+        for k in 1:nz
+            frac = (k - 0.5) / nz
+            st.rho[k] = 1e-10 * exp(-1.5 * frac)
+            st.T[k]   = 1.2e4 * exp(-0.6 * frac)
+            bk = zeros(6); planck_group_fracs!(bk, st.T[k], 6, edges)
+            for g in 1:6; st.E[g, k] = max(0.7 * A_RAD * st.T[k]^4 * bk[g], 1e-30); end
+        end
+        st.m[1] = 0.0
+        for k in 1:nz; st.m[k + 1] = st.m[k] + st.rho[k] * (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3); end
+        for j in 2:nz; st.u[j] = -1e5 * (j / nz); st.w[j] = 5e3; end
+        st.x_chem[I_HP, :] .= 0.25; st.x_chem[I_H2, :] .= 0.05
+        st.x_chem[I_HEP, :] .= 0.05; st.x_chem[I_HEPP, :] .= 1e-4
+        st.x_chem[I_DP, :] .= 0.20; st.x_chem[I_HD, :] .= 0.05
+        bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall, rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = 54.5)
+        old = build_old_stage(st, cfg_full)
+        chk = nkcheck(st, old, cfg_full, bc, 1e5, 1.0)
+        @test chk.max_rel_err < 1e-6
+    end
+
+    # ==========================================================================
+    # Gate 6.5: 100-Zone Static Strömgren Sphere & Iliev et al. (2006) Tests 1 & 2
+    # ==========================================================================
+    @testset "6.5 100-Zone Iliev06 Tests 1 & 2 (Strömgren Sphere & Photoheated H II)" begin
+        # Iliev et al. (2006, MNRAS 371, 1057) Test 1 & Test 2 setup:
+        # Pure H (X=1.0, Y=0.0), n_H = 1e-3 cm⁻³, N_γ = 5e48 s⁻¹ from T_* = 10⁵ K BB.
+        # Analytic Strömgren radius R_S = (3 N_γ / (4π n_H² α_B))^(1/3) ≈ 5.4 kpc at T = 10⁴ K.
+        KPC = 3.085677581491367e21
+        nz = 100
+        nH0 = 1.0e-3
+        ρ0  = nH0 * M_H
+        R_in  = 0.2 * KPC
+        R_out = 8.0 * KPC
+        N_gam_target = 5.0e48
+
+        T_star = 1.0e5
+        b_st = zeros(6); planck_group_fracs!(b_st, T_star, 6, edges)
+        pt = DEFAULT_PHOTO_MG6
+        # Compute exact ionizing photon yield per unit bolometric luminosity [photons erg⁻¹] for 10⁵ K BB
+        η_gam = 0.0
+        for g in 4:6
+            i1 = pt.g_start[g]; i2 = pt.g_start[g + 1] - 1
+            ν_ref = pt.ν_nodes[i1]
+            num_E = 0.0; num_N = 0.0
+            for q in i1:i2
+                ν = pt.ν_nodes[q]; dw = pt.w_dν[q]
+                hν = H_PLANCK * ν
+                x = hν / (K_BOLTZ * T_star)
+                dx = (hν - H_PLANCK * ν_ref) / (K_BOLTZ * T_star)
+                w = (2.0 * H_PLANCK * ν^3 / C_LIGHT^2) * exp(-dx) / (-expm1(-x)) * dw
+                num_E += w
+                num_N += w / hν
+            end
+            η_gam += b_st[g] * (num_N / num_E)
+        end
+        L_iliev = N_gam_target / η_gam
+        R_S_1e4 = cbrt(3.0 * N_gam_target / (4.0 * π * nH0^2 * 2.59e-13))
+        @test isapprox(R_S_1e4 / KPC, 5.4; rtol = 0.03)
+
+        # --- Full 100-Zone Multigroup CR Photoionized + Photoheated H II Region (Iliev06 Test 2) ---
+        cfg_il2 = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
+            hydro = HydroConfig(gravity = :none),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = 2.725),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              x_primordial = 1.0, y_primordial = 0.0,
+                                              include_deuterium = false, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :be, theta_be = 1.0,
+                                  dt_init = 5.0e13, dt_min = 1.0e5, dt_max = 1.0e15,
+                                  newton_tol = 1e-4, use_krylov = true),
+        )
+        st = SimState(nz, cfg_il2)
+        st.r .= collect(range(R_in, R_out; length = nz + 1))
+        st.rho .= ρ0
+        st.T   .= 100.0
+        st.m[1] = 0.0
+        b_bg = zeros(6); planck_group_fracs!(b_bg, 2.725, 6, edges)
+        for k in 1:nz
+            st.m[k + 1] = st.m[k] + ρ0 * (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
+            for g in 1:6
+                st.E[g, k] = max(A_RAD * 2.725^4 * b_bg[g], 1e-30)
+            end
+        end
+        st.x_chem[I_HP, :] .= 1.2e-3
+        st.x_chem[I_H2, :] .= 1e-10
+        st.x_chem[I_HEP, :] .= 1e-6
+        st.x_chem[I_HEPP, :] .= 1e-10
+
+        bc_il = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                             rad_inner = :flux, T_rad_inner = T_star, L_rad_inner = L_iliev,
+                             rad_outer = :cmb, T_rad_outer = 2.725)
+        L_il  = EqLayout(cfg_il2)
+        nk_il = NKWorkspace(L_il.neqn, nz + 1; max_gmres = 40)
+
+        # Advance 100-zone R-type Strömgren sphere to t ≈ 10-40 Myr (clearly resolved H II region!)
+        t_rec = 1.0 / (nH0 * 2.59e-13) # ≈ 3.86e15 s (122 Myr)
+        t_target = 0.25 * t_rec
+        n_ok = 0
+        for _ in 1:25
+            res = advance_step!(st, nk_il, cfg_il2, bc_il, L_il)
+            res.ok || break
+            n_ok += 1
+            st.time >= t_target && break
+        end
+        @test n_ok >= 5
+        @test st.time >= 3.0e13
+        # Find ionization front radius r_I where x_Hp crosses 0.5
+        r_mid = [0.5 * (st.r[k] + st.r[k + 1]) for k in 1:nz]
+        k_if = findlast(k -> st.x_chem[I_HP, k] > 0.5, 1:nz)
+        @test k_if !== nothing && k_if >= 10 && k_if < nz - 3
+        r_I = r_mid[k_if]
+        # Inside H II region: highly ionized (x_Hp > 0.99) and photoheated to T ~ 1.0e4–5.5e4 K!
+        @test st.x_chem[I_HP, 5] > 0.99
+        @test 0.9e4 < st.T[5] < 5.5e4
+        # Outside I-front: remains cold neutral gas!
+        @test st.x_chem[I_HP, nz] < 0.05
+        @test st.T[nz] < 500.0
+        # Compare r_I(t) against analytic Strömgren evolution R_S(T_HII) * (1 - exp(-t/t_rec(T_HII)))^(1/3)
+        T_hii = st.T[max(1, k_if ÷ 2)]
+        nH_hii = st.rho[max(1, k_if ÷ 2)] / M_H
+        r_sc_h, inv_n_h = _rad_factors(cr_H, T_hii, zeros(6))
+        α_eff_hii = solve_atom_qss(cr_H, T_hii, nH_hii, 0.0, 1.0, zeros(6), r_sc_h, inv_n_h; caseB = true).α_tot
+        t_rec_hii = 1.0 / (nH_hii * α_eff_hii)
+        R_S_pred = cbrt(3.0 * N_gam_target / (4.0 * π * nH_hii^2 * α_eff_hii))
+        r_I_pred = R_S_pred * cbrt(1.0 - exp(-st.time / t_rec_hii))
+        @info "Gate 6.5 Iliev06 100-zone result" n_ok t_Myr=(st.time / 3.15576e13) k_if r_I_kpc=(r_I / KPC) r_I_pred_kpc=(r_I_pred / KPC) T_hii xHp_in=st.x_chem[I_HP, 5] xHp_out=st.x_chem[I_HP, nz]
+        @test 0.65 < r_I / r_I_pred < 1.35
+    end
+end

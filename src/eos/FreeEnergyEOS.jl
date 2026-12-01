@@ -375,17 +375,58 @@ const NHE_LV = 35
 const HI_DATA = [(CHI_H_ERG * (1.0 - 1.0 / n^2), 4.0 * n^2,
                   (4.0 * π / 3.0) * (A_BOHR * n * sqrt((7.0 * n^2 + 5.0) / 4.0))^3) for n in 1:NH_LV]
 
+const _CHIANTI_HE1_ELVLC = normpath(joinpath(@__DIR__, "..", "..", "data", "chianti", "he_1.elvlc"))
+
 const HEI_DATA = let
     v1 = (4.0 * π / 3.0) * (0.78 * A_BOHR)^3
-    v2 = (4.0 * π / 3.0) * (A_BOHR * 2.0 * sqrt((7.0 * 4.0 + 5.0) / 4.0))^3
-    lv = Tuple{Float64,Float64,Float64}[
-        (0.0, 1.0, v1),
-        (19.8196 * EV_ERG, 3.0, v2), (20.6158 * EV_ERG, 1.0, v2),
-        (20.9641 * EV_ERG, 9.0, v2), (21.2180 * EV_ERG, 3.0, v2),
-    ]
-    for n in 3:NHE_LV
-        push!(lv, (CHI_HE1_ERG - RY_ERG / n^2, 4.0 * n^2,
-                   (4.0 * π / 3.0) * (A_BOHR * n * sqrt((7.0 * n^2 + 5.0) / 4.0))^3))
+    _v_he1_n(n::Int) = n == 1 ? v1 : (4.0 * π / 3.0) * (A_BOHR * n * sqrt((7.0 * n^2 + 5.0) / 4.0))^3
+    lv = Tuple{Float64,Float64,Float64}[]
+    if isfile(_CHIANTI_HE1_ELVLC)
+        # Group fine-structure levels into LS terms identically to ModelAtom.build_he1
+        hc = H_PLANCK * C_LIGHT
+        tkeys = Tuple{String,Int,String}[]
+        tid   = Dict{Tuple{String,Int,String},Int}()
+        gT = Float64[]; ET = Float64[]; nT = Int[]
+        for ln in eachline(_CHIANTI_HE1_ELVLC)
+            strip(ln) == "-1" && break
+            p = split(ln); length(p) < 7 && continue
+            idx = parse(Int, p[1])
+            conf = String(p[2])
+            mult = parse(Int, p[end - 4])
+            Lsym = String(p[end - 3])
+            Jval = parse(Float64, p[end - 2])
+            Eo = parse(Float64, p[end - 1])
+            Et = parse(Float64, p[end])
+            Ecm = (Eo > 0.0 || idx == 1) ? Eo : Et
+            k = (conf, mult, Lsym)
+            if !haskey(tid, k)
+                push!(tkeys, k)
+                tid[k] = length(tkeys)
+                push!(gT, 0.0); push!(ET, 0.0)
+                m = match(r"(\d+)[spdfghi]\d*$", conf)
+                push!(nT, parse(Int, m.captures[1]))
+            end
+            t = tid[k]
+            g = 2.0 * Jval + 1.0
+            gT[t] += g
+            ET[t] += g * Ecm * hc
+        end
+        for t in eachindex(tkeys)
+            push!(lv, (ET[t] / gT[t], gT[t], _v_he1_n(nT[t])))
+        end
+        for n in 6:NHE_LV
+            push!(lv, (CHI_HE1_ERG - RY_ERG / n^2, 4.0 * n^2, _v_he1_n(n)))
+        end
+    else
+        v2 = _v_he1_n(2)
+        append!(lv, Tuple{Float64,Float64,Float64}[
+            (0.0, 1.0, v1),
+            (19.8196 * EV_ERG, 3.0, v2), (20.6158 * EV_ERG, 1.0, v2),
+            (20.9641 * EV_ERG, 9.0, v2), (21.2180 * EV_ERG, 3.0, v2),
+        ])
+        for n in 3:NHE_LV
+            push!(lv, (CHI_HE1_ERG - RY_ERG / n^2, 4.0 * n^2, _v_he1_n(n)))
+        end
     end
     lv
 end
@@ -1104,7 +1145,8 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                          nD = zero(ρ), nDp = zero(ρ), nHD = zero(ρ),
                          hi::HeavyIons = empty_heavy_ions(promote_type(typeof(ρ), typeof(T), Float64)),
                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                         par::HSPar = DEFAULT_HSPAR)
+                         par::HSPar = DEFAULT_HSPAR,
+                         cr_E_exc = nothing, cr_P_ub = nothing)
     kT = K_BOLTZ * T
     n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + hi.n_I
     E_heavy = (1.5 * (n_heavy - nH2p) + 2.5 * nH2p) * kT +
@@ -1123,20 +1165,30 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
         E_heavy += (nH2 + nHD) * e2
         p_ub += (nH2 + nHD) * u2 * kT
     end
-    if pval(nH + nD) > 0.0
-        e1, u1 = _atom_ep(HI_DATA, T, nc, par.α_ub_H^3)
-        E_heavy += (nH + nD) * e1
-        p_ub += (nH + nD) * u1 * kT
-    end
-    if pval(nHe) > 0.0
-        eh0, uh0 = _atom_ep(HEI_DATA, T, nc, par.α_ub_He^3)
-        E_heavy += nHe * eh0
-        p_ub += nHe * uh0 * kT
-    end
-    if pval(nHep) > 0.0
-        eh1, uh1 = _atom_ep(HEII_DATA, T, nc, par.α_ub_He^3)
-        E_heavy += nHep * eh1
-        p_ub += nHep * uh1 * kT
+    if cr_E_exc !== nothing && cr_P_ub !== nothing
+        E_heavy += cr_E_exc
+        p_ub    += cr_P_ub
+        if pval(nD) > 0.0
+            e1, u1 = _atom_ep(HI_DATA, T, nc, par.α_ub_H^3)
+            E_heavy += nD * e1
+            p_ub += nD * u1 * kT
+        end
+    else
+        if pval(nH + nD) > 0.0
+            e1, u1 = _atom_ep(HI_DATA, T, nc, par.α_ub_H^3)
+            E_heavy += (nH + nD) * e1
+            p_ub += (nH + nD) * u1 * kT
+        end
+        if pval(nHe) > 0.0
+            eh0, uh0 = _atom_ep(HEI_DATA, T, nc, par.α_ub_He^3)
+            E_heavy += nHe * eh0
+            p_ub += nHe * uh0 * kT
+        end
+        if pval(nHep) > 0.0
+            eh1, uh1 = _atom_ep(HEII_DATA, T, nc, par.α_ub_He^3)
+            E_heavy += nHep * eh1
+            p_ub += nHep * uh1 * kT
+        end
     end
     p = n_heavy * kT + p_ub
     E = E_heavy

@@ -85,6 +85,7 @@ using Titan
 end
 
 include("test_rates.jl")
+include("test_cr_atom.jl")
 include("test_phase1.jl")
 include("test_phase2.jl")
 include("test_phase3.jl")
