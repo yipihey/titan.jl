@@ -337,8 +337,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     sqrtT = sqrt(Tgas)
     n_z1  = nHp + nHep
     Pe    = ne_pos * kT
-    f_sh  = h2_lw_shield(N_H2_col, Tgas)
-    α_lw_band = f_sh * 3.76e-18 * nH2
 
     gff_t1 = gaunt_ff_table(1)
     gff_t2 = gaunt_ff_table(2)
@@ -355,7 +353,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         wE_sum  = zero(T); aE_sum  = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
 
-        is_lw = (g == pt.g_lw)
         lws   = ot.lw_sub[g]
         xo_lw = lws === nothing ? nothing : Vector{T}(undef, i2 - i1 + 1)
 
@@ -417,10 +414,9 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             s_he2 = fHe2[1] * ot.σ_he2_bf[1, q] * stim
             α_bf1_abs = nH * s_h1 + nHe * s_he1 + nHep * s_he2
 
-            # 6. Lyman–Werner H₂ band opacity
-            α_lw = is_lw ? α_lw_band : zero(T)
-
-            α_th  = α_cia + α_hm + α_ff + α_bf_exc + α_lw
+            # Note: H₂ Lyman–Werner line self-shielding f_sh(N_H2, T) is applied once in
+            # PrimordialNet's photodissociation rate (not duplicated into continuum opacity).
+            α_th  = α_cia + α_hm + α_ff + α_bf_exc
             α_abs = α_th + α_bf1_abs
 
             # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh [+ H(1s) if non-LW])

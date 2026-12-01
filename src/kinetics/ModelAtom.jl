@@ -332,9 +332,10 @@ function _nspline_M(x::Vector{Float64}, y::Vector{Float64})
     return M
 end
 
-@inline function _nspline_eval(x::Vector{Float64}, y::Vector{Float64}, M::Vector{Float64}, t::Float64)
+@inline function _nspline_eval(x::Vector{Float64}, y::Vector{Float64}, M::Vector{Float64}, t::Real)
     n = length(x)
-    k = clamp(searchsortedlast(x, t), 1, n - 1)
+    tv = pval(t)
+    k = clamp(searchsortedlast(x, tv), 1, n - 1)
     hk = x[k + 1] - x[k]
     u  = (x[k + 1] - t) / hk
     w  = (t - x[k]) / hk
@@ -373,24 +374,30 @@ function read_wgfa(path::String)
     return out
 end
 
-"""Burgess & Tully (1992, A&A 254, 436) scaled effective collision strength `Υ(T)`."""
-function chianti_ups(t::ScupsEntry, T::Float64)
+"""Burgess & Tully (1992, A&A 254, 436) scaled effective collision strength `Υ(T)` (AD-safe)."""
+function chianti_ups(t::ScupsEntry, T::Real)
     kt = T / (157887.5 * t.dE)
     C  = t.C
-    if t.tt == 1
-        x = clamp(1.0 - log(C) / log(kt + C), 0.0, 1.0)
-        return max(_nspline_eval(t.x, t.y, t.M, x) * log(kt + ℯ), 0.0)
+    val = if t.tt == 1
+        x_raw = 1.0 - log(C) / log(kt + C)
+        x = pval(x_raw) <= 0.0 ? zero(x_raw) : (pval(x_raw) >= 1.0 ? one(x_raw) : x_raw)
+        _nspline_eval(t.x, t.y, t.M, x) * log(kt + ℯ)
     elseif t.tt == 2
-        x = clamp(kt / (kt + C), 0.0, 1.0)
-        return max(_nspline_eval(t.x, t.y, t.M, x), 0.0)
+        x_raw = kt / (kt + C)
+        x = pval(x_raw) <= 0.0 ? zero(x_raw) : (pval(x_raw) >= 1.0 ? one(x_raw) : x_raw)
+        _nspline_eval(t.x, t.y, t.M, x)
     elseif t.tt == 3
-        x = clamp(kt / (kt + C), 0.0, 1.0)
-        return max(_nspline_eval(t.x, t.y, t.M, x) / (kt + 1.0), 0.0)
+        x_raw = kt / (kt + C)
+        x = pval(x_raw) <= 0.0 ? zero(x_raw) : (pval(x_raw) >= 1.0 ? one(x_raw) : x_raw)
+        _nspline_eval(t.x, t.y, t.M, x) / (kt + 1.0)
     elseif t.tt == 4
-        x = clamp(1.0 - log(C) / log(kt + C), 0.0, 1.0)
-        return max(_nspline_eval(t.x, t.y, t.M, x) * log(kt + C), 0.0)
+        x_raw = 1.0 - log(C) / log(kt + C)
+        x = pval(x_raw) <= 0.0 ? zero(x_raw) : (pval(x_raw) >= 1.0 ? one(x_raw) : x_raw)
+        _nspline_eval(t.x, t.y, t.M, x) * log(kt + C)
+    else
+        error("chianti_ups: transition type $(t.tt) not implemented")
     end
-    error("chianti_ups: transition type $(t.tt) not implemented")
+    return pval(val) > 0.0 ? val : zero(val)
 end
 
 @inline _nprin(conf::String) = parse(Int, match(r"(\d+)[spdfghi]\d*$", conf).captures[1])
@@ -897,23 +904,29 @@ function shell_line_emissivity(a::AtomModel, n_pops::AbstractVector{Float64}, nl
 end
 
 # ==============================================================================
-# 5. Runtime AD-Safe Atomic Line Cooling (Fixed He I Rate & Physical Group Routing!)
+# 5. Runtime AD-Safe Atomic Line Cooling (CHIANTI v10.1 He I Rate & Group Routing)
 # ==============================================================================
+const _HE1_1S_2P1_SCUPS = let
+    sc = read_scups(joinpath(_CHIANTI_DIR, "he_1.scups"))
+    idx = findfirst(t -> t.i == 1 && t.j == 7, sc)
+    idx === nothing && error("ModelAtom: He I 1¹S → 2¹P (1→7) missing from he_1.scups")
+    sc[idx]
+end
+
 """
     atomic_line_cooling(T, nH, nHe, nHep, ne, E_opt, E_hi, b_opt, b_hi;
                         E_he1=E_hi, b_he1=b_hi, β_lya=1.0, nc=0.0) -> Λ_atom [erg cm⁻³ s⁻¹]
 
 Fast, AD-safe runtime collisional-excitation line cooling of H I Lyα (10.20 eV, `g_opt`),
-He I `1¹S → 2¹P` (21.22 eV, `g_hi`), and He II Lyα (40.81 eV, `g_he1`) with exact 2-level
-Boltzmann thermalization, `FreeEnergyEOS` Potekhin unbounding, and exact linear LTE
-radiation balance `(1 - E_g / (a_rad T⁴ b_g(T)))` (zero rational distortion).
+He I `1¹S → 2¹P` (21.22 eV, `g_hi`), and He II Lyα (40.81 eV, `g_he1`) with 2-level
+Boltzmann thermalization, `FreeEnergyEOS` Potekhin unbounding, and linear LTE
+radiation balance `(1 - E_g / (a_rad T⁴ b_g(T)))`.
 
 Sources:
-- H I `1s → 2p` (10.20 eV): Cen (1992, ApJS 78, 341) / Anderson et al. (2002);
-  `A_{2→1} = (3/4) * A_{2p→1s} = 4.699×10⁸ s⁻¹` (matching `LyaPressure.A_LYA = 6.265e8 s⁻¹`).
-- He I `1¹S → 2¹P` (21.22 eV): van Regemorter / CHIANTI `f = 0.2762`, `A = 1.7989×10⁹ s⁻¹`
-  (fixes v2's erroneous 3-body metastable `9.10e-27 * ne * nHe` rate!).
-- He II `1s → 2p` (40.81 eV): Cen (1992, ApJS 78, 341) / Ballance (`A_{2→1} = 16 * 4.699×10⁸ s⁻¹`).
+- H I `1s → 2p` (10.20 eV): Cen (1992, ApJS 78, 341); `A_{2→1} = (3/4) * 6.265×10⁸ s⁻¹`.
+- He I `1¹S → 2¹P` (21.22 eV): CHIANTI v10.1 `he_1.scups` (1→7, Sawey & Berrington 1993 /
+  Bray et al. 2000; Burgess & Tully 1992 scaled spline) and `he_1.wgfa` (`A = 1.800×10⁹ s⁻¹`).
+- He II `1s → 2p` (40.81 eV): Cen (1992, ApJS 78, 341); `A_{2→1} = 16 * 4.699×10⁸ s⁻¹`.
 """
 function atomic_line_cooling(T, nH, nHe, nHep, ne, E_opt, E_hi, b_opt, b_hi;
                              E_he1 = E_hi, b_he1 = b_hi,
@@ -942,14 +955,15 @@ function atomic_line_cooling(T, nH, nHe, nHep, ne, E_opt, E_hi, b_opt, b_hi;
     end
 
     # 2. He I 1¹S → 2¹P resonance line (21.218 eV -> H I continuum group g_hi)
+    #    CHIANTI v10.1 he_1.scups (1→7) effective collision strength Υ(T), g1 = 1, g2 = 3
     ΔE_he1 = 21.2180 * EV_ERG
     y_he1  = ΔE_he1 / kT
     Λ_He1 = if pval(nHe) > 0.0 && pval(y_he1) < 200.0
-        # Exact van Regemorter dipole rate for 1¹S -> 2¹P (f = 0.2762, g1=1, g2=3, A = 1.7989e9 s⁻¹)
-        q12_noexp = 1.2521e-4 / sqrt(T) * (CHI_H_ERG / ΔE_he1) * 0.2762 * 0.276 * expE1(y_he1)
+        Υ_he1 = chianti_ups(_HE1_1S_2P1_SCUPS, T)
+        q12_noexp = 8.629e-6 * Υ_he1 / sqrt(T)
         q12 = q12_noexp * exp(-y_he1)
         q21 = (1.0 / 3.0) * q12_noexp
-        A21 = 1.7989e9
+        A21 = 1.800e9
         w21 = exp(-nc * (HEI_DATA[5][3] - HEI_DATA[1][3]))
         E_eq = Btot * b_hi
         net  = pval(E_eq) > 0.0 ? (one(S) - E_hi / E_eq) : one(S)

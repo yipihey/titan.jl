@@ -140,14 +140,27 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     lnK_He1_noexp = log(2.0 * lHe / (lHep * le)) + lnZHep_id - lnZHe_id + (dμ_He - dμ_Hep - dμ_e)
     lnK_He2_noexp = log(2.0 * lHep / (lHepp * le)) - lnZHep_id + (dμ_Hep - dμ_Hepp - dμ_e)
 
+    # Ground-state-only Saha constants (for ground-state Milne recombination α_1 and photoionization Γ_1
+    # without Z(T)/g_1 inflation at T > 1.5e4 K!) and exact ground-state fractions f1 = g_1 / Z_id:
+    ln_g1_H   = log(HI_DATA[1][2])    # log(4.0) including proton spin
+    ln_g1_He1 = log(HEI_DATA[1][2])   # log(1.0)
+    ln_g1_He2 = log(HEII_DATA[1][2])  # log(2.0)
+    f1_H   = exp(ln_g1_H   - lnZH_id)
+    f1_He1 = exp(ln_g1_He1 - lnZHe_id)
+    f1_He2 = exp(ln_g1_He2 - lnZHep_id)
+    lnK_H1_noexp    = log(4.0 * lH / (lp * le)) - ln_g1_H + (dμ_H - dμ_Hp - dμ_e)
+    lnK_He1_1_noexp = log(2.0 * lHe / (lHep * le)) + ln_g1_He2 - ln_g1_He1 + (dμ_He - dμ_Hep - dμ_e)
+    lnK_He2_1_noexp = log(2.0 * lHep / (lHepp * le)) - ln_g1_He2 + (dμ_Hep - dμ_Hepp - dμ_e)
+
     lnK_H2  = lnK_H2_noexp  - D0_H2_ERG   / kT
     lnK_H   = lnK_H_noexp   - CHI_H_ERG   / kT
     lnK_He1 = lnK_He1_noexp - CHI_HE1_ERG / kT
     lnK_He2 = lnK_He2_noexp - CHI_HE2_ERG / kT
 
-    # Corrected trace statistical weights (matching FreeEnergyEOS HI_DATA g_1 = 4 incl. nuclear spin):
-    # H⁻: g_Hm = 2 (proton spin 2 × ¹S₀), g_e = 2 => g_H g_e / g_Hm = Z_H
+    # Trace statistical weights (matching FreeEnergyEOS HI_DATA g_1 = 4 incl. nuclear spin):
+    # H⁻: g_Hm = 2 (proton spin 2 × ¹S₀), g_e = 2 => g_H g_e / g_Hm = Z_H (full), g_H1 = 4 (ground state)
     lnK_Hm_noexp  = -log(le) + lnZH_id - dμ_H - dμ_e
+    lnK_Hm1_noexp = -log(le) + ln_g1_H - dμ_H - dμ_e
     lnK_Hm        = lnK_Hm_noexp - CHI_HM_ERG / kT
     # H₂⁺: g_Hp = 2, g_H = Z_H, g_H2p = Zint_H2p (spin + rot + vib)
     lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) - dμ_H - dμ_Hp
@@ -158,7 +171,9 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
 
     return (; lnK_H2, lnK_H, lnK_He1, lnK_He2, lnK_Hm, lnK_H2p, lnK_Li,
               lnK_H2_noexp, lnK_H_noexp, lnK_He1_noexp, lnK_He2_noexp,
-              lnK_Hm_noexp, lnK_H2p_noexp, lnK_Li_noexp, dμ)
+              lnK_H1_noexp, lnK_He1_1_noexp, lnK_He2_1_noexp,
+              lnK_Hm_noexp, lnK_Hm1_noexp, lnK_H2p_noexp, lnK_Li_noexp,
+              f1_H, f1_He1, f1_He2, dμ)
 end
 
 # ==============================================================================
@@ -666,7 +681,8 @@ end
                                    include_D::Bool = false)
     nH_tot  = ρ * X / M_H
     nHe_tot = ρ * Y / M_HE
-    xH  = max(one(xHp) - xHp - xH2, zero(xHp))
+    xH  = include_D ? max(one(xHp) - xHp - xH2 - D_OVER_H * xHD, zero(xHp)) :
+                      max(one(xHp) - xHp - xH2, zero(xHp))
     xHe = max(one(xHep) - xHep - xHepp, zero(xHep))
     nH    = nH_tot * xH
     nHp   = nH_tot * xHp
@@ -777,10 +793,11 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         end
     end
 
-    # Helper: exact Milne α_1 from table (never underflows/overflows, exact LTE match to Γ_1,eq!)
-    α_1_H   = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_h1,  CHI_H_ERG,   eqk.lnK_H_noexp)   : zero(S)
-    α_1_He1 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he1, CHI_HE1_ERG, eqk.lnK_He1_noexp) : zero(S)
-    α_1_He2 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he2, CHI_HE2_ERG, eqk.lnK_He2_noexp) : zero(S)
+    # Ground-state Milne radiative recombination α_1 from exact ground-state Saha constants
+    # (no Z(T)/g_1 inflation at T > 1.5e4 K; matches Γ_1 * f1_neutral to machine precision in LTE!)
+    α_1_H   = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_h1,  CHI_H_ERG,   eqk.lnK_H1_noexp)    : zero(S)
+    α_1_He1 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he1, CHI_HE1_ERG, eqk.lnK_He1_1_noexp) : zero(S)
+    α_1_He2 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he2, CHI_HE2_ERG, eqk.lnK_He2_1_noexp) : zero(S)
 
     # Helper: group radiation ratio E_g / E_eq,g (exact 1 in LTE; safe scaled Planck at low T)
     @inline function _group_rad_scaled_inv(g::Int)
@@ -795,10 +812,8 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     end
 
     # 3. Algebraic steady-state trace intermediates: H⁻ and H₂⁺ (validated v1 rates + exact DB!)
-    # 3a. H⁻ channel:
-    # Exact Milne radiative attachment directly from John (1988) σ_hm_bf(ν) when radiation is active:
-    # C^∞ smooth (no AAZN97 6000 K jump), exact detailed balance with Γ_hm, 100% consistent with MultigroupOpacity!
-    α_hm_milne = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_hm, CHI_HM_ERG, eqk.lnK_Hm_noexp) : zero(S)
+    # 3a. H⁻ channel: ground-state H(1s) + e⁻ ⇌ H⁻ + γ (John 1988 σ_hm_bf via exact Milne relation)
+    α_hm_milne = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_hm, CHI_HM_ERG, eqk.lnK_Hm1_noexp) : zero(S)
     k_att      = pval(α_hm_milne) > 0.0 ? α_hm_milne : k_hm_attach(T)
     Γ_hm_eff   = Γ_hm
     k_ad   = k_hm_assoc(T)
@@ -806,20 +821,21 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     k_ed   = k_hm_edetach(T)
     k_h2p  = k_hm_hp_h2p(T)
     # Exact log-space detailed balance reverse rates for H⁻:
-    # H⁻ + H ⇌ H₂ + e⁻  (K = n_H n_Hm / (n_H2 n_e) = K_H2 / K_Hm; D0_H2 > CHI_HM => K_H2/K_Hm < 1 at low T!)
-    k_da     = k_ad * _exp_safe(eqk.lnK_H2 - eqk.lnK_Hm)
-    # H⁻ + H⁺ ⇌ 2 H     (K = n_Hm n_Hp / n_H² = K_H / K_Hm; CHI_H > CHI_HM => safe at low T!)
-    k_mn_rev = k_mn * _exp_safe(eqk.lnK_H  - eqk.lnK_Hm)
-    # H⁻ + e⁻ ⇌ H + 2e⁻ (K = n_H n_e / n_Hm = K_Hm; reverse k_ed / K_Hm, gated by k_ed > 0 for T ≥ 500 K)
-    k_ed_rev = pval(k_ed) > 0.0 ? (k_ed * _exp_safe(-eqk.lnK_Hm)) : zero(S)
-    # H⁻ + H⁺ ⇌ H₂⁺ + e⁻ (K = n_H2p n_e / (n_Hm n_Hp) = K_Hm / K_H2p; reverse k_h2p * K_H2p / K_Hm)
+    k_da      = k_ad * _exp_safe(eqk.lnK_H2 - eqk.lnK_Hm)
+    k_mn_rev  = k_mn * _exp_safe(eqk.lnK_H  - eqk.lnK_Hm)
+    k_ed_rev  = pval(k_ed) > 0.0 ? (k_ed * _exp_safe(-eqk.lnK_Hm)) : zero(S)
     k_h2p_rev = k_h2p * _exp_safe(eqk.lnK_H2p - eqk.lnK_Hm)
+
+    # Optional D + H⁻ ⇌ HD + e⁻ coupling into H⁻ steady state (exact H & D conservation!)
+    lnK_HD_noexp = eqk.lnK_H2_noexp
+    lnK_HD       = lnK_HD_noexp - D0_HD_ERG / kT
+    k56          = include_D ? hd_k56(T) : zero(S)
+    k56_rev      = include_D ? (k56 * _exp_safe(lnK_HD - eqk.lnK_Hm)) : zero(S)
 
     # 3b. H₂⁺ channel (validated v1 rates + exact DB!):
     k_ra = k_h2p_radassoc(T)
     k_ct = convert(S, 6.4e-10) # Karpas et al. (1979) / AAZN97 k10
     k_dr = k_h2p_dr(T)         # Schneider et al. (1994) / AAZN97 k18
-    # H₂⁺ photodissociation (optical group g_opt, threshold D0_H2p = 2.65 eV > 0.755 eV)
     if ng > 0
         r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
         Γ_h2p_eff = k_ra * r_opt_sc * _exp_safe(eqk.lnK_H2p_noexp + xlo_opt - D0_H2P_ERG / kT)
@@ -829,10 +845,12 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     k_ct_rev = k_ct * _exp_safe(eqk.lnK_H2 - eqk.lnK_H2p)
     k_dr_rev = k_dr * _exp_safe(eqk.lnK_H  - eqk.lnK_H2p)
 
-    # Solve 2×2 algebraic steady state for (nHm, nH2p) (exact linear coupling via H⁻ + H⁺ ⇌ H₂⁺ + e⁻!)
-    a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp
+    # Solve 2×2 algebraic steady state for (nHm, nH2p)
+    nH1_eff = pval(α_hm_milne) > 0.0 ? (eqk.f1_H * nH) : nH
+    a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp + (include_D ? k56 * d.nD : zero(S))
     a12 = -k_h2p_rev * ne
-    b1  = (k_att + k_ed_rev * ne) * nH * ne + k_da * nH2 * ne + k_mn_rev * (nH * nH)
+    b1  = k_att * nH1_eff * ne + k_ed_rev * nH * ne * ne + k_da * nH2 * ne +
+          k_mn_rev * (nH * nH) + (include_D ? k56_rev * d.nHD * ne : zero(S))
     a21 = -k_h2p * nHp
     a22 = Γ_h2p_eff + k_ct * nH + k_dr * ne + k_h2p_rev * ne
     b2  = k_ra * nH * nHp + k_ct_rev * nH2 * nHp + k_dr_rev * (nH * nH)
@@ -850,40 +868,35 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_H2_H2p = k_ct * nH2p * nH - k_ct_rev * nH2 * nHp
 
     # 4. Three-body H₂ formation ⇌ collisional dissociation (NO DOUBLE COUNTING, exact DB!)
-    # Neutral colliders: PSS83 k4 (H), PSS83 k6 = k4/8 (H₂), GA08 k32 (He)
     k4 = k4_pss(T)
     R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
     R_H2_3b_neu = R_3b_neu * ((nH * nH) - K_H2 * nH2)
-    # Electron-impact H₂ dissociation (GA08 k8, Trevisan & Tennyson 2002a) + exact DB reverse
     _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
-    # Exact log-space cancellation for ke_d * exp(-lnK_H2) (E_e ≥ 53407 K > D0_H2 = 51967 K!)
     ke_form = pval(ke_d) > 0.0 ? (ke_d * _exp_safe(-eqk.lnK_H2)) : zero(S)
     R_H2_e  = ne * (ke_form * (nH * nH) - ke_d * nH2)
     R_H2_3b = R_H2_3b_neu + R_H2_e
 
-    # 5. Lyman–Werner H₂ photodissociation (group g_lw, WHB11 self-shielding + exact log-space DB!)
+    # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1: k_LW = 1.38e-12 * f_sh * J_LW,21,
+    #    where J_LW = c E_lw / (4π Δν_lw) uses the actual LW group width Δν_lw; f_sh applied ONCE here!)
     R_H2_lw = zero(S)
-    if ng > 0 && pt.g_lw > 0
+    c_lw_eff = zero(S)
+    if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
         f_sh = h2_lw_shield(N_H2_col, T)
-        # WHB11 pumping rate k_LW = 1.38e-12 * 4π J_LW_21 = f_sh * (3.76e-18 * c / (12.4 eV)) * E_lw
-        c_lw = f_sh * (3.76e-18 * C_LIGHT / (12.4 * EV_ERG))
+        Δν_lw = (pt.hi_ev[pt.g_lw] - pt.lo_ev[pt.g_lw]) * EV_ERG / H_PLANCK
+        c_lw_eff = f_sh * (1.38e-12 * C_LIGHT / (4.0 * π * 1.0e-21 * Δν_lw))
         E_lw = E_g[pt.g_lw]
-        # Exact log-space cancellation for E_lw_eq * exp(-lnK_H2):
-        # E_lw_eq = Btot * exp(-xlo_lw) * bs_lw; hν_lo_lw (11.2 eV) > D0_H2 (4.478 eV) => NEVER overflows!
         xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-        xhi_lw = isfinite(pt.hi_ev[pt.g_lw]) ? pt.hi_ev[pt.g_lw] * EV_ERG / kT : Inf
+        xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
         bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
         r_lw_rev = (Btot * bs_lw) * _exp_safe(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT)
-        R_H2_lw  = c_lw * (r_lw_rev * (nH * nH) - E_lw * nH2)
+        R_H2_lw  = c_lw_eff * (r_lw_rev * (nH * nH) - E_lw * nH2)
     end
 
-    dx_H2 = pval(nH_tot) > 0.0 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw) : zero(S)
-
-    # 6. H I ⇌ H⁺ + e⁻ (Voronov 1997 exact exponent-cancelled DB + Milne α_1 + Case-B α_B!)
+    # 6. H I ⇌ H⁺ + e⁻ (Voronov 1997 + ground-state Milne α_1 / Γ_1*f1_H + Case-B α_B!)
     pref_H = voronov_pref(T, CHI_H_ERG, 0.0, 2.91e-8, 0.232, 0.39)
     kci_H  = pref_H * _exp_safe(-CHI_H_ERG / kT)
-    k3r_H  = pref_H * exp(-eqk.lnK_H_noexp) # exact analytical cancellation of exp(±χ_H/kT)!
-    α_B_H  = alpha_rad_H(T)                 # Case B = excited states (n ≥ 2) directly (NO double subtraction!)
+    k3r_H  = pref_H * exp(-eqk.lnK_H_noexp)
+    α_B_H  = alpha_rad_H(T)
     Γ_exc_H = if ng > 0
         r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
         α_B_H * r_opt_sc * _exp_safe(eqk.lnK_H_noexp + xlo_opt - CHI_H_ERG / kT)
@@ -891,10 +904,9 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         zero(S)
     end
     R_Hp_coll = ne * (kci_H * nH - k3r_H * nHp * ne)
-    R_Hp_rad  = (Γ_h1 + Γ_exc_H) * nH - (α_1_H + α_B_H) * nHp * ne
-    dx_Hp     = pval(nH_tot) > 0.0 ? (R_Hp_coll + R_Hp_rad) / nH_tot : zero(S)
+    R_Hp_rad  = (Γ_h1 * eqk.f1_H + Γ_exc_H) * nH - (α_1_H + α_B_H) * nHp * ne
 
-    # 7. He I ⇌ He⁺ + e⁻ and He⁺ ⇌ He²⁺ + e⁻ (Voronov 1997 + Milne α_1 + Case-B α_B!)
+    # 7. He I ⇌ He⁺ + e⁻ and He⁺ ⇌ He²⁺ + e⁻ (ground-state Milne α_1 / Γ_1*f1 + Case-B α_B!)
     pref_He1 = voronov_pref(T, CHI_HE1_ERG, 0.0, 1.75e-8, 0.180, 0.35)
     kci_He1  = pref_He1 * _exp_safe(-CHI_HE1_ERG / kT)
     k3r_He1  = pref_He1 * exp(-eqk.lnK_He1_noexp)
@@ -906,13 +918,12 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         zero(S)
     end
     R_He1 = ne * (kci_He1 * nHe - k3r_He1 * nHep * ne) +
-            (Γ_he1 + Γ_exc_He1) * nHe - (α_1_He1 + α_B_He1) * nHep * ne
+            (Γ_he1 * eqk.f1_He1 + Γ_exc_He1) * nHe - (α_1_He1 * eqk.f1_He2 + α_B_He1) * nHep * ne
 
     pref_He2 = voronov_pref(T, CHI_HE2_ERG, 1.0, 2.05e-9, 0.265, 0.25)
     kci_He2  = pref_He2 * _exp_safe(-CHI_HE2_ERG / kT)
     k3r_He2  = pref_He2 * exp(-eqk.lnK_He2_noexp)
     α_B_He2  = alpha_rad_He2(T)
-    # He II n ≥ 2 photoionization threshold is 13.605 eV => driven by group g_hi (NOT g_opt!)
     Γ_exc_He2 = if ng > 0
         r_hi_sc, xlo_hi = _group_rad_scaled_inv(pt.g_hi)
         α_B_He2 * r_hi_sc * _exp_safe(eqk.lnK_He2_noexp + xlo_hi - CHI_HE2_ERG / kT)
@@ -920,12 +931,15 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         zero(S)
     end
     R_He2 = ne * (kci_He2 * nHep - k3r_He2 * nHepp * ne) +
-            (Γ_he2 + Γ_exc_He2) * nHep - (α_1_He2 + α_B_He2) * nHepp * ne
+            (Γ_he2 * eqk.f1_He2 + Γ_exc_He2) * nHep - (α_1_He2 + α_B_He2) * nHepp * ne
 
     dx_Hep  = pval(nHe_tot) > 0.0 ? (R_He1 - R_He2) / nHe_tot : zero(S)
     dx_Hepp = pval(nHe_tot) > 0.0 ? R_He2 / nHe_tot : zero(S)
 
-    # 8. Optional Deuterium (D⁺, HD) using exact validated v1 rates (PopIIIMaterial.jl:2054–2081)
+    # 8. Optional Deuterium (D⁺, HD) with exact reciprocal H⁺/H₂/H nucleon conservation
+    R_cx  = zero(S)
+    R_fr  = zero(S)
+    R_nx  = zero(S)
     dx_Dp = zero(S)
     dx_HD = zero(S)
     if include_D && pval(nH_tot) > 0.0
@@ -937,32 +951,30 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
         # Neutral exchange: H₂ + D ⇌ HD + H (Clark+11: k54, k55)
         R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
-        # Associative detachment: D + H⁻ → HD + e⁻ (Kreckel+10: k56) + exact DB reverse
-        lnK_HD_noexp = eqk.lnK_H2_noexp
-        lnK_HD       = lnK_HD_noexp - D0_HD_ERG / kT
-        k56          = hd_k56(T)
-        k56_rev      = k56 * _exp_safe(lnK_HD - eqk.lnK_Hm)
-        R_hd_hm      = k56 * nD * nHm - k56_rev * nHD * ne
+        # Associative detachment: D + H⁻ ⇌ HD + e⁻ (Kreckel+10: k56) + exact DB reverse
+        R_hd_hm = k56 * nD * nHm - k56_rev * nHD * ne
         # Collisional/photo ionization of D (same rates as H I)
         R_D_ion = ne * (kci_H * nD - k3r_H * nDp * ne) +
-                  (Γ_h1 + Γ_exc_H) * nD - (α_1_H + α_B_H) * nDp * ne
+                  (Γ_h1 * eqk.f1_H + Γ_exc_H) * nD - (α_1_H + α_B_H) * nDp * ne
         # 3-body HD formation ⇌ dissociation (same PSS83/GA08 neutral rate, exact D0_HD DB)
         R_HD_3b = R_3b_neu * (nH * nD - _exp_safe(lnK_HD) * nHD)
-        # LW HD photodissociation (same LW rate as H₂ with exact D0_HD DB)
+        # LW HD photodissociation (same group-width-derived WHB11 rate, exact D0_HD DB)
         R_HD_lw = zero(S)
-        if ng > 0 && pt.g_lw > 0
-            f_sh = h2_lw_shield(N_H2_col, T)
-            c_lw = f_sh * (3.76e-18 * C_LIGHT / (12.4 * EV_ERG))
+        if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
             xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-            xhi_lw = isfinite(pt.hi_ev[pt.g_lw]) ? pt.hi_ev[pt.g_lw] * EV_ERG / kT : Inf
+            xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
             bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
             r_lw_rev_hd = (Btot * bs_lw) * _exp_safe(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT)
-            R_HD_lw = c_lw * (r_lw_rev_hd * (nH * nD) - E_g[pt.g_lw] * nHD)
+            R_HD_lw = c_lw_eff * (r_lw_rev_hd * (nH * nD) - E_g[pt.g_lw] * nHD)
         end
 
         dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
         dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
     end
+
+    # Assemble H⁺ and H₂ rates including exact reciprocal D/HD exchange terms (-R_cx + R_fr, -R_fr - R_nx)
+    dx_Hp = pval(nH_tot) > 0.0 ? (R_Hp_coll + R_Hp_rad - R_cx + R_fr) / nH_tot : zero(S)
+    dx_H2 = pval(nH_tot) > 0.0 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
 
     K_H_noexp   = exp(eqk.lnK_H_noexp)
     K_He1_noexp = exp(eqk.lnK_He1_noexp)
@@ -971,6 +983,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     return (; dx_Hp, dx_H2, dx_Hep, dx_Hepp, dx_Dp, dx_HD,
               nHm, nH2p, nLip,
               Γ_h1, Γ_he1, Γ_he2, Γ_hm = Γ_hm_eff,
+              α_1_H, α_1_He1, α_1_He2,
               K_H2, K_H, K_He1, K_He2,
               K_H_noexp, K_He1_noexp, K_He2_noexp)
 end

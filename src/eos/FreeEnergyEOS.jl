@@ -148,30 +148,12 @@ end
 # ==============================================================================
 # 3. Generalized Heavy-Ion Summary (Arbitrary Z > 2 NucNet composition)
 # ==============================================================================
-# Exact convex two-state Saha ionization free energy for trace heavy metals Z > 2:
-#   f_ion(T) = -n_i k_B T ln(1 + exp(s_0 - χ_i / (k_B T)))
-# Gives w_i(T) = 1 / (1 + exp(χ_i/(k_B T) - s_0)) ∈ (0, 1),
-# exact e_ion = f_ion - T ∂f_ion/∂T = +n_i w_i χ_i, and strictly positive c_V > 0 everywhere!
-const _METAL_S0 = 15.0
-
-@inline function _metal_saha_wf(T, χ_erg::Float64)
-    kT = K_BOLTZ * T
-    arg = _METAL_S0 - χ_erg / kT
-    av = pval(arg)
-    if av > 40.0
-        w = one(T)
-        # f_ion = -kT * ln(1 + e^arg) ≈ -kT * arg = χ - s0*kT (exact high-T limit)
-        f = χ_erg - _METAL_S0 * kT
-        return (w, f, w * χ_erg)
-    elseif av < -650.0
-        z = zero(T)
-        return (z, z, z)
-    end
-    ea = exp(arg)
-    w  = ea / (one(T) + ea)
-    f  = -kT * log1p(ea)
-    return (w, f, w * χ_erg)
-end
+# Heavy metals (Z > 2) are treated as fully ionized nuclei (charge Z_i) with
+# bare-ion PC00/KSDT14 Coulomb screening and fixed atomic binding energy χ_i.
+# Partial ionization stages for Z > 2 are not solved in the free-energy
+# minimizer (see docs/MISSING_PHYSICS.md). Because n_e,I is independent of T
+# and linear in ρ, eos_nonlte_dens matches f_total to machine precision in both
+# pressure and internal energy for any Z ≥ 0.
 
 @inline _lam3(m, T) = (H_PLANCK * H_PLANCK / (2.0 * π * m * K_BOLTZ * T))^1.5
 # IEEE-754 guard: for n ≤ 1e-100 cm⁻³, n kT < 10⁻¹¹⁴ erg cm⁻³ while ∂(log n)/∂n = 1/n overflows subnormal Float64
@@ -185,13 +167,13 @@ for `f_total`, `f_coulomb`, and `eos_nonlte_dens`. Zero heap allocations!
 struct HeavyIons{T}
     active::Bool
     n_I::T           # total heavy-ion number density [cm⁻³]
-    n_I_ion::T       # ionized heavy-ion number density (Σ w_k n_k) [cm⁻³]
+    n_I_ion::T       # ionized heavy-ion number density [cm⁻³]
     ne_I::T          # free electrons contributed by heavy ions [cm⁻³]
     zbar_I::T        # mean ion charge ne_I / n_I_ion (≥ 1)
     z53_I::T         # linear-mixing effective charge (Σ n_k Z_k^{5/3} / n_I_ion)^{3/5}
-    f_id_I::T        # translational + convex ionization free energy [erg cm⁻³]
-    e_ion_I::T       # exact ionization internal energy Σ n_k w_k χ_k [erg cm⁻³]
-    de_ion_dlnT::T   # unused (0, kept for struct compatibility; e_ion_I is already exact)
+    f_id_I::T        # translational + binding free energy [erg cm⁻³]
+    e_ion_I::T       # exact ionization internal energy Σ n_k χ_k [erg cm⁻³]
+    de_ion_dlnT::T   # 0 (retained for struct layout compatibility)
 end
 
 function empty_heavy_ions(::Type{T}) where {T}
@@ -217,8 +199,14 @@ const CNO_M     = (12.011 * M_AMU, 14.007 * M_AMU, 15.999 * M_AMU)
 const CNO_Z     = (6.0, 7.0, 8.0)
 const CNO_CHI   = (489.99 * EV_ERG, 667.05 * EV_ERG, 871.41 * EV_ERG)
 
-"""Build `HeavyIons` for a standard CNO metallicity mass fraction `Z` at `(ρ, T)`."""
-function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = false)
+"""
+    cno_heavy_ions(ρ, T, Z; fully_ionized=true) -> HeavyIons
+
+Build `HeavyIons` for a fully ionized CNO metallicity mass fraction `Z` at `(ρ, T)`
+using NIST ASD total atomic binding energies. Partial ionization stages for `Z > 2`
+are not modeled (see `docs/MISSING_PHYSICS.md`).
+"""
+function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = true)
     S = promote_type(typeof(ρ), typeof(T), Float64)
     if Z <= 0.0
         return empty_heavy_ions(S)
@@ -229,14 +217,13 @@ function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = false)
     for i in 1:3
         ni = ρ * Z * CNO_FRACS[i] / CNO_M[i]
         zi = CNO_Z[i]
-        wi, fi, ei = fully_ionized ? (one(T), convert(S, CNO_CHI[i]), convert(S, CNO_CHI[i])) :
-                                     _metal_saha_wf(T, CNO_CHI[i])
+        chi_i = CNO_CHI[i]
         n_I     += ni
-        n_I_ion += wi * ni
-        ne_I    += wi * zi * ni
-        z53_sum += wi * ni * zi^(5.0 / 3.0)
-        f_id    += kT * _fid_term(ni, CNO_M[i], T, 1.0) + ni * fi
-        e_ion   += ni * ei
+        n_I_ion += ni
+        ne_I    += zi * ni
+        z53_sum += ni * zi^(5.0 / 3.0)
+        f_id    += kT * _fid_term(ni, CNO_M[i], T, 1.0)
+        e_ion   += ni * chi_i
     end
     zbar = pval(n_I_ion) > 0.0 ? ne_I / n_I_ion : S(7.5)
     z53  = pval(n_I_ion) > 0.0 ? (z53_sum / n_I_ion)^0.6 : S(7.5)
@@ -244,8 +231,11 @@ function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = false)
 end
 
 """
-Build `HeavyIons` from an arbitrary nuclear molar-abundance vector `Y_nuc` (`Y_i = X_i / A_i`)
-for all isotopes with `Z_i > 2` (or all isotopes if `include_light = true`).
+    nuc_heavy_ions(ρ, T, Y_nuc, Z_vec, A_vec; fully_ionized=true, include_light=false) -> HeavyIons
+
+Build fully ionized `HeavyIons` from an arbitrary nuclear molar-abundance vector
+`Y_nuc` (`Y_i = X_i / A_i`) for all isotopes with `Z_i > 2` (or all isotopes if
+`include_light = true`).
 """
 function nuc_heavy_ions(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64},
                         A_vec::AbstractVector{Float64};
@@ -267,14 +257,12 @@ function nuc_heavy_ions(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Floa
         mi = A_vec[i] * M_AMU
         # Thomas-Fermi total atomic binding energy approximation: χ_Z ≈ 15.73 Z^{7/3} eV (for Z > 2)
         chi_i = zi > 2.0 ? (15.73 * zi^(7.0 / 3.0) * EV_ERG) : zero(Float64)
-        wi, fi, ei = (fully_ionized || zi <= 2.0) ? (one(T), convert(S, chi_i), convert(S, chi_i)) :
-                                                    _metal_saha_wf(T, chi_i)
         n_I     += ni
-        n_I_ion += wi * ni
-        ne_I    += wi * zi * ni
-        z53_sum += wi * ni * (zi > 0.0 ? zi^(5.0 / 3.0) : 0.0)
-        f_id    += kT * _fid_term(ni, mi, T, 1.0) + ni * fi
-        e_ion   += ni * ei
+        n_I_ion += ni
+        ne_I    += zi * ni
+        z53_sum += ni * (zi > 0.0 ? zi^(5.0 / 3.0) : 0.0)
+        f_id    += kT * _fid_term(ni, mi, T, 1.0)
+        e_ion   += ni * chi_i
     end
     !any_active && return empty_heavy_ions(S)
     zbar = pval(n_I_ion) > 0.0 ? max(ne_I / n_I_ion, one(S)) : one(S)
