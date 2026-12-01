@@ -57,14 +57,14 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
     # 2. Hard CI Gates 1-3 on Full ABN02 Profile (configs/popiii_default.toml)
     # ==========================================================================
     @testset "HARD CI GATES 1-3 on ABN02 6-Group Primordial Halo" begin
-        # Full 24-unknown/zone ABN02 state (TDC + NucNet + Neutrinos + 6 groups + 6 species + DM halo)
+        # Full 43-unknown/zone ABN02 state (TDC + 19-iso NucNet + Neutrinos + 6 groups + 6 species + DM halo)
         prob_full = build_abn02_state(; nz = 16, include_dm = true,
                                       include_convection = true,
                                       include_nucnet = true,
                                       include_neutrinos = true,
                                       mesh_mode = :lagrangian)
         L_full = EqLayout(prob_full.cfg)
-        @test L_full.neqn == 24
+        @test L_full.neqn == 43
         prob_full.st.w[2:16] .= 1.0e3
         old_full = build_old_stage(prob_full.st, prob_full.cfg)
 

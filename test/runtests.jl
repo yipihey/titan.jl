@@ -18,7 +18,7 @@ using Titan
         @test cfg_default.convection.enabled == true
         @test cfg_default.convection.fb_eps == 1e-6
         @test n_coupled_species(cfg_default) == 6
-        @test n_unknowns_per_zone(cfg_default) == 5 + 12 + 6 + 1
+        @test n_unknowns_per_zone(cfg_default) == 5 + 12 + 6 + 19 + 1
 
         toml_str = config_to_toml(cfg_default)
         cfg_rt = config_from_toml(toml_str)
@@ -84,6 +84,7 @@ using Titan
     end
 end
 
+include("test_rates.jl")
 include("test_phase1.jl")
 include("test_phase2.jl")
 include("test_phase3.jl")

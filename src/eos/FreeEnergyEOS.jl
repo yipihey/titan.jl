@@ -148,20 +148,35 @@ end
 # ==============================================================================
 # 3. Generalized Heavy-Ion Summary (Arbitrary Z > 2 NucNet composition)
 # ==============================================================================
-@inline _smoother5(x) = (x = clamp(x, zero(x), one(x)); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x))
-@inline _metal_w(T) = _smoother5((log10(T) - 5.0) / 0.6)
-@inline function _metal_dw_dlnT(T)
-    lT = pval(log10(T))
-    if 5.0 < lT < 5.6
-        x = (log10(T) - 5.0) / 0.6
-        return (30.0 * x * x * (1.0 - x) * (1.0 - x)) / (0.6 * log(10.0))
+# Exact convex two-state Saha ionization free energy for trace heavy metals Z > 2:
+#   f_ion(T) = -n_i k_B T ln(1 + exp(s_0 - χ_i / (k_B T)))
+# Gives w_i(T) = 1 / (1 + exp(χ_i/(k_B T) - s_0)) ∈ (0, 1),
+# exact e_ion = f_ion - T ∂f_ion/∂T = +n_i w_i χ_i, and strictly positive c_V > 0 everywhere!
+const _METAL_S0 = 15.0
+
+@inline function _metal_saha_wf(T, χ_erg::Float64)
+    kT = K_BOLTZ * T
+    arg = _METAL_S0 - χ_erg / kT
+    av = pval(arg)
+    if av > 40.0
+        w = one(T)
+        # f_ion = -kT * ln(1 + e^arg) ≈ -kT * arg = χ - s0*kT (exact high-T limit)
+        f = χ_erg - _METAL_S0 * kT
+        return (w, f, w * χ_erg)
+    elseif av < -650.0
+        z = zero(T)
+        return (z, z, z)
     end
-    return zero(T)
+    ea = exp(arg)
+    w  = ea / (one(T) + ea)
+    f  = -kT * log1p(ea)
+    return (w, f, w * χ_erg)
 end
 
 @inline _lam3(m, T) = (H_PLANCK * H_PLANCK / (2.0 * π * m * K_BOLTZ * T))^1.5
+# IEEE-754 guard: for n ≤ 1e-100 cm⁻³, n kT < 10⁻¹¹⁴ erg cm⁻³ while ∂(log n)/∂n = 1/n overflows subnormal Float64
 @inline _fid_term(n, m, T, gnuc::Float64) =
-    pval(n) > 1e-100 ? n * (log(n) + log(_lam3(m, T) / gnuc) - 1.0) : zero(n * T)
+    pval(n) > 1.0e-100 ? n * (log(n) + log(_lam3(m, T) / gnuc) - 1.0) : zero(n * T)
 
 """
 Compact summary of all heavy ions (`Z > 2`, e.g., C, N, O, Ne, Mg, Si, …, ⁵⁶Ni)
@@ -170,13 +185,13 @@ for `f_total`, `f_coulomb`, and `eos_nonlte_dens`. Zero heap allocations!
 struct HeavyIons{T}
     active::Bool
     n_I::T           # total heavy-ion number density [cm⁻³]
-    n_I_ion::T       # ionized heavy-ion number density (w_Z * n_I) [cm⁻³]
+    n_I_ion::T       # ionized heavy-ion number density (Σ w_k n_k) [cm⁻³]
     ne_I::T          # free electrons contributed by heavy ions [cm⁻³]
     zbar_I::T        # mean ion charge ne_I / n_I_ion (≥ 1)
     z53_I::T         # linear-mixing effective charge (Σ n_k Z_k^{5/3} / n_I_ion)^{3/5}
-    f_id_I::T        # translational ideal free energy Σ n_k kT (ln(n_k λ_k³) - 1) [erg cm⁻³]
-    e_ion_I::T       # ionization energy density Σ n_k w_Z χ_k [erg cm⁻³]
-    de_ion_dlnT::T   # T ∂(e_ion_I)/∂T [erg cm⁻³]
+    f_id_I::T        # translational + convex ionization free energy [erg cm⁻³]
+    e_ion_I::T       # exact ionization internal energy Σ n_k w_k χ_k [erg cm⁻³]
+    de_ion_dlnT::T   # unused (0, kept for struct compatibility; e_ion_I is already exact)
 end
 
 function empty_heavy_ions(::Type{T}) where {T}
@@ -196,7 +211,7 @@ end
     return HeavyIons{S}(true, nI, nIi, neI, zb, z53, z0, z0, z0)
 end
 
-# Default CNO mixture for (X, Y, Z) calls without a nuclear network
+# Default CNO mixture for (X, Y, Z) calls without a nuclear network (NIST ASD total binding energies)
 const CNO_FRACS = (0.20, 0.06, 0.74)
 const CNO_M     = (12.011 * M_AMU, 14.007 * M_AMU, 15.999 * M_AMU)
 const CNO_Z     = (6.0, 7.0, 8.0)
@@ -209,24 +224,23 @@ function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = false)
         return empty_heavy_ions(S)
     end
     kT = K_BOLTZ * T
-    wZ = fully_ionized ? one(T) : _metal_w(T)
-    dwZ = fully_ionized ? zero(T) : _metal_dw_dlnT(T)
-    n_I = zero(S); ne_I = zero(S); z53_sum = zero(S)
-    f_id = zero(S); e_ion = zero(S); de_ion = zero(S)
+    n_I = zero(S); n_I_ion = zero(S); ne_I = zero(S); z53_sum = zero(S)
+    f_id = zero(S); e_ion = zero(S)
     for i in 1:3
         ni = ρ * Z * CNO_FRACS[i] / CNO_M[i]
         zi = CNO_Z[i]
-        n_I += ni
-        ne_I += wZ * zi * ni
-        z53_sum += wZ * ni * zi^(5.0 / 3.0)
-        f_id += kT * _fid_term(ni, CNO_M[i], T, 1.0)
-        e_ion += ni * wZ * CNO_CHI[i]
-        de_ion += ni * dwZ * CNO_CHI[i]
+        wi, fi, ei = fully_ionized ? (one(T), convert(S, CNO_CHI[i]), convert(S, CNO_CHI[i])) :
+                                     _metal_saha_wf(T, CNO_CHI[i])
+        n_I     += ni
+        n_I_ion += wi * ni
+        ne_I    += wi * zi * ni
+        z53_sum += wi * ni * zi^(5.0 / 3.0)
+        f_id    += kT * _fid_term(ni, CNO_M[i], T, 1.0) + ni * fi
+        e_ion   += ni * ei
     end
-    n_I_ion = wZ * n_I
-    zbar = pval(n_I_ion) > 1e-100 ? ne_I / n_I_ion : S(7.5)
-    z53  = pval(n_I_ion) > 1e-100 ? (z53_sum / n_I_ion)^0.6 : S(7.5)
-    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, de_ion)
+    zbar = pval(n_I_ion) > 0.0 ? ne_I / n_I_ion : S(7.5)
+    z53  = pval(n_I_ion) > 0.0 ? (z53_sum / n_I_ion)^0.6 : S(7.5)
+    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, zero(S))
 end
 
 """
@@ -238,10 +252,8 @@ function nuc_heavy_ions(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Floa
                         fully_ionized::Bool = true, include_light::Bool = false)
     S = promote_type(typeof(ρ), typeof(T), eltype(Y_nuc), Float64)
     kT = K_BOLTZ * T
-    wZ = fully_ionized ? one(T) : _metal_w(T)
-    dwZ = fully_ionized ? zero(T) : _metal_dw_dlnT(T)
-    n_I = zero(S); ne_I = zero(S); z53_sum = zero(S)
-    f_id = zero(S); e_ion = zero(S); de_ion = zero(S)
+    n_I = zero(S); n_I_ion = zero(S); ne_I = zero(S); z53_sum = zero(S)
+    f_id = zero(S); e_ion = zero(S)
     any_active = false
     @inbounds for i in eachindex(Y_nuc)
         zi = Z_vec[i]
@@ -249,29 +261,31 @@ function nuc_heavy_ions(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Floa
             continue
         end
         yi = Y_nuc[i]
-        pval(yi) <= 1e-30 && continue
+        pval(yi) <= 0.0 && continue
         any_active = true
         ni = ρ * N_AVOG * yi
         mi = A_vec[i] * M_AMU
         # Thomas-Fermi total atomic binding energy approximation: χ_Z ≈ 15.73 Z^{7/3} eV (for Z > 2)
         chi_i = zi > 2.0 ? (15.73 * zi^(7.0 / 3.0) * EV_ERG) : zero(Float64)
-        n_I += ni
-        ne_I += wZ * zi * ni
-        z53_sum += wZ * ni * (zi > 0.0 ? zi^(5.0 / 3.0) : 0.0)
-        f_id += kT * _fid_term(ni, mi, T, 1.0)
-        e_ion += ni * wZ * chi_i
-        de_ion += ni * dwZ * chi_i
+        wi, fi, ei = (fully_ionized || zi <= 2.0) ? (one(T), convert(S, chi_i), convert(S, chi_i)) :
+                                                    _metal_saha_wf(T, chi_i)
+        n_I     += ni
+        n_I_ion += wi * ni
+        ne_I    += wi * zi * ni
+        z53_sum += wi * ni * (zi > 0.0 ? zi^(5.0 / 3.0) : 0.0)
+        f_id    += kT * _fid_term(ni, mi, T, 1.0) + ni * fi
+        e_ion   += ni * ei
     end
     !any_active && return empty_heavy_ions(S)
-    n_I_ion = wZ * n_I
-    zbar = pval(n_I_ion) > 1e-100 ? max(ne_I / n_I_ion, one(S)) : one(S)
-    z53  = pval(n_I_ion) > 1e-100 ? max((z53_sum / n_I_ion)^0.6, one(S)) : one(S)
-    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, de_ion)
+    zbar = pval(n_I_ion) > 0.0 ? max(ne_I / n_I_ion, one(S)) : one(S)
+    z53  = pval(n_I_ion) > 0.0 && pval(z53_sum) > 0.0 ? (z53_sum / n_I_ion)^0.6 : one(S)
+    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, zero(S))
 end
 
 """Combined non-ideal Coulomb free energy density `f_Coul = (F_ee + F_ii + F_ie) / V` [erg cm⁻³]."""
 function f_coulomb(ne, nHp, nHep, nHepp, hi::HeavyIons, T; n_extra1 = zero(ne))
-    pval(ne) <= 1e-30 && return zero(ne * T)
+    # IEEE-754 guard: for ne ≤ 1e-30 cm⁻³, Γ_e < 1e-15 (|f_coul/f_id| < 1e-25) while t = T/T_F ∝ ne^(-2/3) overflows t³
+    pval(ne) <= 1.0e-30 && return zero(ne * T)
     kT = K_BOLTZ * T
     ae = cbrt(3.0 / (4.0 * π * ne))
     rs = ae / A_BOHR
@@ -1141,14 +1155,15 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
     Pe, Ee = electron_pe(ne_pos, T; pairs)
     p += Pe; E += Ee
 
-    if (coulomb && pval(ne_pos) > 1e6) || (hs && pval(nH2 + nH + nHe + nD + nHD) > 1e12)
+    n_neut_hs = nH2 + nH + nHe + nD + nHD
+    if (coulomb && pval(ne_pos) > 0.0) || (hs && pval(n_neut_hs) > 0.0)
         S_sd = promote_type(typeof(ρ), typeof(T), typeof(ne_pos), Float64)
         λ_s = _sdual_var(Val(2), one(S_sd), 1)
         t_s = _sdual_var(Val(2), convert(S_sd, T), 2)
-        fc = (coulomb && pval(ne_pos) > 1e6) ?
+        fc = (coulomb && pval(ne_pos) > 0.0) ?
             f_coulomb(λ_s * ne_pos, λ_s * nHp, λ_s * nHep, λ_s * nHepp,
                       scale_heavy_ions(hi, λ_s), t_s; n_extra1 = λ_s * n_extra1) : zero(SDual{2,S_sd})
-        fh = (hs && pval(nH2 + nH + nHe + nD + nHD) > 1e12) ?
+        fh = (hs && pval(n_neut_hs) > 0.0) ?
             f_hs_bmcsl(λ_s * (nH2 + nHD), λ_s * (nH + nD), λ_s * nHe, λ_s * (nHp + nDp),
                        λ_s * nHep, λ_s * nHepp, t_s; par) : zero(SDual{2,S_sd})
         f_s = fc + fh

@@ -1,13 +1,17 @@
 """
 Self-generated C² bicubic B-spline LTE table cache built directly from `FreeEnergyEOS.eos_lte`.
 
-Eliminates hardcoded `X = 0.75` energy-zero offsets (`u_offset(X)` is stored per table)
-and smoothly blends into exact analytic `FreeEnergyEOS.eos_full_ion` at high temperatures
-(`T > 10^5.7 K`, up to `10^10 K` with relativistic `e±` pairs and arbitrary nuclear cores).
+Design invariants:
+- `u_off` is computed per table as `max(u_offset(X), -minimum(e_grid) + 1e12)` and stored in
+  the HDF5 attributes so `e + u_off > 0` strictly across the entire table with zero floor clamps.
+- `lte_eos` and `lte_eos_table_derivs` use the exact same C² smootherstep transition into
+  analytic `FreeEnergyEOS.eos_full_ion` above `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]`
+  and exact ideal-gas `p ∝ ρ` continuation below `tab.lρ0`, with zero nested ForwardDiff.
 """
 module LteCache
 
 using LinearAlgebra
+using ForwardDiff
 using HDF5
 using ..Constants: M_H, M_HE
 using ..FermiDirac: pval
@@ -83,7 +87,7 @@ struct LTETable
 end
 
 """
-    build_lte_table(; X=0.75, Y=0.25, Z=0.0, lρ0=-20.0, lρ1=2.0, dlρ=0.1, lT0=1.5, lT1=6.2, dlT=0.04)
+    build_lte_table(; X=0.75, Y=0.25, Z=0.0, lρ0=-20.0, lρ1=2.0, dlρ=0.1, lT0=1.5, lT1=6.6, dlT=0.04)
 
 Build an immutable C² bicubic B-spline LTE table directly from `FreeEnergyEOS.equilibrate`.
 """
@@ -93,9 +97,8 @@ function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.
                          par::HSPar = DEFAULT_HSPAR)
     nρ = round(Int, (lρ1 - lρ0) / dlρ) + 1
     nT = round(Int, (lT1 - lT0) / dlT) + 1
-    u_off = u_offset(X)
     lp   = zeros(Float64, nρ, nT)
-    lus  = zeros(Float64, nρ, nT)
+    eraw = zeros(Float64, nρ, nT)
     fH2  = zeros(Float64, nρ, nT)
     xHp  = zeros(Float64, nρ, nT)
     zHe1 = zeros(Float64, nρ, nT)
@@ -114,14 +117,18 @@ function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.
             z_prev = eq.ok ? eq.z : nothing
             p_, e_, _ = _pes_from_z(ρ, T, eq.z, X, Y, Z; par)
             nH_tot = ρ * X / M_H
-            lp[i, j]   = log10(max(p_, 1e-300))
-            lus[i, j]  = log10(max(e_ + u_off, 1.0))
-            fH2[i, j]  = nH_tot > 0.0 ? clamp(2.0 * eq.nH2 / nH_tot, 0.0, 1.0) : 0.0
-            xHp[i, j]  = nH_tot > 0.0 ? clamp(eq.nHp / nH_tot, 0.0, 1.0) : 0.0
-            zHe1[i, j] = nH_tot > 0.0 ? max(eq.nHep / nH_tot, 0.0) : 0.0
-            zHe2[i, j] = nH_tot > 0.0 ? max(eq.nHepp / nH_tot, 0.0) : 0.0
+            lp[i, j]   = log10(p_)
+            eraw[i, j] = e_
+            fH2[i, j]  = nH_tot > 0.0 ? 2.0 * eq.nH2 / nH_tot : 0.0
+            xHp[i, j]  = nH_tot > 0.0 ? eq.nHp / nH_tot : 0.0
+            zHe1[i, j] = nH_tot > 0.0 ? eq.nHep / nH_tot : 0.0
+            zHe2[i, j] = nH_tot > 0.0 ? eq.nHepp / nH_tot : 0.0
         end
     end
+
+    # Choose energy shift strictly above -minimum(eraw) so log10(e + u_off) never hits a clamp
+    u_off = max(u_offset(X), -minimum(eraw) + 1.0e12)
+    lus   = log10.(eraw .+ u_off)
 
     return LTETable(
         X, Y, Z, u_off,
@@ -137,14 +144,28 @@ end
 
 @inline _gx(t::LTETable, lρ) = (lρ - t.lρ0) / t.dlρ + 1.0
 @inline _gy(t::LTETable, lT) = (lT - t.lT0) / t.dlT + 1.0
-@inline _smoother5(x) = (x = clamp(x, zero(x), one(x)); x * x * x * (10.0 - 15.0 * x + 6.0 * x * x))
+
+@inline function _smoother5_val_deriv(x)
+    xv = pval(x)
+    if xv <= 0.0
+        return zero(x), zero(x)
+    elseif xv >= 1.0
+        return one(x), zero(x)
+    end
+    x2 = x * x
+    v  = x2 * x * (10.0 - 15.0 * x + 6.0 * x2)
+    d  = 30.0 * x2 * (1.0 - x) * (1.0 - x)
+    return v, d
+end
+
+@inline _smoother5(x) = _smoother5_val_deriv(x)[1]
 
 """
     lte_eos(tab::LTETable, ρ, T) -> (u, p)
 
-Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, seamlessly blending into exact
-analytic `FreeEnergyEOS.eos_full_ion` above `log10(T) ∈ [6.3, 6.6]` (or high `ρ > 10^1.8`)
-so `T` up to `10¹⁰ K` and relativistic `e±` pairs are exact! Nested-ForwardDiff safe.
+Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, seamlessly transitioning into exact
+analytic `FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]`
+so `T` up to `10¹⁰ K` and relativistic `e±` pairs are exact. AD-safe.
 """
 function lte_eos(tab::LTETable, ρ, T)
     lT  = log10(T)
@@ -180,7 +201,7 @@ end
     return v, d
 end
 
-"""Evaluate 2D C² cubic B-spline value and exact partial derivatives `(v, dv_dx, dv_dy)` (zero nested AD!)."""
+"""Evaluate 2D C² cubic B-spline value and exact partial derivatives `(v, dv_dx, dv_dy)` (zero nested AD)."""
 @inline function bspline2d_val_grad(C::Matrix{Float64}, x, y)
     n = size(C, 1) - 2; m = size(C, 2) - 2
     xv = pval(x); yv = pval(y)
@@ -200,28 +221,91 @@ end
     return v, (in_x ? dv_dx : zero(dv_dx)), (in_y ? dv_dy : zero(dv_dy))
 end
 
+struct _FullIonMap
+    X::Float64
+    Y::Float64
+    Z::Float64
+end
+@inline function (m::_FullIonMap)(z::AbstractVector)
+    u, p = eos_full_ion(z[1], z[2], m.X, m.Y, m.Z)
+    return [u, p]
+end
+
+function _eos_full_ion_derivs(ρ::D, T::D, X::Float64, Y::Float64, Z::Float64) where {D<:Real}
+    m = _FullIonMap(X, Y, Z)
+    v = Float64[pval(ρ), pval(T)]
+    cfg = ForwardDiff.JacobianConfig(m, v, ForwardDiff.Chunk{2}())
+    J0 = ForwardDiff.jacobian(m, v, cfg) # 2×2: [du/dρ du/dT; dp/dρ dp/dT]
+    if !(D <: ForwardDiff.Dual)
+        u0, p0 = eos_full_ion(v[1], v[2], X, Y, Z)
+        return (u0, p0, J0[1, 1], J0[1, 2], J0[2, 1], J0[2, 2])
+    end
+    # Exact 1-level outer Dual lift: (u, p) via native 1-level eos_full_ion,
+    # directional derivatives of J0 via scale-invariant central FD along active outer lanes!
+    u_D, p_D = eos_full_ion(ρ, T, X, Y, Z)
+    C = ForwardDiff.npartials(D)
+    Pρ = ForwardDiff.partials(ρ); PT = ForwardDiff.partials(T)
+    dJ = zeros(Float64, 2, 2, C)
+    @inbounds for c in 1:C
+        p1 = Pρ[c]; p2 = PT[c]
+        rn = max(abs(p1) / max(abs(v[1]), 1e-30), abs(p2) / max(abs(v[2]), 1e-30))
+        rn == 0.0 && continue
+        h = 1.0e-6 / rn
+        Jp = ForwardDiff.jacobian(m, Float64[v[1] + h * p1, v[2] + h * p2], cfg)
+        Jm = ForwardDiff.jacobian(m, Float64[v[1] - h * p1, v[2] - h * p2], cfg)
+        inv2h = 0.5 / h
+        for j in 1:2, i in 1:2
+            dJ[i, j, c] = (Jp[i, j] - Jm[i, j]) * inv2h
+        end
+    end
+    @inline liftJ(i, j) = D(J0[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))))
+    return (u_D, p_D, liftJ(1, 1), liftJ(1, 2), liftJ(2, 1), liftJ(2, 2))
+end
+
 """
-Exact analytical `(u, p, du_dρ, du_dT, dp_dρ, dp_dT)` inside the `LTETable` interior
-(`log10(T) ≤ 6.3 && log10(ρ) ≤ 1.5`), with ideal-gas `p ∝ ρ` continuation below `tab.lρ0`
-and ZERO nested ForwardDiff!
+    lte_eos_table_derivs(tab::LTETable, ρ, T) -> (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
+
+Exact analytical value and first derivatives matching `lte_eos(tab, ρ, T)` identically
+across the entire `(ρ, T)` domain (table interior, low-ρ ideal continuation, smooth C²
+transition `[6.3, 6.6]` / `[1.5, 2.0]`, and high-T/ρ `eos_full_ion`) with zero nested ForwardDiff.
 """
 function lte_eos_table_derivs(tab::LTETable, ρ, T)
-    lρ = log10(ρ); lT = log10(T)
+    lρ  = log10(ρ); lT = log10(T)
+    lρv = pval(lρ); lTv = pval(lT)
+    if lTv >= 6.6 || lρv >= 2.0
+        return _eos_full_ion_derivs(ρ, T, tab.X, tab.Y, tab.Z)
+    end
     x  = _gx(tab, lρ); y = _gy(tab, lT)
     lus, dlus_dx, dlus_dy = bspline2d_val_grad(tab.c_lus, x, y)
     lp,  dlp_dx,  dlp_dy  = bspline2d_val_grad(tab.c_lp,  x, y)
-    if pval(lρ) < tab.lρ0
+    if lρv < tab.lρ0
         lp     += (lρ - tab.lρ0)
         dlp_dx  = tab.dlρ * one(dlp_dx) # exact ideal-gas d(log10 P)/d(log10 ρ) = 1
     end
     us = 10.0^lus
-    u  = us - tab.u_off
-    p  = 10.0^lp
-    # d(10^f)/dρ = 10^f * ln(10) * (df/dx) / (dlρ * ρ * ln(10)) = 10^f * (df/dx) / (dlρ * ρ)
-    du_dρ = us * dlus_dx / (tab.dlρ * ρ)
-    du_dT = us * dlus_dy / (tab.dlT * T)
-    dp_dρ = p  * dlp_dx  / (tab.dlρ * ρ)
-    dp_dT = p  * dlp_dy  / (tab.dlT * T)
+    u_t = us - tab.u_off
+    p_t = 10.0^lp
+    du_t_dρ = us * dlus_dx / (tab.dlρ * ρ)
+    du_t_dT = us * dlus_dy / (tab.dlT * T)
+    dp_t_dρ = p_t * dlp_dx / (tab.dlρ * ρ)
+    dp_t_dT = p_t * dlp_dy / (tab.dlT * T)
+    if lTv <= 6.3 && lρv <= 1.5
+        return (u_t, p_t, du_t_dρ, du_t_dT, dp_t_dρ, dp_t_dT)
+    end
+    u_f, p_f, du_f_dρ, du_f_dT, dp_f_dρ, dp_f_dT = _eos_full_ion_derivs(ρ, T, tab.X, tab.Y, tab.Z)
+    wT, dwT_ds = _smoother5_val_deriv((lT - 6.3) / 0.3)
+    wρ, dwρ_ds = _smoother5_val_deriv((lρ - 1.5) / 0.5)
+    inv_ln10 = 1.0 / log(10.0)
+    dw_dT = (1.0 - wρ) * dwT_ds * (inv_ln10 / (0.3 * T))
+    dw_dρ = (1.0 - wT) * dwρ_ds * (inv_ln10 / (0.5 * ρ))
+    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
+    om = 1.0 - w
+    u  = om * u_t + w * u_f
+    p  = om * p_t + w * p_f
+    du_dρ = om * du_t_dρ + w * du_f_dρ + dw_dρ * (u_f - u_t)
+    du_dT = om * du_t_dT + w * du_f_dT + dw_dT * (u_f - u_t)
+    dp_dρ = om * dp_t_dρ + w * dp_f_dρ + dw_dρ * (p_f - p_t)
+    dp_dT = om * dp_t_dT + w * dp_f_dT + dw_dT * (p_f - p_t)
     return (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
 end
 
@@ -247,7 +331,7 @@ const _LTE_LOCK  = ReentrantLock()
 const _DATA_DIR  = normpath(joinpath(@__DIR__, "..", "..", "data"))
 
 function _lte_cache_file(key::Tuple{Int,Int,Int})
-    return joinpath(_DATA_DIR, "fe_lte_X$(key[1])_Y$(key[2])_Z$(key[3])_v2.h5")
+    return joinpath(_DATA_DIR, "fe_lte_X$(key[1])_Y$(key[2])_Z$(key[3])_v3.h5")
 end
 
 function _save_lte_h5(path::String, t::LTETable)

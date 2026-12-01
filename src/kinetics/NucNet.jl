@@ -218,17 +218,19 @@ end
     return r1 + r2 + r3
 end
 
+"""`¹⁶O(p,γ)¹⁷F` — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.005 ≤ T9 ≤ 10`."""
 @inline function rate_o16p(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     return 1.50e8 / t23 * _sexp(-16.692 / t13) / (1.0 + 2.13 * (1.0 - _sexp(-0.728 * t23)))
 end
 
+"""`3α → ¹²C` — Caughlan & Fowler (1988, ADNDT 40, 283) (`N_A² <σv>`); valid `0.01 ≤ T9 ≤ 10`."""
 @inline function rate_3a(T9)
-    # CF88 3α -> ¹²C (N_A² <σv> so event rate = (1/6) ρ² Y_α³ λ_3α)
     return 2.79e-8 / (T9 * T9 * T9) * _sexp(-4.4027 / T9) +
-           1.35e-7 / (T9 * sqrt(T9)) * _sexp(-24.811 / T9)
+           1.35e-8 / (T9 * sqrt(T9)) * _sexp(-24.811 / T9)
 end
 
+"""`¹²C(α,γ)¹⁶O` — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.01 ≤ T9 ≤ 10`."""
 @inline function rate_c12a(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     f1 = 1.0 / (1.0 + 0.0489 / t23)
@@ -240,21 +242,25 @@ end
     return r1 + r2 + r3 + r4
 end
 
+"""`¹²C + ¹²C` total fusion — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.1 ≤ T9 ≤ 10`."""
 @inline function rate_c12c12(T9)
     t9a = T9 / (1.0 + 0.0396 * T9)
     return 4.27e26 * (t9a^(5.0 / 6.0)) / (T9 * sqrt(T9)) * _sexp(-84.165 / cbrt(t9a) - 2.12e-3 * T9^3)
 end
 
+"""`¹²C + ¹⁶O` total fusion — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.2 ≤ T9 ≤ 10`."""
 @inline function rate_c12o16(T9)
     t9a = T9 / (1.0 + 0.055 * T9)
     return 1.72e31 * (t9a^(5.0 / 6.0)) / (T9 * sqrt(T9)) * _sexp(-106.594 / cbrt(t9a))
 end
 
+"""`¹⁶O + ¹⁶O` total fusion — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.5 ≤ T9 ≤ 10`."""
 @inline function rate_o16o16(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     return 7.10e36 / t23 * _sexp(-135.93 / t13 - 0.629 * t23 - 0.445 * T9 * t13 + 0.0103 * T9 * T9)
 end
 
+"""`¹⁶O(α,γ)²⁰Ne` — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.05 ≤ T9 ≤ 10`."""
 @inline function rate_o16a(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     r1 = 9.37e9 / t23 * _sexp(-39.757 / t13 - (T9 / 1.586)^2)
@@ -264,6 +270,7 @@ end
     return r1 + r2 + r3 + r4
 end
 
+"""`²⁰Ne(α,γ)²⁴Mg` — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.05 ≤ T9 ≤ 10`."""
 @inline function rate_ne20a(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     r1 = 4.11e11 / t23 * _sexp(-46.766 / t13 - (T9 / 2.219)^2)
@@ -272,19 +279,21 @@ end
     return r1 + r2 + r3
 end
 
+"""`²⁴Mg(α,γ)²⁸Si` — Caughlan & Fowler (1988, ADNDT 40, 283); valid `0.1 ≤ T9 ≤ 10`."""
 @inline function rate_mg24a(T9)
     t13 = cbrt(T9); t23 = t13 * t13
     return 4.65e12 / t23 * _sexp(-53.268 / t13) + 1.85e5 / (T9 * sqrt(T9)) * _sexp(-22.0 / T9)
 end
 
-# General Hauser-Feshbach / CF88 α-capture (+ (α,p)(p,γ) effective channel) for Si28..Fe52 -> Ni56
-# Calibrated to Timmes (1999) approx19 effective rates for Z = 14..26 (T9 ~ 1..7)
+"""
+Effective α-chain `(α,γ) + (α,p)(p,γ)` capture rate for `²⁸Si..⁵²Fe → ⁵⁶Ni` —
+Timmes (1999, ApJS 124, 241) / Woosley, Fowler, Holmes & Zimmerman (1978, ADNDT 22, 371)
+Gamow-peak Hauser–Feshbach parameterization; valid `1.0 ≤ T9 ≤ 7.0`.
+"""
 @inline function rate_alpha_heavy(T9, Z_targ::Float64, A_targ::Float64)
-    # Gamow parameter b = 31.29 * Z1 * Z2 * sqrt(mu) / (kT)^{1/3} -> in T9: 4.2487 * (Z1^2 Z2^2 mu)^{1/3}
     mu = 4.0 * A_targ / (4.0 + A_targ)
     b  = 4.2487 * cbrt(4.0 * Z_targ * Z_targ * mu)
     t13 = cbrt(T9); t23 = t13 * t13
-    # Hauser-Feshbach + (α,p)(p,γ) enhancement scales smoothly with Z
     pref = 1.5e13 * (Z_targ / 14.0)^3.2
     return pref / t23 * _sexp(-b / t13)
 end
@@ -394,9 +403,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
 
         if pval(Ya) > 0.0 && pval(Yp) > 0.0
             # he3 + he4 + p -> 2 he4 (ppII/III via Be7 EC + Li7(p,α)α; limited by he3(α,γ)be7)
-            # Multiply by Yp/(Yp + 1e-12) so rate vanishes cleanly if protons exhaust
-            f_p = Yp / (Yp + 1e-12)
-            r_3a_pp = ρ * Y3 * Ya * f_p * rate_he3a(T9) * scr(2.0, 3.0, 2.0, 4.0)
+            r_3a_pp = ρ * Y3 * Ya * rate_he3a(T9) * scr(2.0, 3.0, 2.0, 4.0)
             if dY !== nothing
                 dY[I_HE3] -= r_3a_pp; dY[I_P] -= r_3a_pp; dY[I_HE4] += r_3a_pp
             end
@@ -443,11 +450,12 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     end
 
     # --- 3. Helium burning: 3α ⇌ ¹²C and ¹²C(α,γ)¹⁶O ⇌ ---
-    if Tv > 3.0e7
-        lam_3a = rate_3a(T9)
+    # Note: In Coulomb plasma, forward screening e^{+h_scr} cancels exact equilibrium shift e^{-h_scr},
+    # so bare reverse (γ,α) rates satisfy exact thermodynamic detailed balance!
+    lam_3a = rate_3a(T9)
+    if pval(lam_3a) > 0.0
         s_3a   = scr(2.0, 4.0, 2.0, 4.0) * scr(2.0, 4.0, 4.0, 8.0)
         r_3a_f = (ρ * ρ / 6.0) * (Ya * Ya * Ya) * lam_3a * s_3a
-        # Exact detailed-balance photodisintegration ¹²C(γ, 2α)α (screened consistently or bare at high T)
         lam_3a_rev = 1.999e20 * (T9 * T9 * T9) * _sexp(-MEV_TO_T9 * Q_3A / T9) * (lam_3a / 6.0)
         r_3a_net = r_3a_f - Yc * lam_3a_rev
         if dY !== nothing
@@ -455,8 +463,10 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[I_C12] += r_3a_net
         end
         ε_tot += conv * Q_3A * r_3a_net
+    end
 
-        lam_c12a = rate_c12a(T9)
+    lam_c12a = rate_c12a(T9)
+    if pval(lam_c12a) > 0.0
         r_c12a_f = ρ * Yc * Ya * lam_c12a * scr(6.0, 12.0, 2.0, 4.0)
         r_c12a_r = Yo * db_gamma_alpha(T9, 12.0, 16.0, 1.0, 1.0, Q_C12A) * lam_c12a
         r_c12a   = r_c12a_f - r_c12a_r
@@ -467,23 +477,30 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     end
 
     # --- 4. Carbon & Oxygen burning (¹²C+¹²C, ¹²C+¹⁶O, ¹⁶O+¹⁶O) ---
-    if Tv > 2.0e8
-        if pval(Yc) > 0.0
-            r_cc = 0.5 * ρ * Yc * Yc * rate_c12c12(T9) * scr(6.0, 12.0, 6.0, 12.0)
+    if pval(Yc) > 0.0
+        lam_cc = rate_c12c12(T9)
+        if pval(lam_cc) > 0.0
+            r_cc = 0.5 * ρ * Yc * Yc * lam_cc * scr(6.0, 12.0, 6.0, 12.0)
             if dY !== nothing
                 dY[I_C12] -= 2.0 * r_cc; dY[I_NE20] += r_cc; dY[I_HE4] += r_cc
             end
             ε_tot += conv * Q_C12C12 * r_cc
         end
-        if pval(Yc) > 0.0 && pval(Yo) > 0.0
-            r_co = ρ * Yc * Yo * rate_c12o16(T9) * scr(6.0, 12.0, 8.0, 16.0)
+    end
+    if pval(Yc) > 0.0 && pval(Yo) > 0.0
+        lam_co = rate_c12o16(T9)
+        if pval(lam_co) > 0.0
+            r_co = ρ * Yc * Yo * lam_co * scr(6.0, 12.0, 8.0, 16.0)
             if dY !== nothing
                 dY[I_C12] -= r_co; dY[I_O16] -= r_co; dY[I_MG24] += r_co; dY[I_HE4] += r_co
             end
             ε_tot += conv * Q_C12O16 * r_co
         end
-        if pval(Yo) > 0.0
-            r_oo = 0.5 * ρ * Yo * Yo * rate_o16o16(T9) * scr(8.0, 16.0, 8.0, 16.0)
+    end
+    if pval(Yo) > 0.0
+        lam_oo = rate_o16o16(T9)
+        if pval(lam_oo) > 0.0
+            r_oo = 0.5 * ρ * Yo * Yo * lam_oo * scr(8.0, 16.0, 8.0, 16.0)
             if dY !== nothing
                 dY[I_O16] -= 2.0 * r_oo; dY[I_SI28] += r_oo; dY[I_HE4] += r_oo
             end
@@ -492,38 +509,36 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     end
 
     # --- 5. Full α-chain with exact detailed-balance (γ,α) photodisintegration (¹⁶O … ⁵⁶Ni) ---
-    if Tv > 1.5e8
-        @inbounds for k in eachindex(ALPHA_LINKS)
-            it, ip = ALPHA_LINKS[k]
-            Yt = Y[it]; Ypr = Y[ip]
-            (pval(Yt) <= 0.0 && pval(Ypr) <= 0.0) && continue
-            lam = if k == 1
-                rate_o16a(T9)
-            elseif k == 2
-                rate_ne20a(T9)
-            elseif k == 3
-                rate_mg24a(T9)
-            else
-                rate_alpha_heavy(T9, ZZ[it], AA[it])
-            end
-            rf = ρ * Yt * Ya * lam * scr(ZZ[it], AA[it], 2.0, 4.0)
-            rr = Ypr * db_gamma_alpha(T9, AA[it], AA[ip], GSPIN[it], GSPIN[ip], Q_ALPHA_LINKS[k]) * lam
-            rn = rf - rr
-            if dY !== nothing
-                dY[it] -= rn; dY[I_HE4] -= rn; dY[ip] += rn
-            end
-            ε_tot += conv * Q_ALPHA_LINKS[k] * rn
+    @inbounds for k in eachindex(ALPHA_LINKS)
+        it, ip = ALPHA_LINKS[k]
+        Yt = Y[it]; Ypr = Y[ip]
+        (pval(Yt) <= 0.0 && pval(Ypr) <= 0.0) && continue
+        lam = if k == 1
+            rate_o16a(T9)
+        elseif k == 2
+            rate_ne20a(T9)
+        elseif k == 3
+            rate_mg24a(T9)
+        else
+            rate_alpha_heavy(T9, ZZ[it], AA[it])
         end
+        pval(lam) <= 0.0 && continue
+        rf = ρ * Yt * Ya * lam * scr(ZZ[it], AA[it], 2.0, 4.0)
+        rr = Ypr * db_gamma_alpha(T9, AA[it], AA[ip], GSPIN[it], GSPIN[ip], Q_ALPHA_LINKS[k]) * lam
+        rn = rf - rr
+        if dY !== nothing
+            dY[it] -= rn; dY[I_HE4] -= rn; dY[ip] += rn
+        end
+        ε_tot += conv * Q_ALPHA_LINKS[k] * rn
     end
 
-    # --- 6. Extreme-T α photodisintegration (⁴He ⇌ 2p + 2n) at T9 > 3.5 ---
-    if Tv > 3.5e9
+    # --- 6. Extreme-T α photodisintegration (⁴He ⇌ 2p + 2n) ---
+    exp_a = _sexp(-MEV_TO_T9 * Q_HE4_DISS / T9)
+    if pval(exp_a) > 0.0
         Yn = Y[I_N]
-        # Equilibrium constant K_α = (Y_p² Y_n² / Y_α) at NSE
         lam_f = 1.0e-5 * T9^1.5 # effective 4-body recombination prefactor
         r_rec = (ρ^3 / 4.0) * (Yp * Yp * Yn * Yn) * lam_f
-        # Detailed balance: (9.8685e9)^3 * (1/4)^(3/2) * (2^4/1) * T9^(9/2) * exp(-11.6045*28.296/T9)
-        pref_a = (9.8685e9)^3 * 2.0 * (T9^4.5) * _sexp(-MEV_TO_T9 * Q_HE4_DISS / T9)
+        pref_a = (9.8685e9)^3 * 2.0 * (T9^4.5) * exp_a
         r_dis  = Ya * pref_a * (lam_f / 4.0)
         rn_a   = r_rec - r_dis
         if dY !== nothing

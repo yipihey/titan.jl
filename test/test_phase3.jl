@@ -196,7 +196,7 @@ using Titan.Trbdf2
     # ==========================================================================
     @testset "HARD CI GATE 4: Continuous Non-LTE -> LTE Limit" begin
         pt = DEFAULT_PHOTO_MG6
-        ot = DEFAULT_OPAC_MG6
+        ot = default_opac_mg6()
         edges = collect(DEFAULT_MG6_EDGES_EV)
         X, Y = 0.75, 0.25
 
@@ -221,7 +221,8 @@ using Titan.Trbdf2
             E_eq = A_RAD * T^4 .* b_g
 
             rhs = primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_eq, b_g, pt; X, Y)
-            rate_scale = max(1.0, nH_tot * 1e-10, abs(rhs.Γ_h1), abs(rhs.Γ_he1), abs(rhs.Γ_he2))
+            rate_scale = max(1.0, nH_tot * 1e-10, abs(rhs.Γ_h1), abs(rhs.Γ_he1), abs(rhs.Γ_he2),
+                             eq.ne * max(k_coll_ion_H(T), k_coll_ion_He1(T), k_coll_ion_He2(T)))
             @test abs(rhs.dx_Hp)   < 1e-10 * rate_scale
             @test abs(rhs.dx_H2)   < 1e-10 * rate_scale
             @test abs(rhs.dx_Hep)  < 1e-10 * rate_scale

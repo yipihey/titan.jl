@@ -160,6 +160,55 @@ Returns `0` when `flux_tie_hi <= 0`.
     return one(tau_pair) - smooth_ramp(tau_pair, lo, hi)
 end
 
-export planck_tail, planck_group_fracs!, vefq, interface_chi, smooth_ramp, flux_tie_weight
+"""
+    planck_frac_scaled(x_lo, x_hi)
+
+Exact scaled Planck fraction `exp(+x_lo) * (15/π⁴) ∫_{x_lo}^{x_hi} t³/(e^t - 1) dt`
+for `0 ≤ x_lo < x_hi ≤ Inf`. Strictly positive, C∞ smooth, AD-safe, and never underflows
+or overflows even in the deep Wien tail (`x_lo ≫ 700`).
+"""
+@inline function planck_frac_scaled(x_lo, x_hi)
+    S = promote_type(typeof(x_lo), typeof(x_hi), Float64)
+    xlv = value(x_lo)
+    xhv = value(x_hi)
+    if xlv <= 0.0
+        if !isfinite(xhv)
+            return one(S)
+        end
+        return xhv < 1.0 ? planck_below(convert(S, x_hi)) : (one(S) - planck_tail(convert(S, x_hi)))
+    elseif xlv >= 35.0
+        xl = convert(S, x_lo)
+        xl2 = xl * xl
+        t_lo = _INV_PI4_15 * (xl2 * xl + 3.0 * xl2 + 6.0 * xl + 6.0)
+        if !isfinite(xhv)
+            return t_lo
+        end
+        xh = convert(S, x_hi)
+        dx = xh - xl
+        if value(dx) > 700.0
+            return t_lo
+        end
+        xh2 = xh * xh
+        t_hi = _INV_PI4_15 * exp(-dx) * (xh2 * xh + 3.0 * xh2 + 6.0 * xh + 6.0)
+        return max(t_lo - t_hi, zero(S))
+    else
+        xl = convert(S, x_lo)
+        if !isfinite(xhv)
+            return exp(xl) * planck_tail(xl)
+        end
+        xh = convert(S, x_hi)
+        frac = if xhv < 1.0
+            planck_below(xh) - planck_below(xl)
+        elseif xlv < 1.0
+            (one(S) - planck_below(xl)) - planck_tail(xh)
+        else
+            planck_tail(xl) - planck_tail(xh)
+        end
+        return exp(xl) * max(frac, zero(S))
+    end
+end
+
+export planck_tail, planck_frac_scaled, planck_group_fracs!, vefq, interface_chi,
+       smooth_ramp, flux_tie_weight
 
 end # module MultigroupRad

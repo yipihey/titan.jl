@@ -1,17 +1,18 @@
 """
 TR-BDF2 (Bank et al. 1985) and θ / Backward-Euler time integrators with embedded
-error control (`DTERR`), clean `SimState` rollback, and optional post-step nuclear
-abundance burn + conservative turbulent mixing.
+error control (`DTERR`) and clean `SimState` rollback for Titan.jl v2.
+
+All nuclear burning (`Y_nuc`) and turbulent mixing (`x_chem`, `Y_nuc`) are solved
+implicitly inside the coupled Newton rows (`Residuals.jl`) — ZERO post-step operator
+splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume
-using ..Gravity: grav_accel
 using ..TDC: TDCPar, tdc_pturb
-using ..NucNet: NS as NNUC_NS, burn!
-using ..Mixing: mix_field!
+using ..NucNet: NS as NNUC_NS
 using ..H2Levels: DEFAULT_H2_MODEL
 using ..H2Lines: H2ALIWorkspace, solve_h2_ali!
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, species_densities
@@ -29,15 +30,17 @@ const W_ERR = (1.0 - GAMMA) / 3.0
 
 """
 Build the combined BDF2 "old" state `y* = y_γ + B (y_γ - y_n)` on conserved quantities
-(mass, gas internal energy, radiation energy, momentum, coupled species, TDC turbulent
-velocity) plus the exact `kstar` kinetic-energy compatibility term.
+(mass, gas internal energy, radiation energy, momentum, coupled chemical species `x_chem`,
+coupled nuclear species `Y_nuc`, TDC turbulent velocity) plus the exact `kstar`
+kinetic-energy compatibility term.
 """
 function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     nz  = st_n.nz
     ng  = st_n.ngroups
     ns  = st_n.nspecies
+    ny  = st_n.nnuc
     sph = is_spherical(cfg.mesh)
-    has_nuc = st_n.nnuc == NNUC_NS
+    has_nuc = ny == NNUC_NS
 
     r_s = [_cb(st_g.r[j], st_n.r[j]) for j in 1:(nz + 1)]
     m_s = [_cb(st_g.m[j], st_n.m[j]) for j in 1:(nz + 1)]
@@ -54,11 +57,12 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     e_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
     for k in 1:nz
-        Yk  = has_nuc ? view(st_n.Y_nuc, :, k) : nothing
+        Ynk = has_nuc ? view(st_n.Y_nuc, :, k) : nothing
+        Ygk = has_nuc ? view(st_g.Y_nuc, :, k) : nothing
         xnk = ns > 0 ? view(st_n.x_chem, :, k) : nothing
         xgk = ns > 0 ? view(st_g.x_chem, :, k) : nothing
-        _, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Yk, x_chem = xnk)
-        _, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Yk, x_chem = xgk)
+        _, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk)
+        _, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk)
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         T_s[k] = max(_cb(st_g.T[k], st_n.T[k]), 1e-30)
@@ -67,9 +71,8 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     x_s = Matrix{Float64}(undef, ns, nz)
     for k in 1:nz, s in 1:ns
         mx = _cb(dm_g[k] * st_g.x_chem[s, k], dm_n[k] * st_n.x_chem[s, k])
-        x_s[s, k] = clamp(mx / dm_s[k], 1e-250, 1.0 - 1e-15)
+        x_s[s, k] = clamp(mx / dm_s[k], 1e-300, 1.0 - 1e-15)
     end
-    # Ensure paired fractions never exceed 1.0 after BDF2 extrapolation
     for k in 1:nz
         if ns >= 4
             sH = x_s[I_HP, k] + x_s[I_H2, k]
@@ -90,6 +93,12 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
                 x_s[I_DP, k] *= fac; x_s[I_HD, k] *= fac
             end
         end
+    end
+
+    Y_s = Matrix{Float64}(undef, ny, nz)
+    for k in 1:nz, i in 1:ny
+        mY = _cb(dm_g[k] * st_g.Y_nuc[i, k], dm_n[k] * st_n.Y_nuc[i, k])
+        Y_s[i, k] = max(mY / dm_s[k], 0.0)
     end
 
     u_s = zeros(Float64, nz + 1)
@@ -146,19 +155,22 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         end
     end
 
-    return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, P_turb_s, E_vol_s, F_s, rho_s, T_s, E_s, x_s, kstar)
+    return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, P_turb_s, E_vol_s, F_s,
+                        rho_s, T_s, E_s, x_s, Y_s, kstar)
 end
 
 """
 Estimate normalized step error `err_norm` from `(y_n, y_γ, y_{n+1})` using the
-second divided difference (curvatures in ρ, T, u, E_g, x_chem, w). Values ≤ 1 meet `dterr_rtol`.
+second divided difference (curvatures in ρ, T, u, E_g, x_chem, Y_nuc, w).
+Values ≤ 1 meet `dterr_rtol`.
 """
 function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig)
     rtol = cfg.solver.dterr_rtol
     nz   = st_n.nz
     ng   = st_n.ngroups
     ns   = st_n.nspecies
-    has_nuc = st_n.nnuc == NNUC_NS
+    ny   = st_n.nnuc
+    has_nuc = ny == NNUC_NS
     emax = 0.0
     inv_g  = 1.0 / GAMMA
     inv_1g = 1.0 / (1.0 - GAMMA)
@@ -189,6 +201,14 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 emax = max(emax, e_x)
             end
         end
+        if cfg.microphysics.include_nucnet && has_nuc
+            for i in 1:ny
+                ysc = max(st_1.Y_nuc[i, k], st_g.Y_nuc[i, k], st_n.Y_nuc[i, k], 1e-4)
+                e_y = fac * abs((st_1.Y_nuc[i, k] - st_g.Y_nuc[i, k]) * inv_1g -
+                                (st_g.Y_nuc[i, k] - st_n.Y_nuc[i, k]) * inv_g) / (rtol * ysc)
+                emax = max(emax, e_y)
+            end
+        end
     end
     @inbounds for j in 2:nz
         Yj = has_nuc ? view(st_1.Y_nuc, :, j) : nothing
@@ -208,38 +228,27 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
     return emax
 end
 
-"""Advance nuclear abundances, turbulent mixing, and optional H₂ ALI populations after an accepted step."""
-function _post_step_composition!(st::SimState, cfg::TitanConfig, dt::Float64)
+"""Keep positive-by-construction `E_g` and active `Y_nuc` above IEEE-754 subnormal underflow (1e-250 ≫ floatmin)."""
+@inline function _guard_subnormals!(st::SimState)
+    @inbounds for k in 1:st.nz
+        for g in 1:st.ngroups
+            st.E[g, k] < 1.0e-250 && (st.E[g, k] = 1.0e-250)
+        end
+        for i in 1:st.nnuc
+            if st.Y_nuc[i, k] > 0.0 && st.Y_nuc[i, k] < 1.0e-250
+                st.Y_nuc[i, k] = 1.0e-250
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+Optional post-step H₂ ro-vibrational ALI warm-start update (nuclear burning and turbulent
+mixing are solved implicitly inside `Residuals.residual!`, never operator-split here!).
+"""
+function _post_step_diagnostics!(st::SimState, cfg::TitanConfig)
     nz = st.nz
-    if cfg.microphysics.include_nucnet && st.nnuc == NNUC_NS
-        Ycol = Vector{Float64}(undef, NNUC_NS)
-        for k in 1:nz
-            st.T[k] < 1.0e5 && continue
-            @inbounds for i in 1:NNUC_NS; Ycol[i] = st.Y_nuc[i, k]; end
-            burn!(Ycol, st.rho[k], st.T[k], dt)
-            @inbounds for i in 1:NNUC_NS; st.Y_nuc[i, k] = Ycol[i]; end
-        end
-    end
-    if cfg.convection.enabled && (st.nnuc > 0 || st.nspecies > 0)
-        sph = is_spherical(cfg.mesh)
-        ell = zeros(Float64, nz + 1)
-        for j in 2:nz
-            rho_j = 0.5 * (st.rho[j - 1] + st.rho[j])
-            Yj    = st.nnuc == NNUC_NS ? view(st.Y_nuc, :, j) : nothing
-            xm    = st.nspecies > 0 ? view(st.x_chem, :, j - 1) : nothing
-            xp    = st.nspecies > 0 ? view(st.x_chem, :, j)     : nothing
-            p_m, e_m, _ = eval_eos(st.rho[j - 1], st.T[j - 1], cfg; Y_nuc = Yj, x_chem = xm)
-            p_p, e_p, _ = eval_eos(st.rho[j],     st.T[j],     cfg; Y_nuc = Yj, x_chem = xp)
-            P_j = 0.5 * (p_m + p_p)
-            g_r = grav_accel(st.r[j], st.m[j], rho_j, P_j, 0.5 * (e_m + e_p), cfg.hydro.gravity, sph)
-            g_e = sqrt(g_r * g_r + 1e-20)
-            HP  = P_j / (rho_j * g_e)
-            HP  = sph ? (HP * st.r[j] / (HP + st.r[j])) : HP
-            ell[j] = cfg.convection.alpha_mlt * HP
-        end
-        st.nnuc > 0     && mix_field!(st.Y_nuc,  st, ell, cfg, dt)
-        st.nspecies > 0 && mix_field!(st.x_chem, st, ell, cfg, dt)
-    end
     if cfg.microphysics.include_h2_ali && st.nh2lev == length(DEFAULT_H2_MODEL.levels) && st.nspecies >= 4
         ws = H2ALIWorkspace(nz, DEFAULT_H2_MODEL)
         copyto!(ws.pops, st.h2_pops)
@@ -251,10 +260,10 @@ function _post_step_composition!(st::SimState, cfg::TitanConfig, dt::Float64)
             sp = species_densities(st.rho[k], X, Y, st.x_chem[I_HP, k], st.x_chem[I_H2, k],
                                    st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k])
             nH[k] = sp.nH; nH2[k] = sp.nH2; nHe[k] = sp.nHe; nHp[k] = sp.nHp; ne[k] = sp.ne
-            chi_c[k] = 1e-24 * sp.nH2 * sp.nH2 * 1e-21 # baseline CIA continuum floor
+            chi_c[k] = 1e-45 * sp.nH2 * sp.nH2
         end
         solve_h2_ali!(ws, st.r, st.T, nH, nH2, nHe, nHp, ne, chi_c;
-                      T_cmb = cfg.radiation.t_cmb, max_iter = 6, warm_start = true)
+                      u = st.u, T_cmb = cfg.radiation.t_cmb, max_iter = 6, warm_start = true)
         copyto!(st.h2_pops, ws.pops)
     end
     return st
@@ -262,8 +271,8 @@ end
 
 """
 Advance `st` by one accepted time step (with automatic retry halving, BE fallback on
-TR-BDF2 shock stiffness, error-controlled `dt_next`, and optional post-step nuclear
-burning + turbulent mixing).
+TR-BDF2 shock stiffness, and error-controlled `dt_next`). Nuclear burning and turbulent
+mixing are integrated fully implicitly inside every Newton solve.
 """
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
@@ -295,7 +304,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 if res2.converged
                     err = estimate_error(st_n, st_g, st, cfg)
                     if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
-                        evolve_composition && _post_step_composition!(st, cfg, dt)
+                        _guard_subnormals!(st)
+                        evolve_composition && _post_step_diagnostics!(st, cfg)
                         st.step += 1
                         st.time += dt
                         st.dt    = dt
@@ -323,7 +333,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             end
             res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0; u_grid_prescribed)
             if res_be.converged
-                evolve_composition && _post_step_composition!(st, cfg, dt)
+                _guard_subnormals!(st)
+                evolve_composition && _post_step_diagnostics!(st, cfg)
                 st.step += 1
                 st.time += dt
                 st.dt    = dt
@@ -343,7 +354,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             end
             res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ; u_grid_prescribed)
             if res_be.converged
-                evolve_composition && _post_step_composition!(st, cfg, dt)
+                _guard_subnormals!(st)
+                evolve_composition && _post_step_diagnostics!(st, cfg)
                 st.step += 1
                 st.time += dt
                 st.dt    = dt

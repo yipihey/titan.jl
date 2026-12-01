@@ -112,11 +112,12 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
     A1 = face_area(r1, sph)
     Ab = face_area(rb, sph)
 
-    Y1  = has_nuc ? view(st_new.Y_nuc, :, 1) : nothing
+    Y1n = has_nuc ? view(st_new.Y_nuc, :, 1) : nothing
+    Y1o = has_nuc ? view(st_old.Y_nuc, :, 1) : nothing
     x1n = st_new.nspecies > 0 ? view(st_new.x_chem, :, 1) : nothing
     x1o = st_old.nspecies > 0 ? view(st_old.x_chem, :, 1) : nothing
-    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1, x_chem = x1n)
-    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1, x_chem = x1o)
+    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1n, x_chem = x1n)
+    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1o, x_chem = x1o)
     p1 = θ * p1n + (1.0 - θ) * p1o
 
     q1 = 0.0
@@ -124,7 +125,8 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
     if du1 < 0.0
         d1 = θ * st_new.rho[1] + (1.0 - θ) * st_old.rho[1]
         T1 = θ * st_new.T[1] + (1.0 - θ) * st_old.T[1]
-        _, _, cs1 = eval_eos(d1, T1, cfg; Y_nuc = Y1, x_chem = x1n)
+        Y1θ = has_nuc ? [θ * st_new.Y_nuc[i, 1] + (1.0 - θ) * st_old.Y_nuc[i, 1] for i in 1:NNUC_NS] : nothing
+        _, _, cs1 = eval_eos(d1, T1, cfg; Y_nuc = Y1θ, x_chem = x1n)
         q1 = d1 * (cfg.hydro.av_coeff * du1^2 + cfg.hydro.av_linear * cs1 * (-du1))
     end
 
@@ -148,16 +150,22 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
         end
     end
 
-    # Integrated volumetric nuclear heating minus neutrino cooling
+    # Integrated volumetric nuclear heating minus neutrino cooling (matching theta-centered Y_nuc in residual!)
     src_net = 0.0
     if (cfg.microphysics.include_nucnet && has_nuc) || cfg.microphysics.include_neutrinos
+        Yθk = has_nuc ? Vector{Float64}(undef, NNUC_NS) : Float64[]
         for k in 1:nz
             dVn = zone_volume(st_new.r[k], st_new.r[k + 1], sph)
             dVo = zone_volume(st_old.r[k], st_old.r[k + 1], sph)
             dmθ = θ * (st_new.rho[k] * dVn) + (1.0 - θ) * (st_old.rho[k] * dVo)
             dθk = θ * st_new.rho[k] + (1.0 - θ) * st_old.rho[k]
             Tθk = θ * st_new.T[k]   + (1.0 - θ) * st_old.T[k]
-            Yk  = has_nuc ? view(st_old.Y_nuc, :, k) : nothing
+            if has_nuc
+                @inbounds for i in 1:NNUC_NS
+                    Yθk[i] = θ * st_new.Y_nuc[i, k] + (1.0 - θ) * st_old.Y_nuc[i, k]
+                end
+            end
+            Yk = has_nuc ? Yθk : nothing
             if cfg.microphysics.include_nucnet && has_nuc
                 src_net += dt * eps_nuc(dθk, Tθk, Yk) * dmθ
             end

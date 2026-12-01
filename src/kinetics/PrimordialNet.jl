@@ -1,24 +1,37 @@
 """
 First-class coupled non-LTE primordial chemical network (`H⁺, H₂, He⁺, He²⁺` + optional
-`D⁺, HD`) with exact `FreeEnergyEOS` detailed balance and algebraic steady-state elimination
-of ultra-fast trace intermediates (`H⁻, H₂⁺, Li⁺`) for Titan.jl v2.
+`D⁺, HD`) with validated Titan v1 literature rates, exact `FreeEnergyEOS` detailed balance,
+and algebraic steady-state elimination of fast trace intermediates (`H⁻, H₂⁺, Li⁺`).
 
-Design invariants (Decisions 6, 8, 9, Hard CI Gate 4):
-- Coupled Newton species vector `x_chem` per zone (`ns = 4` or `ns = 6`):
-    1: `x_Hp   = n_Hp / nH_tot`
-    2: `x_H2   = 2 n_H2 / nH_tot`   (H-nuclei fraction in H₂, so `x_H = 1 - x_Hp - x_H2`)
-    3: `x_Hep  = n_Hep / nHe_tot`
-    4: `x_Hepp = n_Hepp / nHe_tot`  (`x_He = 1 - x_Hep - x_Hepp`)
-    5: `x_Dp   = n_Dp / nD_tot`     (if `include_deuterium == true`)
-    6: `x_HD   = n_HD / nD_tot`     (`x_D = 1 - x_Dp - x_HD`, primordial `D/H = 2.527e-5`)
-- Exact `FreeEnergyEOS` detailed balance: uses the EXACT SAME `HI_DATA`, `HEI_DATA`, `HEII_DATA`,
-  `H2_BOUND_LEVELS`, masses, potentials, and `delta_mu_ex_7` (non-nested `SDual{7}`) as
-  `FreeEnergyEOS.equilibrate`, so `dx/dt = 0` at Planckian `E_g = a_rad T⁴ b_g(T)` reproduces
-  `FreeEnergyEOS.eos_lte` to machine precision (ZERO EOS jump in the non-LTE → LTE limit!).
-- Algebraic steady-state elimination for `H⁻, H₂⁺, Li⁺` with exact LTE detailed balance and
-  direct ForwardDiff pass-through (zero extra Newton unknowns!).
-- Photon-conserving 6-group photo-rates & Milne radiative recombination (works identically for
-  `ng = 1` grey and `ng = 6` default Pop III `IR | opt | LW | H I | He I | He II`).
+Audited physical sources and validity ranges:
+- Collisional ionization `H I, He I, He II, Li I`: Voronov (1997, ADNDT 65, 1, `10³–10⁸ K`,
+  verified against Verner `cfit.dat` & Cloudy `coll_ion.dat`) with exact analytical `exp(±χ/kT)`
+  cancellation for 3-body recombination (plus exported AAZN97 k1 / Janev et al. 1987).
+- Radiative recombination (excited states, Case B): Hui & Gnedin (1997, MNRAS 292, 27) /
+  Ferland et al. (1992) (`1–10⁹ K` for H⁺ & He²⁺; `100–10⁹ K` for He⁺ `1.26e-14 λ^0.75`);
+  ground-state `α_1` computed by exact Milne relation from the same composite quadrature
+  cross sections as `Γ_1` (Stobbe/Verner) with zero double subtraction.
+- H⁻ channel:
+  - `H + e⁻ → H⁻ + γ`: Abel et al. (1997, New Astron. 2, 181, k7; Wishart 1979, `10–10⁵ K`).
+  - `H⁻ + γ → H + e⁻`: John (1988, A&A 193, 189) exact Milne pair.
+  - `H⁻ + H → H₂ + e⁻`: Kreckel et al. (2010, Science 329, 69, `1–10⁵ K`).
+  - `H⁻ + H⁺ → 2 H`: Croft, Dickinson & Gadea (1999) / GA08 k5 (`10–10⁵ K`).
+  - `H⁻ + e⁻ → H + 2 e⁻`: Abel et al. (1997, k14; Janev et al. 1987, `10³–10⁸ K`).
+  - `H⁻ + H⁺ → H₂⁺ + e⁻`: Poulaert et al. (1978) / GA08 k16 (`10–10⁵ K`).
+- H₂⁺ channel:
+  - `H + H⁺ → H₂⁺ + γ`: Stancil, Babb & Dalgarno (1993) / GA08 k3 (`1–32000 K`).
+  - `H₂⁺ + H → H₂ + H⁺`: Karpas et al. (1979) / AAZN97 k10 (`6.4e-10`).
+  - `H₂⁺ + e⁻ → 2 H`: Schneider et al. (1994) / AAZN97 k18 (`10–10⁵ K`).
+- Three-body H₂ formation ⇌ collisional dissociation (zero double counting, exact DB):
+  - `3 H → H₂ + H`: Palla, Salpeter & Stahler (1983, ApJ 271, 632, k4 = `5.5e-29 / T`).
+  - `2 H + H₂ → 2 H₂`: PSS83 k6 = `k4 / 8`.
+  - `2 H + He → H₂ + He`: Walkauskas & Kaufman (1975) / GA08 k32 (`6.9e-32 T^-0.4`).
+  - `H₂ + e⁻ → 2 H + e⁻`: Trevisan & Tennyson (2002a) / GA08 k8.
+- Lyman–Werner H₂ photodissociation: Wolcott-Green, Haiman & Bryan (2011, MNRAS 418, 838)
+  self-shielding + exact log-space DB reverse.
+- Deuterium / HD network & cooling: Savin (2002) `k50–k51`, Gerlich (1982) / Galli & Palla
+  (2002) `k52–k53`, Clark et al. (2011) `k54–k55`, Kreckel et al. (2010) `k56`, Coppola et al.
+  (2011) `hd_lte` (`10–30000 K`), Wrathmall, Gusdorf & Flower (2007) `hd_low` (`10–6000 K`).
 """
 module PrimordialNet
 
@@ -28,13 +41,15 @@ using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, M_E, M_P, M_H, M_D
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar,
                        lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, equilibrate
-using ..MultigroupRad: planck_group_fracs!
+using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
 using ..H2Levels: h2_kdiss_analytic
 
 # Primordial cosmic abundances (Cooke et al. 2018; BBN)
-const D_OVER_H  = 2.527e-5
-const LI_OVER_H = 4.6e-10
+const D_OVER_H    = 2.527e-5
+const LI_OVER_H   = 4.6e-10
+const CHI_LI_ERG  = 5.39171476 * EV_ERG
+const _KEV_AAZN   = 11605.0
 
 # Species indices inside x_chem[1..ns, k]
 const I_HP   = 1
@@ -45,8 +60,47 @@ const I_DP   = 5
 const I_HD   = 6
 
 # ==============================================================================
-# 1. Exact FreeEnergyEOS Equilibrium Constants (K_H2, K_H, K_He1, K_He2, K_Hm, K_H2p)
+# 1. Exact Partition Functions & FreeEnergyEOS Equilibrium Constants
 # ==============================================================================
+"""
+H₂⁺ internal partition function (rotation `B = 29.9 cm⁻¹ → θ_r = 43 K`, ortho:para 3:1,
+vibration `θ_v = 3305 K`, unpaired electron spin 2; ported from v1 `ChemNet.jl:139`).
+"""
+function Zint_H2p(T)
+    Zr = zero(T)
+    for J in 0:60
+        ex = -Float64(J * (J + 1)) * 43.0 / T
+        pval(ex) > -700.0 && (Zr += (iseven(J) ? 1.0 : 3.0) * (2 * J + 1) * exp(ex))
+    end
+    xv = 3305.0 / T
+    Zv = pval(xv) < 700.0 ? one(T) / (-expm1(-xv)) : one(T)
+    return 2.0 * Zr * Zv
+end
+
+# Li I electronic levels (ground 2s g=2 + quantum-defect hydrogenic n ≤ 10; v1 ChemNet.jl:127–135)
+const _LI_LEVELS = let
+    lv = Tuple{Float64,Float64}[(0.0, 2.0)]
+    δ  = (0.40, 0.05, 0.0, 0.0)
+    Ry = 13.605693 * EV_ERG
+    for n in 2:10, l in 0:min(n - 1, 3)
+        (n == 2 && l == 0) && continue
+        ns = n - δ[l + 1]
+        push!(lv, (CHI_LI_ERG - Ry / (ns * ns), 2.0 * (2 * l + 1)))
+    end
+    lv
+end
+
+"""Li I electronic partition function `Z_Li(T)` (`Z_Li(0) = 2`; v1 `ChemNet.jl:135`)."""
+function Z_Li_el(T)
+    kT = K_BOLTZ * T
+    z  = zero(T)
+    @inbounds for (E, g) in _LI_LEVELS
+        ex = -E / kT
+        pval(ex) > -700.0 && (z += g * exp(ex))
+    end
+    return z
+end
+
 """
     equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; ...) -> NamedTuple
 
@@ -55,20 +109,21 @@ Exact equilibrium constants matching `FreeEnergyEOS.equilibrate` (`f_total`) to 
 - `lnK_H   = ln(n_Hp * ne / n_H)_eq`
 - `lnK_He1 = ln(n_Hep * ne / n_He)_eq`
 - `lnK_He2 = ln(n_Hepp * ne / n_Hep)_eq`
-- `lnK_Hm  = ln(n_H * ne / n_Hm)_eq`
-- `lnK_H2p = ln(n_H * n_Hp / n_H2p)_eq`
+- `lnK_Hm  = ln(n_H * ne / n_Hm)_eq`     (`g_H g_e / g_Hm = Z_H * 2 / 2 = Z_H`, `Z_H(0) = 4`)
+- `lnK_H2p = ln(n_H * n_Hp / n_H2p)_eq`  (`g_H g_Hp / g_H2p = 2 Z_H / Zint_H2p`)
+- `lnK_Li  = ln(n_Lip * ne / n_Li)_eq`   (`g_Lip g_e / g_Li = 2 / Z_Li_el`, `→ 1` at low T)
 100% nested-ForwardDiff safe (uses non-`Real` `SDual{7}` inside `delta_mu_ex_7`).
 """
 function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
                                pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                                par::HSPar = DEFAULT_HSPAR)
-    kT   = K_BOLTZ * T
-    lH   = _lam3(M_H, T)
-    lH2  = _lam3(2.0 * M_H, T)
-    lp   = _lam3(M_P, T)
-    le   = _lam3(M_E, T)
-    lHe  = _lam3(M_HE, T)
-    lHep = _lam3(M_HE - M_E, T)
+    kT    = K_BOLTZ * T
+    lH    = _lam3(M_H, T)
+    lH2   = _lam3(2.0 * M_H, T)
+    lp    = _lam3(M_P, T)
+    le    = _lam3(M_E, T)
+    lHe   = _lam3(M_HE, T)
+    lHep  = _lam3(M_HE - M_E, T)
     lHepp = _lam3(M_HE - 2.0 * M_E, T)
 
     z0 = zero(T)
@@ -90,19 +145,25 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     lnK_He1 = lnK_He1_noexp - CHI_HE1_ERG / kT
     lnK_He2 = lnK_He2_noexp - CHI_HE2_ERG / kT
 
-    # Trace intermediates H⁻ (g_Hm = 1, g_H = 4, g_e = 2) and H₂⁺ (g_H2p = 2 * Z_rot)
-    lnK_Hm  = log(2.0 / le) + lnZH_id - CHI_HM_ERG / kT - dμ_H - dμ_e
-    lnZ_H2p = log(max(T / 42.7, one(T)))
-    lnK_H2p = log(lH2 / (lH * lp)) + lnZH_id - lnZ_H2p - D0_H2P_ERG / kT - dμ_H - dμ_Hp
+    # Corrected trace statistical weights (matching FreeEnergyEOS HI_DATA g_1 = 4 incl. nuclear spin):
+    # H⁻: g_Hm = 2 (proton spin 2 × ¹S₀), g_e = 2 => g_H g_e / g_Hm = Z_H
+    lnK_Hm_noexp  = -log(le) + lnZH_id - dμ_H - dμ_e
+    lnK_Hm        = lnK_Hm_noexp - CHI_HM_ERG / kT
+    # H₂⁺: g_Hp = 2, g_H = Z_H, g_H2p = Zint_H2p (spin + rot + vib)
+    lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) - dμ_H - dμ_Hp
+    lnK_H2p       = lnK_H2p_noexp - D0_H2P_ERG / kT
+    # Li: g_Lip = 1, g_e = 2, g_Li = Z_Li_el (2 at low T => ratio 1)
+    lnK_Li_noexp  = log(2.0 / (le * Z_Li_el(T))) - dμ_e
+    lnK_Li        = lnK_Li_noexp - CHI_LI_ERG / kT
 
-    return (; lnK_H2, lnK_H, lnK_He1, lnK_He2, lnK_Hm, lnK_H2p,
-              lnK_H2_noexp, lnK_H_noexp, lnK_He1_noexp, lnK_He2_noexp, dμ)
+    return (; lnK_H2, lnK_H, lnK_He1, lnK_He2, lnK_Hm, lnK_H2p, lnK_Li,
+              lnK_H2_noexp, lnK_H_noexp, lnK_He1_noexp, lnK_He2_noexp,
+              lnK_Hm_noexp, lnK_H2p_noexp, lnK_Li_noexp, dμ)
 end
 
 # ==============================================================================
-# 2. Shared Group-Averaged Photoionization Cross Sections (Exact Milne Pairs!)
+# 2. Composite Per-Group Photoionization Quadrature (Zero Grey/Edge Aliasing!)
 # ==============================================================================
-# 8-point Gauss-Legendre nodes & weights on [0, 1]
 const _GL8_X = (
     0.019855071751231884, 0.10166676129318663, 0.23723379504183551, 0.40828267875217510,
     0.59171732124782490,  0.76276620495816449, 0.89833323870681337, 0.98014492824876812,
@@ -112,76 +173,108 @@ const _GL8_W = (
     0.18134189168918099,  0.15685332293894364, 0.11119051722668724, 0.05061426814518813,
 )
 
+# Physical threshold breakpoints [eV] used to split composite GL sub-intervals inside any group
+const _PHOTO_SPLITS_EV = (
+    0.05, 0.755099, 1.511, 3.3996, 10.204, 11.2, 13.5984345, 24.587388, 54.417763, 200.0, 1000.0
+)
+
 """
-Precomputed frequency-grid quadrature data for an arbitrary `ng`-group energy partition
-`edges_ev`. Computed purely from `edges_ev` (immutable, zero mutable global state!).
+Precomputed composite Gauss-Legendre frequency quadrature per group for an arbitrary
+`ng`-group partition `edges_ev` (immutable, zero mutable global state).
+Splitting each group at physical photoionization thresholds eliminates grey/wide-group aliasing.
 """
 struct GroupPhotoTable
     ng::Int
     edges_ev::Vector{Float64}
-    ν_nodes::Matrix{Float64}     # 8 × ng [Hz]
-    w_dν::Matrix{Float64}        # 8 × ng [Hz] (quadrature weight * dν)
-    σ_hm::Matrix{Float64}        # 8 × ng [cm²]
-    σ_h1::Matrix{Float64}        # 8 × ng [cm²]
-    σ_he1::Matrix{Float64}       # 8 × ng [cm²]
-    σ_he2::Matrix{Float64}       # 8 × ng [cm²]
-    E_mid_erg::Vector{Float64}   # ng [erg] characteristic photon energy per group
-    g_ir::Int                    # index of IR group (0.0 .. 0.755 eV, or 1 if grey)
-    g_opt::Int                   # index of optical group (~1..11 eV, or 1 if grey)
-    g_lw::Int                    # index of LW group (~11.2..13.6 eV, 0 if none)
+    lo_ev::Vector{Float64}         # ng [eV] lower group edge (0.0 for g = 1)
+    hi_ev::Vector{Float64}         # ng [eV] upper group edge (Inf for g = ng)
+    g_start::Vector{Int}           # ng+1 CSR offsets into flat node arrays
+    ν_nodes::Vector{Float64}       # [Hz]
+    w_dν::Vector{Float64}          # [Hz]
+    σ_hm::Vector{Float64}          # [cm²]
+    σ_h1::Vector{Float64}          # [cm²]
+    σ_he1::Vector{Float64}         # [cm²]
+    σ_he2::Vector{Float64}         # [cm²]
+    E_mid_erg::Vector{Float64}     # ng [erg]
+    g_ir::Int
+    g_opt::Int
+    g_lw::Int
+    g_hi::Int                      # group containing H I Lyman continuum (13.6–24.6 eV)
+    g_he1::Int                     # group containing He I continuum (24.6–54.4 eV)
+    g_he2::Int                     # group containing He II continuum (> 54.4 eV)
 end
 
 function build_photo_table(ng::Int, edges_ev::Vector{Float64})
-    ν_nodes = Matrix{Float64}(undef, 8, ng)
-    w_dν    = Matrix{Float64}(undef, 8, ng)
-    σ_hm    = Matrix{Float64}(undef, 8, ng)
-    σ_h1    = Matrix{Float64}(undef, 8, ng)
-    σ_he1   = Matrix{Float64}(undef, 8, ng)
-    σ_he2   = Matrix{Float64}(undef, 8, ng)
-    E_mid   = Vector{Float64}(undef, ng)
+    lo_ev   = Vector{Float64}(undef, ng)
+    hi_ev   = Vector{Float64}(undef, ng)
+    g_start = Vector{Int}(undef, ng + 1)
+    ν_nodes = Float64[]; w_dν = Float64[]
+    σ_hm = Float64[]; σ_h1 = Float64[]; σ_he1 = Float64[]; σ_he2 = Float64[]
+    E_mid = Vector{Float64}(undef, ng)
 
-    E_min_ev = 1.0e-3   # 0.001 eV ≈ 11.6 K
-    E_max_ev = 5.0e3    # 5 keV (above this, HighTOpacity handles thermal plasma)
+    E_min_ev = 1.0e-3
+    E_max_ev = 5.0e3
 
     for g in 1:ng
+        g_start[g] = length(ν_nodes) + 1
+        elo_true = g == 1  ? 0.0 : edges_ev[g - 1]
+        ehi_true = g == ng ? Inf : edges_ev[g]
+        lo_ev[g] = elo_true
+        hi_ev[g] = ehi_true
         elo = g == 1  ? E_min_ev : edges_ev[g - 1]
         ehi = g == ng ? max(E_max_ev, 5.0 * elo) : edges_ev[g]
-        ln_lo = log(elo)
-        ln_hi = log(ehi)
-        dln   = ln_hi - ln_lo
         E_mid[g] = sqrt(elo * ehi) * EV_ERG
-        for q in 1:8
-            E_ev = exp(ln_lo + _GL8_X[q] * dln)
-            ν    = (E_ev * EV_ERG) / H_PLANCK
-            ν_nodes[q, g] = ν
-            w_dν[q, g]    = _GL8_W[q] * dln * ν
-            σ_hm[q, g]    = sigma_hm_bf(ν)
-            σ_h1[q, g]    = sigma_hyd_bf(1, 1, ν)
-            σ_he1[q, g]   = sigma_he1_bf(ν)
-            σ_he2[q, g]   = sigma_hyd_bf(2, 1, ν)
+
+        # Collect strictly interior physical breakpoints inside (elo, ehi)
+        pts = Float64[elo]
+        for sp in _PHOTO_SPLITS_EV
+            if sp > elo * (1.0 + 1e-9) && sp < ehi * (1.0 - 1e-9)
+                push!(pts, sp)
+            end
+        end
+        push!(pts, ehi)
+
+        for isub in 1:(length(pts) - 1)
+            ln_lo = log(pts[isub])
+            ln_hi = log(pts[isub + 1])
+            dln   = ln_hi - ln_lo
+            for q in 1:8
+                E_ev = exp(ln_lo + _GL8_X[q] * dln)
+                ν    = (E_ev * EV_ERG) / H_PLANCK
+                push!(ν_nodes, ν)
+                push!(w_dν,    _GL8_W[q] * dln * ν)
+                push!(σ_hm,    sigma_hm_bf(ν))
+                push!(σ_h1,    sigma_hyd_bf(1, 1, ν))
+                push!(σ_he1,   sigma_he1_bf(ν))
+                push!(σ_he2,   sigma_hyd_bf(2, 1, ν))
+            end
         end
     end
+    g_start[ng + 1] = length(ν_nodes) + 1
 
-    # Identify IR, optical, and LW groups cleanly for any ng
+    # Identify characteristic groups cleanly for any ng
+    _find_g(E_target) = ng == 1 ? 1 : clamp(searchsortedlast(edges_ev, E_target) + 1, 1, ng)
     g_ir  = 1
-    g_opt = ng == 1 ? 1 : clamp(searchsortedlast(edges_ev, 2.0) + 1, 1, ng)
+    g_opt = _find_g(2.0)
+    g_hi  = _find_g(15.0)
+    g_he1 = _find_g(30.0)
+    g_he2 = _find_g(60.0)
     g_lw  = 0
     if ng >= 3
         for g in 1:ng
-            elo = g == 1  ? 0.0 : edges_ev[g - 1]
-            ehi = g == ng ? Inf : edges_ev[g]
-            if elo <= 12.4 && ehi >= 12.4
+            if lo_ev[g] <= 12.4 && hi_ev[g] >= 12.4
                 g_lw = g
                 break
             end
         end
     end
-    return GroupPhotoTable(ng, copy(edges_ev), ν_nodes, w_dν, σ_hm, σ_h1, σ_he1, σ_he2,
-                           E_mid, g_ir, g_opt, g_lw)
+    return GroupPhotoTable(ng, copy(edges_ev), lo_ev, hi_ev, g_start,
+                           ν_nodes, w_dν, σ_hm, σ_h1, σ_he1, σ_he2,
+                           E_mid, g_ir, g_opt, g_lw, g_hi, g_he1, g_he2)
 end
 
-const _DEFAULT_MG6_VEC = collect(DEFAULT_MG6_EDGES_EV)
-const DEFAULT_PHOTO_MG6 = build_photo_table(6, _DEFAULT_MG6_VEC)
+const _DEFAULT_MG6_VEC   = collect(DEFAULT_MG6_EDGES_EV)
+const DEFAULT_PHOTO_MG6  = build_photo_table(6, _DEFAULT_MG6_VEC)
 const DEFAULT_PHOTO_GREY = build_photo_table(1, Float64[])
 
 @inline function get_photo_table(ng::Int, edges_ev::Vector{Float64})
@@ -209,33 +302,61 @@ end
 end
 
 """
-Compute exact group-averaged `(⟨σ / hν⟩_g)` [cm² erg⁻¹] for H⁻, H I, He I, He II at
-temperature `T_s` inside group `g` using `exp(+hν_1 / kT_s)` shifted weights so it is
-strictly positive and `C∞` smooth at ALL temperatures `T_s > 0` with zero fallback branches!
+Group-averaged `(⟨σ / hν⟩_g)` [cm² erg⁻¹] for H⁻, H I, He I, He II at temperature `T_s`
+inside group `g` using `exp(+hν_ref / kT_s)` shifted weights (zero underflow at all `T_s > 0`).
 """
 function group_sigma_over_hnu(pt::GroupPhotoTable, g::Int, T_s)
     S = promote_type(typeof(T_s), Float64)
     den = zero(S)
     n_hm = zero(S); n_h1 = zero(S); n_he1 = zero(S); n_he2 = zero(S)
-    ν_ref = pt.ν_nodes[1, g]
-    @inbounds for q in 1:8
-        ν  = pt.ν_nodes[q, g]
-        dw = pt.w_dν[q, g]
+    i1 = pt.g_start[g]
+    i2 = pt.g_start[g + 1] - 1
+    ν_ref = pt.ν_nodes[i1]
+    @inbounds for q in i1:i2
+        ν  = pt.ν_nodes[q]
+        dw = pt.w_dν[q]
         ih = 1.0 / (H_PLANCK * ν)
         w  = _planck_norm_w_shifted(ν, ν_ref, T_s) * dw
         den   += w
-        n_hm  += w * pt.σ_hm[q, g]  * ih
-        n_h1  += w * pt.σ_h1[q, g]  * ih
-        n_he1 += w * pt.σ_he1[q, g] * ih
-        n_he2 += w * pt.σ_he2[q, g] * ih
+        n_hm  += w * pt.σ_hm[q]  * ih
+        n_h1  += w * pt.σ_h1[q]  * ih
+        n_he1 += w * pt.σ_he1[q] * ih
+        n_he2 += w * pt.σ_he2[q] * ih
     end
     id = one(S) / den
     return (n_hm * id, n_h1 * id, n_he1 * id, n_he2 * id)
 end
 
 """
+Exact Milne ground-state radiative recombination coefficient `α_1(T)` [cm³ s⁻¹] computed
+directly from the same composite quadrature cross sections as `Γ_1` with analytical
+cancellation of `exp(±χ/kT)`:
+`α_1 = exp(-lnK_noexp) * (8π / c²) ∫_{ν_th}^∞ ν² σ(ν) exp(-(hν - χ)/kT) / (1 - exp(-hν/kT)) dν`.
+Never overflows or underflows at ANY `T > 0`, and in LTE satisfies `α_1 * K_eq === Γ_1,eq`!
+"""
+function _milne_alpha_from_table(pt::GroupPhotoTable, T, σ_vec::Vector{Float64},
+                                 χ_erg::Float64, lnK_noexp)
+    S   = promote_type(typeof(T), typeof(lnK_noexp), Float64)
+    kT  = K_BOLTZ * T
+    acc = zero(S)
+    c2  = 8.0 * π / (C_LIGHT * C_LIGHT)
+    @inbounds for q in eachindex(pt.ν_nodes)
+        σ = σ_vec[q]
+        σ > 0.0 || continue
+        ν = pt.ν_nodes[q]
+        hν = H_PLANCK * ν
+        du = (hν - χ_erg) / kT
+        pval(du) > 700.0 && continue
+        u  = hν / kT
+        inv_om = pval(u) > 35.0 ? one(S) : one(S) / (-expm1(-u))
+        acc += (c2 * ν * ν * σ * pt.w_dν[q]) * exp(-du) * inv_om
+    end
+    return acc * exp(-lnK_noexp)
+end
+
+"""
 Smooth, `C∞`, AD-safe multigroup spectral color temperature `T_spec` [K] derived from
-`E_g` itself, reducing **identically** to `T_gas` when `E_g ∝ b_g(T_gas)` (LTE)!
+`E_g` itself, reducing **identically** to `T_gas` when `E_g ∝ b_g(T_gas)` (LTE).
 """
 function radiation_spectral_T(T_gas, E_g::AbstractVector, b_g::AbstractVector, pt::GroupPhotoTable)
     ng = pt.ng
@@ -248,10 +369,9 @@ function radiation_spectral_T(T_gas, E_g::AbstractVector, b_g::AbstractVector, p
         E_tot += Eg
         E_num += Eg * pt.E_mid_erg[g]
     end
-    if pval(E_tot) <= 1e-180
+    if pval(E_tot) <= 0.0
         return convert(S, T_gas)
     end
-    # Deviation from local Planck spectrum b_g(T_gas): vanishes identically at LTE!
     δP = zero(S)
     inv_Et = one(S) / E_tot
     @inbounds for g in 1:ng
@@ -259,141 +379,276 @@ function radiation_spectral_T(T_gas, E_g::AbstractVector, b_g::AbstractVector, p
         δP += d * d
     end
     w_col = δP / (δP + 1.0e-3)
-    # Blackbody mean photon energy ⟨hν⟩ ≈ 3.832 k_B T_color
     T_col_raw = (E_num * inv_Et) / (3.832 * K_BOLTZ)
-    # Smooth clamp to [30 K, 3e5 K]
-    T_lo = 0.5 * (T_col_raw + 30.0 + sqrt((T_col_raw - 30.0)^2 + 100.0))
-    T_col = 0.5 * (T_lo + 3.0e5 - sqrt((T_lo - 3.0e5)^2 + 1.0e8))
+    T_col = clamp(T_col_raw, 30.0, 3.0e5)
     return (1.0 - w_col) * T_gas + w_col * T_col
 end
 
 # ==============================================================================
-# 3. Collisional Rate Coefficients (Smooth C∞, AD-Safe, Literature Calibrated)
+# 3. Validated Titan v1 Literature Rate Coefficients (With Citations & Ranges)
 # ==============================================================================
-"""Janev et al. (1987) / Hui & Gnedin (1997) collisional ionization rate `e⁻ + A → A⁺ + 2 e⁻` [cm³ s⁻¹]."""
-@inline function k_coll_ion_H(T)
-    Tc = 0.5 * (T + 100.0 + sqrt((T - 100.0)^2 + 400.0))
-    x  = CHI_H_ERG / (K_BOLTZ * Tc)
-    pval(x) > 700.0 && return zero(T)
-    T5 = Tc * 1.0e-5
-    return 5.85e-11 * sqrt(Tc) / (1.0 + sqrt(T5)) * exp(-x)
+@inline function _lnpoly(lT, c::Tuple)
+    s = zero(lT)
+    for (i, a) in enumerate(c)
+        s += a * lT^(i - 1)
+    end
+    return s
 end
 
-@inline function k_coll_ion_He1(T)
-    Tc = 0.5 * (T + 100.0 + sqrt((T - 100.0)^2 + 400.0))
-    x  = CHI_HE1_ERG / (K_BOLTZ * Tc)
-    pval(x) > 700.0 && return zero(T)
-    T5 = Tc * 1.0e-5
-    return 2.38e-11 * sqrt(Tc) / (1.0 + sqrt(T5)) * exp(-x)
+"""
+    voronov_pref(T, χ_erg, P, A, X, K)
+
+Pre-exponential factor `A (1 + P √U) U^K / (X + U)` [cm³ s⁻¹] of Voronov (1997, ADNDT 65, 1)
+electron-impact collisional ionization (`k = pref * exp(-U)`, `U = χ / (k_B T)`).
+Factored out so 3-body recombination `k_3r = pref * exp(-lnK_noexp)` cancels `exp(±χ/kT)`
+analytically to machine precision at all `T > 0`.
+- Validity range: `10³ K ≤ T ≤ 10⁸ K`.
+"""
+@inline function voronov_pref(T, χ_erg::Float64, P::Float64, A::Float64, X::Float64, K::Float64)
+    U = χ_erg / (K_BOLTZ * T)
+    return A * (1.0 + P * sqrt(U)) * (U^K) / (X + U)
 end
 
-@inline function k_coll_ion_He2(T)
-    Tc = 0.5 * (T + 100.0 + sqrt((T - 100.0)^2 + 400.0))
-    x  = CHI_HE2_ERG / (K_BOLTZ * Tc)
-    pval(x) > 700.0 && return zero(T)
-    T5 = Tc * 1.0e-5
-    return 5.68e-12 * sqrt(Tc) / (1.0 + sqrt(T5)) * exp(-x)
+@inline function _voronov_full(T, χ_erg::Float64, P::Float64, A::Float64, X::Float64, K::Float64)
+    U = χ_erg / (K_BOLTZ * T)
+    pval(U) > 700.0 && return zero(T)
+    return voronov_pref(T, χ_erg, P, A, X, K) * exp(-U)
 end
 
-"""Hui & Gnedin (1997) Case-B radiative recombination rates `α_B(T)` [cm³ s⁻¹] for H⁺, He⁺, He²⁺."""
+"""H + e⁻ → H⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
+@inline k_coll_ion_H(T)   = _voronov_full(T, CHI_H_ERG,   0.0, 2.91e-8, 0.232, 0.39)
+"""He + e⁻ → He⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
+@inline k_coll_ion_He1(T) = _voronov_full(T, CHI_HE1_ERG, 0.0, 1.75e-8, 0.180, 0.35)
+"""He⁺ + e⁻ → He²⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
+@inline k_coll_ion_He2(T) = _voronov_full(T, CHI_HE2_ERG, 1.0, 2.05e-9, 0.265, 0.25)
+"""Li + e⁻ → Li⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
+@inline k_coll_ion_Li(T)  = _voronov_full(T, CHI_LI_ERG,  0.0, 1.39e-7, 0.438, 0.41)
+
+const _AAZN_K1_C = (-32.71396786, 13.536556, -5.73932875, 1.56315498, -0.2877056,
+                     3.48255977e-2, -2.63197617e-3, 1.11954395e-4, -2.03914985e-6)
+"""
+H + e⁻ → H⁺ + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, k1; Janev et al. 1987).
+- Validity range: `10³ K ≤ T ≤ 10⁸ K` (`0` below `1000 K`).
+"""
+@inline function k1_aazn(T)
+    pval(T) < 1000.0 && return zero(T)
+    return exp(_lnpoly(log(T / _KEV_AAZN), _AAZN_K1_C))
+end
+
+const _AAZN_K14_C = (-18.01849334, 2.3608522, -0.28274430, 1.62331664e-2, -3.36501203e-2,
+                      1.17832978e-2, -1.65619470e-3, 1.06827520e-4, -2.63128581e-6)
+"""
+H⁻ + e⁻ → H + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, k14; Janev et al. 1987).
+- Validity range: `500 K ≤ T ≤ 10⁸ K`.
+"""
+@inline function k_hm_edetach(T)
+    pval(T) < 500.0 && return zero(T)
+    Tc = min(T, 1.0e8)
+    return exp(_lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C))
+end
+
+"""
+Case-B radiative recombination `H⁺ + e⁻ → H(n ≥ 2) + γ` [cm³ s⁻¹]
+(Hui & Gnedin 1997, MNRAS 292, 27; Ferland et al. 1992).
+- Validity range: `1 K ≤ T ≤ 10⁹ K`.
+"""
 @inline function alpha_rad_H(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    λ  = 315614.0 / Tc
+    λ = 315614.0 / T
     return 2.753e-14 * (λ^1.5) / (1.0 + (λ / 2.74)^0.407)^2.242
 end
 
+"""
+Case-B radiative recombination `He⁺ + e⁻ → He(n ≥ 2) + γ` [cm³ s⁻¹]
+(Hui & Gnedin 1997, MNRAS 292, 27, Table 1; Hummer & Storey 1998).
+- Validity range: `100 K ≤ T ≤ 10⁹ K`.
+"""
 @inline function alpha_rad_He1(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    λ  = 570670.0 / Tc
-    return 1.26e-14 * (λ^0.75) / (1.0 + (λ / 2.0)^0.3)^1.5
+    λ = 570670.0 / T
+    return 1.26e-14 * (λ^0.75)
 end
 
+"""
+Case-B radiative recombination `He²⁺ + e⁻ → He⁺(n ≥ 2) + γ` [cm³ s⁻¹]
+(Hui & Gnedin 1997, MNRAS 292, 27; hydrogenic `Z = 2`).
+- Validity range: `1 K ≤ T ≤ 10⁹ K`.
+"""
 @inline function alpha_rad_He2(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    λ  = 1263030.0 / Tc
+    λ = 1263030.0 / T
     return 5.506e-14 * (λ^1.5) / (1.0 + (λ / 2.74)^0.407)^2.242
 end
 
-"""Radiative attachment `H + e⁻ → H⁻ + γ` [cm³ s⁻¹] (Abel et al. 1997 / Galli & Palla 1998)."""
+"""
+Radiative attachment `H + e⁻ → H⁻ + γ` [cm³ s⁻¹]
+(Abel et al. 1997, New Astron. 2, 181, k7; Wishart 1979).
+- Validity range: `1 K ≤ T ≤ 10⁶ K` (clamped above `10⁶ K` to prevent polynomial divergence).
+"""
 @inline function k_hm_attach(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    return 1.4e-18 * (Tc^0.928) * exp(-Tc / 16200.0)
+    Tc = clamp(T, 1.0, 1.0e6)
+    l  = log10(Tc)
+    if pval(Tc) <= 6000.0
+        return 1.429e-18 * (Tc^0.7620) * (Tc^(0.1523 * l)) * (Tc^(-3.274e-2 * l * l))
+    end
+    l2 = l * l; l4 = l2 * l2
+    return 3.802e-17 * (Tc^(0.1998 * l)) * exp10(4.0415e-5 * l4 * l2 - 5.447e-3 * l4)
 end
 
-"""Associative detachment `H⁻ + H → H₂ + e⁻` [cm³ s⁻¹] (Kreckel et al. 2010)."""
+"""
+Associative detachment `H⁻ + H → H₂ + e⁻` [cm³ s⁻¹]
+(Kreckel et al. 2010, Science 329, 69; exact v1 formula).
+- Validity range: `1 K ≤ T ≤ 10⁵ K`.
+"""
 @inline function k_hm_assoc(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    T3 = Tc * 1.0e-3
-    return 1.35e-9 * ((T3^0.0985) + 0.085 * (T3^0.55)) / (1.0 + 0.095 * (T3^0.65))
+    Tc = clamp(T, 1.0, 1.0e5)
+    return 1.35e-9 * (Tc^0.098493 + 0.32852 * Tc^0.5561 + 2.771e-7 * Tc^2.1826) /
+           (1.0 + 6.191e-3 * Tc^1.0461 + 8.9712e-11 * Tc^3.0424 + 3.2576e-14 * Tc^3.7741)
 end
 
-"""Mutual neutralization `H⁻ + H⁺ → 2 H` [cm³ s⁻¹] (Stenrup et al. 2009 / Croft et al. 1999)."""
+"""
+Mutual neutralization `H⁻ + H⁺ → 2 H` [cm³ s⁻¹]
+(Croft, Dickinson & Gadea 1999; Glover & Abel 2008 k5).
+- Validity range: `10 K ≤ T ≤ 10⁵ K`.
+"""
 @inline function k_hm_mutneut(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    return 2.4e-6 / sqrt(Tc) * (1.0 + Tc / 20000.0)
+    return 2.4e-6 / sqrt(T) * (1.0 + T / 20000.0)
 end
 
-"""Forrey (2013, ApJ 773, L25) 3-body H₂ formation `3 H → H₂ + H` [cm⁶ s⁻¹]."""
-@inline function k_3body_forrey(T)
-    Tc = 0.5 * (T + 50.0 + sqrt((T - 50.0)^2 + 100.0))
-    return 6.0e-32 * (Tc^(-0.25)) + 2.0e-31 * (Tc^(-0.5))
+"""
+Associative ionization `H⁻ + H⁺ → H₂⁺ + e⁻` [cm³ s⁻¹]
+(Poulaert et al. 1978; Glover & Abel 2008 k16).
+- Validity range: `10 K ≤ T ≤ 10⁵ K`.
+"""
+@inline function k_hm_hp_h2p(T)
+    return pval(T) <= 8000.0 ? (6.9e-9 * T^(-0.35)) : (9.6e-7 * T^(-0.90))
 end
 
-"""Radiative association `H + H⁺ → H₂⁺ + γ` [cm³ s⁻¹] (Stancil et al. 1993)."""
+"""
+Radiative association `H + H⁺ → H₂⁺ + γ` [cm³ s⁻¹]
+(Ramaker & Peek 1976; Stancil, Babb & Dalgarno 1993; Glover & Abel 2008 k3).
+- Validity range: `1 K ≤ T ≤ 32000 K`.
+"""
 @inline function k_h2p_radassoc(T)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    return 1.85e-23 * (Tc^1.8) / (1.0 + (Tc / 6700.0)^1.2)
+    l = log10(clamp(T, 1.0, 32000.0))
+    return exp10(-19.38 - 1.523 * l + 1.118 * l * l - 0.1269 * l * l * l)
+end
+
+"""
+Dissociative recombination `H₂⁺ + e⁻ → 2 H` [cm³ s⁻¹]
+(Schneider et al. 1994; Abel et al. 1997 k18; Glover & Abel 2008 k6).
+- Validity range: `10 K ≤ T ≤ 10⁵ K`.
+"""
+@inline function k_h2p_dr(T)
+    return pval(T) < 617.0 ? (1.0e-8 + zero(T)) : (1.32e-6 * T^(-0.76))
+end
+
+"""
+Three-body H₂ formation `3 H → H₂ + H` [cm⁶ s⁻¹]
+(Palla, Salpeter & Stahler 1983, ApJ 271, 632, k4; used in Titan v1 `ChemRates.modern`).
+- Validity range: `100 K ≤ T ≤ 10⁴ K` (`H₂` collider `k6 = k4 / 8`).
+"""
+@inline k4_pss(T) = 5.5e-29 / T
+
+"""
+Three-body H₂ formation with He `2 H + He → H₂ + He` [cm⁶ s⁻¹]
+(Walkauskas & Kaufman 1975; Glover & Abel 2008 Table A1 k32).
+- Validity range: `100 K ≤ T ≤ 10⁴ K`.
+"""
+@inline k32_ga08(T) = 6.9e-32 * T^(-0.4)
+
+# Validated v1 Deuterium / HD chemistry & cooling rates (PopIIIMaterial.jl:2054–2068)
+"""`H⁺ + D → H + D⁺` [cm³ s⁻¹] (Savin 2002, ApJ 566, 599; `10–2×10⁵ K`)."""
+@inline hd_k50(T) = pval(T) <= 2.0e5 ? max(zero(T), 2.0e-10 * T^0.402 * exp(-37.1 / T) - 3.31e-17 * T^1.48) :
+                                       2.5e-8 * (T / 2.0e5)^0.402
+"""`H + D⁺ → H⁺ + D` [cm³ s⁻¹] (Savin 2002, ApJ 566, 599; `10–2×10⁵ K`)."""
+@inline hd_k51(T) = 2.06e-10 * T^0.396 * exp(-33.0 / T) + 2.03e-9 * T^(-0.332)
+"""`H₂ + D⁺ → HD + H⁺` [cm³ s⁻¹] (Gerlich 1982; Galli & Palla 2002; `10–10⁴ K`)."""
+@inline hd_k52(T) = pval(T) <= 1.0e4 ? (l = log10(T); max(zero(T), 1.0e-9 * (0.417 + 0.846 * l - 0.137 * l * l))) :
+                                       (1.609e-9 + zero(T))
+"""`HD + H⁺ → H₂ + D⁺` [cm³ s⁻¹] (Gerlich 1982; Galli & Palla 2002; `10–10⁴ K`)."""
+@inline hd_k53(T) = 1.1e-9 * exp(-488.0 / T)
+"""`H₂ + D → HD + H` [cm³ s⁻¹] (Mielke et al. 2003; Clark et al. 2011; `10–10⁴ K`)."""
+@inline function hd_k54(T)
+    if pval(T) <= 2000.0
+        l = log10(max(T, 10.0))
+        return exp10(-56.4737 + l * (5.88886 + l * (7.19692 + l * (2.25069 + l * (-2.16903 + l * 0.317887)))))
+    end
+    return 3.17e-10 * exp(-5207.0 / T)
+end
+"""`HD + H → H₂ + D` [cm³ s⁻¹] (Shavitt 1959; Clark et al. 2011; matched Arrhenius tail < 200 K)."""
+@inline function hd_k55(T)
+    if pval(T) <= 200.0
+        return exp(log(5.25e-11) - 4430.0 / 200.0 + 173900.0 / 4.0e4 -
+                   (4430.0 - 2.0 * 173900.0 / 200.0) * (1.0 / T - 1.0 / 200.0))
+    end
+    return 5.25e-11 * exp(-4430.0 / T + 173900.0 / (T * T))
+end
+"""`D + H⁻ → HD + e⁻` [cm³ s⁻¹] (Kreckel et al. 2010, Science 329, 69; `1–10⁵ K`)."""
+@inline hd_k56(T) = k_hm_assoc(T)
+
+"""HD LTE cooling per molecule [erg s⁻¹] (Coppola et al. 2011, MNRAS 415, 487; `10–30000 K`)."""
+@inline function hd_lte(T)
+    t = clamp(T, 10.0, 3.0e4)
+    l = log10(t)
+    return exp10(min(-55.5725 + l * (56.649 + l * (-37.9102 + l * (12.698 + l * (-2.02424 + l * 0.122393)))), 0.0))
+end
+
+"""HD–H low-density cooling coefficient [erg cm³ s⁻¹] (Wrathmall, Gusdorf & Flower 2007; `10–6000 K`)."""
+@inline function hd_low(T)
+    t = clamp(T, 10.0, 6.0e3)
+    l = log10(t * 1.0e-3)
+    return exp10(-23.175780 + l * (1.5035261 + l * (0.40871403 + l * (0.17849311 + l * (-0.077291388 + l * 0.10031326)))))
 end
 
 # ==============================================================================
-# 4. Unpack Coupled Species (Exact Softmax) + Algebraic Trace Intermediates
+# 4. Unpack Coupled Species (Positive-by-Construction Simplex)
 # ==============================================================================
-"""C² strictly positive, zero-overflow/zero-underflow bijection ℝ → (0, ∞)."""
+"""C² strictly positive, reciprocal-symmetric, zero-overflow bijection ℝ → (0, ∞)."""
 @inline function _posmap(δ)
     if pval(δ) >= 0.0
         r = δ / (one(δ) + δ)
         return one(δ) + δ + 0.5 * r * r
     end
-    return one(δ) / (one(δ) - δ + 0.5 * δ * δ)
+    u = -δ
+    r = u / (one(δ) + u)
+    return one(δ) / (one(δ) + u + 0.5 * r * r)
 end
 
 """
 Unpack coupled species `(x_Hp, x_H2, x_Hep, x_Hepp[, x_Dp, x_HD])` from base state `x0`
-and dimensionless Newton corrections `δx` using exact element-conserving softmax!
-Guarantees strict positivity and `x_H + x_Hp + x_H2 ≡ 1`, `x_He + x_Hep + x_Hepp ≡ 1`
-(and `x_D + x_Dp + x_HD ≡ 1` when deuterium is active).
+and dimensionless Newton corrections `δx` using positive-by-construction simplex coordinates!
+Guarantees strict positivity and exact element conservation `x_H + x_Hp + x_H2 ≡ 1`,
+`x_He + x_Hep + x_Hepp ≡ 1` (and `x_D + x_Dp + x_HD ≡ 1` when deuterium is active).
 """
 @inline function unpack_species_softmax(x0::AbstractVector{Float64}, δx::AbstractVector,
                                         include_D::Bool)
     S = promote_type(eltype(δx), Float64)
-    # Hydrogen triplet: (H, H+, H2)
-    xHp0 = clamp(x0[I_HP], 1e-250, 1.0 - 1e-15)
-    xH20 = clamp(x0[I_H2], 1e-250, 1.0 - xHp0 - 1e-15)
-    xH0  = max(1.0 - xHp0 - xH20, 1e-250)
-    wHp  = xHp0 * _posmap(δx[I_HP])
-    wH2  = xH20 * _posmap(δx[I_H2])
+    # Hydrogen simplex: (H, H+, H2)
+    xHp0 = x0[I_HP]
+    xH20 = x0[I_H2]
+    xH0  = max(1.0 - xHp0 - xH20, 1e-300)
+    wHp  = max(xHp0, 1e-300) * _posmap(δx[I_HP])
+    wH2  = max(xH20, 1e-300) * _posmap(δx[I_H2])
     invH = one(S) / (xH0 + wHp + wH2)
     xHp  = wHp * invH
     xH2  = wH2 * invH
     xH   = xH0 * invH
 
-    # Helium triplet: (He, He+, He++)
-    xHep0  = clamp(x0[I_HEP],  1e-250, 1.0 - 1e-15)
-    xHepp0 = clamp(x0[I_HEPP], 1e-250, 1.0 - xHep0 - 1e-15)
-    xHe0   = max(1.0 - xHep0 - xHepp0, 1e-250)
-    wHep   = xHep0  * _posmap(δx[I_HEP])
-    wHepp  = xHepp0 * _posmap(δx[I_HEPP])
+    # Helium simplex: (He, He+, He++)
+    xHep0  = x0[I_HEP]
+    xHepp0 = x0[I_HEPP]
+    xHe0   = max(1.0 - xHep0 - xHepp0, 1e-300)
+    wHep   = max(xHep0,  1e-300) * _posmap(δx[I_HEP])
+    wHepp  = max(xHepp0, 1e-300) * _posmap(δx[I_HEPP])
     invHe  = one(S) / (xHe0 + wHep + wHepp)
     xHep   = wHep  * invHe
     xHepp  = wHepp * invHe
     xHe    = xHe0  * invHe
 
     if include_D && length(x0) >= 6
-        xDp0 = clamp(x0[I_DP], 1e-250, 1.0 - 1e-15)
-        xHD0 = clamp(x0[I_HD], 1e-250, 1.0 - xDp0 - 1e-15)
-        xD0  = max(1.0 - xDp0 - xHD0, 1e-250)
-        wDp  = xDp0 * _posmap(δx[I_DP])
-        wHD  = xHD0 * _posmap(δx[I_HD])
+        xDp0 = x0[I_DP]
+        xHD0 = x0[I_HD]
+        xD0  = max(1.0 - xDp0 - xHD0, 1e-300)
+        wDp  = max(xDp0, 1e-300) * _posmap(δx[I_DP])
+        wHD  = max(xHD0, 1e-300) * _posmap(δx[I_HD])
         invD = one(S) / (xD0 + wDp + wHD)
         xDp  = wDp * invD
         xHD  = wHD * invD
@@ -433,6 +688,9 @@ end
     return (; nH_tot, nHe_tot, nH, nHp, nH2, nHe, nHep, nHepp, nD, nDp, nHD, ne)
 end
 
+# Safe exponential helper that only skips genuine Float64 underflow (< -700)
+@inline _exp_safe(x) = pval(x) < -700.0 ? zero(x) : exp(x)
+
 # ==============================================================================
 # 5. Master Kinetic Right-Hand Side `primordial_rhs` (Exact Detailed Balance!)
 # ==============================================================================
@@ -444,42 +702,59 @@ Compute exact coupled chemical rates `(dx_Hp/dt, dx_H2/dt, dx_Hep/dt, dx_Hepp/dt
 [s⁻¹] AND algebraic steady-state trace intermediate densities `(nHm, nH2p, nLip)` [cm⁻³].
 
 Guaranteed mathematical invariants:
-1. Exact element & charge conservation (by construction of the fractional equations).
-2. Exact detailed balance with `FreeEnergyEOS.equilibrate`: when `E_g = a_rad T⁴ b_g(T)`
-   and `x` equals the `FreeEnergyEOS` equilibrium composition, EVERY `dx_s/dt` vanishes to
-   machine precision (`< 1e-13`)!
-3. Smooth `C∞` ForwardDiff-safe with nesting depth strictly 1 (uses non-`Real` `SDual{7}`).
+1. Exact element & charge conservation (including trace `Li⁺` electrons in charge neutrality).
+2. Exact detailed balance with `FreeEnergyEOS.equilibrate`: when `E_g = a_rad T⁴ b_g(T)` and
+   `x` equals the `FreeEnergyEOS` equilibrium composition, EVERY `dx_s/dt` vanishes to machine
+   precision across ALL temperatures `T ∈ [10 K, 10¹⁰ K]` with zero floor clamps!
+3. Smooth ForwardDiff-safe with nesting depth strictly 1 (uses non-`Real` `SDual{7}`).
 """
 function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         E_g::AbstractVector, b_g::AbstractVector, pt::GroupPhotoTable;
                         X::Float64 = 0.75, Y::Float64 = 0.25,
                         xDp = zero(xHp), xHD = zero(xHp), include_D::Bool = false,
+                        include_Li::Bool = false,
                         N_H2_col = zero(ρ),
                         pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                         par::HSPar = DEFAULT_HSPAR)
     S = promote_type(typeof(ρ), typeof(T), typeof(xHp), eltype(E_g), Float64)
     d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D)
-    nH_tot = max(d.nH_tot, 1e-300)
-    nHe_tot = max(d.nHe_tot, 1e-300)
+    nH_tot  = d.nH_tot
+    nHe_tot = d.nHe_tot
     nH, nHp, nH2 = d.nH, d.nHp, d.nH2
     nHe, nHep, nHepp = d.nHe, d.nHep, d.nHepp
-    ne = d.ne
     ng = pt.ng
+    kT = K_BOLTZ * T
+
+    # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
+    # (off by default so ne matches FreeEnergyEOS.equilibrate to machine precision in LTE!)
+    ne_base = d.ne
+    if include_Li
+        nLi_tot   = LI_OVER_H * nH_tot
+        lnK_Li_id = log(2.0 / (_lam3(M_E, T) * Z_Li_el(T))) - CHI_LI_ERG / kT
+        K_Li_id   = _exp_safe(lnK_Li_id)
+        ne = if pval(K_Li_id) > 0.0 && pval(nLi_tot) > 0.0
+            b_q = ne_base - K_Li_id
+            0.5 * (b_q + sqrt(b_q * b_q + 4.0 * K_Li_id * (ne_base + nLi_tot)))
+        else
+            ne_base
+        end
+        nLip = (pval(K_Li_id) > 0.0 && pval(K_Li_id + ne) > 0.0) ? (nLi_tot * K_Li_id / (K_Li_id + ne)) : zero(S)
+    else
+        ne   = ne_base
+        nLip = zero(S)
+    end
 
     # 1. Exact FreeEnergyEOS equilibrium constants (non-nested SDual7!)
     eqk = equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
-    # Safe clamped exponents for K_s (never overflow/underflow)
-    # Note: we keep exact K_s where |lnK| < 650 and use safe forms beyond!
-    @inline _sexp(x) = exp(clamp(x, convert(typeof(x), -650.0), convert(typeof(x), 650.0)))
-    K_H2  = _sexp(eqk.lnK_H2)
-    K_H   = _sexp(eqk.lnK_H)
-    K_He1 = _sexp(eqk.lnK_He1)
-    K_He2 = _sexp(eqk.lnK_He2)
-    K_Hm  = _sexp(eqk.lnK_Hm)
-    K_H2p = _sexp(eqk.lnK_H2p)
+    K_H2  = _exp_safe(eqk.lnK_H2)
+    K_H   = _exp_safe(eqk.lnK_H)
+    K_He1 = _exp_safe(eqk.lnK_He1)
+    K_He2 = _exp_safe(eqk.lnK_He2)
+    K_Hm  = _exp_safe(eqk.lnK_Hm)
+    K_H2p = _exp_safe(eqk.lnK_H2p)
 
-    # 2. Multigroup photoionization / photodetachment rates & exact LTE equilibrium values
-    Btot = A_RAD * T^4
+    # 2. Multigroup photoionization / photodetachment rates & exact Milne ground-state α_1
+    Btot   = A_RAD * T^4
     T_spec = ng > 0 ? radiation_spectral_T(T, E_g, b_g, pt) : T
 
     Γ_hm  = zero(S); Γ_hm_eq  = zero(S)
@@ -491,7 +766,6 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         @inbounds for g in 1:ng
             Eg    = E_g[g]
             Eg_eq = Btot * b_g[g]
-            # At T_spec for actual radiation field; at T for exact LTE equilibrium Milne pair!
             shm_s, sh1_s, she1_s, she2_s = group_sigma_over_hnu(pt, g, T_spec)
             shm_t, sh1_t, she1_t, she2_t = group_sigma_over_hnu(pt, g, T)
             cE    = C_LIGHT * Eg
@@ -503,137 +777,191 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         end
     end
 
-    # 3. Algebraic steady-state trace intermediates: H⁻, H₂⁺, Li⁺ (exact LTE detailed balance!)
-    # 3a. H⁻ channel:
-    k_att = k_hm_attach(T)
-    k_ad  = k_hm_assoc(T)
-    k_mn  = k_hm_mutneut(T)
-    # Exact DB: in LTE (E_g = E_eq,g), Γ_hm / Γ_hm_eq === 1 so Γ_hm_eff === k_att * K_Hm!
-    Γ_hm_eff = pval(Γ_hm_eq) > 1e-200 ? (Γ_hm * (k_att * K_Hm / Γ_hm_eq)) : Γ_hm
-    k_da     = k_ad * _sexp(eqk.lnK_H2 - eqk.lnK_Hm)
-    k_mn_rev = k_mn * _sexp(eqk.lnK_H  - eqk.lnK_Hm)
-    num_Hm = k_att * nH * ne + k_da * nH2 * ne + k_mn_rev * (nH * nH)
-    den_Hm = Γ_hm_eff + k_ad * nH + k_mn * nHp + 1.0e-30
-    nHm = num_Hm / den_Hm
-    R_H2_Hm = k_ad * nHm * nH - k_da * nH2 * ne
+    # Helper: exact Milne α_1 from table (never underflows/overflows, exact LTE match to Γ_1,eq!)
+    α_1_H   = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_h1,  CHI_H_ERG,   eqk.lnK_H_noexp)   : zero(S)
+    α_1_He1 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he1, CHI_HE1_ERG, eqk.lnK_He1_noexp) : zero(S)
+    α_1_He2 = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_he2, CHI_HE2_ERG, eqk.lnK_He2_noexp) : zero(S)
 
-    # 3b. H₂⁺ channel:
-    k_ra  = k_h2p_radassoc(T)
-    k_ct  = convert(S, 6.4e-10)                  # H₂⁺ + H -> H₂ + H⁺ (Karpas+79)
-    k_dr  = 2.0e-7 / sqrt(max(T / 300.0, 0.1))   # H₂⁺ + e⁻ -> 2 H
-    rat_opt = if ng > 0
-        E_eq_opt = Btot * b_g[pt.g_opt]
-        pval(E_eq_opt) > 1e-250 ? (E_g[pt.g_opt] / E_eq_opt) : zero(S)
-    else
-        zero(S)
+    # Helper: group radiation ratio E_g / E_eq,g (exact 1 in LTE; safe scaled Planck at low T)
+    @inline function _group_rad_scaled_inv(g::Int)
+        ng <= 0 && return (zero(S), zero(S))
+        elo = pt.lo_ev[g]
+        ehi = pt.hi_ev[g]
+        xlo = elo * EV_ERG / kT
+        xhi = isfinite(ehi) ? ehi * EV_ERG / kT : Inf
+        bs  = planck_frac_scaled(xlo, xhi)
+        # E_eq,g = Btot * exp(-xlo) * bs  =>  E_g / E_eq,g = (E_g / (Btot * bs)) * exp(+xlo)
+        return (E_g[g] / (Btot * bs), xlo)
     end
-    Γ_h2p_eff = k_ra * K_H2p * rat_opt
-    k_ct_rev  = k_ct * _sexp(eqk.lnK_H2 - eqk.lnK_H2p)
-    k_dr_rev  = k_dr * _sexp(eqk.lnK_H  - eqk.lnK_H2p)
-    num_H2p = k_ra * nH * nHp + k_ct_rev * nH2 * nHp + k_dr_rev * (nH * nH)
-    den_H2p = Γ_h2p_eff + k_ct * nH + k_dr * ne + 1.0e-30
-    nH2p = num_H2p / den_H2p
+
+    # 3. Algebraic steady-state trace intermediates: H⁻ and H₂⁺ (validated v1 rates + exact DB!)
+    # 3a. H⁻ channel:
+    # Exact Milne radiative attachment directly from John (1988) σ_hm_bf(ν) when radiation is active:
+    # C^∞ smooth (no AAZN97 6000 K jump), exact detailed balance with Γ_hm, 100% consistent with MultigroupOpacity!
+    α_hm_milne = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_hm, CHI_HM_ERG, eqk.lnK_Hm_noexp) : zero(S)
+    k_att      = pval(α_hm_milne) > 0.0 ? α_hm_milne : k_hm_attach(T)
+    Γ_hm_eff   = Γ_hm
+    k_ad   = k_hm_assoc(T)
+    k_mn   = k_hm_mutneut(T)
+    k_ed   = k_hm_edetach(T)
+    k_h2p  = k_hm_hp_h2p(T)
+    # Exact log-space detailed balance reverse rates for H⁻:
+    # H⁻ + H ⇌ H₂ + e⁻  (K = n_H n_Hm / (n_H2 n_e) = K_H2 / K_Hm; D0_H2 > CHI_HM => K_H2/K_Hm < 1 at low T!)
+    k_da     = k_ad * _exp_safe(eqk.lnK_H2 - eqk.lnK_Hm)
+    # H⁻ + H⁺ ⇌ 2 H     (K = n_Hm n_Hp / n_H² = K_H / K_Hm; CHI_H > CHI_HM => safe at low T!)
+    k_mn_rev = k_mn * _exp_safe(eqk.lnK_H  - eqk.lnK_Hm)
+    # H⁻ + e⁻ ⇌ H + 2e⁻ (K = n_H n_e / n_Hm = K_Hm; reverse k_ed / K_Hm, gated by k_ed > 0 for T ≥ 500 K)
+    k_ed_rev = pval(k_ed) > 0.0 ? (k_ed * _exp_safe(-eqk.lnK_Hm)) : zero(S)
+    # H⁻ + H⁺ ⇌ H₂⁺ + e⁻ (K = n_H2p n_e / (n_Hm n_Hp) = K_Hm / K_H2p; reverse k_h2p * K_H2p / K_Hm)
+    k_h2p_rev = k_h2p * _exp_safe(eqk.lnK_H2p - eqk.lnK_Hm)
+
+    # 3b. H₂⁺ channel (validated v1 rates + exact DB!):
+    k_ra = k_h2p_radassoc(T)
+    k_ct = convert(S, 6.4e-10) # Karpas et al. (1979) / AAZN97 k10
+    k_dr = k_h2p_dr(T)         # Schneider et al. (1994) / AAZN97 k18
+    # H₂⁺ photodissociation (optical group g_opt, threshold D0_H2p = 2.65 eV > 0.755 eV)
+    if ng > 0
+        r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
+        Γ_h2p_eff = k_ra * r_opt_sc * _exp_safe(eqk.lnK_H2p_noexp + xlo_opt - D0_H2P_ERG / kT)
+    else
+        Γ_h2p_eff = zero(S)
+    end
+    k_ct_rev = k_ct * _exp_safe(eqk.lnK_H2 - eqk.lnK_H2p)
+    k_dr_rev = k_dr * _exp_safe(eqk.lnK_H  - eqk.lnK_H2p)
+
+    # Solve 2×2 algebraic steady state for (nHm, nH2p) (exact linear coupling via H⁻ + H⁺ ⇌ H₂⁺ + e⁻!)
+    a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp
+    a12 = -k_h2p_rev * ne
+    b1  = (k_att + k_ed_rev * ne) * nH * ne + k_da * nH2 * ne + k_mn_rev * (nH * nH)
+    a21 = -k_h2p * nHp
+    a22 = Γ_h2p_eff + k_ct * nH + k_dr * ne + k_h2p_rev * ne
+    b2  = k_ra * nH * nHp + k_ct_rev * nH2 * nHp + k_dr_rev * (nH * nH)
+    det2 = a11 * a22 - a12 * a21
+    if pval(det2) > 0.0
+        invd = one(S) / det2
+        nHm  = (a22 * b1 - a12 * b2) * invd
+        nH2p = (-a21 * b1 + a11 * b2) * invd
+    else
+        nHm  = zero(S)
+        nH2p = zero(S)
+    end
+
+    R_H2_Hm  = k_ad * nHm * nH - k_da * nH2 * ne
     R_H2_H2p = k_ct * nH2p * nH - k_ct_rev * nH2 * nHp
 
-    # 3c. Trace Li⁺ algebraic steady state (χ_Li = 5.392 eV)
-    nLi_tot = LI_OVER_H * nH_tot
-    lnK_Li = log(2.0 / _lam3(M_E, T)) - (5.39171476 * EV_ERG) / (K_BOLTZ * T)
-    K_Li = _sexp(lnK_Li)
-    nLip = nLi_tot * (K_Li / (K_Li + ne + 1.0e-30))
+    # 4. Three-body H₂ formation ⇌ collisional dissociation (NO DOUBLE COUNTING, exact DB!)
+    # Neutral colliders: PSS83 k4 (H), PSS83 k6 = k4/8 (H₂), GA08 k32 (He)
+    k4 = k4_pss(T)
+    R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
+    R_H2_3b_neu = R_3b_neu * ((nH * nH) - K_H2 * nH2)
+    # Electron-impact H₂ dissociation (GA08 k8, Trevisan & Tennyson 2002a) + exact DB reverse
+    _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
+    # Exact log-space cancellation for ke_d * exp(-lnK_H2) (E_e ≥ 53407 K > D0_H2 = 51967 K!)
+    ke_form = pval(ke_d) > 0.0 ? (ke_d * _exp_safe(-eqk.lnK_H2)) : zero(S)
+    R_H2_e  = ne * (ke_form * (nH * nH) - ke_d * nH2)
+    R_H2_3b = R_H2_3b_neu + R_H2_e
 
-    # 4. 3-body H₂ formation + collisional dissociation (exact DB with K_H2, zero low-T overflow!)
-    kH_d, kH2_d, kHe_d, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
-    k3b_f = k_3body_forrey(T)
-    R_diss_dir  = nH * kH_d + nH2 * kH2_d + nHe * kHe_d + ne * ke_d
-    R_3b_forrey = k3b_f * (nH + 0.25 * nH2 + 0.15 * nHe)
-    k_form_dir  = pval(eqk.lnK_H2) > -600.0 ? (R_diss_dir * exp(-eqk.lnK_H2)) : zero(S)
-    k_diss_forr = R_3b_forrey * K_H2
-    R_H2_3b = (R_3b_forrey + k_form_dir) * (nH * nH) - (R_diss_dir + k_diss_forr) * nH2
-
-    # 5. Lyman–Werner H₂ photodissociation (group g_lw) with WHB11 self-shielding + exact DB
+    # 5. Lyman–Werner H₂ photodissociation (group g_lw, WHB11 self-shielding + exact log-space DB!)
     R_H2_lw = zero(S)
     if ng > 0 && pt.g_lw > 0
         f_sh = h2_lw_shield(N_H2_col, T)
+        # WHB11 pumping rate k_LW = 1.38e-12 * 4π J_LW_21 = f_sh * (3.76e-18 * c / (12.4 eV)) * E_lw
         c_lw = f_sh * (3.76e-18 * C_LIGHT / (12.4 * EV_ERG))
-        E_lw    = E_g[pt.g_lw]
-        E_lw_eq = Btot * b_g[pt.g_lw]
-        r_lw_rev = pval(eqk.lnK_H2) > -600.0 ? (E_lw_eq * exp(-eqk.lnK_H2)) : zero(S)
-        R_H2_lw = c_lw * (r_lw_rev * (nH * nH) - E_lw * nH2)
+        E_lw = E_g[pt.g_lw]
+        # Exact log-space cancellation for E_lw_eq * exp(-lnK_H2):
+        # E_lw_eq = Btot * exp(-xlo_lw) * bs_lw; hν_lo_lw (11.2 eV) > D0_H2 (4.478 eV) => NEVER overflows!
+        xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+        xhi_lw = isfinite(pt.hi_ev[pt.g_lw]) ? pt.hi_ev[pt.g_lw] * EV_ERG / kT : Inf
+        bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+        r_lw_rev = (Btot * bs_lw) * _exp_safe(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT)
+        R_H2_lw  = c_lw * (r_lw_rev * (nH * nH) - E_lw * nH2)
     end
 
-    # Total net H₂ fractional rate dx_H2/dt = 2 (dn_H2/dt) / nH_tot
-    dx_H2 = (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw)
+    dx_H2 = pval(nH_tot) > 0.0 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw) : zero(S)
 
-    # 6. H I ⇌ H⁺ + e⁻ (exact exponent-cancelled collisional DB + Milne radiative pairs!)
-    kT = K_BOLTZ * T
-    T5 = T * 1.0e-5
-    pref_H = 5.85e-11 * sqrt(T) / (1.0 + sqrt(T5))
-    x_H_ion = CHI_H_ERG / kT
-    kci_H = pval(x_H_ion) < 650.0 ? (pref_H * exp(-x_H_ion)) : zero(S)
-    k3r_H = pref_H * _sexp(-eqk.lnK_H_noexp) # exact analytical cancellation of exp(±CHI_H/kT)!
-    α_tot_H = alpha_rad_H(T)
-    α_1_H = pval(eqk.lnK_H) > -550.0 ? (Γ_h1_eq * exp(-eqk.lnK_H)) : zero(S)
-    α_exc_H = 0.5 * ((α_tot_H - α_1_H) + sqrt((α_tot_H - α_1_H)^2 + (1e-3 * α_tot_H)^2))
-    Γ_exc_H = α_exc_H * K_H * rat_opt
+    # 6. H I ⇌ H⁺ + e⁻ (Voronov 1997 exact exponent-cancelled DB + Milne α_1 + Case-B α_B!)
+    pref_H = voronov_pref(T, CHI_H_ERG, 0.0, 2.91e-8, 0.232, 0.39)
+    kci_H  = pref_H * _exp_safe(-CHI_H_ERG / kT)
+    k3r_H  = pref_H * exp(-eqk.lnK_H_noexp) # exact analytical cancellation of exp(±χ_H/kT)!
+    α_B_H  = alpha_rad_H(T)                 # Case B = excited states (n ≥ 2) directly (NO double subtraction!)
+    Γ_exc_H = if ng > 0
+        r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
+        α_B_H * r_opt_sc * _exp_safe(eqk.lnK_H_noexp + xlo_opt - CHI_H_ERG / kT)
+    else
+        zero(S)
+    end
     R_Hp_coll = ne * (kci_H * nH - k3r_H * nHp * ne)
-    R_Hp_rad  = (Γ_h1 + Γ_exc_H) * nH - (α_1_H + α_exc_H) * nHp * ne
-    dx_Hp = (R_Hp_coll + R_Hp_rad) / nH_tot
+    R_Hp_rad  = (Γ_h1 + Γ_exc_H) * nH - (α_1_H + α_B_H) * nHp * ne
+    dx_Hp     = pval(nH_tot) > 0.0 ? (R_Hp_coll + R_Hp_rad) / nH_tot : zero(S)
 
-    # 7. He I ⇌ He⁺ + e⁻ and He⁺ ⇌ He²⁺ + e⁻ (exact exponent-cancelled DB + Milne pairs!)
-    pref_He1 = 2.38e-11 * sqrt(T) / (1.0 + sqrt(T5))
-    x_He1_ion = CHI_HE1_ERG / kT
-    kci_He1 = pval(x_He1_ion) < 650.0 ? (pref_He1 * exp(-x_He1_ion)) : zero(S)
-    k3r_He1 = pref_He1 * _sexp(-eqk.lnK_He1_noexp)
-    α_tot_He1 = alpha_rad_He1(T)
-    α_1_He1 = pval(eqk.lnK_He1) > -550.0 ? (Γ_he1_eq * exp(-eqk.lnK_He1)) : zero(S)
-    α_exc_He1 = 0.5 * ((α_tot_He1 - α_1_He1) + sqrt((α_tot_He1 - α_1_He1)^2 + (1e-3 * α_tot_He1)^2))
-    Γ_exc_He1 = α_exc_He1 * K_He1 * rat_opt
+    # 7. He I ⇌ He⁺ + e⁻ and He⁺ ⇌ He²⁺ + e⁻ (Voronov 1997 + Milne α_1 + Case-B α_B!)
+    pref_He1 = voronov_pref(T, CHI_HE1_ERG, 0.0, 1.75e-8, 0.180, 0.35)
+    kci_He1  = pref_He1 * _exp_safe(-CHI_HE1_ERG / kT)
+    k3r_He1  = pref_He1 * exp(-eqk.lnK_He1_noexp)
+    α_B_He1  = alpha_rad_He1(T)
+    Γ_exc_He1 = if ng > 0
+        r_opt_sc, xlo_opt = _group_rad_scaled_inv(pt.g_opt)
+        α_B_He1 * r_opt_sc * _exp_safe(eqk.lnK_He1_noexp + xlo_opt - CHI_HE1_ERG / kT)
+    else
+        zero(S)
+    end
     R_He1 = ne * (kci_He1 * nHe - k3r_He1 * nHep * ne) +
-            (Γ_he1 + Γ_exc_He1) * nHe - (α_1_He1 + α_exc_He1) * nHep * ne
+            (Γ_he1 + Γ_exc_He1) * nHe - (α_1_He1 + α_B_He1) * nHep * ne
 
-    pref_He2 = 5.68e-12 * sqrt(T) / (1.0 + sqrt(T5))
-    x_He2_ion = CHI_HE2_ERG / kT
-    kci_He2 = pval(x_He2_ion) < 650.0 ? (pref_He2 * exp(-x_He2_ion)) : zero(S)
-    k3r_He2 = pref_He2 * _sexp(-eqk.lnK_He2_noexp)
-    α_tot_He2 = alpha_rad_He2(T)
-    α_1_He2 = pval(eqk.lnK_He2) > -550.0 ? (Γ_he2_eq * exp(-eqk.lnK_He2)) : zero(S)
-    α_exc_He2 = 0.5 * ((α_tot_He2 - α_1_He2) + sqrt((α_tot_He2 - α_1_He2)^2 + (1e-3 * α_tot_He2)^2))
-    Γ_exc_He2 = α_exc_He2 * K_He2 * rat_opt
+    pref_He2 = voronov_pref(T, CHI_HE2_ERG, 1.0, 2.05e-9, 0.265, 0.25)
+    kci_He2  = pref_He2 * _exp_safe(-CHI_HE2_ERG / kT)
+    k3r_He2  = pref_He2 * exp(-eqk.lnK_He2_noexp)
+    α_B_He2  = alpha_rad_He2(T)
+    # He II n ≥ 2 photoionization threshold is 13.605 eV => driven by group g_hi (NOT g_opt!)
+    Γ_exc_He2 = if ng > 0
+        r_hi_sc, xlo_hi = _group_rad_scaled_inv(pt.g_hi)
+        α_B_He2 * r_hi_sc * _exp_safe(eqk.lnK_He2_noexp + xlo_hi - CHI_HE2_ERG / kT)
+    else
+        zero(S)
+    end
     R_He2 = ne * (kci_He2 * nHep - k3r_He2 * nHepp * ne) +
-            (Γ_he2 + Γ_exc_He2) * nHep - (α_1_He2 + α_exc_He2) * nHepp * ne
+            (Γ_he2 + Γ_exc_He2) * nHep - (α_1_He2 + α_B_He2) * nHepp * ne
 
-    dx_Hep  = (R_He1 - R_He2) / nHe_tot
-    dx_Hepp = R_He2 / nHe_tot
+    dx_Hep  = pval(nHe_tot) > 0.0 ? (R_He1 - R_He2) / nHe_tot : zero(S)
+    dx_Hepp = pval(nHe_tot) > 0.0 ? R_He2 / nHe_tot : zero(S)
 
-    # 8. Optional Deuterium (D⁺, HD) inside the same coupled species vector
+    # 8. Optional Deuterium (D⁺, HD) using exact validated v1 rates (PopIIIMaterial.jl:2054–2081)
     dx_Dp = zero(S)
     dx_HD = zero(S)
-    if include_D
-        nD_tot = max(D_OVER_H * nH_tot, 1e-300)
+    if include_D && pval(nH_tot) > 0.0
+        nD_tot = D_OVER_H * nH_tot
         nD, nDp, nHD = d.nD, d.nDp, d.nHD
-        Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-        # Fast charge exchange: D⁺ + H ⇌ D + H⁺ (Savin 2002: ΔE/k = 43 K)
-        k_cx_f = 1.0e-9
-        k_cx_r = k_cx_f * exp(-43.0 / Tc)
-        R_cx = k_cx_r * nD * nHp - k_cx_f * nDp * nH # net D⁺ production
-        # Fast fractionation: D⁺ + H₂ ⇌ HD + H⁺ (Gerlich 1982: ΔE/k = 464 K)
-        k_fr_f = 1.6e-9
-        k_fr_r = k_fr_f * exp(-464.0 / Tc)
-        R_fr = k_fr_f * nDp * nH2 - k_fr_r * nHD * nHp # net HD production
-        # Neutral exchange: D + H₂ ⇌ HD + H (Mielke+03: barrier 3876 K, ΔE/k = 418 K)
-        k_nx_f = 9.0e-11 * exp(-3876.0 / Tc)
-        k_nx_r = k_nx_f * exp(-418.0 / Tc)
-        R_nx = k_nx_f * nD * nH2 - k_nx_r * nHD * nH # net HD production
+        # Charge exchange: H⁺ + D ⇌ H + D⁺ (Savin 2002: k50, k51)
+        R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
+        # Ion-molecule fractionation: H₂ + D⁺ ⇌ HD + H⁺ (Gerlich 1982 / GP02: k52, k53)
+        R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
+        # Neutral exchange: H₂ + D ⇌ HD + H (Clark+11: k54, k55)
+        R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
+        # Associative detachment: D + H⁻ → HD + e⁻ (Kreckel+10: k56) + exact DB reverse
+        lnK_HD_noexp = eqk.lnK_H2_noexp
+        lnK_HD       = lnK_HD_noexp - D0_HD_ERG / kT
+        k56          = hd_k56(T)
+        k56_rev      = k56 * _exp_safe(lnK_HD - eqk.lnK_Hm)
+        R_hd_hm      = k56 * nD * nHm - k56_rev * nHD * ne
         # Collisional/photo ionization of D (same rates as H I)
         R_D_ion = ne * (kci_H * nD - k3r_H * nDp * ne) +
-                  (Γ_h1 + Γ_exc_H) * nD - (α_1_H + α_exc_H) * nDp * ne
-        # Collisional dissociation of HD (exact DB with D0_HD shift)
-        lnK_HD = eqk.lnK_H2 + (D0_H2_ERG - D0_HD_ERG) / (K_BOLTZ * Tc)
-        k_form_HD = pval(lnK_HD) > -600.0 ? (R_diss_dir * exp(-lnK_HD)) : zero(S)
-        R_HD_diss = (R_3b_forrey + k_form_HD) * (nH * nD) - (R_diss_dir + R_3b_forrey * _sexp(lnK_HD)) * nHD
+                  (Γ_h1 + Γ_exc_H) * nD - (α_1_H + α_B_H) * nDp * ne
+        # 3-body HD formation ⇌ dissociation (same PSS83/GA08 neutral rate, exact D0_HD DB)
+        R_HD_3b = R_3b_neu * (nH * nD - _exp_safe(lnK_HD) * nHD)
+        # LW HD photodissociation (same LW rate as H₂ with exact D0_HD DB)
+        R_HD_lw = zero(S)
+        if ng > 0 && pt.g_lw > 0
+            f_sh = h2_lw_shield(N_H2_col, T)
+            c_lw = f_sh * (3.76e-18 * C_LIGHT / (12.4 * EV_ERG))
+            xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+            xhi_lw = isfinite(pt.hi_ev[pt.g_lw]) ? pt.hi_ev[pt.g_lw] * EV_ERG / kT : Inf
+            bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+            r_lw_rev_hd = (Btot * bs_lw) * _exp_safe(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT)
+            R_HD_lw = c_lw * (r_lw_rev_hd * (nH * nD) - E_g[pt.g_lw] * nHD)
+        end
 
         dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
-        dx_HD = (R_fr + R_nx + R_HD_diss) / nD_tot
+        dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
     end
 
     K_H_noexp   = exp(eqk.lnK_H_noexp)
@@ -648,30 +976,29 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
 end
 
 """
-Smooth, `C∞`, AD-safe HD rotational cooling rate `Λ_HD` [erg cm⁻³ s⁻¹] (Flower et al. 2000 /
-Lipovka et al. 2005) with exact LTE radiation thermalization `(1 - E_ir / E_eq_ir)`.
+    hd_cooling(T, nH, nH2, nHD, E_ir, b_ir) -> Λ_HD [erg cm⁻³ s⁻¹]
+
+Validated v1 HD ro-vibrational cooling rate (Coppola et al. 2011 `hd_lte` + Wrathmall,
+Gusdorf & Flower 2007 `hd_low` for HD–H collisions) with exact LTE radiation balance
+`(1 - E_ir / (a_rad T⁴ b_ir))` (zero artificial floors or rational damping).
+- Validity range: `10 K ≤ T ≤ 3×10⁴ K`.
 """
 function hd_cooling(T, nH, nH2, nHD, E_ir, b_ir)
     S = promote_type(typeof(T), typeof(nHD), typeof(E_ir), Float64)
-    pval(nHD) <= 1e-30 && return zero(S)
-    Tc = 0.5 * (T + 20.0 + sqrt((T - 20.0)^2 + 100.0))
-    # Two lowest rotational levels of HD: J=1->0 (E/k = 128.6 K, A = 5.1e-8), J=2->1 (255 K, A = 4.9e-7)
-    n_eff = nH + 0.5 * nH2
-    q10   = 3.5e-11 * (Tc / 100.0)^0.35
-    q21   = 5.5e-11 * (Tc / 100.0)^0.35
-    A10   = 5.1e-8; ΔE1 = 128.6 * K_BOLTZ
-    A21   = 4.9e-7; ΔE2 = 255.0 * K_BOLTZ
-    Λ1 = ΔE1 * 3.0 * exp(-128.6 / Tc) * (A10 * n_eff * q10) / (A10 + n_eff * q10 + 1e-30)
-    Λ2 = ΔE2 * (5.0 / 3.0) * exp(-383.6 / Tc) * (A21 * n_eff * q21) / (A21 + n_eff * q21 + 1e-30)
-    E_eq = max(A_RAD * T^4 * b_ir, 1e-200)
-    rat  = E_ir / E_eq
-    net  = (1.0 - rat) / (1.0 + 0.05 * (rat - 1.0)^2)
-    return nHD * (Λ1 + Λ2) * net
+    pval(nHD) <= 0.0 && return zero(S)
+    l  = hd_lte(T)
+    lo = nH * hd_low(T)
+    denom = l + lo
+    pval(denom) <= 0.0 && return zero(S)
+    w_hd = (l * lo) / denom
+    E_eq = A_RAD * T^4 * b_ir
+    net  = pval(E_eq) > 0.0 ? (one(S) - E_ir / E_eq) : one(S)
+    return nHD * w_hd * net
 end
 
 """
 Initialize `x_chem[:, k]` of a `SimState` to exact `FreeEnergyEOS.equilibrate` LTE
-abundances at `(ρ[k], T[k])` (clean warm-start or exact LTE IC!).
+abundances at `(ρ[k], T[k])` (clean warm-start or exact LTE IC).
 """
 function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vector{Float64},
                           X::Float64, Y::Float64; include_D::Bool = false)
@@ -679,17 +1006,17 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
     ns = size(x_chem, 1)
     @inbounds for k in 1:nz
         eq = equilibrate(rho[k], T[k]; X, Y, Z = 0.0)
-        nH_tot  = max(rho[k] * X / M_H, 1e-300)
-        nHe_tot = max(rho[k] * Y / M_HE, 1e-300)
-        x_chem[I_HP, k]   = clamp(eq.nHp / nH_tot,         1e-20, 1.0 - 2e-20)
-        x_chem[I_H2, k]   = clamp(2.0 * eq.nH2 / nH_tot,   1e-20, 1.0 - x_chem[I_HP, k] - 1e-20)
-        x_chem[I_HEP, k]  = clamp(eq.nHep / nHe_tot,       1e-20, 1.0 - 2e-20)
-        x_chem[I_HEPP, k] = clamp(eq.nHepp / nHe_tot,      1e-20, 1.0 - x_chem[I_HEP, k] - 1e-20)
+        nH_tot  = rho[k] * X / M_H
+        nHe_tot = rho[k] * Y / M_HE
+        x_chem[I_HP, k]   = nH_tot  > 0.0 ? clamp(eq.nHp / nH_tot,       1e-20, 1.0 - 2e-20) : 1e-20
+        x_chem[I_H2, k]   = nH_tot  > 0.0 ? clamp(2.0 * eq.nH2 / nH_tot, 1e-20, 1.0 - x_chem[I_HP, k] - 1e-20) : 1e-20
+        x_chem[I_HEP, k]  = nHe_tot > 0.0 ? clamp(eq.nHep / nHe_tot,     1e-20, 1.0 - 2e-20) : 1e-20
+        x_chem[I_HEPP, k] = nHe_tot > 0.0 ? clamp(eq.nHepp / nHe_tot,    1e-20, 1.0 - x_chem[I_HEP, k] - 1e-20) : 1e-20
         if include_D && ns >= 6
-            # Equilibrium D⁺ and HD fractionation relative to H⁺ and H₂
-            Tc = max(T[k], 20.0)
-            r_cx = exp(-43.0 / Tc) * (x_chem[I_HP, k] / max(1.0 - x_chem[I_HP, k] - x_chem[I_H2, k], 1e-20))
-            r_hd = exp(418.0 / Tc) * (x_chem[I_H2, k] / max(1.0 - x_chem[I_HP, k] - x_chem[I_H2, k], 1e-20))
+            # Stationary (D, D⁺, HD) from Savin/Gerlich fractionation ratios
+            xH_k = max(1.0 - x_chem[I_HP, k] - x_chem[I_H2, k], 1e-20)
+            r_cx = (hd_k50(T[k]) / max(hd_k51(T[k]), 1e-30)) * (x_chem[I_HP, k] / xH_k)
+            r_hd = (hd_k54(T[k]) / max(hd_k55(T[k]), 1e-30)) * (0.5 * x_chem[I_H2, k] / xH_k)
             denom = 1.0 + r_cx + r_hd
             x_chem[I_DP, k] = clamp(r_cx / denom, 1e-20, 1.0 - 2e-20)
             x_chem[I_HD, k] = clamp(r_hd / denom, 1e-20, 1.0 - x_chem[I_DP, k] - 1e-20)
@@ -698,10 +1025,15 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
     return x_chem
 end
 
-export D_OVER_H, LI_OVER_H, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
+export D_OVER_H, LI_OVER_H, CHI_LI_ERG, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
        GroupPhotoTable, DEFAULT_PHOTO_MG6, DEFAULT_PHOTO_GREY,
        build_photo_table, get_photo_table,
-       equilibrium_constants, group_sigma_over_hnu, radiation_spectral_T,
+       Zint_H2p, Z_Li_el, equilibrium_constants, group_sigma_over_hnu, radiation_spectral_T,
+       voronov_pref, k_coll_ion_H, k_coll_ion_He1, k_coll_ion_He2, k_coll_ion_Li,
+       k1_aazn, k_hm_edetach, alpha_rad_H, alpha_rad_He1, alpha_rad_He2,
+       k_hm_attach, k_hm_assoc, k_hm_mutneut, k_hm_hp_h2p, k_h2p_radassoc, k_h2p_dr,
+       k4_pss, k32_ga08,
+       hd_k50, hd_k51, hd_k52, hd_k53, hd_k54, hd_k55, hd_k56, hd_lte, hd_low,
        unpack_species_softmax, species_densities, primordial_rhs, hd_cooling,
        init_x_chem_lte!
 

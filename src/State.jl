@@ -81,6 +81,8 @@ mutable struct SimState
     ctrl::StepControllerState
 end
 
+const NNUC_COUPLED = 19 # matches NucNet.NS
+
 function n_coupled_species(cfg::TitanConfig)
     if cfg.microphysics.kinetics == :primordial_coupled
         return cfg.microphysics.include_deuterium ? 6 : 4 # H+, H2, He+, He++, [D+, HD]
@@ -88,9 +90,23 @@ function n_coupled_species(cfg::TitanConfig)
     return 0
 end
 
-function SimState(nz::Int, cfg::TitanConfig; nnuc::Int = 0, nh2lev::Int = 0)
+@inline n_coupled_nuc(cfg::TitanConfig) = cfg.microphysics.include_nucnet ? NNUC_COUPLED : 0
+
+function SimState(nz::Int, cfg::TitanConfig;
+                  nnuc::Int = n_coupled_nuc(cfg), nh2lev::Int = 0)
     ng = cfg.radiation.enabled ? cfg.radiation.ngroups : 0
     ns = n_coupled_species(cfg)
+    Y_nuc = zeros(Float64, nnuc, nz)
+    if nnuc == NNUC_COUPLED
+        # Strictly positive primordial default (I_P = 1, I_HE4 = 4) for positive-by-construction Y_nuc
+        X = cfg.microphysics.x_primordial
+        Y = cfg.microphysics.y_primordial
+        fill!(Y_nuc, 1e-30)
+        @inbounds for k in 1:nz
+            Y_nuc[1, k] = max(X, 1e-30)
+            Y_nuc[4, k] = max(Y / 4.0, 1e-30)
+        end
+    end
     return SimState(
         nz, ng, ns, nnuc, nh2lev,
         0, 0.0, cfg.solver.dt_init, cfg.solver.dt_init,
@@ -103,7 +119,7 @@ function SimState(nz::Int, cfg::TitanConfig; nnuc::Int = 0, nh2lev::Int = 0)
         ones(Float64, nz),
         zeros(Float64, ng, nz),
         zeros(Float64, ns, nz),
-        zeros(Float64, nnuc, nz),
+        Y_nuc,
         zeros(Float64, nh2lev, nz),
         StepControllerState(),
     )
@@ -207,10 +223,12 @@ function n_unknowns_per_zone(cfg::TitanConfig)
     n = 5 # r, m, u, rho, T
     cfg.radiation.enabled && (n += 2 * cfg.radiation.ngroups) # E_1..G, F_1..G
     n += n_coupled_species(cfg)
+    n += n_coupled_nuc(cfg)
     cfg.convection.enabled && (n += 1) # w
     return n
 end
 
-export StepControllerState, SimState, SimWorkspace, n_coupled_species, n_unknowns_per_zone
+export NNUC_COUPLED, StepControllerState, SimState, SimWorkspace,
+       n_coupled_species, n_coupled_nuc, n_unknowns_per_zone
 
 end # module State
