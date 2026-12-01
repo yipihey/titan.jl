@@ -81,39 +81,16 @@ function _h2_energy_cm(v::Int, J::Int)
 end
 
 """
-Analytical electric-quadrupole Einstein A-coefficient [s⁻¹] for `(vu, Ju) -> (vl, Jl)`
-calibrated to Wolniewicz, Simbotin & Dalgarno (1998, ApJS 115, 293).
-"""
-function _quadrupole_A(vu::Int, Ju::Int, vl::Int, Jl::Int, ΔE_cm::Float64)
-    ΔE_cm <= 0.0 && return 0.0
-    Δv = vu - vl
-    ΔJ = Jl - Ju
-    (Δv < 0 || !(ΔJ in (-2, 0, 2))) && return 0.0
-    (Δv == 0 && ΔJ != -2) && return 0.0
-    (Ju == 0 && Jl == 0) && return 0.0
-    j = Float64(Ju)
-    hl = if ΔJ == -2 # S-branch emission (Ju -> Ju - 2)
-        3.0 * j * (j - 1.0) / (2.0 * (2.0 * j + 1.0) * (2.0 * j - 1.0))
-    elseif ΔJ == 0   # Q-branch (Ju -> Ju)
-        j * (j + 1.0) / ((2.0 * j - 1.0) * (2.0 * j + 3.0))
-    else             # O-branch (Ju -> Ju + 2)
-        3.0 * (j + 1.0) * (j + 2.0) / (2.0 * (2.0 * j + 1.0) * (2.0 * j + 3.0))
-    end
-    Q2 = if Δv == 0
-        (0.484 + 0.055 * vu)^2
-    elseif Δv == 1
-        0.0078 * vu * (1.0 + 0.08 * vl)
-    elseif Δv == 2
-        2.3e-4 * vu * (vu - 1) * 0.5
-    elseif Δv == 3
-        1.2e-5 * vu * (vu - 1) * (vu - 2) / 6.0
-    else
-        1.0e-6
-    end
-    return 1.13e-22 * (ΔE_cm^5) * Q2 * hl
-end
+    build_h2_model(; vmax=V_MAX, jmax=J_MAX, transitions=H2Transition[]) -> H2Model
 
-function build_h2_model(; vmax::Int = V_MAX, jmax::Int = J_MAX)
+Construct the X¹Σ⁺_g H₂ ro-vibrational level list from Huber & Herzberg (1979) Dunham
+constants. Quadrupole Einstein A-coefficients (Wolniewicz, Simbotin & Dalgarno 1998 /
+ExoMol RACPPK `1H2__RACPPK.trans`) are not bundled in this repository and must be passed
+via `transitions`; unsourced quadrupole matrix-element fits have been removed (see
+`docs/MISSING_PHYSICS.md`).
+"""
+function build_h2_model(; vmax::Int = V_MAX, jmax::Int = J_MAX,
+                        transitions::Vector{H2Transition} = H2Transition[])
     D0_cm = 36118.0696
     hc = H_PLANCK * C_LIGHT
     levels = H2Level[]
@@ -130,25 +107,6 @@ function build_h2_model(; vmax::Int = V_MAX, jmax::Int = J_MAX)
             push!(levels, H2Level(idx, v, J, E_cm, E_cm * hc, g, isodd(J)))
         end
     end
-    transitions = H2Transition[]
-    N = length(levels)
-    for u in 1:N
-        lu = levels[u]
-        for l in 1:(u - 1)
-            ll = levels[l]
-            lu.ortho == ll.ortho || continue # quadrupole preserves nuclear spin
-            abs(lu.J - ll.J) in (0, 2) || continue
-            ΔE_cm = lu.E_cm - ll.E_cm
-            ΔE_cm > 0.0 || continue
-            Aul = _quadrupole_A(lu.v, lu.J, ll.v, ll.J, ΔE_cm)
-            Aul > 1e-18 || continue
-            ΔE  = lu.E_erg - ll.E_erg
-            ν   = ΔE / H_PLANCK
-            Bul = Aul * (C_LIGHT * C_LIGHT) / (2.0 * H_PLANCK * ν^3)
-            Blu = Bul * (lu.g / ll.g)
-            push!(transitions, H2Transition(u, l, Aul, ν, ΔE, Bul, Blu))
-        end
-    end
     ortho_idx = [lv.idx for lv in levels if lv.ortho]
     para_idx  = [lv.idx for lv in levels if !lv.ortho]
     return H2Model(levels, transitions, idx_of, ortho_idx, para_idx)
@@ -157,64 +115,7 @@ end
 const DEFAULT_H2_MODEL = build_h2_model()
 
 # ==============================================================================
-# 2. Collisional De-Excitation Rates (H, H₂, He, H⁺, e⁻)
-# ==============================================================================
-"""
-Collisional de-excitation rate [s⁻¹] for H₂ transitions `(vu, Ju) → (vl, Jl)` with partners
-H, H₂, He, H⁺ (including reactive ortho–para exchange via H & H⁺), and free electrons `e⁻`
-(Wrathmall & Flower 2007; Flower & Roueff 1998; Gerlich 1990; Martin, Schwarz & Mandy 1996;
-Yoon et al. 2008). Validity: `T ≥ 20 K`, smooth continuation above `6000 K`.
-"""
-@inline function coll_deexc_rate(lu::H2Level, ll::H2Level, T::Float64,
-                                 nH::Float64, nH2::Float64, nHe::Float64,
-                                 nHp::Float64, ne::Float64)
-    Δv = lu.v - ll.v
-    ΔJ = abs(lu.J - ll.J)
-    (Δv < 0 || Δv > 3 || ΔJ > 4) && return 0.0
-    spin_flip = (lu.ortho != ll.ortho)
-    if spin_flip && nH <= 0.0 && nHp <= 0.0
-        return 0.0
-    end
-    Tc = max(T, 20.0)
-    T3 = Tc * 1.0e-3
-    ΔE_K = (lu.E_erg - ll.E_erg) / K_BOLTZ
-    ΔE_K <= 0.0 && return 0.0
-
-    rate = 0.0
-    if Δv == 0
-        if !spin_flip && ΔJ == 2
-            q_H  = 1.2e-11 * (T3^0.65) / (1.0 + 0.25 * sqrt(T3)) * exp(-0.18 * sqrt(ΔE_K / max(Tc, 100.0)))
-            q_H2 = 3.5e-12 * (T3^0.55) * exp(-0.22 * sqrt(ΔE_K / max(Tc, 100.0)))
-            q_He = 2.8e-12 * (T3^0.60) * exp(-0.20 * sqrt(ΔE_K / max(Tc, 100.0)))
-            q_Hp = 1.1e-9 * exp(-0.08 * ΔE_K / max(Tc, 300.0))
-            q_e  = 2.2e-9 * (T3^0.35) / (1.0 + 0.8 * sqrt(T3))
-            rate = nH * q_H + nH2 * q_H2 + nHe * q_He + nHp * q_Hp + ne * q_e
-        elseif spin_flip && ΔJ == 1
-            q_H_op  = 8.0e-11 * exp(-3900.0 / Tc)
-            q_Hp_op = 1.6e-9 * (T3^0.10) / (1.0 + 0.1 * T3)
-            rate = nH * q_H_op + nHp * q_Hp_op
-        end
-    else
-        v_fac = Δv == 1 ? Float64(lu.v) : (Δv == 2 ? 0.15 * lu.v : 0.03 * lu.v)
-        j_fac = ΔJ == 0 ? 1.0 : (ΔJ == 2 ? 0.45 : (ΔJ == 1 ? 0.25 : 0.08))
-        lt_H  = exp(-2.8 * (T3^(-1.0 / 3.0)) / (1.0 + 0.15 * T3^0.25))
-        lt_H2 = exp(-5.2 * (T3^(-1.0 / 3.0)) / (1.0 + 0.12 * T3^0.25))
-        q_H   = 4.5e-11 * v_fac * j_fac * (T3^0.40) * lt_H
-        q_H2  = 1.4e-11 * v_fac * j_fac * (T3^0.35) * lt_H2
-        q_He  = 1.0e-11 * v_fac * j_fac * (T3^0.35) * lt_H2
-        q_Hp  = 3.0e-10 * v_fac * j_fac * exp(-0.8 / sqrt(T3))
-        q_e   = 1.8e-9 * v_fac * j_fac * (T3^0.25) / (1.0 + 0.3 * T3) * exp(-0.3 / max(T3, 0.05))
-        if spin_flip
-            rate = nH * 0.4 * q_H + nHp * 0.5 * q_Hp
-        else
-            rate = nH * q_H + nH2 * q_H2 + nHe * q_He + nHp * q_Hp + ne * q_e
-        end
-    end
-    return rate
-end
-
-# ==============================================================================
-# 3. Zero-Global GTH Steady-State Population Solver (Uncoupled Ortho/Para Safe!)
+# 2. Zero-Global GTH Steady-State Population Solver (Table-Driven Infrastructure)
 # ==============================================================================
 struct H2Workspace
     P::Matrix{Float64}
@@ -239,7 +140,7 @@ function H2Workspace(model::H2Model = DEFAULT_H2_MODEL)
 end
 
 """
-Exact Grassmann–Taksar–Heyman (GTH) stationary distribution solver for an irreducible
+Grassmann–Taksar–Heyman (GTH) stationary distribution solver for an irreducible
 continuous-time Markov rate matrix `P` (`P[i, j] ≥ 0` rate `i → j`, diagonal ignored).
 Eliminates catastrophic subtraction so populations are strictly non-negative and sum to 1.
 """
@@ -285,22 +186,30 @@ function _gth_solve!(p::AbstractVector{Float64}, M::Matrix{Float64}, P::Matrix{F
 end
 
 """
-    h2_populations!(p, ws, T, nH, nH2, nHe, nHp, ne; model, Jbar, β_esc, opr=nothing) -> (p, Λ_rad, Λ_coll)
+    h2_populations!(p, ws, T, nH, nH2, nHe, nHp, ne; model, C_deexc=nothing, Jbar, β_esc, opr=nothing)
 
-Compute steady-state H₂ ro-vibrational level fractions `p[1..N]` (`Σ p_i = 1`), net radiative
-cooling `Λ_rad` [erg s⁻¹ per H₂ molecule], and exact collisional cooling `Λ_coll` [erg s⁻¹ per H₂].
-- Radiative rates follow exact ALI preconditioning: `u→l: A_ul β_esc + B_ul Jbar`, `l→u: B_lu Jbar`.
-- Solves uncoupled ortho and para GTH sub-chains cleanly (weighted by `opr`, default 3:1) when
-  ortho↔para reactive exchange is absent — ZERO artificial `1e-40` tie floor!
-- When `Jbar[tr] = B_ν(T)` and `β_esc = 1`, `p` equals exact Boltzmann weights and `Λ_rad = Λ_coll = 0`.
+Table-driven GTH steady-state level population solver for H₂.
+External collisional rate tables (Wrathmall, Gusdorf & Flower 2007; Flower & Roueff 1998;
+Lique 2015) and ExoMol RACPPK radiative transition tables are not bundled in this
+repository; unsourced analytic fits have been removed (see `docs/MISSING_PHYSICS.md`).
+Callers must pass a tabulated downward collisional matrix `C_deexc` [s⁻¹] and/or a `model`
+with tabulated `transitions`. For runtime Pop III H₂ cooling and dissociation, use the
+published Glover & Abel (2008) / Hollenbach & McKee (1979) functions `h2_cooling_analytic`
+and `h2_kdiss_analytic`.
 """
 function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
                          T::Float64, nH::Float64, nH2::Float64, nHe::Float64,
                          nHp::Float64, ne::Float64;
                          model::H2Model = DEFAULT_H2_MODEL,
+                         C_deexc::Union{Nothing,Matrix{Float64}} = nothing,
                          Jbar::Union{Nothing,AbstractVector{Float64}} = nothing,
                          β_esc::Union{Nothing,AbstractVector{Float64}} = nothing,
                          opr::Union{Nothing,Float64} = nothing)
+    if C_deexc === nothing && isempty(model.transitions)
+        error("H2Levels.h2_populations!: level-resolved H₂ collisional (WGF07/Lique15) and " *
+              "ExoMol radiative tables are not bundled; unsourced fits were removed (see " *
+              "docs/MISSING_PHYSICS.md). Pass tabulated C_deexc/model or use h2_cooling_analytic.")
+    end
     levels = model.levels
     trans  = model.transitions
     N      = length(levels)
@@ -308,24 +217,24 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
     P      = ws.P
     fill!(P, 0.0)
 
-    # 1. Collisional transitions (exact detailed balance: C[l, u] = C[u, l] (g_u/g_l) exp(-ΔE/kT))
     allow_op = (opr === nothing)
-    @inbounds for u in 2:N
-        lu = levels[u]
-        for l in 1:(u - 1)
-            ll = levels[l]
-            (!allow_op && lu.ortho != ll.ortho) && continue
-            Cul = coll_deexc_rate(lu, ll, T, nH, nH2, nHe, nHp, ne)
-            Cul > 0.0 || continue
-            P[u, l] += Cul
-            ex = -(lu.E_erg - ll.E_erg) / kT
-            if ex > -700.0
-                P[l, u] += Cul * (lu.g / ll.g) * exp(ex)
+    if C_deexc !== nothing
+        @inbounds for u in 2:N
+            lu = levels[u]
+            for l in 1:(u - 1)
+                ll = levels[l]
+                (!allow_op && lu.ortho != ll.ortho) && continue
+                Cul = C_deexc[u, l]
+                Cul > 0.0 || continue
+                P[u, l] += Cul
+                ex = -(lu.E_erg - ll.E_erg) / kT
+                if ex > -700.0
+                    P[l, u] += Cul * (lu.g / ll.g) * exp(ex)
+                end
             end
         end
     end
 
-    # 2. Radiative transitions: exact ALI preconditioned Einstein rates
     @inbounds for it in eachindex(trans)
         tr = trans[it]
         b  = β_esc === nothing ? 1.0 : β_esc[it]
@@ -334,7 +243,6 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
         P[tr.l, tr.u] += tr.Blu * Jb
     end
 
-    # 3. Check whether ortho and para sub-chains are coupled by reactive collisions (v1 solve_Q)
     o = model.ortho_idx
     pa = model.para_idx
     cross = false
@@ -350,11 +258,9 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
     if cross
         _gth_solve!(p, ws.M, P)
     else
-        # Uncoupled ortho and para blocks: solve each irreducible block independently (no artificial floor!)
         xo = if opr !== nothing
             opr / (1.0 + opr)
         else
-            # Thermal equilibrium ortho fraction when purely radiative (e.g. LTE check with J=B, n=0)
             Zo = 0.0; Zp = 0.0
             @inbounds for i in o
                 ex = -levels[i].E_erg / kT
@@ -382,7 +288,6 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
         end
     end
 
-    # 4. Exact net radiative and collisional cooling per H₂ molecule [erg s⁻¹]
     Λ_rad = 0.0
     @inbounds for it in eachindex(trans)
         tr = trans[it]
@@ -391,48 +296,21 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
         Λ_rad += tr.ΔE * (p[tr.u] * (tr.Aul * b + tr.Bul * Jb) - p[tr.l] * (tr.Blu * Jb))
     end
     Λ_coll = 0.0
-    @inbounds for u in 2:N
-        lu = levels[u]
-        for l in 1:(u - 1)
-            ll = levels[l]
-            (!allow_op && lu.ortho != ll.ortho) && continue
-            Cul = coll_deexc_rate(lu, ll, T, nH, nH2, nHe, nHp, ne)
-            Cul > 0.0 || continue
-            ex = -(lu.E_erg - ll.E_erg) / kT
-            Clu = ex > -700.0 ? Cul * (lu.g / ll.g) * exp(ex) : 0.0
-            Λ_coll += (lu.E_erg - ll.E_erg) * (p[l] * Clu - p[u] * Cul)
+    if C_deexc !== nothing
+        @inbounds for u in 2:N
+            lu = levels[u]
+            for l in 1:(u - 1)
+                ll = levels[l]
+                (!allow_op && lu.ortho != ll.ortho) && continue
+                Cul = C_deexc[u, l]
+                Cul > 0.0 || continue
+                ex = -(lu.E_erg - ll.E_erg) / kT
+                Clu = ex > -700.0 ? Cul * (lu.g / ll.g) * exp(ex) : 0.0
+                Λ_coll += (lu.E_erg - ll.E_erg) * (p[l] * Clu - p[u] * Cul)
+            end
         end
     end
     return (p = p, Λ_rad = Λ_rad, Λ_coll = Λ_coll)
-end
-
-"""
-Level-resolved H₂ collisional dissociation rate `R_diss` [s⁻¹] computed directly from
-the actual ro-vibrational population vector `p` (explicitly capturing the `v ≥ 3`
-vibrational ladder enhancement; calibrated to Martin, Schwarz & Mandy 1996 / GA08 LTE rates).
-"""
-function h2_kdiss_levels(T::Float64, p::AbstractVector{Float64},
-                         nH::Float64, nH2::Float64, nHe::Float64, ne::Float64;
-                         model::H2Model = DEFAULT_H2_MODEL)
-    kT = K_BOLTZ * T
-    R  = 0.0
-    c_H  = 1.8e-9 * (T / 1000.0)^0.15
-    c_H2 = 6.5e-10 * (T / 1000.0)^0.15
-    c_He = 3.5e-10 * (T / 1000.0)^0.15
-    c_e  = 4.5e-9 * (T / 1000.0)^0.25
-    @inbounds for i in eachindex(model.levels)
-        pi = p[i]
-        pi <= 0.0 && continue
-        lv = model.levels[i]
-        Eb = max(D0_H2_ERG - lv.E_erg, 0.0)
-        arg = -Eb / kT
-        arg_e = -max(8.8 * 1.602176634e-12 - lv.E_erg, Eb) / kT
-        v_enh = 1.0 + 0.6 * lv.v + 0.25 * lv.v * lv.v
-        f_th = arg > -700.0 ? exp(arg) : 0.0
-        f_e  = arg_e > -700.0 ? exp(arg_e) : 0.0
-        R += pi * v_enh * ((nH * c_H + nH2 * c_H2 + nHe * c_He) * f_th + ne * c_e * f_e)
-    end
-    return R
 end
 
 # ==============================================================================
@@ -583,8 +461,8 @@ function h2_kdiss_analytic(T, nH, nH2, nHe, ne)
 end
 
 export V_MAX, J_MAX, H2Level, H2Transition, H2Model, DEFAULT_H2_MODEL,
-       build_h2_model, coll_deexc_rate, H2Workspace, h2_populations!,
-       h2_kdiss_levels, ga08_h2_cool_low, hm79_h2_cool_lte,
+       build_h2_model, H2Workspace, h2_populations!,
+       ga08_h2_cool_low, hm79_h2_cool_lte,
        h2_cooling_analytic, h2_kdiss_analytic
 
 end # module H2Levels

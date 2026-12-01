@@ -41,7 +41,7 @@ using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
                        primordial_rhs, hd_cooling
 using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
-using ..LyaPressure: lya_sigma0_av, lya_escape_prob, lya_force_multiplier
+using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
 using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo
@@ -1102,7 +1102,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         h_colf  = freeze_nonlocal ? Vector{Float64}(undef, nb) : Float64[]
         pt_rad  = get_photo_table(ng, cfg.radiation.edges_ev)
         g_opt_r = pt_rad.g_opt
-        use_lya = cfg.radiation.lya_pressure && lchem
         for g in 1:ng
             I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
             I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
@@ -1151,19 +1150,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     avchi[g, j] = interface_chi(chi_m[g, j - 1], chi_m[g, j],
                                                 dmθ[j - 1], dmθ[j], Aθ[j], cfg.radiation.slab_flux)
                     chi_mom[g, j] = avchi[g, j]
-                end
-                if use_lya && g == g_opt_r
-                    for j in 2:nz
-                        nH_j = 0.5 * (nH_z[j - 1] + nH_z[j])
-                        T_j  = 0.5 * (Tθ[j - 1] + Tθ[j])
-                        dr_j = rcθ[j] - rcθ[j - 1]
-                        σ0_j, _ = lya_sigma0_av(T_j)
-                        MF_j = lya_force_multiplier(nH_j * σ0_j * dr_j, T_j)
-                        chi_mom[g, j] = avchi[g, j] * (1.0 + 0.15 * (MF_j - 1.0))
-                    end
-                    σ0_b, _ = lya_sigma0_av(Tθ[nz])
-                    MF_b = lya_force_multiplier(nH_z[nz] * σ0_b * (rθ[nb] - rθ[nz]), Tθ[nz])
-                    chi_mom[g, nb] = avchi[g, nb] * (1.0 + 0.15 * (MF_b - 1.0))
                 end
             end
         end

@@ -370,33 +370,16 @@ function _milne_alpha_from_table(pt::GroupPhotoTable, T, σ_vec::Vector{Float64}
 end
 
 """
-Smooth, `C∞`, AD-safe multigroup spectral color temperature `T_spec` [K] derived from
-`E_g` itself, reducing **identically** to `T_gas` when `E_g ∝ b_g(T_gas)` (LTE).
+    radiation_spectral_T(T_gas, E_g, b_g, pt) -> T_spec [K]
+
+Intra-group Planckian weighting temperature for multigroup photoionization and opacity
+averages. Returns `T_gas` directly (standard multigroup Planckian-in-group approximation,
+parameter- and clamp-free; converges to exact monochromatic spectra under group refinement
+and satisfies exact Kirchhoff/Milne detailed balance when `E_g = a_rad T_gas⁴ b_g(T_gas)`).
 """
-function radiation_spectral_T(T_gas, E_g::AbstractVector, b_g::AbstractVector, pt::GroupPhotoTable)
-    ng = pt.ng
-    ng <= 1 && return T_gas
+@inline function radiation_spectral_T(T_gas, E_g::AbstractVector, b_g::AbstractVector, pt::GroupPhotoTable)
     S = promote_type(typeof(T_gas), eltype(E_g), Float64)
-    E_tot = zero(S)
-    E_num = zero(S)
-    @inbounds for g in 1:ng
-        Eg = E_g[g]
-        E_tot += Eg
-        E_num += Eg * pt.E_mid_erg[g]
-    end
-    if pval(E_tot) <= 0.0
-        return convert(S, T_gas)
-    end
-    δP = zero(S)
-    inv_Et = one(S) / E_tot
-    @inbounds for g in 1:ng
-        d = E_g[g] * inv_Et - b_g[g]
-        δP += d * d
-    end
-    w_col = δP / (δP + 1.0e-3)
-    T_col_raw = (E_num * inv_Et) / (3.832 * K_BOLTZ)
-    T_col = clamp(T_col_raw, 30.0, 3.0e5)
-    return (1.0 - w_col) * T_gas + w_col * T_col
+    return convert(S, T_gas)
 end
 
 # ==============================================================================

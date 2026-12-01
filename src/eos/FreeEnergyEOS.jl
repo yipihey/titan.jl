@@ -393,8 +393,9 @@ end
 const HEII_DATA = [(CHI_HE2_ERG * (1.0 - 1.0 / n^2), 2.0 * n^2,
                     (4.0 * π / 3.0) * (0.5 * A_BOHR * n * sqrt((7.0 * n^2 + 5.0) / 4.0))^3) for n in 1:NHE_LV]
 
-# Self-contained bound ro-vibrational level list of X¹Σ⁺_g H₂ (Huber & Herzberg 1979 / Komasa et al. 2011)
-# Dunham coefficients in cm⁻¹, zero external file dependency (~302 bound states, matches ExoMol RACPPK < 0.3%)
+# Bound ro-vibrational level list of X¹Σ⁺_g H₂ from Huber & Herzberg (1979) Dunham
+# constants (yields 258 bound states vs 302 in ExoMol RACPPK; Z_Dunham / Z_ExoMol = 0.979
+# at 4000 K and 0.954 at 6000 K; see docs/MISSING_PHYSICS.md).
 const H2_BOUND_LEVELS = let
     ωe   = 4401.213
     ωexe = 121.336

@@ -246,6 +246,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                        ne::AbstractVector{Float64}, chi_c::AbstractVector{Float64};
                        u::Union{Nothing,AbstractVector{Float64}} = nothing,
                        T_cmb::Float64 = 54.5, model::H2Model = DEFAULT_H2_MODEL,
+                       C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}} = nothing,
                        max_iter::Int = 15, tol::Float64 = 1e-4, warm_start::Bool = false)
     nz     = ws.nz
     levels = model.levels
@@ -395,8 +396,9 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                 β_eff[it] = max(1.0 - Ls, 0.0)
                 J_eff[it] = max(ws.Jbar[it, k] - Ls * Sl, 0.0)
             end
+            C_k = C_deexc_zones === nothing ? nothing : C_deexc_zones[k]
             res = h2_populations!(p_new, ws.h2ws, T[k], nH[k], nH2[k], nHe[k], nHp[k], ne[k];
-                                  model, Jbar = J_eff, β_esc = β_eff)
+                                  model, C_deexc = C_k, Jbar = J_eff, β_esc = β_eff)
             for i in 1:nlev
                 dp = abs(p_new[i] - p_old[i])
                 dp > max_dp && (max_dp = dp)
@@ -411,8 +413,9 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     # Final exact diagnostic evaluation of Λ_rad and Λ_coll using converged Jbar & pops
     @inbounds for k in 1:nz
         Jcol = view(ws.Jbar, :, k)
+        C_k = C_deexc_zones === nothing ? nothing : C_deexc_zones[k]
         res = h2_populations!(p_new, ws.h2ws, T[k], nH[k], nH2[k], nHe[k], nHp[k], ne[k];
-                              model, Jbar = Jcol)
+                              model, C_deexc = C_k, Jbar = Jcol)
         ws.Λ_net[k]  = nH2[k] * res.Λ_rad
         ws.Λ_coll[k] = nH2[k] * res.Λ_coll
     end

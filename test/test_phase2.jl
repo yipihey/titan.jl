@@ -181,36 +181,36 @@ end
         @test isapprox(xsum_of(Y_burn), 1.0; atol = 1e-11)
         @test eps_nuc(30.0, 1.2e8, Y_burn) > ε_0 # CNO ignition boosts ε_nuc!
 
-        # 2b. Explosive O/Si burning to ⁵⁶Ni at T = 3.5e9 K, ρ = 1e6 g cm⁻³
+        # 2b. Explosive O burning to ²⁸Si via exact CF88 ¹⁶O+¹⁶O & α-chain at T = 3.5e9 K, ρ = 1e6 g cm⁻³
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
         ε_o = eps_nuc(1e6, 3.5e9, Y_co)
         @test ε_o > 1e14
         Y_exp = copy(Y_co)
         burn!(Y_exp, 1e6, 3.5e9, 0.5)
-        @test Y_exp[NucNet.IDX[:si28]] + Y_exp[NucNet.IDX[:s32]] + Y_exp[NucNet.IDX[:ni56]] > 1e-4
+        @test Y_exp[NucNet.IDX[:si28]] > 1e-4
         @test isapprox(xsum_of(Y_exp), 1.0; atol = 1e-11)
 
-        # 2c. Exact detailed-balance photodisintegration:
-        #     At T = 5.0e9 K, ⁵⁶Ni photodisintegrates endothermically; at T = 7.0e9 K, ⁵⁶Ni rapidly breaks into α & nucleons!
-        Y_ni5 = composition(Dict(:ni56 => 1.0))
-        @test eps_nuc(1e6, 5.0e9, Y_ni5) < -1e11
-        Y_ni7 = composition(Dict(:ni56 => 1.0))
-        @test eps_nuc(1e6, 7.0e9, Y_ni7) < -1e16
-        burn!(Y_ni7, 1e6, 7.0e9, 1.0)
-        @test Y_ni7[NucNet.IDX[:he4]] + Y_ni7[NucNet.IDX[:p]] + Y_ni7[NucNet.IDX[:n]] > 1e-3
-        @test isapprox(xsum_of(Y_ni7), 1.0; atol = 1e-11)
+        # 2c. Exact detailed-balance photodisintegration of ²⁸Si (CF88 ²⁴Mg(α,γ)²⁸Si reverse + ⁴He ⇌ 2p+2n)
+        Y_si5 = composition(Dict(:si28 => 1.0))
+        @test eps_nuc(1e6, 5.0e9, Y_si5) < -1e11
+        Y_si7 = composition(Dict(:si28 => 1.0))
+        @test eps_nuc(1e6, 7.0e9, Y_si7) < -1e15
+        burn!(Y_si7, 1e6, 7.0e9, 1.0)
+        @test Y_si7[NucNet.IDX[:he4]] + Y_si7[NucNet.IDX[:p]] + Y_si7[NucNet.IDX[:n]] > 1e-3
+        @test isapprox(xsum_of(Y_si7), 1.0; atol = 1e-11)
 
         # 2d. ForwardDiff AD-safety of eps_nuc & eps_nu
         dε_dT = ForwardDiff.derivative(t -> eps_nuc(1e5, t, Y_co), 2.5e9)
         @test isfinite(dε_dT) && dε_dT > 0.0
 
-        # 2e. Itoh+96 thermal neutrinos: pair dominance at hot low-ρ, plasmon at dense degenerate
+        # 2e. Itoh+96 thermal neutrinos: pair dominance at hot low-ρ, plasmon at dense degenerate, smooth low-T limit
         qp = q_pair(1e4, 1.5e9, 0.5)
         qph = q_photo(1e4, 1.5e9, 0.5)
         qpl = q_plasma(1e7, 3e8, 0.5)
         @test qp > qph && qp > 1e15
         @test qpl > q_pair(1e7, 3e8, 0.5) && qpl > 1e9
-        @test eps_nu(1.0, 1e5, 0.5, 1.0) == 0.0
+        @test eps_nu(1.0, 1e5, 0.5, 1.0) < 1e-18
+        @test q_brem(1e4, 1e8, 0.5, 1.0) == 0.0
         dν_dT = ForwardDiff.derivative(t -> eps_nu(1e5, t, 0.5, 4.0), 1.5e9)
         @test isfinite(dν_dT) && dν_dT > 0.0
     end

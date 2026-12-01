@@ -309,17 +309,15 @@ end
 """
     sigma_ray_H_low(ν::Float64) -> σ [cm²]
 
-H(1s) Rayleigh scattering cross section well below Lyα (`ε = hν/χ_H < 0.72`).
-Exact static dipole polarizability `α_H = 9/2 a₀³` -> `σ/σ_T = (9/8)² ε⁴` as `ε → 0`
-(Lee 2005; Rohrmann 2018; Kokubo 2024, MNRAS 529, 2131).
+H(1s) Rayleigh scattering cross section below the Lyman limit (`ε = hν/χ_H < 0.9999`),
+evaluated directly from the Kokubo (2024, MNRAS 529, 2131) Kramers–Heisenberg–Waller
+dispersion sum (`SIGMA_T * kokubo_ray(ε)`). Recovers the static dipole polarizability
+limit `σ/σ_T → (9/8)² ε⁴` as `ε → 0`.
 """
 @inline function sigma_ray_H_low(ν::Float64)
     ε = (H_PLANCK * ν) / CHI_H_ERG
-    ε <= 0.0 && return 0.0
-    εc = min(ε, 0.72)
-    εc2 = εc * εc
-    pole = 1.0 / (1.0 - (16.0 / 9.0) * εc2)
-    return SIGMA_T * (81.0 / 64.0) * (εc2 * εc2) * (0.42 + 0.58 * pole * pole)
+    (ε <= 0.0 || ε >= 0.9999) && return 0.0
+    return SIGMA_T * kokubo_ray(ε)
 end
 
 """
@@ -559,35 +557,15 @@ end
 """
     cia_coeffs(ν::Float64, T) -> (k_H2H2, k_H2He, k_H2H) [cm⁵]
 
-Collision-Induced Absorption (CIA) binary absorption coefficients at frequency `ν` [Hz] and
-temperature `T` [K]. Captures rotational-translational (`~600 cm⁻¹`), fundamental vibrational
-(`~4160 cm⁻¹`), 1st overtone (`~8080 cm⁻¹`), and 2nd overtone (`~11700 cm⁻¹`) bands.
-- Calibration: Borysow et al. (1997, A&A 324, 185; 2001), Abel et al. (2011, 2012),
-  Gustafsson & Frommhold (2003).
-- Validity range: `100 K ≤ T ≤ 7000 K`, `10 cm⁻¹ ≤ ν/c ≤ 25000 cm⁻¹`.
+Non-LTE monochromatic H₂–H₂, H₂–He, and H₂–H collision-induced absorption (CIA) binary
+coefficients. Raw HITRAN / Borysow / Abel et al. (2011, 2012) CIA tables are not bundled
+in this repository (LTE CIA is included in `data/kaptable_stellar.bin.gz`); therefore
+monochromatic non-LTE CIA is currently omitted (`(0, 0, 0)`) rather than approximated by
+an unsourced Gaussian fit. See `docs/MISSING_PHYSICS.md`.
 """
-function cia_coeffs(ν::Float64, T)
-    σ = ν / C_LIGHT # cm⁻¹
-    if σ < 10.0 || σ > 2.5e4
-        z = zero(T)
-        return (z, z, z)
-    end
-    Tc = clamp(T, 100.0, 7000.0)
-    T3 = Tc / 1000.0
-    σ_rot = 350.0 * (Tc / 300.0)^0.55
-    x_rot = σ / σ_rot
-    b_rot = 1.4e-45 * (T3^0.65) * (x_rot^1.8) * exp(-1.15 * x_rot)
-    w1 = 420.0 * sqrt(T3)
-    b_v1 = 2.8e-45 * (T3^0.35) * exp(-0.5 * ((σ - 4300.0) / w1)^2)
-    w2 = 750.0 * sqrt(T3)
-    b_v2 = 3.2e-46 * (T3^0.55) * exp(-0.5 * ((σ - 8250.0) / w2)^2)
-    w3 = 1200.0 * sqrt(T3)
-    b_v3 = 4.5e-47 * (T3^0.85) * exp(-0.5 * ((σ - 12000.0) / w3)^2)
-    k_h2h2 = b_rot + b_v1 + b_v2 + b_v3
-    f_t = min(T3 / 5.0, 1.0)
-    k_h2he = (0.30 + 0.15 * f_t) * k_h2h2
-    k_h2h  = 0.45 * k_h2h2
-    return (k_h2h2, k_h2he, k_h2h)
+@inline function cia_coeffs(ν::Float64, T)
+    z = zero(T)
+    return (z, z, z)
 end
 
 # ==============================================================================

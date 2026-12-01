@@ -36,7 +36,7 @@ Base.@kwdef struct RadiationConfig
     slab_tie::Bool         = true          # thin-zone flux tie on slab operator
     flux_tie_lo::Float64   = 0.1           # lower optical-depth ramp for flux tie
     flux_tie_hi::Float64   = 1.0           # upper optical-depth ramp for flux tie
-    lya_pressure::Bool     = false         # opt-in AD-safe analytic Lyα trapping & force
+    lya_pressure::Bool     = false         # resonant Lyα force multiplier omitted (see docs/MISSING_PHYSICS.md)
     compton::Bool          = false         # Compton energy exchange
 end
 
@@ -51,8 +51,8 @@ Base.@kwdef struct MicrophysicsConfig
     kappa_scat_frac::Float64 = 0.0         # scattering fraction for :constant
     kinetics::Symbol       = :primordial_coupled # :none, :lte, :primordial_coupled
     include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
-    include_h2_ali::Bool   = true          # tangent-ray ALI H₂ line cooling
-    include_nucnet::Bool   = true          # α-chain + photodisintegration through ⁵⁶Ni
+    include_h2_ali::Bool   = false         # requires external WGF07/ExoMol H₂ tables (see docs/MISSING_PHYSICS.md)
+    include_nucnet::Bool   = true          # CF88 nuclear burning through ²⁸Si + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
 end
 

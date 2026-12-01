@@ -285,19 +285,6 @@ end
     return 4.65e12 / t23 * _sexp(-53.268 / t13) + 1.85e5 / (T9 * sqrt(T9)) * _sexp(-22.0 / T9)
 end
 
-"""
-Effective α-chain `(α,γ) + (α,p)(p,γ)` capture rate for `²⁸Si..⁵²Fe → ⁵⁶Ni` —
-Timmes (1999, ApJS 124, 241) / Woosley, Fowler, Holmes & Zimmerman (1978, ADNDT 22, 371)
-Gamow-peak Hauser–Feshbach parameterization; valid `1.0 ≤ T9 ≤ 7.0`.
-"""
-@inline function rate_alpha_heavy(T9, Z_targ::Float64, A_targ::Float64)
-    mu = 4.0 * A_targ / (4.0 + A_targ)
-    b  = 4.2487 * cbrt(4.0 * Z_targ * Z_targ * mu)
-    t13 = cbrt(T9); t23 = t13 * t13
-    pref = 1.5e13 * (Z_targ / 14.0)^3.2
-    return pref / t23 * _sexp(-b / t13)
-end
-
 # ==============================================================================
 # 3. Core Rate Evaluation, `ydot!`, `eps_nuc`, and Implicit `burn!`
 # ==============================================================================
@@ -308,18 +295,13 @@ const I_MG24 = IDX[:mg24]; const I_SI28 = IDX[:si28]; const I_S32  = IDX[:s32]; 
 const I_CA40 = IDX[:ca40]; const I_TI44 = IDX[:ti44]; const I_CR48 = IDX[:cr48]; const I_FE52 = IDX[:fe52]
 const I_NI56 = IDX[:ni56]; const I_FE54 = IDX[:fe54]; const I_N    = IDX[:n]
 
-# α-chain link table: (i_targ, i_prod) from O16 through Ni56
+# Published CF88 α-chain links: ¹⁶O(α,γ)²⁰Ne, ²⁰Ne(α,γ)²⁴Mg, ²⁴Mg(α,γ)²⁸Si.
+# Heavy α-chain beyond ²⁸Si (²⁸Si..⁵⁶Ni) requires JINA REACLIB tables not bundled here
+# and is omitted rather than fitted (see docs/MISSING_PHYSICS.md).
 const ALPHA_LINKS = (
     (I_O16,  I_NE20),
     (I_NE20, I_MG24),
     (I_MG24, I_SI28),
-    (I_SI28, I_S32),
-    (I_S32,  I_AR36),
-    (I_AR36, I_CA40),
-    (I_CA40, I_TI44),
-    (I_TI44, I_CR48),
-    (I_CR48, I_FE52),
-    (I_FE52, I_NI56),
 )
 
 @inline _q_mev(in_idx::Tuple, out_idx::Tuple) =
@@ -508,20 +490,12 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
         end
     end
 
-    # --- 5. Full α-chain with exact detailed-balance (γ,α) photodisintegration (¹⁶O … ⁵⁶Ni) ---
+    # --- 5. Published CF88 α-chain with exact detailed-balance (γ,α) photodisintegration (¹⁶O … ²⁸Si) ---
     @inbounds for k in eachindex(ALPHA_LINKS)
         it, ip = ALPHA_LINKS[k]
         Yt = Y[it]; Ypr = Y[ip]
         (pval(Yt) <= 0.0 && pval(Ypr) <= 0.0) && continue
-        lam = if k == 1
-            rate_o16a(T9)
-        elseif k == 2
-            rate_ne20a(T9)
-        elseif k == 3
-            rate_mg24a(T9)
-        else
-            rate_alpha_heavy(T9, ZZ[it], AA[it])
-        end
+        lam = k == 1 ? rate_o16a(T9) : (k == 2 ? rate_ne20a(T9) : rate_mg24a(T9))
         pval(lam) <= 0.0 && continue
         rf = ρ * Yt * Ya * lam * scr(ZZ[it], AA[it], 2.0, 4.0)
         rr = Ypr * db_gamma_alpha(T9, AA[it], AA[ip], GSPIN[it], GSPIN[ip], Q_ALPHA_LINKS[k]) * lam
