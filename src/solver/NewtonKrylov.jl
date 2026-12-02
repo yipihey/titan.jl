@@ -16,7 +16,7 @@ using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
 using ..Constants: C_LIGHT
-using ..Config: TitanConfig
+using ..Config: TitanConfig, ConvectionConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
 using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
@@ -256,10 +256,22 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
 end
 
+function _cfg_with_fbeps(cfg::TitanConfig, eps_val::Float64)
+    cv = cfg.convection
+    cv2 = ConvectionConfig(cv.enabled, cv.alpha_mlt, cv.alpha_d, cv.alpha_t, eps_val, cv.w_floor)
+    return TitanConfig(cfg.mesh, cfg.hydro, cfg.radiation, cfg.microphysics, cv2, cfg.solver, cfg.output)
+end
+
 """
 Solve the nonlinear system `R(state ⊕ δ) = 0` in place on `st` via Newton-Krylov
 (or direct Ruiz-equilibrated band Newton if `cfg.solver.use_krylov == false`).
 Returns `(converged::Bool, niters::Int, dmax::Float64, trueres::Float64)`.
+
+When exact unsmoothed Fischer–Burmeister TDC (`cfg.convection.enabled && cfg.convection.fb_eps == 0.0`)
+is active and direct semismooth Newton stalls at an active-set kink `(w = 0, F ≥ 0)` (where
+`∂φ/∂F = 0`), applies Kanzow (1996, SIAM J. Optim. 6, 487) / Chen, Qi & Sun (1998, Math. Comp. 67, 519)
+smoothing-continuation globalization (`ε = 1e-6 → 1e-10 → 0.0`), ALWAYS finishing with an exact
+`fb_eps = 0.0` Newton polish so the converged discrete solution is strictly unchanged (§0.2).
 """
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                        cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
@@ -267,6 +279,46 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                        u_grid_prescribed = nothing,
                        trace_x_weight::Float64 = 1e-8,
                        underflow_guard::Float64 = 1e-250)
+    use_fb_cont = cfg.convection.enabled && cfg.convection.fb_eps == 0.0
+    st_init = use_fb_cont ? copy(st) : nothing
+    res = _newton_solve_core!(st, old, nk, cfg, bc, L, dt, θ;
+                              u_grid_prescribed, trace_x_weight, underflow_guard)
+    if res.converged || !use_fb_cont
+        return res
+    end
+
+    # Kanzow (1996) / Chen–Qi–Sun (1998) smoothing-continuation globalization for exact fb_eps = 0:
+    # guide the iterate off the degenerate (w = 0, F >= 0) corner, then polish strictly at fb_eps = 0.0!
+    st_work = copy(st_init)
+    tot_it  = res.niters
+    r1 = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, 1.0e-6), bc, L, dt, θ;
+                             u_grid_prescribed, trace_x_weight, underflow_guard)
+    tot_it += r1.niters
+    if !r1.converged
+        return res
+    end
+    r2 = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, 1.0e-10), bc, L, dt, θ;
+                             u_grid_prescribed, trace_x_weight, underflow_guard)
+    tot_it += r2.niters
+    if !r2.converged
+        return res
+    end
+    r_exact = _newton_solve_core!(st_work, old, nk, cfg, bc, L, dt, θ;
+                                  u_grid_prescribed, trace_x_weight, underflow_guard)
+    tot_it += r_exact.niters
+    if r_exact.converged
+        copyto!(st, st_work)
+        return (converged = true, niters = tot_it, dmax = r_exact.dmax, trueres = r_exact.trueres)
+    end
+    return res
+end
+
+function _newton_solve_core!(st::SimState, old::OldStageData, nk::NKWorkspace,
+                             cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
+                             dt::Float64, θ::Float64;
+                             u_grid_prescribed = nothing,
+                             trace_x_weight::Float64 = 1e-8,
+                             underflow_guard::Float64 = 1e-250)
     tol    = cfg.solver.newton_tol
     maxit  = cfg.solver.newton_max_iter
     n      = nk.n

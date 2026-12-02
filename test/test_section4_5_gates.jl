@@ -268,13 +268,16 @@ using Titan.Trbdf2
         @test maximum(abs.(st.T ./ T_s .- 1.0)) < 1e-10
         @test maximum(abs.(st.w .- w_s)) < 1e-6          # cm/s, vs wmax ~ 3e5
 
-        # Open item (NOT a wrong branch; solver globalisation): exact-FB Newton from the cold w = 0 start at
-        # dt = 100 s jams (11 iterations, trueres 6.7e-4): one interface (j = 17) sits on (w = 0, F >= 0)
-        # where dphi/dF = 0 exactly, and the iterate rides the active-set boundary with alpha -> 0.
+        # Exact-FB (fb_eps = 0.0) cold w = 0 start at dt = 100 s now converges via Kanzow (1996) /
+        # Chen-Qi-Sun (1998) smoothing-continuation globalization and polishes strictly at fb_eps = 0.0,
+        # landing on the exact same discrete solution as the eps = 1e-10 -> exact reference!
         cfg00 = _zams_cfg(0.0)
         stc = _make_zams15_100(cfg00)[1]
         oldc = build_old_stage(stc, cfg00)
-        @test_broken newton_solve!(stc, oldc, nk, cfg00, bc, L, 100.0, 1.0).converged
+        rc0 = newton_solve!(stc, oldc, nk, cfg00, bc, L, 100.0, 1.0)
+        @test rc0.converged
+        @test maximum(abs.(stc.T ./ T_s .- 1.0)) < 1e-10
+        @test maximum(abs.(stc.w .- w_s)) < 1e-6
     end
 
     # ==========================================================================

@@ -15,7 +15,7 @@ using ..Gravity: ExternalHalo, halo_potential, halo_mass, gr_factor
 using ..TDC: TDCPar, tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
-using ..Residuals: eval_eos, comp_moments, BoundarySpec
+using ..Residuals: eval_eos, comp_moments, BoundarySpec, state_lyman_cols
 
 struct EnergySnapshot
     E_int::Float64
@@ -35,6 +35,7 @@ function energy_snapshot(st::SimState, cfg::TitanConfig;
     dV  = [zone_volume(st.r[k], st.r[k + 1], sph) for k in 1:nz]
     dm  = [st.rho[k] * dV[k] for k in 1:nz]
     has_nuc = st.nnuc == NNUC_NS
+    NcH, NcHe1, NcHe2 = state_lyman_cols(st, cfg)
 
     E_int = 0.0
     E_rad = 0.0
@@ -43,7 +44,10 @@ function energy_snapshot(st::SimState, cfg::TitanConfig;
         xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
         Ek = ng > 0 ? view(st.E, :, k) : nothing
         _, ek, _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk,
-                            E_g = Ek, dr = st.r[k + 1] - st.r[k])
+                            E_g = Ek, dr = st.r[k + 1] - st.r[k],
+                            N_col_H   = NcH   === nothing ? nothing : NcH[k],
+                            N_col_He1 = NcHe1 === nothing ? nothing : NcHe1[k],
+                            N_col_He2 = NcHe2 === nothing ? nothing : NcHe2[k])
         E_int += dm[k] * ek
         for g in 1:ng
             E_rad += st.E[g, k] * dV[k]
@@ -102,6 +106,8 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     ng  = st_new.ngroups
     sph = is_spherical(cfg.mesh)
     has_nuc = st_new.nnuc == NNUC_NS
+    NcHn, NcHe1n, NcHe2n = state_lyman_cols(st_new, cfg)
+    NcHo, NcHe1o, NcHe2o = state_lyman_cols(st_old, cfg)
 
     r1 = θ * st_new.r[1] + (1.0 - θ) * st_old.r[1]
     u1 = θ * st_new.u[1] + (1.0 - θ) * st_old.u[1]
@@ -117,9 +123,15 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     E1n = ng > 0 ? view(st_new.E, :, 1) : nothing
     E1o = ng > 0 ? view(st_old.E, :, 1) : nothing
     p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1n, x_chem = x1n,
-                         E_g = E1n, dr = st_new.r[2] - st_new.r[1])
+                         E_g = E1n, dr = st_new.r[2] - st_new.r[1],
+                         N_col_H   = NcHn   === nothing ? nothing : NcHn[1],
+                         N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[1],
+                         N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[1])
     p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1o, x_chem = x1o,
-                         E_g = E1o, dr = st_old.r[2] - st_old.r[1])
+                         E_g = E1o, dr = st_old.r[2] - st_old.r[1],
+                         N_col_H   = NcHo   === nothing ? nothing : NcHo[1],
+                         N_col_He1 = NcHe1o === nothing ? nothing : NcHe1o[1],
+                         N_col_He2 = NcHe2o === nothing ? nothing : NcHe2o[1])
     p1 = θ * p1n + (1.0 - θ) * p1o
 
     q1 = 0.0
@@ -204,9 +216,15 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
             En = ng > 0 ? view(st_new.E, :, k) : nothing
             Eo = ng > 0 ? view(st_old.E, :, k) : nothing
             pn, en, _ = eval_eos(st_new.rho[k], st_new.T[k], cfg; Y_nuc = Yn, x_chem = xn,
-                                 E_g = En, dr = st_new.r[k + 1] - st_new.r[k])
+                                 E_g = En, dr = st_new.r[k + 1] - st_new.r[k],
+                                 N_col_H   = NcHn   === nothing ? nothing : NcHn[k],
+                                 N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[k],
+                                 N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[k])
             po, eo, _ = eval_eos(st_old.rho[k], st_old.T[k], cfg; Y_nuc = Yo, x_chem = xo,
-                                 E_g = Eo, dr = st_old.r[k + 1] - st_old.r[k])
+                                 E_g = Eo, dr = st_old.r[k + 1] - st_old.r[k],
+                                 N_col_H   = NcHo   === nothing ? nothing : NcHo[k],
+                                 N_col_He1 = NcHe1o === nothing ? nothing : NcHe1o[k],
+                                 N_col_He2 = NcHe2o === nothing ? nothing : NcHe2o[k])
             pθ[k] = θ * pn + (1.0 - θ) * po
             eθ[k] = θ * en + (1.0 - θ) * eo
             if cfg.convection.enabled

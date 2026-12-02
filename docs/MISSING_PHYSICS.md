@@ -9,25 +9,26 @@ In accordance with the project standard (§0.4: *no invented fits; every rate, c
 | **Near-dissociation H₂ bound states in partition function** (`FreeEnergyEOS.H2_BOUND_LEVELS`) | Uses Huber & Herzberg (1979) Dunham expansion (258 bound states). `Z_Dunham / Z_ExoMol = 0.979` at 4000 K and `0.954` at 6000 K. | ExoMol RACPPK `1H2__RACPPK.states` (302 bound states, Komasa et al. 2011 / Roueff et al. 2019) is not bundled. | Bundle `1H2__RACPPK.states` and replace `H2_BOUND_LEVELS` directly. |
 | **Heavy α-chain nuclear rates beyond ²⁸Si (`²⁸Si..⁵⁶Ni`)** (`NucNet.jl`) | Published Caughlan & Fowler (1988, ADNDT 40, 283) rates are active for pp, CNO, 3α, `¹²C(α,γ)¹⁶O`, `¹²C+¹²C`, `¹²C+¹⁶O`, `¹⁶O+¹⁶O`, `¹⁶O(α,γ)²⁰Ne`, `²⁰Ne(α,γ)²⁴Mg`, `²⁴Mg(α,γ)²⁸Si`, plus `⁴He ⇌ 2p+2n`. Links `²⁸Si → ³²S → … → ⁵⁶Ni` are omitted. | JINA REACLIB (Cyburt et al. 2010) / Woosley, Fowler, Holmes & Zimmerman (1978) / Timmes `aprox13` rate tables are not bundled. | Bundle JINA REACLIB 7-parameter `(a₀..a₆)` tables for `²⁸Si(α,γ)³²S` through `⁵²Fe(α,γ)⁵⁶Ni` and `(α,p)(p,γ)` channels. |
 | **Electron–nucleus neutrino-pair bremsstrahlung & recombination neutrinos** (`Neutrinos.q_brem`) | `q_pair`, `q_photo` (Table 2), and `q_plasma` (Eq. 4.11) reproduce Itoh et al. (1996, ApJS 102, 411) §§2–4 faithfully. `q_brem` returns `0`; recombination neutrinos (§6) are not implemented. | Itoh+96 §5.2–5.5 liquid-metal & crystalline lattice Tables 3–11 are not bundled in machine-readable form; bremsstrahlung is subdominant in Pop III stars, SMS, and PISN cores. | Import Itoh et al. (1996) CD-ROM tables / §5–§6 routines (e.g. from MESA/sneut5 verified tables). |
-| **Resonant Lyman-α momentum transfer / radiation pressure** (`LyaPressure.jl`, `cfg.radiation.lya_pressure`) | `lya_doppler_width`, `lya_sigma0_av`, and exact single-flight `lya_escape_prob` `(1 - e⁻τ)/τ` are provided; the previous ad-hoc `M_F` / `f_band = 0.15` momentum multiplier has been removed. | Accurate resonant Lyα momentum deposition requires multi-frequency Fokker–Planck or Monte Carlo radiative transfer (e.g., Smith et al. 2017, MNRAS 464, 2963). | Implement frequency-resolved Lyα Fokker–Planck transport coupled to the momentum equation. |
-| **Partial metal ionization stages (`Z > 2`) in `FreeEnergyEOS`** (`cno_heavy_ions`, `nuc_heavy_ions`) | Heavy metals (`Z > 2`) are treated as fully ionized nuclei with bare PC00/KSDT14 Coulomb screening and NIST ASD / Thomas–Fermi total binding energy. (Exact for primordial `Z = 0` and hot stellar interiors `T ≳ 10⁶ K`; ensures machine-precision agreement between `eos_nonlte_dens` and `f_total`.) | Multi-stage Saha/free-energy minimization for C, N, O, …, Fe ionization states is not yet implemented in `FreeEnergyEOS`. | Add explicit ionization stages for `Z > 2` species into the free-energy minimizer (e.g. OPAL/FreeEOS-style occupation probabilities). |
+| **Resonant Lyman-α momentum transfer / radiation pressure** (`LyaPressure.jl`, `cfg.radiation.lya_pressure`) | `lya_doppler_width`, `lya_sigma0_av`, exact Weideman (1994) Voigt `voigt_H`, and exact derived Irons (1979, JQSRT 22, 1, Eq. 6) Voigt single-flight escape probability `voigt_escape_prob` / `lya_escape_prob` are provided; the previous ad-hoc `M_F` / `f_band = 0.15` momentum multiplier has been removed. | Accurate resonant Lyα momentum deposition requires multi-frequency Fokker–Planck or Monte Carlo radiative transfer (e.g., Smith et al. 2017, MNRAS 464, 2963). | Implement frequency-resolved Lyα Fokker–Planck transport coupled to the momentum equation. |
 | **3D / isotropic H₂ Lyman–Werner column density** (`Residuals.jl`, `PrimordialNet.jl`) | `N_H2_col` is accumulated radially outward (`Σ_{m ≥ k} n_H2[m] Δr[m]`), which is exact for an external isotropic LW background attenuated by a spherical cloud, using Wolcott-Green, Haiman & Bryan (2011) `f_sh(N_H2, T)` applied once in `PrimordialNet` with the actual LW group width `Δν_lw`. | 1D spherical geometry does not compute multi-ray/6-ray directional columns for internal LW sources. | Add angular tangent-ray LW column integration if modeling internal UV sources embedded in molecular clouds. |
 
 ## Lyman-line escape in the collisional–radiative atoms (`ModelAtom.solve_atom_qss` / `solve_cr_triplet`)
 
-Every resonance line (`1s → np`, H I and He II; the He I resonance lines) receives a single-flight escape probability
-`β(τ₀) = (1 − e⁻τ₀)/τ₀` (`LyaPressure.lya_escape_prob`) with `τ₀ = N_col σ₀(T)` evaluated at the **Doppler line centre
-only**. Unless the caller passes `N_col_*` explicitly, the column is the **local zone column `n_1s · Δr`** of the zone being solved
-(`solve_cr_triplet`: `N_col_H = nH·dr`, `N_col_He2 = nHep·dr`, `N_col_He1 = nHe·dr`). Consequences: (i) photons trapped by the
-column *between* the zone and the surface (and across zones, i.e. multi-zone Lyα/Lyβ diffusion and re-absorption in the
-neighbouring zones) are not accounted for; for a zone much thinner than the cloud `β` is overestimated and Lyman
-photons are treated as escaping that should be trapped; (ii) damping wings (Voigt profile: at large `τ₀` Lyα escapes by diffusion
-into the wings, not by the Doppler-core single flight assumed here) are not represented; (iii) there is no
-frequency redistribution and no two-photon or dust channel. The result is a local single-flight Case A ↔ Case B
-interpolation, validated only for the limiting cases (`N_col = 0`: Case A; `N_col = 10²⁵ cm⁻²`: Case B against
-Storey & Hummer 1995) and not for intermediate optical depths in an extended medium. Upgrade path: cumulative
-(outward) Lyman-line columns across zones as already done for the H₂ Lyman–Werner column, with a Voigt-profile
-escape probability (citation to be verified on ADS/SciX before use).
+Every resonance line (`1s → np`, H I and He II; the He I resonance lines) receives the derived slab-averaged
+**Voigt single-flight escape probability** `β_V(τ₀, a_v)` (Irons 1979, JQSRT 22, 1, Eq. 6; Weideman 1994,
+SIAM J. Numer. Anal. 31, 1497 Voigt profile `H(a, x)`), evaluated at each line's own thermal line-center
+optical depth `τ₀ = N_col σ₀(T)` and natural radiative damping parameter `a_v(T) = Γ_u / (4π Δν_D(T))`,
+transitioning `C²`-smoothly into the exact Lorentz-wing asymptote `(2/π^(1/4)) √(a_v / τ₀)` for `a_v τ₀ ≥ 10⁴`
+(`LyaPressure.voigt_escape_prob`). Across multi-zone hydro domains (`Residuals.jl`, `Trbdf2.jl`,
+`EnergyLedger.jl`), `N_col_H`, `N_col_He1`, and `N_col_He2` are **accumulated radially outward**
+(`N_col_s[k] = Σ_{m ≥ k} n_s[m] Δr[m]`, matching `N_H2_col`), with full non-local Dual partials in the
+Newton–Krylov residual and consistent overlying columns in the TDC linear-response block.
+
+Remaining limitations of the escape-probability approximation: (i) multi-zone resonant frequency redistribution
+(partial frequency redistribution / spatial diffusion of Lyα photons between neighboring zones) is not
+modeled—photons are treated in the single-flight escape approximation using the outward radial column;
+(ii) dust absorption of resonant photons is omitted (primordial `Z = 0` scope). Upgrade path: coupled
+multi-frequency Fokker–Planck or Monte Carlo Lyα radiative transfer.
 
 ## Rate-fit discontinuities
 
@@ -40,7 +41,7 @@ The x_H2 residual therefore has steps of that size in T. An `nkcheck` state plac
 
 Related: states with exactly zero advective velocity (`u = 0`, Eulerian) sit on the upwind branch `value(v_adv) >= 0` of `MeshMotion.vanleer_face` and on the limiter/artificial-viscosity branches, giving a constant ~3e-5 AD/FD mismatch in the energy row; `nkcheck` states should use a non-degenerate `u` profile.
 
-## EOS (`FreeEnergyEOS`, `LteCache`) — known limitations (v2-r4-eos audit)
+## EOS (`FreeEnergyEOS`, `LteCache`) — known limitations (v2-r4-eos audit & v2-r5 update)
 
 1. **Plasma phase transition: no Maxwell construction.** The Z = 0 free-energy model has a first-order
    H pressure-ionization (Mott / plasma phase) transition. `P(ρ, T)` is discontinuous across the transition
@@ -69,12 +70,17 @@ Related: states with exactly zero advective velocity (`u = 0`, Eulerian) sit on 
    `z0` means running the 6 starts at every call: 1.8–33 ms instead of 0.03 ms (50–1000×) for ρ > 0.2, T < 2e5 K,
    which defeats the warm-start path of the hydro solver, so it is **not** done. Callers that need a
    history-free `P(ρ, T)` must not pass `z0` in the window above.
-2. **`LteCache` blend into `eos_full_ion`** (`lρ ∈ [1.5, 2.0]` at all `T`) is accurate only for hot dense gas.
-   At `lρ = 2`: relative difference to the direct `eos_lte` is < 1e-8 in P and e only for `T ≳ 1e6 K`
-   (2.6e-8 / 4.3e-9 at 1e6 K), 4e-5 at 3e5 K, 3 % (P) / 12 % (e) at 1e5 K and +12 % (P) / +13 % (e) for
-   `T ≤ 1e4 K` (He⁺ vs He⁺⁺, e.g. ρ = 100, T = 1e3 K). Cold dense gas above `lρ = 1.5` served from the table
-   inherits this error; call `eos_lte` directly there. The table is not restructured.
-3. **Metal block (Z > 2) is an aggregated mean-field, not per-species.** The Coulomb shifts of all metals are
+2. **`LteCache` high-density region (`log10 ρ > 1.5`, fixed in v2-r5).** Previously, `LteCache.lte_eos`
+   blended into `eos_full_ion` across `lρ ∈ [1.5, 2.0]` at all `T`, causing 3–13 % errors in `P` and `e`
+   for cold dense gas (`T ≤ 10⁵ K`, where He is singly ionized `He⁺` rather than `He⁺⁺`). In v2-r5,
+   `LteCache.lte_eos` transitions `C²`-smoothly into exact `FreeEnergyEOS.eos_lte_up` (1-level IFT
+   `ForwardDiff.Dual`-generic direct solve) for `lT ≤ 6.0` and into `eos_full_ion` only across
+   `lT ∈ [6.0, 6.3]` where `eos_full_ion` agrees with `eos_lte` to `< 2.6 × 10⁻⁸` (verified in
+   `test_section3_hygiene.jl`).
+3. **Metal block (Z > 2) is an aggregated mean-field, not per-species.** Heavy metals (`Z > 2`) are solved
+   with explicit multi-stage NIST/CRC ionization inside `FreeEnergyEOS.equilibrate_comp` (replacing the
+   former bare-nuclei treatment for LTE nuclear compositions; coupled non-LTE `:primordial_coupled` remains
+   strictly `Z = 0` and errors if metals are supplied). The Coulomb shifts of all metals are
    computed from the aggregated ionized-metal moments (`n_I_ion`, `ne_I`, `S53`, linear mixing), so the stage
    distribution of a trace metal depends on the *relative* composition of the metals (and, at Γ ≫ 1, on which
    heavy species are stripped: shifts of 10²–10³ kT, with several self-consistent branches). The solver

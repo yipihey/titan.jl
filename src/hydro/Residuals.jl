@@ -143,6 +143,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       lte_tab::Union{Nothing,LTETable} = nothing,
                       E_g::Union{Nothing,AbstractVector} = nothing,
                       dr = nothing,
+                      N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                       nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
                       nuc_z0::Union{Nothing,Vector{Float64}} = nothing)
     if cfg.microphysics.eos == :ideal
@@ -187,7 +188,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         dr_cr = dr === nothing ? zero(Tgas) : dr
         cr_out = solve_cr_triplet(Tgas, d.ne, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                   E_cr, ng_cr, edges_cr;
-                                  dr = dr_cr, nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                  dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                  nc = nc, α3_H = α3_H, α3_He = α3_He,
                                   dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
         cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
         cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
@@ -213,9 +215,11 @@ function eval_eos(rho, Tgas, cfg::TitanConfig;
                   lte_tab::Union{Nothing,LTETable} = nothing,
                   E_g::Union{Nothing,AbstractVector} = nothing,
                   dr = nothing,
+                  N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                   nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
                   nuc_z0::Union{Nothing,Vector{Float64}} = nothing)
-    p, u, cs, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, nuc_pre, nuc_z0)
+    p, u, cs, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr,
+                               N_col_H, N_col_He1, N_col_He2, nuc_pre, nuc_z0)
     return (p, u, cs)
 end
 
@@ -430,12 +434,87 @@ struct OldStageData
     kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
 end
 
+"""
+    accum_lyman_cols!(N_col_H, N_col_He1, N_col_He2, N_out_H, N_out_He1, N_out_He2,
+                      r, d, x, X, Y, inc_D, freeze_nonlocal)
+
+Accumulate outward Lyman-line column densities `N_col_s[k] = Σ_{m ≥ k} n_s[m] Δr[m]`
+and overlying columns `N_out_s[k] = Σ_{m > k} n_s[m] Δr[m]` for `s ∈ {H I, He I, He II}`.
+When `freeze_nonlocal = true` (banded preconditioner assembly), `N_out_s[k]` is frozen to
+`Float64` while zone `k`'s own `n_s[k] Δr[k]` keeps its live local Dual partials; when
+`freeze_nonlocal = false` (full residual & `nkcheck`), full cumulative Dual partials are kept.
+"""
+function accum_lyman_cols!(N_col_H::Vector{T}, N_col_He1::Vector{T}, N_col_He2::Vector{T},
+                           N_out_H::Union{Nothing,Vector{T}}, N_out_He1::Union{Nothing,Vector{T}},
+                           N_out_He2::Union{Nothing,Vector{T}},
+                           r::AbstractVector{T}, d::AbstractVector{T}, x::AbstractMatrix{T},
+                           X::Float64, Y::Float64, inc_D::Bool, freeze_nonlocal::Bool) where {T<:Real}
+    nz = length(d)
+    if freeze_nonlocal
+        acc_H = 0.0; acc_He1 = 0.0; acc_He2 = 0.0
+        @inbounds for k in nz:-1:1
+            xDp_k = inc_D ? x[I_DP, k] : zero(T)
+            xHD_k = inc_D ? x[I_HD, k] : zero(T)
+            sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
+                                   xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
+            dr_k = r[k + 1] - r[k]
+            N_out_H   !== nothing && (N_out_H[k]   = T(acc_H))
+            N_out_He1 !== nothing && (N_out_He1[k] = T(acc_He1))
+            N_out_He2 !== nothing && (N_out_He2[k] = T(acc_He2))
+            N_col_H[k]   = T(acc_H)   + sp.nH   * dr_k
+            N_col_He1[k] = T(acc_He1) + sp.nHe  * dr_k
+            N_col_He2[k] = T(acc_He2) + sp.nHep * dr_k
+            dr_f = value(dr_k)
+            acc_H   += value(sp.nH)   * dr_f
+            acc_He1 += value(sp.nHe)  * dr_f
+            acc_He2 += value(sp.nHep) * dr_f
+        end
+    else
+        acc_H = zero(T); acc_He1 = zero(T); acc_He2 = zero(T)
+        @inbounds for k in nz:-1:1
+            xDp_k = inc_D ? x[I_DP, k] : zero(T)
+            xHD_k = inc_D ? x[I_HD, k] : zero(T)
+            sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
+                                   xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
+            dr_k = r[k + 1] - r[k]
+            N_out_H   !== nothing && (N_out_H[k]   = acc_H)
+            N_out_He1 !== nothing && (N_out_He1[k] = acc_He1)
+            N_out_He2 !== nothing && (N_out_He2[k] = acc_He2)
+            acc_H   = acc_H   + sp.nH   * dr_k
+            acc_He1 = acc_He1 + sp.nHe  * dr_k
+            acc_He2 = acc_He2 + sp.nHep * dr_k
+            N_col_H[k]   = acc_H
+            N_col_He1[k] = acc_He1
+            N_col_He2[k] = acc_He2
+        end
+    end
+    return nothing
+end
+
+"""Compute outward cumulative Lyman-line columns `(N_col_H, N_col_He1, N_col_He2)` for a `SimState`."""
+function state_lyman_cols(st::SimState, cfg::TitanConfig)
+    if !(cfg.microphysics.kinetics == :primordial_coupled && st.nspecies >= 4)
+        return (nothing, nothing, nothing)
+    end
+    nz = st.nz
+    NcH   = Vector{Float64}(undef, nz)
+    NcHe1 = Vector{Float64}(undef, nz)
+    NcHe2 = Vector{Float64}(undef, nz)
+    inc_D = cfg.microphysics.include_deuterium && st.nspecies >= 6
+    accum_lyman_cols!(NcH, NcHe1, NcHe2, nothing, nothing, nothing,
+                      st.r, st.rho, st.x_chem,
+                      cfg.microphysics.x_primordial, cfg.microphysics.y_primordial,
+                      inc_D, false)
+    return (NcH, NcHe1, NcHe2)
+end
+
 function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} = zeros(Float64, st.nz))
     nz  = st.nz
     ng  = st.ngroups
     sph = is_spherical(cfg.mesh)
     lte_tab = _lte_tab_for(cfg, st)
     par = _tdc_par(cfg)
+    NcH, NcHe1, NcHe2 = state_lyman_cols(st, cfg)
 
     dV     = Vector{Float64}(undef, nz)
     dm     = Vector{Float64}(undef, nz)
@@ -450,7 +529,10 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
         Ek = ng > 0 ? view(st.E, :, k) : nothing
         p_gas[k], e_int[k], _ = eval_eos(st.rho[k], st.T[k], cfg; Y_nuc = Yk, x_chem = xk, lte_tab,
-                                         E_g = Ek, dr = st.r[k + 1] - st.r[k])
+                                         E_g = Ek, dr = st.r[k + 1] - st.r[k],
+                                         N_col_H   = NcH   === nothing ? nothing : NcH[k],
+                                         N_col_He1 = NcHe1 === nothing ? nothing : NcHe1[k],
+                                         N_col_He2 = NcHe2 === nothing ? nothing : NcHe2[k])
         if cfg.convection.enabled
             P_turb[k] = tdc_pturb(st.w[k], st.w[k + 1], st.rho[k], par)
         end
@@ -616,16 +698,27 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     xHD = fl.inc_D ? x_vec[6] : zero(S)
     Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
     Ez_cr  = fl.lrad ? Ez_all : S[]
-    N_H2_z = z[fl.n_in - 1]
-    dr_z   = z[fl.n_in]
-    # Exact SAME _eval_eos_cr call (including CR excited-state energy & excluded-volume pressure!)
-    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; x_chem = x_vec, E_g = Ez_cr, dr = dr_z)
+    N_H2_z     = z[fl.n_in - 4]
+    N_out_Hz   = z[fl.n_in - 3]
+    N_out_He1z = z[fl.n_in - 2]
+    N_out_He2z = z[fl.n_in - 1]
+    dr_z       = z[fl.n_in]
+    sp_z = species_densities(ρz, fl.X, fl.Y, xHp, xH2, xHep, xHepp;
+                             xDp = xDp, xHD = xHD, include_D = fl.inc_D)
+    N_col_Hz   = N_out_Hz   + sp_z.nH   * dr_z
+    N_col_He1z = N_out_He1z + sp_z.nHe  * dr_z
+    N_col_He2z = N_out_He2z + sp_z.nHep * dr_z
+    # Exact SAME _eval_eos_cr call (including CR excited-state energy, excluded-volume pressure & cumulative Lyman columns!)
+    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+                                       N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
     pt_rhs = fl.lrad ? fl.pt : nothing
     rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
                          X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D,
-                         N_H2_col = N_H2_z, dr = dr_z, cr_trip = cr_out)
+                         N_H2_col = N_H2_z, dr = dr_z,
+                         N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
+                         cr_trip = cr_out)
     if fl.inc_D
         return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp, rhs.dx_Dp, rhs.dx_HD]
     end
@@ -638,7 +731,8 @@ for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearR
 calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path.
 """
 function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
-                                 N_H2_k::T, r_lo::T, r_hi::T, m_c::T, w_c::T,
+                                 N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
+                                 r_lo::T, r_hi::T, m_c::T, w_c::T,
                                  cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                  ext_halo::Union{Nothing,ExternalHalo}) where {T<:Real}
     X     = cfg.microphysics.x_primordial
@@ -649,8 +743,8 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     pt     = get_photo_table(ng_eff, edges)
     dr_k   = r_hi - r_lo
 
-    # Local input tuple: [ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, dr]
-    n_in = 2 + ns + ng_eff + 2
+    # Local input tuple: [ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, N_out_H, N_out_He1, N_out_He2, dr]
+    n_in = 2 + ns + ng_eff + 5
     ins  = Vector{T}(undef, n_in)
     ins[1] = rho
     ins[2] = Tgas
@@ -660,7 +754,10 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     @inbounds for g in 1:ng_eff
         ins[2 + ns + g] = lrad ? E_col[g] : zero(T)
     end
-    ins[n_in - 1] = N_H2_k
+    ins[n_in - 4] = N_H2_k
+    ins[n_in - 3] = N_out_H_k
+    ins[n_in - 2] = N_out_He1_k
+    ins[n_in - 1] = N_out_He2_k
     ins[n_in]     = dr_k
 
     f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt)
@@ -703,7 +800,10 @@ end
                                     dt::Float64, ng::Int, ns::Int, ny::Int,
                                     sph::Bool, lrad::Bool, lchem::Bool, has_nuc::Bool,
                                     ext_halo::Union{Nothing,ExternalHalo};
-                                    nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing) where {T<:Real}
+                                    nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing,
+                                    N_out_H::Union{Nothing,Vector{T}} = nothing,
+                                    N_out_He1::Union{Nothing,Vector{T}} = nothing,
+                                    N_out_He2::Union{Nothing,Vector{T}} = nothing) where {T<:Real}
     nz = st.nz
     nb = nz + 1
     gam1_z = Vector{T}(undef, nz)
@@ -717,8 +817,11 @@ end
         Yk = ny == NNUC_NS ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         if lchem
             Ek = lrad ? view(Eθ, :, k) : Vector{T}(undef, 0)
+            NoH   = N_out_H   === nothing ? zero(T) : N_out_H[k]
+            NoHe1 = N_out_He1 === nothing ? zero(T) : N_out_He1[k]
+            NoHe2 = N_out_He2 === nothing ? zero(T) : N_out_He2[k]
             g1k, dk, cpk, Pk, csk = _zone_conv_thermo_lresp(
-                dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k],
+                dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo,
             )
@@ -834,7 +937,10 @@ end
                                          Eθ::Matrix{T}, xθ::Matrix{T},
                                          cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool;
                                          freeze_nonlocal::Bool = false,
-                                         cr_trips_in = nothing) where {T<:Real}
+                                         cr_trips_in = nothing,
+                                         N_col_H::Union{Nothing,Vector{T}} = nothing,
+                                         N_col_He1::Union{Nothing,Vector{T}} = nothing,
+                                         N_col_He2::Union{Nothing,Vector{T}} = nothing) where {T<:Real}
     nz = length(dθ)
     X  = cfg.microphysics.x_primordial
     Y  = cfg.microphysics.y_primordial
@@ -894,11 +1000,16 @@ end
         cr_k    = cr_trips_in === nothing ? nothing : cr_trips_in[k]
         E_rhs   = lrad ? E_col : T[]
         pt_rhs  = lrad ? pt : nothing
+        NcH_k   = N_col_H   === nothing ? nothing : N_col_H[k]
+        NcHe1_k = N_col_He1 === nothing ? nothing : N_col_He1[k]
+        NcHe2_k = N_col_He2 === nothing ? nothing : N_col_He2[k]
 
         rhs = primordial_rhs(dθ[k], Tθ[k], xHp_k, xH2_k, xHep_k, xHepp_k,
                              E_rhs, b_g, pt_rhs;
                              X, Y, xDp = xDp_k, xHD = xHD_k, include_D = inc_D,
-                             N_H2_col = N_H2_col[k], dr = dr_k, cr_trip = cr_k)
+                             N_H2_col = N_H2_col[k], dr = dr_k,
+                             N_col_H = NcH_k, N_col_He1 = NcHe1_k, N_col_He2 = NcHe2_k,
+                             cr_trip = cr_k)
         dx_dt[I_HP, k]   = rhs.dx_Hp
         dx_dt[I_H2, k]   = rhs.dx_H2
         dx_dt[I_HEP, k]  = rhs.dx_Hep
@@ -1123,6 +1234,40 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 Yθ[i, k] = θ * Yn[i, k] + (1.0 - θ) * old.Y_nuc[i, k]
             end
         end
+    end
+
+    # Outward cumulative Lyman-line columns N_col_s[k] = Σ_{m≥k} n_s[m] Δr[m] (matching N_H2_col!)
+    N_col_H_n   = lchem ? Vector{T}(undef, nz) : nothing
+    N_col_He1_n = lchem ? Vector{T}(undef, nz) : nothing
+    N_col_He2_n = lchem ? Vector{T}(undef, nz) : nothing
+    N_col_H_θ   = lchem ? Vector{T}(undef, nz) : nothing
+    N_col_He1_θ = lchem ? Vector{T}(undef, nz) : nothing
+    N_col_He2_θ = lchem ? Vector{T}(undef, nz) : nothing
+    N_out_H_θ   = lchem ? Vector{T}(undef, nz) : nothing
+    N_out_He1_θ = lchem ? Vector{T}(undef, nz) : nothing
+    N_out_He2_θ = lchem ? Vector{T}(undef, nz) : nothing
+    if lchem
+        inc_D = cfg.microphysics.include_deuterium && ns >= 6
+        X_p   = cfg.microphysics.x_primordial
+        Y_p   = cfg.microphysics.y_primordial
+        if θ == 1.0
+            accum_lyman_cols!(N_col_H_n, N_col_He1_n, N_col_He2_n,
+                              N_out_H_θ, N_out_He1_θ, N_out_He2_θ,
+                              rn, dn, xn, X_p, Y_p, inc_D, freeze_nonlocal)
+            N_col_H_θ   = N_col_H_n
+            N_col_He1_θ = N_col_He1_n
+            N_col_He2_θ = N_col_He2_n
+        else
+            accum_lyman_cols!(N_col_H_n, N_col_He1_n, N_col_He2_n,
+                              nothing, nothing, nothing,
+                              rn, dn, xn, X_p, Y_p, inc_D, freeze_nonlocal)
+            accum_lyman_cols!(N_col_H_θ, N_col_He1_θ, N_col_He2_θ,
+                              N_out_H_θ, N_out_He1_θ, N_out_He2_θ,
+                              rθ, dθ, xθ, X_p, Y_p, inc_D, freeze_nonlocal)
+        end
+    end
+
+    @inbounds for k in 1:nz
         Ynk = lnuc ? view(Yn, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         Yθk = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         xnk = lchem ? view(xn, :, k) : nothing
@@ -1132,7 +1277,11 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         pre_nk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[1][k]
         pre_θk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[2][k]
         pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
-                                                E_g = Enk, dr = rn[k + 1] - rn[k], nuc_pre = pre_nk)
+                                                E_g = Enk, dr = rn[k + 1] - rn[k],
+                                                N_col_H   = lchem ? N_col_H_n[k]   : nothing,
+                                                N_col_He1 = lchem ? N_col_He1_n[k] : nothing,
+                                                N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
+                                                nuc_pre = pre_nk)
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
@@ -1140,7 +1289,11 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             reuse_cr && (cr_trips[k] = cr_k)
         else
             _, _, csθ[k], cr_θ = _eval_eos_cr(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab,
-                                              E_g = Eθk, dr = rθ[k + 1] - rθ[k], nuc_pre = pre_θk)
+                                              E_g = Eθk, dr = rθ[k + 1] - rθ[k],
+                                              N_col_H   = lchem ? N_col_H_θ[k]   : nothing,
+                                              N_col_He1 = lchem ? N_col_He1_θ[k] : nothing,
+                                              N_col_He2 = lchem ? N_col_He2_θ[k] : nothing,
+                                              nuc_pre = pre_θk)
             reuse_cr && (cr_trips[k] = cr_θ)
         end
         if ltdc
@@ -1250,7 +1403,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     if lchem
         _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
-                              freeze_nonlocal, cr_trips_in = cr_trips)
+                              freeze_nonlocal, cr_trips_in = cr_trips,
+                              N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ)
     end
 
     # Single-pass implicit nuclear rates (feeds BOTH Y_nuc Newton rows AND src_nuc in gas energy row!)
@@ -1376,7 +1530,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                          chi_m, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
-                         nuc_pre_θ = nuc_pre_θ)
+                         nuc_pre_θ = nuc_pre_θ,
+                         N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ)
     end
 
     # Precompute interface turbulent mixing conductance C_mix[j] = A_j * ρ_j * D_if[j] / Δr_c [g s⁻¹]
@@ -1744,6 +1899,7 @@ end
 
 export BoundarySpec, EqLayout, idx_E, idx_F, idx_x, idx_Y, NewtonScales, compute_scales, apply_update!,
        ideal_eos, eval_eos, comp_moments, phase1_opacity, eval_opacity,
+       accum_lyman_cols!, state_lyman_cols,
        OldStageData, build_old_stage, precomp_nuc_eos, residual!
 
 end # module Residuals

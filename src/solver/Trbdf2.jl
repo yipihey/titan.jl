@@ -16,7 +16,7 @@ using ..NucNet: NS as NNUC_NS
 using ..H2Levels: DEFAULT_H2_MODEL
 using ..H2Lines: H2ALIWorkspace, solve_h2_ali!
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, species_densities
-using ..Residuals: BoundarySpec, EqLayout, OldStageData, build_old_stage, eval_eos
+using ..Residuals: BoundarySpec, EqLayout, OldStageData, build_old_stage, eval_eos, state_lyman_cols
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 
 # Bank et al. (1985) TR-BDF2 constants
@@ -63,6 +63,8 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         rho_s[k] = dm_s[k] / dV_s[k]
     end
 
+    NcHn, NcHe1n, NcHe2n = state_lyman_cols(st_n, cfg)
+    NcHg, NcHe1g, NcHe2g = state_lyman_cols(st_g, cfg)
     e_s = Vector{Float64}(undef, nz)
     p_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
@@ -74,9 +76,15 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         Enk = ng > 0 ? view(st_n.E, :, k) : nothing
         Egk = ng > 0 ? view(st_g.E, :, k) : nothing
         pn_k, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk,
-                                 E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k])
+                                 E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k],
+                                 N_col_H   = NcHn   === nothing ? nothing : NcHn[k],
+                                 N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[k],
+                                 N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[k])
         pg_k, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk,
-                                 E_g = Egk, dr = st_g.r[k + 1] - st_g.r[k])
+                                 E_g = Egk, dr = st_g.r[k + 1] - st_g.r[k],
+                                 N_col_H   = NcHg   === nothing ? nothing : NcHg[k],
+                                 N_col_He1 = NcHe1g === nothing ? nothing : NcHe1g[k],
+                                 N_col_He2 = NcHe2g === nothing ? nothing : NcHe2g[k])
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)
