@@ -228,6 +228,88 @@ end
     return ForwardDiff.jacobian(sf, w0, cfg)
 end
 
+# Same seeding, tag and chunk (= m_resp ≤ 12) as `_lr_jac_resp`, but keeps the value parts of the Dual
+# outputs: one pass yields BOTH `y = f(z)` and `J = ∂f/∂z[1:m]`. Value parts of Dual arithmetic are
+# the Float64 arithmetic of the same expressions, so `y` is bit-identical to `f_local(z)`.
+function _lr_val_jac(f_local::F, z_full::Vector{Float64}, m_resp::Int) where {F}
+    w0  = z_full[1:m_resp]
+    ext = z_full[(m_resp + 1):end]
+    sf  = _LRSubF{F}(f_local, ext)
+    return _lr_val_jac_n(sf, w0, Val(m_resp))
+end
+
+function _lr_val_jac_n(sf::SF, w0::Vector{Float64}, ::Val{N}) where {SF,N}
+    Tg = ForwardDiff.Tag{SF,Float64}
+    D  = Dual{Tg,Float64,N}
+    w  = Vector{D}(undef, N)
+    @inbounds for i in 1:N
+        w[i] = D(w0[i], ForwardDiff.Partials(ntuple(j -> i == j ? 1.0 : 0.0, Val(N))))
+    end
+    yd = sf(w)
+    ny = length(yd)
+    y  = Vector{Float64}(undef, ny)
+    J  = Matrix{Float64}(undef, ny, N)
+    @inbounds for i in 1:ny
+        y[i] = value(yd[i])
+        pi_ = partials(yd[i])
+        for j in 1:N
+            J[i, j] = pi_[j]
+        end
+    end
+    return y, J
+end
+
+"""
+Per-zone exact cache of the Float64 response base `(y, J_resp, aux)` of `lresp_eval_lifted`.
+An entry is reused only when the Float64 inputs `v`, the frozen extra inputs `ex` and the owner
+object (`cfg`) are all bit-equal to those it was computed from, so a hit returns exactly what a
+recomputation would (no approximation; pure memoization).
+"""
+mutable struct LRespEntry
+    v::Vector{Float64}
+    ex::Vector{Float64}
+    owner::Any
+    y::Vector{Float64}
+    J::Matrix{Float64}
+    aux::Any
+    valid::Bool
+end
+LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, false)
+
+struct LRespCache
+    entries::Vector{LRespEntry}
+end
+LRespCache(nz::Int) = LRespCache([LRespEntry() for _ in 1:nz])
+
+"""Hook: extra Float64 data captured by `f_local` during its last evaluation (default: none)."""
+lresp_aux(::Any) = nothing
+
+@inline _entry_hit(e::LRespEntry, v, ex, owner) =
+    e.valid && e.owner === owner && e.v == v && e.ex == ex
+
+"""Entry holding the Float64 base pass of exactly these inputs, else `nothing`."""
+lresp_lookup(entry::LRespEntry, v, ex, owner) = _entry_hit(entry, v, ex, owner) ? entry : nothing
+
+"""
+    lresp_base!(entry, f_local, v, m_resp, ex, owner) -> (y, J, aux)
+
+Float64 value `y = f_local(v)`, response Jacobian `J` (exact 1st-order AD) and `lresp_aux(f_local)`,
+from ONE Dual pass; memoized in `entry` when it is not `nothing`.
+"""
+function lresp_base!(entry::Union{Nothing,LRespEntry}, f_local::F, v::Vector{Float64}, m_resp::Int,
+                     ex::Vector{Float64}, owner) where {F}
+    if entry !== nothing && _entry_hit(entry, v, ex, owner)
+        return entry.y, entry.J, entry.aux
+    end
+    y, J = _lr_val_jac(f_local, v, m_resp)
+    aux  = lresp_aux(f_local)
+    if entry !== nothing
+        entry.v = copy(v); entry.ex = copy(ex); entry.owner = owner
+        entry.y = y; entry.J = J; entry.aux = aux; entry.valid = true
+    end
+    return y, J, aux
+end
+
 """
     lresp_eval_lifted(f_local, ins::AbstractVector{D}, ns::Int) -> NamedTuple
 
@@ -241,7 +323,9 @@ Guarantees strictly 1-level ForwardDiff (zero nested `Dual{Dual}` compilation bl
 collisions, zero work on inactive 5-color lanes) and `~1e-10` `nkcheck` Jacobian consistency
 for coupled non-LTE linear response in TDC!
 """
-function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int) where {F,D<:Real}
+function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
+                           entry::Union{Nothing,LRespEntry} = nothing,
+                           ex::Vector{Float64} = Float64[], owner = nothing) where {F,D<:Real}
     n_in   = length(ins)
     m_resp = 2 + ns
     v      = Vector{Float64}(undef, n_in)
@@ -250,8 +334,8 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int) where {F
     end
 
     # 1. Pure-Float64 value and exact 1st-order AD response Jacobian J_resp[m_resp × m_resp]
-    y_val  = f_local(v)
-    J_resp = _lr_jac_resp(f_local, v, m_resp)
+    # (value and Jacobian from the same Dual pass; optionally memoized per zone in `entry`)
+    y_val, J_resp, _ = lresp_base!(entry, f_local, v, m_resp, ex, owner)
 
     if !(D <: ForwardDiff.Dual)
         dp = [J_resp[1, j] for j in 1:m_resp]
@@ -346,6 +430,6 @@ function fe_conv_thermo(up_fn, ρ, T; include_rad::Bool = true)
     return (; gam1 = th.Γ1, del = th.δ, cp = th.cP, nad = th.∇ad, alpha = th.α, P = th.P, cs = th.cs)
 end
 
-export CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, fe_conv_thermo
+export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, fe_conv_thermo
 
 end # module LinearResponse
