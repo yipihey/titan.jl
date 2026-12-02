@@ -257,8 +257,6 @@ function _johnson_exc_pre(n::Int, np::Int, Z::Int)
     return JohnsonExcPre(n, np, Z, Enn, dr, exp(-dr), 2.0 * n * n / x, A, B - A * log(2.0 * n * n / x))
 end
 
-const _JOHNSON_EXC_NONE = JohnsonExcPre(0, 0, 1, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
-
 @inline function _johnson_exc_eval(jp::JohnsonExcPre, T)
     Z   = jp.Z
     Tz  = T / (Z * Z)
@@ -797,26 +795,21 @@ struct CRColl
     nj::Int                    # kind 2: nj; kind 3: li
     Z::Int                     # kind 2,3
     A_life::Float64            # kind 3: max(A_life[l], A_life[u])
-    jp::JohnsonExcPre          # kind 2: T-independent Johnson factors (hoisted from the hot path)
+    jidx::Int                  # kind 2: index into `CRAtom.jexc` (shared Johnson factors of equal (ni, nj, Z)); else 0
 end
 
 CRColl(l, u, kind::UInt8, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life) =
-    CRColl(l, u, kind, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life,
-           kind == UInt8(2) ? _johnson_exc_pre(ni, nj, Z) : _JOHNSON_EXC_NONE)
+    CRColl(l, u, kind, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life, 0)
 
 struct CRIon
     kind::UInt8       # 1=Voronov (1997) ground state (He I 1¹S, H I 1s, He II 1s), 2=Johnson (1972)
     n_eff::Float64    # effective quantum number n or n*
     Z::Int
     χ::Float64        # ionization energy [erg]
-    jp::JohnsonIonPre # kind 2: T-independent Johnson factors (hoisted from the hot path)
+    jidx::Int         # kind 2: index into `CRAtom.jion` (shared Johnson factors of equal (n_eff, Z, In)); else 0
 end
 
-const _JOHNSON_ION_NONE = JohnsonIonPre(1, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
-
-CRIon(kind::UInt8, n_eff::Float64, Z::Int, χ::Float64) =
-    CRIon(kind, n_eff, Z, χ,
-          kind == UInt8(2) ? _johnson_ion_pre(n_eff, Z, χ / (Z * Z)) : _JOHNSON_ION_NONE)
+CRIon(kind::UInt8, n_eff::Float64, Z::Int, χ::Float64) = CRIon(kind, n_eff, Z, χ, 0)
 
 struct CRBFPanel
     g::Int                      # photon group index ∈ 1..ng (or 1 when ng == 0)
@@ -825,6 +818,20 @@ struct CRBFPanel
     w4πσ::Vector{Float64}       # 4π σ(ν) w_dν [cm² Hz]
     w4πσ_hν::Vector{Float64}    # 4π σ(ν) w_dν / (hν) [cm² Hz erg⁻¹]
     Bpref::Vector{Float64}      # 2 h ν³ / c² [erg cm⁻² s⁻¹ Hz⁻¹ sr⁻¹]
+    set::Int                    # index into `CRAtom.bf_sets` (levels sharing identical nodes share their T-only node factors)
+end
+
+CRBFPanel(g, E_lo_erg, hν, w4πσ, w4πσ_hν, Bpref) = CRBFPanel(g, E_lo_erg, hν, w4πσ, w4πσ_hν, Bpref, 0)
+
+"""Frequency-node set shared by every panel with identical `(g, E_lo, χ_level, hν, Bpref)`; the T-only
+node factors (`exp(-(hν-E_a)/kT)`, `Bp e^{-..}/(1-e^{-hν/kT})`) are evaluated once per set and call."""
+struct CRBFSet
+    g::Int
+    E_lo_erg::Float64
+    χ::Float64
+    hν::Vector{Float64}
+    Bpref::Vector{Float64}
+    off::Int                    # offset of this set's nodes in the per-call node scratch
 end
 
 """Rydberg shell (or composite log-n bin) above `nmax` for radiative recombination cascade feed."""
@@ -866,6 +873,11 @@ struct CRAtom
     v_top::Float64                      # v_ub of top resolved shell [cm³]
     tail_edges_erg::Vector{Float64}     # interior group edges [erg] splitting the n > nmax tail continuum
                                         # (the ng upper edges but the last; default MG6 edges when ng == 0)
+    # Exact common-subexpression tables (same inputs -> same function value), built once in `build_cr_atom`
+    jexc::Vector{JohnsonExcPre}         # unique Johnson excitation factor sets, indexed by `CRColl.jidx`
+    jion::Vector{JohnsonIonPre}         # unique Johnson ionization factor sets, indexed by `CRIon.jidx`
+    bf_sets::Vector{CRBFSet}            # unique bound-free node sets, indexed by `CRBFPanel.set`
+    n_bf_nodes::Int                     # total number of nodes over `bf_sets`
 end
 
 @inline function _find_group_ev(E_ev::Float64, ng::Int, edges_ev::Vector{Float64})
@@ -1157,11 +1169,42 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         ((M_HE - M_E) / (M_HE - 2.0 * M_E))^1.5
     end
 
+    # Exact common subexpressions: collisions of equal (ni, nj, Z), ionizations of equal (n_eff, Z, In) and
+    # bound-free panels with identical node sets evaluate the same function of T on the same inputs.
+    jexc = JohnsonExcPre[]; jexc_map = Dict{Tuple{Int,Int,Int},Int}()
+    for (k, c) in enumerate(colls)
+        c.kind == UInt8(2) || continue
+        id = get!(jexc_map, (c.ni, c.nj, c.Z)) do
+            push!(jexc, _johnson_exc_pre(c.ni, c.nj, c.Z)); length(jexc)
+        end
+        colls[k] = CRColl(c.l, c.u, c.kind, c.ΔE, c.g_ratio, c.dv_ub, c.scups, c.scale, c.ni, c.nj, c.Z, c.A_life, id)
+    end
+    jion = JohnsonIonPre[]; jion_map = Dict{Tuple{Float64,Int,Float64},Int}()
+    for (i, io) in enumerate(ions)
+        io.kind == UInt8(2) || continue
+        In = io.χ / (io.Z * io.Z)
+        id = get!(jion_map, (io.n_eff, io.Z, In)) do
+            push!(jion, _johnson_ion_pre(io.n_eff, io.Z, In)); length(jion)
+        end
+        ions[i] = CRIon(io.kind, io.n_eff, io.Z, io.χ, id)
+    end
+    bf_sets = CRBFSet[]; bf_map = Dict{Tuple{Int,Float64,Float64,Vector{Float64},Vector{Float64}},Int}()
+    n_bf_nodes = 0
+    for i in 1:N, (k, pan) in enumerate(bf_panels[i])
+        id = get!(bf_map, (pan.g, pan.E_lo_erg, χ[i], pan.hν, pan.Bpref)) do
+            push!(bf_sets, CRBFSet(pan.g, pan.E_lo_erg, χ[i], pan.hν, pan.Bpref, n_bf_nodes))
+            n_bf_nodes += length(pan.hν)
+            length(bf_sets)
+        end
+        bf_panels[i][k] = CRBFPanel(pan.g, pan.E_lo_erg, pan.hν, pan.w4πσ, pan.w4πσ_hν, pan.Bpref, id)
+    end
+
     return CRAtom(atom.name, atom.Z, N, ng_in, atom.gplus, mass_lam_ratio,
                   E, g, χ, v_ub, shell_n, lo_ev, hi_ev,
                   lines, twoph, colls, ions, bf_panels,
                   eos_tail, rec_tail, top_indices, g_top, E_top, v_top,
-                  hi_bf[1:(end - 1)] .* EV_ERG)
+                  hi_bf[1:(end - 1)] .* EV_ERG,
+                  jexc, jion, bf_sets, n_bf_nodes)
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
@@ -1222,16 +1265,72 @@ end
     return pval(g) > 0.1 ? g : convert(typeof(g), 0.1)
 end
 
-function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st::Matrix{S}, I_E_sp::Matrix{S},
-                        cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
+# Scratch of the temperature-only (T1-typed) factors shared between rates: grows once, never shrinks.
+struct _T1Scr{V}
+    jx::Vector{V}      # Johnson excitation factor per unique (ni, nj, Z)
+    ji::Vector{V}      # Johnson ionization factor per unique (n_eff, Z, In)
+    ex::Vector{V}      # per bound-free node: exp(-(hν-E_a)/kT) e^{-(E_a-χ)/kT}
+    fac::Vector{V}     # per bound-free node: Bp e^{-(E_a-E_lo)/kT}... / (1 - e^{-hν/kT})  (ng > 0 only)
+    ok::Vector{Bool}   # per bound-free node: contributes (exponent below the underflow cut)
+    _T1Scr{V}() where {V} = new{V}(V[], V[], V[], V[], Bool[])
+end
+function _ensure!(sc::_T1Scr, cr)
+    length(sc.jx) < length(cr.jexc) && resize!(sc.jx, length(cr.jexc))
+    length(sc.ji) < length(cr.jion) && resize!(sc.ji, length(cr.jion))
+    if length(sc.ex) < cr.n_bf_nodes
+        resize!(sc.ex, cr.n_bf_nodes); resize!(sc.fac, cr.n_bf_nodes); resize!(sc.ok, cr.n_bf_nodes)
+    end
+    return sc
+end
+
+# Per-task scratch for `solve_atom_qss` (internal temporaries only; returned arrays are always fresh).
+# Keyed on (number type, N, ng); a solve never yields, so a task-local buffer is never shared mid-call.
+mutable struct _AtomWS{S}
+    P::Matrix{S}; Φ::Vector{S}
+    I_abs::Matrix{S}; I_st::Matrix{S}; I_sp::Matrix{S}
+    A::Matrix{S}; B::Matrix{S}
+    tg1::Vector{S}; tg2::Vector{S}; tg3::Vector{S}; tg4::Vector{S}; tg5::Vector{S}
+    s64::_T1Scr{Float64}
+    sd1::_T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}
+    function _AtomWS{S}(N::Int, ng::Int) where {S}
+        m = N - 1
+        new{S}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
+               Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
+               Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2),
+               Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
+               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}())
+    end
+end
+
+@inline _scr(ws::_AtomWS, ::Float64) = ws.s64
+@inline _scr(ws::_AtomWS, ::ForwardDiff.Dual{Nothing,Float64,1}) = ws.sd1
+
+function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
+    tls = task_local_storage()
+    d = get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), tls, :titan_modelatom_ws)::Dict{Tuple{DataType,Int,Int},Any}
+    key = (S, N, ng)
+    ws = get(d, key, nothing)
+    if ws === nothing
+        ws = _AtomWS{S}(N, ng)
+        d[key] = ws
+    end
+    return ws::_AtomWS{S}
+end
+
+function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
                         r_sc_g::AbstractVector) where {S,T1T}
     N = cr.N
     ng = cr.ng
+    P = ws.P; Φ = ws.Φ; I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
     kT1     = K_BOLTZ * T1
     inv_kT1 = one(T1) / kT1
     inv_sT1 = one(T1) / sqrt(T1)
+    sc = _ensure!(_scr(ws, T1), cr)
 
     if pval(nes) > 0.0
+        @inbounds for k in eachindex(cr.jexc)
+            sc.jx[k] = _johnson_exc_eval(cr.jexc[k], T1)
+        end
         @inbounds for cl in cr.colls
             w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
             if cl.kind == UInt8(1)
@@ -1244,7 +1343,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
                 P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
                 P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
             elseif cl.kind == UInt8(2)
-                q_ne1 = _johnson_exc_eval(cl.jp, T1)
+                q_ne1 = sc.jx[cl.jidx]
                 q_dn1 = q_ne1 * cl.scale
                 q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
                 P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
@@ -1269,6 +1368,42 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
     Γ_1    = zero(S)
     α_E_sp_tot = zero(S)
 
+    # T-only node factors, once per unique node set (levels of one shell share their nodes)
+    @inbounds for set in cr.bf_sets
+        Elo = set.E_lo_erg
+        E_anchor = max(Elo, set.χ)
+        sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT1)
+        sh_χ  = _exp_neg_safe((E_anchor - set.χ) * inv_kT1)
+        sh_0  = _exp_neg_safe(E_anchor * inv_kT1)
+        hνv = set.hν; Bpv = set.Bpref; off = set.off
+        for q in eachindex(hνv)
+            hν = hνv[q]
+            du = (hν - E_anchor) * inv_kT1
+            if pval(du) > 700.0
+                sc.ok[off + q] = false
+                continue
+            end
+            e_u   = exp(-du)
+            ex_lo = e_u * sh_lo
+            ex_χ  = e_u * sh_χ
+            ex_0  = e_u * sh_0
+            sc.ok[off + q] = true
+            sc.ex[off + q] = ex_χ
+            if ng > 0
+                x = hν * inv_kT1
+                om = pval(x) > 35.0 ? one(T1) : (pval(x) < 1e-2 ? -expm1(-x) : (one(T1) - ex_0))
+                sc.fac[off + q] = Bpv[q] * ex_lo / om
+            end
+        end
+    end
+
+    # unique Johnson ionization factors
+    if pval(nes) > 0.0
+        @inbounds for k in eachindex(cr.jion)
+            sc.ji[k] = _johnson_ion_eval(cr.jion[k], T1)
+        end
+    end
+
     @inbounds for i in 1:N
         Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
         Φ[i] = Φ_i
@@ -1278,31 +1413,20 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
         for pan in cr.bf_panels[i]
             g = pan.g
             rg = ng > 0 ? r_sc_g[g] : zero(S)
-            Elo = pan.E_lo_erg
-            E_anchor = max(Elo, χ_i)
-            sh_lo = _exp_neg_safe((E_anchor - Elo) * inv_kT1)
-            sh_χ  = _exp_neg_safe((E_anchor - χ_i) * inv_kT1)
-            sh_0  = _exp_neg_safe(E_anchor * inv_kT1)
+            off = cr.bf_sets[pan.set].off
             hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
             r_p1 = zero(T1); a_sp1 = zero(T1); a_st1 = zero(T1)
             ie_a1 = zero(T1); ie_sp1 = zero(T1); ie_st1 = zero(T1)
             for q in eachindex(hνv)
-                hν = hνv[q]
-                du = (hν - E_anchor) * inv_kT1
-                pval(du) > 700.0 && continue
-                e_u   = exp(-du)
-                ex_lo = e_u * sh_lo
-                ex_χ  = e_u * sh_χ
-                ex_0  = e_u * sh_0
-                x = hν * inv_kT1
-                om = pval(x) > 35.0 ? one(T1) : (pval(x) < 1e-2 ? -expm1(-x) : (one(T1) - ex_0))
+                sc.ok[off + q] || continue
+                ex_χ = sc.ex[off + q]
                 Bp    = Bpv[q]
-                fac_abs = Bp * ex_lo / om
                 w4  = w4v[q]
                 w4h = w4hv[q]
                 a_sp1  += w4h * Bp * ex_χ
                 ie_sp1 += w4  * Bp * ex_χ
                 if ng > 0
+                    fac_abs = sc.fac[off + q]
                     r_p1   += w4h * fac_abs
                     a_st1  += w4h * fac_abs * ex_χ
                     ie_a1  += w4  * fac_abs
@@ -1331,7 +1455,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
             q_ne1 = if io.kind == UInt8(1)
                 voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z))
             else
-                _johnson_ion_eval(io.jp, T1)
+                sc.ji[io.jidx]
             end
             q_ne = _lift_t(S, q_ne1, Ts)
             P[i, N + 1] += nes * _lift_t(S, q_ne1 * _exp_neg_safe(χ_i * inv_kT1), Ts)
@@ -1351,9 +1475,11 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
         edges_t = cr.tail_edges_erg
         ngt = length(edges_t) + 1
         α_tail_sp = zero(S); ε_tail_sp = zero(S)
-        α_tail_st_g = zeros(S, ng); ε_tail_sp_g = zeros(S, ng); ε_tail_st_g = zeros(S, ng)
+        α_tail_st_g = ws.tg1; ε_tail_sp_g = ws.tg2; ε_tail_st_g = ws.tg3
         # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
-        α_rel_g = zeros(S, ng); ε_rel_g = zeros(S, ng)
+        α_rel_g = ws.tg4; ε_rel_g = ws.tg5
+        fill!(α_tail_st_g, zero(S)); fill!(ε_tail_sp_g, zero(S)); fill!(ε_tail_st_g, zero(S))
+        fill!(α_rel_g, zero(S)); fill!(ε_rel_g, zero(S))
         pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
         @inbounds for sh in cr.rec_tail
             w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
@@ -1533,7 +1659,9 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    P = zeros(S, N + 1, N + 1)
+    ws = _atom_ws(S, N, ng)
+    P = ws.P
+    fill!(P, zero(S))
 
     # 1. Bound–bound radiative rates (all resonance/Lyman lines use derived Voigt β_V(τ_{1u}, a_v), exact LTE balance!)
     inv_kT = one(S) / kT
@@ -1571,10 +1699,8 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    Φ = Vector{S}(undef, N)
-    I_E_abs = zeros(S, N, ng)
-    I_E_st  = zeros(S, N, ng)
-    I_E_sp  = zeros(S, N, ng)
+    I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
+    fill!(I_E_abs, zero(S)); fill!(I_E_st, zero(S)); fill!(I_E_sp, zero(S))
     t_act = false
     if S <: ForwardDiff.Dual
         for p in ForwardDiff.partials(Ts)
@@ -1584,18 +1710,16 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
     Γ_1, α_E_sp_tot = if t_act
-        _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
-                       ForwardDiff.Dual{Nothing}(pval(Ts), 1.0),
+        _fill_T_rates!(ws, cr, ForwardDiff.Dual{Nothing}(pval(Ts), 1.0),
                        Ts, nes, ncs, dm, α3, r_sc_g)
     else
-        _fill_T_rates!(P, Φ, I_E_abs, I_E_st, I_E_sp, cr,
-                       pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g)
+        _fill_T_rates!(ws, cr, pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g)
     end
 
     # 5. Assemble & solve strictly diagonally dominant (N-1)×(N-1) excited-state M-matrix via exact IFT
     m = N - 1
-    A_exc = zeros(S, m, m)
-    B_exc = zeros(S, m, 2)
+    A_exc = ws.A   # every entry is assigned below
+    B_exc = ws.B
     @inbounds for r in 1:m
         i = r + 1
         s_out = zero(S)
