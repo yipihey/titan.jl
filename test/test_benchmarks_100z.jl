@@ -329,7 +329,10 @@ end
         for _ in 1:10
             all_ok &= advance_step!(st, nk, cfg_zams, bc, L).ok
         end
+        @info "8.4 simulated time reached [s]" st.time
         @test all_ok
+        # smoke test, NOT the physical ZAMS-onset timescale: 10 BE steps reach t = 454.07 s (measured); assert >= 450 s
+        @test st.time >= 450.0
         @test all(isfinite, st.T) && all(isfinite, st.rho) && all(isfinite, st.w)
         @test maximum(st.w[2:30]) > 1e3
         @test maximum(st.w[2:30]) > 10.0 * st.w[end - 5]
@@ -337,10 +340,11 @@ end
     end
 
     # ==========================================================================
-    # 5a. Published Woods et al. (2017) / Haemmerlé et al. (2018) / Chandrasekhar (1964)
-    #     SMS GR Instability Collapse Mass M_crit (Exact Derived n=3 + FreeEnergyEOS + NucNet)
+    # 5a. SMS GR-instability mass: n=3 Lane-Emden + package EOS (Gamma1, P) + NucNet.eps_nuc
+    #     evaluated with Chandrasekhar's (1964, ApJ 140, 417) criterion.  NO HYDRO SOLVER is
+    #     called here; this is a stand-alone stability-criterion calculation, not a dynamical run.
     # ==========================================================================
-    @testset "8.5a Published Woods17 / Haemmerlé18 SMS GR Collapse Mass M_crit (Zero-Fit Chandrasekhar 1PN)" begin
+    @testset "8.5a SMS M_crit: EOS + NucNet stability criterion, no hydro (n=3 Lane-Emden, Chandrasekhar 1964)" begin
         # Exact Lane-Emden n = 3 profile (Chandrasekhar 1939): no empirical fits!
         h_le = 5e-4; ξs = Float64[1e-8]; θs = Float64[1.0]; φs = Float64[0.0]
         x_le = 1e-8; y1 = 1.0; y2 = 0.0
@@ -423,16 +427,18 @@ end
             return 0.5 * (lo + hi)
         end
 
-        # Full 1PN (κ_GR = 1.1245, Chandrasekhar 1964 / Haemmerlé et al. 2018: ~1.8-2.2e5 M☉ at ZAMS)
-        M_full_zams  = _find_Mcrit(0.75, 1.1245)
-        # Truncated 1PN (κ_GR = 0.7445, Woods et al. 2017 ApJ 842 L6 KEPLER: ~2.7-3.3e5 M☉ high-Ṁ / ZAMS)
-        M_trunc_zams = _find_Mcrit(0.75, 0.7445)
-        M_trunc_midH = _find_Mcrit(0.40, 0.7445)
-        @test 1.8e5 < M_full_zams  < 2.3e5   # computed: 2.04e5 M☉ (Haemmerlé+18 ~1.8-2.2e5 M☉)
-        @test 2.6e5 < M_trunc_zams < 3.5e5   # computed: 3.05e5 M☉ (Woods+17 10 M☉/yr ~3.3e5 M☉)
-        @test 1.8e5 < M_trunc_midH < 2.6e5   # computed: 2.15e5 M☉ (Woods+17 mid-H core ~2.2-2.7e5 M☉)
-        @test M_full_zams < M_trunc_zams     # full 1PN destabilizes ~33% earlier than truncated 1PN
-        @test M_trunc_midH < M_trunc_zams    # higher μ during H burning lowers M_crit
+        # kappa_GR = 1.1245 = 2.249/2 is Chandrasekhar's (1964) coefficient for n = 3 (the margin is
+        # <Gamma1> - 4/3 - kappa_GR * 2GM/(R c^2)).  The former "truncated 1PN" kappa = 0.7445 had no
+        # source and has been removed.
+        M_full_zams = _find_Mcrit(0.75, 1.1245)
+        M_full_midH = _find_Mcrit(0.40, 1.1245)
+        @info "8.5a computed M_crit [Msun]" M_full_zams M_full_midH   # measured 2.043e5 (X=0.75), 1.440e5 (X=0.40)
+        # Band is a LITERATURE RANGE (Haemmerle+2018 / Woods+2017 SMS GR-instability masses, as quoted in
+        # the earlier revision of this test and NOT re-verified here), not a single published number, and
+        # a different model (EOS+criterion vs stellar-evolution codes), so agreement is order-of-magnitude
+        # plausibility, not validation to a percent.
+        @test 1.8e5 < M_full_zams < 2.3e5
+        @test M_full_midH < M_full_zams    # internal consistency: higher mu during H burning lowers M_crit
     end
 
     # ==========================================================================
@@ -465,6 +471,7 @@ end
                 r = advance_step!(st, nk, cfg, bc, L; dt_cap = t_target - st.time)
                 @test r.ok
             end
+            @test st.time ≈ t_target rtol = 1e-9   # the step cap (60) must not truncate the run
             return st.rho[1] / rho0, minimum(st.u[2:40])
         end
         fac_newt, umin_newt = _run_sms_100z(:newtonian)
@@ -508,21 +515,70 @@ end
             @test r.ok
             u_min_seen = min(u_min_seen, minimum(st.u))
         end
+        @info "8.6 simulated time reached [s]" st.time
+        # smoke test: 25 BE steps reach t = 3.026 s (measured; pair-instability dynamical time is ~ seconds); assert >= 3.0 s
+        @test st.time >= 3.0
         @test u_min_seen < -1.0e6
         @test st.T[1] > T_c0
-        @test st.rho[1] > rho_c0 || (16.0 * st.Y_nuc[NucNet.IDX[:o16], 1] < X_o16_0)
+        # The run shows BOTH: rho_c rises by x1.82 and the central O16 mass fraction falls to 0.994 of its
+        # initial value (O burning has started), so both are asserted (formerly a disjunction).
+        @test st.rho[1] > rho_c0
+        @test 16.0 * st.Y_nuc[NucNet.IDX[:o16], 1] < X_o16_0
         @test all(isfinite, st.T) && all(isfinite, st.rho)
     end
 
     # ==========================================================================
-    # 7. 100-Zone ABN02 6-Group Collapse (Fig. 2 Profile Check & 5-Step Early-Epoch Smoke Test)
-    #    Note: Full collapse from n_c = 8.3e5 -> 1e12 cm⁻³ (abn02_final_fig2.csv peak) exceeds
-    #    CI wall time and requires bundled ExoMol H₂ / HITRAN CIA tables (docs/MISSING_PHYSICS.md).
+    # 7. 100-Zone ABN02 6-Group Collapse: IC-fidelity check vs the digitized ABN02 Fig. 2 (red, earlier
+    #    output) curves + 5-step SMOKE TEST.  The run does NOT reach the final epoch (n_c = 1e12 cm^-3,
+    #    abn02_final_fig2.csv) -- that exceeds CI wall time and needs ExoMol/HITRAN tables
+    #    (docs/MISSING_PHYSICS.md) -- so nothing is validated against the final-epoch curves.
     # ==========================================================================
-    @testset "8.7 100-Zone ABN02 6-Group Collapse (Fig. 2 Profile Check & 5-Step Early-Epoch Smoke Test)" begin
+    @testset "8.7 100-Zone ABN02: IC fidelity vs Fig. 2 (red digitization) + 5-Step Smoke Test (final epoch not reached)" begin
         prob = build_abn02_state(; nz = 100, include_dm = true,
                                  include_convection = false,
                                  integrator = :be, dt_init = 2.0e6, newton_tol = 1e-7)
+        PC_CM_LOC = 3.085677581491367e18
+        X_H = prob.cfg.microphysics.x_primordial
+        # Max |log10 model - log10 curve| of n_H(r), T(M), f_H2(M) over the plotted ranges.
+        # x_chem[I_H2] is the fraction of H NUCLEI in H2 (x_H + x_Hp + x_H2 = 1, PrimordialNet), so the
+        # H2 mass fraction is f_H2 = X * x_H2 (build_abn02_state sets x_H2 = f_H2 / X).
+        function _abn02_dist(st, curves)
+            lr_n, ln_n = curves["n_r"]; lM_T, lT_T = curves["T_M"]; lM_f, lf_f = curves["fH2_M"]
+            en = Float64[]; eT = Float64[]; ef = Float64[]; lrs = Float64[]; lns = Float64[]
+            for k in 1:st.nz
+                rm_pc = 0.5 * (st.r[k] + st.r[k + 1]) / PC_CM_LOC
+                mm_ms = 0.5 * (st.m[k] + st.m[k + 1]) / M_SUN
+                nH = st.rho[k] * X_H / M_H
+                fH2 = X_H * st.x_chem[I_H2, k]
+                if 0.15 <= rm_pc <= 15.0
+                    push!(en, abs(log10(nH) - _lininterp(lr_n, ln_n, log10(rm_pc))))
+                end
+                if 0.2 <= rm_pc <= 10.0
+                    push!(lrs, log10(rm_pc)); push!(lns, log10(nH))
+                end
+                if 50.0 <= mm_ms <= 5000.0
+                    push!(eT, abs(log10(st.T[k]) - _lininterp(lM_T, lT_T, log10(mm_ms))))
+                    push!(ef, abs(log10(fH2) - _lininterp(lM_f, lf_f, log10(mm_ms))))
+                end
+            end
+            mr = sum(lrs) / length(lrs); mn = sum(lns) / length(lns)
+            slope = sum((lrs .- mr) .* (lns .- mn)) / sum((lrs .- mr) .^ 2)
+            return (n = maximum(en), T = maximum(eT), f = maximum(ef), slope = slope)
+        end
+        red = load_abn02_csv(joinpath(@__DIR__, "..", "data", "abn02_red_fig2.csv"))
+        fin = load_abn02_csv(joinpath(@__DIR__, "..", "data", "abn02_final_fig2.csv"))
+
+        # (i) IC fidelity: the built state reproduces the curves it was built from (digitization +
+        #     100-zone discretization/interpolation error only).
+        d_ic = _abn02_dist(prob.st, red)
+        @info "8.7 IC fidelity vs red CSV [max dex]" d_ic
+        # measured 0.0989 dex (zone-averaged rho vs curve at zone-midpoint radius on the graded mesh); bound = 1.5x
+        @test d_ic.n < 0.15
+        # T and f_H2 are built from the same CSV interpolation at the same zone-mid mass: measured 0.0 dex
+        @test d_ic.T < 1e-6
+        @test d_ic.f < 1e-6
+
+        # (ii) 5-step smoke test with energy-conservation assertion
         L = EqLayout(prob.cfg)
         nk = NKWorkspace(L.neqn, prob.st.nz + 1; max_gmres = 40)
         rho0 = prob.st.rho[1]
@@ -543,36 +599,9 @@ end
         @test L_ir > 1.0e35
         @test all(isfinite, prob.st.T) && all(isfinite, prob.st.rho)
 
-        # Quantitative comparison of the 100-zone quasi-static envelope against published
-        # Abel, Bryan & Norman (2002, Science 295, 93) Fig. 2 final output (data/abn02_final_fig2.csv)
-        fin = load_abn02_csv(joinpath(@__DIR__, "..", "data", "abn02_final_fig2.csv"))
-        lr_n, ln_n = fin["n_r"]
-        lM_T, lT_T = fin["T_M"]
-        lM_f, lf_f = fin["fH2_M"]
-        PC_CM_LOC = 3.085677581491367e18
-        n_errs = Float64[]; T_errs = Float64[]; f_errs = Float64[]
-        lrs_pl = Float64[]; lns_pl = Float64[]
-        for k in 1:prob.st.nz
-            rm_pc = 0.5 * (prob.st.r[k] + prob.st.r[k + 1]) / PC_CM_LOC
-            mm_ms = 0.5 * (prob.st.m[k] + prob.st.m[k + 1]) / M_SUN
-            nH_k  = prob.st.rho[k] * prob.cfg.microphysics.x_primordial / M_H
-            fH2_k = 2.0 * prob.cfg.microphysics.x_primordial * prob.st.x_chem[I_H2, k]
-            if 0.15 <= rm_pc <= 15.0
-                push!(n_errs, abs(log10(nH_k) - _lininterp(lr_n, ln_n, log10(rm_pc))))
-            end
-            if 0.2 <= rm_pc <= 10.0
-                push!(lrs_pl, log10(rm_pc)); push!(lns_pl, log10(nH_k))
-            end
-            if 50.0 <= mm_ms <= 5000.0
-                push!(T_errs, abs(log10(prob.st.T[k]) - _lininterp(lM_T, lT_T, log10(mm_ms))))
-                push!(f_errs, abs(log10(fH2_k) - _lininterp(lM_f, lf_f, log10(mm_ms))))
-            end
-        end
-        mr = sum(lrs_pl) / length(lrs_pl); mn = sum(lns_pl) / length(lns_pl)
-        slope_n = sum((lrs_pl .- mr) .* (lns_pl .- mn)) / sum((lrs_pl .- mr).^2)
-        @test maximum(n_errs) < 0.25             # n_H(r) matches ABN02 Fig. 2 final envelope within 0.25 dex
-        @test -2.45 < slope_n < -2.05            # ABN02 canonical ρ ∝ r^-2.2 envelope slope (-2.29 measured)
-        @test maximum(T_errs) < 0.55             # T(M) within 0.55 dex across 50-5000 Msun envelope
-        @test maximum(f_errs) < 0.35             # f_H2(M) within 0.35 dex across 50-5000 Msun envelope
+        # (iii) NOT a validation: the run does not reach the final epoch, so its distance to the
+        #       final-epoch curves is reported only.
+        d_fin = _abn02_dist(prob.st, fin)
+        @info "8.7 distance to ABN02 FINAL-epoch curves after 5 steps [max dex]; not a validation: run does not reach the final epoch" d_fin
     end
 end
