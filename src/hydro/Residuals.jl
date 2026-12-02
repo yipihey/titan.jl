@@ -400,7 +400,7 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             end
             if ny > 0 && st.nnuc == ny
                 for i in 1:ny
-                    y0 = st.Y_nuc[i, j] > 0.0 ? st.Y_nuc[i, j] : underflow_guard
+                    y0 = st.Y_nuc[i, j] > 0.0 ? st.Y_nuc[i, j] : 1.0e-30
                     st.Y_nuc[i, j] = max(y0 * posmap(α * δ[off + idx_Y(L, i)]), underflow_guard)
                 end
             end
@@ -551,6 +551,10 @@ function _eval_eos_up_derivs(ρ::D, T::D, cfg::TitanConfig, Yk, lte_tab::Union{N
             end
         end
         rn == 0.0 && continue
+        if !(isfinite(p1) && isfinite(p2) && isfinite(rn))
+            dJ[:, :, c] .= NaN
+            continue
+        end
         h = 1.0e-6 / rn
         if has_y_dual
             for i in 1:NNUC_NS

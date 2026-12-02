@@ -187,6 +187,10 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             w[i] = V[i, k] / dr[i]
         end
         solve!(view(Z, :, k), nk.penta, w)
+        if !all(isfinite, view(Z, :, k))
+            fill!(δ, 0.0)
+            return (ok = false, iters = k, relres = Inf)
+        end
 
         # Exact matrix-vector product w = D_r * (J * z_k)
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)

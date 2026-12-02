@@ -43,7 +43,7 @@ function PentaSolver(neqn::Int, nb::Int)
 end
 
 """Two-sided Ruiz equilibration: `dr`, `dc` make row/col max-norms of `D_r J_b D_c` approach 1."""
-function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 10, tol::Float64 = 1e-3)
+function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 15, tol::Float64 = 1e-3)
     neqn, nb = S.neqn, S.nb
     n = neqn * nb
     dr, dc, rm, cm = S.dr, S.dc, S.rm, S.cm

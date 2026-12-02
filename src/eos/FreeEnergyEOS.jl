@@ -1219,17 +1219,22 @@ function _init_w(T::Float64, comp::GasComp{Float64}; pairs::Bool = true, coulomb
     if !comp.has_metals
         return Float64[z1, z2, z3, z4]
     end
-    # One explicit excess-field evaluation at ideal state for immediate quadratic convergence
+    # Relax excess fields (μe, g_nI, g_q1, g_53) at fixed ln_nc so degenerate metal cores start near the root
     n_tot_est = max(nH_tot + nHe_tot + sum(n_s for (_, _, n_s) in comp.metals; init = 0.0) +
                     (lne > -700.0 ? exp(lne) : 0.0), 1.0e-300)
     w0 = Float64[z1, z2, z3, z4, μe_0, 0.0, 0.0, 0.0, log(n_tot_est)]
+    for _ in 1:4
+        R0 = _chem_resid_comp(w0, T, comp; pairs, coulomb, hs, par)
+        all(isfinite, R0) || break
+        w0[5] -= R0[5]
+        w0[6] -= R0[6]
+        w0[7] -= R0[7]
+        w0[8] -= R0[8]
+    end
     R0 = _chem_resid_comp(w0, T, comp; pairs, coulomb, hs, par)
-    # Apply 1-step relaxation of the excess fields (g_nI, g_q1, g_53, ln_nc) so even dense cores start near root!
-    w0[6] -= R0[6]
-    w0[7] -= R0[7]
-    w0[8] -= R0[8]
-    w0[9] -= R0[9]
-    w0[5] -= 0.5 * R0[5]
+    if all(isfinite, R0)
+        w0[9] -= 0.5 * R0[9]
+    end
     return w0
 end
 
@@ -1246,6 +1251,7 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
         ForwardDiff.jacobian!(res, rf, w, cfg_j)
         R = ForwardDiff.DiffResults.value(res)
         J = ForwardDiff.DiffResults.jacobian(res)
+        (all(isfinite, R) && all(isfinite, J)) || break
         rnorm = maximum(abs, R)
         tol = 1.0e-10 * max(1.0, maximum(abs, w))
         if rnorm < tol
@@ -1257,17 +1263,26 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
         catch
             fill(NaN, N)
         end
-        gϕ = J' * R
+        jscale = max(maximum(abs, J), 1.0)
+        rscale = max(rnorm, 1.0)
+        Js = J ./ jscale
+        Rs = R ./ rscale
+        gϕ = Js' * Rs
         if !all(isfinite, δ) || dot(gϕ, δ) >= 0.0
-            A = J' * J
+            A = Js' * Js
             λ = max(1.0e-6 * tr(A), 1.0e-10)
-            δ = -((A + λ * I) \ gϕ)
+            δ = try
+                -((A + λ * I) \ (gϕ .* (rscale / jscale)))
+            catch
+                fill(NaN, N)
+            end
+            all(isfinite, δ) || break
         end
         mδ = maximum(abs, δ)
         cap = maximum(abs, w) > 40.0 ? 1.0e6 : max(20.0, 2.0 * maximum(abs, w))
         mδ > cap && (δ .*= cap / mδ)
         α = 1.0
-        slope = dot(gϕ, δ)
+        slope = dot(J' * R, δ)
         moved = false
         for _ in 1:30
             wt = w .+ α .* δ
@@ -1281,9 +1296,15 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
             α *= 0.5
         end
         if !moved
-            A = J' * J
+            A = Js' * Js
+            g_scaled = gϕ .* (rscale / jscale)
             for λ in (1.0e-3, 1.0e-1, 10.0)
-                δ2 = -((A + λ * max(tr(A), 1.0) * I) \ gϕ)
+                δ2 = try
+                    -((A + λ * max(tr(A), 1.0) * I) \ g_scaled)
+                catch
+                    continue
+                end
+                all(isfinite, δ2) || continue
                 m2 = maximum(abs, δ2); m2 > 4.0 && (δ2 .*= 4.0 / m2)
                 wt = w .+ δ2
                 Rt = rf(wt)
@@ -1333,6 +1354,24 @@ function equilibrate_comp(ρ::Float64, T::Float64, comp::GasComp{Float64};
             wi, oki, ri, fi = _solve_newton_comp(ws, T, comp; pairs, coulomb, hs, par)
             if oki && (!ok || fi < fval)
                 w, ok, rnorm, fval = wi, oki, ri, fi
+            end
+        end
+        if !ok && comp.has_metals
+            ne_full = comp.nH_tot + 2.0 * comp.nHe_tot + sum(md.Z * n_m for (md, _, n_m) in comp.metals; init = 0.0)
+            n_ion_tot = comp.nH_tot + comp.nHe_tot + sum(n_m for (_, _, n_m) in comp.metals; init = 0.0)
+            nc_full = ne_full + n_ion_tot
+            for frac in (1.0, 0.5)
+                ws = copy(w_init)
+                ws[9] = log(max(frac * nc_full, 1.0e-300))
+                for _ in 1:6
+                    Rs = _chem_resid_comp(ws, T, comp; pairs, coulomb, hs, par)
+                    all(isfinite, Rs) || break
+                    ws[5:8] .-= Rs[5:8]
+                end
+                wi, oki, ri, fi = _solve_newton_comp(ws, T, comp; pairs, coulomb, hs, par)
+                if oki && (!ok || fi < fval)
+                    w, ok, rnorm, fval = wi, oki, ri, fi
+                end
             end
         end
     end
