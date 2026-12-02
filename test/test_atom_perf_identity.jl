@@ -358,6 +358,33 @@ const _ATOM_REF = (
     ],
 )
 
+# ---- (D) lane consistency over chunk sizes ---------------------------------------------------------------------------
+# A chunk-N Dual evaluation must equal N independent single-partial evaluations lane by lane.  Two flavours:
+#  * replicated lanes (every lane carries the SAME partial vector): chunk-N lane c is `===` the N=1 run, bit for bit.
+#    This is the exact gate: it is immune to ForwardDiff's lexicographic tie-break in `isless`/`min`/`max`/`clamp`
+#    (a tie in value is decided by the sign of the FIRST nonzero partial, so distinct lanes can legitimately take different
+#    branches at exact ties, e.g. `clamp(gx, 1, n)` in the Voigt spline at τ = 0 with T-inactive inputs).
+#  * distinct lanes on T-active states (no exact ties there): lanes agree with the N=1 runs to 1e-10 (relative to the
+#    largest lane of the same output; FP ordering inside ForwardDiff's partial arithmetic may differ by an ulp).
+# Each chunk-N state is evaluated twice and must be `===` (determinism: the 71f8afb solver gave run-to-run garbage in
+# single lanes at N = 5 because the LLVM SLP vectorizer miscompiled the inlined Voigt escape probability).
+function _atom_call_lanes(s, N::Int, lanes::Vector{Int})
+    mk(v, k) = ForwardDiff.Dual{Nothing,Float64,N}(
+        v, ForwardDiff.Partials{N,Float64}(ntuple(c -> (k == 1 && s.mode == :dinact) ? 0.0 : _part(v, k, lanes[c]), N)))
+    edges = s.ng == 0 ? Float64[] : _EDGES
+    return solve_cr_triplet(mk(s.T, 1), mk(s.ne, 2), mk(s.nH, 3), mk(s.nHp, 4), mk(s.nHe, 5), mk(s.nHep, 6), mk(s.nHepp, 7),
+                            _atom_eg(s), s.ng, edges;
+                            dr = mk(s.dr, 8), nc = mk(s.nc, 9), α3_H = s.α3_H, α3_He = s.α3_He,
+                            dmu_H = mk(s.dmu_H, 10), dmu_He1 = mk(s.dmu_He1, 11), dmu_He2 = mk(s.dmu_He2, 12))
+end
+_lane_view(a::Vector{Float64}, N::Int, c::Int) = a[[(j - 1) * (1 + N) + 1 + c for j in 1:(length(a) ÷ (1 + N))]]
+const _LANE_STATES = (
+    merge(_ATOM_STATES[5], (; name = "ng=6 T-active")),
+    merge(_ATOM_STATES[6], (; name = "ng=6 T-inactive")),
+    merge(_ATOM_STATES[4], (; name = "ng=0 T-active", mode = :dact)),
+    merge(_ATOM_STATES[4], (; name = "ng=0 T-inactive", mode = :dinact)),
+)
+
 if !@isdefined(_ATOM_REF_GEN)
     @testset "ModelAtom performance work: bit-identity with the pre-optimisation code" begin
         @testset "(A) hard-coded reference states (=== to the pre-optimisation solver)" begin
@@ -398,6 +425,30 @@ if !@isdefined(_ATOM_REF_GEN)
             for s in _ATOM_STATES
                 a = _atom_summary(_atom_call(s)); b = _atom_summary(_atom_call(s))
                 @test all(reinterpret(UInt64, a) .== reinterpret(UInt64, b))
+            end
+        end
+        @testset "(D) lane consistency: chunk-N partials == N single-partial runs, deterministic, N = 1..13" begin
+            for s in _LANE_STATES, N in 1:13
+                # replicated lanes: exact
+                L = 3
+                ref1 = _atom_summary(_atom_call_lanes(s, 1, [L]))
+                cN1 = _atom_summary(_atom_call_lanes(s, N, fill(L, N)))
+                cN2 = _atom_summary(_atom_call_lanes(s, N, fill(L, N)))
+                @test all(reinterpret(UInt64, cN1) .== reinterpret(UInt64, cN2))                      # deterministic
+                @test all(c -> all(reinterpret(UInt64, _lane_view(cN1, N, c)) .== reinterpret(UInt64, _lane_view(ref1, 1, 1))), 1:N)
+                # distinct lanes (T-active states: no exact ties)
+                if s.mode == :dact
+                    lanes = collect(1:N)
+                    dN1 = _atom_summary(_atom_call_lanes(s, N, lanes))
+                    dN2 = _atom_summary(_atom_call_lanes(s, N, lanes))
+                    @test all(reinterpret(UInt64, dN1) .== reinterpret(UInt64, dN2))
+                    for c in 1:N
+                        r1 = _lane_view(_atom_summary(_atom_call_lanes(s, 1, [c])), 1, 1)
+                        rc = _lane_view(dN1, N, c)
+                        sc = maximum(abs, r1; init = 0.0)
+                        @test all(abs.(rc .- r1) .<= 1e-10 .* max.(abs.(r1), 1e-6 * sc) .+ 1e-300)
+                    end
+                end
             end
         end
     end
