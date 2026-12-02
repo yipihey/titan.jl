@@ -354,7 +354,7 @@ end
                                                   kinetics = :lte, include_deuterium = false,
                                                   include_h2_ali = false, include_nucnet = true,
                                                   include_neutrinos = true),
-                convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 1e-6),
+                convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 0.0),
                 solver = SolverConfig(integrator = :trbdf2, dt_init = 1.0, dt_min = 1e-4, dt_max = 1e4),
             )
             Y0 = primordial_composition(0.75, 0.25)
@@ -379,7 +379,7 @@ end
                                               kinetics = :lte, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = false,
                                               include_neutrinos = false),
-            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 1e-6),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 0.0),
             solver = SolverConfig(integrator = :be, theta_be = 0.5, dt_init = 10.0, dt_min = 1e-3, dt_max = 1e3),
         )
         st0, _ = _build_polytrope_state(12, 15.0 * M_SUN, 1.5 * R_SUN, 3.0, cfg_box)
@@ -424,7 +424,7 @@ end
                                               kinetics = :lte, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = true,
                                               include_neutrinos = true),
-            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 1e-6),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 0.0),
             solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 1.0e2, dt_min = 1e-2,
                                   dt_max = 1.0e6, newton_tol = 1e-6, newton_max_iter = 25),
         )

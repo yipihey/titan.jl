@@ -33,10 +33,44 @@ using Titan.Trbdf2
                                               include_neutrinos = true),
             convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5),
         )
+        # Cross-branch exact consistency: _zone_conv_thermo == thermo_from_up(eval_eos) for EVERY EOS branch!
+        cfg_id = TitanConfig(
+            microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5.0 / 3.0, mu_ideal = 0.6,
+                                              kinetics = :none, include_deuterium = false,
+                                              include_h2_ali = false, include_nucnet = false,
+                                              include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, fb_eps = 0.0),
+        )
+        let (ρ, T) = (1e-4, 2e5)
+            Γ1, δ, cP, P_tot, _ = Residuals._zone_conv_thermo(ρ, T, cfg_id, nothing, nothing, true)
+            th_ref = thermo_from_up((r, t) -> begin p, u, _ = eval_eos(r, t, cfg_id); (u, p) end, ρ, T; radiation = true)
+            @test isapprox(P_tot, th_ref.P;  rtol = 1e-13)
+            @test isapprox(Γ1,    th_ref.Γ1; rtol = 1e-12)
+            @test isapprox(δ,     th_ref.δ;  rtol = 1e-12)
+            @test isapprox(cP,    th_ref.cP; rtol = 1e-12)
+        end
+        cfg_lte = TitanConfig(
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
+                                              kinetics = :lte, include_deuterium = false,
+                                              include_h2_ali = false, include_nucnet = false,
+                                              include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, fb_eps = 0.0),
+        )
+        tab0 = get_lte_table(0.75, 0.25, 0.0)
+        # Table interior (1e4 K), C² transition window (10^6.45 K), and full-ion continuation (2e7 K)
+        for (ρ, T) in ((1e-6, 1.0e4), (1e-2, 10.0^6.45), (1.0, 2.0e7))
+            Γ1, δ, cP, P_tot, _ = Residuals._zone_conv_thermo(ρ, T, cfg_lte, nothing, tab0, true)
+            th_ref = thermo_from_up((r, t) -> begin p, u, _ = eval_eos(r, t, cfg_lte; lte_tab = tab0); (u, p) end,
+                                    ρ, T; radiation = true)
+            @test isapprox(P_tot, th_ref.P;  rtol = 1e-12)
+            @test isapprox(Γ1,    th_ref.Γ1; rtol = 1e-11)
+            @test isapprox(δ,     th_ref.δ;  rtol = 1e-11)
+            @test isapprox(cP,    th_ref.cP; rtol = 1e-11)
+        end
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
         for (ρ, T) in ((1.0e-4, 1.5e5), (1.0e4, 1.5e9), (1.0e6, 3.0e9), (1.0e2, 2.0e8))
             Γ1, δ, cP, P_tot, cs = Residuals._zone_conv_thermo(ρ, T, cfg, Y_co, nothing, true)
-            th_ref = thermo_from_up((r, t) -> eos_lte_nuc(r, t, Y_co, NucNet.ZZ, NucNet.AA),
+            th_ref = thermo_from_up((r, t) -> begin p, u, _ = eval_eos(r, t, cfg; Y_nuc = Y_co); (u, p) end,
                                     ρ, T; radiation = true)
             @test isapprox(P_tot, th_ref.P;  rtol = 1e-11)
             @test isapprox(Γ1,    th_ref.Γ1; rtol = 1e-10)

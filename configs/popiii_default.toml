@@ -48,7 +48,7 @@ enabled = true
 alpha_mlt = 1.5
 alpha_d = 1.0
 alpha_t = 1.0
-fb_eps = 1.0e-6
+fb_eps = 0.0
 w_floor = 1.0e-4
 
 [solver]

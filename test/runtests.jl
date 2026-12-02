@@ -16,7 +16,7 @@ using Titan
         @test cfg_default.microphysics.eos == :free_energy
         @test cfg_default.microphysics.kinetics == :primordial_coupled
         @test cfg_default.convection.enabled == true
-        @test cfg_default.convection.fb_eps == 1e-6
+        @test cfg_default.convection.fb_eps == 0.0
         @test n_coupled_species(cfg_default) == 6
         @test n_unknowns_per_zone(cfg_default) == 5 + 12 + 6 + 19 + 1
 

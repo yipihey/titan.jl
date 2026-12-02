@@ -280,7 +280,7 @@ using Titan.Trbdf2
                                               kinetics = :primordial_coupled, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = false,
                                               include_neutrinos = false),
-            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, alpha_d = 1.0, fb_eps = 1e-6),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, alpha_d = 1.0, fb_eps = 0.0),
             solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 1e3, dt_min = 1e-2,
                                   dt_max = 1e6, newton_tol = 1e-7),
         )
@@ -313,7 +313,7 @@ using Titan.Trbdf2
                                               kinetics = :lte, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = true,
                                               include_neutrinos = true),
-            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, alpha_d = 1.0, fb_eps = 1e-6),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, alpha_d = 1.0, fb_eps = 0.0),
             solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 1.0, dt_min = 1e-6,
                                   dt_max = 10.0, newton_tol = 1e-7),
         )

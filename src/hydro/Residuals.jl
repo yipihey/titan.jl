@@ -34,7 +34,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interf
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
-using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_table_derivs, _eos_full_ion_derivs
+using ..LteCache: LTETable, get_lte_table, lte_eos
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
@@ -143,7 +143,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       lte_tab::Union{Nothing,LTETable} = nothing,
                       E_g::Union{Nothing,AbstractVector} = nothing,
                       dr = nothing,
-                      nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing)
+                      nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
+                      nuc_z0::Union{Nothing,Vector{Float64}} = nothing)
     if cfg.microphysics.eos == :ideal
         p, u, cs = ideal_eos(rho, Tgas, cfg)
         return (p, u, cs, nothing)
@@ -197,7 +198,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         return (p, u, cs, cr_out)
     end
     if has_nuc
-        u, p = eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre)
+        u, p = eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
     else
         tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
         u, p = lte_eos(tab, rho, Tgas)
@@ -211,8 +212,10 @@ function eval_eos(rho, Tgas, cfg::TitanConfig;
                   x_chem::Union{Nothing,AbstractVector} = nothing,
                   lte_tab::Union{Nothing,LTETable} = nothing,
                   E_g::Union{Nothing,AbstractVector} = nothing,
-                  dr = nothing)
-    p, u, cs, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr)
+                  dr = nothing,
+                  nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
+                  nuc_z0::Union{Nothing,Vector{Float64}} = nothing)
+    p, u, cs, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, nuc_pre, nuc_z0)
     return (p, u, cs)
 end
 
@@ -463,43 +466,63 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
     )
 end
 
-struct _EosLteNucMap
-    Y_f::Vector{Float64}
+struct _EvalEosUpMap{TAB,YF}
+    cfg::TitanConfig
+    lte_tab::TAB
+    Y_f::YF
     pre::Union{Nothing,EosLteNucPrecomp}
     z0::Union{Nothing,Vector{Float64}}
 end
-@inline function (m::_EosLteNucMap)(z::AbstractVector)
-    u, p = eos_lte_nuc(z[1], z[2], m.Y_f, NUC_ZZ, NUC_AA; precomp = m.pre, z0 = m.z0)
+@inline function (m::_EvalEosUpMap)(z::AbstractVector)
+    p, u, _ = eval_eos(z[1], z[2], m.cfg; Y_nuc = m.Y_f, lte_tab = m.lte_tab,
+                       nuc_pre = m.pre, nuc_z0 = m.z0)
     return [u, p]
 end
 
-function _eos_lte_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector;
-                             pre::Union{Nothing,EosLteNucPrecomp} = nothing) where {D<:Real}
+"""
+    _eval_eos_up_derivs(ρ, T, cfg, Yk, lte_tab; nuc_pre=nothing) -> (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
+
+Single unified thermodynamic derivative evaluator for convection: takes `(p, u)` and its
+first `(ρ, T)` derivatives directly by differentiating the EXACT SAME `eval_eos` call used
+by the residual value path (`:ideal`, primordial `Z = 0` `LteCache`, and multi-stage nuclear
+`eos_lte_nuc`), with zero separate EOS branches and zero nested `ForwardDiff.Dual`.
+"""
+function _eval_eos_up_derivs(ρ::D, T::D, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable};
+                             nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing) where {D<:Real}
     ρf = Float64(pval(ρ)); Tf = Float64(pval(T))
-    use_pre = pre !== nothing && pre.ρ == ρf && pre.T == Tf && pre.has_J
-    if !(D <: ForwardDiff.Dual)
-        if use_pre
-            return (pre.u0, pre.p0, pre.J0[1], pre.J0[2], pre.J0[3], pre.J0[4])
-        end
-        ny  = length(Y_nuc)
-        Y_f = Float64[Float64(pval(Y_nuc[i])) for i in 1:ny]
-        pre_loc = precomp_eos_lte_nuc(ρf, Tf, Y_f, NUC_ZZ, NUC_AA; with_derivs = true)
-        return (pre_loc.u0, pre_loc.p0, pre_loc.J0[1], pre_loc.J0[2], pre_loc.J0[3], pre_loc.J0[4])
+    has_Y = Yk !== nothing && length(Yk) == NNUC_NS
+    use_pre = has_Y && nuc_pre !== nothing && nuc_pre.ρ == ρf && nuc_pre.T == Tf && nuc_pre.has_J
+
+    # Exact value from the SAME eval_eos call as the value path!
+    p_D, u_D, _ = eval_eos(ρ, T, cfg; Y_nuc = Yk, lte_tab, nuc_pre)
+
+    # Primal 2×2 Jacobian J0 = (du/dρ, du/dT, dp/dρ, dp/dT) from eval_eos (or cached IFT J0)
+    Y_f = has_Y ? Float64[Float64(pval(Yk[i])) for i in 1:NNUC_NS] : nothing
+    v   = Float64[ρf, Tf]
+    if use_pre
+        J0 = nuc_pre.J0
+    else
+        m_pr = _EvalEosUpMap(cfg, lte_tab, Y_f, nuc_pre, nothing)
+        Jm0  = ForwardDiff.jacobian(m_pr, v, ForwardDiff.JacobianConfig(m_pr, v, ForwardDiff.Chunk{2}()))
+        J0   = (Jm0[1, 1], Jm0[1, 2], Jm0[2, 1], Jm0[2, 2])
     end
 
-    # Exact zero-partial fast path (skips ALL work for inactive zones in assemble_band! coloring!)
+    if !(D <: ForwardDiff.Dual)
+        return (u_D, p_D, J0[1], J0[2], J0[3], J0[4])
+    end
+
+    # Exact zero-partial fast path (skips ALL FD work for inactive zones in assemble_band! coloring!)
     C  = ForwardDiff.npartials(D)
     Pρ = ForwardDiff.partials(ρ); PT = ForwardDiff.partials(T)
-    has_y_dual = eltype(Y_nuc) <: ForwardDiff.Dual
-    ny = length(Y_nuc)
+    has_y_dual = has_Y && (eltype(Yk) <: ForwardDiff.Dual)
     zpart = true
     @inbounds for c in 1:C
         if Pρ[c] != 0.0 || PT[c] != 0.0
             zpart = false; break
         end
         if has_y_dual
-            for i in 1:ny
-                if ForwardDiff.partials(Y_nuc[i])[c] != 0.0
+            for i in 1:NNUC_NS
+                if ForwardDiff.partials(Yk[i])[c] != 0.0
                     zpart = false; break
                 end
             end
@@ -507,19 +530,13 @@ function _eos_lte_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector;
         end
     end
     if zpart
-        pre_use = use_pre ? pre : precomp_eos_lte_nuc(ρf, Tf, Float64[Float64(pval(Y_nuc[i])) for i in 1:ny], NUC_ZZ, NUC_AA; with_derivs = true)
-        return (convert(D, pre_use.u0), convert(D, pre_use.p0),
-                convert(D, pre_use.J0[1]), convert(D, pre_use.J0[2]),
-                convert(D, pre_use.J0[3]), convert(D, pre_use.J0[4]))
+        return (u_D, p_D, convert(D, J0[1]), convert(D, J0[2]), convert(D, J0[3]), convert(D, J0[4]))
     end
 
-    Y_f = Float64[Float64(pval(Y_nuc[i])) for i in 1:ny]
-    pre_use = use_pre ? pre : precomp_eos_lte_nuc(ρf, Tf, Y_f, NUC_ZZ, NUC_AA; with_derivs = true)
-    u_D, p_D = eos_lte_nuc(ρ, T, Y_nuc, NUC_ZZ, NUC_AA; precomp = pre_use)
-    v   = Float64[ρf, Tf]
-    z0w = pre_use.w
-    m0  = _EosLteNucMap(Y_f, nothing, z0w)
-    cfg = ForwardDiff.JacobianConfig(m0, v, ForwardDiff.Chunk{2}())
+    # 1-level outer Dual lift: directional derivatives of J0 via central FD (h = 1e-6) on eval_eos
+    z0w = (has_Y && nuc_pre !== nothing) ? nuc_pre.w : nothing
+    m0  = _EvalEosUpMap(cfg, lte_tab, Y_f, nothing, z0w)
+    jcfg = ForwardDiff.JacobianConfig(m0, v, ForwardDiff.Chunk{2}())
     dJ  = zeros(Float64, 2, 2, C)
     Yp  = has_y_dual ? similar(Y_f) : Y_f
     Ym  = has_y_dual ? similar(Y_f) : Y_f
@@ -527,8 +544,8 @@ function _eos_lte_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector;
         p1 = Pρ[c]; p2 = PT[c]
         rn = max(abs(p1) / max(abs(v[1]), 1e-30), abs(p2) / max(abs(v[2]), 1e-30))
         if has_y_dual
-            for i in 1:ny
-                pi = ForwardDiff.partials(Y_nuc[i])[c]
+            for i in 1:NNUC_NS
+                pi = ForwardDiff.partials(Yk[i])[c]
                 pi == 0.0 && continue
                 rn = max(rn, abs(pi) / max(abs(Y_f[i]), 1e-12))
             end
@@ -536,46 +553,31 @@ function _eos_lte_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector;
         rn == 0.0 && continue
         h = 1.0e-6 / rn
         if has_y_dual
-            for i in 1:ny
-                dy = h * ForwardDiff.partials(Y_nuc[i])[c]
+            for i in 1:NNUC_NS
+                dy = h * ForwardDiff.partials(Yk[i])[c]
                 Yp[i] = max(Y_f[i] + dy, 0.0)
                 Ym[i] = max(Y_f[i] - dy, 0.0)
             end
-            Jp = ForwardDiff.jacobian(_EosLteNucMap(Yp, nothing, z0w), Float64[v[1] + h * p1, v[2] + h * p2], cfg)
-            Jm = ForwardDiff.jacobian(_EosLteNucMap(Ym, nothing, z0w), Float64[v[1] - h * p1, v[2] - h * p2], cfg)
+            Jp = ForwardDiff.jacobian(_EvalEosUpMap(cfg, lte_tab, Yp, nothing, z0w), Float64[v[1] + h * p1, v[2] + h * p2], jcfg)
+            Jm = ForwardDiff.jacobian(_EvalEosUpMap(cfg, lte_tab, Ym, nothing, z0w), Float64[v[1] - h * p1, v[2] - h * p2], jcfg)
         else
-            Jp = ForwardDiff.jacobian(m0, Float64[v[1] + h * p1, v[2] + h * p2], cfg)
-            Jm = ForwardDiff.jacobian(m0, Float64[v[1] - h * p1, v[2] - h * p2], cfg)
+            Jp = ForwardDiff.jacobian(m0, Float64[v[1] + h * p1, v[2] + h * p2], jcfg)
+            Jm = ForwardDiff.jacobian(m0, Float64[v[1] - h * p1, v[2] - h * p2], jcfg)
         end
         inv2h = 0.5 / h
         for j in 1:2, i in 1:2
             dJ[i, j, c] = (Jp[i, j] - Jm[i, j]) * inv2h
         end
     end
-    J0 = pre_use.J0
-    j0m = (J0[1], J0[2], J0[3], J0[4])
-    @inline liftJ(idx, i, j) = D(j0m[idx], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))))
+    @inline liftJ(idx, i, j) = D(J0[idx], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))))
     return (u_D, p_D, liftJ(1, 1, 1), liftJ(2, 1, 2), liftJ(3, 2, 1), liftJ(4, 2, 2))
 end
 
-"""Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` matching `eval_eos` consistently
-across every EOS branch (`:ideal`, `eos_lte_nuc`, primordial `Z=0` `lte_eos_table_derivs`)."""
+"""Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` directly from the EXACT
+SAME `eval_eos` call as the value path (zero duplicate EOS dispatch!)."""
 function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable}, lrad::Bool;
                            nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing)
-    if cfg.microphysics.eos == :ideal
-        p, e, _ = ideal_eos(rho, Tgas, cfg)
-        dP_dρ = p / rho
-        dP_dT = p / Tgas
-        de_dρ = zero(p / rho)
-        de_dT = e / Tgas
-    elseif Yk !== nothing && length(Yk) == NNUC_NS
-        e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eos_lte_nuc_derivs(rho, Tgas, Yk; pre = nuc_pre)
-    elseif lte_tab !== nothing
-        e, p, de_dρ, de_dT, dP_dρ, dP_dT = lte_eos_table_derivs(lte_tab, rho, Tgas)
-    else
-        _, _, X, Yhe = comp_moments(cfg, nothing)
-        e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eos_full_ion_derivs(rho, Tgas, X, Yhe, 0.0)
-    end
+    e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eval_eos_up_derivs(rho, Tgas, cfg, Yk, lte_tab; nuc_pre)
     P_tot = lrad ? (p + A_RAD * Tgas^4 / 3.0) : p
     PT    = lrad ? (dP_dT + (4.0 / 3.0) * A_RAD * Tgas^3) : dP_dT
     eT    = lrad ? (de_dT + 4.0 * A_RAD * Tgas^3 / rho) : de_dT
@@ -590,9 +592,11 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
 end
 
 struct _LRespLocal{PT}
+    cfg::TitanConfig
     X::Float64
     Y::Float64
     inc_D::Bool
+    lrad::Bool
     ng_eff::Int
     ns::Int
     n_in::Int
@@ -602,18 +606,22 @@ end
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
-    xHp = z[3]; xH2 = z[4]; xHep = z[5]; xHepp = z[6]
-    xDp = fl.inc_D ? z[7] : zero(S)
-    xHD = fl.inc_D ? z[8] : zero(S)
-    sp  = species_densities(ρz, fl.X, fl.Y, xHp, xH2, xHep, xHepp;
-                            xDp, xHD, include_D = fl.inc_D)
-    u_z, p_z = eos_nonlte_dens(ρz, Tz, sp.nH2, sp.nH, sp.nHp, sp.nHe, sp.nHep, sp.nHepp;
-                               nD = sp.nD, nDp = sp.nDp, nHD = sp.nHD)
+    x_vec = view(z, 3:(2 + fl.ns))
+    xHp = x_vec[1]; xH2 = x_vec[2]; xHep = x_vec[3]; xHepp = x_vec[4]
+    xDp = fl.inc_D ? x_vec[5] : zero(S)
+    xHD = fl.inc_D ? x_vec[6] : zero(S)
+    Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
+    Ez_cr  = fl.lrad ? Ez_all : S[]
+    N_H2_z = z[fl.n_in - 1]
+    dr_z   = z[fl.n_in]
+    # Exact SAME _eval_eos_cr call (including CR excited-state energy & excluded-volume pressure!)
+    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; x_chem = x_vec, E_g = Ez_cr, dr = dr_z)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
-    Ez  = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
-    rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez, b_z, fl.pt;
-                         X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D, N_H2_col = z[fl.n_in])
+    pt_rhs = fl.lrad ? fl.pt : nothing
+    rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
+                         X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D,
+                         N_H2_col = N_H2_z, dr = dr_z, cr_trip = cr_out)
     if fl.inc_D
         return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp, rhs.dx_Dp, rhs.dx_HD]
     end
@@ -622,8 +630,8 @@ end
 
 """
 Non-LTE coupled species linear-response zone thermodynamics `(Γ₁(ω), δ(ω), c_P(ω), P_tot, c_s)`
-for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`).
-Eliminates the LTE-table fallback completely and preserves `nkcheck < 1e-6`.
+for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`),
+calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path.
 """
 function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                  N_H2_k::T, r_lo::T, r_hi::T, m_c::T, w_c::T,
@@ -635,9 +643,10 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     ng_eff = max(ng, 1)
     edges  = cfg.radiation.edges_ev
     pt     = get_photo_table(ng_eff, edges)
+    dr_k   = r_hi - r_lo
 
-    # Local input tuple: [ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col]
-    n_in = 2 + ns + ng_eff + 1
+    # Local input tuple: [ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, dr]
+    n_in = 2 + ns + ng_eff + 2
     ins  = Vector{T}(undef, n_in)
     ins[1] = rho
     ins[2] = Tgas
@@ -647,9 +656,10 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     @inbounds for g in 1:ng_eff
         ins[2 + ns + g] = lrad ? E_col[g] : zero(T)
     end
-    ins[n_in] = N_H2_k
+    ins[n_in - 1] = N_H2_k
+    ins[n_in]     = dr_k
 
-    f_local = _LRespLocal(X, Y, inc_D, ng_eff, ns, n_in, edges, pt)
+    f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt)
     d_lr   = lresp_eval_lifted(f_local, ins, ns)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
@@ -659,7 +669,6 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     rc_k   = 0.5 * (r_lo + r_hi)
     m_gk   = ext_halo === nothing ? m_c : (m_c + halo_mass(ext_halo, rc_k))
     g_k    = grav_accel(rc_k, m_gk, rho, P_tot, d_lr.u, cfg.hydro.gravity, sph)
-    dr_k   = r_hi - r_lo
     HP_k   = if pval(g_k) > 0.0
         hp_raw = P_tot / (rho * g_k)
         sph ? (hp_raw * rc_k / (hp_raw + rc_k)) : hp_raw
@@ -667,7 +676,9 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         dr_k
     end
     ell_k  = cfg.convection.alpha_mlt * HP_k
-    w_eff  = sqrt(w_c * w_c + (cfg.convection.fb_eps * cs_fr)^2)
+    w_eff  = cfg.convection.fb_eps > 0.0 ?
+        sqrt(w_c * w_c + (cfg.convection.fb_eps * cs_fr)^2) :
+        (pval(w_c) >= 0.0 ? w_c : -w_c)
     ω_k    = w_eff / ell_k
 
     th = lresp(d_lr, ω_k; include_rad = lrad)

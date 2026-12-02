@@ -61,7 +61,7 @@ Base.@kwdef struct ConvectionConfig
     alpha_mlt::Float64     = 1.5           # mixing length l / H_P
     alpha_d::Float64       = 1.0           # species mixing D = α_D l w / 3
     alpha_t::Float64       = 1.0           # turbulent diffusion of w²
-    fb_eps::Float64        = 1.0e-6        # C∞ smoothed Fischer-Burmeister ε (in units of c_s)
+    fb_eps::Float64        = 0.0           # Fischer-Burmeister smoothing ε/c_s (0.0 = exact unsmoothed FB)
     w_floor::Float64       = 1.0e-4        # DTERR / Newton scaling floor w_floor * c_s
 end
 

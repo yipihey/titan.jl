@@ -305,7 +305,7 @@ end
                                               kinetics = :lte, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = true,
                                               include_neutrinos = true),
-            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 1e-6),
+            convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 0.0),
             solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 1.0e2, dt_min = 1e-2,
                                   dt_max = 1.0e6, newton_tol = 1e-6, newton_max_iter = 25),
         )
