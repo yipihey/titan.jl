@@ -258,6 +258,9 @@ const VORONOV97_H   = (0.0, 2.91e-8, 0.232, 0.39)
 const VORONOV97_HE1 = (0.0, 1.75e-8, 0.180, 0.35)
 const VORONOV97_HE2 = (1.0, 2.05e-9, 0.265, 0.25)
 
+"""Voronov (1997) ground-state ionization parameters of the hydrogenic ion with charge `Z` (1: H I, 2: He II)."""
+@inline voronov_hydrogenic_par(Z::Int) = Z == 1 ? VORONOV97_H : VORONOV97_HE2
+
 """
     voronov_pref(T, χ_erg, P, A, X, K)
 
@@ -580,7 +583,10 @@ function build_hydrogenic_lres(Z::Int; n_lres::Int = 4, nmax::Int = 40, coll::Sy
                                   q_from_ups(Υ, 2.0 * ni * ni, lv[j].E - lv[i].E, T)
         return q_shell * (lv[j].g / (2.0 * nj * nj))
     end
-    qion_lres = (i::Int, T::Float64) -> johnson_ion(nl_info[i][1], T; Z)
+    # One rate per reaction: ground-state (n = 1) ionization is the Voronov (1997) fit (as in k_coll_ion_*);
+    # Johnson (1972) eq. 39 is used for the excited shells n >= 2 only.
+    qion_lres = (i::Int, T::Float64) -> nl_info[i][1] == 1 ?
+        voronov_ion(T, χ1, voronov_hydrogenic_par(Z)) : johnson_ion(nl_info[i][1], T; Z)
     return AtomModel(Z == 1 ? "H I (l-res)" : "He II (l-res)", Z, lv, 1.0, f, A, A2, σ,
                      qexc_lres, qion_lres, :lres)
 end
@@ -750,7 +756,7 @@ struct CRColl
 end
 
 struct CRIon
-    kind::UInt8       # 1=Voronov He I 1¹S, 2=Johnson (1972)
+    kind::UInt8       # 1=Voronov (1997) ground state (He I 1¹S, H I 1s, He II 1s), 2=Johnson (1972)
     n_eff::Float64    # effective quantum number n or n*
     Z::Int
     χ::Float64        # ionization energy [erg]
@@ -1028,7 +1034,8 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
                 ions[i] = CRIon(UInt8(2), ns, 1, χ[i])
             end
         else
-            ions[i] = CRIon(UInt8(2), Float64(shell_n[i]), atom.Z, χ[i])
+            # kind 1: Voronov (1997) ground state (n = 1) of H I / He II; kind 2: Johnson (1972) for n >= 2
+            ions[i] = CRIon(shell_n[i] == 1 ? UInt8(1) : UInt8(2), Float64(shell_n[i]), atom.Z, χ[i])
         end
     end
 
@@ -1266,7 +1273,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
         if pval(nes) > 0.0
             io = cr.ions[i]
             q_ne1 = if io.kind == UInt8(1)
-                voronov_pref(T1, io.χ, VORONOV97_HE1)
+                voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z))
             else
                 johnson_ion_noexp(io.n_eff, T1; Z = io.Z, In = io.χ / (io.Z * io.Z))
             end
@@ -1806,7 +1813,7 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
             models = (cr_H_m, cr_He1_m, cr_He2_m))
 end
 
-export voronov_pref, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2,
+export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2,
        Level, AtomModel, nlev, νline,
        hyd_f, hyd_f_approx, hyd_f_nl, hyd_A_nl, hyd_sigma_nl,
        johnson_exc, johnson_exc_noexp, johnson_ion, johnson_ion_noexp, pengelly_seaton_q,
