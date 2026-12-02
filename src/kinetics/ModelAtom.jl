@@ -878,7 +878,12 @@ struct CRAtom
     jion::Vector{JohnsonIonPre}         # unique Johnson ionization factor sets, indexed by `CRIon.jidx`
     bf_sets::Vector{CRBFSet}            # unique bound-free node sets, indexed by `CRBFPanel.set`
     n_bf_nodes::Int                     # total number of nodes over `bf_sets`
+    uid::Int                            # process-unique id (key of the temperature-only block cache)
 end
+
+const _CRATOM_UID = Threads.Atomic{Int}(0)
+# unique within and across processes/precompile images: wall-clock ns xor a per-process counter
+_new_cratom_uid() = Int(time_ns() & 0x3fffffffffffffff) ⊻ (Threads.atomic_add!(_CRATOM_UID, 1) << 20)
 
 @inline function _find_group_ev(E_ev::Float64, ng::Int, edges_ev::Vector{Float64})
     ng <= 1 && return 1
@@ -1204,7 +1209,7 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
                   lines, twoph, colls, ions, bf_panels,
                   eos_tail, rec_tail, top_indices, g_top, E_top, v_top,
                   hi_bf[1:(end - 1)] .* EV_ERG,
-                  jexc, jion, bf_sets, n_bf_nodes)
+                  jexc, jion, bf_sets, n_bf_nodes, _new_cratom_uid())
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
@@ -1317,58 +1322,126 @@ function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
     return ws::_AtomWS{S}
 end
 
-function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
-                        r_sc_g::AbstractVector) where {S,T1T}
-    N = cr.N
-    ng = cr.ng
-    P = ws.P; Φ = ws.Φ; I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
+# ------------------------------------------------------------------------------
+# Temperature-only blocks.  Every quantity below is a pure function of (atom, T1): collision rate
+# coefficients, ionization coefficients, the per-panel bound-free quadrature sums and the per-(shell, group)
+# tail quadrature sums.  Evaluating them once per distinct (atom, T1 bits, T1 type) and reusing the stored
+# values is exact (same function, same input).  The store is a bounded per-task cache (task-local, so it is
+# thread-safe without locks); on overflow it is emptied.
+# ------------------------------------------------------------------------------
+mutable struct _TBlock{V}
+    coll_done::Bool
+    ion_done::Bool
+    qd::Vector{V}; qu::Vector{V}     # per collision (kinds 1, 2, 4): q_dn1, q_up1
+    qi::Vector{V}; qiu::Vector{V}    # per level: ionization q_ne1 and q_ne1 e^{-χ/kT}
+    pan::Vector{V}                   # 6 per bound-free panel: r_p1, a_sp1, a_st1, ie_a1, ie_sp1, ie_st1
+    tl::Vector{V}                    # 6 per (tail shell, group): acc_sp1, acc_st1, acc_ph1, ece_sp1, ece_st1, ece_ph1
+    tv::Vector{Bool}                 # (tail shell, group) contributes
+end
+
+function _TBlock{V}(cr::CRAtom) where {V}
+    npan = 0
+    for i in 1:cr.N
+        npan += length(cr.bf_panels[i])
+    end
+    ngt = length(cr.tail_edges_erg) + 1
+    ntl = length(cr.rec_tail) * ngt
+    return _TBlock{V}(false, false,
+                      Vector{V}(undef, length(cr.colls)), Vector{V}(undef, length(cr.colls)),
+                      Vector{V}(undef, cr.N), Vector{V}(undef, cr.N),
+                      Vector{V}(undef, 6 * npan), Vector{V}(undef, 6 * ntl), fill(false, ntl))
+end
+
+const _TCACHE_MAX = 2048
+struct _TCache
+    d64::Dict{Tuple{Int,UInt64},_TBlock{Float64}}
+    d1::Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}
+end
+_TCache() = _TCache(Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
+                    Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}())
+@inline _tdict(tc::_TCache, ::Float64) = tc.d64
+@inline _tdict(tc::_TCache, ::ForwardDiff.Dual{Nothing,Float64,1}) = tc.d1
+
+function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
+    tc = get!(() -> _TCache(), task_local_storage(), :titan_modelatom_tcache)::_TCache
+    dict = _tdict(tc, T1)
+    key = (cr.uid, reinterpret(UInt64, Float64(pval(T1))))
+    blk = get(dict, key, nothing)
+    if blk === nothing
+        length(dict) >= _TCACHE_MAX && empty!(dict)
+        blk = _TBlock{V}(cr)
+        _tb_pan_tail!(blk, ws, cr, T1)
+        dict[key] = blk
+    end
+    return blk::_TBlock{V}
+end
+
+# collision coefficients (T-only part of every kind but Pengelly-Seaton)
+function _tb_coll!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V}
+    blk.coll_done && return blk
     kT1     = K_BOLTZ * T1
     inv_kT1 = one(T1) / kT1
     inv_sT1 = one(T1) / sqrt(T1)
-    sc = _ensure!(_scr(ws, T1), cr)
-
-    if pval(nes) > 0.0
-        @inbounds for k in eachindex(cr.jexc)
-            sc.jx[k] = _johnson_exc_eval(cr.jexc[k], T1)
-        end
-        @inbounds for cl in cr.colls
-            w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
-            if cl.kind == UInt8(1)
-                Υ1 = zero(T1)
-                for sc in cl.scups
-                    Υ1 += chianti_ups(sc, T1)
-                end
-                q_dn1 = 8.629e-6 * Υ1 * cl.scale * inv_sT1
-                q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
-                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
-                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
-            elseif cl.kind == UInt8(2)
-                q_ne1 = sc.jx[cl.jidx]
-                q_dn1 = q_ne1 * cl.scale
-                q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
-                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
-                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
-            elseif cl.kind == UInt8(3)
-                q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts, nes, cl.A_life)
-                P[cl.l, cl.u] += nes * q_up * w_ul
-                P[cl.u, cl.l] += nes * (q_up / cl.g_ratio)
-            else
-                y1    = cl.ΔE * inv_kT1
-                q_ne1 = (1.2521e-4 * inv_sT1) * (CHI_H_ERG / cl.ΔE) * cl.scale * 0.2 * expE1(y1)
-                q_dn1 = q_ne1 / cl.g_ratio
-                q_up1 = q_ne1 * _exp_neg_safe(y1)
-                P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
-                P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
+    scr = _ensure!(_scr(ws, T1), cr)
+    @inbounds for k in eachindex(cr.jexc)
+        scr.jx[k] = _johnson_exc_eval(cr.jexc[k], T1)
+    end
+    @inbounds for (k, cl) in enumerate(cr.colls)
+        if cl.kind == UInt8(1)
+            Υ1 = zero(T1)
+            for scp in cl.scups
+                Υ1 += chianti_ups(scp, T1)
             end
+            q_dn1 = 8.629e-6 * Υ1 * cl.scale * inv_sT1
+            blk.qd[k] = q_dn1
+            blk.qu[k] = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
+        elseif cl.kind == UInt8(2)
+            q_ne1 = scr.jx[cl.jidx]
+            q_dn1 = q_ne1 * cl.scale
+            blk.qd[k] = q_dn1
+            blk.qu[k] = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
+        elseif cl.kind == UInt8(4)
+            y1    = cl.ΔE * inv_kT1
+            q_ne1 = (1.2521e-4 * inv_sT1) * (CHI_H_ERG / cl.ΔE) * cl.scale * 0.2 * expE1(y1)
+            blk.qd[k] = q_ne1 / cl.g_ratio
+            blk.qu[k] = q_ne1 * _exp_neg_safe(y1)
         end
     end
+    blk.coll_done = true
+    return blk
+end
 
-    lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
-    Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
-    Γ_1    = zero(S)
-    α_E_sp_tot = zero(S)
+# collisional ionization coefficients
+function _tb_ion!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V}
+    blk.ion_done && return blk
+    inv_kT1 = one(T1) / (K_BOLTZ * T1)
+    scr = _ensure!(_scr(ws, T1), cr)
+    @inbounds for k in eachindex(cr.jion)
+        scr.ji[k] = _johnson_ion_eval(cr.jion[k], T1)
+    end
+    @inbounds for i in 1:cr.N
+        io = cr.ions[i]
+        q_ne1 = if io.kind == UInt8(1)
+            voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z))
+        else
+            scr.ji[io.jidx]
+        end
+        blk.qi[i]  = q_ne1
+        blk.qiu[i] = q_ne1 * _exp_neg_safe(cr.χ[i] * inv_kT1)
+    end
+    blk.ion_done = true
+    return blk
+end
 
-    # T-only node factors, once per unique node set (levels of one shell share their nodes)
+# bound-free panel sums and tail quadrature sums
+function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V}
+    N = cr.N
+    ng = cr.ng
+    kT1     = K_BOLTZ * T1
+    inv_kT1 = one(T1) / kT1
+    sc = _ensure!(_scr(ws, T1), cr)
+
+    # node factors, once per unique node set (levels of one shell share their nodes)
     @inbounds for set in cr.bf_sets
         Elo = set.E_lo_erg
         E_anchor = max(Elo, set.χ)
@@ -1397,22 +1470,9 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
         end
     end
 
-    # unique Johnson ionization factors
-    if pval(nes) > 0.0
-        @inbounds for k in eachindex(cr.jion)
-            sc.ji[k] = _johnson_ion_eval(cr.jion[k], T1)
-        end
-    end
-
+    pidx = 0
     @inbounds for i in 1:N
-        Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
-        Φ[i] = Φ_i
-        χ_i  = cr.χ[i]
-        R_i  = zero(S)
-        α_i  = zero(S)
         for pan in cr.bf_panels[i]
-            g = pan.g
-            rg = ng > 0 ? r_sc_g[g] : zero(S)
             off = cr.bf_sets[pan.set].off
             hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
             r_p1 = zero(T1); a_sp1 = zero(T1); a_st1 = zero(T1)
@@ -1433,64 +1493,20 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
                     ie_st1 += w4  * fac_abs * ex_χ
                 end
             end
-            e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
-            α_E_sp_tot += e_sp_i
-            if ng > 0
-                r_p = _lift_t(S, r_p1, Ts)
-                R_i += rg * r_p
-                α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
-                I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
-                I_E_sp[i, g]  += e_sp_i
-                I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
-            else
-                α_i += Φ_i * _lift_t(S, a_sp1, Ts)
-            end
-        end
-        i == 1 && (Γ_1 = R_i)
-        P[i, N + 1] += R_i
-        P[N + 1, i] += nes * α_i
-
-        if pval(nes) > 0.0
-            io = cr.ions[i]
-            q_ne1 = if io.kind == UInt8(1)
-                voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z))
-            else
-                sc.ji[io.jidx]
-            end
-            q_ne = _lift_t(S, q_ne1, Ts)
-            P[i, N + 1] += nes * _lift_t(S, q_ne1 * _exp_neg_safe(χ_i * inv_kT1), Ts)
-            P[N + 1, i] += nes * nes * q_ne * Φ_i
+            b = 6 * pidx
+            blk.pan[b + 1] = r_p1;  blk.pan[b + 2] = a_sp1; blk.pan[b + 3] = a_st1
+            blk.pan[b + 4] = ie_a1; blk.pan[b + 5] = ie_sp1; blk.pan[b + 6] = ie_st1
+            pidx += 1
         end
     end
 
-    # Recombination cascade feed from Rydberg shells n > nmax (n = nmax+1 .. 500) into top resolved shell,
-    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term.
-    # Each shell's continuum integral over w = hν/χ_n - 1 is split exactly at the radiation-group edges
-    # (the same edges the resolved bound-free panels use; MG6 edges when ng == 0). Every piece is booked
-    # to the group containing its hν, uses that group's radiation factor with the same occupation
-    # convention as the resolved panels, n̄ = r_g exp(-(hν - E_lo,g)/kT) / (1 - exp(-hν/kT)), and is
-    # integrated with the 8-point Gauss-Legendre rule in ξ' = w'/(w' + sc1), w' = w - w_lo,g
-    # (for the first group w' = w: the original mapping). Piece limits are continuous in T.
     if !isempty(cr.rec_tail)
         edges_t = cr.tail_edges_erg
         ngt = length(edges_t) + 1
-        α_tail_sp = zero(S); ε_tail_sp = zero(S)
-        α_tail_st_g = ws.tg1; ε_tail_sp_g = ws.tg2; ε_tail_st_g = ws.tg3
-        # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
-        α_rel_g = ws.tg4; ε_rel_g = ws.tg5
-        fill!(α_tail_st_g, zero(S)); fill!(ε_tail_sp_g, zero(S)); fill!(ε_tail_st_g, zero(S))
-        fill!(α_rel_g, zero(S)); fill!(ε_rel_g, zero(S))
-        pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
-        @inbounds for sh in cr.rec_tail
-            w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
-            w_ub_rel = _exp_neg_safe(ncs * α3 * max(sh.v_ub - cr.v_top, 0.0))
-            (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+        fill!(blk.tv, false)
+        @inbounds for (ish, sh) in enumerate(cr.rec_tail)
             beta1 = sh.χ * inv_kT1
             sc1   = one(T1) / (one(T1) + beta1)
-            c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
-            gw_sh  = sh.g_tot * sh.w_shells
-            Φ_n    = Φ_base * gw_sh * w_ub
-            gw_rel = gw_sh * w_ub_rel
             for g in 1:ngt
                 E_hi = g < ngt ? edges_t[g] : Inf
                 E_hi <= sh.χ && continue
@@ -1526,6 +1542,114 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
                         ece_ph1 += t_ph1 * hν1
                     end
                 end
+                ti = (ish - 1) * ngt + g
+                b = 6 * (ti - 1)
+                blk.tl[b + 1] = acc_sp1; blk.tl[b + 2] = acc_st1; blk.tl[b + 3] = acc_ph1
+                blk.tl[b + 4] = ece_sp1; blk.tl[b + 5] = ece_st1; blk.tl[b + 6] = ece_ph1
+                blk.tv[ti] = true
+            end
+        end
+    end
+    return blk
+end
+
+function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
+                        r_sc_g::AbstractVector) where {S,T1T}
+    N = cr.N
+    ng = cr.ng
+    P = ws.P; Φ = ws.Φ; I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
+    blk = _t_block(ws, cr, T1)
+
+    if pval(nes) > 0.0
+        _tb_coll!(blk, ws, cr, T1)
+        @inbounds for (k, cl) in enumerate(cr.colls)
+            w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
+            if cl.kind == UInt8(3)
+                q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts, nes, cl.A_life)
+                P[cl.l, cl.u] += nes * q_up * w_ul
+                P[cl.u, cl.l] += nes * (q_up / cl.g_ratio)
+            else
+                P[cl.u, cl.l] += nes * _lift_t(S, blk.qd[k], Ts)
+                P[cl.l, cl.u] += nes * _lift_t(S, blk.qu[k], Ts) * w_ul
+            end
+        end
+        _tb_ion!(blk, ws, cr, T1)
+    end
+
+    lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
+    Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
+    Γ_1    = zero(S)
+    α_E_sp_tot = zero(S)
+
+    pidx = 0
+    @inbounds for i in 1:N
+        Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
+        Φ[i] = Φ_i
+        R_i  = zero(S)
+        α_i  = zero(S)
+        for pan in cr.bf_panels[i]
+            g = pan.g
+            rg = ng > 0 ? r_sc_g[g] : zero(S)
+            b = 6 * pidx
+            pidx += 1
+            r_p1 = blk.pan[b + 1]; a_sp1 = blk.pan[b + 2]; a_st1 = blk.pan[b + 3]
+            ie_a1 = blk.pan[b + 4]; ie_sp1 = blk.pan[b + 5]; ie_st1 = blk.pan[b + 6]
+            e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
+            α_E_sp_tot += e_sp_i
+            if ng > 0
+                r_p = _lift_t(S, r_p1, Ts)
+                R_i += rg * r_p
+                α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
+                I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
+                I_E_sp[i, g]  += e_sp_i
+                I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+            else
+                α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+            end
+        end
+        i == 1 && (Γ_1 = R_i)
+        P[i, N + 1] += R_i
+        P[N + 1, i] += nes * α_i
+
+        if pval(nes) > 0.0
+            q_ne = _lift_t(S, blk.qi[i], Ts)
+            P[i, N + 1] += nes * _lift_t(S, blk.qiu[i], Ts)
+            P[N + 1, i] += nes * nes * q_ne * Φ_i
+        end
+    end
+
+    # Recombination cascade feed from Rydberg shells n > nmax (n = nmax+1 .. 500) into top resolved shell,
+    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term.
+    # Each shell's continuum integral over w = hν/χ_n - 1 is split exactly at the radiation-group edges
+    # (the same edges the resolved bound-free panels use; MG6 edges when ng == 0). Every piece is booked
+    # to the group containing its hν, uses that group's radiation factor with the same occupation
+    # convention as the resolved panels, n̄ = r_g exp(-(hν - E_lo,g)/kT) / (1 - exp(-hν/kT)), and is
+    # integrated with the 8-point Gauss-Legendre rule in ξ' = w'/(w' + sc1), w' = w - w_lo,g
+    # (for the first group w' = w: the original mapping). Piece limits are continuous in T.
+    # (The T-only quadrature sums come from the cached `_TBlock`; see `_tb_pan_tail!`.)
+    if !isempty(cr.rec_tail)
+        ngt = length(cr.tail_edges_erg) + 1
+        α_tail_sp = zero(S); ε_tail_sp = zero(S)
+        α_tail_st_g = ws.tg1; ε_tail_sp_g = ws.tg2; ε_tail_st_g = ws.tg3
+        # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
+        α_rel_g = ws.tg4; ε_rel_g = ws.tg5
+        fill!(α_tail_st_g, zero(S)); fill!(ε_tail_sp_g, zero(S)); fill!(ε_tail_st_g, zero(S))
+        fill!(α_rel_g, zero(S)); fill!(ε_rel_g, zero(S))
+        pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
+        @inbounds for (ish, sh) in enumerate(cr.rec_tail)
+            w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
+            w_ub_rel = _exp_neg_safe(ncs * α3 * max(sh.v_ub - cr.v_top, 0.0))
+            (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+            c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
+            gw_sh  = sh.g_tot * sh.w_shells
+            Φ_n    = Φ_base * gw_sh * w_ub
+            gw_rel = gw_sh * w_ub_rel
+            for g in 1:ngt
+                ti = (ish - 1) * ngt + g
+                blk.tv[ti] || continue
+                b = 6 * (ti - 1)
+                acc_sp1 = blk.tl[b + 1]; acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
+                ece_sp1 = blk.tl[b + 4]; ece_st1 = blk.tl[b + 5]; ece_ph1 = blk.tl[b + 6]
                 a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
                 e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
                 α_tail_sp += Φ_n * a_sp_s
