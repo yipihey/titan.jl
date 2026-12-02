@@ -1224,6 +1224,9 @@ function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                             Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2 * C), A, B)
 end
 
+@inline _sub_scaled(s::NTuple{C,Float64}, p::NTuple{C,Float64}, u::Float64) where {C} =
+    ntuple(c -> @inbounds(s[c] - p[c] * u), Val(C))
+
 # Dual IFT solve with caller-provided scratch (Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C).  All C right-hand sides
 # are formed with the per-element operation order of the former per-lane loop (s = ∂B; s -= ∂A[i,j] U[j,k], j ascending)
 # and solved lane by lane (one getrs per lane: a single batched solve changes the last bits).
@@ -1245,7 +1248,7 @@ function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{F
         for j in 1:m
             u = Uv[j, k]
             pa = ForwardDiff.partials(A[i, j]).values
-            sacc = ntuple(c -> sacc[c] - pa[c] * u, Val(C))
+            sacc = _sub_scaled(sacc, pa, u)
         end
         for c in 1:C
             Rhs[i, 2 * (c - 1) + k] = sacc[c]
