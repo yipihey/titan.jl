@@ -33,7 +33,8 @@ using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
-                       thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
+                       thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR,
+                       metal_comp_from_nuc, metal_comp_from_z, metal_ions_fixed_hhe, delta_mu_ex_7
 using ..LteCache: LTETable, get_lte_table, lte_eos
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
@@ -128,11 +129,27 @@ end
 end
 
 """
+Metals-only `GasComp` for the coupled non-LTE path, or `nothing` when there are none: all `Z > 2` species of
+`Y_nuc` when a `NucNet` vector is supplied, else the solar-scaled C:N:O mix of `Z = 1 - X - Y` (composition
+tolerance `1e-12`, the same as config validation of `X + Y = 1`).
+"""
+@inline function _coupled_metal_comp(rho, cfg::TitanConfig, Y_nuc)
+    mc = if Y_nuc !== nothing
+        metal_comp_from_nuc(rho, Y_nuc, NUC_ZZ, NUC_AA)
+    else
+        Zc = 1.0 - cfg.microphysics.x_primordial - cfg.microphysics.y_primordial
+        Zc > 1.0e-12 ? metal_comp_from_z(rho, Zc) : nothing
+    end
+    return (mc === nothing || !mc.has_metals) ? nothing : mc
+end
+
+"""
 Unified EOS returning `(p [dyn cm⁻²], e_int [erg g⁻¹], cs_est [cm s⁻¹])`.
 Dispatches cleanly between:
 - `:ideal` ideal gas,
 - `:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens` + unified CR atom;
-  strictly primordial `Z = 0`, fails loudly if metals are present),
+  H/He from the kinetic species, metals in ionization equilibrium of the same `FreeEnergyEOS` at the
+  kinetic `n_e` via `metal_ions_fixed_hhe`),
 - `:free_energy` LTE: `FreeEnergyEOS.eos_lte_nuc` directly for any nuclear abundance vector
   `Y_nuc` (exact multi-stage NIST/CRC metal ionization inside the ONE free-energy model; zero
   metal gate, zero bare-nuclei shortcut), or primordial `Z = 0` `LteCache.lte_eos` when `Y_nuc === nothing`.
@@ -151,18 +168,9 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         return (p, u, cs, nothing)
     end
     has_nuc = Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
-    # Coupled primordial non-LTE: strictly Z = 0; fail loudly if metals are supplied
+    # Coupled non-LTE kinetics: H/He populations are kinetic variables; metals (if any) are in ionization
+    # equilibrium of the SAME FreeEnergyEOS at the local T and the kinetic n_e (+ their own electrons).
     if cfg.microphysics.kinetics == :primordial_coupled && x_chem !== nothing && length(x_chem) >= 4
-        if abs(1.0 - cfg.microphysics.x_primordial - cfg.microphysics.y_primordial) > 1e-12
-            error("Residuals._eval_eos_cr: :primordial_coupled requires Z = 0 (X + Y == 1), got X=$(cfg.microphysics.x_primordial), Y=$(cfg.microphysics.y_primordial)")
-        end
-        if has_nuc
-            @inbounds for i in 1:NNUC_NS
-                if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > 1e-12
-                    error("Residuals._eval_eos_cr: :primordial_coupled does not support non-LTE metals (Z=$(Int(NUC_ZZ[i])), Y=$(pval(Y_nuc[i])))")
-                end
-            end
-        end
         inc_D = cfg.microphysics.include_deuterium && length(x_chem) >= 6
         xDp = inc_D ? x_chem[I_DP] : zero(x_chem[I_HP])
         xHD = inc_D ? x_chem[I_HD] : zero(x_chem[I_HP])
@@ -173,12 +181,20 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         E_cr  = ng_cr > 0 ? E_g : Float64[]
         edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
         par = DEFAULT_HSPAR
-        ne_pos = pval(d.ne) > 0.0 ? d.ne : zero(d.ne)
-        nc = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep
+        # Metals at the kinetic H/He state: `hi` carries their stage moments (inactive/empty at Z = 0)
+        mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
+        hm = mcomp !== nothing
+        hi = hm ? metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
+                                       par = DEFAULT_HSPAR) : nothing
+        ne_c = hm ? d.ne + hi.ne_I : d.ne          # total electron density seen by the atoms
+        ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
+        nc = hm ? (ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I) : (ne_pos + d.nH + d.nH2 + d.nHe + d.nHep)
         α3_H  = par.α_ub_H^3
         α3_He = par.α_ub_He^3
-        eqk = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne; par)
-        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+        eqk = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
+        # with metals the non-ideal shifts include the heavy-ion Coulomb / excitation-volume terms
+        dμ_all = hm ? delta_mu_ex_7(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; hi, par) : eqk.dμ
+        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ_all
         dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
         dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
         dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
@@ -186,16 +202,17 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
         dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
         dr_cr = dr === nothing ? zero(Tgas) : dr
-        cr_out = solve_cr_triplet(Tgas, d.ne, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+        cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                   E_cr, ng_cr, edges_cr;
                                   dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
                                   nc = nc, α3_H = α3_H, α3_He = α3_He,
                                   dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
         cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
         cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
+        hi_kw = hm ? (; hi) : (;)
         u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
                                nD = d.nD, nDp = d.nDp, nHD = d.nHD,
-                               cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
+                               cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi_kw...)
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (p, u, cs, cr_out)
     end
@@ -688,6 +705,7 @@ struct _LRespLocal{PT}
     n_in::Int
     edges::Vector{Float64}
     pt::PT
+    Y_nuc::Union{Nothing,Vector{Float64}}   # frozen abundances (metals of the coupled EOS)
 end
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
@@ -709,7 +727,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     N_col_He1z = N_out_He1z + sp_z.nHe  * dr_z
     N_col_He2z = N_out_He2z + sp_z.nHep * dr_z
     # Exact SAME _eval_eos_cr call (including CR excited-state energy, excluded-volume pressure & cumulative Lyman columns!)
-    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
                                        N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
@@ -734,7 +752,8 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
                                  r_lo::T, r_hi::T, m_c::T, w_c::T,
                                  cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
-                                 ext_halo::Union{Nothing,ExternalHalo}) where {T<:Real}
+                                 ext_halo::Union{Nothing,ExternalHalo};
+                                 Y_nuc::Union{Nothing,AbstractVector} = nothing) where {T<:Real}
     X     = cfg.microphysics.x_primordial
     Y     = cfg.microphysics.y_primordial
     inc_D = cfg.microphysics.include_deuterium && ns >= 6
@@ -760,7 +779,8 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     ins[n_in - 1] = N_out_He2_k
     ins[n_in]     = dr_k
 
-    f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt)
+    Yfro = Y_nuc === nothing ? nothing : Float64[pval(y) for y in Y_nuc]
+    f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro)
     d_lr   = lresp_eval_lifted(f_local, ins, ns)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
@@ -823,7 +843,7 @@ end
             g1k, dk, cpk, Pk, csk = _zone_conv_thermo_lresp(
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
-                cfg, ng, ns, sph, lrad, ext_halo,
+                cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]

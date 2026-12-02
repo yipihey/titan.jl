@@ -18,6 +18,7 @@ using ..H2Lines: H2ALIWorkspace, solve_h2_ali!
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, species_densities
 using ..Residuals: BoundarySpec, EqLayout, OldStageData, build_old_stage, eval_eos, state_lyman_cols
 using ..NewtonKrylov: NKWorkspace, newton_solve!
+using ..FreeEnergyEOS: EOSConvergenceError
 
 # Bank et al. (1985) TR-BDF2 constants
 const GAMMA = 2.0 - sqrt(2.0)
@@ -296,110 +297,126 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     st_g = copy(st)
     dt = min(st.dt_next, cfg.solver.dt_max, dt_cap)
     dt = max(dt, cfg.solver.dt_min)
+    # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
+    nrej_newton = 0
+    nrej_err = 0
+    flush_rejects!() = (st.ctrl.n_reject_newton += nrej_newton; st.ctrl.n_reject_err += nrej_err; nothing)
 
     for _ in 1:cfg.solver.max_retries
         use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)
 
-        if !use_be
-            copyto!(st_g, st_n)
-            old_n = build_old_stage(st_n, cfg)
-            if cfg.mesh.mode == :lagrangian
-                @. st_g.r = st_n.r + st_n.u * (GAMMA * dt)
-            end
-            res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
-                                 u_grid_prescribed, trace_x_weight, underflow_guard)
-
-            if res1.converged
-                copyto!(st, st_g)
+        # An EOS non-convergence (`EOSConvergenceError`, thrown anywhere inside the stage Newton solves,
+        # the BDF2 old-stage build or the error estimate) is a step rejection: it takes the SAME retry path
+        # as a failed Newton solve (state rollback, `n_reject_newton`, `dt *= 0.5`). Everything else propagates.
+        try
+            if !use_be
+                copyto!(st_g, st_n)
+                old_n = build_old_stage(st_n, cfg)
                 if cfg.mesh.mode == :lagrangian
-                    @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
+                    @. st_g.r = st_n.r + st_n.u * (GAMMA * dt)
                 end
-                old_s = combine_bdf2_old(st_n, st_g, cfg)
-                if old_s !== nothing
-                    res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
-                                         u_grid_prescribed, trace_x_weight, underflow_guard)
+                res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
+                                     u_grid_prescribed, trace_x_weight, underflow_guard)
 
-                    if res2.converged
-                        err = estimate_error(st_n, st_g, st, cfg)
-                        if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
-                            evolve_composition && _post_step_diagnostics!(st, cfg)
-                            st_g_out !== nothing && copyto!(st_g_out, st_g)
-                            st.step += 1
-                            st.time += dt
-                            st.dt    = dt
-                            fac = err > 0.0 ? clamp(0.9 * err^(-1.0 / 3.0), 0.5, 1.5) : 1.5
-                            st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
-                            st.ctrl.dt_prev  = dt
-                            st.ctrl.err_prev = err
-                            st.ctrl.n_accept += 1
-                            return (ok = true, dt_used = dt, mode = :trbdf2,
-                                    niters = res1.niters + res2.niters, err_est = err)
-                        else
-                            copyto!(st, st_n)
-                            st.ctrl.n_reject_err += 1
-                            fac = clamp(0.8 * err^(-1.0 / 3.0), 0.2, 0.7)
-                            dt = max(dt * fac, cfg.solver.dt_min)
-                            continue
+                if res1.converged
+                    copyto!(st, st_g)
+                    if cfg.mesh.mode == :lagrangian
+                        @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
+                    end
+                    old_s = combine_bdf2_old(st_n, st_g, cfg)
+                    if old_s !== nothing
+                        res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                                             u_grid_prescribed, trace_x_weight, underflow_guard)
+
+                        if res2.converged
+                            err = estimate_error(st_n, st_g, st, cfg)
+                            if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
+                                evolve_composition && _post_step_diagnostics!(st, cfg)
+                                st_g_out !== nothing && copyto!(st_g_out, st_g)
+                                st.step += 1
+                                st.time += dt
+                                st.dt    = dt
+                                fac = err > 0.0 ? clamp(0.9 * err^(-1.0 / 3.0), 0.5, 1.5) : 1.5
+                                st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
+                                st.ctrl.dt_prev  = dt
+                                st.ctrl.err_prev = err
+                                st.ctrl.n_accept += 1
+                                flush_rejects!()
+                                return (ok = true, dt_used = dt, mode = :trbdf2,
+                                        niters = res1.niters + res2.niters, err_est = err)
+                            else
+                                copyto!(st, st_n)
+                                nrej_err += 1
+                                fac = clamp(0.8 * err^(-1.0 / 3.0), 0.2, 0.7)
+                                dt = max(dt * fac, cfg.solver.dt_min)
+                                continue
+                            end
                         end
                     end
                 end
-            end
 
-            copyto!(st, st_n)
-            old_n = build_old_stage(st_n, cfg)
-            if cfg.mesh.mode == :lagrangian
-                @. st.r = st_n.r + st_n.u * dt
-            end
-            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
-                                   u_grid_prescribed, trace_x_weight, underflow_guard)
-            if res_be.converged
-                evolve_composition && _post_step_diagnostics!(st, cfg)
-                st.step += 1
-                st.time += dt
-                st.dt    = dt
-                st.dt_next = clamp(dt * 1.15, cfg.solver.dt_min, cfg.solver.dt_max)
-                st.ctrl.dt_prev = dt
-                st.ctrl.be_fallback_left = 3
-                st.ctrl.n_accept += 1
-                return (ok = true, dt_used = dt, mode = :be_fallback,
-                        niters = res_be.niters, err_est = 0.0)
-            end
-        else
-            copyto!(st, st_n)
-            old_n = build_old_stage(st_n, cfg)
-            θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
-            if cfg.mesh.mode == :lagrangian
-                @. st.r = st_n.r + st_n.u * dt
-            end
-            res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
-                                   u_grid_prescribed, trace_x_weight, underflow_guard)
-            if res_be.converged
-                evolve_composition && _post_step_diagnostics!(st, cfg)
-                st.step += 1
-                st.time += dt
-                st.dt    = dt
-                relchg = 0.0
-                @inbounds for k in 1:st.nz
-                    relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))
+                copyto!(st, st_n)
+                old_n = build_old_stage(st_n, cfg)
+                if cfg.mesh.mode == :lagrangian
+                    @. st.r = st_n.r + st_n.u * dt
                 end
-                fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, 1.35) : 1.35
-                st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
-                st.ctrl.dt_prev = dt
-                st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
-                st.ctrl.n_accept += 1
-                return (ok = true, dt_used = dt, mode = :be,
-                        niters = res_be.niters, err_est = relchg)
+                res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
+                                       u_grid_prescribed, trace_x_weight, underflow_guard)
+                if res_be.converged
+                    evolve_composition && _post_step_diagnostics!(st, cfg)
+                    st.step += 1
+                    st.time += dt
+                    st.dt    = dt
+                    st.dt_next = clamp(dt * 1.15, cfg.solver.dt_min, cfg.solver.dt_max)
+                    st.ctrl.dt_prev = dt
+                    st.ctrl.be_fallback_left = 3
+                    st.ctrl.n_accept += 1
+                    flush_rejects!()
+                    return (ok = true, dt_used = dt, mode = :be_fallback,
+                            niters = res_be.niters, err_est = 0.0)
+                end
+            else
+                copyto!(st, st_n)
+                old_n = build_old_stage(st_n, cfg)
+                θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
+                if cfg.mesh.mode == :lagrangian
+                    @. st.r = st_n.r + st_n.u * dt
+                end
+                res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
+                                       u_grid_prescribed, trace_x_weight, underflow_guard)
+                if res_be.converged
+                    evolve_composition && _post_step_diagnostics!(st, cfg)
+                    st.step += 1
+                    st.time += dt
+                    st.dt    = dt
+                    relchg = 0.0
+                    @inbounds for k in 1:st.nz
+                        relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))
+                    end
+                    fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, 1.35) : 1.35
+                    st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
+                    st.ctrl.dt_prev = dt
+                    st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
+                    st.ctrl.n_accept += 1
+                    flush_rejects!()
+                    return (ok = true, dt_used = dt, mode = :be,
+                            niters = res_be.niters, err_est = relchg)
+                end
             end
+        catch e
+            e isa EOSConvergenceError || rethrow()
         end
 
         copyto!(st, st_n)
-        st.ctrl.n_reject_newton += 1
+        nrej_newton += 1
         dt *= 0.5
         if dt < cfg.solver.dt_min
+            flush_rejects!()
             return (ok = false, dt_used = dt, mode = :failed, niters = 0, err_est = Inf)
         end
     end
     copyto!(st, st_n)
+    flush_rejects!()
     return (ok = false, dt_used = dt, mode = :max_retries, niters = 0, err_est = Inf)
 end
 
