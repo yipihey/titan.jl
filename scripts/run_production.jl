@@ -5,7 +5,7 @@
 # <outdir>/ck/ck_*.h5 if present (the BoundarySpec/ExternalHalo is rebuilt from the IC, as it is not
 # stored in checkpoints).
 # 
-#     julia -t 4 --project=. scripts/run_production.jl <outdir> [max_steps] [wall_limit_h]
+#     julia -t 4 --project=. scripts/run_production.jl <outdir> [max_steps] [wall_limit_h] [ck_every]
 # 
 # Log line per accepted step (STEP ...), plus CORE line every 10 steps. Hydrostatic-core
 # definition (no existing one in code/tests): contiguous run of nodes from the centre with
@@ -41,7 +41,7 @@ function main()
     max_steps = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 200_000
     wall_h = length(ARGS) >= 3 ? parse(Float64, ARGS[3]) : 1e9
     ckdir = joinpath(outdir, "ck"); mkpath(ckdir)
-    ck_every = 100
+    ck_every = length(ARGS) >= 4 ? parse(Int, ARGS[4]) : 100
     nz = 100
     prob = build_abn02_state(; nz, include_dm = true, include_convection = true,
                              include_h2_ali = true, include_nucnet = true, include_neutrinos = true,
@@ -108,7 +108,7 @@ function main()
         exit(4)
     end
     save_checkpoint(joinpath(ckdir, @sprintf("ck_%07d.h5", st.step)), st, cfg)
-    @printf("DONE step=%d t=%.9e\n", st.step, st.time)
+    @printf("DONE step=%d t=%.17e dt_next=%.17e hash=%s\n", st.step, st.time, st.dt_next, string(hash((st.rho, st.T, st.E, st.x_chem, st.u, st.r, st.w, st.Y_nuc)), base = 16))
 end
 
 main()
