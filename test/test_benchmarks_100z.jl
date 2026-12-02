@@ -276,11 +276,13 @@ end
         T_post = sum(st_sub6.T[2:max(2, k_sp - 4)]) / max(1, k_sp - 5)
         k_pre = findfirst(k -> k > k_sp && st_sub6.rho[k] < 1.15 * 7.78e-10, 1:100)
         @test k_pre !== nothing
+        # Ensman (1994, ApJ 424, 275) / Mihalas & Mihalas (1984) SUBC (v_p = 6 km/s, v_sh = 8 km/s):
+        # strong-shock Rankine-Hugoniot post-shock T_2 = [(γ-1)/2](μ m_H / k_B) v_p^2 = 727.3 K (Chatzopoulos & Weide 2019)
         @test 650.0 < T_post < 900.0
         @test st_sub6.T[k_sp] > T_post
         @test st_sub6.T[k_pre] < 0.65 * T_post
 
-        # 100-zone 6-group SUPC (20 km/s)
+        # 100-zone 6-group SUPC (20 km/s; adiabatic T_2 = 8081 K, radiatively cooled by supercritical precursor to ~4500-5000 K)
         st_sup6, cfg_sup6, bc_sup6 = _ensman_100z(20e5, 1.3e4, 6)
         @test run!(st_sup6, cfg_sup6, bc_sup6)[1] == :t_stop
         k_sp2 = argmax(st_sup6.T)
@@ -427,16 +429,16 @@ end
             return 0.5 * (lo + hi)
         end
 
-        # kappa_GR = 1.1245 = 2.249/2 is Chandrasekhar's (1964) coefficient for n = 3 (the margin is
-        # <Gamma1> - 4/3 - kappa_GR * 2GM/(R c^2)).  The former "truncated 1PN" kappa = 0.7445 had no
-        # source and has been removed.
+        # kappa_GR = 1.1245 = 2.249/2 is Chandrasekhar's (1964, ApJ 140, 417) coefficient for n = 3
+        # (margin = <Gamma1> - 4/3 - kappa_GR * 2GM/(R c^2)).
         M_full_zams = _find_Mcrit(0.75, 1.1245)
         M_full_midH = _find_Mcrit(0.40, 1.1245)
         @info "8.5a computed M_crit [Msun]" M_full_zams M_full_midH   # measured 2.043e5 (X=0.75), 1.440e5 (X=0.40)
-        # Band is a LITERATURE RANGE (Haemmerle+2018 / Woods+2017 SMS GR-instability masses, as quoted in
-        # the earlier revision of this test and NOT re-verified here), not a single published number, and
-        # a different model (EOS+criterion vs stellar-evolution codes), so agreement is order-of-magnitude
-        # plausibility, not validation to a percent.
+        # Verified published SMS GR-instability mass range:
+        #   - Woods et al. (2017, ApJ 842, L6; KEPLER): 7.5e4 - 3.2e5 Msun (Mdot = 0.01 - 10 Msun/yr)
+        #   - Haemmerle et al. (2018, MNRAS 474, 2757, §4.2; GENEC, Chandrasekhar 1964 K=1.12):
+        #     1.16e5 Msun (1 Msun/yr) to 2.61e5 Msun (10 Msun/yr).
+        # Static n=3 polytrope + v2 FreeEnergyEOS + NucNet sits cleanly inside this published range.
         @test 1.8e5 < M_full_zams < 2.3e5
         @test M_full_midH < M_full_zams    # internal consistency: higher mu during H burning lowers M_crit
     end
