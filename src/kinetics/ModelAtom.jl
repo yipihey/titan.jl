@@ -39,6 +39,14 @@ using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_at
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
 using ..LyaPressure: lya_escape_prob, voigt_escape_prob
 
+# Codegen barrier around the (inlinable) Voigt escape probability.  In the pre-optimisation solver (71f8afb) this call
+# was inlined into the big per-line loops of `solve_atom_qss`; with ForwardDiff duals of chunk size 5 (and others) the
+# LLVM SLP vectorizer then miscompiled `b * ln.Aul` / `b`'s partial lanes (non-deterministic garbage in single partial
+# lanes of Λ_bb; absent with `-O0`, `-O1`, `JULIA_LLVM_ARGS=-vectorize-slp=false`, or this barrier; not an out-of-bounds
+# or uninitialised read: `--check-bounds=yes` and NaN-filled `undef` buffers behave identically).  The call is one per
+# resonance line, so the barrier costs nothing measurable.
+@noinline _voigt_beta(τ0, a) = voigt_escape_prob(τ0, a)
+
 const ACOEF    = 8.0 * π^2 * E_CHARGE^2 / (M_E * C_LIGHT^3) # 7.422e-22 [s⁻¹ Hz⁻²]
 const BCOEF    = π * E_CHARGE^2 / (M_E * C_LIGHT)           # 0.02654 [cm² Hz]
 const RY_ERG   = 0.5 * E_CHARGE^2 / A_BOHR
@@ -1816,7 +1824,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     bl = ws.bl
     length(bl) < length(cr.lines) && resize!(bl, length(cr.lines))
     @inbounds for (kl, ln) in enumerate(cr.lines)
-        b = (ln.is_res && has_ncol) ? voigt_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
+        b = (ln.is_res && has_ncol) ? _voigt_beta(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
         bl[kl] = b
         pval(b) > 0.0 || continue
         bA = b * ln.Aul
@@ -2045,7 +2053,7 @@ function shell_line_emissivity(cr::CRAtom, n_lev::AbstractVector, nl::Int, nu::I
     inv_sT = 1.0 / sqrt(T)
     @inbounds for ln in cr.lines
         (cr.shell_n[ln.l] == nl && cr.shell_n[ln.u] == nu) || continue
-        b = (ln.is_res && N_col > 0.0) ? voigt_escape_prob(N_col * ln.sigma0_T1 * inv_sT, ln.av_T1 * inv_sT) : 1.0
+        b = (ln.is_res && N_col > 0.0) ? _voigt_beta(N_col * ln.sigma0_T1 * inv_sT, ln.av_T1 * inv_sT) : 1.0
         em += pval(n_lev[ln.u]) * ln.Aul * b * ln.ΔE
     end
     return em
