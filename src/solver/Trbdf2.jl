@@ -34,8 +34,23 @@ Build the combined BDF2 "old" state `y* = y_γ + B (y_γ - y_n)` on conserved qu
 (mass, gas internal energy, radiation energy, momentum, coupled chemical species `x_chem`,
 coupled nuclear species `Y_nuc`, TDC turbulent velocity) plus the exact `kstar`
 kinetic-energy compatibility term.
+
+The stage-2 solve uses θ = 1, so `Residuals.residual!` reads the old stage ONLY through
+the products it differences in time, each of which is LINEAR in a conserved quantity:
+`dm`, `dm·e`, `dm·x`, `dm·Y`, `dV·E`, `M·u`, `M·w` (TDC row), `M·F/ρ_f` (radiation momentum),
+`r`, `m`, plus the quadratic energy-bookkeeping terms `M·u²`, `M·w²` that `kstar` makes exact.
+`y*` is the exact BDF2 history `cb(y_γ, y_n)` of each such product. It is a linear
+extrapolation and need not be a physical state (`w*<0`, `x*∉(0,1)`, `T*<0` are all legal),
+so NO positivity test is applied to it. The θ-blended fields `ρ, T, E, p, P_turb, w, u, r`
+enter the residual as `θ·new + (1−θ)·old` and the `(1−θ)=0` term drops out at θ = 1.
+The pseudo-state values of `T, E, p, P_turb` are therefore carried only for completeness.
+
+The only rejections kept are those where a pseudo-state quantity is a DIVISOR or is fed to a
+nonlinear function at θ = 1: `dm*`, `dV*` and `ρ_f*` must be non-zero (radiation momentum row divides by
+`ρ_f* = ½(ρ*_{j-1}+ρ*_j)`), and, for an `:inflow` outer boundary (`bc` given) only, the composition of
+zone `nz` is passed to the EOS, which needs `x ∈ (0,1)`, `Y ≥ 0`.
 """
-function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
+function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig; bc = nothing)
     nz  = st_n.nz
     ng  = st_n.ngroups
     ns  = st_n.nspecies
@@ -54,13 +69,13 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     dm_s = Vector{Float64}(undef, nz)
     rho_s = Vector{Float64}(undef, nz)
     for k in 1:nz
-        r_s[k + 1] > r_s[k] || return nothing
         dV_s[k] = zone_volume(r_s[k], r_s[k + 1], sph)
-        dV_s[k] > 0.0 || return nothing
+        dV_s[k] != 0.0 || return nothing      # ρ* = dm*/dV* below
+        isfinite(dV_s[k]) || return nothing
         dm_n[k] = st_n.rho[k] * dV_n[k]
         dm_g[k] = st_g.rho[k] * dV_g[k]
         dm_s[k] = _cb(dm_g[k], dm_n[k])
-        dm_s[k] > 0.0 || return nothing
+        (dm_s[k] != 0.0 && isfinite(dm_s[k])) || return nothing   # e*, x*, Y* = (dm·q)*/dm*
         rho_s[k] = dm_s[k] / dV_s[k]
     end
 
@@ -94,29 +109,33 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         T_s[k] = Ts_k
     end
 
+    inflow_out = bc !== nothing && bc.outer_kind == :inflow
     x_s = Matrix{Float64}(undef, ns, nz)
     for k in 1:nz
         for s in 1:ns
             mx = _cb(dm_g[k] * st_g.x_chem[s, k], dm_n[k] * st_n.x_chem[s, k])
-            xs = mx / dm_s[k]
-            (xs > 0.0 && xs < 1.0) || return nothing
-            x_s[s, k] = xs
+            x_s[s, k] = mx / dm_s[k]
         end
-        if ns >= 4
-            (x_s[I_HP, k] + x_s[I_H2, k] < 1.0) || return nothing
-            (x_s[I_HEP, k] + x_s[I_HEPP, k] < 1.0) || return nothing
-        end
-        if ns >= 6
-            (x_s[I_DP, k] + x_s[I_HD, k] < 1.0) || return nothing
+        if inflow_out && k == nz
+            # Only nonlinear use of old composition at θ = 1: EOS at the inflow boundary (Residuals.jl:1355-1359)
+            for s in 1:ns
+                (x_s[s, k] > 0.0 && x_s[s, k] < 1.0) || return nothing
+            end
+            if ns >= 4
+                (x_s[I_HP, k] + x_s[I_H2, k] < 1.0) || return nothing
+                (x_s[I_HEP, k] + x_s[I_HEPP, k] < 1.0) || return nothing
+            end
+            if ns >= 6
+                (x_s[I_DP, k] + x_s[I_HD, k] < 1.0) || return nothing
+            end
         end
     end
 
     Y_s = Matrix{Float64}(undef, ny, nz)
     for k in 1:nz, i in 1:ny
         mY = _cb(dm_g[k] * st_g.Y_nuc[i, k], dm_n[k] * st_n.Y_nuc[i, k])
-        Ys = mY / dm_s[k]
-        Ys >= 0.0 || return nothing
-        Y_s[i, k] = Ys
+        Y_s[i, k] = mY / dm_s[k]
+        (inflow_out && k == nz && Y_s[i, k] < 0.0) && return nothing   # EOS at inflow boundary only
     end
 
     u_s = zeros(Float64, nz + 1)
@@ -146,17 +165,26 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
         kstar[nz] -= dk_b
     end
 
+    # TDC: the w row is linear in the conserved M·w (tdc_F!: `mo*wo[k]`), the energy exchange in M·w²
+    # (tdc_exchange: `mo*wo²`, made exact through `kstar`). w* is therefore the interface-mass-weighted
+    # BDF2 history of M·w; it has no sign requirement (w_n = 0, w_γ ≥ 0 legitimately gives w* < 0).
     w_s = zeros(Float64, nz + 1)
     P_turb_s = zeros(Float64, nz)
     if cfg.convection.enabled
         par = TDCPar(α_p = 2.0 / 3.0, α_t = cfg.convection.alpha_t, α_D = cfg.convection.alpha_d)
-        for j in 1:(nz + 1)
-            ws_j = _cb(st_g.w[j], st_n.w[j])
-            ws_j >= 0.0 || return nothing
-            w_s[j] = ws_j
+        w_s[1]      = _cb(st_g.w[1], st_n.w[1])
+        w_s[nz + 1] = _cb(st_g.w[nz + 1], st_n.w[nz + 1])
+        for j in 2:nz
+            Mn = 0.5 * (dm_n[j - 1] + dm_n[j])
+            Mg = 0.5 * (dm_g[j - 1] + dm_g[j])
+            Ms = 0.5 * (dm_s[j - 1] + dm_s[j])
+            Ms != 0.0 || return nothing           # w* = (M w)*/M*
+            w_s[j] = _cb(Mg * st_g.w[j], Mn * st_n.w[j]) / Ms
         end
         for k in 1:nz
-            P_turb_s[k] = tdc_pturb(w_s[k], w_s[k + 1], rho_s[k], par)
+            Ptn = tdc_pturb(st_n.w[k], st_n.w[k + 1], st_n.rho[k], par)
+            Ptg = tdc_pturb(st_g.w[k], st_g.w[k + 1], st_g.rho[k], par)
+            P_turb_s[k] = _cb(Ptg, Ptn)     # linear history, like p_s (unused at θ = 1)
         end
         for j in 2:nz
             Mn = 0.5 * (dm_n[j - 1] + dm_n[j])
@@ -173,13 +201,23 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig)
     F_s     = Matrix{Float64}(undef, ng, nz + 1)
     for g in 1:ng
         for k in 1:nz
-            Ev = _cb(st_g.E[g, k] * dV_g[k], st_n.E[g, k] * dV_n[k])
-            Ev > 0.0 || return nothing
+            Ev = _cb(st_g.E[g, k] * dV_g[k], st_n.E[g, k] * dV_n[k])   # linear conserved (E dV)*; no sign requirement
             E_vol_s[g, k] = Ev
             E_s[g, k]     = Ev / dV_s[k]
         end
-        for j in 1:(nz + 1)
-            F_s[g, j] = _cb(st_g.F[g, j], st_n.F[g, j])
+        F_s[g, 1]      = _cb(st_g.F[g, 1], st_n.F[g, 1])
+        F_s[g, nz + 1] = _cb(st_g.F[g, nz + 1], st_n.F[g, nz + 1])
+        # Radiation momentum row differences q = M_j F / ρ_f (Residuals.jl:1820): F* is chosen so that
+        # M* F* / ρ_f* = cb(q_g, q_n) exactly.
+        for j in 2:nz
+            Mn = 0.5 * (dm_n[j - 1] + dm_n[j])
+            Mg = 0.5 * (dm_g[j - 1] + dm_g[j])
+            Ms = 0.5 * (dm_s[j - 1] + dm_s[j])
+            rfn = 0.5 * (st_n.rho[j - 1] + st_n.rho[j])
+            rfg = 0.5 * (st_g.rho[j - 1] + st_g.rho[j])
+            rfs = 0.5 * (rho_s[j - 1] + rho_s[j])
+            (rfs != 0.0 && Ms != 0.0 && isfinite(rfs)) || return nothing   # divisor in the radiation momentum row
+            F_s[g, j] = _cb(Mg * st_g.F[g, j] / rfg, Mn * st_n.F[g, j] / rfn) * rfs / Ms
         end
     end
 
@@ -323,7 +361,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if cfg.mesh.mode == :lagrangian
                         @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
                     end
-                    old_s = combine_bdf2_old(st_n, st_g, cfg)
+                    old_s = combine_bdf2_old(st_n, st_g, cfg; bc)
                     if old_s !== nothing
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed, trace_x_weight, underflow_guard)
