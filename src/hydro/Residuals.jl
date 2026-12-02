@@ -52,6 +52,26 @@ using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
 using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup
 import ..LinearResponse: lresp_aux
 
+"""
+    _sqrt_nn(x)
+
+`sqrt(max(x, 0))` with a finite derivative: for `x > 0` the same `sqrt(x)`; for `x <= 0` the exact value 0 with
+all-zero partials (the derivative of `max(x, 0)` there is 0; AD of `sqrt(max(x, zero(x)))` instead gives
+`0 * Inf = NaN` partials with a finite value, e.g. the sound speed of a zone with Γ₁ < 0).  Value-identical to
+`sqrt(max(x, zero(x)))` for every `x`.
+"""
+@inline _sqrt_nn(x) = pval(x) > 0.0 ? sqrt(x) : zero(x)
+
+"""
+    _log_nn(x)
+
+`log(x)` that returns a NaN (value and partials) instead of throwing `DomainError` for `x < 0`; identical to
+`log(x)` for `x >= 0`.  A residual evaluated on a Newton trial state with a negative zone pressure then yields a
+non-finite value, which the line search of `newton_solve!` rejects (`all(isfinite, R_try)`), the same way
+`TDC._sqrtd` marks an unphysical buoyancy argument.  No argument is clamped.
+"""
+@inline _log_nn(x) = pval(x) >= 0.0 ? log(x) : x * NaN
+
 """Explicit boundary-condition specification (no global COMMON BC flags)."""
 Base.@kwdef struct BoundarySpec
     inner_kind::Symbol   = :wall      # :wall, :piston, :inflow
@@ -697,7 +717,7 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
     # Exact subtraction-free Mayer/Maxwell forms (zero cancellation when P_rad >> P_gas!)
     cP  = eT + (Tgas * PT * PT) / (rho * rho * dP_dρ)
     Γ1  = χρ + (Tgas * PT * PT) / (rho * P_tot * eT)
-    cs  = sqrt(max(Γ1 * P_tot / rho, zero(P_tot / rho)))
+    cs  = _sqrt_nn(Γ1 * P_tot / rho)
     return (Γ1, δ, cP, P_tot, cs)
 end
 
@@ -825,7 +845,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
-    cs_fr  = sqrt(max(th_fr.gam1 * P_tot / rho, zero(T)))
+    cs_fr  = _sqrt_nn(th_fr.gam1 * P_tot / rho)
 
     # Local convective parcel frequency ω = w_eff / (α_mlt H_P)
     rc_k   = 0.5 * (r_lo + r_hi)
@@ -844,7 +864,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     ω_k    = w_eff / ell_k
 
     th = lresp(d_lr, ω_k; include_rad = lrad)
-    cs = sqrt(max(th.gam1 * th.P / rho, zero(T)))
+    cs = _sqrt_nn(th.gam1 * th.P / rho)
     return (th.gam1, th.del, th.cp, th.P, cs)
 end
 
@@ -950,8 +970,8 @@ end
         ell_j  = cfg.convection.alpha_mlt * HP_j
         ell_if[j] = ell_j
 
-        ΔlnP    = log(Ptot_z[j] / Ptot_z[j - 1])
-        Δlnρ    = log(dθ[j] / dθ[j - 1])
+        ΔlnP    = _log_nn(Ptot_z[j] / Ptot_z[j - 1])
+        Δlnρ    = _log_nn(dθ[j] / dθ[j - 1])
         ΔlnP_hs = drc / HP_j
         sup_j, _ = blob_sup(ΔlnP, Δlnρ, gam1_j, del_j, ΔlnP_hs)
         a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
