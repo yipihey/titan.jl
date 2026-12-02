@@ -49,7 +49,8 @@ using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
-using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo
+using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!
+import ..LinearResponse: lresp_aux
 
 """Explicit boundary-condition specification (no global COMMON BC flags)."""
 Base.@kwdef struct BoundarySpec
@@ -154,6 +155,11 @@ Dispatches cleanly between:
   `Y_nuc` (exact multi-stage NIST/CRC metal ionization inside the ONE free-energy model; zero
   metal gate, zero bare-nuclei shortcut), or primordial `Z = 0` `LteCache.lte_eos` when `Y_nuc === nothing`.
 """
+# Diagnostic counters of coupled-zone atom solves issued through `_eval_eos_cr` (Float64 / Dual element type);
+# one integer increment per solve (ms each), read by test/test_residual_identity.jl.
+const _ATOM_SOLVES_F64  = Ref(0)
+const _ATOM_SOLVES_DUAL = Ref(0)
+
 function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                       x_chem::Union{Nothing,AbstractVector} = nothing,
@@ -202,6 +208,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
         dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
         dr_cr = dr === nothing ? zero(Tgas) : dr
+        Tgas isa ForwardDiff.Dual ? (_ATOM_SOLVES_DUAL[] += 1) : (_ATOM_SOLVES_F64[] += 1)
         cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                   E_cr, ng_cr, edges_cr;
                                   dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
@@ -706,7 +713,17 @@ struct _LRespLocal{PT}
     edges::Vector{Float64}
     pt::PT
     Y_nuc::Union{Nothing,Vector{Float64}}   # frozen abundances (metals of the coupled EOS)
+    cr::Base.RefValue{Any}                  # CR-atom triplet of the last evaluation (see `lresp_aux`)
 end
+
+# Float64 copy of a (Dual-valued) CR-triplet / any nested NamedTuple, Tuple or array of numbers.
+@inline _strip_dual(x::ForwardDiff.Dual) = value(x)
+@inline _strip_dual(x::Number) = x
+_strip_dual(x::AbstractArray{<:Number}) = map(_strip_dual, x)
+_strip_dual(x::Union{NamedTuple,Tuple}) = map(_strip_dual, x)
+_strip_dual(x) = x
+
+lresp_aux(fl::_LRespLocal) = _strip_dual(fl.cr[])
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
@@ -737,6 +754,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                          N_H2_col = N_H2_z, dr = dr_z,
                          N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                          cr_trip = cr_out)
+    fl.cr[] = cr_out
     if fl.inc_D
         return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp, rhs.dx_Dp, rhs.dx_HD]
     end
@@ -744,25 +762,20 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
 end
 
 """
-Non-LTE coupled species linear-response zone thermodynamics `(Γ₁(ω), δ(ω), c_P(ω), P_tot, c_s)`
-for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`),
-calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path.
+Local input tuple `[ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, N_out_H, N_out_He1, N_out_He2, dr]` of the
+zone's linear-response map, the map itself (`_LRespLocal`) and its frozen extra inputs (Float64 `Y_nuc`,
+part of the memoization key).
 """
-function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
-                                 N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
-                                 r_lo::T, r_hi::T, m_c::T, w_c::T,
-                                 cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
-                                 ext_halo::Union{Nothing,ExternalHalo};
-                                 Y_nuc::Union{Nothing,AbstractVector} = nothing) where {T<:Real}
+function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
+                      N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
+                      dr_k::T, cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool,
+                      Y_nuc::Union{Nothing,AbstractVector}) where {T<:Real}
     X     = cfg.microphysics.x_primordial
     Y     = cfg.microphysics.y_primordial
     inc_D = cfg.microphysics.include_deuterium && ns >= 6
     ng_eff = max(ng, 1)
     edges  = cfg.radiation.edges_ev
     pt     = get_photo_table(ng_eff, edges)
-    dr_k   = r_hi - r_lo
-
-    # Local input tuple: [ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, N_out_H, N_out_He1, N_out_He2, dr]
     n_in = 2 + ns + ng_eff + 5
     ins  = Vector{T}(undef, n_in)
     ins[1] = rho
@@ -778,10 +791,28 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
     ins[n_in - 2] = N_out_He1_k
     ins[n_in - 1] = N_out_He2_k
     ins[n_in]     = dr_k
-
     Yfro = Y_nuc === nothing ? nothing : Float64[pval(y) for y in Y_nuc]
-    f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro)
-    d_lr   = lresp_eval_lifted(f_local, ins, ns)
+    f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro, Ref{Any}(nothing))
+    return f_local, ins, (Yfro === nothing ? Float64[] : Yfro)
+end
+
+"""
+Non-LTE coupled species linear-response zone thermodynamics `(Γ₁(ω), δ(ω), c_P(ω), P_tot, c_s)`
+for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`),
+calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path. `entry` is the zone's
+exact memo of the Float64 base pass (value, response Jacobian, CR triplet).
+"""
+function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
+                                 N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
+                                 r_lo::T, r_hi::T, m_c::T, w_c::T,
+                                 cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
+                                 ext_halo::Union{Nothing,ExternalHalo};
+                                 Y_nuc::Union{Nothing,AbstractVector} = nothing,
+                                 entry::Union{Nothing,LRespEntry} = nothing) where {T<:Real}
+    dr_k   = r_hi - r_lo
+    f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                    dr_k, cfg, ng, ns, lrad, Y_nuc)
+    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
     cs_fr  = sqrt(max(th_fr.gam1 * P_tot / rho, zero(T)))
@@ -821,6 +852,7 @@ end
                                     sph::Bool, lrad::Bool, lchem::Bool, has_nuc::Bool,
                                     ext_halo::Union{Nothing,ExternalHalo};
                                     nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing,
+                                    lcache::Union{Nothing,LRespCache} = nothing,
                                     N_out_H::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He2::Union{Nothing,Vector{T}} = nothing) where {T<:Real}
@@ -844,6 +876,7 @@ end
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
+                entry = lcache === nothing ? nothing : lcache.entries[k],
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
@@ -949,6 +982,28 @@ end
     return nothing
 end
 
+"""Outward-accumulated H₂ column density `N_H2_col[k] = Σ_{m≥k} n_H2[m] Δr[m]` (live Dual partials unless `freeze_nonlocal`)."""
+function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ::Matrix{T},
+                        X::Float64, freeze_nonlocal::Bool) where {T<:Real}
+    nz = length(dθ)
+    if freeze_nonlocal
+        acc_f = 0.0
+        @inbounds for k in nz:-1:1
+            nH2_k = 0.5 * (value(dθ[k]) * X / M_H) * value(xθ[I_H2, k])
+            acc_f += nH2_k * (value(rθ[k + 1]) - value(rθ[k]))
+            N_H2_col[k] = T(acc_f)
+        end
+    else
+        acc = zero(T)
+        @inbounds for k in nz:-1:1
+            nH2_k = 0.5 * (dθ[k] * X / M_H) * xθ[I_H2, k]
+            acc += nH2_k * (rθ[k + 1] - rθ[k])
+            N_H2_col[k] = acc
+        end
+    end
+    return nothing
+end
+
 @noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
@@ -969,22 +1024,7 @@ end
     pt = ot.pt
     use_mg_opac = lrad && (cfg.microphysics.opacity == :multigroup_primordial)
 
-    # Outward-accumulated H₂ column density N_H2_col[k] = Σ_{m≥k} n_H2[m] * Δr[m]
-    if freeze_nonlocal
-        acc_f = 0.0
-        @inbounds for k in nz:-1:1
-            nH2_k = 0.5 * (value(dθ[k]) * X / M_H) * value(xθ[I_H2, k])
-            acc_f += nH2_k * (value(rθ[k + 1]) - value(rθ[k]))
-            N_H2_col[k] = T(acc_f)
-        end
-    else
-        acc = zero(T)
-        @inbounds for k in nz:-1:1
-            nH2_k = 0.5 * (dθ[k] * X / M_H) * xθ[I_H2, k]
-            acc += nH2_k * (rθ[k + 1] - rθ[k])
-            N_H2_col[k] = acc
-        end
-    end
+    # N_H2_col is filled by `_accum_h2_col!` before the zone EOS loop (shared with the TDC pass inputs)
 
     ng_eff = max(ng, 1)
     b_g   = Vector{T}(undef, ng_eff)
@@ -1086,9 +1126,12 @@ end
 
 """Precompute immutable primal `eos_lte_nuc` equilibrium & IFT LU per zone at `δ = 0` for `assemble_band!` / `gmres_solve!`."""
 function precomp_nuc_eos(st::SimState, old::OldStageData, cfg::TitanConfig, θ::Float64)
-    if cfg.microphysics.eos != :free_energy ||
-       cfg.microphysics.kinetics == :primordial_coupled ||
-       st.nnuc != NNUC_NS
+    if cfg.microphysics.kinetics == :primordial_coupled
+        # Coupled kinetics has no nuclear-EOS precompute; the per-iteration state is the exact memo of the
+        # TDC linear-response base pass (see `LRespCache`), reused by residual!/jv_ad!/assemble_band!.
+        return (cfg.convection.enabled && cfg.microphysics.eos != :ideal) ? LRespCache(st.nz) : nothing
+    end
+    if cfg.microphysics.eos != :free_energy || st.nnuc != NNUC_NS
         return nothing
     end
     nz = st.nz
@@ -1287,6 +1330,14 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
+    N_H2_col = zeros(T, nz)
+    lchem && _accum_h2_col!(N_H2_col, rθ, dθ, xθ, cfg.microphysics.x_primordial, freeze_nonlocal)
+    # Per-zone exact memo of the Float64 linear-response base pass (shared by the zone EOS and the TDC block;
+    # persistent across residual!/jv_ad!/assemble_band! calls when supplied through `eos_nuc_pre`)
+    lcache = (ltdc && lchem) ? (eos_nuc_pre isa LRespCache ? eos_nuc_pre : LRespCache(nz)) : nothing
+    merge_f64 = lcache !== nothing && T === Float64 && cfg.microphysics.eos != :ideal
+    lr_empty = Float64[]
+
     @inbounds for k in 1:nz
         Ynk = lnuc ? view(Yn, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         Yθk = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
@@ -1294,19 +1345,37 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         xθk = lchem ? view(xθ, :, k) : nothing
         Enk = lrad ? view(En, :, k) : nothing
         Eθk = lrad ? view(Eθ, :, k) : nothing
-        pre_nk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[1][k]
-        pre_θk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[2][k]
-        pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
-                                                E_g = Enk, dr = rn[k + 1] - rn[k],
-                                                N_col_H   = lchem ? N_col_H_n[k]   : nothing,
-                                                N_col_He1 = lchem ? N_col_He1_n[k] : nothing,
-                                                N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
-                                                nuc_pre = pre_nk)
+        pre_nk = eos_nuc_pre isa Tuple ? eos_nuc_pre[1][k] : nothing
+        pre_θk = eos_nuc_pre isa Tuple ? eos_nuc_pre[2][k] : nothing
+        # Float64 coupled zone: the θ-state EOS value, CR triplet and the TDC response base are ONE evaluation
+        # (same function, same inputs: ρ, T, x, E_g, dr, N_col_*, frozen Y_nuc) from the linear-response Dual pass.
+        if merge_f64
+            f_loc, ins_k, ex_k = _lresp_setup(dθ[k], Tθ[k], xθk, lrad ? Eθk : lr_empty, N_H2_col[k],
+                                              N_out_H_θ[k], N_out_He1_θ[k], N_out_He2_θ[k],
+                                              rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
+            v_k = Float64[pval(z) for z in ins_k]
+            y_k, _, cr_m = lresp_base!(lcache.entries[k], f_loc, v_k, 2 + ns, ex_k, cfg)
+            p_m = y_k[1]; u_m = y_k[2]
+            cs_m = sqrt(max((5.0 / 3.0) * p_m / dθ[k], zero(p_m / dθ[k])))
+        end
+        if merge_f64 && θ == 1.0
+            pn[k] = p_m; en[k] = u_m; cs_n = cs_m; cr_k = cr_m
+        else
+            pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
+                                                    E_g = Enk, dr = rn[k + 1] - rn[k],
+                                                    N_col_H   = lchem ? N_col_H_n[k]   : nothing,
+                                                    N_col_He1 = lchem ? N_col_He1_n[k] : nothing,
+                                                    N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
+                                                    nuc_pre = pre_nk)
+        end
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
             csθ[k] = cs_n
             reuse_cr && (cr_trips[k] = cr_k)
+        elseif merge_f64
+            csθ[k] = cs_m
+            reuse_cr && (cr_trips[k] = cr_m)
         else
             _, _, csθ[k], cr_θ = _eval_eos_cr(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab,
                                               E_g = Eθk, dr = rθ[k + 1] - rθ[k],
@@ -1419,7 +1488,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     dx_dt    = Matrix{T}(undef, ns, nz)
     Λ_line   = zeros(T, max(ng, 1), nz)
     nH_z     = zeros(T, nz)
-    N_H2_col = zeros(T, nz)
     if lchem
         _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
@@ -1543,14 +1611,14 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     R_tdc  = zeros(T, nb)
     D_if   = zeros(T, nb)
     if ltdc
-        nuc_pre_θ = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[2]
+        nuc_pre_θ = eos_nuc_pre isa Tuple ? eos_nuc_pre[2] : nothing
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, D_if,
                          rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
                          dmn, old.dm, dmdt, wn, wθ, old.w, Ptθ,
                          chi_m, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
-                         nuc_pre_θ = nuc_pre_θ,
+                         nuc_pre_θ = nuc_pre_θ, lcache = lcache,
                          N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ)
     end
 
