@@ -10,8 +10,8 @@ Physical sources and validity ranges:
   McWhirter 1962) with CHIANTI v10.1 / Johnson (1972) / Pengelly–Seaton (1964) collisions,
   Stobbe/Verner bound–free cross sections, and `FreeEnergyEOS` Potekhin unbounding.
 - Reference collisional ionization (`k_coll_ion_*`): Voronov (1997, ADNDT 65, 1, `10³–10⁸ K`)
-  plus AAZN97 `k1_aazn` (Janev et al. 1987); reference Case-B recombination (`alpha_rad_*`):
-  Hui & Gnedin (1997, MNRAS 292, 27) / Ferland et al. (1992).
+  plus AAZN97 `k1_aazn` (Janev et al. 1987); these are reference/scale functions, not used by the
+  runtime CR atoms (the fit parameters live once, in `ModelAtom`).
 - H⁻ channel:
   - `H(1s) + γ ⇌ H⁻ + e⁻`: John (1988, A&A 193, 189) Milne pair (with AAZN97 k7 fallback when `E_g = 0`).
   - `H⁻ + H → H₂ + e⁻`: Kreckel et al. (2010, Science 329, 69, `1–10⁵ K`).
@@ -44,7 +44,7 @@ using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar,
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
 using ..H2Levels: h2_kdiss_analytic
-using ..ModelAtom: solve_cr_triplet
+using ..ModelAtom: solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
 
 # Primordial cosmic abundances (Cooke et al. 2018; BBN)
 const D_OVER_H    = 2.527e-5
@@ -394,34 +394,12 @@ end
     return s
 end
 
-"""
-    voronov_pref(T, χ_erg, P, A, X, K)
-
-Pre-exponential factor `A (1 + P √U) U^K / (X + U)` [cm³ s⁻¹] of Voronov (1997, ADNDT 65, 1)
-electron-impact collisional ionization (`k = pref * exp(-U)`, `U = χ / (k_B T)`).
-Factored out so 3-body recombination `k_3r = pref * exp(-lnK_noexp)` cancels `exp(±χ/kT)`
-analytically to machine precision at all `T > 0`.
-- Validity range: `10³ K ≤ T ≤ 10⁸ K`.
-"""
-@inline function voronov_pref(T, χ_erg::Float64, P::Float64, A::Float64, X::Float64, K::Float64)
-    U = χ_erg / (K_BOLTZ * T)
-    return A * (1.0 + P * sqrt(U)) * (U^K) / (X + U)
-end
-
-@inline function _voronov_full(T, χ_erg::Float64, P::Float64, A::Float64, X::Float64, K::Float64)
-    U = χ_erg / (K_BOLTZ * T)
-    pval(U) > 700.0 && return zero(T)
-    return voronov_pref(T, χ_erg, P, A, X, K) * exp(-U)
-end
-
 """H + e⁻ → H⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
-@inline k_coll_ion_H(T)   = _voronov_full(T, CHI_H_ERG,   0.0, 2.91e-8, 0.232, 0.39)
+@inline k_coll_ion_H(T)   = voronov_ion(T, CHI_H_ERG, VORONOV97_H)
 """He + e⁻ → He⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
-@inline k_coll_ion_He1(T) = _voronov_full(T, CHI_HE1_ERG, 0.0, 1.75e-8, 0.180, 0.35)
+@inline k_coll_ion_He1(T) = voronov_ion(T, CHI_HE1_ERG, VORONOV97_HE1)
 """He⁺ + e⁻ → He²⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
-@inline k_coll_ion_He2(T) = _voronov_full(T, CHI_HE2_ERG, 1.0, 2.05e-9, 0.265, 0.25)
-"""Li + e⁻ → Li⁺ + 2 e⁻ [cm³ s⁻¹] (Voronov 1997, ADNDT 65, 1; `10³–10⁸ K`)."""
-@inline k_coll_ion_Li(T)  = _voronov_full(T, CHI_LI_ERG,  0.0, 1.39e-7, 0.438, 0.41)
+@inline k_coll_ion_He2(T) = voronov_ion(T, CHI_HE2_ERG, VORONOV97_HE2)
 
 const _AAZN_K1_C = (-32.71396786, 13.536556, -5.73932875, 1.56315498, -0.2877056,
                      3.48255977e-2, -2.63197617e-3, 1.11954395e-4, -2.03914985e-6)
@@ -444,36 +422,6 @@ H⁻ + e⁻ → H + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, 
     Tc = min(T, 1.0e8)
     p  = _lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C)
     return pval(p) > -700.0 ? exp(p) : zero(p)
-end
-
-"""
-Case-B radiative recombination `H⁺ + e⁻ → H(n ≥ 2) + γ` [cm³ s⁻¹]
-(Hui & Gnedin 1997, MNRAS 292, 27; Ferland et al. 1992).
-- Validity range: `1 K ≤ T ≤ 10⁹ K`.
-"""
-@inline function alpha_rad_H(T)
-    λ = 315614.0 / T
-    return 2.753e-14 * (λ^1.5) / (1.0 + (λ / 2.74)^0.407)^2.242
-end
-
-"""
-Case-B radiative recombination `He⁺ + e⁻ → He(n ≥ 2) + γ` [cm³ s⁻¹]
-(Hui & Gnedin 1997, MNRAS 292, 27, Table 1; Hummer & Storey 1998).
-- Validity range: `100 K ≤ T ≤ 10⁹ K`.
-"""
-@inline function alpha_rad_He1(T)
-    λ = 570670.0 / T
-    return 1.26e-14 * (λ^0.75)
-end
-
-"""
-Case-B radiative recombination `He²⁺ + e⁻ → He⁺(n ≥ 2) + γ` [cm³ s⁻¹]
-(Hui & Gnedin 1997, MNRAS 292, 27; hydrogenic `Z = 2`).
-- Validity range: `1 K ≤ T ≤ 10⁹ K`.
-"""
-@inline function alpha_rad_He2(T)
-    λ = 1263030.0 / T
-    return 5.506e-14 * (λ^1.5) / (1.0 + (λ / 2.74)^0.407)^2.242
 end
 
 """
@@ -1019,8 +967,8 @@ export D_OVER_H, LI_OVER_H, CHI_LI_ERG, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
        GroupPhotoTable, DEFAULT_PHOTO_MG6, DEFAULT_PHOTO_GREY,
        build_photo_table, get_photo_table,
        Zint_H2p, Z_Li_el, equilibrium_constants, group_sigma_over_hnu, radiation_spectral_T,
-       voronov_pref, k_coll_ion_H, k_coll_ion_He1, k_coll_ion_He2, k_coll_ion_Li,
-       k1_aazn, k_hm_edetach, alpha_rad_H, alpha_rad_He1, alpha_rad_He2,
+       k_coll_ion_H, k_coll_ion_He1, k_coll_ion_He2,
+       k1_aazn, k_hm_edetach,
        k_hm_attach, k_hm_assoc, k_hm_mutneut, k_hm_hp_h2p, k_h2p_radassoc, k_h2p_dr,
        k4_pss, k32_ga08,
        hd_k50, hd_k51, hd_k52, hd_k53, hd_k54, hd_k55, hd_k56, hd_lte, hd_low,

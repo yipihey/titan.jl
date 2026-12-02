@@ -252,6 +252,36 @@ function johnson_exc_noexp(n::Int, np::Int, T; Z::Int = 1)
     return pval(val) > 0.0 ? val : zero(val)
 end
 
+# Voronov (1997, ADNDT 65, 1) fit parameters (P, A [cm³ s⁻¹], X, K) for ground-state ionization;
+# single source for the He I 1¹S rate of the model atoms and the reference `k_coll_ion_*`.
+const VORONOV97_H   = (0.0, 2.91e-8, 0.232, 0.39)
+const VORONOV97_HE1 = (0.0, 1.75e-8, 0.180, 0.35)
+const VORONOV97_HE2 = (1.0, 2.05e-9, 0.265, 0.25)
+
+"""
+    voronov_pref(T, χ_erg, P, A, X, K)
+
+Pre-exponential factor `A (1 + P √U) U^K / (X + U)` [cm³ s⁻¹] of Voronov (1997, ADNDT 65, 1)
+electron-impact collisional ionization (`k = pref * exp(-U)`, `U = χ / (k_B T)`).
+Factored out so 3-body recombination `k_3r = pref * exp(-lnK_noexp)` cancels `exp(±χ/kT)`
+analytically to machine precision at all `T > 0`.
+- Validity range: `10³ K ≤ T ≤ 10⁸ K`.
+"""
+@inline function voronov_pref(T, χ_erg::Float64, P::Float64, A::Float64, X::Float64, K::Float64)
+    U = χ_erg / (K_BOLTZ * T)
+    return A * (1.0 + P * sqrt(U)) * (U^K) / (X + U)
+end
+
+@inline voronov_pref(T, χ_erg::Float64, par::NTuple{4,Float64}) = voronov_pref(T, χ_erg, par...)
+
+"""Voronov (1997) collisional ionization coefficient `pref * exp(-χ/kT)` [cm³ s⁻¹]; zero for `χ/kT > 700`."""
+@inline function voronov_ion(T, χ_erg::Float64, par::NTuple{4,Float64})
+    U = χ_erg / (K_BOLTZ * T)
+    pval(U) > 700.0 && return zero(T)
+    return voronov_pref(T, χ_erg, par) * exp(-U)
+end
+
+
 """
 Johnson (1972, ApJ 174, 227, eq. 36) electron-impact excitation rate coefficient `n → np`
 [cm³ s⁻¹] for hydrogenic ions (`Z = 1, 2`). Validity: `T / Z² ∈ [10³ K, 10⁸ K]`.
@@ -466,36 +496,6 @@ end
 # 3. Model Atom Builders: hydrogenic, hydrogenic_lres, and 99-term CHIANTI heI
 # ==============================================================================
 """
-    build_hydrogenic(Z::Int; nmax=5, coll=:chianti, stem=...) -> AtomModel
-
-Build `l`-collapsed hydrogenic model atom (`Z = 1` H I, `Z = 2` He II) with exact Gordon
-oscillator strengths, Stobbe/Seaton bound–free cross sections, CHIANTI v10.1 (`n = 1 → n'`) +
-Johnson (1972) collisions, and `FreeEnergyEOS` Potekhin unbounding volumes.
-"""
-function build_hydrogenic(Z::Int; nmax::Int = 5, coll::Symbol = :chianti,
-                          stem::String = joinpath(_CHIANTI_DIR, Z == 1 ? "h_1" : "he_2"))
-    χ1 = Z == 1 ? CHI_H_ERG : CHI_HE2_ERG
-    lv = [Level(χ1 * (1.0 - 1.0 / (n * n)), 2.0 * n * n, χ1 / (n * n), _v_ub_hyd(Z, n), "n=$n") for n in 1:nmax]
-    f  = zeros(Float64, nmax, nmax)
-    A  = zeros(Float64, nmax, nmax)
-    for l in 1:(nmax - 1), u in (l + 1):nmax
-        f[l, u] = hyd_f(l, u)
-        ν = (lv[u].E - lv[l].E) / H_PLANCK
-        A[u, l] = ACOEF * ν * ν * (lv[l].g / lv[u].g) * f[l, u]
-    end
-    A2 = nmax >= 2 ? [(2, 1, 8.2291 * (Z^6) * 0.25)] : Tuple{Int,Int,Float64}[]
-    σ  = Function[(ν -> sigma_hyd_bf(Z, n, ν)) for n in 1:nmax]
-    cup = (coll === :chianti && isfile(stem * ".scups")) ? chianti_collapsed(stem) : nothing
-    qexc_fn = (l::Int, u::Int, T::Float64) -> begin
-        Υ = cup === nothing ? nothing : cup(l, u, T)
-        Υ === nothing ? johnson_exc(l, u, T; Z) : q_from_ups(Υ, lv[l].g, lv[u].E - lv[l].E, T)
-    end
-    qion_fn = (i::Int, T::Float64) -> johnson_ion(i, T; Z)
-    return AtomModel(Z == 1 ? "H I" : "He II", Z, lv, 1.0, f, A, A2, σ, qexc_fn, qion_fn,
-                     cup === nothing ? :johnson : :chianti)
-end
-
-"""
     build_hydrogenic_lres(Z::Int; n_lres=4, nmax=40, coll=:chianti, stem=...) -> AtomModel
 
 Full `l`-resolved hydrogenic model atom (`Z = 1` H I, `Z = 2` He II) ported from validated
@@ -683,10 +683,7 @@ function build_he1(; nmax::Int = 40, stem::String = joinpath(_CHIANTI_DIR, "he_1
         return 1.2521e-4 / sqrt(T) * (CHI_H_ERG / ΔE) * f[l, u] * 0.276 * expE1(y) * exp(-y)
     end
     qion_he1 = (t::Int, T::Float64) -> begin
-        if t == 1
-            U = CHI_HE1_ERG / (K_BOLTZ * T)
-            return U > 700.0 ? 0.0 : 1.75e-8 * (U^0.35) * exp(-U) / (0.180 + U)
-        end
+        t == 1 && return voronov_ion(T, CHI_HE1_ERG, VORONOV97_HE1)
         ns = sqrt(RY_ERG / levels[t].χ)
         return johnson_ion(max(ns, 1.5), T; In = levels[t].χ)
     end
@@ -804,6 +801,8 @@ struct CRAtom
     g_top::Float64                      # sum(g[top_indices])
     E_top::Float64                      # energy of top resolved shell [erg]
     v_top::Float64                      # v_ub of top resolved shell [cm³]
+    tail_edges_erg::Vector{Float64}     # interior group edges [erg] splitting the n > nmax tail continuum
+                                        # (the ng upper edges but the last; default MG6 edges when ng == 0)
 end
 
 @inline function _find_group_ev(E_ev::Float64, ng::Int, edges_ev::Vector{Float64})
@@ -1093,7 +1092,8 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     return CRAtom(atom.name, atom.Z, N, ng_in, atom.gplus, mass_lam_ratio,
                   E, g, χ, v_ub, shell_n, lo_ev, hi_ev,
                   lines, twoph, colls, ions, bf_panels,
-                  eos_tail, rec_tail, top_indices, g_top, E_top, v_top)
+                  eos_tail, rec_tail, top_indices, g_top, E_top, v_top,
+                  hi_bf[1:(end - 1)] .* EV_ERG)
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
@@ -1261,10 +1261,9 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
         if pval(nes) > 0.0
             io = cr.ions[i]
             q_ne1 = if io.kind == UInt8(1)
-                U1 = io.χ * inv_kT1
-                1.75e-8 * (U1^0.35) / (0.180 + U1)
+                voronov_pref(T1, io.χ, VORONOV97_HE1)
             else
-                johnson_ion_noexp(io.n_eff, T1; Z = io.Z, In = io.χ)
+                johnson_ion_noexp(io.n_eff, T1; Z = io.Z, In = io.χ / (io.Z * io.Z))
             end
             q_ne = _lift_t(S, q_ne1, Ts)
             P[i, N + 1] += nes * _lift_t(S, q_ne1 * _exp_neg_safe(χ_i * inv_kT1), Ts)
@@ -1273,13 +1272,20 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
     end
 
     # Recombination cascade feed from Rydberg shells n > nmax (n = nmax+1 .. 500) into top resolved shell,
-    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term in Group 1!
+    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term.
+    # Each shell's continuum integral over w = hν/χ_n - 1 is split exactly at the radiation-group edges
+    # (the same edges the resolved bound-free panels use; MG6 edges when ng == 0). Every piece is booked
+    # to the group containing its hν, uses that group's radiation factor with the same occupation
+    # convention as the resolved panels, n̄ = r_g exp(-(hν - E_lo,g)/kT) / (1 - exp(-hν/kT)), and is
+    # integrated with the 8-point Gauss-Legendre rule in ξ' = w'/(w' + sc1), w' = w - w_lo,g
+    # (for the first group w' = w: the original mapping). Piece limits are continuous in T.
     if !isempty(cr.rec_tail)
-        rg1 = ng > 0 ? r_sc_g[1] : zero(S)
-        α_tail_sp = zero(S); α_tail_st = zero(S)
-        ε_tail_sp = zero(S); ε_tail_st = zero(S)
+        edges_t = cr.tail_edges_erg
+        ngt = length(edges_t) + 1
+        α_tail_sp = zero(S); ε_tail_sp = zero(S)
+        α_tail_st_g = zeros(S, ng); ε_tail_sp_g = zeros(S, ng); ε_tail_st_g = zeros(S, ng)
         # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
-        α_rel_tot = zero(S); ε_rel_tot = zero(S)
+        α_rel_g = zeros(S, ng); ε_rel_g = zeros(S, ng)
         pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
         @inbounds for sh in cr.rec_tail
             w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
@@ -1287,59 +1293,79 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
             (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
             beta1 = sh.χ * inv_kT1
             sc1   = one(T1) / (one(T1) + beta1)
-            acc_sp1 = zero(T1); acc_st1 = zero(T1)
-            ece_sp1 = zero(T1); ece_st1 = zero(T1)
-            for q in 1:8
-                xi = _GL8_X[q]; wi = _GL8_W[q]
-                om = 1.0 - xi
-                w1 = sc1 * (xi / om)
-                arg1 = beta1 * w1
-                pval(arg1) > 700.0 && continue
-                e_a1 = exp(-arg1)
-                opw1 = one(T1) + w1
-                gbf  = _gaunt_bf_seaton(sh.n_eff, sh.Z_eff, sh.ν_th * opw1)
-                jac1 = sc1 / (om * (om + sc1 * xi))
-                t_sp1 = wi * gbf * e_a1 * jac1
-                hν1 = sh.χ * opw1
-                acc_sp1 += t_sp1
-                ece_sp1 += t_sp1 * hν1
-                if ng > 0
-                    u1 = beta1 * opw1
-                    st_fac1 = pval(u1) > 35.0 ? _exp_neg_safe(u1) : (one(T1) / expm1(u1))
-                    t_st1 = t_sp1 * st_fac1
-                    acc_st1 += t_st1
-                    ece_st1 += t_st1 * hν1
-                end
-            end
-            c_sh = pref_c * (sh.ν_th^3) * sh.sig_th
-            a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
-            e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
+            c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
             gw_sh  = sh.g_tot * sh.w_shells
             Φ_n    = Φ_base * gw_sh * w_ub
-            α_tail_sp += Φ_n * a_sp_s
-            ε_tail_sp += Φ_n * e_sp_s
-            if ng > 0
-                a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
-                e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
-                α_tail_st += Φ_n * a_st_s
-                ε_tail_st += Φ_n * e_st_s
-                gw_rel = gw_sh * w_ub_rel
-                α_rel_tot += gw_rel * (a_sp_s + a_st_s)
-                ε_rel_tot += gw_rel * (e_sp_s + e_st_s)
+            gw_rel = gw_sh * w_ub_rel
+            for g in 1:ngt
+                E_hi = g < ngt ? edges_t[g] : Inf
+                E_hi <= sh.χ && continue
+                E_lo = g > 1 ? edges_t[g - 1] : 0.0
+                w_lo = max(E_lo / sh.χ - 1.0, 0.0)
+                # spontaneous recombination ~ exp(-β w) is negligible beyond here (photoionization is not)
+                ng == 0 && pval(beta1 * w_lo) > 700.0 && break
+                ξ_b = isfinite(E_hi) ? (E_hi / sh.χ - 1.0 - w_lo) / ((E_hi / sh.χ - 1.0 - w_lo) + sc1) : one(T1)
+                eE = E_lo * inv_kT1
+                acc_sp1 = zero(T1); acc_st1 = zero(T1); acc_ph1 = zero(T1)
+                ece_sp1 = zero(T1); ece_st1 = zero(T1); ece_ph1 = zero(T1)
+                for q in 1:8
+                    xi = ξ_b * _GL8_X[q]; wi = ξ_b * _GL8_W[q]
+                    om = 1.0 - xi
+                    w1 = w_lo + sc1 * (xi / om)
+                    arg1 = beta1 * w1
+                    opw1 = one(T1) + w1
+                    gbf  = _gaunt_bf_seaton(sh.n_eff, sh.Z_eff, sh.ν_th * opw1)
+                    jac1 = sc1 / (om * (om * (1.0 + w_lo) + sc1 * xi))
+                    t_core = wi * gbf * jac1
+                    hν1 = sh.χ * opw1
+                    t_sp1 = t_core * _exp_neg_safe(arg1)
+                    acc_sp1 += t_sp1
+                    ece_sp1 += t_sp1 * hν1
+                    if ng > 0
+                        u1 = beta1 * opw1
+                        inv_om_u = one(T1) / (pval(u1) > 35.0 ? one(T1) : -expm1(-u1))
+                        t_st1 = t_sp1 * _exp_neg_safe(u1 - eE) * inv_om_u
+                        t_ph1 = t_core * _exp_neg_safe(arg1 - eE) * inv_om_u
+                        acc_st1 += t_st1
+                        ece_st1 += t_st1 * hν1
+                        acc_ph1 += t_ph1
+                        ece_ph1 += t_ph1 * hν1
+                    end
+                end
+                a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
+                e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
+                α_tail_sp += Φ_n * a_sp_s
+                ε_tail_sp += Φ_n * e_sp_s
+                if ng > 0
+                    a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
+                    e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
+                    α_tail_st_g[g] += Φ_n * a_st_s
+                    ε_tail_sp_g[g] += Φ_n * e_sp_s
+                    ε_tail_st_g[g] += Φ_n * e_st_s
+                    α_rel_g[g] += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
+                    ε_rel_g[g] += gw_rel * (c_sh * _lift_t(S, ece_ph1, Ts))
+                end
             end
         end
         α_E_sp_tot += ε_tail_sp
+        α_st_rg = zero(S); α_rel_rg = zero(S)
+        for g in 1:ng
+            α_st_rg  += r_sc_g[g] * α_tail_st_g[g]
+            α_rel_rg += r_sc_g[g] * α_rel_g[g]
+        end
         inv_gtop = 1.0 / cr.g_top
         @inbounds for idx in cr.top_indices
             wi = cr.g[idx] * inv_gtop
-            P[N + 1, idx] += nes * wi * (α_tail_sp + rg1 * α_tail_st)
+            P[N + 1, idx] += nes * wi * (α_tail_sp + α_st_rg)
             if ng > 0
                 ex_top = _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts))
                 fac_inv = inv_gtop * ex_top
-                P[idx, N + 1]   += rg1 * fac_inv * α_rel_tot
-                I_E_sp[idx, 1]  += wi * ε_tail_sp
-                I_E_st[idx, 1]  += wi * ε_tail_st
-                I_E_abs[idx, 1] += fac_inv * ε_rel_tot
+                P[idx, N + 1] += fac_inv * α_rel_rg
+                for g in 1:ng
+                    I_E_sp[idx, g]  += wi * ε_tail_sp_g[g]
+                    I_E_st[idx, g]  += wi * ε_tail_st_g[g]
+                    I_E_abs[idx, g] += fac_inv * ε_rel_g[g]
+                end
             end
         end
     end
@@ -1690,13 +1716,13 @@ const _CR_CACHE = Dict{Tuple{Int,Vector{Float64}},Tuple{CRAtom,CRAtom,CRAtom}}()
 
 function _build_cr_triplet(ng::Int, edges_ev::Vector{Float64})
     # Default runtime models (justified by §6 N-convergence & QSS validity study):
-    # - H I & He II: l-resolved n_lres=2 (1s, 2s, 2p) + n=3..16 (17 levels, exact 2s->1s 2γ,
+    # - H I & He II: l-resolved n_lres=5 (n=1..5 resolved) + n=6..16 collapsed (26 levels, exact 2s->1s 2γ,
     #   Pengelly-Seaton 2s<->2p, derived escape probabilities for all Lyman lines, n=17..500
     #   recombination cascade feed, exact FreeEnergyEOS partition closure)
     # - He I: 29 CHIANTI v10.1 n≤5 terms + n=6..10 singlet/triplet (39 levels + n=11..500 feed)
-    a_H   = build_hydrogenic_lres(1; n_lres = 2, nmax = 16, coll = :chianti)
+    a_H   = build_hydrogenic_lres(1; n_lres = 5, nmax = 16, coll = :chianti)
     a_He1 = build_he1(; nmax = 10)
-    a_He2 = build_hydrogenic_lres(2; n_lres = 2, nmax = 16, coll = :chianti)
+    a_He2 = build_hydrogenic_lres(2; n_lres = 5, nmax = 16, coll = :chianti)
     return (build_cr_atom(a_H, ng, edges_ev),
             build_cr_atom(a_He1, ng, edges_ev),
             build_cr_atom(a_He2, ng, edges_ev))
@@ -1775,11 +1801,12 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
             models = (cr_H_m, cr_He1_m, cr_He2_m))
 end
 
-export Level, AtomModel, nlev, νline,
+export voronov_pref, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2,
+       Level, AtomModel, nlev, νline,
        hyd_f, hyd_f_approx, hyd_f_nl, hyd_A_nl, hyd_sigma_nl,
        johnson_exc, johnson_exc_noexp, johnson_ion, johnson_ion_noexp, pengelly_seaton_q,
        read_elvlc, read_scups, read_wgfa, chianti_ups, chianti_collapsed,
-       build_hydrogenic, build_hydrogenic_lres, build_he1,
+       build_hydrogenic_lres, build_he1,
        shell_line_emissivity,
        CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRTailShell, CRAtom,
        build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet

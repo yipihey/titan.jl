@@ -12,3 +12,19 @@ In accordance with the project standard (§0.4: *no invented fits; every rate, c
 | **Resonant Lyman-α momentum transfer / radiation pressure** (`LyaPressure.jl`, `cfg.radiation.lya_pressure`) | `lya_doppler_width`, `lya_sigma0_av`, and exact single-flight `lya_escape_prob` `(1 - e⁻τ)/τ` are provided; the previous ad-hoc `M_F` / `f_band = 0.15` momentum multiplier has been removed. | Accurate resonant Lyα momentum deposition requires multi-frequency Fokker–Planck or Monte Carlo radiative transfer (e.g., Smith et al. 2017, MNRAS 464, 2963). | Implement frequency-resolved Lyα Fokker–Planck transport coupled to the momentum equation. |
 | **Partial metal ionization stages (`Z > 2`) in `FreeEnergyEOS`** (`cno_heavy_ions`, `nuc_heavy_ions`) | Heavy metals (`Z > 2`) are treated as fully ionized nuclei with bare PC00/KSDT14 Coulomb screening and NIST ASD / Thomas–Fermi total binding energy. (Exact for primordial `Z = 0` and hot stellar interiors `T ≳ 10⁶ K`; ensures machine-precision agreement between `eos_nonlte_dens` and `f_total`.) | Multi-stage Saha/free-energy minimization for C, N, O, …, Fe ionization states is not yet implemented in `FreeEnergyEOS`. | Add explicit ionization stages for `Z > 2` species into the free-energy minimizer (e.g. OPAL/FreeEOS-style occupation probabilities). |
 | **3D / isotropic H₂ Lyman–Werner column density** (`Residuals.jl`, `PrimordialNet.jl`) | `N_H2_col` is accumulated radially outward (`Σ_{m ≥ k} n_H2[m] Δr[m]`), which is exact for an external isotropic LW background attenuated by a spherical cloud, using Wolcott-Green, Haiman & Bryan (2011) `f_sh(N_H2, T)` applied once in `PrimordialNet` with the actual LW group width `Δν_lw`. | 1D spherical geometry does not compute multi-ray/6-ray directional columns for internal LW sources. | Add angular tangent-ray LW column integration if modeling internal UV sources embedded in molecular clouds. |
+
+## Lyman-line escape in the collisional–radiative atoms (`ModelAtom.solve_atom_qss` / `solve_cr_triplet`)
+
+Every resonance line (`1s → np`, H I and He II; the He I resonance lines) receives a single-flight escape probability
+`β(τ₀) = (1 − e⁻τ₀)/τ₀` (`LyaPressure.lya_escape_prob`) with `τ₀ = N_col σ₀(T)` evaluated at the **Doppler line centre
+only**. Unless the caller passes `N_col_*` explicitly, the column is the **local zone column `n_1s · Δr`** of the zone being solved
+(`solve_cr_triplet`: `N_col_H = nH·dr`, `N_col_He2 = nHep·dr`, `N_col_He1 = nHe·dr`). Consequences: (i) photons trapped by the
+column *between* the zone and the surface (and across zones, i.e. multi-zone Lyα/Lyβ diffusion and re-absorption in the
+neighbouring zones) are not accounted for; for a zone much thinner than the cloud `β` is overestimated and Lyman
+photons are treated as escaping that should be trapped; (ii) damping wings (Voigt profile: at large `τ₀` Lyα escapes by diffusion
+into the wings, not by the Doppler-core single flight assumed here) are not represented; (iii) there is no
+frequency redistribution and no two-photon or dust channel. The result is a local single-flight Case A ↔ Case B
+interpolation, validated only for the limiting cases (`N_col = 0`: Case A; `N_col = 10²⁵ cm⁻²`: Case B against
+Storey & Hummer 1995) and not for intermediate optical depths in an extended medium. Upgrade path: cumulative
+(outward) Lyman-line columns across zones as already done for the H₂ Lyman–Werner column, with a Voigt-profile
+escape probability (citation to be verified on ADS/SciX before use).

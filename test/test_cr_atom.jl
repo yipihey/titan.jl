@@ -18,8 +18,24 @@ using Titan.Trbdf2
 # Reference Verner & Ferland (1996, ApJS 103, 467) Case A radiative recombination fit [cm³ s⁻¹]
 _vf96_alphaA(T, a, b, T0, T1) = a / (sqrt(T / T0) * (1.0 + sqrt(T / T0))^(1.0 - b) * (1.0 + sqrt(T / T1))^(1.0 + b))
 _vf96_H_A(T)   = _vf96_alphaA(T, 7.982e-11, 0.7480, 3.148, 7.036e5)
-_vf96_He1_A(T) = _vf96_alphaA(T, 3.294e-11, 0.6910, 15.54, 3.676e6)
+# He I (He+ + e-): VF96 radiative recombination only (no dielectronic), T1 = 3.676e7 K
+_vf96_He1_A(T) = _vf96_alphaA(T, 3.294e-11, 0.6910, 15.54, 3.676e7)
 _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
+
+# Voronov (1997, ADNDT 65, 1) collisional ionization fit [cm³ s⁻¹], dE in eV, U = dE / kT:
+# k = A (1 + P √U) / (X + U) U^K exp(-U)   (parameters typed from the paper's table)
+_voronov97(T, dE_eV, P, A, X, K) = (U = dE_eV * EV_ERG / (K_BOLTZ * T); A * (1.0 + P * sqrt(U)) / (X + U) * U^K * exp(-U))
+
+# Storey & Hummer (1995, MNRAS 272, 41) Case-B/A reference values from data/chianti/caseB_reference.csv
+const SH95_REF = let d = Dict{Tuple{String,String,String,Float64,Float64}, Float64}()
+    for line in readlines(joinpath(@__DIR__, "..", "data", "chianti", "caseB_reference.csv"))
+        (startswith(line, "#") || startswith(line, "ion,") || isempty(strip(line))) && continue
+        parts = split(line, ",")
+        parts[7] == "SH95" || continue
+        d[(parts[1], parts[2], parts[3], parse(Float64, parts[4]), parse(Float64, parts[5]))] = parse(Float64, parts[6])
+    end
+    d
+end
 
 @testset "Section 6: Unified Multilevel Collisional-Radiative Atomic Model (8 Acceptance Gates)" begin
     edges = collect(DEFAULT_MG6_EDGES_EV)
@@ -42,13 +58,40 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
     end
 
     # ==========================================================================
+    # Gate 6.0: ground-state collisional ionization coefficients of the runtime CR atoms
+    #           (ng == 0, ne -> 0 so that S_eff / ne is the direct 1s -> continuum rate)
+    # ==========================================================================
+    @testset "6.0 He II / H I 1s collisional ionization: Voronov (1997) + hydrogenic Z-scaling" begin
+        cr_H0, cr_He1_0, cr_He2_0 = get_cr_atoms(0, Float64[])
+        ne_tiny = 1.0e-3
+        S1s(cr, T) = solve_atom_qss(cr, T, ne_tiny, 1.0, 0.0, Float64[], Float64[], Float64[]; N_col = 0.0).S_eff / ne_tiny
+
+        # He II 1s vs Voronov (1997): dE = 54.4 eV, P = 1, A = 2.05e-9, X = 0.265, K = 0.25.
+        # Johnson (1972) hydrogenic ionization is not a fit to the same data: measured |S/k_V - 1| =
+        # 0.634, 0.491, 0.198, 0.069 at 5e4, 1e5, 3e5, 1e6 K (H I 1s, same comparison: 0.094, 0.032, 0.112, 0.064);
+        # tolerances are 1.15x the He II deviations. The old Z^2 double-scaling bug gave 0.85, 0.70, 0.45, 0.02 (and
+        # 1e-11 at 2e4 K), so the three lowest-T points fail on it.
+        for (T, tol) in ((5.0e4, 0.73), (1.0e5, 0.57), (3.0e5, 0.23), (1.0e6, 0.08))
+            kV = _voronov97(T, 54.4, 1.0, 2.05e-9, 0.265, 0.25)
+            @test abs(S1s(cr_He2_0, T) / kV - 1.0) < tol
+        end
+
+        # Hydrogenic scaling law k_Z(T) = Z^-3 k_H(T / Z^2) with the threshold scaled as I_He+ / Z^2: the He II 1s rate of
+        # the CR atom must equal the Z = 1 Johnson (1972) rate evaluated at T/4 with In = I_He+/4, divided by 8.
+        # (Using 4 I_H instead of I_He+ would be off by 1.4 % at 2e4 K from the reduced-mass difference.)
+        for T in (2.0e4, 5.0e4, 2.0e5, 1.0e6)
+            @test isapprox(S1s(cr_He2_0, T), johnson_ion(1, T / 4.0; Z = 1, In = CHI_HE2_ERG / 4.0) / 8.0; rtol = 1e-4)
+        end
+    end
+
+    # ==========================================================================
     # Gate 6.1: α_A and α_B vs Verner & Ferland (1996) / Storey & Hummer (1995) over 10²–10⁶ K
     #           (including n = nmax+1 .. 500 Rydberg recombination cascade feed & all-Lyman escape!)
     # ==========================================================================
     @testset "6.1 α_A and α_B vs VF96 / SH95 over 10²–10⁶ K (with n>16 cascade feed)" begin
         E_zero = zeros(6)
         ne_lo  = 1.0e2
-        for T in (1e2, 1e3, 1e4, 1e5, 1e6)
+        for T in (1e2, 1e3, 1e4, 3e4, 1e5, 1e6)
             r_sc, inv_n = _rad_factors(cr_H, T, E_zero)
             # Optically thin (N_col = 0): Case A total recombination α_tot and Case B excited sum α_B
             sH_A   = solve_atom_qss(cr_H,   T, ne_lo, 0.0, 1.0, E_zero, r_sc, inv_n; N_col = 0.0)
@@ -57,7 +100,10 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
             # With n = 17..500 cascade tail included, H I and He II match VF96 tightly across 10²–10⁶ K!
             tol_H   = (T == 1e2 || T == 1e6) ? 0.06 : 0.03
             tol_He2 = (T == 1e2 || T == 1e6) ? 0.12 : 0.05
-            tol_He1 = (T < 1e3 || T >= 1e6) ? 0.35 : 0.15
+            # He I: VF96 is radiative-only. T <= 3e4 K (no dielectronic recombination yet): 1.5x the measured
+            # deviation (2.2, 2.9, 1.7, 5.9 % at 1e2, 1e3, 1e4, 3e4 K); above 3e4 K the comparison stays loose.
+            tol_He1 = T <= 1e2 ? 0.035 : T <= 1e3 ? 0.045 : T <= 1e4 ? 0.027 : T <= 3e4 ? 0.09 :
+                      T >= 1e6 ? 0.35 : 0.15
             @test isapprox(sH_A.α_tot,   _vf96_H_A(T);   rtol = tol_H)
             @test isapprox(sHe2_A.α_tot, _vf96_He2_A(T); rtol = tol_He2)
             @test isapprox(sHe1_A.α_tot, _vf96_He1_A(T); rtol = tol_He1)
@@ -67,11 +113,11 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
             @test 0.0 < sHe1_A.α_B < sHe1_A.α_tot
             @test 0.0 < sHe2_A.α_B < sHe2_A.α_tot
         end
-        # Tight check against SH95 at T = 1e4 K (caseB_reference.csv: αA=4.169e-13, αB=2.585e-13)
+        # Tight check against SH95 at T = 1e4 K, ne = 1e2 (caseB_reference.csv alphaA, alphaB)
         r_sc4, inv_n4 = _rad_factors(cr_H, 1e4, E_zero)
         sH_4 = solve_atom_qss(cr_H, 1e4, 1e2, 0.0, 1.0, E_zero, r_sc4, inv_n4; N_col = 0.0)
-        @test isapprox(sH_4.α_tot, 4.169e-13; rtol = 0.015)
-        @test isapprox(sH_4.α_B,   2.585e-13; rtol = 0.020)
+        @test isapprox(sH_4.α_tot, SH95_REF[("HI", "total", "alphaA", 1e4, 1e2)]; rtol = 0.015)
+        @test isapprox(sH_4.α_B,   SH95_REF[("HI", "total", "alphaB", 1e4, 1e2)]; rtol = 0.020)
 
         # Zero-group (ng == 0) unified CR atom reproduces ng = 6 (E_g = 0) to machine precision!
         cr_H0, cr_He1_0, cr_He2_0 = get_cr_atoms(0, Float64[])
@@ -111,9 +157,10 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
         Hg_16    = shell_line_emissivity(cr_H, sH_thick.n_lev, 2, 5; N_col = N_thick, T = 1e4) / 1e4
         # Trapping Lyβ/Lyγ converts Lyman decays into Balmer emission: Hα(Case A) < Hα(mid) < Hα(Case B)
         @test Ha_thin < Ha_mid < Ha_16
-        @test isapprox(Ha_16, 3.530e-25; rtol = 0.12)
-        @test isapprox(Hb_16, 1.240e-25; rtol = 0.10)
-        @test isapprox(Hg_16 / Hb_16, 0.468; rtol = 0.08) # SH95 Balmer decrement Hγ/Hβ ≈ 0.468
+        # SH95 (csv) at T = 1e4 K, ne = 1e4; measured deviations of the default n_lres = 5 atom: Hα -4.4 %, Hβ -1.7 %
+        @test isapprox(Ha_16, SH95_REF[("HI", "Halpha", "emis", 1e4, 1e4)]; rtol = 0.07)
+        @test isapprox(Hb_16, SH95_REF[("HI", "Hbeta",  "emis", 1e4, 1e4)]; rtol = 0.025)
+        @test isapprox(Hg_16 / Hb_16, 0.468; rtol = 0.08) # reference unverified (Hγ/Hβ not in caseB_reference.csv)
 
         # N-convergence with Rydberg cascade tail: nmax = 10 -> 16 -> 20 -> 40 already within ~2% of SH95!
         αB_seq = Float64[]
@@ -122,56 +169,56 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
             rs, iv = _rad_factors(cm, 1e4, E_zero)
             push!(αB_seq, solve_atom_qss(cm, 1e4, 1e4, 0.0, 1.0, E_zero, rs, iv; N_col = N_thick).α_B)
         end
-        @test all(x -> isapprox(x, 2.594e-13; rtol = 0.02), αB_seq)
+        # measured deviation from SH95 αB(1e4 K, 1e4 cm⁻³) is 0.6 % for all four nmax
+        @test all(x -> isapprox(x, SH95_REF[("HI", "total", "alphaB", 1e4, 1e4)]; rtol = 0.01), αB_seq)
 
         # Full l-resolved (n_lres=8, nmax=40) CRAtom vs SH95 Hα, Hβ, He II 4686, He II 1640
         cr_H_hi   = build_cr_atom(build_hydrogenic_lres(1; n_lres = 8, nmax = 40), 6, edges; include_eos_tail = false)
         cr_He2_hi = build_cr_atom(build_hydrogenic_lres(2; n_lres = 8, nmax = 40), 6, edges; include_eos_tail = false)
         rs_hi, iv_hi = _rad_factors(cr_H_hi, 1e4, E_zero)
         sH_hi = solve_atom_qss(cr_H_hi, 1e4, 1e4, 0.0, 1.0, E_zero, rs_hi, iv_hi; N_col = N_thick)
-        @test isapprox(shell_line_emissivity(cr_H_hi, sH_hi.n_lev, 2, 3; N_col = N_thick, T = 1e4) / 1e4, 3.530e-25; rtol = 0.05)
-        @test isapprox(shell_line_emissivity(cr_H_hi, sH_hi.n_lev, 2, 4; N_col = N_thick, T = 1e4) / 1e4, 1.240e-25; rtol = 0.05)
+        @test isapprox(shell_line_emissivity(cr_H_hi, sH_hi.n_lev, 2, 3; N_col = N_thick, T = 1e4) / 1e4,
+                       SH95_REF[("HI", "Halpha", "emis", 1e4, 1e4)]; rtol = 0.035)
+        @test isapprox(shell_line_emissivity(cr_H_hi, sH_hi.n_lev, 2, 4; N_col = N_thick, T = 1e4) / 1e4,
+                       SH95_REF[("HI", "Hbeta", "emis", 1e4, 1e4)]; rtol = 0.035)
 
         rs_he2, iv_he2 = _rad_factors(cr_He2_hi, 1e4, E_zero)
         sHe2_1e10 = solve_atom_qss(cr_He2_hi, 1e4, 1e10, 0.0, 1.0, E_zero, rs_he2, iv_he2; N_col = N_thick)
-        @test isapprox(shell_line_emissivity(cr_He2_hi, sHe2_1e10.n_lev, 3, 4; N_col = N_thick, T = 1e4) / 1e10, 1.320e-24; rtol = 0.12)
-        @test isapprox(shell_line_emissivity(cr_He2_hi, sHe2_1e10.n_lev, 2, 3; N_col = N_thick, T = 1e4) / 1e10, 1.110e-23; rtol = 0.14)
+        @test isapprox(shell_line_emissivity(cr_He2_hi, sHe2_1e10.n_lev, 3, 4; N_col = N_thick, T = 1e4) / 1e10,
+                       SH95_REF[("HeII", "4686", "emis", 1e4, 1e10)]; rtol = 0.12)
+        @test isapprox(shell_line_emissivity(cr_He2_hi, sHe2_1e10.n_lev, 2, 3; N_col = N_thick, T = 1e4) / 1e10,
+                       SH95_REF[("HeII", "1640", "emis", 1e4, 1e10)]; rtol = 0.14)
 
         # Published Hummer & Storey (1987) / Storey & Hummer (1995) Case B table benchmark
         # loaded directly from data/chianti/caseB_reference.csv (zero caseB switch, N_col = 1e25)
-        sh95_ref = Dict{Tuple{String,String,String,Float64,Float64}, Float64}()
-        for line in readlines(joinpath(@__DIR__, "..", "data", "chianti", "caseB_reference.csv"))
-            (startswith(line, "#") || startswith(line, "ion,") || isempty(strip(line))) && continue
-            parts = split(line, ",")
-            parts[7] == "SH95" || continue
-            sh95_ref[(parts[1], parts[2], parts[3], parse(Float64, parts[4]), parse(Float64, parts[5]))] = parse(Float64, parts[6])
-        end
         for (T_cb, ne_cb) in ((1.0e4, 1.0e2), (1.0e4, 1.0e4), (2.0e4, 1.0e2))
             rs_cb, iv_cb = _rad_factors(cr_H, T_cb, E_zero)
             s_thin  = solve_atom_qss(cr_H, T_cb, ne_cb, 0.0, 1.0, E_zero, rs_cb, iv_cb; N_col = 0.0)
             s_thick = solve_atom_qss(cr_H, T_cb, ne_cb, 0.0, 1.0, E_zero, rs_cb, iv_cb; N_col = N_thick)
             Ha_cb = shell_line_emissivity(cr_H, s_thick.n_lev, 2, 3; N_col = N_thick, T = T_cb) / ne_cb
             Hb_cb = shell_line_emissivity(cr_H, s_thick.n_lev, 2, 4; N_col = N_thick, T = T_cb) / ne_cb
-            r_Ha  = sh95_ref[("HI", "Halpha", "emis",   T_cb, ne_cb)]
-            r_Hb  = sh95_ref[("HI", "Hbeta",  "emis",   T_cb, ne_cb)]
-            r_aA  = sh95_ref[("HI", "total",  "alphaA", T_cb, ne_cb)]
-            r_aB  = sh95_ref[("HI", "total",  "alphaB", T_cb, ne_cb)]
+            r_Ha  = SH95_REF[("HI", "Halpha", "emis",   T_cb, ne_cb)]
+            r_Hb  = SH95_REF[("HI", "Hbeta",  "emis",   T_cb, ne_cb)]
+            r_aA  = SH95_REF[("HI", "total",  "alphaA", T_cb, ne_cb)]
+            r_aB  = SH95_REF[("HI", "total",  "alphaB", T_cb, ne_cb)]
             @test isapprox(s_thin.α_tot, r_aA; rtol = 0.01)
             @test isapprox(s_thin.α_B,   r_aB; rtol = 0.01)
-            @test isapprox(Hb_cb,        r_Hb; rtol = 0.04)
+            # default n_lres = 5 atom, measured: Hα -4.7/-4.4/-1.5 %, Hβ -1.3/-1.7/-0.9 %, Hα/Hβ -3.5/-2.8/-0.6 %
+            # (n_lres = 8 still only reaches Hα -2.3 %: the l-collapsed n >= 6 shells and the Seaton tail carry the rest)
+            @test isapprox(Hb_cb,        r_Hb; rtol = 0.025)
             @test isapprox(Ha_cb,        r_Ha; rtol = 0.07)
-            @test isapprox(Ha_cb / Hb_cb, r_Ha / r_Hb; rtol = 0.07)
+            @test isapprox(Ha_cb / Hb_cb, r_Ha / r_Hb; rtol = 0.052)
         end
-        # He II SH95 Case B: α_B (0.3% match) and λ1640 (within 18% on runtime nmax=8 cr_He2)
+        # He II SH95 Case B: α_B (0.4% match) and λ1640 (measured -12.9 % at 1e4 K, -8.7 % at 2e4 K on the runtime cr_He2)
         rs_he2_1, iv_he2_1 = _rad_factors(cr_He2, 1.0e4, E_zero)
         sHe2_1 = solve_atom_qss(cr_He2, 1.0e4, 1.0e2, 0.0, 1.0, E_zero, rs_he2_1, iv_he2_1; N_col = N_thick)
-        @test isapprox(sHe2_1.α_B, sh95_ref[("HeII", "total", "alphaB", 1.0e4, 1.0e2)]; rtol = 0.01)
+        @test isapprox(sHe2_1.α_B, SH95_REF[("HeII", "total", "alphaB", 1.0e4, 1.0e2)]; rtol = 0.01)
         @test isapprox(shell_line_emissivity(cr_He2, sHe2_1.n_lev, 2, 3; N_col = N_thick, T = 1.0e4) / 1.0e2,
-                       sh95_ref[("HeII", "1640", "emis", 1.0e4, 1.0e2)]; rtol = 0.18)
+                       SH95_REF[("HeII", "1640", "emis", 1.0e4, 1.0e2)]; rtol = 0.17)
         rs_he2_2, iv_he2_2 = _rad_factors(cr_He2, 2.0e4, E_zero)
         sHe2_2 = solve_atom_qss(cr_He2, 2.0e4, 1.0e2, 0.0, 1.0, E_zero, rs_he2_2, iv_he2_2; N_col = N_thick)
         @test isapprox(shell_line_emissivity(cr_He2, sHe2_2.n_lev, 2, 3; N_col = N_thick, T = 2.0e4) / 1.0e2,
-                       sh95_ref[("HeII", "1640", "emis", 2.0e4, 1.0e2)]; rtol = 0.15)
+                       SH95_REF[("HeII", "1640", "emis", 2.0e4, 1.0e2)]; rtol = 0.13)
     end
 
     # ==========================================================================
@@ -184,13 +231,13 @@ _vf96_He2_A(T) = _vf96_alphaA(T, 1.891e-10, 0.7524, 9.370, 2.774e6)
         r_sc, inv_n = _rad_factors(cr_H, T, E_zero)
         lam_e3 = (H_PLANCK^2 / (2.0 * π * M_E * kT))^1.5 * cr_H.mass_lam_ratio
 
-        # Level n=4 (index 5 in n_lres=2: 1s, 2s, 2p, n=3, n=4)
-        idx4 = findfirst(==(4), cr_H.shell_n)
+        # Shell n=4 (all l sublevels of the n_lres = 5 atom): departure coefficient of the shell total
+        idx4 = findall(==(4), cr_H.shell_n)
         b4_vals = Float64[]
         for ne in (1e2, 1e6, 1e10, 1e14, 1e16, 1e18)
             s = solve_atom_qss(cr_H, T, ne, 0.0, 1.0, E_zero, r_sc, inv_n; N_col = 1.0e25)
-            n4_saha = ne * 1.0 * (cr_H.g[idx4] / (2.0 * cr_H.gplus)) * lam_e3 * exp(cr_H.χ[idx4] / kT)
-            push!(b4_vals, s.n_lev[idx4] / n4_saha)
+            n4_saha = ne * 1.0 * (sum(cr_H.g[idx4]) / (2.0 * cr_H.gplus)) * lam_e3 * exp(cr_H.χ[idx4[1]] / kT)
+            push!(b4_vals, sum(s.n_lev[idx4]) / n4_saha)
         end
         # Low density: b_4 < 0.5 (radiative cascade depletes level);
         # intermediate density: collisional-radiative rise (with known SH95 slight >1 overshoot near ne=1e14);
