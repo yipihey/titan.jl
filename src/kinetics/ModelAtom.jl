@@ -37,7 +37,7 @@ using ..FermiDirac: pval
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
-using ..LyaPressure: lya_escape_prob
+using ..LyaPressure: lya_escape_prob, voigt_escape_prob
 
 const ACOEF    = 8.0 * π^2 * E_CHARGE^2 / (M_E * C_LIGHT^3) # 7.422e-22 [s⁻¹ Hz⁻²]
 const BCOEF    = π * E_CHARGE^2 / (M_E * C_LIGHT)           # 0.02654 [cm² Hz]
@@ -721,6 +721,7 @@ struct CRLine
     dv_ub::Float64     # v_ub[u] - v_ub[l] [cm³]
     is_res::Bool       # true for ALL ground-state resonance/Lyman lines (l == 1)
     sigma0_T1::Float64 # derived line-center cross-section factor σ_0(T) * √T [cm² K^{1/2}]
+    av_T1::Float64     # derived natural Voigt damping factor a_v(T) * √T = Γ_u / (4π Δν_D(1 K)) [K^{1/2}]
 end
 
 struct CRTwoPhoton
@@ -911,7 +912,14 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     nmax_res = maximum(shell_n)
     m_atom = atom.Z == 1 ? M_H : M_HE
 
-    # 1. Bound–bound radiative lines (with exact derived σ_0(T)√T for ALL resonance lines l == 1)
+    # Total upper-level radiative decay rate Γ_u = Σ_{l<u} A_{ul} + A_{2γ} [s⁻¹]
+    # (used both for natural Voigt damping a_v(T) = Γ_u / (4π Δν_D(T)) and collisional rates)
+    A_life = [sum(atom.A[i, :]) for i in 1:N]
+    for (u, _, A2) in atom.A2
+        A_life[u] += A2
+    end
+
+    # 1. Bound–bound radiative lines (with exact derived σ_0(T)√T and a_v(T)√T for ALL resonance lines l == 1)
     lines = CRLine[]
     for l in 1:(N - 1), u in (l + 1):N
         Aul = atom.A[u, l]
@@ -925,7 +933,8 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         f_lu = atom.f[l, u] > 0.0 ? atom.f[l, u] : (Aul * (g[u] / g[l]) / (ACOEF * ν_lu * ν_lu))
         ΔνD_T1 = (ν_lu / C_LIGHT) * sqrt(2.0 * K_BOLTZ / m_atom)
         sigma0_T1 = is_res ? ((sqrt(π) * E_CHARGE * E_CHARGE / (M_E * C_LIGHT)) * f_lu / ΔνD_T1) : 0.0
-        push!(lines, CRLine(l, u, gl, ΔE, Aul, g[u] / g[l], v_ub[u] - v_ub[l], is_res, sigma0_T1))
+        av_T1     = is_res ? (A_life[u] / (4.0 * π * ΔνD_T1)) : 0.0
+        push!(lines, CRLine(l, u, gl, ΔE, Aul, g[u] / g[l], v_ub[u] - v_ub[l], is_res, sigma0_T1, av_T1))
     end
 
     # 2. Two-photon decays
@@ -938,10 +947,6 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
     end
 
     # 3. Collisional excitation/de-excitation descriptors (zero Dict lookups at runtime)
-    A_life = [sum(atom.A[i, :]) for i in 1:N]
-    for (u, _, A2) in atom.A2
-        A_life[u] += A2
-    end
     colls = CRColl[]
     if atom.Z == 0
         stem = joinpath(_CHIANTI_DIR, "he_1")
@@ -1467,12 +1472,12 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
 
     P = zeros(S, N + 1, N + 1)
 
-    # 1. Bound–bound radiative rates (all resonance/Lyman lines use derived β(τ_{1u}), exact LTE balance!)
+    # 1. Bound–bound radiative rates (all resonance/Lyman lines use derived Voigt β_V(τ_{1u}, a_v), exact LTE balance!)
     inv_kT = one(S) / kT
     inv_sT = one(S) / sqrt(Ts)
     has_ncol = pval(Ncol) > 0.0
     @inbounds for ln in cr.lines
-        b = (ln.is_res && has_ncol) ? lya_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), Ts) : one(S)
+        b = (ln.is_res && has_ncol) ? voigt_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
         pval(b) > 0.0 || continue
         bA = b * ln.Aul
         if ng > 0
@@ -1627,7 +1632,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     Λ_bb_g   = zeros(S, ng)
     Λ_bb_tot = zero(S)
     @inbounds for ln in cr.lines
-        b = (ln.is_res && has_ncol) ? lya_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), Ts) : one(S)
+        b = (ln.is_res && has_ncol) ? voigt_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
         pval(b) > 0.0 || continue
         bA = b * ln.Aul
         if ng > 0
@@ -1704,7 +1709,7 @@ function shell_line_emissivity(cr::CRAtom, n_lev::AbstractVector, nl::Int, nu::I
     inv_sT = 1.0 / sqrt(T)
     @inbounds for ln in cr.lines
         (cr.shell_n[ln.l] == nl && cr.shell_n[ln.u] == nu) || continue
-        b = (ln.is_res && N_col > 0.0) ? lya_escape_prob(N_col * ln.sigma0_T1 * inv_sT, T) : 1.0
+        b = (ln.is_res && N_col > 0.0) ? voigt_escape_prob(N_col * ln.sigma0_T1 * inv_sT, ln.av_T1 * inv_sT) : 1.0
         em += pval(n_lev[ln.u]) * ln.Aul * b * ln.ΔE
     end
     return em

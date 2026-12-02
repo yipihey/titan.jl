@@ -63,13 +63,15 @@ using Titan.Trbdf2
         @test 0.0 < h2_lw_shield(1e22, 1000.0) < 1e-3
         @test IMPACT_CAL == 0.2
 
-        # LyaPressure derived atomic line parameters & single-flight escape probability
+        # LyaPressure derived atomic line parameters & Voigt single-flight escape probability (Irons 1979)
         σ0_1e4, av_1e4 = lya_sigma0_av(1e4)
         @test isapprox(σ0_1e4, 5.898e-14; rtol = 5e-3)
         @test av_1e4 > 1e-4 && av_1e4 < 1e-3
         @test isapprox(lya_escape_prob(0.0, 1e4), 1.0; atol = 1e-12)
-        @test isapprox(lya_escape_prob(1e-6, 1e4), 1.0 - 0.5e-6; atol = 1e-12)
-        @test isapprox(lya_escape_prob(1e7, 1e4), 1e-7; rtol = 1e-12)
+        # Small-τ0 Parseval limit: β_V(τ0, a) = 1 - τ0 * H(√2 a, 0) / (2√2) + O(τ0²)
+        @test isapprox(lya_escape_prob(1e-6, 1e4), 1.0 - 1e-6 * voigt_H(sqrt(2.0) * av_1e4, 0.0) / (2.0 * sqrt(2.0)); atol = 1e-10)
+        # Lorentz-wing asymptote at a_v τ0 >> 1: β_V -> (2 / π^(1/4)) √(a_v / τ0)
+        @test isapprox(lya_escape_prob(1e9, 1e4), (2.0 / π^0.25) * sqrt(av_1e4 / 1e9); rtol = 1e-3)
         @test isfinite(ForwardDiff.derivative(t -> lya_escape_prob(t, 1e4), 10.0))
     end
 

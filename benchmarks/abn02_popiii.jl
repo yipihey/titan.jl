@@ -216,6 +216,7 @@ function build_abn02_state(;
     ng = cfg.radiation.ngroups
     b_cmb = zeros(Float64, ng)
     planck_group_fracs!(b_cmb, T_cmb, ng, cfg.radiation.edges_ev)
+    cr_H_ic, _, _ = Titan.ModelAtom.get_cr_atoms(0, Float64[])
 
     @inbounds for k in 1:nz
         dV = (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
@@ -233,7 +234,8 @@ function build_abn02_state(;
         x_H2 = clamp(f_H2_mass / X, 1e-8, 0.99)
         nH_tot = st.rho[k] * X / M_H
         t_ff = sqrt(3.0 * π / (32.0 * G_NEWTON * st.rho[k]))
-        αB = PrimordialNet.alpha_rad_H(st.T[k])
+        αB = Titan.ModelAtom.solve_atom_qss(cr_H_ic, st.T[k], max(2.0e-4 * nH_tot, 1.0e-6), 0.0, 1.0,
+                                            Float64[], Float64[], Float64[]; N_col = 0.0).α_B
         x_Hp = clamp(1.0 / (1.0 / 2.0e-4 + αB * nH_tot * t_ff), 1e-10, 0.5)
         st.x_chem[I_HP, k]   = x_Hp
         st.x_chem[I_H2, k]   = min(x_H2, 1.0 - x_Hp - 1e-8)

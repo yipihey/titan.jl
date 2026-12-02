@@ -7,6 +7,7 @@ using Titan.Config
 using Titan.State
 using Titan.FreeEnergyEOS
 using Titan.MultigroupRad
+using Titan.LyaPressure
 using Titan.ModelAtom
 using Titan.PrimordialNet
 using Titan.MultigroupOpacity
@@ -160,7 +161,8 @@ end
         # SH95 (csv) at T = 1e4 K, ne = 1e4; measured deviations of the default n_lres = 5 atom: Hα -4.4 %, Hβ -1.7 %
         @test isapprox(Ha_16, SH95_REF[("HI", "Halpha", "emis", 1e4, 1e4)]; rtol = 0.07)
         @test isapprox(Hb_16, SH95_REF[("HI", "Hbeta",  "emis", 1e4, 1e4)]; rtol = 0.025)
-        @test isapprox(Hg_16 / Hb_16, 0.468; rtol = 0.08) # reference unverified (Hγ/Hβ not in caseB_reference.csv)
+        # Storey & Hummer (1995) Case B Hγ/Hβ = 0.468 (Osterbrock & Ferland 2006 Table 4.4; Groves et al. 2012, MNRAS 419, 1402 Table 1)
+        @test isapprox(Hg_16 / Hb_16, 0.468; rtol = 0.08)
 
         # N-convergence with Rydberg cascade tail: nmax = 10 -> 16 -> 20 -> 40 already within ~2% of SH95!
         αB_seq = Float64[]
@@ -590,5 +592,108 @@ end
         r_I_pred = R_S_pred * cbrt(1.0 - exp(-st.time / t_rec_hii))
         @info "Gate 6.5 Iliev06 Test 5 (100-zone, t=10 Myr)" n_ok t_Myr=(st.time / MYR) k_if r_I_kpc=(r_I / KPC) r_I_pred_kpc=(r_I_pred / KPC) T_hii umax_kms=(maximum(st.u) / 1e5) xHp_in=st.x_chem[I_HP, 5] xHp_out=st.x_chem[I_HP, nz]
         @test 0.85 < r_I / r_I_pred < 1.25
+    end
+
+    # ==========================================================================
+    # 6.9 Derived Irons (1979) Voigt Single-Flight Escape & Cumulative Outward Lyman Columns
+    # ==========================================================================
+    @testset "6.9 Voigt Single-Flight Escape (Irons 1979) & Cumulative Outward Lyman Columns" begin
+        # 1. Bicubic spline voigt_escape_prob vs exact composite Gauss-Legendre voigt_escape_exact
+        max_rel_v = 0.0
+        for a in (1e-8, 1e-6, 4.7e-4, 1e-2, 0.2),
+            τ0 in (0.0, 1e-4, 0.1, 1.0, 10.0, 1e3, 1e5, 1e8, 1e12)
+            ex = voigt_escape_exact(τ0, a)
+            sp = voigt_escape_prob(τ0, a)
+            rel = abs(sp - ex) / max(ex, 1e-30)
+            max_rel_v = max(max_rel_v, rel)
+        end
+        @test max_rel_v < 5e-4
+        # Exact Lorentz-wing asymptote β_V(τ0, a) -> (2 / π^(1/4)) √(a / τ0) for a τ0 >= 1e5
+        for (τ0, a) in ((1e9, 4.7e-4), (1e12, 1e-5), (1e7, 0.1))
+            asym = (2.0 / π^0.25) * sqrt(a / τ0)
+            @test isapprox(voigt_escape_prob(τ0, a), asym; rtol = 2e-4)
+        end
+        # ForwardDiff AD vs central FD in BOTH τ0 and a (including across a*τ0 transition [1e4, 1e5])
+        for (τ0, a) in ((0.5, 4.7e-4), (1e4, 4.7e-4), (5e7, 4.7e-4), (1e8, 4.7e-4), (1e9, 4.7e-4))
+            g_ad = ForwardDiff.gradient(v -> voigt_escape_prob(v[1], v[2]), [τ0, a])
+            hτ = 1e-6 * τ0; ha = 1e-6 * a
+            g_fd = [(voigt_escape_prob(τ0 + hτ, a) - voigt_escape_prob(τ0 - hτ, a)) / (2hτ),
+                    (voigt_escape_prob(τ0, a + ha) - voigt_escape_prob(τ0, a - ha)) / (2ha)]
+            @test all(isfinite, g_ad)
+            @test g_ad[1] < 0.0 && g_ad[2] > 0.0   # monotone: larger τ0 traps more, larger a escapes more via wings
+            @test norm(g_ad .- g_fd) / max(norm(g_fd), 1e-30) < 1e-5
+        end
+
+        # 2. Per-line natural damping parameter av_T1 populated on all resonance lines of H I, He I, He II
+        cr_H, cr_He1, cr_He2 = get_cr_atoms(6, collect(DEFAULT_MG6_EDGES_EV))
+        for cr in (cr_H, cr_He1, cr_He2)
+            @test all(ln.av_T1 > 0.0 for ln in cr.lines if ln.is_res)
+            @test all(ln.av_T1 == 0.0 for ln in cr.lines if !ln.is_res)
+        end
+        # Check H I Lyα natural damping a_v(1e4 K) matches textbook 4.716e-4
+        lya_ln = first(ln for ln in cr_H.lines if ln.is_res && cr_H.shell_n[ln.u] == 2)
+        @test isapprox(lya_ln.av_T1 / sqrt(1.0e4), 4.716e-4; rtol = 2e-3)
+
+        # 3. Multi-zone cumulative outward Lyman column trapping + exact nkcheck J·v < 1e-6
+        edges6 = collect(DEFAULT_MG6_EDGES_EV)
+        cfg_mc = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
+            hydro = HydroConfig(gravity = :none),
+            radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = edges6, t_cmb = 2.73),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = false, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false),
+            solver = SolverConfig(integrator = :be, dt_init = 1e6, dt_min = 1e-2, dt_max = 1e9,
+                                  newton_tol = 1e-7, use_krylov = true),
+        )
+        nz_mc = 8
+        st_mc = SimState(nz_mc, cfg_mc)
+        st_mc.r .= collect(range(0.0, 8.0e14; length = nz_mc + 1))
+        for k in 1:nz_mc
+            st_mc.rho[k] = k <= 2 ? 1.0e-22 : 1.0e-18   # optically thin inner zone surrounded by thick outer neutral envelope!
+            st_mc.T[k]   = 1.2e4 + 50.0 * k
+            st_mc.u[k]   = 1.0e3 * (k - 1)
+            st_mc.x_chem[I_HP, k]   = k <= 2 ? 0.5 : 1.0e-3
+            st_mc.x_chem[I_H2, k]   = 1.0e-10
+            st_mc.x_chem[I_HEP, k]  = 1.0e-3
+            st_mc.x_chem[I_HEPP, k] = 1.0e-6
+            b_k = zeros(6); planck_group_fracs!(b_k, 8000.0, 6, edges6)
+            for g in 1:6
+                st_mc.E[g, k] = 1.0e-12 * A_RAD * 8000.0^4 * max(b_k[g], 1e-6)
+            end
+        end
+        st_mc.m[1] = 0.0
+        for k in 1:nz_mc
+            st_mc.m[k + 1] = st_mc.m[k] + st_mc.rho[k] * (4.0 * π / 3.0) * (st_mc.r[k + 1]^3 - st_mc.r[k]^3)
+        end
+        NcH, NcHe1, NcHe2 = state_lyman_cols(st_mc, cfg_mc)
+        # Inner zone sees overlying neutral envelope column >> its own local column!
+        dr1 = st_mc.r[2] - st_mc.r[1]
+        sp1 = species_densities(st_mc.rho[1], 0.75, 0.25, st_mc.x_chem[I_HP, 1], st_mc.x_chem[I_H2, 1],
+                                st_mc.x_chem[I_HEP, 1], st_mc.x_chem[I_HEPP, 1])
+        @test NcH[1] > 1.0e3 * (sp1.nH * dr1)
+        @test NcH[1] > NcH[nz_mc]
+        # Verify residual! responds to overlying envelope (cumulative column traps zone-1 Group-3 Lyman emission!)
+        bc_mc = BoundarySpec(inner_kind = :wall, outer_kind = :wall,
+                             rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = 2.73)
+        L_mc = EqLayout(cfg_mc)
+        old_mc = build_old_stage(st_mc, cfg_mc)
+        sc_mc  = compute_scales(st_mc, cfg_mc)
+        R_cum  = zeros(L_mc.neqn * (nz_mc + 1))
+        residual!(R_cum, zeros(L_mc.neqn * (nz_mc + 1)), st_mc, old_mc, sc_mc, cfg_mc, bc_mc, L_mc, 1e6, 1.0)
+        st_thin = deepcopy(st_mc)
+        st_thin.rho[3:end] .= 1.0e-26
+        old_thin = build_old_stage(st_thin, cfg_mc)
+        sc_thin  = compute_scales(st_thin, cfg_mc)
+        R_thin = zeros(L_mc.neqn * (nz_mc + 1))
+        residual!(R_thin, zeros(L_mc.neqn * (nz_mc + 1)), st_thin, old_thin, sc_thin, cfg_mc, bc_mc, L_mc, 1e6, 1.0)
+        # Inner zone (k = 1) Group-3 (Lyman-band) emission is trapped by >90% due to overlying neutral envelope!
+        iE_ly = idx_E(L_mc, 3)
+        @test abs(R_cum[iE_ly]) < 0.1 * abs(R_thin[iE_ly])
+        # Exact J·v directional-derivative consistency check (full non-local cumulative Lyman columns!)
+        chk = nkcheck(st_mc, old_mc, cfg_mc, bc_mc, 1e6, 1.0)
+        @test chk.max_rel_err < 1e-6
     end
 end
