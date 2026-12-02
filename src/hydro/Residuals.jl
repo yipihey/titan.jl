@@ -6,8 +6,9 @@ zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 - Strictly positive unknowns `(ρ, T, E_g, x_chem, Y_nuc)` via exponential / `posmap` /
   element-conserving simplex coordinates (zero floors on `ρ, T, x_chem`; configurable
   IEEE-754 `underflow_guard = 1e-250` on `E_g, Y_nuc` verified bit-invariant across `100×`).
-- Unified EOS dispatch (`:ideal`, `:free_energy` LTE via `LteCache` / `eos_full_ion_nuc`,
-  and `:primordial_coupled` non-LTE via `FreeEnergyEOS.eos_nonlte_dens` + runtime CR atom).
+- Unified EOS dispatch (`:ideal`, `:free_energy` LTE via `FreeEnergyEOS.eos_lte_nuc` /
+  primordial `Z=0` `LteCache`, and `:primordial_coupled` non-LTE via
+  `FreeEnergyEOS.eos_nonlte_dens` + runtime CR atom).
 - Implicit nuclear burning (`NucNet.network_rates!`) in Newton rows `idx_Y(L, 1..19)`
   coupled directly to `src_nuc` in the gas energy row `L.it`, plus Itoh+96 neutrinos.
 - Implicit Time-Dependent Convection (`TDC`) with `C∞` smoothed Fischer–Burmeister
@@ -21,6 +22,7 @@ zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 """
 module Residuals
 
+using ForwardDiff
 using ForwardDiff: value
 using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG
 using ..Config: TitanConfig
@@ -30,10 +32,9 @@ using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight
 using ..FermiDirac: pval, electron_pe_derivs
-using ..FreeEnergyEOS: eos_nonlte_dens, eos_full_ion_nuc, thermo_from_up,
-                       HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
-using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_nuc, lte_eos_table_derivs,
-                  eos_full_ion_nuc_derivs, lte_eos_nuc_table_derivs, _eos_full_ion_derivs
+using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
+                       thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR
+using ..LteCache: LTETable, get_lte_table, lte_eos, lte_eos_table_derivs, _eos_full_ion_derivs
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
@@ -126,38 +127,40 @@ end
     return (p, e, cs)
 end
 
-@inline function _has_heavy_metals(Y_col::Union{Nothing,AbstractVector})
-    Y_col === nothing && return false
-    length(Y_col) == NNUC_NS || return false
-    Xh  = NUC_AA[I_P] * pval(Y_col[I_P]) + NUC_AA[2] * pval(Y_col[2])
-    Xhe = NUC_AA[I_HE4] * pval(Y_col[I_HE4]) + NUC_AA[3] * pval(Y_col[3])
-    return (1.0 - Xh - Xhe) > 1e-3
-end
-
 """
 Unified EOS returning `(p [dyn cm⁻²], e_int [erg g⁻¹], cs_est [cm s⁻¹])`.
-Dispatches cleanly between `:ideal`, `:free_energy` LTE (`LteCache` / `lte_eos_nuc` /
-`eos_full_ion_nuc` with a single `LteCache` transition window `[6.3, 6.6]` / `[1.5, 2.0]`),
-and `:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens`).
+Dispatches cleanly between:
+- `:ideal` ideal gas,
+- `:free_energy` + `:primordial_coupled` non-LTE (`FreeEnergyEOS.eos_nonlte_dens` + unified CR atom;
+  strictly primordial `Z = 0`, fails loudly if metals are present),
+- `:free_energy` LTE: `FreeEnergyEOS.eos_lte_nuc` directly for any nuclear abundance vector
+  `Y_nuc` (exact multi-stage NIST/CRC metal ionization inside the ONE free-energy model; zero
+  metal gate, zero bare-nuclei shortcut), or primordial `Z = 0` `LteCache.lte_eos` when `Y_nuc === nothing`.
 """
 function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                       x_chem::Union{Nothing,AbstractVector} = nothing,
                       lte_tab::Union{Nothing,LTETable} = nothing,
                       E_g::Union{Nothing,AbstractVector} = nothing,
-                      dr = nothing)
+                      dr = nothing,
+                      nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing)
     if cfg.microphysics.eos == :ideal
         p, u, cs = ideal_eos(rho, Tgas, cfg)
         return (p, u, cs, nothing)
     end
     has_nuc = Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
-    if has_nuc && _has_heavy_metals(Y_nuc)
-        u, p = eos_full_ion_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
-        cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
-        return (p, u, cs, nothing)
-    end
-    # Coupled primordial non-LTE: direct FreeEnergyEOS.eos_nonlte_dens with unified CR atom (ng ≥ 0)!
+    # Coupled primordial non-LTE: strictly Z = 0; fail loudly if metals are supplied
     if cfg.microphysics.kinetics == :primordial_coupled && x_chem !== nothing && length(x_chem) >= 4
+        if abs(1.0 - cfg.microphysics.x_primordial - cfg.microphysics.y_primordial) > 1e-12
+            error("Residuals._eval_eos_cr: :primordial_coupled requires Z = 0 (X + Y == 1), got X=$(cfg.microphysics.x_primordial), Y=$(cfg.microphysics.y_primordial)")
+        end
+        if has_nuc
+            @inbounds for i in 1:NNUC_NS
+                if NUC_ZZ[i] > 2.5 && pval(Y_nuc[i]) > 0.0
+                    error("Residuals._eval_eos_cr: :primordial_coupled does not support non-LTE metals (Z=$(Int(NUC_ZZ[i])), Y=$(pval(Y_nuc[i])))")
+                end
+            end
+        end
         inc_D = cfg.microphysics.include_deuterium && length(x_chem) >= 6
         xDp = inc_D ? x_chem[I_DP] : zero(x_chem[I_HP])
         xHD = inc_D ? x_chem[I_HD] : zero(x_chem[I_HP])
@@ -193,10 +196,10 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (p, u, cs, cr_out)
     end
-    tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
     if has_nuc
-        u, p = lte_eos_nuc(tab, rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA)
+        u, p = eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre)
     else
+        tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
         u, p = lte_eos(tab, rho, Tgas)
     end
     cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
@@ -273,7 +276,8 @@ end
     if cfg.microphysics.kinetics == :primordial_coupled
         return nothing
     end
-    if st.nnuc == NNUC_NS && _has_heavy_metals(view(st.Y_nuc, :, 1))
+    # Nuclear-composition states call FreeEnergyEOS.eos_lte_nuc directly (no table, no metal gate!)
+    if st.nnuc == NNUC_NS
         return nothing
     end
     return get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0)
@@ -459,10 +463,105 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
     )
 end
 
+struct _EosLteNucMap
+    Y_f::Vector{Float64}
+    pre::Union{Nothing,EosLteNucPrecomp}
+    z0::Union{Nothing,Vector{Float64}}
+end
+@inline function (m::_EosLteNucMap)(z::AbstractVector)
+    u, p = eos_lte_nuc(z[1], z[2], m.Y_f, NUC_ZZ, NUC_AA; precomp = m.pre, z0 = m.z0)
+    return [u, p]
+end
+
+function _eos_lte_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector;
+                             pre::Union{Nothing,EosLteNucPrecomp} = nothing) where {D<:Real}
+    ρf = Float64(pval(ρ)); Tf = Float64(pval(T))
+    use_pre = pre !== nothing && pre.ρ == ρf && pre.T == Tf && pre.has_J
+    if !(D <: ForwardDiff.Dual)
+        if use_pre
+            return (pre.u0, pre.p0, pre.J0[1], pre.J0[2], pre.J0[3], pre.J0[4])
+        end
+        ny  = length(Y_nuc)
+        Y_f = Float64[Float64(pval(Y_nuc[i])) for i in 1:ny]
+        pre_loc = precomp_eos_lte_nuc(ρf, Tf, Y_f, NUC_ZZ, NUC_AA; with_derivs = true)
+        return (pre_loc.u0, pre_loc.p0, pre_loc.J0[1], pre_loc.J0[2], pre_loc.J0[3], pre_loc.J0[4])
+    end
+
+    # Exact zero-partial fast path (skips ALL work for inactive zones in assemble_band! coloring!)
+    C  = ForwardDiff.npartials(D)
+    Pρ = ForwardDiff.partials(ρ); PT = ForwardDiff.partials(T)
+    has_y_dual = eltype(Y_nuc) <: ForwardDiff.Dual
+    ny = length(Y_nuc)
+    zpart = true
+    @inbounds for c in 1:C
+        if Pρ[c] != 0.0 || PT[c] != 0.0
+            zpart = false; break
+        end
+        if has_y_dual
+            for i in 1:ny
+                if ForwardDiff.partials(Y_nuc[i])[c] != 0.0
+                    zpart = false; break
+                end
+            end
+            zpart || break
+        end
+    end
+    if zpart
+        pre_use = use_pre ? pre : precomp_eos_lte_nuc(ρf, Tf, Float64[Float64(pval(Y_nuc[i])) for i in 1:ny], NUC_ZZ, NUC_AA; with_derivs = true)
+        return (convert(D, pre_use.u0), convert(D, pre_use.p0),
+                convert(D, pre_use.J0[1]), convert(D, pre_use.J0[2]),
+                convert(D, pre_use.J0[3]), convert(D, pre_use.J0[4]))
+    end
+
+    Y_f = Float64[Float64(pval(Y_nuc[i])) for i in 1:ny]
+    pre_use = use_pre ? pre : precomp_eos_lte_nuc(ρf, Tf, Y_f, NUC_ZZ, NUC_AA; with_derivs = true)
+    u_D, p_D = eos_lte_nuc(ρ, T, Y_nuc, NUC_ZZ, NUC_AA; precomp = pre_use)
+    v   = Float64[ρf, Tf]
+    z0w = pre_use.w
+    m0  = _EosLteNucMap(Y_f, nothing, z0w)
+    cfg = ForwardDiff.JacobianConfig(m0, v, ForwardDiff.Chunk{2}())
+    dJ  = zeros(Float64, 2, 2, C)
+    Yp  = has_y_dual ? similar(Y_f) : Y_f
+    Ym  = has_y_dual ? similar(Y_f) : Y_f
+    @inbounds for c in 1:C
+        p1 = Pρ[c]; p2 = PT[c]
+        rn = max(abs(p1) / max(abs(v[1]), 1e-30), abs(p2) / max(abs(v[2]), 1e-30))
+        if has_y_dual
+            for i in 1:ny
+                pi = ForwardDiff.partials(Y_nuc[i])[c]
+                pi == 0.0 && continue
+                rn = max(rn, abs(pi) / max(abs(Y_f[i]), 1e-12))
+            end
+        end
+        rn == 0.0 && continue
+        h = 1.0e-6 / rn
+        if has_y_dual
+            for i in 1:ny
+                dy = h * ForwardDiff.partials(Y_nuc[i])[c]
+                Yp[i] = max(Y_f[i] + dy, 0.0)
+                Ym[i] = max(Y_f[i] - dy, 0.0)
+            end
+            Jp = ForwardDiff.jacobian(_EosLteNucMap(Yp, nothing, z0w), Float64[v[1] + h * p1, v[2] + h * p2], cfg)
+            Jm = ForwardDiff.jacobian(_EosLteNucMap(Ym, nothing, z0w), Float64[v[1] - h * p1, v[2] - h * p2], cfg)
+        else
+            Jp = ForwardDiff.jacobian(m0, Float64[v[1] + h * p1, v[2] + h * p2], cfg)
+            Jm = ForwardDiff.jacobian(m0, Float64[v[1] - h * p1, v[2] - h * p2], cfg)
+        end
+        inv2h = 0.5 / h
+        for j in 1:2, i in 1:2
+            dJ[i, j, c] = (Jp[i, j] - Jm[i, j]) * inv2h
+        end
+    end
+    J0 = pre_use.J0
+    j0m = (J0[1], J0[2], J0[3], J0[4])
+    @inline liftJ(idx, i, j) = D(j0m[idx], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))))
+    return (u_D, p_D, liftJ(1, 1, 1), liftJ(2, 1, 2), liftJ(3, 2, 1), liftJ(4, 2, 2))
+end
+
 """Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` matching `eval_eos` consistently
-across every EOS branch (`:ideal`, `lte_eos_nuc_table_derivs`, `lte_eos_table_derivs`,
-`eos_full_ion_nuc_derivs` with PC00/KSDT14 Coulomb & pairs, and `_eos_full_ion_derivs`)."""
-function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable}, lrad::Bool)
+across every EOS branch (`:ideal`, `eos_lte_nuc`, primordial `Z=0` `lte_eos_table_derivs`)."""
+function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable}, lrad::Bool;
+                           nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing)
     if cfg.microphysics.eos == :ideal
         p, e, _ = ideal_eos(rho, Tgas, cfg)
         dP_dρ = p / rho
@@ -470,11 +569,7 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
         de_dρ = zero(p / rho)
         de_dT = e / Tgas
     elseif Yk !== nothing && length(Yk) == NNUC_NS
-        if _has_heavy_metals(Yk) || lte_tab === nothing
-            e, p, de_dρ, de_dT, dP_dρ, dP_dT = eos_full_ion_nuc_derivs(rho, Tgas, Yk, NUC_ZZ, NUC_AA)
-        else
-            e, p, de_dρ, de_dT, dP_dρ, dP_dT = lte_eos_nuc_table_derivs(lte_tab, rho, Tgas, Yk, NUC_ZZ, NUC_AA)
-        end
+        e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eos_lte_nuc_derivs(rho, Tgas, Yk; pre = nuc_pre)
     elseif lte_tab !== nothing
         e, p, de_dρ, de_dT, dP_dρ, dP_dT = lte_eos_table_derivs(lte_tab, rho, Tgas)
     else
@@ -592,7 +687,8 @@ end
                                     lte_tab::Union{Nothing,LTETable}, tdc_par::TDCPar,
                                     dt::Float64, ng::Int, ns::Int, ny::Int,
                                     sph::Bool, lrad::Bool, lchem::Bool, has_nuc::Bool,
-                                    ext_halo::Union{Nothing,ExternalHalo}) where {T<:Real}
+                                    ext_halo::Union{Nothing,ExternalHalo};
+                                    nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing) where {T<:Real}
     nz = st.nz
     nb = nz + 1
     gam1_z = Vector{T}(undef, nz)
@@ -612,7 +708,8 @@ end
                 cfg, ng, ns, sph, lrad, ext_halo,
             )
         else
-            g1k, dk, cpk, Pk, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad)
+            pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
+            g1k, dk, cpk, Pk, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k)
         end
         gam1_z[k] = g1k
         del_z[k]  = dk
@@ -841,6 +938,39 @@ end
     return nothing
 end
 
+"""Precompute immutable primal `eos_lte_nuc` equilibrium & IFT LU per zone at `δ = 0` for `assemble_band!` / `gmres_solve!`."""
+function precomp_nuc_eos(st::SimState, old::OldStageData, cfg::TitanConfig, θ::Float64)
+    if cfg.microphysics.eos != :free_energy ||
+       cfg.microphysics.kinetics == :primordial_coupled ||
+       st.nnuc != NNUC_NS
+        return nothing
+    end
+    nz = st.nz
+    need_J = cfg.convection.enabled
+    pre_n = Vector{EosLteNucPrecomp}(undef, nz)
+    Ybuf = Vector{Float64}(undef, NNUC_NS)
+    @inbounds for k in 1:nz
+        for i in 1:NNUC_NS
+            Ybuf[i] = st.Y_nuc[i, k] > 0.0 ? st.Y_nuc[i, k] : 1.0e-30
+        end
+        pre_n[k] = precomp_eos_lte_nuc(st.rho[k], st.T[k], Ybuf, NUC_ZZ, NUC_AA; with_derivs = (need_J && θ == 1.0))
+    end
+    if θ == 1.0
+        return (pre_n, pre_n)
+    end
+    pre_θ = Vector{EosLteNucPrecomp}(undef, nz)
+    @inbounds for k in 1:nz
+        ρθ = θ * st.rho[k] + (1.0 - θ) * old.rho[k]
+        Tθ = θ * st.T[k]   + (1.0 - θ) * old.T[k]
+        for i in 1:NNUC_NS
+            yn = st.Y_nuc[i, k] > 0.0 ? st.Y_nuc[i, k] : 1.0e-30
+            Ybuf[i] = θ * yn + (1.0 - θ) * old.Y_nuc[i, k]
+        end
+        pre_θ[k] = precomp_eos_lte_nuc(ρθ, Tθ, Ybuf, NUC_ZZ, NUC_AA; with_derivs = need_J)
+    end
+    return (pre_n, pre_θ)
+end
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -850,7 +980,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                    cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                    dt::Float64, θ::Float64;
                    u_grid_prescribed::Union{Nothing,Vector{Float64}} = nothing,
-                   freeze_nonlocal::Bool = false) where {T<:Real}
+                   freeze_nonlocal::Bool = false,
+                   eos_nuc_pre = nothing) where {T<:Real}
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
@@ -983,8 +1114,10 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         xθk = lchem ? view(xθ, :, k) : nothing
         Enk = lrad ? view(En, :, k) : nothing
         Eθk = lrad ? view(Eθ, :, k) : nothing
+        pre_nk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[1][k]
+        pre_θk = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[2][k]
         pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
-                                                E_g = Enk, dr = rn[k + 1] - rn[k])
+                                                E_g = Enk, dr = rn[k + 1] - rn[k], nuc_pre = pre_nk)
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
@@ -992,7 +1125,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             reuse_cr && (cr_trips[k] = cr_k)
         else
             _, _, csθ[k], cr_θ = _eval_eos_cr(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab,
-                                              E_g = Eθk, dr = rθ[k + 1] - rθ[k])
+                                              E_g = Eθk, dr = rθ[k + 1] - rθ[k], nuc_pre = pre_θk)
             reuse_cr && (cr_trips[k] = cr_θ)
         end
         if ltdc
@@ -1221,12 +1354,14 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     R_tdc  = zeros(T, nb)
     D_if   = zeros(T, nb)
     if ltdc
+        nuc_pre_θ = eos_nuc_pre === nothing ? nothing : eos_nuc_pre[2]
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, D_if,
                          rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
                          dmn, old.dm, dmdt, wn, wθ, old.w, Ptθ,
                          chi_m, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
-                         sph, lrad, lchem, has_nuc, bc.ext_halo)
+                         sph, lrad, lchem, has_nuc, bc.ext_halo;
+                         nuc_pre_θ = nuc_pre_θ)
     end
 
     # Precompute interface turbulent mixing conductance C_mix[j] = A_j * ρ_j * D_if[j] / Δr_c [g s⁻¹]
@@ -1594,6 +1729,6 @@ end
 
 export BoundarySpec, EqLayout, idx_E, idx_F, idx_x, idx_Y, NewtonScales, compute_scales, apply_update!,
        ideal_eos, eval_eos, comp_moments, phase1_opacity, eval_opacity,
-       OldStageData, build_old_stage, residual!
+       OldStageData, build_old_stage, precomp_nuc_eos, residual!
 
 end # module Residuals

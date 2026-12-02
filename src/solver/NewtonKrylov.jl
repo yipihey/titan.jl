@@ -20,7 +20,7 @@ using ..Config: TitanConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
 using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
-                   compute_scales, apply_update!, residual!
+                   compute_scales, apply_update!, precomp_nuc_eos, residual!
 
 """Preallocated workspace for colored ForwardDiff Jacobian assembly and GMRES."""
 mutable struct NKWorkspace
@@ -67,7 +67,8 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
                 st::SimState, old::OldStageData, sc::NewtonScales,
                 cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                 dt::Float64, θ::Float64;
-                u_grid_prescribed = nothing)
+                u_grid_prescribed = nothing,
+                eos_nuc_pre = nothing)
     n = length(v)
     D = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
     δd = Vector{D}(undef, n)
@@ -75,7 +76,7 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
         δd[i] = D(0.0, ForwardDiff.Partials((v[i],)))
     end
     Rd = Vector{D}(undef, n)
-    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed)
+    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
     @inbounds for i in 1:n
         Jv[i] = partials(Rd[i], 1)
     end
@@ -92,11 +93,13 @@ at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 8`
 function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::NewtonScales,
                         cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                         dt::Float64, θ::Float64;
-                        u_grid_prescribed = nothing)
+                        u_grid_prescribed = nothing,
+                        eos_nuc_pre = nothing)
     neqn, nb, n = nk.neqn, nk.nb, nk.n
     for m in 1:5
         fill!(nk.E[m], 0.0)
     end
+    pre_loc = eos_nuc_pre === nothing ? precomp_nuc_eos(st, old, cfg, θ) : eos_nuc_pre
 
     C = _BAND_CHUNK
     D = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,C}
@@ -118,7 +121,8 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                     δd[off + j0 + jj - 1] = D(0.0, unit_p[jj])
                 end
             end
-            residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, freeze_nonlocal = true)
+            residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ;
+                      u_grid_prescribed, freeze_nonlocal = true, eos_nuc_pre = pre_loc)
             if !recorded_R0
                 @inbounds for i in 1:n
                     nk.R0[i] = value(Rd[i])
@@ -153,7 +157,8 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       st::SimState, old::OldStageData, sc::NewtonScales,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                       dt::Float64, θ::Float64;
-                      u_grid_prescribed = nothing)
+                      u_grid_prescribed = nothing,
+                      eos_nuc_pre = nothing)
     n = nk.n
     dr = nk.penta.dr
     maxit = min(cfg.solver.gmres_max_iter, size(nk.H, 2))
@@ -184,7 +189,7 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         solve!(view(Z, :, k), nk.penta, w)
 
         # Exact matrix-vector product w = D_r * (J * z_k)
-        jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed)
+        jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
         @inbounds for i in 1:n
             w[i] *= dr[i]
         end
@@ -268,7 +273,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     trueres = Inf
     for it in 1:maxit
         sc = compute_scales(st, cfg)
-        assemble_band!(nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed)
+        eos_nuc_pre = precomp_nuc_eos(st, old, cfg, θ)
+        assemble_band!(nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
         if !all(isfinite, nk.R0)
             return (converged = false, niters = it, dmax = Inf, trueres = Inf)
         end
@@ -327,7 +333,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
         # Linear solve for Newton step δ
         if cfg.solver.use_krylov
-            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed)
+            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
             if !gres.ok
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres)
             end

@@ -146,39 +146,138 @@ const K_E1 = 0.212036; const K_E2 = 16.731249; const K_E3 = 28.485792; const K_E
 end
 
 # ==============================================================================
-# 3. Generalized Heavy-Ion Summary (Arbitrary Z > 2 NucNet composition)
+# 3. Multi-Stage NIST/CRC Metal Ionization Inside the One Free-Energy Model
 # ==============================================================================
-# Heavy metals (Z > 2) are treated as fully ionized nuclei (charge Z_i) with
-# bare-ion PC00/KSDT14 Coulomb screening and fixed atomic binding energy χ_i.
-# Partial ionization stages for Z > 2 are not solved in the free-energy
-# minimizer (see docs/MISSING_PHYSICS.md). Because n_e,I is independent of T
-# and linear in ρ, eos_nonlte_dens matches f_total to machine precision in both
-# pressure and internal energy for any Z ≥ 0.
+# Published successive ionization energies [eV] for all 13 heavy elements in NucNet
+# (C, N, O, Ne, Mg, Si, S, Ar, Ca, Ti, Cr, Fe, Ni), verbatim from:
+#   - Lide, D. R. (ed., 2003-2004), CRC Handbook of Chemistry and Physics, 84th ed., §10
+#   - Kramida, A., Ralchenko, Yu., Reader, J. & NIST ASD Team (2019), NIST Atomic Spectra Database
+# Ground-term statistical weights g_{s,k} = (2S+1)(2L+1) follow NIST ASD / Hund's rule.
+# Bound-stage Potekhin/Mott excluded volumes v_{s,k} = (4π/3) r_{s,k}³ use the hydrogenic
+# effective rms radius r_{s,k} = a_0 √(Ry / χ_{s,k+1}) √((7 n*² + 5) / 4) with
+# n* = (k+1) √(Ry / χ_{s,k+1}), and v_{s,Z} = 0 for bare nuclei.
+# Any unsupported Z > 2 isotope with nonzero abundance fails loudly.
 
 @inline _lam3(m, T) = (H_PLANCK * H_PLANCK / (2.0 * π * m * K_BOLTZ * T))^1.5
 # IEEE-754 guard: for n ≤ 1e-100 cm⁻³, n kT < 10⁻¹¹⁴ erg cm⁻³ while ∂(log n)/∂n = 1/n overflows subnormal Float64
 @inline _fid_term(n, m, T, gnuc::Float64) =
     pval(n) > 1.0e-100 ? n * (log(n) + log(_lam3(m, T) / gnuc) - 1.0) : zero(n * T)
 
+"""Published multi-stage atomic data for one heavy element (`Z > 2`) inside `FreeEnergyEOS`."""
+struct MetalAtomData
+    Z::Int
+    sym::Symbol
+    mass_amu::Float64
+    chi_erg::Vector{Float64}    # length Z: stage j ionization potential [erg]
+    E_cum::Vector{Float64}      # length Z+1: cumulative binding energy from neutral (E_cum[1] = 0)
+    ln_g::Vector{Float64}       # length Z+1: log(g_{s,k}) ground-term statistical weight
+    v_stage::Vector{Float64}    # length Z+1: Potekhin/Mott excluded volume [cm³] (v_stage[Z+1] = 0)
+    k53::Vector{Float64}        # length Z+1: k^(5/3) precomputed
+    ln_k::Vector{Float64}       # length Z+1: log(k) for k ≥ 1 (0 for k = 0)
+end
+
+function _iso_ground_g(Z::Int, k::Int)::Float64
+    ne = Z - k
+    # Exact ground-term (2S+1)(2L+1) for isoelectronic sequences Ne = 0..18
+    ne == 0  && return 1.0   # bare ¹S
+    ne == 1  && return 2.0   # 1s ²S
+    ne == 2  && return 1.0   # 1s² ¹S
+    ne == 3  && return 2.0   # 2s ²S
+    ne == 4  && return 1.0   # 2s² ¹S
+    ne == 5  && return 6.0   # 2p ²P°
+    ne == 6  && return 9.0   # 2p² ³P
+    ne == 7  && return 4.0   # 2p³ ⁴S°
+    ne == 8  && return 9.0   # 2p⁴ ³P
+    ne == 9  && return 6.0   # 2p⁵ ²P°
+    ne == 10 && return 1.0   # 2p⁶ ¹S
+    ne == 11 && return 2.0   # 3s ²S
+    ne == 12 && return 1.0   # 3s² ¹S
+    ne == 13 && return 6.0   # 3p ²P°
+    ne == 14 && return 9.0   # 3p² ³P
+    ne == 15 && return 4.0   # 3p³ ⁴S°
+    ne == 16 && return 9.0   # 3p⁴ ³P
+    ne == 17 && return 6.0   # 3p⁵ ²P°
+    ne == 18 && return 1.0   # 3p⁶ ¹S
+    # 3d/4s transition-metal sequences (Ne = 19..28)
+    ne == 19 && return (Z == 20 ? 2.0 : 10.0)   # Ca⁺ 4s ²S vs Ti³⁺..Ni⁹⁺ 3d ²D
+    ne == 20 && return (Z == 20 ? 1.0 : 21.0)   # Ca⁰ 4s² ¹S vs Ti²⁺..Ni⁸⁺ 3d² ³F
+    ne == 21 && return 28.0                      # 3d³ ⁴F
+    ne == 22 && return (Z == 22 ? 21.0 : 25.0)   # Ti⁰ 3d²4s² ³F vs 3d⁴ ⁵D
+    ne == 23 && return 6.0                       # 3d⁵ ⁶S
+    ne == 24 && return (Z == 24 ? 7.0 : 25.0)    # Cr⁰ 3d⁵4s ⁷S vs 3d⁶ ⁵D
+    ne == 25 && return 28.0                      # 3d⁷ ⁴F
+    ne == 26 && return (Z == 26 ? 25.0 : 21.0)   # Fe⁰ 3d⁶4s² ⁵D vs 3d⁸ ³F
+    ne == 27 && return 10.0                      # 3d⁹ ²D
+    return 21.0                                  # Ni⁰ 3d⁸4s² ³F (ne == 28)
+end
+
+function _build_metal_data(Z::Int, sym::Symbol, mass_amu::Float64, chi_ev::Vector{Float64})
+    @assert length(chi_ev) == Z
+    chi_erg = chi_ev .* EV_ERG
+    E_cum   = zeros(Float64, Z + 1)
+    ln_g    = Vector{Float64}(undef, Z + 1)
+    v_stage = zeros(Float64, Z + 1)
+    k53     = zeros(Float64, Z + 1)
+    ln_k    = zeros(Float64, Z + 1)
+    for k in 0:Z
+        if k >= 1
+            E_cum[k + 1] = E_cum[k] + chi_erg[k]
+            k53[k + 1]   = Float64(k)^(5.0 / 3.0)
+            ln_k[k + 1]  = log(Float64(k))
+        end
+        ln_g[k + 1] = log(_iso_ground_g(Z, k))
+        if k < Z
+            # Potekhin/Mott effective bound-stage rms radius from valence NIST ionization potential
+            rat   = RY_ERG / chi_erg[k + 1]
+            nstar = Float64(k + 1) * sqrt(rat)
+            r_eff = A_BOHR * sqrt(rat) * sqrt((7.0 * nstar * nstar + 5.0) / 4.0)
+            v_stage[k + 1] = (4.0 * π / 3.0) * r_eff^3
+        end
+    end
+    return MetalAtomData(Z, sym, mass_amu, chi_erg, E_cum, ln_g, v_stage, k53, ln_k)
+end
+
+const METAL_DATA_LIST = MetalAtomData[
+    _build_metal_data(6,  :C,  12.011, [11.26030, 24.38332, 47.8878, 64.4939, 392.087, 489.99334]),
+    _build_metal_data(7,  :N,  14.007, [14.53414, 29.6013, 47.44924, 77.4735, 97.8902, 552.0718, 667.046]),
+    _build_metal_data(8,  :O,  15.999, [13.61806, 35.11730, 54.9355, 77.41353, 113.8990, 138.1197, 739.29, 871.4101]),
+    _build_metal_data(10, :Ne, 20.180, [21.5646, 40.96328, 63.45, 97.12, 126.21, 157.93, 207.2759, 239.0989, 1195.8286, 1362.1995]),
+    _build_metal_data(12, :Mg, 24.305, [7.64624, 15.03528, 80.1437, 109.2655, 141.27, 186.76, 225.02, 265.96, 328.06, 367.50, 1761.805, 1962.6650]),
+    _build_metal_data(14, :Si, 28.085, [8.15169, 16.34585, 33.49302, 45.14181, 166.767, 205.27, 246.5, 303.54, 351.12, 401.37, 476.36, 523.42, 2437.63, 2673.182]),
+    _build_metal_data(16, :S,  32.06,  [10.36001, 23.3379, 34.79, 47.222, 72.5945, 88.0530, 280.948, 328.75, 379.55, 447.5, 504.8, 564.44, 652.2, 707.01, 3223.78, 3494.1892]),
+    _build_metal_data(18, :Ar, 39.948, [15.75962, 27.62967, 40.74, 59.81, 75.02, 91.009, 124.323, 143.460, 422.45, 478.69, 538.96, 618.26, 686.10, 755.74, 854.77, 918.03, 4120.8857, 4426.2296]),
+    _build_metal_data(20, :Ca, 40.078, [6.11316, 11.87172, 50.9131, 67.27, 84.50, 108.78, 127.2, 147.24, 188.54, 211.275, 591.9, 657.2, 726.6, 817.6, 894.5, 974.0, 1087.0, 1157.8, 5128.8, 5469.864]),
+    _build_metal_data(22, :Ti, 47.867, [6.8281, 13.5755, 27.4917, 43.2672, 99.30, 119.53, 140.8, 170.4, 192.1, 215.92, 265.07, 291.500, 787.84, 863.1, 941.9, 1044.0, 1131.0, 1221.0, 1346.0, 1425.4, 6249.0, 6625.82]),
+    _build_metal_data(24, :Cr, 51.996, [6.7665, 16.4857, 30.96, 49.16, 69.46, 90.6349, 160.18, 184.7, 209.3, 244.4, 270.8, 298.0, 354.8, 384.168, 1010.6, 1097.0, 1185.0, 1299.0, 1396.0, 1496.0, 1634.0, 1721.4, 7481.7, 7894.81]),
+    _build_metal_data(26, :Fe, 55.845, [7.9024, 16.1878, 30.652, 54.8, 75.0, 99.1, 124.98, 151.06, 233.6, 262.1, 290.2, 330.8, 361.0, 392.2, 457.0, 489.256, 1266.0, 1358.0, 1456.0, 1582.0, 1689.0, 1799.0, 1950.0, 2023.0, 8828.0, 9277.69]),
+    _build_metal_data(28, :Ni, 58.693, [7.6398, 18.16884, 35.19, 54.9, 76.06, 108.0, 133.0, 162.0, 193.0, 224.6, 321.0, 352.0, 384.0, 430.0, 464.0, 499.0, 571.08, 607.06, 1541.0, 1648.0, 1756.0, 1894.0, 2011.0, 2131.0, 2295.0, 2399.2, 10288.8, 10775.40]),
+]
+
+const METAL_BY_Z = Dict{Int,MetalAtomData}(md.Z => md for md in METAL_DATA_LIST)
+
+# Default CNO mixture for (X, Y, Z) calls without a nuclear abundance vector
+const CNO_FRACS = (0.20, 0.06, 0.74)
+const CNO_DATA  = (METAL_BY_Z[6], METAL_BY_Z[7], METAL_BY_Z[8])
+const CNO_M     = (12.011 * M_AMU, 14.007 * M_AMU, 15.999 * M_AMU)
+
 """
-Compact summary of all heavy ions (`Z > 2`, e.g., C, N, O, Ne, Mg, Si, …, ⁵⁶Ni)
-for `f_total`, `f_coulomb`, and `eos_nonlte_dens`. Zero heap allocations!
+Compact exact linear-mixing summary of multi-stage heavy elements (`Z > 2`)
+for `f_total`, `f_coulomb`, and `eos_nonlte_dens`.
 """
 struct HeavyIons{T}
     active::Bool
-    n_I::T           # total heavy-ion number density [cm⁻³]
-    n_I_ion::T       # ionized heavy-ion number density [cm⁻³]
-    ne_I::T          # free electrons contributed by heavy ions [cm⁻³]
-    zbar_I::T        # mean ion charge ne_I / n_I_ion (≥ 1)
-    z53_I::T         # linear-mixing effective charge (Σ n_k Z_k^{5/3} / n_I_ion)^{3/5}
-    f_id_I::T        # translational + binding free energy [erg cm⁻³]
-    e_ion_I::T       # exact ionization internal energy Σ n_k χ_k [erg cm⁻³]
-    de_ion_dlnT::T   # 0 (retained for struct layout compatibility)
+    n_I::T           # total heavy-element number density Σ n_s [cm⁻³]
+    n_I_ion::T       # ionized heavy-ion number density Σ_{s,k≥1} n_{s,k} [cm⁻³]
+    ne_I::T          # free electrons from heavy ions Σ_{s,k≥1} k n_{s,k} [cm⁻³]
+    S53_I::T         # linear-mixing Coulomb moment Σ_{s,k≥1} k^(5/3) n_{s,k} [cm⁻³]
+    v_ub_I::T        # bound-stage Potekhin excluded-volume sum Σ_{s,k<Z} v_{s,k} n_{s,k} [dimensionless]
+    f_id_I::T        # exact multi-stage translational + mixing entropy free energy [erg cm⁻³]
+    e_ion_I::T       # exact cumulative NIST ionization internal energy Σ_{s,k} E_{s,k} n_{s,k} [erg cm⁻³]
 end
 
-function empty_heavy_ions(::Type{T}) where {T}
+@inline function empty_heavy_ions(::Type{T}) where {T}
     z = zero(T)
-    return HeavyIons{T}(false, z, z, z, one(T), one(T), z, z, z)
+    return HeavyIons{T}(false, z, z, z, z, z, z, z)
 end
 
 @inline function scale_heavy_ions(hi::HeavyIons{T}, λ) where {T}
@@ -186,88 +285,171 @@ end
     nI   = λ * hi.n_I
     nIi  = λ * hi.n_I_ion
     neI  = λ * hi.ne_I
+    S53  = λ * hi.S53_I
+    vub  = λ * hi.v_ub_I
     S    = typeof(nI)
     z0   = zero(S)
-    zb   = S(hi.zbar_I)
-    z53  = S(hi.z53_I)
-    return HeavyIons{S}(true, nI, nIi, neI, zb, z53, z0, z0, z0)
+    return HeavyIons{S}(true, nI, nIi, neI, S53, vub, z0, z0)
 end
 
-# Default CNO mixture for (X, Y, Z) calls without a nuclear network (NIST ASD total binding energies)
-const CNO_FRACS = (0.20, 0.06, 0.74)
-const CNO_M     = (12.011 * M_AMU, 14.007 * M_AMU, 15.999 * M_AMU)
-const CNO_Z     = (6.0, 7.0, 8.0)
-const CNO_CHI   = (489.99 * EV_ERG, 667.05 * EV_ERG, 871.41 * EV_ERG)
-
-"""
-    cno_heavy_ions(ρ, T, Z; fully_ionized=true) -> HeavyIons
-
-Build `HeavyIons` for a fully ionized CNO metallicity mass fraction `Z` at `(ρ, T)`
-using NIST ASD total atomic binding energies. Partial ionization stages for `Z > 2`
-are not modeled (see `docs/MISSING_PHYSICS.md`).
-"""
-function cno_heavy_ions(ρ, T, Z::Float64; fully_ionized::Bool = true)
-    S = promote_type(typeof(ρ), typeof(T), Float64)
-    if Z <= 0.0
-        return empty_heavy_ions(S)
-    end
-    kT = K_BOLTZ * T
-    n_I = zero(S); n_I_ion = zero(S); ne_I = zero(S); z53_sum = zero(S)
-    f_id = zero(S); e_ion = zero(S)
-    for i in 1:3
-        ni = ρ * Z * CNO_FRACS[i] / CNO_M[i]
-        zi = CNO_Z[i]
-        chi_i = CNO_CHI[i]
-        n_I     += ni
-        n_I_ion += ni
-        ne_I    += zi * ni
-        z53_sum += ni * zi^(5.0 / 3.0)
-        f_id    += kT * _fid_term(ni, CNO_M[i], T, 1.0)
-        e_ion   += ni * chi_i
-    end
-    zbar = pval(n_I_ion) > 0.0 ? ne_I / n_I_ion : S(7.5)
-    z53  = pval(n_I_ion) > 0.0 ? (z53_sum / n_I_ion)^0.6 : S(7.5)
-    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, zero(S))
+"""Composition descriptor for unified `FreeEnergyEOS` equilibrium (H, He, free neutrons, active metals)."""
+struct GasComp{T}
+    nH_tot::T
+    nHe_tot::T
+    n_n::T
+    has_H::Bool
+    has_He::Bool
+    has_metals::Bool
+    metals::Vector{Tuple{MetalAtomData,Float64,T}} # (atom_data, mass_g, n_tot_s)
 end
 
-"""
-    nuc_heavy_ions(ρ, T, Y_nuc, Z_vec, A_vec; fully_ionized=true, include_light=false) -> HeavyIons
-
-Build fully ionized `HeavyIons` from an arbitrary nuclear molar-abundance vector
-`Y_nuc` (`Y_i = X_i / A_i`) for all isotopes with `Z_i > 2` (or all isotopes if
-`include_light = true`).
-"""
-function nuc_heavy_ions(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64},
-                        A_vec::AbstractVector{Float64};
-                        fully_ionized::Bool = true, include_light::Bool = false)
-    S = promote_type(typeof(ρ), typeof(T), eltype(Y_nuc), Float64)
-    kT = K_BOLTZ * T
-    n_I = zero(S); n_I_ion = zero(S); ne_I = zero(S); z53_sum = zero(S)
-    f_id = zero(S); e_ion = zero(S)
-    any_active = false
-    @inbounds for i in eachindex(Y_nuc)
-        zi = Z_vec[i]
-        if !include_light && zi <= 2.0
-            continue
+function _comp_from_xyz(ρ, X::Float64, Y::Float64, Z::Float64)
+    S = promote_type(typeof(ρ), Float64)
+    nH_tot  = convert(S, ρ * X / M_H)
+    nHe_tot = convert(S, ρ * Y / M_HE)
+    metals  = Tuple{MetalAtomData,Float64,S}[]
+    if Z > 0.0
+        for i in 1:3
+            ni = convert(S, ρ * Z * CNO_FRACS[i] / CNO_M[i])
+            push!(metals, (CNO_DATA[i], CNO_M[i], ni))
         end
+    end
+    return GasComp{S}(nH_tot, nHe_tot, zero(S), X > 0.0, Y > 0.0, !isempty(metals), metals)
+end
+
+function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64})
+    S = promote_type(typeof(ρ), eltype(Y_nuc), Float64)
+    nH_tot  = zero(S)
+    nHe_tot = zero(S)
+    n_n     = zero(S)
+    metals  = Tuple{MetalAtomData,Float64,S}[]
+    @inbounds for i in eachindex(Y_nuc)
         yi = Y_nuc[i]
         pval(yi) <= 0.0 && continue
-        any_active = true
-        ni = ρ * N_AVOG * yi
-        mi = A_vec[i] * M_AMU
-        # Thomas-Fermi total atomic binding energy approximation: χ_Z ≈ 15.73 Z^{7/3} eV (for Z > 2)
-        chi_i = zi > 2.0 ? (15.73 * zi^(7.0 / 3.0) * EV_ERG) : zero(Float64)
-        n_I     += ni
-        n_I_ion += ni
-        ne_I    += zi * ni
-        z53_sum += ni * (zi > 0.0 ? zi^(5.0 / 3.0) : 0.0)
-        f_id    += kT * _fid_term(ni, mi, T, 1.0)
-        e_ion   += ni * chi_i
+        zi_f = Z_vec[i]
+        zi   = round(Int, zi_f)
+        ni   = ρ * N_AVOG * yi
+        pval(ni) <= 0.0 && continue
+        if zi == 0
+            n_n += ni
+        elseif zi == 1
+            nH_tot += ni
+        elseif zi == 2
+            nHe_tot += ni
+        else
+            md = get(METAL_BY_Z, zi, nothing)
+            md === nothing && error("FreeEnergyEOS: unsupported metal atomic number Z=$zi (supported: C,N,O,Ne,Mg,Si,S,Ar,Ca,Ti,Cr,Fe,Ni)")
+            push!(metals, (md, A_vec[i] * M_AMU, ni))
+        end
     end
-    !any_active && return empty_heavy_ions(S)
-    zbar = pval(n_I_ion) > 0.0 ? max(ne_I / n_I_ion, one(S)) : one(S)
-    z53  = pval(n_I_ion) > 0.0 && pval(z53_sum) > 0.0 ? (z53_sum / n_I_ion)^0.6 : one(S)
-    return HeavyIons{S}(true, n_I, n_I_ion, ne_I, zbar, z53, f_id, e_ion, zero(S))
+    return GasComp{S}(nH_tot, nHe_tot, n_n, pval(nH_tot) > 0.0, pval(nHe_tot) > 0.0, !isempty(metals), metals)
+end
+
+@inline function _lse2(a, b)
+    m = max(a, b)
+    pval(m) == -Inf && return m
+    return m + log(exp(a - m) + exp(b - m))
+end
+
+"""
+    eval_metal_stages(comp::GasComp, T, nc_eff, η_e, g_nI, g_q1, g_53) -> (hi::HeavyIons, ln_ne_I)
+
+Exact variational multi-stage NIST Saha–Boltzmann softmax over all ionization stages
+`k = 0 .. Z` of every active metal in `comp`. Strictly positive, overflow/underflow-free
+down to `T = 10 K`, and smooth in `ForwardDiff.Dual`.
+"""
+function eval_metal_stages(comp::GasComp{TC}, T, nc_eff, η_e, g_nI, g_q1, g_53) where {TC}
+    S = promote_type(TC, typeof(T), typeof(nc_eff), typeof(η_e), typeof(g_nI), typeof(g_q1), typeof(g_53), Float64)
+    !comp.has_metals && return empty_heavy_ions(S), convert(S, -1.0e6)
+
+    kT    = K_BOLTZ * T
+    invkT = one(S) / kT
+    n_I     = zero(S)
+    n_I_ion = zero(S)
+    ne_I    = zero(S)
+    S53_I   = zero(S)
+    v_ub_I  = zero(S)
+    f_id_I  = zero(S)
+    e_ion_I = zero(S)
+    ln_ne_I = convert(S, -1.0e6)
+    has_lne = false
+
+    @inbounds for (md, mass_g, n_s) in comp.metals
+        pval(n_s) <= 0.0 && continue
+        Z = md.Z
+        # First pass: log-weights w_k and w_max for cancellation-free softmax
+        w_max = convert(S, -Inf)
+        w_ion_max = convert(S, -Inf)
+        # Stack-small loop (Z ≤ 28); compute w_k directly twice to avoid heap allocation
+        for k in 0:Z
+            idx = k + 1
+            wk = md.ln_g[idx] - md.E_cum[idx] * invkT - nc_eff * md.v_stage[idx] - Float64(k) * η_e
+            if k >= 1
+                wk -= (g_nI + Float64(k) * g_q1 + md.k53[idx] * g_53)
+                wk_e = wk + md.ln_k[idx]
+                if pval(wk_e) > pval(w_ion_max)
+                    w_ion_max = wk_e
+                end
+            end
+            if pval(wk) > pval(w_max)
+                w_max = wk
+            end
+        end
+
+        # Second pass: exact softmax moments & log-space electron density
+        Z_part   = zero(S)
+        sum_ion  = zero(S)
+        sum_ne   = zero(S)
+        sum_53   = zero(S)
+        sum_vub  = zero(S)
+        sum_eion = zero(S)
+        sum_ent  = zero(S)
+        sum_lne  = zero(S)
+        for k in 0:Z
+            idx = k + 1
+            wk = md.ln_g[idx] - md.E_cum[idx] * invkT - nc_eff * md.v_stage[idx] - Float64(k) * η_e
+            if k >= 1
+                wk -= (g_nI + Float64(k) * g_q1 + md.k53[idx] * g_53)
+            end
+            dw = wk - w_max
+            ak = pval(dw) > -700.0 ? exp(dw) : zero(S)
+            Z_part += ak
+            if k >= 1
+                sum_ion  += ak
+                sum_ne   += Float64(k) * ak
+                sum_53   += md.k53[idx] * ak
+                sum_eion += md.E_cum[idx] * ak
+                dwe = (wk + md.ln_k[idx]) - w_ion_max
+                if pval(dwe) > -700.0
+                    sum_lne += exp(dwe)
+                end
+            end
+            if k < Z
+                sum_vub += md.v_stage[idx] * ak
+            end
+            if pval(ak) > 0.0
+                sum_ent += ak * (dw - md.ln_g[idx])
+            end
+        end
+        invZ = one(S) / Z_part
+        n_I     += n_s
+        n_I_ion += n_s * (sum_ion  * invZ)
+        ne_I    += n_s * (sum_ne   * invZ)
+        S53_I   += n_s * (sum_53   * invZ)
+        v_ub_I  += n_s * (sum_vub  * invZ)
+        e_ion_I += n_s * (sum_eion * invZ)
+        if pval(n_s) > 1.0e-100
+            f_id_I += kT * n_s * (log(n_s) + log(_lam3(mass_g, T)) - log(Z_part) - one(S) + sum_ent * invZ)
+        end
+        if pval(sum_lne) > 0.0 && pval(n_s) > 0.0
+            ln_ne_s = log(n_s) + (w_ion_max - w_max) + log(sum_lne) - log(Z_part)
+            ln_ne_I = has_lne ? _lse2(ln_ne_I, ln_ne_s) : ln_ne_s
+            has_lne = true
+        end
+    end
+
+    hi = HeavyIons{S}(pval(n_I) > 0.0, n_I, n_I_ion, ne_I, S53_I, v_ub_I, f_id_I, e_ion_I)
+    return hi, ln_ne_I
 end
 
 """Combined non-ideal Coulomb free energy density `f_Coul = (F_ee + F_ii + F_ie) / V` [erg cm⁻³]."""
@@ -294,10 +476,11 @@ function f_coulomb(ne, nHp, nHep, nHepp, hi::HeavyIons, T; n_extra1 = zero(ne))
         Γ2 = Γe * 2.0 * cbrt(4.0)
         f += nHepp * (f_ii_pc00(Γ2) + f_ie_pc00(Γe, rs, xr, 2.0))
     end
-    # Arbitrary heavy ions (Z > 2) via exact linear-mixing effective charge
-    if hi.active && pval(hi.n_I_ion) > 0.0
-        Γ_I = Γe * hi.z53_I * cbrt(hi.z53_I * hi.z53_I)
-        f += hi.n_I_ion * (f_ii_pc00(Γ_I) + f_ie_pc00(Γe, rs, xr, hi.zbar_I))
+    # Multi-stage heavy ions (Z > 2) via exact linear-mixing moments (n_I_ion, ne_I, S53_I)
+    if hi.active && pval(hi.n_I_ion) > 1.0e-100
+        zbar_I = hi.ne_I / hi.n_I_ion
+        Γ_I    = Γe * (hi.S53_I / hi.n_I_ion)
+        f += hi.n_I_ion * (f_ii_pc00(Γ_I) + f_ie_pc00(Γe, rs, xr, zbar_I))
     end
     return kT * f
 end
@@ -522,8 +705,8 @@ function f_nontrans_no_e(T, nH2, nH, nHp, nHe, nHep, nHepp;
     kT = K_BOLTZ * T
     n_extra1 = nH2p + nLip + nDp
     ne = nHp + nHep + 2.0 * nHepp + n_extra1 - nHm + hi.ne_I
-    nc = max(ne, zero(ne)) + nH + nH2 + nHe + nHep + nD + nHD
-    f_int = hi.e_ion_I +
+    nc = max(ne, zero(ne)) + nH + nH2 + nHe + nHep + nD + nHD + (hi.active ? hi.n_I : zero(ne))
+    f_int = hi.e_ion_I + (hi.active ? (kT * nc * hi.v_ub_I) : zero(kT)) +
         nH2  * (E0_H2  - kT * lnZ_H2(T, nc; par)) +
         nH   * (E0_H   - kT * lnZ_atom(HI_DATA, T, nc, par.α_ub_H^3)) +
         nHe  * (E0_HE  - kT * lnZ_atom(HEI_DATA, T, nc, par.α_ub_He^3)) +
@@ -543,11 +726,11 @@ end
 """
     f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; ...) -> f [erg cm⁻³]
 
-Total Helmholtz free energy density of primordial/metal gas.
+Total Helmholtz free energy density of primordial and multi-stage metal gas.
 """
 function f_total(T, nH2, nH, nHp, nHe, nHep, nHepp;
                  nHm = zero(nH), nH2p = zero(nH), nLi = zero(nH), nLip = zero(nH),
-                 nD = zero(nH), nDp = zero(nH), nHD = zero(nH),
+                 nD = zero(nH), nDp = zero(nH), nHD = zero(nH), n_n = zero(nH),
                  hi::HeavyIons = empty_heavy_ions(promote_type(typeof(T), typeof(nH), Float64)),
                  pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                  par::HSPar = DEFAULT_HSPAR)
@@ -565,7 +748,8 @@ function f_total(T, nH2, nH, nHp, nHe, nHep, nHepp;
         _fid_term(nLip,  6.941 * M_AMU,   T, 1.0) +
         _fid_term(nD,    M_D,             T, 1.0) +
         _fid_term(nDp,   M_D - M_E,       T, 3.0) +
-        _fid_term(nHD,   M_H + M_D,       T, 1.0)
+        _fid_term(nHD,   M_H + M_D,       T, 1.0) +
+        _fid_term(n_n,   M_P,             T, 2.0)
     ) + hi.f_id_I
     n_extra1 = nH2p + nLip + nDp
     ne = nHp + nHep + 2.0 * nHepp + n_extra1 - nHm + hi.ne_I
@@ -645,12 +829,106 @@ end
     return g, gp
 end
 
+function _coulomb_dmu_kT(ne, nHp, nHep, nHepp, hi::HeavyIons, T)
+    ET = promote_type(typeof(ne), typeof(nHp), typeof(nHep), typeof(nHepp), typeof(T), Float64)
+    z0 = zero(ET)
+    pval(ne) <= 1.0e-30 && return (z0, z0, z0, z0, z0, z0, z0)
+    kT = K_BOLTZ * convert(ET, T)
+    ne_s = _sdual_var(Val(1), convert(ET, ne), 1)
+    ae_s = cbrt((3.0 / (4.0 * π)) / ne_s)
+    rs_s = ae_s / A_BOHR
+    Γe_s = (E_CHARGE * E_CHARGE / kT) / ae_s
+    pF_s = H_BAR * cbrt((3.0 * π * π) * ne_s)
+    xr_s = pF_s / (M_E * C_LIGHT)
+    TF_s = (pF_s * pF_s) / (2.0 * M_E * K_BOLTZ)
+    t_s  = convert(ET, T) / TF_s
+
+    fee_s = ne_s * f_ee_ksdt(rs_s, t_s, Γe_s)
+    d_ne  = fee_s.d[1]
+
+    nZ1 = nHp + nHep
+    if pval(nZ1) >= 0.0
+        f1_s = f_ii_pc00(Γe_s) + f_ie_pc00(Γe_s, rs_s, xr_s, one(ET))
+        c_Z1 = f1_s.v
+        d_ne += nZ1 * f1_s.d[1]
+    else
+        c_Z1 = z0
+    end
+
+    if pval(nHepp) >= 0.0
+        Γ2_s = Γe_s * (2.0 * cbrt(4.0))
+        f2_s = f_ii_pc00(Γ2_s) + f_ie_pc00(Γe_s, rs_s, xr_s, convert(ET, 2.0))
+        c_Hepp = f2_s.v
+        d_ne += nHepp * f2_s.d[1]
+    else
+        c_Hepp = z0
+    end
+
+    c_nI = z0; c_neI = z0; c_S53 = z0
+    if hi.active && pval(hi.n_I_ion) > 1.0e-100
+        inv_nI = one(ET) / hi.n_I_ion
+        zbar_I = hi.ne_I * inv_nI
+        s53_b  = hi.S53_I * inv_nI
+        fI_ne  = f_ii_pc00(Γe_s * s53_b) + f_ie_pc00(Γe_s, rs_s, xr_s, zbar_I)
+        d_ne  += hi.n_I_ion * fI_ne.d[1]
+
+        ΓI_s  = _sdual_var(Val(1), Γe_s.v * s53_b, 1)
+        fii_I = f_ii_pc00(ΓI_s)
+        Z_s   = _sdual_var(Val(1), convert(ET, zbar_I), 1)
+        fie_I = f_ie_pc00(Γe_s.v, rs_s.v, xr_s.v, Z_s)
+        c_nI  = (fii_I.v + fie_I.v) - ΓI_s.v * fii_I.d[1] - zbar_I * fie_I.d[1]
+        c_neI = fie_I.d[1]
+        c_S53 = Γe_s.v * fii_I.d[1]
+    end
+    return (c_Z1, c_Z1, c_Hepp, d_ne, c_nI, c_neI, c_S53)
+end
+
+function _hs_dmu_kT(nH2, nH, nHe, nHp, nHep, nHepp, T; par::HSPar = DEFAULT_HSPAR)
+    ET = promote_type(typeof(nH2), typeof(nH), typeof(nHe), typeof(nHp), typeof(nHep), typeof(nHepp), typeof(T), Float64)
+    d2 = convert(ET, d_H2(T, par)); d1 = convert(ET, d_H(T, par)); dhe = convert(ET, d_He(T, par))
+    ξ0   = nH2 + nH + nHe
+    ξ1_0 = 0.5 * (nH2 * d2 + nH * d1 + nHe * dhe)
+    ξ2_0 = π * (nH2 * d2 * d2 + nH * d1 * d1 + nHe * dhe * dhe)
+    η0   = (π / 6.0) * (nH2 * d2^3 + nH * d1^3 + nHe * dhe^3)
+    η0_s   = _sdual_var(Val(1), convert(ET, η0), 1)
+    q_s    = η0_s / par.η_star
+    invf_s = 1.0 / sqrt(1.0 + q_s * q_s)
+    s_s    = cbrt(invf_s)
+    ξ1_s   = s_s * ξ1_0
+    ξ2_s   = (s_s * s_s) * ξ2_0
+    η_s    = invf_s * η0_s
+    h_s    = _bmcsl_h(η_s)
+    Φ_s    = -ξ0 * log1p(-η_s) + (ξ1_s * ξ2_s) / (1.0 - η_s) + (ξ2_s * ξ2_s * ξ2_s / (36.0 * π)) * h_s
+
+    omη      = one(ET) - η_s.v
+    dΦ_dξ0   = -log1p(-η_s.v)
+    dΦ_dξ1_0 = (s_s.v * ξ2_s.v) / omη
+    dΦ_dξ2_0 = (s_s.v * s_s.v) * (ξ1_s.v / omη + (ξ2_s.v * ξ2_s.v / (12.0 * π)) * h_s.v)
+    dΦ_dη0   = Φ_s.d[1]
+
+    v2 = (π / 6.0) * (par.dc_H2 * A_BOHR)^3
+    v1 = (π / 6.0) * (par.dc_H  * A_BOHR)^3
+    vh = (π / 6.0) * (par.dc_He * A_BOHR)^3
+    ηc = nH2 * v2 + nH * v1 + nHe * vh + nHp * (0.5 * v2) + (nHep + nHepp) * vh
+    eps_kT   = (par.ε_rep_eV * EV_ERG) / (K_BOLTZ * convert(ET, T))
+    drep_dξ0 = eps_kT * ηc * ηc
+    drep_dηc = 2.0 * eps_kT * ξ0 * ηc
+
+    h_H2   = dΦ_dξ0 + (0.5 * d2)  * dΦ_dξ1_0 + (π * d2  * d2)  * dΦ_dξ2_0 + ((π / 6.0) * d2^3)  * dΦ_dη0 + drep_dξ0 + v2 * drep_dηc
+    h_H    = dΦ_dξ0 + (0.5 * d1)  * dΦ_dξ1_0 + (π * d1  * d1)  * dΦ_dξ2_0 + ((π / 6.0) * d1^3)  * dΦ_dη0 + drep_dξ0 + v1 * drep_dηc
+    h_He   = dΦ_dξ0 + (0.5 * dhe) * dΦ_dξ1_0 + (π * dhe * dhe) * dΦ_dξ2_0 + ((π / 6.0) * dhe^3) * dΦ_dη0 + drep_dξ0 + vh * drep_dηc
+    h_Hp   = (0.5 * v2) * drep_dηc
+    h_Hep  = vh * drep_dηc
+    h_Hepp = vh * drep_dηc
+    return (h_H2, h_H, h_Hp, h_He, h_Hep, h_Hepp)
+end
+
 """
     delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; ...) -> NTuple{7}
 
 Dimensionless non-ideal chemical potential shifts `(Δμ_H2, Δμ_H, Δμ_Hp, Δμ_He, Δμ_Hep, Δμ_Hepp, Δμ_e) / (k_B T)`.
-Uses exact analytical unbounding & Fermi–Dirac electron derivatives plus single-pass non-`Real`
-`SDual{7,T}` for Coulomb and hard-sphere terms — ZERO nested ForwardDiff tags!
+Uses exact analytical unbounding, Fermi–Dirac, Coulomb, and BMCSL hard-sphere derivatives
+(`SDual{1}` scalar chain rule — ZERO nested ForwardDiff tags!).
 """
 function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
                        hi::HeavyIons = empty_heavy_ions(promote_type(typeof(T), typeof(nH), Float64)),
@@ -686,168 +964,290 @@ function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
         d7 += μe * ikT - log(ne_pos / nQe)
     end
 
-    # 3. Single-pass non-Real SDual{7,ET} for Coulomb + BMCSL hard-sphere excess free energy
-    need_c = coulomb && pval(ne) > 1e-30
-    need_h = hs
-    if need_c || need_h
-        s1 = _sdual_var(Val(7), convert(ET, nH2),   1)
-        s2 = _sdual_var(Val(7), convert(ET, nH),    2)
-        s3 = _sdual_var(Val(7), convert(ET, nHp),   3)
-        s4 = _sdual_var(Val(7), convert(ET, nHe),   4)
-        s5 = _sdual_var(Val(7), convert(ET, nHep),  5)
-        s6 = _sdual_var(Val(7), convert(ET, nHepp), 6)
-        s7 = _sdual_var(Val(7), convert(ET, ne),    7)
-        t_s = _sdual_const(Val(7), convert(ET, T))
-        hi_s = _sdual_heavy_ions(Val(7), hi, ET)
-        fc = need_c ? f_coulomb(s7, s3, s5, s6, hi_s, t_s) : zero(SDual{7,ET})
-        fh = need_h ? f_hs_bmcsl(s1, s2, s4, s3, s5, s6, t_s; par) : zero(SDual{7,ET})
-        fs = fc + fh
-        d1 += fs.d[1] * ikT
-        d2 += fs.d[2] * ikT
-        d3 += fs.d[3] * ikT
-        d4 += fs.d[4] * ikT
-        d5 += fs.d[5] * ikT
-        d6 += fs.d[6] * ikT
-        d7 += fs.d[7] * ikT
+    # 3. Exact analytical SDual{1} Coulomb + BMCSL hard-sphere chemical potential shifts
+    if coulomb && pval(ne) > 1e-30
+        cHp, cHep, cHepp, cne, _, _, _ = _coulomb_dmu_kT(ne, nHp, nHep, nHepp, hi, T)
+        d3 += cHp; d5 += cHep; d6 += cHepp; d7 += cne
+    end
+    if hs
+        h1, h2, h3, h4, h5, h6 = _hs_dmu_kT(nH2, nH, nHe, nHp, nHep, nHepp, T; par)
+        d1 += h1; d2 += h2; d3 += h3; d4 += h4; d5 += h5; d6 += h6
     end
     return (d1, d2, d3, d4, d5, d6, d7)
 end
 
 # ==============================================================================
-# 7. Exact Equilibrium Solver: R(z) = Δμ/(k_B T) = 0 + IFT Derivatives
+# 7. Exact Equilibrium Solver: R(w) = Δμ/(k_B T) = 0 + Exact IFT Derivatives
 # ==============================================================================
-@inline function _lse2(a, b)
-    m = max(a, b)
-    pval(m) == -Inf && return m
-    return m + log(exp(a - m) + exp(b - m))
-end
-
-function _unpack_z_full(z, nH_tot, nHe_tot, neZ)
-    T0 = typeof(z[1] + nH_tot + nHe_tot + neZ)
-    mH_ = max(zero(z[1]), z[1], z[2])
-    a0 = exp(-mH_); a2 = exp(z[1] - mH_); ap = exp(z[2] - mH_)
-    sH = a0 + a2 + ap
-    nH  = nH_tot * (a0 / sH)
-    nH2 = 0.5 * nH_tot * (a2 / sH)
-    nHp = nH_tot * (ap / sH)
-    ln_nH  = pval(nH_tot) > 0.0 ? log(nH_tot) - mH_ - log(sH) : convert(T0, -1e6)
-    ln_nHp = ln_nH + z[2]
-
-    z34  = z[3] + z[4]
-    mHe_ = max(zero(z[3]), z[3], z34)
-    b0 = exp(-mHe_); b1 = exp(z[3] - mHe_); b2 = exp(z34 - mHe_)
-    sHe = b0 + b1 + b2
-    nHe   = nHe_tot * (b0 / sHe)
-    nHep  = nHe_tot * (b1 / sHe)
-    nHepp = nHe_tot * (b2 / sHe)
-    ln_nHe   = pval(nHe_tot) > 0.0 ? log(nHe_tot) - mHe_ - log(sHe) : convert(T0, -1e6)
-    ln_nHep  = ln_nHe + z[3]
-    ln_nHepp = ln_nHe + z34
-
-    ln_ne = convert(T0, -1e6)
-    if pval(nH_tot) > 0.0
-        ln_ne = ln_nHp
+function _unpack_z_full(z, nH_tot, nHe_tot, ln_ne_I, has_H::Bool, has_He::Bool, has_metals::Bool)
+    T0 = promote_type(eltype(z), typeof(nH_tot), typeof(nHe_tot), typeof(ln_ne_I), Float64)
+    z0 = zero(T0)
+    if has_H
+        mH_ = max(zero(z[1]), z[1], z[2])
+        a0 = exp(-mH_); a2 = exp(z[1] - mH_); ap = exp(z[2] - mH_)
+        sH = a0 + a2 + ap
+        nH  = nH_tot * (a0 / sH)
+        nH2 = 0.5 * nH_tot * (a2 / sH)
+        nHp = nH_tot * (ap / sH)
+        ln_nH  = log(nH_tot) - mH_ - log(sH)
+        ln_nHp = ln_nH + z[2]
+    else
+        nH = z0; nH2 = z0; nHp = z0
+        ln_nH = convert(T0, -1.0e6); ln_nHp = convert(T0, -1.0e6)
     end
-    if pval(nHe_tot) > 0.0
+
+    if has_He
+        z34  = z[3] + z[4]
+        mHe_ = max(zero(z[3]), z[3], z34)
+        b0 = exp(-mHe_); b1 = exp(z[3] - mHe_); b2 = exp(z34 - mHe_)
+        sHe = b0 + b1 + b2
+        nHe   = nHe_tot * (b0 / sHe)
+        nHep  = nHe_tot * (b1 / sHe)
+        nHepp = nHe_tot * (b2 / sHe)
+        ln_nHe   = log(nHe_tot) - mHe_ - log(sHe)
+        ln_nHep  = ln_nHe + z[3]
+        ln_nHepp = ln_nHe + z34
+    else
+        nHe = z0; nHep = z0; nHepp = z0
+        ln_nHe = convert(T0, -1.0e6); ln_nHep = convert(T0, -1.0e6); ln_nHepp = convert(T0, -1.0e6)
+    end
+
+    ln_ne = convert(T0, -1.0e6)
+    has_e = false
+    if has_H
+        ln_ne = ln_nHp; has_e = true
+    end
+    if has_He
         ln_he_e = _lse2(ln_nHep, ln_nHepp + log(2.0))
-        ln_ne = pval(nH_tot) > 0.0 ? _lse2(ln_ne, ln_he_e) : ln_he_e
+        ln_ne = has_e ? _lse2(ln_ne, ln_he_e) : ln_he_e
+        has_e = true
     end
-    if pval(neZ) > 0.0
-        ln_ne = _lse2(ln_ne, log(neZ))
+    if has_metals && pval(ln_ne_I) > -9.0e5
+        ln_ne = has_e ? _lse2(ln_ne, ln_ne_I) : ln_ne_I
     end
     return nH2, nH, nHp, nHe, nHep, nHepp, ln_nH, ln_ne
 end
 
-function _chem_resid(z, ρ, T, X::Float64, Y::Float64, Z::Float64;
-                     pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                     par::HSPar = DEFAULT_HSPAR)
-    nH_tot  = ρ * X / M_H
-    nHe_tot = ρ * Y / M_HE
-    hi = cno_heavy_ions(ρ, T, Z)
-    nH2, nH, nHp, nHe, nHep, nHepp, ln_nH, ln_ne = _unpack_z_full(z, nH_tot, nHe_tot, hi.ne_I)
+@inline function _atom_lnZ_gp(data::Vector{Tuple{Float64,Float64,Float64}}, T, nc, α3::Float64 = 1.0)
     kT = K_BOLTZ * T
-    nvec = [nH2, nH, nHp, nHe, nHep, nHepp]
-    g_nt = ForwardDiff.gradient(v -> f_nontrans_no_e(T, v[1], v[2], v[3], v[4], v[5], v[6];
-                                                     hi, coulomb, hs, par), nvec)
-    if pval(ln_ne) > -400.0 || pval(T) > 5e7
-        ne_use = pval(ln_ne) > -700.0 ? exp(ln_ne) : zero(ln_ne)
+    v1 = data[1][3]
+    z_ub = zero(T + nc)
+    dv   = zero(T + nc)
+    @inbounds for i in eachindex(data)
+        Ei, gi, vi = data[i]
+        arg = -Ei / kT - nc * α3 * (vi - v1)
+        if pval(arg) > -700.0
+            t = gi * exp(arg)
+            z_ub += t
+            dv   += t * (vi - v1)
+        end
+    end
+    lnZ = -nc * α3 * v1 + log(z_ub)
+    gp  = α3 * (v1 + dv / z_ub)
+    return lnZ, gp
+end
+
+"""
+Exact single-pass chemical-equilibrium residual `R(w) = 0` for `f_total` using exact
+analytical `SDual{1}` scalar chain rule (ZERO nested ForwardDiff!).
+- When `!comp.has_metals`: `w` has length 4 (`[z1, z2, z3, z4]`).
+- When `comp.has_metals`: `w` has length 9 (`[z1, z2, z3, z4, η_e, g_nI, g_q1, g_53, ln_nc_eff]`),
+  solving exact multi-stage NIST ionization for every active heavy element in `comp`.
+"""
+function _chem_resid_comp(w, T, comp::GasComp{TC};
+                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                          par::HSPar = DEFAULT_HSPAR) where {TC}
+    ET = promote_type(eltype(w), typeof(T), TC, Float64)
+    kT = K_BOLTZ * convert(ET, T)
+    ikT = one(ET) / kT
+    hm = comp.has_metals
+
+    if hm
+        nc_eff = exp(w[9])
+        hi, ln_ne_I = eval_metal_stages(comp, T, nc_eff, w[5], w[6], w[7], w[8])
+    else
+        hi = empty_heavy_ions(ET)
+        ln_ne_I = convert(ET, -1.0e6)
+    end
+
+    nH2, nH, nHp, nHe, nHep, nHepp, ln_nH, ln_ne =
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, ln_ne_I, comp.has_H, comp.has_He, hm)
+
+    ne = nHp + nHep + 2.0 * nHepp + hi.ne_I
+    ne_pos = pval(ne) > 0.0 ? ne : zero(ET)
+    nc = ne_pos + nH + nH2 + nHe + nHep + (hm ? hi.n_I : zero(ET))
+
+    # 1. Exact analytical internal + Potekhin unbounding derivatives
+    lnZ_H2_v = lnZ_H2(T, nc; par)
+    gp_H2    = convert(ET, par.α_ub_H2^3 * V_H2_UNIT)
+    lnZ_H_v,   gp_H   = _atom_lnZ_gp(HI_DATA,   T, nc, par.α_ub_H^3)
+    lnZ_He_v,  gp_He  = _atom_lnZ_gp(HEI_DATA,  T, nc, par.α_ub_He^3)
+    lnZ_Hep_v, gp_Hep = _atom_lnZ_gp(HEII_DATA, T, nc, par.α_ub_He^3)
+    S_nc = nH2 * gp_H2 + nH * gp_H + nHe * gp_He + nHep * gp_Hep + (hm ? hi.v_ub_I : zero(ET))
+
+    # 2. Exact analytical SDual{1} derivatives of f_coulomb + f_hs_bmcsl (ZERO SDual{10} bloat!)
+    c1 = zero(ET); c2 = zero(ET); c3 = zero(ET); c4 = zero(ET); c5 = zero(ET)
+    c6 = zero(ET); c7 = zero(ET); c8 = zero(ET); c9 = zero(ET); c10 = zero(ET)
+    if coulomb && pval(ne_pos) > 1.0e-30
+        cHp, cHep, cHepp, cne, cnI, cneI, cS53 = _coulomb_dmu_kT(ne_pos, nHp, nHep, nHepp, hi, T)
+        c3 += cHp; c5 += cHep; c6 += cHepp; c7 += cne; c8 += cnI; c9 += cneI; c10 += cS53
+    end
+    if hs && (comp.has_H || comp.has_He)
+        h1, h2, h3, h4, h5, h6 = _hs_dmu_kT(nH2, nH, nHe, nHp, nHep, nHepp, T; par)
+        c1 += h1; c2 += h2; c3 += h3; c4 += h4; c5 += h5; c6 += h6
+    end
+
+    # 3. Exact Fermi–Dirac / relativistic e± electron chemical potential (log-safe at low T)
+    if pval(ln_ne) > -400.0 || (pairs && pval(T) > 5.0e7)
+        ne_use = pval(ln_ne) > -700.0 ? exp(ln_ne) : zero(ET)
         _, μe, _, _ = electron_f(ne_use, T; pairs)
-        μe_kT = μe / kT
+        μe_kT = μe * ikT
     else
         μe_kT = ln_ne - log(2.0 / _lam3(M_E, T))
     end
+
+    # 4. Assemble H/He Saha-Boltzmann residuals (exact stationary conditions of f_total!)
     lH = _lam3(M_H, T); lH2 = _lam3(2.0 * M_H, T); lp = _lam3(M_P, T)
     lHe = _lam3(M_HE, T); lHep = _lam3(M_HE - M_E, T); lHepp = _lam3(M_HE - 2.0 * M_E, T)
-    r1 = X > 0.0 ? ((z[1] - log(2.0) - ln_nH) + log(lH2 / (lH * lH)) + (g_nt[1] - 2.0 * g_nt[2]) / kT) : z[1]
-    r2 = X > 0.0 ? (z[2] - log(2.0) + log(lp / lH) + μe_kT + (g_nt[3] - g_nt[2]) / kT) : z[2]
-    r3 = Y > 0.0 ? (z[3] + log(lHep / lHe) + μe_kT + (g_nt[5] - g_nt[4]) / kT) : z[3]
-    r4 = Y > 0.0 ? (z[4] + log(lHepp / lHep) + μe_kT + (g_nt[6] - g_nt[5]) / kT) : z[4]
-    return [r1, r2, r3, r4]
+
+    g_H2_m_2H  = (E0_H2 - 2.0 * E0_H) * ikT - (lnZ_H2_v - 2.0 * lnZ_H_v) - S_nc + (c1 - 2.0 * c2)
+    g_Hp_m_H   = (E0_HP - E0_H) * ikT + lnZ_H_v + (c3 - c2) + c7
+    g_Hep_m_He = (E0_HEP - E0_HE) * ikT - (lnZ_Hep_v - lnZ_He_v) + S_nc + (c5 - c4) + c7
+    g_Hepp_m_1 = (E0_HEPP - E0_HEP) * ikT + lnZ_Hep_v + (c6 - c5) + c7
+
+    r1 = comp.has_H  ? ((w[1] - log(2.0) - ln_nH) + log(lH2 / (lH * lH)) + g_H2_m_2H) : w[1]
+    r2 = comp.has_H  ? (w[2] - log(2.0) + log(lp / lH) + μe_kT + g_Hp_m_H)            : w[2]
+    r3 = comp.has_He ? (w[3] + log(lHep / lHe) + μe_kT + g_Hep_m_He)                  : w[3]
+    r4 = comp.has_He ? (w[4] + log(lHepp / lHep) + μe_kT + g_Hepp_m_1)                : w[4]
+
+    if !hm
+        return ET[r1, r2, r3, r4]
+    end
+    # 5. Assemble exact multi-stage metal excess-field consistency residuals
+    μe_tot_kT = μe_kT + c7 + S_nc
+    r5 = w[5] - μe_tot_kT
+    r6 = w[6] - c8
+    r7 = w[7] - c9
+    r8 = w[8] - c10
+    r9 = w[9] - log(nc)
+    return ET[r1, r2, r3, r4, r5, r6, r7, r8, r9]
 end
 
-function _init_z(ρ::Float64, T::Float64, X::Float64, Y::Float64, Z::Float64; par::HSPar = DEFAULT_HSPAR)
-    nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE
+function _init_w(T::Float64, comp::GasComp{Float64}; pairs::Bool = true, coulomb::Bool = true,
+                 hs::Bool = true, par::HSPar = DEFAULT_HSPAR)
+    nH_tot  = comp.nH_tot
+    nHe_tot = comp.nHe_tot
     kT = K_BOLTZ * T
     lH = _lam3(M_H, T); lH2 = _lam3(2.0 * M_H, T); le = _lam3(M_E, T)
+    nQe = 2.0 / le
     lnZH  = lnZ_atom(HI_DATA, T, 0.0, 1.0); lnZH2 = lnZ_H2(T, 0.0; par)
     lnZHe = lnZ_atom(HEI_DATA, T, 0.0, 1.0); lnZHep = lnZ_atom(HEII_DATA, T, 0.0, 1.0)
     lnKH2 = log(lH2 / (lH * lH)) + 2.0 * lnZH - lnZH2 - D0_H2_ERG / kT
     lnSH  = log(4.0 / le) - lnZH - CHI_H_ERG / kT
     lnS1  = log(2.0 / le) + lnZHep - lnZHe - CHI_HE1_ERG / kT
     lnS2  = log(2.0 / le) - lnZHep - CHI_HE2_ERG / kT
-    hi = cno_heavy_ions(ρ, T, Z)
-    neZ = hi.ne_I
-    nemax = max(nH_tot + 2.0 * nHe_tot + neZ, 1e-30)
-    lo = log(nemax) - 1000.0; hi_b = log(nemax) + 2.0
-    function q_diff(lne)
-        ne = exp(clamp(lne, -700.0, 700.0))
-        r_p = exp(clamp(lnSH - lne, -300.0, 300.0))
-        b = 1.0 + r_p
-        invK = exp(clamp(-lnKH2, -300.0, 300.0))
-        nH_ = nH_tot > 0.0 ? (2.0 * nH_tot / (b + sqrt(b * b + 8.0 * invK * nH_tot))) : 0.0
-        nHp_ = nH_ * r_p
-        r1 = exp(clamp(lnS1 - lne, -300.0, 300.0))
-        r2 = exp(clamp(lnS2 - lne, -300.0, 300.0))
-        f0 = 1.0 / (1.0 + r1 * (1.0 + r2))
-        nHep_ = nHe_tot * f0 * r1; nHepp_ = nHep_ * r2
-        return (nHp_ + nHep_ + 2.0 * nHepp_ + neZ) - ne
+
+    ne_metal_max = comp.has_metals ? sum(md.Z * n_s for (md, _, n_s) in comp.metals; init = 0.0) : 0.0
+    nemax = max(nH_tot + 2.0 * nHe_tot + ne_metal_max, 1.0e-30)
+
+    # 1D monotone log-space bisection for ideal+FD electron density (works from 10 K to 10¹⁰ K!)
+    lo = log(nemax) - 1000.0
+    hi_b = log(nemax) + 2.0
+    function lne_diff(lne::Float64)
+        μe_id = if lne > -400.0 || (pairs && T > 5.0e7)
+            ne_v = lne > -700.0 ? exp(lne) : 0.0
+            electron_f(ne_v, T; pairs)[2] / kT
+        else
+            lne - log(nQe)
+        end
+        # Effective ideal log-electron density shifted by degeneracy: lne_eff = μe_id + log(nQe)
+        lne_eff = μe_id + log(nQe)
+        ln_ne_rhs = -1.0e6
+        has_r = false
+        if comp.has_H
+            r_p = exp(clamp(lnSH - lne_eff, -300.0, 300.0))
+            b   = 1.0 + r_p
+            invK = exp(clamp(-lnKH2, -300.0, 300.0))
+            nH_  = 2.0 * nH_tot / (b + sqrt(b * b + 8.0 * invK * nH_tot))
+            ln_nHp_ = log(max(nH_, 1.0e-300)) + (lnSH - lne_eff)
+            ln_ne_rhs = ln_nHp_; has_r = true
+        end
+        if comp.has_He
+            r1 = exp(clamp(lnS1 - lne_eff, -300.0, 300.0))
+            r2 = exp(clamp(lnS2 - lne_eff, -300.0, 300.0))
+            f0 = 1.0 / (1.0 + r1 * (1.0 + r2))
+            ln_nHe0 = log(nHe_tot) + log(max(f0, 1.0e-300))
+            ln_he = _lse2(ln_nHe0 + (lnS1 - lne_eff), ln_nHe0 + (lnS1 + lnS2 - 2.0 * lne_eff) + log(2.0))
+            ln_ne_rhs = has_r ? _lse2(ln_ne_rhs, ln_he) : ln_he
+            has_r = true
+        end
+        if comp.has_metals
+            _, ln_ne_I = eval_metal_stages(comp, T, 0.0, μe_id, 0.0, 0.0, 0.0)
+            if ln_ne_I > -9.0e5
+                ln_ne_rhs = has_r ? _lse2(ln_ne_rhs, ln_ne_I) : ln_ne_I
+            end
+        end
+        return ln_ne_rhs - lne
     end
-    if q_diff(lo) <= 0.0
+    if lne_diff(lo) <= 0.0
         lne = lo
+    elseif lne_diff(hi_b) >= 0.0
+        lne = hi_b
     else
-        for _ in 1:100
+        for _ in 1:80
             m = 0.5 * (lo + hi_b)
-            q_diff(m) > 0.0 ? (lo = m) : (hi_b = m)
-            hi_b - lo < 1e-11 && break
+            lne_diff(m) > 0.0 ? (lo = m) : (hi_b = m)
+            hi_b - lo < 1.0e-11 && break
         end
         lne = 0.5 * (lo + hi_b)
     end
-    r_p  = exp(clamp(lnSH - lne, -300.0, 300.0))
+    μe_0 = if lne > -400.0 || (pairs && T > 5.0e7)
+        ne_v = lne > -700.0 ? exp(lne) : 0.0
+        electron_f(ne_v, T; pairs)[2] / kT
+    else
+        lne - log(nQe)
+    end
+    lne_eff = μe_0 + log(nQe)
+    r_p  = exp(clamp(lnSH - lne_eff, -300.0, 300.0))
     b    = 1.0 + r_p
     invK = exp(clamp(-lnKH2, -300.0, 300.0))
-    nH_  = nH_tot > 0.0 ? (2.0 * nH_tot / (b + sqrt(b * b + 8.0 * invK * nH_tot))) : 1e-30
-    z1 = X > 0.0 ? (log(2.0) - lnKH2 + log(max(nH_, 1e-300))) : 0.0
-    z2 = X > 0.0 ? (lnSH - lne) : 0.0
-    z3 = Y > 0.0 ? (lnS1 - lne) : 0.0
-    z4 = Y > 0.0 ? (lnS2 - lne) : 0.0
-    return [z1, z2, z3, z4]
+    nH_  = comp.has_H ? (2.0 * nH_tot / (b + sqrt(b * b + 8.0 * invK * nH_tot))) : 1.0e-30
+    z1 = comp.has_H  ? (log(2.0) - lnKH2 + log(max(nH_, 1.0e-300))) : 0.0
+    z2 = comp.has_H  ? (lnSH - lne_eff) : 0.0
+    z3 = comp.has_He ? (lnS1 - lne_eff) : 0.0
+    z4 = comp.has_He ? (lnS2 - lne_eff) : 0.0
+    if !comp.has_metals
+        return Float64[z1, z2, z3, z4]
+    end
+    # One explicit excess-field evaluation at ideal state for immediate quadratic convergence
+    n_tot_est = max(nH_tot + nHe_tot + sum(n_s for (_, _, n_s) in comp.metals; init = 0.0) +
+                    (lne > -700.0 ? exp(lne) : 0.0), 1.0e-300)
+    w0 = Float64[z1, z2, z3, z4, μe_0, 0.0, 0.0, 0.0, log(n_tot_est)]
+    R0 = _chem_resid_comp(w0, T, comp; pairs, coulomb, hs, par)
+    # Apply 1-step relaxation of the excess fields (g_nI, g_q1, g_53, ln_nc) so even dense cores start near root!
+    w0[6] -= R0[6]
+    w0[7] -= R0[7]
+    w0[8] -= R0[8]
+    w0[9] -= R0[9]
+    w0[5] -= 0.5 * R0[5]
+    return w0
 end
 
-function _solve_newton(z_start::Vector{Float64}, ρ::Float64, T::Float64, X::Float64, Y::Float64, Z::Float64;
-                       pairs::Bool = true, coulomb::Bool = true, hs::Bool = true, par::HSPar = DEFAULT_HSPAR)
-    nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE
-    hi = cno_heavy_ions(ρ, T, Z)
-    rf(zv) = _chem_resid(zv, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
-    z = copy(z_start)
+function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, comp::GasComp{Float64};
+                             pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                             par::HSPar = DEFAULT_HSPAR) where {N}
+    rf(wv) = _chem_resid_comp(wv, T, comp; pairs, coulomb, hs, par)
+    w = copy(w_start)
     ok = false
     rnorm = Inf
-    res = ForwardDiff.DiffResults.JacobianResult(z)
+    res = ForwardDiff.DiffResults.JacobianResult(w)
+    cfg_j = ForwardDiff.JacobianConfig(rf, w, ForwardDiff.Chunk{N}())
     for _ in 1:100
-        ForwardDiff.jacobian!(res, rf, z)
+        ForwardDiff.jacobian!(res, rf, w, cfg_j)
         R = ForwardDiff.DiffResults.value(res)
         J = ForwardDiff.DiffResults.jacobian(res)
         rnorm = maximum(abs, R)
-        tol = 1e-10 * max(1.0, maximum(abs, z))
+        tol = 1.0e-10 * max(1.0, maximum(abs, w))
         if rnorm < tol
             ok = true; break
         end
@@ -855,97 +1255,115 @@ function _solve_newton(z_start::Vector{Float64}, ρ::Float64, T::Float64, X::Flo
         δ = try
             -(J \ R)
         catch
-            fill(NaN, 4)
+            fill(NaN, N)
         end
         gϕ = J' * R
         if !all(isfinite, δ) || dot(gϕ, δ) >= 0.0
             A = J' * J
-            λ = max(1e-6 * tr(A), 1e-10)
+            λ = max(1.0e-6 * tr(A), 1.0e-10)
             δ = -((A + λ * I) \ gϕ)
         end
-        # Direction-preserving step cap (never componentwise, which destroys J δ = -R!)
         mδ = maximum(abs, δ)
-        cap = maximum(abs, z) > 40.0 ? 1.0e6 : max(20.0, 2.0 * maximum(abs, z))
+        cap = maximum(abs, w) > 40.0 ? 1.0e6 : max(20.0, 2.0 * maximum(abs, w))
         mδ > cap && (δ .*= cap / mδ)
         α = 1.0
         slope = dot(gϕ, δ)
         moved = false
         for _ in 1:30
-            zt = z .+ α .* δ
-            Rt = rf(zt)
+            wt = w .+ α .* δ
+            Rt = rf(wt)
             if all(isfinite, Rt)
                 ϕt = 0.5 * sum(abs2, Rt)
-                if ϕt < ϕ + 1e-4 * α * slope || ϕt < (1.0 - 1e-8) * ϕ
-                    z = zt; moved = true; break
+                if ϕt < ϕ + 1.0e-4 * α * slope || ϕt < (1.0 - 1.0e-8) * ϕ
+                    w = wt; moved = true; break
                 end
             end
             α *= 0.5
         end
         if !moved
             A = J' * J
-            for λ in (1e-3, 1e-1, 10.0)
+            for λ in (1.0e-3, 1.0e-1, 10.0)
                 δ2 = -((A + λ * max(tr(A), 1.0) * I) \ gϕ)
                 m2 = maximum(abs, δ2); m2 > 4.0 && (δ2 .*= 4.0 / m2)
-                zt = z .+ δ2
-                Rt = rf(zt)
+                wt = w .+ δ2
+                Rt = rf(wt)
                 if all(isfinite, Rt) && 0.5 * sum(abs2, Rt) < ϕ
-                    z = zt; moved = true; break
+                    w = wt; moved = true; break
                 end
             end
             !moved && break
         end
     end
-    nH2, nH, nHp, nHe, nHep, nHepp, _, _ = _unpack_z_full(z, nH_tot, nHe_tot, hi.ne_I)
-    fval = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, pairs, coulomb, hs, par)
-    return z, ok, rnorm, fval
+    hi = comp.has_metals ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
+    nH2, nH, nHp, nHe, nHep, nHepp, _, _ =
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, comp.has_metals)
+    fval = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; n_n = comp.n_n, hi, pairs, coulomb, hs, par)
+    return w, ok, rnorm, fval
 end
 
-"""Solve exact chemical equilibrium `R(z) = Δμ/(k_B T) = 0` for `f_total` at `(ρ, T)`."""
-function equilibrate(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
-                     pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                     z0 = nothing, par::HSPar = DEFAULT_HSPAR)
-    z_init = z0 === nothing ? _init_z(ρ, T, X, Y, Z; par) : copy(z0)
-    z, ok, rnorm, fval = _solve_newton(z_init, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
-    if (z0 === nothing && ρ > 0.2) || !ok
-        for z_seed in (
-            [X > 0.0 ? -1.0 : 0.0,  X > 0.0 ? 0.5 : 0.0,  Y > 0.0 ? -5.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
-            [X > 0.0 ? -15.0 : 0.0, X > 0.0 ? 8.0 : 0.0,  Y > 0.0 ? 4.0 : 0.0,   Y > 0.0 ? 2.0 : 0.0],
-            [X > 0.0 ? -35.0 : 0.0, X > 0.0 ? 30.0 : 0.0, Y > 0.0 ? 30.0 : 0.0,  Y > 0.0 ? 30.0 : 0.0],
-            [X > 0.0 ? 10.0 : 0.0,  X > 0.0 ? 10.0 : 0.0, Y > 0.0 ? 10.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
-            [X > 0.0 ? -5.0 : 0.0,  X > 0.0 ? -2.0 : 0.0, Y > 0.0 ? -5.0 : 0.0,  Y > 0.0 ? -10.0 : 0.0],
+function _solve_newton_comp(w_start::Vector{Float64}, T::Float64, comp::GasComp{Float64};
+                            pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                            par::HSPar = DEFAULT_HSPAR)
+    return length(w_start) == 4 ?
+        _solve_newton_chunk(Val(4), w_start, T, comp; pairs, coulomb, hs, par) :
+        _solve_newton_chunk(Val(9), w_start, T, comp; pairs, coulomb, hs, par)
+end
+
+"""Solve exact chemical equilibrium `R(w) = 0` for `f_total` at `(ρ, T)` for any `GasComp`."""
+function equilibrate_comp(ρ::Float64, T::Float64, comp::GasComp{Float64};
+                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                          z0 = nothing, par::HSPar = DEFAULT_HSPAR)
+    w_init = if z0 !== nothing && length(z0) == (comp.has_metals ? 9 : 4)
+        copy(z0)
+    else
+        _init_w(T, comp; pairs, coulomb, hs, par)
+    end
+    w, ok, rnorm, fval = _solve_newton_comp(w_init, T, comp; pairs, coulomb, hs, par)
+    if (z0 === nothing && ρ > 0.2 && T < 2.0e5) || !ok
+        # Multi-start seeds covering the dense cold Mott pressure-ionization transition (ρ > 0.2, T < 2e5 K)
+        m_tail = comp.has_metals ? w_init[5:9] : Float64[]
+        seeds = (
+            vcat(Float64[comp.has_H ? -1.0 : 0.0,  comp.has_H ? 0.5 : 0.0,  comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
+            vcat(Float64[comp.has_H ? -15.0 : 0.0, comp.has_H ? 8.0 : 0.0,  comp.has_He ? 4.0 : 0.0,   comp.has_He ? 2.0 : 0.0],   m_tail),
+            vcat(Float64[comp.has_H ? -35.0 : 0.0, comp.has_H ? 30.0 : 0.0, comp.has_He ? 30.0 : 0.0,  comp.has_He ? 30.0 : 0.0],  m_tail),
+            vcat(Float64[comp.has_H ? 10.0 : 0.0,  comp.has_H ? 10.0 : 0.0, comp.has_He ? 10.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
+            vcat(Float64[comp.has_H ? -5.0 : 0.0,  comp.has_H ? -2.0 : 0.0, comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
         )
-            zi, oki, ri, fi = _solve_newton(z_seed, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
+        for ws in seeds
+            wi, oki, ri, fi = _solve_newton_comp(ws, T, comp; pairs, coulomb, hs, par)
             if oki && (!ok || fi < fval)
-                z, ok, rnorm, fval = zi, oki, ri, fi
+                w, ok, rnorm, fval = wi, oki, ri, fi
             end
         end
     end
-    nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE
-    hi = cno_heavy_ions(ρ, T, Z)
-    nH2, nH, nHp, nHe, nHep, nHepp, _, _ = _unpack_z_full(z, nH_tot, nHe_tot, hi.ne_I)
+    hi = comp.has_metals ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
+    nH2, nH, nHp, nHe, nHep, nHepp, _, _ =
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, comp.has_metals)
     ne = nHp + nHep + 2.0 * nHepp + hi.ne_I
-    return (; nH2, nH, nHp, nHe, nHep, nHepp, ne, hi, z, ok, rnorm, f = fval)
+    return (; nH2, nH, nHp, nHe, nHep, nHepp, ne, hi, z = w, ok, rnorm, f = fval)
 end
 
-function _pes_from_z(ρ, T, z, X::Float64, Y::Float64, Z::Float64;
+"""Solve exact chemical equilibrium `R(w) = Δμ/(k_B T) = 0` for `f_total` at `(ρ, T, X, Y, Z)`."""
+function equilibrate(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
                      pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                     radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
-    nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE
-    hi = cno_heavy_ions(ρ, T, Z)
-    nH2, nH, nHp, nHe, nHep, nHepp, _, _ = _unpack_z_full(z, nH_tot, nHe_tot, hi.ne_I)
-    S_ad = promote_type(typeof(ρ), typeof(T), eltype(z), Float64)
-    λ1   = one(S_ad)
-    t1   = convert(S_ad, T)
-    f0 = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, pairs, coulomb, hs, par)
-    df_dλ = ForwardDiff.derivative(λ -> f_total(T, λ * nH2, λ * nH, λ * nHp, λ * nHe, λ * nHep, λ * nHepp;
-                                                hi = cno_heavy_ions(λ * ρ, T, Z),
-                                                pairs, coulomb, hs, par), λ1)
-    p_gas = df_dλ - f0
-    df_dT = ForwardDiff.derivative(t -> f_total(t, nH2, nH, nHp, nHe, nHep, nHepp;
-                                                hi = cno_heavy_ions(ρ, t, Z),
-                                                pairs, coulomb, hs, par), t1)
-    s_gas = -df_dT / ρ
-    e_gas = (f0 - T * df_dT) / ρ
+                     z0 = nothing, par::HSPar = DEFAULT_HSPAR)
+    comp = _comp_from_xyz(ρ, X, Y, Z)
+    return equilibrate_comp(ρ, T, comp; pairs, coulomb, hs, z0, par)
+end
+
+"""Exact Envelope-Theorem `(p, e, s)` from equilibrium vector `w` (ZERO nested ForwardDiff!)."""
+function _pes_from_comp(ρ, T, w, comp::GasComp;
+                        pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                        radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
+    ET = promote_type(typeof(ρ), typeof(T), eltype(w), Float64)
+    hm = comp.has_metals
+    hi = hm ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(ET)
+    nH2, nH, nHp, nHe, nHep, nHepp, _, _ =
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, convert(ET, -1.0e6), comp.has_H, comp.has_He, hm)
+    e_gas, p_gas = eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
+                                   n_n = comp.n_n, hi, pairs, coulomb, hs, par)
+    f0    = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; n_n = comp.n_n, hi, pairs, coulomb, hs, par)
+    s_gas = (ρ * e_gas - f0) / (ρ * T)
     if radiation
         p_rad = A_RAD * T^4 / 3.0
         e_rad = A_RAD * T^4 / ρ
@@ -955,28 +1373,35 @@ function _pes_from_z(ρ, T, z, X::Float64, Y::Float64, Z::Float64;
     return p_gas, e_gas, s_gas
 end
 
-"""
-    eos_lte(ρ, T; X=0.75, Y=0.25, Z=0.0, pairs=true, coulomb=true, hs=true, radiation=false)
+function _pes_from_z(ρ, T, z, X::Float64, Y::Float64, Z::Float64;
+                     pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                     radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
+    comp = _comp_from_xyz(ρ, X, Y, Z)
+    return _pes_from_comp(ρ, T, z, comp; pairs, coulomb, hs, radiation, par)
+end
 
-Full Maxwell-consistent LTE EOS at `(ρ, T, X, Y, Z)` via `f_total` + exact IFT derivatives.
-"""
-function eos_lte(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
-                 pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                 radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
-    eq = equilibrate(ρ, T; X, Y, Z, pairs, coulomb, hs, par)
-    z  = eq.z
-    rf_z(zv) = _chem_resid(zv, ρ, T, X, Y, Z; pairs, coulomb, hs, par)
-    J      = ForwardDiff.jacobian(rf_z, z)
-    dR_dlr = ForwardDiff.derivative(lr -> _chem_resid(z, exp(lr), T, X, Y, Z; pairs, coulomb, hs, par), log(ρ))
-    dR_dlt = ForwardDiff.derivative(lt -> _chem_resid(z, ρ, exp(lt), X, Y, Z; pairs, coulomb, hs, par), log(T))
-    dz_dlr = -(J \ dR_dlr)
-    dz_dlt = -(J \ dR_dlt)
+function _eos_lte_from_comp(ρ::Float64, T::Float64, comp::GasComp{Float64},
+                            comp_of_ρ::F;
+                            pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                            radiation::Bool = false, par::HSPar = DEFAULT_HSPAR) where {F}
+    eq = equilibrate_comp(ρ, T, comp; pairs, coulomb, hs, par)
+    w  = eq.z
+    nw = length(w)
+    rf_w(wv) = _chem_resid_comp(wv, T, comp; pairs, coulomb, hs, par)
+    J      = ForwardDiff.jacobian(rf_w, w)
+    dR_dlr = ForwardDiff.derivative(lr -> _chem_resid_comp(w, T, comp_of_ρ(exp(lr)); pairs, coulomb, hs, par), log(ρ))
+    dR_dlt = ForwardDiff.derivative(lt -> _chem_resid_comp(w, exp(lt), comp; pairs, coulomb, hs, par), log(T))
+    Fw     = lu(J)
+    dw_dlr = -(Fw \ dR_dlr)
+    dw_dlt = -(Fw \ dR_dlt)
 
-    Ttag = typeof(ForwardDiff.Tag(_pes_from_z, Float64))
+    Ttag = typeof(ForwardDiff.Tag(_pes_from_comp, Float64))
     lr_d = ForwardDiff.Dual{Ttag}(log(ρ), 1.0, 0.0)
     lt_d = ForwardDiff.Dual{Ttag}(log(T), 0.0, 1.0)
-    z_d  = [ForwardDiff.Dual{Ttag}(z[i], dz_dlr[i], dz_dlt[i]) for i in 1:4]
-    Pd, ed, sd = _pes_from_z(exp(lr_d), exp(lt_d), z_d, X, Y, Z; pairs, coulomb, hs, radiation, par)
+    w_d  = [ForwardDiff.Dual{Ttag}(w[i], dw_dlr[i], dw_dlt[i]) for i in 1:nw]
+    ρ_d  = exp(lr_d)
+    T_d  = exp(lt_d)
+    Pd, ed, sd = _pes_from_comp(ρ_d, T_d, w_d, comp_of_ρ(ρ_d); pairs, coulomb, hs, radiation, par)
     P_ = ForwardDiff.value(Pd); e_ = ForwardDiff.value(ed); s_ = ForwardDiff.value(sd)
     dP_dlr, dP_dlt = ForwardDiff.partials(Pd).values
     de_dlr, de_dlt = ForwardDiff.partials(ed).values
@@ -990,13 +1415,201 @@ function eos_lte(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, 
     Γ1   = χρ - χT * Sρ / ST
     δ    = χT / χρ
     cP   = ST - Sρ * δ
-    nH_tot = ρ * X / M_H; nHe_tot = ρ * Y / M_HE
+    nH_tot = comp.nH_tot; nHe_tot = comp.nHe_tot
     xHp   = nH_tot > 0.0 ? eq.nHp / nH_tot : 0.0
     fH2   = nH_tot > 0.0 ? 2.0 * eq.nH2 / nH_tot : 0.0
     xHep  = nHe_tot > 0.0 ? eq.nHep / nHe_tot : 0.0
     xHepp = nHe_tot > 0.0 ? eq.nHepp / nHe_tot : 0.0
     return (; P = P_, e = e_, s = s_, cV, cVs = ST, dedρ, χρ, χT, Γ1, ∇ad, δ, cP,
-              cs = sqrt(max(Γ1 * P_ / ρ, 0.0)), ne = eq.ne, xHp, fH2, xHep, xHepp, ok = eq.ok)
+              cs = sqrt(max(Γ1 * P_ / ρ, 0.0)), ne = eq.ne, hi = eq.hi,
+              xHp, fH2, xHep, xHepp, ok = eq.ok)
+end
+
+"""
+    eos_lte(ρ, T; X=0.75, Y=0.25, Z=0.0, pairs=true, coulomb=true, hs=true, radiation=false)
+
+Full Maxwell-consistent LTE EOS at `(ρ, T, X, Y, Z)` via `f_total` + exact IFT derivatives,
+including exact multi-stage NIST ionization of C, N, O when `Z > 0`.
+"""
+function eos_lte(ρ::Float64, T::Float64; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0,
+                 pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                 radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
+    comp = _comp_from_xyz(ρ, X, Y, Z)
+    return _eos_lte_from_comp(ρ, T, comp, r -> _comp_from_xyz(r, X, Y, Z);
+                              pairs, coulomb, hs, radiation, par)
+end
+
+"""
+    eos_lte_nuc_full(ρ, T, Y_nuc, Z_vec, A_vec; pairs=true, coulomb=true, hs=true, radiation=false)
+
+Full Maxwell-consistent LTE EOS + exact IFT thermodynamic derivatives for any `NucNet`
+abundance vector `Y_nuc`, solving exact multi-stage NIST ionization for all active metals.
+"""
+function eos_lte_nuc_full(ρ::Float64, T::Float64, Y_nuc::AbstractVector{Float64},
+                          Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64};
+                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                          radiation::Bool = false, par::HSPar = DEFAULT_HSPAR)
+    comp = _comp_from_nuc(ρ, Y_nuc, Z_vec, A_vec)
+    return _eos_lte_from_comp(ρ, T, comp, r -> _comp_from_nuc(r, Y_nuc, Z_vec, A_vec);
+                              pairs, coulomb, hs, radiation, par)
+end
+
+"""
+Immutable primal equilibrium & IFT factorization for `eos_lte_nuc` at a fixed `(ρ, T, Y_nuc)`.
+Passed explicitly from `assemble_band!` / `gmres_solve!` into `residual!` (ZERO global state,
+bit-identical to uncached `eos_lte_nuc` — avoids re-solving `equilibrate_comp` & `lu(Jw)` on
+every band coloring and GMRES iteration at the same primal state).
+"""
+struct EosLteNucPrecomp
+    ρ::Float64
+    T::Float64
+    u0::Float64
+    p0::Float64
+    w::Vector{Float64}
+    Fw::LU{Float64,Matrix{Float64},Vector{Int}}
+    has_J::Bool
+    J0::NTuple{4,Float64}  # (du_dρ, du_dT, dp_dρ, dp_dT)
+end
+
+function _ift_factor_w(w::Vector{Float64}, Tf::Float64, comp_f::GasComp{Float64};
+                       pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                       par::HSPar = DEFAULT_HSPAR)
+    rf_w(wv) = _chem_resid_comp(wv, Tf, comp_f; pairs, coulomb, hs, par)
+    Jw = length(w) == 4 ?
+        ForwardDiff.jacobian(rf_w, w, ForwardDiff.JacobianConfig(rf_w, w, ForwardDiff.Chunk{4}())) :
+        ForwardDiff.jacobian(rf_w, w, ForwardDiff.JacobianConfig(rf_w, w, ForwardDiff.Chunk{9}()))
+    return lu(Jw)
+end
+
+function precomp_eos_lte_nuc(ρf::Float64, Tf::Float64, Y_nuc::AbstractVector,
+                             Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64};
+                             pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                             par::HSPar = DEFAULT_HSPAR, with_derivs::Bool = false)
+    Yf = Float64[Float64(pval(Y_nuc[i])) for i in eachindex(Y_nuc)]
+    comp_f = _comp_from_nuc(ρf, Yf, Z_vec, A_vec)
+    eq = equilibrate_comp(ρf, Tf, comp_f; pairs, coulomb, hs, par)
+    eq.ok || error("FreeEnergyEOS.precomp_eos_lte_nuc: equilibrate_comp failed at ρ=$ρf, T=$Tf (rnorm=$(eq.rnorm))")
+    u0, p0 = eos_nonlte_dens(ρf, Tf, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp;
+                             n_n = comp_f.n_n, hi = eq.hi, pairs, coulomb, hs, par)
+    Fw = _ift_factor_w(eq.z, Tf, comp_f; pairs, coulomb, hs, par)
+    pre0 = EosLteNucPrecomp(ρf, Tf, u0, p0, eq.z, Fw, false, (0.0, 0.0, 0.0, 0.0))
+    if !with_derivs
+        return pre0
+    end
+    # Exact 2-lane IFT (du/dρ, du/dT, dp/dρ, dp/dT) reusing eq.z and Fw (zero extra equilibrate!)
+    D2 = ForwardDiff.Dual{ForwardDiff.Tag{typeof(precomp_eos_lte_nuc),Float64},Float64,2}
+    ρd = D2(ρf, ForwardDiff.Partials((1.0, 0.0)))
+    Td = D2(Tf, ForwardDiff.Partials((0.0, 1.0)))
+    ud, pd = eos_lte_nuc(ρd, Td, Yf, Z_vec, A_vec; pairs, coulomb, hs, par, precomp = pre0)
+    pu = ForwardDiff.partials(ud); pp = ForwardDiff.partials(pd)
+    return EosLteNucPrecomp(ρf, Tf, u0, p0, eq.z, Fw, true, (pu[1], pu[2], pp[1], pp[2]))
+end
+
+"""
+    eos_lte_nuc(ρ, T, Y_nuc, Z_vec, A_vec; pairs=true, coulomb=true, hs=true, par=DEFAULT_HSPAR, precomp=nothing, z0=nothing) -> (u, p)
+
+Unified, Maxwell-consistent multi-stage LTE EOS for any nuclear abundance vector `Y_nuc`
+inside the ONE `FreeEnergyEOS` model (from neutral atoms at 100 K through partial NIST metal
+ionization at 10⁴–10⁶ K to bare nuclei + relativistic `e±` pairs at 10⁹ K).
+Lifts `(u, p)` to arbitrary `ForwardDiff.Dual` in `(ρ, T, Y_nuc)` via the exact Implicit
+Function Theorem with ZERO nested ForwardDiff and an exact zero-partial fast path.
+"""
+function eos_lte_nuc(ρ, T, Y_nuc::AbstractVector,
+                     Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64};
+                     pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                     par::HSPar = DEFAULT_HSPAR,
+                     precomp::Union{Nothing,EosLteNucPrecomp} = nothing,
+                     z0::Union{Nothing,Vector{Float64}} = nothing)
+    S = promote_type(typeof(ρ), typeof(T), eltype(Y_nuc), Float64)
+    ρf = Float64(pval(ρ))
+    Tf = Float64(pval(T))
+    use_pre = precomp !== nothing && precomp.ρ == ρf && precomp.T == Tf
+
+    if !(S <: ForwardDiff.Dual)
+        if use_pre
+            return precomp.u0, precomp.p0
+        end
+        Yf = Float64[Float64(pval(Y_nuc[i])) for i in eachindex(Y_nuc)]
+        comp_f = _comp_from_nuc(ρf, Yf, Z_vec, A_vec)
+        eq = equilibrate_comp(ρf, Tf, comp_f; pairs, coulomb, hs, z0, par)
+        eq.ok || error("FreeEnergyEOS.eos_lte_nuc: equilibrate_comp failed at ρ=$ρf, T=$Tf (rnorm=$(eq.rnorm))")
+        return eos_nonlte_dens(ρf, Tf, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp;
+                               n_n = comp_f.n_n, hi = eq.hi, pairs, coulomb, hs, par)
+    end
+
+    # Check if all outer Dual partials are zero (inactive zone in assemble_band! coloring!)
+    zpart = true
+    if ρ isa ForwardDiff.Dual
+        for p in ForwardDiff.partials(ρ); p != 0.0 && (zpart = false; break); end
+    end
+    if zpart && T isa ForwardDiff.Dual
+        for p in ForwardDiff.partials(T); p != 0.0 && (zpart = false; break); end
+    end
+    if zpart && eltype(Y_nuc) <: ForwardDiff.Dual
+        @inbounds for i in eachindex(Y_nuc)
+            for p in ForwardDiff.partials(Y_nuc[i]); p != 0.0 && (zpart = false; break); end
+            zpart || break
+        end
+    end
+    if zpart
+        if use_pre
+            return convert(S, precomp.u0), convert(S, precomp.p0)
+        end
+        Yf = Float64[Float64(pval(Y_nuc[i])) for i in eachindex(Y_nuc)]
+        comp_f = _comp_from_nuc(ρf, Yf, Z_vec, A_vec)
+        eq = equilibrate_comp(ρf, Tf, comp_f; pairs, coulomb, hs, z0, par)
+        eq.ok || error("FreeEnergyEOS.eos_lte_nuc: equilibrate_comp failed at ρ=$ρf, T=$Tf (rnorm=$(eq.rnorm))")
+        u0, p0 = eos_nonlte_dens(ρf, Tf, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp;
+                                 n_n = comp_f.n_n, hi = eq.hi, pairs, coulomb, hs, par)
+        return convert(S, u0), convert(S, p0)
+    end
+
+    # Exact 1-level Implicit Function Theorem lift in (ρ, T, Y_nuc) (ZERO nested ForwardDiff!)
+    if use_pre
+        w  = precomp.w
+        Fw = precomp.Fw
+    else
+        Yf = Float64[Float64(pval(Y_nuc[i])) for i in eachindex(Y_nuc)]
+        comp_f = _comp_from_nuc(ρf, Yf, Z_vec, A_vec)
+        eq = equilibrate_comp(ρf, Tf, comp_f; pairs, coulomb, hs, z0, par)
+        eq.ok || error("FreeEnergyEOS.eos_lte_nuc: equilibrate_comp failed at ρ=$ρf, T=$Tf (rnorm=$(eq.rnorm))")
+        w  = eq.z
+        Fw = _ift_factor_w(w, Tf, comp_f; pairs, coulomb, hs, par)
+    end
+    nw = length(w)
+
+    comp_D = _comp_from_nuc(convert(S, ρ), Y_nuc, Z_vec, A_vec)
+    R_D    = _chem_resid_comp(convert(Vector{S}, w), convert(S, T), comp_D; pairs, coulomb, hs, par)
+
+    C = ForwardDiff.npartials(S)
+    dw_mat = zeros(Float64, nw, C)
+    rhs_c  = Vector{Float64}(undef, nw)
+    @inbounds for c in 1:C
+        nz_c = false
+        for i in 1:nw
+            v = ForwardDiff.partials(R_D[i])[c]
+            rhs_c[i] = v
+            v != 0.0 && (nz_c = true)
+        end
+        if nz_c
+            sol_c = -(Fw \ rhs_c)
+            for i in 1:nw
+                dw_mat[i, c] = sol_c[i]
+            end
+        end
+    end
+
+    w_D = Vector{S}(undef, nw)
+    @inbounds for i in 1:nw
+        w_D[i] = S(w[i], ForwardDiff.Partials(ntuple(c -> @inbounds(dw_mat[i, c]), Val(C))))
+    end
+    hm = comp_D.has_metals
+    hi_D = hm ? eval_metal_stages(comp_D, convert(S, T), exp(w_D[9]), w_D[5], w_D[6], w_D[7], w_D[8])[1] : empty_heavy_ions(S)
+    nH2_D, nH_D, nHp_D, nHe_D, nHep_D, nHepp_D, _, _ =
+        _unpack_z_full(w_D, comp_D.nH_tot, comp_D.nHe_tot, convert(S, -1.0e6), comp_D.has_H, comp_D.has_He, hm)
+    return eos_nonlte_dens(convert(S, ρ), convert(S, T),
+                           nH2_D, nH_D, nHp_D, nHe_D, nHep_D, nHepp_D;
+                           n_n = comp_D.n_n, hi = hi_D, pairs, coulomb, hs, par)
 end
 
 # ==============================================================================
@@ -1046,7 +1659,7 @@ end
     !hi.active && return empty_heavy_ions(SDual{N,ET})
     c(x) = _sdual_const(Val(N), convert(ET, x))
     return HeavyIons{SDual{N,ET}}(true, c(hi.n_I), c(hi.n_I_ion), c(hi.ne_I),
-                                  c(hi.zbar_I), c(hi.z53_I), c(hi.f_id_I), c(hi.e_ion_I), c(hi.de_ion_dlnT))
+                                  c(hi.S53_I), c(hi.v_ub_I), c(hi.f_id_I), c(hi.e_ion_I))
 end
 
 @inline Base.zero(::Type{SDual{N,T}}) where {N,T} = SDual{N,T}(zero(T), ntuple(_ -> zero(T), Val(N)))
@@ -1126,36 +1739,42 @@ end
     fb = v * lv
     return SDual(v, ntuple(i -> fa * a.d[i] + fb * b.d[i], Val(N)))
 end
+@inline function Base.:^(a::Real, b::SDual{N}) where {N}
+    v = a^b.v
+    f = v * log(a)
+    return SDual(v, ntuple(i -> f * b.d[i], Val(N)))
+end
 
 FermiDirac.pval(x::SDual) = pval(x.v)
 
 """
     eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp; ...) -> (u, p)
 
-Exact non-LTE specific internal energy `u` [erg g⁻¹] and gas pressure `p` [dyn cm⁻²]
-derived analytically from `f_total`. Matches `eos_lte` to machine precision at equilibrium
-and is nested-ForwardDiff safe.
+Exact specific internal energy `u` [erg g⁻¹] and gas pressure `p` [dyn cm⁻²]
+derived analytically from `f_total` at fixed species populations (by the Helmholtz Envelope
+Theorem, exact for both non-LTE primordial states and equilibrium multi-stage metal states).
+Nested-ForwardDiff safe (uses non-`Real` `SDual{2}`).
 """
 function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                          nHm = zero(ρ), nH2p = zero(ρ), nLi = zero(ρ), nLip = zero(ρ),
-                         nD = zero(ρ), nDp = zero(ρ), nHD = zero(ρ),
+                         nD = zero(ρ), nDp = zero(ρ), nHD = zero(ρ), n_n = zero(ρ),
                          hi::HeavyIons = empty_heavy_ions(promote_type(typeof(ρ), typeof(T), Float64)),
                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                          par::HSPar = DEFAULT_HSPAR,
                          cr_E_exc = nothing, cr_P_ub = nothing)
     kT = K_BOLTZ * T
-    n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + hi.n_I
+    n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + n_n + hi.n_I
     E_heavy = (1.5 * (n_heavy - nH2p) + 2.5 * nH2p) * kT +
               nH2 * E0_H2 + nH * E0_H + nHp * E0_HP + nHm * E0_HM + nH2p * E0_H2P +
               nHe * E0_HE + nHep * E0_HEP + nHepp * E0_HEPP +
               nLi * E0_LI + nLip * E0_LIP + nD * E0_D + nDp * E0_DP + nHD * E0_HD +
-              (hi.e_ion_I - hi.de_ion_dlnT)
+              hi.e_ion_I
     n_extra1 = nH2p + nLip + nDp
     ne = nHp + nHep + 2.0 * nHepp + n_extra1 - nHm + hi.ne_I
     ne_pos = pval(ne) > 0.0 ? ne : zero(ne)
-    nc = ne_pos + nH + nH2 + nHe + nHep + nD + nHD
+    nc = ne_pos + nH + nH2 + nHe + nHep + nD + nHD + (hi.active ? hi.n_I : zero(ne))
 
-    p_ub = zero(n_heavy * kT)
+    p_ub = hi.active ? (kT * nc * hi.v_ub_I) : zero(n_heavy * kT)
     if pval(nH2 + nHD) > 0.0
         e2, u2 = _h2_ep(T, nc; par)
         E_heavy += (nH2 + nHD) * e2
@@ -1211,52 +1830,19 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
 end
 
 """
-    eos_full_ion(ρ, T, X, Y, Z; ...) -> (u, p)
+    eos_full_ion(ρ, T, X, Y, Z=0.0; ...) -> (u, p)
 
-Exact fully-ionized limit of `f_total` for `(X, Y, Z)` (H⁺, He²⁺, bare CNO, relativistic `e±` pairs, PC00+KSDT14).
+Fully-ionized primordial (`Z == 0`) continuation of `f_total` used solely by `LteCache`
+above `log10(T) ≥ 6.6` or `log10(ρ) ≥ 2.0` where H and He are 100% ionized.
+Fails loudly for `Z != 0`: metal-bearing compositions must use `eos_lte` or `eos_lte_nuc`.
 """
 function eos_full_ion(ρ, T, X::Float64, Y::Float64, Z::Float64 = 0.0;
                       pairs::Bool = true, coulomb::Bool = true, par::HSPar = DEFAULT_HSPAR)
+    Z == 0.0 || error("FreeEnergyEOS.eos_full_ion is restricted to primordial Z=0; use eos_lte or eos_lte_nuc for metals (Z=$Z)")
     z = zero(ρ)
     nHp   = ρ * X / M_H
     nHepp = ρ * Y / M_HE
-    hi    = cno_heavy_ions(ρ, T, Z; fully_ionized = true)
-    return eos_nonlte_dens(ρ, T, z, z, nHp, z, z, nHepp; hi, pairs, coulomb, hs = false, par)
-end
-
-"""
-    eos_full_ion_nuc(ρ, T, Y_nuc, Z_vec, A_vec; ...) -> (u, p)
-
-Exact fully-ionized limit of `f_total` for an arbitrary `NucNet` molar-abundance vector `Y_nuc`
-(handles H, He, C, O, Ne, Mg, Si, …, ⁵⁶Ni + relativistic `e±` pairs + PC00/KSDT14 Coulomb).
-"""
-function eos_full_ion_nuc(ρ, T, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64},
-                          A_vec::AbstractVector{Float64};
-                          pairs::Bool = true, coulomb::Bool = true, par::HSPar = DEFAULT_HSPAR)
-    S = promote_type(typeof(ρ), typeof(T), eltype(Y_nuc), Float64)
-    z = zero(S)
-    nHp = z; nHepp = z; n_n = z
-    @inbounds for i in eachindex(Y_nuc)
-        yi = Y_nuc[i]
-        pval(yi) <= 1e-30 && continue
-        zi = Z_vec[i]
-        ni = ρ * N_AVOG * yi
-        if zi == 0.0
-            n_n += ni
-        elseif zi == 1.0
-            nHp += ni
-        elseif zi == 2.0
-            nHepp += ni
-        end
-    end
-    hi = nuc_heavy_ions(ρ, T, Y_nuc, Z_vec, A_vec; fully_ionized = true, include_light = false)
-    u, p = eos_nonlte_dens(ρ, T, z, z, nHp, z, z, nHepp; hi, pairs, coulomb, hs = false, par)
-    if pval(n_n) > 0.0
-        kT = K_BOLTZ * T
-        p += n_n * kT
-        u += (1.5 * n_n * kT) / ρ
-    end
-    return u, p
+    return eos_nonlte_dens(ρ, T, z, z, nHp, z, z, nHepp; pairs, coulomb, hs = false, par)
 end
 
 """
@@ -1293,11 +1879,14 @@ function thermo_from_up(up_fn, ρ, T; radiation::Bool = false)
               dP_dρ, dP_dT, de_dρ, de_dT)
 end
 
-export DEFAULT_HSPAR, HSPar, HeavyIons, empty_heavy_ions, cno_heavy_ions, nuc_heavy_ions,
+export DEFAULT_HSPAR, HSPar, MetalAtomData, METAL_BY_Z, HeavyIons, GasComp,
+       empty_heavy_ions, eval_metal_stages,
        HI_DATA, HEI_DATA, HEII_DATA, H2_BOUND_LEVELS,
        u_offset, lnZ_atom, lnZ_H2, potekhin_ln_w_ratio,
        f_ii_pc00, f_ie_pc00, f_ee_ksdt, f_coulomb, f_hs_bmcsl,
        f_total, f_excess_7, delta_mu_ex_7,
-       equilibrate, eos_lte, eos_nonlte_dens, eos_full_ion, eos_full_ion_nuc, thermo_from_up
+       equilibrate, equilibrate_comp, eos_lte, eos_lte_nuc, eos_lte_nuc_full,
+       EosLteNucPrecomp, precomp_eos_lte_nuc,
+       eos_nonlte_dens, eos_full_ion, thermo_from_up
 
 end # module FreeEnergyEOS

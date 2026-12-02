@@ -152,14 +152,69 @@ end
         @test eos_lte(1e-6, 200.0; X = 1.0, Y = 0.0).e + u_offset(1.0) > 0.0
         @test eos_lte(1e-6, 200.0; X = 0.0, Y = 1.0).e + u_offset(0.0) > 0.0
 
-        # 1d. Relativistic e± pair-instability valley: Γ₁ < 4/3 in C/O PISN core!
+        # 1d. Relativistic e± pair-instability valley: Γ₁ < 4/3 in C/O PISN core via unified eos_lte_nuc!
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
-        th_co = thermo_from_up((r, t) -> eos_full_ion_nuc(r, t, Y_co, NucNet.ZZ, NucNet.AA),
+        th_co = thermo_from_up((r, t) -> eos_lte_nuc(r, t, Y_co, NucNet.ZZ, NucNet.AA),
                                1.0e4, 1.5e9; radiation = true)
         @test th_co.Γ1 < 4.0 / 3.0         # genuine pair-instability regime!
         @test th_co.Γ1 > 1.0
 
-        # 1e. LteCache C² B-spline table accuracy vs direct eos_lte & smooth high-T blend
+        # 1e. Unified multi-stage NIST/CRC metals inside ONE FreeEnergyEOS (zero metal gate / bare shortcut)
+        #     Exact Maxwell consistency for Z = 0.02 CNO and C/O/Si/Fe mixtures from 1000 K to 10⁹ K!
+        for (ρ, T) in ((1e-6, 1.0e3), (1e-6, 1.5e4), (1e-4, 1.5e5), (1e-2, 6.0e5), (1.0, 5.0e6), (1.0e2, 5.0e4))
+            lte_z = eos_lte(ρ, T; X = 0.70, Y = 0.28, Z = 0.02)
+            @test lte_z.ok
+            @test isapprox(ρ * ρ * lte_z.dedρ / lte_z.P, 1.0 - lte_z.χT; atol = 1e-10, rtol = 1e-10)
+            @test isapprox(lte_z.cV, lte_z.cVs; rtol = 1e-10)
+        end
+        # Cold C/O gas at T = 1000 K is strictly neutral (NOT bare nuclei!)
+        eq_co_cold = eos_lte_nuc_full(1e-6, 1.0e3, Y_co, NucNet.ZZ, NucNet.AA)
+        @test eq_co_cold.ok
+        @test eq_co_cold.hi.ne_I / eq_co_cold.hi.n_I < 1e-15
+        @test isapprox(1e-6^2 * eq_co_cold.dedρ / eq_co_cold.P, 1.0 - eq_co_cold.χT; atol = 1e-10, rtol = 1e-10)
+        # Density-dependent partial NIST ionization of C/O at T = 1.5e5 K (lower ρ -> higher ionization stage!)
+        eq_co_lo = eos_lte_nuc_full(1e-8, 1.5e5, Y_co, NucNet.ZZ, NucNet.AA)
+        eq_co_hi = eos_lte_nuc_full(1e-2, 1.5e5, Y_co, NucNet.ZZ, NucNet.AA)
+        @test eq_co_lo.ok && eq_co_hi.ok
+        z_lo = eq_co_lo.hi.ne_I / eq_co_lo.hi.n_I
+        z_hi = eq_co_hi.hi.ne_I / eq_co_hi.hi.n_I
+        @test 2.0 < z_hi < z_lo < 7.5
+        @test isapprox(1e-8^2 * eq_co_lo.dedρ / eq_co_lo.P, 1.0 - eq_co_lo.χT; atol = 1e-10, rtol = 1e-10)
+        @test isapprox(1e-2^2 * eq_co_hi.dedρ / eq_co_hi.P, 1.0 - eq_co_hi.χT; atol = 1e-10, rtol = 1e-10)
+        # Dense cold Mott pressure ionization of metals (ρ = 100 g cm⁻³, T = 5e4 K)
+        eq_co_mott = eos_lte_nuc_full(1.0e2, 5.0e4, Y_co, NucNet.ZZ, NucNet.AA)
+        @test eq_co_mott.ok && eq_co_mott.hi.ne_I / eq_co_mott.hi.n_I > 1.0
+        # Hot bare C/O + Si/Fe nuclei + e± pairs at T = 1.5e9 K: exact Maxwell identity
+        Y_mix = composition(Dict(:c12 => 0.15, :o16 => 0.45, :si28 => 0.25, :fe52 => 0.15))
+        eq_mix = eos_lte_nuc_full(1.0e5, 1.5e9, Y_mix, NucNet.ZZ, NucNet.AA; radiation = true)
+        @test eq_mix.ok && eq_mix.Γ1 < 4.0 / 3.0
+        @test isapprox(1e5^2 * eq_mix.dedρ / eq_mix.P, 1.0 - eq_mix.χT; atol = 1e-10, rtol = 1e-10)
+        # Exact IFT ForwardDiff.gradient vs central FD on eos_lte_nuc(ρ, T, Y_nuc)
+        let ρ0 = 1e-4, T0 = 2.0e5, Y0 = copy(Y_mix)
+            v0 = vcat(ρ0, T0, Y0)
+            f_up(v) = begin
+                u, p = eos_lte_nuc(v[1], v[2], view(v, 3:length(v)), NucNet.ZZ, NucNet.AA)
+                return u / 1e14 + p / 1e10
+            end
+            g_ad = ForwardDiff.gradient(f_up, v0)
+            for idx in (1, 2, 2 + NucNet.IDX[:c12], 2 + NucNet.IDX[:o16], 2 + NucNet.IDX[:si28], 2 + NucNet.IDX[:fe52])
+                h = 1e-6 * v0[idx]
+                vp = copy(v0); vp[idx] += h
+                vm = copy(v0); vm[idx] -= h
+                g_fd = (f_up(vp) - f_up(vm)) / (2.0 * h)
+                @test isapprox(g_ad[idx], g_fd; rtol = 1e-7)
+            end
+        end
+        # Loud failures for unsupported Z > 2 metals, primordial-only fast paths, and :primordial_coupled with metals
+        @test_throws ErrorException eos_lte_nuc(1e-4, 1e5, [0.05], [9.0], [19.0])   # F (Z=9) unsupported
+        @test_throws ErrorException eos_lte_nuc(1e-4, 1e5, [0.02], [30.0], [65.0])  # Zn (Z=30) unsupported
+        @test_throws ErrorException eos_full_ion(1e-4, 1e7, 0.70, 0.28, 0.02)
+        @test_throws ErrorException get_lte_table(0.70, 0.28, 0.02)
+        cfg_prim_bad = TitanConfig(microphysics = MicrophysicsConfig(eos = :free_energy, kinetics = :primordial_coupled,
+                                                                     x_primordial = 0.75, y_primordial = 0.25))
+        @test_throws ErrorException eval_eos(1e-6, 1e4, cfg_prim_bad; Y_nuc = Y_co, x_chem = [0.5, 1e-6, 1e-3, 1e-6])
+
+        # 1f. LteCache C² B-spline table accuracy vs direct eos_lte & smooth high-T blend (Z = 0)
         tab = get_lte_table(0.75, 0.25, 0.0)
         for (ρ, T) in ((1e-10, 500.0), (1e-6, 8000.0), (1e-2, 1e5), (1.0, 2e6))
             u_c, p_c = lte_eos(tab, ρ, T)
@@ -454,7 +509,7 @@ end
         # 80 M_sun C/O core entering the e± pair-instability valley (T_c ~ 1.5e9 K, ρ_c ~ 5e4 g/cm³)
         st, p_out = _build_polytrope_state(18, 80.0 * M_SUN, 3.5e10, 3.0, cfg_pisn; Y_init = Y_co)
         # Verify central core sits genuinely in the Γ₁ < 4/3 pair-instability valley!
-        th_c = thermo_from_up((r, t) -> eos_full_ion_nuc(r, t, view(st.Y_nuc, :, 1), NucNet.ZZ, NucNet.AA),
+        th_c = thermo_from_up((r, t) -> eos_lte_nuc(r, t, view(st.Y_nuc, :, 1), NucNet.ZZ, NucNet.AA),
                               st.rho[1], st.T[1]; radiation = true)
         @test th_c.Γ1 < 4.0 / 3.0
 

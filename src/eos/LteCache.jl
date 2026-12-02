@@ -1,7 +1,10 @@
 """
-Self-generated C² bicubic B-spline LTE table cache built directly from `FreeEnergyEOS.eos_lte`.
+Self-generated C² bicubic B-spline primordial (`Z = 0`) LTE table cache built directly from
+`FreeEnergyEOS.eos_lte`.
 
 Design invariants:
+- Strictly primordial (`Z = 0`): fails loudly if `Z != 0` (metal-bearing compositions must
+  call `FreeEnergyEOS.eos_lte` or `FreeEnergyEOS.eos_lte_nuc` directly).
 - `u_off` is computed per table as `max(u_offset(X), -minimum(e_grid) + 1e12)` and stored in
   the HDF5 attributes so `e + u_off > 0` strictly across the entire table with zero floor clamps.
 - `lte_eos` and `lte_eos_table_derivs` use the exact same C² smootherstep transition into
@@ -15,7 +18,7 @@ using ForwardDiff
 using HDF5
 using ..Constants: M_H, M_HE
 using ..FermiDirac: pval
-using ..FreeEnergyEOS: u_offset, equilibrate, _pes_from_z, eos_full_ion, eos_full_ion_nuc,
+using ..FreeEnergyEOS: u_offset, equilibrate, _pes_from_z, eos_full_ion,
                        DEFAULT_HSPAR, HSPar
 
 function _bspline1d_prefilter(y::AbstractVector{Float64})
@@ -96,6 +99,7 @@ function build_lte_table(; X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.
                          lρ0::Float64 = -20.0, lρ1::Float64 = 2.0, dlρ::Float64 = 0.1,
                          lT0::Float64 = 1.5, lT1::Float64 = 6.6, dlT::Float64 = 0.05,
                          par::HSPar = DEFAULT_HSPAR)
+    Z == 0.0 || error("LteCache.build_lte_table is restricted to primordial Z=0; use FreeEnergyEOS.eos_lte or eos_lte_nuc for metals (Z=$Z)")
     nρ = round(Int, (lρ1 - lρ0) / dlρ) + 1
     nT = round(Int, (lT1 - lT0) / dlT) + 1
     lp   = zeros(Float64, nρ, nT)
@@ -192,39 +196,6 @@ function lte_eos(tab::LTETable, ρ, T)
     wρ = _smoother5((lρ - 1.5) / 0.5)
     w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
     u_fi, p_fi = eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
-    return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
-end
-
-"""
-    lte_eos_nuc(tab::LTETable, ρ, T, Y_nuc, Z_nuc, A_nuc) -> (u, p)
-
-Single-transition C² B-spline LTE EOS for nuclear-composition states: uses the exact same
-`[6.3, 6.6]` / `[1.5, 2.0]` smootherstep window ONCE (never double-blended!) to transition
-from the B-spline table directly into `eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)`.
-"""
-function lte_eos_nuc(tab::LTETable, ρ, T, Y_nuc::AbstractVector,
-                     Z_nuc::AbstractVector{Float64}, A_nuc::AbstractVector{Float64})
-    lT  = log10(T)
-    lρ  = log10(ρ)
-    lTv = pval(lT)
-    lρv = pval(lρ)
-    if lTv >= 6.6 || lρv >= 2.0
-        return eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)
-    end
-    x = _gx(tab, lρ); y = _gy(tab, lT)
-    u_tab = 10.0^bspline2d(tab.c_lus, x, y) - tab.u_off
-    lp_val = bspline2d(tab.c_lp, x, y)
-    if lρv < tab.lρ0
-        lp_val += (lρ - tab.lρ0)
-    end
-    p_tab = 10.0^lp_val
-    if lTv <= 6.3 && lρv <= 1.5
-        return u_tab, p_tab
-    end
-    wT = _smoother5((lT - 6.3) / 0.3)
-    wρ = _smoother5((lρ - 1.5) / 0.5)
-    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
-    u_fi, p_fi = eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)
     return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
 end
 
@@ -345,122 +316,6 @@ function lte_eos_table_derivs(tab::LTETable, ρ, T)
     return (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
 end
 
-struct _FullIonNucMap
-    Y_f::Vector{Float64}
-    Z_nuc::Vector{Float64}
-    A_nuc::Vector{Float64}
-end
-@inline function (m::_FullIonNucMap)(z::AbstractVector)
-    u, p = eos_full_ion_nuc(z[1], z[2], m.Y_f, m.Z_nuc, m.A_nuc)
-    return [u, p]
-end
-
-"""
-    eos_full_ion_nuc_derivs(ρ, T, Y_nuc, Z_nuc, A_nuc) -> (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
-
-Exact value and first `(ρ, T)` derivatives matching `eos_full_ion_nuc` (including PC00/KSDT14
-Coulomb and relativistic `e±` pairs), with 1-level outer `ForwardDiff.Dual` lift (central FD
-`h = 1e-6` along active outer lanes for `(ρ, T, Y_nuc)` — zero nested Duals).
-"""
-function eos_full_ion_nuc_derivs(ρ::D, T::D, Y_nuc::AbstractVector,
-                                 Z_nuc::Vector{Float64}, A_nuc::Vector{Float64}) where {D<:Real}
-    ny  = length(Y_nuc)
-    Y_f = Float64[pval(Y_nuc[i]) for i in 1:ny]
-    m0  = _FullIonNucMap(Y_f, Z_nuc, A_nuc)
-    v   = Float64[pval(ρ), pval(T)]
-    cfg = ForwardDiff.JacobianConfig(m0, v, ForwardDiff.Chunk{2}())
-    J0  = ForwardDiff.jacobian(m0, v, cfg)
-    if !(D <: ForwardDiff.Dual)
-        u0, p0 = eos_full_ion_nuc(v[1], v[2], Y_f, Z_nuc, A_nuc)
-        return (u0, p0, J0[1, 1], J0[1, 2], J0[2, 1], J0[2, 2])
-    end
-    u_D, p_D = eos_full_ion_nuc(ρ, T, Y_nuc, Z_nuc, A_nuc)
-    C = ForwardDiff.npartials(D)
-    Pρ = ForwardDiff.partials(ρ); PT = ForwardDiff.partials(T)
-    has_y_dual = eltype(Y_nuc) <: ForwardDiff.Dual
-    dJ = zeros(Float64, 2, 2, C)
-    Yp = has_y_dual ? similar(Y_f) : Y_f
-    Ym = has_y_dual ? similar(Y_f) : Y_f
-    @inbounds for c in 1:C
-        p1 = Pρ[c]; p2 = PT[c]
-        rn = max(abs(p1) / max(abs(v[1]), 1e-30), abs(p2) / max(abs(v[2]), 1e-30))
-        if has_y_dual
-            for i in 1:ny
-                pi = ForwardDiff.partials(Y_nuc[i])[c]
-                pi == 0.0 && continue
-                rn = max(rn, abs(pi) / max(abs(Y_f[i]), 1e-12))
-            end
-        end
-        rn == 0.0 && continue
-        h = 1.0e-6 / rn
-        if has_y_dual
-            for i in 1:ny
-                dy = h * ForwardDiff.partials(Y_nuc[i])[c]
-                Yp[i] = max(Y_f[i] + dy, 0.0)
-                Ym[i] = max(Y_f[i] - dy, 0.0)
-            end
-            Jp = ForwardDiff.jacobian(_FullIonNucMap(Yp, Z_nuc, A_nuc), Float64[v[1] + h * p1, v[2] + h * p2], cfg)
-            Jm = ForwardDiff.jacobian(_FullIonNucMap(Ym, Z_nuc, A_nuc), Float64[v[1] - h * p1, v[2] - h * p2], cfg)
-        else
-            Jp = ForwardDiff.jacobian(m0, Float64[v[1] + h * p1, v[2] + h * p2], cfg)
-            Jm = ForwardDiff.jacobian(m0, Float64[v[1] - h * p1, v[2] - h * p2], cfg)
-        end
-        inv2h = 0.5 / h
-        for j in 1:2, i in 1:2
-            dJ[i, j, c] = (Jp[i, j] - Jm[i, j]) * inv2h
-        end
-    end
-    @inline liftJ(i, j) = D(J0[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))))
-    return (u_D, p_D, liftJ(1, 1), liftJ(1, 2), liftJ(2, 1), liftJ(2, 2))
-end
-
-"""
-    lte_eos_nuc_table_derivs(tab, ρ, T, Y_nuc, Z_nuc, A_nuc) -> (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
-
-Value and first `(ρ, T)` derivatives matching `lte_eos_nuc` identically across the table interior,
-smooth `[6.3, 6.6]` / `[1.5, 2.0]` transition, and high-T/ρ `eos_full_ion_nuc`.
-"""
-function lte_eos_nuc_table_derivs(tab::LTETable, ρ, T, Y_nuc::AbstractVector,
-                                  Z_nuc::Vector{Float64}, A_nuc::Vector{Float64})
-    lρ  = log10(ρ); lT = log10(T)
-    lρv = pval(lρ); lTv = pval(lT)
-    if lTv >= 6.6 || lρv >= 2.0
-        return eos_full_ion_nuc_derivs(ρ, T, Y_nuc, Z_nuc, A_nuc)
-    end
-    x  = _gx(tab, lρ); y = _gy(tab, lT)
-    lus, dlus_dx, dlus_dy = bspline2d_val_grad(tab.c_lus, x, y)
-    lp,  dlp_dx,  dlp_dy  = bspline2d_val_grad(tab.c_lp,  x, y)
-    if lρv < tab.lρ0
-        lp     += (lρ - tab.lρ0)
-        dlp_dx  = tab.dlρ * one(dlp_dx)
-    end
-    us = 10.0^lus
-    u_t = us - tab.u_off
-    p_t = 10.0^lp
-    du_t_dρ = us * dlus_dx / (tab.dlρ * ρ)
-    du_t_dT = us * dlus_dy / (tab.dlT * T)
-    dp_t_dρ = p_t * dlp_dx / (tab.dlρ * ρ)
-    dp_t_dT = p_t * dlp_dy / (tab.dlT * T)
-    if lTv <= 6.3 && lρv <= 1.5
-        return (u_t, p_t, du_t_dρ, du_t_dT, dp_t_dρ, dp_t_dT)
-    end
-    u_f, p_f, du_f_dρ, du_f_dT, dp_f_dρ, dp_f_dT = eos_full_ion_nuc_derivs(ρ, T, Y_nuc, Z_nuc, A_nuc)
-    wT, dwT_ds = _smoother5_val_deriv((lT - 6.3) / 0.3)
-    wρ, dwρ_ds = _smoother5_val_deriv((lρ - 1.5) / 0.5)
-    inv_ln10 = 1.0 / log(10.0)
-    dw_dT = (1.0 - wρ) * dwT_ds * (inv_ln10 / (0.3 * T))
-    dw_dρ = (1.0 - wT) * dwρ_ds * (inv_ln10 / (0.5 * ρ))
-    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
-    om = 1.0 - w
-    u  = om * u_t + w * u_f
-    p  = om * p_t + w * p_f
-    du_dρ = om * du_t_dρ + w * du_f_dρ + dw_dρ * (u_f - u_t)
-    du_dT = om * du_t_dT + w * du_f_dT + dw_dT * (u_f - u_t)
-    dp_dρ = om * dp_t_dρ + w * dp_f_dρ + dw_dρ * (p_f - p_t)
-    dp_dT = om * dp_t_dT + w * dp_f_dT + dw_dT * (p_f - p_t)
-    return (u, p, du_dρ, du_dT, dp_dρ, dp_dT)
-end
-
 """LTE composition `(xHp, xH2, nHep/nH, nHepp/nH)` from `tab::LTETable`."""
 function lte_composition(tab::LTETable, ρ, T)
     lT = log10(T); lρ = log10(ρ)
@@ -539,8 +394,9 @@ function _load_lte_h5(path::String)
     end
 end
 
-"""Return (loading from `data/` or building once if needed) the immutable `LTETable` for `(X, Y, Z)`."""
+"""Return (loading from `data/` or building once if needed) the immutable primordial `Z = 0` `LTETable` for `(X, Y)`."""
 function get_lte_table(X::Float64, Y::Float64, Z::Float64 = 0.0)
+    Z == 0.0 || error("LteCache.get_lte_table is restricted to primordial Z=0; use FreeEnergyEOS.eos_lte or eos_lte_nuc for metals (Z=$Z)")
     key = (round(Int, 1e6 * X), round(Int, 1e6 * Y), round(Int, 1e6 * Z))
     lock(_LTE_LOCK) do
         tab = get(_LTE_CACHE, key, nothing)
@@ -567,7 +423,6 @@ function get_lte_table(X::Float64, Y::Float64, Z::Float64 = 0.0)
 end
 
 export LTETable, build_lte_table, bspline2d, bspline2d_val_grad,
-       lte_eos, lte_eos_nuc, lte_eos_table_derivs, eos_full_ion_nuc_derivs,
-       lte_eos_nuc_table_derivs, lte_composition, get_lte_table
+       lte_eos, lte_eos_table_derivs, lte_composition, get_lte_table
 
 end # module LteCache

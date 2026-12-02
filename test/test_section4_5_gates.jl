@@ -20,9 +20,9 @@ using Titan.Trbdf2
 @testset "Sections 4 & 5: TDC/Blob Thermo Consistency, Multigroup Rosseland, TR-BDF2 & TOV Ledger, 20-Step Restart" begin
 
     # ==========================================================================
-    # 1. _zone_conv_thermo Exact Consistency with eos_full_ion_nuc (PC00/KSDT14 + Pairs)
+    # 1. _zone_conv_thermo Exact Consistency with Unified eos_lte_nuc (Multi-Stage Metals + Pairs)
     # ==========================================================================
-    @testset "1. _zone_conv_thermo exact match with eos_full_ion_nuc & nkcheck plateau" begin
+    @testset "1. _zone_conv_thermo exact match with eos_lte_nuc & nkcheck plateau" begin
         cfg = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
             hydro = HydroConfig(gravity = :newtonian),
@@ -34,9 +34,9 @@ using Titan.Trbdf2
             convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5),
         )
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
-        for (ρ, T) in ((1.0e4, 1.5e9), (1.0e6, 3.0e9), (1.0e2, 2.0e8))
+        for (ρ, T) in ((1.0e-4, 1.5e5), (1.0e4, 1.5e9), (1.0e6, 3.0e9), (1.0e2, 2.0e8))
             Γ1, δ, cP, P_tot, cs = Residuals._zone_conv_thermo(ρ, T, cfg, Y_co, nothing, true)
-            th_ref = thermo_from_up((r, t) -> eos_full_ion_nuc(r, t, Y_co, NucNet.ZZ, NucNet.AA),
+            th_ref = thermo_from_up((r, t) -> eos_lte_nuc(r, t, Y_co, NucNet.ZZ, NucNet.AA),
                                     ρ, T; radiation = true)
             @test isapprox(P_tot, th_ref.P;  rtol = 1e-11)
             @test isapprox(Γ1,    th_ref.Γ1; rtol = 1e-10)

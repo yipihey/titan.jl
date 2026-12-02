@@ -393,7 +393,7 @@ end
         )
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
         st, p_out = _polytrope_100z(100, 80.0 * M_SUN, 3.5e10, 3.0, cfg_pisn; Y_init = Y_co)
-        th_c = thermo_from_up((r, t) -> eos_full_ion_nuc(r, t, view(st.Y_nuc, :, 1), NucNet.ZZ, NucNet.AA),
+        th_c = thermo_from_up((r, t) -> eos_lte_nuc(r, t, view(st.Y_nuc, :, 1), NucNet.ZZ, NucNet.AA),
                               st.rho[1], st.T[1]; radiation = true)
         @test th_c.Γ1 < 4.0 / 3.0
 

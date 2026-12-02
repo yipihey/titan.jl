@@ -63,14 +63,18 @@ using Titan.Trbdf2
         @test max_rel_p_all    < 5e-2
         @test max_rel_e_all    < 1e-2
 
-        # Verify single-transition lte_eos_nuc agrees smoothly with eos_full_ion_nuc at boundary
+        # Verify unified eos_lte_nuc matches direct eos_lte to 1e-13 at matched number densities,
+        # and agrees smoothly with lte_eos at T = 10^6.65 (differing only by the ~4e-5 residual He+ fraction)
         Y_prim = zeros(Float64, Titan.NucNet.NS)
-        Y_prim[Titan.NucNet.I_P]   = 0.75 / Titan.NucNet.AA[Titan.NucNet.I_P]
-        Y_prim[Titan.NucNet.I_HE4] = 0.25 / Titan.NucNet.AA[Titan.NucNet.I_HE4]
-        u_nuc, p_nuc = lte_eos_nuc(tab, 1e-4, 10.0^6.65, Y_prim, Titan.NucNet.ZZ, Titan.NucNet.AA)
-        u_fn, p_fn   = eos_full_ion_nuc(1e-4, 10.0^6.65, Y_prim, Titan.NucNet.ZZ, Titan.NucNet.AA)
-        @test isapprox(u_nuc, u_fn; rtol = 1e-14)
-        @test isapprox(p_nuc, p_fn; rtol = 1e-14)
+        Y_prim[Titan.NucNet.I_P]   = 0.75 / (Titan.Constants.M_H  * Titan.Constants.N_AVOG)
+        Y_prim[Titan.NucNet.I_HE4] = 0.25 / (Titan.Constants.M_HE * Titan.Constants.N_AVOG)
+        u_nuc, p_nuc = eos_lte_nuc(1e-4, 10.0^6.65, Y_prim, Titan.NucNet.ZZ, Titan.NucNet.AA)
+        lte_ref      = eos_lte(1e-4, 10.0^6.65; X = 0.75, Y = 0.25, Z = 0.0)
+        @test isapprox(u_nuc, lte_ref.e; rtol = 1e-13)
+        @test isapprox(p_nuc, lte_ref.P; rtol = 1e-13)
+        u_fi, p_fi = lte_eos(tab, 1e-4, 10.0^6.65)
+        @test isapprox(u_nuc, u_fi; rtol = 1e-4)
+        @test isapprox(p_nuc, p_fi; rtol = 1e-4)
     end
 
     # ==========================================================================
