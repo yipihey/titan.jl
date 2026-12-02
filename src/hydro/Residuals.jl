@@ -157,7 +157,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         end
         if has_nuc
             @inbounds for i in 1:NNUC_NS
-                if NUC_ZZ[i] > 2.5 && pval(Y_nuc[i]) > 0.0
+                if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > 1e-12
                     error("Residuals._eval_eos_cr: :primordial_coupled does not support non-LTE metals (Z=$(Int(NUC_ZZ[i])), Y=$(pval(Y_nuc[i])))")
                 end
             end
