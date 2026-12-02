@@ -50,6 +50,11 @@ C∞ smoothed Fischer–Burmeister complementarity function (`ε > 0`).
 Zero locus: `2 w F = ε²` with `w > 0, F > 0`, collapsing to exact `w ≥ 0, F ≥ 0, w F = 0`
 as `ε → 0⁺` while remaining infinitely differentiable at the marginal onset `(w, F) = (0, 0)`.
 Uses the cancellation-free rational form when `w + F > 0`.
+
+Measured (s5_zams15, 100 zones, fixed dt): the `ε > 0` solution converges to the exact `ε = 0` discrete
+solution (max|ΔT/T| = 3.6e-5, 1.5e-8, 1e-10 for ε = 1e-4, 1e-6, 1e-8; floor = Newton tolerance), and an
+`ε = 1e-10` solution is a fixed point of the exact-FB Newton iteration. `ε` is therefore a pure Newton
+globalisation device (it lets the iterate leave `(w = 0, F ≥ 0)` where exact FB has `∂φ/∂F = 0`).
 """
 @inline function fb_smooth(w, F, ε)
     s2 = w * w + F * F + ε * ε

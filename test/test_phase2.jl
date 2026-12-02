@@ -482,6 +482,7 @@ end
                 r = advance_step!(st, nk, cfg, bc, L; dt_cap = t_target - st.time)
                 @test r.ok
             end
+            @test st.time ≈ t_target rtol = 1e-9   # the step cap (60) must not truncate the run
             # Return central density compression factor and interior core infall speed
             return st.rho[1] / rho0, minimum(st.u[2:10])
         end
@@ -530,7 +531,12 @@ end
         # Pair instability triggers dynamical infall (u < 0), compressing & heating core to explosive O burning!
         @test u_min_seen < -1.0e6
         @test st.T[1] > T_c0
-        @test st.rho[1] > rho_c0 || (16.0 * st.Y_nuc[NucNet.IDX[:o16], 1] < X_o16_0)
+        # smoke test: 35 BE steps reach t = 4.31 s (measured); assert >= 4.0 s
+        @test st.time >= 4.0
+        # The run shows BOTH: rho_c rises by x1.97 and the central O16 mass fraction falls to 0.9983 of its
+        # initial value, so both are asserted (formerly a disjunction).
+        @test st.rho[1] > rho_c0
+        @test 16.0 * st.Y_nuc[NucNet.IDX[:o16], 1] < X_o16_0
         @test all(isfinite, st.T) && all(isfinite, st.rho)
     end
 end

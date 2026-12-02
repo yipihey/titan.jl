@@ -200,8 +200,8 @@ using Titan.Trbdf2
             return st, p_out
         end
 
-        function _run_zams_fbeps(eps_val::Float64; nz::Int = 100, nsteps::Int = 4)
-            cfg = TitanConfig(
+        function _zams_cfg(eps_val::Float64)
+            return TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
                 hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
                 radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
@@ -213,6 +213,13 @@ using Titan.Trbdf2
                 solver = SolverConfig(integrator = :be, theta_be = 1.0, dt_init = 100.0, dt_min = 1e-2,
                                       dt_max = 100.0, newton_tol = 1e-7, newton_max_iter = 25, max_retries = 8),
             )
+        end
+
+        # FIXED-dt run: all eps are compared at the SAME physical time with the SAME step sequence
+        # (an adaptive/retrying driver would compare different times: the exact-FB Newton iteration
+        # from the cold w = 0 start can reject dt = 100 and retry at 50, see the @test_broken below).
+        function _run_zams_fbeps(eps_val::Float64; nz::Int = 100, nsteps::Int = 8, dt::Float64 = 25.0)
+            cfg = _zams_cfg(eps_val)
             st, p_out = _make_zams15_100(cfg; nz = nz)
             bc = BoundarySpec(inner_kind = :wall, outer_kind = :free, p_outer = p_out,
                               rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = st.T[end])
@@ -220,25 +227,54 @@ using Titan.Trbdf2
             nk = NKWorkspace(L.neqn, nz + 1; max_gmres = 30)
             n_ok = 0; nit = 0
             for _ in 1:nsteps
-                st.dt_next = 100.0
-                r = advance_step!(st, nk, cfg, bc, L; dt_cap = 100.0)
+                st.dt_next = dt
+                r = advance_step!(st, nk, cfg, bc, L; dt_cap = dt)
                 r.ok && (n_ok += 1); nit += r.niters
             end
-            return (n_ok = n_ok, nit = nit, Tc = st.T[1], R = st.r[end], wmax = maximum(st.w))
+            return (n_ok = n_ok, nit = nit, time = st.time, nrej = st.ctrl.n_reject_newton,
+                    Tc = st.T[1], R = st.r[end], wmax = maximum(st.w), nconv = count(>(1.0), st.w),
+                    T = copy(st.T))
         end
 
-        r4 = _run_zams_fbeps(1e-4)
-        r6 = _run_zams_fbeps(1e-6)
-        r8 = _run_zams_fbeps(1e-8)
+        eps_list = (1e-4, 1e-6, 1e-8, 1e-10)
+        rs = Dict(e => _run_zams_fbeps(e) for e in eps_list)
         r0 = _run_zams_fbeps(0.0)
-        @info "100-zone ZAMS15 fb_eps sweep" r4 r6 r8 r0
-        @test r4.n_ok == 4 && r6.n_ok == 4 && r8.n_ok == 4 && r0.n_ok == 4
-        @test r6.wmax > 1e3
-        # Smooth convergence as fb_eps -> 0: 1e-6 and 1e-8 agree closely with exact ε = 0!
-        @test isapprox(r6.Tc, r0.Tc; rtol = 5e-4)
-        @test isapprox(r8.Tc, r0.Tc; rtol = 1e-4)
-        @test isapprox(r6.R,  r0.R;  rtol = 1e-4)
-        @test isapprox(r8.R,  r0.R;  rtol = 1e-5)
+        dTmax(r) = maximum(abs.(r.T ./ r0.T .- 1.0))
+        errs = [dTmax(rs[e]) for e in eps_list]
+        @info "100-zone ZAMS15 fb_eps sweep (fixed dt = 25 s, 8 steps): max|T/T0 - 1| vs exact eps = 0" eps_list errs r0
+        @test all(rs[e].n_ok == 8 && rs[e].nrej == 0 for e in eps_list) && r0.n_ok == 8 && r0.nrej == 0
+        @test all(rs[e].time == r0.time for e in eps_list)
+        @test r0.nconv >= 10 && r0.wmax > 1e3          # active convective core (15 interfaces w > 1 cm/s)
+        # eps -> 0 converges to the exact-FB discrete solution (measured: 3.6e-5, 1.5e-8, 1e-10 = Newton floor)
+        @test errs[1] < 1e-4
+        @test errs[2] < 1e-7
+        @test errs[3] < 1e-9 && errs[4] < 1e-9
+        @test errs[2] < 1e-2 * errs[1]                 # order >= 1 per decade pair (measured ~1.7)
+        @test isapprox(rs[1e-8].Tc, r0.Tc; rtol = 1e-9) && isapprox(rs[1e-8].R, r0.R; rtol = 1e-10)
+
+        # The eps = 1e-10 solution at dt = 100 s (cold w = 0 start) is a solution of the EXACT (eps = 0) problem:
+        # one exact-FB Newton iteration leaves it unchanged.
+        cfgs = _zams_cfg(1e-10)
+        st, p_out = _make_zams15_100(cfgs)
+        bc = BoundarySpec(inner_kind = :wall, outer_kind = :free, p_outer = p_out,
+                          rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = st.T[end])
+        L = EqLayout(cfgs); nk = NKWorkspace(L.neqn, st.nz + 1; max_gmres = 30)
+        old = build_old_stage(st, cfgs)
+        rs_ = newton_solve!(st, old, nk, cfgs, bc, L, 100.0, 1.0)
+        @test rs_.converged
+        T_s = copy(st.T); w_s = copy(st.w)
+        rp = newton_solve!(st, old, nk, _zams_cfg(0.0), bc, L, 100.0, 1.0)
+        @test rp.converged && rp.niters <= 2
+        @test maximum(abs.(st.T ./ T_s .- 1.0)) < 1e-10
+        @test maximum(abs.(st.w .- w_s)) < 1e-6          # cm/s, vs wmax ~ 3e5
+
+        # Open item (NOT a wrong branch; solver globalisation): exact-FB Newton from the cold w = 0 start at
+        # dt = 100 s jams (11 iterations, trueres 6.7e-4): one interface (j = 17) sits on (w = 0, F >= 0)
+        # where dphi/dF = 0 exactly, and the iterate rides the active-set boundary with alpha -> 0.
+        cfg00 = _zams_cfg(0.0)
+        stc = _make_zams15_100(cfg00)[1]
+        oldc = build_old_stage(stc, cfg00)
+        @test_broken newton_solve!(stc, oldc, nk, cfg00, bc, L, 100.0, 1.0).converged
     end
 
     # ==========================================================================
