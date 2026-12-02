@@ -16,7 +16,7 @@ using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
 using ..Constants: C_LIGHT
-using ..Config: TitanConfig, ConvectionConfig
+using ..Config: TitanConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
 using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
@@ -256,11 +256,15 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
 end
 
-function _cfg_with_fbeps(cfg::TitanConfig, eps_val::Float64)
-    cv = cfg.convection
-    cv2 = ConvectionConfig(cv.enabled, cv.alpha_mlt, cv.alpha_d, cv.alpha_t, eps_val, cv.w_floor)
-    return TitanConfig(cfg.mesh, cfg.hydro, cfg.radiation, cfg.microphysics, cv2, cfg.solver, cfg.output)
-end
+"""Copy of a (`Base.@kwdef`) config struct with the given fields replaced; follows added/removed fields."""
+_with_fields(x::T; kw...) where {T} =
+    T(; merge(NamedTuple{fieldnames(T)}(ntuple(i -> getfield(x, i), fieldcount(T))), NamedTuple(kw))...)
+
+_cfg_with_fbeps(cfg::TitanConfig, eps_val::Float64) =
+    _with_fields(cfg; convection = _with_fields(cfg.convection; fb_eps = eps_val))
+
+"""Smoothing sequence `ε = 1e-6 → 1e-10` of the Fischer–Burmeister continuation (the final stage is exact, `ε = 0`)."""
+const FB_CONTINUATION_EPS = (1.0e-6, 1.0e-10)
 
 """
 Solve the nonlinear system `R(state ⊕ δ) = 0` in place on `st` via Newton-Krylov
@@ -290,27 +294,39 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     # Kanzow (1996) / Chen–Qi–Sun (1998) smoothing-continuation globalization for exact fb_eps = 0:
     # guide the iterate off the degenerate (w = 0, F >= 0) corner, then polish strictly at fb_eps = 0.0!
     st_work = copy(st_init)
-    tot_it  = res.niters
-    r1 = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, 1.0e-6), bc, L, dt, θ;
+    cont = _fb_continuation!(st_work, old, nk, cfg, bc, L, dt, θ;
                              u_grid_prescribed, trace_x_weight, underflow_guard)
-    tot_it += r1.niters
-    if !r1.converged
-        return res
+    if cont.converged
+        copyto!(st, st_work)
+        return (converged = true, niters = res.niters + cont.niters, dmax = cont.dmax, trueres = cont.trueres)
     end
-    r2 = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, 1.0e-10), bc, L, dt, θ;
-                             u_grid_prescribed, trace_x_weight, underflow_guard)
-    tot_it += r2.niters
-    if !r2.converged
-        return res
+    return res
+end
+
+"""
+Fischer–Burmeister smoothing continuation `ε = 1e-6 → 1e-10 → 0` (`FB_CONTINUATION_EPS`, then the config's own
+exact `fb_eps`) applied in place to `st_work` (the pre-solve iterate). Every stage is a full `_newton_solve_core!`;
+a failing smoothed stage aborts. The LAST stage uses `cfg` itself, so a converged result solves the unchanged
+exact discrete system; the smoothing only globalizes. Returns `(converged, niters, dmax, trueres)` of the whole
+sequence (`dmax`, `trueres` from the exact stage).
+"""
+function _fb_continuation!(st_work::SimState, old::OldStageData, nk::NKWorkspace,
+                           cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
+                           dt::Float64, θ::Float64;
+                           u_grid_prescribed = nothing,
+                           trace_x_weight::Float64 = 1e-8,
+                           underflow_guard::Float64 = 1e-250)
+    tot_it = 0
+    for eps_val in FB_CONTINUATION_EPS
+        r = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, eps_val), bc, L, dt, θ;
+                                u_grid_prescribed, trace_x_weight, underflow_guard)
+        tot_it += r.niters
+        r.converged || return (converged = false, niters = tot_it, dmax = Inf, trueres = Inf)
     end
     r_exact = _newton_solve_core!(st_work, old, nk, cfg, bc, L, dt, θ;
                                   u_grid_prescribed, trace_x_weight, underflow_guard)
     tot_it += r_exact.niters
-    if r_exact.converged
-        copyto!(st, st_work)
-        return (converged = true, niters = tot_it, dmax = r_exact.dmax, trueres = r_exact.trueres)
-    end
-    return res
+    return (converged = r_exact.converged, niters = tot_it, dmax = r_exact.dmax, trueres = r_exact.trueres)
 end
 
 function _newton_solve_core!(st::SimState, old::OldStageData, nk::NKWorkspace,
