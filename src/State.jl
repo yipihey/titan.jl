@@ -101,6 +101,8 @@ function SimState(nz::Int, cfg::TitanConfig;
         # Strictly positive primordial default (I_P = 1, I_HE4 = 4) for positive-by-construction Y_nuc
         X = cfg.microphysics.x_primordial
         Y = cfg.microphysics.y_primordial
+        # (A 1e-30 trace in the metal slots activates all 14 metals in `FreeEnergyEOS._comp_from_nuc`; the
+        #  EOS adds metals to the metal-free H/He solution, so a trace metal leaves P, e unchanged to ~1e-11.)
         fill!(Y_nuc, 1e-30)
         @inbounds for k in 1:nz
             Y_nuc[1, k] = max(X, 1e-30)

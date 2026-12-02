@@ -1048,6 +1048,20 @@ end
 end
 
 """
+Electron chemical potential `μ_e/(k_B T)` (rest mass excluded) for `ln n_e`, exact Fermi–Dirac / e± at
+`ln n_e > -400` (or hot pair plasma), Boltzmann limit below. Shared by the residual and the metal-field start.
+"""
+@inline function _mue_over_kT(ln_ne, T, pairs::Bool, ::Type{ET}) where {ET}
+    if pval(ln_ne) > -400.0 || (pairs && pval(T) > 5.0e7)
+        ne_use = pval(ln_ne) > -700.0 ? exp(ln_ne) : zero(ET)
+        _, μe, _, _ = electron_f(ne_use, T; pairs)
+        return μe * (one(ET) / (K_BOLTZ * convert(ET, T)))
+    else
+        return ln_ne - log(2.0 / _lam3(M_E, T))
+    end
+end
+
+"""
 Exact single-pass chemical-equilibrium residual `R(w) = 0` for `f_total` using exact
 analytical `SDual{1}` scalar chain rule (ZERO nested ForwardDiff!).
 - When `!comp.has_metals`: `w` has length 4 (`[z1, z2, z3, z4]`).
@@ -1098,13 +1112,7 @@ function _chem_resid_comp(w, T, comp::GasComp{TC};
     end
 
     # 3. Exact Fermi–Dirac / relativistic e± electron chemical potential (log-safe at low T)
-    if pval(ln_ne) > -400.0 || (pairs && pval(T) > 5.0e7)
-        ne_use = pval(ln_ne) > -700.0 ? exp(ln_ne) : zero(ET)
-        _, μe, _, _ = electron_f(ne_use, T; pairs)
-        μe_kT = μe * ikT
-    else
-        μe_kT = ln_ne - log(2.0 / _lam3(M_E, T))
-    end
+    μe_kT = _mue_over_kT(ln_ne, T, pairs, ET)
 
     # 4. Assemble H/He Saha-Boltzmann residuals (exact stationary conditions of f_total!)
     lH = _lam3(M_H, T); lH2 = _lam3(2.0 * M_H, T); lp = _lam3(M_P, T)
@@ -1216,41 +1224,105 @@ function _init_w(T::Float64, comp::GasComp{Float64}; pairs::Bool = true, coulomb
     z2 = comp.has_H  ? (lnSH - lne_eff) : 0.0
     z3 = comp.has_He ? (lnS1 - lne_eff) : 0.0
     z4 = comp.has_He ? (lnS2 - lne_eff) : 0.0
-    if !comp.has_metals
-        return Float64[z1, z2, z3, z4]
-    end
-    # Relax excess fields (μe, g_nI, g_q1, g_53) at fixed ln_nc so degenerate metal cores start near the root
-    n_tot_est = max(nH_tot + nHe_tot + sum(n_s for (_, _, n_s) in comp.metals; init = 0.0) +
-                    (lne > -700.0 ? exp(lne) : 0.0), 1.0e-300)
-    w0 = Float64[z1, z2, z3, z4, μe_0, 0.0, 0.0, 0.0, log(n_tot_est)]
-    for _ in 1:4
-        R0 = _chem_resid_comp(w0, T, comp; pairs, coulomb, hs, par)
-        all(isfinite, R0) || break
-        w0[5] -= R0[5]
-        w0[6] -= R0[6]
-        w0[7] -= R0[7]
-        w0[8] -= R0[8]
-    end
-    R0 = _chem_resid_comp(w0, T, comp; pairs, coulomb, hs, par)
-    if all(isfinite, R0)
-        w0[9] -= 0.5 * R0[9]
-    end
-    return w0
+    return Float64[z1, z2, z3, z4]
 end
 
-function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, comp::GasComp{Float64};
+# ------------------------------------------------------------------------------
+# Metal block. The excess-field unknowns m = (η_e, g_nI, g_q1, g_53, ln n_c) of `_chem_resid_comp`
+# are explicit mean-field quantities of the metal stage distribution. For a given H/He state w4 = (z1..z4)
+# they solve the 5 residuals R[5:9] = 0 ("slaved" metal fields, `_solve_metal_fields`). The solver first
+# solves the METAL-FREE H/He system (same unknowns, seeds and iterations as Z = 0), then adds the metals
+# to every converged H/He state (`_add_metals`): slaved fields as start, then the full 9-unknown Newton.
+# A trace metal therefore starts at (and stays on) the metal-free solution, and a poor ideal-Saha start
+# for the metal fields can no longer pull the H/He unknowns off the root.
+# ------------------------------------------------------------------------------
+
+"""Start for the metal fields at fixed `w4`: 1-D monotone bisection for `η_e = μ_e/kT` (electron
+neutrality of H/He + metal stages, ideal stage energies), then Picard relaxation of the Coulomb shifts."""
+function _metal_fields_start(w4::AbstractVector{Float64}, T::Float64, comp::GasComp{Float64};
                              pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                             par::HSPar = DEFAULT_HSPAR) where {N}
-    rf(wv) = _chem_resid_comp(wv, T, comp; pairs, coulomb, hs, par)
+                             par::HSPar = DEFAULT_HSPAR)
+    nH2, nH, nHp, nHe, nHep, nHepp, _, ln_ne_hh =
+        _unpack_z_full(w4, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, false)
+    function ln_ne_tot(η)
+        _, ln_ne_I = eval_metal_stages(comp, T, 0.0, η, 0.0, 0.0, 0.0)
+        return ln_ne_I > -9.0e5 ? _lse2(ln_ne_hh, ln_ne_I) : ln_ne_hh
+    end
+    h(η) = _mue_over_kT(ln_ne_tot(η), T, pairs, Float64) - η     # strictly decreasing in η
+    lo = -3000.0; hi_b = 3000.0
+    for _ in 1:200
+        m = 0.5 * (lo + hi_b)
+        h(m) > 0.0 ? (lo = m) : (hi_b = m)
+        hi_b - lo < 1.0e-12 * max(1.0, abs(lo)) && break
+    end
+    η0 = 0.5 * (lo + hi_b)
+    hi0, _ = eval_metal_stages(comp, T, 0.0, η0, 0.0, 0.0, 0.0)
+    ne0  = max(nHp + nHep + 2.0 * nHepp + hi0.ne_I, 0.0)
+    nc0  = max(ne0 + nH + nH2 + nHe + nHep + hi0.n_I, 1.0e-300)
+    m = Float64[η0, 0.0, 0.0, 0.0, log(nc0)]
+    for _ in 1:4
+        R = _chem_resid_comp(vcat(w4, m), T, comp; pairs, coulomb, hs, par)
+        all(isfinite, R) || break
+        m[1:4] .-= R[5:8]
+    end
+    return m
+end
+
+"""
+Pseudo-transient Newton (switched evolution relaxation) for the metal-field residuals `R[5:9](w4, m) = 0`
+from `m0`: steps `-(J + I/Δt)⁻¹ R` with `Δt ← Δt·|R_old|/|R_new|`, i.e. damped Picard relaxation of the
+mean-field shifts far from the root and quadratic Newton near it (Δt → ∞). The metal block is a fixed-point
+problem whose Jacobian has eigenvalues of both signs far from the root (Coulomb shifts reach 10²–10³ kT in
+the pressure-ionized regime), where plain backtracking Newton stalls. Returns `(m, ok)`.
+"""
+function _metal_fields_newton(w4::AbstractVector{Float64}, T::Float64, comp::GasComp{Float64},
+                              m0::Vector{Float64}; pairs::Bool = true, coulomb::Bool = true,
+                              hs::Bool = true, par::HSPar = DEFAULT_HSPAR)
+    Rm(m) = _chem_resid_comp(vcat(w4, m), T, comp; pairs, coulomb, hs, par)[5:9]
+    m = copy(m0)
+    cfg = ForwardDiff.JacobianConfig(Rm, m, ForwardDiff.Chunk{5}())
+    R = Rm(m)
+    all(isfinite, R) || return m, false
+    rn = maximum(abs, R)
+    Δt = 1.0
+    for _ in 1:400
+        rn <= 1.0e-12 * max(1.0, maximum(abs, m)) && return m, true
+        J = ForwardDiff.jacobian(Rm, m, cfg)
+        all(isfinite, J) || return m, false
+        δ = try -((J + I / Δt) \ R) catch; return m, false end
+        mt = m .+ δ
+        Rt = all(isfinite, δ) ? Rm(mt) : fill(NaN, 5)
+        if !all(isfinite, Rt)
+            Δt *= 0.25
+            Δt < 1.0e-12 && return m, false
+            continue
+        end
+        rnt = maximum(abs, Rt)
+        Δt = min(Δt * rn / max(rnt, 1.0e-300), 1.0e14)
+        m, R, rn = mt, Rt, rnt
+    end
+    return m, rn <= 1.0e-10 * max(1.0, maximum(abs, m))
+end
+
+"""Metal fields slaved to `w4`; warm start `m0` (if any) falls back to a fresh start on failure."""
+function _solve_metal_fields(w4::AbstractVector{Float64}, T::Float64, comp::GasComp{Float64},
+                             m0::Union{Nothing,Vector{Float64}}; kw...)
+    if m0 !== nothing
+        m, ok = _metal_fields_newton(w4, T, comp, m0; kw...)
+        ok && return m, true
+    end
+    return _metal_fields_newton(w4, T, comp, _metal_fields_start(w4, T, comp; kw...); kw...)
+end
+
+"""Damped Newton / Levenberg–Marquardt loop on a residual with Jacobian callback.
+`evalRJ(w) -> (R, J)`, `evalR(w) -> R`. Returns `(w, ok, rnorm)`."""
+function _newton_loop(w_start::Vector{Float64}, evalRJ, evalR)
     w = copy(w_start)
+    N = length(w)
     ok = false
     rnorm = Inf
-    res = ForwardDiff.DiffResults.JacobianResult(w)
-    cfg_j = ForwardDiff.JacobianConfig(rf, w, ForwardDiff.Chunk{N}())
     for _ in 1:100
-        ForwardDiff.jacobian!(res, rf, w, cfg_j)
-        R = ForwardDiff.DiffResults.value(res)
-        J = ForwardDiff.DiffResults.jacobian(res)
+        R, J = evalRJ(w)
         (all(isfinite, R) && all(isfinite, J)) || break
         rnorm = maximum(abs, R)
         tol = 1.0e-10 * max(1.0, maximum(abs, w))
@@ -1286,7 +1358,7 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
         moved = false
         for _ in 1:30
             wt = w .+ α .* δ
-            Rt = rf(wt)
+            Rt = evalR(wt)
             if all(isfinite, Rt)
                 ϕt = 0.5 * sum(abs2, Rt)
                 if ϕt < ϕ + 1.0e-4 * α * slope || ϕt < (1.0 - 1.0e-8) * ϕ
@@ -1307,7 +1379,7 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
                 all(isfinite, δ2) || continue
                 m2 = maximum(abs, δ2); m2 > 4.0 && (δ2 .*= 4.0 / m2)
                 wt = w .+ δ2
-                Rt = rf(wt)
+                Rt = evalR(wt)
                 if all(isfinite, Rt) && 0.5 * sum(abs2, Rt) < ϕ
                     w = wt; moved = true; break
                 end
@@ -1315,69 +1387,162 @@ function _solve_newton_chunk(::Val{N}, w_start::Vector{Float64}, T::Float64, com
             !moved && break
         end
     end
-    hi = comp.has_metals ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
+    return w, ok, rnorm
+end
+
+"""Newton solve of `R(w) = 0` from `w_start` (length 4 metal-free, 9 with metals): `(w, ok, rnorm, f)`."""
+function _solve_newton_comp(w_start::Vector{Float64}, T::Float64, comp::GasComp{Float64};
+                            pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                            par::HSPar = DEFAULT_HSPAR)
+    N = length(w_start)
+    rf(wv) = _chem_resid_comp(wv, T, comp; pairs, coulomb, hs, par)
+    res = ForwardDiff.DiffResults.JacobianResult(w_start)
+    cfg_j = N == 4 ? ForwardDiff.JacobianConfig(rf, w_start, ForwardDiff.Chunk{4}()) :
+                     ForwardDiff.JacobianConfig(rf, w_start, ForwardDiff.Chunk{9}())
+    function evalRJ(w)
+        ForwardDiff.jacobian!(res, rf, w, cfg_j)
+        return ForwardDiff.DiffResults.value(res), ForwardDiff.DiffResults.jacobian(res)
+    end
+    w, ok, rnorm = _newton_loop(w_start, evalRJ, rf)
+    hm = comp.has_metals
+    hi = hm ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
     nH2, nH, nHp, nHe, nHep, nHepp, _, _ =
-        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, comp.has_metals)
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, hm)
     fval = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; n_n = comp.n_n, hi, pairs, coulomb, hs, par)
     return w, ok, rnorm, fval
 end
 
-function _solve_newton_comp(w_start::Vector{Float64}, T::Float64, comp::GasComp{Float64};
-                            pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                            par::HSPar = DEFAULT_HSPAR)
-    return length(w_start) == 4 ?
-        _solve_newton_chunk(Val(4), w_start, T, comp; pairs, coulomb, hs, par) :
-        _solve_newton_chunk(Val(9), w_start, T, comp; pairs, coulomb, hs, par)
+"""Metal-free copy of `comp` (same H, He, n)."""
+_strip_metals(comp::GasComp{Float64}) =
+    GasComp{Float64}(comp.nH_tot, comp.nHe_tot, comp.n_n, comp.has_H, comp.has_He, false,
+                     Tuple{MetalAtomData,Float64,Float64}[])
+
+"""
+Add the metals to a converged metal-free state `w4`. The metal block is a mean-field fixed point (Coulomb
+shifts of the aggregated ionized-metal moments, up to 10³ kT in the pressure-ionized regime) that depends on
+the relative composition of the metals, not on their total abundance, and can have several branches
+(each heavy species either stays near neutral or is stripped, with shifts differing by orders of magnitude).
+The slaved metal fields at `w4` are solved first (ideal-Saha start) and then the full 9-unknown Newton. If
+that fails (or for `all_branches`, the cold dense regime) the same is repeated from the fixed point of each
+metal alone (its own branch), and the converged state of lowest free energy is kept. Returns `(w, ok, rnorm, f)`.
+"""
+function _add_metals(w4::Vector{Float64}, T::Float64, comp::GasComp{Float64};
+                     pairs::Bool = true, coulomb::Bool = true, hs::Bool = true, par::HSPar = DEFAULT_HSPAR,
+                     single_starts::Bool = true, all_branches::Bool = false)
+    kw = (; pairs, coulomb, hs, par)
+    best = (vcat(w4, zeros(5)), false, Inf, Inf)
+    function take(r)
+        if r[2] && (!best[2] || r[4] < best[4])
+            best = r
+        end
+        return nothing
+    end
+    m, _ = _solve_metal_fields(w4, T, comp, nothing; kw...)   # even a stalled inner solve is a good start
+    if all(isfinite, m)
+        res = _solve_newton_comp(vcat(w4, m), T, comp; kw...)
+        take(res)
+        res[2] && !all_branches && return res
+    end
+    tried = Vector{Float64}[m]
+    if single_starts || all_branches
+        # Strongly coupled (pressure-ionized) branch: the excitation-volume density n_c counts the electrons of the
+        # (partly) stripped metals, which the ideal-Saha start (n_c of the neutral metals) cannot reach.
+        ne_full = sum(md.Z * n for (md, _, n) in comp.metals; init = 0.0) + comp.nH_tot + 2.0 * comp.nHe_tot
+        nc_full = ne_full + comp.nH_tot + comp.nHe_tot + sum(n for (_, _, n) in comp.metals; init = 0.0)
+        for frac in (1.0, 0.5)
+            ms = copy(m)
+            ms[5] = log(max(frac * nc_full, 1.0e-300))
+            for _ in 1:6
+                R = _chem_resid_comp(vcat(w4, ms), T, comp; kw...)
+                all(isfinite, R) || break
+                ms[1:4] .-= R[5:8]
+            end
+            m2, _ = _metal_fields_newton(w4, T, comp, ms; kw...)
+            all(isfinite, m2) || continue
+            take(_solve_newton_comp(vcat(w4, m2), T, comp; kw...))
+        end
+    end
+    for (md, mg, n) in (single_starts ? comp.metals : Tuple{MetalAtomData,Float64,Float64}[])
+        cj = GasComp{Float64}(comp.nH_tot, comp.nHe_tot, comp.n_n, comp.has_H, comp.has_He, true,
+                              Tuple{MetalAtomData,Float64,Float64}[(md, mg, n)])
+        m1, ok1 = _solve_metal_fields(w4, T, cj, nothing; kw...)
+        ok1 || continue
+        any(x -> maximum(abs, x .- m1) <= 1.0e-6 * max(1.0, maximum(abs, m1)), tried) && continue
+        push!(tried, m1)
+        m2, _ = _metal_fields_newton(w4, T, comp, m1; kw...)
+        all(isfinite, m2) || continue
+        take(_solve_newton_comp(vcat(w4, m2), T, comp; kw...))
+    end
+    return best
 end
 
 """Solve exact chemical equilibrium `R(w) = 0` for `f_total` at `(ρ, T)` for any `GasComp`."""
 function equilibrate_comp(ρ::Float64, T::Float64, comp::GasComp{Float64};
                           pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                           z0 = nothing, par::HSPar = DEFAULT_HSPAR)
-    w_init = if z0 !== nothing && length(z0) == (comp.has_metals ? 9 : 4)
-        copy(z0)
-    else
-        _init_w(T, comp; pairs, coulomb, hs, par)
+    hm = comp.has_metals
+    comp0 = hm ? _strip_metals(comp) : comp
+    kw = (; pairs, coulomb, hs, par)
+    best = nothing                      # (w, ok, rnorm, f) at the true composition
+    function consider(r)
+        if best === nothing || (r[2] && (!best[2] || r[4] < best[4]))
+            best = r
+        end
+        return nothing
     end
-    w, ok, rnorm, fval = _solve_newton_comp(w_init, T, comp; pairs, coulomb, hs, par)
-    if (z0 === nothing && ρ > 0.2 && T < 2.0e5) || !ok
-        # Multi-start seeds covering the dense cold Mott pressure-ionization transition (ρ > 0.2, T < 2e5 K)
-        m_tail = comp.has_metals ? w_init[5:9] : Float64[]
-        seeds = (
-            vcat(Float64[comp.has_H ? -1.0 : 0.0,  comp.has_H ? 0.5 : 0.0,  comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
-            vcat(Float64[comp.has_H ? -15.0 : 0.0, comp.has_H ? 8.0 : 0.0,  comp.has_He ? 4.0 : 0.0,   comp.has_He ? 2.0 : 0.0],   m_tail),
-            vcat(Float64[comp.has_H ? -35.0 : 0.0, comp.has_H ? 30.0 : 0.0, comp.has_He ? 30.0 : 0.0,  comp.has_He ? 30.0 : 0.0],  m_tail),
-            vcat(Float64[comp.has_H ? 10.0 : 0.0,  comp.has_H ? 10.0 : 0.0, comp.has_He ? 10.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
-            vcat(Float64[comp.has_H ? -5.0 : 0.0,  comp.has_H ? -2.0 : 0.0, comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0], m_tail),
-        )
-        for ws in seeds
-            wi, oki, ri, fi = _solve_newton_comp(ws, T, comp; pairs, coulomb, hs, par)
-            if oki && (!ok || fi < fval)
-                w, ok, rnorm, fval = wi, oki, ri, fi
+    if z0 !== nothing && length(z0) == (hm ? 9 : 4)
+        consider(_solve_newton_comp(Float64.(z0), T, comp; kw...))
+    end
+    warm_ok = best !== nothing && best[2]
+    multi = (z0 === nothing && ρ > 0.2 && T < 2.0e5)
+    if !warm_ok
+        # Metal-free H/He solves: start from the ideal-Saha guess; multi-start seeds cover the dense cold
+        # Mott pressure-ionization transition (ρ > 0.2, T < 2e5 K), or any failed start. The metals are
+        # then added to every converged state, so a trace metal leaves the H/He solution untouched.
+        cands = Tuple{Vector{Float64},Bool,Float64,Float64}[]
+        push!(cands, _solve_newton_comp(_init_w(T, comp0; kw...), T, comp0; kw...))
+        if hm && !multi && !cands[1][2]
+            # metal-free start failed: the start that already contains the metal electrons may still work
+            consider(_add_metals(_init_w(T, comp; kw...), T, comp; kw..., single_starts = false))
+            warm_ok = best[2]
+        end
+        if !warm_ok && (multi || !cands[1][2])
+            for ws in (
+                Float64[comp.has_H ? -1.0 : 0.0,  comp.has_H ? 0.5 : 0.0,  comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0],
+                Float64[comp.has_H ? -15.0 : 0.0, comp.has_H ? 8.0 : 0.0,  comp.has_He ? 4.0 : 0.0,   comp.has_He ? 2.0 : 0.0],
+                Float64[comp.has_H ? -35.0 : 0.0, comp.has_H ? 30.0 : 0.0, comp.has_He ? 30.0 : 0.0,  comp.has_He ? 30.0 : 0.0],
+                Float64[comp.has_H ? 10.0 : 0.0,  comp.has_H ? 10.0 : 0.0, comp.has_He ? 10.0 : 0.0,  comp.has_He ? -10.0 : 0.0],
+                Float64[comp.has_H ? -5.0 : 0.0,  comp.has_H ? -2.0 : 0.0, comp.has_He ? -5.0 : 0.0,  comp.has_He ? -10.0 : 0.0])
+                push!(cands, _solve_newton_comp(ws, T, comp0; kw...))
             end
         end
-        if comp.has_metals
-            ne_full = comp.nH_tot + 2.0 * comp.nHe_tot + sum(md.Z * n_m for (md, _, n_m) in comp.metals; init = 0.0)
-            n_ion_tot = comp.nH_tot + comp.nHe_tot + sum(n_m for (_, _, n_m) in comp.metals; init = 0.0)
-            nc_full = ne_full + n_ion_tot
-            for frac in (1.0, 0.5)
-                ws = copy(w_init)
-                ws[9] = log(max(frac * nc_full, 1.0e-300))
-                for _ in 1:6
-                    Rs = _chem_resid_comp(ws, T, comp; pairs, coulomb, hs, par)
-                    all(isfinite, Rs) || break
-                    ws[5:8] .-= Rs[5:8]
+        if !warm_ok
+            if !hm
+                for c in cands; consider(c); end
+            else
+                # One representative per distinct H/He branch (the lowest free energy among the starts that
+                # reached it, exactly the metal-free selection rule); the metals are added to each branch.
+                reps = Tuple{Vector{Float64},Bool,Float64,Float64}[]
+                for c in cands
+                    c[2] || continue
+                    g = findfirst(r -> maximum(abs, r[1] .- c[1]) <= 1.0e-4 * max(1.0, maximum(abs, c[1])), reps)
+                    if g === nothing
+                        push!(reps, c)
+                    elseif c[4] < reps[g][4]
+                        reps[g] = c
+                    end
                 end
-                wi, oki, ri, fi = _solve_newton_comp(ws, T, comp; pairs, coulomb, hs, par)
-                if oki && (!ok || fi < fval)
-                    w, ok, rnorm, fval = wi, oki, ri, fi
+                for r in reps
+                    consider(_add_metals(r[1], T, comp; kw..., all_branches = multi))
                 end
+                best === nothing && consider((vcat(cands[1][1], zeros(5)), false, cands[1][3], cands[1][4]))
             end
         end
     end
-    hi = comp.has_metals ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
+    w, ok, rnorm, fval = best
+    hi = hm ? eval_metal_stages(comp, T, exp(w[9]), w[5], w[6], w[7], w[8])[1] : empty_heavy_ions(Float64)
     nH2, nH, nHp, nHe, nHep, nHepp, _, _ =
-        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, comp.has_metals)
+        _unpack_z_full(w, comp.nH_tot, comp.nHe_tot, -1.0e6, comp.has_H, comp.has_He, hm)
     ne = nHp + nHep + 2.0 * nHepp + hi.ne_I
     return (; nH2, nH, nHp, nHe, nHep, nHepp, ne, hi, z = w, ok, rnorm, f = fval)
 end

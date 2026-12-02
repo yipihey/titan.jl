@@ -39,3 +39,46 @@ Two primordial rate coefficients are published piecewise fits that are discontin
 The x_H2 residual therefore has steps of that size in T. An `nkcheck` state placed exactly on a switch temperature (e.g. T = 8000 or 6000 K) fails the AD-vs-FD gate on the x_H2 row (about 1e-2) because the central difference straddles the step, not because of an AD defect; off the switches (T = 8123.4, 6234.5 K) that row agrees to about 6e-10.
 
 Related: states with exactly zero advective velocity (`u = 0`, Eulerian) sit on the upwind branch `value(v_adv) >= 0` of `MeshMotion.vanleer_face` and on the limiter/artificial-viscosity branches, giving a constant ~3e-5 AD/FD mismatch in the energy row; `nkcheck` states should use a non-degenerate `u` profile.
+
+## EOS (`FreeEnergyEOS`, `LteCache`) — known limitations (v2-r4-eos audit)
+
+1. **Plasma phase transition: no Maxwell construction.** The Z = 0 free-energy model has a first-order
+   H pressure-ionization (Mott / plasma phase) transition. `P(ρ, T)` is discontinuous across the transition
+   line and **no Maxwell construction is applied**; the equilibrium returned is the lowest total free energy
+   `f_total` among the converged minima found (init + 5 fixed seeds). Where several minima coexist (metastable
+   branches), a single `T`-step across the line changes `ln P` by 0.3–0.7. Measured location (primordial
+   X = 0.75, Y = 0.25; `P`, `e`, `Γ₁` are all discontinuous there):
+
+   | ρ [g cm⁻³] | T range with ≥ 2 converged minima | first-order jump of the lowest-f branch (T_lo → T_hi, Δln P) |
+   |---|---|---|
+   | ≤ 0.3 | none | none (single minimum) |
+   | 0.5 | 1.70e4 K only (critical point) | none |
+   | 0.6 | 1.48e4 – 1.58e4 K | 1.514e4 → 1.549e4 K, −0.27 |
+   | 0.7 | 1.15e4 – 1.51e4 K | 1.318e4 → 1.349e4 K, −0.38 |
+   | 0.8 | 7.1e3 – 1.41e4 K | 1.072e4 → 1.097e4 K, −0.49 |
+   | 1.0 | 1.9e3 – 1.29e4 K | 6.03e3 → 6.17e3 K, −0.66 |
+   | 1.5 | ≤ 1e2 – 1.05e4 K | 9.1e2 → 9.3e2 K, −0.56 |
+   | 2, 3 | ≤ 1e2 – 8.7e3 K, ≤ 1e2 – 5.6e3 K | transition below 1e2 K (cold branch metastable above) |
+   | ≥ 5 | none | none (dense branch only) |
+
+   The region is cold dense gas, 0.5 ≲ ρ ≲ 3 g cm⁻³ and T ≲ 1.7e4 K (critical point near ρ ≈ 0.5 g cm⁻³,
+   T ≈ 1.7e4 K); the loose region used by the multi-start gate (`ρ > 0.2`, `T < 2e5 K`) contains it.
+   `equilibrate_comp` runs the multi-start only for a cold start (`z0 === nothing`); with a warm start `z0` the
+   solution stays on the branch of `z0` (hysteresis: |Δ ln P| up to 0.94 between cold and warm start at 32 of 200 points of
+   the ρ = 1 isochore, all inside the multi-minima window). Making the selection independent of
+   `z0` means running the 6 starts at every call: 1.8–33 ms instead of 0.03 ms (50–1000×) for ρ > 0.2, T < 2e5 K,
+   which defeats the warm-start path of the hydro solver, so it is **not** done. Callers that need a
+   history-free `P(ρ, T)` must not pass `z0` in the window above.
+2. **`LteCache` blend into `eos_full_ion`** (`lρ ∈ [1.5, 2.0]` at all `T`) is accurate only for hot dense gas.
+   At `lρ = 2`: relative difference to the direct `eos_lte` is < 1e-8 in P and e only for `T ≳ 1e6 K`
+   (2.6e-8 / 4.3e-9 at 1e6 K), 4e-5 at 3e5 K, 3 % (P) / 12 % (e) at 1e5 K and +12 % (P) / +13 % (e) for
+   `T ≤ 1e4 K` (He⁺ vs He⁺⁺, e.g. ρ = 100, T = 1e3 K). Cold dense gas above `lρ = 1.5` served from the table
+   inherits this error; call `eos_lte` directly there. The table is not restructured.
+3. **Metal block (Z > 2) is an aggregated mean-field, not per-species.** The Coulomb shifts of all metals are
+   computed from the aggregated ionized-metal moments (`n_I_ion`, `ne_I`, `S53`, linear mixing), so the stage
+   distribution of a trace metal depends on the *relative* composition of the metals (and, at Γ ≫ 1, on which
+   heavy species are stripped: shifts of 10²–10³ kT, with several self-consistent branches). The solver
+   (`equilibrate_comp`) solves the metal-free H/He state first (identical to Z = 0 for a trace load), then adds the
+   metals by slaved fixed point + full Newton; only if that fails are the single-metal branches used as starts
+   (lowest `f_total` wins). Per-species (non-aggregated) trace-metal shifts would be a model change and are not
+   implemented.

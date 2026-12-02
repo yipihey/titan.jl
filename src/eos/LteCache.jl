@@ -170,8 +170,15 @@ end
     lte_eos(tab::LTETable, ρ, T) -> (u, p)
 
 Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, transitioning smoothly into analytic
-`FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]` (where
-`equilibrate` is Mott pressure-ionized and agrees with `eos_full_ion` to `< 10⁻⁸` at `log10(ρ)=2`).
+`FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]`.
+
+Accuracy of the blend (relative difference `eos_full_ion` vs the direct `eos_lte`, primordial gas):
+the ρ blend is accurate only for HOT dense gas. At `log10(ρ)=2`: `< 10⁻⁸` in P and e for
+`T ≳ 10⁶ K` (2.6e-8 / 4.3e-9 at 10⁶ K, 2e-9 / 1.5e-10 at 3·10⁶ K), 4e-5 at 3·10⁵ K, but 3 % (P) and
+12 % (e) at 10⁵ K and +12 % in P, +13 % in e at `T ≤ 10⁴ K` (e.g. ρ=100, T=10³ K), because
+`eos_full_ion` has He fully stripped (He⁺⁺) while the equilibrium cold dense gas retains He⁺. At `log10(ρ)=1.5` the blend weight is still 0
+for `T ≤ 10^6.3` K. Cold dense gas with `log10(ρ) > 1.5` therefore carries this error; use
+`FreeEnergyEOS.eos_lte` directly there.
 """
 function lte_eos(tab::LTETable, ρ, T)
     lT  = log10(T)
