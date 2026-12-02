@@ -28,3 +28,14 @@ interpolation, validated only for the limiting cases (`N_col = 0`: Case A; `N_co
 Storey & Hummer 1995) and not for intermediate optical depths in an extended medium. Upgrade path: cumulative
 (outward) Lyman-line columns across zones as already done for the H₂ Lyman–Werner column, with a Voigt-profile
 escape probability (citation to be verified on ADS/SciX before use).
+
+## Rate-fit discontinuities
+
+Two primordial rate coefficients are published piecewise fits that are discontinuous at their switch temperatures; they are implemented as published and are deliberately not smoothed:
+
+- `k_hm_hp_h2p` (`src/kinetics/PrimordialNet.jl` ~L521): switch at 8000 K, relative jump about -0.75 %.
+- `k_hm_attach` (`src/kinetics/PrimordialNet.jl` ~L488, `ng = 0` path only): switch at 6000 K, relative jump about -0.59 %.
+
+The x_H2 residual therefore has steps of that size in T. An `nkcheck` state placed exactly on a switch temperature (e.g. T = 8000 or 6000 K) fails the AD-vs-FD gate on the x_H2 row (about 1e-2) because the central difference straddles the step, not because of an AD defect; off the switches (T = 8123.4, 6234.5 K) that row agrees to about 6e-10.
+
+Related: states with exactly zero advective velocity (`u = 0`, Eulerian) sit on the upwind branch `value(v_adv) >= 0` of `MeshMotion.vanleer_face` and on the limiter/artificial-viscosity branches, giving a constant ~3e-5 AD/FD mismatch in the energy row; `nkcheck` states should use a non-degenerate `u` profile.

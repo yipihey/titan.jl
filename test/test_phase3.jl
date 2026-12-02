@@ -585,3 +585,56 @@ using Titan.Trbdf2
     end
 
 end
+
+@testset "nkcheck: :primordial_coupled ng=0 (off rate-fit switch temperatures)" begin
+    # k_hm_hp_h2p (8000 K) and k_hm_attach (6000 K) are discontinuous piecewise fits
+    # (docs/MISSING_PHYSICS.md); states must not sit exactly on those T. Zones 3,4 are placed off them.
+    # Eulerian state: u = 0 exactly lies on the upwind/limiter/AV kinks of the advective flux
+    # (MeshMotion.vanleer_face `value(v_adv) >= 0`), which gives a constant ~3e-5 energy-row AD/FD
+    # mismatch that is a kink, not an AD defect; use a non-degenerate, expanding u profile.
+    cfg = TitanConfig(mesh = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
+        hydro = HydroConfig(gravity = :none), radiation = RadiationConfig(enabled = false),
+        microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+            kinetics = :primordial_coupled, include_deuterium = false, include_h2_ali = false,
+            include_nucnet = false, include_neutrinos = false),
+        convection = ConvectionConfig(enabled = false))
+    nz = 4
+    st = SimState(nz, cfg)
+    st.r .= collect(range(0.0, 1e12; length = nz + 1)); st.rho .= 1e-8
+    st.T .= [1.2e4, 1.0e4, 8123.4, 6234.5]
+    st.u .= 1e3 .* [1.0, 1.5, 2.2, 3.0, 4.0]
+    st.m .= [0.0; cumsum(st.rho .* diff(st.r))]
+    st.x_chem[I_HP, :] .= 0.05; st.x_chem[I_H2, :] .= 1e-3
+    st.x_chem[I_HEP, :] .= 1e-4; st.x_chem[I_HEPP, :] .= 1e-8
+    bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall, rad_inner = :reflect, rad_outer = :reflect)
+    old = build_old_stage(st, cfg)
+    chk = nkcheck(st, old, cfg, bc, 1e2, 1.0)
+    # measured: max 4.5e-7 (row 5 energy; FD noise), x_H2 row 7 5.6e-10, row 4 1.8e-7
+    @test chk.ad_repeat_err == 0.0
+    @test chk.max_rel_err < 1.5e-6
+    @test chk.per_eq_max[7] < 1e-8
+    @test all(chk.per_eq_max .< 1.5e-6)
+
+    # TDC (lagrangian spherical, w > 0): measured max 8.9e-8
+    cfgt = TitanConfig(mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
+        hydro = HydroConfig(gravity = :newtonian), radiation = RadiationConfig(enabled = false),
+        microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+            kinetics = :primordial_coupled, include_deuterium = false, include_h2_ali = false,
+            include_nucnet = false, include_neutrinos = false),
+        convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5))
+    stt = SimState(nz, cfgt)
+    stt.r .= collect(range(0.0, 1e12; length = nz + 1)); stt.rho .= [1e-8, 8e-9, 6e-9, 5e-9]
+    stt.T .= [1.2e4, 1.0e4, 8123.4, 6234.5]
+    stt.m[1] = 0.0
+    for k in 1:nz
+        stt.m[k + 1] = stt.m[k] + stt.rho[k] * (4π / 3) * (stt.r[k + 1]^3 - stt.r[k]^3)
+    end
+    stt.x_chem[I_HP, :] .= 0.05; stt.x_chem[I_H2, :] .= 1e-3
+    stt.x_chem[I_HEP, :] .= 1e-4; stt.x_chem[I_HEPP, :] .= 1e-8
+    stt.w[2:nz] .= 1e4
+    bct = BoundarySpec(inner_kind = :wall, outer_kind = :constant_p, p_outer = 1e3,
+                       rad_inner = :reflect, rad_outer = :reflect)
+    chkt = nkcheck(stt, build_old_stage(stt, cfgt), cfgt, bct, 1e2, 1.0)
+    @test chkt.ad_repeat_err == 0.0
+    @test chkt.max_rel_err < 3e-7
+end
