@@ -16,7 +16,7 @@ Physics & provenance (§0.4):
   self-generated C² bicubic B-spline over `u = log10(1 + 5 τ_0) ∈ [0, 15]` and
   `log10(a) ∈ [-9.5, 0.5]`, transitioning C²-smoothly across `a τ_0 ∈ [10⁴, 10⁵]` into
   the exact Lorentz-damping-wing asymptote `β_V(τ_0, a) = (2 / π^(1/4)) √(a / τ_0)`
-  (relative accuracy `< 5×10⁻⁵` everywhere, C²-smooth and `ForwardDiff.Dual`-exact
+  (relative accuracy `≤ 3×10⁻⁴` measured on a = 1e-4…0.3, worst at τ ≈ 10, a ≈ 0.3, C²-smooth and `ForwardDiff.Dual`-exact
   including at `τ_0 = 0`).
 
 Removed unsourced fits (see `docs/MISSING_PHYSICS.md`):
@@ -294,7 +294,7 @@ Fast, C²-smooth, `ForwardDiff.Dual`-exact evaluation of the derived slab-averag
 single-flight escape probability `β_V(τ_0, a)` (Irons 1979, JQSRT 22, 1, Eq. 6):
 - Exact `β_V(0, a) = 1` (Case A optically thin limit) with finite smooth derivative at `τ_0 = 0`.
 - Exact Doppler-core and Voigt-transition escape from the self-generated B-spline of
-  `voigt_escape_exact` (`< 5×10⁻⁵` relative error).
+  `voigt_escape_exact` (`≤ 3×10⁻⁴` relative error, test threshold 5×10⁻⁴).
 - Exact Lorentz-damping-wing asymptote `β_V(τ_0, a) = (2 / π^(1/4)) √(a / τ_0)` joined
   C²-smoothly across `a τ_0 ∈ [10⁴, 10⁵]` (where the integral and asymptote agree to `< 2×10⁻⁵`).
 """
