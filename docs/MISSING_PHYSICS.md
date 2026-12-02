@@ -35,7 +35,7 @@ multi-frequency Fokker–Planck or Monte Carlo Lyα radiative transfer.
 Two primordial rate coefficients are published piecewise fits that are discontinuous at their switch temperatures; they are implemented as published and are deliberately not smoothed:
 
 - `k_hm_hp_h2p` (`src/kinetics/PrimordialNet.jl` ~L521): switch at 8000 K, relative jump about -0.75 %.
-- `k_hm_attach` (`src/kinetics/PrimordialNet.jl` ~L488, `ng = 0` path only): switch at 6000 K, relative jump about -0.59 %.
+- `k_hm_attach` fit: removed (v2-prod); H⁻ attachment is the John (1988) Milne rate for every `ng`.
 
 The x_H2 residual therefore has steps of that size in T. An `nkcheck` state placed exactly on a switch temperature (e.g. T = 8000 or 6000 K) fails the AD-vs-FD gate on the x_H2 row (about 1e-2) because the central difference straddles the step, not because of an AD defect; off the switches (T = 8123.4, 6234.5 K) that row agrees to about 6e-10.
 

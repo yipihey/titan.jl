@@ -589,7 +589,7 @@ using Titan.Trbdf2
 end
 
 @testset "nkcheck: :primordial_coupled ng=0 (off rate-fit switch temperatures)" begin
-    # k_hm_hp_h2p (8000 K) and k_hm_attach (6000 K) are discontinuous piecewise fits
+    # k_hm_hp_h2p (8000 K) is a discontinuous piecewise fit
     # (docs/MISSING_PHYSICS.md); states must not sit exactly on those T. Zones 3,4 are placed off them.
     # Eulerian state: u = 0 exactly lies on the upwind/limiter/AV kinks of the advective flux
     # (MeshMotion.vanleer_face `value(v_adv) >= 0`), which gives a constant ~3e-5 energy-row AD/FD

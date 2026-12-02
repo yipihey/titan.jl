@@ -129,17 +129,13 @@ using Titan.Trbdf2
     end
 
     # ==========================================================================
-    # 3. Removed gates/clamps: k_hm_edetach, k_hm_attach, conduction, init_x_chem_lte!, BDF2
+    # 3. Removed gates/clamps: k_hm_edetach, conduction, init_x_chem_lte!, BDF2
     # ==========================================================================
     @testset "Removed cutoffs, conduction gate, and BDF2 silent clamps" begin
         # k_hm_edetach smooth across 500 K and smoothly positive down to 100 K
         @test isapprox(k_hm_edetach(499.999), k_hm_edetach(500.001); rtol = 1e-3)
         @test 0.0 < k_hm_edetach(100.0) < k_hm_edetach(300.0) < k_hm_edetach(500.0)
         @test isfinite(ForwardDiff.derivative(k_hm_edetach, 500.0))
-
-        # k_hm_attach smooth without artificial lower clamp
-        @test k_hm_attach(10.0) > 0.0
-        @test isfinite(ForwardDiff.derivative(k_hm_attach, 100.0))
 
         # Cassisi conduction needs no smoothstep gate: 1/κ_cond is negligible at low ρ, T
         kc_low = kappa_cond_comp(1e-15, 300.0, 0.75, 0.25, 1.0)

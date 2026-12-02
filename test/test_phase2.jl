@@ -205,14 +205,16 @@ end
                 @test isapprox(g_ad[idx], g_fd; rtol = 1e-7)
             end
         end
-        # Loud failures for unsupported Z > 2 metals, primordial-only fast paths, and :primordial_coupled with metals
+        # Loud failures for unsupported Z > 2 metals, and primordial-only fast paths
         @test_throws ErrorException eos_lte_nuc(1e-4, 1e5, [0.05], [9.0], [19.0])   # F (Z=9) unsupported
         @test_throws ErrorException eos_lte_nuc(1e-4, 1e5, [0.02], [30.0], [65.0])  # Zn (Z=30) unsupported
         @test_throws ErrorException eos_full_ion(1e-4, 1e7, 0.70, 0.28, 0.02)
         @test_throws ErrorException get_lte_table(0.70, 0.28, 0.02)
         cfg_prim_bad = TitanConfig(microphysics = MicrophysicsConfig(eos = :free_energy, kinetics = :primordial_coupled,
                                                                      x_primordial = 0.75, y_primordial = 0.25))
-        @test_throws ErrorException eval_eos(1e-6, 1e4, cfg_prim_bad; Y_nuc = Y_co, x_chem = [0.5, 1e-6, 1e-3, 1e-6])
+        # :primordial_coupled with metals is supported (metal block of the same FreeEnergyEOS; test_eos_unified.jl)
+        r_pc = eval_eos(1e-6, 1e4, cfg_prim_bad; Y_nuc = Y_co, x_chem = [0.5, 1e-6, 1e-3, 1e-6])
+        @test isfinite(r_pc[1]) && isfinite(r_pc[2]) && r_pc[1] > 0.0
 
         # 1f. LteCache C² B-spline table accuracy vs direct eos_lte & smooth high-T blend (Z = 0)
         tab = get_lte_table(0.75, 0.25, 0.0)
