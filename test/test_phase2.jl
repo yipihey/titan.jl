@@ -415,7 +415,7 @@ end
         end
     end
 
-    @testset "6. Benchmark: s5_zams15 (15 M☉ Pop III ZAMS Star — Marginal Convective Core Onset)" begin
+    @testset "6. Smoke Test: s5_zams15 Pop III 15 M☉ ZAMS Core Convection (12-Step Onset)" begin
         cfg_zams = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
             hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
@@ -455,7 +455,7 @@ end
         @test minimum(st.w) >= -1e-2
     end
 
-    @testset "7. Benchmark: Woods17 SMS General-Relativistic Instability (:tov_1pn vs :newtonian)" begin
+    @testset "7. Smoke Test: Woods17 SMS GR Dynamical Contraction (:tov_1pn vs :newtonian, 1.5e4 s)" begin
         function _run_sms(grav_mode::Symbol)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
@@ -492,7 +492,7 @@ end
         @test umin_gr < umin_newt - 1.0e6
     end
 
-    @testset "8. Benchmark: Heger02/Kasen11 PISN C/O Core (Pair Instability + Explosive O Burning)" begin
+    @testset "8. Smoke Test: Heger02/Kasen11 PISN C/O Core Contraction (35-Step Pair Instability)" begin
         cfg_pisn = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
             hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),

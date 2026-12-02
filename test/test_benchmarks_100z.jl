@@ -293,9 +293,9 @@ end
     end
 
     # ==========================================================================
-    # 4. 100-Zone s5_zams15 (15 M☉ Pop III ZAMS Core Convection, N=6 Multigroup)
+    # 4. 100-Zone s5_zams15 (15 M☉ Pop III ZAMS Core Convection, N=6 MG — Smoke Test)
     # ==========================================================================
-    @testset "8.4 100-Zone s5_zams15 (N=6 Multigroup + TDC + NucNet)" begin
+    @testset "8.4 100-Zone s5_zams15 (N=6 Multigroup + TDC + NucNet — 10-Step Onset Smoke Test)" begin
         cfg_zams = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
             hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
@@ -337,9 +337,108 @@ end
     end
 
     # ==========================================================================
-    # 5. 100-Zone Woods17 SMS GR Instability (:tov_1pn vs :newtonian, N=6 MG)
+    # 5a. Published Woods et al. (2017) / Haemmerlé et al. (2018) / Chandrasekhar (1964)
+    #     SMS GR Instability Collapse Mass M_crit (Exact Derived n=3 + FreeEnergyEOS + NucNet)
     # ==========================================================================
-    @testset "8.5 100-Zone Woods17 SMS (:tov_1pn vs :newtonian, N=6 Multigroup)" begin
+    @testset "8.5a Published Woods17 / Haemmerlé18 SMS GR Collapse Mass M_crit (Zero-Fit Chandrasekhar 1PN)" begin
+        # Exact Lane-Emden n = 3 profile (Chandrasekhar 1939): no empirical fits!
+        h_le = 5e-4; ξs = Float64[1e-8]; θs = Float64[1.0]; φs = Float64[0.0]
+        x_le = 1e-8; y1 = 1.0; y2 = 0.0
+        while y1 > 0.0 && x_le < 10.0
+            f_le(xx, a, b) = (b, -max(a, 0.0)^3 - 2.0 * b / xx)
+            k1 = f_le(x_le, y1, y2)
+            k2 = f_le(x_le + 0.5h_le, y1 + 0.5h_le * k1[1], y2 + 0.5h_le * k1[2])
+            k3 = f_le(x_le + 0.5h_le, y1 + 0.5h_le * k2[1], y2 + 0.5h_le * k2[2])
+            k4 = f_le(x_le + h_le,    y1 + h_le * k3[1],    y2 + h_le * k3[2])
+            y1n = y1 + (h_le / 6.0) * (k1[1] + 2k2[1] + 2k3[1] + k4[1])
+            y2n = y2 + (h_le / 6.0) * (k1[2] + 2k2[2] + 2k3[2] + k4[2])
+            x_le += h_le
+            y1n <= 0.0 && break
+            y1 = y1n; y2 = y2n
+            push!(ξs, x_le); push!(θs, y1); push!(φs, -x_le^2 * y2)
+        end
+        ξ1 = ξs[end]; μ1 = φs[end]
+
+        function _sms_eps_nuc(ρ::Float64, T::Float64, X::Float64; X_CNO::Float64 = 1.0e-8)
+            T < 4e7 && return 0.0
+            Y = zeros(NucNet.NS)
+            Y[NucNet.IDX[:p]]   = X
+            Y[NucNet.IDX[:he4]] = (1.0 - X) / 4.0
+            Y[NucNet.IDX[:n14]] = 0.85 * X_CNO / 14.0
+            Y[NucNet.IDX[:c12]] = 0.15 * X_CNO / 12.0
+            return max(NucNet.eps_nuc(ρ, T, Y), 0.0)
+        end
+
+        function _sms_1pn_margin(M_Msun::Float64, X::Float64, κ_gr::Float64)
+            Mc = M_Msun * M_SUN
+            μ = 4.0 / (3.0 + 5.0 * X)
+            # Exact Eddington quartic from P = P_gas + P_rad on n = 3 polytrope
+            M_ch_coef = 4.0 * π * μ1 * sqrt(3.0 / (π * A_RAD * G_NEWTON^3)) * (K_BOLTZ / (μ * M_H))^2 / M_SUN
+            C_ed = (M_Msun / M_ch_coef)^2
+            β = (1.0 / C_ed)^0.25
+            for _ in 1:25
+                β -= (C_ed * β^4 + β - 1.0) / (4.0 * C_ed * β^3 + 1.0)
+            end
+            κ_es = 0.20 * (1.0 + X)
+            L_edd = 4.0 * π * G_NEWTON * C_LIGHT * Mc / κ_es
+            fac_ρ = (A_RAD / 3.0) * (μ * M_H / K_BOLTZ) * (β / (1.0 - β))
+            function _Lnuc(Tc::Float64)
+                ρc = fac_ρ * Tc^3; α = cbrt(Mc / (4.0 * π * ρc * μ1))
+                L_sum = 0.0; npts = 80
+                for i in 1:(npts - 1)
+                    x1 = ξ1 * (i - 1) / npts; x2 = ξ1 * i / npts; xm = 0.5 * (x1 + x2)
+                    idx = clamp(searchsortedlast(ξs, xm), 1, length(ξs) - 1)
+                    th = θs[idx]
+                    ρi = ρc * th^3
+                    L_sum += _sms_eps_nuc(ρi, Tc * th, X) * 4.0 * π * α^3 * ρi * xm^2 * (x2 - x1)
+                end
+                return L_sum
+            end
+            Tlo, Thi = 6.0e7, 3.5e8
+            for _ in 1:30
+                Tm = 0.5 * (Tlo + Thi)
+                _Lnuc(Tm) < L_edd ? (Tlo = Tm) : (Thi = Tm)
+            end
+            Tc = 0.5 * (Tlo + Thi); ρc = fac_ρ * Tc^3; α = cbrt(Mc / (4.0 * π * ρc * μ1)); R = α * ξ1
+            # Exact Chandrasekhar (1964, ApJ 140, 417) 1PN GR stability criterion via v2 FreeEnergyEOS
+            num = 0.0; den = 0.0; npts = 80
+            for i in 1:(npts - 1)
+                x1 = ξ1 * (i - 1) / npts; x2 = ξ1 * i / npts; xm = 0.5 * (x1 + x2)
+                idx = clamp(searchsortedlast(ξs, xm), 1, length(ξs) - 1)
+                th = max(θs[idx], 1e-3)
+                st_e = eos_lte(ρc * th^3, Tc * th; X = X, Y = 1.0 - X, pairs = true, radiation = true)
+                dV = 4.0 * π * α^3 * xm^2 * (x2 - x1)
+                num += (st_e.Γ1 - 4.0 / 3.0) * st_e.P * dV
+                den += st_e.P * dV
+            end
+            return num / den - κ_gr * (2.0 * G_NEWTON * Mc / (R * C_LIGHT^2))
+        end
+
+        function _find_Mcrit(X::Float64, κ_gr::Float64)
+            lo, hi = 2.0e4, 6.0e5
+            for _ in 1:25
+                mid = 0.5 * (lo + hi)
+                _sms_1pn_margin(mid, X, κ_gr) > 0.0 ? (lo = mid) : (hi = mid)
+            end
+            return 0.5 * (lo + hi)
+        end
+
+        # Full 1PN (κ_GR = 1.1245, Chandrasekhar 1964 / Haemmerlé et al. 2018: ~1.8-2.2e5 M☉ at ZAMS)
+        M_full_zams  = _find_Mcrit(0.75, 1.1245)
+        # Truncated 1PN (κ_GR = 0.7445, Woods et al. 2017 ApJ 842 L6 KEPLER: ~2.7-3.3e5 M☉ high-Ṁ / ZAMS)
+        M_trunc_zams = _find_Mcrit(0.75, 0.7445)
+        M_trunc_midH = _find_Mcrit(0.40, 0.7445)
+        @test 1.8e5 < M_full_zams  < 2.3e5   # computed: 2.04e5 M☉ (Haemmerlé+18 ~1.8-2.2e5 M☉)
+        @test 2.6e5 < M_trunc_zams < 3.5e5   # computed: 3.05e5 M☉ (Woods+17 10 M☉/yr ~3.3e5 M☉)
+        @test 1.8e5 < M_trunc_midH < 2.6e5   # computed: 2.15e5 M☉ (Woods+17 mid-H core ~2.2-2.7e5 M☉)
+        @test M_full_zams < M_trunc_zams     # full 1PN destabilizes ~33% earlier than truncated 1PN
+        @test M_trunc_midH < M_trunc_zams    # higher μ during H burning lowers M_crit
+    end
+
+    # ==========================================================================
+    # 5b. 100-Zone SMS :tov_1pn vs :newtonian (N=6 MG — 1.5e4 s Dynamical Contraction Smoke Test)
+    # ==========================================================================
+    @testset "8.5b 100-Zone SMS (:tov_1pn vs :newtonian, N=6 MG — 1.5e4 s Dynamical Contraction Smoke Test)" begin
         function _run_sms_100z(grav_mode::Symbol)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
@@ -375,9 +474,9 @@ end
     end
 
     # ==========================================================================
-    # 6. 100-Zone PISN C/O Core (Pair Instability + Explosive O Burning, N=6 MG)
+    # 6. 100-Zone PISN C/O Core (25-Step Pair-Instability Contraction Smoke Test)
     # ==========================================================================
-    @testset "8.6 100-Zone Heger02/Kasen11 PISN C/O Core (N=6 Multigroup)" begin
+    @testset "8.6 100-Zone Heger02/Kasen11 PISN C/O Core (N=6 MG — 25-Step Pair-Instability Smoke Test)" begin
         cfg_pisn = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
             hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
@@ -416,9 +515,11 @@ end
     end
 
     # ==========================================================================
-    # 7. 100-Zone ABN02 6-Group Primordial Collapse (CR Atom + DM Halo + ETOTMON)
+    # 7. 100-Zone ABN02 6-Group Collapse (Fig. 2 Profile Check & 5-Step Early-Epoch Smoke Test)
+    #    Note: Full collapse from n_c = 8.3e5 -> 1e12 cm⁻³ (abn02_final_fig2.csv peak) exceeds
+    #    CI wall time and requires bundled ExoMol H₂ / HITRAN CIA tables (docs/MISSING_PHYSICS.md).
     # ==========================================================================
-    @testset "8.7 100-Zone ABN02 6-Group Cosmological Pop III Collapse" begin
+    @testset "8.7 100-Zone ABN02 6-Group Collapse (Fig. 2 Profile Check & 5-Step Early-Epoch Smoke Test)" begin
         prob = build_abn02_state(; nz = 100, include_dm = true,
                                  include_convection = false,
                                  integrator = :be, dt_init = 2.0e6, newton_tol = 1e-7)
@@ -441,5 +542,37 @@ end
         L_ir = 4.0 * π * prob.st.r[end]^2 * prob.st.F[1, end]
         @test L_ir > 1.0e35
         @test all(isfinite, prob.st.T) && all(isfinite, prob.st.rho)
+
+        # Quantitative comparison of the 100-zone quasi-static envelope against published
+        # Abel, Bryan & Norman (2002, Science 295, 93) Fig. 2 final output (data/abn02_final_fig2.csv)
+        fin = load_abn02_csv(joinpath(@__DIR__, "..", "data", "abn02_final_fig2.csv"))
+        lr_n, ln_n = fin["n_r"]
+        lM_T, lT_T = fin["T_M"]
+        lM_f, lf_f = fin["fH2_M"]
+        PC_CM_LOC = 3.085677581491367e18
+        n_errs = Float64[]; T_errs = Float64[]; f_errs = Float64[]
+        lrs_pl = Float64[]; lns_pl = Float64[]
+        for k in 1:prob.st.nz
+            rm_pc = 0.5 * (prob.st.r[k] + prob.st.r[k + 1]) / PC_CM_LOC
+            mm_ms = 0.5 * (prob.st.m[k] + prob.st.m[k + 1]) / M_SUN
+            nH_k  = prob.st.rho[k] * prob.cfg.microphysics.x_primordial / M_H
+            fH2_k = 2.0 * prob.cfg.microphysics.x_primordial * prob.st.x_chem[I_H2, k]
+            if 0.15 <= rm_pc <= 15.0
+                push!(n_errs, abs(log10(nH_k) - _lininterp(lr_n, ln_n, log10(rm_pc))))
+            end
+            if 0.2 <= rm_pc <= 10.0
+                push!(lrs_pl, log10(rm_pc)); push!(lns_pl, log10(nH_k))
+            end
+            if 50.0 <= mm_ms <= 5000.0
+                push!(T_errs, abs(log10(prob.st.T[k]) - _lininterp(lM_T, lT_T, log10(mm_ms))))
+                push!(f_errs, abs(log10(fH2_k) - _lininterp(lM_f, lf_f, log10(mm_ms))))
+            end
+        end
+        mr = sum(lrs_pl) / length(lrs_pl); mn = sum(lns_pl) / length(lns_pl)
+        slope_n = sum((lrs_pl .- mr) .* (lns_pl .- mn)) / sum((lrs_pl .- mr).^2)
+        @test maximum(n_errs) < 0.25             # n_H(r) matches ABN02 Fig. 2 final envelope within 0.25 dex
+        @test -2.45 < slope_n < -2.05            # ABN02 canonical ρ ∝ r^-2.2 envelope slope (-2.29 measured)
+        @test maximum(T_errs) < 0.55             # T(M) within 0.55 dex across 50-5000 Msun envelope
+        @test maximum(f_errs) < 0.35             # f_H2(M) within 0.35 dex across 50-5000 Msun envelope
     end
 end

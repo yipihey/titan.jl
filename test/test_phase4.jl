@@ -104,9 +104,9 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
     end
 
     # ==========================================================================
-    # 3. End-to-End ABN02 6-Group Collapse & Mesh Convergence Study (nz=24 vs 36)
+    # 3. Early-Epoch ABN02 6-Group Collapse Smoke Test & Mesh Convergence (nz=24 vs 36, 31.7 kyr)
     # ==========================================================================
-    @testset "ABN02 6-Group Primordial Collapse & Mesh Convergence (nz=24 vs 36)" begin
+    @testset "ABN02 6-Group Primordial Collapse Smoke Test & Mesh Convergence (nz=24 vs 36, 31.7 kyr)" begin
         t_end = 1.0e12 # ~31.7 kyr (~0.65 central free-fall time)
         r24 = run_abn02_collapse(; nz = 24, t_target = t_end, max_steps = 80, verbose = false)
         r36 = run_abn02_collapse(; nz = 36, t_target = t_end, max_steps = 80, verbose = false)
