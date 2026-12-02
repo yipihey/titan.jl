@@ -1356,7 +1356,7 @@ function equilibrate_comp(ρ::Float64, T::Float64, comp::GasComp{Float64};
                 w, ok, rnorm, fval = wi, oki, ri, fi
             end
         end
-        if !ok && comp.has_metals
+        if comp.has_metals
             ne_full = comp.nH_tot + 2.0 * comp.nHe_tot + sum(md.Z * n_m for (md, _, n_m) in comp.metals; init = 0.0)
             n_ion_tot = comp.nH_tot + comp.nHe_tot + sum(n_m for (_, _, n_m) in comp.metals; init = 0.0)
             nc_full = ne_full + n_ion_tot
