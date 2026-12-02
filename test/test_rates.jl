@@ -39,6 +39,26 @@ using Titan.Trbdf2
     vf96_He1(T) = vf96(T, 3.294e-11, 0.6910, 1.554e1, 3.676e7)   # He+ + e-, radiative only (no dielectronic)
     vf96_He2(T) = vf96(T, 1.891e-10, 0.7524, 9.370, 2.774e6)     # He2+ + e-
 
+
+    # H⁻ radiative attachment (single route for every ng): exact Milne rate of the John (1988) σ_hm_bf on the grey photo-table
+    # nodes, in the ideal-gas limit. Independent reference for detailed balance: Γ_eq(T) = ∫ 8π ν²/c² σ_hm(ν)/(e^{hν/kT} - 1) dν
+    # from a fine (4e5-node) quadrature in s = sqrt(hν - hν_th); then α · K_Saha(EA = 0.754195 eV, g_H g_e / g_H⁻ = 4) = Γ_eq.
+    hm_alpha(T) = (eqk = PrimordialNet.equilibrium_constants(T, 1e-20, 1e-10, 1e-12, 1e-20, 1e-20, 1e-20, 1e-12);
+                   PrimordialNet._milne_alpha_from_table(PrimordialNet.DEFAULT_PHOTO_GREY, T, PrimordialNet.DEFAULT_PHOTO_GREY.σ_hm,
+                                                         CHI_HM_ERG, eqk.lnK_Hm1_noexp))
+    hm_K(T) = (eqk = PrimordialNet.equilibrium_constants(T, 1e-20, 1e-10, 1e-12, 1e-20, 1e-20, 1e-20, 1e-12);
+               exp(eqk.lnK_Hm1_noexp - CHI_HM_ERG / (K_BOLTZ * T)))
+    function hm_Geq_ref(T)
+        E0 = 1.23984198 / 1.6419 * EV_ERG * (1 + 1e-7); E1 = 1.23984198 / 0.125 * EV_ERG * (1 - 1e-7)
+        smax = sqrt(E1 - E0); N = 400000; acc = 0.0
+        for k in 1:N
+            sv = (k - 0.5) / N * smax; E = E0 + sv^2; ν = E / H_PLANCK; u = E / (K_BOLTZ * T)
+            u > 700 && continue
+            acc += 8π * ν^2 / C_LIGHT^2 * sigma_hm_bf(ν) / expm1(u) * (2 * sv / H_PLANCK) * (smax / N)
+        end
+        return acc
+    end
+
     # ==========================================================================
     # 1. van Hoof (2014) Free–Free Gaunt Tables, John (1988) H⁻ & Kokubo (2024)
     # ==========================================================================
@@ -114,7 +134,7 @@ using Titan.Trbdf2
         #     test_cr_atom 6.1/6.2; the former closed-form Hui & Gnedin fits were removed as unused duplicates.)
 
         # 2c. H⁻ & H₂⁺ channels (AAZN97 k7/k14/k18, Kreckel+10, Croft+99, GA08 k3/k16, PSS83 k4)
-        @test 6.0e-16 < k_hm_attach(1000.0) < 1.1e-15 # AAZN97 k7 = 8.47e-16 at 1000 K
+        @test 6.0e-16 < hm_alpha(1000.0) < 1.1e-15    # Milne attachment; AAZN97 k7 = 8.47e-16 at 1000 K
         @test 3.2e-9  < k_hm_assoc(300.0)   < 4.4e-9  # Kreckel+10 = 3.81e-9 at 300 K
         @test 2.0e-9  < k_hm_assoc(1000.0)  < 3.2e-9  # Kreckel+10 = 2.56e-9 at 1000 K
         @test isapprox(k_hm_mutneut(1000.0), 2.4e-6 / sqrt(1000.0) * 1.05; rtol = 1e-12)
@@ -381,15 +401,17 @@ using Titan.Trbdf2
         #     ADNDT 65, 1) ground-state ionization fits typed from the paper (dE [eV], P, A, X, K):
         #     H I (13.6, 0, 2.91e-8, 0.232, 0.39), He I (24.6, 0, 1.75e-8, 0.180, 0.35), He II (54.4, 1, 2.05e-9, 0.265, 0.25).
         #     He I runs on the Voronov fit itself; the residual 0.77, 0.33, 0.18, 0.07, 0.03 % at (2e4, 5e4, 1e5, 3e5, 1e6 K) is
-        #     the paper's rounded dE = 24.6 eV vs the true 24.587 eV. H I and He II use Johnson (1972); measured |S/k_V - 1|:
-        #     H I 0.264, 0.093, 0.032, 0.112, 0.064; He II 0.80, 0.635, 0.492, 0.199, 0.068. Tolerances are 1.15-1.5x those.
+        #     the paper's rounded dE = 24.6 eV vs the true 24.587 eV. H I and He II 1s also run on the Voronov fit itself (Johnson 1972
+        #     is used for n >= 2 only; previously Johnson n = 1 gave |S/k_V - 1| = 0.264, 0.093, 0.032, 0.112, 0.064 (H I) and
+        #     0.80, 0.635, 0.492, 0.199, 0.068 (He II)); the residual is the paper's rounded dE = 13.6 / 54.4 eV vs the true values:
+        #     measured H I 9.8e-4, 4.3e-4, 2.4e-4, 9.6e-5, 2.0e-5; He II 1.0e-2, 4.2e-3, 2.2e-3, 8e-4, 2.8e-4.
         cr0_H, cr0_He1, cr0_He2 = get_cr_atoms(0, Float64[])
         S1s0(cr, T) = solve_atom_qss(cr, T, 1.0e-3, 1.0, 0.0, Float64[], Float64[], Float64[]; N_col = 0.0).S_eff / 1.0e-3
-        for (T, tolH, tolHe1, tolHe2) in ((2.0e4, 0.40, 0.012, NaN), (5.0e4, 0.14, 0.005, 0.73), (1.0e5, 0.05, 0.0027, 0.57),
-                                          (3.0e5, 0.17, 0.0012, 0.23), (1.0e6, 0.10, 0.0005, 0.08))
+        for (T, tolH, tolHe1, tolHe2) in ((2.0e4, 0.0012, 0.012, 0.0125), (5.0e4, 0.0006, 0.005, 0.0063), (1.0e5, 0.0004, 0.0027, 0.0033),
+                                          (3.0e5, 0.00015, 0.0012, 0.0012), (1.0e6, 0.00004, 0.0005, 0.0005))
             @test isapprox(S1s0(cr0_H,   T), voronov97(T, 13.6, 0.0, 2.91e-8, 0.232, 0.39); rtol = tolH)
             @test isapprox(S1s0(cr0_He1, T), voronov97(T, 24.6, 0.0, 1.75e-8, 0.180, 0.35); rtol = tolHe1)
-            isnan(tolHe2) || @test isapprox(S1s0(cr0_He2, T), voronov97(T, 54.4, 1.0, 2.05e-9, 0.265, 0.25); rtol = tolHe2)
+            @test isapprox(S1s0(cr0_He2, T), voronov97(T, 54.4, 1.0, 2.05e-9, 0.265, 0.25); rtol = tolHe2)
         end
 
         # 7b. Runtime CR atoms, optically thin Case-A total recombination (ng == 0, ne -> 0) vs Verner & Ferland (1996)
@@ -425,7 +447,10 @@ using Titan.Trbdf2
             (1000.0, 8.467e-16, 2.557e-9, 5.5e-32 * (1000.0 / 1000.0), 6.9e-32 * 1000.0^(-0.4)),
             (3000.0, 1.860e-15, 1.753e-9, 5.5e-32 * (1000.0 / 3000.0), 6.9e-32 * 3000.0^(-0.4)),
         )
-            @test isapprox(k_hm_attach(T), ref_k7;   rtol = 1e-2)
+            # Milne (John 1988 σ) vs the AAZN97 k7 fit: measured -11.6, -4.5, -0.2, +0.3 % at 100, 300, 1000, 3000 K (two different published models; the old test asserted the fit itself to 1 %)
+            @test isapprox(hm_alpha(T), ref_k7; rtol = 0.13)
+            # detailed balance against Saha H⁻ (EA = 0.754195 eV): measured |α K / Γ_eq - 1| <= 3.5e-4 (100 K), 8e-5 (300 K), <= 2e-5 above
+            @test isapprox(hm_alpha(T) * hm_K(T), hm_Geq_ref(T); rtol = 1e-3)
             @test isapprox(k_hm_assoc(T),  ref_krek; rtol = 1e-2)
             @test isapprox(k4_pss(T),      ref_k4;   rtol = 1e-6)
             @test isapprox(k32_ga08(T),    ref_k32;  rtol = 1e-6)

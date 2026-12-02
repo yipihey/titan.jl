@@ -13,7 +13,7 @@ Physical sources and validity ranges:
   plus AAZN97 `k1_aazn` (Janev et al. 1987); these are reference/scale functions, not used by the
   runtime CR atoms (the fit parameters live once, in `ModelAtom`).
 - H⁻ channel:
-  - `H(1s) + γ ⇌ H⁻ + e⁻`: John (1988, A&A 193, 189) Milne pair (with AAZN97 k7 fallback when `E_g = 0`).
+  - `H(1s) + γ ⇌ H⁻ + e⁻`: John (1988, A&A 193, 189) Milne pair (the same thermal-average attachment rate is used for every `ng`, including `ng = 0`).
   - `H⁻ + H → H₂ + e⁻`: Kreckel et al. (2010, Science 329, 69, `1–10⁵ K`).
   - `H⁻ + H⁺ → 2 H`: Croft, Dickinson & Gadea (1999) / GA08 k5 (`10–10⁵ K`).
   - `H⁻ + e⁻ → H + 2 e⁻`: Abel et al. (1997, k14; Janev et al. 1987, `10³–10⁸ K`).
@@ -191,7 +191,7 @@ const _GL8_W = (
 
 # Physical threshold breakpoints [eV] used to split composite GL sub-intervals inside any group
 const _PHOTO_SPLITS_EV = (
-    0.05, 0.755099, 1.511, 3.3996, 10.204, 11.2, 13.5984345, 24.587388, 54.417763, 200.0, 1000.0
+    0.05, 0.755099, 0.8, 1.511, 3.3996, 10.204, 11.2, 13.5984345, 24.587388, 54.417763, 200.0, 1000.0
 )
 
 """
@@ -422,22 +422,6 @@ H⁻ + e⁻ → H + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, 
     Tc = min(T, 1.0e8)
     p  = _lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C)
     return pval(p) > -700.0 ? exp(p) : zero(p)
-end
-
-"""
-Radiative attachment `H + e⁻ → H⁻ + γ` [cm³ s⁻¹]
-(Abel et al. 1997, New Astron. 2, 181, k7; Wishart 1979).
-- Validity range: `1 K ≤ T ≤ 10⁶ K`. Only used when `ng == 0` (when radiation is enabled,
-  exact Milne attachment from John 1988 `σ_hm_bf` is used at all temperatures without clamping).
-"""
-@inline function k_hm_attach(T)
-    Tc = min(T, 1.0e6)
-    l  = log10(Tc)
-    if pval(Tc) <= 6000.0
-        return 1.429e-18 * (Tc^0.7620) * (Tc^(0.1523 * l)) * (Tc^(-3.274e-2 * l * l))
-    end
-    l2 = l * l; l4 = l2 * l2
-    return 3.802e-17 * (Tc^(0.1998 * l)) * exp10(4.0415e-5 * l4 * l2 - 5.447e-3 * l4)
 end
 
 """
@@ -730,8 +714,10 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
 
     # 3. Algebraic steady-state trace intermediates: H⁻ and H₂⁺
     # 3a. H⁻ channel: ground-state H(1s) + e⁻ ⇌ H⁻ + γ (John 1988 σ_hm_bf via exact Milne relation)
-    α_hm_milne = ng > 0 ? _milne_alpha_from_table(pt, T, pt.σ_hm, CHI_HM_ERG, eqk.lnK_Hm1_noexp) : zero(S)
-    k_att      = pval(α_hm_milne) > 0.0 ? α_hm_milne : k_hm_attach(T)
+    # One rate for all `ng` (a thermal average of σ_hm_bf: independent of the radiation field), so the grey
+    # table supplies the quadrature nodes when no radiation groups exist.
+    pt_hm      = pt === nothing ? DEFAULT_PHOTO_GREY : pt
+    k_att      = _milne_alpha_from_table(pt_hm, T, pt_hm.σ_hm, CHI_HM_ERG, eqk.lnK_Hm1_noexp)
     Γ_hm_eff   = Γ_hm
     k_ad   = k_hm_assoc(T)
     k_mn   = k_hm_mutneut(T)
@@ -762,7 +748,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     k_dr_rev = k_dr * _exp_safe(eqk.lnK_H  - eqk.lnK_H2p)
 
     # Solve 2×2 algebraic steady state for (nHm, nH2p)
-    nH1_eff = pval(α_hm_milne) > 0.0 ? (eqk.f1_H * nH) : nH
+    nH1_eff = eqk.f1_H * nH   # the Milne attachment is from H(1s)
     a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp + (include_D ? k56 * d.nD : zero(S))
     a12 = -k_h2p_rev * ne
     b1  = k_att * nH1_eff * ne + k_ed_rev * nH * ne * ne + k_da * nH2 * ne +
@@ -969,7 +955,7 @@ export D_OVER_H, LI_OVER_H, CHI_LI_ERG, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
        Zint_H2p, Z_Li_el, equilibrium_constants, group_sigma_over_hnu, radiation_spectral_T,
        k_coll_ion_H, k_coll_ion_He1, k_coll_ion_He2,
        k1_aazn, k_hm_edetach,
-       k_hm_attach, k_hm_assoc, k_hm_mutneut, k_hm_hp_h2p, k_h2p_radassoc, k_h2p_dr,
+       k_hm_assoc, k_hm_mutneut, k_hm_hp_h2p, k_h2p_radassoc, k_h2p_dr,
        k4_pss, k32_ga08,
        hd_k50, hd_k51, hd_k52, hd_k53, hd_k54, hd_k55, hd_k56, hd_lte, hd_low,
        unpack_species_softmax, species_densities, primordial_rhs, hd_cooling,

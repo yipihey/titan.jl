@@ -62,26 +62,27 @@ end
     # Gate 6.0: ground-state collisional ionization coefficients of the runtime CR atoms
     #           (ng == 0, ne -> 0 so that S_eff / ne is the direct 1s -> continuum rate)
     # ==========================================================================
-    @testset "6.0 He II / H I 1s collisional ionization: Voronov (1997) + hydrogenic Z-scaling" begin
+    @testset "6.0 He II / H I 1s collisional ionization: Voronov (1997) ground state (one rate per reaction)" begin
         cr_H0, cr_He1_0, cr_He2_0 = get_cr_atoms(0, Float64[])
         ne_tiny = 1.0e-3
         S1s(cr, T) = solve_atom_qss(cr, T, ne_tiny, 1.0, 0.0, Float64[], Float64[], Float64[]; N_col = 0.0).S_eff / ne_tiny
 
-        # He II 1s vs Voronov (1997): dE = 54.4 eV, P = 1, A = 2.05e-9, X = 0.265, K = 0.25.
-        # Johnson (1972) hydrogenic ionization is not a fit to the same data: measured |S/k_V - 1| =
-        # 0.634, 0.491, 0.198, 0.069 at 5e4, 1e5, 3e5, 1e6 K (H I 1s, same comparison: 0.094, 0.032, 0.112, 0.064);
-        # tolerances are 1.15x the He II deviations. The old Z^2 double-scaling bug gave 0.85, 0.70, 0.45, 0.02 (and
-        # 1e-11 at 2e4 K), so the three lowest-T points fail on it.
-        for (T, tol) in ((5.0e4, 0.73), (1.0e5, 0.57), (3.0e5, 0.23), (1.0e6, 0.08))
-            kV = _voronov97(T, 54.4, 1.0, 2.05e-9, 0.265, 0.25)
-            @test abs(S1s(cr_He2_0, T) / kV - 1.0) < tol
+        # Coronal limit: the 1s -> continuum rate of the CR atoms IS voronov_ion with the true ionization energy
+        # (the same function as the reference k_coll_ion_H / k_coll_ion_He2); measured |S/k - 1| <= 2e-11 (H I), 5e-14 (He II).
+        for T in (2.0e4, 5.0e4, 1.0e5, 3.0e5, 1.0e6)
+            @test isapprox(S1s(cr_H0,   T), voronov_ion(T, CHI_H_ERG,   VORONOV97_H);   rtol = 1e-9)
+            @test isapprox(S1s(cr_He2_0, T), voronov_ion(T, CHI_HE2_ERG, VORONOV97_HE2); rtol = 1e-9)
+        end
+        # Against the paper-typed fit (dE = 13.6 / 54.4 eV rounded as printed in Voronov 1997); measured
+        # |S/k_V - 1| = 9.8e-4 .. 2e-5 (H I), 1.0e-2 .. 2.8e-4 (He II) over 2e4 .. 1e6 K, from the rounding of dE.
+        for T in (5.0e4, 1.0e5, 3.0e5, 1.0e6)
+            @test abs(S1s(cr_He2_0, T) / _voronov97(T, 54.4, 1.0, 2.05e-9, 0.265, 0.25) - 1.0) < 0.012
+            @test abs(S1s(cr_H0,   T) / _voronov97(T, 13.6, 0.0, 2.91e-8, 0.232, 0.39) - 1.0) < 1.2e-3
         end
 
-        # Hydrogenic scaling law k_Z(T) = Z^-3 k_H(T / Z^2) with the threshold scaled as I_He+ / Z^2: the He II 1s rate of
-        # the CR atom must equal the Z = 1 Johnson (1972) rate evaluated at T/4 with In = I_He+/4, divided by 8.
-        # (Using 4 I_H instead of I_He+ would be off by 1.4 % at 2e4 K from the reduced-mass difference.)
+        # Johnson (1972) hydrogenic Z-scaling law k_Z(T) = Z^-3 k_1(T / Z^2) (identity of the formula; excited shell n = 2).
         for T in (2.0e4, 5.0e4, 2.0e5, 1.0e6)
-            @test isapprox(S1s(cr_He2_0, T), johnson_ion(1, T / 4.0; Z = 1, In = CHI_HE2_ERG / 4.0) / 8.0; rtol = 1e-4)
+            @test isapprox(johnson_ion(2, T; Z = 2), johnson_ion(2, T / 4.0; Z = 1) / 8.0; rtol = 1e-12)
         end
     end
 
