@@ -1347,7 +1347,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     lcache = (ltdc && lchem) ? (eos_nuc_pre isa LRespCache ? eos_nuc_pre : LRespCache(nz)) : nothing
     merge_f64 = lcache !== nothing && T === Float64 && cfg.microphysics.eos != :ideal
     dual_skip = lcache !== nothing && T !== Float64 && θ == 1.0 && cfg.microphysics.eos != :ideal
-    lr_empty = Float64[]
+    lr_empty = Vector{T}(undef, 0)
 
     @inbounds for k in 1:nz
         Ynk = lnuc ? view(Yn, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)

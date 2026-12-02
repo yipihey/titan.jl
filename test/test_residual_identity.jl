@@ -71,6 +71,21 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
             c3 = cnt()
             @test (c3[1] - c2[1]) / nz <= 1
             @test θ != 1.0 || (c3[1] - c2[1]) + (c3[2] - c2[2]) == 0                 # θ = 1: no solve at all on a hit
+            if θ == 1.0
+                # band assembly: no Float64 solves; zone EOS solves only on passes with live partials
+                # (was 30 Float64 + 92 Dual per zone before the dedupe)
+                nk = NKWorkspace(L.neqn, nz + 1; max_gmres = 40)
+                pre2 = Residuals.precomp_nuc_eos(st, old, cfg, θ)
+                c4 = cnt()
+                NewtonKrylov.assemble_band!(nk, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre2)
+                c5 = cnt()
+                @test c5[1] - c4[1] == 0
+                @test (c5[2] - c4[2]) / nz < 60
+                # band is the same with and without a pre-filled memo
+                nk2 = NKWorkspace(L.neqn, nz + 1; max_gmres = 40)
+                NewtonKrylov.assemble_band!(nk2, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre2)
+                @test all(nk2.E[m] == nk.E[m] for m in 1:5)
+            end
         end
     end
 end
