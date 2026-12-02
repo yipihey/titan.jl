@@ -233,7 +233,9 @@ function build_abn02_state(;
         x_H2 = clamp(f_H2_mass / X, 1e-8, 0.99)
         nH_tot = st.rho[k] * X / M_H
         t_ff = sqrt(3.0 * π / (32.0 * G_NEWTON * st.rho[k]))
-        αB = PrimordialNet.alpha_rad_H(st.T[k])
+        # IC recipe only (not a runtime rate): Case-B H recombination fit of Hui & Gnedin (1997, MNRAS 292, 27).
+        λ_hg = 315614.0 / st.T[k]
+        αB = 2.753e-14 * (λ_hg^1.5) / (1.0 + (λ_hg / 2.74)^0.407)^2.242
         x_Hp = clamp(1.0 / (1.0 / 2.0e-4 + αB * nH_tot * t_ff), 1e-10, 0.5)
         st.x_chem[I_HP, k]   = x_Hp
         st.x_chem[I_H2, k]   = min(x_H2, 1.0 - x_Hp - 1e-8)
