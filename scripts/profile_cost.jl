@@ -44,32 +44,48 @@ function prof(f, N, label)
     f(); Profile.clear(); Profile.init(n = 10^7, delay = 0.002)
     @profile for _ in 1:N; f(); end
     data, lid = Profile.retrieve()
-    files = Dict{String,Int}(); funcs = Dict{String,Int}(); tot = 0
-    cur = Set{String}(); curf = Set{String}()
-    for ip in data
-        if ip == 0
-            if !isempty(cur) || !isempty(curf)
-                tot += 1
-                for f in cur; files[f] = get(files, f, 0) + 1; end
-                for f in curf; funcs[f] = get(funcs, f, 0) + 1; end
+    incl = Dict{String,Int}(); excl = Dict{String,Int}(); funcs = Dict{String,Int}(); tot = 0
+    stack = UInt[]
+    flush_stack() = begin
+        # keep only samples of the worker thread running Residuals.jl (drops idle/GC threads)
+        fl = String[]; fn = String[]
+        for ip in stack, fr in get(lid, ip, [])
+            m = match(r"src/(.*)$", String(fr.file))
+            m === nothing || push!(fl, m.captures[1]); push!(fn, string(fr.func))
+        end
+        if any(==("hydro/Residuals.jl"), fl)
+            tot += 1
+            for x in unique(fl); incl[x] = get(incl, x, 0) + 1; end
+            for x in unique(fn); funcs[x] = get(funcs, x, 0) + 1; end
+            # innermost (leaf-most) src file that is not generic AD plumbing
+            ex = nothing
+            for x in fl   # stack order: leaf first
+                (endswith(x, "dual.jl") || endswith(x, "partials.jl") || endswith(x, "jacobian.jl") ||
+                 endswith(x, "apiutils.jl") || endswith(x, "gc-stock.c") || endswith(x, "julia.h")) && continue
+                ex = x; break
             end
-            empty!(cur); empty!(curf); continue
+            ex === nothing && (ex = "(AD/GC plumbing only)")
+            excl[ex] = get(excl, ex, 0) + 1
         end
-        for fr in get(lid, ip, [])
-            fs = String(fr.file); m = match(r"src/(.*)$", fs)
-            m === nothing || push!(cur, m.captures[1])
-            push!(curf, string(fr.func))
-        end
+        empty!(stack)
     end
-    println("--- $label: inclusive sample fraction by src file ($tot samples) ---")
-    for (f, c) in sort(collect(files); by = x -> -x[2])[1:min(22, length(files))]
-        @printf("  %5.1f%%  %s\n", 100c / tot, f)
+    for ip in data
+        ip == 0 ? flush_stack() : push!(stack, ip)
+    end
+    println("--- $label: $tot worker samples; inclusive % by src file ---")
+    for (x, c) in sort(collect(incl); by = z -> -z[2])[1:min(14, length(incl))]
+        @printf("  %5.1f%%  %s\n", 100c / tot, x)
+    end
+    println("--- $label: exclusive (leaf-most non-AD src file) % ---")
+    for (x, c) in sort(collect(excl); by = z -> -z[2])[1:min(12, length(excl))]
+        @printf("  %5.1f%%  %s\n", 100c / tot, x)
     end
     println("--- $label: top functions (inclusive) ---")
-    for (f, c) in sort(collect(funcs); by = x -> -x[2])[1:min(30, length(funcs))]
-        @printf("  %5.1f%%  %s\n", 100c / tot, f)
+    for (x, c) in sort(collect(funcs); by = z -> -z[2])[1:min(40, length(funcs))]
+        @printf("  %5.1f%%  %s\n", 100c / tot, x)
     end
 end
+prof(() -> Residuals.residual!(R, δ0, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre), 60, "residual!(Float64)")
 prof(() -> NewtonKrylov.jv_ad!(Jv, v, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre), 40, "jv_ad!")
 prof(() -> NewtonKrylov.assemble_band!(nk, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre), 2, "assemble_band!")
 println("PROFILE DONE")
