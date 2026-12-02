@@ -475,6 +475,41 @@ end
 end
 
 # ==============================================================================================
+# Gate 2c: pseudo-states outside the physical range are legal BDF2 histories (previous code returned nothing)
+# ==============================================================================================
+@testset "Gate 2c: T* < 0 and x* < 0 pseudo-states are accepted (no clamp); inflow boundary keeps the EOS-range check" begin
+    cfg = TitanConfig(
+        mesh = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
+        hydro = HydroConfig(gravity = :none),
+        radiation = RadiationConfig(enabled = false, ngroups = 0),
+        microphysics = MicrophysicsConfig(eos = :ideal, opacity = :constant, kinetics = :primordial_coupled,
+                                          include_deuterium = false, include_h2_ali = false,
+                                          include_nucnet = false, include_neutrinos = false),
+        convection = ConvectionConfig(enabled = false))
+    st_n = SimState(4, cfg)
+    st_n.r .= collect(range(0.0, 4.0; length = 5))
+    st_n.rho .= 1e-10; st_n.T .= 1000.0; st_n.m .= [0.0; cumsum(st_n.rho .* diff(st_n.r))]
+    st_n.x_chem .= 0.1
+    stT = copy(st_n); stT.T[2] = 100.0                      # T* = 100 + B (100 - 1000) < 0
+    @test Trbdf2.combine_bdf2_old_ref(st_n, stT, cfg) === nothing
+    osT = Trbdf2.combine_bdf2_old(st_n, stT, cfg)
+    @test osT !== nothing && osT.T[2] < 0.0
+    stX = copy(st_n); stX.x_chem[I_HP, 2] = 0.001           # x* < 0
+    @test Trbdf2.combine_bdf2_old_ref(st_n, stX, cfg) === nothing
+    osX = Trbdf2.combine_bdf2_old(st_n, stX, cfg)
+    @test osX !== nothing && osX.x_chem[I_HP, 2] < 0.0
+    # linear conserved product is exact: dm* x* == cb(dm_g x_g, dm_n x_n)
+    cb(a, b) = a + Trbdf2.B_BDF * (a - b)
+    @test osX.dm[2] * osX.x_chem[I_HP, 2] ≈ cb(stX.rho[2] * (stX.r[3] - stX.r[2]) * stX.x_chem[I_HP, 2],
+                                               st_n.rho[2] * (st_n.r[3] - st_n.r[2]) * st_n.x_chem[I_HP, 2]) rtol = 1e-12
+    # an :inflow outer boundary feeds x*, Y* of zone nz to the EOS (Residuals.jl:1355-1359): range check kept there only
+    stI = copy(st_n); stI.x_chem[I_HP, 4] = 0.001
+    bcI = BoundarySpec(inner_kind = :wall, outer_kind = :inflow, rho_outer = 1e-10, T_outer = 1000.0)
+    @test Trbdf2.combine_bdf2_old(st_n, stI, cfg; bc = bcI) === nothing
+    @test Trbdf2.combine_bdf2_old(st_n, stI, cfg) !== nothing
+end
+
+# ==============================================================================================
 # Gate 3: temporal order. Convective onset (w = 0 -> w > 0 in the core) over T = 15 s, fixed steps through the
 # stage functions, error against the dt/16 solution. The outermost zone (thin surface layer whose sound-crossing
 # time is below dt/16: a dynamical, not temporal-order, difference) is excluded from the norm.

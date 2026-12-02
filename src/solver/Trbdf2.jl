@@ -104,9 +104,7 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig; bc =
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)
-        Ts_k   = _cb(st_g.T[k], st_n.T[k])
-        Ts_k > 0.0 || return nothing
-        T_s[k] = Ts_k
+        T_s[k] = _cb(st_g.T[k], st_n.T[k])   # unused at θ = 1 (weight 1−θ = 0); no sign requirement
     end
 
     inflow_out = bc !== nothing && bc.outer_kind == :inflow
