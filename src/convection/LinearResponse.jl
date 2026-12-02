@@ -287,6 +287,9 @@ lresp_aux(::Any) = nothing
 @inline _entry_hit(e::LRespEntry, v, ex, owner) =
     e.valid && e.owner === owner && e.v == v && e.ex == ex
 
+"""Entry holding the Float64 base pass of exactly these inputs, else `nothing`."""
+lresp_lookup(entry::LRespEntry, v, ex, owner) = _entry_hit(entry, v, ex, owner) ? entry : nothing
+
 """
     lresp_base!(entry, f_local, v, m_resp, ex, owner) -> (y, J, aux)
 
@@ -427,6 +430,6 @@ function fe_conv_thermo(up_fn, ρ, T; include_rad::Bool = true)
     return (; gam1 = th.Γ1, del = th.δ, cp = th.cP, nad = th.∇ad, alpha = th.α, P = th.P, cs = th.cs)
 end
 
-export LRespEntry, LRespCache, lresp_base!, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, fe_conv_thermo
+export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, fe_conv_thermo
 
 end # module LinearResponse

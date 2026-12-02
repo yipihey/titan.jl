@@ -49,7 +49,7 @@ using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
-using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!
+using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup
 import ..LinearResponse: lresp_aux
 
 """Explicit boundary-condition specification (no global COMMON BC flags)."""
@@ -725,6 +725,16 @@ _strip_dual(x) = x
 
 lresp_aux(fl::_LRespLocal) = _strip_dual(fl.cr[])
 
+# Float64 constant lifted to the Dual type `T` with all-zero partials (same nesting as `_strip_dual`).
+@inline _lift_const(::Type{T}, x::AbstractFloat) where {T} = convert(T, x)
+@inline _lift_const(::Type{T}, x::Number) where {T} = x
+_lift_const(::Type{T}, x::AbstractArray{<:AbstractFloat}) where {T} = map(z -> convert(T, z), x)
+_lift_const(::Type{T}, x::Union{NamedTuple,Tuple}) where {T} = map(z -> _lift_const(T, z), x)
+_lift_const(::Type{T}, x) where {T} = x
+
+@inline _no_partials(x::ForwardDiff.Dual) = iszero(ForwardDiff.partials(x))
+@inline _no_partials(::Real) = true
+
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
     x_vec = view(z, 3:(2 + fl.ns))
@@ -1336,6 +1346,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     # persistent across residual!/jv_ad!/assemble_band! calls when supplied through `eos_nuc_pre`)
     lcache = (ltdc && lchem) ? (eos_nuc_pre isa LRespCache ? eos_nuc_pre : LRespCache(nz)) : nothing
     merge_f64 = lcache !== nothing && T === Float64 && cfg.microphysics.eos != :ideal
+    dual_skip = lcache !== nothing && T !== Float64 && θ == 1.0 && cfg.microphysics.eos != :ideal
     lr_empty = Float64[]
 
     @inbounds for k in 1:nz
@@ -1358,9 +1369,28 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             p_m = y_k[1]; u_m = y_k[2]
             cs_m = sqrt(max((5.0 / 3.0) * p_m / dθ[k], zero(p_m / dθ[k])))
         end
-        if merge_f64 && θ == 1.0
+        # Dual pass whose zone inputs ALL have zero partials (e.g. the other colours of `assemble_band!`): the zone's
+        # EOS outputs are constants, equal to the memoized Float64 base of the same inputs (exact, partials = 0).
+        skip_dual = false
+        if dual_skip
+            f_loc, ins_k, ex_k = _lresp_setup(dθ[k], Tθ[k], xθk, lrad ? Eθk : lr_empty, N_H2_col[k],
+                                              N_out_H_θ[k], N_out_He1_θ[k], N_out_He2_θ[k],
+                                              rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
+            if all(_no_partials, ins_k) && (Yθk === nothing || all(_no_partials, Yθk))
+                v_k = Float64[pval(z) for z in ins_k]
+                ent = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)
+                if ent !== nothing
+                    p_c = ent.y[1]; u_c = ent.y[2]
+                    pn[k] = convert(T, p_c); en[k] = convert(T, u_c)
+                    cs_n  = convert(T, sqrt(max((5.0 / 3.0) * p_c / pval(dθ[k]), zero(p_c))))
+                    cr_k  = _lift_const(T, ent.aux)
+                    skip_dual = true
+                end
+            end
+        end
+        if !skip_dual && merge_f64 && θ == 1.0
             pn[k] = p_m; en[k] = u_m; cs_n = cs_m; cr_k = cr_m
-        else
+        elseif !skip_dual
             pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
                                                     E_g = Enk, dr = rn[k + 1] - rn[k],
                                                     N_col_H   = lchem ? N_col_H_n[k]   : nothing,
