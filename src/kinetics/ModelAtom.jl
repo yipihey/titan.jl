@@ -232,23 +232,46 @@ Johnson (1972, ApJ 174, 227, eq. 36) pre-exponential factor `q_exc / exp(-ΔE/kT
 for hydrogenic `n → np`, avoiding `exp(±y)` overflow/underflow for de-excitation at low `T`.
 """
 function johnson_exc_noexp(n::Int, np::Int, T; Z::Int = 1)
-    Tz  = T / (Z * Z)
-    kT  = K_BOLTZ * Tz
+    return _johnson_exc_eval(_johnson_exc_pre(n, np, Z), T)
+end
+
+"""T-independent factors of the Johnson (1972) excitation rate `n → np` (hoisted once per `CRColl`)."""
+struct JohnsonExcPre
+    n::Int; np::Int; Z::Int
+    Enn::Float64   # CHI_H * x / n²
+    dr::Float64    # rn * x
+    er::Float64    # exp(-dr)
+    c1::Float64    # 2 n² / x
+    A::Float64
+    BA::Float64    # B - A log(2 n² / x)
+end
+
+function _johnson_exc_pre(n::Int, np::Int, Z::Int)
     x   = 1.0 - (n / np)^2
     Enn = CHI_H_ERG * x / (n * n)
     rn  = n == 1 ? 0.45 : 1.94 * n^(-1.57)
     bn  = n == 1 ? -0.603 : (4.0 - 18.63 / n + 36.24 / (n * n) - 28.09 / (n * n * n)) / n
     A   = 2.0 * n * n / x * hyd_f(n, np)
     B   = 4.0 * n^4 / (np^3 * x * x) * (1.0 + 4.0 / (3.0 * x) + bn / (x * x))
-    y   = Enn / kT
     dr  = rn * x
-    z   = dr + y
-    er  = exp(-dr)
+    return JohnsonExcPre(n, np, Z, Enn, dr, exp(-dr), 2.0 * n * n / x, A, B - A * log(2.0 * n * n / x))
+end
+
+const _JOHNSON_EXC_NONE = JohnsonExcPre(0, 0, 1, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+
+@inline function _johnson_exc_eval(jp::JohnsonExcPre, T)
+    Z   = jp.Z
+    Tz  = T / (Z * Z)
+    kT  = K_BOLTZ * Tz
+    y   = jp.Enn / kT
+    z   = jp.dr + y
+    er  = jp.er
     E1y = expE1(y); E2y = one(y) - y * E1y
-    E1z = expE1(z) * er; E2z = er * (one(z) - z * expE1(z))
-    pref = sqrt(8.0 * kT / (π * M_E)) * (2.0 * n * n / x) * π * A_BOHR^2 * (y * y)
-    val  = pref * (A * ((1.0 / y + 0.5) * E1y - (1.0 / z + 0.5) * E1z) +
-                   (B - A * log(2.0 * n * n / x)) * (E2y / y - E2z / z)) / (Z^3)
+    eZ  = expE1(z)
+    E1z = eZ * er; E2z = er * (one(z) - z * eZ)
+    pref = sqrt(8.0 * kT / (π * M_E)) * jp.c1 * π * A_BOHR^2 * (y * y)
+    val  = pref * (jp.A * ((1.0 / y + 0.5) * E1y - (1.0 / z + 0.5) * E1z) +
+                   jp.BA * (E2y / y - E2z / z)) / (Z^3)
     return pval(val) > 0.0 ? val : zero(val)
 end
 
@@ -301,9 +324,21 @@ Johnson (1972, ApJ 174, 227, eq. 39) pre-exponential factor `q_ion / exp(-In/kT)
 for hydrogenic ionization from level `n`, cancelling `exp(±In/kT)` analytically in 3-body recombination.
 """
 function johnson_ion_noexp(n::Real, T; Z::Int = 1, In::Float64 = CHI_H_ERG / (n * n))
-    Tz = T / (Z * Z)
-    kT = K_BOLTZ * Tz
-    y  = In / kT
+    return _johnson_ion_eval(_johnson_ion_pre(n, Z, In), T)
+end
+
+"""T-independent factors of the Johnson (1972) ionization rate from level `n` (hoisted once per `CRIon`)."""
+struct JohnsonIonPre
+    Z::Int
+    In::Float64
+    rn::Float64
+    er::Float64    # exp(-rn)
+    An::Float64
+    c1::Float64    # 2 n²
+    BA::Float64    # Bn - An log(2 n²)
+end
+
+function _johnson_ion_pre(n::Real, Z::Int, In::Float64)
     rn = n == 1 ? 0.45 : 1.94 * n^(-1.57)
     bn = n == 1 ? -0.603 : (4.0 - 18.63 / n + 36.24 / (n * n) - 28.09 / (n * n * n)) / n
     g  = n == 1 ? (1.1330, -0.4059, 0.07014) :
@@ -313,14 +348,23 @@ function johnson_ion_noexp(n::Real, T; Z::Int = 1, In::Float64 = CHI_H_ERG / (n 
           (0.3887 - 1.181 / n + 1.470 / (n * n)) / (n * n))
     An = (32.0 / (3.0 * sqrt(3.0) * π)) * n * (g[1] / 3.0 + g[2] / 4.0 + g[3] / 5.0)
     Bn = (2.0 / 3.0) * n * n * (5.0 + bn)
-    z  = rn + y
-    er = exp(-rn)
+    return JohnsonIonPre(Z, In, rn, exp(-rn), An, 2.0 * n * n, Bn - An * log(2.0 * n * n))
+end
+
+@inline function _johnson_ion_eval(jp::JohnsonIonPre, T)
+    Z  = jp.Z
+    Tz = T / (Z * Z)
+    kT = K_BOLTZ * Tz
+    y  = jp.In / kT
+    z  = jp.rn + y
+    er = jp.er
     E0y = one(y) / y; E1y = expE1(y); E2y = one(y) - y * E1y
-    E0z = er / z;     E1z = er * expE1(z); E2z = er * (one(z) - z * expE1(z))
+    eZ  = expE1(z)
+    E0z = er / z;     E1z = er * eZ; E2z = er * (one(z) - z * eZ)
     ξy  = E0y - 2.0 * E1y + E2y
     ξz  = E0z - 2.0 * E1z + E2z
-    pref = sqrt(8.0 * kT / (π * M_E)) * (2.0 * n * n) * π * A_BOHR^2 * (y * y)
-    val  = pref * (An * (E1y / y - E1z / z) + (Bn - An * log(2.0 * n * n)) * (ξy - ξz)) / (Z^3)
+    pref = sqrt(8.0 * kT / (π * M_E)) * jp.c1 * π * A_BOHR^2 * (y * y)
+    val  = pref * (jp.An * (E1y / y - E1z / z) + jp.BA * (ξy - ξz)) / (Z^3)
     return pval(val) > 0.0 ? val : zero(val)
 end
 
@@ -753,14 +797,26 @@ struct CRColl
     nj::Int                    # kind 2: nj; kind 3: li
     Z::Int                     # kind 2,3
     A_life::Float64            # kind 3: max(A_life[l], A_life[u])
+    jp::JohnsonExcPre          # kind 2: T-independent Johnson factors (hoisted from the hot path)
 end
+
+CRColl(l, u, kind::UInt8, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life) =
+    CRColl(l, u, kind, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life,
+           kind == UInt8(2) ? _johnson_exc_pre(ni, nj, Z) : _JOHNSON_EXC_NONE)
 
 struct CRIon
     kind::UInt8       # 1=Voronov (1997) ground state (He I 1¹S, H I 1s, He II 1s), 2=Johnson (1972)
     n_eff::Float64    # effective quantum number n or n*
     Z::Int
     χ::Float64        # ionization energy [erg]
+    jp::JohnsonIonPre # kind 2: T-independent Johnson factors (hoisted from the hot path)
 end
+
+const _JOHNSON_ION_NONE = JohnsonIonPre(1, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+
+CRIon(kind::UInt8, n_eff::Float64, Z::Int, χ::Float64) =
+    CRIon(kind, n_eff, Z, χ,
+          kind == UInt8(2) ? _johnson_ion_pre(n_eff, Z, χ / (Z * Z)) : _JOHNSON_ION_NONE)
 
 struct CRBFPanel
     g::Int                      # photon group index ∈ 1..ng (or 1 when ng == 0)
@@ -1188,7 +1244,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
                 P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
                 P[cl.l, cl.u] += nes * _lift_t(S, q_up1, Ts) * w_ul
             elseif cl.kind == UInt8(2)
-                q_ne1 = johnson_exc_noexp(cl.ni, cl.nj, T1; Z = cl.Z)
+                q_ne1 = _johnson_exc_eval(cl.jp, T1)
                 q_dn1 = q_ne1 * cl.scale
                 q_up1 = q_dn1 * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
                 P[cl.u, cl.l] += nes * _lift_t(S, q_dn1, Ts)
@@ -1275,7 +1331,7 @@ function _fill_T_rates!(P::Matrix{S}, Φ::Vector{S}, I_E_abs::Matrix{S}, I_E_st:
             q_ne1 = if io.kind == UInt8(1)
                 voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z))
             else
-                johnson_ion_noexp(io.n_eff, T1; Z = io.Z, In = io.χ / (io.Z * io.Z))
+                _johnson_ion_eval(io.jp, T1)
             end
             q_ne = _lift_t(S, q_ne1, Ts)
             P[i, N + 1] += nes * _lift_t(S, q_ne1 * _exp_neg_safe(χ_i * inv_kT1), Ts)
