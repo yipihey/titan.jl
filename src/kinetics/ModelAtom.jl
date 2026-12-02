@@ -1220,8 +1220,17 @@ end
 function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
     m = size(A, 1)
-    Av = Matrix{Float64}(undef, m, m)
-    Bv = Matrix{Float64}(undef, m, 2)
+    return _solve_mmat_ift!(Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2),
+                            Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2 * C), A, B)
+end
+
+# Dual IFT solve with caller-provided scratch (Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C).  All C right-hand sides
+# are formed with the per-element operation order of the former per-lane loop (s = ∂B; s -= ∂A[i,j] U[j,k], j ascending)
+# and solved lane by lane (one getrs per lane: a single batched solve changes the last bits).
+function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{Float64}, Rhs::Matrix{Float64},
+                          A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
+    m = size(A, 1)
     @inbounds for j in 1:m, i in 1:m
         Av[i, j] = ForwardDiff.value(A[i, j])
     end
@@ -1229,25 +1238,25 @@ function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
         Bv[i, k] = ForwardDiff.value(B[i, k])
     end
     F = lu!(Av)
-    Uv = F \ Bv
-    dU = Array{Float64,3}(undef, m, 2, C)
-    Rhs = Matrix{Float64}(undef, m, 2)
+    copyto!(Uv, Bv)
+    ldiv!(F, Uv)
+    @inbounds for k in 1:2, i in 1:m
+        sacc = ForwardDiff.partials(B[i, k]).values
+        for j in 1:m
+            u = Uv[j, k]
+            pa = ForwardDiff.partials(A[i, j]).values
+            sacc = ntuple(c -> sacc[c] - pa[c] * u, Val(C))
+        end
+        for c in 1:C
+            Rhs[i, 2 * (c - 1) + k] = sacc[c]
+        end
+    end
     @inbounds for c in 1:C
-        for k in 1:2, i in 1:m
-            s = ForwardDiff.partials(B[i, k], c)
-            for j in 1:m
-                s -= ForwardDiff.partials(A[i, j], c) * Uv[j, k]
-            end
-            Rhs[i, k] = s
-        end
-        ldiv!(F, Rhs)
-        for k in 1:2, i in 1:m
-            dU[i, k, c] = Rhs[i, k]
-        end
+        ldiv!(F, view(Rhs, :, (2 * c - 1):(2 * c)))
     end
     U = Matrix{ForwardDiff.Dual{Tag,Float64,C}}(undef, m, 2)
     @inbounds for k in 1:2, i in 1:m
-        U[i, k] = ForwardDiff.Dual{Tag}(Uv[i, k], ntuple(c -> dU[i, k, c], Val(C)))
+        U[i, k] = ForwardDiff.Dual{Tag}(Uv[i, k], ntuple(c -> Rhs[i, 2 * (c - 1) + k], Val(C)))
     end
     return U
 end
@@ -1297,15 +1306,25 @@ mutable struct _AtomWS{S}
     tg1::Vector{S}; tg2::Vector{S}; tg3::Vector{S}; tg4::Vector{S}; tg5::Vector{S}
     s64::_T1Scr{Float64}
     sd1::_T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}
+    bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
+    Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # IFT solve scratch
     function _AtomWS{S}(N::Int, ng::Int) where {S}
         m = N - 1
+        C = S <: ForwardDiff.Dual ? ForwardDiff.npartials(S) : 1
         new{S}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
                Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
                Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2),
                Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
-               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}())
+               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(),
+               S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
+               Matrix{Float64}(undef, m, 2 * C))
     end
 end
+
+@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{Float64}, B::Matrix{Float64}) = _solve_mmat_ift(A, B)
+@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+                           B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
+    _solve_mmat_ift!(ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::ForwardDiff.Dual{Nothing,Float64,1}) = ws.sd1
@@ -1791,8 +1810,11 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     inv_kT = one(S) / kT
     inv_sT = one(S) / sqrt(Ts)
     has_ncol = pval(Ncol) > 0.0
-    @inbounds for ln in cr.lines
+    bl = ws.bl
+    length(bl) < length(cr.lines) && resize!(bl, length(cr.lines))
+    @inbounds for (kl, ln) in enumerate(cr.lines)
         b = (ln.is_res && has_ncol) ? voigt_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
+        bl[kl] = b
         pval(b) > 0.0 || continue
         bA = b * ln.Aul
         if ng > 0
@@ -1860,7 +1882,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         B_exc[r, 1] = P[1, i]
         B_exc[r, 2] = P[N + 1, i]
     end
-    U = _solve_mmat_ift(A_exc, B_exc)
+    U = _solve_mmat_ift_ws(ws, A_exc, B_exc)
     u1 = Vector{S}(undef, m)
     up = Vector{S}(undef, m)
     @inbounds for r in 1:m
@@ -1942,8 +1964,8 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # 9. Exact per-group and total net bound–bound + two-photon cooling/heating
     Λ_bb_g   = zeros(S, ng)
     Λ_bb_tot = zero(S)
-    @inbounds for ln in cr.lines
-        b = (ln.is_res && has_ncol) ? voigt_escape_prob(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
+    @inbounds for (kl, ln) in enumerate(cr.lines)
+        b = bl[kl]   # identical expression and inputs as in the rate pass above
         pval(b) > 0.0 || continue
         bA = b * ln.Aul
         if ng > 0
