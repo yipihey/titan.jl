@@ -1816,6 +1816,79 @@ function eos_lte_nuc(ρ, T, Y_nuc::AbstractVector,
                            n_n = comp_D.n_n, hi = hi_D, pairs, coulomb, hs, par)
 end
 
+"""
+    eos_lte_up(ρ, T, X=0.75, Y=0.25, Z=0.0; pairs=true, coulomb=true, hs=true, par=DEFAULT_HSPAR) -> (u, p)
+
+`ForwardDiff.Dual`-generic `(u [erg g⁻¹], p [dyn cm⁻²])` entry point for `eos_lte(ρ, T; X, Y, Z)`
+using the exact 1-level Implicit Function Theorem lift (zero nested ForwardDiff) on `_comp_from_xyz`.
+Used by `LteCache.lte_eos` above the table upper density edge (`log10(ρ) > 1.5`) at low `T` where
+He is not yet fully stripped.
+"""
+function eos_lte_up(ρ, T, X::Float64 = 0.75, Y::Float64 = 0.25, Z::Float64 = 0.0;
+                    pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                    par::HSPar = DEFAULT_HSPAR)
+    S = promote_type(typeof(ρ), typeof(T), Float64)
+    ρf = Float64(pval(ρ))
+    Tf = Float64(pval(T))
+    comp_f = _comp_from_xyz(ρf, X, Y, Z)
+    eq = equilibrate_comp(ρf, Tf, comp_f; pairs, coulomb, hs, par)
+    eq.ok || error("FreeEnergyEOS.eos_lte_up: equilibrate_comp failed at ρ=$ρf, T=$Tf (X=$X, Y=$Y, Z=$Z, rnorm=$(eq.rnorm))")
+
+    if !(S <: ForwardDiff.Dual)
+        return eos_nonlte_dens(ρf, Tf, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp;
+                               n_n = comp_f.n_n, hi = eq.hi, pairs, coulomb, hs, par)
+    end
+
+    zpart = true
+    if ρ isa ForwardDiff.Dual
+        for p in ForwardDiff.partials(ρ); p != 0.0 && (zpart = false; break); end
+    end
+    if zpart && T isa ForwardDiff.Dual
+        for p in ForwardDiff.partials(T); p != 0.0 && (zpart = false; break); end
+    end
+    if zpart
+        u0, p0 = eos_nonlte_dens(ρf, Tf, eq.nH2, eq.nH, eq.nHp, eq.nHe, eq.nHep, eq.nHepp;
+                                 n_n = comp_f.n_n, hi = eq.hi, pairs, coulomb, hs, par)
+        return convert(S, u0), convert(S, p0)
+    end
+
+    w  = eq.z
+    Fw = _ift_factor_w(w, Tf, comp_f; pairs, coulomb, hs, par)
+    nw = length(w)
+    comp_D = _comp_from_xyz(convert(S, ρ), X, Y, Z)
+    R_D    = _chem_resid_comp(convert(Vector{S}, w), convert(S, T), comp_D; pairs, coulomb, hs, par)
+
+    C = ForwardDiff.npartials(S)
+    dw_mat = zeros(Float64, nw, C)
+    rhs_c  = Vector{Float64}(undef, nw)
+    @inbounds for c in 1:C
+        nz_c = false
+        for i in 1:nw
+            v = ForwardDiff.partials(R_D[i])[c]
+            rhs_c[i] = v
+            v != 0.0 && (nz_c = true)
+        end
+        if nz_c
+            sol_c = -(Fw \ rhs_c)
+            for i in 1:nw
+                dw_mat[i, c] = sol_c[i]
+            end
+        end
+    end
+
+    w_D = Vector{S}(undef, nw)
+    @inbounds for i in 1:nw
+        w_D[i] = S(w[i], ForwardDiff.Partials(ntuple(c -> @inbounds(dw_mat[i, c]), Val(C))))
+    end
+    hm = comp_D.has_metals
+    hi_D = hm ? eval_metal_stages(comp_D, convert(S, T), exp(w_D[9]), w_D[5], w_D[6], w_D[7], w_D[8])[1] : empty_heavy_ions(S)
+    nH2_D, nH_D, nHp_D, nHe_D, nHep_D, nHepp_D, _, _ =
+        _unpack_z_full(w_D, comp_D.nH_tot, comp_D.nHe_tot, convert(S, -1.0e6), comp_D.has_H, comp_D.has_He, hm)
+    return eos_nonlte_dens(convert(S, ρ), convert(S, T),
+                           nH2_D, nH_D, nHp_D, nHe_D, nHep_D, nHepp_D;
+                           n_n = comp_D.n_n, hi = hi_D, pairs, coulomb, hs, par)
+end
+
 # ==============================================================================
 # 8. Non-LTE & Fully-Ionised EOS Directly from f_total
 # ==============================================================================
@@ -2089,7 +2162,7 @@ export DEFAULT_HSPAR, HSPar, MetalAtomData, METAL_BY_Z, HeavyIons, GasComp,
        u_offset, lnZ_atom, lnZ_H2, potekhin_ln_w_ratio,
        f_ii_pc00, f_ie_pc00, f_ee_ksdt, f_coulomb, f_hs_bmcsl,
        f_total, f_excess_7, delta_mu_ex_7,
-       equilibrate, equilibrate_comp, eos_lte, eos_lte_nuc, eos_lte_nuc_full,
+       equilibrate, equilibrate_comp, eos_lte, eos_lte_up, eos_lte_nuc, eos_lte_nuc_full,
        EosLteNucPrecomp, precomp_eos_lte_nuc,
        eos_nonlte_dens, eos_full_ion, thermo_from_up
 

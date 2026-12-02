@@ -17,7 +17,7 @@ using LinearAlgebra
 using HDF5
 using ..Constants: M_H, M_HE
 using ..FermiDirac: pval
-using ..FreeEnergyEOS: u_offset, equilibrate, _pes_from_z, eos_full_ion,
+using ..FreeEnergyEOS: u_offset, equilibrate, _pes_from_z, eos_full_ion, eos_lte_up,
                        DEFAULT_HSPAR, HSPar
 
 function _bspline1d_prefilter(y::AbstractVector{Float64})
@@ -166,27 +166,43 @@ end
 
 @inline _smoother5(x) = _smoother5_val_deriv(x)[1]
 
+@inline function _eos_hi_rho(ρ, T, lT, lTv, X::Float64, Y::Float64, Z::Float64)
+    # Above log10(ρ) = 1.5, eos_full_ion matches direct eos_lte to < 2.6e-8 for T >= 1e6 K (lT >= 6.0)
+    # and < 5e-9 for lT >= 6.3, whereas cold dense gas (T <= 1e5 K) retains partial He⁺ ionization.
+    # Transition C²-smoothly from exact eos_lte_up (lT <= 6.0) to analytic eos_full_ion (lT >= 6.3).
+    if lTv >= 6.3
+        return eos_full_ion(ρ, T, X, Y, Z)
+    elseif lTv <= 6.0
+        return eos_lte_up(ρ, T, X, Y, Z)
+    end
+    w = _smoother5((lT - 6.0) / 0.3)
+    u_l, p_l = eos_lte_up(ρ, T, X, Y, Z)
+    u_f, p_f = eos_full_ion(ρ, T, X, Y, Z)
+    return (1.0 - w) * u_l + w * u_f, (1.0 - w) * p_l + w * p_f
+end
+
 """
     lte_eos(tab::LTETable, ρ, T) -> (u, p)
 
-Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])`, transitioning smoothly into analytic
-`FreeEnergyEOS.eos_full_ion` across `log10(T) ∈ [6.3, 6.6]` or `log10(ρ) ∈ [1.5, 2.0]`.
-
-Accuracy of the blend (relative difference `eos_full_ion` vs the direct `eos_lte`, primordial gas):
-the ρ blend is accurate only for HOT dense gas. At `log10(ρ)=2`: `< 10⁻⁸` in P and e for
-`T ≳ 10⁶ K` (2.6e-8 / 4.3e-9 at 10⁶ K, 2e-9 / 1.5e-10 at 3·10⁶ K), 4e-5 at 3·10⁵ K, but 3 % (P) and
-12 % (e) at 10⁵ K and +12 % in P, +13 % in e at `T ≤ 10⁴ K` (e.g. ρ=100, T=10³ K), because
-`eos_full_ion` has He fully stripped (He⁺⁺) while the equilibrium cold dense gas retains He⁺. At `log10(ρ)=1.5` the blend weight is still 0
-for `T ≤ 10^6.3` K. Cold dense gas with `log10(ρ) > 1.5` therefore carries this error; use
-`FreeEnergyEOS.eos_lte` directly there.
+Evaluate C² B-spline LTE `(u [erg g⁻¹], p [dyn cm⁻²])` with C² smootherstep transitions off the
+table domain:
+- High temperature (`log10(T) ∈ [6.3, 6.6]`): transitions into analytic `FreeEnergyEOS.eos_full_ion`
+  (matches direct `eos_lte` to `< 10⁻⁸` at all densities).
+- High density (`log10(ρ) ∈ [1.5, 2.0]`): transitions into exact direct `FreeEnergyEOS.eos_lte_up`
+  for cold/warm gas (`log10(T) ≤ 6.0`, eliminating the former 3–13% He⁺/He⁺⁺ blend error at
+  `T ≤ 10⁵ K`) and into `eos_full_ion` across `log10(T) ∈ [6.0, 6.3]` (where both agree to `< 2.6×10⁻⁸`).
+- Low density (`log10(ρ) < tab.lρ0`): exact ideal-gas `p ∝ ρ` continuation.
 """
 function lte_eos(tab::LTETable, ρ, T)
     lT  = log10(T)
     lρ  = log10(ρ)
     lTv = pval(lT)
     lρv = pval(lρ)
-    if lTv >= 6.6 || lρv >= 2.0
+    if lTv >= 6.6
         return eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
+    end
+    if lρv >= 2.0
+        return _eos_hi_rho(ρ, T, lT, lTv, tab.X, tab.Y, tab.Z)
     end
     x = _gx(tab, lρ); y = _gy(tab, lT)
     u_tab = 10.0^bspline2d(tab.c_lus, x, y) - tab.u_off
@@ -198,11 +214,21 @@ function lte_eos(tab::LTETable, ρ, T)
     if lTv <= 6.3 && lρv <= 1.5
         return u_tab, p_tab
     end
-    wT = _smoother5((lT - 6.3) / 0.3)
-    wρ = _smoother5((lρ - 1.5) / 0.5)
-    w  = 1.0 - (1.0 - wT) * (1.0 - wρ)
-    u_fi, p_fi = eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
-    return (1.0 - w) * u_tab + w * u_fi, (1.0 - w) * p_tab + w * p_fi
+    u_m = u_tab
+    p_m = p_tab
+    if lρv > 1.5
+        wρ = _smoother5((lρ - 1.5) / 0.5)
+        u_hr, p_hr = _eos_hi_rho(ρ, T, lT, lTv, tab.X, tab.Y, tab.Z)
+        u_m = (1.0 - wρ) * u_tab + wρ * u_hr
+        p_m = (1.0 - wρ) * p_tab + wρ * p_hr
+    end
+    if lTv > 6.3
+        wT = _smoother5((lT - 6.3) / 0.3)
+        u_fi, p_fi = eos_full_ion(ρ, T, tab.X, tab.Y, tab.Z)
+        u_m = (1.0 - wT) * u_m + wT * u_fi
+        p_m = (1.0 - wT) * p_m + wT * p_fi
+    end
+    return u_m, p_m
 end
 
 """LTE composition `(xHp, xH2, nHep/nH, nHepp/nH)` from `tab::LTETable`."""

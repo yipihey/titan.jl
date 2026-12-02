@@ -81,6 +81,26 @@ using Titan.Trbdf2
         u_fi, p_fi = lte_eos(tab, 1e-4, 10.0^6.65)
         @test isapprox(u_nuc, u_fi; rtol = 1e-4)
         @test isapprox(p_nuc, p_fi; rtol = 1e-4)
+
+        # Cold-dense LteCache (log10 ρ > 1.5, T <= 1e6 K) must match direct eos_lte (no cold eos_full_ion error!)
+        for ρ_cd in (50.0, 100.0, 300.0), T_cd in (1.0e3, 1.0e4, 1.0e5, 3.0e5, 1.0e6, 2.5e6)
+            lte_cd = eos_lte(ρ_cd, T_cd; X = 0.75, Y = 0.25, Z = 0.0)
+            u_cd, p_cd = lte_eos(tab, ρ_cd, T_cd)
+            tol_cd = ρ_cd < 100.0 ? 5e-4 : 1e-6
+            @test isapprox(p_cd, lte_cd.P; rtol = tol_cd)
+            @test abs(u_cd - lte_cd.e) / max(abs(lte_cd.e), abs(lte_cd.e + tab.u_off)) < tol_cd
+        end
+        # C² ForwardDiff AD vs central FD across all LteCache blend seams (lρ = 1.5..2.0, lT = 6.0..6.6)
+        for (lρ_s, lT_s) in ((1.5, 4.0), (1.75, 4.0), (2.0, 4.0), (1.75, 6.15), (2.2, 6.0), (2.2, 6.15), (2.2, 6.3), (-2.0, 6.45))
+            ρ_s = 10.0^lρ_s; T_s = 10.0^lT_s
+            f_up(v) = begin u, p = lte_eos(tab, v[1], v[2]); [u, p] end
+            J_ad = ForwardDiff.jacobian(f_up, [ρ_s, T_s])
+            hρ = 1e-6 * ρ_s; hT = 1e-6 * T_s
+            J_fd = hcat((f_up([ρ_s + hρ, T_s]) .- f_up([ρ_s - hρ, T_s])) ./ (2hρ),
+                        (f_up([ρ_s, T_s + hT]) .- f_up([ρ_s, T_s - hT])) ./ (2hT))
+            @test all(isfinite, J_ad)
+            @test norm(J_ad .- J_fd) / max(norm(J_fd), 1e-30) < 1e-6
+        end
     end
 
     # ==========================================================================
