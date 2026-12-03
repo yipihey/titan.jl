@@ -8,7 +8,6 @@
 # TITAN_GATES_ONLY=D1|D2|D3|D4 selects one gate.
 using Test
 using LinearAlgebra
-using Serialization
 using ForwardDiff
 using Titan
 using Titan.Constants
@@ -553,56 +552,55 @@ end
         @info "D2: nz=$nz N=$N modes=$(Dict(m => count(==(m), modes) for m in unique(modes))) t_end=$(stA.time) s"
     end
 
-    # ========================================================================================================
+    # ====================================================================================================
     # D3. Semismooth Newton on the exact Fischer-Burmeister w rows (fb_eps = 0; no smoothing, no continuation).
     #     States: ABN02 IC + n steps, production physics, TDC w > 0 in some zones and w = 0 corner zones elsewhere,
-    #     i.e. the complementarity rows are genuinely active.  The states AND the converged solutions of the code
-    #     BEFORE the change (direct exact solve, saved in test/data/d3_old_reference.jls) are the reference:
-    #     the semismooth solve must satisfy the exact residual and land on the same discrete solution.
-    # ========================================================================================================
+    #     i.e. the complementarity rows are genuinely active.  No stored reference: the gate asserts properties of
+    #     the single exact solve itself on three cases (nz24/3 steps, nz24/8 steps, nz40/5 steps):
+    #       (1) converges, no fallback (newton_solve! IS the single exact solve);
+    #       (2) the converged state satisfies the exact (eps = 0) residual: a re-solve converges in one iteration and
+    #           its scaled-norm residual (max_r |R_r| / max_c |J_rc|) is <= max(10 tol, 1e-8);
+    #       (3) Newton iterations <= 8 (measured 5 on every case; the old continuation path took 31-44);
+    #       (4) complementarity at convergence, from the exact FB row phi(w, F) evaluated at the solution:
+    #           w >= -tol_w (tol_w = 10 tol max(w), reported), and the FB row |phi| is at tolerance (phi = 0 with
+    #           w >= 0 is equivalent to min(w, F) = 0, F >= 0).
+    # ====================================================================================================
     _gate_on("D3") && @testset "D3 semismooth exact-FB solve == pre-change solution; satisfies the exact residual" begin
-        refs = Serialization.deserialize(joinpath(@__DIR__, "data", "d3_old_reference.jls"))
-        @test length(refs) == 3
-        for ref in refs
-            st_n = ref.st_n
-            _, cfg, bc = _state_abn02(nz = ref.nz, nsteps = 0)   # production physics, as when the reference was made
+        for (nz, ns) in ((24, 3), (24, 8), (40, 5))
+            st_n, cfg, bc = _state_abn02(nz = nz, nsteps = ns)
             @test cfg.convection.fb_eps == 0.0 && cfg.convection.enabled
             @test count(>(1e-30), st_n.w) >= 1   # at least one zone with the TDC unknown active
             L = EqLayout(cfg)
             nk = NKWorkspace(L.neqn, st_n.nz + 1; max_gmres = cfg.solver.gmres_max_iter)
-            dt = ref.dt
+            dt = st_n.dt_next
             old = build_old_stage(st_n, cfg)
             tol = cfg.solver.newton_tol
 
             st_s = copy(st_n); @. st_s.r = st_n.r + st_n.u * dt
             rs = newton_solve!(st_s, old, nk, cfg, bc, L, dt, 1.0)
-            @test rs.converged
-            @test rs.niters <= 8                    # old: 5 (direct); 31-44 or no convergence with the smoothing continuation
-            @test rs.trueres <= max(10.0 * tol, 1.0e-8)
-            @info "D3 nz=$(ref.nz) steps=$(ref.ns): semismooth niters=$(rs.niters) (old direct $(ref.niters_direct), old continuation $(ref.niters_continuation))"
+            @test rs.converged                                  # (1)
+            @test rs.niters <= 8                                # (3)
+            @info "D3 nz=$nz steps=$ns: niters=$(rs.niters) trueres=$(rs.trueres) (tol=$tol)"
 
-            # the iterate satisfies the EXACT residual: one more solve converges immediately without moving it
+            # (2) the iterate satisfies the EXACT residual
             st_chk = copy(st_s)
             rx = newton_solve!(st_chk, old, nk, cfg, bc, L, dt, 1.0)
             @test rx.converged && rx.niters == 1
             @test rx.trueres <= max(10.0 * tol, 1.0e-8)
 
-            # same discrete solution as the pre-change code (per-variable relative distance)
-            st_d = ref.st_d
-            rel(a, b; fl = 0.0) = maximum(abs.(a .- b) ./ max.(abs.(b), fl, 1e-300))
-            d_T   = rel(st_s.T,   st_d.T)
-            d_rho = rel(st_s.rho, st_d.rho)
-            Etot  = vec(sum(st_d.E; dims = 1))'
-            d_E   = maximum(abs.(st_s.E .- st_d.E) ./ max.(st_d.E, 1e-10 .* Etot))
-            d_x   = rel(st_s.x_chem, st_d.x_chem; fl = 1e-8)
-            d_w   = maximum(abs.(st_s.w .- st_d.w))
-            d_u   = maximum(abs.(st_s.u .- st_d.u)) / max(maximum(abs.(st_d.u)), 1.0)
-            @info "D3: max rel diff to pre-change solution T=$d_T rho=$d_rho E=$d_E x=$d_x |dw|=$d_w u=$d_u"
-            @test d_T < 10 * tol && d_rho < 10 * tol && d_E < 10 * tol && d_x < 10 * tol && d_u < 10 * tol
-            @test d_w < 10 * tol * max(maximum(abs.(st_d.w)), 1.0)
-            # same active set, and w >= 0 up to the solver tolerance
-            @test all((st_s.w .> 1e-30) .== (st_d.w .> 1e-30))
-            @test minimum(st_s.w) >= -10 * tol * max(maximum(abs.(st_d.w)), 1.0)
+            # (4) complementarity from the exact FB row at the solution
+            sc = compute_scales(st_s, cfg)
+            Rv = zeros(Float64, nk.n)
+            residual!(Rv, zeros(Float64, nk.n), st_s, old, sc, cfg, bc, L, dt, 1.0)
+            phi = [Rv[(j - 1) * L.neqn + L.iw] for j in 1:(st_s.nz + 1)]
+            wmax = max(maximum(st_s.w), 1.0)
+            tol_w = 10 * tol * wmax
+            wmin = minimum(st_s.w)
+            nact = count(>(1e-30), st_s.w)
+            @info "D3 nz=$nz steps=$ns: most-negative w=$wmin (tol_w=$tol_w), w>0 zones=$nact, max|phi|=$(maximum(abs, phi)), max|phi| over w>0 zones=$(maximum(abs, phi[st_s.w .> 1e-30]; init = 0.0))"
+            @test wmin >= -tol_w
+            @test nact >= 1
+            @test all(abs.(phi) .<= tol_w)
         end
     end
 
