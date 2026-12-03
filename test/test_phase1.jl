@@ -48,41 +48,7 @@ function _make_spherical_rad_state(nz::Int, cfg::TitanConfig; r_in = 1e11, r_out
 end
 
 # Reference 1D Sod exact Riemann solver (Toro 2009) for verification
-function _sod_exact(x::Float64, t::Float64; x0 = 0.5, γ = 1.4,
-                    ρL = 1.0, pL = 1.0, ρR = 0.125, pR = 0.1)
-    cL = sqrt(γ * pL / ρL)
-    cR = sqrt(γ * pR / ρR)
-    # Solve for star pressure p* via Newton
-    AL = 2 / ((γ + 1) * ρL); BL = (γ - 1) / (γ + 1) * pL
-    AR = 2 / ((γ + 1) * ρR); BR = (γ - 1) / (γ + 1) * pR
-    fL(p) = p > pL ? (p - pL) * sqrt(AL / (p + BL)) : (2cL / (γ - 1)) * ((p / pL)^((γ - 1) / (2γ)) - 1)
-    fR(p) = p > pR ? (p - pR) * sqrt(AR / (p + BR)) : (2cR / (γ - 1)) * ((p / pR)^((γ - 1) / (2γ)) - 1)
-    p = 0.3
-    for _ in 1:40
-        g(q) = fL(q) + fR(q)
-        dg = ForwardDiff.derivative(g, p)
-        p -= g(p) / dg
-    end
-    u_star = 0.5 * (fR(p) - fL(p))
-    ρ_starL = ρL * (p / pL)^(1 / γ)
-    ρ_starR = ρR * ((p / pR + (γ - 1) / (γ + 1)) / ((γ - 1) / (γ + 1) * p / pR + 1))
-    S_shock = cR * sqrt((γ + 1) / (2γ) * p / pR + (γ - 1) / (2γ))
-    c_starL = cL * (p / pL)^((γ - 1) / (2γ))
-    s = (x - x0) / t
-    if s < -cL
-        return (ρL, 0.0, pL)
-    elseif s < u_star - c_starL
-        u = 2 / (γ + 1) * (cL + s)
-        c = 2 / (γ + 1) * (cL - 0.5 * (γ - 1) * s)
-        return (ρL * (c / cL)^(2 / (γ - 1)), u, pL * (c / cL)^(2γ / (γ - 1)))
-    elseif s < u_star
-        return (ρ_starL, u_star, p)
-    elseif s < S_shock
-        return (ρ_starR, u_star, p)
-    else
-        return (ρR, 0.0, pR)
-    end
-end
+include(joinpath(@__DIR__, "_sod_exact.jl"))
 
 @testset "Titan.jl v2 — Phase 1 Implicit RHD Core" begin
     @testset "1. BlockSolver Ruiz-equilibrated pentadiagonal LU" begin
@@ -147,7 +113,7 @@ end
         # 3a. Planar Lagrangian hydro
         cfg_h = TitanConfig(
             mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 2.0),
+            hydro        = HydroConfig(gravity = :none, ql0 = 2.0 / 12, ql1 = 0.0),   # l = 2 zone widths (proto AVZONE = 2)
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 1.4, kinetics = :none,
                                               include_deuterium = false, include_h2_ali = false,
@@ -212,7 +178,7 @@ end
         μ_unit = K_BOLTZ / M_H
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+            hydro        = HydroConfig(gravity = :none, ql0 = 2.0 / nz, ql1 = 0.0),   # l = 2 zone widths (proto AVZONE = 2)
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = μ_unit,
                                               kinetics = :none, include_deuterium = false,
@@ -289,7 +255,7 @@ end
         let nz_b = 20, γ_b = 1.4, μ_u = K_BOLTZ / M_H
             cfg_b = TitanConfig(
                 mesh         = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
-                hydro        = HydroConfig(gravity = :none, av_coeff = 0.0, av_linear = 0.0),
+                hydro        = HydroConfig(gravity = :none, cq1 = 0.0, cq2 = 0.0),
                 radiation    = RadiationConfig(enabled = false),
                 microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ_b, mu_ideal = μ_u,
                                                   kinetics = :none, include_deuterium = false,
@@ -325,7 +291,7 @@ end
         tend = 0.6 * R / abs(u0)
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 0.05, av_linear = 0.0),
+            hydro        = HydroConfig(gravity = :none, cq2 = 0.02),   # weak AV (old gate: von Neumann-Richtmyer C_Q = 0.05; production cq2 = 1 gives post-shock ρ 0.59×, wall heating)
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0,
                                               kinetics = :none, include_deuterium = false,
@@ -376,7 +342,7 @@ end
             edges = ng == 1 ? Float64[] : collect(DEFAULT_MG6_EDGES_EV)
             cfg = TitanConfig(
                 mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-                hydro        = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+                hydro        = HydroConfig(gravity = :none, ql0 = 2.0 * L_dom / nz, ql1 = 0.0),   # l = 2 zone widths (proto AVZONE = 2)
                 radiation    = RadiationConfig(enabled = true, ngroups = ng, edges_ev = edges,
                                                t_cmb = T0, slab_flux = false,
                                                flux_tie_lo = 0.0, flux_tie_hi = 0.0),

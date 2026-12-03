@@ -203,7 +203,7 @@ using Titan.Trbdf2
         function _zams_cfg(eps_val::Float64)
             return TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-                hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+                hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
                 radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
                 microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
                                                   kinetics = :lte, include_deuterium = false,

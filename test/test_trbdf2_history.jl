@@ -303,7 +303,7 @@ end
 function zams_problem(; nz = 24, amp = 0.15, newton_tol = 1e-6, hydrostatic = false)
     cfg = TitanConfig(
         mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-        hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5, hydrostatic = hydrostatic),
+        hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5, hydrostatic = hydrostatic),
         radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
         microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0, kinetics = :lte,
                                           include_deuterium = false, include_h2_ali = false,

@@ -15,7 +15,7 @@ using ..Gravity: ExternalHalo, halo_potential, halo_mass, gr_factor
 using ..TDC: TDCPar, tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
-using ..Residuals: eval_eos, comp_moments, BoundarySpec, state_lyman_cols
+using ..Residuals: eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
 
 struct EnergySnapshot
     E_int::Float64
@@ -134,17 +134,27 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
                          N_col_He2 = NcHe2o === nothing ? nothing : NcHe2o[1])
     p1 = θ * p1n + (1.0 - θ) * p1o
 
-    q1 = 0.0
-    du1 = (θ * st_new.u[2] + (1.0 - θ) * st_old.u[2]) - u1
-    if du1 < 0.0
-        d1 = θ * st_new.rho[1] + (1.0 - θ) * st_old.rho[1]
-        T1 = θ * st_new.T[1] + (1.0 - θ) * st_old.T[1]
-        Y1θ = has_nuc ? [θ * st_new.Y_nuc[i, 1] + (1.0 - θ) * st_old.Y_nuc[i, 1] for i in 1:NNUC_NS] : nothing
-        _, _, cs1 = eval_eos(d1, T1, cfg; Y_nuc = Y1θ, x_chem = x1n)
-        q1 = d1 * (cfg.hydro.av_coeff * du1^2 + cfg.hydro.av_linear * cs1 * (-du1))
+    # TITAN tensor viscous stress of zone k (θ-stage values, the same `av_stress` as the residual). Boundary work A u qf:
+    # node 1 (no momentum row) and an outer wall/inflow node; free/constant_p outer nodes carry the force in the momentum row.
+    function zone_qf(k::Int)
+        rk = θ * st_new.r[k]     + (1.0 - θ) * st_old.r[k]
+        rp = θ * st_new.r[k + 1] + (1.0 - θ) * st_old.r[k + 1]
+        uk = θ * st_new.u[k]     + (1.0 - θ) * st_old.u[k]
+        up = θ * st_new.u[k + 1] + (1.0 - θ) * st_old.u[k + 1]
+        dk = θ * st_new.rho[k]   + (1.0 - θ) * st_old.rho[k]
+        Tk = θ * st_new.T[k]     + (1.0 - θ) * st_old.T[k]
+        Yk = has_nuc ? [θ * st_new.Y_nuc[i, k] + (1.0 - θ) * st_old.Y_nuc[i, k] for i in 1:NNUC_NS] : nothing
+        xk = st_new.nspecies > 0 ? view(st_new.x_chem, :, k) : nothing
+        _, _, csk = eval_eos(dk, Tk, cfg; Y_nuc = Yk, x_chem = xk)
+        uork = sph ? ((cfg.mesh.regular_centre && k == 1) ? up / rp : uk / rk) : 0.0
+        cfg.hydro.hydrostatic && return 0.0              # hydrostatic rows carry no AV stress (Residuals)
+        return av_stress(cfg.hydro, rk, rp, uk, up, uork, dk, csk, face_area(rk, sph), face_area(rp, sph),
+                         zone_volume(rk, rp, sph), sph)[1]
     end
+    q1 = zone_qf(1)
+    qb = bc.outer_kind in (:free, :constant_p) ? 0.0 : zone_qf(nz)
 
-    P_out = 0.0
+    P_out = Ab * qb * ub
     P_in_mech = A1 * (p1 + q1) * u1
     if bc.outer_kind in (:free, :constant_p)
         P_out += Ab * bc.p_outer * ub

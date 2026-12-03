@@ -355,7 +355,7 @@ end
         # Zero-group (radiation.enabled = false) coupled primordial hydro+kinetics passes nkcheck!
         cfg_ng0 = TitanConfig(
             mesh = MeshConfig(geometry = :planar, mode = :lagrangian),
-            hydro = HydroConfig(gravity = :none, av_coeff = 1.5),
+            hydro = HydroConfig(gravity = :none, ql0 = 2.0e14, ql1 = 0.0),
             radiation = RadiationConfig(enabled = false, ngroups = 0),
             convection = ConvectionConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
@@ -518,7 +518,7 @@ end
         T_bg = 0.1 # Iliev06 Test 5 has negligible background radiation (no 2.725 K CMB IR drain)
         cfg_il5 = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = false),
-            hydro = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+            hydro = HydroConfig(gravity = :none),
             radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = T_bg),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
                                               kinetics = :primordial_coupled,

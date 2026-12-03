@@ -9,8 +9,11 @@ outer_bc = "free"
 outer_pressure = 0.0
 
 [hydro]
-av_coeff = 2.0
-av_linear = 0.0
+ql0 = 0.0
+ql1 = 0.15
+cq1 = 0.0
+cq2 = 1.0
+cqvis = 1.3333333333333333
 av_zone_width = true
 gravity = "newtonian"
 hydrostatic = false

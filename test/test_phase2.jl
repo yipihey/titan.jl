@@ -350,7 +350,7 @@ end
             edges = ng == 1 ? Float64[] : collect(DEFAULT_MG6_EDGES_EV)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-                hydro = HydroConfig(gravity = :tov_1pn, av_coeff = 0.5),
+                hydro = HydroConfig(gravity = :tov_1pn, cq2 = 0.5),
                 radiation = RadiationConfig(enabled = true, ngroups = ng, edges_ev = edges, t_cmb = 5000.0),
                 microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
                                                   kinetics = :lte, include_deuterium = false,
@@ -375,7 +375,7 @@ end
         # Closed-box ETOTMON energy conservation with FreeEnergyEOS + TDC (convection active!) + exact HDF5 restart
         cfg_box = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
                                               kinetics = :lte, include_deuterium = false,
@@ -420,7 +420,7 @@ end
     @testset "6. Smoke Test: s5_zams15 Pop III 15 M☉ ZAMS Core Convection (12-Step Onset)" begin
         cfg_zams = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
                                               kinetics = :lte, include_deuterium = false,
@@ -461,7 +461,7 @@ end
         function _run_sms(grav_mode::Symbol)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-                hydro = HydroConfig(gravity = grav_mode, av_coeff = 1.5, av_linear = 0.1),
+                hydro = HydroConfig(gravity = grav_mode, cq2 = 1.0),
                 radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
                 microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
                                                   kinetics = :lte, include_deuterium = false,
@@ -498,7 +498,7 @@ end
     @testset "8. Smoke Test: Heger02/Kasen11 PISN C/O Core Contraction (35-Step Pair Instability)" begin
         cfg_pisn = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
                                               kinetics = :lte, include_deuterium = false,

@@ -310,7 +310,7 @@ using Titan.Trbdf2
         # 6a. Coupled primordial kinetics + TDC + Non-LTE LinearResponse + Implicit Mixing
         cfg_lr = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 6,
                                         edges_ev = collect(DEFAULT_MG6_EDGES_EV), t_cmb = 50.0),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
@@ -344,7 +344,7 @@ using Titan.Trbdf2
         # 6b. Implicit 19-isotope Nuclear Burning + Implicit TDC Mixing (exact nkcheck & baryon conservation!)
         cfg_nuc = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
                                               kinetics = :lte, include_deuterium = false,

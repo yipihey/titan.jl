@@ -143,7 +143,7 @@ end
         μ_unit = K_BOLTZ / M_H
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+            hydro        = HydroConfig(gravity = :none, ql0 = 2.0 / nz, ql1 = 0.0),   # l = 2 zone widths (proto AVZONE = 2)
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = μ_unit,
                                               kinetics = :none, include_deuterium = false,
@@ -187,7 +187,7 @@ end
         tend = 0.6 * R / abs(u0)
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 0.05, av_linear = 0.0),
+            hydro        = HydroConfig(gravity = :none, cq2 = 0.02),   # weak AV, see test_phase1.jl 5b
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0,
                                               kinetics = :none, include_deuterium = false,
@@ -234,7 +234,7 @@ end
             edges = ng == 1 ? Float64[] : collect(DEFAULT_MG6_EDGES_EV)
             cfg = TitanConfig(
                 mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-                hydro        = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+                hydro        = HydroConfig(gravity = :none, ql0 = 2.0 * L_dom / nz, ql1 = 0.0),   # l = 2 zone widths (proto AVZONE = 2)
                 radiation    = RadiationConfig(enabled = true, ngroups = ng, edges_ev = edges,
                                                t_cmb = T0, slab_flux = false,
                                                flux_tie_lo = 0.0, flux_tie_hi = 0.0),
@@ -300,7 +300,7 @@ end
     @testset "8.4 100-Zone s5_zams15 (N=6 Multigroup + TDC + NucNet — 10-Step Onset Smoke Test)" begin
         cfg_zams = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 6,
                                         edges_ev = collect(DEFAULT_MG6_EDGES_EV)),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0,
@@ -450,7 +450,7 @@ end
         function _run_sms_100z(grav_mode::Symbol)
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-                hydro = HydroConfig(gravity = grav_mode, av_coeff = 1.5, av_linear = 0.1),
+                hydro = HydroConfig(gravity = grav_mode),
                 radiation = RadiationConfig(enabled = true, ngroups = 6,
                                             edges_ev = collect(DEFAULT_MG6_EDGES_EV)),
                 microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
@@ -488,7 +488,7 @@ end
     @testset "8.6 100-Zone Heger02/Kasen11 PISN C/O Core (N=6 MG — 25-Step Pair-Instability Smoke Test)" begin
         cfg_pisn = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+            hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
             radiation = RadiationConfig(enabled = true, ngroups = 6,
                                         edges_ev = collect(DEFAULT_MG6_EDGES_EV)),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,

@@ -147,7 +147,7 @@ function _state_star(; nz = 100, w_core = 3.0e4, M = 10.0 * M_SUN, R = 50.0 * R_
     mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true)
     cfg = _prod_cfg(; mesh)
     # T(rho) inversion uses the ZAMS-test EOS settings; the state is then re-hosted in the production config.
-    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
         radiation = cfg.radiation,
         microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0, kinetics = :lte,
             include_deuterium = false, include_h2_ali = false, include_nucnet = true, include_neutrinos = true),
