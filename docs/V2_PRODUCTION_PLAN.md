@@ -56,10 +56,54 @@ Each a test with the paper's number and tolerance in the assertion:
 - ABN02 collapse to the final published epoch: n(r), T(r), f_H2(r).
 - Convergence: 50/100/200 zones and dterr_rtol ×/÷ 3 on R*(M), T_c(M).
 
-### M4 — parity with `popiii-proto` (wave 3–4)
-Run v2 to 34–49 M☉ and compare with the zie1/zie1b lanes (from the cklib copies, never
-`runs/zie1`, `runs/zie3`): Ṁ(1e4 R☉), R*, T_c, L_D, convective extent. Differences are
-explained by a named physics change or fixed. Document in `docs/V1_PARITY.md`.
+### M3b — external review of f69c31e (3 Dec 2026), verified
+Verification reports: `…/v2prod/rev1/REPORT.md`, `…/v2prod/rev2/REPORT.md`. Every item below
+was reproduced numerically; all must be closed before M4 results count as science.
+
+Model errors (in order):
+1. **VEF source function** (`Residuals.jl` ~1629): S ≠ B in LTE (S/B 1.2–3.5, |f−1/3| to 0.17,
+   albedo to 1.125). Fix: S = (1−ω)S_th + ω J; conduction out of the photon extinction into a
+   gas-energy heat flux; degeneracy factors from the actual n_e. Gate: isothermal LTE bath
+   gives f = 1/3, h = 0, g_out = 1/2. Branch `v2-prod-vef`.
+2. **Composition with the nuclear network**: X, Y from `Y_nuc` everywhere (cfg values are the
+   initial condition only); `Yfro` keeps its partials. Gate: Jacobian check on a burnt,
+   metal-bearing convective state.
+3. **Metal electrons** returned from `_eval_eos_cr` and passed to chemistry, opacity, H₂
+   cooling and the response map. Gate: Kirchhoff and chemistry rows at the EOS LTE root,
+   Z = 0.02. (Metal opacity itself is absent: needs published tables; separate item.)
+4. **Radiation colour temperature**: `radiation_spectral_T` returns T_gas, so absorption
+   weights, photoheating excess energy and H₂⁺ photodissociation are wrong where
+   T_rad ≠ T_gas; two-photon downward rate lacks stimulated emission. Changes the discrete
+   solution — Tom decides the weighting.
+5. `_scx`: choose the log-domain branch on the overflow of the actual product (NaN at
+   T ≥ 3e7 K, ρ ≥ 300; also on `v2-prod-neutral`).
+6. EOS statistical weights: g(D) = 6, H⁻ spin factor (with the H⁻/H₂⁺/HD work).
+
+Solver and infrastructure:
+- `EOSConvergenceError` inside the line search = failed trial (next α), not an abort.
+- Smith complex division in `LinearResponse.jl`.
+- `nkcheck` NaN-aware; gate mask restricted to true (w≈0 ∧ F≈0) corners (6 of 18 masked
+  rows fail today with errors 0.37–0.50 — to be re-measured on the active-set row).
+- Step control: no acceptance at dt_min with unchecked error; be_fallback steps get an error
+  estimate and no dt growth; remove `|| dmax <= tol` acceptance.
+- `estimate_error` interface scale = that of `compute_scales`.
+- Production path in `@compile_workload`; Julia CI (fast subset); `publish.yml` paths;
+  `core_MR` definition; D2 restart test at nz ≥ 30.
+
+Refuted (no action): Lyα small-τ slope (code correct to 1e-7); `jv_ad!` repeat
+non-determinism (bit-identical). Not reachable in production: `:flux` inner BC, inflow outer
+EOS, LteCache clamp, `:lte` convection FD, Z = 1e-3 opacity switch.
+
+### M4 — parity with `popiii-proto` (switch-over criterion, agreed 3 Dec 2026)
+Switch-over is gated on parity over the range `popiii-proto` has actually run: ABN02
+collapse through the accreting protostar, compared with the zie1/zie1b lanes (from the cklib
+copies, never `runs/zie1`, `runs/zie3`): Ṁ(1e4 R☉), R*, T_c, L_D, convective extent.
+Differences are explained by a named physics change or fixed. Document in
+`docs/V1_PARITY.md`. Requires M3b closed and all gates green.
+
+### M4b — follow-up (not a switch-over gate)
+15 M☉ / T_c = 1e8 K polytrope: needs neutral fractions as unknowns, H⁻/H₂⁺ excess chemical
+potentials and item 5 above.
 
 ### M5 — hygiene
 - Every citation in `src/` and `docs/` verified on ADS/SciX (bibcode list in `docs/`).
