@@ -359,13 +359,11 @@ const _ATOM_REF = (
 )
 
 # ---- (D) lane consistency over chunk sizes ---------------------------------------------------------------------------
-# A chunk-N Dual evaluation must equal N independent single-partial evaluations lane by lane.  Two flavours:
-#  * replicated lanes (every lane carries the SAME partial vector): chunk-N lane c is `===` the N=1 run, bit for bit.
-#    This is the exact gate: it is immune to ForwardDiff's lexicographic tie-break in `isless`/`min`/`max`/`clamp`
-#    (a tie in value is decided by the sign of the FIRST nonzero partial, so distinct lanes can legitimately take different
-#    branches at exact ties, e.g. `clamp(gx, 1, n)` in the Voigt spline at τ = 0 with T-inactive inputs).
-#  * distinct lanes on T-active states (no exact ties there): lanes agree with the N=1 runs to 1e-10 (relative to the
-#    largest lane of the same output; FP ordering inside ForwardDiff's partial arithmetic may differ by an ulp).
+# A chunk-N Dual evaluation must equal N independent single-partial evaluations lane by lane, BIT FOR BIT, on every state
+# (T-active and T-inactive, ng = 0 and 6), for replicated lanes (all lanes carry the same partial vector) and for distinct
+# lanes.  The distinct-lane gate used to be restricted to T-active states because `clamp(gx, 1, n)` of the Voigt spline
+# decided exact value ties (τ → 0 puts gx at exactly 1) by the sign of the first nonzero partial (ForwardDiff's lexicographic
+# `isless`); the spline now selects its interval from the value only (`LyaPressure._bsp2d_eval`).
 # Each chunk-N state is evaluated twice and must be `===` (determinism: the 71f8afb solver gave run-to-run garbage in
 # single lanes at N = 5 because the LLVM SLP vectorizer miscompiled the inlined Voigt escape probability).
 function _atom_call_lanes(s, N::Int, lanes::Vector{Int})
@@ -436,18 +434,15 @@ if !@isdefined(_ATOM_REF_GEN)
                 cN2 = _atom_summary(_atom_call_lanes(s, N, fill(L, N)))
                 @test all(reinterpret(UInt64, cN1) .== reinterpret(UInt64, cN2))                      # deterministic
                 @test all(c -> all(reinterpret(UInt64, _lane_view(cN1, N, c)) .== reinterpret(UInt64, _lane_view(ref1, 1, 1))), 1:N)
-                # distinct lanes (T-active states: no exact ties)
-                if s.mode == :dact
-                    lanes = collect(1:N)
-                    dN1 = _atom_summary(_atom_call_lanes(s, N, lanes))
-                    dN2 = _atom_summary(_atom_call_lanes(s, N, lanes))
-                    @test all(reinterpret(UInt64, dN1) .== reinterpret(UInt64, dN2))
-                    for c in 1:N
-                        r1 = _lane_view(_atom_summary(_atom_call_lanes(s, 1, [c])), 1, 1)
-                        rc = _lane_view(dN1, N, c)
-                        sc = maximum(abs, r1; init = 0.0)
-                        @test all(abs.(rc .- r1) .<= 1e-10 .* max.(abs.(r1), 1e-6 * sc) .+ 1e-300)
-                    end
+                # distinct lanes: `===` the single-lane runs
+                lanes = collect(1:N)
+                dN1 = _atom_summary(_atom_call_lanes(s, N, lanes))
+                dN2 = _atom_summary(_atom_call_lanes(s, N, lanes))
+                @test all(reinterpret(UInt64, dN1) .== reinterpret(UInt64, dN2))
+                for c in 1:N
+                    r1 = _lane_view(_atom_summary(_atom_call_lanes(s, 1, [c])), 1, 1)
+                    rc = _lane_view(dN1, N, c)
+                    @test all(reinterpret(UInt64, rc) .== reinterpret(UInt64, r1))
                 end
             end
         end
