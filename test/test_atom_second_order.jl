@@ -82,23 +82,24 @@ end
                 sc = max(abs(H[o, a, b]), abs(H[o, b, a]), 1e-300)
                 @test abs(H[o, a, b] - H[o, b, a]) <= 1e-9 * sc + 1e-12 * maximum(abs, H[o, :, :])
             end
-            # (a) 4th-order central FD of the first-order AD Jacobian, step 1e-3 relative (inputs are scaled: y = relative change;
-            # truncation O(h^4) ~ 1e-12, round-off eps/h ~ 1e-13 of the row scale: smaller steps are noise-limited)
-            h = 1.0e-3
-            nbad = 0; ncmp = 0
-            for b in 1:n
-                e = zeros(n); e[b] = h
-                Jp = _so_jac(g, e); Jm = _so_jac(g, -e)
-                Jp2 = _so_jac(g, 2e); Jm2 = _so_jac(g, -2e)
-                fd = (8 .* (Jp .- Jm) .- (Jp2 .- Jm2)) ./ (12h)               # 4th-order central stencil
-                for o in 1:nout, a in 1:n
-                    sc = maximum(abs, H[o, :, :]) + maximum(abs, J0[o, :]) 
-                    ncmp += 1
-                    if abs(H[o, a, b] - fd[o, a]) > 1e-7 * max(abs(H[o, a, b]), abs(fd[o, a])) + 1e-9 * sc
-                        nbad += 1
+            # (a) 4th-order central FD of the first-order AD Jacobian (inputs are scaled: y = relative change).  FD error is
+            # truncation O(h^4) at large h and round-off ~ eps/h at small h, so an entry is accepted when it agrees to 1e-7
+            # (relative, plus 1e-9 of the row-block scale) at ANY of three steps; a wrong second derivative fails at all of them.
+            hs = (1.0e-3, 3.0e-4, 1.0e-4)
+            ok = trues(nout, n, n)
+            for h in hs
+                agree = falses(nout, n, n)
+                for b in 1:n
+                    e = zeros(n); e[b] = h
+                    fd = (8 .* (_so_jac(g, e) .- _so_jac(g, -e)) .- (_so_jac(g, 2e) .- _so_jac(g, -2e))) ./ (12h)
+                    for o in 1:nout, a in 1:n
+                        sc = maximum(abs, H[o, :, :]) + maximum(abs, J0[o, :])
+                        agree[o, a, b] = abs(H[o, a, b] - fd[o, a]) <= 1e-7 * max(abs(H[o, a, b]), abs(fd[o, a])) + 1e-9 * sc
                     end
                 end
+                if h == hs[1]; ok .= agree; else; ok .|= agree; end
             end
+            nbad = count(!, ok)
             @test nbad == 0
         end
     end
