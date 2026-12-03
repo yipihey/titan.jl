@@ -375,7 +375,10 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
             end
         end
         rel_norm == 0.0 && continue
-        h = 1.0e-6 / rel_norm
+        # Relative step of the central difference of J_resp.  Error = O(h²) truncation + O(ε_mach κ / h) round-off;
+        # measured on the convective-protostar state (nkcheck row w, node nz; 5-point FD reference): the AD J·v
+        # error is 1.5e-6 at h = 1e-6 (round-off), 8e-9 at 1e-5, 1.5e-7 at 1e-4 (truncation) -> optimum ~ ε_mach^(1/3).
+        h = 1.0e-5 / rel_norm
         can_central = true
         for l in 1:n_in
             pl = Ps[l][c]
