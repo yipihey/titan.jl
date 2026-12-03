@@ -352,7 +352,14 @@ Never overflows or underflows at ANY `T > 0`, and in LTE satisfies `α_1 * K_eq 
 """
 function _milne_alpha_from_table(pt::GroupPhotoTable, T, σ_vec::Vector{Float64},
                                  χ_erg::Float64, lnK_noexp)
-    S   = promote_type(typeof(T), typeof(lnK_noexp), Float64)
+    acc = _milne_acc_from_table(pt, T, σ_vec, χ_erg)
+    return acc * exp(-lnK_noexp)
+end
+
+"""Milne integral `∫ (8π ν²/c²) σ(ν) e^{-(hν-χ)/kT} / (1 - e^{-hν/kT}) dν` (the rate coefficient without the
+Saha factor `exp(-lnK_noexp)`, which is applied by the caller to the density product via `_scx`)."""
+function _milne_acc_from_table(pt::GroupPhotoTable, T, σ_vec::Vector{Float64}, χ_erg::Float64)
+    S   = promote_type(typeof(T), Float64)
     kT  = K_BOLTZ * T
     acc = zero(S)
     c2  = 8.0 * π / (C_LIGHT * C_LIGHT)
@@ -367,7 +374,7 @@ function _milne_alpha_from_table(pt::GroupPhotoTable, T, σ_vec::Vector{Float64}
         inv_om = pval(u) > 35.0 ? one(S) : one(S) / (-expm1(-u))
         acc += (c2 * ν * ν * σ * pt.w_dν[q]) * exp(-du) * inv_om
     end
-    return acc * exp(-lnK_noexp)
+    return acc
 end
 
 """
@@ -592,15 +599,23 @@ Guarantees strict positivity and exact element conservation `x_H + x_Hp + x_H2 �
 end
 
 """Convert coupled fractional state `x` at `(ρ, X, Y)` to physical number densities [cm⁻³]."""
+# Neutral-fraction complement `max(1 - Σx, 0)`.  With `straight_through = true` the VALUE is the same but the
+# partials are those of the unclamped complement.  A fully ionized zone stores x_H+ = 1 - O(1e-30) as exactly 1.0
+# (the representable neutral fraction is 0 or k·1.1e-16), so the clamp drops the derivative d n_H0/d x_H+ = -n_H,tot
+# that the kinetic response Jacobian needs (the stiff ionization/recombination rate ~1e13 s⁻¹ would read as 0.03 s⁻¹ and
+# the ω → 0 response picks up a spurious slow mode, giving c_P < 0).  Used by the linear-response map only; the Newton
+# residual keeps the discrete (clamped) function so that its AD Jacobian is that of what it evaluates.
+@inline _compl_nn(c, straight_through::Bool) = (straight_through && pval(c) <= 0.0) ? c - pval(c) : max(c, zero(c))
+
 @inline function species_densities(ρ, X::Float64, Y::Float64,
                                    xHp, xH2, xHep, xHepp;
                                    xDp = zero(xHp), xHD = zero(xHp),
-                                   include_D::Bool = false)
+                                   include_D::Bool = false, straight_through::Bool = false)
     nH_tot  = ρ * X / M_H
     nHe_tot = ρ * Y / M_HE
-    xH  = include_D ? max(one(xHp) - xHp - xH2 - D_OVER_H * xHD, zero(xHp)) :
-                      max(one(xHp) - xHp - xH2, zero(xHp))
-    xHe = max(one(xHep) - xHep - xHepp, zero(xHep))
+    xH  = include_D ? _compl_nn(one(xHp) - xHp - xH2 - D_OVER_H * xHD, straight_through) :
+                      _compl_nn(one(xHp) - xHp - xH2, straight_through)
+    xHe = _compl_nn(one(xHep) - xHep - xHepp, straight_through)
     nH    = nH_tot * xH
     nHp   = nH_tot * xHp
     nH2   = 0.5 * nH_tot * xH2
@@ -609,7 +624,7 @@ end
     nHepp = nHe_tot * xHepp
     if include_D
         nD_tot = D_OVER_H * nH_tot
-        xD  = max(one(xDp) - xDp - xHD, zero(xDp))
+        xD  = _compl_nn(one(xDp) - xDp - xHD, straight_through)
         nD  = nD_tot * xD
         nDp = nD_tot * xDp
         nHD = nD_tot * xHD
@@ -623,6 +638,27 @@ end
 
 # Safe exponential helper that only skips genuine Float64 underflow (< -700)
 @inline _exp_safe(x) = pval(x) < -700.0 ? zero(x) : exp(x)
+
+# Overflow-safe `a·b·exp(lnc)` and `a·b·c·exp(lnc)`: the equilibrium-constant factor is distributed over the
+# density factors, `Π (f_i exp(lnc/n))`, so a detailed-balance reverse rate `k_fwd exp(lnK)` multiplying a
+# product of (possibly 1e-200) densities never forms the intermediate `exp(lnc)` (which overflows for
+# |lnc| > 709, e.g. lnK_H ≈ +529 and lnK_Hm ≈ -402 at T = 1e8 K, ρ = 300 g/cm³).  Algebraically identical;
+# overflows only if the product itself does.
+# A factor that is exactly zero (e.g. the neutral-H density when x_H+ rounds to 1: the equilibrium neutral
+# fraction is e^{-O(10²-10³)} there, below the double range) makes the term exactly 0·exp(lnc) = 0; the
+# guard only acts when exp(lnc/n) itself would overflow (|lnc/n| > 700), where the unguarded product is 0·Inf = NaN.
+@inline function _scx(lnc, a, b)
+    (abs(pval(lnc)) > 1400.0 && (pval(a) == 0.0 || pval(b) == 0.0)) && return zero(a * b * lnc)
+    h = exp(0.5 * lnc)
+    return (a * h) * (b * h)
+end
+@inline function _scx(lnc, a, b, c)
+    (abs(pval(lnc)) > 2100.0 && (pval(a) == 0.0 || pval(b) == 0.0 || pval(c) == 0.0)) && return zero(a * b * c * lnc)
+    h = exp(lnc / 3)
+    return (a * h) * (b * h) * (c * h)
+end
+# `x·exp(lnc)` for x > 0 evaluated as exp(lnc + ln x) (overflow only if the product does).
+@inline _xexp(lnc, x) = pval(x) > 0.0 ? exp(lnc + log(x)) : zero(x) * one(lnc)
 
 # ==============================================================================
 # 5. Master Kinetic Right-Hand Side `primordial_rhs` (Exact Detailed Balance!)
@@ -651,9 +687,10 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                         par::HSPar = DEFAULT_HSPAR,
                         cr_trip = nothing, dr = zero(ρ),
-                        N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing)
+                        N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                        straight_through::Bool = false)
     S = promote_type(typeof(ρ), typeof(T), typeof(xHp), eltype(E_g), Float64)
-    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D)
+    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, straight_through)
     nH_tot  = d.nH_tot
     nHe_tot = d.nHe_tot
     nH, nHp, nH2 = d.nH, d.nHp, d.nH2
@@ -682,12 +719,6 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
 
     # 1. Exact FreeEnergyEOS equilibrium constants (non-nested SDual7!)
     eqk = equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
-    K_H2  = _exp_safe(eqk.lnK_H2)
-    K_H   = _exp_safe(eqk.lnK_H)
-    K_He1 = _exp_safe(eqk.lnK_He1)
-    K_He2 = _exp_safe(eqk.lnK_He2)
-    K_Hm  = _exp_safe(eqk.lnK_Hm)
-    K_H2p = _exp_safe(eqk.lnK_H2p)
 
     # 2. Multigroup H⁻ photodetachment rate & exact Milne radiative attachment
     Btot   = A_RAD * T^4
@@ -717,22 +748,20 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     # One rate for all `ng` (a thermal average of σ_hm_bf: independent of the radiation field), so the grey
     # table supplies the quadrature nodes when no radiation groups exist.
     pt_hm      = pt === nothing ? DEFAULT_PHOTO_GREY : pt
-    k_att      = _milne_alpha_from_table(pt_hm, T, pt_hm.σ_hm, CHI_HM_ERG, eqk.lnK_Hm1_noexp)
+    acc_att    = _milne_acc_from_table(pt_hm, T, pt_hm.σ_hm, CHI_HM_ERG)   # k_att = acc_att exp(-lnK_Hm1_noexp)
     Γ_hm_eff   = Γ_hm
     k_ad   = k_hm_assoc(T)
     k_mn   = k_hm_mutneut(T)
     k_ed   = k_hm_edetach(T)
     k_h2p  = k_hm_hp_h2p(T)
-    k_da      = k_ad * _exp_safe(eqk.lnK_H2 - eqk.lnK_Hm)
-    k_mn_rev  = k_mn * _exp_safe(eqk.lnK_H  - eqk.lnK_Hm)
-    k_ed_rev  = pval(k_ed) > 0.0 ? (k_ed * _exp_safe(-eqk.lnK_Hm)) : zero(S)
+    # reverse rates k_rev = k_fwd exp(Δ lnK) are applied to density products through `_scx` (see there)
     k_h2p_rev = k_h2p * _exp_safe(eqk.lnK_H2p - eqk.lnK_Hm)
 
     # Optional D + H⁻ ⇌ HD + e⁻ coupling into H⁻ steady state (exact H & D conservation!)
     lnK_HD_noexp = eqk.lnK_H2_noexp
     lnK_HD       = lnK_HD_noexp - D0_HD_ERG / kT
     k56          = include_D ? hd_k56(T) : zero(S)
-    k56_rev      = include_D ? (k56 * _exp_safe(lnK_HD - eqk.lnK_Hm)) : zero(S)
+    k56_revden   = include_D ? _scx(lnK_HD - eqk.lnK_Hm, d.nHD, ne) : zero(S)   # k56_rev nHD ne / k56
 
     # 3b. H₂⁺ channel:
     k_ra = k_h2p_radassoc(T)
@@ -744,38 +773,49 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     else
         Γ_h2p_eff = zero(S)
     end
-    k_ct_rev = k_ct * _exp_safe(eqk.lnK_H2 - eqk.lnK_H2p)
-    k_dr_rev = k_dr * _exp_safe(eqk.lnK_H  - eqk.lnK_H2p)
+    R_ctr = k_ct * _scx(eqk.lnK_H2 - eqk.lnK_H2p, nH2, nHp)               # k_ct_rev nH2 nHp
+    R_drr = k_dr * _scx(eqk.lnK_H - eqk.lnK_H2p, nH, nH)                  # k_dr_rev nH²
 
     # Solve 2×2 algebraic steady state for (nHm, nH2p)
     nH1_eff = eqk.f1_H * nH   # the Milne attachment is from H(1s)
     a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp + (include_D ? k56 * d.nD : zero(S))
     a12 = -k_h2p_rev * ne
-    b1  = k_att * nH1_eff * ne + k_ed_rev * nH * ne * ne + k_da * nH2 * ne +
-          k_mn_rev * (nH * nH) + (include_D ? k56_rev * d.nHD * ne : zero(S))
+    R_da   = k_ad * _scx(eqk.lnK_H2 - eqk.lnK_Hm, nH2, ne)                 # k_da nH2 ne
+    R_mnr  = k_mn * _scx(eqk.lnK_H - eqk.lnK_Hm, nH, nH)                   # k_mn_rev nH²
+    R_edr  = pval(k_ed) > 0.0 ? k_ed * _scx(-eqk.lnK_Hm, nH, ne, ne) : zero(S)   # k_ed_rev nH ne²
+    R_att  = _scx(-eqk.lnK_Hm1_noexp, acc_att * nH1_eff, ne)               # k_att nH1 ne
+    b1  = R_att + R_edr + R_da + R_mnr + (include_D ? k56 * k56_revden : zero(S))
     a21 = -k_h2p * nHp
     a22 = Γ_h2p_eff + k_ct * nH + k_dr * ne + k_h2p_rev * ne
-    b2  = k_ra * nH * nHp + k_ct_rev * nH2 * nHp + k_dr_rev * (nH * nH)
-    det2 = a11 * a22 - a12 * a21
-    if pval(det2) > 0.0
-        invd = one(S) / det2
-        nHm  = (a22 * b1 - a12 * b2) * invd
-        nH2p = (-a21 * b1 + a11 * b2) * invd
-    else
-        nHm  = zero(S)
-        nH2p = zero(S)
+    b2  = k_ra * nH * nHp + R_ctr + R_drr
+    # Cramer's rule on the row-equilibrated system (row scales s1, s2): identical solution, but det2 = a11 a22 - a12 a21
+    # of the unscaled matrix is a product of two small rates (cold molecular gas: 1e-190 each) that underflows to
+    # a denormal whose reciprocal overflows (1/4e-316 = Inf -> NaN in n_H-, n_H2+, dx_H2).
+    s1 = max(abs(a11), abs(a12))
+    s2 = max(abs(a21), abs(a22))
+    nHm  = zero(S)
+    nH2p = zero(S)
+    if pval(s1) > 0.0 && pval(s2) > 0.0
+        A11 = a11 / s1; A12 = a12 / s1; B1 = b1 / s1
+        A21 = a21 / s2; A22 = a22 / s2; B2 = b2 / s2
+        det2 = A11 * A22 - A12 * A21
+        if pval(det2) > 0.0
+            invd = one(S) / det2
+            nHm  = (A22 * B1 - A12 * B2) * invd
+            nH2p = (-A21 * B1 + A11 * B2) * invd
+        end
     end
 
-    R_H2_Hm  = k_ad * nHm * nH - k_da * nH2 * ne
-    R_H2_H2p = k_ct * nH2p * nH - k_ct_rev * nH2 * nHp
+    R_H2_Hm  = k_ad * nHm * nH - R_da
+    R_H2_H2p = k_ct * nH2p * nH - R_ctr
 
     # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
     k4 = k4_pss(T)
     R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
-    R_H2_3b_neu = R_3b_neu * ((nH * nH) - K_H2 * nH2)
+    R_H2_3b_neu = R_3b_neu * ((nH * nH) - _xexp(eqk.lnK_H2, nH2))
     _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
-    ke_form = pval(ke_d) > 0.0 ? (ke_d * _exp_safe(-eqk.lnK_H2)) : zero(S)
-    R_H2_e  = ne * (ke_form * (nH * nH) - ke_d * nH2)
+    # electron-impact formation by detailed balance: ke_form nH² = ke_d exp(-lnK_H2) nH²
+    R_H2_e  = pval(ke_d) > 0.0 ? ne * ke_d * (_scx(-eqk.lnK_H2, nH, nH) - nH2) : -ne * ke_d * nH2
     R_H2_3b = R_H2_3b_neu + R_H2_e
 
     # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1; f_sh applied ONCE here!)
@@ -789,8 +829,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
         xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
         bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-        r_lw_rev = (Btot * bs_lw) * _exp_safe(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT)
-        R_H2_lw  = c_lw_eff * (r_lw_rev * (nH * nH) - E_lw * nH2)
+        R_H2_lw  = c_lw_eff * ((Btot * bs_lw) * _scx(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT, nH, nH) - E_lw * nH2)
     end
 
     # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
@@ -841,16 +880,15 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
         R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
         R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
-        R_hd_hm = k56 * nD * nHm - k56_rev * nHD * ne
+        R_hd_hm = k56 * (nD * nHm - k56_revden)
         R_D_ion = cr_used.H.S_eff * nD - cr_used.H.α_eff_ne * nDp
-        R_HD_3b = R_3b_neu * (nH * nD - _exp_safe(lnK_HD) * nHD)
+        R_HD_3b = R_3b_neu * (nH * nD - _xexp(lnK_HD, nHD))
         R_HD_lw = zero(S)
         if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
             xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
             xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
             bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-            r_lw_rev_hd = (Btot * bs_lw) * _exp_safe(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT)
-            R_HD_lw = c_lw_eff * (r_lw_rev_hd * (nH * nD) - E_g[pt.g_lw] * nHD)
+            R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, nD) - E_g[pt.g_lw] * nHD)
         end
 
         dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
@@ -861,17 +899,12 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     dx_Hp = pval(nH_tot) > 0.0 ? (R_Hp_tot - R_cx + R_fr) / nH_tot : zero(S)
     dx_H2 = pval(nH_tot) > 0.0 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
 
-    K_H_noexp   = exp(eqk.lnK_H_noexp)
-    K_He1_noexp = exp(eqk.lnK_He1_noexp)
-    K_He2_noexp = exp(eqk.lnK_He2_noexp)
 
     return (; dx_Hp, dx_H2, dx_Hep, dx_Hepp, dx_Dp, dx_HD,
               nHm, nH2p, nLip,
               Γ_h1, Γ_he1, Γ_he2, Γ_hm = Γ_hm_eff,
               α_1_H, α_1_He1, α_1_He2,
-              K_H2, K_H, K_He1, K_He2,
-              K_H_noexp, K_He1_noexp, K_He2_noexp,
-              K_Hm1_noexp = exp(eqk.lnK_Hm1_noexp - dlnZ_H_ub - nc_cr * par.α_ub_H^3 * HI_DATA[1][3]),
+              lnK_Hm1 = eqk.lnK_Hm1_noexp - dlnZ_H_ub - nc_cr * par.α_ub_H^3 * HI_DATA[1][3],
               cr_trip = cr_used)
 end
 
@@ -904,9 +937,12 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
                           X::Float64, Y::Float64; include_D::Bool = false)
     nz = length(rho)
     ns = size(x_chem, 1)
-    # Softmax unknowns require strictly positive fractions inside the open simplex; preserve
-    # true LTE abundances down to 1e-200 without artificially truncating trace species at 1e-20.
-    _pos_open(v) = v > 0.0 ? min(v, 1.0 - 1e-15) : 1e-200
+    # Softmax unknowns require strictly positive fractions; preserve true LTE abundances down to 1e-200 without
+    # artificially truncating trace species at 1e-20.  A species that is the whole element (a fully ionized zone:
+    # equilibrium neutral fraction < 1e-16, below what the complement 1 - Σx can represent) is stored as exactly 1;
+    # capping it at 1 - 1e-15 would put a spurious neutral fraction 1e-15 ≫ the equilibrium value into the state
+    # (ionization 1e13 s⁻¹ × n_H0 against a recombination rate that is zero there).
+    _pos_open(v) = v > 0.0 ? min(v, 1.0) : 1e-200
     @inbounds for k in 1:nz
         eq = equilibrate(rho[k], T[k]; X, Y, Z = 0.0)
         nH_tot  = rho[k] * X / M_H
@@ -914,15 +950,15 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
         xHp  = nH_tot  > 0.0 ? _pos_open(eq.nHp / nH_tot)       : 1e-200
         xH2  = nH_tot  > 0.0 ? _pos_open(2.0 * eq.nH2 / nH_tot) : 1e-200
         sH   = xHp + xH2
-        if sH >= 1.0
-            fac = (1.0 - 1e-15) / sH
+        if sH > 1.0
+            fac = 1.0 / sH
             xHp *= fac; xH2 *= fac
         end
         xHep  = nHe_tot > 0.0 ? _pos_open(eq.nHep / nHe_tot)  : 1e-200
         xHepp = nHe_tot > 0.0 ? _pos_open(eq.nHepp / nHe_tot) : 1e-200
         sHe   = xHep + xHepp
-        if sHe >= 1.0
-            fac = (1.0 - 1e-15) / sHe
+        if sHe > 1.0
+            fac = 1.0 / sHe
             xHep *= fac; xHepp *= fac
         end
         x_chem[I_HP, k]   = xHp
@@ -931,15 +967,15 @@ function init_x_chem_lte!(x_chem::Matrix{Float64}, rho::Vector{Float64}, T::Vect
         x_chem[I_HEPP, k] = xHepp
         if include_D && ns >= 6
             # Stationary (D, D⁺, HD) from Savin/Gerlich fractionation ratios
-            xH_k = 1.0 - xHp - xH2
+            xH_k = max(1.0 - xHp - xH2, 1e-300)
             r_cx = (hd_k50(T[k]) / hd_k51(T[k])) * (xHp / xH_k)
             r_hd = (hd_k54(T[k]) / hd_k55(T[k])) * (0.5 * xH2 / xH_k)
             denom = 1.0 + r_cx + r_hd
             xDp = _pos_open(r_cx / denom)
             xHD = _pos_open(r_hd / denom)
             sD  = xDp + xHD
-            if sD >= 1.0
-                fac = (1.0 - 1e-15) / sD
+            if sD > 1.0
+                fac = 1.0 / sD
                 xDp *= fac; xHD *= fac
             end
             x_chem[I_DP, k] = xDp

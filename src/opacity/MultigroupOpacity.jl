@@ -30,7 +30,7 @@ using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
                     KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
 using ..ModelAtom: solve_cr_triplet
-using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants
+using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
 using ..MultigroupRad: planck_tail, planck_frac_scaled
 
 const _INV_PI4_15 = 15.0 / (π^4)
@@ -231,14 +231,15 @@ const _DEFAULT_MG6_OPAC_VEC = collect(DEFAULT_MG6_EDGES_EV)
     return (B, dB)
 end
 
-"""Exact `b_g(T) * exp(χ_erg / kT)` for any group `g` with lower edge `E_lo ≥ χ_erg`."""
-@inline function _b_group_scaled_chi(pt::GroupPhotoTable, g::Int, T, χ_erg::Float64)
+"""`(E_lo,g - χ_erg) / kT` for group `g`: `b_g(T) exp(χ_erg/kT) = bs_g exp(-dx)` with `bs_g = b_g exp(x_lo)`."""
+@inline _dx_chi(pt::GroupPhotoTable, g::Int, T, χ_erg::Float64) = (pt.lo_ev[g] * EV_ERG - χ_erg) / (K_BOLTZ * T)
+
+"""`bs_g = b_g(T) exp(x_lo)` (scaled Planck group fraction, finite for every `x_lo`)."""
+@inline function _b_group_scaled_bs(pt::GroupPhotoTable, g::Int, T)
     kT   = K_BOLTZ * T
     x_lo = (pt.lo_ev[g] * EV_ERG) / kT
     x_hi = isfinite(pt.hi_ev[g]) ? (pt.hi_ev[g] * EV_ERG) / kT : Inf
-    bs   = planck_frac_scaled(x_lo, x_hi) # = b_g * exp(x_lo)
-    dx   = (pt.lo_ev[g] * EV_ERG - χ_erg) / kT
-    return pval(dx) > 700.0 ? zero(bs) : (bs * exp(-dx))
+    return planck_frac_scaled(x_lo, x_hi)
 end
 
 # Potekhin unbounding volume for arbitrary continuous effective quantum number n_eff (HHL94)
@@ -248,8 +249,7 @@ end
 """
     eval_multigroup_opacity!(chi_R, kap_P, kap_E, emiss,
                              ρ, T, E_g, b_g, nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
-                             K_H, K_He1, K_He2, ot; X=0.75, Y=0.25, N_H2_col=0.0,
-                             K_H_noexp=nothing, K_He1_noexp=nothing, K_He2_noexp=nothing,
+                             ot; X=0.75, Y=0.25, N_H2_col=0.0, lnK_Hm1=nothing,
                              par=DEFAULT_HSPAR)
 
 Evaluate smooth `N`-group mass opacities `(chi_R[g], kap_P[g], kap_E[g])` [cm² g⁻¹] and
@@ -264,11 +264,10 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   kap_E::AbstractVector{T}, emiss::AbstractVector{T},
                                   ρ, Tgas, E_g::AbstractVector, b_g::AbstractVector,
                                   nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
-                                  K_H, K_He1, K_He2, ot::GroupOpacityTable;
+                                  ot::GroupOpacityTable;
                                   X::Float64 = 0.75, Y::Float64 = 0.25,
                                   N_H2_col = zero(ρ),
-                                  K_H_noexp = nothing, K_He1_noexp = nothing, K_He2_noexp = nothing,
-                                  K_Hm1_noexp = nothing,
+                                  lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
                                   cr_trip = nothing,
                                   sig_s_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
@@ -322,8 +321,10 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     end
 
     # H⁻ Milne radiative attachment prefactor (exponentially cancelled with _b_group_scaled_chi)
-    K_Hm1_val = K_Hm1_noexp !== nothing ? K_Hm1_noexp : (4.0 * (2.0 * π * M_E * kT / (H_PLANCK * H_PLANCK))^1.5)
-    cHm_rec   = (nH_sh[1] * ne_pos) / K_Hm1_val
+    # c_Hm_rec = n_H(1s) n_e / K_Hm1 is applied in log form (`_scx`): K_Hm1 = exp(lnK_Hm1) underflows/overflows
+    # when the excess chemical potential of H is O(10²-10³) kT (dense hot plasma), where n_H(1s) is 1e-100 or less.
+    lnK_Hm1_val = lnK_Hm1 !== nothing ? lnK_Hm1 :
+                  log(4.0 * (2.0 * π * M_E * kT / (H_PLANCK * H_PLANCK))^1.5)
 
     # Relativistic Klein–Nishina + electron degeneracy + ungated Cassisi (2007) conduction!
     # (1 / κ_cond naturally vanishes as ~10⁻²³ at low ρ/T without any regime gate.)
@@ -494,9 +495,10 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
         # Exact Milne recombination emissivity (H⁻ radiative attachment + unified CR H I, He I, He II!)
         em_hm_g = if E_lo_erg >= 0.99 * CHI_HM_ERG
-            cHm_rec * (sHm_sum * inv_wP) * _b_group_scaled_chi(pt, g, Tgas, CHI_HM_ERG) * Btot4pi * inv_rho
+            _scx(-lnK_Hm1_val - _dx_chi(pt, g, Tgas, CHI_HM_ERG), nH_sh[1], ne_pos) *
+                (sHm_sum * inv_wP) * _b_group_scaled_bs(pt, g, Tgas) * Btot4pi * inv_rho
         else
-            (cHm_rec * em_hm_sum) * inv_rho
+            (_scx(-lnK_Hm1_val, nH_sh[1], ne_pos) * em_hm_sum) * inv_rho
         end
         κ_bf_cr  = (cr.H.α_bf_net_g[g] + cr.He1.α_bf_net_g[g] + cr.He2.α_bf_net_g[g]) * inv_rho
         em_bf_cr = (cr.H.α_E_sp_g[g]   + cr.He1.α_E_sp_g[g]   + cr.He2.α_E_sp_g[g])   * inv_rho

@@ -188,7 +188,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       dr = nothing,
                       N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                       nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
-                      nuc_z0::Union{Nothing,Vector{Float64}} = nothing)
+                      nuc_z0::Union{Nothing,Vector{Float64}} = nothing,
+                      straight_through::Bool = false)
     if cfg.microphysics.eos == :ideal
         p, u, cs = ideal_eos(rho, Tgas, cfg)
         return (p, u, cs, nothing)
@@ -202,7 +203,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         xHD = inc_D ? x_chem[I_HD] : zero(x_chem[I_HP])
         d = species_densities(rho, cfg.microphysics.x_primordial, cfg.microphysics.y_primordial,
                               x_chem[I_HP], x_chem[I_H2], x_chem[I_HEP], x_chem[I_HEPP];
-                              xDp, xHD, include_D = inc_D)
+                              xDp, xHD, include_D = inc_D, straight_through)
         ng_cr = (E_g !== nothing && cfg.radiation.enabled && cfg.radiation.ngroups > 0) ? cfg.radiation.ngroups : 0
         E_cr  = ng_cr > 0 ? E_g : Float64[]
         edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
@@ -769,13 +770,14 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     N_out_He2z = z[fl.n_in - 1]
     dr_z       = z[fl.n_in]
     sp_z = species_densities(ρz, fl.X, fl.Y, xHp, xH2, xHep, xHepp;
-                             xDp = xDp, xHD = xHD, include_D = fl.inc_D)
+                             xDp = xDp, xHD = xHD, include_D = fl.inc_D, straight_through = true)
     N_col_Hz   = N_out_Hz   + sp_z.nH   * dr_z
     N_col_He1z = N_out_He1z + sp_z.nHe  * dr_z
     N_col_He2z = N_out_He2z + sp_z.nHep * dr_z
     # Exact SAME _eval_eos_cr call (including CR excited-state energy, excluded-volume pressure & cumulative Lyman columns!)
     p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
-                                       N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z)
+                                       N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
+                                       straight_through = true)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
     pt_rhs = fl.lrad ? fl.pt : nothing
@@ -783,7 +785,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                          X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D,
                          N_H2_col = N_H2_z, dr = dr_z,
                          N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
-                         cr_trip = cr_out)
+                         cr_trip = cr_out, straight_through = true)
     fl.cr[] = cr_out
     if fl.inc_D
         return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp, rhs.dx_Dp, rhs.dx_HD]
@@ -1113,12 +1115,9 @@ end
             eval_multigroup_opacity!(χ_col, κP_c, κE_c, em_c,
                                      dθ[k], Tθ[k], E_col, b_g,
                                      sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp,
-                                     sp.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot;
+                                     sp.ne, rhs.nHm, ot;
                                      X, Y, N_H2_col = N_H2_col[k],
-                                     K_H_noexp = rhs.K_H_noexp,
-                                     K_He1_noexp = rhs.K_He1_noexp,
-                                     K_He2_noexp = rhs.K_He2_noexp,
-                                     K_Hm1_noexp = rhs.K_Hm1_noexp,
+                                     lnK_Hm1 = rhs.lnK_Hm1,
                                      cr_trip = rhs.cr_trip,
                                      sig_s_out = sigS_c)
             for g in 1:ng

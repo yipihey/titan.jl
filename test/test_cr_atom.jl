@@ -305,8 +305,8 @@ end
             χR = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6)
             eval_multigroup_opacity!(χR, κP, κE, em, ρ, T, E_eq, b_g,
                                      eq.nH, eq.nHp, eq.nH2, eq.nHe, eq.nHep, eq.nHepp,
-                                     eq.ne, rhs.nHm, rhs.K_H, rhs.K_He1, rhs.K_He2, ot;
-                                     X = 0.75, Y = 0.25, K_Hm1_noexp = rhs.K_Hm1_noexp, cr_trip = cr_t)
+                                     eq.ne, rhs.nHm, ot;
+                                     X = 0.75, Y = 0.25, lnK_Hm1 = rhs.lnK_Hm1, cr_trip = cr_t)
             for g in 1:6
                 @test isapprox(κE[g], κP[g]; rtol = 1e-12)
                 if E_eq[g] > 1e-150
