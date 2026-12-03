@@ -3,8 +3,11 @@
 #   T2  LTE diffusion limit: photon flux (conduction-free chi_R) + conductive gas-energy flux = the old folded
 #       -(4acT^3/3rho)(1/kappa_R,rad + 1/kappa_cond) grad T
 #   T3  electron-degeneracy corrections use the free-electron density; full ionization recovers the published values
+#   T1b inverted (net kappa_P < 0) group: S_th = (eta/4pi + kappa_st J)/kappa_abs finite, positive, continuous through kappa_P = 0
 #   T4  FD-vs-AD J.v on a stellar-regime polytrope (conduction non-negligible), same tolerances as test_production_gates D1
-# Standalone: `julia --project=. test/test_vef_lte.jl`.  TITAN_VEF_ONLY=T1|T2|T3|T4 selects one gate.
+#   T5  conduction-only planar slab through `residual!`: T-row divergence vs the exact discrete / analytic divergence
+#   T6  FD-vs-AD J.v on a state with K_cond/K_rad >= 0.1
+# Standalone: `julia --project=. test/test_vef_lte.jl`.  TITAN_VEF_ONLY=T1,T3,... selects gates.
 using Test
 using LinearAlgebra
 using Titan
@@ -21,7 +24,7 @@ using Titan.Residuals
 using Titan.NewtonKrylov
 
 const _VEF_ONLY = get(ENV, "TITAN_VEF_ONLY", "")
-_vef_on(name) = isempty(_VEF_ONLY) || _VEF_ONLY == name
+_vef_on(name) = isempty(_VEF_ONLY) || name in split(_VEF_ONLY, ",")
 
 const _VEF_X = 0.75
 const _VEF_Y = 0.25
@@ -87,6 +90,46 @@ end
         @test ntest >= 20
     end
 
+    _vef_on("T1") && @testset "T1b inverted group (net kappa_P < 0): S_th finite, positive, continuous through kappa_P = 0" begin
+        # ρ = 5.585e-5, T = 2.769e5 with the neutral H fraction f = 10^-k (He+ 1e-6): at f >~ 1e-3 group 4 absorbs (kappa_P > 0);
+        # below, the CR populations are inverted (net bound-free gain, kappa_P < 0, as in the production-gates (ii) star IC).
+        ρ = 5.585e-5; T = 2.769e5
+        function zone(f)
+            sp = species_densities(ρ, _VEF_X, _VEF_Y, 1 - f, 0.0, 1e-6, 1 - 2e-6)
+            b_g = zeros(6); planck_group_fracs!(b_g, T, 6, _VEF_EDGES); E_g = A_RAD * T^4 .* b_g
+            r = primordial_rhs(ρ, T, 1 - f, 0.0, 1e-6, 1 - 2e-6, E_g, b_g, _VEF_OT.pt; X = _VEF_X, Y = _VEF_Y, dr = 1e10)
+            χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6); sth = zeros(6)
+            eval_multigroup_opacity!(χ, κP, κE, em, ρ, T, E_g, b_g, sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp, sp.ne, r.nHm,
+                                     _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip,
+                                     sig_s_out = sg, sth_out = sth)
+            return (; χ, κP, κE, sg, sth, E_g, b_g)
+        end
+        fs = 10.0 .^ range(-2.0, -3.0; length = 41)
+        zs = [zone(f) for f in fs]
+        κ4 = [z.κP[4] for z in zs]
+        @test κ4[1] > 0 && κ4[end] < 0                 # the scan crosses kappa_P = 0 in group 4
+        for z in zs, g in 1:6
+            @test isfinite(z.sth[g]) && z.sth[g] > 0
+        end
+        # bisect the zero of kappa_P in group 4 (in log f) and compare S_th just either side: a branch at kappa_P = 0 would jump O(1)
+        i0 = findfirst(<(0), κ4)
+        lo, hi = log10(fs[i0 - 1]), log10(fs[i0])           # kappa_P > 0 at lo, < 0 at hi (f decreasing)
+        for _ in 1:60
+            mid = 0.5 * (lo + hi)
+            zone(10.0^mid).κP[4] > 0 ? (lo = mid) : (hi = mid)
+        end
+        zl = zone(10.0^lo); zh = zone(10.0^hi)
+        @test zl.κP[4] > 0 && zh.κP[4] < 0 && abs(zl.κP[4]) < 1e-6 * maximum(κ4)
+        @test abs(zh.sth[4] / zl.sth[4] - 1) < 1e-6
+        @test zl.sth[4] > 0 && zh.sth[4] > 0
+        # the inverted zone's S = (1-w) S_th + w J is finite and positive too
+        zi = zs[end]
+        for g in 1:6
+            S = vef_source(zi.χ[g], zi.sg[g], zi.sth[g], zi.E_g[g])
+            @test isfinite(S) && S > 0
+        end
+    end
+
     _vef_on("T2") && @testset "T2 diffusion limit: photons (no conduction) + conductive flux = old folded flux" begin
         for (ρ, T) in ((1.0, 2e3), (1e2, 1e5), (1e-2, 1.5e3))
             T_p = T * (1 + 1e-7)
@@ -107,7 +150,7 @@ end
                 χoi = interface_chi(χo_m, χo_p, dm, dm, A, slab)
                 F_old += -(C_LIGHT / 3) * A * dE / (Mj * χoi)
             end
-            F_cond = electron_conduction_flux(T, T_p, κc_m, κc_p, dm, dm, A, Mj, slab)
+            F_cond = electron_conduction_flux(T, T_p, κc_m, κc_p, dm, dm, A)
             F_total = F_new_rad + F_cond
             @test isapprox(F_total, F_old; rtol = 1e-6)
             # continuum statement: -(4 a c T^3 / 3 rho) (1/kappa_R,rad + 1/kappa_cond) dT/dr, dr = M_j / (rho A)
@@ -135,6 +178,26 @@ end
             sph = species_densities(ρ, _VEF_X, _VEF_Y, 0.5, 0.0, 0.0, 0.0)
             @test isapprox(electron_mass_density(sph.ne, _VEF_X, _VEF_Y), 0.5 * sph.nH_tot / (_VEF_X / M_H + 2 * _VEF_Y / M_HE); rtol = 1e-12)
         end
+        # eval_multigroup_opacity! itself, dense PARTIALLY ionized hot gas (rho = 1e2, T = 1e7, x_H+ = 0.5, He fully ionized): the
+        # E-weighted scattering opacity recovered from the outputs, sigma_S = sigma_eff kappa_E/(chi - sigma_eff), is the Thomson
+        # n_e sigma_T f_KN degen(rho_e)/rho in the groups above the Lyman limit (no Rayleigh there).  Using rho instead of rho_e
+        # changes it by 10 %.
+        for xHp in (0.5, 1.0 - 1e-8)
+            ρ = 1e2; T = 1e7
+            sp = species_densities(ρ, _VEF_X, _VEF_Y, xHp, 0.0, 0.0, 1.0)
+            b_g = zeros(6); planck_group_fracs!(b_g, T, 6, _VEF_EDGES); E_g = A_RAD * T^4 .* b_g
+            r = primordial_rhs(ρ, T, xHp, 0.0, 0.0, 1.0, E_g, b_g, _VEF_OT.pt; X = _VEF_X, Y = _VEF_Y, dr = 1e10)
+            χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6)
+            eval_multigroup_opacity!(χ, κP, κE, em, ρ, T, E_g, b_g, sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp, sp.ne, r.nHm,
+                                     _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip, sig_s_out = sg)
+            ρe = electron_mass_density(sp.ne, _VEF_X, _VEF_Y)
+            thom = sp.ne * SIGMA_T * HighTOpacity.thermal_factor(T)
+            for g in 4:6
+                σS = sg[g] * κE[g] / (χ[g] - sg[g])
+                @test isapprox(σS * ρ, thom * degen_factor(ρe, T); rtol = 1e-10)
+                xHp == 0.5 && @test abs(σS * ρ / (thom * degen_factor(ρ, T)) - 1) > 0.05    # would fail with rho in place of rho_e
+            end
+        end
         # kappa_cond itself is the published fully-ionized quantity: unchanged by the opacity routine (checked: pure function of (rho, T, X, Y))
         @test kappa_cond_comp(1.0, 1e5, _VEF_X, _VEF_Y, 1.0) > 0
     end
@@ -150,5 +213,68 @@ end
             @test g.nonfinite == 0
             @test isempty(g.unexplained)
         end
+    end
+
+    # ---- T5: conduction-only planar slab through residual! --------------------------------------------------
+    _vef_on("T5") && @testset "T5 conduction-only slab: T-row divergence" begin
+        cfg = TitanConfig(mesh = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
+            hydro = HydroConfig(gravity = :none, av_coeff = 0.0), radiation = RadiationConfig(enabled = false),
+            microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5 / 3, opacity = :stellar_z0, kinetics = :none,
+                include_deuterium = false, include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false))
+        nz = 12; L = 1e10; ρ0 = 30.0; T0 = 4e6
+        st = SimState(nz, cfg)
+        st.r .= collect(range(0.0, L; length = nz + 1)); st.rho .= ρ0
+        xc = 0.5 .* (st.r[1:end-1] .+ st.r[2:end])
+        a = 2e-3
+        st.T .= T0 .* (1 .+ a .* (xc ./ L) .^ 2) .^ 0.25         # T^4 = T0^4 (1 + a (x/L)^2)
+        st.u .= 0.0
+        st.m .= [0.0; cumsum(st.rho .* diff(st.r))]
+        bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall)
+        old = build_old_stage(st, cfg); sc = compute_scales(st, cfg); Lay = EqLayout(cfg)
+        n = Lay.neqn * (nz + 1); R = zeros(n)
+        residual!(R, zeros(n), st, old, sc, cfg, bc, Lay, 1e3, 1.0)
+        dm = st.rho .* diff(st.r)
+        κc = [kappa_cond_comp(st.rho[k], st.T[k], cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 1.0) for k in 1:nz]
+        F = zeros(nz + 1)
+        for j in 2:nz   # exact series resistance of the half zones (mass-weighted arithmetic kappa_cond), planar A = 1
+            F[j] = -(4 * SIGMA_SB / 3) * (st.T[j]^4 - st.T[j - 1]^4) / (0.5 * (κc[j - 1] * dm[j - 1] + κc[j] * dm[j]))
+        end
+        rowT(k) = R[(k - 1) * Lay.neqn + Lay.it]
+        for k in 1:nz
+            @test isapprox(rowT(k), F[k + 1] - F[k]; rtol = 1e-10, atol = 1e-12 * abs(F[2]))     # conservative divergence, F = 0 at both ends
+        end
+        @test isapprox(sum(rowT(k) for k in 1:nz), 0.0; atol = 1e-10 * abs(F[2]))                # no net source: zero boundary flux
+        # continuum: dF/dx = -(4 sigma / (3 rho kappa_c)) d^2(T^4)/dx^2, (T^4)'' = 2 a T0^4 / L^2, kappa_c ~ const to a*x^2/L^2*O(1) = 2e-3
+        for k in 3:(nz - 2)
+            ana = -(4 * SIGMA_SB / (3 * ρ0 * κc[k])) * 2 * a * T0^4 / L^2 * (st.r[k + 1] - st.r[k])
+            @test isapprox(rowT(k), ana; rtol = 1e-2)
+        end
+    end
+
+    # ---- T6: Jacobian with K_cond/K_rad >= 0.1 --------------------------------------------------------------
+    _vef_on("T6") && @testset "T6 J.v on a conduction-dominated state (K_cond/K_rad >= 0.1)" begin
+        cfg = TitanConfig(mesh = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
+            hydro = HydroConfig(gravity = :none, av_coeff = 2.0), radiation = RadiationConfig(enabled = false),
+            microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5 / 3, opacity = :stellar_z0, kinetics = :none,
+                include_deuterium = false, include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = false))
+        nz = 12; st = SimState(nz, cfg)
+        st.r .= collect(range(0.0, 1e10; length = nz + 1))
+        st.rho .= [1e2 * (1 + 0.1 * cos(k)) for k in 1:nz]
+        st.T .= [3e6 * (1 + 0.2 * sin(k)) for k in 1:nz]
+        st.u .= [0.0; [1e3 * sin(j) for j in 2:nz]; 0.0]
+        st.m .= [0.0; cumsum(st.rho .* diff(st.r))]
+        # K_cond/K_rad = kappa_R,rad / kappa_cond
+        ratios = [stellar_z0_kappas(st.rho[k], st.T[k], cfg.microphysics.x_primordial)[1] /
+                  kappa_cond_comp(st.rho[k], st.T[k], cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 1.0) for k in 1:nz]
+        @test minimum(ratios) >= 0.1
+        bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall)
+        old = build_old_stage(st, cfg)
+        st.rho .*= 1.02; st.T .*= 0.99
+        chk = nkcheck(st, old, cfg, bc, 1e2, 0.5)
+        @info "T6 K_cond/K_rad in [$(minimum(ratios)), $(maximum(ratios))]: nkcheck max_rel_err=$(chk.max_rel_err) plateau_ok=$(chk.plateau_ok)"
+        @test chk.ad_repeat_err == 0.0
+        @test chk.max_rel_err < 1e-6
     end
 end

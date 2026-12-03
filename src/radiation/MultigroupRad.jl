@@ -152,19 +152,19 @@ intensity `J = c E/4π`.  In an LTE bath `J = B_g` so `S = B_g` for ANY split of
 @inline vef_source(χ, σ_eff, S_th, E) = ((χ - σ_eff) / χ) * S_th + (σ_eff / χ) * (C_LIGHT * E / (4.0 * π))
 
 """
-    electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j, M_j, slab_flux) -> F_cond [erg s⁻¹ cm⁻²]
+    electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j) -> F_cond [erg s⁻¹ cm⁻²]
 
 Electron-conduction heat flux through interface `j` (outward positive), `F = -K ∇T` with
 `K = 16 σ T³ / (3 ρ κ_cond) = (4σ/(3 ρ κ_cond)) ∇T⁴ / ∇T` (Cassisi et al. 2007 conductive opacity `κ_cond` [cm² g⁻¹]).
-Discretized exactly like the radiative diffusion flux of the VEF momentum row,
-`F = -(c/3) A_j (E_p - E_m) / (M_j χ_if)` with `E = a T⁴` (so `c a / 3 = 4σ/3`): same momentum-cell mass
-`M_j = ½(dm_m + dm_p)`, same interface opacity average (`interface_chi`, here of `κ_cond`).  With photon extinction
-that excludes conduction this reproduces the total flux `-(4 a c T³/(3ρ))(1/κ_R + 1/κ_cond) ∇T` of the combined
-(harmonic-sum) opacity in the LTE diffusion limit, and the gas-energy row is conservative (flux divergence).
+Exact series resistance of the two half-zones in mass coordinate: with `dr = dm/(ρ A)` each half zone has resistance
+`κ_cond dm/(2 A)` per `(4σ/3)` of `T⁴`, so `F = -(4σ/3) A (T_p⁴ - T_m⁴) / (½(κ_m dm_m + κ_p dm_p))`, i.e. the mass-weighted
+ARITHMETIC mean of `κ_cond` (= harmonic mean of `K`).  Same potential (`T⁴`) and momentum-cell mass as the radiative diffusion
+flux of the VEF rows (`F = -(c/3) A (E_p - E_m)/(M_j χ_if)`, `E = a T⁴`, `c a/3 = 4σ/3`); no photon slab/τ heuristics.
+With photon extinction that excludes conduction this reproduces the combined `-(4acT³/(3ρ))(1/κ_R + 1/κ_cond)∇T` in the LTE
+diffusion limit; the gas-energy row is conservative (flux divergence).
 """
-@inline function electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j, M_j, slab_flux::Bool)
-    κ_if = interface_chi(κc_m, κc_p, dm_m, dm_p, A_j, slab_flux)
-    return -(4.0 * SIGMA_SB / 3.0) * A_j * (T_p^4 - T_m^4) / (M_j * κ_if)
+@inline function electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j)
+    return -(4.0 * SIGMA_SB / 3.0) * A_j * (T_p^4 - T_m^4) / (0.5 * (κc_m * dm_m + κc_p * dm_p))
 end
 
 """Smooth C² quintic ramp from 0 (at `x ≤ lo`) to 1 (at `x ≥ hi`)."""

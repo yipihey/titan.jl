@@ -278,7 +278,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   ρ, Tgas, E_g::AbstractVector, b_g::AbstractVector,
                                   nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
                                   ot::GroupOpacityTable;
-                                  X::Float64 = 0.75, Y::Float64 = 0.25,
+                                  X = 0.75, Y = 0.25,
                                   N_H2_col = zero(ρ),
                                   lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
@@ -363,7 +363,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         ν_ref    = pt.ν_nodes[i1]
         E_lo_erg = pt.lo_ev[g] * EV_ERG
 
-        wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T)
+        wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T); aSt_sum = zero(T)
         sHm_sum = zero(T); em_hm_sum = zero(T)
         wE_sum  = zero(T); aE_sum  = zero(T); aSc_sum = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
@@ -380,6 +380,9 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             dw = pt.w_dν[q]
             x_t  = (H_PLANCK * ν) / kT
             stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
+            # Stimulated-emission share of every continuum coefficient: each published/derived coefficient below is NET,
+            # α_net = α_gross (1 - e^{-x}) (the factor `stim`), so α_gross = α_net/stim and α_st = α_gross e^{-x} = α_net e^{-x}/stim.
+            ist = pval(x_t) > 50.0 ? zero(T) : exp(-x_t) / stim
 
             # 1. H₂ CIA absorption [cm⁻¹]
             k22, k2he, k2h = cia_coeffs(ν, Tgas)
@@ -471,6 +474,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             wP_sum   += wP
             aTh_sum  += wP * α_th
             aP_sum   += wP * α_abs_P
+            aSt_sum  += wP * α_abs_P * ist
             sHm_sum  += wP * s_hm_st
             wE_sum   += wE
             aE_sum   += wE * α_abs_P
@@ -518,6 +522,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         end
         κ_bf_cr  = (cr.H.α_bf_net_g[g] + cr.He1.α_bf_net_g[g] + cr.He2.α_bf_net_g[g]) * inv_rho
         em_bf_cr = (cr.H.α_E_sp_g[g]   + cr.He1.α_E_sp_g[g]   + cr.He2.α_E_sp_g[g])   * inv_rho
+        κ_st_g   = (aSt_sum * inv_wP) * inv_rho + (cr.H.α_bf_st_g[g] + cr.He1.α_bf_st_g[g] + cr.He2.α_bf_st_g[g]) * inv_rho
         κP_g += κ_bf_cr
         κE_g += κ_bf_cr
         em_g  = κTh_g * b_g[g] * Btot4pi + em_hm_g + em_bf_cr
@@ -533,14 +538,14 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         σeff_g = pval(ext_E) > 0.0 ? χR_rad * (σS_g / ext_E) : zero(T)
         sig_s_out !== nothing && (sig_s_out[g] = σeff_g)
         if sth_out !== nothing
-            # S_th = emiss/(4π κ_P): the thermal source function (B_g in LTE), weighted by (1-ω) = (χ-σ_eff)/χ in the VEF source.
-            # If κ_P = 0 exactly there is no absorption: (1-ω) vanishes with κ_E and S_th's value is immaterial.  If κ_P < 0 (net
-            # gain: CR populations inverted, only in unequilibrated ICs) a source function emiss/κ_P is meaningless (it would be
-            # negative); there the emission-only form emiss/(4π κ_abs,R), κ_abs,R = χ_R - σ_eff, is used, i.e. the pre-fix
-            # closure (emiss + σ_eff cE)/(4π χ_R).  Never reached in LTE, ABN02 or the stellar states.
-            κabs_R = χR_rad - σeff_g
-            sth_out[g] = pval(κP_g) > 0.0 ? em_g / (4.0 * π * κP_g) :
-                         pval(κabs_R) > 0.0 ? em_g / (4.0 * π * κabs_R) : zero(T)
+            # Thermal source function S_th = (η/4π + κ_st J)/κ_abs with the GROSS absorption κ_abs = κ_P + κ_st, the stimulated
+            # emission κ_st (a source term, not a negative absorption), the spontaneous emissivity η = emiss and J = cE/4π.
+            # κ_abs > 0 and S_th > 0 for any populations (also net κ_P <= 0); in an LTE bath η/4π = κ_P B_g and J = B_g so
+            # S_th = (κ_P + κ_st) B_g/κ_abs = B_g exactly.  The only guard is exact κ_abs = 0 (no absorber and no emitter at all:
+            # η = κ_st = 0, 0/0), where the group is pure scattering, ω = 1, and S_th has weight zero.
+            κ_abs_g = κP_g + κ_st_g
+            J_g     = C_LIGHT * E_g[g] / (4.0 * π)
+            sth_out[g] = pval(κ_abs_g) > 0.0 ? (em_g / (4.0 * π) + κ_st_g * J_g) / κ_abs_g : zero(T)
         end
     end
     return nothing

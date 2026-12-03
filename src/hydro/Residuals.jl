@@ -940,7 +940,7 @@ end
             end
         else
             χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
-            kap_z[k] = χk
+            kap_z[k] = lcond ? one(T) / (one(T) / χk + one(T) / kcond[k]) : χk
         end
     end
 
@@ -1044,7 +1044,8 @@ end
 @noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
-                                         emiss::Matrix{T}, sig_s_m::Matrix{T}, sth_m::Matrix{T}, kcond::Vector{T},
+                                         emiss::Matrix{T}, sig_s_m::Matrix{T}, sth_m::Matrix{T},
+                                         X_z::Vector{T}, Y_z::Vector{T},
                                          rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
                                          Eθ::Matrix{T}, xθ::Matrix{T},
                                          cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool;
@@ -1122,12 +1123,10 @@ end
                                      dθ[k], Tθ[k], E_col, b_g,
                                      sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp,
                                      sp.ne, rhs.nHm, ot;
-                                     X, Y, N_H2_col = N_H2_col[k],
+                                     X = X_z[k], Y = Y_z[k], N_H2_col = N_H2_col[k],
                                      lnK_Hm1 = rhs.lnK_Hm1,
                                      cr_trip = rhs.cr_trip,
                                      sig_s_out = sigS_c, sth_out = sth_c)
-            # Electron conduction (Cassisi et al. 2007) is a gas-energy heat flux, not part of the photon extinction.
-            kcond[k] = kappa_cond_comp(dθ[k], Tθ[k], X, Y, X + Y)
             for g in 1:ng
                 chi_m[g, k]   = χ_col[g]
                 kap_P[g, k]   = κP_c[g]
@@ -1530,8 +1529,18 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     emiss   = Matrix{T}(undef, ng, nz)
     sig_s_m = zeros(T, ng, nz)
     sth_m   = zeros(T, ng, nz)       # group thermal source function S_th [erg s⁻¹ cm⁻² sr⁻¹]
-    kcond   = zeros(T, nz)           # Cassisi (2007) electron-conduction opacity [cm² g⁻¹] (multigroup path only)
-    lcond   = lrad && lchem && cfg.microphysics.opacity == :multigroup_primordial
+    # Electron conduction (Cassisi et al. 2007) is a gas-energy heat flux for every physical opacity model (the photon opacities
+    # are purely radiative); the prescribed :constant / :powerlaw toy laws have no gas composition and no conduction.
+    lcond   = cfg.microphysics.opacity in (:high_t, :stellar_z0, :multigroup_primordial)
+    kcond   = zeros(T, nz)           # Cassisi (2007) electron-conduction opacity [cm² g⁻¹]
+    X_z     = Vector{T}(undef, nz)   # composition moments (comp_moments: the same source as `eval_opacity`)
+    Y_z     = Vector{T}(undef, nz)
+    @inbounds for k in 1:nz
+        Yck = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
+        _, z2y_c, X_c, Y_c = comp_moments(cfg, Yck)
+        X_z[k] = X_c; Y_z[k] = Y_c
+        lcond && (kcond[k] = kappa_cond_comp(dθ[k], Tθ[k], X_c, Y_c, z2y_c))
+    end
     f_edd   = Matrix{T}(undef, ng, nz)
     h_edd   = Matrix{T}(undef, ng, nb)
     avchi   = Matrix{T}(undef, ng, nb)
@@ -1550,7 +1559,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     Λ_line   = zeros(T, max(ng, 1), nz)
     nH_z     = zeros(T, nz)
     if lchem
-        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, sth_m, kcond,
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, sth_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               freeze_nonlocal, cr_trips_in = cr_trips,
                               N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ)
@@ -1836,16 +1845,15 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     end
 
     # 6e-0. Electron-conduction heat flux F_cond[j] = -K ∇T at interior interfaces (K = 16σT³/(3ρκ_cond), Cassisi et al.
-    # 2007), discretized like the radiative diffusion flux (same momentum-cell mass, same interface opacity average).
+    # 2007), exact series resistance of the two half zones (mass-weighted arithmetic κ_cond; the radiative diffusion potential T⁴).
     # F_cond[1] = F_cond[nb] = 0: no conductive flux through the centre (symmetry) or the outer face (the gas-energy row has
     # no outer-boundary heat flux, as for F_conv; the surface energy loss is the radiative Marshak flux), so the
     # divergence telescopes and the total-energy ledger needs no boundary term.
     F_cond = zeros(T, nb)
     if lcond
         @inbounds for j in 2:nz
-            Mj_c = 0.5 * (dmθ[j - 1] + dmθ[j])
             F_cond[j] = electron_conduction_flux(Tθ[j - 1], Tθ[j], kcond[j - 1], kcond[j],
-                                                 dmθ[j - 1], dmθ[j], Aθ[j], Mj_c, cfg.radiation.slab_flux)
+                                                 dmθ[j - 1], dmθ[j], Aθ[j])
         end
     end
 
