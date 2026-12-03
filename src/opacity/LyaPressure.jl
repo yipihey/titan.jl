@@ -234,14 +234,23 @@ end
             (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) * c2 + t3 * c3) / 6.0
 end
 
+# Tensor-product cubic B-spline evaluation at the fractional grid position (x, y) ∈ [1, n] × [1, m].
+# Outside the table the VALUE is that of the nearest edge, as before (flat extrapolation), with zero derivative
+# there.  The interval is selected from the VALUE only (`pval`), and the cubic is evaluated at the unclamped Dual
+# argument, so the derivative never depends on the order of the partial lanes: a Dual `clamp`/`isless` compares
+# the partials lexicographically on an exact value tie (τ0 → 0 puts gx at exactly 1).  A NaN position returns NaN.
 @inline function _bsp2d_eval(C::Matrix{Float64}, x, y)
     n = size(C, 1) - 2
     m = size(C, 2) - 2
-    xc = clamp(x, 1.0, Float64(n))
-    yc = clamp(y, 1.0, Float64(m))
-    i = clamp(floor(Int, pval(xc)), 1, n - 1)
+    xv = pval(x); yv = pval(y)
+    if isnan(xv) || isnan(yv)
+        return convert(promote_type(typeof(x), typeof(y), Float64), NaN)
+    end
+    xc = xv < 1.0 ? oftype(x, 1.0) : (xv > n ? oftype(x, Float64(n)) : x)
+    yc = yv < 1.0 ? oftype(y, 1.0) : (yv > m ? oftype(y, Float64(m)) : y)
+    i = clamp(floor(Int, clamp(xv, 1.0, Float64(n))), 1, n - 1)
     tx = xc - i
-    j = clamp(floor(Int, pval(yc)), 1, m - 1)
+    j = clamp(floor(Int, clamp(yv, 1.0, Float64(m))), 1, m - 1)
     ty = yc - j
     @inbounds begin
         r0 = _bs3(C[i,     j], C[i,     j + 1], C[i,     j + 2], C[i,     j + 3], ty)
