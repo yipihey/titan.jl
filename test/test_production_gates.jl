@@ -1,7 +1,7 @@
 # Production-configuration gates (V2_PRODUCTION_PLAN item D1): standalone, `include`-able.
 #   D1  nkcheck (FD J.v vs AD J.v on every row) on the FULL production config at 3 states
 #   D2  restart bit-identity over >= 50 steps (HDF5 checkpoint, fresh state + fresh NKWorkspace)
-#   D3  semismooth Newton on the exact Fischer-Burmeister w rows == pre-change solution, exact residual satisfied
+#   D3  semismooth Newton on the exact Fischer-Burmeister w rows: converges without fallback, exact residual and complementarity satisfied
 #   D4  TR-BDF2 temporal order = 2 on a smooth radiative-relaxation problem
 # D2 size: TITAN_GATES_D2_NZ (default 6: ~5.7 s/step) and TITAN_GATES_D2_STEPS (default 50; nz = 4 hits an escaping ArgumentError at step ~35).
 # The 100-zone run costs ~55 s/step (~85 min for the 90 steps); run it with TITAN_GATES_D2_NZ=100 TITAN_GATES_ONLY=D2.
@@ -565,7 +565,7 @@ end
     #           w >= -tol_w (tol_w = 10 tol max(w), reported), and the FB row |phi| is at tolerance (phi = 0 with
     #           w >= 0 is equivalent to min(w, F) = 0, F >= 0).
     # ====================================================================================================
-    _gate_on("D3") && @testset "D3 semismooth exact-FB solve == pre-change solution; satisfies the exact residual" begin
+    _gate_on("D3") && @testset "D3 semismooth exact-FB solve: no fallback, exact residual, complementarity" begin
         for (nz, ns) in ((24, 3), (24, 8), (40, 5))
             st_n, cfg, bc = _state_abn02(nz = nz, nsteps = ns)
             @test cfg.convection.fb_eps == 0.0 && cfg.convection.enabled
