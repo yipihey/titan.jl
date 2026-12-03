@@ -1286,13 +1286,91 @@ function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{F
     return U
 end
 
+# ---- IFT solve for value types that are themselves Duals (second-order AD) -------------------------------------------
+# Factorisation of a matrix A over V = Float64 or a Dual: `lu!` of the value part (LAPACK at the bottom), plus the partial
+# matrices of each level.  Solving A X = R with R over the same Dual type is the implicit-function-theorem layer
+# dX = A⁻¹ (dR − dA X) with A's VALUE factorised once and applied recursively, i.e. the same routine at every depth;
+# no Dual arithmetic enters the LU.  `nothing` = non-finite or singular value matrix (caller returns NaN, see above).
+@inline function _ift_factor(Av::Matrix{Float64})
+    all(isfinite, Av) || return nothing
+    F = lu!(copy(Av); check = false)
+    return issuccess(F) ? F : nothing
+end
+struct _DualLU{Tag,V,C,FV}
+    F::FV
+    dA::NTuple{C,Matrix{V}}
+end
+function _ift_factor(A::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C}
+    m = size(A, 1)
+    Av = Matrix{V}(undef, m, m)
+    @inbounds for j in 1:m, i in 1:m
+        Av[i, j] = ForwardDiff.value(A[i, j])
+    end
+    F = _ift_factor(Av)
+    F === nothing && return nothing
+    dA = ntuple(c -> Matrix{V}([ForwardDiff.partials(A[i, j])[c] for i in 1:m, j in 1:m]), Val(C))
+    return _DualLU{Tag,V,C,typeof(F)}(F, dA)
+end
+_ift_solve(F::LU{Float64}, X::Matrix{Float64}) = F \ X
+function _ift_solve(F::_DualLU{Tag,V,C}, X::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C}
+    m, k = size(X)
+    Xv = Matrix{V}(undef, m, k)
+    @inbounds for j in 1:k, i in 1:m
+        Xv[i, j] = ForwardDiff.value(X[i, j])
+    end
+    U = _ift_solve(F.F, Xv)
+    Rc = ntuple(Val(C)) do c
+        R = Matrix{V}(undef, m, k)
+        dAc = F.dA[c]
+        @inbounds for q in 1:k, i in 1:m
+            sacc = ForwardDiff.partials(X[i, q])[c]
+            for j in 1:m
+                sacc = sacc - dAc[i, j] * U[j, q]
+            end
+            R[i, q] = sacc
+        end
+        _ift_solve(F.F, R)
+    end
+    out = Matrix{ForwardDiff.Dual{Tag,V,C}}(undef, m, k)
+    @inbounds for q in 1:k, i in 1:m
+        out[i, q] = ForwardDiff.Dual{Tag}(U[i, q], ForwardDiff.Partials{C,V}(ntuple(c -> Rc[c][i, q], Val(C))))
+    end
+    return out
+end
+function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,V,C}},
+                         B::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C}
+    F = _ift_factor(A)
+    F === nothing && return fill(_nan_of(ForwardDiff.Dual{Tag,V,C}), size(B))
+    return _ift_solve(F, B)
+end
+
 @inline function _exp_neg_safe(x)
     return pval(x) > 700.0 ? zero(x) : exp(-x)
 end
 
+# Does `x` carry any derivative information (a nonzero partial at any nesting level)?  `_anynz` is "value or partial nonzero".
+@inline _anynz(x::Float64) = x != 0.0
+@inline _anynz(x::ForwardDiff.Dual) = _anynz(ForwardDiff.value(x)) || any(_anynz, ForwardDiff.partials(x).values)
+@inline _hasder(::Real) = false
+@inline _hasder(x::ForwardDiff.Dual) = any(_anynz, ForwardDiff.partials(x).values) || _hasder(ForwardDiff.value(x))
+
+# Temperature jet of the T-only blocks: a Dual of the same nesting depth as `S` with ONE partial per level, seeded
+# `T1 = t + ε₁ + ε₂ + …`, so a block value carries f, f′, f″, … (depth 1: f, f′; depth 2: f, f′, f″).
+@inline _jet_type(::Type{Float64}) = Float64
+@inline _jet_type(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C} = ForwardDiff.Dual{Nothing,_jet_type(V),1}
+@inline _t_jet(::Type{Float64}, t::Float64) = t
+@inline function _t_jet(::Type{ForwardDiff.Dual{Tag,V,C}}, t::Float64) where {Tag,V,C}
+    J = _jet_type(V)
+    return ForwardDiff.Dual{Nothing,J,1}(_t_jet(V, t), ForwardDiff.Partials{1,J}((one(J),)))
+end
+
+# Lift a T-jet value `x` (function of T1) to the call type `S` by the chain rule through the (possibly nested) Dual `Ts`:
+# f(Ts) = Dual(f(value Ts), f′(value Ts) · partials Ts), recursively on the value type.
 @inline _lift_t(::Type{S}, x::Float64, Ts::S) where {S} = convert(S, x)
-@inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag,Float64,1}, Ts::S) where {S<:ForwardDiff.Dual,Tag}
-    return S(ForwardDiff.value(x), ForwardDiff.partials(x)[1] * ForwardDiff.partials(Ts))
+@inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag,X,1}, Ts::S) where {S<:ForwardDiff.Dual,Tag,X}
+    tv = ForwardDiff.value(Ts)
+    V = typeof(tv)
+    return S(_lift_t(V, ForwardDiff.value(x), tv), _lift_t(V, ForwardDiff.partials(x)[1], tv) * ForwardDiff.partials(Ts))
 end
 
 # Seaton (1959) asymptotic bound-free Gaunt factor for Rydberg tail shells n > nmax (AD-generic in ν)
@@ -1331,6 +1409,7 @@ mutable struct _AtomWS{S}
     tg1::Vector{S}; tg2::Vector{S}; tg3::Vector{S}; tg4::Vector{S}; tg5::Vector{S}
     s64::_T1Scr{Float64}
     sd1::_T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}
+    sx::Dict{DataType,Any}          # scratch of deeper jet types (nested Duals)
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # IFT solve scratch
     function _AtomWS{S}(N::Int, ng::Int) where {S}
@@ -1340,19 +1419,24 @@ mutable struct _AtomWS{S}
                Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
                Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2),
                Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
-               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(),
+               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
                S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
                Matrix{Float64}(undef, m, 2 * C))
     end
 end
 
 @inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{Float64}, B::Matrix{Float64}) = _solve_mmat_ift(A, B)
+@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,V,C}},
+                           B::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C} = _solve_mmat_ift(A, B)
 @inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
     _solve_mmat_ift!(ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::ForwardDiff.Dual{Nothing,Float64,1}) = ws.sd1
+# deeper (nested) jets, second-order AD: scratch per jet type, created on first use
+@inline _scr(ws::_AtomWS, ::V) where {V<:ForwardDiff.Dual} =
+    get!(() -> _T1Scr{V}(), ws.sx, V)::_T1Scr{V}
 
 function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
     tls = task_local_storage()
@@ -1400,11 +1484,14 @@ const _TCACHE_MAX = 2048
 struct _TCache
     d64::Dict{Tuple{Int,UInt64},_TBlock{Float64}}
     d1::Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}
+    dx::Dict{DataType,Any}          # deeper jet types: one dictionary per exact jet type (never shared across types)
 end
 _TCache() = _TCache(Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
-                    Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}())
+                    Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}(), Dict{DataType,Any}())
 @inline _tdict(tc::_TCache, ::Float64) = tc.d64
 @inline _tdict(tc::_TCache, ::ForwardDiff.Dual{Nothing,Float64,1}) = tc.d1
+@inline _tdict(tc::_TCache, ::V) where {V<:ForwardDiff.Dual} =
+    get!(() -> Dict{Tuple{Int,UInt64},_TBlock{V}}(), tc.dx, V)::Dict{Tuple{Int,UInt64},_TBlock{V}}
 
 function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
     tc = get!(() -> _TCache(), task_local_storage(), :titan_modelatom_tcache)::_TCache
@@ -1799,26 +1886,15 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     if S <: ForwardDiff.Dual
         zpart = true
         for x in (Ts, nes, nb, ni_, Ncol, ncs, dm)
-            for p in ForwardDiff.partials(x)
-                if p != 0.0
-                    zpart = false; break
-                end
+            if _hasder(x)
+                zpart = false; break
             end
-            zpart || break
         end
         if zpart && ng > 0
             for g in 1:ng
-                for x in (E_g[g], r_sc_g[g], inv_norm_g[g])
-                    if x isa ForwardDiff.Dual
-                        for p in ForwardDiff.partials(x)
-                            if p != 0.0
-                                zpart = false; break
-                            end
-                        end
-                    end
-                    zpart || break
+                if _hasder(E_g[g]) || _hasder(r_sc_g[g]) || _hasder(inv_norm_g[g])
+                    zpart = false; break
                 end
-                zpart || break
             end
         end
         if zpart
@@ -1883,16 +1959,9 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
 
     I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
     fill!(I_E_abs, zero(S)); fill!(I_E_st, zero(S)); fill!(I_E_sp, zero(S))
-    t_act = false
-    if S <: ForwardDiff.Dual
-        for p in ForwardDiff.partials(Ts)
-            if p != 0.0
-                t_act = true; break
-            end
-        end
-    end
+    t_act = S <: ForwardDiff.Dual && _hasder(Ts)
     Γ_1, α_E_sp_tot = if t_act
-        _fill_T_rates!(ws, cr, ForwardDiff.Dual{Nothing}(pval(Ts), 1.0),
+        _fill_T_rates!(ws, cr, _t_jet(S, pval(Ts)),
                        Ts, nes, ncs, dm, α3, r_sc_g)
     else
         _fill_T_rates!(ws, cr, pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g)
