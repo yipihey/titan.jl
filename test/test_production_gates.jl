@@ -461,6 +461,28 @@ end
     end
 
     # ========================================================================================================
+    # D1e. Residual failure on a Newton trial state is a non-finite value, not an exception (plan rule 6).
+    #      `Residuals._log_nn` replaces `log` of the zone pressure / density ratios in the TDC interface block:
+    #      identical for x >= 0, NaN (value AND partials) for x < 0 instead of DomainError.  `newton_solve!`'s line
+    #      search (NewtonKrylov.jl: `if all(isfinite, nk.R_try)`; otherwise alpha *= 0.5, ... `accepted = false`) treats a
+    #      non-finite residual as a failed trial.  `Residuals._sqrt_nn` is the finite-derivative sqrt(max(x, 0)).
+    # ========================================================================================================
+    _gate_on("D1") && @testset "D1e non-throwing residual guards" begin
+        lg = Titan.Residuals._log_nn; sq = Titan.Residuals._sqrt_nn
+        @test lg(2.5) === log(2.5) && lg(0.0) === log(0.0)
+        @test isnan(lg(-1.0))
+        d = lg(ForwardDiff.Dual(-1.0, 1.0))
+        @test isnan(ForwardDiff.value(d)) && isnan(ForwardDiff.partials(d)[1])
+        d = lg(ForwardDiff.Dual(2.0, 1.0))
+        @test ForwardDiff.value(d) === log(2.0) && ForwardDiff.partials(d)[1] === 0.5
+        for x in (4.0, 0.0, -3.0)
+            @test sq(x) === sqrt(max(x, 0.0))
+        end
+        @test ForwardDiff.partials(sq(ForwardDiff.Dual(-3.0, 1.0)))[1] === 0.0   # was 0 * Inf = NaN
+        @test ForwardDiff.partials(sq(ForwardDiff.Dual(4.0, 1.0)))[1] === 0.25
+    end
+
+    # ========================================================================================================
     # D2. Restart bit-identity: N continuous steps vs (N/2 steps -> HDF5 checkpoint -> fresh state + fresh
     #     NKWorkspace -> N/2 steps).  Full production physics (nh2lev = 0, see below).  The continuous run is
     #     checkpointed at step N/2 (writing a checkpoint does not touch the state), so the two runs share the
