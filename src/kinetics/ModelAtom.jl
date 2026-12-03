@@ -1221,8 +1221,20 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
+#
+# Failure convention (Unification rule 6; same as the rest of the microphysics on a Newton trial state): a non-finite or
+# singular system is NOT an exception.  The solve returns NaN in every value and every partial, the atom outputs are
+# then non-finite, the residual is non-finite and the line search / `advance_step!` reject the trial state.  `lu!` would
+# throw an untyped `ArgumentError` (LAPACK `chkfinite`) that escapes the step.
+@inline _nan_of(::Type{Float64}) = NaN
+@inline _nan_of(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C} =
+    ForwardDiff.Dual{Tag}(_nan_of(V), ForwardDiff.Partials{C,V}(ntuple(_ -> _nan_of(V), Val(C))))
+
 function _solve_mmat_ift(A::Matrix{Float64}, B::Matrix{Float64})
-    return lu!(copy(A)) \ B
+    all(isfinite, A) || return fill(NaN, size(B))
+    F = lu!(copy(A); check = false)
+    issuccess(F) || return fill(NaN, size(B))
+    return F \ B
 end
 
 function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
@@ -1248,7 +1260,9 @@ function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{F
     @inbounds for k in 1:2, i in 1:m
         Bv[i, k] = ForwardDiff.value(B[i, k])
     end
-    F = lu!(Av)
+    all(isfinite, Av) || return fill(_nan_of(ForwardDiff.Dual{Tag,Float64,C}), m, 2)
+    F = lu!(Av; check = false)
+    issuccess(F) || return fill(_nan_of(ForwardDiff.Dual{Tag,Float64,C}), m, 2)
     copyto!(Uv, Bv)
     ldiv!(F, Uv)
     @inbounds for k in 1:2, i in 1:m
@@ -1760,6 +1774,17 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     Ncol = convert(S, N_col)
     dm  = convert(S, dmu_nonub)
 
+    # Outside the domain of the model (T not finite or not positive: the Boltzmann factors, the Voigt table index and the
+    # radiation factors are undefined) the result is NaN throughout, the same outcome as a non-finite linear system.
+    if !(isfinite(pval(Ts)) && pval(Ts) > 0.0)
+        nn = _nan_of(S)
+        return (; n_lev = fill(nn, N), n_tail = nn, S_CR = nn, α_CR_ne = nn,
+                  S_eff = nn, α_eff_ne = nn, net_ion = nn, Γ_1 = nn, α_tot = nn, α_B = nn,
+                  Λ_bb_g = fill(nn, ng), Λ_bb_tot = nn, Λ_rec = nn,
+                  α_bf_net_g = fill(nn, ng), α_E_sp_g = fill(nn, ng),
+                  E_exc = nn, P_ub = nn, u1 = fill(nn, N - 1), up = fill(nn, N - 1), S1 = nn, Sp = nn)
+    end
+
     # Zero-element fast path (e.g. pure-H Y=0 runs skip He I / He II cleanly with exact zero types!)
     if pval(nb) == 0.0 && pval(ni_) == 0.0
         z = zero(S)
@@ -2121,7 +2146,9 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
     ng_eff = cr_H_m.ng
     r_sc_g     = Vector{S}(undef, ng_eff)
     inv_norm_g = Vector{S}(undef, ng_eff)
-    if ng_eff > 0
+    if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
+        fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))     # invalid T: `solve_atom_qss` returns NaN
+    elseif ng_eff > 0
         kT   = K_BOLTZ * convert(S, T)
         Btot = A_RAD * convert(S, T)^4
         @inbounds for g in 1:ng_eff

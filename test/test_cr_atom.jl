@@ -698,3 +698,60 @@ end
         @test chk.max_rel_err < 1e-6
     end
 end
+
+# Failure convention (Unification rule 6): an invalid or non-finite atom input never throws.  The solve returns NaN in
+# every value and every partial (non-finite residual -> line search / step rejection).  Regression: a Newton trial state with
+# T = 0.24 K made the top-shell photoionization rate 0 * Inf = NaN and `lu!` threw an untyped ArgumentError out of the step.
+@testset "ModelAtom: invalid inputs surface as NaN, never as an untyped exception" begin
+    edges = collect(DEFAULT_MG6_EDGES_EV)
+    bad = (NaN, -1.0, 0.0, Inf, -Inf)
+    base = (T = 1.0e4, ne = 1.0e6, nH = 1.0e6, nHp = 1.0e6, nHe = 1.0e5, nHep = 1.0e4, nHepp = 1.0e3)
+    mkd(v, k) = ForwardDiff.Dual{Nothing,Float64,3}(v, ForwardDiff.Partials{3,Float64}(ntuple(c -> 0.01 * v * (c + k), 3)))
+    function call(vals, ng, dual)
+        mk = dual ? (v, k) -> mkd(v, k) : (v, k) -> v
+        Tv = vals.T
+        Eg = ng == 0 ? Float64[] : [1.0e-3 * A_RAD * 1.0e4^4 * f for f in (0.30, 0.10, 0.05, 0.02, 0.01, 0.004)]
+        return solve_cr_triplet(mk(vals.T, 1), mk(vals.ne, 2), mk(vals.nH, 3), mk(vals.nHp, 4), mk(vals.nHe, 5),
+                                mk(vals.nHep, 6), mk(vals.nHepp, 7), Eg, ng, ng == 0 ? Float64[] : edges;
+                                dr = mk(1.0e9, 8), nc = mk(1.0e8, 9))
+    end
+    for ng in (0, 6), dual in (false, true), name in keys(base), b in bad
+        vals = merge(base, NamedTuple{(name,)}((b,)))
+        r = try
+            call(vals, ng, dual)
+        catch e
+            e
+        end
+        @test !(r isa Exception)
+        if !(r isa Exception) && name === :T
+            # T not finite or not positive: every output is NaN, in value and in all partials
+            for at in (r.H, r.He1, r.He2)
+                @test isnan(ForwardDiff.value(at.net_ion)) && isnan(ForwardDiff.value(at.Λ_bb_tot))
+                @test all(x -> isnan(ForwardDiff.value(x)), at.n_lev)
+                dual && @test all(isnan, ForwardDiff.partials(at.net_ion).values)
+            end
+        end
+    end
+    # internal overflow at a (T > 0) trial state far below the model range: NaN, not an exception
+    for dual in (false, true), T in (0.24, 1.0, 2.0)
+        r = try
+            call(merge(base, (T = T,)), 6, dual)
+        catch e
+            e
+        end
+        @test !(r isa Exception)
+        r isa Exception || @test isnan(ForwardDiff.value(r.H.net_ion))
+    end
+    # a valid state is untouched (finite)
+    r = call(base, 6, true)
+    @test isfinite(ForwardDiff.value(r.H.net_ion)) && all(isfinite, ForwardDiff.partials(r.H.net_ion).values)
+    # the direct linear-solve entry points: non-finite / singular -> NaN, never an exception
+    Af = [1.0 NaN; 0.0 1.0]; Bf = [1.0 2.0; 3.0 4.0]
+    @test all(isnan, ModelAtom._solve_mmat_ift(Af, Bf))
+    @test all(isnan, ModelAtom._solve_mmat_ift([1.0 2.0; 2.0 4.0], Bf))
+    D = ForwardDiff.Dual{Nothing,Float64,2}
+    Ad = D[D(1.0, (1.0, 0.0)) D(Inf, (0.0, 0.0)); D(0.0, (0.0, 0.0)) D(1.0, (0.0, 1.0))]
+    Bd = fill(D(1.0, (0.0, 0.0)), 2, 2)
+    Ud = ModelAtom._solve_mmat_ift(Ad, Bd)
+    @test all(u -> isnan(ForwardDiff.value(u)) && all(isnan, ForwardDiff.partials(u).values), Ud)
+end
