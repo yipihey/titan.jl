@@ -238,7 +238,7 @@ function _nkgate(label, st, cfg, bc, dt, θ)
     L = EqLayout(cfg)
     t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ)
     bad = [(eq, _eqname(L, eq), chk.per_eq_max[eq]) for eq in 1:L.neqn if chk.per_eq_max[eq] >= 1e-6]
-    @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad  ($(round(t; digits = 1)) s)"
+    @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(chk.per_eq_max[L.iw])  ($(round(t; digits = 1)) s)"
     return chk, bad
 end
 
@@ -353,8 +353,11 @@ function _jv_gate(label, st, cfg, bc, dt, θ; mask::Vector{Int} = Int[], eps_lis
             @info "  $label row $(_eqname(L, (i - 1) % L.neqn + 1)) node $((i - 1) ÷ L.neqn + 1): fd5 best=$(c.best[i]) pair=$(c.pair[i]) cancellation=$(r.cancel[a]) componentwise best=$(r.cw_best[a]) pair=$(r.cw_pair[a])"
         end
     end
+    wT = [i for i in setdiff(1:n, mask) if ((i - 1) % L.neqn + 1) in (5, L.iw)]
+    wT_best = maximum(c.best[wT]); wT_pair = maximum(c.pair[wT])
+    @info "jv_gate[$label] T/w rows (fd5): max best=$wT_best max pair=$wT_pair ($(length(wT)) rows)"
     @info "jv_gate[$label]: nonfinite AD entries=$nonfinite, fd5 max best=$(maximum(c.best[setdiff(1:n, mask)])), max pair=$(maximum(c.pair[setdiff(1:n, mask)])), flagged=$(length(flagged)) relaxed(cancellation)=$(length(relaxed)) unexplained=$(length(unexplained)) masked=$(length(mask))"
-    return (; nonfinite, flagged, relaxed, unexplained, masked = length(mask), c)
+    return (; nonfinite, flagged, relaxed, unexplained, masked = length(mask), c, wT_best, wT_pair)
 end
 
 # ============================================================================================================
@@ -401,7 +404,11 @@ end
             c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0)
             @test all(isfinite, c5.Jv)
             unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if (j - 1) * L.neqn + L.iw ∉ corner]
-            @test all(c5.best[i] < 1e-6 && c5.pair[i] < 1e-5 for i in unmasked_w)
+            @info "(i) unmasked w rows (fd5): max best=$(maximum(c5.best[unmasked_w])) max pair=$(maximum(c5.pair[unmasked_w])) ($(length(unmasked_w)) rows)"
+            # TDC rows: the response is lifted to the residual's Duals by EXACT nested ForwardDiff (no finite difference of the
+            # response Jacobian), so the AD-vs-5-point-FD error of the w rows is the FD floor of the residual itself
+            # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
+            @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
             other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13]
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
@@ -414,6 +421,7 @@ end
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok
             @test all(chkj.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
+            @test chkj.per_eq_max[5] < 5e-8 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows (measured 1.4e-8, 1.6e-10)
         end
 
         # ---- (ii) hydrostatic convective protostar, TDC w > 0 -------------------------------------------
@@ -424,14 +432,14 @@ end
             chk, bad = _nkgate("ii star", st, cfg, bc, 1.0e2, 1.0)
             @test chk.ad_repeat_err == 0.0
             # The response Jacobian J_resp of the zone EOS + model atom is differentiated once more (TDC thermodynamics
-            # th = lresp(d_lr, omega)) by a central difference of the exact first-order AD J_resp along each active lane
-            # (LinearResponse.lresp_eval_lifted).  With relative step h = 1e-6 the round-off of that difference limited the
-            # outer interface row (w, node nz) to 1.5e-6; h = 1e-5 ~ eps_mach^(1/3) balances truncation and round-off
-            # (AD vs 5-point FD of the residual: 1.5e-6 -> 8e-9 on that row).  Exact second-order AD is blocked by the model atom
-            # (IFT solve is first-order only, ModelAtom.jl:1281 `_lift_t`, `_solve_mmat_ift!` need Dual{Tag,Float64,C}).
+            # th = lresp(d_lr, omega)) EXACTLY: the nested-ForwardDiff Hessian of J_resp (LinearResponse.lresp_eval_lifted; the
+            # model atom's IFT solve and the metal-field IFT are generic over nested Duals).  The outer interface row
+            # (w, node nz) was 1.5e-6 with the former finite-difference lift at h = 1e-6, 2.7e-7 at 1e-5, and is 1.5e-7 now
+            # (the remainder is the 3-point FD floor of the residual).
             @test chk.max_rel_err < 1e-6
             @test chk.plateau_ok
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
+            @test chk.per_eq_max[L.iw] < 3e-7 && chk.per_eq_max[5] < 2e-7      # w, T rows (measured 1.5e-7, 8.8e-8)
         end
 
         # ---- (iii) ionization front, partially ionized H/He zones ---------------------------------------
@@ -447,6 +455,7 @@ end
             g = _jv_gate("iii ionfront", st, cfg, bc, 1.0e3, 1.0)
             @test g.nonfinite == 0
             @test isempty(g.unexplained)
+            @test g.wT_best < 1e-8 && g.wT_pair < 1e-8            # T, w rows, 5-point (measured 1.5e-9, 2.5e-9)
             # Rows x_chem[1], x_chem[5] (nodes 12, 14, 20, 25) carry terms of 1e20-1e21 that cancel to J.v ~ 1e18 (factor 91-459):
             # the FD round-off floor eps_mach*|terms|/eps exceeds 1e-6*|J.v_i|; relative to the terms the error is <= 1.4e-8.
             # The single dominant column (x_H+ -> x_H+, node 12) agrees with AD to 1e-8 at eps = 1e-3 (FD5 rel err 1.2e-8).
@@ -456,6 +465,7 @@ end
             @test chk_nc.ad_repeat_err == 0.0
             g_nc = _jv_gate("iii ionfront, convection off", st, cfg_nc, bc, 1.0e3, 1.0)
             @test g_nc.nonfinite == 0
+            @test g_nc.wT_best < 1e-9 && g_nc.wT_pair < 1e-8      # measured 1.3e-10, 3.2e-9
             @test isempty(g_nc.flagged)   # plain 5-point criterion, no relaxation, with convection off
         end
     end

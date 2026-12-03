@@ -10,6 +10,7 @@ cancellation-free radiation thermodynamics.
 """
 module LinearResponse
 
+using LinearAlgebra: I
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
 using ..Constants: A_RAD
@@ -200,9 +201,6 @@ function lresp_tau(d)
     return (inv(min(l1, l2)), inv(max(l1, l2)))
 end
 
-# Independent ForwardDiff tag for pure-Float64 1st-order local Jacobian (ZERO nested Duals!)
-struct _LRJacTag end
-
 struct _LRSubF{F}
     f::F
     ext::Vector{Float64}
@@ -220,16 +218,8 @@ end
     return s.f(z)
 end
 
-@inline function _lr_jac_resp(f_local::F, z_full::Vector{Float64}, m_resp::Int) where {F}
-    w0  = z_full[1:m_resp]
-    ext = z_full[(m_resp + 1):end]
-    sf  = _LRSubF{F}(f_local, ext)
-    cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk(min(m_resp, 12)))
-    return ForwardDiff.jacobian(sf, w0, cfg)
-end
-
-# Same seeding, tag and chunk (= m_resp ≤ 12) as `_lr_jac_resp`, but keeps the value parts of the Dual
-# outputs: one pass yields BOTH `y = f(z)` and `J = ∂f/∂z[1:m]`. Value parts of Dual arithmetic are
+# One first-order Dual pass (chunk = m_resp) keeping the value parts of the Dual
+# outputs: it yields BOTH `y = f(z)` and `J = ∂f/∂z[1:m]`. Value parts of Dual arithmetic are
 # the Float64 arithmetic of the same expressions, so `y` is bit-identical to `f_local(z)`.
 function _lr_val_jac(f_local::F, z_full::Vector{Float64}, m_resp::Int) where {F}
     w0  = z_full[1:m_resp]
@@ -259,9 +249,93 @@ function _lr_val_jac_n(sf::SF, w0::Vector{Float64}, ::Val{N}) where {SF,N}
     return y, J
 end
 
+# Explicit ForwardDiff tags of the nested pass with a DECLARED order (outer ≺ inner ≺ every other tag defined here, e.g. the
+# metal-field Jacobian tag of `FreeEnergyEOS`).  `ForwardDiff.Tag{F,V}` orders by a counter that is assigned when the tag's
+# `tagcount` method is first generated, which is the order in which the compiler first meets the types, not the order of
+# nesting; a declared order cannot be wrong.
+struct _LRTagOuter end
+struct _LRTagInner end
+ForwardDiff.:≺(::Type{_LRTagOuter}, ::Type{_LRTagInner}) = true
+ForwardDiff.:≺(::Type{_LRTagInner}, ::Type{_LRTagOuter}) = false
+ForwardDiff.:≺(::Type{_LRTagOuter}, ::Type{_LRTagOuter}) = false
+ForwardDiff.:≺(::Type{_LRTagInner}, ::Type{_LRTagInner}) = false
+
+"""
+Callable `ε ↦ vec(∂f/∂w (v + Dir ε))`: the response Jacobian of `f_local` w.r.t. its first `m` inputs along the directions
+`Dir[:, c]` (`ε` is an outer Dual; entries of `ε` beyond `size(Dir, 2)` are padding).  The inner `ForwardDiff.jacobian`
+is taken over the outer-Dual element type, so its partials-of-partials are the exact mixed second derivatives
+`Σ_l ∂²f/∂w∂z_l Dir[l, c]` (nested ForwardDiff, declared tag order `_LRTagOuter ≺ _LRTagInner`).
+"""
+struct _LRNested{F}
+    f::F
+    v::Vector{Float64}
+    Dir::Matrix{Float64}
+    m::Int
+end
+function (g::_LRNested)(ε::AbstractVector{S}) where {S}
+    n = length(g.v); m = g.m; K = size(g.Dir, 2)
+    z = Vector{S}(undef, n)
+    @inbounds for l in 1:n
+        acc = convert(S, g.v[l])
+        for c in 1:K
+            d = g.Dir[l, c]
+            d == 0.0 && continue
+            acc += d * ε[c]
+        end
+        z[l] = acc
+    end
+    sf = _LRNestedInner(g.f, z[(m + 1):n])
+    w0 = z[1:m]
+    cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk(w0), _LRTagInner())
+    return vec(ForwardDiff.jacobian(sf, w0, cfg, Val{false}()))
+end
+struct _LRNestedInner{F,S}
+    f::F
+    ext::Vector{S}
+end
+@inline function (s::_LRNestedInner)(w::AbstractVector{W}) where {W}
+    m = length(w); e = length(s.ext)
+    z = Vector{W}(undef, m + e)
+    @inbounds for i in 1:m
+        z[i] = w[i]
+    end
+    @inbounds for i in 1:e
+        z[m + i] = convert(W, s.ext[i])
+    end
+    return s.f(z)
+end
+
+# Outer chunk of the nested pass.  Fixed (independent of the residual's chunk and of the number of directions) so that the
+# nested method specializations are compiled once per process; the direction count is padded to a multiple of it.
+const _LR_HESS_CHUNK = 2
+
+"""
+    lresp_dJ(f_local, v, m_resp, Dir) -> dJ::Array{Float64,3}
+
+Exact `dJ[i, j, c] = Σ_l (∂J_ij/∂z_l) Dir[l, c]` (`J = ∂f_i/∂z_j`, `j ≤ m_resp` the response Jacobian) at the Float64 point
+`v`, by nested ForwardDiff (`_LRNested`).  With `Dir` = identity this is the Hessian `H[i, j, l] = ∂J_ij/∂z_l` of the
+response, from which the lift along ANY outer Dual is the exact chain-rule contraction `Σ_l H[i, j, l] ∂z_l`.
+"""
+function lresp_dJ(f_local::F, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}) where {F}
+    K = size(Dir, 2); W = _LR_HESS_CHUNK
+    npad = W * cld(K, W)
+    g  = _LRNested{F}(f_local, v, Dir, m_resp)
+    ε0 = zeros(Float64, npad)
+    cfg = ForwardDiff.JacobianConfig(g, ε0, ForwardDiff.Chunk{W}(), _LRTagOuter())
+    J2 = ForwardDiff.jacobian(g, ε0, cfg, Val{false}())
+    ny = size(J2, 1) ÷ m_resp
+    dJ = Array{Float64,3}(undef, ny, m_resp, K)
+    @inbounds for c in 1:K, j in 1:m_resp, i in 1:ny
+        dJ[i, j, c] = J2[(j - 1) * ny + i, c]
+    end
+    return dJ
+end
+lresp_hessian(f_local, v::Vector{Float64}, m_resp::Int) =
+    lresp_dJ(f_local, v, m_resp, Matrix{Float64}(I, length(v), length(v)))
+
 """
 Per-zone exact cache of the Float64 response base `(y, J_resp, aux)` of `lresp_eval_lifted`.
-An entry is reused only when the Float64 inputs `v`, the frozen extra inputs `ex` and the owner
+An entry (value `y`, response Jacobian `J`, and lazily the Hessian `H` of the response) is reused only when the Float64 inputs `v`, the frozen extra inputs `ex` and the owner
 object (`cfg`) are all bit-equal to those it was computed from, so a hit returns exactly what a
 recomputation would (no approximation; pure memoization).
 """
@@ -272,9 +346,11 @@ mutable struct LRespEntry
     y::Vector{Float64}
     J::Matrix{Float64}
     aux::Any
+    H::Union{Nothing,Array{Float64,3}}   # ∂J/∂z at the base point (nested AD), built on the second Dual lift of a base
+    nlift::Int                           # Dual lifts served from this base so far
     valid::Bool
 end
-LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, false)
+LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, 0, false)
 
 struct LRespCache
     entries::Vector{LRespEntry}
@@ -305,7 +381,7 @@ function lresp_base!(entry::Union{Nothing,LRespEntry}, f_local::F, v::Vector{Flo
     aux  = lresp_aux(f_local)
     if entry !== nothing
         entry.v = copy(v); entry.ex = copy(ex); entry.owner = owner
-        entry.y = y; entry.J = J; entry.aux = aux; entry.valid = true
+        entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; entry.nlift = 0; entry.valid = true
     end
     return y, J, aux
 end
@@ -316,12 +392,8 @@ end
 Evaluate the local thermodynamic + kinetic map `f_local(z) -> [p, u, S_1, ..., S_ns]`
 and its exact 1st-order derivatives w.r.t. the first `m_resp = 2 + ns` variables `(ρ, T, x_1..x_ns)`
 in pure `Float64`, and lift `(y, J)` to the outer number type `D` (`Float64` or `ForwardDiff.Dual`)
-via scale-invariant central finite differences of the exact 1st-order AD Jacobian along each active
-outer chunk lane.
-
-Guarantees strictly 1-level ForwardDiff (zero nested `Dual{Dual}` compilation blowup, zero tag
-collisions, zero work on inactive 5-color lanes) and `~1e-10` `nkcheck` Jacobian consistency
-for coupled non-LTE linear response in TDC!
+via the exact directional derivatives of the 1st-order AD Jacobian along the outer chunk lanes
+(nested ForwardDiff Hessian `lresp_hessian`, memoized with the base pass; exact chain rule).
 """
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
@@ -359,53 +431,33 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     p_D = lift_pu(1)
     u_D = lift_pu(2)
 
-    # 3. Directional derivatives of exact 1st-order AD J_resp along active outer chunk lanes only
+    # 3. Exact first-order lift of J_resp: dJ_ij = Σ_l (∂J_ij/∂z_l) ∂z_l, by nested ForwardDiff.  The first Dual lift of a base
+    #    differentiates only along the active lanes when there are few of them (a `jv_ad!` probe: one lane); otherwise, and on the
+    #    second lift, the full Hessian H (all inputs) is built and memoized in `entry` with (y, J), so every further lift (the other colours of `assemble_band!`, the `jv_ad!` products of one Newton
+    #    iteration) is a contraction.  Both are the same nested pass (`lresp_dJ`) with different direction sets: exact.
     dJ = zeros(Float64, m_resp, m_resp, C)
-    vp = Vector{Float64}(undef, n_in)
-    vm = Vector{Float64}(undef, n_in)
-    @inbounds for c in 1:C
-        rel_norm = 0.0
-        for l in 1:n_in
-            pl = Ps[l][c]
-            pl == 0.0 && continue
-            sc = abs(v[l]) > 0.0 ? abs(v[l]) : 1.0
-            rn = abs(pl) / sc
-            if rn > rel_norm
-                rel_norm = rn
+    act = [c for c in 1:C if any(l -> Ps[l][c] != 0.0, 1:n_in)]
+    if !isempty(act)
+        if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
+            Dir = Matrix{Float64}(undef, n_in, length(act))
+            @inbounds for (k, c) in enumerate(act), l in 1:n_in
+                Dir[l, k] = Ps[l][c]
             end
-        end
-        rel_norm == 0.0 && continue
-        # Relative step of the central difference of J_resp.  Error = O(h²) truncation + O(ε_mach κ / h) round-off;
-        # measured on the convective-protostar state (nkcheck row w, node nz; 5-point FD reference): the AD J·v
-        # error is 1.5e-6 at h = 1e-6 (round-off), 8e-9 at 1e-5, 1.5e-7 at 1e-4 (truncation) -> optimum ~ ε_mach^(1/3).
-        h = 1.0e-5 / rel_norm
-        can_central = true
-        for l in 1:n_in
-            pl = Ps[l][c]
-            vp[l] = v[l] + h * pl
-            vm[l] = v[l] - h * pl
-            if v[l] >= 0.0 && vm[l] < 0.0
-                can_central = false
-            end
-        end
-        if can_central
-            Jp = _lr_jac_resp(f_local, vp, m_resp)
-            Jm = _lr_jac_resp(f_local, vm, m_resp)
-            inv2h = 0.5 / h
-            for j in 1:m_resp, i in 1:m_resp
-                dJ[i, j, c] = (Jp[i, j] - Jm[i, j]) * inv2h
+            dJa = lresp_dJ(f_local, v, m_resp, Dir)
+            @inbounds for (k, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
+                dJ[i, j, c] = dJa[i, j, k]
             end
         else
-            # One-sided step when a zero-valued boundary input has nonzero partial
-            for l in 1:n_in
-                vp[l] = v[l] + h * abs(Ps[l][c])
-            end
-            Jp = _lr_jac_resp(f_local, vp, m_resp)
-            invh = 1.0 / h
-            for j in 1:m_resp, i in 1:m_resp
-                dJ[i, j, c] = (Jp[i, j] - J_resp[i, j]) * invh
+            H = entry.H === nothing ? (entry.H = lresp_hessian(f_local, v, m_resp)) : entry.H
+            @inbounds for c in act, l in 1:n_in
+                pl = Ps[l][c]
+                pl == 0.0 && continue
+                for j in 1:m_resp, i in 1:m_resp
+                    dJ[i, j, c] += H[i, j, l] * pl
+                end
             end
         end
+        entry === nothing || (entry.nlift += 1)
     end
 
     @inline function lift_der(i::Int, j::Int)
@@ -433,6 +485,6 @@ function fe_conv_thermo(up_fn, ρ, T; include_rad::Bool = true)
     return (; gam1 = th.Γ1, del = th.δ, cp = th.cP, nad = th.∇ad, alpha = th.α, P = th.P, cs = th.cs)
 end
 
-export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, fe_conv_thermo
+export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, lresp_dJ, lresp_hessian, fe_conv_thermo
 
 end # module LinearResponse
