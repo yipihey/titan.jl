@@ -238,7 +238,7 @@ function _nkgate(label, st, cfg, bc, dt, θ)
     L = EqLayout(cfg)
     t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ)
     bad = [(eq, _eqname(L, eq), chk.per_eq_max[eq]) for eq in 1:L.neqn if chk.per_eq_max[eq] >= 1e-6]
-    @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(chk.per_eq_max[L.iw])  ($(round(t; digits = 1)) s)"
+    @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(L.iw > 0 ? chk.per_eq_max[L.iw] : NaN)  ($(round(t; digits = 1)) s)"
     return chk, bad
 end
 
