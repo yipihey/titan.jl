@@ -35,7 +35,7 @@ suite pass on the *merged* tree. Retiring `popiii-proto` is Tom's decision (M6).
 | B3 | Report (no code) on remaining discontinuous fits: `k_hm_hp_h2p` 8000 K, Seaton Gaunt g = 0.1 | list with size of jump and the published alternative |
 | C1 | Production run script: 100 zones, 6 groups, TDC, coupled kinetics, NucNet, from the ABN02 IC; detached, restartable | runs; report M*(t), dt history, failure modes, cost per step by component |
 | C2 | Explain the 0.099 dex n_H mismatch of the ABN02 IC | identified cause; fix or documented |
-| D1 | `test/test_production_gates.jl`: nkcheck on the full production config at 3 epochs; restart bit-identity over ≥ 50 steps; forced FB continuation; TR-BDF2 order = 2 | all green in the suite |
+| D1 | `test/test_production_gates.jl`: nkcheck on the full production config at 3 epochs; restart bit-identity over ≥ 50 steps; semismooth exact-FB solve == pre-change solution; TR-BDF2 order = 2 | all green in the suite |
 
 ### M2 — robustness and cost (wave 2, driven by C1 findings)
 - Fix each failure mode found by C1 at its root (rule 3 and 4 apply).

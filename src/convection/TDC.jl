@@ -53,12 +53,16 @@ Uses the cancellation-free rational form when `w + F > 0`.
 
 Measured (s5_zams15, 100 zones, fixed dt): the `ε > 0` solution converges to the exact `ε = 0` discrete
 solution (max|ΔT/T| = 3.6e-5, 1.5e-8, 1e-10 for ε = 1e-4, 1e-6, 1e-8; floor = Newton tolerance), and an
-`ε = 1e-10` solution is a fixed point of the exact-FB Newton iteration. `ε` is therefore a pure Newton
-globalisation device (it lets the iterate leave `(w = 0, F ≥ 0)` where exact FB has `∂φ/∂F = 0`).
+`ε = 1e-10` solution is a fixed point of the exact-FB Newton iteration. The solver does NOT use `ε > 0` as a
+globalisation: the production TDC row is the exact `ε = 0` function, solved by semismooth Newton (its AD slope is an
+element of the generalized Jacobian everywhere, `(1, 0)` on the active branch `w = 0, F ≥ 0`).
 """
 @inline function fb_smooth(w, F, ε)
     s2 = w * w + F * F + ε * ε
-    pval(s2) == 0.0 && return w + F
+    # exact corner (w, F) = (0, 0), ε = 0: the value is 0 either way; the AD slope is the active-set element (δw = 0
+    # row; `w + F` would give (1, 1)), which is a generalized-Jacobian element of φ (Clarke set {(1-a, 1-b): a²+b² ≤ 1})
+    # and is released as soon as the next iterate has F < 0 (slope (1, 2))
+    pval(s2) == 0.0 && return w
     s = sqrt(s2)
     wpF = w + F
     if pval(wpF) > 0.0

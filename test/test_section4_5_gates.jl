@@ -268,16 +268,31 @@ using Titan.Trbdf2
         @test maximum(abs.(st.T ./ T_s .- 1.0)) < 1e-10
         @test maximum(abs.(st.w .- w_s)) < 1e-6          # cm/s, vs wmax ~ 3e5
 
-        # Exact-FB (fb_eps = 0.0) cold w = 0 start at dt = 100 s now converges via Kanzow (1996) /
-        # Chen-Qi-Sun (1998) smoothing-continuation globalization and polishes strictly at fb_eps = 0.0,
-        # landing on the exact same discrete solution as the eps = 1e-10 -> exact reference!
+        # Exact-FB (fb_eps = 0.0) cold w = 0 start at dt = 100 s: the convective core SWITCHES ON (w = 0 -> w > 0 in 16
+        # zones, the iterate leaves the active corner (w = 0, F >= 0) as F turns negative).  Plain semismooth Newton
+        # (no smoothing, no fallback) lands on the same discrete solution as the eps = 1e-10 -> exact reference.
         cfg00 = _zams_cfg(0.0)
         stc = _make_zams15_100(cfg00)[1]
+        @test all(==(0.0), stc.w)
         oldc = build_old_stage(stc, cfg00)
         rc0 = newton_solve!(stc, oldc, nk, cfg00, bc, L, 100.0, 1.0)
         @test rc0.converged
+        @test count(>(1.0), stc.w) >= 10                 # switched on (measured 16)
         @test maximum(abs.(stc.T ./ T_s .- 1.0)) < 1e-10
         @test maximum(abs.(stc.w .- w_s)) < 1e-6
+
+        # A convective zone SHUTS OFF during the step: w = 1e3 cm/s (old state) in the 83 stable zones relaxes to
+        # w = 0 (F(w = 0) >= 0: the active corner is reached and kept), the core stays convective.  No fallback.
+        s_off = copy(stc)
+        zoff = [j for j in 2:s_off.nz if s_off.w[j] < 1e-30]
+        @test length(zoff) >= 50
+        for j in zoff; s_off.w[j] = 1.0e3; end
+        old_off = build_old_stage(s_off, cfg00)
+        r_off = newton_solve!(s_off, old_off, nk, cfg00, bc, L, 100.0, 1.0)
+        @test r_off.converged
+        @test maximum(abs.(s_off.w[zoff])) < 1e-12        # on the corner to solver precision (measured |w| <= 7e-25 cm/s, vs 1e3 before)
+        @test minimum(s_off.w) > -1e-12                   # FB root has w >= 0; iterates carry O(1e-25) round-off only
+        @test count(>(1.0), s_off.w) >= 10                # the active core persists
     end
 
     # ==========================================================================

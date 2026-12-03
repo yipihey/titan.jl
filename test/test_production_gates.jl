@@ -1,13 +1,14 @@
 # Production-configuration gates (V2_PRODUCTION_PLAN item D1): standalone, `include`-able.
 #   D1  nkcheck (FD J.v vs AD J.v on every row) on the FULL production config at 3 states
 #   D2  restart bit-identity over >= 50 steps (HDF5 checkpoint, fresh state + fresh NKWorkspace)
-#   D3  Fischer-Burmeister smoothing continuation == exact solve (continuation is only a globalization)
+#   D3  semismooth Newton on the exact Fischer-Burmeister w rows == pre-change solution, exact residual satisfied
 #   D4  TR-BDF2 temporal order = 2 on a smooth radiative-relaxation problem
 # D2 size: TITAN_GATES_D2_NZ (default 6: ~5.7 s/step) and TITAN_GATES_D2_STEPS (default 50; nz = 4 hits an escaping ArgumentError at step ~35).
 # The 100-zone run costs ~55 s/step (~85 min for the 90 steps); run it with TITAN_GATES_D2_NZ=100 TITAN_GATES_ONLY=D2.
 # TITAN_GATES_ONLY=D1|D2|D3|D4 selects one gate.
 using Test
 using LinearAlgebra
+using Serialization
 using ForwardDiff
 using Titan
 using Titan.Constants
@@ -390,7 +391,7 @@ end
             #      there.  AD returns the slope at the (round-off sized) point, FD (steps >= 1e-5 >> |w|, |F|) the slope of the
             #      homogeneous function in the probe direction; neither is "the" derivative (at exactly (0,0) AD's value delta_w +
             #      delta_F is not even the one-sided directional derivative delta_w + delta_F - |(delta_w, delta_F)|).  The corner is
-            #      not smoothed (the continuation in newton_solve! exists for it); its rows are masked explicitly and COUNTED:
+            #      not smoothed (newton_solve! is a semismooth Newton method on it); its rows are masked explicitly and COUNTED:
             #      every w row at a node with |w| < 1e-12 cm/s (this includes rows with w = 0, F >> 0 that are smooth and pass).
             #  (2) Flux rows F_2, F_4 (rows 9, 13).  The core profile is flat to ~1e-14 relative (T, rho, x_H+ differ by round-off),
             #      so the monotone limiter of the Bezier variable-Eddington-factor solution (BezierVEF `_bzyp` sign switch,
@@ -553,69 +554,56 @@ end
     end
 
     # ========================================================================================================
-    # D3. Fischer-Burmeister smoothing continuation is only a globalization: its final (eps = 0) stage solves
-    #     the unchanged exact discrete system.  State: ABN02 IC + 3 steps (nz = 24, production physics) -- TDC w > 0
-    #     in some zones and w = 0 / F ~ 0 corner zones elsewhere, i.e. the complementarity row is genuinely active.
+    # D3. Semismooth Newton on the exact Fischer-Burmeister w rows (fb_eps = 0; no smoothing, no continuation).
+    #     States: ABN02 IC + n steps, production physics, TDC w > 0 in some zones and w = 0 corner zones elsewhere,
+    #     i.e. the complementarity rows are genuinely active.  The states AND the converged solutions of the code
+    #     BEFORE the change (direct exact solve, saved in test/data/d3_old_reference.jls) are the reference:
+    #     the semismooth solve must satisfy the exact residual and land on the same discrete solution.
     # ========================================================================================================
-    _gate_on("D3") && @testset "D3 FB continuation == exact solve; final stage satisfies the exact residual" begin
-        st_n, cfg, bc = _state_abn02(nz = 24, nsteps = 3)
-        @test count(>(1e-30), st_n.w) >= 1   # at least one zone with the TDC unknown active
-        L = EqLayout(cfg)
-        nk = NKWorkspace(L.neqn, st_n.nz + 1; max_gmres = cfg.solver.gmres_max_iter)
-        dt = st_n.dt_next
-        old = build_old_stage(st_n, cfg)
-        guess() = (g = copy(st_n); @. g.r = st_n.r + st_n.u * dt; g)
-        kw = (u_grid_prescribed = nothing, trace_x_weight = 1e-8, underflow_guard = 1e-250)
-        tol = cfg.solver.newton_tol
+    _gate_on("D3") && @testset "D3 semismooth exact-FB solve == pre-change solution; satisfies the exact residual" begin
+        refs = Serialization.deserialize(joinpath(@__DIR__, "data", "d3_old_reference.jls"))
+        @test length(refs) == 3
+        for ref in refs
+            st_n = ref.st_n
+            _, cfg, bc = _state_abn02(nz = ref.nz, nsteps = 0)   # production physics, as when the reference was made
+            @test cfg.convection.fb_eps == 0.0 && cfg.convection.enabled
+            @test count(>(1e-30), st_n.w) >= 1   # at least one zone with the TDC unknown active
+            L = EqLayout(cfg)
+            nk = NKWorkspace(L.neqn, st_n.nz + 1; max_gmres = cfg.solver.gmres_max_iter)
+            dt = ref.dt
+            old = build_old_stage(st_n, cfg)
+            tol = cfg.solver.newton_tol
 
-        # (a) _cfg_with_fbeps changes fb_eps and nothing else
-        c1 = NewtonKrylov._cfg_with_fbeps(cfg, 1.0e-6)
-        @test c1.convection.fb_eps == 1.0e-6
-        @test _with(c1; convection = cfg.convection) == cfg
-        @test NewtonKrylov._cfg_with_fbeps(cfg, cfg.convection.fb_eps) == cfg
-        @test cfg.convection.fb_eps == 0.0 && cfg.convection.enabled
+            st_s = copy(st_n); @. st_s.r = st_n.r + st_n.u * dt
+            rs = newton_solve!(st_s, old, nk, cfg, bc, L, dt, 1.0)
+            @test rs.converged
+            @test rs.niters <= 8                    # old: 5 (direct); 31-44 or no convergence with the smoothing continuation
+            @test rs.trueres <= max(10.0 * tol, 1.0e-8)
+            @info "D3 nz=$(ref.nz) steps=$(ref.ns): semismooth niters=$(rs.niters) (old direct $(ref.niters_direct), old continuation $(ref.niters_continuation))"
 
-        # direct exact solve (the path newton_solve! takes first)
-        st_d = guess()
-        rd = newton_solve!(st_d, old, nk, cfg, bc, L, dt, 1.0)
-        @test rd.converged
-        # continuation sequence, called directly (no production switch): 1e-6 -> 1e-10 -> exact
-        st_c = guess()
-        rc = NewtonKrylov._fb_continuation!(st_c, old, nk, cfg, bc, L, dt, 1.0; kw...)
-        @test rc.converged
-        @test rc.trueres <= max(10.0 * tol, 1.0e-8)
+            # the iterate satisfies the EXACT residual: one more solve converges immediately without moving it
+            st_chk = copy(st_s)
+            rx = newton_solve!(st_chk, old, nk, cfg, bc, L, dt, 1.0)
+            @test rx.converged && rx.niters == 1
+            @test rx.trueres <= max(10.0 * tol, 1.0e-8)
 
-        # relative distance between the two solutions, per variable (scaled by max(|x|, floor))
-        rel(a, b; fl = 0.0) = maximum(abs.(a .- b) ./ max.(abs.(b), fl, 1e-300))
-        d_T   = rel(st_c.T,   st_d.T)
-        d_rho = rel(st_c.rho, st_d.rho)
-        # radiation energies: weighted like the solver's own step norm (groups below 1e-10 of the zone total are
-        # not resolved by the Newton tolerance)
-        Etot = vec(sum(st_d.E; dims = 1))'
-        d_E   = maximum(abs.(st_c.E .- st_d.E) ./ max.(st_d.E, 1e-10 .* Etot))
-        d_x   = rel(st_c.x_chem, st_d.x_chem; fl = 1e-8)
-        d_w   = maximum(abs.(st_c.w .- st_d.w))
-        d_u   = maximum(abs.(st_c.u .- st_d.u)) / max(maximum(abs.(st_d.u)), 1.0)
-        @info "D3: direct=$rd continuation=$rc  max rel diff T=$d_T rho=$d_rho E=$d_E x=$d_x |dw|=$d_w u=$d_u"
-        @test d_T < 10 * tol && d_rho < 10 * tol && d_E < 10 * tol && d_x < 10 * tol && d_u < 10 * tol
-        @test d_w < 10 * tol * max(maximum(abs.(st_d.w)), 1.0)
-
-        # the final iterate satisfies the EXACT residual: one more exact core solve converges immediately,
-        # at the (unchanged) iterate to Newton tolerance
-        st_chk = copy(st_c)
-        rx = NewtonKrylov._newton_solve_core!(st_chk, old, nk, cfg, bc, L, dt, 1.0; kw...)
-        @test rx.converged && rx.niters == 1
-        @test rx.trueres <= max(10.0 * tol, 1.0e-8)
-        @test rel(st_chk.T, st_c.T) < 10 * tol && rel(st_chk.rho, st_c.rho) < 10 * tol
-
-        # the smoothed stage genuinely solves a DIFFERENT system (continuation is not a no-op) ...
-        st_s = guess()
-        rs = NewtonKrylov._newton_solve_core!(st_s, old, nk, c1, bc, L, dt, 1.0; kw...)
-        @test rs.converged
-        d_s = max(rel(st_s.T, st_d.T), rel(st_s.rho, st_d.rho), maximum(abs.(st_s.w .- st_d.w)) / max(maximum(abs.(st_d.w)), 1.0))
-        @info "D3: eps=1e-6 stage differs from the exact solution by $d_s"
-        # ... and the exact stage removes that difference (final distance to direct << smoothed distance, or both at tol)
-        @test d_s > 10 * tol
+            # same discrete solution as the pre-change code (per-variable relative distance)
+            st_d = ref.st_d
+            rel(a, b; fl = 0.0) = maximum(abs.(a .- b) ./ max.(abs.(b), fl, 1e-300))
+            d_T   = rel(st_s.T,   st_d.T)
+            d_rho = rel(st_s.rho, st_d.rho)
+            Etot  = vec(sum(st_d.E; dims = 1))'
+            d_E   = maximum(abs.(st_s.E .- st_d.E) ./ max.(st_d.E, 1e-10 .* Etot))
+            d_x   = rel(st_s.x_chem, st_d.x_chem; fl = 1e-8)
+            d_w   = maximum(abs.(st_s.w .- st_d.w))
+            d_u   = maximum(abs.(st_s.u .- st_d.u)) / max(maximum(abs.(st_d.u)), 1.0)
+            @info "D3: max rel diff to pre-change solution T=$d_T rho=$d_rho E=$d_E x=$d_x |dw|=$d_w u=$d_u"
+            @test d_T < 10 * tol && d_rho < 10 * tol && d_E < 10 * tol && d_x < 10 * tol && d_u < 10 * tol
+            @test d_w < 10 * tol * max(maximum(abs.(st_d.w)), 1.0)
+            # same active set, and w >= 0 up to the solver tolerance
+            @test all((st_s.w .> 1e-30) .== (st_d.w .> 1e-30))
+            @test minimum(st_s.w) >= -10 * tol * max(maximum(abs.(st_d.w)), 1.0)
+        end
     end
 
     # ========================================================================================================

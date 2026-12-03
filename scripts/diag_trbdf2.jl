@@ -11,15 +11,14 @@ dt = 2.0e6; G = Trbdf2.GAMMA
 st_n = copy(st); st_g = copy(st)
 old_n = build_old_stage(st_n, cfg)
 st_g.r .= st_n.r .+ st_n.u .* (G * dt)
-cfg_fb(e) = NewtonKrylov._cfg_with_fbeps(cfg, e)
-for (lab, c) in (("stage1 fb_eps=0 (core only)", cfg),)
-    t = @elapsed r = NewtonKrylov._newton_solve_core!(st_g, old_n, nk, c, bc, L, G * dt, 0.5)
+for (lab, c) in (("stage1 fb_eps=0", cfg),)
+    t = @elapsed r = newton_solve!(st_g, old_n, nk, c, bc, L, G * dt, 0.5)
     @printf("%s: converged=%s niters=%d dmax=%.3e trueres=%.3e  (%.1fs)\n", lab, r.converged, r.niters, r.dmax, r.trueres, t)
 end
 # if it converged, test stage 2 and error estimate
 copyto!(st_g, st_n); st_g.r .= st_n.r .+ st_n.u .* (G * dt)
 t = @elapsed r1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, G * dt, 0.5)
-@printf("stage1 newton_solve! (with fb continuation): converged=%s niters=%d (%.1fs)\n", r1.converged, r1.niters, t)
+@printf("stage1 newton_solve! : converged=%s niters=%d (%.1fs)\n", r1.converged, r1.niters, t)
 if r1.converged
     stt = copy(st_g); stt.r .= st_g.r .+ st_g.u .* ((1 - G) * dt)
     os = Trbdf2.combine_bdf2_old(st_n, st_g, cfg)

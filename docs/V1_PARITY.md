@@ -24,7 +24,7 @@ from code output. Classes: **PUB** = asserted against a published value or analy
 |---|---|---|
 | Sod (Toro exact Riemann) | PUB | `test_benchmarks_100z.jl : 8.1`: L1(ρ), L1(p) `< 0.03`; energy drift `< 1e-11` |
 | Noh (spherical) | PUB | `8.2`: shock radius within `5 %` of `|u0|t/3`; post-shock mean ρ/(64ρ0) and T/T_RH within `10 %` |
-| s5_zams15 `fb_eps → 0` | INT | `test_section4_5_gates.jl : 3`: fixed `dt = 25 s` (8 steps) `max|T/T0 - 1| < 1e-4` (`1e-4`), `< 1e-7` (`1e-6`), `< 1e-9` (`1e-8`, `1e-10`); `Tc` rtol `1e-9`, `R` rtol `1e-10` at `1e-8`; cold `w = 0` start at `dt = 100 s` with exact `fb_eps = 0.0` converges via smoothing-continuation globalization and matches `eps = 1e-10 → exact` reference (`|ΔT/T| < 1e-10`, `|Δw| < 1e-6 cm/s`). |
+| s5_zams15 `fb_eps → 0` | INT | `test_section4_5_gates.jl : 3`: fixed `dt = 25 s` (8 steps) `max|T/T0 - 1| < 1e-4` (`1e-4`), `< 1e-7` (`1e-6`), `< 1e-9` (`1e-8`, `1e-10`); `Tc` rtol `1e-9`, `R` rtol `1e-10` at `1e-8`; cold `w = 0` start at `dt = 100 s` with exact `fb_eps = 0.0` converges by plain semismooth Newton on the exact FB rows (no smoothing continuation) and matches `eps = 1e-10 → exact` reference (`|ΔT/T| < 1e-10`, `|Δw| < 1e-6 cm/s`). |
 | Thermo / Jacobian consistency | INT | `test_section4_5_gates.jl : 1`: `_zone_conv_thermo` vs `eos_lte_nuc` rtol `1e-10…1e-13`; `nkcheck max_rel_err < 1e-6`, AD repeat error `== 0.0` |
 | TR-BDF2 / `:tov_1pn` energy ledger | INT | `test_section4_5_gates.jl : 4`: `rel_imbalance < 1e-7` |
 | Restart | INT | `test_section4_5_gates.jl : 5`: 20-step restart bit-identical (`isequal`) |
