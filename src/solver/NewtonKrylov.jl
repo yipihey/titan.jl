@@ -256,80 +256,18 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
 end
 
-"""Copy of a (`Base.@kwdef`) config struct with the given fields replaced; follows added/removed fields."""
-_with_fields(x::T; kw...) where {T} =
-    T(; merge(NamedTuple{fieldnames(T)}(ntuple(i -> getfield(x, i), fieldcount(T))), NamedTuple(kw))...)
-
-_cfg_with_fbeps(cfg::TitanConfig, eps_val::Float64) =
-    _with_fields(cfg; convection = _with_fields(cfg.convection; fb_eps = eps_val))
-
-"""Smoothing sequence `ε = 1e-6 → 1e-10` of the Fischer–Burmeister continuation (the final stage is exact, `ε = 0`)."""
-const FB_CONTINUATION_EPS = (1.0e-6, 1.0e-10)
-
 """
 Solve the nonlinear system `R(state ⊕ δ) = 0` in place on `st` via Newton-Krylov
 (or direct Ruiz-equilibrated band Newton if `cfg.solver.use_krylov == false`).
 Returns `(converged::Bool, niters::Int, dmax::Float64, trueres::Float64)`.
 
-When exact unsmoothed Fischer–Burmeister TDC (`cfg.convection.enabled && cfg.convection.fb_eps == 0.0`)
-is active and direct semismooth Newton stalls at an active-set kink `(w = 0, F ≥ 0)` (where
-`∂φ/∂F = 0`), applies Kanzow (1996, SIAM J. Optim. 6, 487) / Chen, Qi & Sun (1998, Math. Comp. 67, 519)
-smoothing-continuation globalization (`ε = 1e-6 → 1e-10 → 0.0`), ALWAYS finishing with an exact
-`fb_eps = 0.0` Newton polish so the converged discrete solution is strictly unchanged (§0.2).
+With TDC convection the `w` rows are the exact Fischer–Burmeister complementarity function
+(`w ≥ 0, F ≥ 0, w F = 0`); the iteration is a semismooth Newton method on it: the AD Jacobian is an
+element of the generalized Jacobian of that residual everywhere, including the active corner
+`(w, F) = (0, F ≥ 0)` where the row is `δw = 0` (see `TDC.fb_smooth`), and the squared row-scaled residual used
+by the Armijo line search is the (continuously differentiable) Fischer–Burmeister merit function.
 """
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
-                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
-                       dt::Float64, θ::Float64;
-                       u_grid_prescribed = nothing,
-                       trace_x_weight::Float64 = 1e-8,
-                       underflow_guard::Float64 = 1e-250)
-    use_fb_cont = cfg.convection.enabled && cfg.convection.fb_eps == 0.0
-    st_init = use_fb_cont ? copy(st) : nothing
-    res = _newton_solve_core!(st, old, nk, cfg, bc, L, dt, θ;
-                              u_grid_prescribed, trace_x_weight, underflow_guard)
-    if res.converged || !use_fb_cont
-        return res
-    end
-
-    # Kanzow (1996) / Chen–Qi–Sun (1998) smoothing-continuation globalization for exact fb_eps = 0:
-    # guide the iterate off the degenerate (w = 0, F >= 0) corner, then polish strictly at fb_eps = 0.0!
-    st_work = copy(st_init)
-    cont = _fb_continuation!(st_work, old, nk, cfg, bc, L, dt, θ;
-                             u_grid_prescribed, trace_x_weight, underflow_guard)
-    if cont.converged
-        copyto!(st, st_work)
-        return (converged = true, niters = res.niters + cont.niters, dmax = cont.dmax, trueres = cont.trueres)
-    end
-    return res
-end
-
-"""
-Fischer–Burmeister smoothing continuation `ε = 1e-6 → 1e-10 → 0` (`FB_CONTINUATION_EPS`, then the config's own
-exact `fb_eps`) applied in place to `st_work` (the pre-solve iterate). Every stage is a full `_newton_solve_core!`;
-a failing smoothed stage aborts. The LAST stage uses `cfg` itself, so a converged result solves the unchanged
-exact discrete system; the smoothing only globalizes. Returns `(converged, niters, dmax, trueres)` of the whole
-sequence (`dmax`, `trueres` from the exact stage).
-"""
-function _fb_continuation!(st_work::SimState, old::OldStageData, nk::NKWorkspace,
-                           cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
-                           dt::Float64, θ::Float64;
-                           u_grid_prescribed = nothing,
-                           trace_x_weight::Float64 = 1e-8,
-                           underflow_guard::Float64 = 1e-250)
-    tot_it = 0
-    for eps_val in FB_CONTINUATION_EPS
-        r = _newton_solve_core!(st_work, old, nk, _cfg_with_fbeps(cfg, eps_val), bc, L, dt, θ;
-                                u_grid_prescribed, trace_x_weight, underflow_guard)
-        tot_it += r.niters
-        r.converged || return (converged = false, niters = tot_it, dmax = Inf, trueres = Inf)
-    end
-    r_exact = _newton_solve_core!(st_work, old, nk, cfg, bc, L, dt, θ;
-                                  u_grid_prescribed, trace_x_weight, underflow_guard)
-    tot_it += r_exact.niters
-    return (converged = r_exact.converged, niters = tot_it, dmax = r_exact.dmax, trueres = r_exact.trueres)
-end
-
-function _newton_solve_core!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
                              u_grid_prescribed = nothing,
