@@ -26,6 +26,7 @@ using ..Constants: K_BOLTZ, H_PLANCK, H_BAR, C_LIGHT, EV_ERG, E_CHARGE, A_RAD, A
                    D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG
 using ..FermiDirac
 using ..FermiDirac: pval, electron_f, electron_pe
+using ..DualIFT: _ift_factor, _ift_solve, _anynz
 
 """
     EOSConvergenceError(ρ, T, rnorm, site)
@@ -1470,8 +1471,8 @@ populations `(nH2 … nHepp)` with kinetic electron density `ne_k`; the metals' 
 excitation-volume shifts are solved self-consistently by the same metal-field residual as the LTE EOS. The
 returned moments plug directly into `eos_nonlte_dens(…; hi)`.
 
-`ForwardDiff.Dual`-generic in every argument through the exact 1-level Implicit Function Theorem lift of the
-5 metal fields (zero nested ForwardDiff, exact zero-partial fast path). Throws `EOSConvergenceError` when the
+`ForwardDiff.Dual`-generic in every argument, at any nesting depth, through the exact Implicit Function Theorem lift
+of the 5 metal fields (`_metal_fields_lift`, applied one Dual layer at a time; exact zero-partial fast path). Throws `EOSConvergenceError` when the
 metal block does not converge (a step rejection).
 """
 function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp::GasComp{TC};
@@ -1492,40 +1493,81 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
         return eval_metal_stages(mcomp_f, Tf, exp(m[5]), m[1], m[2], m[3], m[4])[1]
     end
 
-    # Exact 1-level IFT lift of the metal fields in (ρ, T, species, metal abundances)
-    sp_S = (convert(S, nH2), convert(S, nH), convert(S, nHp), convert(S, nHe), convert(S, nHep), convert(S, nHepp))
+    # Exact IFT lift of the metal fields in (ρ, T, species, metal abundances), recursive in the Dual nesting depth
+    m_D = _metal_fields_lift(m, T, (nH2, nH, nHp, nHe, nHep, nHepp), ne_k, mcomp, (; pairs, coulomb, hs, par))
+    T_S = convert(S, T)
+    return eval_metal_stages(mcomp, T_S, exp(m_D[5]), m_D[1], m_D[2], m_D[3], m_D[4])[1]
+end
+
+# Innermost ForwardDiff tag (every other tag precedes it) of the metal-field Jacobian taken over Dual values in
+# `_metal_fields_lift`: a declared order, not the compile-order counter of `ForwardDiff.Tag{F,V}`.
+struct _MetalFieldTag end
+ForwardDiff.:≺(::Type{T}, ::Type{_MetalFieldTag}) where {T} = true
+ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{T}) where {T} = false
+ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{_MetalFieldTag}) = false
+
+# `GasComp{S}` with every entry converted to `S`, and its value-level (one Dual layer stripped) counterpart.
+_gc_convert(::Type{S}, mc::GasComp) where {S} =
+    GasComp{S}(convert(S, mc.nH_tot), convert(S, mc.nHe_tot), convert(S, mc.n_n), mc.has_H, mc.has_He, mc.has_metals,
+               Tuple{MetalAtomData,Float64,S}[(md, mg, convert(S, n)) for (md, mg, n) in mc.metals])
+_gc_value(::Type{V}, mc::GasComp) where {V} =
+    GasComp{V}(ForwardDiff.value(mc.nH_tot), ForwardDiff.value(mc.nHe_tot), ForwardDiff.value(mc.n_n), mc.has_H, mc.has_He,
+               mc.has_metals,
+               Tuple{MetalAtomData,Float64,V}[(md, mg, ForwardDiff.value(n)) for (md, mg, n) in mc.metals])
+
+"""
+    _metal_fields_lift(m, T, sp, ne_k, mcomp, kw) -> Vector{S}
+
+Metal fields `m` (Float64 solution of `_metal_resid_fixed` at the primal point) lifted to the common number type `S` of
+the parameters `(T, sp, ne_k, mcomp)` (`Float64`, `Dual` or nested `Dual`) by the implicit function theorem applied one
+Dual layer at a time: with `S = Dual{Tag,V,C}`, `dm_c = -A⁻¹ ∂R/∂p·dp_c` where `A = ∂R/∂m` is evaluated over `V`
+(the same routine one layer down supplies `m` over `V`, and `DualIFT` solves with `A` over `V`), so the result is exact
+to any derivative order; no finite differences.  All-zero partials return the value-level fields with zero partials.
+"""
+function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcomp::GasComp{TC}, kw) where {TC}
+    S = promote_type(typeof(T), map(typeof, sp)..., typeof(ne_k), TC, Float64)
+    S <: ForwardDiff.Dual || return m
+    V = ForwardDiff.valtype(S)
     T_S  = convert(S, T)
-    R_D  = _metal_resid_fixed(convert(Vector{S}, m), T_S, mcomp, sp_S, convert(S, ne_k); pairs, coulomb, hs, par)
+    sp_S = map(x -> convert(S, x), sp)
+    ne_S = convert(S, ne_k)
+    mc_S = _gc_convert(S, mcomp)
+    T_V  = ForwardDiff.value(T_S)
+    sp_V = map(ForwardDiff.value, sp_S)
+    ne_V = ForwardDiff.value(ne_S)
+    mc_V = _gc_value(V, mc_S)
+    m_V  = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+    R_S  = _metal_resid_fixed(convert(Vector{S}, m_V), T_S, mc_S, sp_S, ne_S; kw...)
     C = ForwardDiff.npartials(S)
-    nz_any = false
-    @inbounds for i in 1:5, c in 1:C
-        ForwardDiff.partials(R_D[i])[c] != 0.0 && (nz_any = true)
+    act = Int[]
+    @inbounds for c in 1:C
+        for i in 1:5
+            if _anynz(ForwardDiff.partials(R_S[i])[c])
+                push!(act, c)
+                break
+            end
+        end
     end
-    dm_mat = zeros(Float64, 5, C)
-    if nz_any
-        Rf(mv) = _metal_resid_fixed(mv, Tf, mcomp_f, spf, nekf; pairs, coulomb, hs, par)
-        Fm = lu(ForwardDiff.jacobian(Rf, m))
-        rhs = Vector{Float64}(undef, 5)
-        @inbounds for c in 1:C
-            nz_c = false
-            for i in 1:5
-                v = ForwardDiff.partials(R_D[i])[c]
-                rhs[i] = v
-                v != 0.0 && (nz_c = true)
-            end
-            if nz_c
-                sol = -(Fm \ rhs)
-                for i in 1:5
-                    dm_mat[i, c] = sol[i]
-                end
-            end
+    dm = fill(zero(V), 5, C)
+    if !isempty(act)
+        Rf(mv) = _metal_resid_fixed(mv, T_V, mc_V, sp_V, ne_V; kw...)
+        cfgA = ForwardDiff.JacobianConfig(Rf, m_V, ForwardDiff.Chunk{5}(), _MetalFieldTag())
+        Fm = _ift_factor(Matrix{V}(ForwardDiff.jacobian(Rf, m_V, cfgA, Val{false}())))
+        Fm === nothing && throw(SingularException(0))
+        X = Matrix{V}(undef, 5, length(act))
+        @inbounds for (k, c) in enumerate(act), i in 1:5
+            X[i, k] = -ForwardDiff.partials(R_S[i])[c]
+        end
+        sol = _ift_solve(Fm, X)
+        @inbounds for (k, c) in enumerate(act), i in 1:5
+            dm[i, c] = sol[i, k]
         end
     end
     m_D = Vector{S}(undef, 5)
     @inbounds for i in 1:5
-        m_D[i] = S(m[i], ForwardDiff.Partials(ntuple(c -> @inbounds(dm_mat[i, c]), Val(C))))
+        m_D[i] = S(m_V[i], ForwardDiff.Partials{C,V}(ntuple(c -> dm[i, c], Val(C))))
     end
-    return eval_metal_stages(mcomp, T_S, exp(m_D[5]), m_D[1], m_D[2], m_D[3], m_D[4])[1]
+    return m_D
 end
 
 """Damped Newton / Levenberg–Marquardt loop on a residual with Jacobian callback.

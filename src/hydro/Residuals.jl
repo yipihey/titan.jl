@@ -830,9 +830,9 @@ end
 
 """
 Non-LTE coupled species linear-response zone thermodynamics `(Γ₁(ω), δ(ω), c_P(ω), P_tot, c_s)`
-for `:primordial_coupled` mode via pure-Float64 1st-order AD Dual lift (`LinearResponse.lresp_eval_lifted`),
+for `:primordial_coupled` mode via the exact nested-AD Dual lift of the Float64 response (`LinearResponse.lresp_eval_lifted`),
 calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path. `entry` is the zone's
-exact memo of the Float64 base pass (value, response Jacobian, CR triplet).
+exact memo of the Float64 base pass (value, response Jacobian, CR triplet, response Hessian).
 """
 function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                  N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
