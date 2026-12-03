@@ -148,7 +148,8 @@ using Titan.Trbdf2
         @test all(x_arr .>= 0.0)
         @test x_arr[I_HP, 1] < 1e-20  # no artificial 1e-20 floor!
 
-        # combine_bdf2_old rejects non-positive T or out-of-simplex x_chem cleanly (returns nothing)
+        # combine_bdf2_old: at θ = 1 the old stage enters only linearly (dm·e, dm·x); T* and x* need no sign
+        # (the history is an extrapolation, not a state), so such combinations are accepted (test_trbdf2_history.jl)
         cfg = TitanConfig(
             mesh = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
             hydro = HydroConfig(gravity = :none),
@@ -165,11 +166,11 @@ using Titan.Trbdf2
         st_n.x_chem .= 0.1
         st_g = copy(st_n)
         st_g.T[2] = 100.0  # BDF2 extrapolation T* = 100 + 0.207*(100-1000) < 0!
-        @test combine_bdf2_old(st_n, st_g, cfg) === nothing
+        @test combine_bdf2_old(st_n, st_g, cfg) !== nothing
 
         st_g2 = copy(st_n)
         st_g2.x_chem[I_HP, 2] = 0.001  # BDF2 extrapolation x* < 0!
-        @test combine_bdf2_old(st_n, st_g2, cfg) === nothing
+        @test combine_bdf2_old(st_n, st_g2, cfg) !== nothing
     end
 
     # ==========================================================================
