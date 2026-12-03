@@ -9,12 +9,10 @@ outer_bc = "free"
 outer_pressure = 0.0
 
 [hydro]
-ql0 = 0.0
-ql1 = 0.15
+av_zone = 2.0
 cq1 = 0.0
 cq2 = 1.0
 cqvis = 1.3333333333333333
-av_zone_width = true
 gravity = "newtonian"
 hydrostatic = false
 

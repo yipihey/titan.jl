@@ -145,8 +145,8 @@ TITAN artificial viscous stress of one zone (tensor form, popiii-proto `julia/Ti
 Fortran `viscous`), all inputs θ-stage values; per unit steradian rows in proto, here with physical `A`, `dV`:
 
     dudr = (up-uk)/(rp-rk) - (μ/4)(up/rp + uork)            (μ = 2 spherical, 0 planar; uork = u_k/r_k or its centre limit)
-    ql   = ql0 + ql1 (rk+rp)/2
-    div  = (Ap up - Ak uk)/dV ;  qv = div < 0 ? div : 0      (continuous: qv enters multiplied by itself)
+    ql   = av_zone (rp-rk)                                   (proto AVZONE = 2)
+    div  = (Ap up - Ak uk)/dV ;  qv = (div < 0 && dudr < 0) ? div : 0   (proto AVTENSION = 0; continuous because qf ∝ dudr)
     qm   = ql (cq1 cs - cq2 ql qv)
     qf   = -cqvis ρ qm dudr
 
@@ -158,9 +158,9 @@ quoted here.
 """
 @inline function av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph::Bool)
     dudr = sph ? (up - uk) / (rp - rk) - 0.5 * (up / rp + uork) : (up - uk) / (rp - rk)
-    ql   = h.ql0 + h.ql1 * 0.5 * (rk + rp)
+    ql   = h.av_zone * (rp - rk)
     div  = (Ap * up - Ak * uk) / dV
-    qv   = value(div) < 0.0 ? div : zero(div)
+    qv   = (value(div) < 0.0 && value(dudr) < 0.0) ? div : zero(div)
     qm   = ql * (h.cq1 * cs - h.cq2 * ql * qv)
     return -h.cqvis * d * qm * dudr, dudr
 end

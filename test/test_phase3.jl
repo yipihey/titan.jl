@@ -456,7 +456,7 @@ using Titan.Trbdf2
         edges = collect(DEFAULT_MG6_EDGES_EV)
         cfg_om = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true),
-            hydro = HydroConfig(gravity = :newtonian, cq2 = 1.0),
+            hydro = HydroConfig(gravity = :newtonian),
             radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges), t_cmb = 54.5),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
                                               kinetics = :primordial_coupled,
@@ -522,7 +522,7 @@ using Titan.Trbdf2
         edges = collect(DEFAULT_MG6_EDGES_EV)
         cfg_wh = TitanConfig(
             mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = false),
-            hydro = HydroConfig(gravity = :none, cq2 = 1.0),
+            hydro = HydroConfig(gravity = :none),
             radiation = RadiationConfig(enabled = true, ngroups = 6, edges_ev = copy(edges),
                                         t_cmb = 54.5, lya_pressure = false),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,

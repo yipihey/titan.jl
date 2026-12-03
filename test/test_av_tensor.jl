@@ -11,10 +11,10 @@ using Titan.EnergyLedger
 using Titan.NewtonKrylov
 
 const _γ_av = 5.0 / 3.0
-function _av_cfg(; cq1 = 0.3, cq2 = 1.0, ql0 = 0.01, ql1 = 0.15, cqvis = 4.0 / 3.0, on = true, geometry = :spherical)
+function _av_cfg(; cq1 = 0.3, cq2 = 1.0, av_zone = 2.0, cqvis = 4.0 / 3.0, on = true, geometry = :spherical)
     TitanConfig(
         mesh         = MeshConfig(geometry = geometry, mode = :lagrangian, regular_centre = geometry == :spherical),
-        hydro        = HydroConfig(gravity = :none, ql0 = ql0, ql1 = ql1, cq1 = on ? cq1 : 0.0,
+        hydro        = HydroConfig(gravity = :none, av_zone = av_zone, cq1 = on ? cq1 : 0.0,
                                    cq2 = on ? cq2 : 0.0, cqvis = cqvis),
         radiation    = RadiationConfig(enabled = false),
         microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = _γ_av, mu_ideal = K_BOLTZ / M_H, kinetics = :none,
@@ -69,15 +69,15 @@ end
             as = [Residuals.eval_eos(d[k], T[k], cfg_on)[3] for k in 1:nz]
             xmu = 2.0; xmu4 = 0.25xmu; rmu = r .^ 2
             dvol = [(r[k+1]^3 - r[k]^3) / 3 for k in 1:nz]
-            p = (ql0 = 0.01, ql1 = 0.15, cq1 = 0.3, cq2 = 1.0, cqvis = 1.0e3)
+            p = (av_zone = 2.0, cq1 = 0.3, cq2 = 1.0, cqvis = 1.0e3)
             f1(xk, xp, uk, up) = (up - uk) / (xp - xk) - xmu4 * (up / xp + uk / xk)
             qf = zeros(nz); dudr = zeros(nz); divs = zeros(nz)
             for k in 1:nz
                 uk_over_rk = k == 1 ? u[2] / r[2] : u[k] / r[k]           # proto REGULAR_CENTRE `uor`
                 dudr[k] = (u[k+1] - u[k]) / (r[k+1] - r[k]) - xmu4 * (u[k+1] / r[k+1] + uk_over_rk)
-                ql = p.ql0 + p.ql1 * 0.5 * (r[k] + r[k+1])
+                ql = p.av_zone * (r[k+1] - r[k])                          # proto AVZONE = 2 (TitanResidFast l.1588)
                 div = (rmu[k+1] * u[k+1] - rmu[k] * u[k]) / dvol[k]; divs[k] = div
-                qv = div < 0 ? div : 0.0
+                qv = (div < 0 && dudr[k] < 0) ? div : 0.0                 # proto AVTENSION = 0 (TitanResidFast l.1595)
                 qm = ql * (p.cq1 * as[k] - p.cq2 * ql * qv)
                 qf[k] = -p.cqvis * d[k] * qm * dudr[k]
             end
@@ -109,14 +109,17 @@ end
         end
     end
 
-    @testset "continuity of residual rows through div = 0 (du < 0) and J·v consistency on both sides" begin
+    # proto AVTENSION = 0: qv = div if (div < 0 && dudr < 0) else 0; qf ∝ dudr, so q is continuous at both switches.
+    for fam in (:div0, :dudr0)
+    @testset "continuity of residual rows through $(fam == :div0 ? "div = 0 (dudr < 0)" : "dudr = 0 (div < 0)") and J·v consistency on both sides" begin
         nz = 20; kz = 10; θ = 1.0; dt = 1e-3
         cfg = _av_cfg()
         bc = BoundarySpec(inner_kind = :wall, outer_kind = :free, p_outer = 0.5)
-        # u = c/r² around zone kz: A u = const ⇒ div(kz) = 0; scale u_{kz+1} by (1 + s): div ∝ s, du = u_{kz+1}(1+s) - u_kz < 0
+        # :div0   u = c/r² on nodes kz, kz+1 (A u = const ⇒ div(kz) = 0, dudr < 0); u_{kz+1} *= (1+s)
+        # :dudr0  u = -0.8 r on nodes kz, kz+1 (homologous ⇒ u/r equal ⇒ dudr(kz) = 0, div < 0); u_{kz+1} *= (1+s)
         function state_s(s)
             st = _av_state(cfg, nz, r -> 0.3 * sin(7r) * r)
-            for j in kz:(kz + 1); st.u[j] = 2.0 / st.r[j]^2; end          # only zone kz has div = 0 (du < 0): no other kink at s = 0
+            for j in kz:(kz + 1); st.u[j] = fam == :div0 ? 2.0 / st.r[j]^2 : -0.8 * st.r[j]; end
             st.u[kz + 1] *= (1 + s)
             st
         end
@@ -126,31 +129,36 @@ end
         end
         st0 = state_s(0.0)
         div0 = (4π * st0.r[kz+1]^2 * st0.u[kz+1] - 4π * st0.r[kz]^2 * st0.u[kz]) / zone_volume(st0.r[kz], st0.r[kz+1], true)
-        @test abs(div0) < 1e-9 && st0.u[kz+1] - st0.u[kz] < 0
+        dudr0 = (st0.u[kz+1] - st0.u[kz]) / (st0.r[kz+1] - st0.r[kz]) - 0.5 * (st0.u[kz+1] / st0.r[kz+1] + st0.u[kz] / st0.r[kz])
+        if fam == :div0
+            @test abs(div0) < 1e-9 && dudr0 < 0
+        else
+            @test abs(dudr0) < 1e-9 && div0 < 0
+        end
         ε = 1e-14
         Rm, _ = rows(-ε); Rp, _ = rows(+ε)
         jump = maximum(abs.(Rp .- Rm)) / maximum(abs.(Rp))
         slope_scale = maximum(abs.(rows(1e-3)[1] .- rows(-1e-3)[1])) / maximum(abs.(Rp))
-        @info "AV continuity" jump_over_scale=jump finite_diff_scale_1e3=slope_scale
+        @info "AV continuity $fam" jump_over_scale=jump finite_diff_scale_1e3=slope_scale
         @test jump < 1e-12
-        # row continuity along a fine scan: successive differences stay O(Δs)
         ss = range(-2e-3, 2e-3; length = 81)
         Rs = [rows(s)[1] for s in ss]
         maxstep = maximum(maximum(abs.(Rs[i+1] .- Rs[i])) for i in 1:length(ss)-1)
-        slope_abs = slope_scale * maximum(abs.(Rp)) / 2e-3                   # |dR/ds| scale from the ±1e-3 secant
+        slope_abs = slope_scale * maximum(abs.(Rp)) / 2e-3
         @test maxstep < 20 * slope_abs * (ss[2] - ss[1])                      # no O(1) jump: bounded by ~Lipschitz × Δs
         for s in (-3e-4, 3e-4)
             st = state_s(s); old = build_old_stage(state_s(0.0), cfg)
             chk = nkcheck(st, old, cfg, bc, dt, θ)
-            @info "AV nkcheck (AD vs FD J·v)" s max_rel_err=chk.max_rel_err
+            @info "AV nkcheck (AD vs FD J·v) $fam" s max_rel_err=chk.max_rel_err
             @test chk.max_rel_err < 1e-5
         end
+    end
     end
 
     @testset "energy ledger closes with viscous work (Eulerian-free Lagrangian planar+spherical, θ = 1 and 0.5)" begin
         nz = 16
         for geom in (:planar, :spherical), θ in (1.0, 0.5)
-            cfg = _av_cfg(geometry = geom, ql0 = geom == :planar ? 2.0 / nz : 0.0)
+            cfg = _av_cfg(geometry = geom)
             st = if geom == :spherical
                 _av_state(cfg, nz, r -> -0.9 * r * (1 + 0.2 * sin(9r)))
             else

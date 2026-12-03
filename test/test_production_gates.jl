@@ -147,7 +147,7 @@ function _state_star(; nz = 100, w_core = 3.0e4, M = 10.0 * M_SUN, R = 50.0 * R_
     mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true)
     cfg = _prod_cfg(; mesh)
     # T(rho) inversion uses the ZAMS-test EOS settings; the state is then re-hosted in the production config.
-    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
+    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian),
         radiation = cfg.radiation,
         microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0, kinetics = :lte,
             include_deuterium = false, include_h2_ali = false, include_nucnet = true, include_neutrinos = true),
@@ -261,6 +261,14 @@ function _jittered(st; amp = 1.0e-3, w = 1.0e3)
         end
     end
     s.w[2:s.nz] .= w
+    # AV (proto AVTENSION = 0) is C0 but has a kink at dudr = 0.  The flat infall core is (nearly) homologous, u/r = const, i.e.
+    # dudr = r̄ Δ(u/r)/Δr ~ 0 over a plateau of zones, and at the regular centre dudr_1 = -u_1/r_2 = 0 at u_1 = 0: the exact state
+    # sits ON the kink (AD takes one side, FD averages).  Move the state to the smooth side: a deterministic 1e-3 relative jitter
+    # of u (as for T, rho, E) and u_1 > 0.  nkcheck only evaluates the residual, so the wall condition is not needed.
+    for j in 2:s.nz
+        s.u[j] *= 1 + amp * sin(0.41j + 0.3)
+    end
+    s.u[1] = 0.1 * maximum(abs, s.u)
     return s
 end
 
@@ -411,6 +419,10 @@ end
             # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
             @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
             other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13]
+            #  (3) u row (eq 3) of zone 1: dudr_1 = -u_1/r_2 = 0 at u_1 = 0 and div_1 < 0 (kink of the AV, C0 not C1; see `_jittered`),
+            #      measured 1.4e-4 here; the jittered state (u_1 off the kink) passes the unmodified criterion below.
+            other = [eq for eq in other if eq != L.iu]
+            @test chk.per_eq_max[L.iu] < 1e-2          # regression guard on the kink row, NOT the gate
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
@@ -422,7 +434,14 @@ end
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok
             @test all(chkj.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
-            @test chkj.per_eq_max[5] < 5e-8 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows (measured 1.4e-8, 1.6e-10)
+            @test chkj.per_eq_max[5] < 5e-8                                       # T row, 3-point (measured 1.1e-8)
+            # w rows: the 3-point nkcheck error of these rows is round-off/truncation limited at 1.2e-9..1.5e-9 (it moves with
+            # O(1e-6) changes of the accepted-step state, independent of the AV; before the AV port 1.6e-10 by luck of the state).
+            # The 5-point Richardson stencil removes the truncation part: same bound, 1e-9.
+            c5j = _fd5_check(stj, cfg, bc, st.dt_next, 1.0)
+            wrows = [(j - 1) * L.neqn + L.iw for j in 1:stj.nz + 1]
+            @info "(i) jittered w rows, 5-point: max best=$(maximum(c5j.best[wrows]))"
+            @test maximum(c5j.best[wrows]) < 1e-9
         end
 
         # ---- (ii) hydrostatic convective protostar, TDC w > 0 -------------------------------------------

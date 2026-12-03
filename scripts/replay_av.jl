@@ -15,15 +15,16 @@ cfg = TitanConfig(mesh = cfg0.mesh, hydro = cfg0.hydro, radiation = cfg0.radiati
         newton_max_iter = 25, max_retries = 40, dterr_rtol = cfg0.solver.dterr_rtol, use_krylov = true, gmres_tol = 1e-3,
         gmres_max_iter = 40, nchunks = 1))
 validate_config(cfg)
-# Checkpoints written before the AV port carry `av_coeff`/`av_linear` in their stored TOML (no legacy aliases in the parser):
-# replay a COPY whose config attribute has those two lines replaced by the new keys (state arrays untouched).
+# Checkpoints written before the AV port carry `av_coeff`/`av_linear`/`av_zone_width` in their stored TOML (no legacy aliases in the parser):
+# replay a COPY whose config attribute has those lines replaced by the new keys (state arrays untouched).
 using HDF5
 ckpath = joinpath(mktempdir(), basename(ARGS[1])); cp(ARGS[1], ckpath)
 h5open(ckpath, "r+") do f
     t = read_attribute(f, "config_toml")
     if occursin("av_coeff", t)
-        t = replace(t, r"av_coeff = [^\n]*\n" => "ql0 = 0.0\nql1 = 0.15\ncq1 = 0.0\ncq2 = 1.0\ncqvis = 1.3333333333333333\n")
+        t = replace(t, r"av_coeff = [^\n]*\n" => "av_zone = 2.0\ncq1 = 0.0\ncq2 = 1.0\ncqvis = 1.3333333333333333\n")
         t = replace(t, r"av_linear = [^\n]*\n" => "")
+        t = replace(t, r"av_zone_width = [^\n]*\n" => "")
         delete_attribute(f, "config_toml"); write_attribute(f, "config_toml", t)
     end
 end

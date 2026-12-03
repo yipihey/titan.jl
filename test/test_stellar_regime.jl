@@ -286,7 +286,7 @@ equilibrium (recombination 2e10 s^-1 against ionization 1e6 s^-1) and the residu
 function _state_star_lte(; nz = 40, M = 10.0 * M_SUN, R = 50.0 * R_SUN, n_poly = 1.5, w0 = 1.0e2)
     mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true)
     cfg = _prod_cfg(; mesh)
-    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian, cq2 = 0.5),
+    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian),
         radiation = cfg.radiation,
         microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0, kinetics = :lte,
             include_deuterium = false, include_h2_ali = false, include_nucnet = true, include_neutrinos = true),

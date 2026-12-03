@@ -1,5 +1,5 @@
 # Shock-width / post-shock error metrics for the Sod (planar Lagrangian, 100 zones) and spherical Noh (50 zones) tests of
-# test_phase1.jl.  Usage:  julia --project=. scripts/av_shock_metrics.jl new|old
+# test_phase1.jl.  Usage:  julia --project=. scripts/av_shock_metrics.jl new|old [noh_nz=50]
 # "old" = pre-port von Neumann-Richtmyer AV (av_coeff = 2, av_linear = 0.15 Sod; av_coeff = 0.05 Noh), run from a checkout of 0bea314.
 using Titan, Titan.Constants, Titan.Residuals, Titan.MeshMotion, ForwardDiff
 const MODE = ARGS[1]
@@ -9,8 +9,7 @@ function hydro(kind, nz)
     if MODE == "old"
         return kind == :sod ? HydroConfig(gravity = :none; av_coeff = 2.0, av_linear = 0.15) : HydroConfig(gravity = :none; av_coeff = 0.05, av_linear = 0.0)
     else
-        return kind == :sod ? HydroConfig(gravity = :none, ql0 = 2.0 / nz, ql1 = 0.0) :
-               HydroConfig(; gravity = :none, (length(ARGS) >= 3 ? (cq2 = parse(Float64, ARGS[2]), ql1 = parse(Float64, ARGS[3])) : (cq2 = 0.02,))...)   # tests use cq2 = 0.02; optional override: cq2 ql1
+        return HydroConfig(gravity = :none)          # production AV: av_zone = 2, cq2 = 1 (proto AVZONE=2, AVTENSION=0)
     end
 end
 
@@ -46,7 +45,7 @@ function sod()
 end
 
 function noh()
-    nz = 50; γ = 5.0 / 3.0; R = 1e10; RIN = 0.01R; ρ0 = 1e-10; T0 = 10.0; u0 = -1e6; tend = 0.6R / abs(u0)
+    nz = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 50; γ = 5.0 / 3.0; R = 1e10; RIN = 0.01R; ρ0 = 1e-10; T0 = 10.0; u0 = -1e6; tend = 0.6R / abs(u0)
     cfg = TitanConfig(mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false), hydro = hydro(:noh, nz),
         radiation = RadiationConfig(enabled = false),
         microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0, kinetics = :none, include_deuterium = false,

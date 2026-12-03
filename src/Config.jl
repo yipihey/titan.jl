@@ -19,13 +19,11 @@ Base.@kwdef struct MeshConfig
 end
 
 Base.@kwdef struct HydroConfig
-    # TITAN tensor artificial viscosity (popiii-proto production ABN02 set; see Residuals.av_stress)
-    ql0::Float64           = 0.0           # viscous length l = ql0 + ql1 r̄ : constant part [cm]
-    ql1::Float64           = 0.15          # viscous length: part ∝ mean zone radius r̄
+    # TITAN tensor artificial viscosity (popiii-proto production mode AVZONE=2, AVTENSION=0; see Residuals.av_stress)
+    av_zone::Float64       = 2.0           # viscous length l = av_zone × zone width (r[k+1]-r[k]) (proto AVZONE = 2)
     cq1::Float64           = 0.0           # linear (sound-speed) coefficient
     cq2::Float64           = 1.0           # quadratic (compression) coefficient
     cqvis::Float64         = 4.0 / 3.0     # stress-tensor coefficient (TITAN start*.f: 4/3)
-    av_zone_width::Bool    = true          # zone-width AV length (Δr) vs local length
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
     hydrostatic::Bool      = false         # drop du/dt in momentum row
 end

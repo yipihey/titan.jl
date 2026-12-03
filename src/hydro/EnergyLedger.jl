@@ -144,8 +144,13 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
         dk = θ * st_new.rho[k]   + (1.0 - θ) * st_old.rho[k]
         Tk = θ * st_new.T[k]     + (1.0 - θ) * st_old.T[k]
         Yk = has_nuc ? [θ * st_new.Y_nuc[i, k] + (1.0 - θ) * st_old.Y_nuc[i, k] for i in 1:NNUC_NS] : nothing
-        xk = st_new.nspecies > 0 ? view(st_new.x_chem, :, k) : nothing
-        _, _, csk = eval_eos(dk, Tk, cfg; Y_nuc = Yk, x_chem = xk)
+        # sound speed at the θ-stage state with the SAME arguments as the residual's csθ (θ-weighted x, E_g, dr, N_col)
+        mixv(a, b) = θ .* a .+ (1.0 - θ) .* b
+        xk = st_new.nspecies > 0 ? mixv(st_new.x_chem[:, k], st_old.x_chem[:, k]) : nothing
+        Ek = ng > 0 ? mixv(st_new.E[:, k], st_old.E[:, k]) : nothing
+        nc(a, b) = a === nothing ? nothing : θ * a[k] + (1.0 - θ) * b[k]
+        _, _, csk = eval_eos(dk, Tk, cfg; Y_nuc = Yk, x_chem = xk, E_g = Ek, dr = rp - rk,
+                             N_col_H = nc(NcHn, NcHo), N_col_He1 = nc(NcHe1n, NcHe1o), N_col_He2 = nc(NcHe2n, NcHe2o))
         uork = sph ? ((cfg.mesh.regular_centre && k == 1) ? up / rp : uk / rk) : 0.0
         cfg.hydro.hydrostatic && return 0.0              # hydrostatic rows carry no AV stress (Residuals)
         return av_stress(cfg.hydro, rk, rp, uk, up, uork, dk, csk, face_area(rk, sph), face_area(rp, sph),

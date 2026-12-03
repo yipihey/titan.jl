@@ -355,7 +355,7 @@ end
         # Zero-group (radiation.enabled = false) coupled primordial hydro+kinetics passes nkcheck!
         cfg_ng0 = TitanConfig(
             mesh = MeshConfig(geometry = :planar, mode = :lagrangian),
-            hydro = HydroConfig(gravity = :none, ql0 = 2.0e14, ql1 = 0.0),
+            hydro = HydroConfig(gravity = :none),
             radiation = RadiationConfig(enabled = false, ngroups = 0),
             convection = ConvectionConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
