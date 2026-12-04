@@ -420,8 +420,36 @@ end
             # response Jacobian), so the AD-vs-5-point-FD error of the w rows is the FD floor of the residual itself
             # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
             @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
-            other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13]
+            other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13 && eq != L.iu]
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
+            # u rows of the EXACT state.  The flat infall core is homologous to round-off (u/r = const, dudr ~ 1e-26 with round-off
+            # sign, div < 0), and the AV (proto AVTENSION = 0) is C0 but not C1 at dudr = 0, so the residual has no classical
+            # derivative there and a FD gate on these rows cannot be exact.  Exact decomposition instead:
+            #  (a) with cq2 = 0 (everything else production) every u row passes the 1e-6 gate: all non-AV terms at the exact state;
+            h = cfg.hydro
+            cfg0 = TitanConfig(mesh = cfg.mesh, hydro = HydroConfig(; (n => getfield(h, n) for n in fieldnames(HydroConfig))..., cq2 = 0.0),
+                               radiation = cfg.radiation, microphysics = cfg.microphysics, convection = cfg.convection,
+                               solver = cfg.solver, output = cfg.output)
+            chk0, _ = _nkgate("i ABN02, cq2 = 0", st, cfg0, bc, st.dt_next, 1.0; fixed_dofs = [L.iu])
+            @test chk0.per_eq_max[L.iu] < 1e-6
+            #  (b) the AV contribution to the u rows is a continuous function: its VALUE vanishes (to round-off of the row scale)
+            #      where the kink sits, R_u(production AV) - R_u(cq2 = 0);
+            #  (c) the AV Jacobian itself is gated by the jittered state below and by test_av_tensor.
+            let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next
+                R1 = zeros(n); R0 = zeros(n)
+                residual!(R1, zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
+                residual!(R0, zeros(n), st, old, compute_scales(st, cfg0), cfg0, bc, L, dt, 1.0)
+                # kink zones: homologous to round-off, |dudr| <= 1e-10 |u/r| (regular-centre limit u_2/r_2 for zone 1)
+                dudr(k) = (st.u[k + 1] - st.u[k]) / (st.r[k + 1] - st.r[k]) -
+                          0.5 * (st.u[k + 1] / st.r[k + 1] + (k == 1 ? st.u[2] / st.r[2] : st.u[k] / st.r[k]))
+                kink(k) = abs(dudr(k)) <= 1e-10 * abs(st.u[k + 1] / st.r[k + 1]) && (st.u[k + 1] * st.r[k + 1]^2 < st.u[k] * st.r[k]^2)
+                krows = [(j - 1) * L.neqn + L.iu for j in 2:st.nz if kink(j - 1) && kink(j)]
+                scale = maximum(abs, R0[[(j - 1) * L.neqn + L.iu for j in 2:st.nz]])
+                dAV = maximum(abs.(R1[krows] .- R0[krows]))
+                @info "(i) AV value contribution to u rows on kink (homologous) zones: $(length(krows)) rows, max|R_u(AV) - R_u(cq2=0)| = $dAV, row scale max|R_u| = $scale, ratio = $(dAV / scale)"
+                @test length(krows) >= 10
+                @test dAV <= 1e-12 * scale
+            end
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
             # Same state moved off the corner and off the limiter switch (deterministic 1e-3 relative jitter of T, rho, E_g;
