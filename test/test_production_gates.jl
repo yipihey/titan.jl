@@ -435,14 +435,14 @@ end
             #  (b) the AV contribution to the u rows is a continuous function: its VALUE vanishes (to round-off of the row scale)
             #      where the kink sits, R_u(production AV) - R_u(cq2 = 0);
             #  (c) the AV Jacobian itself is gated by the jittered state below and by test_av_tensor.
+        # kink zones: homologous to round-off, |dudr| <= 1e-10 |u/r| (regular-centre limit u_2/r_2 for zone 1)
+        dudr(k) = (st.u[k + 1] - st.u[k]) / (st.r[k + 1] - st.r[k]) -
+                  0.5 * (st.u[k + 1] / st.r[k + 1] + (k == 1 ? st.u[2] / st.r[2] : st.u[k] / st.r[k]))
+        kink(k) = abs(dudr(k)) <= 1e-10 * abs(st.u[k + 1] / st.r[k + 1]) && (st.u[k + 1] * st.r[k + 1]^2 < st.u[k] * st.r[k]^2)
             let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next
                 R1 = zeros(n); R0 = zeros(n)
                 residual!(R1, zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
                 residual!(R0, zeros(n), st, old, compute_scales(st, cfg0), cfg0, bc, L, dt, 1.0)
-                # kink zones: homologous to round-off, |dudr| <= 1e-10 |u/r| (regular-centre limit u_2/r_2 for zone 1)
-                dudr(k) = (st.u[k + 1] - st.u[k]) / (st.r[k + 1] - st.r[k]) -
-                          0.5 * (st.u[k + 1] / st.r[k + 1] + (k == 1 ? st.u[2] / st.r[2] : st.u[k] / st.r[k]))
-                kink(k) = abs(dudr(k)) <= 1e-10 * abs(st.u[k + 1] / st.r[k + 1]) && (st.u[k + 1] * st.r[k + 1]^2 < st.u[k] * st.r[k]^2)
                 krows = [(j - 1) * L.neqn + L.iu for j in 2:st.nz if kink(j - 1) && kink(j)]
                 scale = maximum(abs, R0[[(j - 1) * L.neqn + L.iu for j in 2:st.nz]])
                 dAV = maximum(abs.(R1[krows] .- R0[krows]))
@@ -450,6 +450,11 @@ end
                 @test length(krows) >= 10
                 @test dAV <= 1e-12 * scale
             end
+            # u rows whose two adjacent zones are both OFF the kink: classical derivative, same 1e-6 gate with production AV
+            offrows = [(j - 1) * L.neqn + L.iu for j in 2:st.nz if !kink(j - 1) && !kink(j)]
+            worst = maximum(chk.row_err[offrows])
+            @info "(i) u rows off the kink (production AV, u_1 fixed): $(length(offrows)) rows, max nkcheck error = $worst at node $(1 + (offrows[argmax(chk.row_err[offrows])] - L.iu) ÷ L.neqn)"
+            @test worst < 1e-6
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
             # Same state moved off the corner and off the limiter switch (deterministic 1e-3 relative jitter of T, rho, E_g;
