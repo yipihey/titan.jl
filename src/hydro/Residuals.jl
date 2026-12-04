@@ -887,7 +887,8 @@ end
                                     lcache::Union{Nothing,LRespCache} = nothing,
                                     N_out_H::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
-                                    N_out_He2::Union{Nothing,Vector{T}} = nothing) where {T<:Real}
+                                    N_out_He2::Union{Nothing,Vector{T}} = nothing,
+                                    F_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
     nz = st.nz
     nb = nz + 1
     gam1_z = Vector{T}(undef, nz)
@@ -1004,6 +1005,7 @@ end
     B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z)
     F_tdc = Vector{T}(undef, nb)
     tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par)
+    F_out === nothing || copyto!(F_out, F_tdc)
     R_tdc[1]  = wn[1]
     R_tdc[nb] = wn[nb]
     @inbounds for j in 2:nz
@@ -1199,7 +1201,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                    dt::Float64, θ::Float64;
                    u_grid_prescribed::Union{Nothing,Vector{Float64}} = nothing,
                    freeze_nonlocal::Bool = false,
-                   eos_nuc_pre = nothing) where {T<:Real}
+                   eos_nuc_pre = nothing,
+                   tdc_F_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}   # tdc_F_out: receives the TDC operator F_tdc (nb), for the FB-row merit scale
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
@@ -1668,7 +1671,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
                          nuc_pre_θ = nuc_pre_θ, lcache = lcache,
-                         N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ)
+                         N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ,
+                         F_out = tdc_F_out)
     end
 
     # Precompute interface turbulent mixing conductance C_mix[j] = A_j * ρ_j * D_if[j] / Δr_c [g s⁻¹]
