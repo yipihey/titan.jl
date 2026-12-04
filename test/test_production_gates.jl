@@ -26,6 +26,7 @@ using Titan.Trbdf2
 using Titan.H2Levels
 
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
+include(joinpath(@__DIR__, "_nkcheck_av.jl"))
 
 const GATES_SCRATCH = get(ENV, "TITAN_GATES_SCRATCH", "/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/gates")
 const GATES_ONLY = get(ENV, "TITAN_GATES_ONLY", "")
@@ -438,34 +439,14 @@ end
             #      production AV, no guard.  Remaining u rows: AD J·v vs the FD J·v with the indicator FROZEN to its base-state value
             #      (test-only hook Residuals.AV_FREEZE, `frozen` kwarg of av_stress; Float64 evaluations only), same 1e-6 criterion.
             #  (c) the AV Jacobian itself is also gated by the jittered state below and by test_av_tensor.
-            let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next, nz = st.nz
-                try
-                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
-                    residual!(zeros(n), zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
-                    base_act = copy(Residuals.AV_ACTIVE_LOG[][1])
-                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
-                    nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
-                    ladder = Residuals.AV_ACTIVE_LOG[]
-                    invariant = [all(a[k] == base_act[k] for a in ladder) for k in 1:nz]
-                    Residuals.AV_ACTIVE_LOG[] = nothing
-                    urow(j) = (j - 1) * L.neqn + L.iu
-                    setA = [j for j in 2:nz if invariant[j - 1] && invariant[j]]
-                    setB = [j for j in 2:nz if !(invariant[j - 1] && invariant[j])]
-                    eA = [chk.row_err[urow(j)] for j in setA]
-                    Residuals.AV_FREEZE[] = base_act
-                    chkF = nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
-                    Residuals.AV_FREEZE[] = nothing
-                    eB = [chkF.row_err[urow(j)] for j in setB]
-                    bad = sort!([(j, e) for (j, e) in vcat(collect(zip(setA, eA)), collect(zip(setB, eB))) if e >= 1e-6])
-                    @info "(i) u rows, production AV, u_1 fixed: invariant set A = $(length(setA)) rows (worst $(maximum(eA, init = 0.0)) at node $(isempty(setA) ? 0 : setA[argmax(eA)])), " *
-                          "variant set B = $(length(setB)) rows, frozen-indicator J·v (worst $(maximum(eB, init = 0.0)) at node $(isempty(setB) ? 0 : setB[argmax(eB)])); " *
-                          "ladder evaluations = $(length(ladder)); nodes > 1e-6: $bad"
-                    @test !isempty(setA)
-                    @test all(e < 1e-6 for e in eA)
-                    @test all(e < 1e-6 for e in eB)
-                finally
-                    Residuals.AV_ACTIVE_LOG[] = nothing; Residuals.AV_FREEZE[] = nothing
-                end
+            let r = nkcheck_av_sets(st, cfg, bc, st.dt_next, 1.0; fixed_dofs = [L.iu]), setA = r.setA, setB = r.setB, eA = r.eA, eB = r.eB
+                bad = sort!([(j, e) for (j, e) in vcat(collect(zip(setA, eA)), collect(zip(setB, eB))) if e >= 1e-6])
+                @info "(i) u rows, production AV, u_1 fixed: invariant set A = $(length(setA)) rows (worst $(maximum(eA, init = 0.0)) at node $(isempty(setA) ? 0 : setA[argmax(eA)])), " *
+                      "variant set B = $(length(setB)) rows, frozen-indicator J·v (worst $(maximum(eB, init = 0.0)) at node $(isempty(setB) ? 0 : setB[argmax(eB)])); " *
+                      "ladder evaluations = $(r.nladder); nodes > 1e-6: $bad"
+                @test !isempty(setA)
+                @test all(e < 1e-6 for e in eA)
+                @test all(e < 1e-6 for e in eB)
             end
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 

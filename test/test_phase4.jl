@@ -13,6 +13,7 @@ using Titan.Trbdf2
 using Titan.PrimordialNet
 
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
+include(joinpath(@__DIR__, "_nkcheck_av.jl"))
 
 @testset "Phase 4: End-to-End ABN02 Validation & Production Readiness" begin
 
@@ -69,8 +70,15 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
         old_full = build_old_stage(prob_full.st, prob_full.cfg)
 
         # Gate 1: nkcheck < 1e-6 on ALL 24 equations with ExternalHalo DM gravity & TDC at ρ < 1e-20!
-        chk_full = nkcheck(prob_full.st, old_full, prob_full.cfg, prob_full.bc, 1.0e7, 1.0)
-        @test chk_full.max_rel_err < 1e-6
+        # The u rows at the exact homologous collapse state sit on the C0 kink of the tensor AV (dudr ~ 0 with round-off sign):
+        # exact treatment shared with test_production_gates D1(i) (invariant-set plain FD / frozen-indicator J.v), same 1e-6 on every row.
+        r_full = nkcheck_av_sets(prob_full.st, prob_full.cfg, prob_full.bc, 1.0e7, 1.0)
+        chk_full = r_full.chk
+        @info "phase4 gate 1: u rows set A = $(length(r_full.setA)) (worst $(maximum(r_full.eA, init = 0.0))), set B = $(length(r_full.setB)) (worst $(maximum(r_full.eB, init = 0.0))), edge u rows $(r_full.edge), worst non-u $(r_full.worst_nonu)"
+        @test r_full.worst_nonu < 1e-6
+        @test all(e < 1e-6 for e in r_full.eA)
+        @test all(e < 1e-6 for e in r_full.eB)
+        @test all(e < 1e-6 for e in r_full.edge)
 
         # Gate 2: Exact ETOTMON (including static DM halo potential energy!) on ABN02 6-group step
         prob_c = build_abn02_state(; nz = 20, include_dm = true,

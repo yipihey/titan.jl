@@ -1,3 +1,4 @@
+# NOTE: this script targets the PRE-port tree (0bea314, old av_coeff/av_linear keys) for the "old" mode; it does not run on the tensor-AV config keys.
 # Shock-width / post-shock error metrics for the Sod (planar Lagrangian, 100 zones) and spherical Noh (50 zones) tests of
 # test_phase1.jl.  Usage:  julia --project=. scripts/av_shock_metrics.jl new|old [noh_nz=50]
 # "old" = pre-port von Neumann-Richtmyer AV (av_coeff = 2, av_linear = 0.15 Sod; av_coeff = 0.05 Noh), run from a checkout of 0bea314.
