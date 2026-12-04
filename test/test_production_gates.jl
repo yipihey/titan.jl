@@ -238,9 +238,9 @@ function _eqname(L::EqLayout, eq::Int)
 end
 
 """Run nkcheck and print the per-equation rows that exceed 1e-6 (row, name, error)."""
-function _nkgate(label, st, cfg, bc, dt, θ; fixed_dofs = Int[])
+function _nkgate(label, st, cfg, bc, dt, θ; fixed_dofs = Int[], eps_list = (1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9))
     L = EqLayout(cfg)
-    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ; fixed_dofs)
+    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ; fixed_dofs, eps_list)
     bad = [(eq, _eqname(L, eq), chk.per_eq_max[eq]) for eq in 1:L.neqn if chk.per_eq_max[eq] >= 1e-6]
     @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(L.iw > 0 ? chk.per_eq_max[L.iw] : NaN)  ($(round(t; digits = 1)) s)"
     return chk, bad
@@ -476,7 +476,13 @@ end
             st, cfg, bc = _state_star(nz = 100)
             L = EqLayout(cfg)
             @test minimum(st.w[2:st.nz]) > 0.0
-            chk, bad = _nkgate("ii star", st, cfg, bc, 1.0e2, 1.0)
+            # The ladder gets an extra 1e-2 rung (case (ii) only).  Measured error vs eps of row x_chem[2] (H2), node 87:
+            #   eps   1e-1    1e-2    1e-3    1e-4    1e-5    1e-6
+            #   err   5.3e-4  5.1e-6  5.8e-7  1.3e-5  8.6e-5  1.9e-3
+            # (prop. eps^2 above the minimum = FD truncation, prop. 1/eps below = residual round-off; no floor).  The minimum lies
+            # between 1e-3 and 1e-4, so the default ladder (starting at 1e-3) had no two-consecutive-decade window below
+            # plateau_tol = 1e-5 (two_dec_err 1.32e-5); the window (1e-2, 1e-3) holds it.  plateau_tol and the 1e-6 gate are unchanged.
+            chk, bad = _nkgate("ii star", st, cfg, bc, 1.0e2, 1.0; eps_list = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9))
             @test chk.ad_repeat_err == 0.0
             # The response Jacobian J_resp of the zone EOS + model atom is differentiated once more (TDC thermodynamics
             # th = lresp(d_lr, omega)) EXACTLY: the nested-ForwardDiff Hessian of J_resp (LinearResponse.lresp_eval_lifted; the
