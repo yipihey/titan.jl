@@ -455,8 +455,14 @@ using Titan.Trbdf2
             sn1.m[k + 1] = sn1.m[k] + sn1.rho[k] * (4.0 * π / 3.0) * (sn1.r[k + 1]^3 - sn1.r[k]^3)
         end
         p_out_n, _, _ = eval_eos(sn1.rho[nz], sn1.T[nz], cfg_n; Y_nuc = view(sn1.Y_nuc, :, nz))
+        # Radiation outer boundary: CMB-type bath at the outer zone's initial temperature.
+        # A vacuum boundary on an optically thick (tau ~ 5e12) 2e9 K zone is a 2e9 K blackbody
+        # surface with radiative acceleration ~1e16 g, a transient this test was never meant to
+        # exercise (it passed before only via a backward-Euler retry converging at the iteration
+        # cap). See v2prod/vef2/5b_diag2.md and v2prod/vef2/bc5b/. The same bc_n is used for the
+        # straight and the restarted run below.
         bc_n = BoundarySpec(inner_kind = :wall, outer_kind = :constant_p, p_outer = p_out_n,
-                            rad_inner = :reflect, rad_outer = :vacuum)
+                            rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = sn1.T[nz])
         Ln = EqLayout(cfg_n)
         nkn1 = NKWorkspace(Ln.neqn, nz + 1; max_gmres = 30)
         Y_init = copy(sn1.Y_nuc)
