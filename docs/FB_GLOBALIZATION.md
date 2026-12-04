@@ -13,7 +13,7 @@ and in δ coordinates, merit-norm linear residual of the GMRES step, top rows of
 Merit actually used: `M(x) = ‖W D⁻¹ R(x)‖₂`, `D_r = max_c |J_b[r,c]|` and trace weights `W` frozen per
 linearization; Armijo `M(α) ≤ (1 − 1e-4 α) M0`, α = 1, 1/2, …, 12 trials (α_min = 2.44e-4).
 
-### Case A (test_section4_5_gates test 3, cold start, dt = 100 s, av_coeff = 0)  — log `A_diag_av0.log`
+### Case A (test_section4_5_gates test 3, cold start, dt = 100 s, cq2 = 0)  — log `A_diag_av0.log`
 | check | result |
 |---|---|
 | descent | AD slope dlnM/dα = −1.0000 at every iteration; FD slope on the line-search path −1.0000 for α ≤ 1e-3 |
@@ -54,7 +54,7 @@ Globalization failure; the complementarity problem has one solution here (`A2_av
 * restricted problem (row 17 replaced by w17 = 0, solved from the stalled iterate, 4 its, trueres 1e-14): F17 = −5055 cm/s
   < 0, i.e. the w17 = 0 branch is infeasible (φ17 = −1.0e4);
 * the stalled iterate is not stationary for Ψ = ½M²: J is nonsingular and the slope along d is −M0² (exact);
-* eps = 1e-10 → exact-FB reference: w17 = 5024.2 cm/s, F17 = −4e-8; av_coeff = 0 and 0.5 land on the same active set
+* eps = 1e-10 → exact-FB reference: w17 = 5024.2 cm/s, F17 = −4e-8; cq2 = 0 and 0.5 land on the same active set
   (nodes 2–17) — the av = 0.5 run passes only because a large step happened to be accepted at it 9–10.
 
 ## 3. Fix (patch `fbglob.patch`)
@@ -117,7 +117,7 @@ satisfies the same test of the same equations.  Measured:
 | ABN02 IC + 2 steps (D1(i) config, 100 zones) | 10 + 9 = 19 Newton its, all α = 1, identical to v2-prod; final state (T, ρ, r, w, E_g, x_chem) bit-identical |
 
 ## 5. Tests on the prototype (`final/` = 3ec8b7f + fbglob.patch; node 12, 2 threads)
-* `test/test_section4_5_gates.jl`: **156/156 pass** (11 m 57 s), including the new av_coeff = 0 cold-start check
+* `test/test_section4_5_gates.jl`: **156/156 pass** (11 m 57 s), including the new cq2 = 0 cold-start check
   (9 its, trueres 1.3e-14, w17 = 5024.2) and `rc0.niters <= 12` (measured 9). Log `test_sec45_final.log`.
 * `test/test_production_gates.jl` (D1–D4): **171/171 pass** (22 m 39 s); D3 niters 5/5/5. Log `test_prod_final.log`.
 * No failures.  Case B was run on `treeavSC` = 730c9e4 + the same logic with a trace hook (`B_SC.log`); the clean patch

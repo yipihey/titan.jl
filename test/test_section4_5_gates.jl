@@ -282,13 +282,13 @@ using Titan.Trbdf2
         @test maximum(abs.(stc.w .- w_s)) < 1e-6
         @test rc0.niters <= 12                           # measured 9 (15 before the FB-row merit scale)
 
-        # Same cold start with av_coeff = 0.  The iterates differ (AV acts once u != 0), the problem has the same structure:
+        # Same cold start with cq2 = 0.  The iterates differ (AV acts once u != 0), the problem has the same structure:
         # before the FB-row merit scale + Cauchy step this stalled in the line search (trueres 6.7e-4, node 17 held at
         # w = 0 with F = +1.8 cm/s while the solution has w_17 = 5.0e3 cm/s; DESIGN fbglob).  Reference: eps = 1e-10 -> exact.
-        cfgn = TitanConfig(mesh = cfg00.mesh, hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.0),
+        cfgn = TitanConfig(mesh = cfg00.mesh, hydro = HydroConfig(gravity = :newtonian, cq2 = 0.0),
                            radiation = cfg00.radiation, microphysics = cfg00.microphysics,
                            convection = cfg00.convection, solver = cfg00.solver)
-        cfgne = TitanConfig(mesh = cfg00.mesh, hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.0),
+        cfgne = TitanConfig(mesh = cfg00.mesh, hydro = HydroConfig(gravity = :newtonian, cq2 = 0.0),
                             radiation = cfg00.radiation, microphysics = cfg00.microphysics,
                             convection = ConvectionConfig(enabled = true, alpha_mlt = 1.5, alpha_t = 0.01, fb_eps = 1e-10),
                             solver = cfg00.solver)
@@ -298,7 +298,7 @@ using Titan.Trbdf2
         @test newton_solve!(stne, oldn, nk, cfgne, bc, L, 100.0, 1.0).converged
         @test newton_solve!(stne, oldn, nk, cfgn, bc, L, 100.0, 1.0).converged
         rn = newton_solve!(stn, oldn, nk, cfgn, bc, L, 100.0, 1.0)
-        @info "exact-FB cold start, av_coeff = 0: niters=$(rn.niters) trueres=$(rn.trueres) w17=$(stn.w[17])"
+        @info "exact-FB cold start, cq2 = 0: niters=$(rn.niters) trueres=$(rn.trueres) w17=$(stn.w[17])"
         @test rn.converged && rn.niters <= 12            # measured 9
         @test count(>(1.0), stn.w) >= 10
         @test maximum(abs.(stn.T ./ stne.T .- 1.0)) < 1e-10
