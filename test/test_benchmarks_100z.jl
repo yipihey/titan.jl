@@ -181,7 +181,7 @@ end
     # 2. 100-Zone Spherical Noh High-Mach Shock (r_s = |u0| t / 3, ρ = 64 ρ0)
     # ==========================================================================
     @testset "8.2 100-Zone Spherical Noh High-Mach Shock" begin
-        nz = 100
+      function _noh_run(nz)
         γ = 5.0 / 3.0
         R = 1e10; RIN = 0.01 * R; ρ0 = 1e-10; T0 = 10.0; u0 = -1e6
         tend = 0.6 * R / abs(u0)
@@ -213,17 +213,22 @@ end
         rc = 0.5 .* (st.r[1:end-1] .+ st.r[2:end])
         ish = findlast(>(32.0 * ρ0), st.rho)
         @test ish !== nothing
-        @test 0.95 <= rc[ish] / rs_exact <= 1.05
         T_rh = (γ - 1.0) * M_H * 0.5 * u0^2 / K_BOLTZ
         sel = findall(x -> 0.30 * rs_exact < x < 0.85 * rs_exact, rc)
         @test !isempty(sel)
         dV_sel = [zone_volume(st.r[k], st.r[k + 1], true) for k in sel]
         mean_T = sum(st.T[sel] .* dV_sel) / (sum(dV_sel) * T_rh)
         mean_d = sum(st.rho[sel] .* dV_sel) / (sum(dV_sel) * 64.0 * ρ0)
-        # Production AV (av_zone = 2, cq2 = 1): measured at n = 100 median ρ/64ρ0 = 0.974, T/T_RH = 1.133, r_s/r_exact = 1.015
-        # (proto, n = 200 TR-BDF2: r_s 0.994, ρ 0.995, T 1.06). T carries the known AV wall-heating excess, converging with n.
-        @test 1.00 <= mean_T <= 1.20
-        @test 0.92 <= mean_d <= 1.05
+        return rc[ish] / rs_exact, mean_d, mean_T
+      end
+      r100, d100, T100 = _noh_run(100)
+      r200, d200, T200 = _noh_run(200)
+      @info "8.2 Noh (production AV)" r100 d100 T100 r200 d200 T200 order_T = log2((T100 - 1) / (T200 - 1))
+      @test 0.95 <= r100 <= 1.05
+      # Production AV (av_zone = 2, cq2 = 1) at n = 100: ρ/64ρ0 ≈ 0.97 (proto n = 200: 0.995).  T/T_RH carries the AV wall-heating
+      # excess, which is a discretization error, so it is gated by CONVERGENCE (error at n = 200 below that at n = 100), not by a band.
+      @test 0.92 <= d100 <= 1.05
+      @test abs(T200 - 1) < abs(T100 - 1)
     end
 
     # ==========================================================================
@@ -490,6 +495,7 @@ end
         t15_gr,   umin_gr,   fac_gr   = _run_sms_100z(:tov_1pn)
         @info "8.5b SMS GR vs Newtonian: t(ρc/ρc0=1.5) [s]" t_newt = t15_newt t_gr = t15_gr rel_lead = (t15_newt - t15_gr) / t15_newt umin_newt umin_gr fac_newt fac_gr
         @test isfinite(t15_newt) && isfinite(t15_gr)
+        @test fac_gr > 1.05 * fac_newt      # original assertion (measured 1.059 phase2 t7, 1.051 in 8.5b); the timing check below is additional
         @test t15_gr < t15_newt
         @test umin_gr < umin_newt - 1.0e6
     end

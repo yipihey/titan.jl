@@ -235,9 +235,9 @@ function _eqname(L::EqLayout, eq::Int)
 end
 
 """Run nkcheck and print the per-equation rows that exceed 1e-6 (row, name, error)."""
-function _nkgate(label, st, cfg, bc, dt, θ)
+function _nkgate(label, st, cfg, bc, dt, θ; fixed_dofs = Int[])
     L = EqLayout(cfg)
-    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ)
+    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ; fixed_dofs)
     bad = [(eq, _eqname(L, eq), chk.per_eq_max[eq]) for eq in 1:L.neqn if chk.per_eq_max[eq] >= 1e-6]
     @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(L.iw > 0 ? chk.per_eq_max[L.iw] : NaN)  ($(round(t; digits = 1)) s)"
     return chk, bad
@@ -389,7 +389,9 @@ end
             st, cfg, bc = _state_abn02(nz = 100, nsteps = 2)
             L = EqLayout(cfg)
             @test L.neqn == 43 && st.nz == 100
-            chk, bad = _nkgate("i ABN02", st, cfg, bc, st.dt_next, 1.0)
+            # u_1 is Dirichlet at the regular centre (and the only kink of the AV there: dudr_1 = -u_1/r_2 = 0 at u_1 = 0): the probe
+            # direction does not perturb it, so dudr_1 stays 0 on both sides of the FD stencil.
+            chk, bad = _nkgate("i ABN02", st, cfg, bc, st.dt_next, 1.0; fixed_dofs = [EqLayout(cfg).iu])
             @test chk.ad_repeat_err == 0.0
 
             # The exact state is NOT a point where the discrete residual is differentiable, in two places, and FD cannot
@@ -419,10 +421,6 @@ end
             # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
             @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
             other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13]
-            #  (3) u row (eq 3) of zone 1: dudr_1 = -u_1/r_2 = 0 at u_1 = 0 and div_1 < 0 (kink of the AV, C0 not C1; see `_jittered`),
-            #      measured 1.4e-4 here; the jittered state (u_1 off the kink) passes the unmodified criterion below.
-            other = [eq for eq in other if eq != L.iu]
-            @test chk.per_eq_max[L.iu] < 1e-2          # regression guard on the kink row, NOT the gate
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 

@@ -71,7 +71,14 @@ function load_checkpoint(path::AbstractString)
         ver = read_attribute(f, "format_version")
         ver == CHECKPOINT_FORMAT_VERSION ||
             error("Unsupported checkpoint format `$ver` (expected `$CHECKPOINT_FORMAT_VERSION`)")
-        cfg = config_from_toml(read_attribute(f, "config_toml"))
+        cfg = try
+            config_from_toml(read_attribute(f, "config_toml"))
+        catch e
+            e isa ErrorException && occursin(r"Unknown config key `av_(coeff|linear|zone_width)`", e.msg) &&
+                error("Checkpoint `$path` was written before the tensor-AV port (old `av_coeff`/`av_linear`/`av_zone_width` keys); " *
+                      "migrate it with `julia --project=. scripts/migrate_checkpoint_av.jl <in.h5> <out.h5>` (writes a new file).")
+            rethrow()
+        end
 
         g_meta = f["meta"]
         nz       = Int(read_attribute(g_meta, "nz"))

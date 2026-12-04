@@ -501,6 +501,7 @@ end
         @info "SMS GR vs Newtonian: t(ρc/ρc0=1.5) [s]" t_newt = t15_newt t_gr = t15_gr rel_lead = (t15_newt - t15_gr) / t15_newt umin_newt umin_gr fac_newt fac_gr
         @test isfinite(t15_newt) && isfinite(t15_gr)
         # TOV/1PN GR drives faster gravitational contraction than the Newtonian baseline
+        @test fac_gr > 1.05 * fac_newt      # original assertion (measured 1.059 phase2 t7, 1.051 in 8.5b); the timing check below is additional
         @test t15_gr < t15_newt
         @test umin_gr < umin_newt - 1.0e6
     end

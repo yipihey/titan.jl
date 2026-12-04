@@ -121,6 +121,10 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.solver.dt_min > 0 && cfg.solver.dt_max >= cfg.solver.dt_min || error("Invalid solver dt bounds")
     cfg.solver.nchunks >= 1 || error("solver.nchunks must be ≥ 1")
+    # viscous heating cqvis ρ qm dudr² ≥ 0 needs qm ≥ 0, i.e. all four AV coefficients ≥ 0 (Residuals.av_stress)
+    for (nm, v) in (("av_zone", cfg.hydro.av_zone), ("cq1", cfg.hydro.cq1), ("cq2", cfg.hydro.cq2), ("cqvis", cfg.hydro.cqvis))
+        (isfinite(v) && v >= 0) || throw(ArgumentError("Invalid hydro.$nm = $v: the artificial-viscosity coefficients must be finite and ≥ 0 (viscous heating ≥ 0)"))
+    end
     return cfg
 end
 

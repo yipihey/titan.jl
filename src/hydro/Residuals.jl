@@ -141,8 +141,8 @@ end
 """
     av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph) -> (qf, dudr)
 
-TITAN artificial viscous stress of one zone (tensor form, popiii-proto `julia/TitanResid.jl` lines 202-213 =
-Fortran `viscous`), all inputs θ-stage values; per unit steradian rows in proto, here with physical `A`, `dV`:
+TITAN artificial viscous stress of one zone (tensor form, popiii-proto `julia/TitanResidFast.jl` lines 1585-1598, production
+mode AVZONE = 2, AVTENSION = 0; the Fortran `viscous` form of `TitanResid.jl` 202-213 with these two options), all inputs θ-stage values; per unit steradian rows in proto, here with physical `A`, `dV`:
 
     dudr = (up-uk)/(rp-rk) - (μ/4)(up/rp + uork)            (μ = 2 spherical, 0 planar; uork = u_k/r_k or its centre limit)
     ql   = av_zone (rp-rk)                                   (proto AVZONE = 2)

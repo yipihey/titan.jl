@@ -15,19 +15,9 @@ cfg = TitanConfig(mesh = cfg0.mesh, hydro = cfg0.hydro, radiation = cfg0.radiati
         newton_max_iter = 25, max_retries = 40, dterr_rtol = cfg0.solver.dterr_rtol, use_krylov = true, gmres_tol = 1e-3,
         gmres_max_iter = 40, nchunks = 1))
 validate_config(cfg)
-# Checkpoints written before the AV port carry `av_coeff`/`av_linear`/`av_zone_width` in their stored TOML (no legacy aliases in the parser):
-# replay a COPY whose config attribute has those lines replaced by the new keys (state arrays untouched).
-using HDF5
-ckpath = joinpath(mktempdir(), basename(ARGS[1])); cp(ARGS[1], ckpath)
-h5open(ckpath, "r+") do f
-    t = read_attribute(f, "config_toml")
-    if occursin("av_coeff", t)
-        t = replace(t, r"av_coeff = [^\n]*\n" => "av_zone = 2.0\ncq1 = 0.0\ncq2 = 1.0\ncqvis = 1.3333333333333333\n")
-        t = replace(t, r"av_linear = [^\n]*\n" => "")
-        t = replace(t, r"av_zone_width = [^\n]*\n" => "")
-        delete_attribute(f, "config_toml"); write_attribute(f, "config_toml", t)
-    end
-end
+# Checkpoints written before the AV port are migrated into a NEW file first (scripts/migrate_checkpoint_av.jl).
+include(joinpath(@__DIR__, "migrate_checkpoint_av.jl"))
+ckpath = migrate_checkpoint_av(ARGS[1], joinpath(mktempdir(), basename(ARGS[1])))
 st, _ = load_checkpoint(ckpath)
 @printf("LOADED step=%d t=%.9e dt_next=%.3e  hydro=%s\n", st.step, st.time, st.dt_next, cfg.hydro)
 L = EqLayout(cfg); nk = NKWorkspace(L.neqn, st.nz + 1; max_gmres = cfg.solver.gmres_max_iter)

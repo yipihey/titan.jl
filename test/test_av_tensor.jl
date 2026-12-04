@@ -9,6 +9,9 @@ using Titan.Residuals
 using Titan.MeshMotion
 using Titan.EnergyLedger
 using Titan.NewtonKrylov
+using Titan.IO
+using HDF5
+include(joinpath(@__DIR__, "..", "scripts", "migrate_checkpoint_av.jl"))
 
 const _γ_av = 5.0 / 3.0
 function _av_cfg(; cq1 = 0.3, cq2 = 1.0, av_zone = 2.0, cqvis = 4.0 / 3.0, on = true, geometry = :spherical)
@@ -177,6 +180,30 @@ end
             rep = check_step_energy(st, st_new, cfg, bc, 1e-3, θ)
             @info "AV ledger" geom θ rel_imbalance = rep.rel_imbalance
             @test rep.rel_imbalance < 1e-10
+        end
+    end
+
+    @testset "config validation and old-checkpoint migration" begin
+        for (k, v) in ((:av_zone, -1.0), (:cq1, -0.1), (:cq2, -1.0), (:cqvis, NaN))
+            @test_throws ArgumentError validate_config(TitanConfig(hydro = HydroConfig(; gravity = :none, k => v)))
+        end
+        cfg = _av_cfg(); st = _av_state(cfg, 8, r -> 0.1 * r)
+        mktempdir() do dir
+            new = joinpath(dir, "new.h5"); old = joinpath(dir, "old.h5"); mig = joinpath(dir, "mig.h5")
+            save_checkpoint(new, st, cfg)
+            cp(new, old)
+            h5open(old, "r+") do f
+                t = read_attribute(f, "config_toml")
+                t = replace(t, r"(av_zone|cq1|cq2|cqvis) = [^\n]*\n" => "")      # an old file has none of the new keys
+                t = replace(t, "[hydro]\n" => "[hydro]\nav_coeff = 2.0\nav_linear = 0.15\nav_zone_width = true\n")
+                delete_attribute(f, "config_toml"); write_attribute(f, "config_toml", t)
+            end
+            err = try load_checkpoint(old); nothing catch e; sprint(showerror, e) end
+            @test err !== nothing && occursin("migrate_checkpoint_av.jl", err)
+            @test_throws ErrorException migrate_checkpoint_av(old, old)       # never in place
+            migrate_checkpoint_av(old, mig)
+            st2, cfg2 = load_checkpoint(mig)
+            @test cfg2.hydro.av_zone == 2.0 && cfg2.hydro.cq2 == 1.0 && st2.nz == st.nz
         end
     end
 end
