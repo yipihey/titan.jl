@@ -24,6 +24,11 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
             st, cfg, bc = prob.st, prob.cfg, prob.bc
             old = build_old_stage(st, cfg)       # old stage = the IC
             st.w[2:nz] .= 1.0e3
+            # AV (proto AVTENSION = 0) has a C0 kink at dudr = 0: the flat infall core is nearly homologous (dudr ~ 0) and at the
+            # regular centre dudr_1 = -u_1/r_2 = 0 at u_1 = 0.  nkcheck only evaluates the residual: put the state on the smooth
+            # side (deterministic 1e-3 relative jitter of u, u_1 > 0).
+            for j in 2:nz; st.u[j] *= 1 + 1e-3 * sin(0.41j + 0.3); end
+            st.u[1] = 0.1 * maximum(abs, st.u)
             if hot
                 for k in 1:(nz ÷ 2); st.T[k] *= 3.0; end
             end

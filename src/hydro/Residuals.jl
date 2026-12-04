@@ -138,6 +138,41 @@ end
 
 # --- Unified EOS & Opacity dispatch ---------------------------------------------------------------
 
+"""
+    av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph) -> (qf, dudr)
+
+TITAN artificial viscous stress of one zone (tensor form, popiii-proto `julia/TitanResidFast.jl` lines 1585-1598, production
+mode AVZONE = 2, AVTENSION = 0; the Fortran `viscous` form of `TitanResid.jl` 202-213 with these two options), all inputs θ-stage values; per unit steradian rows in proto, here with physical `A`, `dV`:
+
+    dudr = (up-uk)/(rp-rk) - (μ/4)(up/rp + uork)            (μ = 2 spherical, 0 planar; uork = u_k/r_k or its centre limit)
+    ql   = av_zone (rp-rk)                                   (proto AVZONE = 2)
+    div  = (Ap up - Ak uk)/dV ;  qv = (div < 0 && dudr < 0) ? div : 0   (proto AVTENSION = 0; continuous because qf ∝ dudr)
+    qm   = ql (cq1 cs - cq2 ql qv)
+    qf   = -cqvis ρ qm dudr
+
+Viscous heating = -qf·dudr·(volume factor) = cqvis ρ qm dudr² (…) ≥ 0 by construction: qm ≥ 0 since cq1, cq2, cqvis, cs ≥ 0 and qv ≤ 0.
+The energy-row term is qf·(vhi - vlo) with vhi - vlo = 4π r̄² Δr dudr (spherical, exact identity), the compatible form.
+Tensor form (Tscharnuter–Winkler) as implemented in TITAN, Gehmeyr & Mihalas 1994, Physica D 77, 320
+(1994PhyD...77..320G). The popiii-proto source names the form "Tscharnuter–Winkler" without a year or journal, so none is
+quoted here.
+"""
+@inline function av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph::Bool; frozen::Union{Nothing,Bool} = nothing)
+    dudr = sph ? (up - uk) / (rp - rk) - 0.5 * (up / rp + uork) : (up - uk) / (rp - rk)
+    ql   = h.av_zone * (rp - rk)
+    div  = (Ap * up - Ak * uk) / dV
+    active = frozen === nothing ? (value(div) < 0.0 && value(dudr) < 0.0) : frozen
+    qv   = active ? div : zero(div)
+    qm   = ql * (h.cq1 * cs - h.cq2 * ql * qv)
+    return -h.cqvis * d * qm * dudr, dudr, active
+end
+
+# TEST-ONLY hooks (no production setter; only test_production_gates sets them).  Honoured for Float64 residual evaluations only
+# (the FD ladder of nkcheck), never for the Dual/AD pass:
+#   AV_ACTIVE_LOG[]  :: Vector{Vector{Bool}} -> every Float64 residual! appends its per-zone AV active-set indicator (div<0 && dudr<0);
+#   AV_FREEZE[]      :: Vector{Bool}          -> the Float64 residual! uses this indicator instead of evaluating it (`frozen` kwarg).
+const AV_ACTIVE_LOG = Ref{Union{Nothing,Vector{Vector{Bool}}}}(nothing)
+const AV_FREEZE     = Ref{Union{Nothing,Vector{Bool}}}(nothing)
+
 """Ideal-gas EOS `(p, e_int, cs)` [dyn cm⁻², erg g⁻¹, cm s⁻¹]."""
 @inline function ideal_eos(rho, Tgas, cfg::TitanConfig)
     γ = cfg.microphysics.gamma_ideal
@@ -1443,19 +1478,35 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
-    # --- 3. Artificial viscosity (von Neumann-Richtmyer, AV_TENSION=false, Second-Law exact) ---
-    q_av = Vector{T}(undef, nz)
-    cq = cfg.hydro.av_coeff
-    cl = cfg.hydro.av_linear
+    # --- 3. Artificial viscosity: TITAN tensor stress qf, momentum force and compatible viscous heating ---
+    # Port of TITAN `viscous` as in popiii-proto (julia/TitanResid.jl; heating in the compatible ECOMPAT form of
+    # TitanResidFast.jl); see `av_stress`. qf[k] = stress of zone k; r3z[k] = r̄_k^{3μ/2} (μ = 2 spherical, 0 planar);
+    # node work flux vnode(k, j) = cA r3z[k] u_j / r_j^{μ/2} (cA = 4π: TITAN's per-steradian rows × 4π).
+    # Momentum force at node j: cA r_j^{-μ/2} (r3z[j] qf[j] - r3z[j-1] qf[j-1]); energy-row term of zone k: qf (vhi - vlo) (= -heating ≤ 0, see av_stress)
+    # is minus the exact discrete work of that force (summation by parts): Σ_j u_j F_j + Σ_k term_k = boundary power (EnergyLedger).
+    qf_av   = Vector{T}(undef, nz)
+    av_act  = (T === Float64 && AV_ACTIVE_LOG[] !== nothing) ? Vector{Bool}(undef, nz) : nothing
+    r3z     = Vector{T}(undef, nz)
+    av_heat = Vector{T}(undef, nz)
+    cA_av   = sph ? 4.0 * π : 1.0
     @inbounds for k in 1:nz
-        div_u = Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]
-        du    = uθ[k + 1] - uθ[k]
-        if value(div_u) < 0.0 && value(du) < 0.0
-            comp = -du
-            q_av[k] = dθ[k] * (cq * comp * comp + cl * csθ[k] * comp)
-        else
-            q_av[k] = zero(T)
-        end
+        # u/r at the lower node: regular centre (r[1] = 0, u[1] = 0) uses the limit u[2]/r[2] (proto REGULAR_CENTRE `uor`)
+        uork = !sph ? zero(T) : ((cfg.mesh.regular_centre && k == 1) ? uθ[2] / rθ[2] : uθ[k] / rθ[k])
+        qf_av[k], _, act_k = av_stress(cfg.hydro, rθ[k], rθ[k + 1], uθ[k], uθ[k + 1], uork, dθ[k], csθ[k],
+                                       Aθ[k], Aθ[k + 1], dVθ[k], sph;
+                                       frozen = (T === Float64 && AV_FREEZE[] !== nothing) ? AV_FREEZE[][k] : nothing)
+        (T === Float64 && av_act !== nothing) && (av_act[k] = act_k)
+        r3z[k] = sph ? rcθ[k] * rcθ[k] * rcθ[k] : one(T)
+        cfg.hydro.hydrostatic && (qf_av[k] = zero(T))   # proto: no AV stress in hydrostatic momentum rows, hence no viscous heating (the pairing)
+    end
+    av_act !== nothing && push!(AV_ACTIVE_LOG[], av_act)
+    outer_has_row = bc.outer_kind in (:free, :constant_p)
+    @inbounds for k in 1:nz
+        # node 1 has no momentum row (wall / centre / piston): boundary power A u qf (EnergyLedger); same at a wall/inflow outer node
+        vlo = k == 1 ? Aθ[1] * uθ[1] : (sph ? cA_av * r3z[k] * uθ[k] / rθ[k] : uθ[k])
+        vhi = (k == nz && !outer_has_row) ? Aθ[nz + 1] * uθ[nz + 1] :
+              (sph ? cA_av * r3z[k] * uθ[k + 1] / rθ[k + 1] : uθ[k + 1])
+        av_heat[k] = qf_av[k] * (vhi - vlo)
     end
 
     # --- 4. Advective mass fluxes & upwinded face states ---
@@ -1765,7 +1816,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
         p_eff_lo = pθ[j - 1] + Ptθ[j - 1]
         p_eff_hi = pθ[j]     + Ptθ[j]
-        av_frc   = Aθ[j] * (q_av[j] - q_av[j - 1])
+        av_frc   = (sph ? cA_av / rθ[j] : one(T)) * (r3z[j] * qf_av[j] - r3z[j - 1] * qf_av[j - 1])
 
         w_mom = if cfg.hydro.hydrostatic
             Aθ[j] * (p_eff_hi - p_eff_lo) + g_j * Mj_θ - rad_frc * Mj_θ
@@ -1802,7 +1853,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     rad_frc += chi_mom[g, nb] * Fθ[g, nb] / C_LIGHT
                 end
             end
-            av_b = -Aθ[nb] * q_av[nz]
+            av_b = -(sph ? cA_av / rθ[nb] : one(T)) * r3z[nz] * qf_av[nz]
             w_b = if cfg.hydro.hydrostatic
                 Aθ[nb] * (bc.p_outer - (pθ[nz] + Ptθ[nz])) + g_b * Mb_θ - rad_frc * Mb_θ
             else
@@ -1869,7 +1920,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
         R[off + L.it] = (mn_k * en[k] - mo_k * old.e_int[k]) / dt +
                         (dmdt[k + 1] * e_face[k + 1] - dmdt[k] * e_face[k]) +
-                        (pθ[k] + q_av[k]) * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) +
+                        pθ[k] * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) + av_heat[k] +
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
                         conv_div - turb_xch -
                         rad_xch - src_nuc + src_nu

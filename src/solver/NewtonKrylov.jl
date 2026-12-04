@@ -658,6 +658,7 @@ function nkcheck(st::SimState, old::OldStageData, cfg::TitanConfig, bc::Boundary
                  dt::Float64, θ::Float64;
                  eps_list = (1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9),
                  plateau_tol::Float64 = 1e-5,
+                 fixed_dofs::AbstractVector{Int} = Int[],
                  u_grid_prescribed = nothing)
     L = EqLayout(cfg)
     nb = st.nz + 1
@@ -666,6 +667,8 @@ function nkcheck(st::SimState, old::OldStageData, cfg::TitanConfig, bc::Boundary
 
     # Deterministic smooth non-zero probe direction v
     v = [0.7 * sin(1.3 * i + 0.5) + 0.3 * cos(0.7 * i) for i in 1:n]
+    # Dirichlet unknowns (e.g. u_1 at a regular centre) are not perturbed: the probe direction has no component on them
+    v[fixed_dofs] .= 0.0
     v ./= norm(v)
 
     # AD repeatability check: 3 identical calls must be bit-identical (zero state leakage!)
@@ -727,7 +730,7 @@ function nkcheck(st::SimState, old::OldStageData, cfg::TitanConfig, bc::Boundary
     plateau_ok = (two_dec_err <= plateau_tol) && (ad_repeat_err == 0.0)
     return (max_rel_err = max_err, worst_eq = worst_eq, worst_block = worst_kb,
             per_eq_max = per_eq_max, ad_repeat_err = ad_repeat_err,
-            two_dec_err = two_dec_err, plateau_ok = plateau_ok)
+            two_dec_err = two_dec_err, plateau_ok = plateau_ok, row_err = best_row_err)
 end
 
 export NKWorkspace, jv_ad!, assemble_band!, gmres_solve!, newton_solve!, nkcheck

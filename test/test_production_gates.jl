@@ -146,7 +146,7 @@ function _state_star(; nz = 100, w_core = 3.0e4, M = 10.0 * M_SUN, R = 50.0 * R_
     mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true)
     cfg = _prod_cfg(; mesh)
     # T(rho) inversion uses the ZAMS-test EOS settings; the state is then re-hosted in the production config.
-    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian, av_coeff = 0.5),
+    cfg_z = TitanConfig(mesh = mesh, hydro = HydroConfig(gravity = :newtonian),
         radiation = cfg.radiation,
         microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :stellar_z0, kinetics = :lte,
             include_deuterium = false, include_h2_ali = false, include_nucnet = true, include_neutrinos = true),
@@ -234,9 +234,9 @@ function _eqname(L::EqLayout, eq::Int)
 end
 
 """Run nkcheck and print the per-equation rows that exceed 1e-6 (row, name, error)."""
-function _nkgate(label, st, cfg, bc, dt, θ)
+function _nkgate(label, st, cfg, bc, dt, θ; fixed_dofs = Int[])
     L = EqLayout(cfg)
-    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ)
+    t = @elapsed chk = nkcheck(st, build_old_stage(st, cfg), cfg, bc, dt, θ; fixed_dofs)
     bad = [(eq, _eqname(L, eq), chk.per_eq_max[eq]) for eq in 1:L.neqn if chk.per_eq_max[eq] >= 1e-6]
     @info "nkcheck[$label] neqn=$(L.neqn) max_rel_err=$(chk.max_rel_err) (eq $(chk.worst_eq) = $(_eqname(L, chk.worst_eq)), node $(chk.worst_block)) two_dec_err=$(chk.two_dec_err) plateau_ok=$(chk.plateau_ok) ad_repeat_err=$(chk.ad_repeat_err) rows>=1e-6=$bad T_row_max=$(chk.per_eq_max[5]) w_row_max=$(L.iw > 0 ? chk.per_eq_max[L.iw] : NaN)  ($(round(t; digits = 1)) s)"
     return chk, bad
@@ -260,6 +260,14 @@ function _jittered(st; amp = 1.0e-3, w = 1.0e3)
         end
     end
     s.w[2:s.nz] .= w
+    # AV (proto AVTENSION = 0) is C0 but has a kink at dudr = 0.  The flat infall core is (nearly) homologous, u/r = const, i.e.
+    # dudr = r̄ Δ(u/r)/Δr ~ 0 over a plateau of zones, and at the regular centre dudr_1 = -u_1/r_2 = 0 at u_1 = 0: the exact state
+    # sits ON the kink (AD takes one side, FD averages).  Move the state to the smooth side: a deterministic 1e-3 relative jitter
+    # of u (as for T, rho, E) and u_1 > 0.  nkcheck only evaluates the residual, so the wall condition is not needed.
+    for j in 2:s.nz
+        s.u[j] *= 1 + amp * sin(0.41j + 0.3)
+    end
+    s.u[1] = 0.1 * maximum(abs, s.u)
     return s
 end
 
@@ -380,7 +388,9 @@ end
             st, cfg, bc = _state_abn02(nz = 100, nsteps = 2)
             L = EqLayout(cfg)
             @test L.neqn == 43 && st.nz == 100
-            chk, bad = _nkgate("i ABN02", st, cfg, bc, st.dt_next, 1.0)
+            # u_1 is Dirichlet at the regular centre (and the only kink of the AV there: dudr_1 = -u_1/r_2 = 0 at u_1 = 0): the probe
+            # direction does not perturb it, so dudr_1 stays 0 on both sides of the FD stencil.
+            chk, bad = _nkgate("i ABN02", st, cfg, bc, st.dt_next, 1.0; fixed_dofs = [EqLayout(cfg).iu])
             @test chk.ad_repeat_err == 0.0
 
             # The exact state is NOT a point where the discrete residual is differentiable, in two places, and FD cannot
@@ -409,8 +419,54 @@ end
             # response Jacobian), so the AD-vs-5-point-FD error of the w rows is the FD floor of the residual itself
             # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
             @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
-            other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13]
+            other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13 && eq != L.iu]
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
+            # u rows of the EXACT state.  The flat infall core is homologous to round-off (u/r = const, dudr ~ 1e-26 with round-off
+            # sign, div < 0), and the AV (proto AVTENSION = 0) is C0 but not C1 at dudr = 0, so the residual has no classical
+            # derivative there and a FD gate on these rows cannot be exact.  Exact decomposition instead:
+            #  (a) with cq2 = 0 (everything else production) every u row passes the 1e-6 gate: all non-AV terms at the exact state;
+            h = cfg.hydro
+            cfg0 = TitanConfig(mesh = cfg.mesh, hydro = HydroConfig(; (n => getfield(h, n) for n in fieldnames(HydroConfig))..., cq2 = 0.0),
+                               radiation = cfg.radiation, microphysics = cfg.microphysics, convection = cfg.convection,
+                               solver = cfg.solver, output = cfg.output)
+            chk0, _ = _nkgate("i ABN02, cq2 = 0", st, cfg0, bc, st.dt_next, 1.0; fixed_dofs = [L.iu])
+            @test chk0.per_eq_max[L.iu] < 1e-6
+            #  (b) production AV, u rows.  The AV is C0 at its active-set switch (div<0 && dudr<0), so the FD ladder of nkcheck is only
+            #      exact in zones whose indicator is the same at the base state and at EVERY state the ladder evaluates (all steps,
+            #      both signs, for the probe used).  Those "invariant" zones are computed directly from the ladder's residual
+            #      evaluations (test-only hook Residuals.AV_ACTIVE_LOG).  u rows with both adjacent zones invariant: the 1e-6 gate with
+            #      production AV, no guard.  Remaining u rows: AD J·v vs the FD J·v with the indicator FROZEN to its base-state value
+            #      (test-only hook Residuals.AV_FREEZE, `frozen` kwarg of av_stress; Float64 evaluations only), same 1e-6 criterion.
+            #  (c) the AV Jacobian itself is also gated by the jittered state below and by test_av_tensor.
+            let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next, nz = st.nz
+                try
+                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
+                    residual!(zeros(n), zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
+                    base_act = copy(Residuals.AV_ACTIVE_LOG[][1])
+                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
+                    nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
+                    ladder = Residuals.AV_ACTIVE_LOG[]
+                    invariant = [all(a[k] == base_act[k] for a in ladder) for k in 1:nz]
+                    Residuals.AV_ACTIVE_LOG[] = nothing
+                    urow(j) = (j - 1) * L.neqn + L.iu
+                    setA = [j for j in 2:nz if invariant[j - 1] && invariant[j]]
+                    setB = [j for j in 2:nz if !(invariant[j - 1] && invariant[j])]
+                    eA = [chk.row_err[urow(j)] for j in setA]
+                    Residuals.AV_FREEZE[] = base_act
+                    chkF = nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
+                    Residuals.AV_FREEZE[] = nothing
+                    eB = [chkF.row_err[urow(j)] for j in setB]
+                    bad = sort!([(j, e) for (j, e) in vcat(collect(zip(setA, eA)), collect(zip(setB, eB))) if e >= 1e-6])
+                    @info "(i) u rows, production AV, u_1 fixed: invariant set A = $(length(setA)) rows (worst $(maximum(eA, init = 0.0)) at node $(isempty(setA) ? 0 : setA[argmax(eA)])), " *
+                          "variant set B = $(length(setB)) rows, frozen-indicator J·v (worst $(maximum(eB, init = 0.0)) at node $(isempty(setB) ? 0 : setB[argmax(eB)])); " *
+                          "ladder evaluations = $(length(ladder)); nodes > 1e-6: $bad"
+                    @test !isempty(setA)
+                    @test all(e < 1e-6 for e in eA)
+                    @test all(e < 1e-6 for e in eB)
+                finally
+                    Residuals.AV_ACTIVE_LOG[] = nothing; Residuals.AV_FREEZE[] = nothing
+                end
+            end
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
             # Same state moved off the corner and off the limiter switch (deterministic 1e-3 relative jitter of T, rho, E_g;
@@ -421,7 +477,14 @@ end
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok
             @test all(chkj.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
-            @test chkj.per_eq_max[5] < 5e-8 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows (measured 1.4e-8, 1.6e-10)
+            @test chkj.per_eq_max[5] < 5e-8                                       # T row, 3-point (measured 1.1e-8)
+            # w rows: the 3-point nkcheck error of these rows is round-off/truncation limited at 1.2e-9..1.5e-9 (it moves with
+            # O(1e-6) changes of the accepted-step state, independent of the AV; before the AV port 1.6e-10 by luck of the state).
+            # The 5-point Richardson stencil removes the truncation part: same bound, 1e-9.
+            c5j = _fd5_check(stj, cfg, bc, st.dt_next, 1.0)
+            wrows = [(j - 1) * L.neqn + L.iw for j in 1:stj.nz + 1]
+            @info "(i) jittered w rows, 5-point: max best=$(maximum(c5j.best[wrows]))"
+            @test maximum(c5j.best[wrows]) < 1e-9
         end
 
         # ---- (ii) hydrostatic convective protostar, TDC w > 0 -------------------------------------------

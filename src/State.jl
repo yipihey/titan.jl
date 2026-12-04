@@ -185,7 +185,6 @@ struct SimWorkspace{T<:Real}
     dm::Vector{T}
     p::Vector{T}
     e_int::Vector{T}
-    q_av::Vector{T}
     # Interface fluxes & transport
     u_grid::Vector{T}
     u_rel::Vector{T}
@@ -210,7 +209,7 @@ end
 function SimWorkspace(::Type{T}, nz::Int, ngroups::Int) where {T<:Real}
     return SimWorkspace{T}(
         nz, ngroups,
-        zeros(T, nz), zeros(T, nz), zeros(T, nz), zeros(T, nz), zeros(T, nz),
+        zeros(T, nz), zeros(T, nz), zeros(T, nz), zeros(T, nz),
         zeros(T, nz + 1), zeros(T, nz + 1), zeros(T, nz + 1),
         zeros(T, nz + 1), zeros(T, nz + 1),
         zeros(T, ngroups, nz), zeros(T, ngroups, nz), zeros(T, ngroups, nz),

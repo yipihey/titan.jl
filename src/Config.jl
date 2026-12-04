@@ -19,9 +19,11 @@ Base.@kwdef struct MeshConfig
 end
 
 Base.@kwdef struct HydroConfig
-    av_coeff::Float64      = 2.0           # von Neumann-Richtmyer artificial viscosity C_Q
-    av_linear::Float64     = 0.0           # optional linear AV coefficient
-    av_zone_width::Bool    = true          # zone-width AV length (Δr) vs local length
+    # TITAN tensor artificial viscosity (popiii-proto production mode AVZONE=2, AVTENSION=0; see Residuals.av_stress)
+    av_zone::Float64       = 2.0           # viscous length l = av_zone × zone width (r[k+1]-r[k]) (proto AVZONE = 2)
+    cq1::Float64           = 0.0           # linear (sound-speed) coefficient
+    cq2::Float64           = 1.0           # quadratic (compression) coefficient
+    cqvis::Float64         = 4.0 / 3.0     # stress-tensor coefficient (TITAN start*.f: 4/3)
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
     hydrostatic::Bool      = false         # drop du/dt in momentum row
 end
@@ -119,6 +121,10 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.solver.dt_min > 0 && cfg.solver.dt_max >= cfg.solver.dt_min || error("Invalid solver dt bounds")
     cfg.solver.nchunks >= 1 || error("solver.nchunks must be ≥ 1")
+    # viscous heating cqvis ρ qm dudr² ≥ 0 needs qm ≥ 0, i.e. all four AV coefficients ≥ 0 (Residuals.av_stress)
+    for (nm, v) in (("av_zone", cfg.hydro.av_zone), ("cq1", cfg.hydro.cq1), ("cq2", cfg.hydro.cq2), ("cqvis", cfg.hydro.cqvis))
+        (isfinite(v) && v >= 0) || throw(ArgumentError("Invalid hydro.$nm = $v: the artificial-viscosity coefficients must be finite and ≥ 0 (viscous heating ≥ 0)"))
+    end
     return cfg
 end
 

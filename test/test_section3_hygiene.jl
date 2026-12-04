@@ -263,7 +263,7 @@ using Titan.Trbdf2
         ρ0 = 7.78e-10; T0 = 10.0; κ0 = 3.115e-10 / ρ0; L_dom = 7.0e10; v_p = 6e5
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro        = HydroConfig(gravity = :none, av_coeff = 2.0, av_linear = 0.15),
+            hydro        = HydroConfig(gravity = :none),
             radiation    = RadiationConfig(enabled = true, ngroups = 6, edges_ev = edges,
                                            t_cmb = T0, slab_flux = false,
                                            flux_tie_lo = 0.0, flux_tie_hi = 0.0),
