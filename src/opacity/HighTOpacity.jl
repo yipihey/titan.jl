@@ -22,6 +22,7 @@ module HighTOpacity
 
 using ..Constants: SIGMA_SB, SIGMA_T, M_AMU
 using ..FermiDirac: pval
+using ..FreeEnergyEOS: EOSConvergenceError
 
 const XNODES = Float64[0.0, 0.1, 0.2, 0.35, 0.5, 0.7, 0.8, 0.9, 0.95, 1.0]
 const LT0 = 1.5;    const DLT = 0.025; const NT = 321
@@ -203,27 +204,47 @@ end
     return _cr(row(i - 1), row(i), row(i + 1), row(i + 2), ty)
 end
 
+# Cassisi et al. (2007) conduction table edges (71 × 29 grid, step CD in log10): log ρ ∈ [CRHO0, CRHO_TOP], log T ∈ [CT0, CT_TOP].
+const CRHO_TOP = CRHO0 + 70 * CD      # = 11.5
+const CT_TOP   = CT0 + 28 * CD        # = 10.0
+
+# Bicubic interpolation strictly inside the table (callers guarantee log ρ ∈ [CRHO0, CRHO_TOP], log T ∈ [CT0, CT_TOP]).
 function _log_K(M::Matrix{Float64}, lρ, lT)
     n, m = size(M)
-    x = clamp((lT - CT0) / CD + 1.0, 1.0, m - 1e-9)
+    x = clamp((lT - CT0) / CD + 1.0, 1.0, m - 1e-9)    # closed upper edge only: the cell index of log T = CT_TOP
     y = (lρ - CRHO0) / CD + 1.0
-    top = n - 1e-9
-    if pval(y) > top
-        return _cr_cond(M, x, top) + (_cr_cond(M, x, top) - _cr_cond(M, x, top - 1.0)) * (y - top)
-    end
-    return _cr_cond(M, x, max(y, one(y)))
+    return _cr_cond(M, x, y)
 end
 
 """
     kappa_cond_comp(ρ, T, X, Y_he, z2y) -> κ_cond [cm² g⁻¹]
 
-Electron conduction opacity from Cassisi et al. (2007, ApJ 661, 1094) tables for H/He,
+Electron conduction opacity (`K = 16σT³/(3ρκ_cond)`) from the Cassisi et al. (2007, ApJ 661, 1094) tables for H/He,
 extended to heavy-ion cores (`Z > 2`) via Hubbard–Lampe `∝ Σ Z_i² Y_i` resistivity scaling.
-- Validity range: `log10 ρ ∈ [-6, +11.5]`, `log10 T ∈ [3.0, 10.0]` (linear log-extrapolation
-  above `log10 ρ = 11.5`).
+
+Table edges are explicit, there is no clamping:
+- Inside the table, `log10 ρ ∈ [-6, 11.5]` and `log10 T ∈ [3, 10]`: bicubic interpolation of the tabulated values.
+- Below it (`log10 ρ < -6` or `log10 T < 3`): the conductivity is exactly zero, i.e. `κ_cond = Inf` (typed, Dual partials zero;
+  `electron_conduction_flux` and the TDC opacity treat it as zero flux with no 0/0).  Where this applies the conductive flux is
+  <= 1e-7 of the radiative flux (measurement `/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/vef/edge_ratio.md`).
+- Above it (`log10 T > 10` or `log10 ρ > 11.5`): the typed trial-failure `EOSConvergenceError` is thrown (a rejected trial);
+  this takes precedence over the below-edge rule if one coordinate is above and the other below.
+
+Physical caveat: the table assumes full ionization.  Inside the table, in partially ionized gas, it overestimates the electron
+conductivity (by a factor up to 6 at ρ = 1e-2 g cm⁻³, T = 2-3e4 K, against Kumar et al. 2021, PRE 103, 063203,
+bibcode 2021PhRvE.103f3203K; measurement `/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/vef/cond_lit/measure/RESULT.md`).
+`conduction_table_diagnostic` (Residuals) lists such zones.
 """
 function kappa_cond_comp(ρ, T, X, Y_he, z2y; tab::StellarTable = load_stellar_table())
     lT = log10(T); lρ = log10(ρ)
+    if pval(lT) > CT_TOP || pval(lρ) > CRHO_TOP
+        throw(EOSConvergenceError(Float64(pval(ρ)), Float64(pval(T)),
+                                  Float64(max(pval(lT) - CT_TOP, pval(lρ) - CRHO_TOP)),
+                                  "kappa_cond_comp: above the Cassisi table (log T > 10 or log rho > 11.5)"))
+    end
+    if pval(lρ) < CRHO0 || pval(lT) < CT0
+        return Inf + zero(ρ * T * X * Y_he * z2y)        # zero conductivity (typed, zero partials)
+    end
     iKH  = 10.0^(-_log_K(tab.lKH,  lρ, lT))
     iKHe = 10.0^(-_log_K(tab.lKHe, lρ, lT))
     z_rem = max(z2y - X - Y_he, zero(z2y))
@@ -261,6 +282,6 @@ end
 
 export StellarTable, load_stellar_table, KRAMERS_P_OVER_R,
        thermal_factor, degen_factor, kappa_es_comp, kappa_ff_comp, kappa_ff_planck_comp,
-       kappa_high_rad, kappa_cond_comp, high_t_kappas, stellar_z0_kappas
+       kappa_high_rad, kappa_cond_comp, CRHO0, CRHO_TOP, CT0, CT_TOP, high_t_kappas, stellar_z0_kappas
 
 end # module HighTOpacity

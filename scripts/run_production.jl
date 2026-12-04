@@ -92,6 +92,8 @@ function main()
                     st.ctrl.n_reject_newton - rej0, st.ctrl.n_reject_err - rje0,
                     st.rho[1], st.T[1], maximum(abs, st.u), dtw)
             if st.step % 10 == 0
+                cdiag = conduction_table_summary(st, cfg)      # diagnostic only: in-table zones with x_H+ < 0.99
+                @printf("CONDTAB %7d n_partial_ion_in_table=%d max_Kcond_over_Krad=%.3e\n", st.step, cdiag[1], cdiag[2])
                 c = core_MR(st, cfg)
                 @printf("CORE %7d Mstar=%.4e Msun Rstar=%.4e cm (node %d) xH2_c=%.3e xHp_c=%.3e Tmax=%.2f\n",
                         st.step, c.M, c.R, c.j, st.x_chem[I_H2, 1], st.x_chem[I_HP, 1], maximum(st.T))

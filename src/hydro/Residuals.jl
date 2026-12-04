@@ -31,7 +31,7 @@ using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_f
 using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
-                       electron_conduction_flux
+                       electron_conduction_flux, inv_kappa_cond
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR,
@@ -40,7 +40,7 @@ using ..LteCache: LTETable, get_lte_table, lte_eos
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
-using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp
+using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp, CRHO0, CRHO_TOP, CT0, CT_TOP
 using ..ModelAtom: solve_cr_triplet
 using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
@@ -959,7 +959,7 @@ end
         cs_z[k]   = csk
         if lrad
             if ng == 1
-                kap_z[k] = lcond ? one(T) / (one(T) / chi_m[1, k] + one(T) / kcond[k]) : chi_m[1, k]
+                kap_z[k] = lcond ? one(T) / (one(T) / chi_m[1, k] + inv_kappa_cond(kcond[k])) : chi_m[1, k]
             else
                 # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
                 planck_dB_group_fracs!(w_ross, Tθ[k], ng, cfg.radiation.edges_ev)
@@ -971,12 +971,12 @@ end
                 end
                 # The blob's thermal diffusion (TDC) is a diffusion-limit quantity: it carries the photon AND the
                 # electron-conduction flux, 1/κ_tot = 1/κ_R,rad + 1/κ_cond (conduction is not in chi_m).
-                lcond && (inv_kR += w_sum / kcond[k])
+                lcond && (inv_kR += w_sum * inv_kappa_cond(kcond[k]))
                 kap_z[k] = w_sum / inv_kR
             end
         else
             χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
-            kap_z[k] = lcond ? one(T) / (one(T) / χk + one(T) / kcond[k]) : χk
+            kap_z[k] = lcond ? one(T) / (one(T) / χk + inv_kappa_cond(kcond[k])) : χk
         end
     end
 
@@ -1580,9 +1580,9 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     kap_E   = Matrix{T}(undef, ng, nz)
     emiss   = Matrix{T}(undef, ng, nz)
     sig_s_m = zeros(T, ng, nz)
-    # Electron conduction (Cassisi et al. 2007) is a gas-energy heat flux for every physical opacity model (the photon opacities
-    # are purely radiative); the prescribed :constant / :powerlaw toy laws have no gas composition and no conduction.
-    lcond   = cfg.microphysics.opacity in (:high_t, :stellar_z0, :multigroup_primordial)
+    # Electron conduction is a gas-energy heat flux of the conduction model itself, the Cassisi et al. (2007) table (the only
+    # model; `kappa_cond_comp`: zero below its edges, typed trial failure above), independent of the radiative opacity model.
+    lcond   = true
     kcond   = zeros(T, nz)           # Cassisi (2007) electron-conduction opacity [cm² g⁻¹]
     X_z     = Vector{T}(undef, nz)   # composition moments (comp_moments: the same source as `eval_opacity`)
     Y_z     = Vector{T}(undef, nz)
@@ -2122,7 +2122,40 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     return R
 end
 
+"""
+    conduction_table_diagnostic(st, cfg; xHp_max = 0.99) -> Vector{NamedTuple}
+
+Diagnostic only (no effect on the solve).  Zones lying INSIDE the Cassisi et al. (2007) conduction table (`kappa_cond_comp`:
+`log10 ρ ∈ [-6, 11.5]`, `log10 T ∈ [3, 10]`) whose hydrogen ionized fraction `x_H+ = st.x_chem[I_HP, k]` is below `xHp_max`,
+where the (fully-ionized) table overestimates the conductivity.  Each entry `(zone, rho, T, xHp, ratio)` carries
+`ratio = K_cond/K_rad = κ_R/κ_cond` with `κ_R` the radiative Rosseland opacity of `eval_opacity` (same `K = 16σT³/(3ρκ)` for both).
+"""
+function conduction_table_diagnostic(st::SimState, cfg::TitanConfig; xHp_max::Float64 = 0.99)
+    out = NamedTuple{(:zone, :rho, :T, :xHp, :ratio),Tuple{Int,Float64,Float64,Float64,Float64}}[]
+    has_nuc = st.nnuc == NNUC_NS
+    for k in 1:st.nz
+        ρ = Float64(st.rho[k]); T = Float64(st.T[k])
+        lρ = log10(ρ); lT = log10(T)
+        (CRHO0 <= lρ <= CRHO_TOP && CT0 <= lT <= CT_TOP) || continue
+        xHp = Float64(st.x_chem[I_HP, k])
+        xHp < xHp_max || continue
+        Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
+        Ye, z2y, X, Yhe = comp_moments(cfg, Yk)
+        κc = kappa_cond_comp(ρ, T, X, Yhe, z2y)
+        κR, _, _ = eval_opacity(ρ, T, cfg; Y_nuc = Yk)
+        push!(out, (zone = k, rho = ρ, T = T, xHp = xHp, ratio = Float64(κR / κc)))
+    end
+    return out
+end
+
+"""`(count, max K_cond/K_rad)` of `conduction_table_diagnostic` (`(0, 0.0)` if no zone qualifies)."""
+function conduction_table_summary(st::SimState, cfg::TitanConfig; xHp_max::Float64 = 0.99)
+    d = conduction_table_diagnostic(st, cfg; xHp_max = xHp_max)
+    return (length(d), isempty(d) ? 0.0 : maximum(e -> e.ratio, d))
+end
+
 export BoundarySpec, EqLayout, idx_E, idx_F, idx_x, idx_Y, NewtonScales, compute_scales, apply_update!,
+       conduction_table_diagnostic, conduction_table_summary,
        ideal_eos, eval_eos, comp_moments, phase1_opacity, eval_opacity,
        accum_lyman_cols!, state_lyman_cols,
        OldStageData, build_old_stage, precomp_nuc_eos, residual!

@@ -154,8 +154,14 @@ With photon extinction that excludes conduction this reproduces the combined `-(
 diffusion limit; the gas-energy row is conservative (flux divergence).
 """
 @inline function electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j)
+    # κ_cond = Inf is zero conductivity (below the Cassisi table, `kappa_cond_comp`): infinite series resistance, exactly zero flux
+    # (decided before any division: no Inf/Inf or 0/0, Dual partials exactly zero).
+    (isinf(κc_m) || isinf(κc_p)) && return zero(T_m + T_p + A_j + dm_m + dm_p)
     return -(4.0 * SIGMA_SB / 3.0) * A_j * (T_p^4 - T_m^4) / (0.5 * (κc_m * dm_m + κc_p * dm_p))
 end
+
+"""`1/κ_cond` with `κ_cond = Inf` (zero conductivity) giving exactly zero."""
+@inline inv_kappa_cond(κ) = isinf(κ) ? zero(κ) : inv(κ)
 
 """Smooth C² quintic ramp from 0 (at `x ≤ lo`) to 1 (at `x ≥ hi`)."""
 @inline function smooth_ramp(x, lo::Float64, hi::Float64)
@@ -261,6 +267,6 @@ function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::V
 end
 
 export planck_tail, planck_frac_scaled, planck_group_fracs!, planck_dB_group_fracs!,
-       vefq, interface_chi, electron_conduction_flux, smooth_ramp, flux_tie_weight
+       vefq, interface_chi, electron_conduction_flux, inv_kappa_cond, smooth_ramp, flux_tie_weight
 
 end # module MultigroupRad

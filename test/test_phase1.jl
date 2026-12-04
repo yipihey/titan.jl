@@ -185,10 +185,7 @@ include(joinpath(@__DIR__, "_sod_exact.jl"))
             mesh         = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
             hydro        = HydroConfig(gravity = :none),
             radiation    = RadiationConfig(enabled = false),
-            # Dimensionless ideal gas (T ~ 1): `opacity = :constant` (no gas composition => no Cassisi electron conduction, which the
-            # physical opacity models now carry as a gas-energy flux; with the default opacity the dimensionless T ~ 1 'K' state gets
-            # absurd conduction: L1 rho/p 0.071/0.096 vs 0.0102/0.0122 here, identical to the pre-conduction values).
-            microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = μ_unit, opacity = :constant,
+            microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = μ_unit,
                                               kinetics = :none, include_deuterium = false,
                                               include_h2_ali = false, include_nucnet = false,
                                               include_neutrinos = false),

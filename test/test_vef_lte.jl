@@ -261,7 +261,7 @@ end
     # ---- T5: conduction-only planar slab through residual! --------------------------------------------------
     _vef_on("T5") && @testset "T5 conduction-only slab: T-row divergence" begin
         cfg = TitanConfig(mesh = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro = HydroConfig(gravity = :none, av_coeff = 0.0), radiation = RadiationConfig(enabled = false),
+            hydro = HydroConfig(gravity = :none, cq1 = 0.0, cq2 = 0.0), radiation = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5 / 3, opacity = :stellar_z0, kinetics = :none,
                 include_deuterium = false, include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
             convection = ConvectionConfig(enabled = false))
@@ -298,7 +298,7 @@ end
     # ---- T6: Jacobian with K_cond/K_rad >= 0.1 --------------------------------------------------------------
     _vef_on("T6") && @testset "T6 J.v on a conduction-dominated state (K_cond/K_rad >= 0.1)" begin
         cfg = TitanConfig(mesh = MeshConfig(geometry = :planar, mode = :lagrangian, regular_centre = false),
-            hydro = HydroConfig(gravity = :none, av_coeff = 2.0), radiation = RadiationConfig(enabled = false),
+            hydro = HydroConfig(gravity = :none), radiation = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5 / 3, opacity = :stellar_z0, kinetics = :none,
                 include_deuterium = false, include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
             convection = ConvectionConfig(enabled = false))
