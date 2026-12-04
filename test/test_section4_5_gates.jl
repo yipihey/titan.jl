@@ -399,11 +399,8 @@ using Titan.Trbdf2
                                               include_h2_ali = false, include_nucnet = true,
                                               include_neutrinos = true),
             convection = ConvectionConfig(enabled = false),
-            # newton_max_iter 80 (default 25): this C/O core at 2.6e9 K converges linearly and slowly; MEASURED Newton iterations at
-            # dt = 1e-8 / 1e-7: 22 / 24 at f69c31e, 28 / 37 now (photon opacity without the folded conduction, conduction as a gas
-            # flux); with the cap of 25 the first step fails at every dt.  Tolerances unchanged.
             solver = SolverConfig(integrator = :trbdf2, dt_init = 1e-2, dt_max = 1.0, dt_min = 1e-8,
-                                  newton_tol = 1e-7, use_krylov = true, newton_max_iter = 80),
+                                  newton_tol = 1e-7, use_krylov = true),
         )
         Y_co = co_core_composition(X_c12 = 0.2, X_o16 = 0.8)
         sn1 = SimState(nz, cfg_n; nnuc = NucNet.NS)

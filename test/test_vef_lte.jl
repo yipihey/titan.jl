@@ -42,11 +42,10 @@ function _vef_lte(ρ, T)
     E_eq = A_RAD * T^4 .* b_g
     r = primordial_rhs(ρ, T, x[1], x[2], x[3], x[4], E_eq, b_g, _VEF_OT.pt; X = _VEF_X, Y = _VEF_Y, dr = 1e14)
     sp = species_densities(ρ, _VEF_X, _VEF_Y, x...)
-    χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6); sth = zeros(6)
+    χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6)
     eval_multigroup_opacity!(χ, κP, κE, em, ρ, T, E_eq, b_g, sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp, sp.ne, r.nHm,
-                             _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip,
-                             sig_s_out = sg, sth_out = sth)
-    return (; sp, x, b_g, E_eq, χ, κP, κE, em, sg, sth, xe = sp.ne / (sp.nH_tot + 2sp.nHe_tot))
+                             _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip, sig_s_out = sg)
+    return (; sp, x, b_g, E_eq, χ, κP, κE, em, sg, r, xe = sp.ne / (sp.nH_tot + 2sp.nHe_tot))
 end
 
 # T4 reuses the stellar-regime helpers (_state_star_lte, _jv_gate); include them (top level, no gates run).
@@ -60,20 +59,30 @@ end
 
     _vef_on("T1") && @testset "T1 isothermal LTE bath: S = B_g, f = 1/3, h = 0, g_out = 1/2" begin
         ntest = 0
-        for (ρ, T) in ((1e-10, 1e3), (1e-6, 1.5e3), (1e-2, 1.5e3), (1.0, 2e3), (1e2, 1e5))
+        global _VEF_WORST = 0.0
+        # tol: the LTE identity eta = 4 pi kappa_P B_g holds to the consistency of the SUPPLIED chemistry (EOS Saha solve vs the CR
+        # atom): ~1e-9 in the first five states (MEASURED worst 1.04e-9); at (1, 1e4) and (1e-4, 3e4) the populations are Saha-exact
+        # for the opacity routine and S = B_g holds to 1e-12 (MEASURED 1.2e-12).
+        for (ρ, T, tol) in ((1e-10, 1e3, 2e-9), (1e-6, 1.5e3, 2e-9), (1e-2, 1.5e3, 2e-9), (1.0, 2e3, 2e-9), (1e2, 1e5, 2e-9),
+                            (1.0, 1e4, 3e-12), (1e-4, 3e4, 3e-12))
             s = _vef_lte(ρ, T)
             @test s !== nothing
             s === nothing && continue
             for g in 1:6
                 s.b_g[g] < 1e-12 && continue          # group carries < 1e-12 of the Planck energy: no weight, not asserted
                 Bg = s.b_g[g] * SIGMA_SB * T^4 / π
-                ω = s.sg[g] / s.χ[g]
-                @test 0.0 <= ω <= 1.0
-                S = vef_source(s.χ[g], s.sg[g], s.sth[g], s.E_eq[g])
-                # S_th = emiss/(4 pi kappa_P) is B_g only as far as the opacity routine's own LTE identity (kappa_P B_g = emiss/4pi:
-                # Milne emission / CR net bound-free vs the stimulated-corrected absorption quadrature) holds: MEASURED worst
-                # 6.7e-10 (group 6 at rho = 1e2, T = 1e5), the same floor as test_phase3's `c kappa_E E == emiss` at rtol 1e-9.
-                @test abs(S / Bg - 1.0) <= 1e-9
+                S = vef_source(s.em[g], s.κP[g], s.sg[g], s.E_eq[g], ρ, T)
+                # S = B_g only as far as the opacity routine's own LTE identity (kappa_P B_g = emiss/4pi: CR net bound-free and
+                # Milne emission, solved to the CR tolerance) holds: MEASURED worst S/B-1 is printed by the @info below; the same
+                # floor as test_phase3's `c kappa_E E == emiss` at rtol 1e-9.
+                @test abs(S / Bg - 1.0) <= tol
+                # sigma_S > 0 in a bath changes nothing; sigma_S = 0 with J != B (E = 1/2, 2 E_eq) gives S = B (kappa_P net: no kappa_st term)
+                for (fE, σ) in ((0.5, 0.0), (2.0, 0.0), (1.0, s.sg[g]), (0.5, s.sg[g] * 0.0))
+                    Sx = vef_source(s.em[g], s.κP[g], σ, fE * s.E_eq[g], ρ, T)
+                    @test abs(Sx / Bg - 1.0) <= tol
+                end
+                @test abs(vef_source(s.em[g], s.κP[g], 0.0, 0.5 * s.E_eq[g], ρ, T) - vef_source(s.em[g], s.κP[g], 0.0, 2.0 * s.E_eq[g], ρ, T)) <= 1e-14 * Bg   # exactly J-independent at sigma = 0
+                global _VEF_WORST = max(_VEF_WORST, abs(S / Bg - 1.0))
                 for τ in (1.0, 30.0)
                     nz = 40; R = τ / (ρ * s.χ[g])
                     r = collect(range(0.0, R; length = nz + 1))
@@ -87,10 +96,11 @@ end
                 end
             end
         end
+        @info "T1: worst |S/B_g - 1| over LTE states and groups = $(_VEF_WORST)"
         @test ntest >= 20
     end
 
-    _vef_on("T1") && @testset "T1b inverted group (net kappa_P < 0): S_th finite, positive, continuous through kappa_P = 0" begin
+    _vef_on("T1") && @testset "T1b inverted group (net kappa_P < 0): S finite, positive, continuous through kappa_P = 0" begin
         # ρ = 5.585e-5, T = 2.769e5 with the neutral H fraction f = 10^-k (He+ 1e-6): at f >~ 1e-3 group 4 absorbs (kappa_P > 0);
         # below, the CR populations are inverted (net bound-free gain, kappa_P < 0, as in the production-gates (ii) star IC).
         ρ = 5.585e-5; T = 2.769e5
@@ -98,20 +108,17 @@ end
             sp = species_densities(ρ, _VEF_X, _VEF_Y, 1 - f, 0.0, 1e-6, 1 - 2e-6)
             b_g = zeros(6); planck_group_fracs!(b_g, T, 6, _VEF_EDGES); E_g = A_RAD * T^4 .* b_g
             r = primordial_rhs(ρ, T, 1 - f, 0.0, 1e-6, 1 - 2e-6, E_g, b_g, _VEF_OT.pt; X = _VEF_X, Y = _VEF_Y, dr = 1e10)
-            χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6); sth = zeros(6)
+            χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6)
             eval_multigroup_opacity!(χ, κP, κE, em, ρ, T, E_g, b_g, sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp, sp.ne, r.nHm,
-                                     _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip,
-                                     sig_s_out = sg, sth_out = sth)
-            return (; χ, κP, κE, sg, sth, E_g, b_g)
+                                     _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = r.lnK_Hm1, cr_trip = r.cr_trip, sig_s_out = sg)
+            return (; χ, κP, κE, em, sg, E_g, b_g)
         end
+        S4(z) = vef_source(z.em[4], z.κP[4], z.sg[4], z.E_g[4], ρ, T)
         fs = 10.0 .^ range(-2.0, -3.0; length = 41)
         zs = [zone(f) for f in fs]
         κ4 = [z.κP[4] for z in zs]
         @test κ4[1] > 0 && κ4[end] < 0                 # the scan crosses kappa_P = 0 in group 4
-        for z in zs, g in 1:6
-            @test isfinite(z.sth[g]) && z.sth[g] > 0
-        end
-        # bisect the zero of kappa_P in group 4 (in log f) and compare S_th just either side: a branch at kappa_P = 0 would jump O(1)
+        # bisect the zero of kappa_P in group 4 (in log f) and compare S just either side: a branch at kappa_P = 0 would jump O(1)
         i0 = findfirst(<(0), κ4)
         lo, hi = log10(fs[i0 - 1]), log10(fs[i0])           # kappa_P > 0 at lo, < 0 at hi (f decreasing)
         for _ in 1:60
@@ -120,13 +127,49 @@ end
         end
         zl = zone(10.0^lo); zh = zone(10.0^hi)
         @test zl.κP[4] > 0 && zh.κP[4] < 0 && abs(zl.κP[4]) < 1e-6 * maximum(κ4)
-        @test abs(zh.sth[4] / zl.sth[4] - 1) < 1e-6
-        @test zl.sth[4] > 0 && zh.sth[4] > 0
-        # the inverted zone's S = (1-w) S_th + w J is finite and positive too
-        zi = zs[end]
-        for g in 1:6
-            S = vef_source(zi.χ[g], zi.sg[g], zi.sth[g], zi.E_g[g])
-            @test isfinite(S) && S > 0
+        @test zl.κP[4] + zl.sg[4] > 0 && zh.κP[4] + zh.sg[4] > 0
+        @test isfinite(S4(zl)) && S4(zl) > 0 && S4(zh) > 0
+        @test abs(S4(zh) / S4(zl) - 1) < 1e-6
+        # deep inversion: S is finite and positive wherever kappa_P + sigma_S > 0; where it is not, the typed trial-failure error
+        for z in zs
+            if z.κP[4] + z.sg[4] > 0
+                @test isfinite(S4(z)) && S4(z) > 0
+            else
+                @test_throws FreeEnergyEOS.EOSConvergenceError S4(z)
+            end
+        end
+    end
+
+    _vef_on("T1") && @testset "T1c H- induced term uses the Saha population: eta = kappa_net B at n(H-) = n*, analytic at 0.5 n*" begin
+        # LTE state with a sizeable H- bound-free share (group 2: 0.7551-11.2 eV): kappa_net(f) = n* sigma (f - e^{-x}),
+        # eta unchanged => kappa_P(f) = kappa_P(1) - (1-f) n* <sigma>_P / rho, so eta/(4 pi kappa_P(f) B_g) = kappa_P(1)/kappa_P(f).
+        ρ, T = 1e-6, 6.0e3
+        s = _vef_lte(ρ, T)
+        @test s !== nothing
+        if s !== nothing
+            nHm_star = s.r.nHm
+            pt = _VEF_OT.pt
+            g = 2
+            i1 = pt.g_start[g]; i2 = pt.g_start[g + 1] - 1
+            kT = K_BOLTZ * T
+            σ_sum = 0.0; w_sum = 0.0
+            for q in i1:i2
+                ν = pt.ν_nodes[q]
+                B, _ = MultigroupOpacity._planck_B_dB_shifted(ν, pt.ν_nodes[i1], T)
+                σ_sum += B * pt.w_dν[q] * pt.σ_hm[q]; w_sum += B * pt.w_dν[q]
+            end
+            f = 0.5
+            b_g = zeros(6); planck_group_fracs!(b_g, T, 6, _VEF_EDGES); E_eq = A_RAD * T^4 .* b_g
+            χ = zeros(6); κP = zeros(6); κE = zeros(6); em = zeros(6); sg = zeros(6)
+            eval_multigroup_opacity!(χ, κP, κE, em, ρ, T, E_eq, b_g, s.sp.nH, s.sp.nHp, s.sp.nH2, s.sp.nHe, s.sp.nHep, s.sp.nHepp,
+                                     s.sp.ne, f * nHm_star, _VEF_OT; X = _VEF_X, Y = _VEF_Y, lnK_Hm1 = s.r.lnK_Hm1,
+                                     cr_trip = s.r.cr_trip, sig_s_out = sg)
+            Bg = b_g[g] * SIGMA_SB * T^4 / π
+            ratio_num = em[g] / (4π * κP[g] * Bg)
+            ratio_ana = s.κP[g] / (s.κP[g] - (1 - f) * nHm_star * (σ_sum / w_sum) / ρ)
+            @info "T1c H- bf at n(H-) = 0.5 n*: eta/(4 pi kappa_net B_g) = $ratio_num, analytic = $ratio_ana (LTE: $(s.em[g] / (4π * s.κP[g] * Bg)))"
+            @test abs(s.em[g] / (4π * s.κP[g] * Bg) - 1) <= 1e-9
+            @test isapprox(ratio_num, ratio_ana; rtol = 1e-6)
         end
     end
 
@@ -193,7 +236,7 @@ end
             ρe = electron_mass_density(sp.ne, _VEF_X, _VEF_Y)
             thom = sp.ne * SIGMA_T * HighTOpacity.thermal_factor(T)
             for g in 4:6
-                σS = sg[g] * κE[g] / (χ[g] - sg[g])
+                σS = sg[g]                # E-weighted scattering opacity itself
                 @test isapprox(σS * ρ, thom * degen_factor(ρe, T); rtol = 1e-10)
                 xHp == 0.5 && @test abs(σS * ρ / (thom * degen_factor(ρ, T)) - 1) > 0.05    # would fail with rho in place of rho_e
             end

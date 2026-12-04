@@ -17,7 +17,9 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
   completely eliminating the artificial `log10(T) ∈ [5.3, 5.7]` grey blend and `α_th_floor = 1e-30 * ρ`!
 - `chi_R[g]` is PURELY radiative.  Electron conduction (Cassisi et al. 2007, `kappa_cond_comp`) is NOT folded
   into the photon extinction; it is a gas-energy heat flux (see `electron_conduction_flux`, Residuals row 6e).
-- Exact Milne recombination emissivity matching `κ_P,g * b_g * 4σT⁴` to machine precision in LTE.
+- Exact Milne/Kirchhoff emissivity: `emiss = 4π κ_P B_g` whenever the populations are at their Saha values (the H⁻ induced term
+  uses the Saha population of the actual n_e; away from Saha the net opacity and the spontaneous
+  emission differ as they must).  The VEF source function is `vef_source` (net κ_P, no stimulated term).
 """
 module MultigroupOpacity
 
@@ -31,6 +33,7 @@ using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
                     KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
 using ..ModelAtom: solve_cr_triplet
+using ..FreeEnergyEOS: EOSConvergenceError
 using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
 using ..MultigroupRad: planck_tail, planck_frac_scaled
 
@@ -248,6 +251,22 @@ end
     (4.0 * π / 3.0) * (((n_eff * n_eff) * 5.29177210903e-9 / Z)^3)
 
 """
+    vef_source(emiss, κ_P, σ_S, E, ρ, T) -> S [erg s⁻¹ cm⁻² sr⁻¹]
+
+VEF source function of a group, `S = (η/4π + σ_S J)/(κ_P + σ_S)` with the spontaneous emissivity `η = emiss`, the NET Planck
+mean `κ_P` (stimulated emission already subtracted: it must not be counted again as a source), the scattering opacity `σ_S`
+and `J = cE/4π`.  Exactly `B_g` in an LTE bath (`η/4π = κ_P B_g`, `J = B_g`) for any `σ_S`, and `B_g` for `σ_S = 0` for any `J`.
+`κ_P + σ_S <= 0` (net gain without scattering) has no source function: the typed trial-failure error is raised (the stage
+driver rejects the step).  The energy and flux equations are not affected.
+"""
+@inline function vef_source(emiss, κP, σS, E, ρ, T)
+    den = κP + σS
+    pval(den) > 0.0 || throw(EOSConvergenceError(Float64(pval(ρ)), Float64(pval(T)), Float64(pval(den)),
+                                                 "vef_source: kappa_P + sigma_S <= 0"))
+    return (emiss + σS * C_LIGHT * E) / (4.0 * π * den)
+end
+
+"""
     electron_mass_density(n_e, X, Y) -> ρ_e [g cm⁻³]
 
 Free-electron mass-density equivalent `ρ_e = n_e · (mass per electron of the fully ionized H/He gas)
@@ -268,8 +287,9 @@ species densities, `FreeEnergyEOS` Potekhin unbounding (`n = 1..16` + HHL94 diss
 continuum), van Hoof (2014) free–free Gaunt tables, harmonic Kokubo (2024) LW scattering/Raman,
 Klein–Nishina + degeneracy factors (degeneracy evaluated at the free-electron density).
 `chi_R[g]` is the purely radiative Rosseland-basis extinction (no conduction).
-`sth_out[g] = emiss[g] / (4π κ_P[g])` [erg s⁻¹ cm⁻² sr⁻¹ Hz-integrated] is the group thermal source function
-(exactly `B_g(T) = b_g σT⁴/π` in LTE), used by the VEF closure `S = (1-ω) S_th + ω J`.
+`kap_P[g]` is the NET (stimulated-emission-corrected) Planck mean; `sig_s_out[g]` is the E-weighted scattering opacity `σ_S,g`.
+`emiss[g]` is the spontaneous emissivity η (Kirchhoff `η = 4π κ_P B_g` in LTE); the VEF source function is
+`vef_source(emiss, κ_P, σ_S, E)`.  The H⁻ induced term uses the Saha population of the actual n_e (the HHL94 dissolved levels keep the thermal Kirchhoff form).
 
 Zero artificial `log10(T) ∈ [5.3, 5.7]` grey blend and zero `1e-30 * ρ` opacity floor!
 """
@@ -283,8 +303,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
                                   cr_trip = nothing,
-                                  sig_s_out::Union{Nothing,AbstractVector{T}} = nothing,
-                                  sth_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
+                                  sig_s_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
     pt = ot.pt
     ng = pt.ng
     kT = K_BOLTZ * Tgas
@@ -363,7 +382,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         ν_ref    = pt.ν_nodes[i1]
         E_lo_erg = pt.lo_ev[g] * EV_ERG
 
-        wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T); aSt_sum = zero(T)
+        wP_sum  = zero(T); aP_sum  = zero(T); aTh_sum = zero(T)
         sHm_sum = zero(T); em_hm_sum = zero(T)
         wE_sum  = zero(T); aE_sum  = zero(T); aSc_sum = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
@@ -380,10 +399,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             dw = pt.w_dν[q]
             x_t  = (H_PLANCK * ν) / kT
             stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
-            # Stimulated-emission share of every continuum coefficient: each published/derived coefficient below is NET,
-            # α_net = α_gross (1 - e^{-x}) (the factor `stim`), so α_gross = α_net/stim and α_st = α_gross e^{-x} = α_net e^{-x}/stim.
-            ist = pval(x_t) > 50.0 ? zero(T) : exp(-x_t) / stim
-
             # 1. H₂ CIA absorption [cm⁻¹]
             k22, k2he, k2h = cia_coeffs(ν, Tgas)
             α_cia = nH2 * (nH2 * k22 + nHe * k2he + nH * k2h)
@@ -392,16 +407,23 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
             s_hm_q  = pt.σ_hm[q]
             s_hm_st = s_hm_q > 0.0 ? (s_hm_q * stim) : zero(T)
-            α_hm_bf = nHm * s_hm_st
-            if s_hm_q > 0.0 && E_lo_erg < 0.99 * CHI_HM_ERG
+            # Net absorption σ (n(H⁻) - n*(H⁻) e^{-hν/kT}): the induced attachment term uses the SAHA population n* = n(H 1s) n_e / K
+            # of the actual n_e, n_H (the same n* that sets the Milne spontaneous emission below, ∝ n* σ e^{-(hν-χ)/kT} with
+            # c_Hm = n* e^{-χ/kT}), not the non-LTE n(H⁻): κ_net = n*σ(1-e^{-x}) = η/(4πB) exactly when n(H⁻) = n*.
+            st_hm = zero(T)
+            if s_hm_q > 0.0
                 dE_hm = H_PLANCK * ν - CHI_HM_ERG
                 if dE_hm >= 0.0
                     arg_hm = -dE_hm / kT
                     if pval(arg_hm) > -700.0
-                        em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                        st_hm = s_hm_q * _scx(-lnK_Hm1_val + arg_hm, nH_sh[1], ne_pos)
+                        if E_lo_erg < 0.99 * CHI_HM_ERG
+                            em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                        end
                     end
                 end
             end
+            α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
 
             # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy)
             inv_ν3 = 1.0 / (ν * ν * ν)
@@ -437,8 +459,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                     α_dis += d_frac * nHe2_sh[de.n] * de.σ_edge
                 end
             end
-            α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
             α_dis_st = α_dis * stim
+            α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
 
             # 5. Ground-state bound–free extinction (for harmonic Rosseland mean; exact CR bf added below)
             α_bf1_abs = nH_sh[1] * ot.σ_h_bf[1, q] * stim +
@@ -474,7 +496,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             wP_sum   += wP
             aTh_sum  += wP * α_th
             aP_sum   += wP * α_abs_P
-            aSt_sum  += wP * α_abs_P * ist
             sHm_sum  += wP * s_hm_st
             wE_sum   += wE
             aE_sum   += wE * α_abs_P
@@ -522,7 +543,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         end
         κ_bf_cr  = (cr.H.α_bf_net_g[g] + cr.He1.α_bf_net_g[g] + cr.He2.α_bf_net_g[g]) * inv_rho
         em_bf_cr = (cr.H.α_E_sp_g[g]   + cr.He1.α_E_sp_g[g]   + cr.He2.α_E_sp_g[g])   * inv_rho
-        κ_st_g   = (aSt_sum * inv_wP) * inv_rho + (cr.H.α_bf_st_g[g] + cr.He1.α_bf_st_g[g] + cr.He2.α_bf_st_g[g]) * inv_rho
         κP_g += κ_bf_cr
         κE_g += κ_bf_cr
         em_g  = κTh_g * b_g[g] * Btot4pi + em_hm_g + em_bf_cr
@@ -531,27 +551,12 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         kap_P[g] = κP_g
         kap_E[g] = κE_g
         emiss[g] = em_g
-        # Consistent Rosseland-basis scattering opacity via group single-scattering albedo:
-        # σ_s,eff = χR_rad * σS_g / (σS_g + κE_g) ∈ [0, χR_rad] — conserves photons identically
-        # in pure scattering (κE_g = 0 => σ_s,eff = χR_rad) and vanishes for pure absorption (σS_g = 0).
-        ext_E  = σS_g + κE_g
-        σeff_g = pval(ext_E) > 0.0 ? χR_rad * (σS_g / ext_E) : zero(T)
-        sig_s_out !== nothing && (sig_s_out[g] = σeff_g)
-        if sth_out !== nothing
-            # Thermal source function S_th = (η/4π + κ_st J)/κ_abs with the GROSS absorption κ_abs = κ_P + κ_st, the stimulated
-            # emission κ_st (a source term, not a negative absorption), the spontaneous emissivity η = emiss and J = cE/4π.
-            # κ_abs > 0 and S_th > 0 for any populations (also net κ_P <= 0); in an LTE bath η/4π = κ_P B_g and J = B_g so
-            # S_th = (κ_P + κ_st) B_g/κ_abs = B_g exactly.  The only guard is exact κ_abs = 0 (no absorber and no emitter at all:
-            # η = κ_st = 0, 0/0), where the group is pure scattering, ω = 1, and S_th has weight zero.
-            κ_abs_g = κP_g + κ_st_g
-            J_g     = C_LIGHT * E_g[g] / (4.0 * π)
-            sth_out[g] = pval(κ_abs_g) > 0.0 ? (em_g / (4.0 * π) + κ_st_g * J_g) / κ_abs_g : zero(T)
-        end
+        sig_s_out !== nothing && (sig_s_out[g] = σS_g)
     end
     return nothing
 end
 
 export LWSubgrid, DissolvedEntry, GroupOpacityTable, default_opac_mg6, default_opac_grey,
-       build_opacity_table, get_opacity_table, eval_multigroup_opacity!, electron_mass_density
+       build_opacity_table, get_opacity_table, eval_multigroup_opacity!, electron_mass_density, vef_source
 
 end # module MultigroupOpacity

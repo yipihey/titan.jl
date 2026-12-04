@@ -31,7 +31,7 @@ using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_f
 using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
-                       vef_source, electron_conduction_flux
+                       electron_conduction_flux
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR,
@@ -46,7 +46,7 @@ using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
                        equilibrium_constants, primordial_rhs, hd_cooling
-using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
+using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
@@ -1044,7 +1044,7 @@ end
 @noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
-                                         emiss::Matrix{T}, sig_s_m::Matrix{T}, sth_m::Matrix{T},
+                                         emiss::Matrix{T}, sig_s_m::Matrix{T},
                                          X_z::Vector{T}, Y_z::Vector{T},
                                          rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
                                          Eθ::Matrix{T}, xθ::Matrix{T},
@@ -1072,7 +1072,6 @@ end
     κE_c  = Vector{T}(undef, ng_eff)
     em_c  = Vector{T}(undef, ng_eff)
     sigS_c = Vector{T}(undef, ng_eff)
-    sth_c  = Vector{T}(undef, ng_eff)
 
     @inbounds for k in 1:nz
         planck_group_fracs!(b_g, Tθ[k], ng_eff, cfg.radiation.edges_ev)
@@ -1126,14 +1125,13 @@ end
                                      X = X_z[k], Y = Y_z[k], N_H2_col = N_H2_col[k],
                                      lnK_Hm1 = rhs.lnK_Hm1,
                                      cr_trip = rhs.cr_trip,
-                                     sig_s_out = sigS_c, sth_out = sth_c)
+                                     sig_s_out = sigS_c)
             for g in 1:ng
                 chi_m[g, k]   = χ_col[g]
                 kap_P[g, k]   = κP_c[g]
                 kap_E[g, k]   = κE_c[g]
                 emiss[g, k]   = em_c[g]
                 sig_s_m[g, k] = sigS_c[g]
-                sth_m[g, k]   = sth_c[g]
             end
         end
 
@@ -1528,7 +1526,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     kap_E   = Matrix{T}(undef, ng, nz)
     emiss   = Matrix{T}(undef, ng, nz)
     sig_s_m = zeros(T, ng, nz)
-    sth_m   = zeros(T, ng, nz)       # group thermal source function S_th [erg s⁻¹ cm⁻² sr⁻¹]
     # Electron conduction (Cassisi et al. 2007) is a gas-energy heat flux for every physical opacity model (the photon opacities
     # are purely radiative); the prescribed :constant / :powerlaw toy laws have no gas composition and no conduction.
     lcond   = cfg.microphysics.opacity in (:high_t, :stellar_z0, :multigroup_primordial)
@@ -1559,7 +1556,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     Λ_line   = zeros(T, max(ng, 1), nz)
     nH_z     = zeros(T, nz)
     if lchem
-        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, sth_m, X_z, Y_z,
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               freeze_nonlocal, cr_trips_in = cr_trips,
                               N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ)
@@ -1606,7 +1603,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     kap_P[g, k]   = κPk
                     kap_E[g, k]   = κEk
                     emiss[g, k]   = κPk * b_g[g] * Btot4pi
-                    sth_m[g, k]   = b_g[g] * Btot4pi / (4.0 * π)    # B_g(T): emiss/(4π κ_P) without a division
                     sig_s_m[g, k] = pval(σsk) > 0.0 ? σsk : zero(σsk)
                 end
             end
@@ -1631,8 +1627,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     χk = value(chi_m[g, k])
                     chi_vf[k] = value(dθ[k]) * χk
                     sig_s = value(sig_s_m[g, k])
-                    # two-level VEF source S = (1-ω) S_th + ω J,  ω = σ_s,eff/χ  (= B_g in an LTE bath)
-                    sf_gf[k] = vef_source(χk, sig_s, value(sth_m[g, k]), value(Eθ[g, k]))
+                    # VEF source S = (η/4π + σ_S J)/(κ_P + σ_S)  (= B_g in an LTE bath; no stimulated term: κ_P is net)
+                    sf_gf[k] = vef_source(value(emiss[g, k]), value(kap_P[g, k]), sig_s, value(Eθ[g, k]), value(dθ[k]), value(Tθ[k]))
                 end
                 res_vef = bezier_eddfac!(f_colf, h_colf, r_f, chi_vf, sf_gf;
                                          I_in = I_in_f, I_out = I_out_f,
@@ -1649,8 +1645,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 @inbounds for k in 1:nz
                     chi_vol[k] = dθ[k] * chi_m[g, k]
                     sig_s = sig_s_m[g, k]
-                    χk = chi_m[g, k]
-                    sf_g[k] = vef_source(χk, sig_s, sth_m[g, k], Eθ[g, k])
+                    sf_g[k] = vef_source(emiss[g, k], kap_P[g, k], sig_s, Eθ[g, k], dθ[k], Tθ[k])
                 end
                 res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
                                          I_in = T(I_in_f), I_out = T(I_out_f),

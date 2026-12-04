@@ -1787,7 +1787,6 @@ Returns a NamedTuple with:
   excited-shell (`n ≥ 2`) Case-B recombination [cm³ s⁻¹]
 - `Λ_bb_g::Vector{S}`, `Λ_bb_tot::S`: per-group (`length = cr.ng`) and total net bound–bound + 2γ cooling [erg cm⁻³ s⁻¹]
 - `α_bf_net_g::Vector{S}`, `α_E_sp_g::Vector{S}`: per-group bound–free net absorption [cm⁻¹] & spontaneous emissivity [erg cm⁻³ s⁻¹]
-- `α_bf_st_g::Vector{S}`: the stimulated-emission part of `α_bf_net_g` [cm⁻¹] (gross absorption = `α_bf_net_g + α_bf_st_g`)
 - `E_exc::S`, `P_ub::S`, `u1, up, S1, Sp`: excitation energy, Potekhin pressure & QSS response vectors.
 """
 function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
@@ -1814,7 +1813,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         return (; n_lev = fill(nn, N), n_tail = nn, S_CR = nn, α_CR_ne = nn,
                   S_eff = nn, α_eff_ne = nn, net_ion = nn, Γ_1 = nn, α_tot = nn, α_B = nn,
                   Λ_bb_g = fill(nn, ng), Λ_bb_tot = nn, Λ_rec = nn,
-                  α_bf_net_g = fill(nn, ng), α_E_sp_g = fill(nn, ng), α_bf_st_g = fill(nn, ng),
+                  α_bf_net_g = fill(nn, ng), α_E_sp_g = fill(nn, ng),
                   E_exc = nn, P_ub = nn, u1 = fill(nn, N - 1), up = fill(nn, N - 1), S1 = nn, Sp = nn)
     end
 
@@ -1824,7 +1823,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         return (; n_lev = zeros(S, N), n_tail = z, S_CR = z, α_CR_ne = z,
                   S_eff = z, α_eff_ne = z, net_ion = z, Γ_1 = z, α_tot = z, α_B = z,
                   Λ_bb_g = zeros(S, ng), Λ_bb_tot = z, Λ_rec = z,
-                  α_bf_net_g = zeros(S, ng), α_E_sp_g = zeros(S, ng), α_bf_st_g = zeros(S, ng),
+                  α_bf_net_g = zeros(S, ng), α_E_sp_g = zeros(S, ng),
                   E_exc = z, P_ub = z, u1 = zeros(S, N - 1), up = zeros(S, N - 1), S1 = z, Sp = z)
     end
 
@@ -1854,7 +1853,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                       S_eff = S(rf.S_eff), α_eff_ne = S(rf.α_eff_ne),
                       net_ion = S(rf.net_ion), Γ_1 = S(rf.Γ_1), α_tot = S(rf.α_tot), α_B = S(rf.α_B),
                       Λ_bb_g = S.(rf.Λ_bb_g), Λ_bb_tot = S(rf.Λ_bb_tot), Λ_rec = S(rf.Λ_rec),
-                      α_bf_net_g = S.(rf.α_bf_net_g), α_E_sp_g = S.(rf.α_E_sp_g), α_bf_st_g = S.(rf.α_bf_st_g),
+                      α_bf_net_g = S.(rf.α_bf_net_g), α_E_sp_g = S.(rf.α_E_sp_g),
                       E_exc = S(rf.E_exc), P_ub = S(rf.P_ub),
                       u1 = S.(rf.u1), up = S.(rf.up), S1 = S(rf.S1), Sp = S(rf.Sp))
         end
@@ -2050,20 +2049,16 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # 10. Exact per-group bound–free net absorption α_bf_net_g [cm⁻¹] & spontaneous emissivity α_E_sp_g [erg cm⁻³ s⁻¹]
     α_bf_net_g = zeros(S, ng)
     α_E_sp_g   = zeros(S, ng)
-    α_bf_st_g  = zeros(S, ng)
     if ng > 0
         ne_ni = nes * ni_
         @inbounds for g in 1:ng
             acc_net = zero(S)
             acc_sp  = zero(S)
-            acc_st  = zero(S)
             for i in 1:N
                 acc_net += n_lev[i] * I_E_abs[i, g] - ne_ni * I_E_st[i, g]
-                acc_st  += ne_ni * I_E_st[i, g]
                 acc_sp  += ne_ni * I_E_sp[i, g]
             end
             α_bf_net_g[g] = (acc_net * inv_norm_g[g]) / C_LIGHT
-            α_bf_st_g[g]  = (acc_st * inv_norm_g[g]) / C_LIGHT
             α_E_sp_g[g]   = acc_sp
         end
     end
@@ -2086,7 +2081,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     Λ_rec = nes * ni_ * α_E_sp_tot
 
     return (; n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
-              Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g, α_bf_st_g,
+              Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g,
               E_exc, P_ub, u1, up, S1, Sp)
 end
 

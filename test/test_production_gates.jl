@@ -159,9 +159,12 @@ function _state_star(; nz = 100, w_core = 3.0e4, M = 10.0 * M_SUN, R = 50.0 * R_
     for f in (:r, :m, :rho, :T, :E)
         getfield(st, f) .= getfield(st0, f)
     end
-    st.x_chem[I_HP, :] .= 1.0 - 1e-8;  st.x_chem[I_H2, :] .= 1e-14
-    st.x_chem[I_HEP, :] .= 1e-6;       st.x_chem[I_HEPP, :] .= 1.0 - 2e-6
-    st.x_chem[I_DP, :] .= 1.0 - 1e-8;  st.x_chem[I_HD, :] .= 1e-14
+    # Kinetic composition at the EOS equilibrium (as test_stellar_regime `_state_star_lte`).  The former fixed x_H+ = 1 - 1e-8 (neutral
+    # fraction 1e-8 where the equilibrium is 1e-4 at rho = 7e-4, T = 1.4e6) is a population-INVERTED state (net bound-free gain, kappa_P < 0
+    # in group 4 at rho = 1.6e-4, T = 5.6e5): the VEF source (eta/4pi + sigma_S J)/(kappa_P + sigma_S) has no value there
+    # (kappa_P + sigma_S = -0.095 cm^2/g) and the typed trial-failure error is raised, as designed.
+    init_x_chem_lte!(st.x_chem, st.rho, st.T, cfg.microphysics.x_primordial, cfg.microphysics.y_primordial; include_D = true)
+    st.x_chem[I_H2, :] .= 1e-14;  st.x_chem[I_HD, :] .= 1e-14     # trace molecules as before (their equilibrium is 1e-200: FD noise floor)
     for j in 2:nz   # smooth, non-zero (no exact-zero upwind kink) velocity and positive TDC w
         st.u[j] = 50.0 * (st.r[j] / st.r[end]) * (1.0 + 0.1 * sin(0.7 * j))
         st.w[j] = w_core * (1.0 - (j - 1) / nz) + 1.0e2

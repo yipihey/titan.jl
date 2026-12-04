@@ -142,16 +142,6 @@ Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
 end
 
 """
-    vef_source(χ, σ_eff, S_th, E) -> S [erg s⁻¹ cm⁻² sr⁻¹]
-
-Two-level VEF source function `S = (1-ω) S_th + ω J` of a group with extinction `χ` (purely radiative, Rosseland basis),
-effective scattering `σ_eff` (`ω = σ_eff/χ ∈ [0,1]`), thermal source `S_th = emiss/(4π κ_P)` (= `B_g` in LTE) and mean
-intensity `J = c E/4π`.  In an LTE bath `J = B_g` so `S = B_g` for ANY split of `χ` into absorption and scattering
-(the Eddington factor is then exactly 1/3).  Only the closure uses this; the energy and flux equations are unchanged.
-"""
-@inline vef_source(χ, σ_eff, S_th, E) = ((χ - σ_eff) / χ) * S_th + (σ_eff / χ) * (C_LIGHT * E / (4.0 * π))
-
-"""
     electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j) -> F_cond [erg s⁻¹ cm⁻²]
 
 Electron-conduction heat flux through interface `j` (outward positive), `F = -K ∇T` with
@@ -271,6 +261,6 @@ function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::V
 end
 
 export planck_tail, planck_frac_scaled, planck_group_fracs!, planck_dB_group_fracs!,
-       vefq, interface_chi, vef_source, electron_conduction_flux, smooth_ramp, flux_tie_weight
+       vefq, interface_chi, electron_conduction_flux, smooth_ramp, flux_tie_weight
 
 end # module MultigroupRad
