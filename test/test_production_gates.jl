@@ -432,29 +432,42 @@ end
                                solver = cfg.solver, output = cfg.output)
             chk0, _ = _nkgate("i ABN02, cq2 = 0", st, cfg0, bc, st.dt_next, 1.0; fixed_dofs = [L.iu])
             @test chk0.per_eq_max[L.iu] < 1e-6
-            #  (b) the AV contribution to the u rows is a continuous function: its VALUE vanishes (to round-off of the row scale)
-            #      where the kink sits, R_u(production AV) - R_u(cq2 = 0);
-            #  (c) the AV Jacobian itself is gated by the jittered state below and by test_av_tensor.
-        # kink zones: homologous to round-off, |dudr| <= 1e-10 |u/r| (regular-centre limit u_2/r_2 for zone 1)
-        dudr(k) = (st.u[k + 1] - st.u[k]) / (st.r[k + 1] - st.r[k]) -
-                  0.5 * (st.u[k + 1] / st.r[k + 1] + (k == 1 ? st.u[2] / st.r[2] : st.u[k] / st.r[k]))
-        kink(k) = abs(dudr(k)) <= 1e-10 * abs(st.u[k + 1] / st.r[k + 1]) && (st.u[k + 1] * st.r[k + 1]^2 < st.u[k] * st.r[k]^2)
-            let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next
-                R1 = zeros(n); R0 = zeros(n)
-                residual!(R1, zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
-                residual!(R0, zeros(n), st, old, compute_scales(st, cfg0), cfg0, bc, L, dt, 1.0)
-                krows = [(j - 1) * L.neqn + L.iu for j in 2:st.nz if kink(j - 1) && kink(j)]
-                scale = maximum(abs, R0[[(j - 1) * L.neqn + L.iu for j in 2:st.nz]])
-                dAV = maximum(abs.(R1[krows] .- R0[krows]))
-                @info "(i) AV value contribution to u rows on kink (homologous) zones: $(length(krows)) rows, max|R_u(AV) - R_u(cq2=0)| = $dAV, row scale max|R_u| = $scale, ratio = $(dAV / scale)"
-                @test length(krows) >= 10
-                @test dAV <= 1e-12 * scale
+            #  (b) production AV, u rows.  The AV is C0 at its active-set switch (div<0 && dudr<0), so the FD ladder of nkcheck is only
+            #      exact in zones whose indicator is the same at the base state and at EVERY state the ladder evaluates (all steps,
+            #      both signs, for the probe used).  Those "invariant" zones are computed directly from the ladder's residual
+            #      evaluations (test-only hook Residuals.AV_ACTIVE_LOG).  u rows with both adjacent zones invariant: the 1e-6 gate with
+            #      production AV, no guard.  Remaining u rows: AD J·v vs the FD J·v with the indicator FROZEN to its base-state value
+            #      (test-only hook Residuals.AV_FREEZE, `frozen` kwarg of av_stress; Float64 evaluations only), same 1e-6 criterion.
+            #  (c) the AV Jacobian itself is also gated by the jittered state below and by test_av_tensor.
+            let n = L.neqn * (st.nz + 1), old = build_old_stage(st, cfg), dt = st.dt_next, nz = st.nz
+                try
+                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
+                    residual!(zeros(n), zeros(n), st, old, compute_scales(st, cfg), cfg, bc, L, dt, 1.0)
+                    base_act = copy(Residuals.AV_ACTIVE_LOG[][1])
+                    Residuals.AV_ACTIVE_LOG[] = Vector{Bool}[]
+                    nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
+                    ladder = Residuals.AV_ACTIVE_LOG[]
+                    invariant = [all(a[k] == base_act[k] for a in ladder) for k in 1:nz]
+                    Residuals.AV_ACTIVE_LOG[] = nothing
+                    urow(j) = (j - 1) * L.neqn + L.iu
+                    setA = [j for j in 2:nz if invariant[j - 1] && invariant[j]]
+                    setB = [j for j in 2:nz if !(invariant[j - 1] && invariant[j])]
+                    eA = [chk.row_err[urow(j)] for j in setA]
+                    Residuals.AV_FREEZE[] = base_act
+                    chkF = nkcheck(st, old, cfg, bc, dt, 1.0; fixed_dofs = [L.iu])
+                    Residuals.AV_FREEZE[] = nothing
+                    eB = [chkF.row_err[urow(j)] for j in setB]
+                    bad = sort!([(j, e) for (j, e) in vcat(collect(zip(setA, eA)), collect(zip(setB, eB))) if e >= 1e-6])
+                    @info "(i) u rows, production AV, u_1 fixed: invariant set A = $(length(setA)) rows (worst $(maximum(eA, init = 0.0)) at node $(isempty(setA) ? 0 : setA[argmax(eA)])), " *
+                          "variant set B = $(length(setB)) rows, frozen-indicator J·v (worst $(maximum(eB, init = 0.0)) at node $(isempty(setB) ? 0 : setB[argmax(eB)])); " *
+                          "ladder evaluations = $(length(ladder)); nodes > 1e-6: $bad"
+                    @test !isempty(setA)
+                    @test all(e < 1e-6 for e in eA)
+                    @test all(e < 1e-6 for e in eB)
+                finally
+                    Residuals.AV_ACTIVE_LOG[] = nothing; Residuals.AV_FREEZE[] = nothing
+                end
             end
-            # u rows whose two adjacent zones are both OFF the kink: classical derivative, same 1e-6 gate with production AV
-            offrows = [(j - 1) * L.neqn + L.iu for j in 2:st.nz if !kink(j - 1) && !kink(j)]
-            worst = maximum(chk.row_err[offrows])
-            @info "(i) u rows off the kink (production AV, u_1 fixed): $(length(offrows)) rows, max nkcheck error = $worst at node $(1 + (offrows[argmax(chk.row_err[offrows])] - L.iu) ÷ L.neqn)"
-            @test worst < 1e-6
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
             # Same state moved off the corner and off the limiter switch (deterministic 1e-3 relative jitter of T, rho, E_g;

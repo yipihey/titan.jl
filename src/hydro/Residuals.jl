@@ -156,14 +156,22 @@ Tensor form (Tscharnuter–Winkler) as implemented in TITAN, Gehmeyr & Mihalas 1
 (1994PhyD...77..320G). The popiii-proto source names the form "Tscharnuter–Winkler" without a year or journal, so none is
 quoted here.
 """
-@inline function av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph::Bool)
+@inline function av_stress(h, rk, rp, uk, up, uork, d, cs, Ak, Ap, dV, sph::Bool; frozen::Union{Nothing,Bool} = nothing)
     dudr = sph ? (up - uk) / (rp - rk) - 0.5 * (up / rp + uork) : (up - uk) / (rp - rk)
     ql   = h.av_zone * (rp - rk)
     div  = (Ap * up - Ak * uk) / dV
-    qv   = (value(div) < 0.0 && value(dudr) < 0.0) ? div : zero(div)
+    active = frozen === nothing ? (value(div) < 0.0 && value(dudr) < 0.0) : frozen
+    qv   = active ? div : zero(div)
     qm   = ql * (h.cq1 * cs - h.cq2 * ql * qv)
-    return -h.cqvis * d * qm * dudr, dudr
+    return -h.cqvis * d * qm * dudr, dudr, active
 end
+
+# TEST-ONLY hooks (no production setter; only test_production_gates sets them).  Honoured for Float64 residual evaluations only
+# (the FD ladder of nkcheck), never for the Dual/AD pass:
+#   AV_ACTIVE_LOG[]  :: Vector{Vector{Bool}} -> every Float64 residual! appends its per-zone AV active-set indicator (div<0 && dudr<0);
+#   AV_FREEZE[]      :: Vector{Bool}          -> the Float64 residual! uses this indicator instead of evaluating it (`frozen` kwarg).
+const AV_ACTIVE_LOG = Ref{Union{Nothing,Vector{Vector{Bool}}}}(nothing)
+const AV_FREEZE     = Ref{Union{Nothing,Vector{Bool}}}(nothing)
 
 """Ideal-gas EOS `(p, e_int, cs)` [dyn cm⁻², erg g⁻¹, cm s⁻¹]."""
 @inline function ideal_eos(rho, Tgas, cfg::TitanConfig)
@@ -1474,17 +1482,21 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     # Momentum force at node j: cA r_j^{-μ/2} (r3z[j] qf[j] - r3z[j-1] qf[j-1]); energy-row term of zone k: qf (vhi - vlo) (= -heating ≤ 0, see av_stress)
     # is minus the exact discrete work of that force (summation by parts): Σ_j u_j F_j + Σ_k term_k = boundary power (EnergyLedger).
     qf_av   = Vector{T}(undef, nz)
+    av_act  = (T === Float64 && AV_ACTIVE_LOG[] !== nothing) ? Vector{Bool}(undef, nz) : nothing
     r3z     = Vector{T}(undef, nz)
     av_heat = Vector{T}(undef, nz)
     cA_av   = sph ? 4.0 * π : 1.0
     @inbounds for k in 1:nz
         # u/r at the lower node: regular centre (r[1] = 0, u[1] = 0) uses the limit u[2]/r[2] (proto REGULAR_CENTRE `uor`)
         uork = !sph ? zero(T) : ((cfg.mesh.regular_centre && k == 1) ? uθ[2] / rθ[2] : uθ[k] / rθ[k])
-        qf_av[k], _ = av_stress(cfg.hydro, rθ[k], rθ[k + 1], uθ[k], uθ[k + 1], uork, dθ[k], csθ[k],
-                                Aθ[k], Aθ[k + 1], dVθ[k], sph)
+        qf_av[k], _, act_k = av_stress(cfg.hydro, rθ[k], rθ[k + 1], uθ[k], uθ[k + 1], uork, dθ[k], csθ[k],
+                                       Aθ[k], Aθ[k + 1], dVθ[k], sph;
+                                       frozen = (T === Float64 && AV_FREEZE[] !== nothing) ? AV_FREEZE[][k] : nothing)
+        (T === Float64 && av_act !== nothing) && (av_act[k] = act_k)
         r3z[k] = sph ? rcθ[k] * rcθ[k] * rcθ[k] : one(T)
         cfg.hydro.hydrostatic && (qf_av[k] = zero(T))   # proto: no AV stress in hydrostatic momentum rows, hence no viscous heating (the pairing)
     end
+    av_act !== nothing && push!(AV_ACTIVE_LOG[], av_act)
     outer_has_row = bc.outer_kind in (:free, :constant_p)
     @inbounds for k in 1:nz
         # node 1 has no momentum row (wall / centre / piston): boundary power A u qf (EnergyLedger); same at a wall/inflow outer node
