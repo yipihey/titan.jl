@@ -12,24 +12,28 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
 - 5-branch Kokubo (2024) harmonic Lyman–Werner subgrid (`LWSTRIDE = 32` over 8000 cells,
   ported from v1 `G2Opacity.jl:270–335`) eliminating Lyman-series pole aliasing and adding
   convergent Raman absorption `κ_Ram,g`.
-- Direct physical folding of Klein–Nishina (`thermal_factor`), electron degeneracy
-  (`degen_factor` + free–free degeneracy), and Cassisi et al. (2007) electron conduction
-  (`kappa_cond_comp`) into EVERY group — completely eliminating the artificial `log10(T) ∈ [5.3, 5.7]`
-  grey blend and `α_th_floor = 1e-30 * ρ`!
-- Exact Milne recombination emissivity matching `κ_P,g * b_g * 4σT⁴` to machine precision in LTE.
+- Direct physical folding of Klein–Nishina (`thermal_factor`) and electron degeneracy
+  (`degen_factor` + free–free degeneracy, evaluated with the free-electron density) into EVERY group —
+  completely eliminating the artificial `log10(T) ∈ [5.3, 5.7]` grey blend and `α_th_floor = 1e-30 * ρ`!
+- `chi_R[g]` is PURELY radiative.  Electron conduction (Cassisi et al. 2007, `kappa_cond_comp`) is NOT folded
+  into the photon extinction; it is a gas-energy heat flux (see `electron_conduction_flux`, Residuals row 6e).
+- Exact Milne/Kirchhoff emissivity: `emiss = 4π κ_P B_g` whenever the populations are at their Saha values (the H⁻ induced term
+  uses the Saha population of the actual n_e; away from Saha the net opacity and the spontaneous
+  emission differ as they must).  The VEF source function is `vef_source` (net κ_P, no stimulated term).
 """
 module MultigroupOpacity
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E,
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E, M_H, M_HE,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar, lnZ_atom
-using ..HighTOpacity: thermal_factor, degen_factor, kappa_cond_comp, FF_B, FF_P
+using ..HighTOpacity: thermal_factor, degen_factor, FF_B, FF_P
 using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma_hyd_bf,
                     sigma_he1_bf, gaunt_ff, gaunt_ff_table, gaunt_ff_eval,
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
                     KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
 using ..ModelAtom: solve_cr_triplet
+using ..FreeEnergyEOS: EOSConvergenceError
 using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
 using ..MultigroupRad: planck_tail, planck_frac_scaled
 
@@ -247,6 +251,31 @@ end
     (4.0 * π / 3.0) * (((n_eff * n_eff) * 5.29177210903e-9 / Z)^3)
 
 """
+    vef_source(emiss, κ_P, σ_S, E, ρ, T) -> S [erg s⁻¹ cm⁻² sr⁻¹]
+
+VEF source function of a group, `S = (η/4π + σ_S J)/(κ_P + σ_S)` with the spontaneous emissivity `η = emiss`, the NET Planck
+mean `κ_P` (stimulated emission already subtracted: it must not be counted again as a source), the scattering opacity `σ_S`
+and `J = cE/4π`.  Exactly `B_g` in an LTE bath (`η/4π = κ_P B_g`, `J = B_g`) for any `σ_S`, and `B_g` for `σ_S = 0` for any `J`.
+`κ_P + σ_S <= 0` (net gain without scattering) has no source function: the typed trial-failure error is raised (the stage
+driver rejects the step).  The energy and flux equations are not affected.
+"""
+@inline function vef_source(emiss, κP, σS, E, ρ, T)
+    den = κP + σS
+    pval(den) > 0.0 || throw(EOSConvergenceError(Float64(pval(ρ)), Float64(pval(T)), Float64(pval(den)),
+                                                 "vef_source: kappa_P + sigma_S <= 0"))
+    return (emiss + σS * C_LIGHT * E) / (4.0 * π * den)
+end
+
+"""
+    electron_mass_density(n_e, X, Y) -> ρ_e [g cm⁻³]
+
+Free-electron mass-density equivalent `ρ_e = n_e · (mass per electron of the fully ionized H/He gas)
+= n_e / (X/m_H + 2Y/m_He)`.  Equals ρ at full ionization (the published degeneracy formulas, written for a fully ionized
+gas, are then recovered exactly), and 0 in a neutral gas.  Used for the electron-degeneracy corrections only.
+"""
+@inline electron_mass_density(n_e, X, Y) = n_e / (X / M_H + 2.0 * Y / M_HE)
+
+"""
     eval_multigroup_opacity!(chi_R, kap_P, kap_E, emiss,
                              ρ, T, E_g, b_g, nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
                              ot; X=0.75, Y=0.25, N_H2_col=0.0, lnK_Hm1=nothing,
@@ -256,7 +285,11 @@ Evaluate smooth `N`-group mass opacities `(chi_R[g], kap_P[g], kap_E[g])` [cm² 
 exact Milne/Kirchhoff mass emissivity `emiss[g]` [erg g⁻¹ s⁻¹] directly from kinetic
 species densities, `FreeEnergyEOS` Potekhin unbounding (`n = 1..16` + HHL94 dissolved
 continuum), van Hoof (2014) free–free Gaunt tables, harmonic Kokubo (2024) LW scattering/Raman,
-Klein–Nishina + degeneracy factors, and Cassisi (2007) electron conduction.
+Klein–Nishina + degeneracy factors (degeneracy evaluated at the free-electron density).
+`chi_R[g]` is the purely radiative Rosseland-basis extinction (no conduction).
+`kap_P[g]` is the NET (stimulated-emission-corrected) Planck mean; `sig_s_out[g]` is the E-weighted scattering opacity `σ_S,g`.
+`emiss[g]` is the spontaneous emissivity η (Kirchhoff `η = 4π κ_P B_g` in LTE); the VEF source function is
+`vef_source(emiss, κ_P, σ_S, E)`.  The H⁻ induced term uses the Saha population of the actual n_e (the HHL94 dissolved levels keep the thermal Kirchhoff form).
 
 Zero artificial `log10(T) ∈ [5.3, 5.7]` grey blend and zero `1e-30 * ρ` opacity floor!
 """
@@ -265,7 +298,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   ρ, Tgas, E_g::AbstractVector, b_g::AbstractVector,
                                   nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
                                   ot::GroupOpacityTable;
-                                  X::Float64 = 0.75, Y::Float64 = 0.25,
+                                  X = 0.75, Y = 0.25,
                                   N_H2_col = zero(ρ),
                                   lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
@@ -328,9 +361,12 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
     # Relativistic Klein–Nishina + electron degeneracy + ungated Cassisi (2007) conduction!
     # (1 / κ_cond naturally vanishes as ~10⁻²³ at low ρ/T without any regime gate.)
-    f_kn_deg = thermal_factor(Tgas) * degen_factor(ρ, Tgas)
-    f_ff_deg = one(T) / (one(T) + FF_B * 2.7e11 * ρ / (Tgas * Tgas))^FF_P
-    inv_κ_cond = one(T) / kappa_cond_comp(ρ, Tgas, X, Y, X + Y)
+    # Degeneracy corrections are functions of the FREE-electron density: ρ_e = n_e · (mass per electron of the fully
+    # ionized H/He gas) = n_e / (X/m_H + 2Y/m_He) equals ρ at full ionization (recovering the published formulas
+    # exactly) and 0 in a neutral gas.  Conduction is NOT folded into the photon extinction (gas-energy flux).
+    ρ_e = electron_mass_density(ne_pos, X, Y)
+    f_kn_deg = thermal_factor(Tgas) * degen_factor(ρ_e, Tgas)
+    f_ff_deg = one(T) / (one(T) + FF_B * 2.7e11 * ρ_e / (Tgas * Tgas))^FF_P
 
     sqrtT = sqrt(Tgas)
     n_z1  = nHp + nHep
@@ -363,7 +399,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             dw = pt.w_dν[q]
             x_t  = (H_PLANCK * ν) / kT
             stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
-
             # 1. H₂ CIA absorption [cm⁻¹]
             k22, k2he, k2h = cia_coeffs(ν, Tgas)
             α_cia = nH2 * (nH2 * k22 + nHe * k2he + nH * k2h)
@@ -372,16 +407,23 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
             s_hm_q  = pt.σ_hm[q]
             s_hm_st = s_hm_q > 0.0 ? (s_hm_q * stim) : zero(T)
-            α_hm_bf = nHm * s_hm_st
-            if s_hm_q > 0.0 && E_lo_erg < 0.99 * CHI_HM_ERG
+            # Net absorption σ (n(H⁻) - n*(H⁻) e^{-hν/kT}): the induced attachment term uses the SAHA population n* = n(H 1s) n_e / K
+            # of the actual n_e, n_H (the same n* that sets the Milne spontaneous emission below, ∝ n* σ e^{-(hν-χ)/kT} with
+            # c_Hm = n* e^{-χ/kT}), not the non-LTE n(H⁻): κ_net = n*σ(1-e^{-x}) = η/(4πB) exactly when n(H⁻) = n*.
+            st_hm = zero(T)
+            if s_hm_q > 0.0
                 dE_hm = H_PLANCK * ν - CHI_HM_ERG
                 if dE_hm >= 0.0
                     arg_hm = -dE_hm / kT
                     if pval(arg_hm) > -700.0
-                        em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                        st_hm = s_hm_q * _scx(-lnK_Hm1_val + arg_hm, nH_sh[1], ne_pos)
+                        if E_lo_erg < 0.99 * CHI_HM_ERG
+                            em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                        end
                     end
                 end
             end
+            α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
 
             # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy)
             inv_ν3 = 1.0 / (ν * ν * ν)
@@ -417,8 +459,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                     α_dis += d_frac * nHe2_sh[de.n] * de.σ_edge
                 end
             end
-            α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
             α_dis_st = α_dis * stim
+            α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
 
             # 5. Ground-state bound–free extinction (for harmonic Rosseland mean; exact CR bf added below)
             α_bf1_abs = nH_sh[1] * ot.σ_h_bf[1, q] * stim +
@@ -490,8 +532,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             χR_rad = pval(iR_sum) > 0.0 ? (wR_sum / iR_sum) * inv_rho : κE_g
         end
 
-        # Fold Cassisi (2007) electron conduction directly into χ_R[g] (zero gate!)
-        χR_g = one(T) / (one(T) / χR_rad + inv_κ_cond)
+        χR_g = χR_rad
 
         # Exact Milne recombination emissivity (H⁻ radiative attachment + unified CR H I, He I, He II!)
         em_hm_g = if E_lo_erg >= 0.99 * CHI_HM_ERG
@@ -510,18 +551,12 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         kap_P[g] = κP_g
         kap_E[g] = κE_g
         emiss[g] = em_g
-        if sig_s_out !== nothing
-            # Consistent Rosseland-basis scattering opacity via group single-scattering albedo:
-            # σ_s,eff = χR_rad * σS_g / (σS_g + κE_g) ∈ [0, χR_rad] — conserves photons identically
-            # in pure scattering (κE_g = 0 => σ_s,eff = χR_rad) and vanishes for pure absorption (σS_g = 0).
-            ext_E = σS_g + κE_g
-            sig_s_out[g] = pval(ext_E) > 0.0 ? χR_rad * (σS_g / ext_E) : zero(T)
-        end
+        sig_s_out !== nothing && (sig_s_out[g] = σS_g)
     end
     return nothing
 end
 
 export LWSubgrid, DissolvedEntry, GroupOpacityTable, default_opac_mg6, default_opac_grey,
-       build_opacity_table, get_opacity_table, eval_multigroup_opacity!
+       build_opacity_table, get_opacity_table, eval_multigroup_opacity!, electron_mass_density, vef_source
 
 end # module MultigroupOpacity

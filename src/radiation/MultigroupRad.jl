@@ -141,6 +141,22 @@ Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
     return (1.0 - w_thick) * chi_arith + w_thick * chi_lm
 end
 
+"""
+    electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j) -> F_cond [erg s⁻¹ cm⁻²]
+
+Electron-conduction heat flux through interface `j` (outward positive), `F = -K ∇T` with
+`K = 16 σ T³ / (3 ρ κ_cond) = (4σ/(3 ρ κ_cond)) ∇T⁴ / ∇T` (Cassisi et al. 2007 conductive opacity `κ_cond` [cm² g⁻¹]).
+Exact series resistance of the two half-zones in mass coordinate: with `dr = dm/(ρ A)` each half zone has resistance
+`κ_cond dm/(2 A)` per `(4σ/3)` of `T⁴`, so `F = -(4σ/3) A (T_p⁴ - T_m⁴) / (½(κ_m dm_m + κ_p dm_p))`, i.e. the mass-weighted
+ARITHMETIC mean of `κ_cond` (= harmonic mean of `K`).  Same potential (`T⁴`) and momentum-cell mass as the radiative diffusion
+flux of the VEF rows (`F = -(c/3) A (E_p - E_m)/(M_j χ_if)`, `E = a T⁴`, `c a/3 = 4σ/3`); no photon slab/τ heuristics.
+With photon extinction that excludes conduction this reproduces the combined `-(4acT³/(3ρ))(1/κ_R + 1/κ_cond)∇T` in the LTE
+diffusion limit; the gas-energy row is conservative (flux divergence).
+"""
+@inline function electron_conduction_flux(T_m, T_p, κc_m, κc_p, dm_m, dm_p, A_j)
+    return -(4.0 * SIGMA_SB / 3.0) * A_j * (T_p^4 - T_m^4) / (0.5 * (κc_m * dm_m + κc_p * dm_p))
+end
+
 """Smooth C² quintic ramp from 0 (at `x ≤ lo`) to 1 (at `x ≥ hi`)."""
 @inline function smooth_ramp(x, lo::Float64, hi::Float64)
     xv = value(x)
@@ -245,6 +261,6 @@ function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::V
 end
 
 export planck_tail, planck_frac_scaled, planck_group_fracs!, planck_dB_group_fracs!,
-       vefq, interface_chi, smooth_ramp, flux_tie_weight
+       vefq, interface_chi, electron_conduction_flux, smooth_ramp, flux_tie_weight
 
 end # module MultigroupRad

@@ -30,7 +30,8 @@ using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
 using ..Gravity: grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
-using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight
+using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
+                       electron_conduction_flux
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR,
@@ -39,13 +40,13 @@ using ..LteCache: LTETable, get_lte_table, lte_eos
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
-using ..HighTOpacity: high_t_kappas, stellar_z0_kappas
+using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp
 using ..ModelAtom: solve_cr_triplet
 using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
                        equilibrium_constants, primordial_rhs, hd_cooling
-using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!
+using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
@@ -911,7 +912,8 @@ end
                                     mθ::Vector{T}, uθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T}, eθ::Vector{T},
                                     dmn::Vector{T}, dm_old::Vector{Float64}, dmdt::Vector{T},
                                     wn::Vector{T}, wθ::Vector{T}, w_old::Vector{Float64}, Ptθ::Vector{T},
-                                    chi_m::Matrix{T}, Eθ::Matrix{T}, xθ::Matrix{T}, Yθ::Matrix{T},
+                                    chi_m::Matrix{T}, kcond::Vector{T}, lcond::Bool,
+                                    Eθ::Matrix{T}, xθ::Matrix{T}, Yθ::Matrix{T},
                                     N_H2_col::Vector{T},
                                     st::SimState, cfg::TitanConfig,
                                     lte_tab::Union{Nothing,LTETable}, tdc_par::TDCPar,
@@ -957,7 +959,7 @@ end
         cs_z[k]   = csk
         if lrad
             if ng == 1
-                kap_z[k] = chi_m[1, k]
+                kap_z[k] = lcond ? one(T) / (one(T) / chi_m[1, k] + one(T) / kcond[k]) : chi_m[1, k]
             else
                 # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
                 planck_dB_group_fracs!(w_ross, Tθ[k], ng, cfg.radiation.edges_ev)
@@ -967,11 +969,14 @@ end
                     inv_kR += w_ross[g] / chi_m[g, k]
                     w_sum  += w_ross[g]
                 end
+                # The blob's thermal diffusion (TDC) is a diffusion-limit quantity: it carries the photon AND the
+                # electron-conduction flux, 1/κ_tot = 1/κ_R,rad + 1/κ_cond (conduction is not in chi_m).
+                lcond && (inv_kR += w_sum / kcond[k])
                 kap_z[k] = w_sum / inv_kR
             end
         else
             χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
-            kap_z[k] = χk
+            kap_z[k] = lcond ? one(T) / (one(T) / χk + one(T) / kcond[k]) : χk
         end
     end
 
@@ -1077,6 +1082,7 @@ end
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
                                          emiss::Matrix{T}, sig_s_m::Matrix{T},
+                                         X_z::Vector{T}, Y_z::Vector{T},
                                          rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
                                          Eθ::Matrix{T}, xθ::Matrix{T},
                                          cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool;
@@ -1153,7 +1159,7 @@ end
                                      dθ[k], Tθ[k], E_col, b_g,
                                      sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp,
                                      sp.ne, rhs.nHm, ot;
-                                     X, Y, N_H2_col = N_H2_col[k],
+                                     X = X_z[k], Y = Y_z[k], N_H2_col = N_H2_col[k],
                                      lnK_Hm1 = rhs.lnK_Hm1,
                                      cr_trip = rhs.cr_trip,
                                      sig_s_out = sigS_c)
@@ -1574,6 +1580,18 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     kap_E   = Matrix{T}(undef, ng, nz)
     emiss   = Matrix{T}(undef, ng, nz)
     sig_s_m = zeros(T, ng, nz)
+    # Electron conduction (Cassisi et al. 2007) is a gas-energy heat flux for every physical opacity model (the photon opacities
+    # are purely radiative); the prescribed :constant / :powerlaw toy laws have no gas composition and no conduction.
+    lcond   = cfg.microphysics.opacity in (:high_t, :stellar_z0, :multigroup_primordial)
+    kcond   = zeros(T, nz)           # Cassisi (2007) electron-conduction opacity [cm² g⁻¹]
+    X_z     = Vector{T}(undef, nz)   # composition moments (comp_moments: the same source as `eval_opacity`)
+    Y_z     = Vector{T}(undef, nz)
+    @inbounds for k in 1:nz
+        Yck = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
+        _, z2y_c, X_c, Y_c = comp_moments(cfg, Yck)
+        X_z[k] = X_c; Y_z[k] = Y_c
+        lcond && (kcond[k] = kappa_cond_comp(dθ[k], Tθ[k], X_c, Y_c, z2y_c))
+    end
     f_edd   = Matrix{T}(undef, ng, nz)
     h_edd   = Matrix{T}(undef, ng, nb)
     avchi   = Matrix{T}(undef, ng, nb)
@@ -1592,7 +1610,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     Λ_line   = zeros(T, max(ng, 1), nz)
     nH_z     = zeros(T, nz)
     if lchem
-        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m,
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               freeze_nonlocal, cr_trips_in = cr_trips,
                               N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ)
@@ -1663,7 +1681,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     χk = value(chi_m[g, k])
                     chi_vf[k] = value(dθ[k]) * χk
                     sig_s = value(sig_s_m[g, k])
-                    sf_gf[k] = (value(emiss[g, k]) + sig_s * C_LIGHT * value(Eθ[g, k])) / (4.0 * π * χk)
+                    # VEF source S = (η/4π + σ_S J)/(κ_P + σ_S)  (= B_g in an LTE bath; no stimulated term: κ_P is net)
+                    sf_gf[k] = vef_source(value(emiss[g, k]), value(kap_P[g, k]), sig_s, value(Eθ[g, k]), value(dθ[k]), value(Tθ[k]))
                 end
                 res_vef = bezier_eddfac!(f_colf, h_colf, r_f, chi_vf, sf_gf;
                                          I_in = I_in_f, I_out = I_out_f,
@@ -1680,7 +1699,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 @inbounds for k in 1:nz
                     chi_vol[k] = dθ[k] * chi_m[g, k]
                     sig_s = sig_s_m[g, k]
-                    sf_g[k] = (emiss[g, k] + sig_s * C_LIGHT * Eθ[g, k]) / (4.0 * π * chi_m[g, k])
+                    sf_g[k] = vef_source(emiss[g, k], kap_P[g, k], sig_s, Eθ[g, k], dθ[k], Tθ[k])
                 end
                 res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
                                          I_in = T(I_in_f), I_out = T(I_out_f),
@@ -1718,7 +1737,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, D_if,
                          rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
                          dmn, old.dm, dmdt, wn, wθ, old.w, Ptθ,
-                         chi_m, Eθ, xθ, Yθ, N_H2_col,
+                         chi_m, kcond, lcond, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
                          nuc_pre_θ = nuc_pre_θ, lcache = lcache,
@@ -1875,6 +1894,19 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
+    # 6e-0. Electron-conduction heat flux F_cond[j] = -K ∇T at interior interfaces (K = 16σT³/(3ρκ_cond), Cassisi et al.
+    # 2007), exact series resistance of the two half zones (mass-weighted arithmetic κ_cond; the radiative diffusion potential T⁴).
+    # F_cond[1] = F_cond[nb] = 0: no conductive flux through the centre (symmetry) or the outer face (the gas-energy row has
+    # no outer-boundary heat flux, as for F_conv; the surface energy loss is the radiative Marshak flux), so the
+    # divergence telescopes and the total-energy ledger needs no boundary term.
+    F_cond = zeros(T, nb)
+    if lcond
+        @inbounds for j in 2:nz
+            F_cond[j] = electron_conduction_flux(Tθ[j - 1], Tθ[j], kcond[j - 1], kcond[j],
+                                                 dmθ[j - 1], dmθ[j], Aθ[j])
+        end
+    end
+
     # 6e. COMPATIBLE INTERNAL-ENERGY GAS ROW (IT) for k = 1..nz
     @inbounds for k in 1:nz
         off  = (k - 1) * neqn
@@ -1916,13 +1948,14 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
 
         conv_div = ltdc ? (Aθ[k + 1] * F_conv[k + 1] - Aθ[k] * F_conv[k]) : zero(T)
+        cond_div = lcond ? (Aθ[k + 1] * F_cond[k + 1] - Aθ[k] * F_cond[k]) : zero(T)
         turb_xch = ltdc ? Q_gas[k] : zero(T)
 
         R[off + L.it] = (mn_k * en[k] - mo_k * old.e_int[k]) / dt +
                         (dmdt[k + 1] * e_face[k + 1] - dmdt[k] * e_face[k]) +
                         pθ[k] * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) + av_heat[k] +
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
-                        conv_div - turb_xch -
+                        conv_div + cond_div - turb_xch -
                         rad_xch - src_nuc + src_nu
     end
     R[(nb - 1) * neqn + L.it] = δ[(nb - 1) * neqn + L.it]

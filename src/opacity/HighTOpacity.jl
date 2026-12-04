@@ -214,8 +214,6 @@ function _log_K(M::Matrix{Float64}, lρ, lT)
     return _cr_cond(M, x, max(y, one(y)))
 end
 
-@inline _wcond(lρ, lT) = _smoothstep(lρ + 6.0) * _smoothstep(lT - 4.0)
-
 """
     kappa_cond_comp(ρ, T, X, Y_he, z2y) -> κ_cond [cm² g⁻¹]
 
@@ -236,22 +234,18 @@ end
 """
     high_t_kappas(ρ, T, X, Y_he, Ye, z2y) -> (κ_R, κ_P, κ_E) [cm² g⁻¹]
 
-Complete analytic high-T opacity (Klein–Nishina + Kramers/OPAL ion free-free + Cassisi
-electron conduction) for arbitrary composition `(X, Y_he, Ye, z2y)`.
+Complete analytic high-T RADIATIVE opacity (Klein–Nishina + Kramers/OPAL ion free-free) for arbitrary
+composition `(X, Y_he, Ye, z2y)`.  Electron conduction (`kappa_cond_comp`) is a gas-energy heat flux (Residuals), not part of the photon opacity.
 """
 function high_t_kappas(ρ, T, X, Y_he, Ye, z2y; tab::StellarTable = load_stellar_table())
     κ_rad, κ_P, _ = kappa_high_rad(ρ, T, Ye, z2y)
-    lT = log10(T); lρ = log10(ρ)
-    wc = _wcond(lρ, lT)
-    κ_R = pval(wc) == 0.0 ? κ_rad : 1.0 / (1.0 / κ_rad + wc / kappa_cond_comp(ρ, T, X, Y_he, z2y; tab))
-    return (κ_R, κ_P, κ_P)
+    return (κ_rad, κ_P, κ_P)
 end
 
 """
     stellar_z0_kappas(ρ, T, X) -> (κ_R, κ_P, κ_E) [cm² g⁻¹]
 
-Metal-free `Z = 0` OPAL (Iglesias & Rogers 1996) + Cassisi et al. (2007) conduction +
-low-T continuum opacities from `data/kaptable_stellar.bin.gz`.
+Metal-free `Z = 0` OPAL (Iglesias & Rogers 1996) RADIATIVE + low-T continuum opacities from `data/kaptable_stellar.bin.gz`.
 - Validity range: `log10 T ∈ [1.5, 9.5]`, `log10 R ∈ [-15.0, +5.0]`, `X ∈ [0, 1]`.
 """
 function stellar_z0_kappas(ρ, T, X; tab::StellarTable = load_stellar_table())
@@ -262,14 +256,7 @@ function stellar_z0_kappas(ρ, T, X; tab::StellarTable = load_stellar_table())
     y  = clamp((lR - LR0) / DLR, 0.0, NR - 1.0 - 1e-9) + 1.0
     κ_rad = 10.0^_xinterp(m -> _bicubic(tab.lkR, m, x, y), X)
     κ_P   = 10.0^_xinterp(m -> _bicubic(tab.lkP, m, x, y), X)
-    wc    = _wcond(lρ, lT)
-    κ_R   = if pval(wc) == 0.0
-        κ_rad
-    else
-        κ_c = kappa_cond_comp(ρ, T, X, 1.0 - X, 1.0; tab)
-        1.0 / (1.0 / κ_rad + wc / κ_c)
-    end
-    return (κ_R, κ_P, κ_P)
+    return (κ_rad, κ_P, κ_P)
 end
 
 export StellarTable, load_stellar_table, KRAMERS_P_OVER_R,
