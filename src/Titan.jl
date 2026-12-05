@@ -38,6 +38,7 @@ include("hydro/EnergyLedger.jl")
 include("solver/NewtonKrylov.jl")
 include("solver/Trbdf2.jl")
 include("solver/Driver.jl")
+include("diagnostics/ExplorerFrame.jl")
 
 using .Constants
 using .Config
@@ -69,13 +70,14 @@ using .EnergyLedger
 using .NewtonKrylov
 using .Trbdf2
 using .Driver
+using .ExplorerFrame
 
 export Constants, Config, State, IO, BlockSolver, MeshMotion, Gravity,
        BezierVEF, MultigroupRad, FermiDirac, FreeEnergyEOS, LteCache,
        NucNet, Neutrinos, HighTOpacity, AtomicData, LyaPressure,
        ModelAtom, H2Levels, H2Lines, PrimordialNet, MultigroupOpacity,
        TDC, LinearResponse, Mixing,
-       Residuals, EnergyLedger, NewtonKrylov, Trbdf2, Driver
+       Residuals, EnergyLedger, NewtonKrylov, Trbdf2, Driver, ExplorerFrame
 export TitanConfig, MeshConfig, HydroConfig, RadiationConfig, MicrophysicsConfig,
        ConvectionConfig, SolverConfig, OutputConfig,
        validate_config, load_config, save_config, config_to_toml, config_from_toml

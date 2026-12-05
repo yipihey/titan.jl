@@ -5,7 +5,13 @@
 # <outdir>/ck/ck_*.h5 if present (the BoundarySpec/ExternalHalo is rebuilt from the IC, as it is not
 # stored in checkpoints).
 # 
-#     julia -t 4 --project=. scripts/run_production.jl <outdir> [max_steps] [wall_limit_h] [ck_every]
+#     julia -t 4 --project=. scripts/run_production.jl <outdir> [max_steps] [wall_limit_h] [ck_every] [snap_every]
+#
+# Explorer recording (v1 "Pop III explorer" data format): every `snap_every` steps (default 10) one frame is appended to
+# <outdir>/export/frames.f32 (+ frames.json, track.csv rewritten atomically); every step one row goes to <outdir>/export/perf.csv.
+# On restart from checkpoint step S, frames and perf rows with step > S are dropped first. Recording is write-only (the frame is
+# one residual evaluation with a diagnostic sink; it never writes to the state); a failing frame is logged
+# (RECERR) and the run continues. `snap_every = 0` switches recording off.
 # 
 # Log line per accepted step (STEP ...), plus CORE line every 10 steps. Hydrostatic-core
 # definition (no existing one in code/tests): contiguous run of nodes from the centre with
@@ -13,22 +19,8 @@
 
 using Printf
 using Titan, Titan.Constants, Titan.Config, Titan.State, Titan.IO, Titan.Residuals
-using Titan.NewtonKrylov, Titan.Trbdf2, Titan.PrimordialNet
+using Titan.NewtonKrylov, Titan.Trbdf2, Titan.PrimordialNet, Titan.ExplorerFrame
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
-
-function core_MR(st, cfg)
-    nz = st.nz
-    jstar = 1
-    for j in 2:nz
-        k = j - 1   # zone inside node j
-        p, _, cs = eval_eos(st.rho[k], st.T[k], cfg;
-                            x_chem = view(st.x_chem, :, k),
-                            Y_nuc = st.nnuc > 0 ? view(st.Y_nuc, :, k) : nothing)
-        abs(st.u[j]) < 0.1 * cs || break
-        jstar = j
-    end
-    return (M = st.m[jstar] / M_SUN, R = st.r[jstar], j = jstar)
-end
 
 function latest_ck(dir)
     isdir(dir) || return nothing
@@ -42,6 +34,7 @@ function main()
     wall_h = length(ARGS) >= 3 ? parse(Float64, ARGS[3]) : 1e9
     ckdir = joinpath(outdir, "ck"); mkpath(ckdir)
     ck_every = length(ARGS) >= 4 ? parse(Int, ARGS[4]) : 100
+    snap_every = length(ARGS) >= 5 ? parse(Int, ARGS[5]) : 10
     nz = 100
     prob = build_abn02_state(; nz, include_dm = true, include_convection = true,
                              include_h2_ali = true, include_nucnet = true, include_neutrinos = true,
@@ -63,6 +56,7 @@ function main()
         @printf("RESTART from %s step=%d t=%.9e dt_next=%.3e\n", ck, st.step, st.time, st.dt_next)
     end
     L = EqLayout(cfg)
+    rec = snap_every > 0 ? recorder_open(joinpath(outdir, "export"); restart_step = st.step) : nothing
     nk = NKWorkspace(L.neqn, nz + 1; max_gmres = cfg.solver.gmres_max_iter)
     @printf("BANNER Titan v2 production run nz=%d ng=%d neqn=%d kinetics=%s conv=%s nuc=%s nu=%s ali=%s threads=%d outdir=%s\n",
         nz, cfg.radiation.ngroups, L.neqn, cfg.microphysics.kinetics, cfg.convection.enabled,
@@ -91,6 +85,8 @@ function main()
                     st.step, st.time, res.dt_used, res.mode, res.niters, res.err_est,
                     st.ctrl.n_reject_newton - rej0, st.ctrl.n_reject_err - rje0,
                     st.rho[1], st.T[1], maximum(abs, st.u), dtw)
+            rec === nothing || record_step!(rec, st, cfg, res, dtw, st.ctrl.n_reject_newton - rej0, st.ctrl.n_reject_err - rje0;
+                                            bc, L, snap_every, log = s -> println(s))
             if st.step % 10 == 0
                 cdiag = conduction_table_summary(st, cfg)      # diagnostic only: in-table zones with x_H+ < 0.99
                 @printf("CONDTAB %7d n_partial_ion_in_table=%d max_Kcond_over_Krad=%.3e\n", st.step, cdiag[1], cdiag[2])

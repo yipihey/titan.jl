@@ -338,7 +338,8 @@ Compute time derivatives `dY/dt` [mol g⁻¹ s⁻¹], net nuclear heating rate `
 (neutrino-loss corrected), and nuclear weak-neutrino loss `ε_nu_nuc` [erg g⁻¹ s⁻¹].
 Completely generic in `(ρ, T, Y)` (`Float64` or `ForwardDiff.Dual`).
 """
-function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVector; screening::Bool = true)
+function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVector; screening::Bool = true,
+                        proc_out::Union{Nothing,AbstractVector{Float64}} = nothing)
     S = promote_type(typeof(ρ), typeof(T), eltype(Y), Float64)
     if dY !== nothing
         fill!(dY, zero(S))
@@ -359,22 +360,28 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     Yp = Y[I_P]; Yd = Y[I_D]; Y3 = Y[I_HE3]; Ya = Y[I_HE4]
     Yc = Y[I_C12]; Yn14 = Y[I_N14]; Yo = Y[I_O16]
 
-    @inline function add_2to1!(i1, i2, o1, r, Q, Enu = 0.0)
+    # `proc_out` (diagnostic sink, `nothing` by default): receives ε_tot split by process, the same increments that
+    # build ε_tot: 1 p+p, 2 d(p,γ)³He, 3 ³He+³He, 4 ³He+⁴He(+p), 5 CNO, 6 3α, 7 α captures (¹²C(α,γ) and the α chain),
+    # 8 C/O burning, 9 ⁴He photodisintegration.  It never feeds back into any returned value.
+    @inline _pc(k, v) = (proc_out === nothing || (proc_out[k] += pval(v)); nothing)
+
+    @inline function add_2to1!(i1, i2, o1, r, Q, Enu = 0.0, pk = 0)
         if dY !== nothing
             dY[i1] -= r; dY[i2] -= r; dY[o1] += r
         end
         ε_tot += conv * (Q - Enu) * r
+        pk > 0 && _pc(pk, conv * (Q - Enu) * r)
         Enu > 0.0 && (ε_nu += conv * Enu * r)
     end
 
     # --- 1. Hydrogen burning: pp-chains & deuterium ---
     if pval(Yp) > 0.0
         r_pp = 0.5 * ρ * Yp * Yp * rate_pp(T9) * scr(1.0, 1.0, 1.0, 1.0)
-        add_2to1!(I_P, I_P, I_D, r_pp, Q_PP, ENU_PP)
+        add_2to1!(I_P, I_P, I_D, r_pp, Q_PP, ENU_PP, 1)
 
         if pval(Yd) > 0.0
             r_dp = ρ * Yd * Yp * rate_dp(T9) * scr(1.0, 2.0, 1.0, 1.0)
-            add_2to1!(I_D, I_P, I_HE3, r_dp, Q_DP)
+            add_2to1!(I_D, I_P, I_HE3, r_dp, Q_DP, 0.0, 2)
         end
     end
     if pval(Y3) > 0.0
@@ -383,6 +390,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[I_HE3] -= 2.0 * r_33; dY[I_HE4] += r_33; dY[I_P] += 2.0 * r_33
         end
         ε_tot += conv * Q_HE33 * r_33
+        _pc(3, conv * Q_HE33 * r_33)
 
         if pval(Ya) > 0.0 && pval(Yp) > 0.0
             # he3 + he4 + p -> 2 he4 (ppII/III via Be7 EC + Li7(p,α)α; limited by he3(α,γ)be7)
@@ -391,6 +399,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_HE3] -= r_3a_pp; dY[I_P] -= r_3a_pp; dY[I_HE4] += r_3a_pp
             end
             ε_tot += conv * (Q_HE3A - ENU_HE3A) * r_3a_pp
+            _pc(4, conv * (Q_HE3A - ENU_HE3A) * r_3a_pp)
             ε_nu  += conv * ENU_HE3A * r_3a_pp
         end
     end
@@ -406,6 +415,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_C12] -= r_c12p; dY[I_P] -= 2.0 * r_c12p; dY[I_N14] += r_c12p
             end
             ε_tot += conv * (Q_C12P - ENU_C12P) * r_c12p
+            _pc(5, conv * (Q_C12P - ENU_C12P) * r_c12p)
             ε_nu  += conv * ENU_C12P * r_c12p
         end
         if pval(Yn14) > 0.0
@@ -417,6 +427,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_N14] -= r_n14p; dY[I_P] -= 2.0 * r_n14p; dY[I_C12] += r_n14p; dY[I_HE4] += r_n14p
             end
             ε_tot += conv * (Q_N14P - ENU_N14P) * r_n14p
+            _pc(5, conv * (Q_N14P - ENU_N14P) * r_n14p)
             ε_nu  += conv * ENU_N14P * r_n14p
         end
         if pval(Yo) > 0.0
@@ -428,6 +439,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_O16] -= r_o16p; dY[I_P] -= 2.0 * r_o16p; dY[I_N14] += r_o16p; dY[I_HE4] += r_o16p
             end
             ε_tot += conv * (Q_O16P - ENU_O16P) * r_o16p
+            _pc(5, conv * (Q_O16P - ENU_O16P) * r_o16p)
             ε_nu  += conv * ENU_O16P * r_o16p
         end
     end
@@ -446,6 +458,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[I_C12] += r_3a_net
         end
         ε_tot += conv * Q_3A * r_3a_net
+        _pc(6, conv * Q_3A * r_3a_net)
     end
 
     lam_c12a = rate_c12a(T9)
@@ -457,6 +470,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[I_C12] -= r_c12a; dY[I_HE4] -= r_c12a; dY[I_O16] += r_c12a
         end
         ε_tot += conv * Q_C12A * r_c12a
+        _pc(7, conv * Q_C12A * r_c12a)
     end
 
     # --- 4. Carbon & Oxygen burning (¹²C+¹²C, ¹²C+¹⁶O, ¹⁶O+¹⁶O) ---
@@ -468,6 +482,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_C12] -= 2.0 * r_cc; dY[I_NE20] += r_cc; dY[I_HE4] += r_cc
             end
             ε_tot += conv * Q_C12C12 * r_cc
+            _pc(8, conv * Q_C12C12 * r_cc)
         end
     end
     if pval(Yc) > 0.0 && pval(Yo) > 0.0
@@ -478,6 +493,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_C12] -= r_co; dY[I_O16] -= r_co; dY[I_MG24] += r_co; dY[I_HE4] += r_co
             end
             ε_tot += conv * Q_C12O16 * r_co
+            _pc(8, conv * Q_C12O16 * r_co)
         end
     end
     if pval(Yo) > 0.0
@@ -488,6 +504,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
                 dY[I_O16] -= 2.0 * r_oo; dY[I_SI28] += r_oo; dY[I_HE4] += r_oo
             end
             ε_tot += conv * Q_O16O16 * r_oo
+            _pc(8, conv * Q_O16O16 * r_oo)
         end
     end
 
@@ -505,6 +522,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[it] -= rn; dY[I_HE4] -= rn; dY[ip] += rn
         end
         ε_tot += conv * Q_ALPHA_LINKS[k] * rn
+        _pc(7, conv * Q_ALPHA_LINKS[k] * rn)
     end
 
     # --- 6. Extreme-T α photodisintegration (⁴He ⇌ 2p + 2n) ---
@@ -520,6 +538,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
             dY[I_P] -= 2.0 * rn_a; dY[I_N] -= 2.0 * rn_a; dY[I_HE4] += rn_a
         end
         ε_tot += conv * Q_HE4_DISS * rn_a
+        _pc(9, conv * Q_HE4_DISS * rn_a)
     end
 
     return (ε_tot, ε_nu)

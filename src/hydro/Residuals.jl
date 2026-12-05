@@ -925,9 +925,11 @@ end
                                     N_out_H::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He2::Union{Nothing,Vector{T}} = nothing,
-                                    F_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
+                                    F_out::Union{Nothing,AbstractVector{T}} = nothing,
+                                    diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}
     nz = st.nz
     nb = nz + 1
+    kapR_z = diag_out === nothing ? nothing : fill(NaN, nz)   # sink: Rosseland-mean extinction without conduction
     gam1_z = Vector{T}(undef, nz)
     del_z  = Vector{T}(undef, nz)
     cp_z   = Vector{T}(undef, nz)
@@ -959,6 +961,7 @@ end
         cs_z[k]   = csk
         if lrad
             if ng == 1
+                kapR_z === nothing || (kapR_z[k] = pval(chi_m[1, k]))
                 kap_z[k] = lcond ? one(T) / (one(T) / chi_m[1, k] + inv_kappa_cond(kcond[k])) : chi_m[1, k]
             else
                 # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
@@ -971,6 +974,7 @@ end
                 end
                 # The blob's thermal diffusion (TDC) is a diffusion-limit quantity: it carries the photon AND the
                 # electron-conduction flux, 1/κ_tot = 1/κ_R,rad + 1/κ_cond (conduction is not in chi_m).
+                kapR_z === nothing || (kapR_z[k] = pval(w_sum / inv_kR))
                 lcond && (inv_kR += w_sum * inv_kappa_cond(kcond[k]))
                 kap_z[k] = w_sum / inv_kR
             end
@@ -1046,6 +1050,12 @@ end
     F_tdc = Vector{T}(undef, nb)
     tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par)
     F_out === nothing || copyto!(F_out, F_tdc)
+    if diag_out !== nothing
+        _sink!(diag_out, :kapR, kapR_z); _sink!(diag_out, :kap_tot, kap_z); _sink!(diag_out, :ell_if, ell_if)
+        _sink!(diag_out, :sup_if, sup_if); _sink!(diag_out, :gam1, gam1_z); _sink!(diag_out, :delta, del_z)
+        _sink!(diag_out, :cp, cp_z); _sink!(diag_out, :cs_tdc, cs_z); _sink!(diag_out, :a_if, a_if); _sink!(diag_out, :U_if, U_if)
+        _sink!(diag_out, :has_g, Float64.(has_g)); _sink!(diag_out, :F_tdc, F_tdc)
+    end
     R_tdc[1]  = wn[1]
     R_tdc[nb] = wn[nb]
     @inbounds for j in 2:nz
@@ -1090,8 +1100,12 @@ end
                                          cr_trips_in = nothing,
                                          N_col_H::Union{Nothing,Vector{T}} = nothing,
                                          N_col_He1::Union{Nothing,Vector{T}} = nothing,
-                                         N_col_He2::Union{Nothing,Vector{T}} = nothing) where {T<:Real}
+                                         N_col_He2::Union{Nothing,Vector{T}} = nothing,
+                                         diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}
     nz = length(dθ)
+    nHm_s = diag_out === nothing ? nothing : zeros(Float64, nz)    # sink arrays (write-only)
+    nHt_s = diag_out === nothing ? nothing : zeros(Float64, nz)
+    ne_s  = diag_out === nothing ? nothing : zeros(Float64, nz)
     X  = cfg.microphysics.x_primordial
     Y  = cfg.microphysics.y_primordial
     inc_D = cfg.microphysics.include_deuterium && ns >= 6
@@ -1130,6 +1144,9 @@ end
         sp = species_densities(dθ[k], X, Y, xHp_k, xH2_k, xHep_k, xHepp_k;
                                xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
         nH_z[k] = sp.nH
+        if nHm_s !== nothing
+            nHt_s[k] = pval(sp.nH_tot); ne_s[k] = pval(sp.ne)
+        end
 
         dr_k    = rθ[k + 1] - rθ[k]
         cr_k    = cr_trips_in === nothing ? nothing : cr_trips_in[k]
@@ -1154,6 +1171,7 @@ end
             dx_dt[I_HD, k] = rhs.dx_HD
         end
 
+        nHm_s === nothing || (nHm_s[k] = pval(rhs.nHm))
         if use_mg_opac
             eval_multigroup_opacity!(χ_col, κP_c, κE_c, em_c,
                                      dθ[k], Tθ[k], E_col, b_g,
@@ -1192,6 +1210,9 @@ end
             Λ_line[1, k] += cr_t.H.Λ_bb_tot + cr_t.He1.Λ_bb_tot + cr_t.He2.Λ_bb_tot +
                             cr_t.H.Λ_rec + cr_t.He1.Λ_rec + cr_t.He2.Λ_rec
         end
+    end
+    if diag_out !== nothing
+        _sink!(diag_out, :nHm, nHm_s); _sink!(diag_out, :nH_tot, nHt_s); _sink!(diag_out, :ne, ne_s)
     end
     return nothing
 end
@@ -1232,6 +1253,14 @@ function precomp_nuc_eos(st::SimState, old::OldStageData, cfg::TitanConfig, θ::
     return (pre_n, pre_θ)
 end
 
+# Diagnostic output sink (explorer frame recorder): `nothing` by default; with a `Dict{Symbol,Any}` it receives Float64 copies of
+# locals that the residual computes anyway.  Write-only: no value of the residual depends on it.
+@inline _sink!(::Nothing, ::Symbol, A) = nothing
+@inline function _sink!(d::AbstractDict, key::Symbol, A)
+    d[key] = A isa AbstractArray ? Float64.(pval.(A)) : Float64(pval(A))
+    return nothing
+end
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -1243,7 +1272,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                    u_grid_prescribed::Union{Nothing,Vector{Float64}} = nothing,
                    freeze_nonlocal::Bool = false,
                    eos_nuc_pre = nothing,
-                   tdc_F_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}   # tdc_F_out: receives the TDC operator F_tdc (nb), for the FB-row merit scale
+                   tdc_F_out::Union{Nothing,AbstractVector{T}} = nothing,   # tdc_F_out: receives the TDC operator F_tdc (nb), for the FB-row merit scale
+                   diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}   # diag_out: write-only diagnostic sink (see `_sink!`)
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
@@ -1484,6 +1514,9 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
+    _sink!(diag_out, :cs, csθ); _sink!(diag_out, :p_gas, pθ); _sink!(diag_out, :e_int, eθ); _sink!(diag_out, :P_turb, Ptθ)
+    _sink!(diag_out, :dm, dmθ)
+
     # --- 3. Artificial viscosity: TITAN tensor stress qf, momentum force and compatible viscous heating ---
     # Port of TITAN `viscous` as in popiii-proto (julia/TitanResid.jl; heating in the compatible ECOMPAT form of
     # TitanResidFast.jl); see `av_stress`. qf[k] = stress of zone k; r3z[k] = r̄_k^{3μ/2} (μ = 2 spherical, 0 planar);
@@ -1613,17 +1646,21 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               freeze_nonlocal, cr_trips_in = cr_trips,
-                              N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ)
+                              N_col_H = N_col_H_θ, N_col_He1 = N_col_He1_θ, N_col_He2 = N_col_He2_θ,
+                              diag_out)
     end
 
     # Single-pass implicit nuclear rates (feeds BOTH Y_nuc Newton rows AND src_nuc in gas energy row!)
     Ydot_z  = Matrix{T}(undef, lnuc ? ny : 0, nz)
     eps_n_z = zeros(T, nz)
+    proc_z  = diag_out === nothing ? nothing : zeros(Float64, 9, nz)   # sink: ε_nuc by process (NucNet `proc_out`)
     if lnuc
         @inbounds for k in 1:nz
-            εk, _ = network_rates!(view(Ydot_z, :, k), dθ[k], Tθ[k], view(Yθ, :, k))
+            εk, _ = network_rates!(view(Ydot_z, :, k), dθ[k], Tθ[k], view(Yθ, :, k);
+                                   proc_out = proc_z === nothing ? nothing : view(proc_z, :, k))
             eps_n_z[k] = εk
         end
+        _sink!(diag_out, :eps_nuc, eps_n_z); _sink!(diag_out, :eps_proc, proc_z)
     end
 
     if lrad
@@ -1727,6 +1764,13 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
     end
 
+    if lrad
+        _sink!(diag_out, :chi_m, chi_m); _sink!(diag_out, :kap_P, kap_P); _sink!(diag_out, :kap_E, kap_E)
+        _sink!(diag_out, :sig_s, sig_s_m); _sink!(diag_out, :f_edd, f_edd); _sink!(diag_out, :h_edd, h_edd)
+        _sink!(diag_out, :g_out, g_out)
+    end
+    _sink!(diag_out, :kcond, kcond)
+
     # --- 5b. TDC Convection (LinearResponse in :primordial_coupled + implicit diffusivity D_if) ---
     F_conv = zeros(T, nb)
     Q_gas  = zeros(T, nz)
@@ -1742,7 +1786,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
                          nuc_pre_θ = nuc_pre_θ, lcache = lcache,
                          N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ,
-                         F_out = tdc_F_out)
+                         F_out = tdc_F_out, diag_out)
+        _sink!(diag_out, :F_conv, F_conv); _sink!(diag_out, :Q_gas, Q_gas); _sink!(diag_out, :D_if, D_if)
     end
 
     # Precompute interface turbulent mixing conductance C_mix[j] = A_j * ρ_j * D_if[j] / Δr_c [g s⁻¹]
@@ -1906,6 +1951,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                                                  dmθ[j - 1], dmθ[j], Aθ[j])
         end
     end
+
+    _sink!(diag_out, :F_cond, F_cond)
 
     # 6e. COMPATIBLE INTERNAL-ENERGY GAS ROW (IT) for k = 1..nz
     @inbounds for k in 1:nz
