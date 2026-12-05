@@ -96,7 +96,7 @@ function main()
                 @printf("CONDTAB %7d n_partial_ion_in_table=%d max_Kcond_over_Krad=%.3e\n", st.step, cdiag[1], cdiag[2])
                 c = core_MR(st, cfg)
                 @printf("CORE %7d Mstar=%.4e Msun Rstar=%.4e cm (node %d) xH2_c=%.3e xHp_c=%.3e Tmax=%.2f\n",
-                        st.step, c.M, c.R, c.j, st.x_chem[I_H2, 1], st.x_chem[I_HP, 1], maximum(st.T))
+                        st.step, c.M, c.R, c.j, size(st.x_chem, 1) >= I_H2 ? st.x_chem[I_H2, 1] : NaN, size(st.x_chem, 1) >= I_HP ? st.x_chem[I_HP, 1] : NaN, maximum(st.T))   # NaN when nspecies = 0
             end
             if st.step % ck_every == 0
                 save_checkpoint(joinpath(ckdir, @sprintf("ck_%07d.h5", st.step)), st, cfg)

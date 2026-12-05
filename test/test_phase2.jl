@@ -483,7 +483,7 @@ end
             # time depends on the oscillation phase (and on the AV), whereas the time at which ρc/ρc0 first reaches 1.5
             # (linear interpolation between accepted steps) orders GR before Newtonian robustly.
             t15 = NaN; nstep = 0; prev_t = st.time; prev_f = 1.0
-            while st.time < t_target && nstep < 2000
+            while st.time < t_target && nstep < 28
                 r = advance_step!(st, nk, cfg, bc, L; dt_cap = t_target - st.time)
                 @test r.ok
                 nstep += 1
@@ -493,7 +493,7 @@ end
                 end
                 prev_t = st.time; prev_f = f
             end
-            @test st.time ≈ t_target rtol = 1e-9   # the step budget must not truncate the run
+            @test st.time ≈ t_target rtol = 1e-9   # the step cap (28 = ceil(1.2 x 23 measured on this tree; v2-prod 18) must not truncate the run
             return t15, minimum(st.u[2:10]), st.rho[1] / rho0
         end
         t15_newt, umin_newt, fac_newt = _run_sms(:newtonian)

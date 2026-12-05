@@ -292,7 +292,7 @@ include(joinpath(@__DIR__, "_sod_exact.jl"))
         # 5b. Spherical Noh high-Mach shock (exact r_s = |u0| t / 3, ρ = 64 ρ0, T = T_RH)
         nz = 100
         γ = 5.0 / 3.0
-        R = 1e10; RIN = 0.01 * R; ρ0 = 1e-10; T0 = 10.0; u0 = -1e6
+        R = 1e10; RIN = 0.01 * R; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6   # T0 = 0.1 K: Mach ~ 110 at the shock, so the infinite-Mach reference holds (T0 = 10 K gives Mach ~ 11, rho 3.5 % off)
         tend = 0.6 * R / abs(u0)
         cfg = TitanConfig(
             mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
@@ -326,16 +326,21 @@ include(joinpath(@__DIR__, "_sod_exact.jl"))
         rc = 0.5 .* (st.r[1:end-1] .+ st.r[2:end])
         ish = findlast(>(32.0 * ρ0), st.rho)
         @test ish !== nothing
-        @test 0.95 <= rc[ish] / rs_exact <= 1.05
+        # shock position: interpolated rho = 32 rho0 crossing (zone-quantized rc[ish] is only good to ~1 zone/r_s = 5 %)
+        rsh = ish < nz ? rc[ish] + (32.0 * ρ0 - st.rho[ish]) / (st.rho[ish + 1] - st.rho[ish]) * (rc[ish + 1] - rc[ish]) : rc[ish]
+        @test abs(rsh / rs_exact - 1) <= 0.01
         T_rh = (γ - 1.0) * M_H * 0.5 * u0^2 / K_BOLTZ
         sel = findall(x -> 0.30 * rs_exact < x < 0.80 * rs_exact, rc)
         @test !isempty(sel)
         med_T = sort(st.T[sel] ./ T_rh)[(length(sel) + 1) ÷ 2]
         med_d = sort(st.rho[sel] ./ (64.0 * ρ0))[(length(sel) + 1) ÷ 2]
-        # Production AV (av_zone = 2, cq2 = 1): measured at n = 100 median ρ/64ρ0 = 0.974, T/T_RH = 1.133, r_s/r_exact = 1.015
-        # (proto, n = 200 TR-BDF2: r_s 0.994, ρ 0.995, T 1.06). T carries the known AV wall-heating excess, converging with n.
-        # (T/T_RH carries the AV wall-heating excess; it is gated by convergence n = 100 -> 200 in test_benchmarks_100z 8.2)
-        @test 0.92 <= med_d <= 1.05
+        @info "Noh 5b (T0 = 0.1 K, n = 100)" rsh_over_rs = rsh / rs_exact med_d med_T
+        # Production AV (av_zone = 2, cq2 = 1), T0 = 0.1 K, medians over 0.3-0.8 r_s, measured at n = 100 / 200 / 400:
+        #   T/T_RH 1.128 / 1.060 / 1.030, rho/64rho0 1.005 / 0.996 / 0.997, r_s/r_exact 1.007 / 1.006 / 1.005.
+        # The T excess is the first-order error of the AV-smeared shock (falls ~1/n); it is NOT wall heating
+        # (the wall spike is only ~3 zones deep).  Bounds are the measured values plus a small margin.
+        @test abs(med_d - 1) <= 0.01
+        @test med_T - 1 <= 0.14
     end
 
     @testset "6. Ensman (1994) Radiative Shocks (SUBC & SUPC): N=1 vs N=6 equivalence & 6-group HDF5 restart" begin

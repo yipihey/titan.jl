@@ -2133,6 +2133,10 @@ where the (fully-ionized) table overestimates the conductivity.  Each entry `(zo
 function conduction_table_diagnostic(st::SimState, cfg::TitanConfig; xHp_max::Float64 = 0.99)
     out = NamedTuple{(:zone, :rho, :T, :xHp, :ratio),Tuple{Int,Float64,Float64,Float64,Float64}}[]
     has_nuc = st.nnuc == NNUC_NS
+    if size(st.x_chem, 1) < I_HP    # no kinetic species (nspecies = 0): x_H+ is undefined, diagnostic skipped
+        @info "conduction_table_diagnostic skipped: state has no x_chem (nspecies = 0), x_H+ unavailable" maxlog = 1
+        return out
+    end
     for k in 1:st.nz
         ρ = Float64(st.rho[k]); T = Float64(st.T[k])
         lρ = log10(ρ); lT = log10(T)

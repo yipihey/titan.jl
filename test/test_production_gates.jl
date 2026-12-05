@@ -450,6 +450,9 @@ end
                 @test !isempty(setA)
                 @test all(e < 1e-6 for e in eA)
                 @test all(e < 1e-6 for e in eB)
+                # outer-node u row (nz + 1): not in A or B (those cover nodes 2..nz); plain nkcheck row error at the exact state
+                @info "(i) outer-node u row (nz+1) error at the exact state: $(r.edge[2])"
+                @test r.edge[2] < 1e-6
             end
             @test chk.per_eq_max[9] < 1e-3 && chk.per_eq_max[13] < 1e-4   # regression guard on the near-tie rows (measured 3.1e-4, 2.2e-6); NOT the gate
 
@@ -461,14 +464,7 @@ end
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok
             @test all(chkj.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
-            @test chkj.per_eq_max[5] < 5e-8                                       # T row, 3-point (measured 1.1e-8)
-            # w rows: the 3-point nkcheck error of these rows is round-off/truncation limited at 1.2e-9..1.5e-9 (it moves with
-            # O(1e-6) changes of the accepted-step state, independent of the AV; before the AV port 1.6e-10 by luck of the state).
-            # The 5-point Richardson stencil removes the truncation part: same bound, 1e-9.
-            c5j = _fd5_check(stj, cfg, bc, st.dt_next, 1.0)
-            wrows = [(j - 1) * L.neqn + L.iw for j in 1:stj.nz + 1]
-            @info "(i) jittered w rows, 5-point: max best=$(maximum(c5j.best[wrows]))"
-            @test maximum(c5j.best[wrows]) < 1e-9
+            @test chkj.per_eq_max[5] < 5e-8 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows, 3-point (measured 8.8e-9, 1.6e-10; v2-prod 1.6e-10)
         end
 
         # ---- (ii) hydrostatic convective protostar, TDC w > 0 -------------------------------------------
