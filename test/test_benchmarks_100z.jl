@@ -183,10 +183,10 @@ end
     @testset "8.2 100-Zone Spherical Noh High-Mach Shock" begin
       function _noh_run(nz)
         γ = 5.0 / 3.0
-        R = 1e10; RIN = 0.01 * R; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6
+        R = 1e10; RIN = 0.0; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6   # wall at r = 0 (regular centre)
         tend = 0.6 * R / abs(u0)
         cfg = TitanConfig(
-            mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
+            mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true),
             hydro        = HydroConfig(gravity = :none),
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0,
@@ -226,8 +226,11 @@ end
       @info "8.2 Noh (production AV)" r100 d100 T100 r200 d200 T200 order_T = log2((T100 - 1) / (T200 - 1))
       ord = log2((T100 - 1) / (T200 - 1))
       @test 0.95 <= r100 <= 1.05
-      # T0 = 0.1 K (Mach ~ 110).  The T/T_RH excess is the first-order error of the AV-smeared shock (not wall heating):
-      # measured medians 1.128 / 1.060 / 1.030 at n = 100 / 200 / 400; rho/64rho0 1.005 / 0.996 / 0.997.
+      # T0 = 0.1 K (Mach ~ 110).  The wall is at r = 0 because the analytic Noh solution requires it (a finite RIN is a different
+      # problem: flow onto a sphere, with a resolved hot low-density inner layer).  The T/T_RH excess over the plateau is a uniform
+      # over-pressure, first order in dr (medians over 0.3-0.8 r_s: 1.129 / 1.062 / 1.031 / 1.015 at n = 100 / 200 / 400 / 800;
+      # rho/64rho0 0.999 / 0.998 / 0.997 / 0.999), plus the wall-heating layer: rho/64rho0 at r/r_s = 0.1 is 0.76 / 0.88 / 0.93 / 0.96
+      # and the zone-1 T/T_RH is 1.80 / 1.73 / 1.58 / 1.56 for n = 100 / 200 / 400 / 800.
       @test T100 - 1 <= 0.14
       @test T200 - 1 <= 0.07
       @test ord >= 0.9

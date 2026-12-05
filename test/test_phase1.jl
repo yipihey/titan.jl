@@ -292,10 +292,10 @@ include(joinpath(@__DIR__, "_sod_exact.jl"))
         # 5b. Spherical Noh high-Mach shock (exact r_s = |u0| t / 3, ρ = 64 ρ0, T = T_RH)
         nz = 100
         γ = 5.0 / 3.0
-        R = 1e10; RIN = 0.01 * R; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6   # T0 = 0.1 K: Mach ~ 110 at the shock, so the infinite-Mach reference holds (T0 = 10 K gives Mach ~ 11, rho 3.5 % off)
+        R = 1e10; RIN = 0.0; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6   # wall at r = 0 (regular centre, as the analytic solution requires); T0 = 0.1 K: Mach ~ 110 at the shock, so the infinite-Mach reference holds (T0 = 10 K gives Mach ~ 11, rho 3.5 % off)
         tend = 0.6 * R / abs(u0)
         cfg = TitanConfig(
-            mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = false),
+            mesh         = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true),
             hydro        = HydroConfig(gravity = :none),
             radiation    = RadiationConfig(enabled = false),
             microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0,
@@ -335,10 +335,13 @@ include(joinpath(@__DIR__, "_sod_exact.jl"))
         med_T = sort(st.T[sel] ./ T_rh)[(length(sel) + 1) ÷ 2]
         med_d = sort(st.rho[sel] ./ (64.0 * ρ0))[(length(sel) + 1) ÷ 2]
         @info "Noh 5b (T0 = 0.1 K, n = 100)" rsh_over_rs = rsh / rs_exact med_d med_T
-        # Production AV (av_zone = 2, cq2 = 1), T0 = 0.1 K, medians over 0.3-0.8 r_s, measured at n = 100 / 200 / 400:
-        #   T/T_RH 1.128 / 1.060 / 1.030, rho/64rho0 1.005 / 0.996 / 0.997, r_s/r_exact 1.007 / 1.006 / 1.005.
-        # The T excess is the first-order error of the AV-smeared shock (falls ~1/n); it is NOT wall heating
-        # (the wall spike is only ~3 zones deep).  Bounds are the measured values plus a small margin.
+        # The inner wall is at r = 0 (regular centre) because the analytic Noh solution requires it.  A finite RIN is a different
+        # problem: flow onto a sphere, with a resolved hot low-density inner layer.
+        # Production AV (av_zone = 2, cq2 = 1), T0 = 0.1 K, wall at r = 0, medians over 0.3-0.8 r_s, measured at n = 100 / 200 / 400 / 800:
+        #   T/T_RH 1.129 / 1.062 / 1.031 / 1.015, rho/64rho0 0.999 / 0.998 / 0.997 / 0.999, r_s/r_exact (rho = 32 rho0 interp) 1.007 / 1.006 / 1.004 / 1.002.
+        # The T excess over the plateau is a uniform over-pressure (P/P_ex = T/T_RH there), first order in dr (halves with n), plus the
+        # wall-heating layer at the origin: rho/64rho0 at r/r_s = 0.1 is 0.76 / 0.88 / 0.93 / 0.96 and the zone-1 T/T_RH is
+        # 1.80 / 1.73 / 1.58 / 1.56 for n = 100 / 200 / 400 / 800.  Bounds are the measured values plus a small margin.
         @test abs(med_d - 1) <= 0.01
         @test med_T - 1 <= 0.14
     end
