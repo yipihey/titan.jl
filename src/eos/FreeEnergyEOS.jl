@@ -1276,7 +1276,7 @@ end
 # for the metal fields can no longer pull the H/He unknowns off the root.
 # ------------------------------------------------------------------------------
 
-"""Start for the metal fields at fixed `w4`: 1-D monotone bisection for `η_e = μ_e/kT` (electron
+"""Start for the metal fields at fixed `w4`: 1-D monotone (Illinois regula falsi) root for `η_e = μ_e/kT` (electron
 neutrality of H/He + metal stages, ideal stage energies), then Picard relaxation of the Coulomb shifts."""
 function _metal_fields_start(w4::AbstractVector{Float64}, T::Float64, comp::GasComp{Float64};
                              pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
@@ -1297,13 +1297,26 @@ function _metal_fields_start_core(Rm, T::Float64, comp::GasComp{Float64}, ln_ne_
         return ln_ne_I > -9.0e5 ? _lse2(ln_ne_hh, ln_ne_I) : ln_ne_hh
     end
     h(η) = _mue_over_kT(ln_ne_tot(η), T, pairs, Float64) - η     # strictly decreasing in η
+    # Illinois regula falsi on the bracket [-3000, 3000] (h(lo) > 0 > h(hi)), stopped when the bracket is narrower than
+    # 1e-12 max(1, |lo|); h is almost linear (slope -1) because the metals only perturb μ_e/kT.
     lo = -3000.0; hi_b = 3000.0
+    flo = h(lo); fhi = h(hi_b)
+    η0 = lo; side = 0
     for _ in 1:200
-        m = 0.5 * (lo + hi_b)
-        h(m) > 0.0 ? (lo = m) : (hi_b = m)
+        η0 = (lo * fhi - hi_b * flo) / (fhi - flo)
+        f0 = h(η0)
+        f0 == 0.0 && break
+        if f0 > 0.0
+            lo = η0; flo = f0
+            side == 1 && (fhi *= 0.5)
+            side = 1
+        else
+            hi_b = η0; fhi = f0
+            side == -1 && (flo *= 0.5)
+            side = -1
+        end
         hi_b - lo < 1.0e-12 * max(1.0, abs(lo)) && break
     end
-    η0 = 0.5 * (lo + hi_b)
     hi0, _ = eval_metal_stages(comp, T, 0.0, η0, 0.0, 0.0, 0.0)
     ne0  = max(ne_k + hi0.ne_I, 0.0)
     nc0  = max(ne0 + nH + nH2 + nHe + nHep + hi0.n_I, 1.0e-300)
