@@ -100,21 +100,20 @@ end
 
 """Potekhin & Chabrier (2000) eqs. (22)-(24): ion-electron screening `f_ie(Γ_e, r_s, x_r, Z)`."""
 @inline function f_ie_pc00(Γe, rs, xr, Z)
-    Zeff = pval(Z) < 1.0 ? one(Z) : Z
-    cDH  = (Zeff / sqrt(3.0)) * ((1.0 + Zeff)^1.5 - 1.0 - Zeff^1.5)
-    Z13  = cbrt(Zeff)
-    sZ   = sqrt(Zeff)
-    cTF  = PC_CINF * Zeff * Zeff * Z13 * (1.0 - 1.0 / Z13 + 0.2 / sZ)
-    a    = 1.11 * Zeff^0.475
-    lnZ  = log(Zeff)
+    cDH  = (Z / sqrt(3.0)) * ((1.0 + Z)^1.5 - 1.0 - Z^1.5)
+    Z13  = cbrt(Z)
+    sZ   = sqrt(Z)
+    cTF  = PC_CINF * Z * Z * Z13 * (1.0 - 1.0 / Z13 + 0.2 / sZ)
+    a    = 1.11 * Z^0.475
+    lnZ  = log(Z)
     b    = 0.2 + 0.078 * lnZ * lnZ
     ν    = 1.16 + 0.08 * lnZ
     sGe  = sqrt(Γe)
     Geν  = Γe^ν
-    zrs  = Zeff / rs
-    g1   = 1.0 + 0.78 / (21.0 + Γe * zrs * zrs * zrs) * sqrt(Γe / Zeff)
+    zrs  = Z / rs
+    g1   = 1.0 + 0.78 / (21.0 + Γe * zrs * zrs * zrs) * sqrt(Γe / Z)
     rs2_over_den = pval(rs) > 1.0 ? 1.0 / (6.0 + 1.0 / (rs * rs)) : (rs * rs) / (1.0 + 6.0 * rs * rs)
-    g2_over_rs   = 1.0 / rs + ((Zeff - 1.0) / 9.0) * (1.0 + 1.0 / (0.001 * Zeff * Zeff + 2.0 * Γe)) * rs2_over_den
+    g2_over_rs   = 1.0 / rs + ((Z - 1.0) / 9.0) * (1.0 + 1.0 / (0.001 * Z * Z + 2.0 * Γe)) * rs2_over_den
     xr2  = xr * xr
     if pval(xr) > 10.0
         ix = 1.0 / xr
