@@ -349,8 +349,12 @@ mutable struct LRespEntry
     H::Union{Nothing,Array{Float64,3}}   # ∂J/∂z at the base point (nested AD), built on the second Dual lift of a base
     nlift::Int                           # Dual lifts served from this base so far
     valid::Bool
+    nkey::Vector{Float64}                # bit-equality key of the zone's n-state EOS inputs (residuals at θ ≠ 1), with `nowner`
+    nowner::Any
+    npe::Vector{Float64}                 # n-state EOS value (p, e) of exactly those inputs
 end
-LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, 0, false)
+LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, 0, false,
+                          Float64[], nothing, Float64[])
 
 struct LRespCache
     entries::Vector{LRespEntry}
@@ -365,6 +369,16 @@ lresp_aux(::Any) = nothing
 
 """Entry holding the Float64 base pass of exactly these inputs, else `nothing`."""
 lresp_lookup(entry::LRespEntry, v, ex, owner) = _entry_hit(entry, v, ex, owner) ? entry : nothing
+
+"""Memoized n-state EOS value `(p, e)` of exactly the inputs `key` (same bit-equality rule as the base), else `nothing`."""
+lresp_nlookup(entry::LRespEntry, key, owner) =
+    (entry.nowner === owner && entry.nkey == key) ? (entry.npe[1], entry.npe[2]) : nothing
+
+"""Memoize the n-state EOS value `(p, e)` of the Float64 inputs `key`."""
+function lresp_nstore!(entry::LRespEntry, key::Vector{Float64}, p::Float64, e::Float64, owner)
+    entry.nkey = key; entry.nowner = owner; entry.npe = [p, e]
+    return nothing
+end
 
 """
     lresp_base!(entry, f_local, v, m_resp, ex, owner) -> (y, J, aux)
@@ -485,6 +499,6 @@ function fe_conv_thermo(up_fn, ρ, T; include_rad::Bool = true)
     return (; gam1 = th.Γ1, del = th.δ, cp = th.cP, nad = th.∇ad, alpha = th.α, P = th.P, cs = th.cs)
 end
 
-export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, lresp_dJ, lresp_hessian, fe_conv_thermo
+export LRespEntry, LRespCache, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!, lresp_aux, CC, lresp, lresp_frozen, lresp_derivs, lresp_tau, lresp_eval_lifted, lresp_dJ, lresp_hessian, fe_conv_thermo
 
 end # module LinearResponse

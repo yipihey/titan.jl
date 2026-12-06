@@ -50,7 +50,7 @@ using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_sour
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
-using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup
+using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
 import ..LinearResponse: lresp_aux
 
 """
@@ -791,6 +791,17 @@ _lift_const(::Type{T}, x) where {T} = x
 
 @inline _no_partials(x::ForwardDiff.Dual) = iszero(ForwardDiff.partials(x))
 @inline _no_partials(::Real) = true
+@inline _const_in(x::Real) = _no_partials(x)
+@inline _const_in(::Nothing) = true
+@inline _const_in(x::AbstractVector) = all(_no_partials, x)
+@inline _key_push!(key::Vector{Float64}, x::Real) = push!(key, Float64(pval(x)))
+@inline _key_push!(key::Vector{Float64}, ::Nothing) = key
+@inline function _key_push!(key::Vector{Float64}, x::AbstractVector)
+    for z in x
+        push!(key, Float64(pval(z)))
+    end
+    return key
+end
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
@@ -1439,7 +1450,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     # persistent across residual!/jv_ad!/assemble_band! calls when supplied through `eos_nuc_pre`)
     lcache = (ltdc && lchem) ? (eos_nuc_pre isa LRespCache ? eos_nuc_pre : LRespCache(nz)) : nothing
     merge_f64 = lcache !== nothing && T === Float64 && cfg.microphysics.eos != :ideal
-    dual_skip = lcache !== nothing && T !== Float64 && θ == 1.0 && cfg.microphysics.eos != :ideal
+    dual_skip = lcache !== nothing && T !== Float64 && cfg.microphysics.eos != :ideal
+    nmemo = lcache !== nothing && θ != 1.0 && cfg.microphysics.eos != :ideal   # n-state (p, e) memo (the θ-state is the base entry)
     lr_empty = Vector{T}(undef, 0)
 
     @inbounds for k in 1:nz
@@ -1464,32 +1476,54 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         end
         # Dual pass whose zone inputs ALL have zero partials (e.g. the other colours of `assemble_band!`): the zone's
         # EOS outputs are constants, equal to the memoized Float64 base of the same inputs (exact, partials = 0).
+        # θ-state: the memoized base; n-state at θ ≠ 1: the memoized (p, e) of the same bit-equal inputs.
         skip_dual = false
+        ent_θ = nothing
         if dual_skip
             f_loc, ins_k, ex_k = _lresp_setup(dθ[k], Tθ[k], xθk, lrad ? Eθk : lr_empty, N_H2_col[k],
                                               N_out_H_θ[k], N_out_He1_θ[k], N_out_He2_θ[k],
                                               rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
             if all(_no_partials, ins_k) && (Yθk === nothing || all(_no_partials, Yθk))
                 v_k = Float64[pval(z) for z in ins_k]
-                ent = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)
-                if ent !== nothing
-                    p_c = ent.y[1]; u_c = ent.y[2]
-                    pn[k] = convert(T, p_c); en[k] = convert(T, u_c)
-                    cs_n  = convert(T, sqrt(max((5.0 / 3.0) * p_c / pval(dθ[k]), zero(p_c))))
-                    cr_k  = _lift_const(T, ent.aux)
-                    skip_dual = true
-                end
+                ent_θ = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)
+            end
+        end
+        if ent_θ !== nothing
+            p_c = ent_θ.y[1]; u_c = ent_θ.y[2]
+            cs_c = convert(T, sqrt(max((5.0 / 3.0) * p_c / pval(dθ[k]), zero(p_c))))
+            cr_c = _lift_const(T, ent_θ.aux)
+            if θ == 1.0
+                pn[k] = convert(T, p_c); en[k] = convert(T, u_c)
+                cs_n = cs_c; cr_k = cr_c
+                skip_dual = true
             end
         end
         if !skip_dual && merge_f64 && θ == 1.0
             pn[k] = p_m; en[k] = u_m; cs_n = cs_m; cr_k = cr_m
         elseif !skip_dual
-            pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
-                                                    E_g = Enk, dr = rn[k + 1] - rn[k],
-                                                    N_col_H   = lchem ? N_col_H_n[k]   : nothing,
-                                                    N_col_He1 = lchem ? N_col_He1_n[k] : nothing,
-                                                    N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
-                                                    nuc_pre = pre_nk)
+            nkey = nothing; pe_n = nothing
+            if nmemo
+                nkey = Float64[]
+                _key_push!(nkey, dn[k]); _key_push!(nkey, Tn[k]); _key_push!(nkey, xnk); _key_push!(nkey, Enk)
+                _key_push!(nkey, N_col_H_n[k]); _key_push!(nkey, N_col_He1_n[k]); _key_push!(nkey, N_col_He2_n[k])
+                _key_push!(nkey, rn[k + 1] - rn[k]); _key_push!(nkey, Ynk)
+                if dual_skip && _const_in(dn[k]) && _const_in(Tn[k]) && _const_in(xnk) && _const_in(Enk) &&
+                   _const_in(N_col_H_n[k]) && _const_in(N_col_He1_n[k]) && _const_in(N_col_He2_n[k]) &&
+                   _const_in(rn[k + 1] - rn[k]) && _const_in(Ynk)
+                    pe_n = lresp_nlookup(lcache.entries[k], nkey, cfg)
+                end
+            end
+            if pe_n !== nothing
+                pn[k] = convert(T, pe_n[1]); en[k] = convert(T, pe_n[2])
+            else
+                pn[k], en[k], cs_n, cr_k = _eval_eos_cr(dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
+                                                        E_g = Enk, dr = rn[k + 1] - rn[k],
+                                                        N_col_H   = lchem ? N_col_H_n[k]   : nothing,
+                                                        N_col_He1 = lchem ? N_col_He1_n[k] : nothing,
+                                                        N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
+                                                        nuc_pre = pre_nk)
+                nmemo && lresp_nstore!(lcache.entries[k], nkey, Float64(pval(pn[k])), Float64(pval(en[k])), cfg)
+            end
         end
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
@@ -1499,6 +1533,9 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         elseif merge_f64
             csθ[k] = cs_m
             reuse_cr && (cr_trips[k] = cr_m)
+        elseif ent_θ !== nothing
+            csθ[k] = cs_c
+            reuse_cr && (cr_trips[k] = cr_c)
         else
             _, _, csθ[k], cr_θ = _eval_eos_cr(dθ[k], Tθ[k], cfg; Y_nuc = Yθk, x_chem = xθk, lte_tab,
                                               E_g = Eθk, dr = rθ[k + 1] - rθ[k],
