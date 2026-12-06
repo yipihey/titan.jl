@@ -3,7 +3,7 @@ name: Publish book
 on:
   push:
     branches: [main]
-    paths: ['report/**', 'spectra/**', 'talk/**', 'steady/output/**', '.github/workflows/publish.yml']
+    paths: ['report/**', 'spectra/**', 'talk/**', 'steady/output/**', 'explorer/**', '.github/workflows/publish.yml']
   workflow_dispatch:
 
 permissions:
@@ -67,6 +67,10 @@ jobs:
         run: |
           (cd ../talk && quarto render)
           rm -rf _site/talk && cp -r ../talk/_site _site/talk
+
+      # the run explorer (explorer/): one static page; run data is fetched from the explorer-data branch
+      - name: Copy the run explorer into explorer/
+        run: rm -rf _site/explorer && cp -r ../explorer _site/explorer
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
