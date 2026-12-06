@@ -92,11 +92,11 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
     return Jv
 end
 
-const _BAND_CHUNK = 8
+const _BAND_CHUNK = 43
 
 """
 Assemble the exact block-pentadiagonal preconditioner `E = (Em2, Em1, E00, Ep1, Ep2)`
-at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 8`
+at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 43` (one chunk for the 43-equation production layout)
 (precompiles once for ALL `neqn` — grey, 6-group, coupled chemistry, TDC!).
 """
 function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::NewtonScales,

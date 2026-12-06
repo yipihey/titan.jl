@@ -307,7 +307,7 @@ end
 
 # Outer chunk of the nested pass.  Fixed (independent of the residual's chunk and of the number of directions) so that the
 # nested method specializations are compiled once per process; the direction count is padded to a multiple of it.
-const _LR_HESS_CHUNK = 2
+const _LR_HESS_CHUNK = 4
 
 """
     lresp_dJ(f_local, v, m_resp, Dir) -> dJ::Array{Float64,3}
