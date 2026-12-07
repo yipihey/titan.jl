@@ -46,6 +46,8 @@ mutable struct NKWorkspace
     ωr::Vector{Float64}
     gdir::Vector{Float64}
     Jg::Vector{Float64}
+    ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
+    ω2::Vector{Float64}      # squared merit-norm row factors (GMRES inner product)
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -62,7 +64,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(max_gmres + 1, max_gmres),
         zeros(max_gmres), zeros(max_gmres),
         zeros(max_gmres + 1), zeros(n), zeros(max_gmres),
-        zeros(n), zeros(n), zeros(n),
+        zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
     )
 end
 
@@ -177,26 +179,38 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
 end
 
 """
-Right-preconditioned GMRES solving `J δ = -R0` using Ruiz-equilibrated `PentaSolver`
-as preconditioner and exact `jv_ad!` for matrix-vector products.
+Right-preconditioned GMRES solving `J δ = -R0` in the Newton merit norm.
+
+`ω` are the row factors of the merit norm of `newton_solve!`: `‖R‖_ω = ‖ω ∘ R‖₂` with `ω_i = w_row[i] / row_mer[i]`
+(the trace/Wien-tail weights and the row scales of the line-search merit and of `trueres`, frozen for the Newton
+iteration).  GMRES builds its Krylov basis orthonormal in the `ω`-inner product and tests `relres ≤ gmres_tol` on
+`‖ω ∘ (R0 + J δ)‖ / ‖ω ∘ R0‖`, so the inexact-Newton condition `‖J δ + R0‖ ≤ η ‖R0‖` holds in the norm in which the line
+search measures the step.  The Krylov space `K(J P, R0)` of the right-preconditioned operator is independent of `ω`
+(the basis vectors live in the unscaled residual space, so a row with `ω_i = 0` needs no division); only the
+minimized norm is `ω`.  `P = J_b⁻¹` is the band solve of the Ruiz-equilibrated `PentaSolver`; the Ruiz scales act
+only inside that factorisation.
 """
 function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       st::SimState, old::OldStageData, sc::NewtonScales,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
-                      dt::Float64, θ::Float64;
+                      dt::Float64, θ::Float64, ω::Vector{Float64};
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing)
     n = nk.n
-    dr = nk.penta.dr
     maxit = min(cfg.solver.gmres_max_iter, size(nk.H, 2))
     rtol  = cfg.solver.gmres_tol
 
-    # Left-scale residual by Ruiz row scales dr so GMRES minimizes equilibrated norm
     V, Z, H, cs, sn, g, w, y = nk.V, nk.Z, nk.H, nk.cs, nk.sn, nk.g, nk.w, nk.y
+    ω2 = nk.ω2
     @inbounds for i in 1:n
-        V[i, 1] = -dr[i] * nk.R0[i]
+        ω2[i] = ω[i] * ω[i]
     end
-    β = norm(view(V, :, 1))
+    # ω-inner product <a, b>_ω = Σ ω_i² a_i b_i
+    @inline dotω(a, b) = (s = 0.0; @inbounds for i in 1:n; s += ω2[i] * a[i] * b[i]; end; s)
+    @inbounds for i in 1:n
+        V[i, 1] = -nk.R0[i]
+    end
+    β = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
     if β == 0.0 || !isfinite(β)
         fill!(δ, 0.0)
         return (ok = isfinite(β), iters = 0, relres = 0.0)
@@ -209,32 +223,26 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     relres = 1.0
     for k in 1:maxit
         k_used = k
-        # Right precondition: z_k = J_b^{-1} (D_r^{-1} v_k)
-        @inbounds for i in 1:n
-            w[i] = V[i, k] / dr[i]
-        end
-        solve!(view(Z, :, k), nk.penta, w)
+        # Right precondition: z_k = J_b^{-1} v_k
+        solve!(view(Z, :, k), nk.penta, view(V, :, k))
         if !all(isfinite, view(Z, :, k))
             fill!(δ, 0.0)
             return (ok = false, iters = k, relres = Inf)
         end
 
-        # Exact matrix-vector product w = D_r * (J * z_k)
+        # Exact matrix-vector product w = J * z_k
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
-        @inbounds for i in 1:n
-            w[i] *= dr[i]
-        end
 
-        # Modified Gram-Schmidt (2 passes for numerical orthogonality)
+        # Modified Gram-Schmidt in the ω-inner product (2 passes for numerical orthogonality)
         fill!(view(H, 1:(k + 1), k), 0.0)
         for _ in 1:2
             for j in 1:k
-                h = dot(view(V, :, j), w)
+                h = dotω(view(V, :, j), w)
                 H[j, k] += h
                 @. w -= h * @view(V[:, j])
             end
         end
-        hn = norm(w)
+        hn = sqrt(dotω(w, w))
         H[k + 1, k] = hn
         if hn > 0.0
             @. V[:, k + 1] = w / hn
@@ -408,9 +416,24 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             v > trueres && (trueres = v)
         end
 
+        row_mer = copy(row_jmax)
+        if L.iw > 0 && cfg.convection.enabled
+            @inbounds for j in 2:st.nz
+                idx = (j - 1) * L.neqn + L.iw
+                row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
+            end
+        end
+        # Merit-norm row factors ω_i = w_row_i / row_mer_i (row_mer_i = 1 where 0): the norm ‖ω ∘ R‖₂ of the line search
+        # (merit0 / trial_merit / Cauchy step) and the norm in which GMRES builds its basis and tests gmres_tol.
+        ω_mer = nk.ωm
+        @inbounds for i in 1:n
+            s = row_mer[i]
+            ω_mer[i] = w_row[i] / (s > 0.0 ? s : 1.0)
+        end
+
         # Linear solve for Newton step δ
         if cfg.solver.use_krylov
-            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
+            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω_mer; u_grid_prescribed, eos_nuc_pre)
             if !gres.ok
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
             end
@@ -482,13 +505,6 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         # alone is s_w, which measures a step that drives F negative (phi = 2F) in units of w_floor c_s instead of in
         # correction units.  The scales are frozen for the iteration, so the merit is a fixed weighted
         # norm (C^1 squared) and an exact Newton step has slope -merit0.
-        row_mer = copy(row_jmax)
-        if L.iw > 0 && cfg.convection.enabled
-            @inbounds for j in 2:st.nz
-                idx = (j - 1) * L.neqn + L.iw
-                row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
-            end
-        end
         merit0 = 0.0
         @inbounds for i in 1:n
             s = row_mer[i]
