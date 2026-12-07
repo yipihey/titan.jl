@@ -284,6 +284,54 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
 end
 
 """
+    _row_weights(st, L, trace_x_weight) -> Vector{Float64}
+
+The ONE definition of the row weights of the Newton convergence test (`trueres`, final check) and of the
+line-search merit, which also weight the E_g / F_g corrections of `dmax`: empty Wien-tail radiation groups and
+trace species must not control convergence.  E_g row of zone k: `E_g / max(E_g, 1e-10 ΣE)`; F_g row of node j:
+`Fs / max(Fs, 1e-10 c ΣE_face)` with `Fs = max(|F_g|, c E_g,face)` (face-averaged E_g; equal to 1 whenever
+`E_g,face ≥ 1e-10 ΣE_face`); x_s and Y_i rows `x / max(x, trace_x_weight)`; all other rows 1.
+"""
+function _row_weights(st::SimState, L::EqLayout, trace_x_weight::Float64)
+    w = ones(Float64, L.neqn * (st.nz + 1))
+    @inbounds for j in 1:(st.nz + 1)
+        off = (j - 1) * L.neqn
+        if L.ng > 0
+            if j <= st.nz
+                Etot_k = 0.0
+                for g in 1:L.ng; Etot_k += st.E[g, j]; end
+                efloor = 1e-10 * max(Etot_k, 1e-30)
+                for g in 1:L.ng
+                    w[off + L.iE0 + 2 * g - 1] = st.E[g, j] / max(st.E[g, j], efloor)
+                end
+            end
+            Etot_j = 0.0
+            for g in 1:L.ng
+                Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
+                Etot_j += Eg_j
+            end
+            fflr = 1e-10 * C_LIGHT * max(Etot_j, 1e-30)
+            for g in 1:L.ng
+                Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
+                Fg_s = max(abs(st.F[g, j]), C_LIGHT * Eg_j)
+                w[off + L.iF0 + 2 * g] = Fg_s / max(Fg_s, fflr)
+            end
+        end
+        if j <= st.nz
+            for s in 1:L.ns
+                xs = st.x_chem[s, j]
+                w[off + L.ix0 + s] = xs / max(xs, trace_x_weight)
+            end
+            for i in 1:L.ny
+                Yi = st.Y_nuc[i, j]
+                w[off + L.iy0 + i] = Yi / max(Yi, trace_x_weight)
+            end
+        end
+    end
+    return w
+end
+
+"""
 Solve the nonlinear system `R(state ⊕ δ) = 0` in place on `st` via Newton-Krylov
 (or direct Ruiz-equilibrated band Newton if `cfg.solver.use_krylov == false`).
 Returns `(converged::Bool, niters::Int, dmax::Float64, trueres::Float64)`.
@@ -352,32 +400,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
         end
 
+        w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1 (exact Newton steps ALWAYS satisfy Armijo descent!)
         trueres = 0.0
-        @inbounds for j in 1:nk.nb
-            off = (j - 1) * L.neqn
-            Etot_k = 0.0
-            if j <= st.nz && L.ng > 0
-                for g in 1:L.ng; Etot_k += st.E[g, j]; end
-            end
-            efloor = 1e-10 * max(Etot_k, 1e-30)
-            for i in 1:L.neqn
-                idx = off + i
-                s = row_jmax[idx]
-                v = s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])
-                if j <= st.nz
-                    if L.ng > 0 && L.iE0 < i <= L.iE0 + 2 * L.ng && isodd(i - L.iE0)
-                        g = (i - L.iE0 + 1) >> 1
-                        v *= st.E[g, j] / max(st.E[g, j], efloor)
-                    elseif L.ns > 0 && L.ix0 < i <= L.ix0 + L.ns
-                        xs = st.x_chem[i - L.ix0, j]
-                        v *= xs / max(xs, trace_x_weight)
-                    elseif L.ny > 0 && L.iy0 < i <= L.iy0 + L.ny
-                        Yi = st.Y_nuc[i - L.iy0, j]
-                        v *= Yi / max(Yi, trace_x_weight)
-                    end
-                end
-                v > trueres && (trueres = v)
-            end
+        @inbounds for idx in 1:n
+            s = row_jmax[idx]
+            v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
+            v > trueres && (trueres = v)
         end
 
         # Linear solve for Newton step δ
@@ -408,15 +436,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 dT   = abs(nk.δ[off + L.it])
                 dmax     = max(dmax, drho, dT)
                 dmax_exp = max(dmax_exp, drho, dT)
-                if L.ng > 0
-                    Etot_k = 0.0
-                    for g in 1:L.ng; Etot_k += st.E[g, j]; end
-                    efloor = 1e-10 * max(Etot_k, 1e-30)
-                    for g in 1:L.ng
-                        dEg = nk.δ[off + L.iE0 + 2 * g - 1]
-                        w_e = st.E[g, j] / max(st.E[g, j], efloor)
-                        dmax = max(dmax, w_e * abs(dEg))
-                    end
+                for g in 1:L.ng
+                    idx = off + L.iE0 + 2 * g - 1
+                    dmax = max(dmax, w_row[idx] * abs(nk.δ[idx]))
                 end
                 if L.ns > 0
                     xH_rem  = max(1.0 - st.x_chem[1, j] - st.x_chem[2, j], 0.0)
@@ -439,19 +461,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     end
                 end
             end
-            if L.ng > 0
-                Etot_j = 0.0
-                for g in 1:L.ng
-                    Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
-                    Etot_j += Eg_j
-                end
-                fflr = 1e-10 * C_LIGHT * max(Etot_j, 1e-30)
-                for g in 1:L.ng
-                    Eg_j = j == 1 ? st.E[g, 1] : (j == st.nz + 1 ? st.E[g, st.nz] : 0.5 * (st.E[g, j - 1] + st.E[g, j]))
-                    Fg_s = max(abs(st.F[g, j]), C_LIGHT * Eg_j)
-                    w_f  = Fg_s / max(Fg_s, fflr)
-                    dmax = max(dmax, w_f * abs(nk.δ[off + L.iF0 + 2 * g]))
-                end
+            for g in 1:L.ng
+                idx = off + L.iF0 + 2 * g
+                dmax = max(dmax, w_row[idx] * abs(nk.δ[idx]))
             end
             if L.iw > 0
                 dmax = max(dmax, abs(nk.δ[off + L.iw]))
@@ -464,26 +476,6 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         # Backtracking line search ensuring finite residual, positive geometry (r_{k+1} > r_k),
         # and decrease in row-normalized residual norm using FIXED per-iteration trace weights w_row
         # (frozen across merit0 and merit1 so exact Newton steps ALWAYS satisfy Armijo descent!)
-        w_row = ones(Float64, n)
-        @inbounds for j in 1:st.nz
-            off = (j - 1) * L.neqn
-            Etot_k = 0.0
-            if L.ng > 0
-                for g in 1:L.ng; Etot_k += st.E[g, j]; end
-                efloor = 1e-10 * max(Etot_k, 1e-30)
-                for g in 1:L.ng
-                    w_row[off + L.iE0 + 2 * g - 1] = st.E[g, j] / max(st.E[g, j], efloor)
-                end
-            end
-            for s in 1:L.ns
-                xs = st.x_chem[s, j]
-                w_row[off + L.ix0 + s] = xs / max(xs, trace_x_weight)
-            end
-            for i in 1:L.ny
-                Yi = st.Y_nuc[i, j]
-                w_row[off + L.iy0 + i] = Yi / max(Yi, trace_x_weight)
-            end
-        end
         # Merit row scales: row_jmax, except on the FB rows, whose scale is that of the ROW, not of the current
         # generalized-Jacobian element: max(|∂phi/∂δ|, |∂F/∂δ|) over the band (every element of the Clarke set of phi is
         # (1-a) ∇w + (1-b) ∇F with a^2 + b^2 <= 1).  On the active branch (w = 0 < F) the element is (1, 0) and row_jmax
@@ -607,32 +599,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         if α * dmax <= tol
             sc_f = compute_scales(st, cfg)
             residual!(nk.R_try, δ_zero, st, old, sc_f, cfg, bc, L, dt, θ; u_grid_prescribed)
+            w_fin = _row_weights(st, L, trace_x_weight)
             tr_f = 0.0
-            @inbounds for j in 1:nk.nb
-                off = (j - 1) * L.neqn
-                Etot_k = 0.0
-                if j <= st.nz && L.ng > 0
-                    for g in 1:L.ng; Etot_k += st.E[g, j]; end
-                end
-                efloor = 1e-10 * max(Etot_k, 1e-30)
-                for i in 1:L.neqn
-                    idx = off + i
-                    s = row_jmax[idx]
-                    v = s > 0.0 ? abs(nk.R_try[idx]) / s : abs(nk.R_try[idx])
-                    if j <= st.nz
-                        if L.ng > 0 && L.iE0 < i <= L.iE0 + 2 * L.ng && isodd(i - L.iE0)
-                            g = (i - L.iE0 + 1) >> 1
-                            v *= st.E[g, j] / max(st.E[g, j], efloor)
-                        elseif L.ns > 0 && L.ix0 < i <= L.ix0 + L.ns
-                            xs = st.x_chem[i - L.ix0, j]
-                            v *= xs / max(xs, trace_x_weight)
-                        elseif L.ny > 0 && L.iy0 < i <= L.iy0 + L.ny
-                            Yi = st.Y_nuc[i - L.iy0, j]
-                            v *= Yi / max(Yi, trace_x_weight)
-                        end
-                    end
-                    v > tr_f && (tr_f = v)
-                end
+            @inbounds for idx in 1:n
+                s = row_jmax[idx]
+                v = (s > 0.0 ? abs(nk.R_try[idx]) / s : abs(nk.R_try[idx])) * w_fin[idx]
+                v > tr_f && (tr_f = v)
             end
             if tr_f <= max(10.0 * tol, 1e-8)
                 return (converged = true, niters = it, dmax = α * dmax, trueres = tr_f, ncauchy = ncauchy)

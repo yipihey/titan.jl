@@ -328,20 +328,8 @@ function _scaled_res(st, cfg, bc, dt, θ)
         end
     end
     v = [row_jmax[i] > 0 ? abs(nk.R0[i]) / row_jmax[i] : abs(nk.R0[i]) for i in eachindex(nk.R0)]
-    # same trace-species weights as `trueres` in NewtonKrylov._newton_solve_core! (empty Wien-tail E_g, trace x, trace Y)
-    for j in 1:st.nz
-        Etot = sum(view(st.E, :, j)); efloor = 1e-10 * max(Etot, 1e-30)
-        for g in 1:L.ng
-            i = (j - 1) * L.neqn + idx_E(L, g)
-            v[i] *= st.E[g, j] / max(st.E[g, j], efloor)
-        end
-        for s in 1:L.ns
-            xs = st.x_chem[s, j]; v[(j - 1) * L.neqn + idx_x(L, s)] *= xs / max(xs, 1e-8)
-        end
-        for q in 1:L.ny
-            Yi = st.Y_nuc[q, j]; v[(j - 1) * L.neqn + idx_Y(L, q)] *= Yi / max(Yi, 1e-8)
-        end
-    end
+    # the solver's own row weights (empty Wien-tail E_g, F_g, trace x, trace Y): the one helper used by `trueres`
+    v .*= Titan.NewtonKrylov._row_weights(st, L, 1e-8)
     per_eq = [maximum(v[eq:L.neqn:end]) for eq in 1:L.neqn]
     imax = argmax(v)
     return (; max = v[imax], eq = _eqname(L, (imax - 1) % L.neqn + 1), node = (imax - 1) ÷ L.neqn + 1, per_eq, finite = all(isfinite, nk.R0))
