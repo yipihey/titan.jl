@@ -45,6 +45,37 @@ suite pass on the *merged* tree. Retiring `popiii-proto` is Tom's decision (M6).
 - Hydrogen plasma phase transition: branch selection by minimum free energy, stated in
   the docs; continuity test across the coexistence line.
 
+### M2 status (7 Dec 2026)
+Measured profile at 100 zones, 43 equations (steps 1402–1405 of the production run): 85 % of a step was
+preconditioner assembly (coloured dual passes; TDC response 51 %, EOS 34 %), linear algebra < 1 %.
+Merged (full suite EXIT 0 on c1bdc63):
+- Band assembly in 5 dual passes instead of 30 (chunk 43), response-Hessian chunk 4: −30 % wall, bit-identical.
+- `Z < 1` clamp removed from `f_ie_pc00`: it made the ion-electron term discontinuous at zbar = 1 − ε and
+  caused the `metal_ions_fixed_hhe` convergence errors.
+- EOS zero-partial skip also in the θ ≠ 1 stage: bit-identical.
+- Metal-ion solve started by regula falsi (Illinois) on the same bracket: 47 → 4 evaluations per zone.
+- One definition of the Newton row weights (`_row_weights`); the F_g rows carry the same empty-group weight
+  as the E_g rows (1e-10 of the total). Removes the step-1406 stall (E₃ ≈ 1e-16 ΣE collapsing unpunished).
+  Production: 5.2 → 3.0 s per Newton iteration.
+
+Tested and rejected (branch `v2-prod-opt1`, not merged): radiation variables at the new time in the TR stage
+with the E_g/F_g weights removed. The TR stage has no positive root for a source-free, scattering-dominated
+stiff group, but the cure makes the coupled scheme first order (D4 order 2.07 → 0.77/1.05) and lets empty
+groups control the correction test in every integrator. Frozen Jacobians (per stage, per step) do not pay.
+
+Open:
+- Should the relative-correction test (`dmax`) apply to groups below 1e-10 ΣE at all (the weight is the
+  one remaining tolerance of this kind).
+- GMRES stops on the Ruiz-scaled norm, the line search uses the row-scaled merit; flux scale
+  `s_F = c·1e-12·ΣE`.
+- Accepted error estimates up to 1.16 (limit 1.2) on steps of 1e8 s during the collapse: timing accuracy of
+  the collapse not yet checked against a tighter tolerance.
+- Newton rejections at ρ_c ≈ 4e-7 g cm⁻³, T_c ≈ 2470 K (steps 1790+: dt ≈ 1e3 s set by rejections, error
+  estimate 1e-5).
+- EOS grid: non-convergence at ρ = 1e3, T = 100–160 K and NaN P, e at 23 coupled-path points per composition
+  (both predate these changes).
+- Remaining cost: TDC response Hessian and metal-ion implicit differentiation inside the assembly.
+
 ### M3 — published benchmarks (wave 3)
 Each a test with the paper's number and tolerance in the assertion:
 - Sod / Noh / Sedov (exact solutions; exists — keep).
