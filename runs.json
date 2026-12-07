@@ -1,0 +1,45 @@
+{
+ "schema": 2,
+ "updated": 1796675012,
+ "updated_iso": "2026-12-07T12:23:32-08:00",
+ "runs": [
+  {
+   "name": "prod4",
+   "label": "prod4 · nz=100 ng=6 neqn=43 kinetics=primordial_coupled conv=true nuc=true nu=true ali=true threads=4",
+   "status": "stopped",
+   "step": 2200,
+   "t_yr": 226130.15022,
+   "log_step": 2200,
+   "log_t_s": 7136124829000.0,
+   "wall_s": 123.21,
+   "frames": 84,
+   "nz": 100,
+   "ng": 6,
+   "bytes": 3050301,
+   "mtime": 1796675012,
+   "data_time": 1796674980,
+   "perf": true,
+   "commit": null,
+   "banner": "Titan v2 production run nz=100 ng=6 neqn=43 kinetics=primordial_coupled conv=true nuc=true nu=true ali=true threads=4 outdir=/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/run/prod4"
+  },
+  {
+   "name": "prod3",
+   "label": "prod3 · nz=100 ng=6 neqn=43 kinetics=primordial_coupled conv=true nuc=true nu=true ali=true threads=4",
+   "status": "stopped",
+   "step": 1100,
+   "t_yr": 213198.759722,
+   "log_step": 1165,
+   "log_t_s": 6790138218000.0,
+   "wall_s": 155.71,
+   "frames": 11,
+   "nz": 100,
+   "ng": 6,
+   "bytes": 483311,
+   "mtime": 1796519377,
+   "data_time": 1796447008,
+   "perf": true,
+   "commit": null,
+   "banner": "Titan v2 production run nz=100 ng=6 neqn=43 kinetics=primordial_coupled conv=true nuc=true nu=true ali=true threads=4 outdir=/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/run/prod3"
+  }
+ ]
+}
