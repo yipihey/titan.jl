@@ -456,9 +456,12 @@ via the exact directional derivatives of the 1st-order AD Jacobian along the out
 """
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
-                           ex::Vector{Float64} = Float64[], owner = nothing) where {F,D<:Real}
+                           ex::Vector{Float64} = Float64[], owner = nothing,
+                           hess_inputs::Union{Nothing,Vector{Int}} = nothing) where {F,D<:Real}
     n_in   = length(ins)
-    pool   = collect(1:n_in)       # Hessian columns built with the full Hessian
+    # Inputs whose Hessian columns the full Hessian holds; the caller excludes the inputs that are constants of the outer Duals by
+    # construction.  A column outside it that a lift does need (nonzero partial) is still computed on demand, so the lift is exact.
+    pool   = hess_inputs === nothing ? collect(1:n_in) : hess_inputs
     m_resp = 2 + ns
     v      = Vector{Float64}(undef, n_in)
     @inbounds for l in 1:n_in

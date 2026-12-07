@@ -887,11 +887,16 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                  ext_halo::Union{Nothing,ExternalHalo};
                                  Y_nuc::Union{Nothing,AbstractVector} = nothing,
-                                 entry::Union{Nothing,LRespEntry} = nothing) where {T<:Real}
+                                 entry::Union{Nothing,LRespEntry} = nothing,
+                                 freeze_nonlocal::Bool = false) where {T<:Real}
     dr_k   = r_hi - r_lo
     f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
                                     dr_k, cfg, ng, ns, lrad, Y_nuc)
-    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg)
+    # Inputs n_in-4:n_in-1 are the column densities (N_H2, N_out_{H,He1,He2}); with `freeze_nonlocal` they are Float64 constants
+    # of the Newton unknowns (see `_accum_h2_col!`, `accum_lyman_cols!`), so the response Hessian has no column for them.
+    n_in   = length(ins)
+    hess_inputs = freeze_nonlocal ? [1:(n_in - 5); n_in] : collect(1:n_in)
+    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, hess_inputs)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
     cs_fr  = _sqrt_nn(th_fr.gam1 * P_tot / rho)
@@ -933,6 +938,7 @@ end
                                     ext_halo::Union{Nothing,ExternalHalo};
                                     nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing,
                                     lcache::Union{Nothing,LRespCache} = nothing,
+                                    freeze_nonlocal::Bool = false,
                                     N_out_H::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He2::Union{Nothing,Vector{T}} = nothing,
@@ -959,7 +965,7 @@ end
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
-                entry = lcache === nothing ? nothing : lcache.entries[k],
+                entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal,
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
@@ -1821,7 +1827,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                          chi_m, kcond, lcond, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
-                         nuc_pre_θ = nuc_pre_θ, lcache = lcache,
+                         nuc_pre_θ = nuc_pre_θ, lcache = lcache, freeze_nonlocal,
                          N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ,
                          F_out = tdc_F_out, diag_out)
         _sink!(diag_out, :F_conv, F_conv); _sink!(diag_out, :Q_gas, Q_gas); _sink!(diag_out, :D_if, D_if)
