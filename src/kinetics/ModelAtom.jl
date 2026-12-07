@@ -32,9 +32,9 @@ module ModelAtom
 using LinearAlgebra
 using ForwardDiff
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, E_CHARGE, M_E, M_H, M_P, M_HE, A_BOHR, A_RAD,
-                   CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
+                   CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..DualIFT: _ift_factor, _ift_solve, _DualLU, _anynz, _hasder
+using ..DualIFT: _ift_factor, _ift_solve, _DualLU, _anynz, _hasder, IFT2Workspace, ift_solve_2nd!
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
@@ -1241,17 +1241,19 @@ end
 function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
     m = size(A, 1)
-    return _solve_mmat_ift!(Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2),
+    U = Matrix{ForwardDiff.Dual{Tag,Float64,C}}(undef, m, 2)
+    return _solve_mmat_ift!(U, Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2),
                             Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2 * C), A, B)
 end
 
 @inline _sub_scaled(s::NTuple{C,Float64}, p::NTuple{C,Float64}, u::Float64) where {C} =
     ntuple(c -> @inbounds(s[c] - p[c] * u), Val(C))
 
-# Dual IFT solve with caller-provided scratch (Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C).  All C right-hand sides
+# Dual IFT solve with caller-provided scratch (U: m×2; Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C).  All C right-hand sides
 # are formed with the per-element operation order of the former per-lane loop (s = ∂B; s -= ∂A[i,j] U[j,k], j ascending)
 # and solved lane by lane (one getrs per lane: a single batched solve changes the last bits).
-function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{Float64}, Rhs::Matrix{Float64},
+function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+                          Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{Float64}, Rhs::Matrix{Float64},
                           A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                           B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
     m = size(A, 1)
@@ -1261,9 +1263,15 @@ function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{F
     @inbounds for k in 1:2, i in 1:m
         Bv[i, k] = ForwardDiff.value(B[i, k])
     end
-    all(isfinite, Av) || return fill(_nan_of(ForwardDiff.Dual{Tag,Float64,C}), m, 2)
+    if !all(isfinite, Av)
+        fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
+        return U
+    end
     F = lu!(Av; check = false)
-    issuccess(F) || return fill(_nan_of(ForwardDiff.Dual{Tag,Float64,C}), m, 2)
+    if !issuccess(F)
+        fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
+        return U
+    end
     copyto!(Uv, Bv)
     ldiv!(F, Uv)
     @inbounds for k in 1:2, i in 1:m
@@ -1278,9 +1286,25 @@ function _solve_mmat_ift!(Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{F
         end
     end
     @inbounds for c in 1:C
-        ldiv!(F, view(Rhs, :, (2 * c - 1):(2 * c)))
+        c1 = 2 * c - 1
+        c2 = 2 * c
+        nz_col = false
+        for i in 1:m
+            r1 = Rhs[i, c1]; r2 = Rhs[i, c2]
+            if r1 != 0.0 || r2 != 0.0 || !isfinite(r1) || !isfinite(r2)
+                nz_col = true
+                break
+            end
+        end
+        if nz_col
+            ldiv!(F, view(Rhs, :, c1:c2))
+        else
+            for i in 1:m
+                Rhs[i, c1] = 0.0
+                Rhs[i, c2] = 0.0
+            end
+        end
     end
-    U = Matrix{ForwardDiff.Dual{Tag,Float64,C}}(undef, m, 2)
     @inbounds for k in 1:2, i in 1:m
         U[i, k] = ForwardDiff.Dual{Tag}(Uv[i, k], ntuple(c -> Rhs[i, 2 * (c - 1) + k], Val(C)))
     end
@@ -1350,32 +1374,62 @@ end
 mutable struct _AtomWS{S}
     P::Matrix{S}; Φ::Vector{S}
     I_abs::Matrix{S}; I_st::Matrix{S}; I_sp::Matrix{S}
-    A::Matrix{S}; B::Matrix{S}
+    A::Matrix{S}; B::Matrix{S}; U_out::Matrix{S}
     tg1::Vector{S}; tg2::Vector{S}; tg3::Vector{S}; tg4::Vector{S}; tg5::Vector{S}
     s64::_T1Scr{Float64}
     sd1::_T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}
     sx::Dict{DataType,Any}          # scratch of deeper jet types (nested Duals)
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
-    Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # IFT solve scratch
+    Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
+    ift2::Any                       # 2nd-order nested IFT2Workspace (allocated once per nested Dual type)
     function _AtomWS{S}(N::Int, ng::Int) where {S}
         m = N - 1
         C = S <: ForwardDiff.Dual ? ForwardDiff.npartials(S) : 1
+        ift2_ws = (S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
+                   ForwardDiff.valtype(ForwardDiff.valtype(S)) === Float64) ?
+                  IFT2Workspace(S, m, 2) : nothing
         new{S}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
                Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
-               Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2),
+               Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
                Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
                _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
                S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
-               Matrix{Float64}(undef, m, 2 * C))
+               Matrix{Float64}(undef, m, 2 * C), ift2_ws)
     end
 end
 
-@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{Float64}, B::Matrix{Float64}) = _solve_mmat_ift(A, B)
+@inline function _solve_mmat_ift_ws(ws::_AtomWS{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
+    U = ws.U_out
+    if !all(isfinite, A)
+        fill!(U, NaN)
+        return U
+    end
+    F = lu!(A; check = false)
+    if !issuccess(F)
+        fill!(U, NaN)
+        return U
+    end
+    copyto!(U, B)
+    ldiv!(F, U)
+    return U
+end
+
+@inline function _solve_mmat_ift_ws(ws::_AtomWS{S}, A::Matrix{S},
+                                    B::Matrix{S}) where {Tag1,Tag2,C2,V<:ForwardDiff.Dual{Tag2,Float64,C2},C1,S<:ForwardDiff.Dual{Tag1,V,C1}}
+    iw = ws.ift2::IFT2Workspace{S,V}
+    res = ift_solve_2nd!(iw, A, B)
+    if res === nothing
+        fill!(ws.U_out, _nan_of(S))
+        return ws.U_out
+    end
+    return res
+end
+
 @inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,V,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C} = _solve_mmat_ift(A, B)
-@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+@inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C}}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
-    _solve_mmat_ift!(ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
+    _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::ForwardDiff.Dual{Nothing,Float64,1}) = ws.sd1
@@ -1383,9 +1437,16 @@ end
 @inline _scr(ws::_AtomWS, ::V) where {V<:ForwardDiff.Dual} =
     get!(() -> _T1Scr{V}(), ws.sx, V)::_T1Scr{V}
 
+const _SLOT_ATOM_WS = [Dict{Tuple{DataType,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+
 function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
-    tls = task_local_storage()
-    d = get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), tls, :titan_modelatom_ws)::Dict{Tuple{DataType,Int,Int},Any}
+    s = titan_slot()
+    d = if s > 0
+        @inbounds _SLOT_ATOM_WS[s]
+    else
+        tls = task_local_storage()
+        get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), tls, :titan_modelatom_ws)::Dict{Tuple{DataType,Int,Int},Any}
+    end
     key = (S, N, ng)
     ws = get(d, key, nothing)
     if ws === nothing
@@ -1438,8 +1499,12 @@ _TCache() = _TCache(Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
 @inline _tdict(tc::_TCache, ::V) where {V<:ForwardDiff.Dual} =
     get!(() -> Dict{Tuple{Int,UInt64},_TBlock{V}}(), tc.dx, V)::Dict{Tuple{Int,UInt64},_TBlock{V}}
 
+const _SLOT_TCACHE = [_TCache() for _ in 1:TITAN_MAX_SLOTS]
+
 function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
-    tc = get!(() -> _TCache(), task_local_storage(), :titan_modelatom_tcache)::_TCache
+    s = titan_slot()
+    tc = s > 0 ? (@inbounds _SLOT_TCACHE[s]) :
+         get!(() -> _TCache(), task_local_storage(), :titan_modelatom_tcache)::_TCache
     dict = _tdict(tc, T1)
     key = (cr.uid, reinterpret(UInt64, Float64(pval(T1))))
     blk = get(dict, key, nothing)
@@ -1789,6 +1854,35 @@ Returns a NamedTuple with:
 - `α_bf_net_g::Vector{S}`, `α_E_sp_g::Vector{S}`: per-group bound–free net absorption [cm⁻¹] & spontaneous emissivity [erg cm⁻³ s⁻¹]
 - `E_exc::S`, `P_ub::S`, `u1, up, S1, Sp`: excitation energy, Potekhin pressure & QSS response vectors.
 """
+struct CRAtomResult{S}
+    n_lev::Vector{S}
+    n_tail::S
+    S_CR::S
+    α_CR_ne::S
+    S_eff::S
+    α_eff_ne::S
+    net_ion::S
+    Γ_1::S
+    α_tot::S
+    α_B::S
+    Λ_bb_g::Vector{S}
+    Λ_bb_tot::S
+    Λ_rec::S
+    α_bf_net_g::Vector{S}
+    α_E_sp_g::Vector{S}
+    E_exc::S
+    P_ub::S
+    S1::S
+    Sp::S
+end
+
+struct CRTripletResult{S}
+    H::CRAtomResult{S}
+    He1::CRAtomResult{S}
+    He2::CRAtomResult{S}
+    models::Tuple{CRAtom,CRAtom,CRAtom}
+end
+
 function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                         E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
                         N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
@@ -1810,21 +1904,17 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # radiation factors are undefined) the result is NaN throughout, the same outcome as a non-finite linear system.
     if !(isfinite(pval(Ts)) && pval(Ts) > 0.0)
         nn = _nan_of(S)
-        return (; n_lev = fill(nn, N), n_tail = nn, S_CR = nn, α_CR_ne = nn,
-                  S_eff = nn, α_eff_ne = nn, net_ion = nn, Γ_1 = nn, α_tot = nn, α_B = nn,
-                  Λ_bb_g = fill(nn, ng), Λ_bb_tot = nn, Λ_rec = nn,
-                  α_bf_net_g = fill(nn, ng), α_E_sp_g = fill(nn, ng),
-                  E_exc = nn, P_ub = nn, u1 = fill(nn, N - 1), up = fill(nn, N - 1), S1 = nn, Sp = nn)
+        return CRAtomResult{S}(fill(nn, N), nn, nn, nn, nn, nn, nn, nn, nn, nn,
+                               fill(nn, ng), nn, nn, fill(nn, ng), fill(nn, ng),
+                               nn, nn, nn, nn)
     end
 
     # Zero-element fast path (e.g. pure-H Y=0 runs skip He I / He II cleanly with exact zero types!)
     if pval(nb) == 0.0 && pval(ni_) == 0.0
         z = zero(S)
-        return (; n_lev = zeros(S, N), n_tail = z, S_CR = z, α_CR_ne = z,
-                  S_eff = z, α_eff_ne = z, net_ion = z, Γ_1 = z, α_tot = z, α_B = z,
-                  Λ_bb_g = zeros(S, ng), Λ_bb_tot = z, Λ_rec = z,
-                  α_bf_net_g = zeros(S, ng), α_E_sp_g = zeros(S, ng),
-                  E_exc = z, P_ub = z, u1 = zeros(S, N - 1), up = zeros(S, N - 1), S1 = z, Sp = z)
+        return CRAtomResult{S}(zeros(S, N), z, z, z, z, z, z, z, z, z,
+                               zeros(S, ng), z, z, zeros(S, ng), zeros(S, ng),
+                               z, z, z, z)
     end
 
     # Exact zero-partial ForwardDiff.Dual fast path (skips Dual arithmetic on inactive zones in assemble_band!)
@@ -1848,14 +1938,11 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             in_f = ng > 0 ? Float64[pval(inv_norm_g[g]) for g in 1:ng] : Float64[]
             rf = solve_atom_qss(cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f;
                                 N_col = pval(Ncol), nc = pval(ncs), α3 = α3, dmu_nonub = pval(dm))
-            return (; n_lev = S.(rf.n_lev), n_tail = S(rf.n_tail),
-                      S_CR = S(rf.S_CR), α_CR_ne = S(rf.α_CR_ne),
-                      S_eff = S(rf.S_eff), α_eff_ne = S(rf.α_eff_ne),
-                      net_ion = S(rf.net_ion), Γ_1 = S(rf.Γ_1), α_tot = S(rf.α_tot), α_B = S(rf.α_B),
-                      Λ_bb_g = S.(rf.Λ_bb_g), Λ_bb_tot = S(rf.Λ_bb_tot), Λ_rec = S(rf.Λ_rec),
-                      α_bf_net_g = S.(rf.α_bf_net_g), α_E_sp_g = S.(rf.α_E_sp_g),
-                      E_exc = S(rf.E_exc), P_ub = S(rf.P_ub),
-                      u1 = S.(rf.u1), up = S.(rf.up), S1 = S(rf.S1), Sp = S(rf.Sp))
+            return CRAtomResult{S}(S.(rf.n_lev), S(rf.n_tail), S(rf.S_CR), S(rf.α_CR_ne),
+                                   S(rf.S_eff), S(rf.α_eff_ne), S(rf.net_ion), S(rf.Γ_1), S(rf.α_tot), S(rf.α_B),
+                                   S.(rf.Λ_bb_g), S(rf.Λ_bb_tot), S(rf.Λ_rec),
+                                   S.(rf.α_bf_net_g), S.(rf.α_E_sp_g),
+                                   S(rf.E_exc), S(rf.P_ub), S(rf.S1), S(rf.Sp))
         end
     end
 
@@ -1933,12 +2020,6 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         B_exc[r, 2] = P[N + 1, i]
     end
     U = _solve_mmat_ift_ws(ws, A_exc, B_exc)
-    u1 = Vector{S}(undef, m)
-    up = Vector{S}(undef, m)
-    @inbounds for r in 1:m
-        u1[r] = U[r, 1]
-        up[r] = U[r, 2]
-    end
 
     # 6. Exact FreeEnergyEOS Rydberg tail closure (coupled to top resolved shell nmax)
     r_tail = zero(S); r_tail_E = zero(S); r_tail_v = zero(S)
@@ -1954,16 +2035,16 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     end
     u1_top = zero(S); up_top = zero(S)
     @inbounds for idx in cr.top_indices
-        u1_top += u1[idx - 1]
-        up_top += up[idx - 1]
+        u1_top += U[idx - 1, 1]
+        up_top += U[idx - 1, 2]
     end
     u_tail_1 = r_tail * u1_top
     u_tail_p = r_tail * up_top
 
     S1 = u_tail_1; Sp = u_tail_p
     @inbounds for r in 1:m
-        S1 += u1[r]
-        Sp += up[r]
+        S1 += U[r, 1]
+        Sp += U[r, 2]
     end
 
     # 7. Exact Bates–Kingston–McWhirter (1962) effective CR ionization & recombination rates
@@ -1972,8 +2053,8 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     α_B_ne  = zero(S)
     @inbounds for r in 1:m
         i = r + 1
-        S_CR    += u1[r] * P[i, N + 1]
-        c_i      = up[r] * P[i, 1]
+        S_CR    += U[r, 1] * P[i, N + 1]
+        c_i      = U[r, 2] * P[i, 1]
         α_CR_ne += c_i
         α_B_ne  += c_i
     end
@@ -1990,7 +2071,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     if pval(nb) <= 0.0
         n_lev[1] = zero(S)
         @inbounds for r in 1:m
-            n_lev[r + 1] = up[r] * ni_
+            n_lev[r + 1] = U[r, 2] * ni_
         end
         n_tail = u_tail_p * ni_
     else
@@ -1998,14 +2079,14 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         if pval(n1_raw) > 0.0
             n_lev[1] = n1_raw
             @inbounds for r in 1:m
-                n_lev[r + 1] = u1[r] * n1_raw + up[r] * ni_
+                n_lev[r + 1] = U[r, 1] * n1_raw + U[r, 2] * ni_
             end
             n_tail = u_tail_1 * n1_raw + u_tail_p * ni_
         else
             n_lev[1] = zero(S)
             sc_p = pval(Sp * ni_) > 0.0 ? (nb / (Sp * ni_)) : zero(S)
             @inbounds for r in 1:m
-                n_lev[r + 1] = sc_p * up[r] * ni_
+                n_lev[r + 1] = sc_p * U[r, 2] * ni_
             end
             n_tail = sc_p * u_tail_p * ni_
         end
@@ -2080,9 +2161,9 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
 
     Λ_rec = nes * ni_ * α_E_sp_tot
 
-    return (; n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
-              Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g,
-              E_exc, P_ub, u1, up, S1, Sp)
+    return CRAtomResult{S}(n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
+                           Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g,
+                           E_exc, P_ub, S1, Sp)
 end
 
 """Sum escaping line emissivity `4π j = Σ n_u A_ul β h ν_lu` [erg cm⁻³ s⁻¹] between shells `nl` and `nu` on a `CRAtom`."""
@@ -2187,8 +2268,7 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
     nHep_1s = res_He2.n_lev[1]
     res_He1 = solve_atom_qss(cr_He1_m, T, ne, nHe,  nHep_1s, E_g, r_sc_g, inv_norm_g;
                              N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1)
-    return (H = res_H, He1 = res_He1, He2 = res_He2,
-            models = (cr_H_m, cr_He1_m, cr_He2_m))
+    return CRTripletResult{S}(res_H, res_He1, res_He2, (cr_H_m, cr_He1_m, cr_He2_m))
 end
 
 export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2,
@@ -2199,6 +2279,7 @@ export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97
        build_hydrogenic_lres, build_he1,
        shell_line_emissivity,
        CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRTailShell, CRAtom,
+       CRAtomResult, CRTripletResult,
        build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet
 
 end # module ModelAtom

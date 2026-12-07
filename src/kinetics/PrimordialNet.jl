@@ -37,11 +37,12 @@ module PrimordialNet
 
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, M_E, M_P, M_H, M_D, M_HE,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG,
-                   D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, DEFAULT_MG6_EDGES_EV
+                   D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar,
                        lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, equilibrate
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
+using ForwardDiff
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
 using ..H2Levels: h2_kdiss_analytic
 using ..ModelAtom: solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
@@ -115,9 +116,57 @@ Exact equilibrium constants matching `FreeEnergyEOS.equilibrate` (`f_total`) to 
 - `lnK_Li  = ln(n_Lip * ne / n_Li)_eq`   (`g_Lip g_e / g_Li = 2 / Z_Li_el`, `→ 1` at low T)
 100% nested-ForwardDiff safe (uses non-`Real` `SDual{7}` inside `delta_mu_ex_7`).
 """
-function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
-                               pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                               par::HSPar = DEFAULT_HSPAR)
+mutable struct _EqkMemo
+    f64_in::Any
+    f64_out::Any
+    d1_type::DataType
+    d1_in::Any
+    d1_out::Any
+end
+_EqkMemo() = _EqkMemo(nothing, nothing, Nothing, nothing, nothing)
+
+const _SLOT_EQK_MEMO = [_EqkMemo() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_eqk_memo()
+    s = titan_slot()
+    s > 0 && return @inbounds _SLOT_EQK_MEMO[s]
+    tls = task_local_storage()
+    m = get(tls, :titan_eqk_memo, nothing)
+    if m === nothing
+        m = _EqkMemo()
+        tls[:titan_eqk_memo] = m
+    end
+    return m::_EqkMemo
+end
+
+@inline _eqk_allfin(x::Float64) = isfinite(x)
+@inline _eqk_allfin(x::ForwardDiff.Dual) = _eqk_allfin(ForwardDiff.value(x)) && all(_eqk_allfin, ForwardDiff.partials(x).values)
+@inline _eqk_anynz(x::Float64) = x != 0.0
+@inline _eqk_anynz(x::ForwardDiff.Dual) = _eqk_anynz(ForwardDiff.value(x)) || any(_eqk_anynz, ForwardDiff.partials(x).values)
+@inline _eqk_oconst(x::ForwardDiff.Dual) =
+    _eqk_allfin(ForwardDiff.value(x)) && !any(p -> _eqk_anynz(p) || !_eqk_allfin(p), ForwardDiff.partials(x).values)
+
+@inline function _eqk_lift0(::Type{ForwardDiff.Dual{Tag,V,C}}, x::V) where {Tag,V,C}
+    zp = ForwardDiff.Partials{C,V}(ntuple(_ -> zero(V), Val(C)))
+    return ForwardDiff.Dual{Tag,V,C}(x, zp)
+end
+@inline _eqk_lift_nt(::Type{S}, eq) where {S<:ForwardDiff.Dual} =
+    (; lnK_H2 = _eqk_lift0(S, eq.lnK_H2), lnK_H = _eqk_lift0(S, eq.lnK_H),
+       lnK_He1 = _eqk_lift0(S, eq.lnK_He1), lnK_He2 = _eqk_lift0(S, eq.lnK_He2),
+       lnK_Hm = _eqk_lift0(S, eq.lnK_Hm), lnK_H2p = _eqk_lift0(S, eq.lnK_H2p),
+       lnK_Li = _eqk_lift0(S, eq.lnK_Li),
+       lnK_H2_noexp = _eqk_lift0(S, eq.lnK_H2_noexp), lnK_H_noexp = _eqk_lift0(S, eq.lnK_H_noexp),
+       lnK_He1_noexp = _eqk_lift0(S, eq.lnK_He1_noexp), lnK_He2_noexp = _eqk_lift0(S, eq.lnK_He2_noexp),
+       lnK_H1_noexp = _eqk_lift0(S, eq.lnK_H1_noexp), lnK_He1_1_noexp = _eqk_lift0(S, eq.lnK_He1_1_noexp),
+       lnK_He2_1_noexp = _eqk_lift0(S, eq.lnK_He2_1_noexp),
+       lnK_Hm_noexp = _eqk_lift0(S, eq.lnK_Hm_noexp), lnK_Hm1_noexp = _eqk_lift0(S, eq.lnK_Hm1_noexp),
+       lnK_H2p_noexp = _eqk_lift0(S, eq.lnK_H2p_noexp), lnK_Li_noexp = _eqk_lift0(S, eq.lnK_Li_noexp),
+       f1_H = _eqk_lift0(S, eq.f1_H), f1_He1 = _eqk_lift0(S, eq.f1_He1), f1_He2 = _eqk_lift0(S, eq.f1_He2),
+       lnZH_id = _eqk_lift0(S, eq.lnZH_id), lnZHe_id = _eqk_lift0(S, eq.lnZHe_id), lnZHep_id = _eqk_lift0(S, eq.lnZHep_id),
+       dμ = map(z -> _eqk_lift0(S, z), eq.dμ))
+
+function _equilibrium_constants_core(T::S, nH2::S, nH::S, nHp::S, nHe::S, nHep::S, nHepp::S, ne::S,
+                                     pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {S}
     kT    = K_BOLTZ * T
     lH    = _lam3(M_H, T)
     lH2   = _lam3(2.0 * M_H, T)
@@ -141,11 +190,9 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     lnK_He1_noexp = log(2.0 * lHe / (lHep * le)) + lnZHep_id - lnZHe_id + (dμ_He - dμ_Hep - dμ_e)
     lnK_He2_noexp = log(2.0 * lHep / (lHepp * le)) - lnZHep_id + (dμ_Hep - dμ_Hepp - dμ_e)
 
-    # Ground-state-only Saha constants (for ground-state Milne recombination α_1 and photoionization Γ_1
-    # without Z(T)/g_1 inflation at T > 1.5e4 K!) and exact ground-state fractions f1 = g_1 / Z_id:
-    ln_g1_H   = log(HI_DATA[1][2])    # log(4.0) including proton spin
-    ln_g1_He1 = log(HEI_DATA[1][2])   # log(1.0)
-    ln_g1_He2 = log(HEII_DATA[1][2])  # log(2.0)
+    ln_g1_H   = log(HI_DATA[1][2])
+    ln_g1_He1 = log(HEI_DATA[1][2])
+    ln_g1_He2 = log(HEII_DATA[1][2])
     f1_H   = exp(ln_g1_H   - lnZH_id)
     f1_He1 = exp(ln_g1_He1 - lnZHe_id)
     f1_He2 = exp(ln_g1_He2 - lnZHep_id)
@@ -158,15 +205,11 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     lnK_He1 = lnK_He1_noexp - CHI_HE1_ERG / kT
     lnK_He2 = lnK_He2_noexp - CHI_HE2_ERG / kT
 
-    # Trace statistical weights (matching FreeEnergyEOS HI_DATA g_1 = 4 incl. nuclear spin):
-    # H⁻: g_Hm = 2 (proton spin 2 × ¹S₀), g_e = 2 => g_H g_e / g_Hm = Z_H (full), g_H1 = 4 (ground state)
     lnK_Hm_noexp  = -log(le) + lnZH_id - dμ_H - dμ_e
     lnK_Hm1_noexp = -log(le) + ln_g1_H - dμ_H - dμ_e
     lnK_Hm        = lnK_Hm_noexp - CHI_HM_ERG / kT
-    # H₂⁺: g_Hp = 2, g_H = Z_H, g_H2p = Zint_H2p (spin + rot + vib)
     lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) - dμ_H - dμ_Hp
     lnK_H2p       = lnK_H2p_noexp - D0_H2P_ERG / kT
-    # Li: g_Lip = 1, g_e = 2, g_Li = Z_Li_el (2 at low T => ratio 1)
     lnK_Li_noexp  = log(2.0 / (le * Z_Li_el(T))) - dμ_e
     lnK_Li        = lnK_Li_noexp - CHI_LI_ERG / kT
 
@@ -175,6 +218,40 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
               lnK_H1_noexp, lnK_He1_1_noexp, lnK_He2_1_noexp,
               lnK_Hm_noexp, lnK_Hm1_noexp, lnK_H2p_noexp, lnK_Li_noexp,
               f1_H, f1_He1, f1_He2, lnZH_id, lnZHe_id, lnZHep_id, dμ)
+end
+
+function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
+                               pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                               par::HSPar = DEFAULT_HSPAR)
+    S = promote_type(typeof(T), typeof(nH2), typeof(nH), typeof(nHp),
+                     typeof(nHe), typeof(nHep), typeof(nHepp), typeof(ne), Float64)
+    TS = convert(S, T)
+    aS = (convert(S, nH2), convert(S, nH), convert(S, nHp), convert(S, nHe),
+          convert(S, nHep), convert(S, nHepp), convert(S, ne))
+    if S <: ForwardDiff.Dual && _eqk_oconst(TS) && all(_eqk_oconst, aS)
+        V = ForwardDiff.valtype(S)
+        eqV = equilibrium_constants(ForwardDiff.value(TS), map(ForwardDiff.value, aS)...;
+                                    pairs, coulomb, hs, par)
+        return _eqk_lift_nt(S, eqV)
+    end
+    memo = _get_eqk_memo()
+    key = (TS, aS, pairs, coulomb, hs, par)
+    if S === Float64
+        if memo.f64_in === key && memo.f64_out !== nothing
+            return memo.f64_out
+        end
+        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
+        memo.f64_in = key; memo.f64_out = out
+        return out
+    elseif !(ForwardDiff.valtype(S) <: ForwardDiff.Dual) && ForwardDiff.npartials(S) <= 8
+        if memo.d1_type === S && memo.d1_in === key && memo.d1_out !== nothing
+            return memo.d1_out
+        end
+        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
+        memo.d1_type = S; memo.d1_in = key; memo.d1_out = out
+        return out
+    end
+    return _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
 end
 
 # ==============================================================================

@@ -42,12 +42,9 @@ end
 Base.:/(a::CC, b::Real) = CC(a.re / b, a.im / b)
 Base.:/(a::Real, b::CC) = CC(a) / b
 
-# Small ns × ns complex linear solver (ns = 2..6) with partial pivoting over CC{R} (AD-safe!)
-function _solve_cc_2rhs(A_in::Matrix{CC{R}}, b1_in::Vector{CC{R}}, b2_in::Vector{CC{R}}) where {R<:Real}
-    n  = size(A_in, 1)
-    A  = copy(A_in)
-    b1 = copy(b1_in)
-    b2 = copy(b2_in)
+# Small ns × ns complex linear solver (ns = 2..6) with partial pivoting over CC{R} (AD-safe, mutates A, b1, b2 in place!)
+function _solve_cc_2rhs!(A::Matrix{CC{R}}, b1::Vector{CC{R}}, b2::Vector{CC{R}}) where {R<:Real}
+    n = size(A, 1)
     @inbounds for k in 1:n
         # Partial pivot on primal squared modulus |A[i, k]|²
         piv = k
@@ -76,19 +73,19 @@ function _solve_cc_2rhs(A_in::Matrix{CC{R}}, b1_in::Vector{CC{R}}, b2_in::Vector
             b2[i] -= f * b2[k]
         end
     end
-    x1 = Vector{CC{R}}(undef, n)
-    x2 = Vector{CC{R}}(undef, n)
     @inbounds for i in n:-1:1
         s1 = b1[i]; s2 = b2[i]
         for j in (i + 1):n
-            s1 -= A[i, j] * x1[j]
-            s2 -= A[i, j] * x2[j]
+            s1 -= A[i, j] * b1[j]
+            s2 -= A[i, j] * b2[j]
         end
-        x1[i] = s1 / A[i, i]
-        x2[i] = s2 / A[i, i]
+        b1[i] = s1 / A[i, i]
+        b2[i] = s2 / A[i, i]
     end
-    return x1, x2
+    return b1, b2
 end
+_solve_cc_2rhs(A_in::Matrix{CC{R}}, b1_in::Vector{CC{R}}, b2_in::Vector{CC{R}}) where {R<:Real} =
+    _solve_cc_2rhs!(copy(A_in), copy(b1_in), copy(b2_in))
 
 """
     lresp_derivs(d, ω; include_rad = true) -> (Pρ, PT, eρ, eT)
@@ -120,7 +117,7 @@ function lresp_derivs(d, ω; include_rad::Bool = true)
                     M[a, b] = CC(convert(R, -dS[a, 2 + b]), a == b ? convert(R, ω) : zero(R))
                 end
             end
-            Xρ, XT = _solve_cc_2rhs(M, bρ, bT)
+            Xρ, XT = _solve_cc_2rhs!(M, bρ, bT)
             Pρ_c = CC(convert(R, Pρ_g), zero(R))
             PT_c = CC(convert(R, PT_g), zero(R))
             eρ_c = CC(convert(R, eρ_g), zero(R))
@@ -346,20 +343,36 @@ mutable struct LRespEntry
     y::Vector{Float64}
     J::Matrix{Float64}
     aux::Any
-    H::Union{Nothing,Array{Float64,3}}   # ∂J/∂z at the base point (nested AD), built on the second Dual lift of a base
+    H::Union{Nothing,Array{Float64,3}}   # ∂J/∂z at the base point (nested AD), columns filled lazily on demand
+    H_done::Vector{Bool}                 # which input columns l ∈ 1:n_in of H have been computed
     nlift::Int                           # Dual lifts served from this base so far
     valid::Bool
     nkey::Vector{Float64}                # bit-equality key of the zone's n-state EOS inputs (residuals at θ ≠ 1), with `nowner`
     nowner::Any
     npe::Vector{Float64}                 # n-state EOS value (p, e) of exactly those inputs
+    # Optional per-zone Float64 memos for constant-partial color passes of `assemble_band!`
+    chem_key::Vector{Float64}
+    chem_owner::Any
+    chem_val::Any
+    nuc_key::Vector{Float64}
+    nuc_owner::Any
+    nuc_val::Any
+    conv_key::Vector{Float64}
+    conv_owner::Any
+    conv_val::NTuple{5,Float64}
 end
-LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, 0, false,
-                          Float64[], nothing, Float64[])
+LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, Bool[], 0, false,
+                          Float64[], nothing, Float64[],
+                          Float64[], nothing, nothing,
+                          Float64[], nothing, nothing,
+                          Float64[], nothing, (0.0, 0.0, 0.0, 0.0, 0.0))
 
-struct LRespCache
+mutable struct LRespCache
     entries::Vector{LRespEntry}
+    vef_key::Any
+    vef_val::Any
 end
-LRespCache(nz::Int) = LRespCache([LRespEntry() for _ in 1:nz])
+LRespCache(nz::Int) = LRespCache([LRespEntry() for _ in 1:nz], nothing, nothing)
 
 """Hook: extra Float64 data captured by `f_local` during its last evaluation (default: none)."""
 lresp_aux(::Any) = nothing
@@ -395,7 +408,7 @@ function lresp_base!(entry::Union{Nothing,LRespEntry}, f_local::F, v::Vector{Flo
     aux  = lresp_aux(f_local)
     if entry !== nothing
         entry.v = copy(v); entry.ex = copy(ex); entry.owner = owner
-        entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; entry.nlift = 0; entry.valid = true
+        entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; empty!(entry.H_done); entry.nlift = 0; entry.valid = true
     end
     return y, J, aux
 end
@@ -449,9 +462,26 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     #    differentiates only along the active lanes when there are few of them (a `jv_ad!` probe: one lane); otherwise, and on the
     #    second lift, the full Hessian H (all inputs) is built and memoized in `entry` with (y, J), so every further lift (the other colours of `assemble_band!`, the `jv_ad!` products of one Newton
     #    iteration) is a contraction.  Both are the same nested pass (`lresp_dJ`) with different direction sets: exact.
+    act = Int[]
+    @inbounds for c in 1:C
+        for l in 1:n_in
+            if Ps[l][c] != 0.0
+                push!(act, c)
+                break
+            end
+        end
+    end
+    if isempty(act)
+        dp_D0 = D[D(J_resp[1, j], zero_p) for j in 1:m_resp]
+        du_D0 = D[D(J_resp[2, j], zero_p) for j in 1:m_resp]
+        dS_D0 = Matrix{D}(undef, ns, m_resp)
+        @inbounds for a in 1:ns, j in 1:m_resp
+            dS_D0[a, j] = D(J_resp[2 + a, j], zero_p)
+        end
+        return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
+    end
     dJ = zeros(Float64, m_resp, m_resp, C)
-    act = [c for c in 1:C if any(l -> Ps[l][c] != 0.0, 1:n_in)]
-    if !isempty(act)
+    if true
         if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
             Dir = Matrix{Float64}(undef, n_in, length(act))
             @inbounds for (k, c) in enumerate(act), l in 1:n_in
@@ -462,7 +492,31 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                 dJ[i, j, c] = dJa[i, j, k]
             end
         else
-            H = entry.H === nothing ? (entry.H = lresp_hessian(f_local, v, m_resp)) : entry.H
+            if entry.H === nothing
+                entry.H = zeros(Float64, m_resp, m_resp, n_in)
+                entry.H_done = fill(false, n_in)
+            end
+            H = entry.H::Array{Float64,3}
+            H_done = entry.H_done
+            todo = Int[]
+            @inbounds for l in 1:n_in
+                if !H_done[l] && any(c -> Ps[l][c] != 0.0, act)
+                    push!(todo, l)
+                end
+            end
+            if !isempty(todo)
+                Dir_t = zeros(Float64, n_in, length(todo))
+                @inbounds for (idx, l) in enumerate(todo)
+                    Dir_t[l, idx] = 1.0
+                end
+                dJt = lresp_dJ(f_local, v, m_resp, Dir_t)
+                @inbounds for (idx, l) in enumerate(todo)
+                    for j in 1:m_resp, i in 1:m_resp
+                        H[i, j, l] = dJt[i, j, idx]
+                    end
+                    H_done[l] = true
+                end
+            end
             @inbounds for c in act, l in 1:n_in
                 pl = Ps[l][c]
                 pl == 0.0 && continue

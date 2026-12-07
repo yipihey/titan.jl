@@ -8,6 +8,7 @@ splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
+using ..Constants: titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume
@@ -50,7 +51,8 @@ nonlinear function at θ = 1: `dm*`, `dV*` and `ρ_f*` must be non-zero (radiati
 `ρ_f* = ½(ρ*_{j-1}+ρ*_j)`), and, for an `:inflow` outer boundary (`bc` given) only, the composition of
 zone `nz` is passed to the EOS, which needs `x ∈ (0,1)`, `Y ≥ 0`.
 """
-function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig; bc = nothing)
+function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
+                          bc = nothing, old_n::Union{Nothing,OldStageData} = nothing)
     nz  = st_n.nz
     ng  = st_n.ngroups
     ns  = st_n.nspecies
@@ -79,23 +81,28 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig; bc =
         rho_s[k] = dm_s[k] / dV_s[k]
     end
 
-    NcHn, NcHe1n, NcHe2n = state_lyman_cols(st_n, cfg)
+    NcHn, NcHe1n, NcHe2n = old_n === nothing ? state_lyman_cols(st_n, cfg) : (nothing, nothing, nothing)
     NcHg, NcHe1g, NcHe2g = state_lyman_cols(st_g, cfg)
     e_s = Vector{Float64}(undef, nz)
     p_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
-    for k in 1:nz
-        Ynk = has_nuc ? view(st_n.Y_nuc, :, k) : nothing
+    titan_pfor(nz) do k
         Ygk = has_nuc ? view(st_g.Y_nuc, :, k) : nothing
-        xnk = ns > 0 ? view(st_n.x_chem, :, k) : nothing
         xgk = ns > 0 ? view(st_g.x_chem, :, k) : nothing
-        Enk = ng > 0 ? view(st_n.E, :, k) : nothing
         Egk = ng > 0 ? view(st_g.E, :, k) : nothing
-        pn_k, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk,
-                                 E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k],
-                                 N_col_H   = NcHn   === nothing ? nothing : NcHn[k],
-                                 N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[k],
-                                 N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[k])
+        if old_n !== nothing
+            pn_k = old_n.p_gas[k]
+            en_k = old_n.e_int[k]
+        else
+            Ynk = has_nuc ? view(st_n.Y_nuc, :, k) : nothing
+            xnk = ns > 0 ? view(st_n.x_chem, :, k) : nothing
+            Enk = ng > 0 ? view(st_n.E, :, k) : nothing
+            pn_k, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk,
+                                     E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k],
+                                     N_col_H   = NcHn   === nothing ? nothing : NcHn[k],
+                                     N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[k],
+                                     N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[k])
+        end
         pg_k, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk,
                                  E_g = Egk, dr = st_g.r[k + 1] - st_g.r[k],
                                  N_col_H   = NcHg   === nothing ? nothing : NcHg[k],
@@ -274,10 +281,17 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
             end
         end
     end
+    cs_if = Vector{Float64}(undef, nz)
+    if nz >= 2
+        titan_pfor(nz - 1) do idx
+            j = idx + 1
+            Yj = has_nuc ? view(st_1.Y_nuc, :, j) : nothing
+            xj = ns > 0 ? view(st_1.x_chem, :, j) : nothing
+            _, _, cs_if[j] = eval_eos(st_1.rho[j], st_1.T[j], cfg; Y_nuc = Yj, x_chem = xj)
+        end
+    end
     @inbounds for j in 2:nz
-        Yj = has_nuc ? view(st_1.Y_nuc, :, j) : nothing
-        xj = ns > 0 ? view(st_1.x_chem, :, j) : nothing
-        _, _, cs_j = eval_eos(st_1.rho[j], st_1.T[j], cfg; Y_nuc = Yj, x_chem = xj)
+        cs_j = cs_if[j]
         usc = max(abs(st_1.u[j]), abs(st_n.u[j]), cs_j, 1e-10)
         e_u = fac * abs((st_1.u[j] - st_g.u[j]) * inv_1g -
                         (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
@@ -359,7 +373,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if cfg.mesh.mode == :lagrangian
                         @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
                     end
-                    old_s = combine_bdf2_old(st_n, st_g, cfg; bc)
+                    old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed, trace_x_weight, underflow_guard)
@@ -392,7 +406,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 end
 
                 copyto!(st, st_n)
-                old_n = build_old_stage(st_n, cfg)
                 if cfg.mesh.mode == :lagrangian
                     @. st.r = st_n.r + st_n.u * dt
                 end

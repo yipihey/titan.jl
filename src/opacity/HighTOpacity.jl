@@ -122,11 +122,19 @@ end
 
 const _TAB_LOCK  = ReentrantLock()
 const _TAB_CACHE = Dict{String,StellarTable}()
+const _DEFAULT_STELLAR_TAB = Ref{Union{Nothing,StellarTable}}(nothing)
 
 function load_stellar_table(path::String = TABLE_PATH)
+    if path === TABLE_PATH || path == TABLE_PATH
+        t0 = _DEFAULT_STELLAR_TAB[]
+        t0 === nothing || return t0
+    end
     lock(_TAB_LOCK) do
         t = get(_TAB_CACHE, path, nothing)
-        t === nothing || return t
+        if t !== nothing
+            (path === TABLE_PATH || path == TABLE_PATH) && (_DEFAULT_STELLAR_TAB[] = t)
+            return t
+        end
         isfile(path) || error("HighTOpacity: opacity table not found at $path")
         io = IOBuffer(read(`gzip -dc $path`))
         nT, nR, nX = read(io, Int64), read(io, Int64), read(io, Int64)
@@ -140,6 +148,7 @@ function load_stellar_table(path::String = TABLE_PATH)
         lKHe = reshape(rd(71 * 29), 71, 29)
         tab  = StellarTable(lkR, lkP, flag, lKH, lKHe)
         _TAB_CACHE[path] = tab
+        (path === TABLE_PATH || path == TABLE_PATH) && (_DEFAULT_STELLAR_TAB[] = tab)
         return tab
     end
 end

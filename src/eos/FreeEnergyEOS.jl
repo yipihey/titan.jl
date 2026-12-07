@@ -23,10 +23,10 @@ using LinearAlgebra
 using ..Constants: K_BOLTZ, H_PLANCK, H_BAR, C_LIGHT, EV_ERG, E_CHARGE, A_RAD, A_BOHR,
                    M_E, M_P, M_H, M_D, M_HE, M_AMU, N_AVOG,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG,
-                   D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG
+                   D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac
 using ..FermiDirac: pval, electron_f, electron_pe
-using ..DualIFT: _ift_factor, _ift_solve, _anynz
+using ..DualIFT: _ift_factor, _ift_solve, _anynz, _allfinite
 
 """
     EOSConvergenceError(ρ, T, rnorm, site)
@@ -1148,7 +1148,8 @@ Used by BOTH the full LTE residual `_chem_resid_comp` and the fixed-H/He metal b
     nc = ne_pos + nH + nH2 + nHe + nHep + (hm ? hi.n_I : zero(ET))
 
     # 1. Exact analytical internal + Potekhin unbounding derivatives
-    lnZ_H2_v = lnZ_H2(T, nc; par)
+    # (`_metal_resid_fixed` calls with `has_HHe = false` and never reads `lnZ_H2..lnZ_Hep`)
+    lnZ_H2_v = has_HHe ? lnZ_H2(T, nc; par) : zero(ET)
     gp_H2    = convert(ET, par.α_ub_H2^3 * V_H2_UNIT)
     lnZ_H_v,   gp_H   = _atom_lnZ_gp(HI_DATA,   T, nc, par.α_ub_H^3)
     lnZ_He_v,  gp_He  = _atom_lnZ_gp(HEI_DATA,  T, nc, par.α_ub_He^3)
@@ -1487,6 +1488,79 @@ returned moments plug directly into `eos_nonlte_dens(…; hi)`.
 of the 5 metal fields (`_metal_fields_lift`, applied one Dual layer at a time; exact zero-partial fast path). Throws `EOSConvergenceError` when the
 metal block does not converge (a step rejection).
 """
+# Task-local exact-bit memo for `metal_ions_fixed_hhe` (eliminates redundant Float64 nonlinear solves and
+# 1st-order Dual{8} lifts across the 4-5 outer chunks of `lresp_hessian` and color passes of `assemble_band!`).
+mutable struct _MetalFixedMemo
+    f64_valid::Bool
+    Tf::Float64
+    spf::NTuple{6,Float64}
+    nekf::Float64
+    flags::Tuple{Bool,Bool,Bool,HSPar}
+    n_f::Vector{Float64}
+    z_f::Vector{Int}
+    m_f::Vector{Float64}
+    ok_f::Bool
+    rn_f::Float64
+    hi_f::HeavyIons{Float64}
+    d1_type::DataType
+    d1_inputs::Any
+    d1_m::Any
+    d1_hi::Any
+end
+_MetalFixedMemo() = _MetalFixedMemo(false, NaN, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), NaN,
+                                    (true, true, true, DEFAULT_HSPAR), Float64[], Int[],
+                                    Float64[], false, Inf, empty_heavy_ions(Float64),
+                                    Nothing, nothing, nothing, nothing)
+
+const _SLOT_METAL_MEMO = [_MetalFixedMemo() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_metal_memo()
+    s = titan_slot()
+    s > 0 && return @inbounds _SLOT_METAL_MEMO[s]
+    tls = task_local_storage()
+    m = get(tls, :titan_metal_fixed_memo, nothing)
+    if m === nothing
+        m = _MetalFixedMemo()
+        tls[:titan_metal_fixed_memo] = m
+    end
+    return m::_MetalFixedMemo
+end
+
+@inline _outer_const(x::Real) = isfinite(x)
+@inline _outer_const(x::ForwardDiff.Dual) =
+    _allfinite(ForwardDiff.value(x)) && !any(p -> _anynz(p) || !_allfinite(p), ForwardDiff.partials(x).values)
+
+@inline function _lift_zero_outer(::Type{ForwardDiff.Dual{Tag,V,C}}, x::V) where {Tag,V,C}
+    zp = ForwardDiff.Partials{C,V}(ntuple(_ -> zero(V), Val(C)))
+    return ForwardDiff.Dual{Tag,V,C}(x, zp)
+end
+
+@inline function _lift_hi_zero_outer(::Type{S}, hi::HeavyIons{V}) where {Tag,V,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    return HeavyIons{S}(hi.active,
+                        _lift_zero_outer(S, hi.n_I),
+                        _lift_zero_outer(S, hi.n_I_ion),
+                        _lift_zero_outer(S, hi.ne_I),
+                        _lift_zero_outer(S, hi.S53_I),
+                        _lift_zero_outer(S, hi.v_ub_I),
+                        _lift_zero_outer(S, hi.f_id_I),
+                        _lift_zero_outer(S, hi.e_ion_I))
+end
+
+@inline function _metals_outer_const(::Type{S}, mc::GasComp) where {S}
+    @inbounds for (_, _, n) in mc.metals
+        _outer_const(convert(S, n)) || return false
+    end
+    return true
+end
+
+@inline function _dual_isequal_vec(a::Vector{T}, b::Vector{T}) where {T}
+    length(a) == length(b) || return false
+    @inbounds for i in eachindex(a)
+        a[i] === b[i] || return false
+    end
+    return true
+end
+
 function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp::GasComp{TC};
                               pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                               par::HSPar = DEFAULT_HSPAR) where {TC}
@@ -1497,17 +1571,87 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
     spf = (Float64(pval(nH2)), Float64(pval(nH)), Float64(pval(nHp)), Float64(pval(nHe)),
            Float64(pval(nHep)), Float64(pval(nHepp)))
     nekf = Float64(pval(ne_k))
-    mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
-                               Tuple{MetalAtomData,Float64,Float64}[(md, mg, Float64(pval(n))) for (md, mg, n) in mcomp.metals])
-    m, ok, rn = _solve_metals_fixed(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par)
+    nm = length(mcomp.metals)
+    memo = _get_metal_memo()
+    fl = (pairs, coulomb, hs, par)
+    f64_hit = memo.f64_valid && memo.Tf === Tf && memo.spf === spf && memo.nekf === nekf &&
+              memo.flags == fl && length(memo.n_f) == nm
+    if f64_hit
+        @inbounds for i in 1:nm
+            md, _, n = mcomp.metals[i]
+            if memo.z_f[i] != md.Z || memo.n_f[i] !== Float64(pval(n))
+                f64_hit = false
+                break
+            end
+        end
+    end
+    if f64_hit
+        m  = memo.m_f
+        ok = memo.ok_f
+        rn = memo.rn_f
+    else
+        mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
+                                   Tuple{MetalAtomData,Float64,Float64}[(md, mg, Float64(pval(n))) for (md, mg, n) in mcomp.metals])
+        m, ok, rn = _solve_metals_fixed(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par)
+        if ok
+            hi_f = eval_metal_stages(mcomp_f, Tf, exp(m[5]), m[1], m[2], m[3], m[4])[1]
+            resize!(memo.n_f, nm); resize!(memo.z_f, nm)
+            @inbounds for i in 1:nm
+                md, _, n = mcomp.metals[i]
+                memo.z_f[i] = md.Z
+                memo.n_f[i] = Float64(pval(n))
+            end
+            memo.Tf = Tf; memo.spf = spf; memo.nekf = nekf; memo.flags = fl
+            memo.m_f = m; memo.ok_f = true; memo.rn_f = rn; memo.hi_f = hi_f; memo.f64_valid = true
+        end
+    end
     ok || throw(EOSConvergenceError(Float64(pval(ρ)), Tf, rn, "metal_ions_fixed_hhe"))
     if !(S <: ForwardDiff.Dual)
-        return eval_metal_stages(mcomp_f, Tf, exp(m[5]), m[1], m[2], m[3], m[4])[1]
+        return memo.hi_f
+    end
+
+    T_S  = convert(S, T)
+    sp_S = (convert(S, nH2), convert(S, nH), convert(S, nHp), convert(S, nHe), convert(S, nHep), convert(S, nHepp))
+    ne_S = convert(S, ne_k)
+
+    # Fast exact zero-outer-partial lift (skips 3-level nested Dual `_metal_resid_fixed` and `eval_metal_stages`
+    # on external outer chunks of `lresp_hessian` and neighbor-radius color passes of `assemble_band!`)
+    if _outer_const(T_S) && all(_outer_const, sp_S) && _outer_const(ne_S) && _metals_outer_const(S, mcomp)
+        V = ForwardDiff.valtype(S)
+        if V === Float64
+            return _lift_hi_zero_outer(S, memo.hi_f)
+        else
+            mc_S = _gc_convert(S, mcomp)
+            mc_V = _gc_value(V, mc_S)
+            hi_V = metal_ions_fixed_hhe(ForwardDiff.value(convert(S, ρ)), ForwardDiff.value(T_S),
+                                        map(ForwardDiff.value, sp_S)..., ForwardDiff.value(ne_S), mc_V;
+                                        pairs, coulomb, hs, par)
+            return _lift_hi_zero_outer(S, hi_V)
+        end
+    end
+
+    # Memoize 1st-order Dual{Tag,Float64,C} result across repeated nested-Dual outer chunks at the same base
+    V = ForwardDiff.valtype(S)
+    if V === Float64 && ForwardDiff.npartials(S) <= 8
+        mc_S = _gc_convert(S, mcomp)
+        n_S = S[n for (_, _, n) in mc_S.metals]
+        if memo.d1_type === S && memo.d1_inputs !== nothing
+            (cT, csp, cne, cn, cfl) = memo.d1_inputs::Tuple{S,NTuple{6,S},S,Vector{S},Tuple{Bool,Bool,Bool,HSPar}}
+            if cT === T_S && csp === sp_S && cne === ne_S && cfl == fl && _dual_isequal_vec(cn, n_S)
+                return memo.d1_hi::HeavyIons{S}
+            end
+        end
+        m_D = _metal_fields_lift(m, T_S, sp_S, ne_S, mc_S, (; pairs, coulomb, hs, par))
+        hi_D = eval_metal_stages(mc_S, T_S, exp(m_D[5]), m_D[1], m_D[2], m_D[3], m_D[4])[1]
+        memo.d1_type   = S
+        memo.d1_inputs = (T_S, sp_S, ne_S, n_S, fl)
+        memo.d1_m      = m_D
+        memo.d1_hi     = hi_D
+        return hi_D
     end
 
     # Exact IFT lift of the metal fields in (ρ, T, species, metal abundances), recursive in the Dual nesting depth
-    m_D = _metal_fields_lift(m, T, (nH2, nH, nHp, nHe, nHep, nHepp), ne_k, mcomp, (; pairs, coulomb, hs, par))
-    T_S = convert(S, T)
+    m_D = _metal_fields_lift(m, T_S, sp_S, ne_S, mcomp, (; pairs, coulomb, hs, par))
     return eval_metal_stages(mcomp, T_S, exp(m_D[5]), m_D[1], m_D[2], m_D[3], m_D[4])[1]
 end
 
@@ -1548,7 +1692,22 @@ function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcom
     sp_V = map(ForwardDiff.value, sp_S)
     ne_V = ForwardDiff.value(ne_S)
     mc_V = _gc_value(V, mc_S)
-    m_V  = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+    memo = _get_metal_memo()
+    m_V = if V <: ForwardDiff.Dual && memo.d1_type === V && memo.d1_inputs !== nothing
+        n_V = V[n for (_, _, n) in mc_V.metals]
+        fl = (kw.pairs, kw.coulomb, kw.hs, kw.par)
+        (cT, csp, cne, cn, cfl) = memo.d1_inputs::Tuple{V,NTuple{6,V},V,Vector{V},Tuple{Bool,Bool,Bool,HSPar}}
+        if cT === T_V && csp === sp_V && cne === ne_V && cfl == fl && _dual_isequal_vec(cn, n_V)
+            memo.d1_m::Vector{V}
+        else
+            mv = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+            hi_v = eval_metal_stages(mc_V, T_V, exp(mv[5]), mv[1], mv[2], mv[3], mv[4])[1]
+            memo.d1_type = V; memo.d1_inputs = (T_V, sp_V, ne_V, n_V, fl); memo.d1_m = mv; memo.d1_hi = hi_v
+            mv
+        end
+    else
+        _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+    end
     R_S  = _metal_resid_fixed(convert(Vector{S}, m_V), T_S, mc_S, sp_S, ne_S; kw...)
     C = ForwardDiff.npartials(S)
     act = Int[]
@@ -2300,6 +2459,121 @@ derived analytically from `f_total` at fixed species populations (by the Helmhol
 Theorem, exact for both non-LTE primordial states and equilibrium multi-stage metal states).
 Nested-ForwardDiff safe (uses non-`Real` `SDual{2}`).
 """
+@inline _lift_hi_maybe(::Type{S}, hi::HeavyIons{S}) where {S} = hi
+@inline _lift_hi_maybe(::Type{S}, hi::HeavyIons) where {S} =
+    !hi.active ? empty_heavy_ions(S) :
+    HeavyIons{S}(true, convert(S, hi.n_I), convert(S, hi.n_I_ion), convert(S, hi.ne_I),
+                 convert(S, hi.S53_I), convert(S, hi.v_ub_I), convert(S, hi.f_id_I), convert(S, hi.e_ion_I))
+
+@inline _hi_outer_const(::Type{S}, hi::HeavyIons) where {S} =
+    !hi.active || (_outer_const(convert(S, hi.n_I)) && _outer_const(convert(S, hi.n_I_ion)) &&
+                   _outer_const(convert(S, hi.ne_I)) && _outer_const(convert(S, hi.S53_I)) &&
+                   _outer_const(convert(S, hi.v_ub_I)) && _outer_const(convert(S, hi.f_id_I)) &&
+                   _outer_const(convert(S, hi.e_ion_I)))
+
+@inline _hi_value(::Type{V}, hi::HeavyIons) where {V} =
+    !hi.active ? empty_heavy_ions(V) :
+    HeavyIons{V}(true, ForwardDiff.value(hi.n_I), ForwardDiff.value(hi.n_I_ion),
+                 ForwardDiff.value(hi.ne_I), ForwardDiff.value(hi.S53_I),
+                 ForwardDiff.value(hi.v_ub_I), ForwardDiff.value(hi.f_id_I),
+                 ForwardDiff.value(hi.e_ion_I))
+
+mutable struct _EosBaseMemo
+    f64_in::Any
+    f64_out::Any
+    d1_type::DataType
+    d1_in::Any
+    d1_out::Any
+end
+_EosBaseMemo() = _EosBaseMemo(nothing, nothing, Nothing, nothing, nothing)
+
+const _SLOT_EOS_BASE_MEMO = [_EosBaseMemo() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_eos_base_memo()
+    s = titan_slot()
+    s > 0 && return @inbounds _SLOT_EOS_BASE_MEMO[s]
+    tls = task_local_storage()
+    m = get(tls, :titan_eos_base_memo, nothing)
+    if m === nothing
+        m = _EosBaseMemo()
+        tls[:titan_eos_base_memo] = m
+    end
+    return m::_EosBaseMemo
+end
+
+function _eos_nonlte_base_cached(ρ::V, T::V, nH2::V, nH::V, nHp::V, nHe::V, nHep::V, nHepp::V,
+                                 nHm::V, nH2p::V, nLi::V, nLip::V, nD::V, nDp::V, nHD::V, n_n::V,
+                                 hi::HeavyIons{V}, pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {V}
+    memo = _get_eos_base_memo()
+    key = (ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, nHm, nH2p, nLi, nLip, nD, nDp, nHD, n_n,
+           hi.active, hi.n_I, hi.n_I_ion, hi.ne_I, hi.S53_I, hi.v_ub_I, hi.f_id_I, hi.e_ion_I,
+           pairs, coulomb, hs, par)
+    if V === Float64
+        if memo.f64_in === key && memo.f64_out !== nothing
+            return memo.f64_out::Tuple{Float64,Float64,Bool,Float64,Float64,Float64,Float64,Float64,Bool,Float64,Float64}
+        end
+        out = _eos_nonlte_base_terms(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, nHm, nH2p, nLi, nLip, nD, nDp, nHD, n_n, hi, pairs, coulomb, hs, par)
+        memo.f64_in = key; memo.f64_out = out
+        return out
+    elseif !(ForwardDiff.valtype(V) <: ForwardDiff.Dual) && ForwardDiff.npartials(V) <= 8
+        if memo.d1_type === V && memo.d1_in === key && memo.d1_out !== nothing
+            return memo.d1_out::Tuple{V,V,Bool,V,V,V,V,V,Bool,V,V}
+        end
+        out = _eos_nonlte_base_terms(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, nHm, nH2p, nLi, nLip, nD, nDp, nHD, n_n, hi, pairs, coulomb, hs, par)
+        memo.d1_type = V; memo.d1_in = key; memo.d1_out = out
+        return out
+    end
+    return _eos_nonlte_base_terms(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, nHm, nH2p, nLi, nLip, nD, nDp, nHD, n_n, hi, pairs, coulomb, hs, par)
+end
+
+function _eos_nonlte_base_terms(ρ::V, T::V, nH2::V, nH::V, nHp::V, nHe::V, nHep::V, nHepp::V,
+                                nHm::V, nH2p::V, nLi::V, nLip::V, nD::V, nDp::V, nHD::V, n_n::V,
+                                hi::HeavyIons{V}, pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {V}
+    kT = K_BOLTZ * T
+    n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + n_n + hi.n_I
+    E_heavy = (1.5 * (n_heavy - nH2p) + 2.5 * nH2p) * kT +
+              nH2 * E0_H2 + nH * E0_H + nHp * E0_HP + nHm * E0_HM + nH2p * E0_H2P +
+              nHe * E0_HE + nHep * E0_HEP + nHepp * E0_HEPP +
+              nLi * E0_LI + nLip * E0_LIP + nD * E0_D + nDp * E0_DP + nHD * E0_HD +
+              hi.e_ion_I
+    n_extra1 = nH2p + nLip + nDp
+    ne = nHp + nHep + 2.0 * nHepp + n_extra1 - nHm + hi.ne_I
+    ne_pos = pval(ne) > 0.0 ? ne : zero(ne)
+    nc = ne_pos + nH + nH2 + nHe + nHep + nD + nHD + (hi.active ? hi.n_I : zero(ne))
+    p_ub = hi.active ? (kT * nc * hi.v_ub_I) : zero(n_heavy * kT)
+    if pval(nH2 + nHD) > 0.0
+        e2, u2 = _h2_ep(T, nc; par)
+        E_heavy += (nH2 + nHD) * e2
+        p_ub    += (nH2 + nHD) * u2 * kT
+    end
+    has_nD = pval(nD) > 0.0
+    nD_e1 = zero(V); nD_u1_kT = zero(V)
+    if has_nD
+        e1, u1 = _atom_ep(HI_DATA, T, nc, par.α_ub_H^3)
+        nD_e1    = nD * e1
+        nD_u1_kT = nD * u1 * kT
+    end
+    n_heavy_kT = n_heavy * kT
+    Pe, Ee = electron_pe(ne_pos, T; pairs)
+    n_neut_hs = nH2 + nH + nHe + nD + nHD
+    has_ex = (coulomb && pval(ne_pos) > 0.0) || (hs && pval(n_neut_hs) > 0.0)
+    dp_ex = zero(V); dE_ex = zero(V)
+    if has_ex
+        λ_s = _sdual_var(Val(2), one(V), 1)
+        t_s = _sdual_var(Val(2), T, 2)
+        fc = (coulomb && pval(ne_pos) > 0.0) ?
+            f_coulomb(λ_s * ne_pos, λ_s * nHp, λ_s * nHep, λ_s * nHepp,
+                      scale_heavy_ions(hi, λ_s), t_s; n_extra1 = λ_s * n_extra1) : zero(SDual{2,V})
+        fh = (hs && pval(n_neut_hs) > 0.0) ?
+            f_hs_bmcsl(λ_s * (nH2 + nHD), λ_s * (nH + nD), λ_s * nHe, λ_s * (nHp + nDp),
+                       λ_s * nHep, λ_s * nHepp, t_s; par) : zero(SDual{2,V})
+        f_s = fc + fh
+        dp_ex = f_s.d[1] - f_s.v
+        dE_ex = f_s.v - T * f_s.d[2]
+    end
+    return (E_heavy, p_ub, has_nD, nD_e1, nD_u1_kT, n_heavy_kT, Pe, Ee, has_ex, dp_ex, dE_ex)
+end
+
 function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                          nHm = zero(ρ), nH2p = zero(ρ), nLi = zero(ρ), nLip = zero(ρ),
                          nD = zero(ρ), nDp = zero(ρ), nHD = zero(ρ), n_n = zero(ρ),
@@ -2307,6 +2581,43 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                          par::HSPar = DEFAULT_HSPAR,
                          cr_E_exc = nothing, cr_P_ub = nothing)
+    if cr_E_exc !== nothing && cr_P_ub !== nothing
+        S_out = promote_type(typeof(ρ), typeof(T), typeof(nH2), typeof(nH), typeof(nHp), typeof(nHe),
+                             typeof(nHep), typeof(nHepp), typeof(nHm), typeof(nH2p), typeof(nLi), typeof(nLip),
+                             typeof(nD), typeof(nDp), typeof(nHD), typeof(n_n), typeof(hi.n_I),
+                             typeof(cr_E_exc), typeof(cr_P_ub), Float64)
+        if S_out <: ForwardDiff.Dual && _allfinite(cr_E_exc) && _allfinite(cr_P_ub)
+            ρS = convert(S_out, ρ); TS = convert(S_out, T)
+            sp8 = (convert(S_out, nH2), convert(S_out, nH), convert(S_out, nHp), convert(S_out, nHe),
+                   convert(S_out, nHep), convert(S_out, nHepp))
+            ex8 = (convert(S_out, nHm), convert(S_out, nH2p), convert(S_out, nLi), convert(S_out, nLip),
+                   convert(S_out, nD), convert(S_out, nDp), convert(S_out, nHD), convert(S_out, n_n))
+            if _outer_const(ρS) && _outer_const(TS) && all(_outer_const, sp8) && all(_outer_const, ex8) && _hi_outer_const(S_out, hi)
+                V = ForwardDiff.valtype(S_out)
+                ρV = ForwardDiff.value(ρS); TV = ForwardDiff.value(TS)
+                hiV = _hi_value(V, _lift_hi_maybe(S_out, hi))
+                bt = _eos_nonlte_base_cached(ρV, TV,
+                                             map(ForwardDiff.value, sp8)...,
+                                             map(ForwardDiff.value, ex8)...,
+                                             hiV, pairs, coulomb, hs, par)
+                E_h, p_u, has_nD, nD_e1, nD_u1_kT, nh_kT, Pe_v, Ee_v, has_ex, dp_ex, dE_ex = bt
+                E_heavy = _lift_zero_outer(S_out, E_h) + convert(S_out, cr_E_exc)
+                p_ub    = _lift_zero_outer(S_out, p_u) + convert(S_out, cr_P_ub)
+                if has_nD
+                    E_heavy += _lift_zero_outer(S_out, nD_e1)
+                    p_ub    += _lift_zero_outer(S_out, nD_u1_kT)
+                end
+                p = _lift_zero_outer(S_out, nh_kT) + p_ub
+                E = E_heavy
+                p += _lift_zero_outer(S_out, Pe_v); E += _lift_zero_outer(S_out, Ee_v)
+                if has_ex
+                    p += _lift_zero_outer(S_out, dp_ex)
+                    E += _lift_zero_outer(S_out, dE_ex)
+                end
+                return E / _lift_zero_outer(S_out, ρV), p
+            end
+        end
+    end
     kT = K_BOLTZ * T
     n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + n_n + hi.n_I
     E_heavy = (1.5 * (n_heavy - nH2p) + 2.5 * nH2p) * kT +

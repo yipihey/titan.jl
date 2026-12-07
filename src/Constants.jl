@@ -68,11 +68,68 @@ const DEFAULT_MG6_EDGES_EV = (
     CHI_HE2_EV,                    # He II ionization edge
 )
 
+const TITAN_MAX_SLOTS = 128
+
+"""Return the current worker's persistent 1-based cache slot (`1..TITAN_MAX_SLOTS`), or `0` if unassigned in external multi-threaded tasks."""
+@inline function titan_slot()::Int
+    Threads.nthreads() == 1 && return 1
+    s = get(task_local_storage(), :titan_slot, 0)::Int
+    return (1 <= s <= TITAN_MAX_SLOTS) ? s : 0
+end
+
+"""
+    titan_pfor(f, n)
+
+Execute `f(i)` for `i in 1:n` across `Threads.nthreads()` workers with persistent per-worker cache
+slots `1..nw` (zero Task allocation when `nthreads() == 1`, dynamic atomic work stealing when `nthreads() > 1`,
+and transparent exception unwrapping so typed solver errors like `EOSConvergenceError` propagate cleanly).
+"""
+@inline function titan_pfor(f::F, n::Int) where {F}
+    n <= 0 && return nothing
+    nt = Threads.nthreads()
+    if nt == 1 || n == 1
+        @inbounds for i in 1:n
+            f(i)
+        end
+        return nothing
+    end
+    nw = min(nt, n, TITAN_MAX_SLOTS)
+    next_i = Threads.Atomic{Int}(1)
+    try
+        @sync for w in 1:nw
+            Threads.@spawn begin
+                task_local_storage(:titan_slot, $w)
+                try
+                    while true
+                        i = Threads.atomic_add!(next_i, 1)
+                        i > n && break
+                        f(i)
+                    end
+                catch
+                    Threads.atomic_xchg!(next_i, n + 1)
+                    rethrow()
+                end
+            end
+        end
+    catch err
+        if err isa CompositeException && !isempty(err.exceptions)
+            ex = first(err.exceptions)
+            ex isa TaskFailedException && throw(ex.task.result)
+            throw(ex)
+        elseif err isa TaskFailedException
+            throw(err.task.result)
+        end
+        rethrow()
+    end
+    return nothing
+end
+
 export C_LIGHT, H_PLANCK, H_BAR, K_BOLTZ, G_NEWTON, E_CHARGE, SIGMA_SB, A_RAD,
        EV_ERG, MEV_ERG, SIGMA_T, A_BOHR,
        M_E, M_P, M_N, M_AMU, N_AVOG, M_H, M_D, M_HE, M_H2,
        CHI_HM_EV, CHI_H_EV, CHI_H2_EV, CHI_HE1_EV, CHI_HE2_EV, D0_H2_EV, D0_H2P_EV, D0_HD_EV,
        CHI_HM_ERG, CHI_H_ERG, CHI_H2_ERG, CHI_HE1_ERG, CHI_HE2_ERG, D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG,
-       M_SUN, R_SUN, L_SUN, YR_S, PC_CM, AU_CM, DEFAULT_MG6_EDGES_EV
+       M_SUN, R_SUN, L_SUN, YR_S, PC_CM, AU_CM, DEFAULT_MG6_EDGES_EV,
+       TITAN_MAX_SLOTS, titan_slot, titan_pfor
 
 end # module Constants
