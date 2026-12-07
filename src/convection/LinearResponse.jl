@@ -347,13 +347,15 @@ mutable struct LRespEntry
     J::Matrix{Float64}
     aux::Any
     H::Union{Nothing,Array{Float64,3}}   # ∂J/∂z at the base point (nested AD), built on the second Dual lift of a base
+    Hp::Union{Nothing,Array{Float64,3}}  # columns of H computed so far (`Hmask`); `H === Hp` once the column pool is complete
+    Hmask::Vector{Bool}                  # which columns l of `Hp` hold ∂J/∂z_l
     nlift::Int                           # Dual lifts served from this base so far
     valid::Bool
     nkey::Vector{Float64}                # bit-equality key of the zone's n-state EOS inputs (residuals at θ ≠ 1), with `nowner`
     nowner::Any
     npe::Vector{Float64}                 # n-state EOS value (p, e) of exactly those inputs
 end
-LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, 0, false,
+LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, nothing, Bool[], 0, false,
                           Float64[], nothing, Float64[])
 
 struct LRespCache
@@ -395,10 +397,53 @@ function lresp_base!(entry::Union{Nothing,LRespEntry}, f_local::F, v::Vector{Flo
     aux  = lresp_aux(f_local)
     if entry !== nothing
         entry.v = copy(v); entry.ex = copy(ex); entry.owner = owner
-        entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; entry.nlift = 0; entry.valid = true
+        entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; entry.Hp = nothing; entry.Hmask = Bool[]; entry.nlift = 0; entry.valid = true
     end
     return y, J, aux
 end
+
+# Columns ∂J/∂z_l of the response Hessian of an entry are computed in groups of `_LR_HESS_CHUNK` unit directions and stored in
+# `entry.Hp` (mask `entry.Hmask`); a column is never computed twice, so the outer chunks spent per zone are exactly
+# `cld(#columns, _LR_HESS_CHUNK)` however the lifts of an assembly interleave.
+function _hess_store!(entry::LRespEntry, cols::Vector{Int}, dJc::Array{Float64,3}, m_resp::Int, n_in::Int)
+    if entry.Hp === nothing
+        entry.Hp = zeros(Float64, m_resp, m_resp, n_in)
+        entry.Hmask = fill(false, n_in)
+    end
+    @inbounds for (k, l) in enumerate(cols)
+        entry.Hp[:, :, l] .= view(dJc, :, :, k)
+        entry.Hmask[l] = true
+    end
+    return nothing
+end
+_missing_cols(entry::LRespEntry, pool::Vector{Int}) =
+    isempty(entry.Hmask) ? copy(pool) : [l for l in pool if !entry.Hmask[l]]
+function _compute_cols!(entry::LRespEntry, f_local, v::Vector{Float64}, m_resp::Int, cols::Vector{Int})
+    cols = [l for l in cols if isempty(entry.Hmask) || !entry.Hmask[l]]
+    isempty(cols) && return nothing
+    n_in = length(v)
+    Dir = zeros(Float64, n_in, length(cols))
+    @inbounds for (k, l) in enumerate(cols)
+        Dir[l, k] = 1.0
+    end
+    _hess_store!(entry, cols, lresp_dJ(f_local, v, m_resp, Dir), m_resp, n_in)
+    return nothing
+end
+# `dJ` along the directions `Dir` plus (in the otherwise idle padding lanes of the same outer chunks) the unit-direction columns
+# `cols`, which are stored in the entry; returns the part belonging to `Dir`.
+function _lresp_dJ_with_cols!(entry::LRespEntry, f_local, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}, cols::Vector{Int})
+    isempty(cols) && return lresp_dJ(f_local, v, m_resp, Dir)
+    n_in = length(v); K = size(Dir, 2)
+    Dx = zeros(Float64, n_in, K + length(cols))
+    Dx[:, 1:K] .= Dir
+    @inbounds for (k, l) in enumerate(cols)
+        Dx[l, K + k] = 1.0
+    end
+    dJx = lresp_dJ(f_local, v, m_resp, Dx)
+    _hess_store!(entry, cols, dJx[:, :, (K + 1):end], m_resp, n_in)
+    return dJx[:, :, 1:K]
+end
+
 
 """
     lresp_eval_lifted(f_local, ins::AbstractVector{D}, ns::Int) -> NamedTuple
@@ -413,6 +458,7 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
                            ex::Vector{Float64} = Float64[], owner = nothing) where {F,D<:Real}
     n_in   = length(ins)
+    pool   = collect(1:n_in)       # Hessian columns built with the full Hessian
     m_resp = 2 + ns
     v      = Vector{Float64}(undef, n_in)
     @inbounds for l in 1:n_in
@@ -453,16 +499,31 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     act = [c for c in 1:C if any(l -> Ps[l][c] != 0.0, 1:n_in)]
     if !isempty(act)
         if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
+            # directional pass.  With an entry, the outer chunk is padded to a multiple of `_LR_HESS_CHUNK` lanes anyway; the
+            # padding lanes carry Hessian columns (unit directions) that the later full Hessian needs: no chunk is wasted.
             Dir = Matrix{Float64}(undef, n_in, length(act))
             @inbounds for (k, c) in enumerate(act), l in 1:n_in
                 Dir[l, k] = Ps[l][c]
             end
-            dJa = lresp_dJ(f_local, v, m_resp, Dir)
+            dJa = if entry === nothing
+                lresp_dJ(f_local, v, m_resp, Dir)
+            else
+                nfill = _LR_HESS_CHUNK * cld(length(act), _LR_HESS_CHUNK) - length(act)
+                mc = _missing_cols(entry, pool)
+                _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, mc[1:min(nfill, length(mc))])
+            end
             @inbounds for (k, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
                 dJ[i, j, c] = dJa[i, j, k]
             end
         else
-            H = entry.H === nothing ? (entry.H = lresp_hessian(f_local, v, m_resp)) : entry.H
+            need = [l for l in 1:n_in if any(c -> Ps[l][c] != 0.0, act)]
+            if entry.H === nothing
+                _compute_cols!(entry, f_local, v, m_resp, union(_missing_cols(entry, pool), need))
+                entry.H = entry.Hp
+            else
+                _compute_cols!(entry, f_local, v, m_resp, need)   # columns outside the pool that this lift happens to need
+            end
+            H = entry.H
             @inbounds for c in act, l in 1:n_in
                 pl = Ps[l][c]
                 pl == 0.0 && continue
