@@ -191,6 +191,8 @@ const _OPAC_CACHE = Dict{Tuple{Int,Vector{Float64}},GroupOpacityTable}()
 const _DEFAULT_MG6_OPAC_VEC = collect(DEFAULT_MG6_EDGES_EV)
 const _DEFAULT_OPAC_MG6  = build_opacity_table(6, _DEFAULT_MG6_OPAC_VEC)
 const _DEFAULT_OPAC_GREY = build_opacity_table(1, Float64[])
+@inline default_opac_mg6()  = _DEFAULT_OPAC_MG6
+@inline default_opac_grey() = _DEFAULT_OPAC_GREY
 
 function get_opacity_table(ng::Int, edges_ev::Vector{Float64})
     if ng == 6 && edges_ev == _DEFAULT_MG6_OPAC_VEC
@@ -207,9 +209,6 @@ function get_opacity_table(ng::Int, edges_ev::Vector{Float64})
         return t
     end
 end
-
-@inline default_opac_mg6()  = _DEFAULT_OPAC_MG6
-@inline default_opac_grey() = _DEFAULT_OPAC_GREY
 
 @inline _smoothstep(x) = (x = clamp(x, zero(x), one(x)); x * x * (3.0 - 2.0 * x))
 

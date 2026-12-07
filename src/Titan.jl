@@ -100,6 +100,18 @@ export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
         convection   = ConvectionConfig(enabled = false),
         solver       = SolverConfig(integrator = :be, max_steps = 1, dt_init = 1e-3),
     )
+    cfg_abn = TitanConfig(
+        mesh         = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true, outer_bc = :constant_p),
+        microphysics = MicrophysicsConfig(include_nucnet = false, include_neutrinos = false),
+        convection   = ConvectionConfig(enabled = false),
+        solver       = SolverConfig(integrator = :trbdf2, max_steps = 1, dt_init = 1.0e3,
+                                    newton_tol = 1.0e-10, newton_max_iter = 2, gmres_max_iter = 4),
+    )
+    cfg_full = TitanConfig(
+        mesh         = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true, outer_bc = :constant_p),
+        solver       = SolverConfig(integrator = :trbdf2, max_steps = 1, dt_init = 1.0e3,
+                                    newton_tol = 1.0e-10, newton_max_iter = 2, gmres_max_iter = 4),
+    )
     @compile_workload begin
         validate_config(cfg1)
         st = SimState(6, cfg1)
@@ -112,6 +124,55 @@ export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
         L = EqLayout(cfg1)
         nk = NKWorkspace(L.neqn, st.nz + 1; max_gmres = 10)
         advance_step!(st, nk, cfg1, bc, L)
+
+        halo_pre = ExternalHalo([1.0e17, 1.0e18], [1.0e-20, 1.0e-22])
+        b_cmb = zeros(Float64, 6)
+        for cfg_p in (cfg_abn, cfg_full)
+            validate_config(cfg_p)
+            stp = SimState(4, cfg_p)
+            stp.r .= [0.0, 1.0e16, 2.0e16, 3.0e16, 4.0e16]
+            stp.rho .= [2.0e-15, 1.0e-15, 8.0e-16, 6.4e-16]
+            stp.T .= [600.0, 300.0, 295.0, 290.0]
+            stp.m[1] = 0.0
+            for k in 1:4
+                stp.m[k + 1] = stp.m[k] + (4.0 * π / 3.0) * (stp.r[k + 1]^3 - stp.r[k]^3) * stp.rho[k]
+            end
+            MultigroupRad.planck_group_fracs!(b_cmb, cfg_p.radiation.t_cmb, 6, cfg_p.radiation.edges_ev)
+            for k in 1:4
+                for g in 1:6
+                    stp.E[g, k] = max(Constants.A_RAD * cfg_p.radiation.t_cmb^4 * b_cmb[g], 1.0e-35)
+                end
+                stp.x_chem[1, k] = 1.0e-4
+                stp.x_chem[2, k] = 1.0e-3
+                stp.x_chem[3, k] = 1.0e-10
+                stp.x_chem[4, k] = 1.0e-14
+                stp.x_chem[5, k] = 1.0e-4
+                stp.x_chem[6, k] = 1.0e-5
+            end
+            Yn4 = stp.nnuc > 0 ? view(stp.Y_nuc, :, 4) : nothing
+            p_out = eval_eos(stp.rho[4], stp.T[4], cfg_p; x_chem = view(stp.x_chem, :, 4), Y_nuc = Yn4)[1]
+            bcp = BoundarySpec(inner_kind = :wall, outer_kind = :constant_p, p_outer = p_out,
+                               rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = cfg_p.radiation.t_cmb,
+                               ext_halo = halo_pre)
+            Lp = EqLayout(cfg_p)
+            nkp = NKWorkspace(Lp.neqn, stp.nz + 1; max_gmres = 4)
+            advance_step!(stp, nkp, cfg_p, bcp, Lp)
+        end
+
+        # Release transient slot scratch & runtime file table caches so they are not serialized into pkgimage
+        foreach(empty!, Residuals._SLOT_RESID_WS)
+        foreach(empty!, ModelAtom._SLOT_ATOM_WS)
+        foreach(empty!, BezierVEF._SLOT_BEZIER_WS)
+        for tc in ModelAtom._SLOT_TCACHE
+            empty!(tc.d64); empty!(tc.d1); empty!(tc.dx)
+        end
+        for i in 1:Constants.TITAN_MAX_SLOTS
+            FreeEnergyEOS._SLOT_METAL_MEMO[i] = FreeEnergyEOS._MetalFixedMemo()
+            FreeEnergyEOS._SLOT_EOS_BASE_MEMO[i] = FreeEnergyEOS._EosBaseMemo()
+            PrimordialNet._SLOT_EQK_MEMO[i] = PrimordialNet._EqkMemo()
+        end
+        empty!(HighTOpacity._TAB_CACHE)
+        HighTOpacity._DEFAULT_STELLAR_TAB[] = nothing
     end
 end
 

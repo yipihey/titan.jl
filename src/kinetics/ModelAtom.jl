@@ -34,7 +34,7 @@ using ForwardDiff
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, E_CHARGE, M_E, M_H, M_P, M_HE, A_BOHR, A_RAD,
                    CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..DualIFT: _ift_factor, _ift_solve, _DualLU, _anynz, _hasder, IFT2Workspace, ift_solve_2nd!
+using ..DualIFT: _anynz, _hasder, _ift_factor, _ift_solve, IFTWorkspace, ift_solve!
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
@@ -1231,12 +1231,23 @@ end
 @inline _nan_of(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C} =
     ForwardDiff.Dual{Tag}(_nan_of(V), ForwardDiff.Partials{C,V}(ntuple(_ -> _nan_of(V), Val(C))))
 
-function _solve_mmat_ift(A::Matrix{Float64}, B::Matrix{Float64})
-    all(isfinite, A) || return fill(NaN, size(B))
-    F = lu!(copy(A); check = false)
-    issuccess(F) || return fill(NaN, size(B))
-    return F \ B
+@inline function _solve_mmat_ift_f64!(U::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
+    if !all(isfinite, A)
+        fill!(U, NaN)
+        return U
+    end
+    F = lu!(A; check = false)
+    if !issuccess(F)
+        fill!(U, NaN)
+        return U
+    end
+    copyto!(U, B)
+    ldiv!(F, U)
+    return U
 end
+
+_solve_mmat_ift(A::Matrix{Float64}, B::Matrix{Float64}) =
+    _solve_mmat_ift_f64!(Matrix{Float64}(undef, size(B)...), copy(A), B)
 
 function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
@@ -1311,11 +1322,11 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
     return U
 end
 
-function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,V,C}},
-                         B::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C}
-    F = _ift_factor(A)
-    F === nothing && return fill(_nan_of(ForwardDiff.Dual{Tag,V,C}), size(B))
-    return _ift_solve(F, B)
+function _solve_mmat_ift(A::Matrix{S}, B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    ws = IFTWorkspace(S, size(A, 1), size(B, 2))
+    res = ift_solve!(ws, A, B)
+    res === nothing && return fill(_nan_of(S), size(B))
+    return copy(res)
 end
 
 @inline function _exp_neg_safe(x)
@@ -1381,52 +1392,35 @@ mutable struct _AtomWS{S}
     sx::Dict{DataType,Any}          # scratch of deeper jet types (nested Duals)
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
-    ift2::Any                       # 2nd-order nested IFT2Workspace (allocated once per nested Dual type)
+    ift_ws::Any                     # arbitrary-depth nested IFTWorkspace (allocated once per nested Dual type)
     function _AtomWS{S}(N::Int, ng::Int) where {S}
         m = N - 1
         C = S <: ForwardDiff.Dual ? ForwardDiff.npartials(S) : 1
-        ift2_ws = (S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
-                   ForwardDiff.valtype(ForwardDiff.valtype(S)) === Float64) ?
-                  IFT2Workspace(S, m, 2) : nothing
+        nested_ws = (S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual) ?
+                    IFTWorkspace(S, m, 2) : nothing
         new{S}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
                Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
                Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
                Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
                _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
                S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
-               Matrix{Float64}(undef, m, 2 * C), ift2_ws)
+               Matrix{Float64}(undef, m, 2 * C), nested_ws)
     end
 end
 
-@inline function _solve_mmat_ift_ws(ws::_AtomWS{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
-    U = ws.U_out
-    if !all(isfinite, A)
-        fill!(U, NaN)
-        return U
-    end
-    F = lu!(A; check = false)
-    if !issuccess(F)
-        fill!(U, NaN)
-        return U
-    end
-    copyto!(U, B)
-    ldiv!(F, U)
-    return U
-end
+@inline _solve_mmat_ift_ws(ws::_AtomWS{Float64}, A::Matrix{Float64}, B::Matrix{Float64}) =
+    _solve_mmat_ift_f64!(ws.U_out, A, B)
 
 @inline function _solve_mmat_ift_ws(ws::_AtomWS{S}, A::Matrix{S},
-                                    B::Matrix{S}) where {Tag1,Tag2,C2,V<:ForwardDiff.Dual{Tag2,Float64,C2},C1,S<:ForwardDiff.Dual{Tag1,V,C1}}
-    iw = ws.ift2::IFT2Workspace{S,V}
-    res = ift_solve_2nd!(iw, A, B)
+                                    B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    res = ift_solve!(ws.ift_ws, A, B)
     if res === nothing
         fill!(ws.U_out, _nan_of(S))
         return ws.U_out
     end
-    return res
+    return res::Matrix{S}
 end
 
-@inline _solve_mmat_ift_ws(ws::_AtomWS, A::Matrix{ForwardDiff.Dual{Tag,V,C}},
-                           B::Matrix{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C} = _solve_mmat_ift(A, B)
 @inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C}}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
     _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)

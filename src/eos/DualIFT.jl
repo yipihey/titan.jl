@@ -138,46 +138,75 @@ function _ift_solve(F::_DualLU{Tag,V,C}, X::Matrix{ForwardDiff.Dual{Tag,V,C}}) w
     return out
 end
 
-# ---- Preallocated workspace for zero-allocation 2nd-order nested Dual IFT solves ----
-struct IFT2Workspace{S,V}
-    A00::Matrix{Float64}
-    dA0::Vector{Matrix{Float64}}
-    nz0::Vector{Bool}
-    X00::Matrix{Float64}
-    U00::Matrix{Float64}
-    Rbuf0::Matrix{Float64}
-    Rc0::Vector{Matrix{Float64}}
+# ---- Unified recursive preallocated workspace for arbitrary-depth nested Dual IFT solves ----
+struct _IFTBaseWS
+    A0::Matrix{Float64}
+end
+_IFTBaseWS(m::Int, ::Int) = _IFTBaseWS(Matrix{Float64}(undef, m, m))
+
+struct IFTWorkspace{S,V,SUB}
     Av::Matrix{V}
-    dA1::Vector{Matrix{V}}
-    nz1::Vector{Bool}
+    dA::Vector{Matrix{V}}
+    nz::Vector{Bool}
     Xv::Matrix{V}
-    U1::Matrix{V}
-    Rbuf1::Matrix{V}
-    Rc1::Vector{Matrix{V}}
+    U::Matrix{V}
+    Rbuf::Matrix{V}
+    Rc::Vector{Matrix{V}}
     out::Matrix{S}
+    sub::SUB
 end
 
-function IFT2Workspace(::Type{S}, m::Int, k::Int) where {Tag1,Tag2,C2,V<:ForwardDiff.Dual{Tag2,Float64,C2},C1,S<:ForwardDiff.Dual{Tag1,V,C1}}
-    return IFT2Workspace{S,V}(
-        Matrix{Float64}(undef, m, m),
-        [Matrix{Float64}(undef, m, m) for _ in 1:C2],
-        fill(false, C2),
-        Matrix{Float64}(undef, m, k),
-        Matrix{Float64}(undef, m, k),
-        Matrix{Float64}(undef, m, k),
-        [Matrix{Float64}(undef, m, k) for _ in 1:C2],
+function IFTWorkspace(::Type{S}, m::Int, k::Int) where {Tag,V,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    sub = V === Float64 ? _IFTBaseWS(m, k) : IFTWorkspace(V, m, k)
+    return IFTWorkspace{S,V,typeof(sub)}(
         Matrix{V}(undef, m, m),
-        [Matrix{V}(undef, m, m) for _ in 1:C1],
-        fill(false, C1),
+        [Matrix{V}(undef, m, m) for _ in 1:C],
+        fill(false, C),
         Matrix{V}(undef, m, k),
         Matrix{V}(undef, m, k),
         Matrix{V}(undef, m, k),
-        [Matrix{V}(undef, m, k) for _ in 1:C1],
+        [Matrix{V}(undef, m, k) for _ in 1:C],
         Matrix{S}(undef, m, k),
+        sub,
     )
 end
 
-@inline function _solve_f64_into!(dest::Matrix{Float64}, F::LU{Float64}, X::Matrix{Float64})
+@inline function _ift_ws_factor!(ws::_IFTBaseWS, A::Matrix{Float64})
+    copyto!(ws.A0, A)
+    all(isfinite, ws.A0) || return nothing
+    F0 = lu!(ws.A0; check = false)
+    return issuccess(F0) ? F0 : nothing
+end
+
+function _ift_ws_factor!(ws::IFTWorkspace{S,V}, A::Matrix{S}) where {Tag,V,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    m = size(A, 1)
+    Av = ws.Av
+    @inbounds for j in 1:m, i in 1:m
+        Av[i, j] = ForwardDiff.value(A[i, j])
+    end
+    F0 = _ift_ws_factor!(ws.sub, Av)
+    F0 === nothing && return nothing
+    @inbounds for c in 1:C
+        flag = false
+        for j in 1:m, i in 1:m
+            pc = ForwardDiff.partials(A[i, j])[c]
+            if _anynz(pc) || !_allfinite(pc)
+                flag = true
+                break
+            end
+        end
+        ws.nz[c] = flag
+        if flag
+            Mc = ws.dA[c]
+            for j in 1:m, i in 1:m
+                Mc[i, j] = ForwardDiff.partials(A[i, j])[c]
+            end
+        end
+    end
+    return F0
+end
+
+@inline function _ift_ws_solve!(dest::Matrix{Float64}, ::_IFTBaseWS, F0::LU{Float64}, X::Matrix{Float64})
     m, k = size(X)
     all_zero = true
     @inbounds for j in 1:k, i in 1:m
@@ -192,160 +221,66 @@ end
         return dest
     end
     copyto!(dest, X)
-    ldiv!(F, dest)
+    ldiv!(F0, dest)
     return dest
 end
 
-function _solve_lvl1_into!(dest::Matrix{V}, ws::IFT2Workspace{S,V}, F0::LU{Float64},
-                           X::Matrix{V}) where {Tag2,C2,V<:ForwardDiff.Dual{Tag2,Float64,C2},S}
+function _ift_ws_solve!(dest::Matrix{S}, ws::IFTWorkspace{S,V}, F0::LU{Float64},
+                        X::Matrix{S}) where {Tag,V,C,S<:ForwardDiff.Dual{Tag,V,C}}
     m, k = size(X)
-    X00 = ws.X00; U00 = ws.U00; Rbuf0 = ws.Rbuf0; Rc0 = ws.Rc0
-    @inbounds for q in 1:k, i in 1:m
-        X00[i, q] = ForwardDiff.value(X[i, q])
-    end
-    _solve_f64_into!(U00, F0, X00)
-    u0_fin = all(isfinite, U00)
-    @inbounds for c2 in 1:C2
-        if !ws.nz0[c2] && u0_fin
-            has_x = false
-            for q in 1:k, i in 1:m
-                px = ForwardDiff.partials(X[i, q])[c2]
-                if px != 0.0 || !isfinite(px)
-                    has_x = true
-                    break
-                end
-            end
-            if !has_x
-                fill!(Rc0[c2], 0.0)
-                continue
-            end
-            for q in 1:k, i in 1:m
-                Rbuf0[i, q] = ForwardDiff.partials(X[i, q])[c2]
-            end
-            _solve_f64_into!(Rc0[c2], F0, Rbuf0)
-            continue
-        end
-        if ws.nz0[c2]
-            dAc = ws.dA0[c2]
-            for q in 1:k, i in 1:m
-                sacc = ForwardDiff.partials(X[i, q])[c2]
-                for j in 1:m
-                    sacc = sacc - dAc[i, j] * U00[j, q]
-                end
-                Rbuf0[i, q] = sacc
-            end
-        else
-            for q in 1:k, i in 1:m
-                Rbuf0[i, q] = ForwardDiff.partials(X[i, q])[c2]
-            end
-        end
-        _solve_f64_into!(Rc0[c2], F0, Rbuf0)
-    end
-    @inbounds for q in 1:k, i in 1:m
-        dest[i, q] = ForwardDiff.Dual{Tag2}(U00[i, q], ForwardDiff.Partials{C2,Float64}(ntuple(c2 -> Rc0[c2][i, q], Val(C2))))
-    end
-    return dest
-end
-
-function ift_solve_2nd!(ws::IFT2Workspace{S,V}, A::Matrix{S},
-                        X::Matrix{S}) where {Tag1,Tag2,C2,V<:ForwardDiff.Dual{Tag2,Float64,C2},C1,S<:ForwardDiff.Dual{Tag1,V,C1}}
-    m, k = size(X)
-    Av = ws.Av; A00 = ws.A00
-    @inbounds for j in 1:m, i in 1:m
-        v = ForwardDiff.value(A[i, j])
-        Av[i, j] = v
-        A00[i, j] = ForwardDiff.value(v)
-    end
-    all(isfinite, A00) || return nothing
-    F0 = lu!(A00; check = false)
-    issuccess(F0) || return nothing
-
-    @inbounds for c2 in 1:C2
-        flag = false
-        for j in 1:m, i in 1:m
-            pc = ForwardDiff.partials(Av[i, j])[c2]
-            if pc != 0.0 || !isfinite(pc)
-                flag = true
-                break
-            end
-        end
-        ws.nz0[c2] = flag
-        if flag
-            M0 = ws.dA0[c2]
-            for j in 1:m, i in 1:m
-                M0[i, j] = ForwardDiff.partials(Av[i, j])[c2]
-            end
-        end
-    end
-
-    @inbounds for c1 in 1:C1
-        flag = false
-        for j in 1:m, i in 1:m
-            pc = ForwardDiff.partials(A[i, j])[c1]
-            if _anynz(pc) || !_allfinite(pc)
-                flag = true
-                break
-            end
-        end
-        ws.nz1[c1] = flag
-        if flag
-            M1 = ws.dA1[c1]
-            for j in 1:m, i in 1:m
-                M1[i, j] = ForwardDiff.partials(A[i, j])[c1]
-            end
-        end
-    end
-
-    Xv = ws.Xv; U1 = ws.U1; Rbuf1 = ws.Rbuf1; Rc1 = ws.Rc1
+    Xv = ws.Xv; U = ws.U; Rbuf = ws.Rbuf; Rc = ws.Rc
     @inbounds for q in 1:k, i in 1:m
         Xv[i, q] = ForwardDiff.value(X[i, q])
     end
-    _solve_lvl1_into!(U1, ws, F0, Xv)
-    u1_fin = all(_allfinite, U1)
+    _ift_ws_solve!(U, ws.sub, F0, Xv)
+    u_fin = all(_allfinite, U)
     zV = zero(V)
-
-    @inbounds for c1 in 1:C1
-        if !ws.nz1[c1] && u1_fin
+    @inbounds for c in 1:C
+        if !ws.nz[c] && u_fin
             has_x = false
             for q in 1:k, i in 1:m
-                px = ForwardDiff.partials(X[i, q])[c1]
+                px = ForwardDiff.partials(X[i, q])[c]
                 if _anynz(px) || !_allfinite(px)
                     has_x = true
                     break
                 end
             end
             if !has_x
-                fill!(Rc1[c1], zV)
+                fill!(Rc[c], zV)
                 continue
             end
             for q in 1:k, i in 1:m
-                Rbuf1[i, q] = ForwardDiff.partials(X[i, q])[c1]
+                Rbuf[i, q] = ForwardDiff.partials(X[i, q])[c]
             end
-            _solve_lvl1_into!(Rc1[c1], ws, F0, Rbuf1)
+            _ift_ws_solve!(Rc[c], ws.sub, F0, Rbuf)
             continue
         end
-        if ws.nz1[c1]
-            dAc = ws.dA1[c1]
+        if ws.nz[c]
+            dAc = ws.dA[c]
             for q in 1:k, i in 1:m
-                sacc = ForwardDiff.partials(X[i, q])[c1]
+                sacc = ForwardDiff.partials(X[i, q])[c]
                 for j in 1:m
-                    sacc = sacc - dAc[i, j] * U1[j, q]
+                    sacc = sacc - dAc[i, j] * U[j, q]
                 end
-                Rbuf1[i, q] = sacc
+                Rbuf[i, q] = sacc
             end
         else
             for q in 1:k, i in 1:m
-                Rbuf1[i, q] = ForwardDiff.partials(X[i, q])[c1]
+                Rbuf[i, q] = ForwardDiff.partials(X[i, q])[c]
             end
         end
-        _solve_lvl1_into!(Rc1[c1], ws, F0, Rbuf1)
+        _ift_ws_solve!(Rc[c], ws.sub, F0, Rbuf)
     end
-
-    out = ws.out
     @inbounds for q in 1:k, i in 1:m
-        out[i, q] = ForwardDiff.Dual{Tag1}(U1[i, q], ForwardDiff.Partials{C1,V}(ntuple(c1 -> Rc1[c1][i, q], Val(C1))))
+        dest[i, q] = ForwardDiff.Dual{Tag}(U[i, q], ForwardDiff.Partials{C,V}(ntuple(c -> Rc[c][i, q], Val(C))))
     end
-    return out
+    return dest
+end
+
+function ift_solve!(ws::IFTWorkspace{S}, A::Matrix{S}, X::Matrix{S}) where {S<:ForwardDiff.Dual}
+    F0 = _ift_ws_factor!(ws, A)
+    F0 === nothing && return nothing
+    return _ift_ws_solve!(ws.out, ws, F0, X)
 end
 
 end # module DualIFT

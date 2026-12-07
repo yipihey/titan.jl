@@ -1255,6 +1255,28 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig;
     return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
 end
 
+@inline function _tdc_face_geom_sup(r_j, drc, m_j, d_lo, d_hi, P_lo, P_hi, e_lo, e_hi,
+                                    g1_lo, g1_hi, dl_lo, dl_hi,
+                                    ext_halo::Union{Nothing,ExternalHalo}, cfg::TitanConfig, sph::Bool)
+    rho_j  = 0.5 * (d_lo + d_hi)
+    P_j    = 0.5 * (P_lo + P_hi)
+    gam1_j = 0.5 * (g1_lo + g1_hi)
+    del_j  = 0.5 * (dl_lo + dl_hi)
+    m_gj   = ext_halo === nothing ? m_j : (m_j + halo_mass(ext_halo, r_j))
+    g_raw  = grav_accel(r_j, m_gj, rho_j, P_j, 0.5 * (e_lo + e_hi), cfg.hydro.gravity, sph)
+    if pval(g_raw) <= 0.0
+        z = zero(g_raw)
+        return (false, rho_j, P_j, g_raw, z, del_j, z)
+    end
+    HP_raw = P_j / (rho_j * g_raw)
+    HP_j   = sph ? (HP_raw * r_j / (HP_raw + r_j)) : HP_raw
+    ΔlnP    = _log_nn(P_hi / P_lo)
+    Δlnρ    = _log_nn(d_hi / d_lo)
+    ΔlnP_hs = drc / HP_j
+    sup_j, _ = blob_sup(ΔlnP, Δlnρ, gam1_j, del_j, ΔlnP_hs)
+    return (true, rho_j, P_j, g_raw, HP_j, del_j, sup_j)
+end
+
 @noinline function _eval_tdc_block!(F_conv::Vector{T}, Q_gas::Vector{T}, R_tdc::Vector{T},
                                     D_if::Vector{T},
                                     rθ::Vector{T}, rcθ::Vector{T}, Azθ::Vector{T}, Aθ::Vector{T},
@@ -1352,26 +1374,12 @@ end
             face_rad = fill(true, nb)
             @inbounds for j in 2:nz
                 (need_f[j - 1] && need_f[j]) || continue
-                rho_j0 = 0.5 * (Float64(pval(dθ[j - 1])) + Float64(pval(dθ[j])))
-                P_j0   = 0.5 * (P_0[j - 1] + P_0[j])
-                r_j0   = Float64(pval(rθ[j]))
-                m_j0   = Float64(pval(mθ[j]))
-                m_gj0  = ext_halo === nothing ? m_j0 : (m_j0 + halo_mass(ext_halo, r_j0))
-                e_j0   = 0.5 * (Float64(pval(eθ[j - 1])) + Float64(pval(eθ[j])))
-                g_j0   = grav_accel(r_j0, m_gj0, rho_j0, P_j0, e_j0, cfg.hydro.gravity, sph)
-                if g_j0 <= 0.0
-                    face_rad[j] = true
-                else
-                    HP_r0 = P_j0 / (rho_j0 * g_j0)
-                    HP_j0 = sph ? (HP_r0 * r_j0 / (HP_r0 + r_j0)) : HP_r0
-                    drc0  = Float64(pval(rcθ[j])) - Float64(pval(rcθ[j - 1]))
-                    sup0, _ = blob_sup(_log_nn(P_0[j] / P_0[j - 1]),
-                                       _log_nn(Float64(pval(dθ[j])) / Float64(pval(dθ[j - 1]))),
-                                       0.5 * (g1_0[j - 1] + g1_0[j]),
-                                       0.5 * (dl_0[j - 1] + dl_0[j]),
-                                       drc0 / HP_j0)
-                    face_rad[j] = isfinite(sup0) && (sup0 < -1.0e-12)
-                end
+                has_g0, _, _, _, _, _, sup0 = _tdc_face_geom_sup(
+                    Float64(pval(rθ[j])), Float64(pval(rcθ[j])) - Float64(pval(rcθ[j - 1])),
+                    Float64(pval(mθ[j])), Float64(pval(dθ[j - 1])), Float64(pval(dθ[j])),
+                    P_0[j - 1], P_0[j], Float64(pval(eθ[j - 1])), Float64(pval(eθ[j])),
+                    g1_0[j - 1], g1_0[j], dl_0[j - 1], dl_0[j], ext_halo, cfg, sph)
+                face_rad[j] = !has_g0 || (isfinite(sup0) && (sup0 < -1.0e-12))
             end
             @inbounds for k in 1:nz
                 cand_z[k] || continue
@@ -1440,34 +1448,25 @@ end
     fill!(D_if, zero(T))
 
     @inbounds for j in 2:nz
-        rho_j  = 0.5 * (dθ[j - 1] + dθ[j])
-        T_j    = 0.5 * (Tθ[j - 1] + Tθ[j])
-        P_j    = 0.5 * (Ptot_z[j - 1] + Ptot_z[j])
-        gam1_j = 0.5 * (gam1_z[j - 1] + gam1_z[j])
-        del_j  = 0.5 * (del_z[j - 1] + del_z[j])
-        cp_j   = 0.5 * (cp_z[j - 1] + cp_z[j])
-        kap_j  = 0.5 * (kap_z[j - 1] + kap_z[j])
-        cs_j   = 0.5 * (cs_z[j - 1] + cs_z[j])
-        drc    = rcθ[j] - rcθ[j - 1]
+        T_j   = 0.5 * (Tθ[j - 1] + Tθ[j])
+        cp_j  = 0.5 * (cp_z[j - 1] + cp_z[j])
+        kap_j = 0.5 * (kap_z[j - 1] + kap_z[j])
+        cs_j  = 0.5 * (cs_z[j - 1] + cs_z[j])
 
-        m_gj  = ext_halo === nothing ? mθ[j] : (mθ[j] + halo_mass(ext_halo, rθ[j]))
-        g_raw = grav_accel(rθ[j], m_gj, rho_j, P_j, 0.5 * (eθ[j - 1] + eθ[j]), cfg.hydro.gravity, sph)
-        if pval(g_raw) <= 0.0
+        has_gj, rho_j, _, g_raw, HP_j, del_j, sup_j = _tdc_face_geom_sup(
+            rθ[j], rcθ[j] - rcθ[j - 1], mθ[j], dθ[j - 1], dθ[j],
+            Ptot_z[j - 1], Ptot_z[j], eθ[j - 1], eθ[j],
+            gam1_z[j - 1], gam1_z[j], del_z[j - 1], del_z[j], ext_halo, cfg, sph)
+        if !has_gj
             # Zero gravity: convection cannot drive buoyancy; R_tdc[j] = wn[j], D_if[j] = 0
             F_conv[j] = zero(T)
             D_if[j]   = zero(T)
             continue
         end
         has_g[j] = true
-        HP_raw = P_j / (rho_j * g_raw)
-        HP_j   = sph ? (HP_raw * rθ[j] / (HP_raw + rθ[j])) : HP_raw
         ell_j  = cfg.convection.alpha_mlt * HP_j
         ell_if[j] = ell_j
 
-        ΔlnP    = _log_nn(Ptot_z[j] / Ptot_z[j - 1])
-        Δlnρ    = _log_nn(dθ[j] / dθ[j - 1])
-        ΔlnP_hs = drc / HP_j
-        sup_j, _ = blob_sup(ΔlnP, Δlnρ, gam1_j, del_j, ΔlnP_hs)
         a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
         a_if[j]   = a_j
         U_if[j]   = U_j
