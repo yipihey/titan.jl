@@ -424,7 +424,8 @@ via the exact directional derivatives of the 1st-order AD Jacobian along the out
 """
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
-                           ex::Vector{Float64} = Float64[], owner = nothing) where {F,D<:Real}
+                           ex::Vector{Float64} = Float64[], owner = nothing,
+                           skip_hess::Bool = false) where {F,D<:Real}
     n_in   = length(ins)
     m_resp = 2 + ns
     v      = Vector{Float64}(undef, n_in)
@@ -462,6 +463,15 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     #    differentiates only along the active lanes when there are few of them (a `jv_ad!` probe: one lane); otherwise, and on the
     #    second lift, the full Hessian H (all inputs) is built and memoized in `entry` with (y, J), so every further lift (the other colours of `assemble_band!`, the `jv_ad!` products of one Newton
     #    iteration) is a contraction.  Both are the same nested pass (`lresp_dJ`) with different direction sets: exact.
+    if skip_hess
+        dp_D0 = D[D(J_resp[1, j], zero_p) for j in 1:m_resp]
+        du_D0 = D[D(J_resp[2, j], zero_p) for j in 1:m_resp]
+        dS_D0 = Matrix{D}(undef, ns, m_resp)
+        @inbounds for a in 1:ns, j in 1:m_resp
+            dS_D0[a, j] = D(J_resp[2 + a, j], zero_p)
+        end
+        return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
+    end
     act = Int[]
     @inbounds for c in 1:C
         for l in 1:n_in
