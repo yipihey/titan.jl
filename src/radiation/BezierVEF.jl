@@ -10,6 +10,7 @@ the exact same function on the residual's own opacities, there is zero closure m
 module BezierVEF
 
 using ForwardDiff: Dual, value, partials
+using ..Constants: TITAN_MAX_SLOTS, titan_slot
 
 # 15th-order Taylor coefficients for Bézier integration (d < 0.5, truncation < 1e-18)
 const BZA = (0.0, 1/3, -1/12, 1/60, -1/360, 1/2520, -1/20160, 1/181440,
@@ -128,6 +129,63 @@ Arguments:
 - `inner_reflect`: if `true`, reflecting inner boundary (`I⁺(μ) = I⁻(μ)`, e.g. spherical centre or planar wall)
 - `spherical`: `false` for planar (`μ = 0`), `true` for spherical (`μ = 2`)
 """
+struct _BezierWS{T}
+    dtau::Vector{T}
+    sf::Vector{T}
+    sl::Vector{T}
+    cl::Vector{T}
+    sr::Vector{T}
+    Im_p::Vector{T}
+    Ip_p::Vector{T}
+    J_z::Vector{T}
+    K_z::Vector{T}
+    J_i::Vector{T}
+    H_i::Vector{T}
+    rp::Vector{T}
+    p::Vector{T}
+    Im::Vector{T}
+    Ip::Vector{T}
+    exb::Matrix{T}
+    alb::Matrix{T}
+    beb::Matrix{T}
+    gab::Matrix{T}
+    xmu::Matrix{T}
+    Im_node::Matrix{T}
+end
+
+function _BezierWS(::Type{T}, nz::Int, ncor::Int) where {T}
+    nl = 2 * nz
+    nang = length(GL8_MU)
+    nmax_ray = ncor + nl + 1
+    return _BezierWS{T}(
+        Vector{T}(undef, nz), Vector{T}(undef, nz),
+        Vector{T}(undef, nl), Vector{T}(undef, nl), Vector{T}(undef, nl),
+        Vector{T}(undef, nang), Vector{T}(undef, nang),
+        Vector{T}(undef, nz), Vector{T}(undef, nz),
+        Vector{T}(undef, nz + 1), Vector{T}(undef, nz + 1),
+        Vector{T}(undef, nl + 1),
+        Vector{T}(undef, nmax_ray), Vector{T}(undef, nmax_ray), Vector{T}(undef, nmax_ray),
+        Matrix{T}(undef, nmax_ray, nl), Matrix{T}(undef, nmax_ray, nl),
+        Matrix{T}(undef, nmax_ray, nl), Matrix{T}(undef, nmax_ray, nl),
+        Matrix{T}(undef, nmax_ray, nl + 1), Matrix{T}(undef, nmax_ray, nl + 1),
+    )
+end
+
+const _SLOT_BEZIER_WS = [Dict{Tuple{DataType,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+
+function _bezier_ws(::Type{T}, nz::Int, ncor::Int) where {T}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_BEZIER_WS[s]) :
+        get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), task_local_storage(), :titan_bezier_ws)::Dict{Tuple{DataType,Int,Int},Any}
+    key = (T, nz, ncor)
+    ws = get(d, key, nothing)
+    if ws === nothing
+        ws = _BezierWS(T, nz, ncor)
+        d[key] = ws
+    end
+    return ws::_BezierWS{T}
+end
+
 function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
                         r::AbstractVector{T}, chi_R::AbstractVector{T}, sf_in::AbstractVector{T};
                         I_in::T = zero(T), I_out::T = zero(T),
@@ -135,11 +193,8 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
                         ncor::Int = 4) where {T<:Real}
     nz = length(chi_R)
     nl = 2 * nz
-    dtau = Vector{T}(undef, nz)
-    sf   = Vector{T}(undef, nz)
-    sl   = Vector{T}(undef, nl)
-    cl   = Vector{T}(undef, nl)
-    sr   = Vector{T}(undef, nl)
+    ws = _bezier_ws(T, nz, max(ncor, 0))
+    dtau = ws.dtau; sf = ws.sf; sl = ws.sl; cl = ws.cl; sr = ws.sr
 
     # Background split over isotropic outer incident intensity I_out
     @inbounds for k in 1:nz
@@ -151,12 +206,9 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
     if !spherical
         # --- Planar 8-angle Gauss-Legendre formal solution ---
         nang = length(GL8_MU)
-        Im = Vector{T}(undef, nang)
-        Ip = Vector{T}(undef, nang)
-        J_z = zeros(T, nz)
-        K_z = zeros(T, nz)
-        J_i = zeros(T, nz + 1)
-        H_i = zeros(T, nz + 1)
+        Im = ws.Im_p; Ip = ws.Ip_p
+        J_z = ws.J_z; K_z = ws.K_z; J_i = ws.J_i; H_i = ws.H_i
+        fill!(J_z, zero(T)); fill!(K_z, zero(T)); fill!(J_i, zero(T)); fill!(H_i, zero(T))
 
         # Inward sweep from outer boundary (index nz+1) to inner boundary (index 1)
         @inbounds for a in 1:nang
@@ -244,7 +296,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
 
     # --- Spherical tangent-ray formal solution (μ = 2) ---
     # Half-zone radial nodes: rp[1..nl+1], odd indices = interfaces, even = zone centres
-    rp = Vector{T}(undef, nl + 1)
+    rp = ws.rp
     @inbounds for k in 1:nz
         l = 2 * k - 1
         rp[l]     = r[k]
@@ -256,7 +308,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
     has_core = value(rp[1]) > 0.0
     nc = has_core ? ncor : 0
     nray = nc + (nl + 1)
-    p = Vector{T}(undef, nray)
+    p = ws.p
     @inbounds for j in 1:nc
         p[j] = T(j - 1) * rp[1] / T(nc)
     end
@@ -265,14 +317,13 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
     end
 
     # Precompute layer Bézier factors and cosines for both inward & outward sweeps
-    Im = zeros(T, nray)
-    Ip = zeros(T, nray)
-    exb = Matrix{T}(undef, nray, nl)
-    alb = Matrix{T}(undef, nray, nl)
-    beb = Matrix{T}(undef, nray, nl)
-    gab = Matrix{T}(undef, nray, nl)
-    xmu = Matrix{T}(undef, nray, nl + 1)
-    Im_node = Matrix{T}(undef, nray, nl + 1)
+    Im = ws.Im; Ip = ws.Ip
+    @inbounds for j in 1:nray
+        Im[j] = zero(T)
+        Ip[j] = zero(T)
+    end
+    exb = ws.exb; alb = ws.alb; beb = ws.beb; gab = ws.gab
+    xmu = ws.xmu; Im_node = ws.Im_node
 
     # Outer node cosines (l = nl + 1)
     @inbounds begin

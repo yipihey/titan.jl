@@ -75,20 +75,10 @@ function _read_gaunt_table(path::String)
     return GauntTable(hdr[4], hdr[5], hdr[6], permutedims(reshape(nums, ng, nu)))
 end
 
-const _GFF_LOCK  = ReentrantLock()
-const _GFF_CACHE = Dict{Int,GauntTable}()
+const _GFF_Z1 = _read_gaunt_table(joinpath(_DATA_DIR, "gauntff", "gauntff_merged_Z01.dat"))
+const _GFF_Z2 = _read_gaunt_table(joinpath(_DATA_DIR, "gauntff", "gauntff_merged_Z02.dat"))
 
-function gaunt_ff_table(Z::Int)
-    Zc = Z == 1 ? 1 : 2
-    lock(_GFF_LOCK) do
-        t = get(_GFF_CACHE, Zc, nothing)
-        t === nothing || return t
-        fname = Zc == 1 ? "gauntff_merged_Z01.dat" : "gauntff_merged_Z02.dat"
-        t = _read_gaunt_table(joinpath(_DATA_DIR, "gauntff", fname))
-        _GFF_CACHE[Zc] = t
-        return t
-    end
-end
+@inline gaunt_ff_table(Z::Int) = Z == 1 ? _GFF_Z1 : _GFF_Z2
 
 @inline function _lag4(t) # 4-point Lagrange weights at nodes (-1, 0, 1, 2)
     return (
