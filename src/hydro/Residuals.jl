@@ -192,11 +192,7 @@ tolerance `1e-12`, the same as config validation of `X + Y = 1`).
 """
 @inline function _coupled_metal_comp(rho, cfg::TitanConfig, Y_nuc)
     mc = if Y_nuc !== nothing
-        Z_nuc = 0.0
-        @inbounds for i in eachindex(Y_nuc)
-            NUC_ZZ[i] > 2.0 && (Z_nuc += NUC_AA[i] * Float64(pval(Y_nuc[i])))
-        end
-        Z_nuc > 1.0e-16 ? metal_comp_from_nuc(rho, Y_nuc, NUC_ZZ, NUC_AA) : nothing
+        metal_comp_from_nuc(rho, Y_nuc, NUC_ZZ, NUC_AA)
     else
         Zc = 1.0 - cfg.microphysics.x_primordial - cfg.microphysics.y_primordial
         Zc > 1.0e-12 ? metal_comp_from_z(rho, Zc) : nothing
@@ -926,7 +922,6 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                                       ext_halo::Union{Nothing,ExternalHalo};
                                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                       entry::Union{Nothing,LRespEntry} = nothing,
-                                      skip_hess::Bool = false,
                                       freeze_nonlocal::Bool = false) where {T<:Real}
     dr_k   = r_hi - r_lo
     f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
@@ -935,7 +930,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
     # of the Newton unknowns (see `_accum_h2_col!`, `accum_lyman_cols!`), so the response Hessian has no column for them.
     n_in   = length(ins)
     hess_inputs = freeze_nonlocal ? [1:(n_in - 5); n_in] : collect(1:n_in)
-    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, skip_hess, hess_inputs)
+    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, hess_inputs)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
     cs_fr  = _sqrt_nn(th_fr.gam1 * P_tot / rho)
@@ -967,7 +962,7 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      r_lo::T, r_hi::T, m_c::T, w_c::T,
                                      cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                      ext_halo::Union{Nothing,ExternalHalo},
-                                     Y_nuc, entry, skip_hess::Bool, freeze_nonlocal::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
+                                     Y_nuc, entry, freeze_nonlocal::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{Tag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     x_s = Dsub[_proj_dual(Dsub, z, lanes) for z in x_col]
@@ -978,14 +973,14 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_dual(Dsub, N_out_He1_k, lanes), _proj_dual(Dsub, N_out_He2_k, lanes),
         _proj_dual(Dsub, r_lo, lanes), _proj_dual(Dsub, r_hi, lanes),
         _proj_dual(Dsub, m_c, lanes), _proj_dual(Dsub, w_c, lanes),
-        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, skip_hess, freeze_nonlocal
+        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal
     )
     if _fin_dual(g1s) && _fin_dual(dls) && _fin_dual(cps) && _fin_dual(Ps) && _fin_dual(css)
         return (_scat_dual(T, g1s, inv_map), _scat_dual(T, dls, inv_map), _scat_dual(T, cps, inv_map),
                 _scat_dual(T, Ps, inv_map), _scat_dual(T, css, inv_map))
     end
     return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, skip_hess, freeze_nonlocal)
+                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal)
 end
 
 function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
@@ -995,7 +990,6 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  ext_halo::Union{Nothing,ExternalHalo};
                                  Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                  entry::Union{Nothing,LRespEntry} = nothing,
-                                 skip_hess::Bool = false,
                                  freeze_nonlocal::Bool = false) where {T<:Real}
     if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (1 < ForwardDiff.npartials(T) <= 64)
         C = ForwardDiff.npartials(T)
@@ -1030,15 +1024,15 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         elseif n_act <= 3 && C > 3
             return _zone_conv_thermo_lresp_sub(T, Val(3), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, skip_hess, freeze_nonlocal)
+                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
         elseif n_act <= 20 && C > 20
             return _zone_conv_thermo_lresp_sub(T, Val(20), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, skip_hess, freeze_nonlocal)
+                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
         end
     end
     return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, skip_hess, freeze_nonlocal)
+                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal)
 end
 
 # ---- Active-lane Dual compression helpers (100% IEEE-754 bit-identical on 1st-order Dual{Tag,Float64,C}) ----
@@ -1315,88 +1309,6 @@ end
     cs_z   = Vector{T}(undef, nz)
     kap_z  = Vector{T}(undef, nz)
 
-    # Stateless exact active-set radiative skip of 2nd-order `lresp_hessian`:
-    # When `fb_eps == 0` and all faces in zone `k`'s 2-ring stencil have `w = 0, w_old = 0` with strictly
-    # sub-adiabatic adjacent faces (`sup < -1e-12` => `F_tdc > 0`), `∂R/∂(dJ_k) === 0` identically across all rows!
-    skip_hess_z = fill(false, nz)
-    if lchem && (T <: ForwardDiff.Dual) && cfg.convection.fb_eps == 0.0
-        cand_z = fill(false, nz)
-        need_f = fill(false, nz)
-        any_cand = false
-        @inbounds for k in 1:nz
-            if pval(wθ[k]) == 0.0 && pval(wθ[k + 1]) == 0.0
-                ok_w = true
-                for m in max(1, k - 1):min(nb, k + 2)
-                    if pval(wn[m]) != 0.0 || w_old[m] != 0.0
-                        ok_w = false; break
-                    end
-                end
-                if ok_w
-                    cand_z[k] = true
-                    any_cand = true
-                    k > 1  && (need_f[k - 1] = true)
-                    need_f[k] = true
-                    k < nz && (need_f[k + 1] = true)
-                end
-            end
-        end
-        if any_cand
-            g1_0 = Vector{Float64}(undef, nz)
-            dl_0 = Vector{Float64}(undef, nz)
-            P_0  = Vector{Float64}(undef, nz)
-            titan_pfor(nz) do k
-                need_f[k] || return nothing
-                ent = lcache === nothing ? nothing : lcache.entries[k]
-                Yk_f = ny == NNUC_NS ? Float64[pval(Yθ[i, k]) for i in 1:ny] :
-                       (has_nuc ? Float64[st.Y_nuc[i, k] for i in 1:NNUC_NS] : nothing)
-                xk_f = Float64[pval(xθ[s, k]) for s in 1:ns]
-                Ek_f = lrad ? Float64[pval(Eθ[g, k]) for g in 1:ng] : Float64[]
-                NoH_f   = N_out_H   === nothing ? 0.0 : Float64(pval(N_out_H[k]))
-                NoHe1_f = N_out_He1 === nothing ? 0.0 : Float64(pval(N_out_He1[k]))
-                NoHe2_f = N_out_He2 === nothing ? 0.0 : Float64(pval(N_out_He2[k]))
-                ckey = Float64[pval(dθ[k]), pval(Tθ[k]), pval(N_H2_col[k]), NoH_f, NoHe1_f, NoHe2_f,
-                               pval(rθ[k]), pval(rθ[k + 1]), 0.5 * (pval(mθ[k]) + pval(mθ[k + 1])),
-                               0.5 * (pval(wθ[k]) + pval(wθ[k + 1]))]
-                _key_push!(ckey, xk_f)
-                lrad && _key_push!(ckey, Ek_f)
-                _key_push!(ckey, Yk_f)
-                if ent !== nothing && ent.conv_owner === cfg && ent.conv_key == ckey
-                    g1f, dlf, _, Pf, _ = ent.conv_val
-                else
-                    g1f, dlf, cpf, Pf, csf = _zone_conv_thermo_lresp_core(
-                        Float64(pval(dθ[k])), Float64(pval(Tθ[k])), xk_f, Ek_f,
-                        Float64(pval(N_H2_col[k])), NoH_f, NoHe1_f, NoHe2_f,
-                        Float64(pval(rθ[k])), Float64(pval(rθ[k + 1])),
-                        0.5 * (Float64(pval(mθ[k])) + Float64(pval(mθ[k + 1]))),
-                        0.5 * (Float64(pval(wθ[k])) + Float64(pval(wθ[k + 1]))),
-                        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk_f, entry = ent
-                    )
-                    if ent !== nothing && isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
-                        ent.conv_key = ckey; ent.conv_owner = cfg; ent.conv_val = (g1f, dlf, cpf, Pf, csf)
-                    end
-                end
-                g1_0[k] = g1f; dl_0[k] = dlf; P_0[k] = Pf
-                return nothing
-            end
-            face_rad = fill(true, nb)
-            @inbounds for j in 2:nz
-                (need_f[j - 1] && need_f[j]) || continue
-                has_g0, _, _, _, _, _, sup0 = _tdc_face_geom_sup(
-                    Float64(pval(rθ[j])), Float64(pval(rcθ[j])) - Float64(pval(rcθ[j - 1])),
-                    Float64(pval(mθ[j])), Float64(pval(dθ[j - 1])), Float64(pval(dθ[j])),
-                    P_0[j - 1], P_0[j], Float64(pval(eθ[j - 1])), Float64(pval(eθ[j])),
-                    g1_0[j - 1], g1_0[j], dl_0[j - 1], dl_0[j], ext_halo, cfg, sph)
-                face_rad[j] = !has_g0 || (isfinite(sup0) && (sup0 < -1.0e-12))
-            end
-            @inbounds for k in 1:nz
-                cand_z[k] || continue
-                ok_lo = (k == 1)  || face_rad[k]
-                ok_hi = (k == nz) || face_rad[k + 1]
-                skip_hess_z[k] = ok_lo && ok_hi
-            end
-        end
-    end
-
     titan_pfor(nz) do k
         w_ross = lrad && ng > 1 ? Vector{T}(undef, ng) : Vector{T}(undef, 0)
         Yk = ny == NNUC_NS ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
@@ -1410,7 +1322,6 @@ end
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
                 entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal,
-                skip_hess = skip_hess_z[k],
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
@@ -1481,9 +1392,8 @@ end
         eps_if[j] = cfg.convection.fb_eps * cs_j
         F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
         # Smooth non-negative turbulent diffusivity D_if = (α_D / 3) ℓ w_+ [cm² s⁻¹]
-        cs_floor = 1e-12 * Float64(pval(cs_j))
-        w_pos    = 0.5 * (wθ[j] + sqrt(wθ[j] * wθ[j] + cs_floor * cs_floor))
-        D_if[j]  = (tdc_par.α_D / 3.0) * ell_j * w_pos
+        w_pos   = 0.5 * (wθ[j] + sqrt(wθ[j] * wθ[j] + (1e-12 * cs_j)^2))
+        D_if[j] = (tdc_par.α_D / 3.0) * ell_j * w_pos
     end
 
     ell_z = Vector{T}(undef, nz)
