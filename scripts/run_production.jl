@@ -39,7 +39,7 @@ function main()
     prob = build_abn02_state(; nz, include_dm = true, include_convection = true,
                              include_h2_ali = true, include_nucnet = true, include_neutrinos = true,
                              integrator = :trbdf2, dt_init = 2.0e6, dt_max = 1.0e13,
-                             newton_tol = 1e-6, dterr_rtol = 0.03)
+                             newton_tol = 1e-6, dterr_rtol = 0.01)
     st, cfg, bc = prob.st, prob.cfg, prob.bc
     # run-control override: allow long run
     cfg = TitanConfig(mesh = cfg.mesh, hydro = cfg.hydro, radiation = cfg.radiation,
