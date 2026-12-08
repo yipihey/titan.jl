@@ -1712,13 +1712,26 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
     end
 
     lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
-    Φ_base = (lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)) * exp(-dm)
+    Φ_pref = lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)
+    use_gauge = pval(-dm) > 500.0
+    σ_0 = if use_gauge
+        η1_p = Float64(pval(-dm - ncs * α3 * cr.v_ub[1]))
+        η1_p > 500.0 ? (η1_p - 500.0) : 0.0
+    else
+        0.0
+    end
+    Φ_base = use_gauge ? zero(S) : (Φ_pref * exp(-dm))
     Γ_1    = zero(S)
     α_E_sp_tot = zero(S)
 
     pidx = 0
     @inbounds for i in 1:N
-        Φ_i = Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
+        Φ_i = if use_gauge
+            arg_i = (dm + ncs * α3 * cr.v_ub[i]) + σ_0
+            Φ_pref * cr.g[i] * (pval(arg_i) > 700.0 ? zero(S) : exp(-arg_i))
+        else
+            Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
+        end
         Φ[i] = Φ_i
         R_i  = zero(S)
         α_i  = zero(S)
@@ -1772,12 +1785,19 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
         fill!(α_rel_g, zero(S)); fill!(ε_rel_g, zero(S))
         pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
         @inbounds for (ish, sh) in enumerate(cr.rec_tail)
-            w_ub     = _exp_neg_safe(ncs * α3 * sh.v_ub)
             w_ub_rel = _exp_neg_safe(ncs * α3 * max(sh.v_ub - cr.v_top, 0.0))
-            (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+            gw_sh    = sh.g_tot * sh.w_shells
+            if use_gauge
+                arg_sh = (dm + ncs * α3 * sh.v_ub) + σ_0
+                w_ub_g = pval(arg_sh) > 700.0 ? zero(S) : exp(-arg_sh)
+                (pval(w_ub_g) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+                Φ_n = Φ_pref * gw_sh * w_ub_g
+            else
+                w_ub = _exp_neg_safe(ncs * α3 * sh.v_ub)
+                (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+                Φ_n = Φ_base * gw_sh * w_ub
+            end
             c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
-            gw_sh  = sh.g_tot * sh.w_shells
-            Φ_n    = Φ_base * gw_sh * w_ub
             gw_rel = gw_sh * w_ub_rel
             for g in 1:ngt
                 ti = (ish - 1) * ngt + g
@@ -1822,7 +1842,7 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             end
         end
     end
-    return (Γ_1, α_E_sp_tot)
+    return (Γ_1, α_E_sp_tot, σ_0)
 end
 
 """
@@ -1986,7 +2006,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
     fill!(I_E_abs, zero(S)); fill!(I_E_st, zero(S)); fill!(I_E_sp, zero(S))
     t_act = S <: ForwardDiff.Dual && _hasder(Ts)
-    Γ_1, α_E_sp_tot = if t_act
+    Γ_1, α_E_sp_tot, σ_0 = if t_act
         _fill_T_rates!(ws, cr, _t_jet(S, pval(Ts)),
                        Ts, nes, ncs, dm, α3, r_sc_g)
     else
@@ -2055,7 +2075,27 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     inv_1S1  = one(S) / (one(S) + S1)
     S_eff    = S_CR * inv_1S1
     α_eff_ne = α_CR_ne + S_CR * Sp * inv_1S1
-    net_ion  = S_eff * nb - α_eff_ne * ni_
+    ni_sat   = false
+    ni_eff   = if σ_0 == 0.0
+        ni_
+    elseif pval(ni_) <= 0.0
+        zero(S)
+    else
+        ln_ni_eff = log(ni_) + σ_0
+        if pval(ln_ni_eff) <= 680.0
+            exp(ln_ni_eff)
+        else
+            ni_sat = true
+            exp(ln_ni_eff - (Float64(pval(ln_ni_eff)) - 680.0))
+        end
+    end
+    net_ion  = S_eff * nb - α_eff_ne * ni_eff
+    if σ_0 > 0.0
+        g_fac = exp(min(σ_0, 680.0))
+        α_CR_ne  *= g_fac
+        α_B_ne   *= g_fac
+        α_eff_ne *= g_fac
+    end
     α_tot    = pval(nes) > 0.0 ? (α_CR_ne / nes) : zero(S)
     α_B      = pval(nes) > 0.0 ? (α_B_ne  / nes) : zero(S)
 
@@ -2065,24 +2105,32 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     if pval(nb) <= 0.0
         n_lev[1] = zero(S)
         @inbounds for r in 1:m
-            n_lev[r + 1] = U[r, 2] * ni_
+            n_lev[r + 1] = U[r, 2] * ni_eff
         end
-        n_tail = u_tail_p * ni_
+        n_tail = u_tail_p * ni_eff
+    elseif ni_sat && pval(Sp) > 0.0
+        # e^{σ_0} and ni_ cancel identically in (U[r, 2] * ni_) / (Sp * ni_) = U[r, 2] / Sp
+        n_lev[1] = zero(S)
+        inv_Sp = nb / Sp
+        @inbounds for r in 1:m
+            n_lev[r + 1] = inv_Sp * U[r, 2]
+        end
+        n_tail = inv_Sp * u_tail_p
     else
-        n1_raw = (nb - Sp * ni_) * inv_1S1
+        n1_raw = (nb - Sp * ni_eff) * inv_1S1
         if pval(n1_raw) > 0.0
             n_lev[1] = n1_raw
             @inbounds for r in 1:m
-                n_lev[r + 1] = U[r, 1] * n1_raw + U[r, 2] * ni_
+                n_lev[r + 1] = U[r, 1] * n1_raw + U[r, 2] * ni_eff
             end
-            n_tail = u_tail_1 * n1_raw + u_tail_p * ni_
+            n_tail = u_tail_1 * n1_raw + u_tail_p * ni_eff
         else
             n_lev[1] = zero(S)
-            sc_p = pval(Sp * ni_) > 0.0 ? (nb / (Sp * ni_)) : zero(S)
+            sc_p = pval(Sp * ni_eff) > 0.0 ? (nb / (Sp * ni_eff)) : zero(S)
             @inbounds for r in 1:m
-                n_lev[r + 1] = sc_p * U[r, 2] * ni_
+                n_lev[r + 1] = sc_p * U[r, 2] * ni_eff
             end
-            n_tail = sc_p * u_tail_p * ni_
+            n_tail = sc_p * u_tail_p * ni_eff
         end
     end
 
@@ -2125,7 +2173,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     α_bf_net_g = zeros(S, ng)
     α_E_sp_g   = zeros(S, ng)
     if ng > 0
-        ne_ni = nes * ni_
+        ne_ni = nes * ni_eff
         @inbounds for g in 1:ng
             acc_net = zero(S)
             acc_sp  = zero(S)
@@ -2153,7 +2201,11 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     v_sum += r_tail_v * n_top
     P_ub  = kT * ncs * α3 * v_sum
 
-    Λ_rec = nes * ni_ * α_E_sp_tot
+    Λ_rec = nes * ni_eff * α_E_sp_tot
+
+    if σ_0 > 0.0
+        Sp *= exp(min(σ_0, 680.0))
+    end
 
     return CRAtomResult{S}(n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
                            Γ_1, α_tot, α_B, Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g,

@@ -332,6 +332,27 @@ function _post_step_diagnostics!(st::SimState, cfg::TitanConfig)
     return st
 end
 
+function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, bc::BoundarySpec, dt_s::Float64)
+    cfg.mesh.mode == :lagrangian || return nothing
+    nz = st_0.nz; nb = nz + 1
+    @inbounds for j in 1:nb
+        if j == 1 && (cfg.mesh.regular_centre || bc.inner_kind == :wall)
+            st_p.r[1] = st_0.r[1]
+        elseif j == nb && bc.outer_kind in (:wall, :inflow)
+            st_p.r[nb] = st_0.r[nb]
+        else
+            st_p.r[j] = st_0.r[j] + st_0.u[j] * dt_s
+        end
+    end
+    @inbounds for k in 1:nz
+        if !(st_p.r[k + 1] > st_p.r[k])
+            copyto!(st_p.r, st_0.r)
+            return nothing
+        end
+    end
+    return nothing
+end
+
 """
 Advance `st` by one accepted time step (with automatic retry halving, BE fallback on
 TR-BDF2 shock stiffness or non-positive BDF2 extrapolation, and error-controlled `dt_next`).
@@ -362,17 +383,13 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
             if !use_be
                 copyto!(st_g, st_n)
                 old_n = build_old_stage(st_n, cfg)
-                if cfg.mesh.mode == :lagrangian
-                    @. st_g.r = st_n.r + st_n.u * (GAMMA * dt)
-                end
+                _predict_lagrangian!(st_g, st_n, cfg, bc, GAMMA * dt)
                 res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
                                      u_grid_prescribed, trace_x_weight, underflow_guard)
 
                 if res1.converged
                     copyto!(st, st_g)
-                    if cfg.mesh.mode == :lagrangian
-                        @. st.r = st_g.r + st_g.u * ((1.0 - GAMMA) * dt)
-                    end
+                    _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
@@ -386,7 +403,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.step += 1
                                 st.time += dt
                                 st.dt    = dt
-                                fac = err > 0.0 ? clamp(0.9 * err^(-1.0 / 3.0), 0.5, 1.5) : 1.5
+                                fac = err > 0.0 ? clamp(0.9 * err^(-0.5), 0.5, 1.5) : 1.5
                                 st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
                                 st.ctrl.err_prev = err
@@ -397,7 +414,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             else
                                 copyto!(st, st_n)
                                 nrej_err += 1
-                                fac = clamp(0.8 * err^(-1.0 / 3.0), 0.2, 0.7)
+                                fac = clamp(0.8 * err^(-0.5), 0.2, 0.7)
                                 dt = max(dt * fac, cfg.solver.dt_min)
                                 continue
                             end
@@ -406,9 +423,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 end
 
                 copyto!(st, st_n)
-                if cfg.mesh.mode == :lagrangian
-                    @. st.r = st_n.r + st_n.u * dt
-                end
+                _predict_lagrangian!(st, st_n, cfg, bc, dt)
                 res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
                                        u_grid_prescribed, trace_x_weight, underflow_guard)
                 if res_be.converged
@@ -428,9 +443,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 copyto!(st, st_n)
                 old_n = build_old_stage(st_n, cfg)
                 θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
-                if cfg.mesh.mode == :lagrangian
-                    @. st.r = st_n.r + st_n.u * dt
-                end
+                _predict_lagrangian!(st, st_n, cfg, bc, dt)
                 res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed, trace_x_weight, underflow_guard)
                 if res_be.converged

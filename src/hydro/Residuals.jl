@@ -837,6 +837,15 @@ _lift_const(::Type{T}, x) where {T} = x
     return key
 end
 
+const _SLOT_KEY_BUF = [sizehint!(Float64[], 64) for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_key_buf()
+    s = titan_slot()
+    buf = s > 0 ? (@inbounds _SLOT_KEY_BUF[s]) :
+          get!(() -> sizehint!(Float64[], 64), task_local_storage(), :titan_key_buf)::Vector{Float64}
+    empty!(buf)
+    return buf
+end
+
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
     x_vec = view(z, 3:(2 + fl.ns))
@@ -999,14 +1008,17 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                _lane_mask(r_lo) | _lane_mask(r_hi) | _lane_mask(m_c) | _lane_mask(w_c)
         n_act = count_ones(mask)
         if n_act == 0
-            ckey = Float64[pval(rho), pval(Tgas), pval(N_H2_k), pval(N_out_H_k), pval(N_out_He1_k), pval(N_out_He2_k),
-                           pval(r_lo), pval(r_hi), pval(m_c), pval(w_c)]
+            ckey = _get_key_buf()
+            _key_push!(ckey, rho); _key_push!(ckey, Tgas); _key_push!(ckey, N_H2_k)
+            _key_push!(ckey, N_out_H_k); _key_push!(ckey, N_out_He1_k); _key_push!(ckey, N_out_He2_k)
+            _key_push!(ckey, r_lo); _key_push!(ckey, r_hi); _key_push!(ckey, m_c); _key_push!(ckey, w_c)
             _key_push!(ckey, x_col)
             lrad && _key_push!(ckey, E_col)
             _key_push!(ckey, Y_nuc)
             if entry !== nothing && entry.conv_owner === cfg && entry.conv_key == ckey
                 g1f, dlf, cpf, Pf, csf = entry.conv_val
             else
+                ckey_saved = entry === nothing ? ckey : copy(ckey)
                 xf = Float64[pval(z) for z in x_col]
                 Ef = lrad ? Float64[pval(z) for z in E_col] : Float64[]
                 Yf = Y_nuc === nothing ? nothing : Float64[pval(z) for z in Y_nuc]
@@ -1017,7 +1029,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                     cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yf, entry
                 )
                 if entry !== nothing && isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
-                    entry.conv_key = ckey; entry.conv_owner = cfg; entry.conv_val = (g1f, dlf, cpf, Pf, csf)
+                    entry.conv_key = ckey_saved; entry.conv_owner = cfg; entry.conv_val = (g1f, dlf, cpf, Pf, csf)
                 end
             end
             return (convert(T, g1f), convert(T, dlf), convert(T, cpf), convert(T, Pf), convert(T, csf))
@@ -1298,16 +1310,17 @@ end
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He2::Union{Nothing,Vector{T}} = nothing,
                                     F_out::Union{Nothing,AbstractVector{T}} = nothing,
-                                    diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}
+                                    diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing,
+                                    rws = nothing) where {T<:Real}
     nz = st.nz
     nb = nz + 1
     kapR_z = diag_out === nothing ? nothing : fill(NaN, nz)   # sink: Rosseland-mean extinction without conduction
-    gam1_z = Vector{T}(undef, nz)
-    del_z  = Vector{T}(undef, nz)
-    cp_z   = Vector{T}(undef, nz)
-    Ptot_z = Vector{T}(undef, nz)
-    cs_z   = Vector{T}(undef, nz)
-    kap_z  = Vector{T}(undef, nz)
+    gam1_z = rws === nothing ? Vector{T}(undef, nz) : rws.gam1_z
+    del_z  = rws === nothing ? Vector{T}(undef, nz) : rws.del_z
+    cp_z   = rws === nothing ? Vector{T}(undef, nz) : rws.cp_z
+    Ptot_z = rws === nothing ? Vector{T}(undef, nz) : rws.Ptot_z
+    cs_z   = rws === nothing ? Vector{T}(undef, nz) : rws.cs_z
+    kap_z  = rws === nothing ? Vector{T}(undef, nz) : rws.kap_z
 
     titan_pfor(nz) do k
         w_ross = lrad && ng > 1 ? Vector{T}(undef, ng) : Vector{T}(undef, 0)
@@ -1357,12 +1370,12 @@ end
         end
     end
 
-    a_if   = zeros(T, nb)
-    U_if   = zeros(T, nb)
-    sup_if = zeros(T, nb)
-    ell_if = zeros(T, nb)
-    eps_if = zeros(T, nb)
-    has_g  = fill(false, nb)
+    a_if   = rws === nothing ? zeros(T, nb) : (fill!(rws.a_if, zero(T)); rws.a_if)
+    U_if   = rws === nothing ? zeros(T, nb) : (fill!(rws.U_if, zero(T)); rws.U_if)
+    sup_if = rws === nothing ? zeros(T, nb) : (fill!(rws.sup_if, zero(T)); rws.sup_if)
+    ell_if = rws === nothing ? zeros(T, nb) : (fill!(rws.ell_if, zero(T)); rws.ell_if)
+    eps_if = rws === nothing ? zeros(T, nb) : (fill!(rws.eps_if, zero(T)); rws.eps_if)
+    has_g  = rws === nothing ? fill(false, nb) : (fill!(rws.has_g_tdc, false); rws.has_g_tdc)
     fill!(D_if, zero(T))
 
     @inbounds for j in 2:nz
@@ -1396,7 +1409,7 @@ end
         D_if[j] = (tdc_par.α_D / 3.0) * ell_j * w_pos
     end
 
-    ell_z = Vector{T}(undef, nz)
+    ell_z = rws === nothing ? Vector{T}(undef, nz) : rws.ell_z
     @inbounds for k in 1:nz
         el = if k == 1
             nz >= 2 ? ell_if[2] : (rθ[2] - rθ[1])
@@ -1408,10 +1421,13 @@ end
         ell_z[k] = pval(el) > 0.0 ? el : (rθ[k + 1] - rθ[k])
     end
 
-    dVdt  = [Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k] for k in 1:nz]
+    dVdt = rws === nothing ? Vector{T}(undef, nz) : rws.dVdt_tdc
+    @inbounds for k in 1:nz
+        dVdt[k] = Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]
+    end
     G_tdc = TDCGeom(nz, rθ, Azθ, dmn, dm_old, dmdt, dVdt)
     B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z)
-    F_tdc = Vector{T}(undef, nb)
+    F_tdc = rws === nothing ? Vector{T}(undef, nb) : rws.F_tdc
     tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par)
     F_out === nothing || copyto!(F_out, F_tdc)
     if diag_out !== nothing
@@ -1618,7 +1634,7 @@ end
             n_act = count_ones(mask)
             if n_act == 0
                 ent = lcache === nothing ? nothing : lcache.entries[k]
-                ckey = Float64[]
+                ckey = _get_key_buf()
                 _key_push!(ckey, dθ[k]); _key_push!(ckey, Tθ[k]); _key_push!(ckey, dr_k)
                 _key_push!(ckey, N_H2_col[k]); _key_push!(ckey, X_z[k]); _key_push!(ckey, Y_z[k])
                 lrad && _key_push!(ckey, E_k); _key_push!(ckey, x_k)
@@ -1627,6 +1643,7 @@ end
                 cval = if hit
                     ent.chem_val
                 else
+                    ckey_saved = ent === nothing ? ckey : copy(ckey)
                     cr_f = cr_k === nothing ? nothing : (cr_k.H.E_exc isa Float64 ? cr_k : _strip_dual(cr_k))
                     Ef = lrad ? Float64[pval(z) for z in E_k] : Float64[]
                     xf = Float64[pval(z) for z in x_k]
@@ -1639,7 +1656,7 @@ end
                         cr_f, X, Y, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt
                     )
                     if ent !== nothing && all(isfinite, cv[1]) && all(isfinite, cv[2]) && (!use_mg_opac || all(isfinite, cv[4]))
-                        ent.chem_key = ckey; ent.chem_owner = cfg; ent.chem_val = cv
+                        ent.chem_key = ckey_saved; ent.chem_owner = cfg; ent.chem_val = cv
                     end
                     cv
                 end
@@ -1765,6 +1782,11 @@ struct _ResidWS{T,CR}
     dx_dt::Matrix{T}; Λ_line::Matrix{T}; nH_z::Vector{T}
     Ydot_z::Matrix{T}; eps_n_z::Vector{T}
     F_conv::Vector{T}; Q_gas::Vector{T}; R_tdc::Vector{T}; D_if::Vector{T}; C_mix::Vector{T}; F_cond::Vector{T}
+    gam1_z::Vector{T}; del_z::Vector{T}; cp_z::Vector{T}; Ptot_z::Vector{T}; cs_z::Vector{T}; kap_z::Vector{T}
+    ell_z::Vector{T}; dVdt_tdc::Vector{T}
+    a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; F_tdc::Vector{T}
+    has_g_tdc::Vector{Bool}
+    row_z::Vector{T}; row_f1::Vector{T}; row_f2::Vector{T}
 end
 
 function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
@@ -1795,6 +1817,11 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Matrix{T}(undef, ns, nz), Matrix{T}(undef, max(ng, 1), nz), Vector{T}(undef, nz),
         Matrix{T}(undef, ny_eff, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nb), Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
+        Vector{T}(undef, nz), Vector{T}(undef, nz),
+        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Vector{Bool}(undef, nb),
+        Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb),
     )
 end
 
@@ -2006,7 +2033,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                                               N_out_H_θ[k], N_out_He1_θ[k], N_out_He2_θ[k],
                                               rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
             if all(_no_partials, ins_k) && (Yθk === nothing || all(_no_partials, Yθk))
-                v_k = Float64[pval(z) for z in ins_k]
+                v_k = _get_key_buf()
+                _key_push!(v_k, ins_k)
                 ent_θ = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)
             end
         end
@@ -2025,7 +2053,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
         elseif !skip_dual
             nkey = nothing; pe_n = nothing
             if nmemo
-                nkey = Float64[]
+                nkey = _get_key_buf()
                 _key_push!(nkey, dn[k]); _key_push!(nkey, Tn[k]); _key_push!(nkey, xnk); _key_push!(nkey, Enk)
                 _key_push!(nkey, N_col_H_n[k]); _key_push!(nkey, N_col_He1_n[k]); _key_push!(nkey, N_col_He2_n[k])
                 _key_push!(nkey, rn[k + 1] - rn[k]); _key_push!(nkey, Ynk)
@@ -2038,6 +2066,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             if pe_n !== nothing
                 pn[k] = convert(T, pe_n[1]); en[k] = convert(T, pe_n[2])
             else
+                nkey_saved = nmemo ? copy(nkey) : nothing
                 pn[k], en[k], cs_n, cr_k = _eval_eos_cr_compressed(
                     dn[k], Tn[k], cfg; Y_nuc = Ynk, x_chem = xnk, lte_tab,
                     E_g = Enk, dr = rn[k + 1] - rn[k],
@@ -2046,7 +2075,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                     N_col_He2 = lchem ? N_col_He2_n[k] : nothing,
                     nuc_pre = pre_nk, need_cr = (θ == 1.0 && reuse_cr)
                 )
-                nmemo && lresp_nstore!(lcache.entries[k], nkey, Float64(pval(pn[k])), Float64(pval(en[k])), cfg)
+                nmemo && lresp_nstore!(lcache.entries[k], nkey_saved, Float64(pval(pn[k])), Float64(pval(en[k])), cfg)
             end
         end
         pθ[k] = θ * pn[k] + (1.0 - θ) * old.p_gas[k]
@@ -2234,16 +2263,17 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
             Yθk = view(Yθ, :, k)
             if T <: ForwardDiff.Dual && proc_z === nothing && _no_partials(dθ[k]) && _no_partials(Tθ[k]) && _const_in(Yθk)
                 ent = lcache === nothing ? nothing : lcache.entries[k]
-                nuckey = Float64[pval(dθ[k]), pval(Tθ[k])]
-                _key_push!(nuckey, Yθk)
+                nuckey = _get_key_buf()
+                _key_push!(nuckey, dθ[k]); _key_push!(nuckey, Tθ[k]); _key_push!(nuckey, Yθk)
                 if ent !== nothing && ent.nuc_owner === cfg && ent.nuc_key == nuckey && ent.nuc_val !== nothing
                     Yd_f, ep_f = ent.nuc_val::Tuple{Vector{Float64},Float64}
                 else
+                    nuckey_saved = ent === nothing ? nuckey : copy(nuckey)
                     Yd_f = Vector{Float64}(undef, ny)
                     Yf = Float64[pval(y) for y in Yθk]
                     ep_f, _ = network_rates!(Yd_f, Float64(pval(dθ[k])), Float64(pval(Tθ[k])), Yf)
                     if ent !== nothing && isfinite(ep_f) && all(isfinite, Yd_f)
-                        ent.nuc_key = nuckey; ent.nuc_owner = cfg; ent.nuc_val = (Yd_f, ep_f)
+                        ent.nuc_key = nuckey_saved; ent.nuc_owner = cfg; ent.nuc_val = (Yd_f, ep_f)
                     end
                 end
                 @inbounds for i in 1:ny; Ydot_z[i, k] = convert(T, Yd_f[i]); end
@@ -2390,8 +2420,34 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
                          nuc_pre_θ = nuc_pre_θ, lcache = lcache, freeze_nonlocal,
                          N_out_H = N_out_H_θ, N_out_He1 = N_out_He1_θ, N_out_He2 = N_out_He2_θ,
-                         F_out = tdc_F_out, diag_out)
+                         F_out = tdc_F_out, diag_out, rws)
         _sink!(diag_out, :F_conv, F_conv); _sink!(diag_out, :Q_gas, Q_gas); _sink!(diag_out, :D_if, D_if)
+    elseif diag_out !== nothing
+        # Populate `:kapR` diagnostic sink even when `convection.enabled = false` so ExplorerFrame optical-depth/photosphere fields work
+        kapR_diag = fill(NaN, nz)
+        if lrad
+            if ng == 1
+                @inbounds for k in 1:nz; kapR_diag[k] = Float64(pval(chi_m[1, k])); end
+            else
+                w_ross_d = Vector{Float64}(undef, ng)
+                @inbounds for k in 1:nz
+                    planck_dB_group_fracs!(w_ross_d, Float64(pval(Tθ[k])), ng, cfg.radiation.edges_ev)
+                    inv_kR = 0.0; w_sum = 0.0
+                    for g in 1:ng
+                        inv_kR += w_ross_d[g] / Float64(pval(chi_m[g, k]))
+                        w_sum  += w_ross_d[g]
+                    end
+                    kapR_diag[k] = w_sum / inv_kR
+                end
+            end
+        else
+            @inbounds for k in 1:nz
+                Yk = lnuc ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
+                χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
+                kapR_diag[k] = Float64(pval(χk))
+            end
+        end
+        _sink!(diag_out, :kapR, kapR_diag)
     end
 
     # Precompute interface turbulent mixing conductance C_mix[j] = A_j * ρ_j * D_if[j] / Δr_c [g s⁻¹]
@@ -2613,7 +2669,8 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
     # 6f. MULTIGROUP LAB-FRAME RADIATION ENERGY & MOMENTUM ROWS (g = 1..ng)
     if lrad
-        Eg_row = Vector{T}(undef, nz)
+        Eg_row  = rws.row_z
+        E_adv_f = rws.row_f1
         for g in 1:ng
             ie = idx_E(L, g)
             iF = idx_F(L, g)
@@ -2621,7 +2678,6 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                 Eg_row[k] = Eθ[g, k]
             end
 
-            E_adv_f = Vector{T}(undef, nb)
             E_adv_f[1] = zero(T)
             @inbounds for j in 2:nz
                 if cfg.mesh.mode == :lagrangian
@@ -2706,9 +2762,9 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
     # 6g. COUPLED PRIMORDIAL CHEMICAL SPECIES CONTINUITY ROWS (advection + implicit mixing + kinetics)
     if lchem
-        xs_row = Vector{T}(undef, nz)
-        xf_row = Vector{T}(undef, nb)
-        fm_row = Vector{T}(undef, nb)
+        xs_row = rws.row_z
+        xf_row = rws.row_f1
+        fm_row = rws.row_f2
         for s in 1:ns
             ix = idx_x(L, s)
             @inbounds for k in 1:nz
@@ -2735,9 +2791,9 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
 
     # 6g-nuc. COUPLED NUCLEAR ISOTOPE CONTINUITY ROWS (advection + implicit mixing + implicit burning)
     if lnuc
-        Ys_row = Vector{T}(undef, nz)
-        Yf_row = Vector{T}(undef, nb)
-        fm_row = Vector{T}(undef, nb)
+        Ys_row = rws.row_z
+        Yf_row = rws.row_f1
+        fm_row = rws.row_f2
         for i in 1:ny
             iy = idx_Y(L, i)
             @inbounds for k in 1:nz

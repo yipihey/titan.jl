@@ -116,14 +116,33 @@ Exact equilibrium constants matching `FreeEnergyEOS.equilibrate` (`f_total`) to 
 - `lnK_Li  = ln(n_Lip * ne / n_Li)_eq`   (`g_Lip g_e / g_Li = 2 / Z_Li_el`, `→ 1` at low T)
 100% nested-ForwardDiff safe (uses non-`Real` `SDual{7}` inside `delta_mu_ex_7`).
 """
+const _EQK_FIELDS = (
+    :lnK_H2, :lnK_H, :lnK_He1, :lnK_He2, :lnK_Hm, :lnK_H2p, :lnK_Li,
+    :lnK_H2_noexp, :lnK_H_noexp, :lnK_He1_noexp, :lnK_He2_noexp,
+    :lnK_H1_noexp, :lnK_He1_1_noexp, :lnK_He2_1_noexp,
+    :lnK_Hm_noexp, :lnK_Hm1_noexp, :lnK_H2p_noexp, :lnK_Li_noexp,
+    :f1_H, :f1_He1, :f1_He2, :lnZH_id, :lnZHe_id, :lnZHep_id, :dμ,
+)
+const _EqkOut{S} = NamedTuple{_EQK_FIELDS, Tuple{
+    S, S, S, S, S, S, S,
+    S, S, S, S,
+    S, S, S,
+    S, S, S, S,
+    S, S, S, S, S, S, NTuple{7, S},
+}}
+const _EqkKey{S} = Tuple{S, NTuple{7, S}, Bool, Bool, Bool, HSPar}
+
 mutable struct _EqkMemo
-    f64_in::Any
-    f64_out::Any
+    f64_in::Union{Nothing, _EqkKey{Float64}}
+    f64_out::Union{Nothing, _EqkOut{Float64}}
     d1_type::DataType
     d1_in::Any
     d1_out::Any
+    dn_type::DataType
+    dn_in::Any
+    dn_out::Any
 end
-_EqkMemo() = _EqkMemo(nothing, nothing, Nothing, nothing, nothing)
+_EqkMemo() = _EqkMemo(nothing, nothing, Nothing, nothing, nothing, Nothing, nothing, nothing)
 
 const _SLOT_EQK_MEMO = [_EqkMemo() for _ in 1:TITAN_MAX_SLOTS]
 
@@ -235,23 +254,30 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
         return _eqk_lift_nt(S, eqV)
     end
     memo = _get_eqk_memo()
-    key = (TS, aS, pairs, coulomb, hs, par)
+    key = (TS, aS, pairs, coulomb, hs, par)::_EqkKey{S}
     if S === Float64
-        if memo.f64_in === key && memo.f64_out !== nothing
-            return memo.f64_out
+        if memo.f64_out !== nothing && memo.f64_in === key
+            return memo.f64_out::_EqkOut{Float64}
         end
-        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
+        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{Float64}
         memo.f64_in = key; memo.f64_out = out
         return out
     elseif !(ForwardDiff.valtype(S) <: ForwardDiff.Dual) && ForwardDiff.npartials(S) <= 8
-        if memo.d1_type === S && memo.d1_in === key && memo.d1_out !== nothing
-            return memo.d1_out
+        if memo.d1_type === S && memo.d1_out !== nothing && (memo.d1_in::_EqkKey{S}) === key
+            return memo.d1_out::_EqkOut{S}
         end
-        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
+        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
         memo.d1_type = S; memo.d1_in = key; memo.d1_out = out
         return out
+    elseif S <: ForwardDiff.Dual
+        if memo.dn_type === S && memo.dn_out !== nothing && (memo.dn_in::_EqkKey{S}) === key
+            return memo.dn_out::_EqkOut{S}
+        end
+        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
+        memo.dn_type = S; memo.dn_in = key; memo.dn_out = out
+        return out
     end
-    return _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)
+    return _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
 end
 
 # ==============================================================================

@@ -344,6 +344,7 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     if dY !== nothing
         fill!(dY, zero(S))
     end
+    proc_out === nothing || fill!(proc_out, 0.0)
     Tv = pval(T)
     if Tv < 1.0e5
         return (zero(S), zero(S))

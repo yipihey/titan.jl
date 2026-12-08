@@ -19,8 +19,9 @@ using ..Constants: C_LIGHT
 using ..Config: TitanConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
+using ..FreeEnergyEOS: EOSConvergenceError
 using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
-                   compute_scales, apply_update!, precomp_nuc_eos, residual!
+                   compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!
 
 """Preallocated workspace for colored ForwardDiff Jacobian assembly and GMRES."""
 mutable struct NKWorkspace
@@ -47,7 +48,7 @@ mutable struct NKWorkspace
     gdir::Vector{Float64}
     Jg::Vector{Float64}
     ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
-    ω2::Vector{Float64}      # squared merit-norm row factors (GMRES inner product)
+    ωe::Vector{Float64}      # regularized positive-definite GMRES row factors (floor on zero-weight rows)
     # Preallocated AD residual buffers for jv_ad! and assemble_band!
     δd_jv::Any
     Rd_jv::Any
@@ -204,6 +205,7 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       st::SimState, old::OldStageData, sc::NewtonScales,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                       dt::Float64, θ::Float64, ω::Vector{Float64};
+                      row_mer::Union{Nothing,Vector{Float64}} = nothing,
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing)
     n = nk.n
@@ -211,12 +213,24 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     rtol  = cfg.solver.gmres_tol
 
     V, Z, H, cs, sn, g, w, y = nk.V, nk.Z, nk.H, nk.cs, nk.sn, nk.g, nk.w, nk.y
-    ω2 = nk.ω2
-    @inbounds for i in 1:n
-        ω2[i] = ω[i] * ω[i]
+    ωe = nk.ωe
+    if row_mer === nothing
+        @inbounds for i in 1:n
+            ωe[i] = ω[i] > 0.0 ? ω[i] : 1.0e-30
+        end
+    else
+        @inbounds for i in 1:n
+            if ω[i] > 0.0
+                ωe[i] = ω[i]
+            else
+                s = row_mer[i]
+                ωe[i] = 1.0e-30 / (s > 0.0 ? s : 1.0)
+            end
+        end
     end
-    # ω-inner product <a, b>_ω = Σ ω_i² a_i b_i
-    @inline dotω(a, b) = (s = 0.0; @inbounds for i in 1:n; s += ω2[i] * a[i] * b[i]; end; s)
+    # Scale-before-squaring ω-inner product <a, b>_ω = Σ (ωe_i a_i)(ωe_i b_i)
+    # (prevents ω_i² and a_i b_i overflow/underflow -> NaN on extreme CGS scales, while ω_floor keeps the norm strictly PD)
+    @inline dotω(a, b) = (s = 0.0; @inbounds for i in 1:n; s += (ωe[i] * a[i]) * (ωe[i] * b[i]); end; s)
     @inbounds for i in 1:n
         V[i, 1] = -nk.R0[i]
     end
@@ -299,6 +313,57 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         end
     end
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
+end
+
+function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Float64},
+                            L::EqLayout, trace_x_weight::Float64, α::Float64 = 1.0)
+    dmax = 0.0
+    dmax_exp = 0.0
+    @inbounds for j in 1:(st.nz + 1)
+        off = (j - 1) * L.neqn
+        dmax = max(dmax, α * abs(δ[off + L.ir]), α * abs(δ[off + L.im]), α * abs(δ[off + L.iu]))
+        if j <= st.nz
+            drho = α * abs(δ[off + L.id])
+            dT   = α * abs(δ[off + L.it])
+            dmax     = max(dmax, drho, dT)
+            dmax_exp = max(dmax_exp, drho, dT)
+            for g in 1:L.ng
+                idx = off + L.iE0 + 2 * g - 1
+                # Measure actual physical relative change |E_new - E| / max(E, 1e-10 ΣE) = w_E |posmap(α δ_E) - 1|
+                # (asymptotically |α δ_E| on active groups; prevents algebraic w_E * δ_E cancellation lock on draining stiff groups)
+                dE_rel = abs(posmap(α * δ[idx]) - 1.0)
+                dmax = max(dmax, w_row[idx] * dE_rel)
+            end
+            if L.ns > 0
+                xH_rem  = max(1.0 - st.x_chem[1, j] - st.x_chem[2, j], 0.0)
+                xHe_rem = max(1.0 - st.x_chem[3, j] - st.x_chem[4, j], 0.0)
+                xD_rem  = L.ns >= 6 ? max(1.0 - st.x_chem[5, j] - st.x_chem[6, j], 0.0) : 1.0
+                for s in 1:L.ns
+                    dxs = α * δ[off + L.ix0 + s]
+                    xs  = st.x_chem[s, j]
+                    xr  = s <= 2 ? xH_rem : (s <= 4 ? xHe_rem : xD_rem)
+                    w_x = (xs / max(xs, trace_x_weight)) * (xr / max(xr, trace_x_weight))
+                    dmax = max(dmax, w_x * abs(dxs))
+                end
+            end
+            if L.ny > 0
+                for i in 1:L.ny
+                    dYi = α * δ[off + L.iy0 + i]
+                    Yi  = st.Y_nuc[i, j]
+                    w_y = Yi / max(Yi, trace_x_weight)
+                    dmax = max(dmax, w_y * abs(dYi))
+                end
+            end
+        end
+        for g in 1:L.ng
+            idx = off + L.iF0 + 2 * g
+            dmax = max(dmax, w_row[idx] * α * abs(δ[idx]))
+        end
+        if L.iw > 0
+            dmax = max(dmax, α * abs(δ[off + L.iw]))
+        end
+    end
+    return (dmax, dmax_exp)
 end
 
 """
@@ -421,14 +486,6 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
         end
 
-        w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1 (exact Newton steps ALWAYS satisfy Armijo descent!)
-        trueres = 0.0
-        @inbounds for idx in 1:n
-            s = row_jmax[idx]
-            v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
-            v > trueres && (trueres = v)
-        end
-
         row_mer = copy(row_jmax)
         if L.iw > 0 && cfg.convection.enabled
             @inbounds for j in 2:st.nz
@@ -436,6 +493,15 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
             end
         end
+
+        w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1 (exact Newton steps ALWAYS satisfy Armijo descent!)
+        trueres = 0.0
+        @inbounds for idx in 1:n
+            s = row_mer[idx]
+            v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
+            v > trueres && (trueres = v)
+        end
+
         # Merit-norm row factors ω_i = w_row_i / row_mer_i (row_mer_i = 1 where 0): the norm ‖ω ∘ R‖₂ of the line search
         # (merit0 / trial_merit / Cauchy step) and the norm in which GMRES builds its basis and tests gmres_tol.
         ω_mer = nk.ωm
@@ -446,7 +512,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
         # Linear solve for Newton step δ
         if cfg.solver.use_krylov
-            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω_mer; u_grid_prescribed, eos_nuc_pre)
+            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω_mer;
+                                row_mer, u_grid_prescribed, eos_nuc_pre)
             if !gres.ok
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
             end
@@ -460,51 +527,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
         end
 
-        # Measure convergence step dmax (energy-weighted for empty Wien-tail E_g groups)
+        # Measure convergence step dmax (physical relative update for E_g, trace-weighted for x_s / Y_i / F_g)
         # and log-step cap dmax_exp (only for exponential updates ρ, T so linear posmap E_g jumps aren't throttled!)
-        dmax = 0.0
-        dmax_exp = 0.0
-        @inbounds for j in 1:(st.nz + 1)
-            off = (j - 1) * L.neqn
-            dmax = max(dmax, abs(nk.δ[off + L.ir]), abs(nk.δ[off + L.im]), abs(nk.δ[off + L.iu]))
-            if j <= st.nz
-                drho = abs(nk.δ[off + L.id])
-                dT   = abs(nk.δ[off + L.it])
-                dmax     = max(dmax, drho, dT)
-                dmax_exp = max(dmax_exp, drho, dT)
-                for g in 1:L.ng
-                    idx = off + L.iE0 + 2 * g - 1
-                    dmax = max(dmax, w_row[idx] * abs(nk.δ[idx]))
-                end
-                if L.ns > 0
-                    xH_rem  = max(1.0 - st.x_chem[1, j] - st.x_chem[2, j], 0.0)
-                    xHe_rem = max(1.0 - st.x_chem[3, j] - st.x_chem[4, j], 0.0)
-                    xD_rem  = L.ns >= 6 ? max(1.0 - st.x_chem[5, j] - st.x_chem[6, j], 0.0) : 1.0
-                    for s in 1:L.ns
-                        dxs = nk.δ[off + L.ix0 + s]
-                        xs  = st.x_chem[s, j]
-                        xr  = s <= 2 ? xH_rem : (s <= 4 ? xHe_rem : xD_rem)
-                        w_x = (xs / max(xs, trace_x_weight)) * (xr / max(xr, trace_x_weight))
-                        dmax = max(dmax, w_x * abs(dxs))
-                    end
-                end
-                if L.ny > 0
-                    for i in 1:L.ny
-                        dYi = nk.δ[off + L.iy0 + i]
-                        Yi  = st.Y_nuc[i, j]
-                        w_y = Yi / max(Yi, trace_x_weight)
-                        dmax = max(dmax, w_y * abs(dYi))
-                    end
-                end
-            end
-            for g in 1:L.ng
-                idx = off + L.iF0 + 2 * g
-                dmax = max(dmax, w_row[idx] * abs(nk.δ[idx]))
-            end
-            if L.iw > 0
-                dmax = max(dmax, abs(nk.δ[off + L.iw]))
-            end
-        end
+        dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
         if !isfinite(dmax) || !isfinite(dmax_exp)
             return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
         end
@@ -544,8 +569,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             # `sc` multiplies only `δ`, which is identically `δ_zero = 0` here; passing `trial_pre` warms
             # the exact Float64 response/EOS memo for `it + 1` if this trial step is accepted.
-            residual!(nk.R_try, δ_zero, st_try, old, sc, cfg, bc, L, dt, θ;
-                      u_grid_prescribed, eos_nuc_pre = use_lcache ? trial_pre : nothing)
+            # Catch typed trial-rejection errors (EOS/VEF/conduction table domain) so backtracking halves α cleanly.
+            try
+                residual!(nk.R_try, δ_zero, st_try, old, sc, cfg, bc, L, dt, θ;
+                          u_grid_prescribed, eos_nuc_pre = use_lcache ? trial_pre : nothing)
+            catch e
+                e isa EOSConvergenceError && return Inf
+                rethrow()
+            end
             all(isfinite, nk.R_try) || return Inf
             m = 0.0
             @inbounds for i in 1:n
@@ -559,9 +590,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         # Cap only exponential ρ/T jumps to <= 4.0 (factor e^4 ≈ 55) so linear posmap E_g/x_s/Y_i jumps take α = 1!
         α = min(1.0, 4.0 / max(dmax_exp, 4.0))
         accepted = false
+        dmax_acc = Inf
         for _ in 1:12
             merit1 = trial_merit(α)
-            if merit1 <= (1.0 - 1e-4 * α) * merit0 || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol
+            if isfinite(merit1) && (merit1 <= (1.0 - 1e-4 * α) * merit0 || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
+                dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
                 copyto!(st, st_try)
                 accepted = true
                 break
@@ -576,11 +609,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             ncauchy += 1
             ωr = nk.ωr; fill!(ωr, 0.0)
             @inbounds for i in 1:n
-                s = row_mer[i]
-                ω = w_row[i] / (s > 0.0 ? s : 1.0)
-                ωr[i] = ω * ω * nk.R0[i]
+                ωr[i] = ω_mer[i] * nk.R0[i]               # dimensionless O(1) scaled residual r_sc (never overflows ω²)
             end
-            gdir = nk.gdir; fill!(gdir, 0.0)                   # -J_b^T ωr
+            gdir = nk.gdir; fill!(gdir, 0.0)              # -J_b^T Ω (Ω R0)
             @inbounds for kb in 1:nk.nb, o in -2:2
                 cb = kb + o
                 (1 <= cb <= nk.nb) || continue
@@ -588,10 +619,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 r0 = (kb - 1) * nk.neqn
                 c0 = (cb - 1) * nk.neqn
                 for i in 1:nk.neqn
-                    y = ωr[r0 + i]
-                    y == 0.0 && continue
+                    r_sc = ωr[r0 + i]
+                    r_sc == 0.0 && continue
+                    ωi = ω_mer[r0 + i]
                     for j in 1:nk.neqn
-                        gdir[c0 + j] -= M[i, j, kb] * y
+                        gdir[c0 + j] -= (ωi * M[i, j, kb]) * r_sc
                     end
                 end
             end
@@ -600,20 +632,20 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             slope = 0.0                                   # dPsi/dt along gdir (exact)
             curv = 0.0
             @inbounds for i in 1:n
-                s = row_mer[i]
-                ω = w_row[i] / (s > 0.0 ? s : 1.0)
-                slope += ωr[i] * Jg[i]
-                curv += (ω * Jg[i])^2
+                jg_sc = ω_mer[i] * Jg[i]
+                slope += ωr[i] * jg_sc
+                curv  += jg_sc * jg_sc
             end
             if slope < 0.0 && curv > 0.0 && isfinite(slope) && isfinite(curv)
                 tc = -slope / curv                        # minimizer of the linear model along gdir
                 @. nk.δ = tc * gdir
-                dmax = maximum(abs, nk.δ)
+                dmax, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
                 α = 1.0
                 Psi0 = 0.5 * merit0^2
                 for _ in 1:12
                     merit1 = trial_merit(α)
-                    if 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope
+                    if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope
+                        dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
                         copyto!(st, st_try)
                         accepted = true
                         break
@@ -630,16 +662,16 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         end
 
         # `nk.R_try` already holds the exact residual at the accepted `st` (`δ = 0`, independent of `sc`)
-        if α * dmax <= tol
+        if dmax_acc <= tol
             w_fin = _row_weights(st, L, trace_x_weight)
             tr_f = 0.0
             @inbounds for idx in 1:n
-                s = row_jmax[idx]
+                s = row_mer[idx]
                 v = (s > 0.0 ? abs(nk.R_try[idx]) / s : abs(nk.R_try[idx])) * w_fin[idx]
                 v > tr_f && (tr_f = v)
             end
             if tr_f <= max(10.0 * tol, 1e-8)
-                return (converged = true, niters = it, dmax = α * dmax, trueres = tr_f, ncauchy = ncauchy)
+                return (converged = true, niters = it, dmax = dmax_acc, trueres = tr_f, ncauchy = ncauchy)
             end
         end
     end

@@ -28,7 +28,9 @@ using Titan.H2Levels
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
 include(joinpath(@__DIR__, "_nkcheck_av.jl"))
 
-const GATES_SCRATCH = get(ENV, "TITAN_GATES_SCRATCH", "/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/gates")
+const GATES_SCRATCH = get(ENV, "TITAN_GATES_SCRATCH",
+                          isdir("/zpool") ? "/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/gates" :
+                                            joinpath(tempdir(), "titan_v2prod_gates"))
 const GATES_ONLY = get(ENV, "TITAN_GATES_ONLY", "")
 _gate_on(name) = isempty(GATES_ONLY) || GATES_ONLY == name
 const PROD_TOML = joinpath(@__DIR__, "..", "configs", "popiii_default.toml")

@@ -31,7 +31,9 @@ end
 
 const _EX_ONLY = get(ENV, "TITAN_EXPL_ONLY", "")
 _ex_on(name) = isempty(_EX_ONLY) || name in split(_EX_ONLY, ",")
-const _EX_SCRATCH = get(ENV, "TITAN_EXPL_SCRATCH", "/zpool/nvme/data/tabel_scratch/titan_popiii/explorer/rec/test")
+const _EX_SCRATCH = get(ENV, "TITAN_EXPL_SCRATCH",
+                        isdir("/zpool") ? "/zpool/nvme/data/tabel_scratch/titan_popiii/explorer/rec/test" :
+                                          joinpath(tempdir(), "titan_v2prod_explorer_test"))
 mkpath(_EX_SCRATCH)
 _bits(a) = reinterpret(UInt64, vec(Float64.(a)))
 const _EX_STEPS = parse(Int, get(ENV, "TITAN_EXPL_STEPS", "6"))

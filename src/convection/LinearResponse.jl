@@ -13,7 +13,7 @@ module LinearResponse
 using LinearAlgebra: I
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
-using ..Constants: A_RAD
+using ..Constants: A_RAD, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: thermo_from_up
 
@@ -36,6 +36,20 @@ Base.:+(a::CC, b::Real) = b + a
 Base.:-(a::CC, b::Real) = CC(a.re - b, a.im)
 Base.:-(a::Real, b::CC) = CC(a - b.re, -b.im)
 function Base.:/(a::CC, b::CC)
+    ar = abs(pval(b.re)); ai = abs(pval(b.im))
+    mx = max(ar, ai)
+    if !(1.0e-120 < mx < 1.0e120)
+        # Smith's overflow/underflow-safe complex division outside [1e-120, 1e120] (bit-identical inside)
+        if ar >= ai
+            r = b.im / b.re
+            d = b.re + b.im * r
+            return CC((a.re + a.im * r) / d, (a.im - a.re * r) / d)
+        else
+            r = b.re / b.im
+            d = b.im + b.re * r
+            return CC((a.re * r + a.im) / d, (a.im * r - a.re) / d)
+        end
+    end
     n = b.re * b.re + b.im * b.im
     return CC((a.re * b.re + a.im * b.im) / n, (a.im * b.re - a.re * b.im) / n)
 end
@@ -257,75 +271,166 @@ ForwardDiff.:≺(::Type{_LRTagInner}, ::Type{_LRTagOuter}) = false
 ForwardDiff.:≺(::Type{_LRTagOuter}, ::Type{_LRTagOuter}) = false
 ForwardDiff.:≺(::Type{_LRTagInner}, ::Type{_LRTagInner}) = false
 
-"""
-Callable `ε ↦ vec(∂f/∂w (v + Dir ε))`: the response Jacobian of `f_local` w.r.t. its first `m` inputs along the directions
-`Dir[:, c]` (`ε` is an outer Dual; entries of `ε` beyond `size(Dir, 2)` are padding).  The inner `ForwardDiff.jacobian`
-is taken over the outer-Dual element type, so its partials-of-partials are the exact mixed second derivatives
-`Σ_l ∂²f/∂w∂z_l Dir[l, c]` (nested ForwardDiff, declared tag order `_LRTagOuter ≺ _LRTagInner`).
-"""
-struct _LRNested{F}
-    f::F
-    v::Vector{Float64}
-    Dir::Matrix{Float64}
-    m::Int
-end
-function (g::_LRNested)(ε::AbstractVector{S}) where {S}
-    n = length(g.v); m = g.m; K = size(g.Dir, 2)
-    z = Vector{S}(undef, n)
-    @inbounds for l in 1:n
-        acc = convert(S, g.v[l])
-        for c in 1:K
-            d = g.Dir[l, c]
-            d == 0.0 && continue
-            acc += d * ε[c]
-        end
-        z[l] = acc
-    end
-    sf = _LRNestedInner(g.f, z[(m + 1):n])
-    w0 = z[1:m]
-    cfg = ForwardDiff.JacobianConfig(sf, w0, ForwardDiff.Chunk(w0), _LRTagInner())
-    return vec(ForwardDiff.jacobian(sf, w0, cfg, Val{false}()))
-end
-struct _LRNestedInner{F,S}
-    f::F
-    ext::Vector{S}
-end
-@inline function (s::_LRNestedInner)(w::AbstractVector{W}) where {W}
-    m = length(w); e = length(s.ext)
-    z = Vector{W}(undef, m + e)
-    @inbounds for i in 1:m
-        z[i] = w[i]
-    end
-    @inbounds for i in 1:e
-        z[m + i] = convert(W, s.ext[i])
-    end
-    return s.f(z)
-end
-
 # Outer chunk of the nested pass.  Fixed (independent of the residual's chunk and of the number of directions) so that the
 # nested method specializations are compiled once per process; the direction count is padded to a multiple of it.
 const _LR_HESS_CHUNK = 4
 
+struct _LRNestedWS{SO,WI,CO,CI}
+    ε0::Vector{Float64}
+    cfg_o::CO
+    z_o::Vector{SO}
+    w0::Vector{SO}
+    cfg_i::CI
+    z_i::Vector{WI}
+    J_i::Matrix{SO}
+    v_i::Vector{SO}
+    J_o::Matrix{Float64}
+end
+
+function _LRNestedWS(n_in::Int, m_resp::Int, ny::Int)
+    ε0 = zeros(Float64, _LR_HESS_CHUNK)
+    cfg_o = ForwardDiff.JacobianConfig(nothing, ε0, ForwardDiff.Chunk{_LR_HESS_CHUNK}(), _LRTagOuter())
+    SO = eltype(cfg_o.duals)
+    z_o = Vector{SO}(undef, n_in)
+    w0  = Vector{SO}(undef, m_resp)
+    cfg_i = ForwardDiff.JacobianConfig(nothing, w0, ForwardDiff.Chunk(w0), _LRTagInner())
+    WI = eltype(cfg_i.duals)
+    z_i = Vector{WI}(undef, n_in)
+    ny_eff = max(ny, m_resp)
+    J_i = Matrix{SO}(undef, ny_eff, m_resp)
+    v_i = vec(J_i)
+    J_o = Matrix{Float64}(undef, ny_eff * m_resp, _LR_HESS_CHUNK)
+    return _LRNestedWS{SO,WI,typeof(cfg_o),typeof(cfg_i)}(ε0, cfg_o, z_o, w0, cfg_i, z_i, J_i, v_i, J_o)
+end
+
+const _SLOT_LR_WS = [Dict{Tuple{Int,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_lr_ws(n_in::Int, m_resp::Int, ny::Int)
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_LR_WS[s]) :
+        get!(() -> Dict{Tuple{Int,Int,Int},Any}(), task_local_storage(), :titan_lr_ws)::Dict{Tuple{Int,Int,Int},Any}
+    key = (n_in, m_resp, ny)
+    ws = get(d, key, nothing)
+    if ws === nothing
+        ws = _LRNestedWS(n_in, m_resp, ny)
+        d[key] = ws
+    end
+    return ws
+end
+
 """
-    lresp_dJ(f_local, v, m_resp, Dir) -> dJ::Array{Float64,3}
+Callable `ε ↦ vec(∂f/∂w (v + Dir ε))`: the response Jacobian of `f_local` w.r.t. its first `m` inputs along up to
+`_LR_HESS_CHUNK` directions starting at column `c0` of `Dir`.  The inner `ForwardDiff.jacobian` is taken over the
+outer-Dual element type, so its partials-of-partials are the exact mixed second derivatives `Σ_l ∂²f/∂w∂z_l Dir[l, c]`
+(nested ForwardDiff, declared tag order `_LRTagOuter ≺ _LRTagInner`).
+"""
+struct _LRNestedChunk{F,WS}
+    f::F
+    v::Vector{Float64}
+    Dir::Matrix{Float64}
+    c0::Int
+    nc::Int
+    m::Int
+    ny::Int
+    ws::WS
+end
+
+struct _LRNestedInner{F,S,WI}
+    f::F
+    z_ext::Vector{S}
+    m::Int
+    z_buf::Vector{WI}
+end
+@inline function (s::_LRNestedInner{F,S,WI})(w::AbstractVector{W}) where {F,S,WI,W}
+    m = s.m; n = length(s.z_ext)
+    z = (W === WI && length(s.z_buf) == n) ? s.z_buf : Vector{W}(undef, n)
+    @inbounds for i in 1:m
+        z[i] = w[i]
+    end
+    @inbounds for i in (m + 1):n
+        z[i] = convert(W, s.z_ext[i])
+    end
+    return s.f(z)
+end
+
+function (g::_LRNestedChunk{F,WS})(ε::AbstractVector{S}) where {F,WS,S}
+    n = length(g.v); m = g.m; c0 = g.c0; nc = g.nc; ws = g.ws
+    if S === eltype(ws.z_o)
+        z = ws.z_o
+        w0 = ws.w0
+        @inbounds for l in 1:n
+            acc = convert(S, g.v[l])
+            for k in 1:nc
+                d = g.Dir[l, c0 + k - 1]
+                d == 0.0 && continue
+                acc += d * ε[k]
+            end
+            z[l] = acc
+        end
+        @inbounds for i in 1:m
+            w0[i] = z[i]
+        end
+        sf = _LRNestedInner{F,S,eltype(ws.z_i)}(g.f, z, m, ws.z_i)
+        if g.ny > 0 && size(ws.J_i, 1) == g.ny
+            ForwardDiff.jacobian!(ws.J_i, sf, w0, ws.cfg_i, Val{false}())
+            return ws.v_i
+        end
+        return vec(ForwardDiff.jacobian(sf, w0, ws.cfg_i, Val{false}()))
+    end
+    z_gen = Vector{S}(undef, n)
+    @inbounds for l in 1:n
+        acc = convert(S, g.v[l])
+        for k in 1:nc
+            d = g.Dir[l, c0 + k - 1]
+            d == 0.0 && continue
+            acc += d * ε[k]
+        end
+        z_gen[l] = acc
+    end
+    w_gen = z_gen[1:m]
+    sf_gen = _LRNestedInner{F,S,S}(g.f, z_gen, m, Vector{S}(undef, n))
+    cfg = ForwardDiff.JacobianConfig(sf_gen, w_gen, ForwardDiff.Chunk(w_gen), _LRTagInner())
+    return vec(ForwardDiff.jacobian(sf_gen, w_gen, cfg, Val{false}()))
+end
+
+"""
+    lresp_dJ(f_local, v, m_resp, Dir; ny = 0) -> dJ::Array{Float64,3}
 
 Exact `dJ[i, j, c] = Σ_l (∂J_ij/∂z_l) Dir[l, c]` (`J = ∂f_i/∂z_j`, `j ≤ m_resp` the response Jacobian) at the Float64 point
-`v`, by nested ForwardDiff (`_LRNested`).  With `Dir` = identity this is the Hessian `H[i, j, l] = ∂J_ij/∂z_l` of the
+`v`, by nested ForwardDiff (`_LRNestedChunk`).  With `Dir` = identity this is the Hessian `H[i, j, l] = ∂J_ij/∂z_l` of the
 response, from which the lift along ANY outer Dual is the exact chain-rule contraction `Σ_l H[i, j, l] ∂z_l`.
 """
-function lresp_dJ(f_local::F, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}) where {F}
+function _lresp_dJ_ws!(ws::_LRNestedWS, f_local::F, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}, ny::Int) where {F}
     K = size(Dir, 2); W = _LR_HESS_CHUNK
-    npad = W * cld(K, W)
-    g  = _LRNested{F}(f_local, v, Dir, m_resp)
-    ε0 = zeros(Float64, npad)
-    cfg = ForwardDiff.JacobianConfig(g, ε0, ForwardDiff.Chunk{W}(), _LRTagOuter())
-    J2 = ForwardDiff.jacobian(g, ε0, cfg, Val{false}())
-    ny = size(J2, 1) ÷ m_resp
-    dJ = Array{Float64,3}(undef, ny, m_resp, K)
-    @inbounds for c in 1:K, j in 1:m_resp, i in 1:ny
-        dJ[i, j, c] = J2[(j - 1) * ny + i, c]
+    dJ = ny > 0 ? Array{Float64,3}(undef, ny, m_resp, K) : nothing
+    for c0 in 1:W:K
+        nc = min(W, K - c0 + 1)
+        g = _LRNestedChunk{F,typeof(ws)}(f_local, v, Dir, c0, nc, m_resp, ny, ws)
+        if ny > 0 && size(ws.J_o, 1) == ny * m_resp
+            ForwardDiff.jacobian!(ws.J_o, g, ws.ε0, ws.cfg_o, Val{false}())
+            J2 = ws.J_o
+            out = dJ::Array{Float64,3}
+            @inbounds for k in 1:nc, j in 1:m_resp, i in 1:ny
+                out[i, j, c0 + k - 1] = J2[(j - 1) * ny + i, k]
+            end
+        else
+            J2 = ForwardDiff.jacobian(g, ws.ε0, ws.cfg_o, Val{false}())
+            ny_act = size(J2, 1) ÷ m_resp
+            if dJ === nothing
+                dJ = Array{Float64,3}(undef, ny_act, m_resp, K)
+            end
+            out = dJ::Array{Float64,3}
+            @inbounds for k in 1:nc, j in 1:m_resp, i in 1:ny_act
+                out[i, j, c0 + k - 1] = J2[(j - 1) * ny_act + i, k]
+            end
+        end
     end
-    return dJ
+    return dJ === nothing ? Array{Float64,3}(undef, max(ny, m_resp), m_resp, 0) : dJ
+end
+
+function lresp_dJ(f_local::F, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}; ny::Int = 0) where {F}
+    ws = _get_lr_ws(length(v), m_resp, ny)
+    return _lresp_dJ_ws!(ws, f_local, v, m_resp, Dir, ny)
 end
 lresp_hessian(f_local, v::Vector{Float64}, m_resp::Int) =
     lresp_dJ(f_local, v, m_resp, Matrix{Float64}(I, length(v), length(v)))
@@ -438,22 +543,67 @@ function _compute_cols!(entry::LRespEntry, f_local, v::Vector{Float64}, m_resp::
     @inbounds for (k, l) in enumerate(cols)
         Dir[l, k] = 1.0
     end
-    _hess_store!(entry, cols, lresp_dJ(f_local, v, m_resp, Dir), m_resp, n_in)
+    _hess_store!(entry, cols, lresp_dJ(f_local, v, m_resp, Dir; ny = m_resp), m_resp, n_in)
     return nothing
 end
-# `dJ` along the directions `Dir` plus (in the otherwise idle padding lanes of the same outer chunks) the unit-direction columns
-# `cols`, which are stored in the entry; returns the part belonging to `Dir`.
-function _lresp_dJ_with_cols!(entry::LRespEntry, f_local, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}, cols::Vector{Int})
-    isempty(cols) && return lresp_dJ(f_local, v, m_resp, Dir)
+# `dJ` along the directions `Dir`, promoting any single-input direction `s * e_{l0}` directly to its unit Hessian column `e_{l0}`
+# (stored in `entry.Hp`) and spending idle `_LR_HESS_CHUNK` padding lanes on missing columns from `pool`.
+function _lresp_dJ_with_cols!(entry::LRespEntry, f_local, v::Vector{Float64}, m_resp::Int,
+                              Dir::Matrix{Float64}, pool::Vector{Int})
     n_in = length(v); K = size(Dir, 2)
-    Dx = zeros(Float64, n_in, K + length(cols))
-    Dx[:, 1:K] .= Dir
-    @inbounds for (k, l) in enumerate(cols)
-        Dx[l, K + k] = 1.0
+    ucol   = zeros(Int, K)
+    uscale = zeros(Float64, K)
+    mcols  = Int[]
+    ucols  = Int[]
+    @inbounds for k in 1:K
+        nz_cnt = 0; l0 = 0; s0 = 0.0
+        for l in 1:n_in
+            d = Dir[l, k]
+            if d != 0.0
+                nz_cnt += 1
+                l0 = l; s0 = d
+                nz_cnt > 1 && break
+            end
+        end
+        if nz_cnt == 1
+            ucol[k] = l0; uscale[k] = s0
+            has_l0 = !isempty(entry.Hmask) && entry.Hmask[l0]
+            (!has_l0 && !(l0 in ucols)) && push!(ucols, l0)
+        elseif nz_cnt > 1
+            push!(mcols, k)
+        end
     end
-    dJx = lresp_dJ(f_local, v, m_resp, Dx)
-    _hess_store!(entry, cols, dJx[:, :, (K + 1):end], m_resp, n_in)
-    return dJx[:, :, 1:K]
+    nm = length(mcols); nu = length(ucols)
+    n_eval = nm + nu
+    dJa = zeros(Float64, m_resp, m_resp, K)
+    if n_eval > 0
+        nfill = _LR_HESS_CHUNK * cld(n_eval, _LR_HESS_CHUNK) - n_eval
+        mc = [l for l in _missing_cols(entry, pool) if !(l in ucols)]
+        extra = mc[1:min(nfill, length(mc))]
+        all_u = isempty(extra) ? ucols : vcat(ucols, extra)
+        Dx = zeros(Float64, n_in, nm + length(all_u))
+        @inbounds for (idx, k) in enumerate(mcols), l in 1:n_in
+            Dx[l, idx] = Dir[l, k]
+        end
+        @inbounds for (idx, l) in enumerate(all_u)
+            Dx[l, nm + idx] = 1.0
+        end
+        dJx = lresp_dJ(f_local, v, m_resp, Dx; ny = m_resp)
+        !isempty(all_u) && _hess_store!(entry, all_u, dJx[:, :, (nm + 1):end], m_resp, n_in)
+        @inbounds for (idx, k) in enumerate(mcols), j in 1:m_resp, i in 1:m_resp
+            dJa[i, j, k] = dJx[i, j, idx]
+        end
+    end
+    @inbounds for k in 1:K
+        l0 = ucol[k]
+        l0 == 0 && continue
+        s0 = uscale[k]
+        Hp = entry.Hp::Array{Float64,3}
+        for j in 1:m_resp, i in 1:m_resp
+            dJa[i, j, k] = Hp[i, j, l0] * s0
+        end
+    end
+    return dJa
 end
 
 
@@ -529,43 +679,36 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
         return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
     end
     dJ = zeros(Float64, m_resp, m_resp, C)
-    if true
-        if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
-            # directional pass.  With an entry, the outer chunk is padded to a multiple of `_LR_HESS_CHUNK` lanes anyway; the
-            # padding lanes carry Hessian columns (unit directions) that the later full Hessian needs: no chunk is wasted.
-            Dir = Matrix{Float64}(undef, n_in, length(act))
-            @inbounds for (k, c) in enumerate(act), l in 1:n_in
-                Dir[l, k] = Ps[l][c]
-            end
-            dJa = if entry === nothing
-                lresp_dJ(f_local, v, m_resp, Dir)
-            else
-                nfill = _LR_HESS_CHUNK * cld(length(act), _LR_HESS_CHUNK) - length(act)
-                mc = _missing_cols(entry, pool)
-                _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, mc[1:min(nfill, length(mc))])
-            end
-            @inbounds for (k, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
-                dJ[i, j, c] = dJa[i, j, k]
-            end
+    if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
+        # directional pass.  With an entry, single-input directions are normalized to unit Hessian columns and the outer chunk's
+        # idle padding lanes carry missing Hessian columns from `pool`, so at most `cld(#pool, _LR_HESS_CHUNK)` chunks are spent.
+        Dir = Matrix{Float64}(undef, n_in, length(act))
+        @inbounds for (k, c) in enumerate(act), l in 1:n_in
+            Dir[l, k] = Ps[l][c]
+        end
+        dJa = entry === nothing ? lresp_dJ(f_local, v, m_resp, Dir; ny = m_resp) :
+                                  _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, pool)
+        @inbounds for (k, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
+            dJ[i, j, c] = dJa[i, j, k]
+        end
+    else
+        need = [l for l in 1:n_in if any(c -> Ps[l][c] != 0.0, act)]
+        if entry.H === nothing
+            _compute_cols!(entry, f_local, v, m_resp, union(_missing_cols(entry, pool), need))
+            entry.H = entry.Hp
         else
-            need = [l for l in 1:n_in if any(c -> Ps[l][c] != 0.0, act)]
-            if entry.H === nothing
-                _compute_cols!(entry, f_local, v, m_resp, union(_missing_cols(entry, pool), need))
-                entry.H = entry.Hp
-            else
-                _compute_cols!(entry, f_local, v, m_resp, need)   # columns outside the pool that this lift happens to need
-            end
-            H = entry.H
-            @inbounds for c in act, l in 1:n_in
-                pl = Ps[l][c]
-                pl == 0.0 && continue
-                for j in 1:m_resp, i in 1:m_resp
-                    dJ[i, j, c] += H[i, j, l] * pl
-                end
+            _compute_cols!(entry, f_local, v, m_resp, need)   # columns outside the pool that this lift happens to need
+        end
+        H = entry.H
+        @inbounds for c in act, l in 1:n_in
+            pl = Ps[l][c]
+            pl == 0.0 && continue
+            for j in 1:m_resp, i in 1:m_resp
+                dJ[i, j, c] += H[i, j, l] * pl
             end
         end
-        entry === nothing || (entry.nlift += 1)
     end
+    entry === nothing || (entry.nlift += 1)
 
     @inline function lift_der(i::Int, j::Int)
         tup = ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))

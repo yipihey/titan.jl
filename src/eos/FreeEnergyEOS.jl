@@ -1298,10 +1298,18 @@ function _metal_fields_start_core(Rm, T::Float64, comp::GasComp{Float64}, ln_ne_
         return ln_ne_I > -9.0e5 ? _lse2(ln_ne_hh, ln_ne_I) : ln_ne_hh
     end
     h(η) = _mue_over_kT(ln_ne_tot(η), T, pairs, Float64) - η     # strictly decreasing in η
-    # Illinois regula falsi on the bracket [-3000, 3000] (h(lo) > 0 > h(hi)), stopped when the bracket is narrower than
-    # 1e-12 max(1, |lo|); h is almost linear (slope -1) because the metals only perturb μ_e/kT.
+    # Illinois regula falsi on [-3000, 3000] (widened geometrically only if extreme degeneracy puts μ_e/kT outside [-3000, 3000]),
+    # stopped when the bracket is narrower than 1e-12 max(1, |lo|); h is almost linear (slope -1).
     lo = -3000.0; hi_b = 3000.0
     flo = h(lo); fhi = h(hi_b)
+    while fhi > 0.0 && hi_b < 1.0e9
+        hi_b *= 4.0
+        fhi = h(hi_b)
+    end
+    while flo < 0.0 && lo > -1.0e9
+        lo *= 4.0
+        flo = h(lo)
+    end
     η0 = lo; side = 0
     for _ in 1:200
         η0 = (lo * fhi - hi_b * flo) / (fhi - flo)
@@ -1778,7 +1786,8 @@ function _newton_loop(w_start::Vector{Float64}, evalRJ, evalR)
             all(isfinite, δ) || break
         end
         mδ = maximum(abs, δ)
-        cap = maximum(abs, w) > 40.0 ? 1.0e6 : max(20.0, 2.0 * maximum(abs, w))
+        wmax = maximum(abs, w)
+        cap = wmax > 40.0 ? max(1.0e6, 4.0 * wmax) : max(20.0, 2.0 * wmax)
         mδ > cap && (δ .*= cap / mδ)
         α = 1.0
         slope = dot(J' * R, δ)
