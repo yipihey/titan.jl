@@ -41,7 +41,7 @@ using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
 using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp, load_stellar_table, CRHO0, CRHO_TOP, CT0, CT_TOP
-using ..ModelAtom: solve_cr_triplet, CRAtomResult, CRTripletResult
+using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_thermo, CRAtomResult, CRTripletResult, CRTripletThermo
 using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
@@ -225,10 +225,21 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                       nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
                       nuc_z0::Union{Nothing,Vector{Float64}} = nothing,
-                      straight_through::Bool = false)
+                      straight_through::Bool = false,
+                      need_opac::Bool = true,
+                      count_dual::Bool = false)
+    S_out = promote_type(typeof(rho), typeof(Tgas),
+                         Y_nuc === nothing ? Float64 : eltype(Y_nuc),
+                         x_chem === nothing ? Float64 : eltype(x_chem),
+                         E_g === nothing ? Float64 : eltype(E_g),
+                         dr === nothing ? Float64 : typeof(dr),
+                         N_col_H === nothing ? Float64 : typeof(N_col_H),
+                         N_col_He1 === nothing ? Float64 : typeof(N_col_He1),
+                         N_col_He2 === nothing ? Float64 : typeof(N_col_He2),
+                         Float64)
     if cfg.microphysics.eos == :ideal
         p, u, cs = ideal_eos(rho, Tgas, cfg)
-        return (p, u, cs, nothing)
+        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), nothing)
     end
     has_nuc = Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
     # Coupled non-LTE kinetics: H/He populations are kinetic variables; metals (if any) are in ionization
@@ -244,55 +255,180 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         E_cr  = E_g === nothing ? Float64[] : E_g
         edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
         par = DEFAULT_HSPAR
-        # Metals at the kinetic H/He state: `hi` carries their stage moments (inactive/empty at Z = 0)
-        mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
-        hm = mcomp !== nothing
-        hi = hm ? metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
-                                       par = DEFAULT_HSPAR) : nothing
-        ne_c = hm ? d.ne + hi.ne_I : d.ne          # total electron density seen by the atoms
-        ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
-        nc = hm ? (ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I) : (ne_pos + d.nH + d.nH2 + d.nHe + d.nHep)
         α3_H  = par.α_ub_H^3
         α3_He = par.α_ub_He^3
-        eqk = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
-        # with metals the non-ideal shifts include the heavy-ion Coulomb / excitation-volume terms
-        dμ_all = hm ? delta_mu_ex_7(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; hi, par) : eqk.dμ
-        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ_all
-        dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
-        dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
-        dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
-        dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
-        dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
-        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
-        dr_cr = dr === nothing ? zero(Tgas) : dr
-        Tgas isa ForwardDiff.Dual ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
-        cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
-                                  E_cr, ng_cr, edges_cr;
-                                  dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
-                                  nc = nc, α3_H = α3_H, α3_He = α3_He,
-                                  dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
-        cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
-        cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
-        u, p = if hm
-            eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                            nD = d.nD, nDp = d.nDp, nHD = d.nHD,
-                            cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi = hi)
+        # Metals at the kinetic H/He state: `hi` carries their stage moments (inactive/empty at Z = 0).
+        # Use direct `if mcomp !== nothing` union-splitting so `mcomp` and `hi` infer concretely with zero boxing.
+        mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
+        if mcomp !== nothing
+            hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
+                                      par = DEFAULT_HSPAR)
+            ne_c   = d.ne + hi.ne_I
+            ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
+            nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
+            eqk    = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
+            dμ_all = delta_mu_ex_7(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; hi, par)
+            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ_all
+            dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
+            dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
+            dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
+            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+            dr_cr = dr === nothing ? zero(Tgas) : dr
+            (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
+            cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                      E_cr, ng_cr, edges_cr;
+                                      dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                      nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                      dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                      need_opac = need_opac)
+            cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
+            cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
+            u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD,
+                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi = hi)
         else
-            eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                            nD = d.nD, nDp = d.nDp, nHD = d.nHD,
-                            cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
+            ne_c   = d.ne
+            ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
+            nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep
+            eqk    = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
+            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+            dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
+            dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
+            dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
+            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+            dr_cr = dr === nothing ? zero(Tgas) : dr
+            (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
+            cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                      E_cr, ng_cr, edges_cr;
+                                      dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                      nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                      dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                      need_opac = need_opac)
+            cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
+            cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
+            u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD,
+                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
         end
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
-        return (p, u, cs, cr_out)
+        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), cr_out::CRTripletResult{S_out})
     end
-    if has_nuc
-        u, p = eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
+    u_lte, p_lte = if has_nuc
+        eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
     else
         tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
-        u, p = lte_eos(tab, rho, Tgas)
+        lte_eos(tab, rho, Tgas)
     end
-    cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
-    return (p, u, cs, nothing)
+    u_s = convert(S_out, u_lte)::S_out
+    p_s = convert(S_out, p_lte)::S_out
+    cs_s = convert(S_out, sqrt(max((5.0 / 3.0) * p_s / rho, zero(p_s / rho))))::S_out
+    return (p_s, u_s, cs_s, nothing)
+end
+
+function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
+                             Y_nuc::Union{Nothing,AbstractVector} = nothing,
+                             x_chem::Union{Nothing,AbstractVector} = nothing,
+                             lte_tab::Union{Nothing,LTETable} = nothing,
+                             E_g::Union{Nothing,AbstractVector} = nothing,
+                             dr = nothing,
+                             N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                             nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
+                             nuc_z0::Union{Nothing,Vector{Float64}} = nothing,
+                             straight_through::Bool = false,
+                             count_dual::Bool = false)
+    S_out = promote_type(typeof(rho), typeof(Tgas),
+                         Y_nuc === nothing ? Float64 : eltype(Y_nuc),
+                         x_chem === nothing ? Float64 : eltype(x_chem),
+                         E_g === nothing ? Float64 : eltype(E_g),
+                         dr === nothing ? Float64 : typeof(dr),
+                         N_col_H === nothing ? Float64 : typeof(N_col_H),
+                         N_col_He1 === nothing ? Float64 : typeof(N_col_He1),
+                         N_col_He2 === nothing ? Float64 : typeof(N_col_He2),
+                         Float64)
+    if cfg.microphysics.eos == :ideal
+        p, u, cs = ideal_eos(rho, Tgas, cfg)
+        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), nothing)
+    end
+    has_nuc = Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
+    if cfg.microphysics.kinetics == :primordial_coupled && x_chem !== nothing && length(x_chem) >= 4
+        inc_D = cfg.microphysics.include_deuterium && length(x_chem) >= 6
+        xDp = inc_D ? x_chem[I_DP] : zero(x_chem[I_HP])
+        xHD = inc_D ? x_chem[I_HD] : zero(x_chem[I_HP])
+        d = species_densities(rho, cfg.microphysics.x_primordial, cfg.microphysics.y_primordial,
+                              x_chem[I_HP], x_chem[I_H2], x_chem[I_HEP], x_chem[I_HEPP];
+                              xDp, xHD, include_D = inc_D, straight_through)
+        ng_cr = (E_g !== nothing && cfg.radiation.enabled && cfg.radiation.ngroups > 0) ? cfg.radiation.ngroups : 0
+        E_cr  = E_g === nothing ? Float64[] : E_g
+        edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
+        par = DEFAULT_HSPAR
+        α3_H  = par.α_ub_H^3
+        α3_He = par.α_ub_He^3
+        mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
+        if mcomp !== nothing
+            hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
+                                      par = DEFAULT_HSPAR)
+            ne_c   = d.ne + hi.ne_I
+            ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
+            nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
+            eqk    = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
+            dμ_all = delta_mu_ex_7(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; hi, par)
+            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ_all
+            dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
+            dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
+            dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
+            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+            dr_cr = dr === nothing ? zero(Tgas) : dr
+            (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
+            crt = solve_cr_triplet_thermo(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                          E_cr, ng_cr, edges_cr;
+                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+            u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD,
+                                   cr_E_exc = crt.E_exc, cr_P_ub = crt.P_ub, hi = hi)
+        else
+            ne_c   = d.ne
+            ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
+            nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep
+            eqk    = equilibrium_constants(Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne_c; par)
+            _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+            dlnZ_H   = lnZ_atom(HI_DATA,   Tgas, nc, α3_H)  - eqk.lnZH_id
+            dlnZ_He  = lnZ_atom(HEI_DATA,  Tgas, nc, α3_He) - eqk.lnZHe_id
+            dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, α3_He) - eqk.lnZHep_id
+            dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
+            dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
+            dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
+            dr_cr = dr === nothing ? zero(Tgas) : dr
+            (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
+            crt = solve_cr_triplet_thermo(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                          E_cr, ng_cr, edges_cr;
+                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+            u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD,
+                                   cr_E_exc = crt.E_exc, cr_P_ub = crt.P_ub)
+        end
+        cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
+        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), crt::CRTripletThermo{S_out})
+    end
+    u_lte, p_lte = if has_nuc
+        eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
+    else
+        tab = lte_tab === nothing ? get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0) : lte_tab
+        lte_eos(tab, rho, Tgas)
+    end
+    u_s = convert(S_out, u_lte)::S_out
+    p_s = convert(S_out, p_lte)::S_out
+    cs_s = convert(S_out, sqrt(max((5.0 / 3.0) * p_s / rho, zero(p_s / rho))))::S_out
+    return (p_s, u_s, cs_s, nothing)
 end
 
 function eval_eos(rho, Tgas, cfg::TitanConfig;
@@ -763,7 +899,7 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
     return (Γ1, δ, cP, P_tot, cs)
 end
 
-struct _LRespLocal{PT}
+struct _LRespLocal{PT,YF}
     cfg::TitanConfig
     X::Float64
     Y::Float64
@@ -774,7 +910,7 @@ struct _LRespLocal{PT}
     n_in::Int
     edges::Vector{Float64}
     pt::PT
-    Y_nuc::Union{Nothing,Vector{Float64}}   # frozen abundances (metals of the coupled EOS)
+    Y_nuc::YF                               # frozen abundances (Nothing or Vector{Float64})
     cr::Base.RefValue{Any}                  # CR-atom triplet of the last evaluation (see `lresp_aux`)
 end
 
@@ -865,23 +1001,58 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     N_col_He1z = N_out_He1z + sp_z.nHe  * dr_z
     N_col_He2z = N_out_He2z + sp_z.nHep * dr_z
     # Exact SAME _eval_eos_cr call (including CR excited-state energy, excluded-volume pressure & cumulative Lyman columns!)
-    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
-                                       N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
-                                       straight_through = true)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
     pt_rhs = fl.lrad ? fl.pt : nothing
+    out = Vector{S}(undef, fl.inc_D ? 8 : 6)
+    if S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual
+        p_z, u_z, _, crt = _eval_eos_cr_thermo(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+                                               N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
+                                               straight_through = true)
+        rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
+                             X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D,
+                             N_H2_col = N_H2_z, dr = dr_z,
+                             N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
+                             cr_trip = crt, straight_through = true)
+        @inbounds begin
+            out[1] = p_z; out[2] = u_z
+            out[3] = rhs.dx_Hp; out[4] = rhs.dx_H2; out[5] = rhs.dx_Hep; out[6] = rhs.dx_Hepp
+            if fl.inc_D
+                out[7] = rhs.dx_Dp; out[8] = rhs.dx_HD
+            end
+        end
+        return out
+    end
+    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+                                       N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
+                                       straight_through = true)
     rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
                          X = fl.X, Y = fl.Y, xDp, xHD, include_D = fl.inc_D,
                          N_H2_col = N_H2_z, dr = dr_z,
                          N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                          cr_trip = cr_out, straight_through = true)
     fl.cr[] = cr_out
-    if fl.inc_D
-        return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp, rhs.dx_Dp, rhs.dx_HD]
+    @inbounds begin
+        out[1] = p_z
+        out[2] = u_z
+        out[3] = rhs.dx_Hp
+        out[4] = rhs.dx_H2
+        out[5] = rhs.dx_Hep
+        out[6] = rhs.dx_Hepp
+        if fl.inc_D
+            out[7] = rhs.dx_Dp
+            out[8] = rhs.dx_HD
+        end
     end
-    return S[p_z, u_z, rhs.dx_Hp, rhs.dx_H2, rhs.dx_Hep, rhs.dx_Hepp]
+    return out
 end
+
+const _EMPTY_F64_VEC = Float64[]
+const _HESS_INPUTS_FROZEN = [Int[1:(n - 5); n] for n in 6:32]
+const _HESS_INPUTS_ALL    = [collect(1:n) for n in 6:32]
+@inline _get_hess_inputs(n_in::Int, freeze_nonlocal::Bool) =
+    (6 <= n_in <= 32) ? (freeze_nonlocal ? @inbounds(_HESS_INPUTS_FROZEN[n_in - 5]) : @inbounds(_HESS_INPUTS_ALL[n_in - 5])) :
+                        (freeze_nonlocal ? [1:(n_in - 5); n_in] : collect(1:n_in))
 
 """
 Local input tuple `[ρ, T, x_1..x_ns, E_1..E_ng_eff, N_H2_col, N_out_H, N_out_He1, N_out_He2, dr]` of the
@@ -913,9 +1084,9 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
     ins[n_in - 2] = N_out_He1_k
     ins[n_in - 1] = N_out_He2_k
     ins[n_in]     = dr_k
-    Yfro = Y_nuc === nothing ? nothing : Float64[pval(y) for y in Y_nuc]
+    Yfro = Y_nuc === nothing ? nothing : (Y_nuc isa Vector{Float64} ? Y_nuc : Float64[pval(y) for y in Y_nuc])
     f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro, Ref{Any}(nothing))
-    return f_local, ins, (Yfro === nothing ? Float64[] : Yfro)
+    return f_local, ins, (Yfro === nothing ? _EMPTY_F64_VEC : Yfro)
 end
 
 """
@@ -938,7 +1109,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
     # Inputs n_in-4:n_in-1 are the column densities (N_H2, N_out_{H,He1,He2}); with `freeze_nonlocal` they are Float64 constants
     # of the Newton unknowns (see `_accum_h2_col!`, `accum_lyman_cols!`), so the response Hessian has no column for them.
     n_in   = length(ins)
-    hess_inputs = freeze_nonlocal ? [1:(n_in - 5); n_in] : collect(1:n_in)
+    hess_inputs = _get_hess_inputs(n_in, freeze_nonlocal)
     d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, hess_inputs)
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
@@ -1214,6 +1385,26 @@ function _eval_eos_cr_sub(::Type{T}, ::Val{K}, mask::UInt64,
                           need_cr::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{Tag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
+    if !need_cr
+        p_t, u_t, cs_t, _ = _eval_eos_cr_thermo(
+            _proj_dual(Dsub, rho, lanes), _proj_dual(Dsub, Tgas, lanes), cfg;
+            Y_nuc   = _proj_any(Dsub, Y_nuc, lanes),
+            x_chem  = _proj_any(Dsub, x_chem, lanes),
+            lte_tab = lte_tab,
+            E_g     = _proj_any(Dsub, E_g, lanes),
+            dr      = _proj_dual(Dsub, dr, lanes),
+            N_col_H   = _proj_any(Dsub, N_col_H, lanes),
+            N_col_He1 = _proj_any(Dsub, N_col_He1, lanes),
+            N_col_He2 = _proj_any(Dsub, N_col_He2, lanes),
+            nuc_pre   = nuc_pre,
+        )
+        if _fin_dual(p_t) && _fin_dual(u_t) && _fin_dual(cs_t)
+            return (_scat_dual(T, p_t, inv_map), _scat_dual(T, u_t, inv_map),
+                    _scat_dual(T, cs_t, inv_map), nothing)
+        end
+        p_f, u_f, cs_f, _ = _eval_eos_cr_thermo(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
+        return (p_f, u_f, cs_f, nothing)
+    end
     p_s, u_s, cs_s, cr_s = _eval_eos_cr(
         _proj_dual(Dsub, rho, lanes), _proj_dual(Dsub, Tgas, lanes), cfg;
         Y_nuc   = _proj_any(Dsub, Y_nuc, lanes),
@@ -1226,9 +1417,9 @@ function _eval_eos_cr_sub(::Type{T}, ::Val{K}, mask::UInt64,
         N_col_He2 = _proj_any(Dsub, N_col_He2, lanes),
         nuc_pre   = nuc_pre,
     )
-    if _fin_dual(p_s) && _fin_dual(u_s) && _fin_dual(cs_s) && (!need_cr || _fin_any(cr_s))
+    if _fin_dual(p_s) && _fin_dual(u_s) && _fin_dual(cs_s) && _fin_any(cr_s)
         return (_scat_dual(T, p_s, inv_map), _scat_dual(T, u_s, inv_map),
-                _scat_dual(T, cs_s, inv_map), need_cr ? _scat_any(T, cr_s, inv_map) : nothing)
+                _scat_dual(T, cs_s, inv_map), _scat_any(T, cr_s, inv_map))
     end
     return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
 end
@@ -1240,7 +1431,7 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig;
                                  nuc_pre = nothing, need_cr::Bool = true) where {T<:Real}
     if !(T <: ForwardDiff.Dual) || !(ForwardDiff.valtype(T) === Float64) ||
        ForwardDiff.npartials(T) <= 16 || ForwardDiff.npartials(T) > 64
-        return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
+        return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_opac = need_cr)
     end
     C = ForwardDiff.npartials(T)
     mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(dr) |
@@ -1257,14 +1448,31 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig;
         end
     end
     n_act = count_ones(mask)
-    if n_act == 1
+    if n_act == 0
+        Yf = Y_nuc === nothing ? nothing : (Y_nuc isa Vector{Float64} ? Y_nuc : Float64[pval(z) for z in Y_nuc])
+        xf = x_chem === nothing ? nothing : Float64[pval(z) for z in x_chem]
+        Ef = E_g === nothing ? nothing : Float64[pval(z) for z in E_g]
+        NcH_f   = N_col_H   === nothing ? nothing : Float64(pval(N_col_H))
+        NcHe1_f = N_col_He1 === nothing ? nothing : Float64(pval(N_col_He1))
+        NcHe2_f = N_col_He2 === nothing ? nothing : Float64(pval(N_col_He2))
+        p_f, u_f, cs_f, cr_f = _eval_eos_cr(
+            Float64(pval(rho)), Float64(pval(Tgas)), cfg;
+            Y_nuc = Yf, x_chem = xf, lte_tab, E_g = Ef, dr = Float64(pval(dr)),
+            N_col_H = NcH_f, N_col_He1 = NcHe1_f, N_col_He2 = NcHe2_f,
+            nuc_pre, need_opac = need_cr, count_dual = true,
+        )
+        if isfinite(p_f) && isfinite(u_f) && isfinite(cs_f) && (!need_cr || cr_f === nothing || _fin_any(cr_f))
+            return (convert(T, p_f), convert(T, u_f), convert(T, cs_f), need_cr ? cr_f : nothing)
+        end
+        return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_opac = need_cr)
+    elseif n_act == 1
         return _eval_eos_cr_sub(T, Val(1), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     elseif n_act <= 16 && C > 16
         return _eval_eos_cr_sub(T, Val(16), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     elseif n_act <= 30 && C > 30
         return _eval_eos_cr_sub(T, Val(30), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     end
-    return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
+    return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_opac = need_cr)
 end
 
 @inline function _tdc_face_geom_sup(r_j, drc, m_j, d_lo, d_hi, P_lo, P_hi, e_lo, e_hi,

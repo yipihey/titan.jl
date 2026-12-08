@@ -163,6 +163,7 @@ export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
         foreach(empty!, Residuals._SLOT_RESID_WS)
         foreach(empty!, Residuals._SLOT_KEY_BUF)
         foreach(empty!, LinearResponse._SLOT_LR_WS)
+        foreach(empty!, LinearResponse._SLOT_LR_CC_WS)
         foreach(empty!, ModelAtom._SLOT_ATOM_WS)
         foreach(empty!, BezierVEF._SLOT_BEZIER_WS)
         for tc in ModelAtom._SLOT_TCACHE

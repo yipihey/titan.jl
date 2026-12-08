@@ -45,7 +45,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ForwardDiff
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
 using ..H2Levels: h2_kdiss_analytic
-using ..ModelAtom: solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
+using ..ModelAtom: CRTripletThermo, solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
 
 # Primordial cosmic abundances (Cooke et al. 2018; BBN)
 const D_OVER_H    = 2.527e-5
@@ -132,17 +132,19 @@ const _EqkOut{S} = NamedTuple{_EQK_FIELDS, Tuple{
 }}
 const _EqkKey{S} = Tuple{S, NTuple{7, S}, Bool, Bool, Bool, HSPar}
 
+mutable struct _EqkTypedSlot{S}
+    valid::Bool
+    key::_EqkKey{S}
+    out::_EqkOut{S}
+    _EqkTypedSlot{S}() where {S} = new{S}(false)
+end
+
 mutable struct _EqkMemo
     f64_in::Union{Nothing, _EqkKey{Float64}}
     f64_out::Union{Nothing, _EqkOut{Float64}}
-    d1_type::DataType
-    d1_in::Any
-    d1_out::Any
-    dn_type::DataType
-    dn_in::Any
-    dn_out::Any
+    slots::Dict{DataType, Any}
 end
-_EqkMemo() = _EqkMemo(nothing, nothing, Nothing, nothing, nothing, Nothing, nothing, nothing)
+_EqkMemo() = _EqkMemo(nothing, nothing, Dict{DataType, Any}())
 
 const _SLOT_EQK_MEMO = [_EqkMemo() for _ in 1:TITAN_MAX_SLOTS]
 
@@ -164,6 +166,42 @@ end
 @inline _eqk_anynz(x::ForwardDiff.Dual) = _eqk_anynz(ForwardDiff.value(x)) || any(_eqk_anynz, ForwardDiff.partials(x).values)
 @inline _eqk_oconst(x::ForwardDiff.Dual) =
     _eqk_allfin(ForwardDiff.value(x)) && !any(p -> _eqk_anynz(p) || !_eqk_allfin(p), ForwardDiff.partials(x).values)
+
+@inline _eqk_vconst(::Any) = false
+@inline function _eqk_vconst(x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C}
+    _eqk_oconst(ForwardDiff.value(x)) || return false
+    ps = ForwardDiff.partials(x).values
+    @inbounds for c in 1:C
+        _eqk_oconst(ps[c]) || return false
+    end
+    return true
+end
+@inline function _eqk_strip_v(x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C}
+    V0 = ForwardDiff.valtype(V)
+    ps = ForwardDiff.partials(x).values
+    return ForwardDiff.Dual{Tag,V0,C}(ForwardDiff.value(ForwardDiff.value(x)),
+                                      ForwardDiff.Partials{C,V0}(ntuple(c -> @inbounds(ForwardDiff.value(ps[c])), Val(C))))
+end
+@inline function _eqk_embed_v(::Type{ForwardDiff.Dual{Tag,V,C}},
+                              y::ForwardDiff.Dual{Tag,V0,C}) where {Tag,V<:ForwardDiff.Dual,C,V0}
+    py = ForwardDiff.partials(y).values
+    return ForwardDiff.Dual{Tag,V,C}(_eqk_lift0(V, ForwardDiff.value(y)),
+                                     ForwardDiff.Partials{C,V}(ntuple(c -> _eqk_lift0(V, @inbounds(py[c])), Val(C))))
+end
+@inline _eqk_embed_nt(::Type{S}, eq) where {S<:ForwardDiff.Dual} =
+    (; lnK_H2 = _eqk_embed_v(S, eq.lnK_H2), lnK_H = _eqk_embed_v(S, eq.lnK_H),
+       lnK_He1 = _eqk_embed_v(S, eq.lnK_He1), lnK_He2 = _eqk_embed_v(S, eq.lnK_He2),
+       lnK_Hm = _eqk_embed_v(S, eq.lnK_Hm), lnK_H2p = _eqk_embed_v(S, eq.lnK_H2p),
+       lnK_Li = _eqk_embed_v(S, eq.lnK_Li),
+       lnK_H2_noexp = _eqk_embed_v(S, eq.lnK_H2_noexp), lnK_H_noexp = _eqk_embed_v(S, eq.lnK_H_noexp),
+       lnK_He1_noexp = _eqk_embed_v(S, eq.lnK_He1_noexp), lnK_He2_noexp = _eqk_embed_v(S, eq.lnK_He2_noexp),
+       lnK_H1_noexp = _eqk_embed_v(S, eq.lnK_H1_noexp), lnK_He1_1_noexp = _eqk_embed_v(S, eq.lnK_He1_1_noexp),
+       lnK_He2_1_noexp = _eqk_embed_v(S, eq.lnK_He2_1_noexp),
+       lnK_Hm_noexp = _eqk_embed_v(S, eq.lnK_Hm_noexp), lnK_Hm1_noexp = _eqk_embed_v(S, eq.lnK_Hm1_noexp),
+       lnK_H2p_noexp = _eqk_embed_v(S, eq.lnK_H2p_noexp), lnK_Li_noexp = _eqk_embed_v(S, eq.lnK_Li_noexp),
+       f1_H = _eqk_embed_v(S, eq.f1_H), f1_He1 = _eqk_embed_v(S, eq.f1_He1), f1_He2 = _eqk_embed_v(S, eq.f1_He2),
+       lnZH_id = _eqk_embed_v(S, eq.lnZH_id), lnZHe_id = _eqk_embed_v(S, eq.lnZHe_id), lnZHep_id = _eqk_embed_v(S, eq.lnZHep_id),
+       dμ = map(z -> _eqk_embed_v(S, z), eq.dμ))
 
 @inline function _eqk_lift0(::Type{ForwardDiff.Dual{Tag,V,C}}, x::V) where {Tag,V,C}
     zp = ForwardDiff.Partials{C,V}(ntuple(_ -> zero(V), Val(C)))
@@ -251,7 +289,12 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
         V = ForwardDiff.valtype(S)
         eqV = equilibrium_constants(ForwardDiff.value(TS), map(ForwardDiff.value, aS)...;
                                     pairs, coulomb, hs, par)
-        return _eqk_lift_nt(S, eqV)
+        return _eqk_lift_nt(S, eqV)::_EqkOut{S}
+    end
+    if S <: ForwardDiff.Dual && (ForwardDiff.valtype(S) <: ForwardDiff.Dual) && _eqk_vconst(TS) && all(_eqk_vconst, aS)
+        eq1 = equilibrium_constants(_eqk_strip_v(TS), map(_eqk_strip_v, aS)...;
+                                    pairs, coulomb, hs, par)
+        return _eqk_embed_nt(S, eq1)::_EqkOut{S}
     end
     memo = _get_eqk_memo()
     key = (TS, aS, pairs, coulomb, hs, par)::_EqkKey{S}
@@ -262,19 +305,18 @@ function equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
         out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{Float64}
         memo.f64_in = key; memo.f64_out = out
         return out
-    elseif !(ForwardDiff.valtype(S) <: ForwardDiff.Dual) && ForwardDiff.npartials(S) <= 8
-        if memo.d1_type === S && memo.d1_out !== nothing && (memo.d1_in::_EqkKey{S}) === key
-            return memo.d1_out::_EqkOut{S}
-        end
-        out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
-        memo.d1_type = S; memo.d1_in = key; memo.d1_out = out
-        return out
     elseif S <: ForwardDiff.Dual
-        if memo.dn_type === S && memo.dn_out !== nothing && (memo.dn_in::_EqkKey{S}) === key
-            return memo.dn_out::_EqkOut{S}
+        sl = get(memo.slots, S, nothing)
+        if sl === nothing
+            sl = _EqkTypedSlot{S}()
+            memo.slots[S] = sl
+        end
+        slt = sl::_EqkTypedSlot{S}
+        if slt.valid && slt.key === key
+            return slt.out
         end
         out = _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
-        memo.dn_type = S; memo.dn_in = key; memo.dn_out = out
+        slt.key = key; slt.out = out; slt.valid = true
         return out
     end
     return _equilibrium_constants_core(TS, aS..., pairs, coulomb, hs, par)::_EqkOut{S}
@@ -958,15 +1000,27 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                                    nc = nc_cr, α3_H = α3_H, α3_He = α3_He,
                                    dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
     end
-    R_Hp_tot = cr_used.H.net_ion
-    R_He1    = cr_used.He1.net_ion
-    R_He2    = cr_used.He2.net_ion
-    Γ_h1     = cr_used.H.Γ_1
-    Γ_he1    = cr_used.He1.Γ_1
-    Γ_he2    = cr_used.He2.Γ_1
-    α_1_H    = cr_used.H.α_tot
-    α_1_He1  = cr_used.He1.α_tot
-    α_1_He2  = cr_used.He2.α_tot
+    if cr_used isa CRTripletThermo
+        R_Hp_tot   = cr_used.net_ion_H
+        R_He1      = cr_used.net_ion_He1
+        R_He2      = cr_used.net_ion_He2
+        S_eff_H    = cr_used.S_eff_H
+        α_eff_ne_H = cr_used.α_eff_ne_H
+        Γ_h1 = zero(S); Γ_he1 = zero(S); Γ_he2 = zero(S)
+        α_1_H = zero(S); α_1_He1 = zero(S); α_1_He2 = zero(S)
+    else
+        R_Hp_tot   = cr_used.H.net_ion
+        R_He1      = cr_used.He1.net_ion
+        R_He2      = cr_used.He2.net_ion
+        S_eff_H    = cr_used.H.S_eff
+        α_eff_ne_H = cr_used.H.α_eff_ne
+        Γ_h1       = cr_used.H.Γ_1
+        Γ_he1      = cr_used.He1.Γ_1
+        Γ_he2      = cr_used.He2.Γ_1
+        α_1_H      = cr_used.H.α_tot
+        α_1_He1    = cr_used.He1.α_tot
+        α_1_He2    = cr_used.He2.α_tot
+    end
 
     dx_Hep  = pval(nHe_tot) > 0.0 ? (R_He1 - R_He2) / nHe_tot : zero(S)
     dx_Hepp = pval(nHe_tot) > 0.0 ? R_He2 / nHe_tot : zero(S)
@@ -984,7 +1038,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
         R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
         R_hd_hm = k56 * (nD * nHm - k56_revden)
-        R_D_ion = cr_used.H.S_eff * nD - cr_used.H.α_eff_ne * nDp
+        R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
         R_HD_3b = R_3b_neu * (nH * nD - _xexp(lnK_HD, nHD))
         R_HD_lw = zero(S)
         if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])

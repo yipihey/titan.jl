@@ -139,10 +139,14 @@ function _ift_solve(F::_DualLU{Tag,V,C}, X::Matrix{ForwardDiff.Dual{Tag,V,C}}) w
 end
 
 # ---- Unified recursive preallocated workspace for arbitrary-depth nested Dual IFT solves ----
-struct _IFTBaseWS
+mutable struct _IFTBaseWS
+    valid::Bool
     A0::Matrix{Float64}
+    A0_cache::Matrix{Float64}
+    F0_ipiv::Vector{LinearAlgebra.BlasInt}
 end
-_IFTBaseWS(m::Int, ::Int) = _IFTBaseWS(Matrix{Float64}(undef, m, m))
+_IFTBaseWS(m::Int, ::Int) = _IFTBaseWS(false, Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, m),
+                                       Vector{LinearAlgebra.BlasInt}(undef, m))
 
 struct IFTWorkspace{S,V,SUB}
     Av::Matrix{V}
@@ -172,10 +176,23 @@ function IFTWorkspace(::Type{S}, m::Int, k::Int) where {Tag,V,C,S<:ForwardDiff.D
 end
 
 @inline function _ift_ws_factor!(ws::_IFTBaseWS, A::Matrix{Float64})
+    if ws.valid && A == ws.A0_cache
+        return LU{Float64,Matrix{Float64},Vector{LinearAlgebra.BlasInt}}(ws.A0, ws.F0_ipiv, zero(LinearAlgebra.BlasInt))
+    end
+    if !all(isfinite, A)
+        ws.valid = false
+        return nothing
+    end
     copyto!(ws.A0, A)
-    all(isfinite, ws.A0) || return nothing
     F0 = lu!(ws.A0; check = false)
-    return issuccess(F0) ? F0 : nothing
+    if !issuccess(F0)
+        ws.valid = false
+        return nothing
+    end
+    copyto!(ws.A0_cache, A)
+    copyto!(ws.F0_ipiv, F0.ipiv)
+    ws.valid = true
+    return F0
 end
 
 function _ift_ws_factor!(ws::IFTWorkspace{S,V}, A::Matrix{S}) where {Tag,V,C,S<:ForwardDiff.Dual{Tag,V,C}}
@@ -260,7 +277,10 @@ function _ift_ws_solve!(dest::Matrix{S}, ws::IFTWorkspace{S,V}, F0::LU{Float64},
             for q in 1:k, i in 1:m
                 sacc = ForwardDiff.partials(X[i, q])[c]
                 for j in 1:m
-                    sacc = sacc - dAc[i, j] * U[j, q]
+                    dij = dAc[i, j]
+                    if !u_fin || _anynz(dij) || !_allfinite(dij)
+                        sacc = sacc - dij * U[j, q]
+                    end
                 end
                 Rbuf[i, q] = sacc
             end

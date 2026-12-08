@@ -34,7 +34,7 @@ using ForwardDiff
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, E_CHARGE, M_E, M_H, M_P, M_HE, A_BOHR, A_RAD,
                    CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..DualIFT: _anynz, _hasder, _ift_factor, _ift_solve, IFTWorkspace, ift_solve!
+using ..DualIFT: _allfinite, _anynz, _hasder, _ift_factor, _ift_solve, _IFTBaseWS, IFTWorkspace, ift_solve!
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf
@@ -1346,7 +1346,45 @@ end
 
 # Lift a T-jet value `x` (function of T1) to the call type `S` by the chain rule through the (possibly nested) Dual `Ts`:
 # f(Ts) = Dual(f(value Ts), f′(value Ts) · partials Ts), recursively on the value type.
+@inline _is_poszero_dual(v::ForwardDiff.Dual{Tag,Float64,W}) where {Tag,W} =
+    ForwardDiff.value(v) === 0.0 && all(p -> p === 0.0, ForwardDiff.partials(v).values)
+@inline _is_poszero_partials(v::ForwardDiff.Dual{Tag,Float64,W}) where {Tag,W} =
+    all(p -> p === 0.0, ForwardDiff.partials(v).values)
+@inline _is_vconst(x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C} =
+    _is_poszero_partials(ForwardDiff.value(x)) && all(_is_poszero_partials, ForwardDiff.partials(x).values)
+@inline _strip_v(::Type{ForwardDiff.Dual{Tag,Float64,C}}, x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C} =
+    ForwardDiff.Dual{Tag,Float64,C}(
+        ForwardDiff.value(ForwardDiff.value(x)),
+        ForwardDiff.Partials{C,Float64}(ntuple(c -> ForwardDiff.value(@inbounds(ForwardDiff.partials(x)[c])), Val(C))),
+    )
+@inline _embed_v(::Type{ForwardDiff.Dual{Tag,V,C}}, x::ForwardDiff.Dual{Tag,Float64,C}) where {Tag,V<:ForwardDiff.Dual,C} =
+    ForwardDiff.Dual{Tag,V,C}(
+        convert(V, ForwardDiff.value(x)),
+        ForwardDiff.Partials{C,V}(ntuple(c -> convert(V, @inbounds(ForwardDiff.partials(x)[c])), Val(C))),
+    )
+
 @inline _lift_t(::Type{S}, x::Float64, Ts::S) where {S} = convert(S, x)
+@inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag1,Float64,1},
+                         Ts::S) where {Tag,W,S<:ForwardDiff.Dual{Tag,Float64,W},Tag1}
+    if _is_poszero_partials(Ts)
+        p0 = ForwardDiff.partials(x)[1] * 0.0
+        return S(ForwardDiff.value(x), ForwardDiff.Partials{W,Float64}(ntuple(_ -> p0, Val(W))))
+    end
+    return S(ForwardDiff.value(x), ForwardDiff.partials(x)[1] * ForwardDiff.partials(Ts))
+end
+@inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{TagJ,X,1},
+                         Ts::S) where {Tag,TagV,W,V<:ForwardDiff.Dual{TagV,Float64,W},C,S<:ForwardDiff.Dual{Tag,V,C},TagJ,X}
+    tv = ForwardDiff.value(Ts)
+    val_V = _lift_t(V, ForwardDiff.value(x), tv)
+    der_V = _lift_t(V, ForwardDiff.partials(x)[1], tv)
+    zV = zero(V)
+    z_prod = der_V * zV
+    ps = ForwardDiff.partials(Ts).values
+    return S(val_V, ForwardDiff.Partials{C,V}(ntuple(Val(C)) do c
+        pc = @inbounds ps[c]
+        _is_poszero_dual(pc) ? z_prod : (der_V * pc)
+    end))
+end
 @inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag,X,1}, Ts::S) where {S<:ForwardDiff.Dual,Tag,X}
     tv = ForwardDiff.value(Ts)
     V = typeof(tv)
@@ -1380,9 +1418,18 @@ function _ensure!(sc::_T1Scr, cr)
     return sc
 end
 
-# Per-task scratch for `solve_atom_qss` (internal temporaries only; returned arrays are always fresh).
+# Per-task scratch for `solve_atom_qss` (internal temporaries; when `need_opac == false`, scratch vectors
+# `n_lev_a`/`n_lev_b` and `empty_g` avoid heap allocations for internal-only scalar evaluations).
 # Keyed on (number type, N, ng); a solve never yields, so a task-local buffer is never shared mid-call.
-mutable struct _AtomWS{S}
+@inline _ift_ws_sub_type(::Type{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
+    IFTWorkspace{ForwardDiff.Dual{Tag,Float64,C},Float64,_IFTBaseWS}
+@inline _ift_ws_sub_type(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V<:ForwardDiff.Dual,C} =
+    IFTWorkspace{ForwardDiff.Dual{Tag,V,C},V,_ift_ws_sub_type(V)}
+@inline _ift_ws_type(::Type{Float64}) = Nothing
+@inline _ift_ws_type(::Type{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} = Nothing
+@inline _ift_ws_type(::Type{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}} = _ift_ws_sub_type(S)
+
+mutable struct _AtomWS{S,IWS}
     P::Matrix{S}; Φ::Vector{S}
     I_abs::Matrix{S}; I_st::Matrix{S}; I_sp::Matrix{S}
     A::Matrix{S}; B::Matrix{S}; U_out::Matrix{S}
@@ -1392,27 +1439,32 @@ mutable struct _AtomWS{S}
     sx::Dict{DataType,Any}          # scratch of deeper jet types (nested Duals)
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
-    ift_ws::Any                     # arbitrary-depth nested IFTWorkspace (allocated once per nested Dual type)
+    ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
+    n_lev_a::Vector{S}; n_lev_b::Vector{S}
+    empty_g::Vector{S}; r_sc::Vector{S}; inv_norm::Vector{S}
     function _AtomWS{S}(N::Int, ng::Int) where {S}
         m = N - 1
         C = S <: ForwardDiff.Dual ? ForwardDiff.npartials(S) : 1
         nested_ws = (S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual) ?
                     IFTWorkspace(S, m, 2) : nothing
-        new{S}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
-               Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
-               Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
-               Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
-               _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
-               S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
-               Matrix{Float64}(undef, m, 2 * C), nested_ws)
+        IWS = typeof(nested_ws)
+        new{S,IWS}(Matrix{S}(undef, N + 1, N + 1), Vector{S}(undef, N),
+                   Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
+                   Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
+                   Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
+                   _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
+                   S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
+                   Matrix{Float64}(undef, m, 2 * C), nested_ws,
+                   Vector{S}(undef, N), Vector{S}(undef, N),
+                   Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng))
     end
 end
 
-@inline _solve_mmat_ift_ws(ws::_AtomWS{Float64}, A::Matrix{Float64}, B::Matrix{Float64}) =
+@inline _solve_mmat_ift_ws(ws::_AtomWS{Float64,Nothing}, A::Matrix{Float64}, B::Matrix{Float64}) =
     _solve_mmat_ift_f64!(ws.U_out, A, B)
 
-@inline function _solve_mmat_ift_ws(ws::_AtomWS{S}, A::Matrix{S},
-                                    B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+@inline function _solve_mmat_ift_ws(ws::_AtomWS{S,IWS}, A::Matrix{S},
+                                    B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C},IWS}
     res = ift_solve!(ws.ift_ws, A, B)
     if res === nothing
         fill!(ws.U_out, _nan_of(S))
@@ -1421,7 +1473,7 @@ end
     return res::Matrix{S}
 end
 
-@inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C}}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+@inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C},Nothing}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
     _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
 
@@ -1433,7 +1485,7 @@ end
 
 const _SLOT_ATOM_WS = [Dict{Tuple{DataType,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
 
-function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
+function _atom_ws(::Type{S}, N::Int, ng::Int, uid::Int = 0) where {S}
     s = titan_slot()
     d = if s > 0
         @inbounds _SLOT_ATOM_WS[s]
@@ -1441,13 +1493,13 @@ function _atom_ws(::Type{S}, N::Int, ng::Int) where {S}
         tls = task_local_storage()
         get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), tls, :titan_modelatom_ws)::Dict{Tuple{DataType,Int,Int},Any}
     end
-    key = (S, N, ng)
+    key = (S, N, ng + (uid << 10))
     ws = get(d, key, nothing)
     if ws === nothing
         ws = _AtomWS{S}(N, ng)
         d[key] = ws
     end
-    return ws::_AtomWS{S}
+    return ws::_AtomWS{S,_ift_ws_type(S)}
 end
 
 # ------------------------------------------------------------------------------
@@ -1688,8 +1740,144 @@ function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V
     return blk
 end
 
+function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
+                                      r_sc_g::AbstractVector) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    S1 = ForwardDiff.Dual{Tag,Float64,C}
+    N  = cr.N
+    ng = cr.ng
+    P  = ws.P; Φ = ws.Φ
+    Ts1  = _strip_v(S1, Ts)
+    nes1 = _strip_v(S1, nes)
+    ncs1 = _strip_v(S1, ncs)
+    dm1  = _strip_v(S1, dm)
+    ws1  = _atom_ws(S1, N, ng)
+    T1   = _hasder(Ts1) ? _t_jet(S1, pval(Ts1)) : pval(Ts1)
+    blk  = _t_block(ws1, cr, T1)
+
+    if pval(nes1) > 0.0
+        _tb_coll!(blk, ws1, cr, T1)
+        @inbounds for (k, cl) in enumerate(cr.colls)
+            w_ul = _exp_neg_safe(ncs1 * α3 * cl.dv_ub)
+            if cl.kind == UInt8(3)
+                q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts1, nes1, cl.A_life)
+                P[cl.l, cl.u] += _embed_v(S, nes1 * q_up * w_ul)
+                P[cl.u, cl.l] += _embed_v(S, nes1 * (q_up / cl.g_ratio))
+            else
+                P[cl.u, cl.l] += _embed_v(S, nes1 * _lift_t(S1, blk.qd[k], Ts1))
+                P[cl.l, cl.u] += _embed_v(S, nes1 * _lift_t(S1, blk.qu[k], Ts1) * w_ul)
+            end
+        end
+        _tb_ion!(blk, ws1, cr, T1)
+    end
+
+    lam_e3 = _lift_t(S1, _lam_e3(T1), Ts1)
+    Φ_pref = lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)
+    use_gauge = pval(-dm1) > 500.0
+    σ_0 = if use_gauge
+        η1_p = Float64(pval(-dm1 - ncs1 * α3 * cr.v_ub[1]))
+        η1_p > 500.0 ? (η1_p - 500.0) : 0.0
+    else
+        0.0
+    end
+    Φ_base = use_gauge ? zero(S1) : (Φ_pref * exp(-dm1))
+    Γ_1    = zero(S)
+    nes_S  = _embed_v(S, nes1)
+
+    pidx = 0
+    @inbounds for i in 1:N
+        Φ_i1 = if use_gauge
+            arg_i = (dm1 + ncs1 * α3 * cr.v_ub[i]) + σ_0
+            Φ_pref * cr.g[i] * (pval(arg_i) > 700.0 ? zero(S1) : exp(-arg_i))
+        else
+            Φ_base * cr.g[i] * _exp_neg_safe(ncs1 * α3 * cr.v_ub[i])
+        end
+        Φ_i = _embed_v(S, Φ_i1)
+        Φ[i] = Φ_i
+        R_i  = zero(S)
+        α_i  = zero(S)
+        for pan in cr.bf_panels[i]
+            g = pan.g
+            b = 6 * pidx
+            pidx += 1
+            r_p1 = blk.pan[b + 1]; a_sp1 = blk.pan[b + 2]; a_st1 = blk.pan[b + 3]
+            if ng > 0
+                rg  = r_sc_g[g]
+                r_p = _embed_v(S, _lift_t(S1, r_p1, Ts1))
+                R_i += rg * r_p
+                α_i += Φ_i * (_embed_v(S, _lift_t(S1, a_sp1, Ts1)) + rg * _embed_v(S, _lift_t(S1, a_st1, Ts1)))
+            else
+                α_i += _embed_v(S, Φ_i1 * _lift_t(S1, a_sp1, Ts1))
+            end
+        end
+        i == 1 && (Γ_1 = R_i)
+        P[i, N + 1] += R_i
+        P[N + 1, i] += nes_S * α_i
+
+        if pval(nes1) > 0.0
+            q_ne = _lift_t(S1, blk.qi[i], Ts1)
+            P[i, N + 1] += _embed_v(S, nes1 * _lift_t(S1, blk.qiu[i], Ts1))
+            P[N + 1, i] += _embed_v(S, nes1 * nes1 * q_ne * Φ_i1)
+        end
+    end
+
+    if !isempty(cr.rec_tail)
+        ngt = length(cr.tail_edges_erg) + 1
+        α_tail_sp1   = zero(S1)
+        α_tail_st_g1 = ws1.tg1
+        α_rel_g1     = ws1.tg4
+        fill!(α_tail_st_g1, zero(S1))
+        fill!(α_rel_g1, zero(S1))
+        pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
+        @inbounds for (ish, sh) in enumerate(cr.rec_tail)
+            w_ub_rel = _exp_neg_safe(ncs1 * α3 * max(sh.v_ub - cr.v_top, 0.0))
+            gw_sh    = sh.g_tot * sh.w_shells
+            if use_gauge
+                arg_sh = (dm1 + ncs1 * α3 * sh.v_ub) + σ_0
+                w_ub_g = pval(arg_sh) > 700.0 ? zero(S1) : exp(-arg_sh)
+                (pval(w_ub_g) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+                Φ_n = Φ_pref * gw_sh * w_ub_g
+            else
+                w_ub = _exp_neg_safe(ncs1 * α3 * sh.v_ub)
+                (pval(w_ub) > 0.0 || (ng > 0 && pval(w_ub_rel) > 0.0)) || continue
+                Φ_n = Φ_base * gw_sh * w_ub
+            end
+            c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
+            gw_rel = gw_sh * w_ub_rel
+            for g in 1:ngt
+                ti = (ish - 1) * ngt + g
+                blk.tv[ti] || continue
+                b = 6 * (ti - 1)
+                acc_sp1 = blk.tl[b + 1]
+                α_tail_sp1 += Φ_n * (c_sh * _lift_t(S1, acc_sp1, Ts1))
+                if ng > 0
+                    acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
+                    α_tail_st_g1[g] += Φ_n * (c_sh * _lift_t(S1, acc_st1, Ts1))
+                    α_rel_g1[g]     += gw_rel * (c_sh * _lift_t(S1, acc_ph1, Ts1))
+                end
+            end
+        end
+        α_tail_sp = _embed_v(S, α_tail_sp1)
+        α_st_rg = zero(S); α_rel_rg = zero(S)
+        @inbounds for g in 1:ng
+            α_st_rg  += r_sc_g[g] * _embed_v(S, α_tail_st_g1[g])
+            α_rel_rg += r_sc_g[g] * _embed_v(S, α_rel_g1[g])
+        end
+        inv_gtop = 1.0 / cr.g_top
+        @inbounds for idx in cr.top_indices
+            wi = cr.g[idx] * inv_gtop
+            P[N + 1, idx] += nes_S * wi * (α_tail_sp + α_st_rg)
+            if ng > 0
+                ex_top  = _embed_v(S, _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts1)))
+                fac_inv = inv_gtop * ex_top
+                P[idx, N + 1] += fac_inv * α_rel_rg
+            end
+        end
+    end
+    return (Γ_1, zero(S), σ_0)
+end
+
 function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
-                        r_sc_g::AbstractVector) where {S,T1T}
+                        r_sc_g::AbstractVector, need_opac::Bool = true) where {S,T1T}
     N = cr.N
     ng = cr.ng
     P = ws.P; Φ = ws.Φ; I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
@@ -1741,18 +1929,28 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             b = 6 * pidx
             pidx += 1
             r_p1 = blk.pan[b + 1]; a_sp1 = blk.pan[b + 2]; a_st1 = blk.pan[b + 3]
-            ie_a1 = blk.pan[b + 4]; ie_sp1 = blk.pan[b + 5]; ie_st1 = blk.pan[b + 6]
-            e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
-            α_E_sp_tot += e_sp_i
-            if ng > 0
-                r_p = _lift_t(S, r_p1, Ts)
-                R_i += rg * r_p
-                α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
-                I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
-                I_E_sp[i, g]  += e_sp_i
-                I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+            if need_opac
+                ie_a1 = blk.pan[b + 4]; ie_sp1 = blk.pan[b + 5]; ie_st1 = blk.pan[b + 6]
+                e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
+                α_E_sp_tot += e_sp_i
+                if ng > 0
+                    r_p = _lift_t(S, r_p1, Ts)
+                    R_i += rg * r_p
+                    α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
+                    I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
+                    I_E_sp[i, g]  += e_sp_i
+                    I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+                else
+                    α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+                end
             else
-                α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+                if ng > 0
+                    r_p = _lift_t(S, r_p1, Ts)
+                    R_i += rg * r_p
+                    α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
+                else
+                    α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+                end
             end
         end
         i == 1 && (Γ_1 = R_i)
@@ -1781,8 +1979,10 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
         α_tail_st_g = ws.tg1; ε_tail_sp_g = ws.tg2; ε_tail_st_g = ws.tg3
         # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
         α_rel_g = ws.tg4; ε_rel_g = ws.tg5
-        fill!(α_tail_st_g, zero(S)); fill!(ε_tail_sp_g, zero(S)); fill!(ε_tail_st_g, zero(S))
-        fill!(α_rel_g, zero(S)); fill!(ε_rel_g, zero(S))
+        fill!(α_tail_st_g, zero(S)); fill!(α_rel_g, zero(S))
+        if need_opac
+            fill!(ε_tail_sp_g, zero(S)); fill!(ε_tail_st_g, zero(S)); fill!(ε_rel_g, zero(S))
+        end
         pref_c = 8.0 * π / (C_LIGHT * C_LIGHT)
         @inbounds for (ish, sh) in enumerate(cr.rec_tail)
             w_ub_rel = _exp_neg_safe(ncs * α3 * max(sh.v_ub - cr.v_top, 0.0))
@@ -1799,24 +1999,40 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             end
             c_sh   = pref_c * (sh.ν_th^3) * sh.sig_th
             gw_rel = gw_sh * w_ub_rel
-            for g in 1:ngt
-                ti = (ish - 1) * ngt + g
-                blk.tv[ti] || continue
-                b = 6 * (ti - 1)
-                acc_sp1 = blk.tl[b + 1]; acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
-                ece_sp1 = blk.tl[b + 4]; ece_st1 = blk.tl[b + 5]; ece_ph1 = blk.tl[b + 6]
-                a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
-                e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
-                α_tail_sp += Φ_n * a_sp_s
-                ε_tail_sp += Φ_n * e_sp_s
-                if ng > 0
-                    a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
-                    e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
-                    α_tail_st_g[g] += Φ_n * a_st_s
-                    ε_tail_sp_g[g] += Φ_n * e_sp_s
-                    ε_tail_st_g[g] += Φ_n * e_st_s
-                    α_rel_g[g] += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
-                    ε_rel_g[g] += gw_rel * (c_sh * _lift_t(S, ece_ph1, Ts))
+            if need_opac
+                for g in 1:ngt
+                    ti = (ish - 1) * ngt + g
+                    blk.tv[ti] || continue
+                    b = 6 * (ti - 1)
+                    acc_sp1 = blk.tl[b + 1]; acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
+                    ece_sp1 = blk.tl[b + 4]; ece_st1 = blk.tl[b + 5]; ece_ph1 = blk.tl[b + 6]
+                    a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
+                    e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
+                    pe_sp  = Φ_n * e_sp_s
+                    α_tail_sp += Φ_n * a_sp_s
+                    ε_tail_sp += pe_sp
+                    if ng > 0
+                        a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
+                        e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
+                        α_tail_st_g[g] += Φ_n * a_st_s
+                        ε_tail_sp_g[g] += pe_sp
+                        ε_tail_st_g[g] += Φ_n * e_st_s
+                        α_rel_g[g] += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
+                        ε_rel_g[g] += gw_rel * (c_sh * _lift_t(S, ece_ph1, Ts))
+                    end
+                end
+            else
+                for g in 1:ngt
+                    ti = (ish - 1) * ngt + g
+                    blk.tv[ti] || continue
+                    b = 6 * (ti - 1)
+                    acc_sp1 = blk.tl[b + 1]
+                    α_tail_sp += Φ_n * (c_sh * _lift_t(S, acc_sp1, Ts))
+                    if ng > 0
+                        acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
+                        α_tail_st_g[g] += Φ_n * (c_sh * _lift_t(S, acc_st1, Ts))
+                        α_rel_g[g]     += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
+                    end
                 end
             end
         end
@@ -1834,10 +2050,12 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
                 ex_top = _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts))
                 fac_inv = inv_gtop * ex_top
                 P[idx, N + 1] += fac_inv * α_rel_rg
-                for g in 1:ng
-                    I_E_sp[idx, g]  += wi * ε_tail_sp_g[g]
-                    I_E_st[idx, g]  += wi * ε_tail_st_g[g]
-                    I_E_abs[idx, g] += fac_inv * ε_rel_g[g]
+                if need_opac
+                    for g in 1:ng
+                        I_E_sp[idx, g]  += wi * ε_tail_sp_g[g]
+                        I_E_st[idx, g]  += wi * ε_tail_st_g[g]
+                        I_E_abs[idx, g] += fac_inv * ε_rel_g[g]
+                    end
                 end
             end
         end
@@ -1897,10 +2115,138 @@ struct CRTripletResult{S}
     models::Tuple{CRAtom,CRAtom,CRAtom}
 end
 
+@inline function _eos_tail_sums(cr::CRAtom, Ts::S, kT::S, ncs::S, α3::Float64) where {S}
+    r_tail = zero(S); r_tail_E = zero(S); r_tail_v = zero(S)
+    if !isempty(cr.eos_tail)
+        inv_gtop = 1.0 / cr.g_top
+        @inbounds for (Em, gm, vm) in cr.eos_tail
+            arg = (Em - cr.E_top) / kT + ncs * α3 * (vm - cr.v_top)
+            wt  = (gm * inv_gtop) * _exp_neg_safe(arg)
+            r_tail   += wt
+            r_tail_E += wt * Em
+            r_tail_v += wt * vm
+        end
+    end
+    return (r_tail, r_tail_E, r_tail_v)
+end
+
+@inline function _eos_tail_sums(cr::CRAtom, Ts::S, kT::S, ncs::S,
+                                α3::Float64) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    if !isempty(cr.eos_tail) && _is_vconst(Ts) && _is_vconst(ncs)
+        S1   = ForwardDiff.Dual{Tag,Float64,C}
+        Ts1  = _strip_v(S1, Ts)
+        kT1  = K_BOLTZ * Ts1
+        ncs1 = _strip_v(S1, ncs)
+        rt1, rte1, rtv1 = _eos_tail_sums(cr, Ts1, kT1, ncs1, α3)
+        return (_embed_v(S, rt1), _embed_v(S, rte1), _embed_v(S, rtv1))
+    end
+    r_tail = zero(S); r_tail_E = zero(S); r_tail_v = zero(S)
+    if !isempty(cr.eos_tail)
+        inv_gtop = 1.0 / cr.g_top
+        @inbounds for (Em, gm, vm) in cr.eos_tail
+            arg = (Em - cr.E_top) / kT + ncs * α3 * (vm - cr.v_top)
+            wt  = (gm * inv_gtop) * _exp_neg_safe(arg)
+            r_tail   += wt
+            r_tail_E += wt * Em
+            r_tail_v += wt * vm
+        end
+    end
+    return (r_tail, r_tail_E, r_tail_v)
+end
+
+function _fill_bb_2ph_nested!(P::Matrix{S}, bl::Vector{S}, cr::CRAtom, Ts::S, inv_kT::S, inv_sT::S,
+                              Ncol::S, ncs::S, α3::Float64,
+                              r_sc_g::AbstractVector) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    S1 = ForwardDiff.Dual{Tag,Float64,C}
+    ng = cr.ng
+    has_ncol = pval(Ncol) > 0.0
+    vc_T    = _is_vconst(Ts)
+    vc_nc   = _is_vconst(ncs)
+    inv_kT1 = vc_T  ? (one(S1) / (K_BOLTZ * _strip_v(S1, Ts))) : zero(S1)
+    ncs1    = vc_nc ? _strip_v(S1, ncs) : zero(S1)
+    oS = one(S)
+    @inbounds for (kl, ln) in enumerate(cr.lines)
+        use_res = ln.is_res && has_ncol
+        b = use_res ? _voigt_beta(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : oS
+        bl[kl] = b
+        pval(b) > 0.0 || continue
+        if ng > 0
+            g = ln.g_line
+            e_om = if vc_T
+                x1  = ln.ΔE * inv_kT1
+                dx1 = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT1
+                om1 = pval(x1) > 35.0 ? one(S1) : -expm1(-x1)
+                _embed_v(S, _exp_neg_safe(dx1) / om1)
+            else
+                x  = ln.ΔE * inv_kT
+                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
+                om = pval(x) > 35.0 ? oS : -expm1(-x)
+                _exp_neg_safe(dx) / om
+            end
+            nbar = r_sc_g[g] * e_om
+            w_ul = vc_nc ? _embed_v(S, _exp_neg_safe(ncs1 * α3 * ln.dv_ub)) : _exp_neg_safe(ncs * α3 * ln.dv_ub)
+            if use_res
+                bA = b * ln.Aul
+                P[ln.u, ln.l] += bA * (oS + nbar)
+                P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
+            else
+                P[ln.u, ln.l] += ln.Aul * (oS + nbar)
+                P[ln.l, ln.u] += (ln.Aul * ln.g_ratio) * (w_ul * nbar)
+            end
+        else
+            P[ln.u, ln.l] += use_res ? (b * ln.Aul) : convert(S, ln.Aul)
+        end
+    end
+    @inbounds for tp in cr.twoph
+        P[tp.u, tp.l] += tp.A2
+        if ng > 0
+            g = tp.g_mid
+            rg = r_sc_g[g]
+            if pval(rg) > 0.0
+                ex_dx2 = vc_T ? _embed_v(S, _exp_neg_safe((tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT1)) :
+                                _exp_neg_safe((tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT)
+                w_ul = vc_nc ? _embed_v(S, _exp_neg_safe(ncs1 * α3 * tp.dv_ub)) : _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                P[tp.l, tp.u] += (tp.A2 * tp.g_ratio) * (w_ul * (rg * rg) * ex_dx2)
+            end
+        end
+    end
+    return nothing
+end
+
+function _solve_atom_vconst_noopac(cr::CRAtom, Ts::S, nes::S, nb::S, ni_::S,
+                                   r_sc_g::AbstractVector, Ncol::S, ncs::S, α3::Float64,
+                                   dm::S) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    S1  = ForwardDiff.Dual{Tag,Float64,C}
+    N   = cr.N
+    ng  = cr.ng
+    ws1 = _atom_ws(S1, N, ng)
+    r1  = ws1.r_sc
+    in1 = ws1.inv_norm
+    @inbounds for g in 1:ng
+        r1[g]  = _strip_v(S1, r_sc_g[g])
+        in1[g] = zero(S1)
+    end
+    r = solve_atom_qss(cr, _strip_v(S1, Ts), _strip_v(S1, nes), _strip_v(S1, nb), _strip_v(S1, ni_),
+                       ws1.empty_g, r1, in1;
+                       N_col = _strip_v(S1, Ncol), nc = _strip_v(S1, ncs), α3 = α3,
+                       dmu_nonub = _strip_v(S1, dm), need_opac = false)
+    ws = _atom_ws(S, N, ng)
+    nl = cr.Z == 1 ? ws.n_lev_a : ws.n_lev_b
+    @inbounds for i in 1:N
+        nl[i] = _embed_v(S, r.n_lev[i])
+    end
+    z = zero(S)
+    return CRAtomResult{S}(nl, _embed_v(S, r.n_tail), _embed_v(S, r.S_CR), _embed_v(S, r.α_CR_ne),
+                           _embed_v(S, r.S_eff), _embed_v(S, r.α_eff_ne), _embed_v(S, r.net_ion),
+                           _embed_v(S, r.Γ_1), _embed_v(S, r.α_tot), _embed_v(S, r.α_B),
+                           ws.empty_g, z, z, ws.empty_g, ws.empty_g,
+                           _embed_v(S, r.E_exc), _embed_v(S, r.P_ub), _embed_v(S, r.S1), _embed_v(S, r.Sp))
+end
+
 function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                         E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
                         N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
-                        dmu_nonub = zero(T))
+                        dmu_nonub = zero(T), need_opac::Bool = true)
     S = promote_type(typeof(T), typeof(ne), typeof(n_bound), typeof(n_ion),
                      eltype(E_g), typeof(N_col), typeof(nc), typeof(dmu_nonub), Float64)
     N  = cr.N
@@ -1926,6 +2272,14 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # Zero-element fast path (e.g. pure-H Y=0 runs skip He I / He II cleanly with exact zero types!)
     if pval(nb) == 0.0 && pval(ni_) == 0.0
         z = zero(S)
+        if !need_opac
+            wsz = _atom_ws(S, N, ng)
+            nlz = cr.Z == 1 ? wsz.n_lev_a : wsz.n_lev_b
+            fill!(nlz, z)
+            return CRAtomResult{S}(nlz, z, z, z, z, z, z, z, z, z,
+                                   wsz.empty_g, z, z, wsz.empty_g, wsz.empty_g,
+                                   z, z, z, z)
+        end
         return CRAtomResult{S}(zeros(S, N), z, z, z, z, z, z, z, z, z,
                                zeros(S, ng), z, z, zeros(S, ng), zeros(S, ng),
                                z, z, z, z)
@@ -1947,11 +2301,29 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             end
         end
         if zpart
-            E_f  = ng > 0 ? Float64[pval(E_g[g])        for g in 1:ng] : Float64[]
-            r_f  = ng > 0 ? Float64[pval(r_sc_g[g])     for g in 1:ng] : Float64[]
-            in_f = ng > 0 ? Float64[pval(inv_norm_g[g]) for g in 1:ng] : Float64[]
+            wsf  = _atom_ws(Float64, N, ng)
+            r_f  = wsf.r_sc
+            in_f = wsf.inv_norm
+            @inbounds for g in 1:ng
+                r_f[g]  = pval(r_sc_g[g])
+                in_f[g] = pval(inv_norm_g[g])
+            end
+            E_f  = ng > 0 ? Float64[pval(E_g[g]) for g in 1:ng] : wsf.empty_g
             rf = solve_atom_qss(cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f;
-                                N_col = pval(Ncol), nc = pval(ncs), α3 = α3, dmu_nonub = pval(dm))
+                                N_col = pval(Ncol), nc = pval(ncs), α3 = α3, dmu_nonub = pval(dm),
+                                need_opac = need_opac)
+            if !need_opac
+                wsz = _atom_ws(S, N, ng)
+                nlz = cr.Z == 1 ? wsz.n_lev_a : wsz.n_lev_b
+                @inbounds for i in 1:N
+                    nlz[i] = S(rf.n_lev[i])
+                end
+                return CRAtomResult{S}(nlz, S(rf.n_tail), S(rf.S_CR), S(rf.α_CR_ne),
+                                       S(rf.S_eff), S(rf.α_eff_ne), S(rf.net_ion), S(rf.Γ_1), S(rf.α_tot), S(rf.α_B),
+                                       wsz.empty_g, S(rf.Λ_bb_tot), S(rf.Λ_rec),
+                                       wsz.empty_g, wsz.empty_g,
+                                       S(rf.E_exc), S(rf.P_ub), S(rf.S1), S(rf.Sp))
+            end
             return CRAtomResult{S}(S.(rf.n_lev), S(rf.n_tail), S(rf.S_CR), S(rf.α_CR_ne),
                                    S(rf.S_eff), S(rf.α_eff_ne), S(rf.net_ion), S(rf.Γ_1), S(rf.α_tot), S(rf.α_B),
                                    S.(rf.Λ_bb_g), S(rf.Λ_bb_tot), S(rf.Λ_rec),
@@ -1960,7 +2332,14 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    ws = _atom_ws(S, N, ng)
+    if !need_opac && S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
+       _is_vconst(Ts) && _is_vconst(nes) && _is_vconst(nb) && _is_vconst(ni_) &&
+       _is_vconst(Ncol) && _is_vconst(ncs) && _is_vconst(dm) &&
+       (ng == 0 || all(_is_vconst, r_sc_g))
+        return _solve_atom_vconst_noopac(cr, Ts, nes, nb, ni_, r_sc_g, Ncol, ncs, α3, dm)
+    end
+
+    ws = _atom_ws(S, N, ng, cr.uid)
     P = ws.P
     fill!(P, zero(S))
 
@@ -1970,83 +2349,105 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     has_ncol = pval(Ncol) > 0.0
     bl = ws.bl
     length(bl) < length(cr.lines) && resize!(bl, length(cr.lines))
-    @inbounds for (kl, ln) in enumerate(cr.lines)
-        b = (ln.is_res && has_ncol) ? _voigt_beta(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
-        bl[kl] = b
-        pval(b) > 0.0 || continue
-        bA = b * ln.Aul
-        if ng > 0
-            g  = ln.g_line
-            x  = ln.ΔE * inv_kT
-            dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
-            om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-            nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
-            w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
-            P[ln.u, ln.l] += bA * (one(S) + nbar)
-            P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
-        else
-            P[ln.u, ln.l] += bA
+    is_nested_noopac = !need_opac && S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual
+    if is_nested_noopac
+        _fill_bb_2ph_nested!(P, bl, cr, Ts, inv_kT, inv_sT, Ncol, ncs, α3, r_sc_g)
+    else
+        @inbounds for (kl, ln) in enumerate(cr.lines)
+            b = (ln.is_res && has_ncol) ? _voigt_beta(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
+            bl[kl] = b
+            pval(b) > 0.0 || continue
+            bA = b * ln.Aul
+            if ng > 0
+                g  = ln.g_line
+                x  = ln.ΔE * inv_kT
+                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
+                om = pval(x) > 35.0 ? one(S) : -expm1(-x)
+                nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
+                w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+                P[ln.u, ln.l] += bA * (one(S) + nbar)
+                P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
+            else
+                P[ln.u, ln.l] += bA
+            end
         end
-    end
 
-    # 2. Two-photon decays (exact LTE reverse when ng > 0)
-    @inbounds for tp in cr.twoph
-        P[tp.u, tp.l] += tp.A2
-        if ng > 0
-            g = tp.g_mid
-            dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT
-            rg = r_sc_g[g]
-            if pval(rg) > 0.0
-                w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
-                P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _exp_neg_safe(dx2)
+        # 2. Two-photon decays (exact LTE reverse when ng > 0)
+        @inbounds for tp in cr.twoph
+            P[tp.u, tp.l] += tp.A2
+            if ng > 0
+                g = tp.g_mid
+                dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT
+                rg = r_sc_g[g]
+                if pval(rg) > 0.0
+                    w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                    P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _exp_neg_safe(dx2)
+                end
             end
         end
     end
 
     I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
-    fill!(I_E_abs, zero(S)); fill!(I_E_st, zero(S)); fill!(I_E_sp, zero(S))
-    t_act = S <: ForwardDiff.Dual && _hasder(Ts)
-    Γ_1, α_E_sp_tot, σ_0 = if t_act
+    if need_opac
+        fill!(I_E_abs, zero(S)); fill!(I_E_st, zero(S)); fill!(I_E_sp, zero(S))
+    end
+    Γ_1, α_E_sp_tot, σ_0 = if is_nested_noopac && _is_vconst(Ts) && _is_vconst(nes) && _is_vconst(ncs) && _is_vconst(dm)
+        _fill_T_rates_vconst_noopac!(ws, cr, Ts, nes, ncs, dm, α3, r_sc_g)
+    elseif S <: ForwardDiff.Dual && _hasder(Ts)
         _fill_T_rates!(ws, cr, _t_jet(S, pval(Ts)),
-                       Ts, nes, ncs, dm, α3, r_sc_g)
+                       Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
     else
-        _fill_T_rates!(ws, cr, pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g)
+        _fill_T_rates!(ws, cr, pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
     end
 
     # 5. Assemble & solve strictly diagonally dominant (N-1)×(N-1) excited-state M-matrix via exact IFT
     m = N - 1
     A_exc = ws.A   # every entry is assigned below
     B_exc = ws.B
-    @inbounds for r in 1:m
-        i = r + 1
-        s_out = zero(S)
-        for j in 1:(N + 1)
-            j == i && continue
-            s_out += P[i, j]
+    zS = zero(S)
+    if is_nested_noopac
+        @inbounds for r in 1:m
+            i = r + 1
+            s_out = zS
+            for j in 1:(N + 1)
+                j == i && continue
+                pij = P[i, j]
+                if _anynz(pij) || !_allfinite(pij)
+                    s_out += pij
+                end
+            end
+            A_exc[r, r] = s_out
+            for q in 1:m
+                q == r && continue
+                j = q + 1
+                pji = P[j, i]
+                A_exc[r, q] = (_anynz(pji) || !_allfinite(pji)) ? (-pji) : zS
+            end
+            B_exc[r, 1] = P[1, i]
+            B_exc[r, 2] = P[N + 1, i]
         end
-        A_exc[r, r] = s_out
-        for q in 1:m
-            q == r && continue
-            j = q + 1
-            A_exc[r, q] = -P[j, i]
+    else
+        @inbounds for r in 1:m
+            i = r + 1
+            s_out = zS
+            for j in 1:(N + 1)
+                j == i && continue
+                s_out += P[i, j]
+            end
+            A_exc[r, r] = s_out
+            for q in 1:m
+                q == r && continue
+                j = q + 1
+                A_exc[r, q] = -P[j, i]
+            end
+            B_exc[r, 1] = P[1, i]
+            B_exc[r, 2] = P[N + 1, i]
         end
-        B_exc[r, 1] = P[1, i]
-        B_exc[r, 2] = P[N + 1, i]
     end
     U = _solve_mmat_ift_ws(ws, A_exc, B_exc)
 
     # 6. Exact FreeEnergyEOS Rydberg tail closure (coupled to top resolved shell nmax)
-    r_tail = zero(S); r_tail_E = zero(S); r_tail_v = zero(S)
-    if !isempty(cr.eos_tail)
-        inv_gtop = 1.0 / cr.g_top
-        @inbounds for (Em, gm, vm) in cr.eos_tail
-            arg = (Em - cr.E_top) / kT + ncs * α3 * (vm - cr.v_top)
-            wt  = (gm * inv_gtop) * _exp_neg_safe(arg)
-            r_tail   += wt
-            r_tail_E += wt * Em
-            r_tail_v += wt * vm
-        end
-    end
+    r_tail, r_tail_E, r_tail_v = _eos_tail_sums(cr, Ts, kT, ncs, α3)
     u1_top = zero(S); up_top = zero(S)
     @inbounds for idx in cr.top_indices
         u1_top += U[idx - 1, 1]
@@ -2065,12 +2466,30 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     S_CR    = P[1, N + 1]
     α_CR_ne = P[N + 1, 1]
     α_B_ne  = zero(S)
-    @inbounds for r in 1:m
-        i = r + 1
-        S_CR    += U[r, 1] * P[i, N + 1]
-        c_i      = U[r, 2] * P[i, 1]
-        α_CR_ne += c_i
-        α_B_ne  += c_i
+    if is_nested_noopac
+        @inbounds for r in 1:m
+            i = r + 1
+            pin = P[i, N + 1]
+            u1r = U[r, 1]
+            if _anynz(pin) || !_allfinite(pin) || !_allfinite(u1r)
+                S_CR += u1r * pin
+            end
+            pi1 = P[i, 1]
+            u2r = U[r, 2]
+            if _anynz(pi1) || !_allfinite(pi1) || !_allfinite(u2r)
+                c_i      = u2r * pi1
+                α_CR_ne += c_i
+                α_B_ne  += c_i
+            end
+        end
+    else
+        @inbounds for r in 1:m
+            i = r + 1
+            S_CR    += U[r, 1] * P[i, N + 1]
+            c_i      = U[r, 2] * P[i, 1]
+            α_CR_ne += c_i
+            α_B_ne  += c_i
+        end
     end
     inv_1S1  = one(S) / (one(S) + S1)
     S_eff    = S_CR * inv_1S1
@@ -2100,7 +2519,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     α_B      = pval(nes) > 0.0 ? (α_B_ne  / nes) : zero(S)
 
     # 8. Reconstruct level populations n_lev[1..N] + n_tail (exact conservation & positivity)
-    n_lev = Vector{S}(undef, N)
+    n_lev = need_opac ? Vector{S}(undef, N) : (cr.Z == 1 ? ws.n_lev_a : ws.n_lev_b)
     n_tail = zero(S)
     if pval(nb) <= 0.0
         n_lev[1] = zero(S)
@@ -2134,56 +2553,65 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    # 9. Exact per-group and total net bound–bound + two-photon cooling/heating
-    Λ_bb_g   = zeros(S, ng)
-    Λ_bb_tot = zero(S)
-    @inbounds for (kl, ln) in enumerate(cr.lines)
-        b = bl[kl]   # identical expression and inputs as in the rate pass above
-        pval(b) > 0.0 || continue
-        bA = b * ln.Aul
-        if ng > 0
-            g  = ln.g_line
-            x  = ln.ΔE / kT
-            dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
-            om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-            nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
-            w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
-            dL = ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
-            Λ_bb_g[g] += dL
-            Λ_bb_tot  += dL
-        else
-            Λ_bb_tot += ln.ΔE * bA * n_lev[ln.u]
-        end
-    end
-    @inbounds for tp in cr.twoph
-        if ng > 0
-            g = tp.g_mid
-            dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
-            rg = r_sc_g[g]
-            rev = pval(rg) > 0.0 ? (tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub) * (rg * rg) * _exp_neg_safe(dx2)) : zero(S)
-            dL = tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
-            Λ_bb_g[g] += dL
-            Λ_bb_tot  += dL
-        else
-            Λ_bb_tot += tp.ΔE * tp.A2 * n_lev[tp.u]
-        end
-    end
-
-    # 10. Exact per-group bound–free net absorption α_bf_net_g [cm⁻¹] & spontaneous emissivity α_E_sp_g [erg cm⁻³ s⁻¹]
-    α_bf_net_g = zeros(S, ng)
-    α_E_sp_g   = zeros(S, ng)
-    if ng > 0
-        ne_ni = nes * ni_eff
-        @inbounds for g in 1:ng
-            acc_net = zero(S)
-            acc_sp  = zero(S)
-            for i in 1:N
-                acc_net += n_lev[i] * I_E_abs[i, g] - ne_ni * I_E_st[i, g]
-                acc_sp  += ne_ni * I_E_sp[i, g]
+    if need_opac
+        # 9. Exact per-group and total net bound–bound + two-photon cooling/heating
+        Λ_bb_g   = zeros(S, ng)
+        Λ_bb_tot = zero(S)
+        @inbounds for (kl, ln) in enumerate(cr.lines)
+            b = bl[kl]   # identical expression and inputs as in the rate pass above
+            pval(b) > 0.0 || continue
+            bA = b * ln.Aul
+            if ng > 0
+                g  = ln.g_line
+                x  = ln.ΔE / kT
+                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
+                om = pval(x) > 35.0 ? one(S) : -expm1(-x)
+                nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
+                w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+                dL = ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
+                Λ_bb_g[g] += dL
+                Λ_bb_tot  += dL
+            else
+                Λ_bb_tot += ln.ΔE * bA * n_lev[ln.u]
             end
-            α_bf_net_g[g] = (acc_net * inv_norm_g[g]) / C_LIGHT
-            α_E_sp_g[g]   = acc_sp
         end
+        @inbounds for tp in cr.twoph
+            if ng > 0
+                g = tp.g_mid
+                dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
+                rg = r_sc_g[g]
+                rev = pval(rg) > 0.0 ? (tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub) * (rg * rg) * _exp_neg_safe(dx2)) : zero(S)
+                dL = tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
+                Λ_bb_g[g] += dL
+                Λ_bb_tot  += dL
+            else
+                Λ_bb_tot += tp.ΔE * tp.A2 * n_lev[tp.u]
+            end
+        end
+
+        # 10. Exact per-group bound–free net absorption α_bf_net_g [cm⁻¹] & spontaneous emissivity α_E_sp_g [erg cm⁻³ s⁻¹]
+        α_bf_net_g = zeros(S, ng)
+        α_E_sp_g   = zeros(S, ng)
+        if ng > 0
+            ne_ni = nes * ni_eff
+            @inbounds for g in 1:ng
+                acc_net = zero(S)
+                acc_sp  = zero(S)
+                for i in 1:N
+                    acc_net += n_lev[i] * I_E_abs[i, g] - ne_ni * I_E_st[i, g]
+                    acc_sp  += ne_ni * I_E_sp[i, g]
+                end
+                α_bf_net_g[g] = (acc_net * inv_norm_g[g]) / C_LIGHT
+                α_E_sp_g[g]   = acc_sp
+            end
+        end
+        Λ_rec = nes * ni_eff * α_E_sp_tot
+    else
+        Λ_bb_g     = ws.empty_g
+        Λ_bb_tot   = zero(S)
+        α_bf_net_g = ws.empty_g
+        α_E_sp_g   = ws.empty_g
+        Λ_rec      = zero(S)
     end
 
     # 11. Exact internal excitation energy Σ n_i E_i & Potekhin unbounding pressure
@@ -2200,8 +2628,6 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     E_exc += r_tail_E * n_top
     v_sum += r_tail_v * n_top
     P_ub  = kT * ncs * α3 * v_sum
-
-    Λ_rec = nes * ni_eff * α_E_sp_tot
 
     if σ_0 > 0.0
         Sp *= exp(min(σ_0, 680.0))
@@ -2280,13 +2706,15 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
                           dr = zero(T),
                           N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                           nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
-                          dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T))
+                          dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T),
+                          need_opac::Bool = true)
     cr_H_m, cr_He1_m, cr_He2_m = get_cr_atoms(ng, edges_ev)
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
                      typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
     ng_eff = cr_H_m.ng
-    r_sc_g     = Vector{S}(undef, ng_eff)
-    inv_norm_g = Vector{S}(undef, ng_eff)
+    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
+    r_sc_g     = ws_t.r_sc
+    inv_norm_g = ws_t.inv_norm
     if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
         fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))     # invalid T: `solve_atom_qss` returns NaN
     elseif ng_eff > 0
@@ -2308,13 +2736,70 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
 
     # Solve H I, He II (first, so He⁺ 1s ground state is exact!), then He I
     res_H   = solve_atom_qss(cr_H_m,   T, ne, nH,   nHp,   E_g, r_sc_g, inv_norm_g;
-                             N_col = nc_H, nc = nc, α3 = α3_H,  dmu_nonub = dmu_H)
+                             N_col = nc_H, nc = nc, α3 = α3_H,  dmu_nonub = dmu_H, need_opac = need_opac)
     res_He2 = solve_atom_qss(cr_He2_m, T, ne, nHep, nHepp, E_g, r_sc_g, inv_norm_g;
-                             N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2)
+                             N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, need_opac = need_opac)
     nHep_1s = res_He2.n_lev[1]
     res_He1 = solve_atom_qss(cr_He1_m, T, ne, nHe,  nHep_1s, E_g, r_sc_g, inv_norm_g;
-                             N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1)
+                             N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, need_opac = need_opac)
     return CRTripletResult{S}(res_H, res_He1, res_He2, (cr_H_m, cr_He1_m, cr_He2_m))
+end
+
+struct CRTripletThermo{S}
+    E_exc::S
+    P_ub::S
+    net_ion_H::S
+    net_ion_He1::S
+    net_ion_He2::S
+    S_eff_H::S
+    α_eff_ne_H::S
+end
+
+function solve_cr_triplet_thermo(T, ne, nH, nHp, nHe, nHep, nHepp,
+                                 E_g::AbstractVector, ng::Int, edges_ev::Vector{Float64};
+                                 dr = zero(T),
+                                 N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                                 nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
+                                 dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T))
+    cr_H_m, cr_He1_m, cr_He2_m = get_cr_atoms(ng, edges_ev)
+    S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
+                     typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
+    ng_eff = cr_H_m.ng
+    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
+    r_sc_g     = ws_t.r_sc
+    inv_norm_g = ws_t.inv_norm
+    if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
+        fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))
+    elseif ng_eff > 0
+        kT   = K_BOLTZ * convert(S, T)
+        Btot = A_RAD * convert(S, T)^4
+        @inbounds for g in 1:ng_eff
+            xlo = cr_H_m.lo_ev[g] * EV_ERG / kT
+            xhi = isfinite(cr_H_m.hi_ev[g]) ? (cr_H_m.hi_ev[g] * EV_ERG / kT) : Inf
+            bs  = planck_frac_scaled(xlo, xhi)
+            inv_norm_g[g] = one(S) / (Btot * bs)
+            Eg = g <= length(E_g) ? convert(S, E_g[g]) : zero(S)
+            r_sc_g[g] = Eg * inv_norm_g[g]
+        end
+    end
+
+    nc_H   = N_col_H   === nothing ? (nH   * dr) : N_col_H
+    nc_He2 = N_col_He2 === nothing ? (nHep * dr) : N_col_He2
+    nc_He1 = N_col_He1 === nothing ? (nHe  * dr) : N_col_He1
+
+    res_H   = solve_atom_qss(cr_H_m,   T, ne, nH,   nHp,   E_g, r_sc_g, inv_norm_g;
+                             N_col = nc_H, nc = nc, α3 = α3_H,  dmu_nonub = dmu_H, need_opac = false)
+    res_He2 = solve_atom_qss(cr_He2_m, T, ne, nHep, nHepp, E_g, r_sc_g, inv_norm_g;
+                             N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, need_opac = false)
+    nHep_1s = res_He2.n_lev[1]
+    res_He1 = solve_atom_qss(cr_He1_m, T, ne, nHe,  nHep_1s, E_g, r_sc_g, inv_norm_g;
+                             N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, need_opac = false)
+    return CRTripletThermo{S}(
+        res_H.E_exc + res_He1.E_exc + res_He2.E_exc,
+        res_H.P_ub  + res_He1.P_ub  + res_He2.P_ub,
+        res_H.net_ion, res_He1.net_ion, res_He2.net_ion,
+        res_H.S_eff, res_H.α_eff_ne,
+    )
 end
 
 export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2,
@@ -2325,7 +2810,7 @@ export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97
        build_hydrogenic_lres, build_he1,
        shell_line_emissivity,
        CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRTailShell, CRAtom,
-       CRAtomResult, CRTripletResult,
-       build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet
+       CRAtomResult, CRTripletResult, CRTripletThermo,
+       build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet, solve_cr_triplet_thermo
 
 end # module ModelAtom

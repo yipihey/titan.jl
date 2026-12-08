@@ -212,4 +212,65 @@ using Titan.ExplorerFrame
         @test isfinite(eps_n) && isfinite(eps_nu)
     end
 
+    @testset "6. Wave-2 exact isbits CRTripletThermo, _LRTagOuter<_LRTagInner memo & missing-subspace Jv" begin
+        @test isbitstype(ModelAtom.CRTripletThermo{Float64})
+        edges = collect(Float64, Titan.Constants.DEFAULT_MG6_EDGES_EV)
+        Eg = fill(1.0e-12, 6)
+        # Exact equivalence between solve_cr_triplet_thermo and solve_cr_triplet (Float64 & nested Dual)
+        cr_full = ModelAtom.solve_cr_triplet(8500.0, 1.0e8, 1.0e9, 1.0e8, 8.0e7, 1.0e6, 1.0e3, Eg, 6, edges;
+                                             dr = 1.0e9, nc = 1.18e9, need_opac = false)
+        cr_th = ModelAtom.solve_cr_triplet_thermo(8500.0, 1.0e8, 1.0e9, 1.0e8, 8.0e7, 1.0e6, 1.0e3, Eg, 6, edges;
+                                                  dr = 1.0e9, nc = 1.18e9)
+        @test cr_th.E_exc === (cr_full.H.E_exc + cr_full.He1.E_exc + cr_full.He2.E_exc)
+        @test cr_th.P_ub === (cr_full.H.P_ub + cr_full.He1.P_ub + cr_full.He2.P_ub)
+        @test cr_th.net_ion_H === cr_full.H.net_ion
+        @test cr_th.net_ion_He1 === cr_full.He1.net_ion
+        @test cr_th.net_ion_He2 === cr_full.He2.net_ion
+        @test cr_th.S_eff_H === cr_full.H.S_eff
+        @test cr_th.α_eff_ne_H === cr_full.H.α_eff_ne
+
+        # Nested Dual where outer tag < inner tag (_LRTagOuter ≺ _LRTagInner): outer partials live in value(x)
+        DOut = ForwardDiff.Dual{LinearResponse._LRTagOuter, Float64, 4}
+        DIn  = ForwardDiff.Dual{LinearResponse._LRTagInner, DOut, 4}
+        t_o0 = DOut(6500.0, ForwardDiff.Partials((0.0, 0.0, 0.0, 0.0)))
+        t_in = DIn(t_o0, ForwardDiff.Partials((one(DOut), zero(DOut), zero(DOut), zero(DOut))))
+        eq_a = PrimordialNet.equilibrium_constants(t_in, 1.0e4, 1.0e7, 1.0e4, 1.0e6, 1.0e2, 1.0, 1.0e3)
+        eq_b = PrimordialNet.equilibrium_constants(t_in, 1.0e4, 1.0e7, 1.0e4, 1.0e6, 1.0e2, 1.0, 1.0e3)
+        @test eq_a === eq_b
+
+        # Verify warm-Hessian missing-subspace J·v split matches fresh cold-cache directional J·v on full nonlocal system
+        cfg_nl = TitanConfig(
+            radiation = RadiationConfig(enabled = true, ngroups = 6),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = false, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true),
+        )
+        st_nl = SimState(6, cfg_nl)
+        st_nl.r .= collect(range(0.0, 6.0e12; length = 7))
+        st_nl.rho .= 1.0e-10
+        st_nl.T .= collect(range(9500.0, 4500.0; length = 6))
+        st_nl.w .= 1.0e4
+        st_nl.m .= [0.0; cumsum([st_nl.rho[k] * (4π / 3) * (st_nl.r[k + 1]^3 - st_nl.r[k]^3) for k in 1:6])]
+        PrimordialNet.init_x_chem_lte!(st_nl.x_chem, st_nl.rho, st_nl.T, 0.75, 0.25; include_D = true)
+        for k in 1:6, g in 1:6
+            st_nl.E[g, k] = max(1.0e-2 * A_RAD * st_nl.T[k]^4, 1.0e-25)
+        end
+        bc_nl = BoundarySpec(inner_kind = :wall, outer_kind = :free, rad_inner = :reflect, rad_outer = :vacuum)
+        L_nl = EqLayout(cfg_nl)
+        old_nl = build_old_stage(st_nl, cfg_nl)
+        sc_nl = compute_scales(st_nl, cfg_nl)
+        nk_nl = NKWorkspace(L_nl.neqn, 7; max_gmres = 10)
+
+        v_nl = [sin(0.37 * i) + 0.25 * cos(1.13 * i) for i in 1:nk_nl.n]
+        jv_cold = zeros(nk_nl.n)
+        NewtonKrylov.jv_ad!(jv_cold, v_nl, st_nl, old_nl, sc_nl, cfg_nl, bc_nl, L_nl, 1.0e4, 0.5; nk = nk_nl)
+
+        assemble_band!(nk_nl, st_nl, old_nl, sc_nl, cfg_nl, bc_nl, L_nl, 1.0e4, 0.5)
+        jv_warm = zeros(nk_nl.n)
+        NewtonKrylov.jv_ad!(jv_warm, v_nl, st_nl, old_nl, sc_nl, cfg_nl, bc_nl, L_nl, 1.0e4, 0.5; nk = nk_nl)
+        @test norm(jv_warm .- jv_cold) / max(norm(jv_cold), 1.0e-30) < 1.0e-14
+    end
+
 end

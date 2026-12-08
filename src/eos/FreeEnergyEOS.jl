@@ -340,7 +340,15 @@ function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64
     nH_tot  = zero(S)
     nHe_tot = zero(S)
     n_n     = zero(S)
-    metals  = Tuple{MetalAtomData,Float64,S}[]
+    n_met   = 0
+    ρv = pval(ρ)
+    @inbounds for i in eachindex(Y_nuc)
+        yi = pval(Y_nuc[i])
+        (yi > 0.0 && ρv * N_AVOG * yi > 0.0) || continue
+        round(Int, Z_vec[i]) > 2 && (n_met += 1)
+    end
+    metals = Vector{Tuple{MetalAtomData,Float64,S}}(undef, n_met)
+    im = 0
     @inbounds for i in eachindex(Y_nuc)
         yi = Y_nuc[i]
         pval(yi) <= 0.0 && continue
@@ -357,9 +365,11 @@ function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64
         else
             md = get(METAL_BY_Z, zi, nothing)
             md === nothing && error("FreeEnergyEOS: unsupported metal atomic number Z=$zi (supported: C,N,O,Ne,Mg,Si,S,Ar,Ca,Ti,Cr,Fe,Ni)")
-            push!(metals, (md, A_vec[i] * M_AMU, ni))
+            im += 1
+            metals[im] = (md, A_vec[i] * M_AMU, ni)
         end
     end
+    im < n_met && resize!(metals, im)
     return GasComp{S}(nH_tot, nHe_tot, n_n, pval(nH_tot) > 0.0, pval(nHe_tot) > 0.0, !isempty(metals), metals)
 end
 
@@ -1510,14 +1520,20 @@ mutable struct _MetalFixedMemo
     ok_f::Bool
     rn_f::Float64
     hi_f::HeavyIons{Float64}
+    fm_f64::Any
     d1_type::DataType
     d1_inputs::Any
     d1_m::Any
     d1_hi::Any
+    do_type::DataType
+    do_inputs::Any
+    do_m::Any
+    do_hi::Any
 end
 _MetalFixedMemo() = _MetalFixedMemo(false, NaN, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), NaN,
                                     (true, true, true, DEFAULT_HSPAR), Float64[], Int[],
-                                    Float64[], false, Inf, empty_heavy_ions(Float64),
+                                    Float64[], false, Inf, empty_heavy_ions(Float64), nothing,
+                                    Nothing, nothing, nothing, nothing,
                                     Nothing, nothing, nothing, nothing)
 
 const _SLOT_METAL_MEMO = [_MetalFixedMemo() for _ in 1:TITAN_MAX_SLOTS]
@@ -1537,6 +1553,61 @@ end
 @inline _outer_const(x::Real) = isfinite(x)
 @inline _outer_const(x::ForwardDiff.Dual) =
     _allfinite(ForwardDiff.value(x)) && !any(p -> _anynz(p) || !_allfinite(p), ForwardDiff.partials(x).values)
+
+# Nested-Dual value-layer constant check: for `Dual{TagInner, V, C}` with `V = Dual{TagOuter, V0, W}`
+# (as in `LinearResponse` where `_LRTagOuter ≺ _LRTagInner`), the outer-chunk partials live inside `V`.
+@inline _val_const(::Any) = false
+@inline function _val_const(x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C}
+    _outer_const(ForwardDiff.value(x)) || return false
+    ps = ForwardDiff.partials(x).values
+    @inbounds for c in 1:C
+        _outer_const(ps[c]) || return false
+    end
+    return true
+end
+@inline function _strip_val_layer(x::ForwardDiff.Dual{Tag,V,C}) where {Tag,V<:ForwardDiff.Dual,C}
+    V0 = ForwardDiff.valtype(V)
+    ps = ForwardDiff.partials(x).values
+    return ForwardDiff.Dual{Tag,V0,C}(ForwardDiff.value(ForwardDiff.value(x)),
+                                      ForwardDiff.Partials{C,V0}(ntuple(c -> @inbounds(ForwardDiff.value(ps[c])), Val(C))))
+end
+@inline function _embed_val_layer(::Type{ForwardDiff.Dual{Tag,V,C}},
+                                  y::ForwardDiff.Dual{Tag,V0,C}) where {Tag,V<:ForwardDiff.Dual,C,V0}
+    py = ForwardDiff.partials(y).values
+    return ForwardDiff.Dual{Tag,V,C}(_lift_zero_outer(V, ForwardDiff.value(y)),
+                                     ForwardDiff.Partials{C,V}(ntuple(c -> _lift_zero_outer(V, @inbounds(py[c])), Val(C))))
+end
+@inline function _embed_hi_val_layer(::Type{S}, hi::HeavyIons) where {S<:ForwardDiff.Dual}
+    !hi.active && return empty_heavy_ions(S)
+    return HeavyIons{S}(true,
+                        _embed_val_layer(S, hi.n_I),
+                        _embed_val_layer(S, hi.n_I_ion),
+                        _embed_val_layer(S, hi.ne_I),
+                        _embed_val_layer(S, hi.S53_I),
+                        _embed_val_layer(S, hi.v_ub_I),
+                        _embed_val_layer(S, hi.f_id_I),
+                        _embed_val_layer(S, hi.e_ion_I))
+end
+@inline function _metals_val_const(::Type{S}, mc::GasComp) where {S<:ForwardDiff.Dual}
+    @inbounds for (_, _, n) in mc.metals
+        _val_const(convert(S, n)) || return false
+    end
+    return true
+end
+@inline function _gc_strip_val_layer(::Type{S}, mc::GasComp) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    V0 = ForwardDiff.valtype(V)
+    S1 = ForwardDiff.Dual{Tag,V0,C}
+    nm = length(mc.metals)
+    mv = Vector{Tuple{MetalAtomData,Float64,S1}}(undef, nm)
+    @inbounds for i in 1:nm
+        md, mg, n = mc.metals[i]
+        mv[i] = (md, mg, _strip_val_layer(convert(S, n)))
+    end
+    return GasComp{S1}(_strip_val_layer(convert(S, mc.nH_tot)),
+                       _strip_val_layer(convert(S, mc.nHe_tot)),
+                       _strip_val_layer(convert(S, mc.n_n)),
+                       mc.has_H, mc.has_He, mc.has_metals, mv)
+end
 
 @inline function _lift_zero_outer(::Type{ForwardDiff.Dual{Tag,V,C}}, x::V) where {Tag,V,C}
     zp = ForwardDiff.Partials{C,V}(ntuple(_ -> zero(V), Val(C)))
@@ -1610,7 +1681,7 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
                 memo.n_f[i] = Float64(pval(n))
             end
             memo.Tf = Tf; memo.spf = spf; memo.nekf = nekf; memo.flags = fl
-            memo.m_f = m; memo.ok_f = true; memo.rn_f = rn; memo.hi_f = hi_f; memo.f64_valid = true
+            memo.m_f = m; memo.ok_f = true; memo.rn_f = rn; memo.hi_f = hi_f; memo.fm_f64 = nothing; memo.f64_valid = true
         end
     end
     ok || throw(EOSConvergenceError(Float64(pval(ρ)), Tf, rn, "metal_ions_fixed_hhe"))
@@ -1629,7 +1700,7 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
         if V === Float64
             return _lift_hi_zero_outer(S, memo.hi_f)
         else
-            mc_S = _gc_convert(S, mcomp)
+            mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
             mc_V = _gc_value(V, mc_S)
             hi_V = metal_ions_fixed_hhe(ForwardDiff.value(convert(S, ρ)), ForwardDiff.value(T_S),
                                         map(ForwardDiff.value, sp_S)..., ForwardDiff.value(ne_S), mc_V;
@@ -1637,11 +1708,19 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
             return _lift_hi_zero_outer(S, hi_V)
         end
     end
+    if ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
+       _val_const(T_S) && all(_val_const, sp_S) && _val_const(ne_S) && _metals_val_const(S, mcomp)
+        mc_1 = _gc_strip_val_layer(S, mcomp)
+        hi_1 = metal_ions_fixed_hhe(_strip_val_layer(convert(S, ρ)), _strip_val_layer(T_S),
+                                    map(_strip_val_layer, sp_S)..., _strip_val_layer(ne_S), mc_1;
+                                    pairs, coulomb, hs, par)
+        return _embed_hi_val_layer(S, hi_1)
+    end
 
     # Memoize 1st-order Dual{Tag,Float64,C} result across repeated nested-Dual outer chunks at the same base
     V = ForwardDiff.valtype(S)
     if V === Float64 && ForwardDiff.npartials(S) <= 8
-        mc_S = _gc_convert(S, mcomp)
+        mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
         n_S = S[n for (_, _, n) in mc_S.metals]
         if memo.d1_type === S && memo.d1_inputs !== nothing
             (cT, csp, cne, cn, cfl) = memo.d1_inputs::Tuple{S,NTuple{6,S},S,Vector{S},Tuple{Bool,Bool,Bool,HSPar}}
@@ -1701,16 +1780,23 @@ function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcom
     ne_V = ForwardDiff.value(ne_S)
     mc_V = _gc_value(V, mc_S)
     memo = _get_metal_memo()
-    m_V = if V <: ForwardDiff.Dual && memo.d1_type === V && memo.d1_inputs !== nothing
+    m_V = if V <: ForwardDiff.Dual
         n_V = V[n for (_, _, n) in mc_V.metals]
         fl = (kw.pairs, kw.coulomb, kw.hs, kw.par)
-        (cT, csp, cne, cn, cfl) = memo.d1_inputs::Tuple{V,NTuple{6,V},V,Vector{V},Tuple{Bool,Bool,Bool,HSPar}}
-        if cT === T_V && csp === sp_V && cne === ne_V && cfl == fl && _dual_isequal_vec(cn, n_V)
-            memo.d1_m::Vector{V}
+        if memo.do_type === V && memo.do_inputs !== nothing
+            (cT, csp, cne, cn, cfl) = memo.do_inputs::Tuple{V,NTuple{6,V},V,Vector{V},Tuple{Bool,Bool,Bool,HSPar}}
+            if cT === T_V && csp === sp_V && cne === ne_V && cfl == fl && _dual_isequal_vec(cn, n_V)
+                memo.do_m::Vector{V}
+            else
+                mv = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+                hi_v = eval_metal_stages(mc_V, T_V, exp(mv[5]), mv[1], mv[2], mv[3], mv[4])[1]
+                memo.do_type = V; memo.do_inputs = (T_V, sp_V, ne_V, n_V, fl); memo.do_m = mv; memo.do_hi = hi_v
+                mv
+            end
         else
             mv = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
             hi_v = eval_metal_stages(mc_V, T_V, exp(mv[5]), mv[1], mv[2], mv[3], mv[4])[1]
-            memo.d1_type = V; memo.d1_inputs = (T_V, sp_V, ne_V, n_V, fl); memo.d1_m = mv; memo.d1_hi = hi_v
+            memo.do_type = V; memo.do_inputs = (T_V, sp_V, ne_V, n_V, fl); memo.do_m = mv; memo.do_hi = hi_v
             mv
         end
     else
@@ -1729,9 +1815,15 @@ function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcom
     end
     dm = fill(zero(V), 5, C)
     if !isempty(act)
-        Rf(mv) = _metal_resid_fixed(mv, T_V, mc_V, sp_V, ne_V; kw...)
-        cfgA = ForwardDiff.JacobianConfig(Rf, m_V, ForwardDiff.Chunk{5}(), _MetalFieldTag())
-        Fm = _ift_factor(Matrix{V}(ForwardDiff.jacobian(Rf, m_V, cfgA, Val{false}())))
+        Fm = if V === Float64 && memo.f64_valid && memo.m_f === m_V && memo.fm_f64 !== nothing
+            memo.fm_f64
+        else
+            Rf(mv) = _metal_resid_fixed(mv, T_V, mc_V, sp_V, ne_V; kw...)
+            cfgA = ForwardDiff.JacobianConfig(Rf, m_V, ForwardDiff.Chunk{5}(), _MetalFieldTag())
+            Fm_new = _ift_factor(Matrix{V}(ForwardDiff.jacobian(Rf, m_V, cfgA, Val{false}())))
+            (V === Float64 && memo.f64_valid && memo.m_f === m_V) && (memo.fm_f64 = Fm_new)
+            Fm_new
+        end
         Fm === nothing && throw(SingularException(0))
         X = Matrix{V}(undef, 5, length(act))
         @inbounds for (k, c) in enumerate(act), i in 1:5
@@ -2487,6 +2579,26 @@ Nested-ForwardDiff safe (uses non-`Real` `SDual{2}`).
                  ForwardDiff.value(hi.v_ub_I), ForwardDiff.value(hi.f_id_I),
                  ForwardDiff.value(hi.e_ion_I))
 
+@inline _hi_val_const(::Type{S}, hi::HeavyIons) where {S<:ForwardDiff.Dual} =
+    !hi.active || (_val_const(convert(S, hi.n_I)) && _val_const(convert(S, hi.n_I_ion)) &&
+                   _val_const(convert(S, hi.ne_I)) && _val_const(convert(S, hi.S53_I)) &&
+                   _val_const(convert(S, hi.v_ub_I)) && _val_const(convert(S, hi.f_id_I)) &&
+                   _val_const(convert(S, hi.e_ion_I)))
+
+@inline function _hi_strip_val_layer(::Type{S}, hi::HeavyIons) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
+    V0 = ForwardDiff.valtype(V)
+    S1 = ForwardDiff.Dual{Tag,V0,C}
+    !hi.active && return empty_heavy_ions(S1)
+    return HeavyIons{S1}(true,
+                         _strip_val_layer(convert(S, hi.n_I)),
+                         _strip_val_layer(convert(S, hi.n_I_ion)),
+                         _strip_val_layer(convert(S, hi.ne_I)),
+                         _strip_val_layer(convert(S, hi.S53_I)),
+                         _strip_val_layer(convert(S, hi.v_ub_I)),
+                         _strip_val_layer(convert(S, hi.f_id_I)),
+                         _strip_val_layer(convert(S, hi.e_ion_I)))
+end
+
 mutable struct _EosBaseMemo
     f64_in::Any
     f64_out::Any
@@ -2624,6 +2736,30 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                     E += _lift_zero_outer(S_out, dE_ex)
                 end
                 return E / _lift_zero_outer(S_out, ρV), p
+            end
+            if ForwardDiff.valtype(S_out) <: ForwardDiff.Dual &&
+               _val_const(ρS) && _val_const(TS) && all(_val_const, sp8) && all(_val_const, ex8) && _hi_val_const(S_out, hi)
+                ρ1 = _strip_val_layer(ρS); T1 = _strip_val_layer(TS)
+                hi1 = _hi_strip_val_layer(S_out, hi)
+                bt = _eos_nonlte_base_cached(ρ1, T1,
+                                             map(_strip_val_layer, sp8)...,
+                                             map(_strip_val_layer, ex8)...,
+                                             hi1, pairs, coulomb, hs, par)
+                E_h, p_u, has_nD, nD_e1, nD_u1_kT, nh_kT, Pe_v, Ee_v, has_ex, dp_ex, dE_ex = bt
+                E_heavy = _embed_val_layer(S_out, E_h) + convert(S_out, cr_E_exc)
+                p_ub    = _embed_val_layer(S_out, p_u) + convert(S_out, cr_P_ub)
+                if has_nD
+                    E_heavy += _embed_val_layer(S_out, nD_e1)
+                    p_ub    += _embed_val_layer(S_out, nD_u1_kT)
+                end
+                p = _embed_val_layer(S_out, nh_kT) + p_ub
+                E = E_heavy
+                p += _embed_val_layer(S_out, Pe_v); E += _embed_val_layer(S_out, Ee_v)
+                if has_ex
+                    p += _embed_val_layer(S_out, dp_ex)
+                    E += _embed_val_layer(S_out, dE_ex)
+                end
+                return E / _embed_val_layer(S_out, ρ1), p
             end
         end
     end
