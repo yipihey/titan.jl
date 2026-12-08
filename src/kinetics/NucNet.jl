@@ -366,23 +366,25 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
     # 8 C/O burning, 9 ⁴He photodisintegration.  It never feeds back into any returned value.
     @inline _pc(k, v) = (proc_out === nothing || (proc_out[k] += pval(v)); nothing)
 
-    @inline function add_2to1!(i1, i2, o1, r, Q, Enu = 0.0, pk = 0)
-        if dY !== nothing
-            dY[i1] -= r; dY[i2] -= r; dY[o1] += r
-        end
-        ε_tot += conv * (Q - Enu) * r
-        pk > 0 && _pc(pk, conv * (Q - Enu) * r)
-        Enu > 0.0 && (ε_nu += conv * Enu * r)
-    end
-
     # --- 1. Hydrogen burning: pp-chains & deuterium ---
     if pval(Yp) > 0.0
         r_pp = 0.5 * ρ * Yp * Yp * rate_pp(T9) * scr(1.0, 1.0, 1.0, 1.0)
-        add_2to1!(I_P, I_P, I_D, r_pp, Q_PP, ENU_PP, 1)
+        if dY !== nothing
+            dY[I_P] -= 2.0 * r_pp; dY[I_D] += r_pp
+        end
+        ε_pp = conv * (Q_PP - ENU_PP) * r_pp
+        ε_tot += ε_pp
+        _pc(1, ε_pp)
+        ε_nu += conv * ENU_PP * r_pp
 
         if pval(Yd) > 0.0
             r_dp = ρ * Yd * Yp * rate_dp(T9) * scr(1.0, 2.0, 1.0, 1.0)
-            add_2to1!(I_D, I_P, I_HE3, r_dp, Q_DP, 0.0, 2)
+            if dY !== nothing
+                dY[I_D] -= r_dp; dY[I_P] -= r_dp; dY[I_HE3] += r_dp
+            end
+            ε_dp = conv * Q_DP * r_dp
+            ε_tot += ε_dp
+            _pc(2, ε_dp)
         end
     end
     if pval(Y3) > 0.0

@@ -20,8 +20,15 @@ using ..Config: TitanConfig
 using ..State: SimState
 using ..BlockSolver: PentaSolver, factorize!, solve!
 using ..FreeEnergyEOS: EOSConvergenceError
+using ..LinearResponse: LRespCache
 using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!
+
+struct _NKJvTag end
+struct _NKBandTag end
+const _BAND_CHUNK = 43
+const _NKJvDual   = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
+const _NKBandDual = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
 
 """Preallocated workspace for colored ForwardDiff Jacobian assembly and GMRES."""
 mutable struct NKWorkspace
@@ -50,25 +57,19 @@ mutable struct NKWorkspace
     ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
     ωe::Vector{Float64}      # regularized positive-definite GMRES row factors (floor on zero-weight rows)
     # Preallocated AD residual buffers for jv_ad! and assemble_band!
-    δd_jv::Any
-    Rd_jv::Any
-    δd_band::Any
-    Rd_band::Any
-    Fd_band::Any
+    δd_jv::Vector{_NKJvDual}
+    Rd_jv::Vector{_NKJvDual}
+    δd_band::Vector{_NKBandDual}
+    Rd_band::Vector{_NKBandDual}
+    Fd_band::Vector{_NKBandDual}
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
 const NCAUCHY_TOTAL = Threads.Atomic{Int}(0)
 
-struct _NKJvTag end
-struct _NKBandTag end
-const _BAND_CHUNK = 43
-
 function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
     n = neqn * nb
     E = ntuple(_ -> zeros(Float64, neqn, neqn, nb), 5)
-    D_jv   = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
-    D_band = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
     return NKWorkspace(
         neqn, nb, n,
         zeros(n), zeros(n), zeros(n),
@@ -78,8 +79,8 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(max_gmres), zeros(max_gmres),
         zeros(max_gmres + 1), zeros(n), zeros(max_gmres),
         zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
-        Vector{D_jv}(undef, n), Vector{D_jv}(undef, n),
-        Vector{D_band}(undef, n), Vector{D_band}(undef, n), Vector{D_band}(undef, nb),
+        Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
+        Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, nb),
     )
 end
 
@@ -107,6 +108,9 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
     return Jv
 end
 
+const _BAND_ZERO_P = ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(_ -> 0.0, Val(_BAND_CHUNK)))
+const _BAND_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_CHUNK))), Val(_BAND_CHUNK))
+
 """
 Assemble the exact block-pentadiagonal preconditioner `E = (Em2, Em1, E00, Ep1, Ep2)`
 at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 43` (one chunk for the 43-equation production layout)
@@ -124,17 +128,17 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
     pre_loc = eos_nuc_pre === nothing ? precomp_nuc_eos(st, old, cfg, θ) : eos_nuc_pre
 
     C = _BAND_CHUNK
-    D = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,C}
-    δd = nk.δd_band::Vector{D}
-    Rd = nk.Rd_band::Vector{D}
-    zero_p = ForwardDiff.Partials(ntuple(_ -> 0.0, Val(C)))
-    unit_p = ntuple(j -> ForwardDiff.Partials(ntuple(i -> i == j ? 1.0 : 0.0, Val(C))), Val(C))
+    D = _NKBandDual
+    δd = nk.δd_band
+    Rd = nk.Rd_band
+    zero_p = _BAND_ZERO_P
+    unit_p = _BAND_UNIT_P
 
     # The FB row phi(w, F) of node j: its own partials are those of the CURRENT generalized-Jacobian element (on the
     # active branch w = 0 < F that is (1, 0): the F-dependence is invisible).  The partials of the TDC operator F_j
     # itself are recorded too, for the branch-independent row scale of the line-search merit (newton_solve!).
     ltdc = cfg.convection.enabled && L.iw > 0
-    Fd = ltdc ? (nk.Fd_band::Vector{D}) : nothing
+    Fd = nk.Fd_band
     fill!(nk.Fjmax, 0.0)
     recorded_R0 = false
     for j0 in 1:C:neqn
@@ -451,13 +455,16 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     dmax    = Inf
     trueres = Inf
     ncauchy = 0
-    warm_pre  = nothing
-    trial_pre = precomp_nuc_eos(st, old, cfg, θ)
-    use_lcache = trial_pre !== nothing && !(trial_pre isa Tuple)
+    warm_pre::Any = nothing
+    trial_pre_cur::Union{Nothing,LRespCache} = let p0 = precomp_nuc_eos(st, old, cfg, θ)
+        p0 isa LRespCache ? p0 : nothing
+    end
+    use_lcache = trial_pre_cur !== nothing
     for it in 1:maxit
-        sc = compute_scales(st, cfg)
+        sc_it = compute_scales(st, cfg)
         eos_nuc_pre = (use_lcache && warm_pre !== nothing) ? warm_pre : precomp_nuc_eos(st, old, cfg, θ)
-        assemble_band!(nk, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
+        tpre_it = trial_pre_cur
+        assemble_band!(nk, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
         if !all(isfinite, nk.R0)
             return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
         end
@@ -512,7 +519,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
         # Linear solve for Newton step δ
         if cfg.solver.use_krylov
-            gres = gmres_solve!(nk.δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω_mer;
+            gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
                                 row_mer, u_grid_prescribed, eos_nuc_pre)
             if !gres.ok
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
@@ -554,7 +561,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         # finite residual -> its merit (same frozen scales as merit0), else Inf.
         function trial_merit(α)
             copyto!(st_try, st)
-            apply_update!(st_try, nk.δ, sc, L; α = α, underflow_guard = underflow_guard)
+            apply_update!(st_try, nk.δ, sc_it, L; α = α, underflow_guard = underflow_guard)
             @inbounds for k in 1:st.nz
                 (st_try.r[k + 1] > st_try.r[k] && isfinite(st_try.rho[k]) && isfinite(st_try.T[k])) || return Inf
                 for g in 1:L.ng
@@ -567,12 +574,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     (st_try.Y_nuc[i, k] > 0.0 && isfinite(st_try.Y_nuc[i, k])) || return Inf
                 end
             end
-            # `sc` multiplies only `δ`, which is identically `δ_zero = 0` here; passing `trial_pre` warms
+            # `sc_it` multiplies only `δ`, which is identically `δ_zero = 0` here; passing `tpre_it` warms
             # the exact Float64 response/EOS memo for `it + 1` if this trial step is accepted.
             # Catch typed trial-rejection errors (EOS/VEF/conduction table domain) so backtracking halves α cleanly.
             try
-                residual!(nk.R_try, δ_zero, st_try, old, sc, cfg, bc, L, dt, θ;
-                          u_grid_prescribed, eos_nuc_pre = use_lcache ? trial_pre : nothing)
+                residual!(nk.R_try, δ_zero, st_try, old, sc_it, cfg, bc, L, dt, θ;
+                          u_grid_prescribed, eos_nuc_pre = tpre_it)
             catch e
                 e isa EOSConvergenceError && return Inf
                 rethrow()
@@ -628,7 +635,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 end
             end
             Jg = nk.Jg; fill!(Jg, 0.0)
-            jv_ad!(Jg, gdir, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
+            jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
             slope = 0.0                                   # dPsi/dt along gdir (exact)
             curv = 0.0
             @inbounds for i in 1:n
@@ -658,7 +665,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
         end
         if use_lcache
-            warm_pre, trial_pre = trial_pre, eos_nuc_pre
+            warm_pre, trial_pre_cur = trial_pre_cur, (eos_nuc_pre::LRespCache)
         end
 
         # `nk.R_try` already holds the exact residual at the accepted `st` (`δ = 0`, independent of `sc`)

@@ -81,8 +81,16 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
         rho_s[k] = dm_s[k] / dV_s[k]
     end
 
-    NcHn, NcHe1n, NcHe2n = old_n === nothing ? state_lyman_cols(st_n, cfg) : (nothing, nothing, nothing)
-    NcHg, NcHe1g, NcHe2g = state_lyman_cols(st_g, cfg)
+    NcHn_raw, NcHe1n_raw, NcHe2n_raw = old_n === nothing ? state_lyman_cols(st_n, cfg) : (nothing, nothing, nothing)
+    NcHg_raw, NcHe1g_raw, NcHe2g_raw = state_lyman_cols(st_g, cfg)
+    has_lym_n = NcHn_raw !== nothing
+    has_lym_g = NcHg_raw !== nothing
+    NcHn_v   = has_lym_n ? NcHn_raw::Vector{Float64}   : Float64[]
+    NcHe1n_v = has_lym_n ? NcHe1n_raw::Vector{Float64} : Float64[]
+    NcHe2n_v = has_lym_n ? NcHe2n_raw::Vector{Float64} : Float64[]
+    NcHg_v   = has_lym_g ? NcHg_raw::Vector{Float64}   : Float64[]
+    NcHe1g_v = has_lym_g ? NcHe1g_raw::Vector{Float64} : Float64[]
+    NcHe2g_v = has_lym_g ? NcHe2g_raw::Vector{Float64} : Float64[]
     e_s = Vector{Float64}(undef, nz)
     p_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
@@ -99,15 +107,15 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
             Enk = ng > 0 ? view(st_n.E, :, k) : nothing
             pn_k, en_k, _ = eval_eos(st_n.rho[k], st_n.T[k], cfg; Y_nuc = Ynk, x_chem = xnk,
                                      E_g = Enk, dr = st_n.r[k + 1] - st_n.r[k],
-                                     N_col_H   = NcHn   === nothing ? nothing : NcHn[k],
-                                     N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[k],
-                                     N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[k])
+                                     N_col_H   = has_lym_n ? NcHn_v[k]   : nothing,
+                                     N_col_He1 = has_lym_n ? NcHe1n_v[k] : nothing,
+                                     N_col_He2 = has_lym_n ? NcHe2n_v[k] : nothing)
         end
         pg_k, eg_k, _ = eval_eos(st_g.rho[k], st_g.T[k], cfg; Y_nuc = Ygk, x_chem = xgk,
                                  E_g = Egk, dr = st_g.r[k + 1] - st_g.r[k],
-                                 N_col_H   = NcHg   === nothing ? nothing : NcHg[k],
-                                 N_col_He1 = NcHe1g === nothing ? nothing : NcHe1g[k],
-                                 N_col_He2 = NcHe2g === nothing ? nothing : NcHe2g[k])
+                                 N_col_H   = has_lym_g ? NcHg_v[k]   : nothing,
+                                 N_col_He1 = has_lym_g ? NcHe1g_v[k] : nothing,
+                                 N_col_He2 = has_lym_g ? NcHe2g_v[k] : nothing)
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)
@@ -358,6 +366,12 @@ Advance `st` by one accepted time step (with automatic retry halving, BE fallbac
 TR-BDF2 shock stiffness or non-positive BDF2 extrapolation, and error-controlled `dt_next`).
 Nuclear burning and turbulent mixing are integrated fully implicitly inside every Newton solve.
 """
+@inline function _flush_rejects!(st::SimState, nn::Int, ne::Int)
+    st.ctrl.n_reject_newton += nn
+    st.ctrl.n_reject_err += ne
+    return nothing
+end
+
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
                        evolve_composition::Bool = true,
@@ -371,7 +385,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
-    flush_rejects!() = (st.ctrl.n_reject_newton += nrej_newton; st.ctrl.n_reject_err += nrej_err; nothing)
 
     for _ in 1:cfg.solver.max_retries
         use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)
@@ -408,7 +421,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.ctrl.dt_prev  = dt
                                 st.ctrl.err_prev = err
                                 st.ctrl.n_accept += 1
-                                flush_rejects!()
+                                _flush_rejects!(st, nrej_newton, nrej_err)
                                 return (ok = true, dt_used = dt, mode = :trbdf2,
                                         niters = res1.niters + res2.niters, err_est = err)
                             else
@@ -435,7 +448,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = 3
                     st.ctrl.n_accept += 1
-                    flush_rejects!()
+                    _flush_rejects!(st, nrej_newton, nrej_err)
                     return (ok = true, dt_used = dt, mode = :be_fallback,
                             niters = res_be.niters, err_est = 0.0)
                 end
@@ -460,7 +473,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
                     st.ctrl.n_accept += 1
-                    flush_rejects!()
+                    _flush_rejects!(st, nrej_newton, nrej_err)
                     return (ok = true, dt_used = dt, mode = :be,
                             niters = res_be.niters, err_est = relchg)
                 end
@@ -473,12 +486,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
         nrej_newton += 1
         dt *= 0.5
         if dt < cfg.solver.dt_min
-            flush_rejects!()
+            _flush_rejects!(st, nrej_newton, nrej_err)
             return (ok = false, dt_used = dt, mode = :failed, niters = 0, err_est = Inf)
         end
     end
     copyto!(st, st_n)
-    flush_rejects!()
+    _flush_rejects!(st, nrej_newton, nrej_err)
     return (ok = false, dt_used = dt, mode = :max_retries, niters = 0, err_est = Inf)
 end
 

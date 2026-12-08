@@ -273,4 +273,168 @@ using Titan.ExplorerFrame
         @test norm(jv_warm .- jv_cold) / max(norm(jv_cold), 1.0e-30) < 1.0e-14
     end
 
+    @testset "7. Wave-3 3-tier @inferred type stability & canonical Dual batching exactness" begin
+        D1   = NewtonKrylov._NKJvDual
+        D8   = ForwardDiff.Dual{Nothing, Float64, 8}
+        D43  = NewtonKrylov._NKBandDual
+        DOut = ForwardDiff.Dual{LinearResponse._LRTagOuter, Float64, 4}
+        DIn  = ForwardDiff.Dual{LinearResponse._LRTagInner, DOut, 4}
+
+        # (a) 3-tier @inferred on NucNet.network_rates!
+        Y0 = zeros(NucNet.NS)
+        Y0[NucNet.I_P] = 0.70; Y0[NucNet.I_HE4] = 0.28 / 4.0
+        Y0[NucNet.I_C12] = 0.01 / 12.0; Y0[NucNet.I_O16] = 0.01 / 16.0
+        for S in (Float64, D8, DIn)
+            dY_s = zeros(S, NucNet.NS)
+            Y_s  = S[convert(S, y) for y in Y0]
+            res_nuc = @inferred NucNet.network_rates!(dY_s, convert(S, 1.0e2), convert(S, 2.0e8), Y_s)
+            @test res_nuc isa Tuple{S, S}
+        end
+
+        # (b) @inferred on FreeEnergyEOS equilibrium, LTE EOS, LteCache, eos_lte_nuc, eos_lte_up
+        for Z in (0.0, 0.02)
+            X = 0.75 * (1.0 - Z); Y = 0.25 * (1.0 - Z)
+            eq = @inferred FreeEnergyEOS.equilibrate(1.0e-4, 1.2e4; X = X, Y = Y, Z = Z)
+            @test eq.ok
+            lte = @inferred FreeEnergyEOS.eos_lte(1.0e-4, 1.2e4; X = X, Y = Y, Z = Z)
+            @test isfinite(lte.P) && isfinite(lte.e)
+        end
+        tab_lte = Titan.LteCache.get_lte_table(0.75, 0.25, 0.0)
+        for S in (Float64, D8, D43), (ρ_t, T_t) in ((1.0e-4, 1.5e4), (1.0e2, 4.0e4))
+            up_tab = @inferred Titan.LteCache.lte_eos(tab_lte, convert(S, ρ_t), convert(S, T_t))
+            @test up_tab isa Tuple{S, S}
+            up_dir = @inferred FreeEnergyEOS.eos_lte_up(convert(S, ρ_t), convert(S, T_t), 0.73, 0.25, 0.02)
+            @test up_dir isa Tuple{S, S}
+            Yn_s = S[convert(S, max(y, 1.0e-30)) for y in Y0]
+            up_nuc = @inferred FreeEnergyEOS.eos_lte_nuc(convert(S, 1.0e1), convert(S, 5.0e6), Yn_s, NucNet.ZZ, NucNet.AA)
+            @test up_nuc isa Tuple{S, S}
+        end
+
+        # Verify bit-identical 43-lane IFT batching in eos_lte_nuc vs 1-lane ForwardDiff.Dual
+        p_rho = ntuple(c -> 0.1 * sin(0.7 * c), Val(43))
+        p_T   = ntuple(c -> 500.0 * cos(0.5 * c), Val(43))
+        ρ43 = D43(1.5, ForwardDiff.Partials(p_rho))
+        T43 = D43(2.5e5, ForwardDiff.Partials(p_T))
+        Y43 = D43[D43(max(Y0[i], 1.0e-30), ForwardDiff.Partials(ntuple(c -> (c == i ? 1.0e-4 : 0.0), Val(43)))) for i in 1:NucNet.NS]
+        u43, P43 = FreeEnergyEOS.eos_lte_nuc(ρ43, T43, Y43, NucNet.ZZ, NucNet.AA)
+        for c in 1:43
+            ρ1 = D1(1.5, ForwardDiff.Partials((p_rho[c],)))
+            T1 = D1(2.5e5, ForwardDiff.Partials((p_T[c],)))
+            Y1 = D1[D1(max(Y0[i], 1.0e-30), ForwardDiff.Partials((c == i ? 1.0e-4 : 0.0,))) for i in 1:NucNet.NS]
+            u1, P1 = FreeEnergyEOS.eos_lte_nuc(ρ1, T1, Y1, NucNet.ZZ, NucNet.AA)
+            @test isapprox(ForwardDiff.partials(u43)[c], ForwardDiff.partials(u1)[1]; rtol = 1.0e-14)
+            @test isapprox(ForwardDiff.partials(P43)[c], ForwardDiff.partials(P1)[1]; rtol = 1.0e-14)
+        end
+
+        # (c) 4-tier @inferred & 2nd-order Hessian exactness on metal_ions_fixed_hhe
+        for S in (Float64, D8, D43, DIn)
+            mc_s = FreeEnergyEOS.metal_comp_from_z(convert(S, 1.0e-6), 0.02)
+            hi_s = @inferred FreeEnergyEOS.metal_ions_fixed_hhe(
+                convert(S, 1.0e-6), convert(S, 1.8e4),
+                convert(S, 1.0e8), convert(S, 1.0e15), convert(S, 2.0e15),
+                convert(S, 3.0e14), convert(S, 1.0e14), convert(S, 1.0e10),
+                convert(S, 2.1e15), mc_s
+            )
+            @test hi_s isa FreeEnergyEOS.HeavyIons{S}
+            @test hi_s.active
+        end
+        # Verify nested-Dual _MetalNestedDual14 Hessian matches exact unbatched IFT (1e-14) and central FD (1e-5)
+        x_m0 = [1.8e4, 2.0e15, 2.1e15, 1.0e-6]
+        mc_m0 = FreeEnergyEOS.metal_comp_from_z(x_m0[4], 0.02)
+        m_primal, ok_m0, _ = FreeEnergyEOS._solve_metals_fixed(
+            mc_m0, x_m0[1], (1.0e8, 1.0e15, x_m0[2], 3.0e14, 1.0e14, 1.0e10), x_m0[3]
+        )
+        @test ok_m0
+        function f_metal_vec(x)
+            mc_x = FreeEnergyEOS.metal_comp_from_z(x[4], 0.02)
+            hi_x = FreeEnergyEOS.metal_ions_fixed_hhe(x[4], x[1], 1.0e8, 1.0e15, x[2], 3.0e14, 1.0e14, 1.0e10, x[3], mc_x)
+            return [hi_x.ne_I, hi_x.e_ion_I, hi_x.S53_I, hi_x.v_ub_I]
+        end
+        function f_metal_unbatched(x)
+            S_x = eltype(x)
+            mc_x = FreeEnergyEOS.metal_comp_from_z(x[4], 0.02)
+            sp_x = (convert(S_x, 1.0e8), convert(S_x, 1.0e15), x[2], convert(S_x, 3.0e14), convert(S_x, 1.0e14), convert(S_x, 1.0e10))
+            kw_x = (; pairs = true, coulomb = true, hs = true, par = FreeEnergyEOS.DEFAULT_HSPAR)
+            m_x = FreeEnergyEOS._metal_fields_lift(m_primal, x[1], sp_x, x[3], mc_x, kw_x)
+            hi_x = FreeEnergyEOS.eval_metal_stages(mc_x, x[1], exp(m_x[5]), m_x[1], m_x[2], m_x[3], m_x[4])[1]
+            return [hi_x.ne_I, hi_x.e_ion_I, hi_x.S53_I, hi_x.v_ub_I]
+        end
+        J_m = x -> ForwardDiff.jacobian(f_metal_vec, x)
+        H_ad = ForwardDiff.jacobian(x -> vec(J_m(x)), x_m0)
+        H_unb = ForwardDiff.jacobian(x -> vec(ForwardDiff.jacobian(f_metal_unbatched, x)), x_m0)
+        @test norm(H_ad .- H_unb) / norm(H_unb) < 1.0e-14
+        H_fd = zeros(size(H_ad))
+        for j in 1:4
+            hj = 1.0e-5 * x_m0[j]
+            xp = copy(x_m0); xp[j] += hj
+            xm = copy(x_m0); xm[j] -= hj
+            H_fd[:, j] = (vec(J_m(xp)) .- vec(J_m(xm))) ./ (2.0 * hj)
+            @test norm(H_ad[:, j] .- H_fd[:, j]) / max(norm(H_fd[:, j]), 1.0e-30) < 1.0e-5
+        end
+
+        # (d) 3-tier @inferred on eval_opacity, eval_eos, and _eval_eos_cr_thermo + >20-lane multi-batch residual! exactness
+        cfg_m = TitanConfig(
+            radiation = RadiationConfig(enabled = true, ngroups = 6),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :high_t,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = true, include_neutrinos = true),
+            convection = ConvectionConfig(enabled = true),
+        )
+        x_c0 = [0.4, 1.0e-6, 0.1, 1.0e-5, 1.0e-5, 1.0e-9]
+        E_g0 = fill(1.0e-4, 6)
+        for S in (Float64, D8, DIn)
+            Ys = S[convert(S, max(y, 1.0e-30)) for y in Y0]
+            xs = S[convert(S, z) for z in x_c0]
+            Es = S[convert(S, e) for e in E_g0]
+            op_s = @inferred Residuals.eval_opacity(convert(S, 1.0e-7), convert(S, 1.4e4), cfg_m; Y_nuc = Ys)
+            @test op_s isa Tuple{S, S, S}
+            if !(S === DIn)
+                eos_s = @inferred Residuals.eval_eos(convert(S, 1.0e-7), convert(S, 1.4e4), cfg_m;
+                                                     Y_nuc = Ys, x_chem = xs, E_g = Es, dr = convert(S, 1.0e10))
+                @test eos_s isa Tuple{S, S, S}
+            end
+            AllowedTh = Union{Tuple{S, S, S, Nothing}, Tuple{S, S, S, ModelAtom.CRTripletThermo{S}}}
+            th_s = @inferred AllowedTh Residuals._eval_eos_cr_thermo(convert(S, 1.0e-7), convert(S, 1.4e4), cfg_m;
+                                                                     Y_nuc = Ys, x_chem = xs, E_g = Es, dr = convert(S, 1.0e10))
+            @test th_s isa Tuple{S, S, S, ModelAtom.CRTripletThermo{S}}
+        end
+
+        # Full 43-lane active Dual{43} residual! (tests multi-batch submask merging when n_act > 20)
+        cfg_mb = TitanConfig(
+            radiation = RadiationConfig(enabled = true, ngroups = 6),
+            microphysics = MicrophysicsConfig(eos = :free_energy, opacity = :multigroup_primordial,
+                                              kinetics = :primordial_coupled,
+                                              include_deuterium = true, include_h2_ali = false,
+                                              include_nucnet = true, include_neutrinos = false),
+            convection = ConvectionConfig(enabled = true),
+        )
+        st_mb = SimState(2, cfg_mb)
+        st_mb.r .= [0.0, 1.0e12, 2.0e12]
+        st_mb.rho .= 1.0e-9; st_mb.T .= [1.2e4, 8.0e3]; st_mb.w .= 1.0e4
+        st_mb.m .= [0.0; cumsum([st_mb.rho[k] * (4π / 3) * (st_mb.r[k + 1]^3 - st_mb.r[k]^3) for k in 1:2])]
+        PrimordialNet.init_x_chem_lte!(st_mb.x_chem, st_mb.rho, st_mb.T, 0.73, 0.25; include_D = true)
+        for k in 1:2
+            st_mb.Y_nuc[:, k] .= Y0
+            st_mb.E[:, k] .= 1.0e-6
+        end
+        bc_mb = BoundarySpec(inner_kind = :wall, outer_kind = :free, rad_inner = :reflect, rad_outer = :vacuum)
+        L_mb = EqLayout(cfg_mb)
+        old_mb = build_old_stage(st_mb, cfg_mb)
+        sc_mb = compute_scales(st_mb, cfg_mb)
+        n_mb = L_mb.neqn * 3
+        # Seed all 43 lanes simultaneously across zone 1 + zone 2 (> 23 active inputs per zone!)
+        δ43 = [D43(0.0, ForwardDiff.Partials(ntuple(c -> (mod1(i, 43) == c ? 1.0 : 0.0), Val(43)))) for i in 1:n_mb]
+        R43 = Vector{D43}(undef, n_mb)
+        residual!(R43, δ43, st_mb, old_mb, sc_mb, cfg_mb, bc_mb, L_mb, 1.0e3, 0.5; freeze_nonlocal = false)
+        for c in (1, 17, 25, 43)
+            δ1 = [D1(0.0, ForwardDiff.Partials((mod1(i, 43) == c ? 1.0 : 0.0,))) for i in 1:n_mb]
+            R1 = Vector{D1}(undef, n_mb)
+            residual!(R1, δ1, st_mb, old_mb, sc_mb, cfg_mb, bc_mb, L_mb, 1.0e3, 0.5; freeze_nonlocal = false)
+            p43 = [ForwardDiff.partials(R43[i])[c] for i in 1:n_mb]
+            p1  = [ForwardDiff.partials(R1[i])[1]  for i in 1:n_mb]
+            @test norm(p43 .- p1) / max(norm(p1), 1.0e-30) < 1.0e-13
+        end
+    end
+
 end

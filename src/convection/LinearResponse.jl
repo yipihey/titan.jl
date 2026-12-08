@@ -262,6 +262,8 @@ function _lr_val_jac(f_local::F, z_full::Vector{Float64}, m_resp::Int) where {F}
     w0  = z_full[1:m_resp]
     ext = z_full[(m_resp + 1):end]
     sf  = _LRSubF{F}(f_local, ext)
+    m_resp == 8 && return _lr_val_jac_n(sf, w0, Val(8))
+    m_resp == 6 && return _lr_val_jac_n(sf, w0, Val(6))
     return _lr_val_jac_n(sf, w0, Val(m_resp))
 end
 
