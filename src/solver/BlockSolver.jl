@@ -27,10 +27,23 @@ mutable struct PentaSolver
     # Scratch vector for solve!
     y::Matrix{Float64}
     minpiv::Float64
+    # Exact block lower-triangular Schur partition for decoupled scalar chains (e.g. passive Y_nuc rows)
+    mc::Int
+    npass::Int
+    core_idx::Vector{Int}
+    pass_idx::Vector{Int}
+    E_ref::NTuple{5,Array{Float64,3}}
+    sp_l2::Matrix{Float64}
+    sp_l1::Matrix{Float64}
+    sp_d::Matrix{Float64}
+    sp_u1::Matrix{Float64}
+    sp_u2::Matrix{Float64}
+    sp_z::Vector{Float64}
 end
 
 function PentaSolver(neqn::Int, nb::Int)
     n = neqn * nb
+    empty_E = ntuple(_ -> Array{Float64,3}(undef, 0, 0, 0), 5)
     return PentaSolver(
         neqn, nb,
         ones(n), ones(n), zeros(n), zeros(n),
@@ -39,6 +52,9 @@ function PentaSolver(neqn::Int, nb::Int)
         zeros(Int, neqn, nb),
         zeros(neqn, nb),
         Inf,
+        neqn, 0, collect(1:neqn), Int[], empty_E,
+        zeros(nb, neqn), zeros(nb, neqn), zeros(nb, neqn), zeros(nb, neqn), zeros(nb, neqn),
+        zeros(nb),
     )
 end
 
@@ -181,44 +197,136 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
     ruiz!(S, E)
     dr, dc = S.dr, S.dc
     L2, L1, D, U1, U2, piv = S.L2, S.L1, S.D, S.U1, S.U2, S.piv
+    S.E_ref = E
 
-    # Load Ruiz-scaled blocks D_r * J_b * D_c
-    @inbounds for kb in 1:nb
-        r0 = (kb - 1) * neqn
-        for j in 1:neqn, i in 1:neqn
-            sc = dr[r0 + i]
-            L2[i, j, kb] = kb > 2     ? em2[i, j, kb] * sc * dc[(kb - 3) * neqn + j] : 0.0
-            L1[i, j, kb] = kb > 1     ? em1[i, j, kb] * sc * dc[(kb - 2) * neqn + j] : 0.0
-            D[i, j, kb]  =              e00[i, j, kb] * sc * dc[(kb - 1) * neqn + j]
-            U1[i, j, kb] = kb < nb    ? ep1[i, j, kb] * sc * dc[kb * neqn + j]       : 0.0
-            U2[i, j, kb] = kb < nb - 1 ? ep2[i, j, kb] * sc * dc[(kb + 1) * neqn + j] : 0.0
+    # Detect decoupled lower-triangular scalar columns `p` (`E[i, p, kb] == 0` for all `i != p`, all `kb, o`).
+    mc = 0
+    np = 0
+    resize!(S.core_idx, neqn)
+    resize!(S.pass_idx, neqn)
+    @inbounds for j in 1:neqn
+        is_pass = true
+        for kb in 1:nb, o in -2:2
+            cb = kb + o
+            (1 <= cb <= nb) || continue
+            M = E[o + 3]
+            for i in 1:neqn
+                if i != j && M[i, j, kb] != 0.0
+                    is_pass = false
+                    break
+                end
+            end
+            is_pass || break
+        end
+        if is_pass
+            np += 1
+            S.pass_idx[np] = j
+        else
+            mc += 1
+            S.core_idx[mc] = j
         end
     end
 
-    mn = Inf
+    mn_pass = Inf
+    use_schur = np > 0 && mc > 0
+    if use_schur
+        @inbounds for kp in 1:np
+            p = S.pass_idx[kp]
+            for kb in 1:nb
+                sc = dr[(kb - 1) * neqn + p]
+                S.sp_l2[kb, kp] = kb > 2      ? em2[p, p, kb] * sc * dc[(kb - 3) * neqn + p] : 0.0
+                S.sp_l1[kb, kp] = kb > 1      ? em1[p, p, kb] * sc * dc[(kb - 2) * neqn + p] : 0.0
+                S.sp_d[kb, kp]  =               e00[p, p, kb] * sc * dc[(kb - 1) * neqn + p]
+                S.sp_u1[kb, kp] = kb < nb     ? ep1[p, p, kb] * sc * dc[kb * neqn + p]       : 0.0
+                S.sp_u2[kb, kp] = kb < nb - 1 ? ep2[p, p, kb] * sc * dc[(kb + 1) * neqn + p] : 0.0
+            end
+            for kb in 1:nb
+                dk = S.sp_d[kb, kp]
+                ad = abs(dk)
+                if !(isfinite(dk) && ad >= 1.0e-13)
+                    use_schur = false
+                    break
+                end
+                mn_pass = min(mn_pass, ad)
+                inv_d = 1.0 / dk
+                u1k = kb < nb     ? S.sp_u1[kb, kp] * inv_d : 0.0
+                u2k = kb < nb - 1 ? S.sp_u2[kb, kp] * inv_d : 0.0
+                S.sp_u1[kb, kp] = u1k
+                S.sp_u2[kb, kp] = u2k
+                if kb + 1 <= nb
+                    l1 = S.sp_l1[kb + 1, kp]
+                    S.sp_d[kb + 1, kp] -= l1 * u1k
+                    if kb + 1 < nb
+                        S.sp_u1[kb + 1, kp] -= l1 * u2k
+                    end
+                end
+                if kb + 2 <= nb
+                    l2 = S.sp_l2[kb + 2, kp]
+                    S.sp_l1[kb + 2, kp] -= l2 * u1k
+                    S.sp_d[kb + 2, kp]  -= l2 * u2k
+                end
+            end
+            use_schur || break
+        end
+    end
+
+    if !use_schur
+        mc = neqn
+        np = 0
+        @inbounds for i in 1:neqn
+            S.core_idx[i] = i
+        end
+        mn_pass = Inf
+    end
+    S.mc = mc
+    S.npass = np
+    cidx = S.core_idx
+
+    # Load Ruiz-scaled core blocks (mc × mc)
     @inbounds for kb in 1:nb
-        mp = _lu_block!(D, piv, kb, neqn)
+        r0 = (kb - 1) * neqn
+        for jc in 1:mc
+            j = cidx[jc]
+            dc_m2 = kb > 2      ? dc[(kb - 3) * neqn + j] : 0.0
+            dc_m1 = kb > 1      ? dc[(kb - 2) * neqn + j] : 0.0
+            dc_0  =               dc[(kb - 1) * neqn + j]
+            dc_p1 = kb < nb     ? dc[kb * neqn + j]       : 0.0
+            dc_p2 = kb < nb - 1 ? dc[(kb + 1) * neqn + j] : 0.0
+            for ic in 1:mc
+                i  = cidx[ic]
+                sc = dr[r0 + i]
+                L2[ic, jc, kb] = kb > 2      ? em2[i, j, kb] * sc * dc_m2 : 0.0
+                L1[ic, jc, kb] = kb > 1      ? em1[i, j, kb] * sc * dc_m1 : 0.0
+                D[ic, jc, kb]  =               e00[i, j, kb] * sc * dc_0
+                U1[ic, jc, kb] = kb < nb     ? ep1[i, j, kb] * sc * dc_p1 : 0.0
+                U2[ic, jc, kb] = kb < nb - 1 ? ep2[i, j, kb] * sc * dc_p2 : 0.0
+            end
+        end
+    end
+
+    mn = mn_pass
+    @inbounds for kb in 1:nb
+        mp = _lu_block!(D, piv, kb, mc)
         mn = min(mn, mp)
         if mp == 0.0 || !isfinite(mp)
             S.minpiv = 0.0
             return false
         end
-        kb < nb     && _lus_mat!(U1, D, piv, kb, neqn)
-        kb < nb - 1 && _lus_mat!(U2, D, piv, kb, neqn)
+        kb < nb     && _lus_mat!(U1, D, piv, kb, mc)
+        kb < nb - 1 && _lus_mat!(U2, D, piv, kb, mc)
 
         if kb + 1 <= nb
-            # D[kb+1] -= L1[kb+1] * U1[kb]; U1[kb+1] -= L1[kb+1] * U2[kb]
-            for c in 1:neqn, l in 1:neqn
+            for c in 1:mc, l in 1:mc
                 u1 = U1[l, c, kb]
                 if u1 != 0.0
-                    @simd for i in 1:neqn
+                    @simd for i in 1:mc
                         D[i, c, kb + 1] -= L1[i, l, kb + 1] * u1
                     end
                 end
                 if kb + 1 < nb
                     u2 = U2[l, c, kb]
                     if u2 != 0.0
-                        @simd for i in 1:neqn
+                        @simd for i in 1:mc
                             U1[i, c, kb + 1] -= L1[i, l, kb + 1] * u2
                         end
                     end
@@ -227,17 +335,16 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
         end
 
         if kb + 2 <= nb
-            # L1[kb+2] -= L2[kb+2] * U1[kb]; D[kb+2] -= L2[kb+2] * U2[kb]
-            for c in 1:neqn, l in 1:neqn
+            for c in 1:mc, l in 1:mc
                 u1 = U1[l, c, kb]
                 if u1 != 0.0
-                    @simd for i in 1:neqn
+                    @simd for i in 1:mc
                         L1[i, c, kb + 2] -= L2[i, l, kb + 2] * u1
                     end
                 end
                 u2 = U2[l, c, kb]
                 if u2 != 0.0
-                    @simd for i in 1:neqn
+                    @simd for i in 1:mc
                         D[i, c, kb + 2] -= L2[i, l, kb + 2] * u2
                     end
                 end
@@ -250,63 +357,103 @@ end
 
 """Solve `J_b * x = b` using the cached Ruiz-equilibrated LU factorization in `S`."""
 function solve!(x::AbstractVector{Float64}, S::PentaSolver, b::AbstractVector{Float64})
-    neqn, nb = S.neqn, S.nb
+    neqn, nb, mc, np = S.neqn, S.nb, S.mc, S.npass
     dr, dc, y = S.dr, S.dc, S.y
     L2, L1, D, U1, U2, piv = S.L2, S.L1, S.D, S.U1, S.U2, S.piv
+    cidx = S.core_idx
 
     @inbounds for kb in 1:nb
         r0 = (kb - 1) * neqn
-        for i in 1:neqn
-            y[i, kb] = dr[r0 + i] * b[r0 + i]
+        for ic in 1:mc
+            i = cidx[ic]
+            y[ic, kb] = dr[r0 + i] * b[r0 + i]
         end
     end
 
-    # Forward substitution
+    # Forward substitution on mc × mc core
     @inbounds for kb in 1:nb
-        _lus_vec!(y, D, piv, kb, neqn)
+        _lus_vec!(y, D, piv, kb, mc)
         if kb + 1 <= nb
-            for l in 1:neqn
+            for l in 1:mc
                 yl = y[l, kb]
                 yl == 0.0 && continue
-                @simd for i in 1:neqn
+                @simd for i in 1:mc
                     y[i, kb + 1] -= L1[i, l, kb + 1] * yl
                 end
             end
         end
         if kb + 2 <= nb
-            for l in 1:neqn
+            for l in 1:mc
                 yl = y[l, kb]
                 yl == 0.0 && continue
-                @simd for i in 1:neqn
+                @simd for i in 1:mc
                     y[i, kb + 2] -= L2[i, l, kb + 2] * yl
                 end
             end
         end
     end
 
-    # Back substitution + unscale x = D_c * y
+    # Back substitution + unscale core unknowns x = D_c * y
     @inbounds for kb in nb:-1:1
         if kb + 1 <= nb
-            for l in 1:neqn
+            for l in 1:mc
                 yl = y[l, kb + 1]
                 yl == 0.0 && continue
-                @simd for i in 1:neqn
+                @simd for i in 1:mc
                     y[i, kb] -= U1[i, l, kb] * yl
                 end
             end
         end
         if kb + 2 <= nb
-            for l in 1:neqn
+            for l in 1:mc
                 yl = y[l, kb + 2]
                 yl == 0.0 && continue
-                @simd for i in 1:neqn
+                @simd for i in 1:mc
                     y[i, kb] -= U2[i, l, kb] * yl
                 end
             end
         end
         r0 = (kb - 1) * neqn
-        for i in 1:neqn
-            x[r0 + i] = dc[r0 + i] * y[i, kb]
+        for ic in 1:mc
+            i = cidx[ic]
+            x[r0 + i] = dc[r0 + i] * y[ic, kb]
+        end
+    end
+
+    # Exact lower-triangular back-solve for decoupled scalar passive equations
+    if np > 0
+        E_ref = S.E_ref
+        pidx  = S.pass_idx
+        z     = S.sp_z
+        @inbounds for kp in 1:np
+            p = pidx[kp]
+            for kb in 1:nb
+                r0  = (kb - 1) * neqn
+                rhs = b[r0 + p]
+                for o in -2:2
+                    cb = kb + o
+                    (1 <= cb <= nb) || continue
+                    M  = E_ref[o + 3]
+                    c0 = (cb - 1) * neqn
+                    for jc in 1:mc
+                        c = cidx[jc]
+                        mp = M[p, c, kb]
+                        mp != 0.0 && (rhs -= mp * x[c0 + c])
+                    end
+                end
+                zk = dr[r0 + p] * rhs
+                kb > 1 && (zk -= S.sp_l1[kb, kp] * z[kb - 1])
+                kb > 2 && (zk -= S.sp_l2[kb, kp] * z[kb - 2])
+                z[kb] = zk / S.sp_d[kb, kp]
+            end
+            for kb in nb:-1:1
+                xk = z[kb]
+                kb < nb     && (xk -= S.sp_u1[kb, kp] * z[kb + 1])
+                kb < nb - 1 && (xk -= S.sp_u2[kb, kp] * z[kb + 2])
+                z[kb] = xk
+                r0 = (kb - 1) * neqn
+                x[r0 + p] = dc[r0 + p] * xk
+            end
         end
     end
     return x

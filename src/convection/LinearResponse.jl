@@ -715,7 +715,9 @@ end
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
                            ex::Vector{Float64} = Float64[], owner = nothing,
-                           hess_inputs::Union{Nothing,Vector{Int}} = nothing) where {F,D<:Real}
+                           hess_inputs::Union{Nothing,Vector{Int}} = nothing,
+                           first_order_only::Bool = false,
+                           directional_only::Bool = false) where {F,D<:Real}
     n_in   = length(ins)
     # Inputs whose Hessian columns the full Hessian holds; the caller excludes the inputs that are constants of the outer Duals by
     # construction.  A column outside it that a lift does need (nonzero partial) is still computed on demand, so the lift is exact.
@@ -751,6 +753,16 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     p_D = lift_pu(1)
     u_D = lift_pu(2)
 
+    if first_order_only
+        dp_D1 = D[D(J_resp[1, j], zero_p) for j in 1:m_resp]
+        du_D1 = D[D(J_resp[2, j], zero_p) for j in 1:m_resp]
+        dS_D1 = Matrix{D}(undef, ns, m_resp)
+        @inbounds for a in 1:ns, j in 1:m_resp
+            dS_D1[a, j] = D(J_resp[2 + a, j], zero_p)
+        end
+        return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D1, du = du_D1, dS = dS_D1)
+    end
+
     # 3. Exact first-order lift of J_resp: dJ_ij = Σ_l (∂J_ij/∂z_l) ∂z_l, by nested ForwardDiff.
     act = Int[]
     @inbounds for c in 1:C
@@ -771,15 +783,16 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
         return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
     end
     dJ = zeros(Float64, m_resp, m_resp, C)
-    if entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
-        # directional pass.  With an entry, single-input directions are normalized to unit Hessian columns and the outer chunk's
-        # idle padding lanes carry missing Hessian columns from `pool`, so at most `cld(#pool, _LR_HESS_CHUNK)` chunks are spent.
+    if (directional_only && (entry === nothing || entry.H === nothing)) ||
+       entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
+        # directional pass.  In `directional_only` (`jv_ad!`), run the tight 1-lane `lresp_dJ` directly without
+        # allocating/building `entry.H` (`22×43×43` Hessian) or `W=4` nested-Dual workspaces.
         Dir = Matrix{Float64}(undef, n_in, length(act))
         @inbounds for (k, c) in enumerate(act), l in 1:n_in
             Dir[l, k] = partials(ins[l], c)
         end
-        dJa = entry === nothing ? lresp_dJ(f_local, v, m_resp, Dir; ny = m_resp) :
-                                  _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, pool)
+        dJa = (directional_only || entry === nothing) ? lresp_dJ(f_local, v, m_resp, Dir; ny = m_resp) :
+                                                        _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, pool)
         @inbounds for (k, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
             dJ[i, j, c] = dJa[i, j, k]
         end

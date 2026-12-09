@@ -1500,81 +1500,309 @@ metal_comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64}, A
 """Metals-only `GasComp` of the solar-scaled C:N:O mix of metal mass fraction `Z` (as `eos_lte(...; Z)`)."""
 metal_comp_from_z(ρ, Z::Float64) = _metals_only(_comp_from_xyz(ρ, 0.0, 0.0, Z))
 
+"""Residual `R[5:9](m)` as a stack `NTuple{5,ET}` (zero heap allocations) at FIXED H/He species `sp` and `ne_k`."""
+@inline function _metal_resid_tup(m::NTuple{5,TM}, T, mcomp::GasComp{TC}, sp::NTuple{6,TS}, ne_k;
+                                  pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                                  par::HSPar = DEFAULT_HSPAR) where {TM,TC,TS}
+    nH2, nH, nHp, nHe, nHep, nHepp = sp
+    ET = promote_type(TM, typeof(T), TC, TS, typeof(ne_k), Float64)
+    hi, ln_ne_I = eval_metal_stages(mcomp, T, exp(m[5]), m[1], m[2], m[3], m[4])
+    ln_ne_hh = pval(ne_k) > 0.0 ? convert(ET, log(ne_k)) : convert(ET, -1.0e6)
+    ln_ne = pval(ln_ne_I) > -9.0e5 ? (pval(ne_k) > 0.0 ? convert(ET, _lse2(ln_ne_hh, ln_ne_I)) : convert(ET, ln_ne_I)) : ln_ne_hh
+    sh = _chem_shifts(T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, ln_ne, hi, true, false,
+                      pairs, coulomb, hs, par, ET)
+    r5, r6, r7, r8, r9 = _metal_field_resid(m[1], m[2], m[3], m[4], m[5], sh)
+    return (convert(ET, r5), convert(ET, r6), convert(ET, r7), convert(ET, r8), convert(ET, r9))
+end
+
 """Residual `R[5:9](m)` of the metal fields `m = (η_e, g_nI, g_q1, g_53, ln n_c)` at FIXED H/He species `sp =
 (nH2, nH, nHp, nHe, nHep, nHepp)` and kinetic electron density `ne_k`; identical terms to `_chem_resid_comp`."""
 @noinline function _metal_resid_fixed(m, T, mcomp::GasComp{TC}, sp, ne_k;
                             pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                             par::HSPar = DEFAULT_HSPAR) where {TC}
-    nH2, nH, nHp, nHe, nHep, nHepp = sp
-    ET = promote_type(eltype(m), typeof(T), TC, typeof(nH2), typeof(nH), typeof(nHp), typeof(nHe),
-                      typeof(nHep), typeof(nHepp), typeof(ne_k), Float64)
-    hi, ln_ne_I = eval_metal_stages(mcomp, T, exp(m[5]), m[1], m[2], m[3], m[4])
-    ln_ne_hh = pval(ne_k) > 0.0 ? convert(ET, log(ne_k)) : convert(ET, -1.0e6)
-    ln_ne = pval(ln_ne_I) > -9.0e5 ? (pval(ne_k) > 0.0 ? convert(ET, _lse2(ln_ne_hh, ln_ne_I)) : convert(ET, ln_ne_I)) : ln_ne_hh
-    # r5…r9 depend on (nc, S_nc, c7…c10, μ_e) only; the hard-sphere shifts c1…c6 are not used here
-    sh = _chem_shifts(T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, ln_ne, hi, true, false,
-                      pairs, coulomb, hs, par, ET)
-    r5, r6, r7, r8, r9 = _metal_field_resid(m[1], m[2], m[3], m[4], m[5], sh)
+    sp_t = (sp[1], sp[2], sp[3], sp[4], sp[5], sp[6])
+    m_t  = (m[1], m[2], m[3], m[4], m[5])
+    r5, r6, r7, r8, r9 = _metal_resid_tup(m_t, T, mcomp, sp_t, ne_k; pairs, coulomb, hs, par)
+    ET = typeof(r5)
     return ET[r5, r6, r7, r8, r9]
 end
 
-"""Fixed-H/He metal fields (Float64): slaved start + pseudo-transient Newton; on failure the same alternative
-branches as `_add_metals` (`n_c` of the fully stripped mix at 100 % and 50 %, each metal alone) and the
-converged state of lowest `f_total` is kept. Returns `(m, ok, rnorm)`."""
-function _solve_metals_fixed(mcomp::GasComp{Float64}, T::Float64, sp::NTuple{6,Float64}, ne_k::Float64;
-                             pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                             par::HSPar = DEFAULT_HSPAR)
-    nH2, nH, nHp, nHe, nHep, nHepp = sp
-    kw = (; pairs, coulomb, hs, par)
-    ln_ne_hh = ne_k > 0.0 ? log(ne_k) : -1.0e6
-    Rof(mc) = (m -> _metal_resid_fixed(m, T, mc, sp, ne_k; kw...))
-    Rm = Rof(mcomp)
-    start(mc) = _metal_fields_start_core(Rof(mc), T, mc, ln_ne_hh, ne_k, nH, nH2, nHe, nHep, pairs)
-    m_s = start(mcomp)
-    m, ok = _metal_fields_newton(Rm, m_s)
-    ok && return m, true, maximum(abs, Rm(m))
+# Innermost ForwardDiff tag (every other tag precedes it) of the 5x5 metal-field Jacobian
+struct _MetalFieldTag end
+ForwardDiff.:≺(::Type{T}, ::Type{_MetalFieldTag}) where {T} = true
+ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{T}) where {T} = false
+ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{_MetalFieldTag}) = false
 
+struct _MetalLin5WS{V}
+    A::Matrix{V}
+    A_lu::Matrix{V}
+    piv::Vector{Int}
+    X::Matrix{V}
+    _MetalLin5WS{V}() where {V} = new{V}(Matrix{V}(undef, 5, 5), Matrix{V}(undef, 5, 5), Vector{Int}(undef, 5), Matrix{V}(undef, 5, 8))
+end
+
+const _SLOT_METAL_LIN5 = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_metal_lin5(::Type{V}) where {V}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_METAL_LIN5[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_metal_lin5)::Dict{DataType,Any}
+    ws = get(d, V, nothing)
+    if ws === nothing
+        ws = _MetalLin5WS{V}()
+        d[V] = ws
+    end
+    return ws::_MetalLin5WS{V}
+end
+
+@inline function _seed_mf5(m::NTuple{5,V}) where {V}
+    z = zero(V); o = one(V)
+    D5 = ForwardDiff.Dual{_MetalFieldTag,V,5}
+    return (
+        D5(m[1], ForwardDiff.Partials{5,V}((o, z, z, z, z))),
+        D5(m[2], ForwardDiff.Partials{5,V}((z, o, z, z, z))),
+        D5(m[3], ForwardDiff.Partials{5,V}((z, z, o, z, z))),
+        D5(m[4], ForwardDiff.Partials{5,V}((z, z, z, o, z))),
+        D5(m[5], ForwardDiff.Partials{5,V}((z, z, z, z, o))),
+    )
+end
+
+@inline function _lu5_factor!(A::Matrix{V}, piv::Vector{Int}) where {V}
+    @inbounds for j in 1:5
+        ip = j
+        amax = abs(Float64(pval(A[j, j])))
+        for i in (j + 1):5
+            a = abs(Float64(pval(A[i, j])))
+            if a > amax
+                amax = a; ip = i
+            end
+        end
+        piv[j] = ip
+        if ip != j
+            for c in 1:5
+                A[j, c], A[ip, c] = A[ip, c], A[j, c]
+            end
+        end
+        d = A[j, j]
+        pvd = Float64(pval(d))
+        (pvd == 0.0 || !isfinite(pvd)) && return false
+        inv_d = one(V) / d
+        for i in (j + 1):5
+            A[i, j] *= inv_d
+        end
+        for c in (j + 1):5
+            ajc = A[j, c]
+            for i in (j + 1):5
+                A[i, c] -= A[i, j] * ajc
+            end
+        end
+    end
+    return true
+end
+
+@inline function _lu5_solve_cols!(X::Matrix{V}, A::Matrix{V}, piv::Vector{Int}, ncols::Int) where {V}
+    @inbounds for col in 1:ncols
+        for j in 1:5
+            ip = piv[j]
+            if ip != j
+                X[j, col], X[ip, col] = X[ip, col], X[j, col]
+            end
+        end
+        for j in 1:5
+            xj = X[j, col]
+            for i in (j + 1):5
+                X[i, col] -= A[i, j] * xj
+            end
+        end
+        for j in 5:-1:1
+            s = X[j, col]
+            for c in (j + 1):5
+                s -= A[j, c] * X[c, col]
+            end
+            X[j, col] = s / A[j, j]
+        end
+    end
+    return X
+end
+
+@inline _tup5_allfinite(t::NTuple{5,Float64}) =
+    isfinite(t[1]) && isfinite(t[2]) && isfinite(t[3]) && isfinite(t[4]) && isfinite(t[5])
+@inline _tup5_maxabs(t::NTuple{5,Float64}) =
+    max(abs(t[1]), abs(t[2]), abs(t[3]), abs(t[4]), abs(t[5]))
+
+function _metal_fields_start_tup(T::Float64, comp::GasComp{Float64}, sp::NTuple{6,Float64}, ne_k::Float64,
+                                 pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar)
+    nH2, nH, _, nHe, nHep, _ = sp
+    ln_ne_hh = ne_k > 0.0 ? log(ne_k) : -1.0e6
+    function h(η::Float64)
+        _, ln_ne_I = eval_metal_stages(comp, T, 0.0, η, 0.0, 0.0, 0.0)
+        lne = ln_ne_I > -9.0e5 ? _lse2(ln_ne_hh, ln_ne_I) : ln_ne_hh
+        return _mue_over_kT(lne, T, pairs, Float64) - η
+    end
+    lo = -3000.0; hi_b = 3000.0
+    flo = h(lo); fhi = h(hi_b)
+    while fhi > 0.0 && hi_b < 1.0e9
+        hi_b *= 4.0; fhi = h(hi_b)
+    end
+    while flo < 0.0 && lo > -1.0e9
+        lo *= 4.0; flo = h(lo)
+    end
+    η0 = lo; side = 0
+    for _ in 1:200
+        η0 = (lo * fhi - hi_b * flo) / (fhi - flo)
+        f0 = h(η0)
+        f0 == 0.0 && break
+        if f0 > 0.0
+            lo = η0; flo = f0
+            side == 1 && (fhi *= 0.5)
+            side = 1
+        else
+            hi_b = η0; fhi = f0
+            side == -1 && (flo *= 0.5)
+            side = -1
+        end
+        hi_b - lo < 1.0e-12 * max(1.0, abs(lo)) && break
+    end
+    hi0, _ = eval_metal_stages(comp, T, 0.0, η0, 0.0, 0.0, 0.0)
+    ne0 = max(ne_k + hi0.ne_I, 0.0)
+    nc0 = max(ne0 + nH + nH2 + nHe + nHep + hi0.n_I, 1.0e-300)
+    m = (η0, 0.0, 0.0, 0.0, log(nc0))
+    for _ in 1:4
+        R = _metal_resid_tup(m, T, comp, sp, ne_k; pairs, coulomb, hs, par)
+        _tup5_allfinite(R) || break
+        m = (m[1] - R[1], m[2] - R[2], m[3] - R[3], m[4] - R[4], m[5])
+    end
+    return m
+end
+
+function _metal_fields_newton_tup(T::Float64, comp::GasComp{Float64}, sp::NTuple{6,Float64}, ne_k::Float64,
+                                  m0::NTuple{5,Float64}, pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar;
+                                  max_iter::Int = 400)
+    ws = _get_metal_lin5(Float64)
+    A, A_lu, piv, X = ws.A, ws.A_lu, ws.piv, ws.X
+    m = m0
+    R = _metal_resid_tup(m, T, comp, sp, ne_k; pairs, coulomb, hs, par)
+    _tup5_allfinite(R) || return m, false, Inf
+    rn = _tup5_maxabs(R)
+    rn == 0.0 && return m, true, 0.0
+    Δt = rn < 1.0e-2 ? 1.0e14 : 1.0
+    for it in 1:max_iter
+        m_sc = max(1.0, _tup5_maxabs(m))
+        (it > 1 && rn <= 1.0e-15) && return m, true, rn
+        RD = _metal_resid_tup(_seed_mf5(m), T, comp, sp, ne_k; pairs, coulomb, hs, par)
+        ok_j = true
+        @inbounds for i in 1:5
+            p = ForwardDiff.partials(RD[i])
+            for j in 1:5
+                v = p[j]
+                isfinite(v) || (ok_j = false)
+                A[i, j] = v
+            end
+        end
+        ok_j || return m, false, rn
+        while true
+            inv_dt = Δt >= 1.0e13 ? 0.0 : (1.0 / Δt)
+            @inbounds for j in 1:5, i in 1:5
+                A_lu[i, j] = A[i, j] + (i == j ? inv_dt : 0.0)
+            end
+            if !_lu5_factor!(A_lu, piv)
+                Δt = Δt > 1.0 ? 1.0 : (0.25 * Δt)
+                Δt < 1.0e-12 && return m, false, rn
+                continue
+            end
+            @inbounds for i in 1:5
+                X[i, 1] = -R[i]
+            end
+            _lu5_solve_cols!(X, A_lu, piv, 1)
+            dx_max = @inbounds max(abs(X[1, 1]), abs(X[2, 1]), abs(X[3, 1]), abs(X[4, 1]), abs(X[5, 1]))
+            mt = @inbounds (m[1] + X[1, 1], m[2] + X[2, 1], m[3] + X[3, 1], m[4] + X[4, 1], m[5] + X[5, 1])
+            Rt = _tup5_allfinite(mt) ? _metal_resid_tup(mt, T, comp, sp, ne_k; pairs, coulomb, hs, par) : (NaN, NaN, NaN, NaN, NaN)
+            if !_tup5_allfinite(Rt)
+                Δt = Δt > 1.0 ? 1.0 : (0.25 * Δt)
+                Δt < 1.0e-12 && return m, false, rn
+                continue
+            end
+            rnt = _tup5_maxabs(Rt)
+            if Δt > 1.0 && rnt > max(rn, 1.0e-12 * m_sc)
+                Δt = 1.0
+                continue
+            end
+            if rnt <= rn || Δt <= 1.0
+                Δt = min(max(Δt, 1.0) * rn / max(rnt, 1.0e-300), 1.0e14)
+                m, R, rn = mt, Rt, rnt
+            end
+            if dx_max <= 1.0e-15 && rn <= 1.0e-12 * m_sc
+                return m, true, rn
+            end
+            break
+        end
+    end
+    return m, (rn <= 1.0e-10 * max(1.0, _tup5_maxabs(m))), rn
+end
+
+function _solve_metals_fixed_tup(mcomp::GasComp{Float64}, T::Float64, sp::NTuple{6,Float64}, ne_k::Float64;
+                                 pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                                 par::HSPar = DEFAULT_HSPAR,
+                                 m_warm::Union{Nothing,NTuple{5,Float64}} = nothing)
+    if m_warm !== nothing && _tup5_allfinite(m_warm)
+        mw, okw, rnw = _metal_fields_newton_tup(T, mcomp, sp, ne_k, m_warm, pairs, coulomb, hs, par; max_iter = 40)
+        okw && return mw, true, rnw
+    end
+    m_s = _metal_fields_start_tup(T, mcomp, sp, ne_k, pairs, coulomb, hs, par)
+    m, ok, rn = _metal_fields_newton_tup(T, mcomp, sp, ne_k, m_s, pairs, coulomb, hs, par)
+    ok && return m, true, rn
+
+    nH2, nH, nHp, nHe, nHep, nHepp = sp
     best_m = m; best_ok = false; best_f = Inf
     nHt = nH + 2.0 * nH2 + nHp
     nHet = nHe + nHep + nHepp
-    ne_full = sum(md.Z * n for (md, _, n) in mcomp.metals; init = 0.0) + nHt + 2.0 * nHet
-    nc_full = ne_full + nHt + nHet + sum(n for (_, _, n) in mcomp.metals; init = 0.0)
+    ne_full = 0.0; nm_full = 0.0
+    @inbounds for (md, _, n) in mcomp.metals
+        ne_full += md.Z * n
+        nm_full += n
+    end
+    ne_full += nHt + 2.0 * nHet
+    nc_full = ne_full + nHt + nHet + nm_full
     for frac in (1.0, 0.5)
-        ms = copy(m)
-        all(isfinite, ms) || (ms = copy(m_s))
-        ms[5] = log(max(frac * nc_full, 1.0e-300))
+        base_m = _tup5_allfinite(m) ? m : m_s
+        ms = (base_m[1], base_m[2], base_m[3], base_m[4], log(max(frac * nc_full, 1.0e-300)))
         for _ in 1:6
-            R = Rm(ms)
-            all(isfinite, R) || break
-            ms[1:4] .-= R[1:4]
+            R = _metal_resid_tup(ms, T, mcomp, sp, ne_k; pairs, coulomb, hs, par)
+            _tup5_allfinite(R) || break
+            ms = (ms[1] - R[1], ms[2] - R[2], ms[3] - R[3], ms[4] - R[4], ms[5])
         end
-        mc, okc = _metal_fields_newton(Rm, ms)
-        if okc && all(isfinite, mc)
+        mc, okc, _ = _metal_fields_newton_tup(T, mcomp, sp, ne_k, ms, pairs, coulomb, hs, par)
+        if okc && _tup5_allfinite(mc)
             hi = eval_metal_stages(mcomp, T, exp(mc[5]), mc[1], mc[2], mc[3], mc[4])[1]
-            f = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, kw...)
+            f = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, pairs, coulomb, hs, par)
             if !best_ok || f < best_f
                 best_m = mc; best_ok = true; best_f = f
             end
         end
     end
-    tried = Vector{Float64}[m]
     for (md, mg, n) in mcomp.metals
         cj = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true, _single_metal_list(md, mg, n))
-        Rj = Rof(cj)
-        m1, ok1 = _metal_fields_newton(Rj, start(cj))
+        m1_s = _metal_fields_start_tup(T, cj, sp, ne_k, pairs, coulomb, hs, par)
+        m1, ok1, _ = _metal_fields_newton_tup(T, cj, sp, ne_k, m1_s, pairs, coulomb, hs, par)
         ok1 || continue
-        any(x -> maximum(abs, x .- m1) <= 1.0e-6 * max(1.0, maximum(abs, m1)), tried) && continue
-        push!(tried, m1)
-        mc, okc = _metal_fields_newton(Rm, m1)
-        if okc && all(isfinite, mc)
+        mc, okc, _ = _metal_fields_newton_tup(T, mcomp, sp, ne_k, m1, pairs, coulomb, hs, par)
+        if okc && _tup5_allfinite(mc)
             hi = eval_metal_stages(mcomp, T, exp(mc[5]), mc[1], mc[2], mc[3], mc[4])[1]
-            f = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, kw...)
+            f = f_total(T, nH2, nH, nHp, nHe, nHep, nHepp; hi, pairs, coulomb, hs, par)
             if !best_ok || f < best_f
                 best_m = mc; best_ok = true; best_f = f
             end
         end
     end
-    return best_m, best_ok, maximum(abs, Rm(best_m))
+    rn_b = _tup5_maxabs(_metal_resid_tup(best_m, T, mcomp, sp, ne_k; pairs, coulomb, hs, par))
+    return best_m, best_ok, rn_b
+end
+
+"""Fixed-H/He metal fields (Float64): returns `(Vector{Float64}, ok, rnorm)` for legacy callers."""
+function _solve_metals_fixed(mcomp::GasComp{Float64}, T::Float64, sp::NTuple{6,Float64}, ne_k::Float64;
+                             pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                             par::HSPar = DEFAULT_HSPAR)
+    mt, ok, rn = _solve_metals_fixed_tup(mcomp, T, sp, ne_k; pairs, coulomb, hs, par)
+    return Float64[mt[1], mt[2], mt[3], mt[4], mt[5]], ok, rn
 end
 
 """
@@ -1608,37 +1836,78 @@ mutable struct _MetalTypedSlot{S}
     T::S
     sp::NTuple{6,S}
     ne::S
+    nm::Int
     n_S::Vector{S}
     flags::Tuple{Bool,Bool,Bool,HSPar}
-    m::Vector{S}
+    m_tup::NTuple{5,S}
     hi::HeavyIons{S}
+    lu_valid::Bool
+    lu_A::Matrix{S}
+    lu_piv::Vector{Int}
 end
-_MetalTypedSlot{S}() where {S} = _MetalTypedSlot{S}(
-    false, zero(S), (zero(S), zero(S), zero(S), zero(S), zero(S), zero(S)), zero(S),
-    S[], (true, true, true, DEFAULT_HSPAR), S[], empty_heavy_ions(S)
-)
+function _MetalTypedSlot{S}() where {S}
+    z = zero(S)
+    _MetalTypedSlot{S}(
+        false, z, (z, z, z, z, z, z), z, 0,
+        Vector{S}(undef, _MAX_COMP_METALS), (true, true, true, DEFAULT_HSPAR),
+        (z, z, z, z, z), empty_heavy_ions(S),
+        false, Matrix{S}(undef, 5, 5), Vector{Int}(undef, 5)
+    )
+end
 
-mutable struct _MetalFixedMemo
-    f64_valid::Bool
+const _METAL_PRIMAL_CACHE_N = 256   # power of 2: holds all 100+ zones simultaneously without eviction
+const _METAL_WARM_BUCKETS   = 64
+
+mutable struct _MetalPrimalSlot
+    valid::Bool
     Tf::Float64
     spf::NTuple{6,Float64}
     nekf::Float64
     flags::Tuple{Bool,Bool,Bool,HSPar}
-    n_f::Vector{Float64}
-    z_f::Vector{Int}
-    m_f::Vector{Float64}
-    ok_f::Bool
-    rn_f::Float64
+    nm::Int
+    z_ids::NTuple{16,UInt8}
+    n_vals::NTuple{16,Float64}
+    m_tup::NTuple{5,Float64}
     hi_f::HeavyIons{Float64}
-    fm_f64::Union{Nothing,LU{Float64,Matrix{Float64},Vector{Int}}}
-    fm_v1::Union{Nothing,_DualLU{_MetalBatchOuterTag,Float64,1,LU{Float64,Matrix{Float64},Vector{Int}}}}
+    lu_valid::Bool
+    lu_A::Matrix{Float64}
+    lu_piv::Vector{Int}
+end
+_MetalPrimalSlot() = _MetalPrimalSlot(
+    false, NaN, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), NaN,
+    (true, true, true, DEFAULT_HSPAR), 0,
+    ntuple(_ -> UInt8(0), Val(16)), ntuple(_ -> 0.0, Val(16)),
+    (0.0, 0.0, 0.0, 0.0, 0.0), empty_heavy_ions(Float64),
+    false, Matrix{Float64}(undef, 5, 5), Vector{Int}(undef, 5)
+)
+
+mutable struct _MetalFixedMemo
+    primal_slots::Vector{_MetalPrimalSlot}
+    warm_valid::Vector{Bool}
+    warm_m::Vector{NTuple{5,Float64}}
+    cur_slot::Int
+    P7_buf::Matrix{Float64}
+    P_out::Matrix{Float64}
+    P_in::Matrix{Float64}
+    P_mix::Array{Float64,3}
+    act_buf1::Vector{Int}
+    act_buf2::Vector{Int}
     d1_slots::Dict{DataType,Any}
     do_slots::Dict{DataType,Any}
 end
-_MetalFixedMemo() = _MetalFixedMemo(false, NaN, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), NaN,
-                                    (true, true, true, DEFAULT_HSPAR), Float64[], Int[],
-                                    Float64[], false, Inf, empty_heavy_ions(Float64), nothing, nothing,
-                                    Dict{DataType,Any}(), Dict{DataType,Any}())
+_MetalFixedMemo() = _MetalFixedMemo(
+    [_MetalPrimalSlot() for _ in 1:_METAL_PRIMAL_CACHE_N],
+    fill(false, _METAL_WARM_BUCKETS),
+    fill((0.0, 0.0, 0.0, 0.0, 0.0), _METAL_WARM_BUCKETS),
+    1,
+    zeros(Float64, 7, 64),
+    zeros(Float64, 7, 16),
+    zeros(Float64, 7, 32),
+    zeros(Float64, 7, 16, 32),
+    Vector{Int}(undef, 64),
+    Vector{Int}(undef, 64),
+    Dict{DataType,Any}(), Dict{DataType,Any}()
+)
 
 @inline function _get_metal_slot(d::Dict{DataType,Any}, ::Type{S}) where {S}
     sl = get(d, S, nothing)
@@ -1661,6 +1930,216 @@ const _SLOT_METAL_MEMO = [_MetalFixedMemo() for _ in 1:TITAN_MAX_SLOTS]
         tls[:titan_metal_fixed_memo] = m
     end
     return m::_MetalFixedMemo
+end
+
+@inline function _metal_primal_idx(Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64, n1::Float64)::Int
+    h = reinterpret(UInt64, Tf)
+    h = (h * 0x9e3779b97f4a7c15) ⊻ reinterpret(UInt64, nekf)
+    h = (h * 0x9e3779b97f4a7c15) ⊻ reinterpret(UInt64, spf[2] + spf[3])
+    h = (h * 0x9e3779b97f4a7c15) ⊻ reinterpret(UInt64, n1)
+    return Int(((h >> 32) ⊻ h) & UInt64(_METAL_PRIMAL_CACHE_N - 1)) + 1
+end
+
+@inline function _metal_warm_bucket(Tf::Float64, nekf::Float64, n1::Float64)::Int
+    bT = clamp(floor(Int, (log10(max(Tf, 1.0)) - 1.5) * 1.2), 0, 7)
+    bN = clamp(floor(Int, (log10(max(nekf + n1, 1.0e-20)) + 15.0) * 0.22), 0, 7)
+    return bT * 8 + bN + 1
+end
+
+# ------------------------------------------------------------------------------
+# Fast 3D `C¹` Catmull-Rom Cubic-Hermite table for `HeavyIons` (`mode == :spline`):
+# Tabulates normalized equilibrium stage moments over `(log10 T, log10(ne_k + 1e-6), log10 n_I)`
+# in `< 1 MiB` (built lazily once), scaling by exact composition `(n_I, Σ Z_s n_s, Σ Z_s^{5/3} n_s)`
+# and exact analytical translational free energy `f_trans`. Zero heap allocations, smooth `C¹` Duals.
+# ------------------------------------------------------------------------------
+const _MSPL_NT   = 33; const _MSPL_T0  = 1.5;   const _MSPL_DT  = 6.5  / (_MSPL_NT - 1)
+const _MSPL_NNE  = 29; const _MSPL_NE0 = -6.0;  const _MSPL_DNE = 28.0 / (_MSPL_NNE - 1)
+const _MSPL_NNI  = 18; const _MSPL_NI0 = -14.0; const _MSPL_DNI = 34.0 / (_MSPL_NNI - 1)
+
+struct _SolarMetalSpline
+    zmax_ref::Float64
+    z53_ref::Float64
+    grid::Array{Float64,4}   # (6, _MSPL_NT, _MSPL_NNE, _MSPL_NNI)
+end
+
+const _METAL_SPLINE_LOCK = Threads.SpinLock()
+const _DEFAULT_METAL_SPLINE = Ref{Union{Nothing,_SolarMetalSpline}}(nothing)
+
+function _build_solar_metal_spline()
+    w_num = (CNO_FRACS[1] / CNO_M[1], CNO_FRACS[2] / CNO_M[2], CNO_FRACS[3] / CNO_M[3])
+    w_sum = w_num[1] + w_num[2] + w_num[3]
+    wf    = (w_num[1] / w_sum, w_num[2] / w_sum, w_num[3] / w_sum)
+    zmax_ref = 6.0 * wf[1] + 7.0 * wf[2] + 8.0 * wf[3]
+    z53_ref  = (6.0^(5.0 / 3.0)) * wf[1] + (7.0^(5.0 / 3.0)) * wf[2] + (8.0^(5.0 / 3.0)) * wf[3]
+    grid = Array{Float64,4}(undef, 6, _MSPL_NT, _MSPL_NNE, _MSPL_NNI)
+    ids  = UInt8[_CNO_IDS[1], _CNO_IDS[2], _CNO_IDS[3]]
+    ms   = Float64[CNO_M[1], CNO_M[2], CNO_M[3]]
+    ns   = zeros(Float64, 3)
+
+    for k in 1:_MSPL_NNI
+        nI = exp10(_MSPL_NI0 + (k - 1) * _MSPL_DNI)
+        ns[1] = nI * wf[1]; ns[2] = nI * wf[2]; ns[3] = nI * wf[3]
+        mc = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true, MetalList{Float64}(3, ids, ms, ns))
+        m_prev = nothing
+        for j in 1:_MSPL_NNE
+            ne_g = max(exp10(_MSPL_NE0 + (j - 1) * _MSPL_DNE) - 1.0e-6, 0.0)
+            sp_g = (0.0, 0.0, ne_g, 0.0, 0.0, 0.0)
+            m_prev = nothing
+            for i in 1:_MSPL_NT
+                Tg = exp10(_MSPL_T0 + (i - 1) * _MSPL_DT)
+                mt, ok, _ = _solve_metals_fixed_tup(mc, Tg, sp_g, ne_g; m_warm = m_prev)
+                if ok
+                    m_prev = mt
+                    hi = eval_metal_stages(mc, Tg, exp(mt[5]), mt[1], mt[2], mt[3], mt[4])[1]
+                else
+                    hi = eval_metal_stages(mc, Tg, max(ne_g + nI, 1.0e-30), 0.0, 0.0, 0.0, 0.0)[1]
+                end
+                kT = K_BOLTZ * Tg
+                f_tr = 0.0
+                for s_i in 1:3
+                    f_tr += ns[s_i] * kT * (log(ns[s_i] * _lam3(ms[s_i], Tg)) - 1.0)
+                end
+                @inbounds begin
+                    grid[1, i, j, k] = clamp(hi.n_I_ion / nI, 0.0, 1.0)
+                    grid[2, i, j, k] = clamp(hi.ne_I / (nI * zmax_ref), 0.0, 1.0)
+                    grid[3, i, j, k] = clamp(hi.S53_I / (nI * z53_ref), 0.0, 1.0)
+                    grid[4, i, j, k] = max(hi.v_ub_I / nI, 0.0)
+                    grid[5, i, j, k] = max(hi.e_ion_I / nI, 0.0)
+                    grid[6, i, j, k] = (hi.f_id_I - f_tr) / (nI * kT)
+                end
+            end
+        end
+    end
+    return _SolarMetalSpline(zmax_ref, z53_ref, grid)
+end
+
+@inline function _get_solar_metal_spline()
+    sp = _DEFAULT_METAL_SPLINE[]
+    sp !== nothing && return sp
+    lock(_METAL_SPLINE_LOCK)
+    try
+        sp2 = _DEFAULT_METAL_SPLINE[]
+        sp2 !== nothing && return sp2
+        built = _build_solar_metal_spline()
+        _DEFAULT_METAL_SPLINE[] = built
+        return built
+    finally
+        unlock(_METAL_SPLINE_LOCK)
+    end
+end
+
+@inline function _catmull_weights(u::S, n_knots::Int) where {S}
+    uf = Float64(pval(u))
+    if uf <= 0.0
+        z = zero(S); o = one(S)
+        return (1, 1, 2, 2, o, z, z, z)
+    elseif uf >= Float64(n_knots - 1)
+        z = zero(S); o = one(S)
+        return (n_knots - 1, n_knots - 1, n_knots, n_knots, z, z, o, z)
+    end
+    i1 = clamp(floor(Int, uf) + 1, 1, n_knots - 1)
+    i2 = i1 + 1
+    i0 = max(i1 - 1, 1)
+    i3 = min(i2 + 1, n_knots)
+    t  = u - Float64(i1 - 1)
+    t2 = t * t
+    t3 = t2 * t
+    # Catmull-Rom basis: p(t) = w0*y[i0] + w1*y[i1] + w2*y[i2] + w3*y[i3]
+    # with endpoint slope 1-sided when i0==i1 or i3==i2 handled seamlessly by clamped index!
+    s0 = i0 == i1 ? 1.0 : 0.5
+    s1 = i3 == i2 ? 1.0 : 0.5
+    h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+    h10 = t3 - 2.0 * t2 + t
+    h01 = -2.0 * t3 + 3.0 * t2
+    h11 = t3 - t2
+    w0 = -s0 * h10
+    w1 = h00 + (s0 - 1.0) * h10 - s1 * h11
+    w2 = h01 + (1.0 - s0) * h10 + (1.0 - s1) * h11
+    w3 = s1 * h11
+    # Note: standard interior s0=s1=0.5 gives w0 = -0.5*h10, w1 = h00 - 0.5*h11, w2 = h01 + 0.5*h10, w3 = 0.5*h11
+    if i0 < i1 && i3 > i2
+        w0 = -0.5 * h10
+        w1 = h00 - 0.5 * h11
+        w2 = h01 + 0.5 * h10
+        w3 = 0.5 * h11
+    elseif i0 == i1 && i3 > i2
+        w0 = zero(S)
+        w1 = h00 - h10 - 0.5 * h11
+        w2 = h01 + h10
+        w3 = 0.5 * h11
+    elseif i0 < i1 && i3 == i2
+        w0 = -0.5 * h10
+        w1 = h00 - h11
+        w2 = h01 + 0.5 * h10 + h11
+        w3 = zero(S)
+    end
+    return (i0, i1, i2, i3, w0, w1, w2, w3)
+end
+
+function _eval_metal_spline(::Type{S}, T, ne_k, mcomp::GasComp{TC}) where {S,TC}
+    !(isfinite(Float64(pval(T))) && Float64(pval(T)) > 0.0) &&
+        throw(EOSConvergenceError(0.0, Float64(pval(T)), NaN, "metal_ions_fixed_hhe(:spline)"))
+    tab = _get_solar_metal_spline()
+    TS  = convert(S, T)
+    neS = convert(S, ne_k)
+    n_I = zero(S); zmax_tot = zero(S); z53_tot = zero(S); f_tr = zero(S)
+    kT  = K_BOLTZ * TS
+    @inbounds for (md, mass_g, n_raw) in mcomp.metals
+        pval(n_raw) <= 0.0 && continue
+        n_s = convert(S, n_raw)
+        n_I      += n_s
+        zmax_tot += Float64(md.Z) * n_s
+        z53_tot  += md.k53[md.Z + 1] * n_s
+        f_tr     += n_s * kT * (log(n_s * _lam3(mass_g, TS)) - 1.0)
+    end
+    pval(n_I) <= 0.0 && return empty_heavy_ions(S)
+
+    ne_eff = pval(neS) > 0.0 ? (neS + 1.0e-6) : convert(S, 1.0e-6)
+    uT  = (log10(TS)     - _MSPL_T0)  / _MSPL_DT
+    uNe = (log10(ne_eff) - _MSPL_NE0) / _MSPL_DNE
+    uNi = (log10(n_I)    - _MSPL_NI0) / _MSPL_DNI
+
+    i0, i1, i2, i3, wx0, wx1, wx2, wx3 = _catmull_weights(uT,  _MSPL_NT)
+    j0, j1, j2, j3, wy0, wy1, wy2, wy3 = _catmull_weights(uNe, _MSPL_NNE)
+    k0, k1, k2, k3, wz0, wz1, wz2, wz3 = _catmull_weights(uNi, _MSPL_NNI)
+
+    ix = (i0, i1, i2, i3); wx = (wx0, wx1, wx2, wx3)
+    jy = (j0, j1, j2, j3); wy = (wy0, wy1, wy2, wy3)
+    kz = (k0, k1, k2, k3); wz = (wz0, wz1, wz2, wz3)
+
+    g = tab.grid
+    v1 = zero(S); v2 = zero(S); v3 = zero(S); v4 = zero(S); v5 = zero(S); v6 = zero(S)
+    @inbounds for c in 1:4
+        wzc = wz[c]
+        _outer_const(wzc) && Float64(pval(wzc)) == 0.0 && continue
+        kc = kz[c]
+        for b in 1:4
+            wyz = wy[b] * wzc
+            _outer_const(wyz) && Float64(pval(wyz)) == 0.0 && continue
+            jb = jy[b]
+            for a in 1:4
+                w = wx[a] * wyz
+                ia = ix[a]
+                v1 += w * g[1, ia, jb, kc]
+                v2 += w * g[2, ia, jb, kc]
+                v3 += w * g[3, ia, jb, kc]
+                v4 += w * g[4, ia, jb, kc]
+                v5 += w * g[5, ia, jb, kc]
+                v6 += w * g[6, ia, jb, kc]
+            end
+        end
+    end
+    zS = zero(S); oS = one(S)
+    c01(x) = pval(x) < 0.0 ? zS : (pval(x) > 1.0 ? oS : x)
+    nn(x)  = pval(x) < 0.0 ? zS : x
+    return HeavyIons{S}(true,
+                        n_I,
+                        n_I * c01(v1),
+                        zmax_tot * c01(v2),
+                        z53_tot  * c01(v3),
+                        n_I * nn(v4),
+                        f_tr + n_I * kT * v6,
+                        n_I * nn(v5))
 end
 
 @inline _outer_const(x::Real) = isfinite(x)
@@ -1740,141 +2219,142 @@ end
     return true
 end
 
-@inline function _dual_isequal_vec(a::Vector{T}, b::Vector{T}) where {T}
-    length(a) == length(b) || return false
-    @inbounds for i in eachindex(a)
-        a[i] === b[i] || return false
-    end
-    return true
-end
-
 function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp::GasComp{TC};
                               pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                              par::HSPar = DEFAULT_HSPAR) where {TC}
+                              par::HSPar = DEFAULT_HSPAR,
+                              mode::Symbol = :exact) where {TC}
     S = promote_type(typeof(ρ), typeof(T), typeof(nH2), typeof(nH), typeof(nHp), typeof(nHe), typeof(nHep),
                      typeof(nHepp), typeof(ne_k), TC, Float64)
     !mcomp.has_metals && return empty_heavy_ions(S)
+    if mode === :spline
+        return _eval_metal_spline(S, T, ne_k, mcomp)
+    end
     Tf  = Float64(pval(T))
     spf = (Float64(pval(nH2)), Float64(pval(nH)), Float64(pval(nHp)), Float64(pval(nHe)),
            Float64(pval(nHep)), Float64(pval(nHepp)))
     nekf = Float64(pval(ne_k))
-    nm = length(mcomp.metals)
+    ml   = mcomp.metals
+    nm   = ml.len
+    n1_f = nm > 0 ? Float64(pval(@inbounds(ml.ns[1]))) : 0.0
     memo = _get_metal_memo()
-    fl = (pairs, coulomb, hs, par)
-    f64_hit = memo.f64_valid && memo.Tf === Tf && memo.spf === spf && memo.nekf === nekf &&
-              memo.flags == fl && length(memo.n_f) == nm
+    fl   = (pairs, coulomb, hs, par)
+
+    pidx  = _metal_primal_idx(Tf, spf, nekf, n1_f)
+    pslot = @inbounds memo.primal_slots[pidx]
+    f64_hit = pslot.valid && pslot.Tf === Tf && pslot.spf === spf && pslot.nekf === nekf &&
+              pslot.flags == fl && pslot.nm == nm
     if f64_hit
         @inbounds for i in 1:nm
-            md, _, n = mcomp.metals[i]
-            if memo.z_f[i] != md.Z || memo.n_f[i] !== Float64(pval(n))
+            if pslot.z_ids[i] != ml.ids[i] || pslot.n_vals[i] !== Float64(pval(ml.ns[i]))
                 f64_hit = false
                 break
             end
         end
     end
     if f64_hit
-        m  = memo.m_f
-        ok = memo.ok_f
-        rn = memo.rn_f
+        m_tup = pslot.m_tup
+        ok    = true
+        rn    = 0.0
     else
         mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
-                                   _map_metals(Float64, n -> Float64(pval(n)), mcomp.metals))
-        m, ok, rn = _solve_metals_fixed(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par)
+                                   _map_metals(Float64, n -> Float64(pval(n)), ml))
+        wb = _metal_warm_bucket(Tf, nekf, n1_f)
+        m_warm = pslot.valid ? pslot.m_tup : (@inbounds(memo.warm_valid[wb]) ? @inbounds(memo.warm_m[wb]) : nothing)
+        m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm)
         if ok
-            hi_f = eval_metal_stages(mcomp_f, Tf, exp(m[5]), m[1], m[2], m[3], m[4])[1]
-            resize!(memo.n_f, nm); resize!(memo.z_f, nm)
-            @inbounds for i in 1:nm
-                md, _, n = mcomp.metals[i]
-                memo.z_f[i] = md.Z
-                memo.n_f[i] = Float64(pval(n))
-            end
-            memo.Tf = Tf; memo.spf = spf; memo.nekf = nekf; memo.flags = fl
-            memo.m_f = m; memo.ok_f = true; memo.rn_f = rn; memo.hi_f = hi_f
-            memo.fm_f64 = nothing; memo.fm_v1 = nothing; memo.f64_valid = true
+            hi_f = eval_metal_stages(mcomp_f, Tf, exp(m_tup[5]), m_tup[1], m_tup[2], m_tup[3], m_tup[4])[1]
+            pslot.Tf    = Tf; pslot.spf = spf; pslot.nekf = nekf; pslot.flags = fl; pslot.nm = nm
+            pslot.z_ids = ntuple(i -> i <= nm ? @inbounds(ml.ids[i]) : UInt8(0), Val(16))
+            pslot.n_vals = ntuple(i -> i <= nm ? Float64(pval(@inbounds(ml.ns[i]))) : 0.0, Val(16))
+            pslot.m_tup = m_tup; pslot.hi_f = hi_f; pslot.lu_valid = false; pslot.valid = true
+            @inbounds memo.warm_m[wb] = m_tup
+            @inbounds memo.warm_valid[wb] = true
         end
     end
     ok || throw(EOSConvergenceError(Float64(pval(ρ)), Tf, rn, "metal_ions_fixed_hhe"))
+    memo.cur_slot = pidx
     if !(S <: ForwardDiff.Dual)
-        return memo.hi_f
+        return pslot.hi_f
     end
 
     T_S  = convert(S, T)
     sp_S = (convert(S, nH2), convert(S, nH), convert(S, nHp), convert(S, nHe), convert(S, nHep), convert(S, nHepp))
     ne_S = convert(S, ne_k)
 
-    # Fast exact zero-outer-partial lift (skips 3-level nested Dual `_metal_resid_fixed` and `eval_metal_stages`
-    # on external outer chunks of `lresp_hessian` and neighbor-radius color passes of `assemble_band!`)
     if _outer_const(T_S) && all(_outer_const, sp_S) && _outer_const(ne_S) && _metals_outer_const(S, mcomp)
         V = ForwardDiff.valtype(S)
         if V === Float64
-            return _lift_hi_zero_outer(S, memo.hi_f)
+            return _lift_hi_zero_outer(S, pslot.hi_f)
         else
             mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
             mc_V = _gc_value(V, mc_S)
             hi_V = metal_ions_fixed_hhe(ForwardDiff.value(convert(S, ρ)), ForwardDiff.value(T_S),
                                         map(ForwardDiff.value, sp_S)..., ForwardDiff.value(ne_S), mc_V;
-                                        pairs, coulomb, hs, par)
+                                        pairs, coulomb, hs, par, mode)
             return _lift_hi_zero_outer(S, hi_V)
         end
     end
-    return _metal_ions_lift(S, memo, fl, m, Tf, spf, nekf, ρ, T_S, sp_S, ne_S, mcomp, pairs, coulomb, hs, par)
+    return _metal_ions_lift(S, memo, pslot, fl, m_tup, Tf, spf, nekf, ρ, T_S, sp_S, ne_S, mcomp, pairs, coulomb, hs, par)
 end
 
 @inline _nz_or_nan(x::Float64) = (x != 0.0) || !isfinite(x)
 
-function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,Bool,HSPar},
-                          m::Vector{Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
+function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot, fl::Tuple{Bool,Bool,Bool,HSPar},
+                          m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                           ρ, T_S::S, sp_S::NTuple{6,S}, ne_S::S, mcomp::GasComp{TC},
                           pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C},TC}
     mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
+    nm   = mc_S.metals.len
     if C <= 8
         sl1 = _get_metal_slot(memo.d1_slots, S)
-        if sl1.valid && sl1.T === T_S && sl1.sp === sp_S && sl1.ne === ne_S && sl1.flags == fl &&
-           length(sl1.n_S) == length(mc_S.metals)
+        if sl1.valid && sl1.T === T_S && sl1.sp === sp_S && sl1.ne === ne_S && sl1.flags == fl && sl1.nm == nm
             hit_n = true
-            @inbounds for i in 1:length(mc_S.metals)
-                if sl1.n_S[i] !== mc_S.metals[i][3]
+            @inbounds for i in 1:nm
+                if sl1.n_S[i] !== mc_S.metals.ns[i]
                     hit_n = false; break
                 end
             end
             hit_n && return sl1.hi
         end
-        hi_D = _metal_ions_fixed_batch1_or_8(S, m, Tf, spf, nekf, T_S, sp_S, ne_S, mc_S, pairs, coulomb, hs, par)
-        resize!(sl1.n_S, length(mc_S.metals))
-        @inbounds for i in 1:length(mc_S.metals)
-            sl1.n_S[i] = mc_S.metals[i][3]
+        hi_D = _metal_ions_fixed_batch1_or_8(S, memo, pslot, m_tup, Tf, spf, nekf, T_S, sp_S, ne_S, mc_S, pairs, coulomb, hs, par)
+        @inbounds for i in 1:nm
+            sl1.n_S[i] = mc_S.metals.ns[i]
         end
-        sl1.T = T_S; sl1.sp = sp_S; sl1.ne = ne_S; sl1.flags = fl
+        sl1.nm = nm; sl1.T = T_S; sl1.sp = sp_S; sl1.ne = ne_S; sl1.flags = fl
         sl1.hi = hi_D; sl1.valid = true
         return hi_D
     end
-    return _metal_ions_fixed_batch1_or_8(S, m, Tf, spf, nekf, T_S, sp_S, ne_S, mc_S, pairs, coulomb, hs, par)
+    return _metal_ions_fixed_batch1_or_8(S, memo, pslot, m_tup, Tf, spf, nekf, T_S, sp_S, ne_S, mc_S, pairs, coulomb, hs, par)
 end
 
-function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
+function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot,
+                                       m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                                        T_S::S, sp_S::NTuple{6,S}, ne_S::S, mc_S::GasComp{S},
                                        pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C}}
-    act = Int[]
+    act_buf = memo.act_buf1
+    nact = 0
     @inbounds for c in 1:C
         ac = _nz_or_nan(ForwardDiff.partials(T_S)[c]) || _nz_or_nan(ForwardDiff.partials(ne_S)[c]) ||
              _nz_or_nan(ForwardDiff.partials(sp_S[1])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[2])[c]) ||
              _nz_or_nan(ForwardDiff.partials(sp_S[3])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[4])[c]) ||
              _nz_or_nan(ForwardDiff.partials(sp_S[5])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[6])[c])
         if !ac
-            for (_, _, nS) in mc_S.metals
-                if _nz_or_nan(ForwardDiff.partials(nS)[c])
+            for i in 1:mc_S.metals.len
+                if _nz_or_nan(ForwardDiff.partials(mc_S.metals.ns[i])[c])
                     ac = true; break
                 end
             end
         end
-        ac && push!(act, c)
+        if ac
+            nact += 1
+            act_buf[nact] = c
+        end
     end
-    hi0 = _get_metal_memo().hi_f
-    isempty(act) && return _lift_hi_zero_outer(S, hi0)
-    nm = length(mc_S.metals)
+    hi0 = pslot.hi_f
+    nact == 0 && return _lift_hi_zero_outer(S, hi0)
     kw = (; pairs, coulomb, hs, par)
-    if length(act) == 1
-        c1 = @inbounds act[1]
+    if nact == 1
+        c1 = @inbounds act_buf[1]
         p1(x::S) = ForwardDiff.Partials{1,Float64}((@inbounds(ForwardDiff.partials(x)[c1]),))
         T1  = _MetalBatchDual1(Tf, p1(T_S))
         sp1 = (_MetalBatchDual1(spf[1], p1(sp_S[1])), _MetalBatchDual1(spf[2], p1(sp_S[2])),
@@ -1884,7 +2364,7 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
         mv1 = _map_metals(_MetalBatchDual1, nS -> _MetalBatchDual1(ForwardDiff.value(nS), p1(nS)), mc_S.metals)
         mc1 = GasComp{_MetalBatchDual1}(zero(_MetalBatchDual1), zero(_MetalBatchDual1), zero(_MetalBatchDual1),
                                         false, false, true, mv1)
-        m1  = _metal_fields_lift(m, T1, sp1, ne1, mc1, kw)
+        m1  = _metal_fields_lift_tup(m_tup, T1, sp1, ne1, mc1, kw; pslot)
         hi1 = eval_metal_stages(mc1, T1, exp(m1[5]), m1[1], m1[2], m1[3], m1[4])[1]
         mk1(v0::Float64, d1::Float64) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> c == c1 ? d1 : 0.0, Val(C))))
         return HeavyIons{S}(hi0.active,
@@ -1896,11 +2376,13 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
                             mk1(hi0.f_id_I,  ForwardDiff.partials(hi1.f_id_I)[1]),
                             mk1(hi0.e_ion_I, ForwardDiff.partials(hi1.e_ion_I)[1]))
     end
-    P7 = zeros(Float64, 7, C)
-    nact = length(act)
+    P7 = size(memo.P7_buf, 2) >= C ? memo.P7_buf : zeros(Float64, 7, C)
+    @inbounds for c in 1:C, r in 1:7
+        P7[r, c] = 0.0
+    end
     @inbounds for k0 in 1:8:nact
         nb = min(8, nact - k0 + 1)
-        pk(x::S) = ForwardDiff.Partials{8,Float64}(ntuple(j -> j <= nb ? ForwardDiff.partials(x)[act[k0 + j - 1]] : 0.0, Val(8)))
+        pk(x::S) = ForwardDiff.Partials{8,Float64}(ntuple(j -> j <= nb ? ForwardDiff.partials(x)[act_buf[k0 + j - 1]] : 0.0, Val(8)))
         T8  = _MetalBatchDual8(Tf, pk(T_S))
         sp8 = (_MetalBatchDual8(spf[1], pk(sp_S[1])), _MetalBatchDual8(spf[2], pk(sp_S[2])),
                _MetalBatchDual8(spf[3], pk(sp_S[3])), _MetalBatchDual8(spf[4], pk(sp_S[4])),
@@ -1909,10 +2391,10 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
         mv8 = _map_metals(_MetalBatchDual8, nS -> _MetalBatchDual8(ForwardDiff.value(nS), pk(nS)), mc_S.metals)
         mc8 = GasComp{_MetalBatchDual8}(zero(_MetalBatchDual8), zero(_MetalBatchDual8), zero(_MetalBatchDual8),
                                         false, false, true, mv8)
-        m8  = _metal_fields_lift(m, T8, sp8, ne8, mc8, kw)
+        m8  = _metal_fields_lift_tup(m_tup, T8, sp8, ne8, mc8, kw; pslot)
         hi8 = eval_metal_stages(mc8, T8, exp(m8[5]), m8[1], m8[2], m8[3], m8[4])[1]
         for j in 1:nb
-            c = act[k0 + j - 1]
+            c = act_buf[k0 + j - 1]
             P7[1, c] = ForwardDiff.partials(hi8.n_I)[j]
             P7[2, c] = ForwardDiff.partials(hi8.n_I_ion)[j]
             P7[3, c] = ForwardDiff.partials(hi8.ne_I)[j]
@@ -1958,8 +2440,8 @@ end
     return _MetalNestedDual14(v1, p4)
 end
 
-function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,Bool,HSPar},
-                          m::Vector{Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
+function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot, fl::Tuple{Bool,Bool,Bool,HSPar},
+                          m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                           ρ, T_S::S, sp_S::NTuple{6,S}, ne_S::S, mcomp::GasComp{TC},
                           pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {TagI,TagO,W,C,V<:ForwardDiff.Dual{TagO,Float64,W},S<:ForwardDiff.Dual{TagI,V,C},TC}
     if _val_const(T_S) && all(_val_const, sp_S) && _val_const(ne_S) && _metals_val_const(S, mcomp)
@@ -1969,51 +2451,60 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,
                                     pairs, coulomb, hs, par)
         return _embed_hi_val_layer(S, hi_1)
     end
-    mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
-    act_w = Int[]
+    mc_S  = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
+    act_w = memo.act_buf1
+    nw    = 0
     @inbounds for w in 1:W
         aw = _has_outer_lane(T_S, w) || _has_outer_lane(ne_S, w) ||
              _has_outer_lane(sp_S[1], w) || _has_outer_lane(sp_S[2], w) ||
              _has_outer_lane(sp_S[3], w) || _has_outer_lane(sp_S[4], w) ||
              _has_outer_lane(sp_S[5], w) || _has_outer_lane(sp_S[6], w)
         if !aw
-            for (_, _, nS) in mc_S.metals
-                if _has_outer_lane(nS, w)
+            for i in 1:mc_S.metals.len
+                if _has_outer_lane(mc_S.metals.ns[i], w)
                     aw = true; break
                 end
             end
         end
-        aw && push!(act_w, w)
+        if aw
+            nw += 1; act_w[nw] = w
+        end
     end
-    act_c = Int[]
+    act_c = memo.act_buf2
+    nc    = 0
     @inbounds for c in 1:C
         ac = _has_inner_lane(T_S, c) || _has_inner_lane(ne_S, c) ||
              _has_inner_lane(sp_S[1], c) || _has_inner_lane(sp_S[2], c) ||
              _has_inner_lane(sp_S[3], c) || _has_inner_lane(sp_S[4], c) ||
              _has_inner_lane(sp_S[5], c) || _has_inner_lane(sp_S[6], c)
         if !ac
-            for (_, _, nS) in mc_S.metals
-                if _has_inner_lane(nS, c)
+            for i in 1:mc_S.metals.len
+                if _has_inner_lane(mc_S.metals.ns[i], c)
                     ac = true; break
                 end
             end
         end
-        ac && push!(act_c, c)
+        if ac
+            nc += 1; act_c[nc] = c
+        end
     end
-    if isempty(act_c)
+    if nc == 0
         mc_V = _gc_value(V, mc_S)
         hi_V = metal_ions_fixed_hhe(ForwardDiff.value(convert(S, ρ)), ForwardDiff.value(T_S),
                                     map(ForwardDiff.value, sp_S)..., ForwardDiff.value(ne_S), mc_V;
                                     pairs, coulomb, hs, par)
         return _lift_hi_zero_outer(S, hi_V)
     end
-    hi0 = memo.hi_f
-    P_out = zeros(Float64, 7, W)
-    P_in  = zeros(Float64, 7, C)
-    P_mix = zeros(Float64, 7, W, C)
-    nc = length(act_c)
+    hi0   = pslot.hi_f
+    P_out = size(memo.P_out, 2) >= W ? memo.P_out : zeros(Float64, 7, W)
+    P_in  = size(memo.P_in,  2) >= C ? memo.P_in  : zeros(Float64, 7, C)
+    P_mix = (size(memo.P_mix, 2) >= W && size(memo.P_mix, 3) >= C) ? memo.P_mix : zeros(Float64, 7, W, C)
+    @inbounds for w in 1:W, r in 1:7; P_out[r, w] = 0.0; end
+    @inbounds for c in 1:C, r in 1:7; P_in[r, c]  = 0.0; end
+    @inbounds for c in 1:C, w in 1:W, r in 1:7; P_mix[r, w, c] = 0.0; end
     kw = (; pairs, coulomb, hs, par)
-    @inbounds for (iw, w) in enumerate(act_w)
+    @inbounds for iw in 1:nw
+        w = act_w[iw]
         for k0 in 1:4:nc
             nb = min(4, nc - k0 + 1)
             T14  = _pack_nested14(T_S, w, act_c, k0, nb)
@@ -2024,7 +2515,7 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,
             mv14 = _map_metals(_MetalNestedDual14, nS -> _pack_nested14(nS, w, act_c, k0, nb), mc_S.metals)
             mc14 = GasComp{_MetalNestedDual14}(zero(_MetalNestedDual14), zero(_MetalNestedDual14), zero(_MetalNestedDual14),
                                                false, false, true, mv14)
-            m14  = _metal_fields_lift(m, T14, sp14, ne14, mc14, kw)
+            m14  = _metal_fields_lift_tup(m_tup, T14, sp14, ne14, mc14, kw; pslot)
             hi14 = eval_metal_stages(mc14, T14, exp(m14[5]), m14[1], m14[2], m14[3], m14[4])[1]
             flds = (hi14.n_I, hi14.n_I_ion, hi14.ne_I, hi14.S53_I, hi14.v_ub_I, hi14.f_id_I, hi14.e_ion_I)
             if k0 == 1
@@ -2051,20 +2542,13 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,
                         mkS2(hi0.S53_I, 4), mkS2(hi0.v_ub_I, 5), mkS2(hi0.f_id_I, 6), mkS2(hi0.e_ion_I, 7))
 end
 
-function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,Bool,HSPar},
-                          m::Vector{Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
+function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot, fl::Tuple{Bool,Bool,Bool,HSPar},
+                          m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                           ρ, T_S::S, sp_S::NTuple{6,S}, ne_S::S, mcomp::GasComp{TC},
                           pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C},TC}
-    m_D = _metal_fields_lift(m, T_S, sp_S, ne_S, mcomp, (; pairs, coulomb, hs, par))
+    m_D = _metal_fields_lift_tup(m_tup, T_S, sp_S, ne_S, mcomp, (; pairs, coulomb, hs, par); pslot)
     return eval_metal_stages(mcomp, T_S, exp(m_D[5]), m_D[1], m_D[2], m_D[3], m_D[4])[1]
 end
-
-# Innermost ForwardDiff tag (every other tag precedes it) of the metal-field Jacobian taken over Dual values in
-# `_metal_fields_lift`: a declared order, not the compile-order counter of `ForwardDiff.Tag{F,V}`.
-struct _MetalFieldTag end
-ForwardDiff.:≺(::Type{T}, ::Type{_MetalFieldTag}) where {T} = true
-ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{T}) where {T} = false
-ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{_MetalFieldTag}) = false
 
 # `GasComp{S}` with every entry converted to `S`, and its value-level (one Dual layer stripped) counterpart.
 @inline _gc_convert(::Type{S}, mc::GasComp) where {S} =
@@ -2075,97 +2559,144 @@ ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{_MetalFieldTag}) = false
                mc.has_metals,
                _map_metals(V, ForwardDiff.value, mc.metals))
 
-"""
-    _metal_fields_lift(m, T, sp, ne_k, mcomp, kw) -> Vector{S}
-
-Metal fields `m` (Float64 solution of `_metal_resid_fixed` at the primal point) lifted to the common number type `S` of
-the parameters `(T, sp, ne_k, mcomp)` (`Float64`, `Dual` or nested `Dual`) by the implicit function theorem applied one
-Dual layer at a time: with `S = Dual{Tag,V,C}`, `dm_c = -A⁻¹ ∂R/∂p·dp_c` where `A = ∂R/∂m` is evaluated over `V`
-(the same routine one layer down supplies `m` over `V`, and `DualIFT` solves with `A` over `V`), so the result is exact
-to any derivative order; no finite differences.  All-zero partials return the value-level fields with zero partials.
-"""
-@noinline function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcomp::GasComp{TC}, kw) where {TC}
+@noinline function _metal_fields_lift_tup(m_tup::NTuple{5,Float64}, T, sp::NTuple{6,Any}, ne_k, mcomp::GasComp{TC}, kw;
+                                          pslot::Union{Nothing,_MetalPrimalSlot} = nothing)::NTuple{5,promote_type(typeof(T), map(typeof, sp)..., typeof(ne_k), TC, Float64)} where {TC}
     S = promote_type(typeof(T), map(typeof, sp)..., typeof(ne_k), TC, Float64)
-    S <: ForwardDiff.Dual || return m
-    V = ForwardDiff.valtype(S)
+    S <: ForwardDiff.Dual || return m_tup
+    V    = ForwardDiff.valtype(S)
     T_S  = convert(S, T)
     sp_S = map(x -> convert(S, x), sp)
     ne_S = convert(S, ne_k)
-    mc_S = _gc_convert(S, mcomp)
+    mc_S = mcomp isa GasComp{S} ? mcomp : _gc_convert(S, mcomp)
     T_V  = ForwardDiff.value(T_S)
     sp_V = map(ForwardDiff.value, sp_S)
     ne_V = ForwardDiff.value(ne_S)
     mc_V = _gc_value(V, mc_S)
     memo = _get_metal_memo()
+    slo  = V <: ForwardDiff.Dual ? _get_metal_slot(memo.do_slots, V) : nothing
+
     m_V = if V <: ForwardDiff.Dual
         fl = (kw.pairs, kw.coulomb, kw.hs, kw.par)
-        slo = _get_metal_slot(memo.do_slots, V)
-        hit_o = slo.valid && slo.T === T_V && slo.sp === sp_V && slo.ne === ne_V && slo.flags == fl &&
-                length(slo.n_S) == length(mc_V.metals)
+        sl = slo::_MetalTypedSlot{V}
+        nm_v = mc_V.metals.len
+        hit_o = sl.valid && sl.T === T_V && sl.sp === sp_V && sl.ne === ne_V && sl.flags == fl && sl.nm == nm_v
         if hit_o
-            @inbounds for i in 1:length(mc_V.metals)
-                if slo.n_S[i] !== mc_V.metals[i][3]
+            @inbounds for i in 1:nm_v
+                if sl.n_S[i] !== mc_V.metals.ns[i]
                     hit_o = false; break
                 end
             end
         end
         if hit_o
-            slo.m
+            sl.m_tup
         else
-            mv = _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
-            hi_v = eval_metal_stages(mc_V, T_V, exp(mv[5]), mv[1], mv[2], mv[3], mv[4])[1]
-            resize!(slo.n_S, length(mc_V.metals))
-            @inbounds for i in 1:length(mc_V.metals)
-                slo.n_S[i] = mc_V.metals[i][3]
+            mv = _metal_fields_lift_tup(m_tup, T_V, sp_V, ne_V, mc_V, kw; pslot)
+            @inbounds for i in 1:nm_v
+                sl.n_S[i] = mc_V.metals.ns[i]
             end
-            slo.T = T_V; slo.sp = sp_V; slo.ne = ne_V; slo.flags = fl
-            slo.m = mv; slo.hi = hi_v; slo.valid = true
-            (V === _MetalBatchDual1) && (memo.fm_v1 = nothing)
+            sl.nm = nm_v; sl.T = T_V; sl.sp = sp_V; sl.ne = ne_V; sl.flags = fl
+            sl.m_tup = mv; sl.lu_valid = false; sl.valid = true
             mv
         end
     else
-        _metal_fields_lift(m, T_V, sp_V, ne_V, mc_V, kw)
+        m_tup
     end
-    R_S  = _metal_resid_fixed(convert(Vector{S}, m_V), T_S, mc_S, sp_S, ne_S; kw...)
-    C = ForwardDiff.npartials(S)
-    act = Int[]
+
+    m_VS = (convert(S, m_V[1]), convert(S, m_V[2]), convert(S, m_V[3]), convert(S, m_V[4]), convert(S, m_V[5]))
+    R_S  = _metal_resid_tup(m_VS, T_S, mc_S, sp_S, ne_S; kw...)
+    C    = ForwardDiff.npartials(S)
+
+    ws5  = _get_metal_lin5(V)
+    X    = size(ws5.X, 2) >= C ? ws5.X : Matrix{V}(undef, 5, C)
+    zV   = zero(V)
+    nact = 0
+    # Use a stack bitmask for C <= 64 (zero heap Int[] allocation!)
+    act_mask = UInt64(0)
     @inbounds for c in 1:C
-        for i in 1:5
-            if _anynz(ForwardDiff.partials(R_S[i])[c])
-                push!(act, c)
-                break
+        nz_c = _anynz(ForwardDiff.partials(R_S[1])[c]) || _anynz(ForwardDiff.partials(R_S[2])[c]) ||
+               _anynz(ForwardDiff.partials(R_S[3])[c]) || _anynz(ForwardDiff.partials(R_S[4])[c]) ||
+               _anynz(ForwardDiff.partials(R_S[5])[c])
+        if nz_c
+            nact += 1
+            c <= 64 && (act_mask |= (UInt64(1) << (c - 1)))
+            for i in 1:5
+                X[i, nact] = -ForwardDiff.partials(R_S[i])[c]
             end
         end
     end
-    dm = fill(zero(V), 5, C)
-    if !isempty(act)
-        Fm = if V === Float64 && memo.f64_valid && memo.m_f === m_V && memo.fm_f64 !== nothing
-            memo.fm_f64
-        elseif V === _MetalBatchDual1 && memo.fm_v1 !== nothing
-            memo.fm_v1
-        else
-            Rf(mv) = _metal_resid_fixed(mv, T_V, mc_V, sp_V, ne_V; kw...)
-            cfgA = ForwardDiff.JacobianConfig(Rf, m_V, ForwardDiff.Chunk{5}(), _MetalFieldTag())
-            Fm_new = _ift_factor(Matrix{V}(ForwardDiff.jacobian(Rf, m_V, cfgA, Val{false}())))
-            (V === Float64 && memo.f64_valid && memo.m_f === m_V) && (memo.fm_f64 = Fm_new)
-            (V === _MetalBatchDual1) && (memo.fm_v1 = Fm_new)
-            Fm_new
-        end
-        Fm === nothing && throw(SingularException(0))
-        X = Matrix{V}(undef, 5, length(act))
-        @inbounds for (k, c) in enumerate(act), i in 1:5
-            X[i, k] = -ForwardDiff.partials(R_S[i])[c]
-        end
-        sol = _ift_solve(Fm, X)
-        @inbounds for (k, c) in enumerate(act), i in 1:5
-            dm[i, c] = sol[i, k]
-        end
+    if nact == 0
+        zp = ForwardDiff.Partials{C,V}(ntuple(_ -> zV, Val(C)))
+        return (S(m_V[1], zp), S(m_V[2], zp), S(m_V[3], zp), S(m_V[4], zp), S(m_V[5], zp))
     end
-    m_D = Vector{S}(undef, 5)
-    @inbounds for i in 1:5
-        m_D[i] = S(m_V[i], ForwardDiff.Partials{C,V}(ntuple(c -> dm[i, c], Val(C))))
+
+    if V === Float64 && pslot !== nothing && pslot.m_tup === m_V
+        if !pslot.lu_valid
+            RD = _metal_resid_tup(_seed_mf5(m_V), T_V, mc_V, sp_V, ne_V; kw...)
+            @inbounds for i in 1:5
+                p = ForwardDiff.partials(RD[i])
+                for j in 1:5; pslot.lu_A[i, j] = p[j]; end
+            end
+            _lu5_factor!(pslot.lu_A, pslot.lu_piv) || throw(SingularException(0))
+            pslot.lu_valid = true
+        end
+        _lu5_solve_cols!(X, pslot.lu_A, pslot.lu_piv, nact)
+    elseif V <: ForwardDiff.Dual && slo !== nothing && (slo::_MetalTypedSlot{V}).valid
+        sl = slo::_MetalTypedSlot{V}
+        if !sl.lu_valid
+            RD = _metal_resid_tup(_seed_mf5(m_V), T_V, mc_V, sp_V, ne_V; kw...)
+            @inbounds for i in 1:5
+                p = ForwardDiff.partials(RD[i])
+                for j in 1:5; sl.lu_A[i, j] = p[j]; end
+            end
+            _lu5_factor!(sl.lu_A, sl.lu_piv) || throw(SingularException(0))
+            sl.lu_valid = true
+        end
+        _lu5_solve_cols!(X, sl.lu_A, sl.lu_piv, nact)
+    else
+        RD = _metal_resid_tup(_seed_mf5(m_V), T_V, mc_V, sp_V, ne_V; kw...)
+        @inbounds for i in 1:5
+            p = ForwardDiff.partials(RD[i])
+            for j in 1:5; ws5.A_lu[i, j] = p[j]; end
+        end
+        _lu5_factor!(ws5.A_lu, ws5.piv) || throw(SingularException(0))
+        _lu5_solve_cols!(X, ws5.A_lu, ws5.piv, nact)
     end
-    return m_D
+
+    return _scatter_metal_partials(S, Val(C), m_V, X, act_mask, R_S, zV)
+end
+
+@inline function _scatter_metal_partials(::Type{S}, ::Val{C}, m_V::NTuple{5,V}, X::Matrix{V},
+                                         act_mask::UInt64, R_S::NTuple{5,S}, zV::V) where {S,C,V}
+    return ntuple(Val(5)) do i
+        p_tup = ntuple(Val(C)) do c
+            if c <= 64
+                ((act_mask >> (c - 1)) & UInt64(1)) == 0 && return zV
+                low = c == 1 ? UInt64(0) : (act_mask & ((UInt64(1) << (c - 1)) - UInt64(1)))
+                return @inbounds X[i, count_ones(low) + 1]
+            else
+                k_idx = 0
+                for cc in 1:c
+                    nz_cc = _anynz(ForwardDiff.partials(R_S[1])[cc]) || _anynz(ForwardDiff.partials(R_S[2])[cc]) ||
+                            _anynz(ForwardDiff.partials(R_S[3])[cc]) || _anynz(ForwardDiff.partials(R_S[4])[cc]) ||
+                            _anynz(ForwardDiff.partials(R_S[5])[cc])
+                    if nz_cc
+                        k_idx += 1
+                        cc == c && return @inbounds X[i, k_idx]
+                    end
+                end
+                return zV
+            end
+        end
+        S(m_V[i], ForwardDiff.Partials{C,V}(p_tup))
+    end
+end
+
+"""Legacy `Vector` wrapper around `_metal_fields_lift_tup`."""
+@noinline function _metal_fields_lift(m::Vector{Float64}, T, sp::NTuple{6,Any}, ne_k, mcomp::GasComp{TC}, kw) where {TC}
+    mt = (m[1], m[2], m[3], m[4], m[5])
+    res = _metal_fields_lift_tup(mt, T, sp, ne_k, mcomp, kw)
+    S = eltype(res)
+    return S[res[1], res[2], res[3], res[4], res[5]]
 end
 
 """Damped Newton / Levenberg–Marquardt loop on a residual with Jacobian callback.

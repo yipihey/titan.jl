@@ -56,6 +56,7 @@ Base.@kwdef struct MicrophysicsConfig
     include_h2_ali::Bool   = false         # requires external WGF07/ExoMol H₂ tables (see docs/MISSING_PHYSICS.md)
     include_nucnet::Bool   = true          # CF88 nuclear burning through ²⁸Si + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
+    metal_eos_mode::Symbol = :exact        # :exact (stack IFT + table warm-start) or :spline (fast 3D Hermite table)
 end
 
 Base.@kwdef struct ConvectionConfig
@@ -83,6 +84,9 @@ Base.@kwdef struct SolverConfig
     gmres_tol::Float64     = 1.0e-3
     gmres_max_iter::Int    = 40
     nchunks::Int           = 1             # deterministic chunk count for parallel sweeps
+    precond_reuse_max::Int = 4             # max Shamanskii band-preconditioner reuses in GMRES (0 = rebuild every iter)
+    precond_first_order_lresp::Bool = true # 1st-order LResp in band preconditioner (exact 2nd-order kept in jv_ad!)
+    precond_schur_nuc::Bool = true         # block-Schur elimination of passive Y_nuc rows in band preconditioner
 end
 
 Base.@kwdef struct OutputConfig
@@ -110,7 +114,9 @@ function validate_config(cfg::TitanConfig)
     cfg.microphysics.eos in (:ideal, :free_energy) || error("Invalid microphysics.eos: $(cfg.microphysics.eos)")
     cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
     cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
+    cfg.microphysics.metal_eos_mode in (:exact, :spline) || error("Invalid microphysics.metal_eos_mode: $(cfg.microphysics.metal_eos_mode)")
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
+    cfg.solver.precond_reuse_max >= 0 || error("solver.precond_reuse_max must be ≥ 0")
     if cfg.radiation.enabled
         cfg.radiation.ngroups >= 1 || error("radiation.ngroups must be ≥ 1")
         if cfg.radiation.ngroups > 1

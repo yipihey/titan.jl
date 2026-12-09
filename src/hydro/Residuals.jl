@@ -265,7 +265,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
         if mcomp !== nothing
             hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
-                                      par = DEFAULT_HSPAR)
+                                      par = DEFAULT_HSPAR, mode = cfg.microphysics.metal_eos_mode)
             ne_c   = d.ne + hi.ne_I
             ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
             nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
@@ -391,7 +391,7 @@ function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
         mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
         if mcomp !== nothing
             hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
-                                      par = DEFAULT_HSPAR)
+                                      par = DEFAULT_HSPAR, mode = cfg.microphysics.metal_eos_mode)
             ne_c   = d.ne + hi.ne_I
             ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
             nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
@@ -1199,7 +1199,8 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                                       ext_halo::Union{Nothing,ExternalHalo};
                                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                       entry::Union{Nothing,LRespEntry} = nothing,
-                                      freeze_nonlocal::Bool = false) where {T<:Real}
+                                      freeze_nonlocal::Bool = false,
+                                      lresp_mode::Int = 0) where {T<:Real}
     dr_k   = r_hi - r_lo
     f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
                                     dr_k, cfg, ng, ns, lrad, Y_nuc)
@@ -1207,7 +1208,9 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
     # of the Newton unknowns (see `_accum_h2_col!`, `accum_lyman_cols!`), so the response Hessian has no column for them.
     n_in   = length(ins)
     hess_inputs = _get_hess_inputs(n_in, freeze_nonlocal)
-    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, hess_inputs)
+    d_lr   = lresp_eval_lifted(f_local, ins, ns; entry, ex, owner = cfg, hess_inputs,
+                               first_order_only = (lresp_mode == 1),
+                               directional_only = (lresp_mode == 2))
     th_fr  = lresp_frozen(d_lr; include_rad = lrad)
     P_tot  = th_fr.P
     cs_fr  = _sqrt_nn(th_fr.gam1 * P_tot / rho)
@@ -1239,7 +1242,8 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      r_lo::T, r_hi::T, m_c::T, w_c::T,
                                      cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                      ext_halo::Union{Nothing,ExternalHalo},
-                                     Y_nuc, entry, freeze_nonlocal::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
+                                     Y_nuc, entry, freeze_nonlocal::Bool,
+                                     lresp_mode::Int = 0) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{Tag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     x_s = Dsub[_proj_dual(Dsub, z, lanes) for z in x_col]
@@ -1250,7 +1254,7 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_dual(Dsub, N_out_He1_k, lanes), _proj_dual(Dsub, N_out_He2_k, lanes),
         _proj_dual(Dsub, r_lo, lanes), _proj_dual(Dsub, r_hi, lanes),
         _proj_dual(Dsub, m_c, lanes), _proj_dual(Dsub, w_c, lanes),
-        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal
+        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode
     )
     return (_scat_dual(T, g1s, inv_map), _scat_dual(T, dls, inv_map), _scat_dual(T, cps, inv_map),
             _scat_dual(T, Ps, inv_map), _scat_dual(T, css, inv_map))
@@ -1263,7 +1267,8 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  ext_halo::Union{Nothing,ExternalHalo};
                                  Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                  entry::Union{Nothing,LRespEntry} = nothing,
-                                 freeze_nonlocal::Bool = false) where {T<:Real}
+                                 freeze_nonlocal::Bool = false,
+                                 lresp_mode::Int = 0) where {T<:Real}
     if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (20 < ForwardDiff.npartials(T) <= 64)
         mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(x_col) |
                (lrad ? _lane_mask(E_col) : UInt64(0)) |
@@ -1303,24 +1308,24 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         elseif n_act <= 3
             return _zone_conv_thermo_lresp_sub(T, Val(3), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
+                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
         elseif n_act <= 20
             return _zone_conv_thermo_lresp_sub(T, Val(20), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
+                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
         else
             rem_mask = mask
             sub1 = _peel_submask(rem_mask, 20)
             rem_mask ⊻= sub1
             g1a, dla, cpa, Pa, csa = _zone_conv_thermo_lresp_sub(T, Val(20), sub1, rho, Tgas, x_col, E_col,
                                                                  N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                 r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
+                                                                 r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
             while rem_mask != UInt64(0)
                 sub = _peel_submask(rem_mask, 20)
                 rem_mask ⊻= sub
                 g1b, dlb, cpb, Pb, csb = _zone_conv_thermo_lresp_sub(T, Val(20), sub, rho, Tgas, x_col, E_col,
                                                                      N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                     r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal)
+                                                                     r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
                 g1a = _merge_dual_sub(g1a, g1b, sub)
                 dla = _merge_dual_sub(dla, dlb, sub)
                 cpa = _merge_dual_sub(cpa, cpb, sub)
@@ -1331,7 +1336,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         end
     end
     return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal)
+                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode)
 end
 
 # ---- Active-lane Dual compression helpers (100% IEEE-754 bit-identical on 1st-order Dual{Tag,Float64,C}) ----
@@ -1692,6 +1697,23 @@ end
     return (true, rho_j, P_j, g_raw, HP_j, del_j, sup_j)
 end
 
+const _SLOT_WROSS_BUF = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_wross_buf(::Type{T}, ng::Int) where {T}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_WROSS_BUF[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_wross_buf)::Dict{DataType,Any}
+    v = get(d, T, nothing)
+    if v === nothing
+        v = Vector{T}(undef, ng)
+        d[T] = v
+    else
+        vb = v::Vector{T}
+        length(vb) != ng && resize!(vb, ng)
+        return vb
+    end
+    return v::Vector{T}
+end
+
 @noinline function _eval_tdc_block!(F_conv::Vector{T}, Q_gas::Vector{T}, R_tdc::Vector{T},
                                     D_if::Vector{T},
                                     rθ::Vector{T}, rcθ::Vector{T}, Azθ::Vector{T}, Aθ::Vector{T},
@@ -1709,6 +1731,7 @@ end
                                     nuc_pre_θ::Union{Nothing,Vector{EosLteNucPrecomp}} = nothing,
                                     lcache::Union{Nothing,LRespCache} = nothing,
                                     freeze_nonlocal::Bool = false,
+                                    lresp_mode::Int = 0,
                                     N_out_H::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He1::Union{Nothing,Vector{T}} = nothing,
                                     N_out_He2::Union{Nothing,Vector{T}} = nothing,
@@ -1726,7 +1749,7 @@ end
     kap_z  = rws === nothing ? Vector{T}(undef, nz) : rws.kap_z
 
     titan_pfor(nz) do k
-        w_ross = lrad && ng > 1 ? Vector{T}(undef, ng) : Vector{T}(undef, 0)
+        w_ross = (lrad && ng > 1) ? _get_wross_buf(T, ng) : _get_wross_buf(T, 0)
         Yk = size(Yθ, 1) == NNUC_NS ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
         if lchem
             Ek = view(Eθ, :, k)
@@ -1737,7 +1760,7 @@ end
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
-                entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal,
+                entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal, lresp_mode,
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
@@ -2269,6 +2292,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                    dt::Float64, θ::Float64;
                    u_grid_prescribed::Union{Nothing,Vector{Float64}} = nothing,
                    freeze_nonlocal::Bool = false,
+                   lresp_mode::Int = 0,
                    eos_nuc_pre = nothing,
                    tdc_F_out::Union{Nothing,AbstractVector{T}} = nothing,   # tdc_F_out: receives the TDC operator F_tdc (nb), for the FB-row merit scale
                    diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}   # diag_out: write-only diagnostic sink (see `_sink!`)
@@ -2276,7 +2300,7 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
     nuc_pre_in::Union{Nothing,Tuple{Vector{EosLteNucPrecomp},Vector{EosLteNucPrecomp}}} =
         eos_nuc_pre isa Tuple{Vector{EosLteNucPrecomp},Vector{EosLteNucPrecomp}} ? eos_nuc_pre : nothing
     return _residual_core!(R, δ, st, old, sc, cfg, bc, L, dt, θ,
-                           u_grid_prescribed, freeze_nonlocal, lcache_in, nuc_pre_in, tdc_F_out, diag_out)
+                           u_grid_prescribed, freeze_nonlocal, lresp_mode, lcache_in, nuc_pre_in, tdc_F_out, diag_out)
 end
 
 @noinline function _residual_core!(R::AbstractVector{T}, δ::AbstractVector{T},
@@ -2285,6 +2309,7 @@ end
                                    dt::Float64, θ::Float64,
                                    u_grid_prescribed::Union{Nothing,Vector{Float64}},
                                    freeze_nonlocal::Bool,
+                                   lresp_mode::Int,
                                    lcache_in::Union{Nothing,LRespCache},
                                    nuc_pre_in::Union{Nothing,Tuple{Vector{EosLteNucPrecomp},Vector{EosLteNucPrecomp}}},
                                    tdc_F_out::Union{Nothing,AbstractVector{T}},
@@ -2898,7 +2923,7 @@ end
                          chi_m, kcond, lcond, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
-                         nuc_pre_θ = nuc_pre_θ, lcache = lcache, freeze_nonlocal,
+                         nuc_pre_θ = nuc_pre_θ, lcache = lcache, freeze_nonlocal, lresp_mode,
                          N_out_H = rws.N_out_H_θ, N_out_He1 = rws.N_out_He1_θ, N_out_He2 = rws.N_out_He2_θ,
                          F_out = tdc_F_out, diag_out, rws)
         _sink!(diag_out, :F_conv, F_conv); _sink!(diag_out, :Q_gas, Q_gas); _sink!(diag_out, :D_if, D_if)

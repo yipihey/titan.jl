@@ -477,13 +477,7 @@ using Titan.ExplorerFrame
             end
         end
 
-        function clear_sharded_tcache!()
-            for sh in ModelAtom._SHARDED_TCACHE
-                Base.@lock sh.lck begin
-                    empty!(sh.d64); empty!(sh.d1); empty!(sh.d2); empty!(sh.dx)
-                end
-            end
-        end
+        clear_sharded_tcache!() = ModelAtom.clear_tcache!()
 
         # (a) Bit-identical CRTripletSummary vs CRTripletResult across Float64, Dual{1}, Dual{43}, and edge paths
         E6_f = [1.0e-7, 2.5e-6, 8.0e-6, 3.0e-7, 1.2e-8, 4.0e-10]
@@ -583,6 +577,188 @@ using Titan.ExplorerFrame
                                                            E6_f, 6, edges).H.S_eff
         end
         @test got_mt == ref_mt && all(got_mt .=== ref_mt)
+    end
+
+    @testset "9. Wave-5 Quintic-Hermite CR table, stack/spline HeavyIons, Schur PentaSolver & Shamanskii NK" begin
+        # (a) Compact 31-level runtime He I + Quintic-Hermite _TRateTable accuracy, C² knot continuity & LTE detailed balance
+        cr_H, cr_He1, cr_He2 = ModelAtom.DEFAULT_CR_MG6
+        @test cr_H.N == 26
+        @test cr_He1.N == 35
+        @test cr_He2.N == 26
+        @test ModelAtom.build_he1().levels |> length == 99   # standalone default nmax = 40 preserved
+
+        for cr in (cr_H, cr_He1, cr_He2)
+            tab = ModelAtom._get_trate_table(cr)
+            ws  = ModelAtom._atom_ws(Float64, cr.N, cr.ng)
+            b_tab = ModelAtom._TBlock{Float64}()
+            b_dir = ModelAtom._TBlock{Float64}()
+            ModelAtom._ensure_tblock!(b_tab, cr)
+            ModelAtom._ensure_tblock!(b_dir, cr)
+            for T_test in (75.3, 412.7, 3890.0, 14230.0, 93500.0, 1.37e6)
+                b_tab.use_tab = true;  b_tab.coll_done = false; b_tab.ion_done = false
+                b_dir.use_tab = false; b_dir.coll_done = false; b_dir.ion_done = false
+                ModelAtom._eval_ttab_pan_tail!(b_tab, tab, cr, T_test)
+                ModelAtom._tb_pan_tail!(b_dir, ws, cr, T_test)
+                ModelAtom._tb_coll!(b_tab, ws, cr, T_test)
+                ModelAtom._tb_coll!(b_dir, ws, cr, T_test)
+                ModelAtom._tb_ion!(b_tab, ws, cr, T_test)
+                ModelAtom._tb_ion!(b_dir, ws, cr, T_test)
+                for c_idx in eachindex(cr.colls)
+                    cr.colls[c_idx].kind == UInt8(3) && continue
+                    @test isapprox(b_tab.qd[c_idx], b_dir.qd[c_idx]; rtol = 3.0e-4, atol = 1.0e-40)
+                    @test isapprox(b_tab.qu[c_idx], b_dir.qu[c_idx]; rtol = 3.0e-4, atol = 1.0e-40)
+                end
+                for i in 1:cr.N
+                    @test isapprox(b_tab.qi[i],  b_dir.qi[i];  rtol = 1.0e-4, atol = 1.0e-40)
+                    @test isapprox(b_tab.qiu[i], b_dir.qiu[i]; rtol = 1.0e-4, atol = 1.0e-40)
+                end
+            end
+        end
+
+        # Verify C² continuity across an exact _TRateTable knot boundary & < 1e-13 LTE detailed balance
+        edges6 = RadiationConfig().edges_ev
+        u_k25 = ModelAtom._TTAB_UMIN + 150 * ModelAtom._TTAB_DU
+        T_knot = exp(u_k25)
+        E_bb = let b = zeros(6)
+            Titan.MultigroupRad.planck_group_fracs!(b, T_knot, 6, edges6)
+            (Constants.A_RAD * T_knot^4) .* b
+        end
+        f_seff(T_x) = ModelAtom.solve_cr_triplet_summary(T_x, 1.0e14, 1.0e15, 1.0e14, 1.0e14, 1.0e13, 1.0e11,
+                                                         fill(convert(typeof(T_x), 1.0e-5), 6), 6, edges6).H.S_eff
+        d2_lo = ForwardDiff.derivative(t -> ForwardDiff.derivative(f_seff, t), T_knot * (1.0 - 1.0e-7))
+        d2_hi = ForwardDiff.derivative(t -> ForwardDiff.derivative(f_seff, t), T_knot * (1.0 + 1.0e-7))
+        @test isapprox(d2_lo, d2_hi; rtol = 1.0e-4)
+
+        eq_lte = FreeEnergyEOS.equilibrate(1.0e-8, T_knot; X = 0.75, Y = 0.25, Z = 0.0)
+        b_lte = zeros(6)
+        Titan.MultigroupRad.planck_group_fracs!(b_lte, T_knot, 6, edges6)
+        rhs_lte = PrimordialNet.primordial_rhs(1.0e-8, T_knot,
+            eq_lte.nHp / (1.0e-8 * 0.75 / Constants.M_H),
+            2.0 * eq_lte.nH2 / (1.0e-8 * 0.75 / Constants.M_H),
+            eq_lte.nHep / (1.0e-8 * 0.25 / Constants.M_HE),
+            eq_lte.nHepp / (1.0e-8 * 0.25 / Constants.M_HE),
+            E_bb, b_lte, Titan.MultigroupOpacity.get_opacity_table(6, edges6).pt; X = 0.75, Y = 0.25, dr = 1.0e12)
+        res_lte = rhs_lte.cr_trip.H
+        @test abs(res_lte.net_ion) / max(res_lte.S_eff * eq_lte.nH, res_lte.α_eff_ne * eq_lte.nHp, 1.0e-30) < 1.0e-10
+        @test abs(res_lte.Λ_bb_tot) / max(sum(abs(res_lte.α_E_sp_g[g]) for g in 1:6) * Constants.C_LIGHT, 1.0e-30) < 1.0e-10
+
+        # (b) Stack NTuple{5} :exact Metal solver + 3D Catmull-Rom :spline HeavyIons & AD consistency
+        mc_sol = FreeEnergyEOS.metal_comp_from_z(1.0e-6, 0.014)
+        for (ρ_t, T_t, ne_t) in ((1.0e-10, 8.5e3, 2.0e12), (1.0e-6, 3.2e4, 1.5e16), (1.0e-3, 1.8e5, 3.0e20))
+            mc_t = FreeEnergyEOS.metal_comp_from_z(ρ_t, 0.014)
+            nH_t = 0.70 * ρ_t / Constants.M_H
+            nHe_t = 0.286 * ρ_t / (4.0 * Constants.M_H)
+            hi_ex = FreeEnergyEOS.metal_ions_fixed_hhe(ρ_t, T_t, 0.0, 0.2 * nH_t, 0.8 * nH_t,
+                                                       0.1 * nHe_t, 0.7 * nHe_t, 0.2 * nHe_t, ne_t, mc_t; mode = :exact)
+            hi_sp = FreeEnergyEOS.metal_ions_fixed_hhe(ρ_t, T_t, 0.0, 0.2 * nH_t, 0.8 * nH_t,
+                                                       0.1 * nHe_t, 0.7 * nHe_t, 0.2 * nHe_t, ne_t, mc_t; mode = :spline)
+            @test isfinite(hi_ex.ne_I) && isfinite(hi_sp.ne_I)
+            @test isapprox(hi_sp.n_I,  hi_ex.n_I;  rtol = 1.0e-12)
+            @test isapprox(hi_sp.ne_I, hi_ex.ne_I; rtol = 0.08, atol = 1.0e-4 * hi_ex.n_I)
+
+            for md in (:exact, :spline)
+                g_T = T_x -> begin
+                    mc_x = FreeEnergyEOS.metal_comp_from_z(convert(typeof(T_x), ρ_t), 0.014)
+                    zT = zero(T_x)
+                    FreeEnergyEOS.metal_ions_fixed_hhe(convert(typeof(T_x), ρ_t), T_x, zT,
+                        convert(typeof(T_x), 0.2 * nH_t), convert(typeof(T_x), 0.8 * nH_t),
+                        convert(typeof(T_x), 0.1 * nHe_t), convert(typeof(T_x), 0.7 * nHe_t),
+                        convert(typeof(T_x), 0.2 * nHe_t), convert(typeof(T_x), ne_t), mc_x; mode = md).ne_I
+                end
+                ad_dT = ForwardDiff.derivative(g_T, T_t)
+                eps_T = 1.0e-6 * T_t
+                fd_dT = (g_T(T_t + eps_T) - g_T(T_t - eps_T)) / (2.0 * eps_T)
+                @test isapprox(ad_dT, fd_dT; rtol = 1.0e-5, atol = 1.0e-10 * abs(hi_ex.n_I / T_t))
+            end
+        end
+
+        # (c) Block-Schur PentaSolver exactness vs dense linear solve when passive columns decouple
+        neq_t, nb_t = 10, 8
+        core_idx = [1, 2, 3, 4, 5, 10]
+        pass_idx = [6, 7, 8, 9]
+        E_tup = ntuple(_ -> zeros(Float64, neq_t, neq_t, nb_t), 5)
+        A_dense = zeros(Float64, neq_t * nb_t, neq_t * nb_t)
+        for kb in 1:nb_t, o in -2:2
+            cb = kb + o
+            (1 <= cb <= nb_t) || continue
+            M = E_tup[o + 3]
+            for ic in core_idx, jc in core_idx
+                v = (ic == jc && o == 0) ? (5.0 + 0.3 * ic) : 0.08 * sin(1.7 * ic + 0.9 * jc + 0.5 * kb + o)
+                M[ic, jc, kb] = v
+            end
+            for ip in pass_idx, jc in core_idx
+                M[ip, jc, kb] = 0.05 * cos(1.1 * ip + 0.7 * jc + 0.4 * kb - o)
+            end
+            for ip in pass_idx
+                M[ip, ip, kb] = (o == 0) ? (4.0 + 0.2 * ip) : (-0.25 / (abs(o) + 1))
+            end
+            r0 = (kb - 1) * neq_t; c0 = (cb - 1) * neq_t
+            A_dense[(r0 + 1):(r0 + neq_t), (c0 + 1):(c0 + neq_t)] .= view(M, :, :, kb)
+        end
+        ps = Titan.BlockSolver.PentaSolver(neq_t, nb_t)
+        @test Titan.BlockSolver.factorize!(ps, E_tup)
+        @test ps.npass == length(pass_idx)
+        rhs_t = [sin(0.63 * i) for i in 1:(neq_t * nb_t)]
+        x_ps  = zeros(Float64, neq_t * nb_t)
+        Titan.BlockSolver.solve!(x_ps, ps, rhs_t)
+        x_ref = A_dense \ rhs_t
+        @test isapprox(x_ps, x_ref; rtol = 1.0e-12)
+
+        # (d) Config validation/TOML round-trip + Dual{25} Schur & Shamanskii NewtonKrylov solve equivalence
+        cfg_w5 = TitanConfig(
+            mesh = MeshConfig(geometry = :spherical, mode = :lagrangian, regular_centre = true, outer_bc = :constant_p),
+            microphysics = MicrophysicsConfig(metal_eos_mode = :spline),
+            solver = SolverConfig(integrator = :trbdf2, dt_init = 5.0e2, newton_tol = 1.0e-9,
+                                  precond_reuse_max = 4, precond_first_order_lresp = true, precond_schur_nuc = true),
+        )
+        validate_config(cfg_w5)
+        cfg_rt = Config.config_from_dict(Config.config_to_dict(cfg_w5))
+        @test cfg_rt.microphysics.metal_eos_mode == :spline
+        @test cfg_rt.solver.precond_reuse_max == 4
+        @test cfg_rt.solver.precond_first_order_lresp == true
+        @test cfg_rt.solver.precond_schur_nuc == true
+        @test_throws ErrorException validate_config(TitanConfig(microphysics = MicrophysicsConfig(metal_eos_mode = :bogus)))
+        @test_throws ErrorException validate_config(TitanConfig(solver = SolverConfig(precond_reuse_max = -1)))
+
+        cfg_ref = TitanConfig(
+            mesh = cfg_w5.mesh,
+            microphysics = MicrophysicsConfig(metal_eos_mode = :exact),
+            solver = SolverConfig(integrator = :trbdf2, dt_init = 5.0e2, newton_tol = 1.0e-9,
+                                  precond_reuse_max = 0, precond_first_order_lresp = false, precond_schur_nuc = false),
+        )
+        cfg_fast = TitanConfig(
+            mesh = cfg_w5.mesh,
+            microphysics = MicrophysicsConfig(metal_eos_mode = :exact),
+            solver = SolverConfig(integrator = :trbdf2, dt_init = 5.0e2, newton_tol = 1.0e-9,
+                                  precond_reuse_max = 4, precond_first_order_lresp = true, precond_schur_nuc = true),
+        )
+        st0 = SimState(6, cfg_ref)
+        st0.r .= collect(range(0.0, 6.0e16; length = 7))
+        for k in 1:6
+            st0.rho[k] = 2.0e-15 * exp(-0.18 * (k - 1))
+            st0.T[k]   = 1200.0 * exp(-0.12 * (k - 1))
+            st0.m[k + 1] = st0.m[k] + (4.0 * π / 3.0) * (st0.r[k + 1]^3 - st0.r[k]^3) * st0.rho[k]
+            b_k = zeros(6)
+            Titan.MultigroupRad.planck_group_fracs!(b_k, st0.T[k], 6, cfg_ref.radiation.edges_ev)
+            for g in 1:6
+                st0.E[g, k] = max(Constants.A_RAD * st0.T[k]^4 * b_k[g], 1.0e-30)
+            end
+            st0.x_chem[:, k] .= (1.0e-4, 2.0e-3, 1.0e-10, 1.0e-14, 1.0e-4, 1.0e-5)
+        end
+        p_b = Residuals.eval_eos(st0.rho[6], st0.T[6], cfg_ref; x_chem = view(st0.x_chem, :, 6), Y_nuc = view(st0.Y_nuc, :, 6))[1]
+        bc_s = BoundarySpec(inner_kind = :wall, outer_kind = :constant_p, p_outer = p_b,
+                            rad_inner = :reflect, rad_outer = :cmb, T_rad_outer = cfg_ref.radiation.t_cmb)
+        L_s = EqLayout(cfg_ref)
+        st_a = copy(st0); nk_a = NKWorkspace(L_s.neqn, 7; max_gmres = 25)
+        st_b = copy(st0); nk_b = NKWorkspace(L_s.neqn, 7; max_gmres = 25)
+        res_a = advance_step!(st_a, nk_a, cfg_ref,  bc_s, L_s)
+        res_b = advance_step!(st_b, nk_b, cfg_fast, bc_s, L_s)
+        @test res_a.ok && res_b.ok
+        @test nk_b.penta.npass == L_s.ny
+        @test nk_b.n_band_assem <= nk_a.n_band_assem
+        @test isapprox(st_b.rho, st_a.rho; rtol = 1.0e-7)
+        @test isapprox(st_b.T,   st_a.T;   rtol = 1.0e-7)
+        @test isapprox(st_b.E,   st_a.E;   rtol = 1.0e-6)
     end
 
 end

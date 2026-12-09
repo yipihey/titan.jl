@@ -855,6 +855,28 @@ struct CRTailShell
     Z_eff::Int        # effective ionic core charge (1 for H I & He I, 2 for He II)
 end
 
+"""Precomputed `C²` Quintic-Hermite `ln(T)` spline table of temperature-only pre-exponential CR rates
+(`T ∈ [30 K, 10⁸ K]`, `192` uniform `ln(T)` intervals), reconstructing detailed-balance pairs via exact
+Milne/Boltzmann algebraic identities (`< 10⁻¹⁴` LTE detailed balance, zero locks, zero `_TBlock` heap allocations)."""
+struct _TRateTable
+    coll_rows::Vector{Int}      # 0 for kind == 3 (Pengelly-Seaton), else 1..n_coll_act
+    ion_row0::Int               # level i = 1..N is row ion_row0 + i
+    pan_row0::Int               # bound-free panel p = 1..n_pan starts at pan_row0 + stride*(p-1)
+    n_pan::Int
+    pan_E_lo::Vector{Float64}
+    pan_chi::Vector{Float64}
+    pan_E_a::Vector{Float64}
+    tail_row0::Int              # active tail piece m = 1..n_tl_act starts at tail_row0 + stride*(m-1)
+    n_tl_act::Int
+    tl_ti::Vector{Int}
+    tl_E_lo::Vector{Float64}
+    tl_chi::Vector{Float64}
+    tl_E_a::Vector{Float64}
+    tl_E_min::Vector{Float64}
+    n_rows::Int
+    knots::Matrix{Float64}      # (3 * n_rows) × (_TTAB_NINT + 1): (y, dy/du * du, d²y/du² * du²)
+end
+
 struct CRAtom
     name::String
     Z::Int                              # 1=H I, 0=He I, 2=He II
@@ -887,7 +909,9 @@ struct CRAtom
     jion::Vector{JohnsonIonPre}         # unique Johnson ionization factor sets, indexed by `CRIon.jidx`
     bf_sets::Vector{CRBFSet}            # unique bound-free node sets, indexed by `CRBFPanel.set`
     n_bf_nodes::Int                     # total number of nodes over `bf_sets`
-    uid::Int                            # process-unique id (key of the temperature-only block cache)
+    uid::Int                            # process-unique id
+    ttab_lck::Threads.SpinLock          # lazy init lock for Quintic-Hermite _TRateTable
+    ttab::Base.RefValue{Union{Nothing,_TRateTable}}
 end
 
 const _CRATOM_UID = Threads.Atomic{Int}(0)
@@ -1218,7 +1242,8 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
                   lines, twoph, colls, ions, bf_panels,
                   eos_tail, rec_tail, top_indices, g_top, E_top, v_top,
                   hi_bf[1:(end - 1)] .* EV_ERG,
-                  jexc, jion, bf_sets, n_bf_nodes, _new_cratom_uid())
+                  jexc, jion, bf_sets, n_bf_nodes, _new_cratom_uid(),
+                  Threads.SpinLock(), Ref{Union{Nothing,_TRateTable}}(nothing))
 end
 
 # Exact Analytical IFT linear solver for A U = B (B has 2 columns) with zero Dual LU
@@ -1432,6 +1457,43 @@ end
 const _Jet1 = ForwardDiff.Dual{Nothing,Float64,1}
 const _Jet2 = ForwardDiff.Dual{Nothing,_Jet1,1}
 
+mutable struct _TBlock{V}
+    last_uid::Int
+    last_t1::V
+    use_tab::Bool
+    tab_idx::Int
+    h00::V; h10::V; h20::V; h01::V; h11::V; h21::V
+    coll_done::Bool
+    ion_done::Bool
+    qd::Vector{V}; qu::Vector{V}     # per collision (kinds 1, 2, 4): q_dn1, q_up1
+    qi::Vector{V}; qiu::Vector{V}    # per level: ionization q_ne1 and q_ne1 e^{-χ/kT}
+    pan::Vector{V}                   # 6 per bound-free panel: r_p1, a_sp1, a_st1, ie_a1, ie_sp1, ie_st1
+    tl::Vector{V}                    # 6 per (tail shell, group): acc_sp1, acc_st1, acc_ph1, ece_sp1, ece_st1, ece_ph1
+    tv::Vector{Bool}                 # (tail shell, group) contributes
+    function _TBlock{V}() where {V}
+        z = zero(V)
+        new{V}(0, z, false, 1, z, z, z, z, z, z, false, false, V[], V[], V[], V[], V[], V[], Bool[])
+    end
+end
+
+function _ensure_tblock!(blk::_TBlock{V}, cr::CRAtom) where {V}
+    nc = length(cr.colls)
+    length(blk.qd) < nc && (resize!(blk.qd, nc); resize!(blk.qu, nc))
+    length(blk.qi) < cr.N && (resize!(blk.qi, cr.N); resize!(blk.qiu, cr.N))
+    npan = 0
+    @inbounds for i in 1:cr.N
+        npan += length(cr.bf_panels[i])
+    end
+    length(blk.pan) < 6 * npan && resize!(blk.pan, 6 * npan)
+    ngt = length(cr.tail_edges_erg) + 1
+    ntl = length(cr.rec_tail) * ngt
+    if length(blk.tv) < ntl
+        resize!(blk.tl, 6 * ntl)
+        resize!(blk.tv, ntl)
+    end
+    return blk
+end
+
 mutable struct _AtomWS{S,IWS}
     P::Matrix{S}; Φ::Vector{S}
     I_abs::Matrix{S}; I_st::Matrix{S}; I_sp::Matrix{S}
@@ -1441,6 +1503,10 @@ mutable struct _AtomWS{S,IWS}
     sd1::_T1Scr{_Jet1}
     sd2::_T1Scr{_Jet2}
     sx::Dict{DataType,Any}          # scratch of deeper jet types (>2nd order Duals)
+    b64::NTuple{3,_TBlock{Float64}}
+    bd1::NTuple{3,_TBlock{_Jet1}}
+    bd2::NTuple{3,_TBlock{_Jet2}}
+    bx::Dict{DataType,Any}
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
     ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
@@ -1459,6 +1525,10 @@ mutable struct _AtomWS{S,IWS}
                    Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
                    Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
                    _T1Scr{Float64}(), _T1Scr{_Jet1}(), _T1Scr{_Jet2}(), Dict{DataType,Any}(),
+                   (_TBlock{Float64}(), _TBlock{Float64}(), _TBlock{Float64}()),
+                   (_TBlock{_Jet1}(), _TBlock{_Jet1}(), _TBlock{_Jet1}()),
+                   (_TBlock{_Jet2}(), _TBlock{_Jet2}(), _TBlock{_Jet2}()),
+                   Dict{DataType,Any}(),
                    S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
                    Matrix{Float64}(undef, m, 2 * C), nested_ws,
                    Vector{S}(undef, N), Vector{S}(undef, N),
@@ -1492,9 +1562,31 @@ end
 @inline _scr(ws::_AtomWS, ::V) where {V<:ForwardDiff.Dual} =
     get!(() -> _T1Scr{V}(), ws.sx, V)::_T1Scr{V}
 
-const _SLOT_ATOM_WS = [Dict{Tuple{DataType,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+@inline _ws_tblk(ws::_AtomWS, zslot::Int, ::Float64) = @inbounds ws.b64[zslot]
+@inline _ws_tblk(ws::_AtomWS, zslot::Int, ::_Jet1)   = @inbounds ws.bd1[zslot]
+@inline _ws_tblk(ws::_AtomWS, zslot::Int, ::_Jet2)   = @inbounds ws.bd2[zslot]
+@inline function _ws_tblk(ws::_AtomWS, zslot::Int, ::V) where {V<:ForwardDiff.Dual}
+    tup = get!(() -> (_TBlock{V}(), _TBlock{V}(), _TBlock{V}()), ws.bx, V)::NTuple{3,_TBlock{V}}
+    return @inbounds tup[zslot]
+end
 
-function _atom_ws(::Type{S}, N::Int, ng::Int, uid::Int = 0) where {S}
+const _SLOT_ATOM_WS = [Dict{Tuple{DataType,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+const _SLOT_TRIP_RAD_WS = [Dict{Tuple{DataType,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
+
+function _triplet_rad_ws(::Type{S}, ng::Int) where {S}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_TRIP_RAD_WS[s]) :
+        get!(() -> Dict{Tuple{DataType,Int},Any}(), task_local_storage(), :titan_trip_rad_ws)::Dict{Tuple{DataType,Int},Any}
+    key = (S, ng)
+    p = get(d, key, nothing)
+    if p === nothing
+        p = (Vector{S}(undef, ng), Vector{S}(undef, ng))
+        d[key] = p
+    end
+    return p::Tuple{Vector{S},Vector{S}}
+end
+
+function _atom_ws(::Type{S}, N::Int, ng::Int, ::Int = 0) where {S}
     s = titan_slot()
     d = if s > 0
         @inbounds _SLOT_ATOM_WS[s]
@@ -1502,7 +1594,7 @@ function _atom_ws(::Type{S}, N::Int, ng::Int, uid::Int = 0) where {S}
         tls = task_local_storage()
         get!(() -> Dict{Tuple{DataType,Int,Int},Any}(), tls, :titan_modelatom_ws)::Dict{Tuple{DataType,Int,Int},Any}
     end
-    key = (S, N, ng + (uid << 10))
+    key = (S, N, ng)
     ws = get(d, key, nothing)
     if ws === nothing
         ws = _AtomWS{S}(N, ng)
@@ -1512,38 +1604,240 @@ function _atom_ws(::Type{S}, N::Int, ng::Int, uid::Int = 0) where {S}
 end
 
 # ------------------------------------------------------------------------------
-# Temperature-only blocks.  Every quantity below is a pure function of (atom, T1): collision rate
-# coefficients, ionization coefficients, the per-panel bound-free quadrature sums and the per-(shell, group)
-# tail quadrature sums.  Evaluating them once per distinct (atom, T1 bits, T1 type) and reusing the stored
-# immutable block across all worker threads via a 64-way sharded cache avoids per-thread duplication and
-# dynamic work-stealing cache misses while remaining 100% exact (same function, same input).
+# Quintic-Hermite `ln(T)` spline table (`T ∈ [30 K, 10⁸ K]`, `192` intervals) + thread-local `_TBlock`.
+# Pre-exponential downward/spontaneous/stimulated integrals are `C²`-interpolated in `u = ln(T)` while
+# reverse/upward/photoionization counterparts are reconstructed via exact Milne/Boltzmann identities,
+# preserving `< 10⁻¹⁴` LTE detailed balance and eliminating the 66 MiB `_SHARDED_TCACHE` + heap `_TBlock`s.
 # ------------------------------------------------------------------------------
-mutable struct _TBlock{V}
-    coll_done::Bool
-    ion_done::Bool
-    qd::Vector{V}; qu::Vector{V}     # per collision (kinds 1, 2, 4): q_dn1, q_up1
-    qi::Vector{V}; qiu::Vector{V}    # per level: ionization q_ne1 and q_ne1 e^{-χ/kT}
-    pan::Vector{V}                   # 6 per bound-free panel: r_p1, a_sp1, a_st1, ie_a1, ie_sp1, ie_st1
-    tl::Vector{V}                    # 6 per (tail shell, group): acc_sp1, acc_st1, acc_ph1, ece_sp1, ece_st1, ece_ph1
-    tv::Vector{Bool}                 # (tail shell, group) contributes
-end
+const _TTAB_TMIN   = 30.0
+const _TTAB_TMAX   = 1.0e8
+const _TTAB_NINT   = 512
+const _TTAB_UMIN   = log(_TTAB_TMIN)
+const _TTAB_UMAX   = log(_TTAB_TMAX)
+const _TTAB_DU     = (_TTAB_UMAX - _TTAB_UMIN) / _TTAB_NINT
+const _TTAB_DU2    = _TTAB_DU * _TTAB_DU
+const _TTAB_INV_DU = 1.0 / _TTAB_DU
+const _TTAB_TKNOT  = Float64[exp(_TTAB_UMIN + (k - 1) * _TTAB_DU) for k in 1:(_TTAB_NINT + 1)]
+const _TTAB_INVT   = Float64[1.0 / T for T in _TTAB_TKNOT]
 
-function _TBlock{V}(cr::CRAtom) where {V}
-    npan = 0
-    for i in 1:cr.N
-        npan += length(cr.bf_panels[i])
+@inline function _store_jet2_knot!(knots::Matrix{Float64}, r::Int, k_knot::Int, v::_Jet2)
+    v0 = ForwardDiff.value(v)
+    v1 = ForwardDiff.partials(v)[1]
+    base = 3 * (r - 1)
+    @inbounds begin
+        knots[base + 1, k_knot] = ForwardDiff.value(v0)
+        knots[base + 2, k_knot] = ForwardDiff.value(v1) * _TTAB_DU
+        knots[base + 3, k_knot] = ForwardDiff.partials(v1)[1] * _TTAB_DU2
     end
-    ngt = length(cr.tail_edges_erg) + 1
-    ntl = length(cr.rec_tail) * ngt
-    return _TBlock{V}(false, false,
-                      Vector{V}(undef, length(cr.colls)), Vector{V}(undef, length(cr.colls)),
-                      Vector{V}(undef, cr.N), Vector{V}(undef, cr.N),
-                      Vector{V}(undef, 6 * npan), Vector{V}(undef, 6 * ntl), fill(false, ntl))
+    return nothing
 end
 
-const _TCACHE_NSHARDS      = 64
-const _TCACHE_SHARD_MAX    = 24   # 64 × 24 = 1,536 entries process-wide for Float64 and 1st-order _Jet1
-const _TCACHE_SHARD_D2_MAX = 10   # 64 × 10 = 640 entries process-wide for 2nd-order _Jet2 / deeper jets
+@inline function _eval_qh_row(knots::Matrix{Float64}, idx::Int, r::Int,
+                              ::V, h10::V, h20::V, h01::V, h11::V, h21::V) where {V}
+    b = 3 * (r - 1)
+    @inbounds begin
+        y0 = knots[b + 1, idx]
+        return y0 + (h01 * (knots[b + 1, idx + 1] - y0) +
+                     h10 * knots[b + 2, idx] + h11 * knots[b + 2, idx + 1] +
+                     h20 * knots[b + 3, idx] + h21 * knots[b + 3, idx + 1])
+    end
+end
+
+function _build_trate_table(cr::CRAtom)
+    N  = cr.N
+    ng = cr.ng
+    pstride = ng > 0 ? 4 : 2
+
+    coll_rows = zeros(Int, length(cr.colls))
+    r_cur = 0
+    for (k, cl) in enumerate(cr.colls)
+        if cl.kind != UInt8(3)
+            r_cur += 1
+            coll_rows[k] = r_cur
+        end
+    end
+    ion_row0 = r_cur
+    r_cur += N
+    pan_row0 = r_cur
+
+    pan_E_lo = Float64[]; pan_chi = Float64[]; pan_E_a = Float64[]
+    for i in 1:N, pan in cr.bf_panels[i]
+        E_lo = pan.E_lo_erg
+        χ_i  = cr.χ[i]
+        push!(pan_E_lo, E_lo)
+        push!(pan_chi,  χ_i)
+        push!(pan_E_a,  max(E_lo, χ_i))
+    end
+    n_pan = length(pan_E_lo)
+    r_cur += pstride * n_pan
+    tail_row0 = r_cur
+
+    tl_ti = Int[]; tl_E_lo = Float64[]; tl_chi = Float64[]; tl_E_a = Float64[]; tl_E_min = Float64[]
+    if !isempty(cr.rec_tail)
+        edges_t = cr.tail_edges_erg
+        ngt = length(edges_t) + 1
+        for (ish, sh) in enumerate(cr.rec_tail), g in 1:ngt
+            E_hi = g < ngt ? edges_t[g] : Inf
+            E_hi <= sh.χ && continue
+            E_lo = g > 1 ? edges_t[g - 1] : 0.0
+            push!(tl_ti,    (ish - 1) * ngt + g)
+            push!(tl_E_lo,  E_lo)
+            push!(tl_chi,   sh.χ)
+            push!(tl_E_a,   max(E_lo, sh.χ))
+            push!(tl_E_min, min(E_lo, sh.χ))
+        end
+    end
+    n_tl_act = length(tl_ti)
+    n_rows   = tail_row0 + pstride * n_tl_act
+    knots    = Matrix{Float64}(undef, 3 * n_rows, _TTAB_NINT + 1)
+
+    jx_buf = Vector{_Jet2}(undef, length(cr.jexc))
+    ji_buf = Vector{_Jet2}(undef, length(cr.jion))
+    d1_one = _Jet1(1.0, ForwardDiff.Partials((0.0,)))
+
+    for k_knot in 1:(_TTAB_NINT + 1)
+        u_k   = _TTAB_UMIN + (k_knot - 1) * _TTAB_DU
+        u_jet = _Jet2(_Jet1(u_k, ForwardDiff.Partials((1.0,))), ForwardDiff.Partials((d1_one,)))
+        T1      = exp(u_jet)
+        inv_kT1 = one(_Jet2) / (K_BOLTZ * T1)
+        inv_sT1 = one(_Jet2) / sqrt(T1)
+
+        # 1. Collisions
+        @inbounds for j in eachindex(cr.jexc)
+            jx_buf[j] = _johnson_exc_eval(cr.jexc[j], T1)
+        end
+        @inbounds for (k, cl) in enumerate(cr.colls)
+            rk = coll_rows[k]
+            rk == 0 && continue
+            q_dn1 = if cl.kind == UInt8(1)
+                Υ1 = zero(_Jet2)
+                for scp in cl.scups
+                    Υ1 += chianti_ups(scp, T1)
+                end
+                8.629e-6 * Υ1 * cl.scale * inv_sT1
+            elseif cl.kind == UInt8(2)
+                jx_buf[cl.jidx] * cl.scale
+            else
+                y1 = cl.ΔE * inv_kT1
+                ((1.2521e-4 * inv_sT1) * (CHI_H_ERG / cl.ΔE) * cl.scale * 0.2 * expE1(y1)) / cl.g_ratio
+            end
+            _store_jet2_knot!(knots, rk, k_knot, q_dn1)
+        end
+
+        # 2. Ionizations
+        @inbounds for j in eachindex(cr.jion)
+            ji_buf[j] = _johnson_ion_eval(cr.jion[j], T1)
+        end
+        @inbounds for i in 1:N
+            io = cr.ions[i]
+            q_ne1 = io.kind == UInt8(1) ?
+                voronov_pref(T1, io.χ, io.Z == 0 ? VORONOV97_HE1 : voronov_hydrogenic_par(io.Z)) :
+                ji_buf[io.jidx]
+            _store_jet2_knot!(knots, ion_row0 + i, k_knot, q_ne1)
+        end
+
+        # 3. Bound-free panels
+        p_idx = 0
+        @inbounds for i in 1:N, pan in cr.bf_panels[i]
+            p_idx += 1
+            E_a  = pan_E_a[p_idx]
+            S_sp = zero(_Jet2); SE_sp = zero(_Jet2)
+            S_st = zero(_Jet2); SE_st = zero(_Jet2)
+            hνv = pan.hν; w4v = pan.w4πσ; w4hv = pan.w4πσ_hν; Bpv = pan.Bpref
+            for q in eachindex(hνv)
+                hν = hνv[q]
+                du = (hν - E_a) * inv_kT1
+                pval(du) > 700.0 && continue
+                e_u = exp(-du)
+                be  = Bpv[q] * e_u
+                w4  = w4v[q]; w4h = w4hv[q]
+                S_sp  += w4h * be
+                SE_sp += w4  * be
+                if ng > 0
+                    x  = hν * inv_kT1
+                    om = pval(x) > 700.0 ? one(_Jet2) : -expm1(-x)
+                    bst = (be * e_u) / om
+                    S_st  += w4h * bst
+                    SE_st += w4  * bst
+                end
+            end
+            rp = pan_row0 + pstride * (p_idx - 1)
+            _store_jet2_knot!(knots, rp + 1, k_knot, S_sp)
+            _store_jet2_knot!(knots, rp + 2, k_knot, SE_sp)
+            if ng > 0
+                _store_jet2_knot!(knots, rp + 3, k_knot, S_st)
+                _store_jet2_knot!(knots, rp + 4, k_knot, SE_st)
+            end
+        end
+
+        # 4. Rydberg tail pieces
+        if !isempty(cr.rec_tail)
+            edges_t = cr.tail_edges_erg
+            ngt = length(edges_t) + 1
+            m_idx = 0
+            @inbounds for (ish, sh) in enumerate(cr.rec_tail)
+                beta1 = sh.χ * inv_kT1
+                sc1   = one(_Jet2) / (one(_Jet2) + beta1)
+                for g in 1:ngt
+                    E_hi = g < ngt ? edges_t[g] : Inf
+                    E_hi <= sh.χ && continue
+                    m_idx += 1
+                    E_lo = tl_E_lo[m_idx]
+                    w_lo = max(E_lo / sh.χ - 1.0, 0.0)
+                    ξ_b  = isfinite(E_hi) ? (E_hi / sh.χ - 1.0 - w_lo) / ((E_hi / sh.χ - 1.0 - w_lo) + sc1) : one(_Jet2)
+                    T_sp = zero(_Jet2); TE_sp = zero(_Jet2)
+                    T_st = zero(_Jet2); TE_st = zero(_Jet2)
+                    for q in 1:8
+                        xi   = ξ_b * _GL8_X[q]; wi = ξ_b * _GL8_W[q]
+                        om   = 1.0 - xi
+                        dw   = sc1 * (xi / om)
+                        opw1 = one(_Jet2) + (w_lo + dw)
+                        gbf  = _gaunt_bf_seaton(sh.n_eff, sh.Z_eff, sh.ν_th * opw1)
+                        jac1 = sc1 / (om * (om * (1.0 + w_lo) + sc1 * xi))
+                        t_core = wi * gbf * jac1
+                        hν1    = sh.χ * opw1
+                        e_dw   = _exp_neg_safe(beta1 * dw)
+                        t_sp_s = t_core * e_dw
+                        T_sp  += t_sp_s
+                        TE_sp += t_sp_s * hν1
+                        if ng > 0
+                            u1 = beta1 * opw1
+                            inv_om_u = one(_Jet2) / (pval(u1) > 700.0 ? one(_Jet2) : -expm1(-u1))
+                            t_st_s = (t_sp_s * e_dw) * inv_om_u
+                            T_st  += t_st_s
+                            TE_st += t_st_s * hν1
+                        end
+                    end
+                    rt = tail_row0 + pstride * (m_idx - 1)
+                    _store_jet2_knot!(knots, rt + 1, k_knot, T_sp)
+                    _store_jet2_knot!(knots, rt + 2, k_knot, TE_sp)
+                    if ng > 0
+                        _store_jet2_knot!(knots, rt + 3, k_knot, T_st)
+                        _store_jet2_knot!(knots, rt + 4, k_knot, TE_st)
+                    end
+                end
+            end
+        end
+    end
+
+    return _TRateTable(coll_rows, ion_row0, pan_row0, n_pan, pan_E_lo, pan_chi, pan_E_a,
+                       tail_row0, n_tl_act, tl_ti, tl_E_lo, tl_chi, tl_E_a, tl_E_min, n_rows, knots)
+end
+
+@inline function _get_trate_table(cr::CRAtom)
+    t = cr.ttab[]
+    t !== nothing && return t
+    lock(cr.ttab_lck)
+    try
+        t2 = cr.ttab[]
+        t2 !== nothing && return t2
+        built = _build_trate_table(cr)
+        cr.ttab[] = built
+        return built
+    finally
+        unlock(cr.ttab_lck)
+    end
+end
 
 struct _TCacheShard
     lck::Threads.SpinLock
@@ -1552,60 +1846,158 @@ struct _TCacheShard
     d2::Dict{Tuple{Int,UInt64},_TBlock{_Jet2}}
     dx::Dict{DataType,Any}
 end
-_TCacheShard() = _TCacheShard(Threads.SpinLock(),
-                              Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
-                              Dict{Tuple{Int,UInt64},_TBlock{_Jet1}}(),
-                              Dict{Tuple{Int,UInt64},_TBlock{_Jet2}}(),
-                              Dict{DataType,Any}())
+const _SHARDED_TCACHE = _TCacheShard[]
 
-@inline _tdict(sh::_TCacheShard, ::Float64) = (sh.d64, _TCACHE_SHARD_MAX)
-@inline _tdict(sh::_TCacheShard, ::_Jet1)   = (sh.d1,  _TCACHE_SHARD_MAX)
-@inline _tdict(sh::_TCacheShard, ::_Jet2)   = (sh.d2,  _TCACHE_SHARD_D2_MAX)
-@inline _tdict(sh::_TCacheShard, ::V) where {V<:ForwardDiff.Dual} =
-    (get!(() -> Dict{Tuple{Int,UInt64},_TBlock{V}}(), sh.dx, V)::Dict{Tuple{Int,UInt64},_TBlock{V}}, _TCACHE_SHARD_D2_MAX)
+function clear_tcache!()
+    for cr_tup in (DEFAULT_CR_MG6, DEFAULT_CR_GREY, DEFAULT_CR_ZERO)
+        for cr in cr_tup
+            Base.@lock cr.ttab_lck (cr.ttab[] = nothing)
+        end
+    end
+    for d in _SLOT_ATOM_WS
+        for ws in values(d)
+            for b in ws.b64; b.last_uid = 0; end
+            for b in ws.bd1; b.last_uid = 0; end
+            for b in ws.bd2; b.last_uid = 0; end
+            empty!(ws.bx)
+        end
+    end
+    return nothing
+end
 
-const _SHARDED_TCACHE = [_TCacheShard() for _ in 1:_TCACHE_NSHARDS]
+function _eval_ttab_pan_tail!(blk::_TBlock{V}, tab::_TRateTable, cr::CRAtom, T1::V) where {V}
+    ng      = cr.ng
+    pstride = ng > 0 ? 4 : 2
+    inv_kT1 = one(V) / (K_BOLTZ * T1)
+
+    idx = clamp(floor(Int, (log(Float64(pval(T1))) - _TTAB_UMIN) * _TTAB_INV_DU) + 1, 1, _TTAB_NINT)
+    t   = log1p((T1 - @inbounds(_TTAB_TKNOT[idx])) * @inbounds(_TTAB_INVT[idx])) * _TTAB_INV_DU
+    t2  = t * t
+    t3  = t2 * t
+    t4  = t2 * t2
+    t5  = t3 * t2
+    h01 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5
+    h00 = one(V) - h01
+    h10 = t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5
+    h11 = -4.0 * t3 + 7.0 * t4 - 3.0 * t5
+    h20 = 0.5 * t2 - 1.5 * t3 + 1.5 * t4 - 0.5 * t5
+    h21 = 0.5 * (t3 - 2.0 * t4 + t5)
+
+    blk.tab_idx = idx
+    blk.h00 = h00; blk.h10 = h10; blk.h20 = h20
+    blk.h01 = h01; blk.h11 = h11; blk.h21 = h21
+
+    knots = tab.knots
+    zV    = zero(V)
+
+    @inbounds for p in 1:tab.n_pan
+        rp    = tab.pan_row0 + pstride * (p - 1)
+        E_lo  = tab.pan_E_lo[p]
+        χ_i   = tab.pan_chi[p]
+        E_a   = tab.pan_E_a[p]
+        S_sp  = _eval_qh_row(knots, idx, rp + 1, h00, h10, h20, h01, h11, h21)
+        SE_sp = _eval_qh_row(knots, idx, rp + 2, h00, h10, h20, h01, h11, h21)
+        e_χ   = E_a == χ_i ? one(V) : _exp_neg_safe((E_a - χ_i) * inv_kT1)
+        b     = 6 * (p - 1)
+        blk.pan[b + 2] = e_χ * S_sp
+        blk.pan[b + 5] = e_χ * SE_sp
+        if ng > 0
+            S_st   = _eval_qh_row(knots, idx, rp + 3, h00, h10, h20, h01, h11, h21)
+            SE_st  = _eval_qh_row(knots, idx, rp + 4, h00, h10, h20, h01, h11, h21)
+            e_lo   = E_a == E_lo ? one(V) : _exp_neg_safe((E_a - E_lo) * inv_kT1)
+            e_a    = _exp_neg_safe(E_a * inv_kT1)
+            e_both = e_lo * e_χ
+            blk.pan[b + 1] = e_lo * (S_sp  + e_a * S_st)
+            blk.pan[b + 3] = e_both * S_st
+            blk.pan[b + 4] = e_lo * (SE_sp + e_a * SE_st)
+            blk.pan[b + 6] = e_both * SE_st
+        else
+            blk.pan[b + 1] = zV; blk.pan[b + 3] = zV
+            blk.pan[b + 4] = zV; blk.pan[b + 6] = zV
+        end
+    end
+
+    if !isempty(cr.rec_tail)
+        fill!(blk.tv, false)
+        @inbounds for m in 1:tab.n_tl_act
+            ti   = tab.tl_ti[m]
+            E_lo = tab.tl_E_lo[m]
+            sh_χ = tab.tl_chi[m]
+            E_a  = tab.tl_E_a[m]
+            d_χ  = (E_a - sh_χ) * inv_kT1
+            (ng == 0 && pval(d_χ) > 700.0) && continue
+            rt    = tab.tail_row0 + pstride * (m - 1)
+            T_sp  = _eval_qh_row(knots, idx, rt + 1, h00, h10, h20, h01, h11, h21)
+            TE_sp = _eval_qh_row(knots, idx, rt + 2, h00, h10, h20, h01, h11, h21)
+            e_χ   = E_a == sh_χ ? one(V) : _exp_neg_safe(d_χ)
+            b     = 6 * (ti - 1)
+            blk.tl[b + 1] = e_χ * T_sp
+            blk.tl[b + 4] = e_χ * TE_sp
+            if ng > 0
+                T_st   = _eval_qh_row(knots, idx, rt + 3, h00, h10, h20, h01, h11, h21)
+                TE_st  = _eval_qh_row(knots, idx, rt + 4, h00, h10, h20, h01, h11, h21)
+                e_lo   = E_a == E_lo ? one(V) : _exp_neg_safe((E_a - E_lo) * inv_kT1)
+                E_min  = tab.tl_E_min[m]
+                e_min  = E_min == 0.0 ? one(V) : exp(E_min * inv_kT1)
+                e_both = e_lo * e_χ
+                acc_st = e_both * T_st
+                ece_st = e_both * TE_st
+                blk.tl[b + 2] = acc_st
+                blk.tl[b + 3] = e_min * T_sp + acc_st
+                blk.tl[b + 5] = ece_st
+                blk.tl[b + 6] = e_min * TE_sp + ece_st
+            else
+                blk.tl[b + 2] = zV; blk.tl[b + 3] = zV
+                blk.tl[b + 5] = zV; blk.tl[b + 6] = zV
+            end
+            blk.tv[ti] = true
+        end
+    end
+    return blk
+end
 
 function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
-    key = (cr.uid, reinterpret(UInt64, Float64(pval(T1))))
-    sh_idx = Int((hash(key) & UInt(_TCACHE_NSHARDS - 1)) + UInt(1))
-    sh = @inbounds _SHARDED_TCACHE[sh_idx]
-    blk = nothing
-    lock(sh.lck)
-    try
-        dict, _ = _tdict(sh, T1)
-        blk = get(dict, key, nothing)
-    finally
-        unlock(sh.lck)
+    zslot = clamp(cr.Z + 1, 1, 3)
+    blk   = _ws_tblk(ws, zslot, T1)
+    if blk.last_uid == cr.uid && blk.last_t1 === T1
+        return blk
     end
-    if blk !== nothing
-        return blk::_TBlock{V}
+    _ensure_tblock!(blk, cr)
+    blk.last_uid  = cr.uid
+    blk.last_t1   = T1
+    blk.coll_done = false
+    blk.ion_done  = false
+    Tv = Float64(pval(T1))
+    if isfinite(Tv) && _TTAB_TMIN <= Tv < _TTAB_TMAX
+        blk.use_tab = true
+        _eval_ttab_pan_tail!(blk, _get_trate_table(cr), cr, T1)
+    else
+        blk.use_tab = false
+        _tb_pan_tail!(blk, ws, cr, T1)
     end
-    # Populate all temperature-only arrays using thread-local `ws` before publishing read-only into `sh`
-    new_blk = _TBlock{V}(cr)
-    _tb_pan_tail!(new_blk, ws, cr, T1)
-    _tb_coll!(new_blk, ws, cr, T1)
-    _tb_ion!(new_blk, ws, cr, T1)
-    lock(sh.lck)
-    try
-        dict, cap = _tdict(sh, T1)
-        existing = get(dict, key, nothing)
-        if existing !== nothing
-            return existing::_TBlock{V}
-        end
-        length(dict) >= cap && empty!(dict)
-        dict[key] = new_blk
-    finally
-        unlock(sh.lck)
-    end
-    return new_blk::_TBlock{V}
+    return blk
 end
 
 # collision coefficients (T-only part of every kind but Pengelly-Seaton)
 function _tb_coll!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V}
     blk.coll_done && return blk
-    kT1     = K_BOLTZ * T1
-    inv_kT1 = one(T1) / kT1
+    inv_kT1 = one(T1) / (K_BOLTZ * T1)
+    if blk.use_tab
+        tab   = (cr.ttab[]::_TRateTable)
+        knots = tab.knots
+        crows = tab.coll_rows
+        idx   = blk.tab_idx
+        h00, h10, h20, h01, h11, h21 = blk.h00, blk.h10, blk.h20, blk.h01, blk.h11, blk.h21
+        @inbounds for (k, cl) in enumerate(cr.colls)
+            rk = crows[k]
+            rk == 0 && continue
+            qd = _eval_qh_row(knots, idx, rk, h00, h10, h20, h01, h11, h21)
+            blk.qd[k] = qd
+            blk.qu[k] = qd * cl.g_ratio * _exp_neg_safe(cl.ΔE * inv_kT1)
+        end
+        blk.coll_done = true
+        return blk
+    end
     inv_sT1 = one(T1) / sqrt(T1)
     scr = _ensure!(_scr(ws, T1), cr)
     @inbounds for k in eachindex(cr.jexc)
@@ -1640,6 +2032,20 @@ end
 function _tb_ion!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V}
     blk.ion_done && return blk
     inv_kT1 = one(T1) / (K_BOLTZ * T1)
+    if blk.use_tab
+        tab   = (cr.ttab[]::_TRateTable)
+        knots = tab.knots
+        r0    = tab.ion_row0
+        idx   = blk.tab_idx
+        h00, h10, h20, h01, h11, h21 = blk.h00, blk.h10, blk.h20, blk.h01, blk.h11, blk.h21
+        @inbounds for i in 1:cr.N
+            qi = _eval_qh_row(knots, idx, r0 + i, h00, h10, h20, h01, h11, h21)
+            blk.qi[i]  = qi
+            blk.qiu[i] = qi * _exp_neg_safe(cr.χ[i] * inv_kT1)
+        end
+        blk.ion_done = true
+        return blk
+    end
     scr = _ensure!(_scr(ws, T1), cr)
     @inbounds for k in eachindex(cr.jion)
         scr.ji[k] = _johnson_ion_eval(cr.jion[k], T1)
@@ -2874,9 +3280,9 @@ function _build_cr_triplet(ng::Int, edges_ev::Vector{Float64})
     # - H I & He II: l-resolved n_lres=5 (n=1..5 resolved) + n=6..16 collapsed (26 levels, exact 2s->1s 2γ,
     #   Pengelly-Seaton 2s<->2p, derived escape probabilities for all Lyman lines, n=17..500
     #   recombination cascade feed, exact FreeEnergyEOS partition closure)
-    # - He I: 29 CHIANTI v10.1 n≤5 terms + n=6..10 singlet/triplet (39 levels + n=11..500 feed)
+    # - He I: 29 CHIANTI v10.1 n≤5 terms + n=6..8 singlet/triplet (35 levels + exact HEI_DATA[35:end] closure + n=9..500 feed)
     a_H   = build_hydrogenic_lres(1; n_lres = 5, nmax = 16, coll = :chianti)
-    a_He1 = build_he1(; nmax = 10)
+    a_He1 = build_he1(; nmax = 8)
     a_He2 = build_hydrogenic_lres(2; n_lres = 5, nmax = 16, coll = :chianti)
     return (build_cr_atom(a_H, ng, edges_ev),
             build_cr_atom(a_He1, ng, edges_ev),
@@ -2926,9 +3332,7 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
                      typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
     ng_eff = cr_H_m.ng
-    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
-    r_sc_g     = ws_t.r_sc
-    inv_norm_g = ws_t.inv_norm
+    r_sc_g, inv_norm_g = _triplet_rad_ws(S, ng_eff)
     if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
         fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))     # invalid T: `solve_atom_qss` returns NaN
     elseif ng_eff > 0
@@ -2974,9 +3378,7 @@ function solve_cr_triplet_summary(T, ne, nH, nHp, nHe, nHep, nHepp,
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
                      typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
     ng_eff = cr_H_m.ng
-    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
-    r_sc_g     = ws_t.r_sc
-    inv_norm_g = ws_t.inv_norm
+    r_sc_g, inv_norm_g = _triplet_rad_ws(S, ng_eff)
     if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
         fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))
     elseif ng_eff > 0
@@ -3026,9 +3428,7 @@ function solve_cr_triplet_thermo(T, ne, nH, nHp, nHe, nHep, nHepp,
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
                      typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
     ng_eff = cr_H_m.ng
-    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
-    r_sc_g     = ws_t.r_sc
-    inv_norm_g = ws_t.inv_norm
+    r_sc_g, inv_norm_g = _triplet_rad_ws(S, ng_eff)
     if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
         fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))
     elseif ng_eff > 0

@@ -164,17 +164,19 @@ export NKWorkspace, newton_solve!, nkcheck, advance_step!, run!
         foreach(empty!, Residuals._SLOT_KEY_BUF)
         foreach(empty!, Residuals._SLOT_EX_BUF)
         foreach(empty!, Residuals._SLOT_INS_BUF)
+        foreach(empty!, Residuals._SLOT_WROSS_BUF)
         foreach(empty!, LinearResponse._SLOT_LR_WS)
         foreach(empty!, LinearResponse._SLOT_LR_CC_WS)
         foreach(empty!, LinearResponse._SLOT_LR_VBUF)
+        ModelAtom.clear_tcache!()
         foreach(empty!, ModelAtom._SLOT_ATOM_WS)
+        foreach(empty!, ModelAtom._SLOT_TRIP_RAD_WS)
         foreach(empty!, ModelAtom._SLOT_CR_SUM_RING)
         foreach(empty!, MultigroupOpacity._SLOT_OPAC_SH_WS)
         foreach(empty!, FreeEnergyEOS._SLOT_METAL_LIST_RING)
+        foreach(empty!, FreeEnergyEOS._SLOT_METAL_LIN5)
+        FreeEnergyEOS._DEFAULT_METAL_SPLINE[] = nothing
         foreach(empty!, BezierVEF._SLOT_BEZIER_WS)
-        for sh in ModelAtom._SHARDED_TCACHE
-            empty!(sh.d64); empty!(sh.d1); empty!(sh.d2); empty!(sh.dx)
-        end
         for i in 1:Constants.TITAN_MAX_SLOTS
             FreeEnergyEOS._SLOT_METAL_MEMO[i] = FreeEnergyEOS._MetalFixedMemo()
             FreeEnergyEOS._SLOT_EOS_BASE_MEMO[i] = FreeEnergyEOS._EosBaseMemo()

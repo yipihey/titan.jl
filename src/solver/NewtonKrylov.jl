@@ -26,9 +26,12 @@ using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
 
 struct _NKJvTag end
 struct _NKBandTag end
+struct _NKBandFastTag end
 const _BAND_CHUNK = 43
-const _NKJvDual   = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
-const _NKBandDual = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
+const _BAND_FAST_CHUNK = 25
+const _NKJvDual       = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
+const _NKBandDual     = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
+const _NKBandFastDual = Dual{ForwardDiff.Tag{_NKBandFastTag,Float64},Float64,_BAND_FAST_CHUNK}
 
 """Preallocated workspace for colored ForwardDiff Jacobian assembly and GMRES."""
 mutable struct NKWorkspace
@@ -62,6 +65,15 @@ mutable struct NKWorkspace
     δd_band::Vector{_NKBandDual}
     Rd_band::Vector{_NKBandDual}
     Fd_band::Vector{_NKBandDual}
+    δd_band25::Vector{_NKBandFastDual}
+    Rd_band25::Vector{_NKBandFastDual}
+    Fd_band25::Vector{_NKBandFastDual}
+    # Shamanskii preconditioner scale-ratio buffers & assembly diagnostics
+    s_band::Vector{Float64}
+    s_cur::Vector{Float64}
+    p_scale::Vector{Float64}
+    n_band_assem::Int
+    n_band_reuse::Int
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -81,6 +93,8 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
         Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
         Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, nb),
+        Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, nb),
+        ones(n), ones(n), ones(n), 0, 0,
     )
 end
 
@@ -93,6 +107,7 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
                 dt::Float64, θ::Float64;
                 u_grid_prescribed = nothing,
                 eos_nuc_pre = nothing,
+                lresp_mode::Int = 2,
                 nk::Union{Nothing,NKWorkspace} = nothing)
     n = length(v)
     D = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
@@ -101,7 +116,7 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
         δd[i] = D(0.0, ForwardDiff.Partials((v[i],)))
     end
     Rd = (nk !== nothing && length(nk.Rd_jv) == n) ? (nk.Rd_jv::Vector{D}) : Vector{D}(undef, n)
-    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
+    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, lresp_mode)
     @inbounds for i in 1:n
         Jv[i] = partials(Rd[i], 1)
     end
@@ -110,37 +125,123 @@ end
 
 const _BAND_ZERO_P = ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(_ -> 0.0, Val(_BAND_CHUNK)))
 const _BAND_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_CHUNK))), Val(_BAND_CHUNK))
+const _BAND_FAST_ZERO_P = ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(_ -> 0.0, Val(_BAND_FAST_CHUNK)))
+const _BAND_FAST_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_FAST_CHUNK))), Val(_BAND_FAST_CHUNK))
 
 """
-Assemble the exact block-pentadiagonal preconditioner `E = (Em2, Em1, E00, Ep1, Ep2)`
-at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 43` (one chunk for the 43-equation production layout)
-(precompiles once for ALL `neqn` — grey, 6-group, coupled chemistry, TDC!).
+Assemble the block-pentadiagonal preconditioner `E = (Em2, Em1, E00, Ep1, Ep2)`
+at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 43`
+(or `_BAND_FAST_CHUNK = 25` when `precond_only = true` and coupled nuclear isotopes are passive below nuclear burning).
 """
 function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::NewtonScales,
                         cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                         dt::Float64, θ::Float64;
                         u_grid_prescribed = nothing,
-                        eos_nuc_pre = nothing)
+                        eos_nuc_pre = nothing,
+                        precond_only::Bool = false)
     neqn, nb, n = nk.neqn, nk.nb, nk.n
     for m in 1:5
         fill!(nk.E[m], 0.0)
     end
     pre_loc = eos_nuc_pre === nothing ? precomp_nuc_eos(st, old, cfg, θ) : eos_nuc_pre
+    lresp_mode = (precond_only && cfg.solver.precond_first_order_lresp) ? 1 : 0
+
+    ltdc = cfg.convection.enabled && L.iw > 0
+    fill!(nk.Fjmax, 0.0)
+    recorded_R0 = false
+
+    use_fast25 = precond_only &&
+                 cfg.solver.precond_schur_nuc &&
+                 cfg.microphysics.kinetics == :primordial_coupled &&
+                 L.ny > 0 &&
+                 (neqn - L.ny) <= (_BAND_FAST_CHUNK - 1) &&
+                 max(maximum(st.T), maximum(old.T)) < 9.5e4
+
+    if use_fast25
+        mc = neqn - L.ny
+        core_eqs = Vector{Int}(undef, mc)
+        ic = 0
+        @inbounds for eq in 1:neqn
+            if !(L.iy0 < eq <= L.iy0 + L.ny)
+                ic += 1
+                core_eqs[ic] = eq
+            end
+        end
+        D25 = _NKBandFastDual
+        δd25 = nk.δd_band25
+        Rd25 = nk.Rd_band25
+        Fd25 = nk.Fd_band25
+        zero_p25 = _BAND_FAST_ZERO_P
+        unit_p25 = _BAND_FAST_UNIT_P
+        p_lane = _BAND_FAST_CHUNK
+
+        for color in 1:5
+            @inbounds for i in 1:n
+                δd25[i] = D25(0.0, zero_p25)
+            end
+            @inbounds for cb in color:5:nb
+                off = (cb - 1) * neqn
+                for jc in 1:mc
+                    δd25[off + core_eqs[jc]] = D25(0.0, unit_p25[jc])
+                end
+                for iy in 1:L.ny
+                    δd25[off + L.iy0 + iy] = D25(0.0, unit_p25[p_lane])
+                end
+            end
+            residual!(Rd25, δd25, st, old, sc, cfg, bc, L, dt, θ;
+                      u_grid_prescribed, freeze_nonlocal = true, lresp_mode,
+                      eos_nuc_pre = pre_loc, tdc_F_out = Fd25)
+            if ltdc
+                @inbounds for cb in color:5:nb, o in -2:2
+                    kb = cb - o
+                    (1 <= kb <= nb) || continue
+                    p = partials(Fd25[kb])
+                    mx = nk.Fjmax[kb]
+                    for jc in 1:mc
+                        a = abs(p[jc]); a > mx && (mx = a)
+                    end
+                    a_p = abs(p[p_lane]); a_p > mx && (mx = a_p)
+                    nk.Fjmax[kb] = mx
+                end
+            end
+            if !recorded_R0
+                @inbounds for i in 1:n
+                    nk.R0[i] = value(Rd25[i])
+                end
+                recorded_R0 = true
+            end
+            @inbounds for cb in color:5:nb
+                for o in -2:2
+                    kb = cb - o
+                    (1 <= kb <= nb) || continue
+                    M = nk.E[o + 3]
+                    roff = (kb - 1) * neqn
+                    for i in 1:neqn
+                        p = partials(Rd25[roff + i])
+                        for jc in 1:mc
+                            M[i, core_eqs[jc], kb] = p[jc]
+                        end
+                    end
+                    for iy in (L.iy0 + 1):(L.iy0 + L.ny)
+                        M[iy, iy, kb] = partials(Rd25[roff + iy])[p_lane]
+                    end
+                end
+            end
+        end
+        return nk.R0
+    end
 
     C = _BAND_CHUNK
     D = _NKBandDual
     δd = nk.δd_band
     Rd = nk.Rd_band
+    Fd = nk.Fd_band
     zero_p = _BAND_ZERO_P
     unit_p = _BAND_UNIT_P
 
     # The FB row phi(w, F) of node j: its own partials are those of the CURRENT generalized-Jacobian element (on the
     # active branch w = 0 < F that is (1, 0): the F-dependence is invisible).  The partials of the TDC operator F_j
     # itself are recorded too, for the branch-independent row scale of the line-search merit (newton_solve!).
-    ltdc = cfg.convection.enabled && L.iw > 0
-    Fd = nk.Fd_band
-    fill!(nk.Fjmax, 0.0)
-    recorded_R0 = false
     for j0 in 1:C:neqn
         nch = min(C, neqn - j0 + 1)
         for color in 1:5
@@ -154,7 +255,8 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                 end
             end
             residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ;
-                      u_grid_prescribed, freeze_nonlocal = true, eos_nuc_pre = pre_loc, tdc_F_out = Fd)
+                      u_grid_prescribed, freeze_nonlocal = true, lresp_mode,
+                      eos_nuc_pre = pre_loc, tdc_F_out = Fd)
             if ltdc
                 @inbounds for cb in color:5:nb, o in -2:2
                     kb = cb - o
@@ -210,11 +312,13 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                       dt::Float64, θ::Float64, ω::Vector{Float64};
                       row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                      precond_scale::Union{Nothing,Vector{Float64}} = nothing,
+                      rtol_override::Float64 = -1.0,
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing)
     n = nk.n
     maxit = min(cfg.solver.gmres_max_iter, size(nk.H, 2))
-    rtol  = cfg.solver.gmres_tol
+    rtol  = rtol_override > 0.0 ? rtol_override : cfg.solver.gmres_tol
 
     V, Z, H, cs, sn, g, w, y = nk.V, nk.Z, nk.H, nk.cs, nk.sn, nk.g, nk.w, nk.y
     ωe = nk.ωe
@@ -251,8 +355,13 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     relres = 1.0
     for k in 1:maxit
         k_used = k
-        # Right precondition: z_k = J_b^{-1} v_k
+        # Right precondition: z_k = D_s J_b^{-1} v_k (with D_s = s_band ./ s_cur when reusing a prior band)
         solve!(view(Z, :, k), nk.penta, view(V, :, k))
+        if precond_scale !== nothing
+            @inbounds @simd for i in 1:n
+                Z[i, k] *= precond_scale[i]
+            end
+        end
         if !all(isfinite, view(Z, :, k))
             fill!(δ, 0.0)
             return (ok = false, iters = k, relres = Inf)
@@ -440,6 +549,62 @@ band, non-local couplings frozen), `t_c = -(W D⁻¹ R)·(W D⁻¹ J g) / ‖W D
 pass); taken only if that exact slope is negative; Armijo `Ψ(x ⊕ α d_c) ≤ Ψ(x) + 10⁻⁴ α t_c (W D⁻¹ R)·(W D⁻¹ J g)`,
 12 trials.  (3) If both fail the solve fails, as before.
 """
+function _pack_scale_vec!(out::Vector{Float64}, sc::NewtonScales, L::EqLayout, nb::Int)
+    fill!(out, 1.0)
+    @inbounds for j in 1:nb
+        off = (j - 1) * L.neqn
+        out[off + L.ir] = sc.s_r[j]
+        out[off + L.im] = sc.s_m[j]
+        out[off + L.iu] = sc.s_u[j]
+        for g in 1:L.ng
+            out[off + L.iF0 + 2 * g] = sc.s_F[g, j]
+        end
+        if L.iw > 0
+            out[off + L.iw] = sc.s_w[j]
+        end
+    end
+    return out
+end
+
+function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero::Vector{Float64},
+                       sc_it::NewtonScales, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
+                       L::EqLayout, dt::Float64, θ::Float64, α::Float64, underflow_guard::Float64,
+                       u_grid_prescribed, tpre_it, row_mer::Vector{Float64}, w_row::Vector{Float64})
+    copyto!(st_try, st)
+    apply_update!(st_try, nk.δ, sc_it, L; α = α, underflow_guard = underflow_guard)
+    @inbounds for k in 1:st.nz
+        (st_try.r[k + 1] > st_try.r[k] && isfinite(st_try.rho[k]) && isfinite(st_try.T[k])) || return Inf
+        for g in 1:L.ng
+            (st_try.E[g, k] > 0.0 && isfinite(st_try.E[g, k])) || return Inf
+        end
+        for s in 1:L.ns
+            (st_try.x_chem[s, k] > 0.0 && isfinite(st_try.x_chem[s, k])) || return Inf
+        end
+        for i in 1:L.ny
+            (st_try.Y_nuc[i, k] > 0.0 && isfinite(st_try.Y_nuc[i, k])) || return Inf
+        end
+    end
+    try
+        residual!(nk.R_try, δ_zero, st_try, old, sc_it, cfg, bc, L, dt, θ;
+                  u_grid_prescribed, eos_nuc_pre = tpre_it)
+    catch e
+        e isa EOSConvergenceError && return Inf
+        rethrow()
+    end
+    all(isfinite, nk.R_try) || return Inf
+    m = 0.0
+    n = nk.n
+    @inbounds for i in 1:n
+        s = row_mer[i]
+        r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
+        m += r_sc * r_sc
+    end
+    return sqrt(m)
+end
+
+@inline _w_reg(wj::Float64, swj::Float64)::UInt8 =
+    wj <= 0.0 ? UInt8(0) : (wj < swj ? UInt8(1) : UInt8(2))
+
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
@@ -455,170 +620,208 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     dmax    = Inf
     trueres = Inf
     ncauchy = 0
+    nk.n_band_assem = 0
+    nk.n_band_reuse = 0
     warm_pre::Any = nothing
     trial_pre_cur::Union{Nothing,LRespCache} = let p0 = precomp_nuc_eos(st, old, cfg, θ)
         p0 isa LRespCache ? p0 : nothing
     end
     use_lcache = trial_pre_cur !== nothing
+
+    have_band        = false
+    reuse_cnt        = 0
+    force_reassemble = true
+    prev_alpha       = 0.0
+    prev_dmax        = Inf
+    prev_merit_ratio = 1.0
+    prev_gmres_iters = 999
+    row_jmax         = zeros(Float64, n)
+    row_mer          = zeros(Float64, n)
+    w_reg_prev       = (L.iw > 0 && cfg.convection.enabled) ? zeros(UInt8, st.nz) : UInt8[]
+    has_heavy_eos    = (cfg.microphysics.eos != :ideal) || (L.ns > 0) || (L.ny > 0)
+
     for it in 1:maxit
         sc_it = compute_scales(st, cfg)
         eos_nuc_pre = (use_lcache && warm_pre !== nothing) ? warm_pre : precomp_nuc_eos(st, old, cfg, θ)
         tpre_it = trial_pre_cur
-        assemble_band!(nk, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre)
-        if !all(isfinite, nk.R0)
-            return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
-        end
+        w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1
 
-        ok_lu = factorize!(nk.penta, nk.E)
-        if !ok_lu
-            return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
-        end
-
-        # Row Jacobian max-norm max_c |J_b[r, c]| (measures |R_r| directly in unknown correction units!)
-        row_jmax = zeros(Float64, n)
-        @inbounds for kb in 1:nk.nb
-            r0 = (kb - 1) * nk.neqn
-            for o in -2:2
-                cb = kb + o
-                (1 <= cb <= nk.nb) || continue
-                M = nk.E[o + 3]
-                for i in 1:nk.neqn
-                    mx = row_jmax[r0 + i]
-                    for j in 1:nk.neqn
-                        a = abs(M[i, j, kb])
-                        a > mx && (mx = a)
-                    end
-                    row_jmax[r0 + i] = mx
-                end
-            end
-        end
-
-        row_mer = copy(row_jmax)
-        if L.iw > 0 && cfg.convection.enabled
+        fb_switched = false
+        if have_band && L.iw > 0 && cfg.convection.enabled
             @inbounds for j in 2:st.nz
-                idx = (j - 1) * L.neqn + L.iw
-                row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
-            end
-        end
-
-        w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1 (exact Newton steps ALWAYS satisfy Armijo descent!)
-        trueres = 0.0
-        @inbounds for idx in 1:n
-            s = row_mer[idx]
-            v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
-            v > trueres && (trueres = v)
-        end
-
-        # Merit-norm row factors ω_i = w_row_i / row_mer_i (row_mer_i = 1 where 0): the norm ‖ω ∘ R‖₂ of the line search
-        # (merit0 / trial_merit / Cauchy step) and the norm in which GMRES builds its basis and tests gmres_tol.
-        ω_mer = nk.ωm
-        @inbounds for i in 1:n
-            s = row_mer[i]
-            ω_mer[i] = w_row[i] / (s > 0.0 ? s : 1.0)
-        end
-
-        # Linear solve for Newton step δ
-        if cfg.solver.use_krylov
-            gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
-                                row_mer, u_grid_prescribed, eos_nuc_pre)
-            if !gres.ok
-                return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
-            end
-        else
-            @inbounds for i in 1:n
-                nk.w[i] = -nk.R0[i]
-            end
-            solve!(nk.δ, nk.penta, nk.w)
-            if !all(isfinite, nk.δ)
-                return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
-            end
-        end
-
-        # Measure convergence step dmax (physical relative update for E_g, trace-weighted for x_s / Y_i / F_g)
-        # and log-step cap dmax_exp (only for exponential updates ρ, T so linear posmap E_g jumps aren't throttled!)
-        dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
-        if !isfinite(dmax) || !isfinite(dmax_exp)
-            return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
-        end
-
-        # Backtracking line search ensuring finite residual, positive geometry (r_{k+1} > r_k),
-        # and decrease in row-normalized residual norm using FIXED per-iteration trace weights w_row
-        # (frozen across merit0 and merit1 so exact Newton steps ALWAYS satisfy Armijo descent!)
-        # Merit row scales: row_jmax, except on the FB rows, whose scale is that of the ROW, not of the current
-        # generalized-Jacobian element: max(|∂phi/∂δ|, |∂F/∂δ|) over the band (every element of the Clarke set of phi is
-        # (1-a) ∇w + (1-b) ∇F with a^2 + b^2 <= 1).  On the active branch (w = 0 < F) the element is (1, 0) and row_jmax
-        # alone is s_w, which measures a step that drives F negative (phi = 2F) in units of w_floor c_s instead of in
-        # correction units.  The scales are frozen for the iteration, so the merit is a fixed weighted
-        # norm (C^1 squared) and an exact Newton step has slope -merit0.
-        merit0 = 0.0
-        @inbounds for i in 1:n
-            s = row_mer[i]
-            r_sc = w_row[i] * (s > 0.0 ? nk.R0[i] / s : nk.R0[i])
-            merit0 += r_sc * r_sc
-        end
-        merit0 = sqrt(merit0)
-        # Trial point st ⊕ α δ: admissible (positive cell widths, finite ρ, T, positive finite E_g, x_chem, Y_nuc) and
-        # finite residual -> its merit (same frozen scales as merit0), else Inf.
-        function trial_merit(α)
-            copyto!(st_try, st)
-            apply_update!(st_try, nk.δ, sc_it, L; α = α, underflow_guard = underflow_guard)
-            @inbounds for k in 1:st.nz
-                (st_try.r[k + 1] > st_try.r[k] && isfinite(st_try.rho[k]) && isfinite(st_try.T[k])) || return Inf
-                for g in 1:L.ng
-                    (st_try.E[g, k] > 0.0 && isfinite(st_try.E[g, k])) || return Inf
-                end
-                for s in 1:L.ns
-                    (st_try.x_chem[s, k] > 0.0 && isfinite(st_try.x_chem[s, k])) || return Inf
-                end
-                for i in 1:L.ny
-                    (st_try.Y_nuc[i, k] > 0.0 && isfinite(st_try.Y_nuc[i, k])) || return Inf
+                if _w_reg(st.w[j], sc_it.s_w[j]) != w_reg_prev[j]
+                    fb_switched = true
+                    break
                 end
             end
-            # `sc_it` multiplies only `δ`, which is identically `δ_zero = 0` here; passing `tpre_it` warms
-            # the exact Float64 response/EOS memo for `it + 1` if this trial step is accepted.
-            # Catch typed trial-rejection errors (EOS/VEF/conduction table domain) so backtracking halves α cleanly.
-            try
-                residual!(nk.R_try, δ_zero, st_try, old, sc_it, cfg, bc, L, dt, θ;
-                          u_grid_prescribed, eos_nuc_pre = tpre_it)
-            catch e
-                e isa EOSConvergenceError && return Inf
-                rethrow()
+        end
+
+        try_reuse = cfg.solver.use_krylov &&
+                    has_heavy_eos &&
+                    cfg.solver.precond_reuse_max > 0 &&
+                    have_band &&
+                    !force_reassemble &&
+                    !fb_switched &&
+                    reuse_cnt < cfg.solver.precond_reuse_max &&
+                    prev_alpha == 1.0 &&
+                    prev_dmax <= 0.08 &&
+                    prev_merit_ratio <= 0.25 &&
+                    prev_gmres_iters <= 4
+
+        accepted   = false
+        did_cauchy = false
+        dmax_acc   = Inf
+        α_acc      = 0.0
+        merit0     = 0.0
+        merit1_acc = Inf
+        gmres_it   = 1
+
+        for attempt in 1:2
+            used_reuse = (attempt == 1) && try_reuse
+            p_scale::Union{Nothing,Vector{Float64}} = nothing
+            if !used_reuse
+                assemble_band!(nk, st, old, sc_it, cfg, bc, L, dt, θ;
+                               u_grid_prescribed, eos_nuc_pre, precond_only = cfg.solver.use_krylov)
+                nk.n_band_assem += 1
+                if !all(isfinite, nk.R0)
+                    return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                end
+
+                ok_lu = factorize!(nk.penta, nk.E)
+                if !ok_lu
+                    return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                end
+
+                # Row Jacobian max-norm max_c |J_b[r, c]| (measures |R_r| directly in unknown correction units!)
+                fill!(row_jmax, 0.0)
+                @inbounds for kb in 1:nk.nb
+                    r0 = (kb - 1) * nk.neqn
+                    for o in -2:2
+                        cb = kb + o
+                        (1 <= cb <= nk.nb) || continue
+                        M = nk.E[o + 3]
+                        for i in 1:nk.neqn
+                            mx = row_jmax[r0 + i]
+                            for j in 1:nk.neqn
+                                a = abs(M[i, j, kb])
+                                a > mx && (mx = a)
+                            end
+                            row_jmax[r0 + i] = mx
+                        end
+                    end
+                end
+
+                copyto!(row_mer, row_jmax)
+                if L.iw > 0 && cfg.convection.enabled
+                    @inbounds for j in 2:st.nz
+                        idx = (j - 1) * L.neqn + L.iw
+                        row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
+                        w_reg_prev[j] = _w_reg(st.w[j], sc_it.s_w[j])
+                    end
+                end
+                _pack_scale_vec!(nk.s_band, sc_it, L, nk.nb)
+                have_band = true
+                reuse_cnt = 0
+            else
+                # `nk.R_try` from the accepted step at the end of `it - 1` is already the exact R(st, δ = 0)
+                copyto!(nk.R0, nk.R_try)
+                _pack_scale_vec!(nk.s_cur, sc_it, L, nk.nb)
+                @inbounds @simd for i in 1:n
+                    nk.p_scale[i] = nk.s_band[i] / nk.s_cur[i]
+                end
+                p_scale = nk.p_scale
             end
-            all(isfinite, nk.R_try) || return Inf
-            m = 0.0
+
+            trueres = 0.0
+            @inbounds for idx in 1:n
+                s = row_mer[idx]
+                v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
+                v > trueres && (trueres = v)
+            end
+
+            ω_mer = nk.ωm
             @inbounds for i in 1:n
                 s = row_mer[i]
-                r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
-                m += r_sc * r_sc
+                ω_mer[i] = w_row[i] / (s > 0.0 ? s : 1.0)
             end
-            return sqrt(m)
-        end
-        # (1) Newton direction, Armijo backtracking (12 trials).
-        # Cap only exponential ρ/T jumps to <= 4.0 (factor e^4 ≈ 55) so linear posmap E_g/x_s/Y_i jumps take α = 1!
-        α = min(1.0, 4.0 / max(dmax_exp, 4.0))
-        accepted = false
-        dmax_acc = Inf
-        for _ in 1:12
-            merit1 = trial_merit(α)
-            if isfinite(merit1) && (merit1 <= (1.0 - 1e-4 * α) * merit0 || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
-                dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
-                copyto!(st, st_try)
-                accepted = true
+
+            # Linear solve for Newton step δ
+            if cfg.solver.use_krylov
+                rtol_gm = used_reuse ?
+                    clamp(min(cfg.solver.gmres_tol, 1.0e-6, 0.01 * tol / max(trueres, 1.0e-30)), 1.0e-10, cfg.solver.gmres_tol) :
+                    cfg.solver.gmres_tol
+                gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
+                                    row_mer, precond_scale = p_scale, rtol_override = rtol_gm,
+                                    u_grid_prescribed, eos_nuc_pre)
+                if !gres.ok
+                    used_reuse && continue
+                    return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+                end
+                if used_reuse && gres.relres > rtol_gm
+                    continue
+                end
+                gmres_it = gres.iters
+            else
+                @inbounds for i in 1:n
+                    nk.w[i] = -nk.R0[i]
+                end
+                solve!(nk.δ, nk.penta, nk.w)
+                if !all(isfinite, nk.δ)
+                    return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+                end
+                gmres_it = 1
+            end
+
+            dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
+            if !isfinite(dmax) || !isfinite(dmax_exp)
+                used_reuse && continue
+                return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+            end
+
+            merit0 = 0.0
+            @inbounds for i in 1:n
+                s = row_mer[i]
+                r_sc = w_row[i] * (s > 0.0 ? nk.R0[i] / s : nk.R0[i])
+                merit0 += r_sc * r_sc
+            end
+            merit0 = sqrt(merit0)
+
+            # (1) Newton direction, Armijo backtracking (12 trials).
+            α = min(1.0, 4.0 / max(dmax_exp, 4.0))
+            for _ in 1:12
+                merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
+                                       α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
+                if isfinite(merit1) && (merit1 <= (1.0 - 1e-4 * α) * merit0 || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
+                    dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
+                    copyto!(st, st_try)
+                    accepted = true
+                    α_acc = α
+                    merit1_acc = merit1
+                    if used_reuse
+                        reuse_cnt += 1
+                        nk.n_band_reuse += 1
+                    end
+                    break
+                end
+                α *= 0.5
+            end
+            if accepted
                 break
             end
-            α *= 0.5
-        end
-        # (2) Newton backtracking exhausted: steepest descent of Psi = merit^2 / 2 on its Gauss-Newton model (Cauchy
-        # step).  g = J_b^T W^2 D^-2 R from the assembled band (exact except the frozen non-local couplings); the slope
-        # and the Cauchy length use the EXACT J.(-g) (one ForwardDiff pass), so descent is verified, not assumed.
-        if !accepted
+            # If Armijo rejected a reused-band step, immediately retry iteration `it` with a fresh band!
+            if used_reuse
+                continue
+            end
+
+            # (2) Newton backtracking exhausted on a fresh band: Cauchy steepest-descent fallback
             Threads.atomic_add!(NCAUCHY_TOTAL, 1)
             ncauchy += 1
+            did_cauchy = true
             ωr = nk.ωr; fill!(ωr, 0.0)
             @inbounds for i in 1:n
-                ωr[i] = ω_mer[i] * nk.R0[i]               # dimensionless O(1) scaled residual r_sc (never overflows ω²)
+                ωr[i] = ω_mer[i] * nk.R0[i]
             end
-            gdir = nk.gdir; fill!(gdir, 0.0)              # -J_b^T Ω (Ω R0)
+            gdir = nk.gdir; fill!(gdir, 0.0)
             @inbounds for kb in 1:nk.nb, o in -2:2
                 cb = kb + o
                 (1 <= cb <= nk.nb) || continue
@@ -636,7 +839,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             Jg = nk.Jg; fill!(Jg, 0.0)
             jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
-            slope = 0.0                                   # dPsi/dt along gdir (exact)
+            slope = 0.0
             curv = 0.0
             @inbounds for i in 1:n
                 jg_sc = ω_mer[i] * Jg[i]
@@ -644,29 +847,40 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 curv  += jg_sc * jg_sc
             end
             if slope < 0.0 && curv > 0.0 && isfinite(slope) && isfinite(curv)
-                tc = -slope / curv                        # minimizer of the linear model along gdir
+                tc = -slope / curv
                 @. nk.δ = tc * gdir
                 dmax, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
                 α = 1.0
                 Psi0 = 0.5 * merit0^2
                 for _ in 1:12
-                    merit1 = trial_merit(α)
+                    merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
+                                           α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
                     if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope
                         dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
                         copyto!(st, st_try)
                         accepted = true
+                        α_acc = α
+                        merit1_acc = merit1
                         break
                     end
                     α *= 0.5
                 end
             end
+            break
         end
+
         if !accepted
             return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
         end
         if use_lcache
             warm_pre, trial_pre_cur = trial_pre_cur, (eos_nuc_pre::LRespCache)
         end
+
+        prev_alpha       = α_acc
+        prev_dmax        = dmax_acc
+        prev_merit_ratio = merit1_acc / max(merit0, 1.0e-300)
+        prev_gmres_iters = gmres_it
+        force_reassemble = did_cauchy
 
         # `nk.R_try` already holds the exact residual at the accepted `st` (`δ = 0`, independent of `sc`)
         if dmax_acc <= tol
@@ -680,6 +894,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             if tr_f <= max(10.0 * tol, 1e-8)
                 return (converged = true, niters = it, dmax = dmax_acc, trueres = tr_f, ncauchy = ncauchy)
             end
+            force_reassemble = true
         end
     end
     return (converged = false, niters = maxit, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
