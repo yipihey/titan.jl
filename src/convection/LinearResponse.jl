@@ -491,7 +491,7 @@ mutable struct LRespEntry
     valid::Bool
     nkey::Vector{Float64}                # bit-equality key of the zone's n-state EOS inputs (residuals at θ ≠ 1), with `nowner`
     nowner::Any
-    npe::Vector{Float64}                 # n-state EOS value (p, e) of exactly those inputs
+    npe::NTuple{2,Float64}               # n-state EOS value (p, e) of exactly those inputs
     # Optional per-zone Float64 memos for constant-partial color passes of `assemble_band!`
     chem_key::Vector{Float64}
     chem_owner::Any
@@ -504,7 +504,7 @@ mutable struct LRespEntry
     conv_val::NTuple{5,Float64}
 end
 LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, nothing, Bool[], 0, false, false,
-                          Float64[], nothing, Float64[],
+                          Float64[], nothing, (0.0, 0.0),
                           Float64[], nothing, nothing,
                           Float64[], nothing, nothing,
                           Float64[], nothing, (0.0, 0.0, 0.0, 0.0, 0.0))
@@ -527,11 +527,11 @@ lresp_lookup(entry::LRespEntry, v, ex, owner) = _entry_hit(entry, v, ex, owner) 
 
 """Memoized n-state EOS value `(p, e)` of exactly the inputs `key` (same bit-equality rule as the base), else `nothing`."""
 lresp_nlookup(entry::LRespEntry, key, owner) =
-    (entry.nowner === owner && entry.nkey == key) ? (entry.npe[1], entry.npe[2]) : nothing
+    (entry.nowner === owner && entry.nkey == key) ? entry.npe : nothing
 
 """Memoize the n-state EOS value `(p, e)` of the Float64 inputs `key`."""
 function lresp_nstore!(entry::LRespEntry, key::Vector{Float64}, p::Float64, e::Float64, owner)
-    entry.nkey = key; entry.nowner = owner; entry.npe = [p, e]
+    entry.nkey = key; entry.nowner = owner; entry.npe = (p, e)
     return nothing
 end
 
@@ -572,6 +572,25 @@ function _hess_store!(entry::LRespEntry, cols::Vector{Int}, dJc::Array{Float64,3
 end
 _missing_cols(entry::LRespEntry, pool::Vector{Int}) =
     isempty(entry.Hmask) ? copy(pool) : [l for l in pool if !entry.Hmask[l]]
+@noinline function _compute_cols_ws!(ws::_LRNestedWS, Hp::Array{Float64,3}, Hm::Vector{Bool},
+                                     f_local::F, v::Vector{Float64}, Dir_c::Matrix{Float64},
+                                     cols::Vector{Int}, c0::Int, nc::Int, j0::Int, m_sub::Int, m_resp::Int) where {F}
+    g = _LRNestedChunk{F,typeof(ws)}(f_local, v, Dir_c, 1, nc, j0, m_resp, m_resp, ws)
+    ForwardDiff.jacobian!(ws.J_o, g, ws.ε0, ws.cfg_o, Val{false}())
+    J2 = ws.J_o
+    @inbounds for k in 1:nc
+        l = cols[c0 + k - 1]
+        for r in 1:m_sub, i in 1:m_resp
+            Hp[i, j0 + r - 1, l] = J2[(r - 1) * m_resp + i, k]
+        end
+        for j in 1:(j0 - 1), i in 1:m_resp
+            Hp[i, j, l] = Hp[i, l, j]
+        end
+        Hm[l] = true
+    end
+    return nothing
+end
+
 function _compute_cols!(entry::LRespEntry, f_local::F, v::Vector{Float64}, m_resp::Int, cols::Vector{Int}) where {F}
     cols = [l for l in cols if isempty(entry.Hmask) || !entry.Hmask[l]]
     isempty(cols) && return nothing
@@ -605,19 +624,7 @@ function _compute_cols!(entry::LRespEntry, f_local::F, v::Vector{Float64}, m_res
             Dir_c[cols[c0 + k - 1], k] = 1.0
         end
         ws = _get_lr_ws(n_in, m_sub, m_resp, W)
-        g  = _LRNestedChunk{F,typeof(ws)}(f_local, v, Dir_c, 1, nc, j0, m_resp, m_resp, ws)
-        ForwardDiff.jacobian!(ws.J_o, g, ws.ε0, ws.cfg_o, Val{false}())
-        J2 = ws.J_o
-        @inbounds for k in 1:nc
-            l = cols[c0 + k - 1]
-            for r in 1:m_sub, i in 1:m_resp
-                Hp[i, j0 + r - 1, l] = J2[(r - 1) * m_resp + i, k]
-            end
-            for j in 1:(j0 - 1), i in 1:m_resp
-                Hp[i, j, l] = Hp[i, l, j]
-            end
-            Hm[l] = true
-        end
+        _compute_cols_ws!(ws, Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
     end
     return nothing
 end
@@ -696,6 +703,15 @@ in pure `Float64`, and lift `(y, J)` to the outer number type `D` (`Float64` or 
 via the exact directional derivatives of the 1st-order AD Jacobian along the outer chunk lanes
 (nested ForwardDiff Hessian `lresp_hessian`, memoized with the base pass; exact chain rule).
 """
+const _SLOT_LR_VBUF = [Float64[] for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_lr_vbuf(n::Int)
+    s = titan_slot()
+    buf = s > 0 ? (@inbounds _SLOT_LR_VBUF[s]) :
+          get!(() -> Float64[], task_local_storage(), :titan_lr_vbuf)::Vector{Float64}
+    length(buf) != n && resize!(buf, n)
+    return buf
+end
+
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
                            ex::Vector{Float64} = Float64[], owner = nothing,
@@ -705,7 +721,7 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
     # construction.  A column outside it that a lift does need (nonzero partial) is still computed on demand, so the lift is exact.
     pool   = hess_inputs === nothing ? collect(1:n_in) : hess_inputs
     m_resp = 2 + ns
-    v      = Vector{Float64}(undef, n_in)
+    v      = _get_lr_vbuf(n_in)
     @inbounds for l in 1:n_in
         v[l] = pval(ins[l])
     end
@@ -723,27 +739,23 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
 
     # 2. Lift p, u exactly via J_resp (p and u depend only on z[1:m_resp] = (ρ, T, x_1..x_ns))
     C = ForwardDiff.npartials(D)
-    Ps = [partials(ins[l]) for l in 1:n_in]
-    zero_p = zero(Ps[1])
+    zero_p = zero(partials(ins[1]))
 
     @inline function lift_pu(i::Int)
         acc = zero_p
         @inbounds for l in 1:m_resp
-            acc = acc + J_resp[i, l] * Ps[l]
+            acc = acc + J_resp[i, l] * partials(ins[l])
         end
         return D(y_val[i], acc)
     end
     p_D = lift_pu(1)
     u_D = lift_pu(2)
 
-    # 3. Exact first-order lift of J_resp: dJ_ij = Σ_l (∂J_ij/∂z_l) ∂z_l, by nested ForwardDiff.  The first Dual lift of a base
-    #    differentiates only along the active lanes when there are few of them (a `jv_ad!` probe: one lane); otherwise, and on the
-    #    second lift, the full Hessian H (all inputs) is built and memoized in `entry` with (y, J), so every further lift (the other colours of `assemble_band!`, the `jv_ad!` products of one Newton
-    #    iteration) is a contraction.  Both are the same nested pass (`lresp_dJ`) with different direction sets: exact.
+    # 3. Exact first-order lift of J_resp: dJ_ij = Σ_l (∂J_ij/∂z_l) ∂z_l, by nested ForwardDiff.
     act = Int[]
     @inbounds for c in 1:C
         for l in 1:n_in
-            if Ps[l][c] != 0.0
+            if partials(ins[l], c) != 0.0
                 push!(act, c)
                 break
             end
@@ -764,7 +776,7 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
         # idle padding lanes carry missing Hessian columns from `pool`, so at most `cld(#pool, _LR_HESS_CHUNK)` chunks are spent.
         Dir = Matrix{Float64}(undef, n_in, length(act))
         @inbounds for (k, c) in enumerate(act), l in 1:n_in
-            Dir[l, k] = Ps[l][c]
+            Dir[l, k] = partials(ins[l], c)
         end
         dJa = entry === nothing ? lresp_dJ(f_local, v, m_resp, Dir; ny = m_resp) :
                                   _lresp_dJ_with_cols!(entry, f_local, v, m_resp, Dir, pool)
@@ -772,28 +784,25 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
             dJ[i, j, c] = dJa[i, j, k]
         end
     else
-        need = [l for l in 1:n_in if any(c -> Ps[l][c] != 0.0, act)]
+        need = [l for l in 1:n_in if any(c -> partials(ins[l], c) != 0.0, act)]
         if entry.H === nothing
             _compute_cols!(entry, f_local, v, m_resp, union(_missing_cols(entry, pool), need))
             entry.H = entry.Hp
-            H = entry.H
+            H = entry.H::Array{Float64,3}
             @inbounds for c in act, l in 1:n_in
-                pl = Ps[l][c]
+                pl = partials(ins[l], c)
                 pl == 0.0 && continue
                 for j in 1:m_resp, i in 1:m_resp
                     dJ[i, j, c] += H[i, j, l] * pl
                 end
             end
         elseif length(act) == 1 && !entry.miss_probed && count(l -> !entry.Hmask[l], need) >= 2
-            # Exact single-lane `jv_ad!` directional split: contract all cached local columns in `entry.H` directly and
-            # differentiate ONLY the missing nonlocal subspace in a single `Chunk{1}` pass (100% exact by linearity; if a
-            # second `jv_ad!` ever queries this base, `miss_probed` promotes the missing columns into `entry.H`).
             entry.miss_probed = true
             c1 = act[1]
-            H = entry.H
+            H = entry.H::Array{Float64,3}
             Dir_m = zeros(Float64, n_in, 1)
             @inbounds for l in need
-                pl = Ps[l][c1]
+                pl = partials(ins[l], c1)
                 if entry.Hmask[l]
                     for j in 1:m_resp, i in 1:m_resp
                         dJ[i, j, c1] += H[i, j, l] * pl
@@ -808,9 +817,9 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
             end
         else
             _compute_cols!(entry, f_local, v, m_resp, need)   # columns outside the pool that this lift happens to need
-            H = entry.H
+            H = entry.H::Array{Float64,3}
             @inbounds for c in act, l in 1:n_in
-                pl = Ps[l][c]
+                pl = partials(ins[l], c)
                 pl == 0.0 && continue
                 for j in 1:m_resp, i in 1:m_resp
                     dJ[i, j, c] += H[i, j, l] * pl

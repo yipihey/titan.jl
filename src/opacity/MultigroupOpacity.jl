@@ -24,7 +24,8 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
 module MultigroupOpacity
 
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E, M_H, M_HE,
-                   CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV
+                   CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV,
+                   TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar, lnZ_atom
 using ..HighTOpacity: thermal_factor, degen_factor, FF_B, FF_P
@@ -32,7 +33,7 @@ using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma
                     sigma_he1_bf, gaunt_ff, gaunt_ff_table, gaunt_ff_eval,
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
                     KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
-using ..ModelAtom: solve_cr_triplet
+using ..ModelAtom: CR_SUMMARY_MAXG, CRTripletSummary, solve_cr_triplet, solve_cr_triplet_summary
 using ..FreeEnergyEOS: EOSConvergenceError
 using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
 using ..MultigroupRad: planck_tail, planck_frac_scaled
@@ -41,6 +42,18 @@ const _INV_PI4_15 = 15.0 / (π^4)
 const _RY_ERG     = 13.605693122994 * EV_ERG
 const _NLEV_BF    = 16 # H I & He II bound–free levels matching FreeEnergyEOS HI_DATA/HEII_DATA
 const _LWSTRIDE   = 8
+const _SLOT_OPAC_SH_WS = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_opac_sh_ws(::Type{T}) where {T}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_OPAC_SH_WS[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_opac_sh_ws)::Dict{DataType,Any}
+    p = get(d, T, nothing)
+    if p === nothing
+        p = (Vector{T}(undef, _NLEV_BF), Vector{T}(undef, _NLEV_BF))
+        d[T] = p
+    end
+    return p::Tuple{Vector{T},Vector{T}}
+end
 
 """Harmonic Kokubo (2024) H(1s) Rayleigh + 5-branch Raman subgrid for an LW group (v1 `G2Opacity.lwsub`)."""
 struct LWSubgrid
@@ -337,26 +350,43 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
         dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
         dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * αHe3 * HEII_DATA[1][3]
-        solve_cr_triplet(Tgas, ne, nH, nHp, nHe, nHep, nHepp,
-                         E_g, ng, pt.edges_ev;
-                         nc = nc, α3_H = αH3, α3_He = αHe3,
-                         dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+        if ng <= CR_SUMMARY_MAXG
+            solve_cr_triplet_summary(Tgas, ne, nH, nHp, nHe, nHep, nHepp,
+                                     E_g, ng, pt.edges_ev;
+                                     nc = nc, α3_H = αH3, α3_He = αHe3,
+                                     dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+        else
+            solve_cr_triplet(Tgas, ne, nH, nHp, nHe, nHep, nHepp,
+                             E_g, ng, pt.edges_ev;
+                             nc = nc, α3_H = αH3, α3_He = αHe3,
+                             dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
+        end
     end
-    nH_sh   = zeros(T, _NLEV_BF)
-    nHe2_sh = zeros(T, _NLEV_BF)
-    mH, mHe1, mHe2 = cr.models
-    @inbounds for i in 1:mH.N
-        sn = mH.shell_n[i]
-        sn <= _NLEV_BF && (nH_sh[sn] += cr.H.n_lev[i])
-    end
-    @inbounds for i in 1:mHe2.N
-        sn = mHe2.shell_n[i]
-        sn <= _NLEV_BF && (nHe2_sh[sn] += cr.He2.n_lev[i])
-    end
-    nHe1_1_cr = cr.He1.n_lev[1]
-    nHe1_2_cr = zero(T)
-    @inbounds for i in 2:mHe1.N
-        mHe1.shell_n[i] == 2 && (nHe1_2_cr += cr.He1.n_lev[i])
+    nH_sh, nHe2_sh = _get_opac_sh_ws(T)
+    nHe1_1_cr, nHe1_2_cr = if cr isa CRTripletSummary
+        @inbounds for s in 1:_NLEV_BF
+            nH_sh[s]   = convert(T, cr.H.n_sh[s])
+            nHe2_sh[s] = convert(T, cr.He2.n_sh[s])
+        end
+        (convert(T, cr.He1.n_sh[1]), convert(T, cr.He1.n_sh[2]))
+    else
+        fill!(nH_sh, zero(T))
+        fill!(nHe2_sh, zero(T))
+        mH, mHe1, mHe2 = cr.models
+        @inbounds for i in 1:mH.N
+            sn = mH.shell_n[i]
+            sn <= _NLEV_BF && (nH_sh[sn] += cr.H.n_lev[i])
+        end
+        @inbounds for i in 1:mHe2.N
+            sn = mHe2.shell_n[i]
+            sn <= _NLEV_BF && (nHe2_sh[sn] += cr.He2.n_lev[i])
+        end
+        n1_he1 = convert(T, cr.He1.n_lev[1])
+        n2_he1 = zero(T)
+        @inbounds for i in 2:mHe1.N
+            mHe1.shell_n[i] == 2 && (n2_he1 += cr.He1.n_lev[i])
+        end
+        (n1_he1, n2_he1)
     end
 
     # H⁻ Milne radiative attachment prefactor (exponentially cancelled with _b_group_scaled_chi)

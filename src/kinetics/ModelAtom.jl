@@ -1429,19 +1429,25 @@ end
 @inline _ift_ws_type(::Type{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} = Nothing
 @inline _ift_ws_type(::Type{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}} = _ift_ws_sub_type(S)
 
+const _Jet1 = ForwardDiff.Dual{Nothing,Float64,1}
+const _Jet2 = ForwardDiff.Dual{Nothing,_Jet1,1}
+
 mutable struct _AtomWS{S,IWS}
     P::Matrix{S}; Φ::Vector{S}
     I_abs::Matrix{S}; I_st::Matrix{S}; I_sp::Matrix{S}
     A::Matrix{S}; B::Matrix{S}; U_out::Matrix{S}
     tg1::Vector{S}; tg2::Vector{S}; tg3::Vector{S}; tg4::Vector{S}; tg5::Vector{S}
     s64::_T1Scr{Float64}
-    sd1::_T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}
-    sx::Dict{DataType,Any}          # scratch of deeper jet types (nested Duals)
+    sd1::_T1Scr{_Jet1}
+    sd2::_T1Scr{_Jet2}
+    sx::Dict{DataType,Any}          # scratch of deeper jet types (>2nd order Duals)
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
     ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
     n_lev_a::Vector{S}; n_lev_b::Vector{S}
     empty_g::Vector{S}; r_sc::Vector{S}; inv_norm::Vector{S}
+    out_Lbb::Vector{S}; out_abf::Vector{S}; out_esp::Vector{S}; out_sh::Vector{S}
+    ef_buf::Vector{Float64}
     function _AtomWS{S}(N::Int, ng::Int) where {S}
         m = N - 1
         C = S <: ForwardDiff.Dual ? ForwardDiff.npartials(S) : 1
@@ -1452,11 +1458,13 @@ mutable struct _AtomWS{S,IWS}
                    Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng), Matrix{S}(undef, N, ng),
                    Matrix{S}(undef, m, m), Matrix{S}(undef, m, 2), Matrix{S}(undef, m, 2),
                    Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng),
-                   _T1Scr{Float64}(), _T1Scr{ForwardDiff.Dual{Nothing,Float64,1}}(), Dict{DataType,Any}(),
+                   _T1Scr{Float64}(), _T1Scr{_Jet1}(), _T1Scr{_Jet2}(), Dict{DataType,Any}(),
                    S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
                    Matrix{Float64}(undef, m, 2 * C), nested_ws,
                    Vector{S}(undef, N), Vector{S}(undef, N),
-                   Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng))
+                   Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng),
+                   Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, 49),
+                   Vector{Float64}(undef, ng))
     end
 end
 
@@ -1478,8 +1486,9 @@ end
     _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
-@inline _scr(ws::_AtomWS, ::ForwardDiff.Dual{Nothing,Float64,1}) = ws.sd1
-# deeper (nested) jets, second-order AD: scratch per jet type, created on first use
+@inline _scr(ws::_AtomWS, ::_Jet1) = ws.sd1
+@inline _scr(ws::_AtomWS, ::_Jet2) = ws.sd2
+# deeper (>2nd order) jets: scratch per jet type, created on first use
 @inline _scr(ws::_AtomWS, ::V) where {V<:ForwardDiff.Dual} =
     get!(() -> _T1Scr{V}(), ws.sx, V)::_T1Scr{V}
 
@@ -1506,8 +1515,8 @@ end
 # Temperature-only blocks.  Every quantity below is a pure function of (atom, T1): collision rate
 # coefficients, ionization coefficients, the per-panel bound-free quadrature sums and the per-(shell, group)
 # tail quadrature sums.  Evaluating them once per distinct (atom, T1 bits, T1 type) and reusing the stored
-# values is exact (same function, same input).  The store is a bounded per-task cache (task-local, so it is
-# thread-safe without locks); on overflow it is emptied.
+# immutable block across all worker threads via a 64-way sharded cache avoids per-thread duplication and
+# dynamic work-stealing cache misses while remaining 100% exact (same function, same input).
 # ------------------------------------------------------------------------------
 mutable struct _TBlock{V}
     coll_done::Bool
@@ -1532,35 +1541,64 @@ function _TBlock{V}(cr::CRAtom) where {V}
                       Vector{V}(undef, 6 * npan), Vector{V}(undef, 6 * ntl), fill(false, ntl))
 end
 
-const _TCACHE_MAX = 2048
-struct _TCache
-    d64::Dict{Tuple{Int,UInt64},_TBlock{Float64}}
-    d1::Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}
-    dx::Dict{DataType,Any}          # deeper jet types: one dictionary per exact jet type (never shared across types)
-end
-_TCache() = _TCache(Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
-                    Dict{Tuple{Int,UInt64},_TBlock{ForwardDiff.Dual{Nothing,Float64,1}}}(), Dict{DataType,Any}())
-@inline _tdict(tc::_TCache, ::Float64) = tc.d64
-@inline _tdict(tc::_TCache, ::ForwardDiff.Dual{Nothing,Float64,1}) = tc.d1
-@inline _tdict(tc::_TCache, ::V) where {V<:ForwardDiff.Dual} =
-    get!(() -> Dict{Tuple{Int,UInt64},_TBlock{V}}(), tc.dx, V)::Dict{Tuple{Int,UInt64},_TBlock{V}}
+const _TCACHE_NSHARDS      = 64
+const _TCACHE_SHARD_MAX    = 24   # 64 × 24 = 1,536 entries process-wide for Float64 and 1st-order _Jet1
+const _TCACHE_SHARD_D2_MAX = 10   # 64 × 10 = 640 entries process-wide for 2nd-order _Jet2 / deeper jets
 
-const _SLOT_TCACHE = [_TCache() for _ in 1:TITAN_MAX_SLOTS]
+struct _TCacheShard
+    lck::Threads.SpinLock
+    d64::Dict{Tuple{Int,UInt64},_TBlock{Float64}}
+    d1::Dict{Tuple{Int,UInt64},_TBlock{_Jet1}}
+    d2::Dict{Tuple{Int,UInt64},_TBlock{_Jet2}}
+    dx::Dict{DataType,Any}
+end
+_TCacheShard() = _TCacheShard(Threads.SpinLock(),
+                              Dict{Tuple{Int,UInt64},_TBlock{Float64}}(),
+                              Dict{Tuple{Int,UInt64},_TBlock{_Jet1}}(),
+                              Dict{Tuple{Int,UInt64},_TBlock{_Jet2}}(),
+                              Dict{DataType,Any}())
+
+@inline _tdict(sh::_TCacheShard, ::Float64) = (sh.d64, _TCACHE_SHARD_MAX)
+@inline _tdict(sh::_TCacheShard, ::_Jet1)   = (sh.d1,  _TCACHE_SHARD_MAX)
+@inline _tdict(sh::_TCacheShard, ::_Jet2)   = (sh.d2,  _TCACHE_SHARD_D2_MAX)
+@inline _tdict(sh::_TCacheShard, ::V) where {V<:ForwardDiff.Dual} =
+    (get!(() -> Dict{Tuple{Int,UInt64},_TBlock{V}}(), sh.dx, V)::Dict{Tuple{Int,UInt64},_TBlock{V}}, _TCACHE_SHARD_D2_MAX)
+
+const _SHARDED_TCACHE = [_TCacheShard() for _ in 1:_TCACHE_NSHARDS]
 
 function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
-    s = titan_slot()
-    tc = s > 0 ? (@inbounds _SLOT_TCACHE[s]) :
-         get!(() -> _TCache(), task_local_storage(), :titan_modelatom_tcache)::_TCache
-    dict = _tdict(tc, T1)
     key = (cr.uid, reinterpret(UInt64, Float64(pval(T1))))
-    blk = get(dict, key, nothing)
-    if blk === nothing
-        length(dict) >= _TCACHE_MAX && empty!(dict)
-        blk = _TBlock{V}(cr)
-        _tb_pan_tail!(blk, ws, cr, T1)
-        dict[key] = blk
+    sh_idx = Int((hash(key) & UInt(_TCACHE_NSHARDS - 1)) + UInt(1))
+    sh = @inbounds _SHARDED_TCACHE[sh_idx]
+    blk = nothing
+    lock(sh.lck)
+    try
+        dict, _ = _tdict(sh, T1)
+        blk = get(dict, key, nothing)
+    finally
+        unlock(sh.lck)
     end
-    return blk::_TBlock{V}
+    if blk !== nothing
+        return blk::_TBlock{V}
+    end
+    # Populate all temperature-only arrays using thread-local `ws` before publishing read-only into `sh`
+    new_blk = _TBlock{V}(cr)
+    _tb_pan_tail!(new_blk, ws, cr, T1)
+    _tb_coll!(new_blk, ws, cr, T1)
+    _tb_ion!(new_blk, ws, cr, T1)
+    lock(sh.lck)
+    try
+        dict, cap = _tdict(sh, T1)
+        existing = get(dict, key, nothing)
+        if existing !== nothing
+            return existing::_TBlock{V}
+        end
+        length(dict) >= cap && empty!(dict)
+        dict[key] = new_blk
+    finally
+        unlock(sh.lck)
+    end
+    return new_blk::_TBlock{V}
 end
 
 # collision coefficients (T-only part of every kind but Pengelly-Seaton)
@@ -2115,6 +2153,143 @@ struct CRTripletResult{S}
     models::Tuple{CRAtom,CRAtom,CRAtom}
 end
 
+const CR_SUMMARY_NSH     = 16
+const CR_SUMMARY_MAXG    = 8
+const CR_ATOM_SUM_LEN    = 49   # 1..16: n_sh | 17..24: Λ_bb_g | 25..32: α_bf_net_g | 33..40: α_E_sp_g | 41..49: 9 scalars
+const CR_TRIPLET_SUM_LEN = 3 * CR_ATOM_SUM_LEN
+
+struct CRSliceView{S}
+    buf::Vector{S}
+    off::Int
+end
+@inline Base.getindex(v::CRSliceView, i::Int) = @inbounds v.buf[v.off + i]
+
+"""
+Zero-allocation flat-buffer view of an atom's hot-path CR summary (`off ∈ {0, 49, 98}` inside `CRTripletSummary.buf`),
+avoiding both per-field heap `Vector` allocations and large by-value `NTuple{N, Dual{43}}` LLVM SROA register bloat.
+"""
+struct CRAtomSummary{S}
+    buf::Vector{S}
+    off::Int
+end
+
+@inline function Base.getproperty(a::CRAtomSummary{S}, sym::Symbol) where {S}
+    buf = getfield(a, :buf)
+    off = getfield(a, :off)
+    sym === :buf        && return buf
+    sym === :off        && return off
+    sym === :n_sh       && return CRSliceView{S}(buf, off)
+    sym === :Λ_bb_g     && return CRSliceView{S}(buf, off + 16)
+    sym === :α_bf_net_g && return CRSliceView{S}(buf, off + 24)
+    sym === :α_E_sp_g   && return CRSliceView{S}(buf, off + 32)
+    sym === :S_eff      && return @inbounds buf[off + 41]
+    sym === :α_eff_ne   && return @inbounds buf[off + 42]
+    sym === :net_ion    && return @inbounds buf[off + 43]
+    sym === :Γ_1        && return @inbounds buf[off + 44]
+    sym === :α_tot      && return @inbounds buf[off + 45]
+    sym === :Λ_bb_tot   && return @inbounds buf[off + 46]
+    sym === :Λ_rec      && return @inbounds buf[off + 47]
+    sym === :E_exc      && return @inbounds buf[off + 48]
+    sym === :P_ub       && return @inbounds buf[off + 49]
+    return getfield(a, sym)
+end
+
+struct CRTripletSummary{S}
+    ng::Int
+    buf::Vector{S}
+end
+
+@inline function Base.getproperty(cr::CRTripletSummary{S}, sym::Symbol) where {S}
+    sym === :ng  && return getfield(cr, :ng)
+    sym === :buf && return getfield(cr, :buf)
+    buf = getfield(cr, :buf)
+    sym === :H   && return CRAtomSummary{S}(buf, 0)
+    sym === :He1 && return CRAtomSummary{S}(buf, CR_ATOM_SUM_LEN)
+    sym === :He2 && return CRAtomSummary{S}(buf, 2 * CR_ATOM_SUM_LEN)
+    return getfield(cr, sym)
+end
+
+const _CR_SUM_RING_SIZE = 16
+mutable struct _CRSumRing{S}
+    idx::Int
+    bufs::Vector{Vector{S}}
+end
+_CRSumRing{S}() where {S} = _CRSumRing{S}(0, [Vector{S}(undef, CR_TRIPLET_SUM_LEN) for _ in 1:_CR_SUM_RING_SIZE])
+
+const _SLOT_CR_SUM_RING = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline _alloc_cr_sum_buf(::Type{Float64}) = Vector{Float64}(undef, CR_TRIPLET_SUM_LEN)
+@inline function _alloc_cr_sum_buf(::Type{S}) where {S}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_CR_SUM_RING[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_cr_sum_ring)::Dict{DataType,Any}
+    ring = get(d, S, nothing)
+    if ring === nothing
+        ring = _CRSumRing{S}()
+        d[S] = ring
+    end
+    r = ring::_CRSumRing{S}
+    nxt = (r.idx & (_CR_SUM_RING_SIZE - 1)) + 1
+    r.idx = nxt
+    return @inbounds r.bufs[nxt]
+end
+
+@inline function _write_const_atom_summary!(dest::Vector{S}, off::Int, v::S) where {S}
+    @inbounds for i in 1:CR_ATOM_SUM_LEN
+        dest[off + i] = v
+    end
+    return nothing
+end
+
+@inline function _write_lifted_atom_summary!(dest::Vector{S}, off::Int, src::Vector{Float64}, src_off::Int) where {S}
+    @inbounds for i in 1:CR_ATOM_SUM_LEN
+        dest[off + i] = convert(S, src[src_off + i])
+    end
+    return nothing
+end
+
+@inline function _pack_atom_summary!(dest::Vector{S}, off::Int, cr::CRAtom, n_lev::Vector{S},
+                                     S_eff::S, α_eff_ne::S, net_ion::S, Γ_1::S, α_tot::S,
+                                     Λ_bb_g::Vector{S}, Λ_bb_tot::S, Λ_rec::S,
+                                     α_bf_net_g::Vector{S}, α_E_sp_g::Vector{S},
+                                     E_exc::S, P_ub::S) where {S}
+    z = zero(S)
+    @inbounds for k in 1:CR_SUMMARY_NSH
+        dest[off + k] = z
+    end
+    if cr.Z == 0
+        @inbounds dest[off + 1] = n_lev[1]
+        n2 = z
+        @inbounds for i in 2:cr.N
+            cr.shell_n[i] == 2 && (n2 += n_lev[i])
+        end
+        @inbounds dest[off + 2] = n2
+    else
+        @inbounds for i in 1:cr.N
+            sn = cr.shell_n[i]
+            sn <= CR_SUMMARY_NSH && (dest[off + sn] += n_lev[i])
+        end
+    end
+    ng = length(Λ_bb_g)
+    @inbounds for g in 1:CR_SUMMARY_MAXG
+        dest[off + 16 + g] = g <= ng ? Λ_bb_g[g]     : z
+        dest[off + 24 + g] = g <= ng ? α_bf_net_g[g] : z
+        dest[off + 32 + g] = g <= ng ? α_E_sp_g[g]   : z
+    end
+    @inbounds begin
+        dest[off + 41] = S_eff
+        dest[off + 42] = α_eff_ne
+        dest[off + 43] = net_ion
+        dest[off + 44] = Γ_1
+        dest[off + 45] = α_tot
+        dest[off + 46] = Λ_bb_tot
+        dest[off + 47] = Λ_rec
+        dest[off + 48] = E_exc
+        dest[off + 49] = P_ub
+    end
+    return nothing
+end
+
 @inline function _eos_tail_sums(cr::CRAtom, Ts::S, kT::S, ncs::S, α3::Float64) where {S}
     r_tail = zero(S); r_tail_E = zero(S); r_tail_v = zero(S)
     if !isempty(cr.eos_tail)
@@ -2247,6 +2422,23 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
                         E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
                         N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
                         dmu_nonub = zero(T), need_opac::Bool = true)
+    return _solve_atom_qss_impl(Val(false), nothing, 0, cr, T, ne, n_bound, n_ion, E_g, r_sc_g, inv_norm_g,
+                                N_col, nc, α3, dmu_nonub, need_opac)
+end
+
+function solve_atom_qss_summary!(dest_buf::Vector, dest_off::Int,
+                                 cr::CRAtom, T, ne, n_bound, n_ion,
+                                 E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
+                                 N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
+                                 dmu_nonub = zero(T), need_opac::Bool = true)
+    return _solve_atom_qss_impl(Val(true), dest_buf, dest_off, cr, T, ne, n_bound, n_ion, E_g, r_sc_g, inv_norm_g,
+                                N_col, nc, α3, dmu_nonub, need_opac)
+end
+
+function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
+                              cr::CRAtom, T, ne, n_bound, n_ion,
+                              E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector,
+                              N_col, nc, α3::Float64, dmu_nonub, need_opac::Bool) where {Summary}
     S = promote_type(typeof(T), typeof(ne), typeof(n_bound), typeof(n_ion),
                      eltype(E_g), typeof(N_col), typeof(nc), typeof(dmu_nonub), Float64)
     N  = cr.N
@@ -2264,6 +2456,10 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # radiation factors are undefined) the result is NaN throughout, the same outcome as a non-finite linear system.
     if !(isfinite(pval(Ts)) && pval(Ts) > 0.0)
         nn = _nan_of(S)
+        if Summary
+            _write_const_atom_summary!(dest_buf::Vector{S}, dest_off, nn)
+            return nn
+        end
         return CRAtomResult{S}(fill(nn, N), nn, nn, nn, nn, nn, nn, nn, nn, nn,
                                fill(nn, ng), nn, nn, fill(nn, ng), fill(nn, ng),
                                nn, nn, nn, nn)
@@ -2272,6 +2468,10 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     # Zero-element fast path (e.g. pure-H Y=0 runs skip He I / He II cleanly with exact zero types!)
     if pval(nb) == 0.0 && pval(ni_) == 0.0
         z = zero(S)
+        if Summary
+            _write_const_atom_summary!(dest_buf::Vector{S}, dest_off, z)
+            return z
+        end
         if !need_opac
             wsz = _atom_ws(S, N, ng)
             nlz = cr.Z == 1 ? wsz.n_lev_a : wsz.n_lev_b
@@ -2304,14 +2504,21 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
             wsf  = _atom_ws(Float64, N, ng)
             r_f  = wsf.r_sc
             in_f = wsf.inv_norm
+            E_f  = wsf.ef_buf
             @inbounds for g in 1:ng
                 r_f[g]  = pval(r_sc_g[g])
                 in_f[g] = pval(inv_norm_g[g])
+                E_f[g]  = pval(E_g[g])
             end
-            E_f  = ng > 0 ? Float64[pval(E_g[g]) for g in 1:ng] : wsf.empty_g
-            rf = solve_atom_qss(cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f;
-                                N_col = pval(Ncol), nc = pval(ncs), α3 = α3, dmu_nonub = pval(dm),
-                                need_opac = need_opac)
+            if Summary
+                fbuf = wsf.out_sh
+                n1f = _solve_atom_qss_impl(Val(true), fbuf, 0, cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f,
+                                           pval(Ncol), pval(ncs), α3, pval(dm), need_opac)
+                _write_lifted_atom_summary!(dest_buf::Vector{S}, dest_off, fbuf, 0)
+                return S(n1f)
+            end
+            rf = _solve_atom_qss_impl(Val(false), nothing, 0, cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f,
+                                      pval(Ncol), pval(ncs), α3, pval(dm), need_opac)
             if !need_opac
                 wsz = _atom_ws(S, N, ng)
                 nlz = cr.Z == 1 ? wsz.n_lev_a : wsz.n_lev_b
@@ -2332,14 +2539,14 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
     end
 
-    if !need_opac && S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
+    if !Summary && !need_opac && S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual &&
        _is_vconst(Ts) && _is_vconst(nes) && _is_vconst(nb) && _is_vconst(ni_) &&
        _is_vconst(Ncol) && _is_vconst(ncs) && _is_vconst(dm) &&
        (ng == 0 || all(_is_vconst, r_sc_g))
         return _solve_atom_vconst_noopac(cr, Ts, nes, nb, ni_, r_sc_g, Ncol, ncs, α3, dm)
     end
 
-    ws = _atom_ws(S, N, ng, cr.uid)
+    ws = _atom_ws(S, N, ng, cr.Z + 1)
     P = ws.P
     fill!(P, zero(S))
 
@@ -2519,7 +2726,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
     α_B      = pval(nes) > 0.0 ? (α_B_ne  / nes) : zero(S)
 
     # 8. Reconstruct level populations n_lev[1..N] + n_tail (exact conservation & positivity)
-    n_lev = need_opac ? Vector{S}(undef, N) : (cr.Z == 1 ? ws.n_lev_a : ws.n_lev_b)
+    n_lev = (!Summary && need_opac) ? Vector{S}(undef, N) : (cr.Z == 1 ? ws.n_lev_a : ws.n_lev_b)
     n_tail = zero(S)
     if pval(nb) <= 0.0
         n_lev[1] = zero(S)
@@ -2555,7 +2762,7 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
 
     if need_opac
         # 9. Exact per-group and total net bound–bound + two-photon cooling/heating
-        Λ_bb_g   = zeros(S, ng)
+        Λ_bb_g   = Summary ? fill!(ws.out_Lbb, zero(S)) : zeros(S, ng)
         Λ_bb_tot = zero(S)
         @inbounds for (kl, ln) in enumerate(cr.lines)
             b = bl[kl]   # identical expression and inputs as in the rate pass above
@@ -2590,8 +2797,8 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
         end
 
         # 10. Exact per-group bound–free net absorption α_bf_net_g [cm⁻¹] & spontaneous emissivity α_E_sp_g [erg cm⁻³ s⁻¹]
-        α_bf_net_g = zeros(S, ng)
-        α_E_sp_g   = zeros(S, ng)
+        α_bf_net_g = Summary ? fill!(ws.out_abf, zero(S)) : zeros(S, ng)
+        α_E_sp_g   = Summary ? fill!(ws.out_esp, zero(S)) : zeros(S, ng)
         if ng > 0
             ne_ni = nes * ni_eff
             @inbounds for g in 1:ng
@@ -2631,6 +2838,13 @@ function solve_atom_qss(cr::CRAtom, T, ne, n_bound, n_ion,
 
     if σ_0 > 0.0
         Sp *= exp(min(σ_0, 680.0))
+    end
+
+    if Summary
+        n1_out = @inbounds n_lev[1]
+        _pack_atom_summary!(dest_buf::Vector{S}, dest_off, cr, n_lev, S_eff, α_eff_ne, net_ion, Γ_1, α_tot,
+                            Λ_bb_g, Λ_bb_tot, Λ_rec, α_bf_net_g, α_E_sp_g, E_exc, P_ub)
+        return n1_out
     end
 
     return CRAtomResult{S}(n_lev, n_tail, S_CR, α_CR_ne, S_eff, α_eff_ne, net_ion,
@@ -2745,6 +2959,53 @@ function solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
     return CRTripletResult{S}(res_H, res_He1, res_He2, (cr_H_m, cr_He1_m, cr_He2_m))
 end
 
+"""
+Stack-allocated (`isbits`) hot-path counterpart of `solve_cr_triplet` (`ng <= CR_SUMMARY_MAXG`),
+returning `CRTripletSummary{S}` with zero heap vector allocations and bit-identical values/derivatives.
+"""
+function solve_cr_triplet_summary(T, ne, nH, nHp, nHe, nHep, nHepp,
+                                  E_g::AbstractVector, ng::Int, edges_ev::Vector{Float64};
+                                  dr = zero(T),
+                                  N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                                  nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
+                                  dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T),
+                                  need_opac::Bool = true)
+    cr_H_m, cr_He1_m, cr_He2_m = get_cr_atoms(ng, edges_ev)
+    S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
+                     typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
+    ng_eff = cr_H_m.ng
+    ws_t       = _atom_ws(S, cr_H_m.N, ng_eff)
+    r_sc_g     = ws_t.r_sc
+    inv_norm_g = ws_t.inv_norm
+    if ng_eff > 0 && !(isfinite(pval(T)) && pval(T) > 0.0)
+        fill!(r_sc_g, _nan_of(S)); fill!(inv_norm_g, _nan_of(S))
+    elseif ng_eff > 0
+        kT   = K_BOLTZ * convert(S, T)
+        Btot = A_RAD * convert(S, T)^4
+        @inbounds for g in 1:ng_eff
+            xlo = cr_H_m.lo_ev[g] * EV_ERG / kT
+            xhi = isfinite(cr_H_m.hi_ev[g]) ? (cr_H_m.hi_ev[g] * EV_ERG / kT) : Inf
+            bs  = planck_frac_scaled(xlo, xhi)
+            inv_norm_g[g] = one(S) / (Btot * bs)
+            Eg = g <= length(E_g) ? convert(S, E_g[g]) : zero(S)
+            r_sc_g[g] = Eg * inv_norm_g[g]
+        end
+    end
+
+    nc_H   = N_col_H   === nothing ? (nH   * dr) : N_col_H
+    nc_He2 = N_col_He2 === nothing ? (nHep * dr) : N_col_He2
+    nc_He1 = N_col_He1 === nothing ? (nHe  * dr) : N_col_He1
+
+    buf = _alloc_cr_sum_buf(S)
+    solve_atom_qss_summary!(buf, 0, cr_H_m, T, ne, nH, nHp, E_g, r_sc_g, inv_norm_g;
+                            N_col = nc_H, nc = nc, α3 = α3_H, dmu_nonub = dmu_H, need_opac = need_opac)
+    nHep_1s = solve_atom_qss_summary!(buf, 2 * CR_ATOM_SUM_LEN, cr_He2_m, T, ne, nHep, nHepp, E_g, r_sc_g, inv_norm_g;
+                                      N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, need_opac = need_opac)
+    solve_atom_qss_summary!(buf, CR_ATOM_SUM_LEN, cr_He1_m, T, ne, nHe, nHep_1s, E_g, r_sc_g, inv_norm_g;
+                            N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, need_opac = need_opac)
+    return CRTripletSummary{S}(ng_eff, buf)
+end
+
 struct CRTripletThermo{S}
     E_exc::S
     P_ub::S
@@ -2811,6 +3072,9 @@ export voronov_pref, voronov_ion, voronov_hydrogenic_par, VORONOV97_H, VORONOV97
        shell_line_emissivity,
        CRLine, CRTwoPhoton, CRColl, CRIon, CRBFPanel, CRTailShell, CRAtom,
        CRAtomResult, CRTripletResult, CRTripletThermo,
-       build_cr_atom, get_cr_atoms, solve_atom_qss, solve_cr_triplet, solve_cr_triplet_thermo
+       CR_SUMMARY_NSH, CR_SUMMARY_MAXG, CR_ATOM_SUM_LEN, CR_TRIPLET_SUM_LEN,
+       CRAtomSummary, CRTripletSummary, _alloc_cr_sum_buf,
+       build_cr_atom, get_cr_atoms, solve_atom_qss, solve_atom_qss_summary!,
+       solve_cr_triplet, solve_cr_triplet_summary, solve_cr_triplet_thermo
 
 end # module ModelAtom

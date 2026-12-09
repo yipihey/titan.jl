@@ -437,4 +437,152 @@ using Titan.ExplorerFrame
         end
     end
 
+    @testset "8. Wave-4 sharded _TCache, CRTripletSummary & MetalList exactness" begin
+        D1    = NewtonKrylov._NKJvDual
+        D43   = NewtonKrylov._NKBandDual
+        edges = collect(Float64, Titan.Constants.DEFAULT_MG6_EDGES_EV)
+        ot6   = MultigroupOpacity.get_opacity_table(6, edges)
+
+        function check_atom_sum_eq(as::ModelAtom.CRAtomSummary, af::ModelAtom.CRAtomResult,
+                                   cr_m::ModelAtom.CRAtom, ng::Int)
+            @test as.S_eff === af.S_eff
+            @test as.α_eff_ne === af.α_eff_ne
+            @test as.net_ion === af.net_ion
+            @test as.Γ_1 === af.Γ_1
+            @test as.α_tot === af.α_tot
+            @test as.Λ_bb_tot === af.Λ_bb_tot
+            @test as.Λ_rec === af.Λ_rec
+            @test as.E_exc === af.E_exc
+            @test as.P_ub === af.P_ub
+            for g in 1:ng
+                @test as.Λ_bb_g[g] === af.Λ_bb_g[g]
+                @test as.α_bf_net_g[g] === af.α_bf_net_g[g]
+                @test as.α_E_sp_g[g] === af.α_E_sp_g[g]
+            end
+            S = eltype(af.n_lev)
+            sh_ref = zeros(S, ModelAtom.CR_SUMMARY_NSH)
+            if cr_m.Z == 0
+                sh_ref[1] = af.n_lev[1]
+                for i in 2:cr_m.N
+                    cr_m.shell_n[i] == 2 && (sh_ref[2] += af.n_lev[i])
+                end
+            else
+                for i in 1:cr_m.N
+                    sn = cr_m.shell_n[i]
+                    sn <= ModelAtom.CR_SUMMARY_NSH && (sh_ref[sn] += af.n_lev[i])
+                end
+            end
+            for s in 1:ModelAtom.CR_SUMMARY_NSH
+                @test as.n_sh[s] === sh_ref[s]
+            end
+        end
+
+        function clear_sharded_tcache!()
+            for sh in ModelAtom._SHARDED_TCACHE
+                Base.@lock sh.lck begin
+                    empty!(sh.d64); empty!(sh.d1); empty!(sh.d2); empty!(sh.dx)
+                end
+            end
+        end
+
+        # (a) Bit-identical CRTripletSummary vs CRTripletResult across Float64, Dual{1}, Dual{43}, and edge paths
+        E6_f = [1.0e-7, 2.5e-6, 8.0e-6, 3.0e-7, 1.2e-8, 4.0e-10]
+        b6_f = fill(1.0 / 6.0, 6)
+        for S in (Float64, D1, D43)
+            seed = (v, scale) -> S === Float64 ? v :
+                (S === D1 ? D1(v, ForwardDiff.Partials((scale,))) :
+                 D43(v, ForwardDiff.Partials(ntuple(c -> scale * sin(0.31 * c), Val(43)))))
+            T_s    = seed(1.35e4, 120.0)
+            ne_s   = seed(2.4e13, 1.0e11)
+            nHI_s  = seed(5.0e14, 2.0e12)
+            nHII_s = seed(2.1e13, 1.0e11)
+            nHeI_s = seed(4.0e13, 2.0e11)
+            nHe2_s = seed(2.5e12, 1.0e10)
+            nHe3_s = seed(5.0e10, 1.0e8)
+            dr_s   = seed(1.0e10, 1.0e7)
+            Eg_s   = S[seed(E6_f[g], 0.01 * E6_f[g]) for g in 1:6]
+            bg_s   = S[convert(S, b6_f[g]) for g in 1:6]
+
+            tr_sum = ModelAtom.solve_cr_triplet_summary(T_s, ne_s, nHI_s, nHII_s, nHeI_s, nHe2_s, nHe3_s,
+                                                        Eg_s, 6, edges; dr = dr_s)
+            tr_ful = ModelAtom.solve_cr_triplet(T_s, ne_s, nHI_s, nHII_s, nHeI_s, nHe2_s, nHe3_s,
+                                                Eg_s, 6, edges; dr = dr_s)
+            mH, mHe1, mHe2 = tr_ful.models
+            check_atom_sum_eq(tr_sum.H,   tr_ful.H,   mH,   6)
+            check_atom_sum_eq(tr_sum.He1, tr_ful.He1, mHe1, 6)
+            check_atom_sum_eq(tr_sum.He2, tr_ful.He2, mHe2, 6)
+
+            # Bit-identical MultigroupOpacity with CRTripletSummary vs CRTripletResult
+            cR_s, kP_s, kE_s, em_s = zeros(S, 6), zeros(S, 6), zeros(S, 6), zeros(S, 6)
+            cR_f, kP_f, kE_f, em_f = zeros(S, 6), zeros(S, 6), zeros(S, 6), zeros(S, 6)
+            ρ_s = seed(1.0e-9, 1.0e-11)
+            nHm_s, nH2_s = seed(1.0e6, 1.0e4), seed(1.0e8, 1.0e6)
+            MultigroupOpacity.eval_multigroup_opacity!(cR_s, kP_s, kE_s, em_s, ρ_s, T_s, Eg_s, bg_s,
+                nHI_s, nHII_s, nH2_s, nHeI_s, nHe2_s, nHe3_s, ne_s, nHm_s, ot6; cr_trip = tr_sum)
+            MultigroupOpacity.eval_multigroup_opacity!(cR_f, kP_f, kE_f, em_f, ρ_s, T_s, Eg_s, bg_s,
+                nHI_s, nHII_s, nH2_s, nHeI_s, nHe2_s, nHe3_s, ne_s, nHm_s, ot6; cr_trip = tr_ful)
+            @test all(cR_s .=== cR_f)
+            @test all(kP_s .=== kP_f)
+            @test all(kE_s .=== kE_f)
+            @test all(em_s .=== em_f)
+        end
+
+        # Edge paths on solve_cr_triplet_summary: zero-partial Dual fast path, zero abundance, and T <= 0 NaN
+        z1 = zero(D1)
+        Eg_z1 = D1[D1(e) for e in E6_f]
+        tr_zp_s = ModelAtom.solve_cr_triplet_summary(D1(1.1e4), D1(1.0e13), D1(2.0e14), D1(1.0e13),
+                                                     D1(2.0e13), D1(1.0e11), z1, Eg_z1, 6, edges)
+        tr_zp_f = ModelAtom.solve_cr_triplet(D1(1.1e4), D1(1.0e13), D1(2.0e14), D1(1.0e13),
+                                             D1(2.0e13), D1(1.0e11), z1, Eg_z1, 6, edges)
+        mH, mHe1, mHe2 = tr_zp_f.models
+        check_atom_sum_eq(tr_zp_s.H,   tr_zp_f.H,   mH,   6)
+        check_atom_sum_eq(tr_zp_s.He1, tr_zp_f.He1, mHe1, 6)
+        check_atom_sum_eq(tr_zp_s.He2, tr_zp_f.He2, mHe2, 6)
+
+        tr_bad = ModelAtom.solve_cr_triplet_summary(-100.0, 1.0e12, 1.0e14, 1.0e12, 1.0e13, 1.0e10, 1.0e8,
+                                                    E6_f, 6, edges)
+        @test isnan(tr_bad.H.S_eff) && isnan(tr_bad.He1.E_exc) && isnan(tr_bad.He2.Λ_bb_g[1])
+
+        # (b) MetalList & GasComp pooling integrity across _comp_from_xyz, _comp_from_nuc, and precomp_eos_lte_nuc
+        Y_m = zeros(NucNet.NS)
+        Y_m[NucNet.I_P] = 0.70; Y_m[NucNet.I_HE4] = 0.28 / 4.0
+        Y_m[NucNet.I_C12] = 0.005 / 12.0; Y_m[NucNet.I_O16] = 0.008 / 16.0
+        Y_m[NucNet.I_NE20] = 0.002 / 20.0; Y_m[NucNet.I_MG24] = 0.002 / 24.0
+        Y_m[NucNet.I_SI28] = 0.002 / 28.0; Y_m[NucNet.I_NI56] = 0.001 / 56.0
+        c_xyz = FreeEnergyEOS._comp_from_xyz(1.0e-3, 0.70, 0.28, 0.02)
+        @test c_xyz.metals isa FreeEnergyEOS.MetalList{Float64}
+        @test length(c_xyz.metals) == 3
+        c_d1 = FreeEnergyEOS._gc_convert(D1, c_xyz)
+        @test c_d1.metals isa FreeEnergyEOS.MetalList{D1}
+        @test length(c_d1.metals) == length(c_xyz.metals)
+        c_val = FreeEnergyEOS._gc_value(Float64, c_d1)
+        for m_idx in 1:length(c_xyz.metals)
+            @test c_val.metals[m_idx] === c_xyz.metals[m_idx]
+        end
+
+        pc_nuc = FreeEnergyEOS.precomp_eos_lte_nuc(1.0e1, 2.5e5, Y_m, NucNet.ZZ, NucNet.AA)
+        u_pre, P_pre = FreeEnergyEOS.eos_lte_nuc(D1(1.0e1, ForwardDiff.Partials((0.2,))),
+                                                 D1(2.5e5, ForwardDiff.Partials((400.0,))),
+                                                 D1[D1(y) for y in Y_m], NucNet.ZZ, NucNet.AA; precomp = pc_nuc)
+        u_dir, P_dir = FreeEnergyEOS.eos_lte_nuc(D1(1.0e1, ForwardDiff.Partials((0.2,))),
+                                                 D1(2.5e5, ForwardDiff.Partials((400.0,))),
+                                                 D1[D1(y) for y in Y_m], NucNet.ZZ, NucNet.AA)
+        @test isapprox(ForwardDiff.value(u_pre), ForwardDiff.value(u_dir); rtol = 1.0e-14)
+        @test isapprox(ForwardDiff.partials(u_pre)[1], ForwardDiff.partials(u_dir)[1]; rtol = 1.0e-14)
+        @test isapprox(ForwardDiff.partials(P_pre)[1], ForwardDiff.partials(P_dir)[1]; rtol = 1.0e-14)
+
+        # (c) Multi-threaded _SHARDED_TCACHE determinism under concurrent cache misses & hits
+        clear_sharded_tcache!()
+        Ts_mt = [4500.0 + 350.0 * (k % 17) for k in 1:64]
+        ref_mt = [ModelAtom.solve_cr_triplet_summary(Ts_mt[k], 1.0e13, 2.0e14, 1.0e13, 2.0e13, 1.0e11, 1.0e8,
+                                                     E6_f, 6, edges).H.S_eff for k in 1:64]
+        clear_sharded_tcache!()
+        got_mt = zeros(Float64, 64)
+        Titan.Constants.titan_pfor(64) do k
+            got_mt[k] = ModelAtom.solve_cr_triplet_summary(Ts_mt[k], 1.0e13, 2.0e14, 1.0e13, 2.0e13, 1.0e11, 1.0e8,
+                                                           E6_f, 6, edges).H.S_eff
+        end
+        @test got_mt == ref_mt && all(got_mt .=== ref_mt)
+    end
+
 end

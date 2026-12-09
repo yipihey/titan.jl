@@ -41,7 +41,10 @@ using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_HE4,
                 ye_of, z2y_of, network_rates!, eps_nuc
 using ..Neutrinos: eps_nu
 using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp, load_stellar_table, CRHO0, CRHO_TOP, CT0, CT_TOP
-using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_thermo, CRAtomResult, CRTripletResult, CRTripletThermo
+using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_summary, solve_cr_triplet_thermo,
+                   CR_SUMMARY_NSH, CR_SUMMARY_MAXG, CR_TRIPLET_SUM_LEN,
+                   CRAtomSummary, CRTripletSummary, _alloc_cr_sum_buf,
+                   CRAtomResult, CRTripletResult, CRTripletThermo
 using ..H2Levels: h2_cooling_analytic
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
                        get_photo_table, unpack_species_softmax, species_densities,
@@ -277,12 +280,21 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
             dr_cr = dr === nothing ? zero(Tgas) : dr
             (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
-            cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
-                                      E_cr, ng_cr, edges_cr;
-                                      dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
-                                      nc = nc, α3_H = α3_H, α3_He = α3_He,
-                                      dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                      need_opac = need_opac)
+            cr_out = if ng_cr <= CR_SUMMARY_MAXG
+                solve_cr_triplet_summary(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                         E_cr, ng_cr, edges_cr;
+                                         dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                         nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                         dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                         need_opac = need_opac)::CRTripletSummary{S_out}
+            else
+                solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                 E_cr, ng_cr, edges_cr;
+                                 dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                 nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                 dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                 need_opac = need_opac)::CRTripletResult{S_out}
+            end
             cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
@@ -302,12 +314,21 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * α3_He * HEII_DATA[1][3]
             dr_cr = dr === nothing ? zero(Tgas) : dr
             (count_dual || Tgas isa ForwardDiff.Dual) ? Threads.atomic_add!(_ATOM_SOLVES_DUAL, 1) : Threads.atomic_add!(_ATOM_SOLVES_F64, 1)
-            cr_out = solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
-                                      E_cr, ng_cr, edges_cr;
-                                      dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
-                                      nc = nc, α3_H = α3_H, α3_He = α3_He,
-                                      dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                      need_opac = need_opac)
+            cr_out = if ng_cr <= CR_SUMMARY_MAXG
+                solve_cr_triplet_summary(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                         E_cr, ng_cr, edges_cr;
+                                         dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                         nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                         dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                         need_opac = need_opac)::CRTripletSummary{S_out}
+            else
+                solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
+                                 E_cr, ng_cr, edges_cr;
+                                 dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
+                                 nc = nc, α3_H = α3_H, α3_He = α3_He,
+                                 dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
+                                 need_opac = need_opac)::CRTripletResult{S_out}
+            end
             cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
@@ -315,7 +336,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                                    cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
         end
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
-        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), cr_out::CRTripletResult{S_out})
+        return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), cr_out)
     end
     u_lte, p_lte = if has_nuc
         eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
@@ -919,7 +940,7 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
     return (Γ1, δ, cP, P_tot, cs)
 end
 
-struct _LRespLocal{PT,YF}
+struct _LRespLocal{PT,YF,CRT}
     cfg::TitanConfig
     X::Float64
     Y::Float64
@@ -931,13 +952,21 @@ struct _LRespLocal{PT,YF}
     edges::Vector{Float64}
     pt::PT
     Y_nuc::YF                               # frozen abundances (Nothing or Vector{Float64})
-    cr::Base.RefValue{Union{Nothing,CRTripletResult{Float64}}}   # Float64 CR-atom triplet of the last evaluation (see `lresp_aux`)
+    cr::Base.RefValue{Union{Nothing,CRT}}   # Float64 CR-atom summary/triplet of the last evaluation (see `lresp_aux`)
 end
 
-# Float64 copy of a (Dual-valued) CR-triplet / any nested NamedTuple, Tuple or array of numbers.
+# Float64 copy of a (Dual-valued) CR-triplet / summary / any nested NamedTuple, Tuple or array of numbers.
 @inline _strip_dual(x::ForwardDiff.Dual) = value(x)
 @inline _strip_dual(x::Number) = x
 _strip_dual(x::AbstractArray{<:Number}) = Float64[_strip_dual(z) for z in x]
+@inline function _strip_dual(cr::CRTripletSummary)
+    cr isa CRTripletSummary{Float64} && return cr
+    buf = Vector{Float64}(undef, CR_TRIPLET_SUM_LEN)
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        buf[i] = Float64(value(cr.buf[i]))
+    end
+    return CRTripletSummary{Float64}(cr.ng, buf)
+end
 function _strip_dual(a::CRAtomResult)
     return CRAtomResult{Float64}(
         Float64[value(z) for z in a.n_lev], Float64(value(a.n_tail)),
@@ -961,6 +990,14 @@ lresp_aux(fl::_LRespLocal) = fl.cr[]
 @inline _lift_const(::Type{T}, x::AbstractFloat) where {T} = convert(T, x)
 @inline _lift_const(::Type{T}, x::Number) where {T} = x
 _lift_const(::Type{T}, x::AbstractArray{<:AbstractFloat}) where {T} = T[convert(T, z) for z in x]
+@inline function _lift_const(::Type{T}, cr::CRTripletSummary{Float64}) where {T}
+    T === Float64 && return cr
+    buf = _alloc_cr_sum_buf(T)
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        buf[i] = convert(T, cr.buf[i])
+    end
+    return CRTripletSummary{T}(cr.ng, buf)
+end
 function _lift_const(::Type{T}, a::CRAtomResult{Float64}) where {T}
     return CRAtomResult{T}(
         T[convert(T, z) for z in a.n_lev], convert(T, a.n_tail),
@@ -994,12 +1031,36 @@ _lift_const(::Type{T}, x) where {T} = x
 end
 
 const _SLOT_KEY_BUF = [sizehint!(Float64[], 64) for _ in 1:TITAN_MAX_SLOTS]
+const _SLOT_EX_BUF  = [sizehint!(Float64[], 32) for _ in 1:TITAN_MAX_SLOTS]
 @inline function _get_key_buf()
     s = titan_slot()
     buf = s > 0 ? (@inbounds _SLOT_KEY_BUF[s]) :
           get!(() -> sizehint!(Float64[], 64), task_local_storage(), :titan_key_buf)::Vector{Float64}
     empty!(buf)
     return buf
+end
+@inline function _get_ex_buf()
+    s = titan_slot()
+    buf = s > 0 ? (@inbounds _SLOT_EX_BUF[s]) :
+          get!(() -> sizehint!(Float64[], 32), task_local_storage(), :titan_ex_buf)::Vector{Float64}
+    empty!(buf)
+    return buf
+end
+
+const _SLOT_INS_BUF = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+@inline function _get_ins_buf(::Type{T}, n_in::Int) where {T}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_INS_BUF[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_ins_buf)::Dict{DataType,Any}
+    v = get(d, T, nothing)
+    if v === nothing
+        iv = Vector{T}(undef, n_in)
+        d[T] = iv
+        return iv
+    end
+    iv = v::Vector{T}
+    length(iv) != n_in && resize!(iv, n_in)
+    return iv
 end
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
@@ -1090,23 +1151,38 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
     edges  = cfg.radiation.edges_ev
     pt     = get_photo_table(ng_eff, edges)
     n_in = 2 + ns + ng_eff + 5
-    ins  = Vector{T}(undef, n_in)
-    ins[1] = rho
-    ins[2] = Tgas
-    @inbounds for s in 1:ns
-        ins[2 + s] = x_col[s]
+    zT   = zero(T)
+    ins  = _get_ins_buf(T, n_in)
+    @inbounds begin
+        ins[1] = rho
+        ins[2] = Tgas
+        for s in 1:ns
+            ins[2 + s] = x_col[s]
+        end
+        for g in 1:ng_eff
+            ins[2 + ns + g] = lrad ? E_col[g] : zT
+        end
+        ins[n_in - 4] = N_H2_k
+        ins[n_in - 3] = N_out_H_k
+        ins[n_in - 2] = N_out_He1_k
+        ins[n_in - 1] = N_out_He2_k
+        ins[n_in]     = dr_k
     end
-    @inbounds for g in 1:ng_eff
-        ins[2 + ns + g] = lrad ? E_col[g] : zero(T)
+    Yfro = if Y_nuc === nothing || isempty(Y_nuc)
+        nothing
+    elseif Y_nuc isa Vector{Float64}
+        Y_nuc
+    else
+        eb = _get_ex_buf()
+        resize!(eb, length(Y_nuc))
+        @inbounds for i in eachindex(Y_nuc)
+            eb[i] = Float64(pval(Y_nuc[i]))
+        end
+        eb
     end
-    ins[n_in - 4] = N_H2_k
-    ins[n_in - 3] = N_out_H_k
-    ins[n_in - 2] = N_out_He1_k
-    ins[n_in - 1] = N_out_He2_k
-    ins[n_in]     = dr_k
-    Yfro = (Y_nuc === nothing || isempty(Y_nuc)) ? nothing : (Y_nuc isa Vector{Float64} ? Y_nuc : Float64[pval(y) for y in Y_nuc])
+    CRT = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{Float64} : CRTripletResult{Float64}
     f_local = _LRespLocal(cfg, X, Y, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro,
-                          Ref{Union{Nothing,CRTripletResult{Float64}}}(nothing))
+                          Ref{Union{Nothing,CRT}}(nothing))
     return f_local, ins, (Yfro === nothing ? _EMPTY_F64_VEC : Yfro)
 end
 
@@ -1278,6 +1354,13 @@ end
     end
     return m
 end
+@inline function _lane_mask(cr::CRTripletSummary)::UInt64
+    m = UInt64(0)
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        m |= _lane_mask(cr.buf[i])
+    end
+    return m
+end
 @inline function _lane_mask(a::CRAtomResult)::UInt64
     return _lane_mask(a.n_lev) | _lane_mask(a.n_tail) |
            _lane_mask(a.S_CR) | _lane_mask(a.α_CR_ne) |
@@ -1313,6 +1396,13 @@ end
 @inline _proj_any(::Type{Dsub}, ::Nothing, ::NTuple{K,Int}) where {Dsub,K} = nothing
 @inline _proj_any(::Type{Dsub}, v::AbstractArray{<:Real}, lanes::NTuple{K,Int}) where {Dsub,K} =
     Dsub[_proj_any(Dsub, z, lanes) for z in v]
+@inline function _proj_any(::Type{Dsub}, cr::CRTripletSummary, lanes::NTuple{K,Int}) where {Dsub,K}
+    buf = _alloc_cr_sum_buf(Dsub)
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        buf[i] = _proj_dual(Dsub, cr.buf[i], lanes)
+    end
+    return CRTripletSummary{Dsub}(cr.ng, buf)
+end
 function _proj_any(::Type{Dsub}, a::CRAtomResult, lanes::NTuple{K,Int}) where {Dsub,K}
     return CRAtomResult{Dsub}(
         Dsub[_proj_dual(Dsub, z, lanes) for z in a.n_lev], _proj_dual(Dsub, a.n_tail, lanes),
@@ -1353,6 +1443,13 @@ end
 @inline _scat_any(::Type{T}, ::Nothing, ::NTuple{C,Int}) where {T,C} = nothing
 @inline _scat_any(::Type{T}, v::AbstractArray{<:Real}, inv_map::NTuple{C,Int}) where {T,C} =
     T[_scat_any(T, z, inv_map) for z in v]
+@inline function _scat_any(::Type{T}, cr::CRTripletSummary, inv_map::NTuple{C,Int}) where {T,C}
+    buf = _alloc_cr_sum_buf(T)
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        buf[i] = _scat_dual(T, cr.buf[i], inv_map)
+    end
+    return CRTripletSummary{T}(cr.ng, buf)
+end
 function _scat_any(::Type{T}, a::CRAtomResult, inv_map::NTuple{C,Int}) where {T,C}
     return CRAtomResult{T}(
         T[_scat_dual(T, z, inv_map) for z in a.n_lev], _scat_dual(T, a.n_tail, inv_map),
@@ -1383,6 +1480,7 @@ _scat_any(::Type{T}, cr::CRTripletResult, inv_map::NTuple{C,Int}) where {T,C} =
 @inline _fin_any(x::Real) = _fin_dual(x)
 @inline _fin_any(::Nothing) = true
 @inline _fin_any(v::AbstractArray) = all(_fin_any, v)
+@inline _fin_any(cr::CRTripletSummary) = all(_fin_dual, cr.buf)
 @inline function _fin_any(a::CRAtomResult)
     return _fin_any(a.n_lev) && _fin_dual(a.n_tail) &&
            _fin_dual(a.S_CR) && _fin_dual(a.α_CR_ne) &&
@@ -1450,6 +1548,12 @@ end
 @inline _merge_any_sub(acc::Number, ::Number, ::UInt64) = acc
 @inline _merge_any_sub(acc::Vector{T}, cur::Vector{T}, submask::UInt64) where {T<:ForwardDiff.Dual} =
     T[_merge_dual_sub(acc[i], cur[i], submask) for i in eachindex(acc)]
+@inline function _merge_any_sub(a::CRTripletSummary{T}, b::CRTripletSummary{T}, submask::UInt64) where {T<:ForwardDiff.Dual}
+    @inbounds for i in 1:CR_TRIPLET_SUM_LEN
+        a.buf[i] = _merge_dual_sub(a.buf[i], b.buf[i], submask)
+    end
+    return a
+end
 function _merge_any_sub(a::CRAtomResult{T}, b::CRAtomResult{T}, submask::UInt64) where {T<:ForwardDiff.Dual}
     return CRAtomResult{T}(
         _merge_any_sub(a.n_lev, b.n_lev, submask), _merge_dual_sub(a.n_tail, b.n_tail, submask),
@@ -2079,6 +2183,7 @@ struct _ResidWS{T,CR}
     pn::Vector{T}; en::Vector{T}; pθ::Vector{T}; eθ::Vector{T}
     csθ::Vector{T}; Ptθ::Vector{T}
     cr_trips::Vector{CR}
+    cr_bufs::Vector{Vector{T}}
     N_col_H_n::Vector{T}; N_col_He1_n::Vector{T}; N_col_He2_n::Vector{T}
     N_col_H_θ::Vector{T}; N_col_He1_θ::Vector{T}; N_col_He2_θ::Vector{T}
     N_out_H_θ::Vector{T}; N_out_He1_θ::Vector{T}; N_out_He2_θ::Vector{T}
@@ -2101,7 +2206,8 @@ end
 
 function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
     nb = nz + 1
-    CR = Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
+    CR = ng <= CR_SUMMARY_MAXG ? Union{CRTripletSummary{T},CRTripletSummary{Float64},Nothing} :
+                                 Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
     return _ResidWS{T,CR}(
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
@@ -2114,6 +2220,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{CR}(undef, nz),
+        [Vector{T}(undef, CR_TRIPLET_SUM_LEN) for _ in 1:nz],
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
@@ -2147,7 +2254,8 @@ function _resid_ws(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         ws = _ResidWS(T, nz, ng, ns, ny_eff)
         d[key] = ws
     end
-    CR = Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
+    CR = ng <= CR_SUMMARY_MAXG ? Union{CRTripletSummary{T},CRTripletSummary{Float64},Nothing} :
+                                 Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
     return ws::_ResidWS{T,CR}
 end
 
@@ -2348,42 +2456,58 @@ end
         Eθk = view(Eθ, :, k)
         pre_nk = nuc_pre_in !== nothing ? nuc_pre_in[1][k] : nothing
         pre_θk = nuc_pre_in !== nothing ? nuc_pre_in[2][k] : nothing
+        CRT_F64 = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{Float64} : CRTripletResult{Float64}
+        CRT_T   = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{T}       : CRTripletResult{T}
         p_m = zero(T); u_m = zero(T); cs_m = zero(T); cs_c = zero(T); cs_n = zero(T)
-        cr_m::Union{Nothing,CRTripletResult{Float64}} = nothing
-        cr_c::Union{Nothing,CRTripletResult{Float64}} = nothing
-        cr_k::Union{Nothing,CRTripletResult{T},CRTripletResult{Float64}} = nothing
+        cr_m::Union{Nothing,CRT_F64} = nothing
+        cr_c::Union{Nothing,CRT_F64} = nothing
+        cr_k::Union{Nothing,CRT_T,CRT_F64} = nothing
         # Float64 coupled zone: the θ-state EOS value, CR triplet and the TDC response base are ONE evaluation
         # (same function, same inputs: ρ, T, x, E_g, dr, N_col_*, frozen Y_nuc) from the linear-response Dual pass.
         if merge_f64
             f_loc, ins_k, ex_k = _lresp_setup(dθ[k], Tθ[k], xθk, Eθk, N_H2_col[k],
                                               rws.N_out_H_θ[k], rws.N_out_He1_θ[k], rws.N_out_He2_θ[k],
                                               rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
-            v_k = Float64[pval(z) for z in ins_k]
+            v_k = _get_key_buf()
+            _key_push!(v_k, ins_k)
             y_k, _, cr_m_raw = lresp_base!(lcache.entries[k], f_loc, v_k, 2 + ns, ex_k, cfg)
-            cr_m = cr_m_raw::Union{Nothing,CRTripletResult{Float64}}
+            cr_m = cr_m_raw::Union{Nothing,CRT_F64}
             p_m = convert(T, y_k[1]); u_m = convert(T, y_k[2])
             cs_m = convert(T, sqrt(max((5.0 / 3.0) * p_m / dθ[k], zero(p_m / dθ[k]))))
         end
         # Dual pass whose zone inputs ALL have zero partials (e.g. the other colours of `assemble_band!`): the zone's
         # EOS outputs are constants, equal to the memoized Float64 base of the same inputs (exact, partials = 0).
-        # θ-state: the memoized base (`ent_θ.aux` is kept as Float64 and lifted lazily only if needed!);
-        # n-state at θ ≠ 1: the memoized (p, e) of the same bit-equal inputs.
         skip_dual = false
         ent_θ = nothing
         if dual_skip
-            f_loc, ins_k, ex_k = _lresp_setup(dθ[k], Tθ[k], xθk, Eθk, N_H2_col[k],
-                                              rws.N_out_H_θ[k], rws.N_out_He1_θ[k], rws.N_out_He2_θ[k],
-                                              rθ[k + 1] - rθ[k], cfg, ng, ns, lrad, Yθk)
-            if all(_no_partials, ins_k) && all(_no_partials, Yθk)
+            dr_θk = rθ[k + 1] - rθ[k]
+            if _no_partials(dθ[k]) && _no_partials(Tθ[k]) && _const_in(xθk) && (!lrad || _const_in(Eθk)) &&
+               _no_partials(N_H2_col[k]) && _no_partials(rws.N_out_H_θ[k]) && _no_partials(rws.N_out_He1_θ[k]) &&
+               _no_partials(rws.N_out_He2_θ[k]) && _no_partials(dr_θk) && _const_in(Yθk)
                 v_k = _get_key_buf()
-                _key_push!(v_k, ins_k)
+                _key_push!(v_k, dθ[k]); _key_push!(v_k, Tθ[k]); _key_push!(v_k, xθk)
+                ng_eff_lr = max(ng, 1)
+                if lrad
+                    _key_push!(v_k, Eθk)
+                else
+                    for _ in 1:ng_eff_lr; push!(v_k, 0.0); end
+                end
+                _key_push!(v_k, N_H2_col[k]); _key_push!(v_k, rws.N_out_H_θ[k])
+                _key_push!(v_k, rws.N_out_He1_θ[k]); _key_push!(v_k, rws.N_out_He2_θ[k]); _key_push!(v_k, dr_θk)
+                ex_k = if isempty(Yθk)
+                    _EMPTY_F64_VEC
+                else
+                    eb = _get_ex_buf()
+                    _key_push!(eb, Yθk)
+                    eb
+                end
                 ent_θ = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)
             end
         end
         if ent_θ !== nothing
             p_c = ent_θ.y[1]; u_c = ent_θ.y[2]
             cs_c = convert(T, sqrt(max((5.0 / 3.0) * p_c / pval(dθ[k]), zero(p_c))))
-            cr_c = ent_θ.aux::Union{Nothing,CRTripletResult{Float64}}
+            cr_c = ent_θ.aux::Union{Nothing,CRT_F64}
             if θ == 1.0
                 pn[k] = convert(T, p_c); en[k] = convert(T, u_c)
                 cs_n = cs_c; cr_k = cr_c
@@ -2422,7 +2546,15 @@ end
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
             csθ[k] = cs_n
-            reuse_cr && (rws.cr_trips[k] = cr_k)
+            if reuse_cr
+                if cr_k isa CRTripletSummary{T} && T !== Float64
+                    zb = rws.cr_bufs[k]
+                    copyto!(zb, cr_k.buf)
+                    rws.cr_trips[k] = CRTripletSummary{T}(cr_k.ng, zb)
+                else
+                    rws.cr_trips[k] = cr_k
+                end
+            end
         elseif merge_f64
             csθ[k] = cs_m
             reuse_cr && (rws.cr_trips[k] = cr_m)
@@ -2436,7 +2568,15 @@ end
                 N_col_H_θ_vec[k], N_col_He1_θ_vec[k], N_col_He2_θ_vec[k],
                 pre_θk, reuse_cr
             )
-            reuse_cr && (rws.cr_trips[k] = cr_θ)
+            if reuse_cr
+                if cr_θ isa CRTripletSummary{T} && T !== Float64
+                    zb = rws.cr_bufs[k]
+                    copyto!(zb, cr_θ.buf)
+                    rws.cr_trips[k] = CRTripletSummary{T}(cr_θ.ng, zb)
+                else
+                    rws.cr_trips[k] = cr_θ
+                end
+            end
         end
         if ltdc
             Pt_n   = tdc_pturb(wn[k], wn[k + 1], dn[k], tdc_par)

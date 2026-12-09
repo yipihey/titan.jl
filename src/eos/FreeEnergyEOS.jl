@@ -310,6 +310,84 @@ end
     return HeavyIons{S}(true, nI, nIi, neI, S53, vub, z0, z0)
 end
 
+const _MAX_COMP_METALS  = 20
+const _METAL_RING_SIZE  = 64
+const _METAL_DATA_TUP   = Tuple(METAL_DATA_LIST)
+const _METAL_IDX_BY_Z   = ntuple(z -> UInt8(something(findfirst(md -> md.Z == z, METAL_DATA_LIST), 0)), Val(32))
+const _CNO_IDS          = (_METAL_IDX_BY_Z[6], _METAL_IDX_BY_Z[7], _METAL_IDX_BY_Z[8])
+
+"""Pooled pointer-backed fixed-capacity metal list `(MetalAtomData, mass_g, n_tot_s)` for `GasComp{T}` (zero heap allocs & zero LLVM SROA)."""
+struct MetalList{T} <: AbstractVector{Tuple{MetalAtomData,Float64,T}}
+    len::Int
+    ids::Vector{UInt8}
+    masses::Vector{Float64}
+    ns::Vector{T}
+end
+@inline Base.size(ml::MetalList) = (ml.len,)
+@inline Base.length(ml::MetalList) = ml.len
+@inline Base.isempty(ml::MetalList) = ml.len == 0
+@inline function Base.getindex(ml::MetalList{T}, i::Int) where {T}
+    @boundscheck (1 <= i <= ml.len) || throw(BoundsError(ml, i))
+    @inbounds return (_METAL_DATA_TUP[ml.ids[i]], ml.masses[i], ml.ns[i])
+end
+
+mutable struct _MetalListRing{T}
+    idx::Int
+    empty_ml::MetalList{T}
+    ids_pool::Vector{Vector{UInt8}}
+    masses_pool::Vector{Vector{Float64}}
+    ns_pool::Vector{Vector{T}}
+end
+function _MetalListRing{T}() where {T}
+    em = MetalList{T}(0, UInt8[], Float64[], T[])
+    return _MetalListRing{T}(0, em,
+                             [Vector{UInt8}(undef, _MAX_COMP_METALS) for _ in 1:_METAL_RING_SIZE],
+                             [Vector{Float64}(undef, _MAX_COMP_METALS) for _ in 1:_METAL_RING_SIZE],
+                             [Vector{T}(undef, _MAX_COMP_METALS) for _ in 1:_METAL_RING_SIZE])
+end
+
+const _SLOT_METAL_LIST_RING = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_metal_ring(::Type{T}) where {T}
+    s = titan_slot()
+    d = s > 0 ? (@inbounds _SLOT_METAL_LIST_RING[s]) :
+        get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_metal_list_ring)::Dict{DataType,Any}
+    ring = get(d, T, nothing)
+    if ring === nothing
+        ring = _MetalListRing{T}()
+        d[T] = ring
+    end
+    return ring::_MetalListRing{T}
+end
+
+@inline _empty_metal_list(::Type{T}) where {T} = _get_metal_ring(T).empty_ml
+
+@inline function _alloc_metal_bufs(::Type{T}) where {T}
+    r = _get_metal_ring(T)
+    nxt = (r.idx & (_METAL_RING_SIZE - 1)) + 1
+    r.idx = nxt
+    @inbounds return (r.ids_pool[nxt], r.masses_pool[nxt], r.ns_pool[nxt])
+end
+
+@inline function _single_metal_list(md::MetalAtomData, mg::Float64, n::T) where {T}
+    ids, masses, ns = _alloc_metal_bufs(T)
+    @inbounds begin
+        ids[1]    = _METAL_IDX_BY_Z[md.Z]
+        masses[1] = mg
+        ns[1]     = n
+    end
+    return MetalList{T}(1, ids, masses, ns)
+end
+
+@inline function _map_metals(::Type{S2}, f::F, ml::MetalList{S1}) where {S2,F,S1}
+    ml.len == 0 && return _empty_metal_list(S2)
+    _, _, ns2 = _alloc_metal_bufs(S2)
+    @inbounds for i in 1:ml.len
+        ns2[i] = convert(S2, f(ml.ns[i]))
+    end
+    return MetalList{S2}(ml.len, ml.ids, ml.masses, ns2)
+end
+
 """Composition descriptor for unified `FreeEnergyEOS` equilibrium (H, He, free neutrons, active metals)."""
 struct GasComp{T}
     nH_tot::T
@@ -318,21 +396,23 @@ struct GasComp{T}
     has_H::Bool
     has_He::Bool
     has_metals::Bool
-    metals::Vector{Tuple{MetalAtomData,Float64,T}} # (atom_data, mass_g, n_tot_s)
+    metals::MetalList{T} # (atom_data, mass_g, n_tot_s)
 end
 
 function _comp_from_xyz(ρ, X::Float64, Y::Float64, Z::Float64)
     S = promote_type(typeof(ρ), Float64)
     nH_tot  = convert(S, ρ * X / M_H)
     nHe_tot = convert(S, ρ * Y / M_HE)
-    metals  = Tuple{MetalAtomData,Float64,S}[]
     if Z > 0.0
-        for i in 1:3
-            ni = convert(S, ρ * Z * CNO_FRACS[i] / CNO_M[i])
-            push!(metals, (CNO_DATA[i], CNO_M[i], ni))
+        ids, masses, ns = _alloc_metal_bufs(S)
+        @inbounds for i in 1:3
+            ids[i]    = _CNO_IDS[i]
+            masses[i] = CNO_M[i]
+            ns[i]     = convert(S, ρ * Z * CNO_FRACS[i] / CNO_M[i])
         end
+        return GasComp{S}(nH_tot, nHe_tot, zero(S), X > 0.0, Y > 0.0, true, MetalList{S}(3, ids, masses, ns))
     end
-    return GasComp{S}(nH_tot, nHe_tot, zero(S), X > 0.0, Y > 0.0, !isempty(metals), metals)
+    return GasComp{S}(nH_tot, nHe_tot, zero(S), X > 0.0, Y > 0.0, false, _empty_metal_list(S))
 end
 
 function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64})
@@ -340,14 +420,7 @@ function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64
     nH_tot  = zero(S)
     nHe_tot = zero(S)
     n_n     = zero(S)
-    n_met   = 0
-    ρv = pval(ρ)
-    @inbounds for i in eachindex(Y_nuc)
-        yi = pval(Y_nuc[i])
-        (yi > 0.0 && ρv * N_AVOG * yi > 0.0) || continue
-        round(Int, Z_vec[i]) > 2 && (n_met += 1)
-    end
-    metals = Vector{Tuple{MetalAtomData,Float64,S}}(undef, n_met)
+    ids, masses, ns = _alloc_metal_bufs(S)
     im = 0
     @inbounds for i in eachindex(Y_nuc)
         yi = Y_nuc[i]
@@ -363,14 +436,17 @@ function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64
         elseif zi == 2
             nHe_tot += ni
         else
-            md = get(METAL_BY_Z, zi, nothing)
-            md === nothing && error("FreeEnergyEOS: unsupported metal atomic number Z=$zi (supported: C,N,O,Ne,Mg,Si,S,Ar,Ca,Ti,Cr,Fe,Ni)")
+            id = (1 <= zi <= 32) ? _METAL_IDX_BY_Z[zi] : UInt8(0)
+            id == UInt8(0) && error("FreeEnergyEOS: unsupported metal atomic number Z=$zi (supported: C,N,O,Ne,Mg,Si,S,Ar,Ca,Ti,Cr,Fe,Ni)")
             im += 1
-            metals[im] = (md, A_vec[i] * M_AMU, ni)
+            im > _MAX_COMP_METALS && error("FreeEnergyEOS: too many active metal species ($im > $_MAX_COMP_METALS)")
+            ids[im]    = id
+            masses[im] = A_vec[i] * M_AMU
+            ns[im]     = convert(S, ni)
         end
     end
-    im < n_met && resize!(metals, im)
-    return GasComp{S}(nH_tot, nHe_tot, n_n, pval(nH_tot) > 0.0, pval(nHe_tot) > 0.0, !isempty(metals), metals)
+    metals = im == 0 ? _empty_metal_list(S) : MetalList{S}(im, ids, masses, ns)
+    return GasComp{S}(nH_tot, nHe_tot, n_n, pval(nH_tot) > 0.0, pval(nHe_tot) > 0.0, im > 0, metals)
 end
 
 @inline function _lse2(a, b)
@@ -1433,8 +1509,8 @@ metal_comp_from_z(ρ, Z::Float64) = _metals_only(_comp_from_xyz(ρ, 0.0, 0.0, Z)
     ET = promote_type(eltype(m), typeof(T), TC, typeof(nH2), typeof(nH), typeof(nHp), typeof(nHe),
                       typeof(nHep), typeof(nHepp), typeof(ne_k), Float64)
     hi, ln_ne_I = eval_metal_stages(mcomp, T, exp(m[5]), m[1], m[2], m[3], m[4])
-    ln_ne_hh = pval(ne_k) > 0.0 ? log(ne_k) : convert(ET, -1.0e6)
-    ln_ne = pval(ln_ne_I) > -9.0e5 ? (pval(ne_k) > 0.0 ? _lse2(ln_ne_hh, ln_ne_I) : ln_ne_I) : ln_ne_hh
+    ln_ne_hh = pval(ne_k) > 0.0 ? convert(ET, log(ne_k)) : convert(ET, -1.0e6)
+    ln_ne = pval(ln_ne_I) > -9.0e5 ? (pval(ne_k) > 0.0 ? convert(ET, _lse2(ln_ne_hh, ln_ne_I)) : convert(ET, ln_ne_I)) : ln_ne_hh
     # r5…r9 depend on (nc, S_nc, c7…c10, μ_e) only; the hard-sphere shifts c1…c6 are not used here
     sh = _chem_shifts(T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, ln_ne, hi, true, false,
                       pairs, coulomb, hs, par, ET)
@@ -1483,7 +1559,7 @@ function _solve_metals_fixed(mcomp::GasComp{Float64}, T::Float64, sp::NTuple{6,F
     end
     tried = Vector{Float64}[m]
     for (md, mg, n) in mcomp.metals
-        cj = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true, Tuple{MetalAtomData,Float64,Float64}[(md, mg, n)])
+        cj = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true, _single_metal_list(md, mg, n))
         Rj = Rof(cj)
         m1, ok1 = _metal_fields_newton(Rj, start(cj))
         ok1 || continue
@@ -1634,12 +1710,7 @@ end
 @inline function _gc_strip_val_layer(::Type{S}, mc::GasComp) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
     V0 = ForwardDiff.valtype(V)
     S1 = ForwardDiff.Dual{Tag,V0,C}
-    nm = length(mc.metals)
-    mv = Vector{Tuple{MetalAtomData,Float64,S1}}(undef, nm)
-    @inbounds for i in 1:nm
-        md, mg, n = mc.metals[i]
-        mv[i] = (md, mg, _strip_val_layer(convert(S, n)))
-    end
+    mv = _map_metals(S1, n -> _strip_val_layer(convert(S, n)), mc.metals)
     return GasComp{S1}(_strip_val_layer(convert(S, mc.nH_tot)),
                        _strip_val_layer(convert(S, mc.nHe_tot)),
                        _strip_val_layer(convert(S, mc.n_n)),
@@ -1707,7 +1778,7 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
         rn = memo.rn_f
     else
         mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
-                                   Tuple{MetalAtomData,Float64,Float64}[(md, mg, Float64(pval(n))) for (md, mg, n) in mcomp.metals])
+                                   _map_metals(Float64, n -> Float64(pval(n)), mcomp.metals))
         m, ok, rn = _solve_metals_fixed(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par)
         if ok
             hi_f = eval_metal_stages(mcomp_f, Tf, exp(m[5]), m[1], m[2], m[3], m[4])[1]
@@ -1810,11 +1881,7 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
                _MetalBatchDual1(spf[3], p1(sp_S[3])), _MetalBatchDual1(spf[4], p1(sp_S[4])),
                _MetalBatchDual1(spf[5], p1(sp_S[5])), _MetalBatchDual1(spf[6], p1(sp_S[6])))
         ne1 = _MetalBatchDual1(nekf, p1(ne_S))
-        mv1 = Vector{Tuple{MetalAtomData,Float64,_MetalBatchDual1}}(undef, nm)
-        @inbounds for i in 1:nm
-            md, mg, nS = mc_S.metals[i]
-            mv1[i] = (md, mg, _MetalBatchDual1(ForwardDiff.value(nS), p1(nS)))
-        end
+        mv1 = _map_metals(_MetalBatchDual1, nS -> _MetalBatchDual1(ForwardDiff.value(nS), p1(nS)), mc_S.metals)
         mc1 = GasComp{_MetalBatchDual1}(zero(_MetalBatchDual1), zero(_MetalBatchDual1), zero(_MetalBatchDual1),
                                         false, false, true, mv1)
         m1  = _metal_fields_lift(m, T1, sp1, ne1, mc1, kw)
@@ -1830,7 +1897,6 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
                             mk1(hi0.e_ion_I, ForwardDiff.partials(hi1.e_ion_I)[1]))
     end
     P7 = zeros(Float64, 7, C)
-    mv8 = Vector{Tuple{MetalAtomData,Float64,_MetalBatchDual8}}(undef, nm)
     nact = length(act)
     @inbounds for k0 in 1:8:nact
         nb = min(8, nact - k0 + 1)
@@ -1840,10 +1906,7 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, m::Vector{Float64}, Tf::Float6
                _MetalBatchDual8(spf[3], pk(sp_S[3])), _MetalBatchDual8(spf[4], pk(sp_S[4])),
                _MetalBatchDual8(spf[5], pk(sp_S[5])), _MetalBatchDual8(spf[6], pk(sp_S[6])))
         ne8 = _MetalBatchDual8(nekf, pk(ne_S))
-        for i in 1:nm
-            md, mg, nS = mc_S.metals[i]
-            mv8[i] = (md, mg, _MetalBatchDual8(ForwardDiff.value(nS), pk(nS)))
-        end
+        mv8 = _map_metals(_MetalBatchDual8, nS -> _MetalBatchDual8(ForwardDiff.value(nS), pk(nS)), mc_S.metals)
         mc8 = GasComp{_MetalBatchDual8}(zero(_MetalBatchDual8), zero(_MetalBatchDual8), zero(_MetalBatchDual8),
                                         false, false, true, mv8)
         m8  = _metal_fields_lift(m, T8, sp8, ne8, mc8, kw)
@@ -1948,8 +2011,6 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,
     P_out = zeros(Float64, 7, W)
     P_in  = zeros(Float64, 7, C)
     P_mix = zeros(Float64, 7, W, C)
-    nm = length(mc_S.metals)
-    mv14 = Vector{Tuple{MetalAtomData,Float64,_MetalNestedDual14}}(undef, nm)
     nc = length(act_c)
     kw = (; pairs, coulomb, hs, par)
     @inbounds for (iw, w) in enumerate(act_w)
@@ -1960,10 +2021,7 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, fl::Tuple{Bool,Bool,
                     _pack_nested14(sp_S[3], w, act_c, k0, nb), _pack_nested14(sp_S[4], w, act_c, k0, nb),
                     _pack_nested14(sp_S[5], w, act_c, k0, nb), _pack_nested14(sp_S[6], w, act_c, k0, nb))
             ne14 = _pack_nested14(ne_S, w, act_c, k0, nb)
-            for i in 1:nm
-                md, mg, nS = mc_S.metals[i]
-                mv14[i] = (md, mg, _pack_nested14(nS, w, act_c, k0, nb))
-            end
+            mv14 = _map_metals(_MetalNestedDual14, nS -> _pack_nested14(nS, w, act_c, k0, nb), mc_S.metals)
             mc14 = GasComp{_MetalNestedDual14}(zero(_MetalNestedDual14), zero(_MetalNestedDual14), zero(_MetalNestedDual14),
                                                false, false, true, mv14)
             m14  = _metal_fields_lift(m, T14, sp14, ne14, mc14, kw)
@@ -2009,13 +2067,13 @@ ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{T}) where {T} = false
 ForwardDiff.:≺(::Type{_MetalFieldTag}, ::Type{_MetalFieldTag}) = false
 
 # `GasComp{S}` with every entry converted to `S`, and its value-level (one Dual layer stripped) counterpart.
-_gc_convert(::Type{S}, mc::GasComp) where {S} =
+@inline _gc_convert(::Type{S}, mc::GasComp) where {S} =
     GasComp{S}(convert(S, mc.nH_tot), convert(S, mc.nHe_tot), convert(S, mc.n_n), mc.has_H, mc.has_He, mc.has_metals,
-               Tuple{MetalAtomData,Float64,S}[(md, mg, convert(S, n)) for (md, mg, n) in mc.metals])
-_gc_value(::Type{V}, mc::GasComp) where {V} =
+               _map_metals(S, n -> convert(S, n), mc.metals))
+@inline _gc_value(::Type{V}, mc::GasComp) where {V} =
     GasComp{V}(ForwardDiff.value(mc.nH_tot), ForwardDiff.value(mc.nHe_tot), ForwardDiff.value(mc.n_n), mc.has_H, mc.has_He,
                mc.has_metals,
-               Tuple{MetalAtomData,Float64,V}[(md, mg, ForwardDiff.value(n)) for (md, mg, n) in mc.metals])
+               _map_metals(V, ForwardDiff.value, mc.metals))
 
 """
     _metal_fields_lift(m, T, sp, ne_k, mcomp, kw) -> Vector{S}
@@ -2212,7 +2270,7 @@ end
 """Metal-free copy of `comp` (same H, He, n)."""
 _strip_metals(comp::GasComp{Float64}) =
     GasComp{Float64}(comp.nH_tot, comp.nHe_tot, comp.n_n, comp.has_H, comp.has_He, false,
-                     Tuple{MetalAtomData,Float64,Float64}[])
+                     _empty_metal_list(Float64))
 
 """
 Add the metals to a converged metal-free state `w4`. The metal block is a mean-field fixed point (Coulomb
@@ -2258,16 +2316,18 @@ function _add_metals(w4::Vector{Float64}, T::Float64, comp::GasComp{Float64};
             best = _better_eq_cand(best, _solve_newton_comp(vcat(w4, m2), T, comp; kw...))
         end
     end
-    for (md, mg, n) in (single_starts ? comp.metals : Tuple{MetalAtomData,Float64,Float64}[])
-        cj = GasComp{Float64}(comp.nH_tot, comp.nHe_tot, comp.n_n, comp.has_H, comp.has_He, true,
-                              Tuple{MetalAtomData,Float64,Float64}[(md, mg, n)])
-        m1, ok1 = _solve_metal_fields(w4, T, cj, nothing; kw...)
-        ok1 || continue
-        any(x -> maximum(abs, x .- m1) <= 1.0e-6 * max(1.0, maximum(abs, m1)), tried) && continue
-        push!(tried, m1)
-        m2, _ = _metal_fields_newton(w4, T, comp, m1; kw...)
-        all(isfinite, m2) || continue
-        best = _better_eq_cand(best, _solve_newton_comp(vcat(w4, m2), T, comp; kw...))
+    if single_starts
+        for (md, mg, n) in comp.metals
+            cj = GasComp{Float64}(comp.nH_tot, comp.nHe_tot, comp.n_n, comp.has_H, comp.has_He, true,
+                                  _single_metal_list(md, mg, n))
+            m1, ok1 = _solve_metal_fields(w4, T, cj, nothing; kw...)
+            ok1 || continue
+            any(x -> maximum(abs, x .- m1) <= 1.0e-6 * max(1.0, maximum(abs, m1)), tried) && continue
+            push!(tried, m1)
+            m2, _ = _metal_fields_newton(w4, T, comp, m1; kw...)
+            all(isfinite, m2) || continue
+            best = _better_eq_cand(best, _solve_newton_comp(vcat(w4, m2), T, comp; kw...))
+        end
     end
     return best
 end
