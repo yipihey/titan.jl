@@ -2764,6 +2764,13 @@ end
     proc_z  = diag_out === nothing ? nothing : zeros(Float64, 9, nz)   # sink: ε_nuc by process (NucNet `proc_out`)
     if lnuc
         titan_pfor(nz) do k
+            if pval(Tθ[k]) < 1.0e5
+                @inbounds for i in 1:ny
+                    Ydot_z[i, k] = zero(T)
+                end
+                eps_n_z[k] = zero(T)
+                return
+            end
             Yθk = view(Yθ, :, k)
             if T <: ForwardDiff.Dual && proc_z === nothing && _no_partials(dθ[k]) && _no_partials(Tθ[k]) && _const_in(Yθk)
                 ent = lcache === nothing ? nothing : lcache.entries[k]

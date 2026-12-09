@@ -773,6 +773,13 @@ using Titan.ExplorerFrame
         @test all(>(0.0), st_uf250.x_chem)
         @test st_uf240.x_chem[Titan.PrimordialNet.I_HP, 3] === st_uf250.x_chem[Titan.PrimordialNet.I_HP, 3]
         @test st_uf260.x_chem[Titan.PrimordialNet.I_H2, 3] === st_uf250.x_chem[Titan.PrimordialNet.I_H2, 3]
+
+        # (f) Wave-6 Bank+85 cross-stage band reuse & sub-percent-Mach TDC w active-set error scale
+        @test nk_b.have_saved_band
+        @test isapprox(nk_b.saved_theta_dt, Trbdf2.C2 * res_b.dt_used; rtol = 1.0e-12)
+        st_e0 = copy(st_b); st_eg = copy(st_b); st_e1 = copy(st_b)
+        st_e0.w[3] = 5.0; st_eg.w[3] = 1.2; st_e1.w[3] = 0.0   # ~3e-5 c_s dying eddy crossing w = 0
+        @test Trbdf2.estimate_error(st_e0, st_eg, st_e1, cfg_fast) < 1.0
     end
 
 end

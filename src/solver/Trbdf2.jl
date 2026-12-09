@@ -264,7 +264,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
         if ng > 0
             Etot_1 = 0.0
             for g in 1:ng; Etot_1 += st_1.E[g, k]; end
-            efloor = 1e-8 * max(Etot_1, 1e-30)
+            efloor = 1.0e-5 * max(Etot_1, 1.0e-30)
             for g in 1:ng
                 esc = max(st_1.E[g, k], st_g.E[g, k], st_n.E[g, k], efloor)
                 e_E = fac * abs((st_1.E[g, k] - st_g.E[g, k]) * inv_1g -
@@ -289,23 +289,22 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
             end
         end
     end
-    cs_if = Vector{Float64}(undef, nz)
+    cs_z = Vector{Float64}(undef, nz)
     if nz >= 2
-        titan_pfor(nz - 1) do idx
-            j = idx + 1
-            Yj = has_nuc ? view(st_1.Y_nuc, :, j) : nothing
-            xj = ns > 0 ? view(st_1.x_chem, :, j) : nothing
-            _, _, cs_if[j] = eval_eos(st_1.rho[j], st_1.T[j], cfg; Y_nuc = Yj, x_chem = xj)
+        titan_pfor(nz) do k
+            Yk = has_nuc ? view(st_1.Y_nuc, :, k) : nothing
+            xk = ns > 0 ? view(st_1.x_chem, :, k) : nothing
+            _, _, cs_z[k] = eval_eos(st_1.rho[k], st_1.T[k], cfg; Y_nuc = Yk, x_chem = xk)
         end
     end
     @inbounds for j in 2:nz
-        cs_j = cs_if[j]
-        usc = max(abs(st_1.u[j]), abs(st_n.u[j]), cs_j, 1e-10)
+        cs_j = max(cs_z[j - 1], cs_z[j])
+        usc = max(abs(st_1.u[j]), abs(st_g.u[j]), abs(st_n.u[j]), cs_j, 1e-10)
         e_u = fac * abs((st_1.u[j] - st_g.u[j]) * inv_1g -
                         (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
         emax = max(emax, e_u)
         if cfg.convection.enabled
-            wsc = max(abs(st_1.w[j]), abs(st_n.w[j]), cfg.convection.w_floor * cs_j, 1e-10)
+            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), 1.0e-2 * cs_j, cfg.convection.w_floor * cs_j, 1e-10)
             e_w = fac * abs((st_1.w[j] - st_g.w[j]) * inv_1g -
                             (st_g.w[j] - st_n.w[j]) * inv_g) / (rtol * wsc)
             emax = max(emax, e_w)
@@ -406,7 +405,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
-                                             u_grid_prescribed, trace_x_weight, underflow_guard)
+                                             u_grid_prescribed, trace_x_weight, underflow_guard,
+                                             allow_cross_stage_reuse = (res1.niters <= 8 && res1.ncauchy == 0))
 
                         if res2.converged
                             err = estimate_error(st_n, st_g, st, cfg)
@@ -416,7 +416,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.step += 1
                                 st.time += dt
                                 st.dt    = dt
-                                fac = err > 0.0 ? clamp(0.9 * err^(-0.5), 0.5, 1.5) : 1.5
+                                fac_max  = nrej_newton > 0 ? 1.0 : 1.5
+                                fac = err > 0.0 ? clamp(0.9 * err^(-0.5), 0.5, fac_max) : fac_max
                                 st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
                                 st.ctrl.err_prev = err
@@ -444,7 +445,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     st.step += 1
                     st.time += dt
                     st.dt    = dt
-                    st.dt_next = clamp(dt * 1.15, cfg.solver.dt_min, cfg.solver.dt_max)
+                    st.dt_next = clamp(dt * (nrej_newton > 0 ? 1.0 : 1.15), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = 3
                     st.ctrl.n_accept += 1
@@ -468,7 +469,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     @inbounds for k in 1:st.nz
                         relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))
                     end
-                    fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, 1.35) : 1.35
+                    fac_be_max = nrej_newton > 0 ? 1.0 : 1.35
+                    fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, fac_be_max) : fac_be_max
                     st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)

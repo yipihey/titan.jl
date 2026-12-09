@@ -68,10 +68,17 @@ mutable struct NKWorkspace
     δd_band25::Vector{_NKBandFastDual}
     Rd_band25::Vector{_NKBandFastDual}
     Fd_band25::Vector{_NKBandFastDual}
-    # Shamanskii preconditioner scale-ratio buffers & assembly diagnostics
+    # Shamanskii preconditioner scale-ratio buffers, cross-stage Bank+85 state & assembly diagnostics
     s_band::Vector{Float64}
     s_cur::Vector{Float64}
     p_scale::Vector{Float64}
+    r_scale::Vector{Float64}
+    row_mer_saved::Vector{Float64}
+    w_reg_saved::Vector{UInt8}
+    w_val_saved::Vector{Float64}
+    have_saved_band::Bool
+    saved_theta_dt::Float64
+    saved_theta::Float64
     n_band_assem::Int
     n_band_reuse::Int
 end
@@ -94,7 +101,8 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
         Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, nb),
         Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, nb),
-        ones(n), ones(n), ones(n), 0, 0,
+        ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(UInt8, nb), zeros(nb),
+        false, 0.0, 0.0, 0, 0,
     )
 end
 
@@ -313,6 +321,7 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       dt::Float64, θ::Float64, ω::Vector{Float64};
                       row_mer::Union{Nothing,Vector{Float64}} = nothing,
                       precond_scale::Union{Nothing,Vector{Float64}} = nothing,
+                      row_precond_scale::Union{Nothing,Vector{Float64}} = nothing,
                       rtol_override::Float64 = -1.0,
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing)
@@ -355,8 +364,15 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     relres = 1.0
     for k in 1:maxit
         k_used = k
-        # Right precondition: z_k = D_s J_b^{-1} v_k (with D_s = s_band ./ s_cur when reusing a prior band)
-        solve!(view(Z, :, k), nk.penta, view(V, :, k))
+        # Right precondition: z_k = D_s J_b^{-1} D_r v_k (with D_s = s_band ./ s_cur, D_r = cross-stage row ratio)
+        if row_precond_scale === nothing
+            solve!(view(Z, :, k), nk.penta, view(V, :, k))
+        else
+            @inbounds @simd for i in 1:n
+                w[i] = row_precond_scale[i] * V[i, k]
+            end
+            solve!(view(Z, :, k), nk.penta, w)
+        end
         if precond_scale !== nothing
             @inbounds @simd for i in 1:n
                 Z[i, k] *= precond_scale[i]
@@ -605,12 +621,57 @@ end
 @inline _w_reg(wj::Float64, swj::Float64)::UInt8 =
     wj <= 0.0 ? UInt8(0) : (wj < swj ? UInt8(1) : UInt8(2))
 
+function _fill_cross_stage_scales!(r_scale::Vector{Float64}, row_mer::Vector{Float64},
+                                   row_mer_saved::Vector{Float64}, w_reg_saved::Vector{UInt8},
+                                   L::EqLayout, nb::Int, θ_ratio::Float64)
+    inv_ratio = 1.0 / θ_ratio
+    nz = nb - 1
+    @inbounds for j in 1:nb
+        off = (j - 1) * L.neqn
+        for eq in 1:L.neqn
+            r_scale[off + eq] = 1.0
+            row_mer[off + eq] = row_mer_saved[off + eq]
+        end
+        if j >= 2
+            r_scale[off + L.ir] = inv_ratio; row_mer[off + L.ir] *= θ_ratio
+            r_scale[off + L.iu] = inv_ratio; row_mer[off + L.iu] *= θ_ratio
+        end
+        if j <= nz
+            r_scale[off + L.it] = inv_ratio; row_mer[off + L.it] *= θ_ratio
+            for g in 1:L.ng
+                ie = off + L.iE0 + 2 * g - 1
+                r_scale[ie] = inv_ratio; row_mer[ie] *= θ_ratio
+            end
+            for s in 1:L.ns
+                ix = off + L.ix0 + s
+                r_scale[ix] = inv_ratio; row_mer[ix] *= θ_ratio
+            end
+            for i in 1:L.ny
+                iy = off + L.iy0 + i
+                r_scale[iy] = inv_ratio; row_mer[iy] *= θ_ratio
+            end
+        end
+        if 2 <= j <= nz
+            for g in 1:L.ng
+                iF = off + L.iF0 + 2 * g
+                r_scale[iF] = inv_ratio; row_mer[iF] *= θ_ratio
+            end
+            if L.iw > 0 && w_reg_saved[j] > UInt8(0)
+                iw = off + L.iw
+                r_scale[iw] = inv_ratio; row_mer[iw] *= θ_ratio
+            end
+        end
+    end
+    return nothing
+end
+
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
                              u_grid_prescribed = nothing,
                              trace_x_weight::Float64 = 1e-8,
-                             underflow_guard::Float64 = 1e-250)
+                             underflow_guard::Float64 = 1e-250,
+                             allow_cross_stage_reuse::Bool = false)
     tol    = cfg.solver.newton_tol
     maxit  = cfg.solver.newton_max_iter
     n      = nk.n
@@ -629,6 +690,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     use_lcache = trial_pre_cur !== nothing
 
     have_band        = false
+    cross_stage_band = false
     reuse_cnt        = 0
     force_reassemble = true
     prev_alpha       = 0.0
@@ -637,8 +699,28 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     prev_gmres_iters = 999
     row_jmax         = zeros(Float64, n)
     row_mer          = zeros(Float64, n)
-    w_reg_prev       = (L.iw > 0 && cfg.convection.enabled) ? zeros(UInt8, st.nz) : UInt8[]
+    w_reg_prev       = (L.iw > 0 && cfg.convection.enabled) ? zeros(UInt8, st.nz + 1) : UInt8[]
+    w_val_prev       = (L.iw > 0 && cfg.convection.enabled) ? zeros(Float64, st.nz + 1) : Float64[]
     has_heavy_eos    = (cfg.microphysics.eos != :ideal) || (L.ns > 0) || (L.ny > 0)
+
+    # Bank et al. (1985) TR-BDF2 Stage-1 -> Stage-2 band reuse (`θ₁ γ dt == θ₂ C₂ dt`)
+    if allow_cross_stage_reuse && cfg.solver.use_krylov && has_heavy_eos &&
+       cfg.solver.precond_reuse_max > 0 && nk.have_saved_band && nk.saved_theta > 0.0 &&
+       isapprox(nk.saved_theta_dt, θ * dt; rtol = 1.0e-6)
+        _fill_cross_stage_scales!(nk.r_scale, row_mer, nk.row_mer_saved, nk.w_reg_saved,
+                                  L, nk.nb, θ / nk.saved_theta)
+        if L.iw > 0 && cfg.convection.enabled
+            copyto!(w_reg_prev, nk.w_reg_saved)
+            copyto!(w_val_prev, nk.w_val_saved)
+        end
+        have_band        = true
+        cross_stage_band = true
+        force_reassemble = false
+        prev_alpha       = 1.0
+        prev_dmax        = 0.0
+        prev_merit_ratio = 0.0
+        prev_gmres_iters = 1
+    end
 
     for it in 1:maxit
         sc_it = compute_scales(st, cfg)
@@ -664,9 +746,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     !fb_switched &&
                     reuse_cnt < cfg.solver.precond_reuse_max &&
                     prev_alpha == 1.0 &&
-                    prev_dmax <= 0.08 &&
-                    prev_merit_ratio <= 0.25 &&
-                    prev_gmres_iters <= 4
+                    prev_dmax <= 0.15 &&
+                    prev_merit_ratio <= 0.30 &&
+                    prev_gmres_iters <= 6
 
         accepted   = false
         did_cauchy = false
@@ -679,34 +761,35 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         for attempt in 1:2
             used_reuse = (attempt == 1) && try_reuse
             p_scale::Union{Nothing,Vector{Float64}} = nothing
+            r_scale::Union{Nothing,Vector{Float64}} = nothing
             if !used_reuse
                 assemble_band!(nk, st, old, sc_it, cfg, bc, L, dt, θ;
                                u_grid_prescribed, eos_nuc_pre, precond_only = cfg.solver.use_krylov)
                 nk.n_band_assem += 1
                 if !all(isfinite, nk.R0)
+                    nk.have_saved_band = false
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
 
                 ok_lu = factorize!(nk.penta, nk.E)
                 if !ok_lu
+                    nk.have_saved_band = false
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
 
-                # Row Jacobian max-norm max_c |J_b[r, c]| (measures |R_r| directly in unknown correction units!)
+                # Row Jacobian max-norm max_c |J_b[r, c]| (column-major SIMD sweep)
                 fill!(row_jmax, 0.0)
-                @inbounds for kb in 1:nk.nb
-                    r0 = (kb - 1) * nk.neqn
-                    for o in -2:2
-                        cb = kb + o
-                        (1 <= cb <= nk.nb) || continue
-                        M = nk.E[o + 3]
-                        for i in 1:nk.neqn
-                            mx = row_jmax[r0 + i]
-                            for j in 1:nk.neqn
+                @inbounds for o in -2:2
+                    M = nk.E[o + 3]
+                    kb_lo = max(1, 1 - o)
+                    kb_hi = min(nk.nb, nk.nb - o)
+                    for kb in kb_lo:kb_hi
+                        r0 = (kb - 1) * nk.neqn
+                        for j in 1:nk.neqn
+                            @simd for i in 1:nk.neqn
                                 a = abs(M[i, j, kb])
-                                a > mx && (mx = a)
+                                row_jmax[r0 + i] = ifelse(a > row_jmax[r0 + i], a, row_jmax[r0 + i])
                             end
-                            row_jmax[r0 + i] = mx
                         end
                     end
                 end
@@ -717,19 +800,45 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         idx = (j - 1) * L.neqn + L.iw
                         row_mer[idx] = max(row_jmax[idx], nk.Fjmax[j])
                         w_reg_prev[j] = _w_reg(st.w[j], sc_it.s_w[j])
+                        w_val_prev[j] = st.w[j]
                     end
                 end
                 _pack_scale_vec!(nk.s_band, sc_it, L, nk.nb)
-                have_band = true
-                reuse_cnt = 0
+                copyto!(nk.row_mer_saved, row_mer)
+                if L.iw > 0 && cfg.convection.enabled
+                    copyto!(nk.w_reg_saved, w_reg_prev)
+                    copyto!(nk.w_val_saved, w_val_prev)
+                end
+                nk.have_saved_band = true
+                nk.saved_theta_dt  = θ * dt
+                nk.saved_theta     = θ
+                have_band        = true
+                cross_stage_band = false
+                reuse_cnt        = 0
             else
-                # `nk.R_try` from the accepted step at the end of `it - 1` is already the exact R(st, δ = 0)
-                copyto!(nk.R0, nk.R_try)
+                if it == 1
+                    try
+                        residual!(nk.R0, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ;
+                                  u_grid_prescribed, eos_nuc_pre)
+                    catch e
+                        if e isa EOSConvergenceError
+                            continue
+                        end
+                        rethrow()
+                    end
+                    all(isfinite, nk.R0) || continue
+                else
+                    # `nk.R_try` from the accepted step at the end of `it - 1` is already the exact R(st, δ = 0)
+                    copyto!(nk.R0, nk.R_try)
+                end
                 _pack_scale_vec!(nk.s_cur, sc_it, L, nk.nb)
                 @inbounds @simd for i in 1:n
                     nk.p_scale[i] = nk.s_band[i] / nk.s_cur[i]
                 end
                 p_scale = nk.p_scale
+                if cross_stage_band
+                    r_scale = nk.r_scale
+                end
             end
 
             trueres = 0.0
@@ -747,17 +856,23 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
             # Linear solve for Newton step δ
             if cfg.solver.use_krylov
-                rtol_gm = used_reuse ?
-                    clamp(min(cfg.solver.gmres_tol, 1.0e-6, 0.01 * tol / max(trueres, 1.0e-30)), 1.0e-10, cfg.solver.gmres_tol) :
+                rtol_gm = if used_reuse
+                    rt_cap = (it == 1 && cross_stage_band) ? min(cfg.solver.gmres_tol, 1.0e-4) : min(cfg.solver.gmres_tol, 1.0e-6)
+                    clamp(min(rt_cap, 0.01 * tol / max(trueres, 1.0e-30)), 1.0e-10, cfg.solver.gmres_tol)
+                elseif trueres < 1.0e-2
+                    min(cfg.solver.gmres_tol, clamp(0.1 * tol / max(trueres, 1.0e-30), 1.0e-4, cfg.solver.gmres_tol))
+                else
                     cfg.solver.gmres_tol
+                end
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
-                                    row_mer, precond_scale = p_scale, rtol_override = rtol_gm,
+                                    row_mer, precond_scale = p_scale, row_precond_scale = r_scale,
+                                    rtol_override = rtol_gm,
                                     u_grid_prescribed, eos_nuc_pre)
                 if !gres.ok
                     used_reuse && continue
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
-                if used_reuse && gres.relres > rtol_gm
+                if used_reuse && (gres.relres > rtol_gm || (cross_stage_band && gres.iters > 10))
                     continue
                 end
                 gmres_it = gres.iters
@@ -786,12 +901,17 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             merit0 = sqrt(merit0)
 
-            # (1) Newton direction, Armijo backtracking (12 trials).
+            # (1) Newton direction, Armijo backtracking (12 trials on fresh band; strict α = 1 contraction on reused band).
             α = min(1.0, 4.0 / max(dmax_exp, 4.0))
-            for _ in 1:12
+            if used_reuse && α < 1.0
+                continue
+            end
+            n_ls = used_reuse ? 1 : 12
+            for _ in 1:n_ls
+                ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                        α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
-                if isfinite(merit1) && (merit1 <= (1.0 - 1e-4 * α) * merit0 || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
+                if isfinite(merit1) && (merit1 <= ls_thr || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
                     dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
                     copyto!(st, st_try)
                     accepted = true
