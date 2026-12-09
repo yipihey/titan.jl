@@ -859,6 +859,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 rtol_gm = if used_reuse
                     rt_cap = (it == 1 && cross_stage_band) ? min(cfg.solver.gmres_tol, 1.0e-4) : min(cfg.solver.gmres_tol, 1.0e-6)
                     clamp(min(rt_cap, 0.01 * tol / max(trueres, 1.0e-30)), 1.0e-10, cfg.solver.gmres_tol)
+                elseif trueres <= tol
+                    min(cfg.solver.gmres_tol, tol)
                 elseif trueres < 1.0e-2
                     min(cfg.solver.gmres_tol, clamp(0.1 * tol / max(trueres, 1.0e-30), 1.0e-4, cfg.solver.gmres_tol))
                 else

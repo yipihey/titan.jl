@@ -339,6 +339,53 @@ function _post_step_diagnostics!(st::SimState, cfg::TitanConfig)
     return st
 end
 
+"""
+Hydrostatic-safe physical timestep bound for pure `:lagrangian` mesh motion:
+
+    dt_phys = c_vol * min_{k: compressing} min(V_k / (-dV_k/dt), Δr_k / (u_k - u_{k+1}))
+
+with `c_vol = 0.40` (at most 40% Lagrangian cell volume/width compression per step).
+
+- Identically `Inf` in `:eulerian`, `:prescribed`, and `:adaptive` ALE modes.
+- Identically `Inf` in static or expanding zones (`dV_k/dt ≥ 0`), and `~ t_KH` (`10¹⁰–10¹² s`)
+  inside quasi-hydrostatic stellar interiors of any mass (`10⁻³–10⁵ M☉`), so it never throttles
+  late accretion-shock or big-star Kelvin–Helmholtz / nuclear integrations.
+- During self-similar free-fall collapse or when a `:lagrangian` shell enters a standing accretion
+  shock, prevents `dt_next` from overshooting the Lagrangian cell-inversion / truncation threshold.
+"""
+const LAGRANGIAN_CVOL = 0.40
+
+function _lagrangian_dt_phys(st::SimState, cfg::TitanConfig, bc::BoundarySpec; c_vol::Float64 = LAGRANGIAN_CVOL)
+    cfg.mesh.mode == :lagrangian || return Inf
+    nz  = st.nz
+    sph = is_spherical(cfg.mesh)
+    fix_in  = cfg.mesh.regular_centre || bc.inner_kind == :wall
+    fix_out = bc.outer_kind in (:wall, :inflow)
+    dt_p = Inf
+    @inbounds for k in 1:nz
+        r1 = st.r[k]
+        r2 = st.r[k + 1]
+        dr = r2 - r1
+        dr > 0.0 || continue
+        u1 = (k == 1  && fix_in)  ? 0.0 : st.u[k]
+        u2 = (k == nz && fix_out) ? 0.0 : st.u[k + 1]
+        du_comp = u1 - u2
+        if du_comp > 0.0
+            dt_dr = c_vol * (dr / du_comp)
+            dt_dr < dt_p && (dt_p = dt_dr)
+        end
+        if sph
+            dV_comp = 4.0 * π * (r1 * r1 * u1 - r2 * r2 * u2)
+            if dV_comp > 0.0
+                V = zone_volume(r1, r2, true)
+                dt_v = c_vol * (V / dV_comp)
+                dt_v < dt_p && (dt_p = dt_v)
+            end
+        end
+    end
+    return dt_p
+end
+
 function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, bc::BoundarySpec, dt_s::Float64)
     cfg.mesh.mode == :lagrangian || return nothing
     nz = st_0.nz; nb = nz + 1
@@ -379,7 +426,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        st_g_out::Union{Nothing,SimState} = nothing)
     st_n = copy(st)
     st_g = copy(st)
-    dt = min(st.dt_next, cfg.solver.dt_max, dt_cap)
+    dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
+    dt = min(st.dt_next, cfg.solver.dt_max, dt_cap, dt_phys0)
     dt = max(dt, cfg.solver.dt_min)
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
@@ -418,7 +466,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.dt    = dt
                                 fac_max  = nrej_newton > 0 ? 1.0 : 1.5
                                 fac = err > 0.0 ? clamp(0.9 * err^(-0.5), 0.5, fac_max) : fac_max
-                                st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
+                                dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
+                                st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
                                 st.ctrl.err_prev = err
                                 st.ctrl.n_accept += 1
@@ -445,7 +494,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     st.step += 1
                     st.time += dt
                     st.dt    = dt
-                    st.dt_next = clamp(dt * (nrej_newton > 0 ? 1.0 : 1.15), cfg.solver.dt_min, cfg.solver.dt_max)
+                    dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
+                    st.dt_next = clamp(min(dt * (nrej_newton > 0 ? 1.0 : 1.15), dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = 3
                     st.ctrl.n_accept += 1
@@ -471,7 +521,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     end
                     fac_be_max = nrej_newton > 0 ? 1.0 : 1.35
                     fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, fac_be_max) : fac_be_max
-                    st.dt_next = clamp(dt * fac, cfg.solver.dt_min, cfg.solver.dt_max)
+                    dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
+                    st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
                     st.ctrl.n_accept += 1

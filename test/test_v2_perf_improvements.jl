@@ -780,6 +780,34 @@ using Titan.ExplorerFrame
         st_e0 = copy(st_b); st_eg = copy(st_b); st_e1 = copy(st_b)
         st_e0.w[3] = 5.0; st_eg.w[3] = 1.2; st_e1.w[3] = 0.0   # ~3e-5 c_s dying eddy crossing w = 0
         @test Trbdf2.estimate_error(st_e0, st_eg, st_e1, cfg_fast) < 1.0
+
+        # (g) Hydrostatic-safe Lagrangian physical timestep cap (_lagrangian_dt_phys):
+        #     - Inf in :eulerian / :adaptive ALE modes
+        #     - Inf in static or expanding hydrostatic stellar interiors (never throttles big stars!)
+        #     - Exact c_vol * min(V / (-dV/dt), dr / (u1 - u2)) on compressing :lagrangian zones
+        cfg_eul = TitanConfig(mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true),
+                              hydro = cfg_fast.hydro, radiation = cfg_fast.radiation,
+                              microphysics = cfg_fast.microphysics, convection = cfg_fast.convection,
+                              solver = cfg_fast.solver)
+        cfg_ale = TitanConfig(mesh = MeshConfig(geometry = :spherical, mode = :adaptive, regular_centre = true),
+                              hydro = cfg_fast.hydro, radiation = cfg_fast.radiation,
+                              microphysics = cfg_fast.microphysics, convection = cfg_fast.convection,
+                              solver = cfg_fast.solver)
+        st_hs = copy(st0)
+        fill!(st_hs.u, 0.0)
+        @test Trbdf2._lagrangian_dt_phys(st_hs, cfg_fast, bc_s) == Inf   # hydrostatic star (u = 0)
+        st_hs.u .= [0.0, 1.0e3, 2.0e3, 3.0e3, 4.0e3, 5.0e3, 6.0e3]
+        @test Trbdf2._lagrangian_dt_phys(st_hs, cfg_fast, bc_s) == Inf   # expanding star (dV/dt > 0)
+        st_comp = copy(st0)
+        for j in 1:7
+            st_comp.u[j] = -1.0e5 * (st_comp.r[j] / st_comp.r[7])        # homologous spherical infall u = -H r
+        end
+        @test Trbdf2._lagrangian_dt_phys(st_comp, cfg_eul, bc_s) == Inf  # disabled in :eulerian
+        @test Trbdf2._lagrangian_dt_phys(st_comp, cfg_ale, bc_s) == Inf  # disabled in :adaptive ALE
+        # For homologous spherical infall u(r) = -(r / t0), -dV/dt = 3 V / t0 -> V / (-dV/dt) = t0 / 3
+        t0_hom = st_comp.r[7] / 1.0e5
+        @test isapprox(Trbdf2._lagrangian_dt_phys(st_comp, cfg_fast, bc_s),
+                       Trbdf2.LAGRANGIAN_CVOL * (t0_hom / 3.0); rtol = 1.0e-12)
     end
 
 end
