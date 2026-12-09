@@ -4,8 +4,8 @@ Implicit 1D ALE radiation-hydrodynamics residual evaluator for Titan.jl v2.
 All physics coupled directly inside the Newton-Krylov rows (zero operator splitting,
 zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 - Strictly positive unknowns `(ρ, T, E_g, x_chem, Y_nuc)` via exponential / `posmap` /
-  element-conserving simplex coordinates (zero floors on `ρ, T, x_chem`; configurable
-  IEEE-754 `underflow_guard = 1e-250` on `E_g, Y_nuc` verified bit-invariant across `100×`).
+  element-conserving simplex coordinates (zero physical floors; configurable IEEE-754
+  `underflow_guard = 1e-250` on `E_g, x_chem, Y_nuc` verified bit-invariant across `100×`).
 - Unified EOS dispatch (`:ideal`, `:free_energy` LTE via `FreeEnergyEOS.eos_lte_nuc` /
   primordial `Z=0` `LteCache`, and `:primordial_coupled` non-LTE via
   `FreeEnergyEOS.eos_nonlte_dens` + runtime CR atom).
@@ -617,8 +617,9 @@ end
 
 """Apply dimensionless Newton step `α * δ` to `st` in place (positive-by-construction via `exp`,
 `posmap`, and `unpack_species_softmax`). `underflow_guard` (default `1e-250`, well above
-`floatmin(Float64) ≈ 2.2e-308`) prevents unpopulated Wien-tail `E_g` groups and depleted trace
-`Y_nuc` isotopes from rounding to exact `0.0` in IEEE-754 `Float64` arithmetic."""
+`floatmin(Float64) ≈ 2.2e-308`) prevents unpopulated Wien-tail `E_g` groups, recombined/dissociated
+trace `x_chem` species, and depleted trace `Y_nuc` isotopes from rounding to exact `0.0` in IEEE-754
+`Float64` arithmetic."""
 function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScales,
                        L::EqLayout; α::Float64 = 1.0,
                        underflow_guard::Float64 = 1e-250)
@@ -652,13 +653,13 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
                     δx_buf[s] = α * δ[off + idx_x(L, s)]
                 end
                 sp = unpack_species_softmax(view(st.x_chem, :, j), δx_buf, inc_D)
-                st.x_chem[I_HP, j]   = sp.xHp
-                st.x_chem[I_H2, j]   = sp.xH2
-                st.x_chem[I_HEP, j]  = sp.xHep
-                st.x_chem[I_HEPP, j] = sp.xHepp
+                st.x_chem[I_HP, j]   = max(sp.xHp,   underflow_guard)
+                st.x_chem[I_H2, j]   = max(sp.xH2,   underflow_guard)
+                st.x_chem[I_HEP, j]  = max(sp.xHep,  underflow_guard)
+                st.x_chem[I_HEPP, j] = max(sp.xHepp, underflow_guard)
                 if inc_D
-                    st.x_chem[I_DP, j] = sp.xDp
-                    st.x_chem[I_HD, j] = sp.xHD
+                    st.x_chem[I_DP, j] = max(sp.xDp, underflow_guard)
+                    st.x_chem[I_HD, j] = max(sp.xHD, underflow_guard)
                 end
             end
             if ny > 0 && st.nnuc == ny

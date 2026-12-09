@@ -759,6 +759,20 @@ using Titan.ExplorerFrame
         @test isapprox(st_b.rho, st_a.rho; rtol = 1.0e-7)
         @test isapprox(st_b.T,   st_a.T;   rtol = 1.0e-7)
         @test isapprox(st_b.E,   st_a.E;   rtol = 1.0e-6)
+
+        # (e) IEEE-754 Float64 underflow_guard on x_chem in apply_update! (prevents trace x_He++ / x_H2 rounding to 0.0 -> Inf trial merit)
+        st_uf = copy(st0)
+        st_uf.x_chem[Titan.PrimordialNet.I_HEPP, 3] = 3.166e-208
+        sc_uf = Residuals.compute_scales(st_uf, cfg_fast)
+        δ_uf  = zeros(Float64, L_s.neqn * 7)
+        δ_uf[(3 - 1) * L_s.neqn + Residuals.idx_x(L_s, Titan.PrimordialNet.I_HEPP)] = -1.0e166
+        st_uf240 = copy(st_uf); Residuals.apply_update!(st_uf240, δ_uf, sc_uf, L_s; underflow_guard = 1.0e-240)
+        st_uf250 = copy(st_uf); Residuals.apply_update!(st_uf250, δ_uf, sc_uf, L_s; underflow_guard = 1.0e-250)
+        st_uf260 = copy(st_uf); Residuals.apply_update!(st_uf260, δ_uf, sc_uf, L_s; underflow_guard = 1.0e-260)
+        @test st_uf250.x_chem[Titan.PrimordialNet.I_HEPP, 3] == 1.0e-250
+        @test all(>(0.0), st_uf250.x_chem)
+        @test st_uf240.x_chem[Titan.PrimordialNet.I_HP, 3] === st_uf250.x_chem[Titan.PrimordialNet.I_HP, 3]
+        @test st_uf260.x_chem[Titan.PrimordialNet.I_H2, 3] === st_uf250.x_chem[Titan.PrimordialNet.I_H2, 3]
     end
 
 end
