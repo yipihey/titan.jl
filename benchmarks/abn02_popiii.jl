@@ -245,6 +245,11 @@ function build_abn02_state(;
             st.x_chem[I_DP, k] = x_Hp
             st.x_chem[I_HD, k] = 1.0e-5
         end
+        if cfg.microphysics.include_deuterium && st.nnuc == Titan.NucNet.NS
+            Yp_bbn = X / (1.0 + 2.0 * Titan.PrimordialNet.D_OVER_H)
+            st.Y_nuc[Titan.NucNet.I_P, k] = Yp_bbn
+            st.Y_nuc[Titan.NucNet.I_D, k] = Titan.PrimordialNet.D_OVER_H * Yp_bbn
+        end
     end
 
     p_out = eval_eos(st.rho[nz], st.T[nz], cfg; x_chem = view(st.x_chem, :, nz))[1]

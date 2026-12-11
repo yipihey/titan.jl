@@ -39,7 +39,7 @@ using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, M_E, M_P, M_H, M_D
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG,
                    D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar,
+using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar, HeavyIons, empty_heavy_ions,
                        lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, equilibrate
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ForwardDiff
@@ -752,13 +752,15 @@ end
 # residual keeps the discrete (clamped) function so that its AD Jacobian is that of what it evaluates.
 @inline _compl_nn(c, straight_through::Bool) = (straight_through && pval(c) <= 0.0) ? c - pval(c) : max(c, zero(c))
 
-@inline function species_densities(ρ, X::Float64, Y::Float64,
+@inline function species_densities(ρ, X, Y,
                                    xHp, xH2, xHep, xHepp;
                                    xDp = zero(xHp), xHD = zero(xHp),
-                                   include_D::Bool = false, straight_through::Bool = false)
+                                   include_D::Bool = false,
+                                   d_over_h = D_OVER_H,
+                                   straight_through::Bool = false)
     nH_tot  = ρ * X / M_H
     nHe_tot = ρ * Y / M_HE
-    xH  = include_D ? _compl_nn(one(xHp) - xHp - xH2 - D_OVER_H * xHD, straight_through) :
+    xH  = include_D ? _compl_nn(one(xHp) - xHp - xH2 - d_over_h * xHD, straight_through) :
                       _compl_nn(one(xHp) - xHp - xH2, straight_through)
     xHe = _compl_nn(one(xHep) - xHep - xHepp, straight_through)
     nH    = nH_tot * xH
@@ -768,17 +770,17 @@ end
     nHep  = nHe_tot * xHep
     nHepp = nHe_tot * xHepp
     if include_D
-        nD_tot = D_OVER_H * nH_tot
+        nD_tot = d_over_h * nH_tot
         xD  = _compl_nn(one(xDp) - xDp - xHD, straight_through)
         nD  = nD_tot * xD
         nDp = nD_tot * xDp
         nHD = nD_tot * xHD
     else
         z = zero(nH)
-        nD = z; nDp = z; nHD = z
+        nD_tot = z; xD = z; nD = z; nDp = z; nHD = z
     end
     ne = nHp + nHep + 2.0 * nHepp + nDp
-    return (; nH_tot, nHe_tot, nH, nHp, nH2, nHe, nHep, nHepp, nD, nDp, nHD, ne)
+    return (; nH_tot, nHe_tot, nD_tot, nH, nHp, nH2, nHe, nHep, nHepp, nD, nDp, nHD, xD, xH, ne)
 end
 
 # Safe exponential helper that only skips genuine Float64 underflow (< -700)
@@ -792,18 +794,64 @@ end
 # A factor that is exactly zero (e.g. the neutral-H density when x_H+ rounds to 1: the equilibrium neutral
 # fraction is e^{-O(10²-10³)} there, below the double range) makes the term exactly 0·exp(lnc) = 0; the
 # guard only acts when exp(lnc/n) itself would overflow (|lnc/n| > 700), where the unguarded product is 0·Inf = NaN.
+@inline function _safe_log_pos(x)
+    pv = Float64(pval(x))
+    if 0.0 < pv < 1.0e-100
+        k = min(-exponent(pv), 900)
+        return log(x * ldexp(1.0, k)) - Float64(k) * log(2.0)
+    end
+    return log(x)
+end
+
 @inline function _scx(lnc, a, b)
-    (abs(pval(lnc)) > 1400.0 && (pval(a) == 0.0 || pval(b) == 0.0)) && return zero(a * b * lnc)
-    h = exp(0.5 * lnc)
-    return (a * h) * (b * h)
+    pa = pval(a); pb = pval(b); pl = pval(lnc)
+    if pa > 0.0 && pb > 0.0
+        hl = 0.5 * pl
+        if abs(hl + log(pa)) < 680.0 && abs(hl + log(pb)) < 680.0 && abs(pl) < 1360.0
+            h = exp(0.5 * lnc)
+            return (a * h) * (b * h)
+        end
+        s = lnc + _safe_log_pos(a) + _safe_log_pos(b)
+        return pval(s) < -740.0 ? zero(s) : exp(s)
+    elseif pa == 0.0 && pb > 0.0
+        sb = pl + log(pb)
+        return (sb < -740.0 || sb > 700.0) ? zero(a * b * lnc) : a * exp(lnc + _safe_log_pos(b))
+    elseif pb == 0.0 && pa > 0.0
+        sa = pl + log(pa)
+        return (sa < -740.0 || sa > 700.0) ? zero(a * b * lnc) : b * exp(lnc + _safe_log_pos(a))
+    end
+    return zero(a * b * lnc)
 end
 @inline function _scx(lnc, a, b, c)
-    (abs(pval(lnc)) > 2100.0 && (pval(a) == 0.0 || pval(b) == 0.0 || pval(c) == 0.0)) && return zero(a * b * c * lnc)
-    h = exp(lnc / 3)
-    return (a * h) * (b * h) * (c * h)
+    pa = pval(a); pb = pval(b); pc = pval(c); pl = pval(lnc)
+    if pa > 0.0 && pb > 0.0 && pc > 0.0
+        tl = pl / 3.0
+        if abs(tl + log(pa)) < 680.0 && abs(tl + log(pb)) < 680.0 && abs(tl + log(pc)) < 680.0 && abs(pl) < 2040.0
+            h = exp(lnc / 3)
+            return (a * h) * (b * h) * (c * h)
+        end
+        s = lnc + _safe_log_pos(a) + _safe_log_pos(b) + _safe_log_pos(c)
+        return pval(s) < -740.0 ? zero(s) : exp(s)
+    elseif pa == 0.0 && pb > 0.0 && pc > 0.0
+        sbc = pl + log(pb) + log(pc)
+        return (sbc < -740.0 || sbc > 700.0) ? zero(a * b * c * lnc) : a * exp(lnc + _safe_log_pos(b) + _safe_log_pos(c))
+    elseif pb == 0.0 && pa > 0.0 && pc > 0.0
+        sac = pl + log(pa) + log(pc)
+        return (sac < -740.0 || sac > 700.0) ? zero(a * b * c * lnc) : b * exp(lnc + _safe_log_pos(a) + _safe_log_pos(c))
+    elseif pc == 0.0 && pa > 0.0 && pb > 0.0
+        sab = pl + log(pa) + log(pb)
+        return (sab < -740.0 || sab > 700.0) ? zero(a * b * c * lnc) : c * exp(lnc + _safe_log_pos(a) + _safe_log_pos(b))
+    end
+    return zero(a * b * c * lnc)
 end
 # `x·exp(lnc)` for x > 0 evaluated as exp(lnc + ln x) (overflow only if the product does).
-@inline _xexp(lnc, x) = pval(x) > 0.0 ? exp(lnc + log(x)) : zero(x) * one(lnc)
+@inline function _xexp(lnc, x)
+    if pval(x) > 0.0
+        s = lnc + _safe_log_pos(x)
+        return pval(s) < -740.0 ? zero(s) : exp(s)
+    end
+    return zero(x) * one(lnc)
+end
 
 # ==============================================================================
 # 5. Master Kinetic Right-Hand Side `primordial_rhs` (Exact Detailed Balance!)
@@ -825,7 +873,9 @@ Guaranteed mathematical invariants:
 function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         E_g::AbstractVector, b_g::AbstractVector,
                         pt::Union{Nothing,GroupPhotoTable} = nothing;
-                        X::Float64 = 0.75, Y::Float64 = 0.25,
+                        X = 0.75, Y = 0.25,
+                        d_over_h = D_OVER_H,
+                        hi::HeavyIons = empty_heavy_ions(Float64),
                         xDp = zero(xHp), xHD = zero(xHp), include_D::Bool = false,
                         include_Li::Bool = false,
                         N_H2_col = zero(ρ),
@@ -834,8 +884,9 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         cr_trip = nothing, dr = zero(ρ),
                         N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                         straight_through::Bool = false)
-    S = promote_type(typeof(ρ), typeof(T), typeof(xHp), eltype(E_g), Float64)
-    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, straight_through)
+    S = promote_type(typeof(ρ), typeof(T), typeof(X), typeof(Y), typeof(d_over_h),
+                     typeof(xHp), eltype(E_g), typeof(hi.n_I), Float64)
+    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, d_over_h, straight_through)
     nH_tot  = d.nH_tot
     nHe_tot = d.nHe_tot
     nH, nHp, nH2 = d.nH, d.nHp, d.nH2
@@ -845,7 +896,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
 
     # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
     # (off by default so ne matches FreeEnergyEOS.equilibrate to machine precision in LTE!)
-    ne_base = d.ne
+    ne_base = hi.active ? (d.ne + hi.ne_I) : d.ne
     if include_Li
         nLi_tot   = LI_OVER_H * nH_tot
         lnK_Li_id = log(2.0 / (_lam3(M_E, T) * Z_Li_el(T))) - CHI_LI_ERG / kT
@@ -980,13 +1031,14 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
     #        (runs identically for multigroup ng ≥ 1 AND zero-group ng == 0 — zero fallback!)
     ne_pos_cr = pval(ne) > 0.0 ? ne : zero(ne)
-    nc_cr = ne_pos_cr + nH + nH2 + nHe + nHep
+    nc_cr = hi.active ? (ne_pos_cr + nH + nH2 + nHe + nHep + hi.n_I) : (ne_pos_cr + nH + nH2 + nHe + nHep)
     dlnZ_H_ub = lnZ_atom(HI_DATA, T, nc_cr, par.α_ub_H^3) - eqk.lnZH_id
     cr_used = cr_trip
     if cr_used === nothing
         α3_H  = par.α_ub_H^3
         α3_He = par.α_ub_He^3
-        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = eqk.dμ
+        dμ_all = hi.active ? delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; hi, pairs, coulomb, hs, par) : eqk.dμ
+        _, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ_all
         dlnZ_H   = dlnZ_H_ub
         dlnZ_He  = lnZ_atom(HEI_DATA,  T, nc_cr, α3_He) - eqk.lnZHe_id
         dlnZ_Hep = lnZ_atom(HEII_DATA, T, nc_cr, α3_He) - eqk.lnZHep_id
@@ -1022,8 +1074,8 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         α_1_He2    = cr_used.He2.α_tot
     end
 
-    dx_Hep  = pval(nHe_tot) > 0.0 ? (R_He1 - R_He2) / nHe_tot : zero(S)
-    dx_Hepp = pval(nHe_tot) > 0.0 ? R_He2 / nHe_tot : zero(S)
+    dx_Hep  = pval(nHe_tot) > 1.0e-260 ? (R_He1 - R_He2) / nHe_tot : zero(S)
+    dx_Hepp = pval(nHe_tot) > 1.0e-260 ? R_He2 / nHe_tot : zero(S)
 
     # 8. Optional Deuterium (D⁺, HD) with exact reciprocal H⁺/H₂/H nucleon conservation
     R_cx  = zero(S)
@@ -1031,30 +1083,52 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_nx  = zero(S)
     dx_Dp = zero(S)
     dx_HD = zero(S)
-    if include_D && pval(nH_tot) > 0.0
-        nD_tot = D_OVER_H * nH_tot
-        nD, nDp, nHD = d.nD, d.nDp, d.nHD
-        R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
-        R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
-        R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
-        R_hd_hm = k56 * (nD * nHm - k56_revden)
-        R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
-        R_HD_3b = R_3b_neu * (nH * nD - _xexp(lnK_HD, nHD))
-        R_HD_lw = zero(S)
-        if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
-            xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-            xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
-            bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-            R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, nD) - E_g[pt.g_lw] * nHD)
-        end
+    if include_D
+        nD_tot = d.nD_tot
+        if pval(nD_tot) > 1.0e-80
+            nD, nDp, nHD = d.nD, d.nDp, d.nHD
+            R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
+            R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
+            R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
+            R_hd_hm = k56 * (nD * nHm - k56_revden)
+            R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
+            R_HD_3b = R_3b_neu * (nH * nD - _xexp(lnK_HD, nHD))
+            R_HD_lw = zero(S)
+            if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
+                xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+                xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
+                bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+                R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, nD) - E_g[pt.g_lw] * nHD)
+            end
 
-        dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
-        dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
+            dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
+            dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
+        else
+            xD = d.xD
+            r_cx = hd_k50(T) * xD * nHp - hd_k51(T) * xDp * nH
+            r_fr = hd_k52(T) * xDp * nH2 - hd_k53(T) * xHD * nHp
+            r_nx = hd_k54(T) * xD * nH2 - hd_k55(T) * xHD * nH
+            r_hd_hm = k56 * (xD * nHm - _scx(lnK_HD - eqk.lnK_Hm, xHD, ne))
+            r_D_ion = S_eff_H * xD - α_eff_ne_H * xDp
+            r_HD_3b = R_3b_neu * (nH * xD - _xexp(lnK_HD, xHD))
+            r_HD_lw = zero(S)
+            if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
+                xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+                xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
+                bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+                r_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, xD) - E_g[pt.g_lw] * xHD)
+            end
+            R_cx  = nD_tot * r_cx
+            R_fr  = nD_tot * r_fr
+            R_nx  = nD_tot * r_nx
+            dx_Dp = r_cx - r_fr + r_D_ion
+            dx_HD = r_fr + r_nx + r_hd_hm + r_HD_3b + r_HD_lw
+        end
     end
 
     # Assemble H⁺ and H₂ rates including exact reciprocal D/HD exchange terms (-R_cx + R_fr, -R_fr - R_nx)
-    dx_Hp = pval(nH_tot) > 0.0 ? (R_Hp_tot - R_cx + R_fr) / nH_tot : zero(S)
-    dx_H2 = pval(nH_tot) > 0.0 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
+    dx_Hp = pval(nH_tot) > 1.0e-100 ? (R_Hp_tot - R_cx + R_fr) / nH_tot : (S_eff_H * d.xH - α_eff_ne_H * xHp)
+    dx_H2 = pval(nH_tot) > 1.0e-100 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
 
 
     return (; dx_Hp, dx_H2, dx_Hep, dx_Hepp, dx_Dp, dx_HD,

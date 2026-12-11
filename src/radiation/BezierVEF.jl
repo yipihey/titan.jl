@@ -55,11 +55,15 @@ end
     return Dual{Tg}(q, -q * partials(d) / dv)
 end
 
+@inline _horner(x, c::Tuple) = _horner_step(x, c...)
+@inline _horner_step(x, c0) = zero(x) + c0
+@inline _horner_step(x, c0, cs...) = c0 + x * _horner_step(x, cs...)
+
 """Integration coefficients `(e^-d, α, β, γ)` for quadratic Bézier source over optical depth `d`."""
 @inline function bzcoef(d)
     ex = exp(-d)
     if value(d) < 0.5
-        return (ex, evalpoly(d, BZA), evalpoly(d, BZB), evalpoly(d, BZG))
+        return (ex, _horner(d, BZA), _horner(d, BZB), _horner(d, BZG))
     end
     d2 = d * d
     return (ex,

@@ -90,17 +90,21 @@ function planck_group_fracs!(b::AbstractVector{T}, Tgas, ng::Int, edges_ev::Vect
 end
 
 """
-Auer sphericality factor `q_s` at interior interface `j` (equals 1 in planar geometry).
-Matches `TitanResidFast.vefq`.
+Auer (1971) sphericality factor `q_s = sqrt(q_+ / q_-)` at interior interface `j`
+(equals 1 in planar geometry and at isotropic `f = 1/3`; equals `rc_p / rc_m` in the
+free-streaming limit `f = 1`, preserving exact inverse-square `E ∝ 1/r²` equilibrium
+across arbitrarily graded spherical shells):
+
+    ln(q_+ / q_-) = ∫_{rc_m}^{rc_p} ((3f - 1) / f) (dr / r) ≈ ((3 f_if - 1) / f_if) ln(rc_p / rc_m).
 """
 @inline function vefq(f_m, f_p, r_m, r_j, r_p, spherical::Bool)
     spherical || return one(f_m)
-    rc_m = 0.5 * (r_m + r_j)
-    rc_p = 0.5 * (r_j + r_p)
-    dr_c = rc_p - rc_m
-    f_if = 0.5 * (f_m + f_p)
-    # exp(∫ (3f - 1)/(f r) dr) ≈ exp(0.5 * (3 f_if - 1) / (f_if * r_j) * dr_c)
-    arg = 0.5 * (3.0 * f_if - 1.0) / (f_if * r_j) * dr_c
+    rc_m  = 0.5 * (r_m + r_j)
+    rc_p  = 0.5 * (r_j + r_p)
+    f_if  = 0.5 * (f_m + f_p)
+    ratio = rc_p / rc_m
+    ln_r  = (value(rc_m) > 0.0 && value(ratio) > 0.0) ? log(ratio) : ratio * NaN
+    arg   = 0.5 * (3.0 * f_if - 1.0) / f_if * ln_r
     return exp(arg)
 end
 

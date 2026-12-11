@@ -58,6 +58,7 @@ mutable struct NKWorkspace
     gdir::Vector{Float64}
     Jg::Vector{Float64}
     ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
+    ωg::Vector{Float64}      # Jacobian-row-max (`1/row_jmax`) GMRES row factors (prevents Fjmax/s_w dilution on TDC w=0 rows)
     ωe::Vector{Float64}      # regularized positive-definite GMRES row factors (floor on zero-weight rows)
     # Preallocated AD residual buffers for jv_ad! and assemble_band!
     δd_jv::Vector{_NKJvDual}
@@ -74,8 +75,12 @@ mutable struct NKWorkspace
     p_scale::Vector{Float64}
     r_scale::Vector{Float64}
     row_mer_saved::Vector{Float64}
+    row_jmax_saved::Vector{Float64}
     w_reg_saved::Vector{UInt8}
     w_val_saved::Vector{Float64}
+    rad_therm_saved::Vector{Bool}
+    floor_mask::Vector{Bool}
+    floor_mask_saved::Vector{Bool}
     have_saved_band::Bool
     saved_theta_dt::Float64
     saved_theta::Float64
@@ -97,11 +102,13 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(max_gmres + 1, max_gmres),
         zeros(max_gmres), zeros(max_gmres),
         zeros(max_gmres + 1), zeros(n), zeros(max_gmres),
-        zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
+        zeros(n), zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
         Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
         Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, nb),
         Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, nb),
-        ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(UInt8, nb), zeros(nb),
+        ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
+        Vector{Bool}(falses(max(nb - 1, 0))),
+        falses(n), falses(n),
         false, 0.0, 0.0, 0, 0,
     )
 end
@@ -163,7 +170,7 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                  cfg.microphysics.kinetics == :primordial_coupled &&
                  L.ny > 0 &&
                  (neqn - L.ny) <= (_BAND_FAST_CHUNK - 1) &&
-                 max(maximum(st.T), maximum(old.T)) < 9.5e4
+                 L.ny <= _BAND_FAST_CHUNK
 
     if use_fast25
         mc = neqn - L.ny
@@ -175,6 +182,29 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                 core_eqs[ic] = eq
             end
         end
+        @inline function is_hot_nuc(cb::Int)
+            cb <= st.nz || return false
+            max(st.T[cb], old.T[cb]) >= 5.0e5 && return true
+            if st.nnuc >= 4 && size(old.Y_nuc, 1) >= 4
+                Xp = cfg.microphysics.x_primordial
+                Yp = cfg.microphysics.y_primordial
+                X_s = st.Y_nuc[1, cb] + 2.0 * st.Y_nuc[2, cb]
+                Y_s = 3.0 * st.Y_nuc[3, cb] + 4.0 * st.Y_nuc[4, cb]
+                X_o = old.Y_nuc[1, cb] + 2.0 * old.Y_nuc[2, cb]
+                Y_o = 3.0 * old.Y_nuc[3, cb] + 4.0 * old.Y_nuc[4, cb]
+                (abs(X_s - Xp) > 1.0e-3 || abs(Y_s - Yp) > 1.0e-3 ||
+                 abs(X_o - Xp) > 1.0e-3 || abs(Y_o - Yp) > 1.0e-3) && return true
+            end
+            return false
+        end
+        any_hot_nuc = false
+        @inbounds for k in 1:st.nz
+            if is_hot_nuc(k)
+                any_hot_nuc = true
+                break
+            end
+        end
+
         D25 = _NKBandFastDual
         δd25 = nk.δd_band25
         Rd25 = nk.Rd_band25
@@ -192,8 +222,10 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                 for jc in 1:mc
                     δd25[off + core_eqs[jc]] = D25(0.0, unit_p25[jc])
                 end
-                for iy in 1:L.ny
-                    δd25[off + L.iy0 + iy] = D25(0.0, unit_p25[p_lane])
+                if !is_hot_nuc(cb)
+                    for iy in 1:L.ny
+                        δd25[off + L.iy0 + iy] = D25(0.0, unit_p25[p_lane])
+                    end
                 end
             end
             residual!(Rd25, δd25, st, old, sc, cfg, bc, L, dt, θ;
@@ -208,7 +240,9 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                     for jc in 1:mc
                         a = abs(p[jc]); a > mx && (mx = a)
                     end
-                    a_p = abs(p[p_lane]); a_p > mx && (mx = a_p)
+                    if !is_hot_nuc(cb)
+                        a_p = abs(p[p_lane]); a_p > mx && (mx = a_p)
+                    end
                     nk.Fjmax[kb] = mx
                 end
             end
@@ -219,6 +253,7 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                 recorded_R0 = true
             end
             @inbounds for cb in color:5:nb
+                hot_cb = is_hot_nuc(cb)
                 for o in -2:2
                     kb = cb - o
                     (1 <= kb <= nb) || continue
@@ -230,8 +265,66 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                             M[i, core_eqs[jc], kb] = p[jc]
                         end
                     end
-                    for iy in (L.iy0 + 1):(L.iy0 + L.ny)
-                        M[iy, iy, kb] = partials(Rd25[roff + iy])[p_lane]
+                    if !hot_cb
+                        for iy in (L.iy0 + 1):(L.iy0 + L.ny)
+                            M[iy, iy, kb] = partials(Rd25[roff + iy])[p_lane]
+                        end
+                    end
+                end
+            end
+        end
+
+        if any_hot_nuc
+            for color in 1:5
+                has_hot_color = false
+                @inbounds for cb in color:5:st.nz
+                    if is_hot_nuc(cb)
+                        has_hot_color = true
+                        break
+                    end
+                end
+                has_hot_color || continue
+                @inbounds for i in 1:n
+                    δd25[i] = D25(0.0, zero_p25)
+                end
+                @inbounds for cb in color:5:st.nz
+                    is_hot_nuc(cb) || continue
+                    off = (cb - 1) * neqn
+                    for iy in 1:L.ny
+                        δd25[off + L.iy0 + iy] = D25(0.0, unit_p25[iy])
+                    end
+                end
+                residual!(Rd25, δd25, st, old, sc, cfg, bc, L, dt, θ;
+                          u_grid_prescribed, freeze_nonlocal = true, lresp_mode,
+                          eos_nuc_pre = pre_loc, tdc_F_out = Fd25)
+                if ltdc
+                    @inbounds for cb in color:5:st.nz
+                        is_hot_nuc(cb) || continue
+                        for o in -2:2
+                            kb = cb - o
+                            (1 <= kb <= nb) || continue
+                            p = partials(Fd25[kb])
+                            mx = nk.Fjmax[kb]
+                            for iy in 1:L.ny
+                                a = abs(p[iy]); a > mx && (mx = a)
+                            end
+                            nk.Fjmax[kb] = mx
+                        end
+                    end
+                end
+                @inbounds for cb in color:5:st.nz
+                    is_hot_nuc(cb) || continue
+                    for o in -2:2
+                        kb = cb - o
+                        (1 <= kb <= nb) || continue
+                        M = nk.E[o + 3]
+                        roff = (kb - 1) * neqn
+                        for i in 1:neqn
+                            p = partials(Rd25[roff + i])
+                            for iy in 1:L.ny
+                                M[i, L.iy0 + iy, kb] = p[iy]
+                            end
+                        end
                     end
                 end
             end
@@ -348,8 +441,10 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     # Scale-before-squaring ω-inner product <a, b>_ω = Σ (ωe_i a_i)(ωe_i b_i)
     # (prevents ω_i² and a_i b_i overflow/underflow -> NaN on extreme CGS scales, while ω_floor keeps the norm strictly PD)
     @inline dotω(a, b) = (s = 0.0; @inbounds for i in 1:n; s += (ωe[i] * a[i]) * (ωe[i] * b[i]); end; s)
+    fmask = nk.floor_mask
+    has_fmask = any(fmask)
     @inbounds for i in 1:n
-        V[i, 1] = -nk.R0[i]
+        V[i, 1] = (has_fmask && fmask[i]) ? 0.0 : -nk.R0[i]
     end
     β = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
     if β == 0.0 || !isfinite(β)
@@ -378,13 +473,19 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 Z[i, k] *= precond_scale[i]
             end
         end
+        if has_fmask
+            @inbounds for i in 1:n
+                fmask[i] && (Z[i, k] = 0.0)
+            end
+        end
         if !all(isfinite, view(Z, :, k))
             fill!(δ, 0.0)
             return (ok = false, iters = k, relres = Inf)
         end
 
-        # Exact matrix-vector product w = J * z_k
-        jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
+        # Exact matrix-vector product w = J * z_k (lresp_mode = 3 skips nested-Dual dJ in strictly inactive w=0, F_tdc>0 zones)
+        jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
 
         # Modified Gram-Schmidt in the ω-inner product (2 passes for numerical orthogonality)
         fill!(view(H, 1:(k + 1), k), 0.0)
@@ -444,8 +545,73 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
 end
 
+@inline function _posmap_inv_ge1(y::Float64)::Float64
+    d = y - 1.0
+    d <= 0.0 && return 0.0
+    u = d > 0.5 ? max(d - 0.5 * (d / (1.0 + d))^2, 0.0) : d
+    for _ in 1:3
+        op = 1.0 + u
+        r  = u / op
+        g  = u + 0.5 * r * r - d
+        gp = 1.0 + r / (op * op)
+        u  = max(u - g / gp, 0.0)
+    end
+    return u
+end
+
+@inline _posmap_inv(y::Float64)::Float64 = y >= 1.0 ? _posmap_inv_ge1(y) : -_posmap_inv_ge1(1.0 / y)
+
+"""
+Map linearized relative step `δ_lin = Δq / q₀` on a `posmap`-parameterized unknown (`E_g`, `Y_nuc`)
+to its `posmap` coordinate `δ` so that `q₀ * posmap(δ) == q₀ * (1 + δ_lin)` identically for all `δ_lin ≥ -0.9`
+(1-step exact on linear radiation/isotope equations and exact quadratic Newton basin around `δ_lin = 0`),
+with a `C¹` strictly positive floor `ratio_min = 1e-4` (4 decades/step instead of `posmap(-1) = 0.471×`)
+for `δ_lin < -0.9`.
+"""
+@inline function _linear_to_posmap_step(δ_lin::Float64; ratio_min::Float64 = 1.0e-4)::Float64
+    δ_lin == 0.0 && return 0.0
+    if δ_lin >= -0.9
+        return _posmap_inv(1.0 + δ_lin)
+    else
+        span = 0.1 - ratio_min
+        y = ratio_min + span * exp((δ_lin + 0.9) / span)
+        return _posmap_inv(y)
+    end
+end
+
+@inline function _is_draining_E(g::Int, k::Int, nz::Int, old::OldStageData, nk::NKWorkspace,
+                                E0_diag::Array{Float64,3},
+                                p_scale::Union{Nothing,Vector{Float64}},
+                                r_scale::Union{Nothing,Vector{Float64}},
+                                L::EqLayout)::Bool
+    (1 <= k <= nz) || return false
+    eqE = L.iE0 + 2 * g - 1
+    iE  = (k - 1) * L.neqn + eqE
+    r0  = nk.R0[iE]
+    r0 > 0.0 || return false
+    old.E_vol[g, k] <= 0.0 && return true
+    diag_sc = abs(E0_diag[eqE, eqE, k])
+    p_scale !== nothing && (diag_sc /= max(p_scale[iE], 1.0e-30))
+    r_scale !== nothing && (diag_sc /= max(r_scale[iE], 1.0e-30))
+    return r0 > 2.0 * diag_sc
+end
+
+@inline function _is_draining_pos(idx::Int, eq::Int, kb::Int, old_q::Float64, nk::NKWorkspace,
+                                  E0_diag::Array{Float64,3},
+                                  p_scale::Union{Nothing,Vector{Float64}},
+                                  r_scale::Union{Nothing,Vector{Float64}})::Bool
+    r0 = nk.R0[idx]
+    r0 > 0.0 || return false
+    old_q <= 0.0 && return true
+    diag_sc = abs(E0_diag[eq, eq, kb])
+    p_scale !== nothing && (diag_sc /= max(p_scale[idx], 1.0e-30))
+    r_scale !== nothing && (diag_sc /= max(r_scale[idx], 1.0e-30))
+    return r0 > 2.0 * diag_sc
+end
+
 function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Float64},
-                            L::EqLayout, trace_x_weight::Float64, α::Float64 = 1.0)
+                            L::EqLayout, trace_x_weight::Float64, α::Float64 = 1.0,
+                            sc::Union{Nothing,NewtonScales} = nothing)
     dmax = 0.0
     dmax_exp = 0.0
     @inbounds for j in 1:(st.nz + 1)
@@ -460,8 +626,9 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                 idx = off + L.iE0 + 2 * g - 1
                 # Measure actual physical relative change |E_new - E| / max(E, 1e-10 ΣE) = w_E |posmap(α δ_E) - 1|
                 # (asymptotically |α δ_E| on active groups; prevents algebraic w_E * δ_E cancellation lock on draining stiff groups)
-                dE_rel = abs(posmap(α * δ[idx]) - 1.0)
-                dmax = max(dmax, w_row[idx] * dE_rel)
+                dE_w = w_row[idx] * abs(posmap(α * δ[idx]) - 1.0)
+                dmax     = max(dmax, dE_w)
+                dmax_exp = max(dmax_exp, log1p(dE_w))
             end
             if L.ns > 0
                 xH_rem  = max(1.0 - st.x_chem[1, j] - st.x_chem[2, j], 0.0)
@@ -472,7 +639,9 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     xs  = st.x_chem[s, j]
                     xr  = s <= 2 ? xH_rem : (s <= 4 ? xHe_rem : xD_rem)
                     w_x = (xs / max(xs, trace_x_weight)) * (xr / max(xr, trace_x_weight))
-                    dmax = max(dmax, w_x * abs(dxs))
+                    dx_w = w_x * abs(posmap(dxs) - 1.0)
+                    dmax     = max(dmax, dx_w)
+                    dmax_exp = max(dmax_exp, log1p(dx_w))
                 end
             end
             if L.ny > 0
@@ -480,7 +649,9 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     dYi = α * δ[off + L.iy0 + i]
                     Yi  = st.Y_nuc[i, j]
                     w_y = Yi / max(Yi, trace_x_weight)
-                    dmax = max(dmax, w_y * abs(dYi))
+                    dY_w = w_y * abs(posmap(dYi) - 1.0)
+                    dmax     = max(dmax, dY_w)
+                    dmax_exp = max(dmax_exp, log1p(dY_w))
                 end
             end
         end
@@ -489,7 +660,10 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
             dmax = max(dmax, w_row[idx] * α * abs(δ[idx]))
         end
         if L.iw > 0
-            dmax = max(dmax, α * abs(δ[off + L.iw]))
+            dw_raw = α * δ[off + L.iw]
+            dw_eff = (sc === nothing || st.w[j] < 0.0) ? abs(dw_raw) :
+                abs(max(st.w[j] + sc.s_w[j] * dw_raw, 0.0) - st.w[j]) / max(sc.s_w[j], 1.0e-30)
+            dmax = max(dmax, dw_eff)
         end
     end
     return (dmax, dmax_exp)
@@ -565,13 +739,24 @@ band, non-local couplings frozen), `t_c = -(W D⁻¹ R)·(W D⁻¹ J g) / ‖W D
 pass); taken only if that exact slope is negative; Armijo `Ψ(x ⊕ α d_c) ≤ Ψ(x) + 10⁻⁴ α t_c (W D⁻¹ R)·(W D⁻¹ J g)`,
 12 trials.  (3) If both fail the solve fails, as before.
 """
-function _pack_scale_vec!(out::Vector{Float64}, sc::NewtonScales, L::EqLayout, nb::Int)
+function _pack_scale_vec!(out::Vector{Float64}, st::SimState, sc::NewtonScales, L::EqLayout, nb::Int)
     fill!(out, 1.0)
+    nz = nb - 1
     @inbounds for j in 1:nb
         off = (j - 1) * L.neqn
         out[off + L.ir] = sc.s_r[j]
         out[off + L.im] = sc.s_m[j]
         out[off + L.iu] = sc.s_u[j]
+        if j <= nz
+            out[off + L.id] = max(st.rho[j], 1.0e-300)
+            out[off + L.it] = max(st.T[j], 1.0e-300)
+            for g in 1:L.ng
+                out[off + L.iE0 + 2 * g - 1] = max(st.E[g, j], 1.0e-300)
+            end
+            for i in 1:L.ny
+                out[off + L.iy0 + i] = max(st.Y_nuc[i, j], 1.0e-300)
+            end
+        end
         for g in 1:L.ng
             out[off + L.iF0 + 2 * g] = sc.s_F[g, j]
         end
@@ -622,47 +807,331 @@ end
     wj <= 0.0 ? UInt8(0) : (wj < swj ? UInt8(1) : UInt8(2))
 
 function _fill_cross_stage_scales!(r_scale::Vector{Float64}, row_mer::Vector{Float64},
-                                   row_mer_saved::Vector{Float64}, w_reg_saved::Vector{UInt8},
+                                   row_mer_saved::Vector{Float64}, row_jmax::Vector{Float64},
+                                   row_jmax_saved::Vector{Float64}, w_reg_saved::Vector{UInt8},
+                                   cfg::TitanConfig, bc::BoundarySpec,
                                    L::EqLayout, nb::Int, θ_ratio::Float64)
     inv_ratio = 1.0 / θ_ratio
     nz = nb - 1
+    hs = cfg.hydro.hydrostatic
+    mov_mesh = cfg.mesh.mode in (:lagrangian, :prescribed)
+    free_out = bc.outer_kind in (:free, :constant_p)
+    fix_r_out = bc.outer_kind in (:wall, :inflow)
     @inbounds for j in 1:nb
         off = (j - 1) * L.neqn
         for eq in 1:L.neqn
-            r_scale[off + eq] = 1.0
-            row_mer[off + eq] = row_mer_saved[off + eq]
+            r_scale[off + eq]  = 1.0
+            row_mer[off + eq]  = row_mer_saved[off + eq]
+            row_jmax[off + eq] = row_jmax_saved[off + eq]
         end
         if j >= 2
-            r_scale[off + L.ir] = inv_ratio; row_mer[off + L.ir] *= θ_ratio
-            r_scale[off + L.iu] = inv_ratio; row_mer[off + L.iu] *= θ_ratio
+            scale_ir = j <= nz ? (hs || mov_mesh) : ((hs && free_out) || (!hs && !fix_r_out && mov_mesh))
+            if scale_ir
+                r_scale[off + L.ir] = inv_ratio; row_mer[off + L.ir] *= θ_ratio; row_jmax[off + L.ir] *= θ_ratio
+            end
+            scale_iu = j <= nz || free_out
+            if scale_iu
+                r_scale[off + L.iu] = inv_ratio; row_mer[off + L.iu] *= θ_ratio; row_jmax[off + L.iu] *= θ_ratio
+            end
         end
         if j <= nz
-            r_scale[off + L.it] = inv_ratio; row_mer[off + L.it] *= θ_ratio
+            r_scale[off + L.id] = inv_ratio; row_mer[off + L.id] *= θ_ratio; row_jmax[off + L.id] *= θ_ratio
+            r_scale[off + L.it] = inv_ratio; row_mer[off + L.it] *= θ_ratio; row_jmax[off + L.it] *= θ_ratio
             for g in 1:L.ng
                 ie = off + L.iE0 + 2 * g - 1
-                r_scale[ie] = inv_ratio; row_mer[ie] *= θ_ratio
+                r_scale[ie] = inv_ratio; row_mer[ie] *= θ_ratio; row_jmax[ie] *= θ_ratio
             end
             for s in 1:L.ns
                 ix = off + L.ix0 + s
-                r_scale[ix] = inv_ratio; row_mer[ix] *= θ_ratio
+                r_scale[ix] = inv_ratio; row_mer[ix] *= θ_ratio; row_jmax[ix] *= θ_ratio
             end
             for i in 1:L.ny
                 iy = off + L.iy0 + i
-                r_scale[iy] = inv_ratio; row_mer[iy] *= θ_ratio
+                r_scale[iy] = inv_ratio; row_mer[iy] *= θ_ratio; row_jmax[iy] *= θ_ratio
             end
         end
         if 2 <= j <= nz
             for g in 1:L.ng
                 iF = off + L.iF0 + 2 * g
-                r_scale[iF] = inv_ratio; row_mer[iF] *= θ_ratio
+                r_scale[iF] = inv_ratio; row_mer[iF] *= θ_ratio; row_jmax[iF] *= θ_ratio
             end
             if L.iw > 0 && w_reg_saved[j] > UInt8(0)
                 iw = off + L.iw
-                r_scale[iw] = inv_ratio; row_mer[iw] *= θ_ratio
+                r_scale[iw] = inv_ratio; row_mer[iw] *= θ_ratio; row_jmax[iw] *= θ_ratio
             end
         end
     end
     return nothing
+end
+
+function _decouple_floor_mask_band!(nk::NKWorkspace, L::EqLayout)
+    fmask = nk.floor_mask
+    @inbounds for cb in 1:nk.nb, eq_c in 1:L.neqn
+        fmask[(cb - 1) * L.neqn + eq_c] || continue
+        for o in -2:2
+            kb = cb - o
+            (1 <= kb <= nk.nb) || continue
+            for i in 1:L.neqn
+                nk.E[o + 3][i, eq_c, kb] = 0.0
+            end
+        end
+        for o in 1:5, j in 1:L.neqn
+            nk.E[o][eq_c, j, cb] = 0.0
+        end
+        nk.E[3][eq_c, eq_c, cb] = 1.0
+    end
+    return nothing
+end
+
+"""
+Lift Newton starting guesses (`st` only — `old::OldStageData` is never modified, so the discrete PDE
+`R(st, old) = 0` is 100% unchanged!) out of the deep `<= 1e-100` underflow well whenever the exact stage
+residual `nk.R0 < 0` shows active net creation/emission (`Δq_prod > 1e-16`), escaping vanishing `10⁻²⁵⁰`
+column/row weights and transient `x_Hep < S_p x_Hepp` slope inversions on shock/ionization/burning fronts.
+"""
+function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWorkspace,
+                                     L::EqLayout, dt::Float64, underflow_guard::Float64)
+    underflow_guard > 0.0 || return false
+    has_ny = L.ny > 0 && st.nnuc == L.ny
+    lifted = false
+    @inbounds for k in 1:st.nz
+        off = (k - 1) * L.neqn
+        if L.ng > 0
+            Etot_k = 0.0
+            for g in 1:L.ng; Etot_k += st.E[g, k]; end
+            escl = max(Etot_k, 1.0e-30)
+            dv_dt = max(old.dV[k], 1.0e-30) / dt
+            for g in 1:L.ng
+                if st.E[g, k] <= 1.0e-100 * escl
+                    r_e = nk.R0[off + L.iE0 + 2 * g - 1]
+                    if r_e < 0.0
+                        dE = (-r_e) / dv_dt
+                        if dE > 1.0e-16 * escl
+                            st.E[g, k] = clamp(dE, 1.0e-15 * escl, 1.0e-12 * escl)
+                            lifted = true
+                        end
+                    end
+                end
+            end
+        end
+        dm_dt = max(old.dm[k], 1.0e-30) / dt
+        for s in 1:L.ns
+            if st.x_chem[s, k] <= 1.0e-100
+                r_x = nk.R0[off + L.ix0 + s]
+                if r_x < 0.0
+                    dx = (-r_x) / dm_dt
+                    if dx > 1.0e-16
+                        st.x_chem[s, k] = clamp(dx, 1.0e-15, 1.0e-12)
+                        lifted = true
+                    end
+                end
+            end
+        end
+        if has_ny
+            for i in 1:L.ny
+                if st.Y_nuc[i, k] <= 1.0e-100
+                    r_y = nk.R0[off + L.iy0 + i]
+                    if r_y < 0.0
+                        dY = (-r_y) / dm_dt
+                        if dY > 1.0e-16
+                            st.Y_nuc[i, k] = clamp(dY, 1.0e-15, 1.0e-12)
+                            lifted = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return lifted
+end
+
+"""
+Post-GMRES active-set check: if any unmasked positive-mapped unknown sitting on `<= 1.01 * underflow_guard`
+received a negative Krylov step `nk.δ[idx] < 0` (trying to step into the clamped `underflow_guard` wall),
+add it to `nk.floor_mask` and return `true` so the step is re-solved in the exact feasible tangent subspace.
+"""
+function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout, underflow_guard::Float64;
+                                     old::Union{Nothing,OldStageData} = nothing,
+                                     w_row::Union{Nothing,Vector{Float64}} = nothing,
+                                     row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                                     tol::Float64 = 0.0)
+    underflow_guard > 0.0 || return false
+    q_thr = 1.01 * underflow_guard
+    fmask = nk.floor_mask
+    has_ny = L.ny > 0 && st.nnuc == L.ny
+    has_ext = (old !== nothing) && (w_row !== nothing) && (row_mer !== nothing) && (tol > 0.0)
+    res_cap = 0.05 * tol
+    added = false
+    @inbounds for k in 1:st.nz
+        off = (k - 1) * L.neqn
+        for g in 1:L.ng
+            idx = off + L.iE0 + 2 * g - 1
+            fmask[idx] && continue
+            d = nk.δ[idx]
+            if (st.E[g, k] <= q_thr && d < 0.0) ||
+               (has_ext && nk.R0[idx] > 0.0 && d < -2.0 &&
+                (old.E_vol[g, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0)) &&
+                w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                fmask[idx] = true; added = true
+            end
+        end
+        for s in 1:L.ns
+            idx = off + L.ix0 + s
+            fmask[idx] && continue
+            d = nk.δ[idx]
+            if (st.x_chem[s, k] <= q_thr && d < 0.0) ||
+               (has_ext && nk.R0[idx] > 0.0 && d < -2.0 &&
+                (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0)) &&
+                w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                fmask[idx] = true; added = true
+            end
+        end
+        if has_ny
+            for i in 1:L.ny
+                idx = off + L.iy0 + i
+                fmask[idx] && continue
+                d = nk.δ[idx]
+                if (st.Y_nuc[i, k] <= q_thr && d < 0.0) ||
+                   (has_ext && nk.R0[idx] > 0.0 && d < -2.0 &&
+                    (old.Y_nuc[i, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0)) &&
+                    w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                    fmask[idx] = true; added = true
+                end
+            end
+        end
+    end
+    return added
+end
+
+"""
+Project positive-mapped unknowns (`E_g`, `x_chem`, `Y_nuc`) sitting on the active `underflow_guard`
+bound (`q <= 1.01 * underflow_guard`) whose unprojected band step `J_b⁻¹ (-R0)` attempts to push them
+further negative (`z <= 0`, where `d/dα max(q * posmap(α δ), underflow_guard)|_{α=0⁺} === 0`) onto
+their feasible tangent subspace (`δ_i = 0`). Waking-up variables (`z > 0`) remain 100% unconstrained,
+and `nk.R0`, `row_mer`, `trueres`, and `merit0` remain completely unmodified.
+"""
+function _regularize_inward_rtie_precond!(nk::NKWorkspace, st::SimState, L::EqLayout)
+    L.ng > 0 || return nothing
+    Em1 = nk.E[2]
+    E0  = nk.E[3]
+    @inbounds for j in 2:st.nz, g in 1:L.ng
+        ie = L.iE0 + 2 * g - 1
+        iF = L.iF0 + 2 * g
+        e0_fe = E0[iF, ie, j]
+        if e0_fe > 0.0 && st.E[g, j] > 0.0
+            sym_em1 = -e0_fe * (st.E[g, j - 1] / st.E[g, j])
+            if Em1[iF, ie, j] > 0.05 * sym_em1
+                Em1[iF, ie, j] = sym_em1
+            end
+        end
+    end
+    return nothing
+end
+
+function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLayout, underflow_guard::Float64;
+                                         fb_eps::Float64 = -1.0,
+                                         old::Union{Nothing,OldStageData} = nothing,
+                                         w_row::Union{Nothing,Vector{Float64}} = nothing,
+                                         row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                                         tol::Float64 = 0.0)
+    fmask = nk.floor_mask
+    fill!(fmask, false)
+    n_proj = 0
+    has_ext = (old !== nothing) && (w_row !== nothing) && (row_mer !== nothing) && (tol > 0.0)
+    if underflow_guard <= 0.0 && !has_ext
+        return false
+    end
+    q_thr = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
+    has_cand = false
+    has_ny = L.ny > 0 && st.nnuc == L.ny
+    @inbounds for k in 1:st.nz
+        off = (k - 1) * L.neqn
+        for g in 1:L.ng
+            if st.E[g, k] <= q_thr || (has_ext && (old.E_vol[g, k] <= 0.0 || w_row[off + L.iE0 + 2 * g - 1] < 1.0))
+                has_cand = true; break
+            end
+        end
+        has_cand && break
+        for s in 1:L.ns
+            if st.x_chem[s, k] <= q_thr || (has_ext && (w_row[off + L.ix0 + s] < 1.0 || old.x_chem[s, k] <= 0.0))
+                has_cand = true; break
+            end
+        end
+        has_cand && break
+        if has_ny
+            for i in 1:L.ny
+                if st.Y_nuc[i, k] <= q_thr || (has_ext && (w_row[off + L.iy0 + i] < 1.0 || old.Y_nuc[i, k] <= 0.0))
+                    has_cand = true; break
+                end
+            end
+            has_cand && break
+        end
+    end
+    if !has_cand
+        n_proj > 0 && _decouple_floor_mask_band!(nk, L)
+        return n_proj > 0
+    end
+    if n_proj > 0
+        _decouple_floor_mask_band!(nk, L)
+        factorize!(nk.penta, nk.E) || return true
+    end
+
+    n = nk.n
+    res_cap = 0.05 * tol
+    for pass in 1:3
+        @inbounds @simd for i in 1:n
+            nk.w[i] = fmask[i] ? 0.0 : -nk.R0[i]
+        end
+        solve!(nk.gdir, nk.penta, nk.w)
+        n_added = 0
+        @inbounds for k in 1:st.nz
+            off = (k - 1) * L.neqn
+            for g in 1:L.ng
+                eq = L.iE0 + 2 * g - 1; idx = off + eq
+                fmask[idx] && continue
+                gd = nk.gdir[idx]
+                d_neg = (!isfinite(gd) && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
+                if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
+                   (has_ext && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) &&
+                    (old.E_vol[g, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0))) &&
+                    w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                    fmask[idx] = true; n_proj += 1; n_added += 1
+                end
+            end
+            for s in 1:L.ns
+                eq = L.ix0 + s; idx = off + eq
+                fmask[idx] && continue
+                gd = nk.gdir[idx]
+                d_neg = (!isfinite(gd) && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
+                if (st.x_chem[s, k] <= q_thr && (d_neg || gd <= 0.0)) ||
+                   (has_ext && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) &&
+                    (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0))) &&
+                    w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                    fmask[idx] = true; n_proj += 1; n_added += 1
+                end
+            end
+            if has_ny
+                for i in 1:L.ny
+                    eq = L.iy0 + i; idx = off + eq
+                    fmask[idx] && continue
+                    gd = nk.gdir[idx]
+                    d_neg = (!isfinite(gd) && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
+                    if (st.Y_nuc[i, k] <= q_thr && (d_neg || gd <= 0.0)) ||
+                       (has_ext && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) &&
+                        (old.Y_nuc[i, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0))) &&
+                        w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                        fmask[idx] = true; n_proj += 1; n_added += 1
+                    end
+                end
+            end
+        end
+        n_added == 0 && break
+        _decouple_floor_mask_band!(nk, L)
+        if pass < 3
+            factorize!(nk.penta, nk.E) || break
+        end
+    end
+    return n_proj > 0
 end
 
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
@@ -691,11 +1160,13 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
     have_band        = false
     cross_stage_band = false
+    did_wake_lift    = false
     reuse_cnt        = 0
     force_reassemble = true
     prev_alpha       = 0.0
     prev_dmax        = Inf
     prev_merit_ratio = 1.0
+    prev_merit1      = Inf
     prev_gmres_iters = 999
     row_jmax         = zeros(Float64, n)
     row_mer          = zeros(Float64, n)
@@ -704,15 +1175,17 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     has_heavy_eos    = (cfg.microphysics.eos != :ideal) || (L.ns > 0) || (L.ny > 0)
 
     # Bank et al. (1985) TR-BDF2 Stage-1 -> Stage-2 band reuse (`θ₁ γ dt == θ₂ C₂ dt`)
+    rad_therm_solve::Union{Nothing,Vector{Bool}} = nothing
     if allow_cross_stage_reuse && cfg.solver.use_krylov && has_heavy_eos &&
        cfg.solver.precond_reuse_max > 0 && nk.have_saved_band && nk.saved_theta > 0.0 &&
        isapprox(nk.saved_theta_dt, θ * dt; rtol = 1.0e-6)
-        _fill_cross_stage_scales!(nk.r_scale, row_mer, nk.row_mer_saved, nk.w_reg_saved,
-                                  L, nk.nb, θ / nk.saved_theta)
+        _fill_cross_stage_scales!(nk.r_scale, row_mer, nk.row_mer_saved, row_jmax, nk.row_jmax_saved,
+                                  nk.w_reg_saved, cfg, bc, L, nk.nb, θ / nk.saved_theta)
         if L.iw > 0 && cfg.convection.enabled
             copyto!(w_reg_prev, nk.w_reg_saved)
             copyto!(w_val_prev, nk.w_val_saved)
         end
+        rad_therm_solve  = copy(nk.rad_therm_saved)
         have_band        = true
         cross_stage_band = true
         force_reassemble = false
@@ -722,8 +1195,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         prev_gmres_iters = 1
     end
 
+    sc_prev::Union{Nothing,NewtonScales} = nothing
     for it in 1:maxit
-        sc_it = compute_scales(st, cfg)
+        cs_reuse = (sc_prev !== nothing && prev_dmax <= 0.05) ? sc_prev.cs : nothing
+        sc_it = compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = cs_reuse)
+        sc_prev = sc_it
+        if rad_therm_solve === nothing
+            rad_therm_solve = copy(sc_it.rad_therm)
+        end
         eos_nuc_pre = (use_lcache && warm_pre !== nothing) ? warm_pre : precomp_nuc_eos(st, old, cfg, θ)
         tpre_it = trial_pre_cur
         w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1
@@ -731,7 +1210,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         fb_switched = false
         if have_band && L.iw > 0 && cfg.convection.enabled
             @inbounds for j in 2:st.nz
-                if _w_reg(st.w[j], sc_it.s_w[j]) != w_reg_prev[j]
+                if _w_reg(st.w[j], sc_it.s_w[j]) != w_reg_prev[j] ||
+                   (cfg.convection.fb_eps == 0.0 && st.w[j] <= 0.0 && it > 1 &&
+                    nk.E[3][L.iw, L.id, j] == 0.0 && nk.R_try[(j - 1) * L.neqn + L.iw] != 0.0)
                     fb_switched = true
                     break
                 end
@@ -747,8 +1228,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     reuse_cnt < cfg.solver.precond_reuse_max &&
                     prev_alpha == 1.0 &&
                     prev_dmax <= 0.15 &&
-                    prev_merit_ratio <= 0.30 &&
-                    prev_gmres_iters <= 6
+                    (prev_merit_ratio <= 0.30 || prev_merit1 <= max(1.0e-4 * tol, 1.0e-12)) &&
+                    prev_gmres_iters <= 12
 
         accepted   = false
         did_cauchy = false
@@ -770,25 +1251,83 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     nk.have_saved_band = false
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
-
-                ok_lu = factorize!(nk.penta, nk.E)
-                if !ok_lu
-                    nk.have_saved_band = false
-                    return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                if it == 1 && !did_wake_lift && _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard)
+                    did_wake_lift = true
+                    sc_it = compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = sc_it.cs)
+                    sc_prev = sc_it
+                    eos_nuc_pre = precomp_nuc_eos(st, old, cfg, θ)
+                    if use_lcache && eos_nuc_pre isa LRespCache
+                        trial_pre_cur = eos_nuc_pre
+                        tpre_it = trial_pre_cur
+                    end
+                    w_row = _row_weights(st, L, trace_x_weight)
+                    assemble_band!(nk, st, old, sc_it, cfg, bc, L, dt, θ;
+                                   u_grid_prescribed, eos_nuc_pre, precond_only = cfg.solver.use_krylov)
+                    nk.n_band_assem += 1
+                    if !all(isfinite, nk.R0)
+                        nk.have_saved_band = false
+                        return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                    end
                 end
 
-                # Row Jacobian max-norm max_c |J_b[r, c]| (column-major SIMD sweep)
+                # Row Jacobian max-norm max_c |J_b[r, c]| (column-major SIMD sweep, before preconditioner regularization).
+                # On radiation energy rows (`iE_g`) and total-thermal LTE rows (`L.it` when `sc_it.rad_therm[kb]`),
+                # weight flux columns `iF` by their local radiation-momentum Schur factor
+                # `min(1, max_{c≠iF}|J[iF,c]| / |J[iF,iF]|)` so free-streaming flux scales `A_j * s_F`
+                # (including `1e-12 * Etot` on Wien-tail groups) cannot dilute `row_jmax[iE_g]` or `row_jmax[L.it]`.
                 fill!(row_jmax, 0.0)
+                has_rad = L.ng > 0
+                f_schur = if has_rad
+                    fs = ones(Float64, L.ng, nk.nb)
+                    E0 = nk.E[3]
+                    @inbounds for cb in 1:nk.nb, g in 1:L.ng
+                        iF = L.iF0 + 2 * g
+                        dF = abs(E0[iF, iF, cb])
+                        if dF > 0.0
+                            nF = 0.0
+                            for o2 in -2:2
+                                c2 = cb + o2
+                                (1 <= c2 <= nk.nb) || continue
+                                M2 = nk.E[o2 + 3]
+                                for jc in 1:nk.neqn
+                                    jc == iF && continue
+                                    a2 = abs(M2[iF, jc, cb])
+                                    a2 > nF && (a2 = a2; nF = a2)
+                                end
+                            end
+                            fs[g, cb] = min(1.0, nF / dF)
+                        end
+                    end
+                    fs
+                else
+                    Matrix{Float64}(undef, 0, 0)
+                end
                 @inbounds for o in -2:2
                     M = nk.E[o + 3]
                     kb_lo = max(1, 1 - o)
                     kb_hi = min(nk.nb, nk.nb - o)
                     for kb in kb_lo:kb_hi
                         r0 = (kb - 1) * nk.neqn
-                        for j in 1:nk.neqn
-                            @simd for i in 1:nk.neqn
-                                a = abs(M[i, j, kb])
-                                row_jmax[r0 + i] = ifelse(a > row_jmax[r0 + i], a, row_jmax[r0 + i])
+                        if has_rad && kb <= st.nz
+                            cb = kb + o
+                            rt_k = sc_it.rad_therm[kb]
+                            for j in 1:nk.neqn
+                                is_fcol = (j > L.iF0) && (j <= L.iF0 + 2 * L.ng) && iseven(j - L.iF0)
+                                w_f = is_fcol ? f_schur[(j - L.iF0) >>> 1, cb] : 1.0
+                                for i in 1:nk.neqn
+                                    a = abs(M[i, j, kb])
+                                    is_erow = (rt_k && i == L.it) ||
+                                              ((i > L.iE0) && (i <= L.iE0 + 2 * L.ng) && isodd(i - L.iE0))
+                                    is_erow && (a *= w_f)
+                                    row_jmax[r0 + i] = ifelse(a > row_jmax[r0 + i], a, row_jmax[r0 + i])
+                                end
+                            end
+                        else
+                            for j in 1:nk.neqn
+                                @simd for i in 1:nk.neqn
+                                    a = abs(M[i, j, kb])
+                                    row_jmax[r0 + i] = ifelse(a > row_jmax[r0 + i], a, row_jmax[r0 + i])
+                                end
                             end
                         end
                     end
@@ -803,8 +1342,31 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         w_val_prev[j] = st.w[j]
                     end
                 end
-                _pack_scale_vec!(nk.s_band, sc_it, L, nk.nb)
+
+                if cfg.solver.use_krylov && has_rad
+                    _regularize_inward_rtie_precond!(nk, st, L)
+                end
+                ok_lu = factorize!(nk.penta, nk.E)
+                if !ok_lu
+                    nk.have_saved_band = false
+                    return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                end
+                fb_eps_arg = (L.iw > 0 && cfg.convection.enabled) ? cfg.convection.fb_eps : -1.0
+                did_floor_proj = _apply_active_floor_projection!(nk, st, L, underflow_guard;
+                                                                 fb_eps = fb_eps_arg, old = old,
+                                                                 w_row = w_row, row_mer = row_mer, tol = tol)
+                if did_floor_proj
+                    ok_lu = factorize!(nk.penta, nk.E)
+                    if !ok_lu
+                        nk.have_saved_band = false
+                        return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
+                    end
+                end
+                _pack_scale_vec!(nk.s_band, st, sc_it, L, nk.nb)
                 copyto!(nk.row_mer_saved, row_mer)
+                copyto!(nk.row_jmax_saved, row_jmax)
+                copyto!(nk.floor_mask_saved, nk.floor_mask)
+                copyto!(nk.rad_therm_saved, sc_it.rad_therm)
                 if L.iw > 0 && cfg.convection.enabled
                     copyto!(nk.w_reg_saved, w_reg_prev)
                     copyto!(nk.w_val_saved, w_val_prev)
@@ -812,10 +1374,15 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 nk.have_saved_band = true
                 nk.saved_theta_dt  = θ * dt
                 nk.saved_theta     = θ
-                have_band        = true
-                cross_stage_band = false
-                reuse_cnt        = 0
+                have_band          = true
+                cross_stage_band   = false
+                reuse_cnt          = 0
             else
+                copyto!(nk.floor_mask, nk.floor_mask_saved)
+                if !cross_stage_band
+                    copyto!(row_mer, nk.row_mer_saved)
+                    copyto!(row_jmax, nk.row_jmax_saved)
+                end
                 if it == 1
                     try
                         residual!(nk.R0, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ;
@@ -827,14 +1394,33 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         rethrow()
                     end
                     all(isfinite, nk.R0) || continue
+                    if !did_wake_lift && _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard)
+                        did_wake_lift = true
+                        sc_it = compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = sc_it.cs)
+                        sc_prev = sc_it
+                        eos_nuc_pre = precomp_nuc_eos(st, old, cfg, θ)
+                        if use_lcache && eos_nuc_pre isa LRespCache
+                            trial_pre_cur = eos_nuc_pre
+                            tpre_it = trial_pre_cur
+                        end
+                        w_row = _row_weights(st, L, trace_x_weight)
+                        continue
+                    end
                 else
                     # `nk.R_try` from the accepted step at the end of `it - 1` is already the exact R(st, δ = 0)
                     copyto!(nk.R0, nk.R_try)
                 end
-                _pack_scale_vec!(nk.s_cur, sc_it, L, nk.nb)
-                @inbounds @simd for i in 1:n
-                    nk.p_scale[i] = nk.s_band[i] / nk.s_cur[i]
+                _pack_scale_vec!(nk.s_cur, st, sc_it, L, nk.nb)
+                scale_drift_bad = false
+                @inbounds for i in 1:n
+                    ratio_i = nk.s_band[i] / nk.s_cur[i]
+                    if !nk.floor_mask[i] && (ratio_i < 1.0e-3 || ratio_i > 1.0e3)
+                        scale_drift_bad = true
+                        break
+                    end
+                    nk.p_scale[i] = clamp(ratio_i, 1.0e-6, 1.0e6)
                 end
+                scale_drift_bad && continue
                 p_scale = nk.p_scale
                 if cross_stage_band
                     r_scale = nk.r_scale
@@ -854,17 +1440,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 ω_mer[i] = w_row[i] / (s > 0.0 ? s : 1.0)
             end
 
-            # Linear solve for Newton step δ
+            # Linear solve for Newton step δ (Eisenstat-Walker schedule: loose far from root, continuous across tol)
             if cfg.solver.use_krylov
-                rtol_gm = if used_reuse
-                    rt_cap = (it == 1 && cross_stage_band) ? min(cfg.solver.gmres_tol, 1.0e-4) : min(cfg.solver.gmres_tol, 1.0e-6)
-                    clamp(min(rt_cap, 0.01 * tol / max(trueres, 1.0e-30)), 1.0e-10, cfg.solver.gmres_tol)
-                elseif trueres <= tol
-                    min(cfg.solver.gmres_tol, tol)
-                elseif trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.1 * tol / max(trueres, 1.0e-30), 1.0e-4, cfg.solver.gmres_tol))
-                else
+                rtol_gm = if trueres <= tol
                     cfg.solver.gmres_tol
+                elseif trueres < 1.0e-2
+                    min(cfg.solver.gmres_tol, clamp(max(0.05 * tol / max(trueres, 1.0e-30), 0.05 * trueres), 1.0e-5, cfg.solver.gmres_tol))
+                else
+                    used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
                 end
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
                                     row_mer, precond_scale = p_scale, row_precond_scale = r_scale,
@@ -874,25 +1457,82 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     used_reuse && continue
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
-                if used_reuse && (gres.relres > rtol_gm || (cross_stage_band && gres.iters > 10))
+                if _augment_active_floor_mask!(nk, st, L, underflow_guard;
+                                               old = old, w_row = w_row, row_mer = row_mer, tol = tol)
+                    used_reuse && continue
+                    _decouple_floor_mask_band!(nk, L)
+                    ok_lu = factorize!(nk.penta, nk.E)
+                    if !ok_lu
+                        nk.have_saved_band = false
+                        return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+                    end
+                    copyto!(nk.floor_mask_saved, nk.floor_mask)
+                    gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_mer;
+                                        row_mer, precond_scale = p_scale, row_precond_scale = r_scale,
+                                        rtol_override = rtol_gm,
+                                        u_grid_prescribed, eos_nuc_pre)
+                    if !gres.ok
+                        return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+                    end
+                end
+                if used_reuse && (gres.relres > rtol_gm || (cross_stage_band && gres.iters > 14))
                     continue
                 end
                 gmres_it = gres.iters
             else
+                has_fm = any(nk.floor_mask)
                 @inbounds for i in 1:n
-                    nk.w[i] = -nk.R0[i]
+                    nk.w[i] = (has_fm && nk.floor_mask[i]) ? 0.0 : -nk.R0[i]
                 end
                 solve!(nk.δ, nk.penta, nk.w)
+                if has_fm
+                    @inbounds for i in 1:n
+                        nk.floor_mask[i] && (nk.δ[i] = 0.0)
+                    end
+                end
                 if !all(isfinite, nk.δ)
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
                 gmres_it = 1
             end
 
-            dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
+            # Save raw linear step in `nk.gdir` (unused until any Cauchy fallback after line search): if the first
+            # 3 `_linear_to_posmap_step` trials reject (e.g. when `δ_raw ∈ (-9, -0.9)` maps to `δ_pm ≈ -9000` and
+            # distorts small-α slopes), trials `4..12` fall back to `posmap(α * δ_raw)` with exact tangent `δ_raw`.
+            copyto!(nk.gdir, nk.δ)
+            has_ny_pm = L.ny > 0 && st.nnuc == L.ny
+            if L.ng > 0 || has_ny_pm
+                @inbounds for k in 1:st.nz
+                    off = (k - 1) * L.neqn
+                    for g in 1:L.ng
+                        idx = off + L.iE0 + 2 * g - 1
+                        !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(nk.δ[idx]))
+                    end
+                    if has_ny_pm
+                        for yi in 1:L.ny
+                            idx = off + L.iy0 + yi
+                            !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(nk.δ[idx]))
+                        end
+                    end
+                end
+            end
+
+            dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0, sc_it)
             if !isfinite(dmax) || !isfinite(dmax_exp)
                 used_reuse && continue
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+            end
+            if used_reuse
+                max_raw_reuse = 0.0
+                @inbounds for i in 1:n
+                    if !nk.floor_mask[i]
+                        ai = max(w_row[i] * abs(nk.δ[i]), 0.1 * abs(nk.δ[i]))
+                        ai > max_raw_reuse && (max_raw_reuse = ai)
+                    end
+                end
+                if max_raw_reuse > 2.0
+                    continue
+                end
             end
 
             merit0 = 0.0
@@ -904,17 +1544,23 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             merit0 = sqrt(merit0)
 
             # (1) Newton direction, Armijo backtracking (12 trials on fresh band; strict α = 1 contraction on reused band).
+            # `_linear_to_posmap_step` is exact at `α = 1.0` (`q₀ posmap(δ_pm) = q₀(1 + δ_raw)`), whereas for any damped
+            # step `α < 1.0` (`dmax_exp > 4` or `tr_ls >= 2`) restoring `nk.gdir` preserves the exact Jacobian tangent
+            # `d/dα R(x ⊕ α δ)|_{α=0} = -R0` (keeping `E_g` and `T⁴` synchronized during radiative LTE backtracking).
             α = min(1.0, 4.0 / max(dmax_exp, 4.0))
             if used_reuse && α < 1.0
                 continue
             end
+            α < 1.0 && copyto!(nk.δ, nk.gdir)
             n_ls = used_reuse ? 1 : 12
-            for _ in 1:n_ls
+            noise_flr = max(1.0e-4 * tol, 1.0e-12 * max(1.0, merit0))
+            for tr_ls in 1:n_ls
+                tr_ls == 2 && copyto!(nk.δ, nk.gdir)
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                        α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
-                if isfinite(merit1) && (merit1 <= ls_thr || merit1 <= 1e-12 * max(1.0, merit0) || dmax <= tol)
-                    dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
+                if isfinite(merit1) && (merit1 <= ls_thr || (!used_reuse && ((merit0 > noise_flr && merit1 <= noise_flr) || dmax <= tol)))
+                    dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it)
                     copyto!(st, st_try)
                     accepted = true
                     α_acc = α
@@ -959,6 +1605,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     end
                 end
             end
+            if any(nk.floor_mask)
+                @inbounds for i in 1:n
+                    nk.floor_mask[i] && (gdir[i] = 0.0)
+                end
+            end
             Jg = nk.Jg; fill!(Jg, 0.0)
             jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
             slope = 0.0
@@ -971,14 +1622,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             if slope < 0.0 && curv > 0.0 && isfinite(slope) && isfinite(curv)
                 tc = -slope / curv
                 @. nk.δ = tc * gdir
-                dmax, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0)
+                dmax, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0, sc_it)
                 α = 1.0
                 Psi0 = 0.5 * merit0^2
                 for _ in 1:12
                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
                     if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope
-                        dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α)
+                        dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it)
                         copyto!(st, st_try)
                         accepted = true
                         α_acc = α
@@ -992,6 +1643,21 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         end
 
         if !accepted
+            if trueres <= max(0.01 * tol, 1.0e-10)
+                w_ok = true
+                if L.iw > 0 && cfg.convection.enabled
+                    tol_w_rel = max(10.0 * tol, 1.0e-8)
+                    @inbounds for j in 1:nk.nb
+                        if st.w[j] < -tol_w_rel * sc_it.s_w[j]
+                            w_ok = false
+                            break
+                        end
+                    end
+                end
+                if w_ok
+                    return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
+                end
+            end
             return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
         end
         if use_lcache
@@ -1001,6 +1667,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         prev_alpha       = α_acc
         prev_dmax        = dmax_acc
         prev_merit_ratio = merit1_acc / max(merit0, 1.0e-300)
+        prev_merit1      = merit1_acc
         prev_gmres_iters = gmres_it
         force_reassemble = did_cauchy
 
@@ -1013,8 +1680,20 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 v = (s > 0.0 ? abs(nk.R_try[idx]) / s : abs(nk.R_try[idx])) * w_fin[idx]
                 v > tr_f && (tr_f = v)
             end
-            if tr_f <= max(10.0 * tol, 1e-8)
-                return (converged = true, niters = it, dmax = dmax_acc, trueres = tr_f, ncauchy = ncauchy)
+            if tr_f <= (did_cauchy ? max(3.0 * tol, 1e-8) : max(10.0 * tol, 1e-8))
+                w_ok = true
+                if L.iw > 0 && cfg.convection.enabled
+                    tol_w_rel = max(10.0 * tol, 1.0e-8)
+                    @inbounds for j in 1:nk.nb
+                        if st.w[j] < -tol_w_rel * sc_it.s_w[j]
+                            w_ok = false
+                            break
+                        end
+                    end
+                end
+                if w_ok
+                    return (converged = true, niters = it, dmax = dmax_acc, trueres = tr_f, ncauchy = ncauchy)
+                end
             end
             force_reassemble = true
         end

@@ -177,9 +177,21 @@ end
 # Any unsupported Z > 2 isotope with nonzero abundance fails loudly.
 
 @inline _lam3(m, T) = (H_PLANCK * H_PLANCK / (2.0 * π * m * K_BOLTZ * T))^1.5
+# Nested-ForwardDiff-safe log for strictly positive trace densities `0 < x < 1e-100`:
+# shifting by an exact power of 2 `ldexp(1.0, k)` keeps `value(x_scaled)² >> floatmin(Float64)`
+# with zero mantissa rounding so 2nd-order mixed Dual divisions `dx₁ dx₂ / x²` never underflow to `0/0 = NaN`,
+# while `x ≥ 1e-100` evaluates plain `log(x)` bit-identically.
+@inline function _safe_log_pos(x)
+    pv = Float64(pval(x))
+    if 0.0 < pv < 1.0e-100
+        k = min(-exponent(pv), 900)
+        return log(x * ldexp(1.0, k)) - Float64(k) * log(2.0)
+    end
+    return log(x)
+end
 # IEEE-754 guard: for n ≤ 1e-100 cm⁻³, n kT < 10⁻¹¹⁴ erg cm⁻³ while ∂(log n)/∂n = 1/n overflows subnormal Float64
 @inline _fid_term(n, m, T, gnuc::Float64) =
-    pval(n) > 1.0e-100 ? n * (log(n) + log(_lam3(m, T) / gnuc) - 1.0) : zero(n * T)
+    pval(n) > 1.0e-100 ? n * (_safe_log_pos(n) + log(_lam3(m, T) / gnuc) - 1.0) : zero(n * T)
 
 """Published multi-stage atomic data for one heavy element (`Z > 2`) inside `FreeEnergyEOS`."""
 struct MetalAtomData
@@ -543,10 +555,10 @@ down to `T = 10 K`, and smooth in `ForwardDiff.Dual`.
         v_ub_I  += n_s * (sum_vub  * invZ)
         e_ion_I += n_s * (sum_eion * invZ)
         if pval(n_s) > 1.0e-100
-            f_id_I += kT * n_s * (log(n_s) + log(_lam3(mass_g, T)) - log(Z_part) - one(S) + sum_ent * invZ)
+            f_id_I += kT * n_s * (_safe_log_pos(n_s) + log(_lam3(mass_g, T)) - log(Z_part) - one(S) + sum_ent * invZ)
         end
         if pval(sum_lne) > 0.0 && pval(n_s) > 0.0
-            ln_ne_s = log(n_s) + (w_ion_max - w_max) + log(sum_lne) - log(Z_part)
+            ln_ne_s = _safe_log_pos(n_s) + (w_ion_max - w_max) + log(sum_lne) - log(Z_part)
             ln_ne_I = has_lne ? _lse2(ln_ne_I, ln_ne_s) : ln_ne_s
             has_lne = true
         end
@@ -2090,14 +2102,16 @@ function _eval_metal_spline(::Type{S}, T, ne_k, mcomp::GasComp{TC}) where {S,TC}
         n_I      += n_s
         zmax_tot += Float64(md.Z) * n_s
         z53_tot  += md.k53[md.Z + 1] * n_s
-        f_tr     += n_s * kT * (log(n_s * _lam3(mass_g, TS)) - 1.0)
+        if pval(n_s) > 1.0e-100
+            f_tr += n_s * kT * (_safe_log_pos(n_s) + log(_lam3(mass_g, TS)) - 1.0)
+        end
     end
     pval(n_I) <= 0.0 && return empty_heavy_ions(S)
 
     ne_eff = pval(neS) > 0.0 ? (neS + 1.0e-6) : convert(S, 1.0e-6)
     uT  = (log10(TS)     - _MSPL_T0)  / _MSPL_DT
     uNe = (log10(ne_eff) - _MSPL_NE0) / _MSPL_DNE
-    uNi = (log10(n_I)    - _MSPL_NI0) / _MSPL_DNI
+    uNi = ((0.0 < Float64(pval(n_I)) < 1.0e-100 ? _safe_log_pos(n_I) / log(10.0) : log10(n_I)) - _MSPL_NI0) / _MSPL_DNI
 
     i0, i1, i2, i3, wx0, wx1, wx2, wx3 = _catmull_weights(uT,  _MSPL_NT)
     j0, j1, j2, j3, wy0, wy1, wy2, wy3 = _catmull_weights(uNe, _MSPL_NNE)
@@ -2258,17 +2272,13 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
     else
         mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
                                    _map_metals(Float64, n -> Float64(pval(n)), ml))
-        wb = _metal_warm_bucket(Tf, nekf, n1_f)
-        m_warm = pslot.valid ? pslot.m_tup : (@inbounds(memo.warm_valid[wb]) ? @inbounds(memo.warm_m[wb]) : nothing)
-        m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm)
+        m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm = nothing)
         if ok
             hi_f = eval_metal_stages(mcomp_f, Tf, exp(m_tup[5]), m_tup[1], m_tup[2], m_tup[3], m_tup[4])[1]
             pslot.Tf    = Tf; pslot.spf = spf; pslot.nekf = nekf; pslot.flags = fl; pslot.nm = nm
             pslot.z_ids = ntuple(i -> i <= nm ? @inbounds(ml.ids[i]) : UInt8(0), Val(16))
             pslot.n_vals = ntuple(i -> i <= nm ? Float64(pval(@inbounds(ml.ns[i]))) : 0.0, Val(16))
             pslot.m_tup = m_tup; pslot.hi_f = hi_f; pslot.lu_valid = false; pslot.valid = true
-            @inbounds memo.warm_m[wb] = m_tup
-            @inbounds memo.warm_valid[wb] = true
         end
     end
     ok || throw(EOSConvergenceError(Float64(pval(ρ)), Tf, rn, "metal_ions_fixed_hhe"))

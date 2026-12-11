@@ -104,9 +104,19 @@ function SimState(nz::Int, cfg::TitanConfig;
         # (A 1e-30 trace in the metal slots activates all 14 metals in `FreeEnergyEOS._comp_from_nuc`; the
         #  EOS adds metals to the metal-free H/He solution, so a trace metal leaves P, e unchanged to ~1e-11.)
         fill!(Y_nuc, 1e-30)
-        @inbounds for k in 1:nz
-            Y_nuc[1, k] = max(X, 1e-30)
-            Y_nuc[4, k] = max(Y / 4.0, 1e-30)
+        if cfg.microphysics.include_deuterium
+            Yp_bbn = X / (1.0 + 2.0 * 2.527e-5)
+            Yd_bbn = 2.527e-5 * Yp_bbn
+            @inbounds for k in 1:nz
+                Y_nuc[1, k] = max(Yp_bbn, 1e-30)
+                Y_nuc[2, k] = max(Yd_bbn, 1e-30)
+                Y_nuc[4, k] = max(Y / 4.0, 1e-30)
+            end
+        else
+            @inbounds for k in 1:nz
+                Y_nuc[1, k] = max(X, 1e-30)
+                Y_nuc[4, k] = max(Y / 4.0, 1e-30)
+            end
         end
     end
     return SimState(

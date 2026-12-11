@@ -2,15 +2,16 @@
 19-isotope thermonuclear burning network (`p, d, ³He, ⁴He, ¹²C, ¹⁴N, ¹⁶O, ²⁰Ne, ²⁴Mg, ²⁸Si, ...`)
 for Titan.jl v2.
 
-Active published reaction channels (all Caughlan & Fowler 1988, ADNDT 40, 283, with
-LUNA/Imbriani et al. 2005 ¹⁴N(p,γ) calibration and AME2020 mass-excess Q-values):
+Active published reaction channels (Caughlan & Fowler 1988, ADNDT 40, 283; Woosley, Fowler,
+Holmes & Zimmerman 1978, ADNDT 22, 371 / Timmes 1999, ApJS 124, 241 `aprox13`; LUNA/Imbriani
+et al. 2005 ¹⁴N(p,γ) calibration; and AME2020 mass-excess Q-values):
 - Primordial deuterium burning & pp-chains (`p, d, ³He, ⁴He`)
 - Hot/cold CNO cycle (`¹²C, ¹⁴N, ¹⁶O`) with β-decay saturation caps
 - Helium burning (`3α ⇌ ¹²C`, `¹²C(α,γ)¹⁶O`)
 - Carbon, neon, and oxygen burning (`¹²C+¹²C`, `¹²C+¹⁶O`, `¹⁶O+¹⁶O`)
-- Published CF88 α-chain with detailed-balance `(γ,α)` photodisintegration through `²⁸Si`
-  (`¹⁶O ⇌ ²⁰Ne ⇌ ²⁴Mg ⇌ ²⁸Si`); α-captures above `²⁸Si` (`³²S … ⁵⁶Ni`) are intentionally
-  omitted until tabulated REACLIB/NON-SMOKER rates are bundled (see `docs/MISSING_PHYSICS.md`).
+- Complete α-chain through `⁵⁶Ni` (`¹⁶O ⇌ ²⁰Ne ⇌ ²⁴Mg ⇌ ²⁸Si ⇌ ³²S ⇌ ³⁶Ar ⇌ ⁴⁰Ca ⇌ ⁴⁴Ti ⇌ ⁴⁸Cr ⇌ ⁵²Fe ⇌ ⁵⁶Ni`)
+  with steady-state `(α,p)(p,γ)` intermediate channels above `²⁸Si` (WFHZ78 / Timmes `aprox13`)
+  and exact detailed-balance `(γ,α)` photodisintegration
 - Alpha photodisintegration (`⁴He ⇌ 2p + 2n`) at `T₉ ≳ 5`
 - Chugunov, DeWitt & Yakovlev (2007, PRD 76, 025028) multi-component plasma screening
 
@@ -286,6 +287,110 @@ end
     return 4.65e12 / t23 * _sexp(-53.268 / t13) + 1.85e5 / (T9 * sqrt(T9)) * _sexp(-22.0 / T9)
 end
 
+# Effective forward α-capture rate combining radiative (α,γ) with steady-state (α,p)(p,γ)
+# intermediate elimination (Woosley, Fowler, Holmes & Zimmerman 1978, ADNDT 22, 371;
+# Timmes 1999, ApJS 124, 241 `aprox13`): λ_eff = λ_(α,γ) + λ_(α,p) * λ_(p,γ) / (λ_(p,α) + λ_(p,γ)).
+@inline _eff_alpha_rate(lam_ag, lam_ap, lam_pa, lam_pg) =
+    lam_ag + lam_ap * (lam_pg / (lam_pa + lam_pg + 1.0e-300))
+
+"""`²⁸Si(α,γ)³²S` + steady-state `²⁸Si(α,p)³¹P(p,γ)³²S` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_si28a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 6.340e-2 * z + 2.541e-3 * z2 - 2.900e-4 * z3
+    lam_ag  = 4.82e22 / t23 * _sexp(-61.015 / t13 * aa_ag)
+    aa_ap   = 1.0 + 2.798e-3 * z + 2.763e-3 * z2 - 2.341e-4 * z3
+    term_ap = 4.16e13 / t23 * _sexp(-25.631 / t13 * aa_ap)
+    rev_ap  = 0.5825 * _sexp(-22.224 / T9)
+    aa_pg   = 1.0 + 1.928e-1 * z - 1.540e-2 * z2 + 6.444e-4 * z3
+    lam_pg  = 1.08e16 / t23 * _sexp(-27.042 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, rev_ap * term_ap, term_ap, lam_pg)
+end
+
+"""`³²S(α,γ)³⁶Ar` + steady-state `³²S(α,p)³⁵Cl(p,γ)³⁶Ar` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_s32a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 4.913e-2 * z + 4.637e-3 * z2 - 4.067e-4 * z3
+    lam_ag  = 1.16e24 / t23 * _sexp(-66.690 / t13 * aa_ag)
+    aa_ap   = 1.0 + 1.041e-1 * z - 1.368e-2 * z2 + 6.969e-4 * z3
+    term_ap = 1.27e16 / t23 * _sexp(-31.044 / t13 * aa_ap)
+    rev_ap  = 1.144 * _sexp(-21.643 / T9)
+    aa_pg   = 1.0 + 1.761e-1 * z - 1.322e-2 * z2 + 5.245e-4 * z3
+    lam_pg  = 4.48e16 / t23 * _sexp(-29.483 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, rev_ap * term_ap, term_ap, lam_pg)
+end
+
+"""`³⁶Ar(α,γ)⁴⁰Ca` + steady-state `³⁶Ar(α,p)³⁹K(p,γ)⁴⁰Ca` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_ar36a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 1.458e-1 * z - 1.069e-2 * z2 + 3.790e-4 * z3
+    lam_ag  = 2.81e30 / t23 * _sexp(-78.271 / t13 * aa_ag)
+    aa_ap   = 1.0 + 4.826e-3 * z - 5.534e-3 * z2 + 4.021e-4 * z3
+    term_ap = 2.76e13 / t23 * _sexp(-34.922 / t13 * aa_ap)
+    rev_ap  = 1.128 * _sexp(-14.959 / T9)
+    aa_pg   = 1.0 + 1.622e-1 * z - 1.119e-2 * z2 + 3.910e-4 * z3
+    lam_pg  = 4.09e16 / t23 * _sexp(-31.727 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, rev_ap * term_ap, term_ap, lam_pg)
+end
+
+"""`⁴⁰Ca(α,γ)⁴⁴Ti` + steady-state `⁴⁰Ca(α,p)⁴³Sc(p,γ)⁴⁴Ti` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_ca40a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 1.650e-2 * z + 5.973e-3 * z2 - 3.889e-4 * z3
+    lam_ag  = 4.66e24 / t23 * _sexp(-76.435 / t13 * aa_ag)
+    aa_ap   = 1.0 - 1.206e-2 * z + 7.753e-3 * z2 - 5.071e-4 * z3
+    term_ap = 4.54e14 / t23 * _sexp(-32.177 / t13 * aa_ap)
+    rev_ap  = 2.229 * _sexp(-40.966 / T9)
+    aa_pg   = 1.0 + 1.023e-1 * z - 2.242e-3 * z2 - 5.463e-5 * z3
+    lam_pg  = 3.85e16 / t23 * _sexp(-33.234 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, rev_ap * term_ap, term_ap, lam_pg)
+end
+
+"""`⁴⁴Ti(α,γ)⁴⁸Cr` + steady-state `⁴⁴Ti(α,p)⁴⁷V(p,γ)⁴⁸Cr` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_ti44a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 1.066e-1 * z - 1.102e-2 * z2 + 5.324e-4 * z3
+    lam_ag  = 1.37e26 / t23 * _sexp(-81.227 / t13 * aa_ag)
+    aa_ap   = 1.0 + 2.655e-2 * z - 3.947e-3 * z2 + 2.522e-4 * z3
+    term_ap = 6.54e20 / t23 * _sexp(-66.678 / t13 * aa_ap)
+    rev_ap  = 1.104 * _sexp(-4.723 / T9)
+    aa_pg   = 1.0 + 9.979e-2 * z - 2.269e-3 * z2 - 6.662e-5 * z3
+    lam_pg  = 2.05e17 / t23 * _sexp(-35.568 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, rev_ap * term_ap, term_ap, lam_pg)
+end
+
+"""`⁴⁸Cr(α,γ)⁵²Fe` + steady-state `⁴⁸Cr(α,p)⁵¹Mn(p,γ)⁵²Fe` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_cr48a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 6.325e-2 * z - 5.671e-3 * z2 + 2.848e-4 * z3
+    lam_ag  = 1.04e23 / t23 * _sexp(-81.420 / t13 * aa_ag)
+    aa_ap   = 1.0 + 1.384e-2 * z + 1.081e-3 * z2 - 5.933e-5 * z3
+    term_ap = 1.83e26 / t23 * _sexp(-86.741 / t13 * aa_ap)
+    rev_ap  = 0.6087 * _sexp(-6.510 / T9)
+    aa_pg   = 1.0 + 8.922e-2 * z - 1.256e-3 * z2 - 9.453e-5 * z3
+    lam_pg  = 3.77e17 / t23 * _sexp(-37.516 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, term_ap, rev_ap * term_ap, lam_pg)
+end
+
+"""`⁵²Fe(α,γ)⁵⁶Ni` + steady-state `⁵²Fe(α,p)⁵⁵Co(p,γ)⁵⁶Ni` — WFHZ78 / Timmes (1999) `aprox13`."""
+@inline function rate_fe52a(T9)
+    t13 = cbrt(T9); t23 = t13 * t13
+    z = _smooth_clip(T9, 10.0, 9.5); z2 = z * z; z3 = z2 * z
+    aa_ag   = 1.0 + 7.846e-2 * z - 7.430e-3 * z2 + 3.723e-4 * z3
+    lam_ag  = 1.05e27 / t23 * _sexp(-91.674 / t13 * aa_ag)
+    aa_ap   = 1.0 + 1.367e-2 * z + 7.428e-4 * z2 - 3.050e-5 * z3
+    term_ap = 1.30e27 / t23 * _sexp(-91.674 / t13 * aa_ap)
+    rev_ap  = 0.4597 * _sexp(-9.470 / T9)
+    aa_pg   = 1.0 + 9.894e-2 * z - 3.131e-3 * z2 - 2.160e-5 * z3
+    lam_pg  = 1.21e18 / t23 * _sexp(-39.604 / t13 * aa_pg)
+    return _eff_alpha_rate(lam_ag, term_ap, rev_ap * term_ap, lam_pg)
+end
+
 # ==============================================================================
 # 3. Core Rate Evaluation, `ydot!`, `eps_nuc`, and Implicit `burn!`
 # ==============================================================================
@@ -296,13 +401,19 @@ const I_MG24 = IDX[:mg24]; const I_SI28 = IDX[:si28]; const I_S32  = IDX[:s32]; 
 const I_CA40 = IDX[:ca40]; const I_TI44 = IDX[:ti44]; const I_CR48 = IDX[:cr48]; const I_FE52 = IDX[:fe52]
 const I_NI56 = IDX[:ni56]; const I_FE54 = IDX[:fe54]; const I_N    = IDX[:n]
 
-# Published CF88 α-chain links: ¹⁶O(α,γ)²⁰Ne, ²⁰Ne(α,γ)²⁴Mg, ²⁴Mg(α,γ)²⁸Si.
-# Heavy α-chain beyond ²⁸Si (²⁸Si..⁵⁶Ni) requires JINA REACLIB tables not bundled here
-# and is omitted rather than fitted (see docs/MISSING_PHYSICS.md).
+# Complete published α-chain links from ¹⁶O through ⁵⁶Ni:
+# CF88 (¹⁶O..²⁸Si) + WFHZ78 / Timmes `aprox13` (²⁸Si..⁵⁶Ni, including steady-state (α,p)(p,γ)).
 const ALPHA_LINKS = (
     (I_O16,  I_NE20),
     (I_NE20, I_MG24),
     (I_MG24, I_SI28),
+    (I_SI28, I_S32),
+    (I_S32,  I_AR36),
+    (I_AR36, I_CA40),
+    (I_CA40, I_TI44),
+    (I_TI44, I_CR48),
+    (I_CR48, I_FE52),
+    (I_FE52, I_NI56),
 )
 
 @inline _q_mev(in_idx::Tuple, out_idx::Tuple) =
@@ -511,12 +622,20 @@ function network_rates!(dY::Union{Nothing,AbstractVector}, ρ, T, Y::AbstractVec
         end
     end
 
-    # --- 5. Published CF88 α-chain with exact detailed-balance (γ,α) photodisintegration (¹⁶O … ²⁸Si) ---
+    # --- 5. Published CF88 + WFHZ78/Timmes α-chain with exact detailed-balance (γ,α) photodisintegration (¹⁶O … ⁵⁶Ni) ---
     @inbounds for k in eachindex(ALPHA_LINKS)
         it, ip = ALPHA_LINKS[k]
         Yt = Y[it]; Ypr = Y[ip]
         (pval(Yt) <= 0.0 && pval(Ypr) <= 0.0) && continue
-        lam = k == 1 ? rate_o16a(T9) : (k == 2 ? rate_ne20a(T9) : rate_mg24a(T9))
+        lam = k == 1 ? rate_o16a(T9)  :
+              k == 2 ? rate_ne20a(T9) :
+              k == 3 ? rate_mg24a(T9) :
+              k == 4 ? rate_si28a(T9) :
+              k == 5 ? rate_s32a(T9)  :
+              k == 6 ? rate_ar36a(T9) :
+              k == 7 ? rate_ca40a(T9) :
+              k == 8 ? rate_ti44a(T9) :
+              k == 9 ? rate_cr48a(T9) : rate_fe52a(T9)
         pval(lam) <= 0.0 && continue
         rf = ρ * Yt * Ya * lam * scr(ZZ[it], AA[it], 2.0, 4.0)
         rr = Ypr * db_gamma_alpha(T9, AA[it], AA[ip], GSPIN[it], GSPIN[ip], Q_ALPHA_LINKS[k]) * lam

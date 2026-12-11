@@ -96,8 +96,11 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
     nanv = fill(NaN, n)
     has(k) = haskey(sink, k)
     r = st.r; m = st.m
-    rc = [r[k] <= 0 ? 0.5 * r[k + 1] : sqrt(r[k] * r[k + 1]) for k in 1:n]
-    mc = _avg(m)
+    reg_c = sph && cfg.mesh.regular_centre
+    rc = [sph ? (r_in = (reg_c && k == 1) ? 0.0 : max(r[k], 0.0); r_out = max(r[k + 1], 0.0);
+                 r_out > 0.0 ? r_out * cbrt(0.5 * (1.0 + min(r_in / r_out, 1.0)^3)) : 0.0) :
+                0.5 * (r[k] + r[k + 1]) for k in 1:n]
+    mc = [0.5 * (((reg_c && k == 1) ? 0.0 : max(m[k], 0.0)) + max(m[k + 1], 0.0)) for k in 1:n]
     A = [face_area(r[j], sph) for j in 1:nb]            # 4π r² (spherical)
     ρ = st.rho; T = st.T
     Etot = ng > 0 ? vec(sum(st.E; dims = 1)) : zeros(n)
@@ -114,7 +117,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
     τRc = _avg(τR)
 
     # ---- v1 fields ----
-    add!("logr", "log r [R_sun] (cell centre)", _l10.(rc ./ R_SUN))
+    add!("logr", "log r [R_sun] (half-mass radius of zone)", _l10.(rc ./ R_SUN))
     add!("logm", "log m [M_sun] (enclosed, cell centre)", _l10.(mc ./ M_SUN))
     add!("logrho", "log rho [g cm^-3]", _l10.(ρ))
     add!("logT", "log T_gas [K]", _l10.(T))

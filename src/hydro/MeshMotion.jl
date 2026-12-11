@@ -34,7 +34,15 @@ or across extrema). AD-safe with respect to both `q` and `r`.
     (k <= 1 || k >= nz) && return zero(q[k]) / one(rc[k])
     dm = (q[k] - q[k - 1]) / (rc[k] - rc[k - 1])
     dp = (q[k + 1] - q[k]) / (rc[k + 1] - rc[k])
-    if value(dm) * value(dp) > 0.0
+    vdm = value(dm); vdp = value(dp)
+    if (vdm > 0.0 && vdp > 0.0) || (vdm < 0.0 && vdp < 0.0)
+        s = abs(vdm) + abs(vdp)
+        if !(1.0e-100 < s < 1.0e100)
+            sc = ldexp(1.0, clamp(-exponent(s), -900, 900))
+            dms = dm * sc
+            dps = dp * sc
+            return 2.0 * dm * (dps / (dms + dps))
+        end
         return 2.0 * dm * dp / (dm + dp)
     else
         return zero(dm)
@@ -95,6 +103,61 @@ function adaptive_monitor(r, rho, T, E_tot; gmax::Float64 = 10.0, alpha::Float64
     return M
 end
 
-export is_spherical, face_area, zone_volume, vanleer_slope, vanleer_face, upwind_face, adaptive_monitor
+"""
+Compute smooth per-step ALE interface velocities `u_grid` [cm s⁻¹] for `:adaptive` mesh mode
+from the Dorfi & Drury (1987) smoothed equidistribution monitor `adaptive_monitor`.
+Equidistributes in stretched log-radius `ξ = log(r + r_core)` for spherical geometry (preserving
+multi-decade dynamic range when `M_k ≡ 1`) and linear `r` for planar geometry, clamping per-step
+displacement to `max_disp_frac` of neighboring cell widths so zones never tangle or invert.
+"""
+function adaptive_grid_velocity(r::AbstractVector{Float64}, rho::AbstractVector{Float64},
+                                T::AbstractVector{Float64}, E_tot::AbstractVector{Float64},
+                                dt::Float64;
+                                spherical::Bool = true,
+                                fix_inner::Bool = true,
+                                fix_outer::Bool = true,
+                                tau_factor::Float64 = 5.0,
+                                max_disp_frac::Float64 = 0.20,
+                                gmax::Float64 = 10.0,
+                                alpha::Float64 = 1.5)
+    nz = length(rho)
+    nb = nz + 1
+    ug = zeros(Float64, nb)
+    (nz < 2 || !(dt > 0.0)) && return ug
+    M = adaptive_monitor(r, rho, T, E_tot; gmax, alpha)
+    r_core = spherical ? max(r[1], r[2] - r[1], 1.0e-30) : 0.0
+    ξ = Vector{Float64}(undef, nb)
+    @inbounds for j in 1:nb
+        ξ[j] = spherical ? log(r[j] + r_core) : r[j]
+    end
+    Icum = zeros(Float64, nb)
+    @inbounds for k in 1:nz
+        dξ = max(ξ[k + 1] - ξ[k], 0.0)
+        Icum[k + 1] = Icum[k] + M[k] * dξ
+    end
+    Itot = Icum[nb]
+    Itot > 0.0 || return ug
+    inv_tau = 1.0 / (max(tau_factor, 1.0) * dt)
+    j_lo = fix_inner ? 2 : 1
+    j_hi = fix_outer ? nz : nb
+    @inbounds for j in j_lo:j_hi
+        if j == 1 || j == nb
+            ug[j] = 0.0
+            continue
+        end
+        target_I = Itot * (j - 1) / nz
+        idx = clamp(searchsortedlast(Icum, target_I), 1, nz)
+        dI = Icum[idx + 1] - Icum[idx]
+        frac = dI > 0.0 ? (target_I - Icum[idx]) / dI : 0.0
+        ξ_t = ξ[idx] + frac * (ξ[idx + 1] - ξ[idx])
+        r_t = spherical ? (exp(ξ_t) - r_core) : ξ_t
+        dr_max = max_disp_frac * min(r[j] - r[j - 1], r[j + 1] - r[j])
+        dr_step = clamp(r_t - r[j], -dr_max, dr_max)
+        ug[j] = dr_step * inv_tau
+    end
+    return ug
+end
+
+export is_spherical, face_area, zone_volume, vanleer_slope, vanleer_face, upwind_face, adaptive_monitor, adaptive_grid_velocity
 
 end # module MeshMotion

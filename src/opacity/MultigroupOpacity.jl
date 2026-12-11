@@ -23,7 +23,7 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
 """
 module MultigroupOpacity
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E, M_H, M_HE,
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E, M_H, M_HE, M_AMU,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV,
                    TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
@@ -292,7 +292,11 @@ Free-electron mass-density equivalent `ρ_e = n_e · (mass per electron of the f
 = n_e / (X/m_H + 2Y/m_He)`.  Equals ρ at full ionization (the published degeneracy formulas, written for a fully ionized
 gas, are then recovered exactly), and 0 in a neutral gas.  Used for the electron-degeneracy corrections only.
 """
-@inline electron_mass_density(n_e, X, Y) = n_e / (X / M_H + 2.0 * Y / M_HE)
+@inline function electron_mass_density(n_e, X, Y)
+    z_rem = one(X + Y) - X - Y
+    denom = X / M_H + 2.0 * Y / M_HE + (pval(z_rem) > 0.0 ? z_rem / (2.0 * M_AMU) : zero(z_rem))
+    return pval(denom) > 1.0e-30 ? (n_e / denom) : (n_e * (2.0 * M_AMU))
+end
 
 """
     eval_multigroup_opacity!(chi_R, kap_P, kap_E, emiss,
@@ -318,6 +322,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   nH, nHp, nH2, nHe, nHep, nHepp, ne, nHm,
                                   ot::GroupOpacityTable;
                                   X = 0.75, Y = 0.25,
+                                  n_I = zero(ρ),
+                                  n_z2_I = zero(ρ),
                                   N_H2_col = zero(ρ),
                                   lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
@@ -334,7 +340,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
     # Shared FreeEnergyEOS Potekhin unbounding & Boltzmann weights (or exact solved CR populations!)
     ne_pos = pval(ne) > 0.0 ? ne : zero(ne)
-    nc     = ne_pos + nH + nH2 + nHe + nHep
+    nc     = ne_pos + nH + nH2 + nHe + nHep + n_I
     αH3    = par.α_ub_H^3
     αHe3   = par.α_ub_He^3
 
@@ -461,12 +467,12 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             end
             α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
 
-            # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy)
+            # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy + ionized Z>2 metals)
             inv_ν3 = 1.0 / (ν * ν * ν)
             gff1 = gaunt_ff_eval(gff_t1, 1, Tgas, ν)
             gff2 = gaunt_ff_eval(gff_t2, 2, Tgas, ν)
             α_ff = (FF_KRAMERS * ne_pos / sqrtT) * inv_ν3 * stim * f_ff_deg *
-                   (n_z1 * gff1 + 4.0 * nHepp * gff2)
+                   (n_z1 * gff1 + (4.0 * nHepp + n_z2_I) * gff2)
 
             # 4. Excited-state bound–free (for harmonic Rosseland extinction; Planck/energy bf comes from unified CR)
             σH_exc   = zero(T)

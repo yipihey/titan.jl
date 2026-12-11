@@ -54,7 +54,7 @@ Base.@kwdef struct MicrophysicsConfig
     kinetics::Symbol       = :primordial_coupled # :none, :lte, :primordial_coupled
     include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
     include_h2_ali::Bool   = false         # requires external WGF07/ExoMol H₂ tables (see docs/MISSING_PHYSICS.md)
-    include_nucnet::Bool   = true          # CF88 nuclear burning through ²⁸Si + ⁴He photodisintegration
+    include_nucnet::Bool   = true          # CF88 + WFHZ78/Timmes nuclear burning through ⁵⁶Ni + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
     metal_eos_mode::Symbol = :exact        # :exact (stack IFT + table warm-start) or :spline (fast 3D Hermite table)
 end

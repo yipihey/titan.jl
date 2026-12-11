@@ -513,8 +513,10 @@ mutable struct LRespCache
     entries::Vector{LRespEntry}
     vef_key::Any
     vef_val::Any
+    f_pos::Vector{Bool}
+    f_pos_valid::Bool
 end
-LRespCache(nz::Int) = LRespCache([LRespEntry() for _ in 1:nz], nothing, nothing)
+LRespCache(nz::Int) = LRespCache([LRespEntry() for _ in 1:nz], nothing, nothing, Vector{Bool}(falses(nz + 1)), false)
 
 """Hook: extra Float64 data captured by `f_local` during its last evaluation (default: none)."""
 lresp_aux(::Any) = nothing
