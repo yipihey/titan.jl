@@ -185,6 +185,17 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
     add!("cv_gam1", "TDC: Gamma_1 of the zone (linear-response thermodynamics of the TDC block)", has(:gam1) ? sink[:gam1] : nanv)
     add!("cv_delta", "TDC: delta = -dlnrho/dlnT|_P of the zone (TDC block)", has(:delta) ? sink[:delta] : nanv)
 
+    for (key, label) in (
+        (:gravity, "gravity including any external halo"),
+        (:pressure, "gas plus turbulent pressure gradient"),
+        (:radiation, "radiation force from group fluxes"),
+        (:viscosity, "artificial viscosity"),
+        (:advection, "advected momentum flux convergence"),
+        (:net, "net instantaneous momentum RHS including transport, before Float32 rounding"))
+        add!("mom_$key", "$label [cm s^-2] at zone outer face, outward positive, per dual cell mass",
+             sink[:momentum][key])
+    end
+
     # ---- scalars ----
     sn = String[]; sv = Float64[]
     adds!(k, v) = (push!(sn, k); push!(sv, Float64(v)); nothing)
@@ -208,7 +219,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
     adds!("L_nuc", Ln)
     adds!("L_pp", pr[1]); adds!("L_D", pr[2]); adds!("L_He3", pr[3] + pr[4]); adds!("L_CNO", pr[5])
     adds!("L_3a", pr[6] + pr[7]); adds!("L_heavy", pr[8] + pr[9])
-    adds!("nz", n)
+    adds!("nz", n); adds!("time_s", st.time)
     adds!("L_conv_ph", kph == 0 ? NaN : Lcv[kph]); adds!("L_cond_ph", kph == 0 ? NaN : Lcd[kph])
     for g in 1:ng
         kg = _photo(τg[g])
@@ -237,14 +248,14 @@ mutable struct ExplorerRecorder
 end
 
 _jstr(s) = "\"" * replace(replace(s, "\\" => "\\\\"), "\"" => "\\\"") * "\""
-_js(v) = isfinite(v) ? @sprintf("%.12g", v) : "null"
+_js(v) = isfinite(v) ? string(v) : "null"
 
 function _atomic_write(path, f)
     tmp = path * ".tmp"
     open(tmp, "w") do io
         f(io)
     end
-    mv(tmp, path; force = true)
+    Base.Filesystem.rename(tmp, path)
 end
 
 function _write_index!(rec::ExplorerRecorder)
@@ -257,7 +268,7 @@ function _write_index!(rec::ExplorerRecorder)
     _atomic_write(joinpath(rec.dir, "track.csv"), io -> begin
         println(io, join(rec.scal, ","))
         for f in rec.frames
-            println(io, join((isfinite(v) ? @sprintf("%.12g", v) : "NaN" for v in f.s), ","))
+            println(io, join((isfinite(v) ? string(v) : "NaN" for v in f.s), ","))
         end
     end)
     return nothing
@@ -311,8 +322,8 @@ function recorder_open(dir::AbstractString; restart_step::Union{Nothing,Int} = n
             open(ff32, "r+") do io; truncate(io, newsize); end
         end
         keep != length(frames) && _write_index!(rec)
-    else
-        for f in ("frames.json", "frames.f32", "track.csv"); rm(joinpath(dir, f); force = true); end
+    elseif isfile(fjson) || isfile(ff32) || isfile(joinpath(dir, "track.csv"))
+        error("Incomplete explorer export at $dir. Preserve it and rebuild in a fresh directory.")
     end
     if restart_step !== nothing
         fp = joinpath(dir, "perf.csv")
@@ -331,16 +342,14 @@ function recorder_open(dir::AbstractString; restart_step::Union{Nothing,Int} = n
     return rec
 end
 
-"""Append one frame (schema fixed by the first frame; a different schema in an existing export moves it aside) and rewrite the index atomically."""
+"""Append one frame (schema fixed by the first frame) and rewrite the index atomically."""
 function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg), frame=nothing)
     fd = frame === nothing ? explorer_frame(st, cfg; bc, L, sink = rec.sink) : frame
     keys = [f[1] for f in fd.fields]
-    if !isempty(rec.frames) && (keys != rec.keys || fd.scal_names != rec.scal)
-        old = rec.dir * ".schema_old_" * Dates_stamp()
-        @warn "explorer schema changed; moving the previous export aside" old
-        mv(rec.dir, old)
-        mkpath(rec.dir)
-        empty!(rec.frames)
+    if !isempty(rec.frames)
+        keys == rec.keys && fd.scal_names == rec.scal && [f[2] for f in fd.fields] == rec.descs ||
+            error("Explorer schema changed. Start a new export, preserving $(rec.dir).")
+        st.step > rec.frames[end].s[1] || error("Explorer steps must increase. Reopen at the restart step.")
     end
     if isempty(rec.frames)
         rec.keys = keys; rec.descs = [f[2] for f in fd.fields]; rec.scal = fd.scal_names
@@ -364,8 +373,6 @@ function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc
     return rec
 end
 
-Dates_stamp() = string(round(Int, time()))
-
 const PERF_HEADER = "step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c"
 
 """Append one row to `perf.csv` (one per accepted step)."""
@@ -374,7 +381,7 @@ function append_perf!(rec::ExplorerRecorder, step, t, dt, wall, mode, nit, err, 
     new = !isfile(fp)
     open(fp, "a") do io
         new && println(io, PERF_HEADER)
-        @printf(io, "%d,%.12g,%.6g,%.4g,%s,%d,%.4g,%d,%d,%.8g,%.8g\n", step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c)
+        @printf(io, "%d,%.17g,%.17g,%.4g,%s,%d,%.17g,%d,%d,%.8g,%.8g\n", step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c)
     end
     return nothing
 end
@@ -403,7 +410,8 @@ Build `outdir/{frames.f32,frames.json,track.csv}` from checkpoint files through 
 recorder.  `files` are read-only; a file that fails to load or to frame is skipped (reported through `on_error(file, exception)`).
 """
 function export_checkpoint_dir(files, outdir, bc_for; load = nothing, on_error = (f, e) -> @warn("skipping checkpoint $f: $(sprint(showerror, e))"))
-    rec = recorder_open(outdir; fresh = true)
+    mkdir(outdir)  # exclusive creation, never clear a live export
+    rec = recorder_open(outdir)
     nok = 0; nskip = 0
     for f in files
         try

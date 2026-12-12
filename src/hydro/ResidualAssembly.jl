@@ -733,6 +733,11 @@ end
     R[(nb - 1) * neqn + L.id] = δ[(nb - 1) * neqn + L.id]
 
     # 6d. GAS MOMENTUM EQUATION (IU) for j = 1..nb
+    # Outward positive. Index k denotes the outer face of zone k. Leave the
+    # last face missing since it has a separate boundary equation.
+    forces = diag_out === nothing ? nothing : (
+        gravity=fill(NaN,nz), pressure=fill(NaN,nz), radiation=fill(NaN,nz),
+        viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz))
     @inbounds begin
         if bc.inner_kind == :wall || cfg.mesh.regular_centre
             R[L.iu] = un[1]
@@ -785,6 +790,18 @@ end
             g_j * Mj_θ -
             rad_frc * Mj_θ
         end
+        if forces !== nothing
+            forces.gravity[j-1] = -value(g_j)
+            forces.pressure[j-1] = value(Aθ[j] * (p_eff_lo - p_eff_hi) / Mj_θ)
+            forces.radiation[j-1] = value(rad_frc)
+            if !cfg.hydro.hydrostatic
+                forces.viscosity[j-1] = -value(av_frc / Mj_θ)
+                forces.advection[j-1] = value((dm_z[j-1]*u_z[j-1] - dm_z[j]*u_z[j]) / Mj_θ)
+            end
+            # At the diagnostic state (zero increment) the time term is zero.
+            # Retain the assembled sum before rounding components to Float32.
+            forces.net[j-1] = -value(w_mom / Mj_θ)
+        end
         if cfg.hydro.hydrostatic
             R[off + L.ir] = w_mom
             R[off + L.iu] = (rn[j] - old.r[j]) / dt - uθ[j]
@@ -792,6 +809,7 @@ end
             R[off + L.iu] = w_mom
         end
     end
+    forces === nothing || (diag_out[:momentum] = forces)
     @inbounds begin
         off_b = (nb - 1) * neqn
         if bc.outer_kind == :wall

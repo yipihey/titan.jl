@@ -89,6 +89,21 @@ end
     @test !HydroConfig().compatible_gravity_work
     @test_throws ErrorException Titan.Config.validate_config(TitanConfig(
         mesh=MeshConfig(mode=:lagrangian),hydro=HydroConfig(compatible_gravity_work=true)))
+    @testset "Explorer momentum balance at zone outer faces" begin
+        s,cfg = model(true)
+        frame = Titan.ExplorerFrame.explorer_frame(s,cfg;bc=BoundarySpec())
+        f = Dict(k=>v for (k,_,v) in frame.fields)
+        gravity = -G_NEWTON .* s.m[2:end-1] ./ s.r[2:end-1].^2
+        @test f["mom_gravity"][1:end-1] ≈ gravity
+        @test f["mom_pressure"][1:end-1] ≈ -gravity
+        @test all(iszero,f["mom_radiation"][1:end-1])
+        @test all(iszero,f["mom_advection"][1:end-1])
+        @test all(iszero,f["mom_viscosity"][1:end-1])
+        # Allow only roundoff in reconstructing P from T and differencing
+        # adjacent pressures. A tolerance relative to the net would be singular.
+        @test maximum(abs,f["mom_net"][1:end-1]) < s.nz * eps(maximum(abs,gravity))
+        @test all(isnan(v[end]) for (k,v) in f if startswith(k,"mom_"))
+    end
     @testset "Stationary star" begin
         s,b,r = integrate(true,0.0;steps=20)
         @test maximum(abs,s.u) < 1e-5

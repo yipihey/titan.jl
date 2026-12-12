@@ -1,32 +1,42 @@
-# Build the Pop III explorer export (frames.f32, frames.json, track.csv) from the checkpoints of a v2 production run.
-#
-#     julia -t 8 --project=. scripts/export_checkpoints.jl <rundir> [outdir]      (outdir default: <rundir>/export)
-#
-# Reads <rundir>/ck/ck_NNNNNNN.h5 (READ-ONLY; safe on the directory of a job that is still writing: checkpoints are written
-# by tmp-file + rename, a file that fails to open is skipped with a warning).  Frames come from the SAME function and writer as
-# the live recorder of scripts/run_production.jl (Titan.ExplorerFrame.explorer_frame / record_frame!).  The BoundarySpec is not
-# stored in checkpoints; it is rebuilt from the ABN02 IC exactly as run_production.jl does.
-using Printf
+# Recompute diagnostic frames from a snapshot of available checkpoints.
+# julia --project=. scripts/export_checkpoints.jl RUN NEW_DIRECTORY [--legacy-abn02]
 using Titan, Titan.IO, Titan.ExplorerFrame
-include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
+include("experiment.jl")
 
-function main()
-    rundir = ARGS[1]
-    outdir = length(ARGS) >= 2 ? ARGS[2] : joinpath(rundir, "export")
-    ckdir = joinpath(rundir, "ck")
-    files = sort(filter(f -> occursin(r"^ck_\d+\.h5$", basename(f)), readdir(ckdir; join = true)))
-    isempty(files) && error("no checkpoints in $ckdir")
-    bcs = Dict{Int,Any}()
-    bc_for(st, cfg) = get!(bcs, st.nz) do
-        # same builder arguments as scripts/run_production.jl (the boundary spec does not depend on the integrator/dt arguments)
-        build_abn02_state(; nz = st.nz, include_dm = true, include_convection = true,
-                          include_nucnet = true, include_neutrinos = true, integrator = :trbdf2,
-                          dt_init = 2.0e6, dt_max = 1.0e13, newton_tol = 1e-6, dterr_rtol = 0.03).bc
+function main(args)
+    legacy = length(args) == 3 && last(args) == "--legacy-abn02"
+    length(args) == 2 || legacy || error("Expected RUN NEW_DIRECTORY [--legacy-abn02]")
+    rundir,outdir = args[1:2]
+    ckdir = joinpath(rundir,"ck")
+    files = filter(f -> occursin(r"^ck_\d+\.h5$",basename(f)), readdir(ckdir;join=true))
+    step(f) = parse(Int,basename(f)[4:end-3])
+    sort!(files;by=step)
+    isempty(files) && error("No checkpoints in $ckdir")
+    managed = isfile(joinpath(rundir,"boundary.toml"))
+    if managed
+        legacy && error("Use the recorded boundary for this run")
+        prob = Experiment.restore(rundir)
+        # Never include an unpublished or orphaned checkpoint ahead of latest.toml.
+        filter!(f -> step(f) <= prob.st.step,files)
+        bc_for = (_,_) -> prob.bc
+    elseif legacy && !isfile(joinpath(rundir,"provenance.json"))
+        @warn "Assuming historical ABN02 production boundaries for this legacy export"
+        bcs = Dict{Int,Any}()
+        bc_for = (st,cfg) -> get!(bcs,st.nz) do
+            Titan.ABN02.production(:abn02; nz=st.nz).bc
+        end
+    else
+        error("Missing boundary.toml. Only use --legacy-abn02 for confirmed historical ABN02 production data.")
     end
-    t0 = time()
-    nok, nskip = export_checkpoint_dir(files, outdir, bc_for; load = load_checkpoint)
-    dt = time() - t0
-    fb = filesize(joinpath(outdir, "frames.f32"))
-    @printf("EXPORT frames=%d skipped=%d bytes=%d seconds=%.1f s_per_frame=%.2f out=%s\n", nok, nskip, fb, dt, dt / max(nok, 1), outdir)
+    function checked_load(file)
+        st,cfg = load_checkpoint(file)
+        step(file) == st.step || error("Checkpoint step does not match filename")
+        managed && cfg != prob.cfg && error("Inconsistent checkpoint configuration")
+        Experiment.check_layout(st,cfg)
+        st,cfg
+    end
+    nok,nskip = export_checkpoint_dir(files,outdir,bc_for;load=checked_load)
+    println("frames=$nok skipped=$nskip")
+    nskip == 0 && nok > 0 || error("Incomplete export")
 end
-main()
+main(ARGS)

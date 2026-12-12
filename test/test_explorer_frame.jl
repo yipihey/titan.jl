@@ -190,7 +190,14 @@ end
                 @test reinterpret(UInt32, blk[:, j]) == reinterpret(UInt32, ref)
             end
             sv = fr[i]["s"]
-            @test all(k -> (sv[k] === nothing && !isfinite(fd.scalars[k])) || (sv[k] !== nothing && isapprox(sv[k], fd.scalars[k]; rtol = 1e-11, atol = 0.0)), 1:ns)
+            @test sv[findfirst(==("time_s"),meta["scalars"])] == st.time
+            F = Dict(k=>v for (k,_,v) in fd.fields)
+            for k in 1:n-1
+                parts = [F["mom_$term"][k] for term in (:pressure,:gravity,:radiation,:advection,:viscosity)]
+                # Five rounded terms plus the conversion from force to acceleration.
+                @test abs(sum(parts)-F["mom_net"][k]) <= 10eps(sum(abs,parts))
+            end
+            @test all(k -> (sv[k] === nothing && !isfinite(fd.scalars[k])) || (sv[k] !== nothing && sv[k] == fd.scalars[k]), 1:ns)
         end
         lines = readlines(joinpath(ex, "track.csv"))
         @test length(lines) == 1 + length(fr) && split(lines[1], ",") == meta["scalars"]
