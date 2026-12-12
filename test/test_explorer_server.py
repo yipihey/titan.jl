@@ -8,10 +8,12 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-server = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))["server"]
+viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
+server = viewer["server"]
 info = runpy.run_path(str(ROOT / "bin/titan"))["info"]
 
 
@@ -87,6 +89,37 @@ class Explorer(unittest.TestCase):
         after = self.entry()
         self.assertNotEqual(before["version"], after["version"])
         self.assertEqual(before["binary_version"], after["binary_version"])
+
+    def test_funnel_preserves_existing_routes(self):
+        state = dict(BackendState="Running", Self={"DNSName":"test.example."})
+        for route in ({"TCP":{"10000":{}}}, {"Web":{"test.example:10000":{}}},
+                      {"Foreground":{"id":{"TCP":{"10000":{}}}}}):
+            with patch("subprocess.check_output", side_effect=[json.dumps(state),json.dumps(route)]):
+                with self.assertRaisesRegex(ValueError, "occupied"):
+                    viewer["funnel_host"]()
+        with patch("subprocess.check_output", side_effect=[json.dumps(state),'{"TCP":{"443":{}}}']):
+            self.assertEqual(viewer["funnel_host"](),"test.example:10000")
+        with patch("subprocess.check_output", return_value='{"BackendState":"NeedsLogin"}'):
+            with self.assertRaisesRegex(ValueError, "Sign in"):
+                viewer["funnel_host"]()
+
+    def test_proxy_mount(self):
+        proxy = "test.example:10000"
+        with server([self.run_dir],0,info,proxy_host=proxy,prefix="/titan-test") as http:
+            thread = threading.Thread(target=http.serve_forever,args=(0.01,))
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{http.server_port}"
+                for path in ("/data/runs.json","/titan-test/data/runs.json"):
+                    with urlopen(Request(base+path,headers={"Host":proxy}),timeout=3) as response:
+                        self.assertEqual(json.load(response)["runs"][0]["step"],2)
+                        self.assertEqual(response.headers["Referrer-Policy"],"no-referrer")
+                with self.assertRaises(HTTPError) as err:
+                    urlopen(Request(base+"/",headers={"Host":"wrong.example"}),timeout=3)
+                self.assertEqual(err.exception.code,403)
+            finally:
+                http.shutdown()
+                thread.join()
 
     def test_only_selected_data_are_read(self):
         def state():

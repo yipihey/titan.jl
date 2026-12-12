@@ -3,6 +3,8 @@ import csv
 import hashlib
 import json
 import math
+import secrets
+import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -113,7 +115,7 @@ class Run:
         return data
 
 
-def server(paths, port, info):
+def server(paths, port, info, *, proxy_host=None, prefix=""):
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
@@ -121,18 +123,23 @@ def server(paths, port, info):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             request = urlsplit(self.path)
-            if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+            host = self.headers.get("Host")
+            if host != f"127.0.0.1:{self.server.server_port}" and not (proxy_host and host == proxy_host):
                 return self.send_error(403)
+            # Some proxies strip the mount path before forwarding it.
+            path = request.path
+            if prefix and path.startswith(prefix + "/"):
+                path = path[len(prefix):]
             try:
-                if request.path == "/":
+                if path == "/":
                     data = PAGE.read_bytes()
                     mime = "text/html"
-                elif request.path == "/data/runs.json":
+                elif path == "/data/runs.json":
                     doc = dict(schema=2, updated=time.time(),runs=[r.describe() for r in runs])
                     data = json.dumps(doc,allow_nan=False).encode()
                     mime = "application/json"
-                elif request.path in routes:
-                    run,key = routes[request.path]
+                elif path in routes:
+                    run,key = routes[path]
                     data = run.read(key, request.query.removeprefix("v="))
                     mime = {"frames.json":"application/json", "frames.f32":"application/octet-stream",
                             "perf.csv":"text/csv"}[key]
@@ -144,6 +151,8 @@ def server(paths, port, info):
             self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("X-Robots-Tag","noindex, nofollow")
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
             self.end_headers()
@@ -152,10 +161,46 @@ def server(paths, port, info):
     return HTTPServer(("127.0.0.1",port),Handler)
 
 
-def serve(paths, port, info):
-    with server(paths, port, info) as http:
-        print(f"http://127.0.0.1:{http.server_port}/",flush=True)
-        try:
-            http.serve_forever()
-        except KeyboardInterrupt:
-            pass
+def funnel_host():
+    """Use only a vacant public port. Never convert a private Serve route."""
+    status = json.loads(subprocess.check_output(["tailscale", "status", "--json"]))
+    if status.get("BackendState") != "Running":
+        raise ValueError("Sign in to Tailscale on this computer before using --funnel")
+    host = status["Self"]["DNSName"].rstrip(".")
+    if not host:
+        raise ValueError("This device has no Tailscale DNS name")
+    config = json.loads(subprocess.check_output(["tailscale", "funnel", "status", "--json"]))
+    for route in [config, *config.get("Foreground", {}).values()]:
+        if "10000" in route.get("TCP", {}) or any(k.endswith(":10000") for k in route.get("Web", {})):
+            raise ValueError("Tailscale port 10000 is occupied. Existing routes left intact.")
+    return host + ":10000"
+
+
+def serve(paths, port, info, *, funnel=False):
+    host = funnel_host() if funnel else None
+    prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
+    with server(paths, port, info, proxy_host=host, prefix=prefix) as http:
+        local = f"http://127.0.0.1:{http.server_port}"
+        print(local + "/", flush=True)
+        if not funnel:
+            try:
+                http.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            return
+        # A foreground mount belongs to this CLI session. A persistent
+        # background route could later expose an unrelated recycled port.
+        command = ["tailscale", "funnel", "--https=10000", "--set-path=" + prefix + "/", local]
+        print(f"Public explorer URL after activation: https://{host}{prefix}/", flush=True)
+        with subprocess.Popen(command) as child:
+            try:
+                http.timeout = 1
+                while child.poll() is None:
+                    http.handle_request()
+                if child.returncode:
+                    raise subprocess.CalledProcessError(child.returncode, command)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                if child.poll() is None:
+                    child.terminate()

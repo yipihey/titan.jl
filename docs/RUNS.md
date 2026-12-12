@@ -114,6 +114,23 @@ use the current checkout. Keep them separate from the original run.
 The explicit `--legacy-abn02` option assumes the old graded-grid boundary
 for historical production directories lacking boundary metadata.
 
+### Phone access via Tailscale Funnel
+
+```sh
+bin/titan explore --funnel runs/cloud runs/branch
+```
+
+Sign in to Tailscale first. The explicit flag publishes the selected
+plots, profile data, histories and run labels on the **public Internet**.
+Anyone with the URL can read and download them. The random URL path is
+not authentication. Use only data approved for public access. Wait for
+the Tailscale activation message, then open the printed URL with the
+trailing slash on your phone. Use Ctrl-C to stop both the foreground
+Funnel and the local viewer. Existing routes on port 10000 are left
+untouched and cause the command to stop. The default viewer stays local.
+See [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)
+for supported ports and account prerequisites.
+
 ## Continuation and recovery
 
 Each run owns an exclusive .writer file. A directory must be new for run,

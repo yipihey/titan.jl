@@ -256,6 +256,8 @@ def main():
     commands.add_parser("status").add_argument("directory", type=Path)
     explore = commands.add_parser("explore", help="Inspect managed runs or saved exports on loopback")
     explore.add_argument("paths", type=Path, nargs="+")
+    explore.add_argument("--funnel", action="store_true",
+                         help="Publish the selected read-only data via public Tailscale HTTPS on port 10000")
     explore.add_argument("--port", type=int, choices=range(65536), metavar="PORT", default=0)
     h2 = commands.add_parser("h2-check", help="Compare v1 H2 transfer with v2 level kinetics on saved collapse states")
     h2.add_argument("fixtures", choices=("cloud", "dense", "bounce"), nargs="+")
@@ -350,7 +352,7 @@ def main():
         case "explore":
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
-            viewer["serve"](a.paths, a.port, info)
+            viewer["serve"](a.paths, a.port, info, funnel=a.funnel)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":
