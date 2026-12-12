@@ -205,3 +205,5 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/
 ```
 
 The [stage input trace](../gain/README.md) identifies the coefficient that stopped the alternate grid and separates it from the last accepted state.
+
+The [matched timestep comparison](time/README.md) shows a 15.7% change in central density even though the integrated line energies agree within 0.001%.

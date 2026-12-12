@@ -1,5 +1,5 @@
 # Matched physical-time audit of alternative solvers on the same gas cloud.
-# julia --project=. scripts/compare_clouds.jl [--vary-initial=F|h2_pops] NEW_DIR REFERENCE EXPERIMENT [...]
+# julia --project=. scripts/compare_clouds.jl [--vary-initial=F|h2_pops | --refine-time] NEW_DIR REFERENCE EXPERIMENT [...]
 include("h2_interval.jl")
 using Titan.Constants: A_RAD
 
@@ -23,13 +23,25 @@ function initial_difference(a,b,field)
     (;field=string(field),max_abs=maximum(δ),max_column_L1=maximum(sum(δ;dims=1)))
 end
 
-function matched_clouds(out,dirs;vary=nothing)
+function same_controls(a,b,refine_time)
+    refine_time || return a == b
+    # Compare complete configurations after removing only the declared
+    # controller setting. Leave all loaded states and controls untouched.
+    x,y = Titan.Config.config_to_dict(a),Titan.Config.config_to_dict(b)
+    r,s = pop!(x["solver"],"dterr_rtol"),pop!(y["solver"],"dterr_rtol")
+    0 < s < r && x == y
+end
+
+function matched_clouds(out,dirs;vary=nothing,refine_time=false)
     length(dirs) >= 2 || error("Supply a reference and at least one comparison")
+    refine_time && !isnothing(vary) && error("Change only one control at a time")
     runs = profiles.(dirs)
     ref = first(runs)
     reference_bc = read(joinpath(first(dirs),"boundary.toml"))
-    initial = map(dirs,runs) do dir,run
-        run.cfg == ref.cfg && read(joinpath(dir,"boundary.toml")) == reference_bc ||
+    initial = map(eachindex(runs)) do i
+        dir,run = dirs[i],runs[i]
+        same_controls(ref.cfg,run.cfg,refine_time && i != 1) &&
+            read(joinpath(dir,"boundary.toml")) == reference_bc ||
             error("Different physical or numerical controls at $dir")
         run.final.s.time == ref.final.s.time || error("Different elapsed time at $dir")
         run.final.s.r == ref.final.s.r || error("Different final grid at $dir")
@@ -63,11 +75,16 @@ function matched_clouds(out,dirs;vary=nothing)
                max_abs_dH2=delta(b.x_chem[Titan.PrimordialNet.I_H2,:],a.x_chem[Titan.PrimordialNet.I_H2,:]),
                max_abs_dpops=delta(b.h2_pops,a.h2_pops),
                d.rho_volume,d.T_mass,d.loss_volume)
+        if refine_time
+            row = (;row...,dterr_rtol=run.cfg.solver.dterr_rtol)
+        end
         Experiment.append_row(joinpath(out,"differences.csv"),row)
         println(row)
     end
 end
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    refine_time = first(ARGS) == "--refine-time"
+    refine_time && popfirst!(ARGS)
     varied = startswith(first(ARGS),"--vary-initial=") ? Symbol(split(popfirst!(ARGS),'=';limit=2)[2]) : nothing
-    matched_clouds(first(ARGS),ARGS[2:end];vary=varied)
+    matched_clouds(first(ARGS),ARGS[2:end];vary=varied,refine_time)
 end
