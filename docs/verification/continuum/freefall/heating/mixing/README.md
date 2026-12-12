@@ -67,3 +67,33 @@ one difference at level 13 in shell 90, one Float64 spacing (4.039e−28
 absolute, 1.195e−16 relative). Steps 194, 294 and 342 had no differences
 in the same -O0 check. Keep the original optimization level for exact
 replay. No comparison tolerance was added.
+
+## Checking the shared implementation
+
+Revision 8346737 shares the configured convection parameters between
+the residual and stage history. The standalone diffusion step still uses
+the nonnegative speed directly. The coupled calculation still uses the
+smoothed speed. Tests exercise the values, derivatives and a two-zone
+transport problem. Neither the crossover nor the defaults changed.
+
+Use the [spectral run](../../../gain/coupled/long/README.md) for
+this comparison. Set BEFORE to 601792e and AFTER to 8346737.
+Both evaluations used the same 7246f2d diagnostic driver, Julia 1.12.6
+and a single thread including BLAS.
+
+```sh
+julia -O0 --compiled-modules=existing --startup-file=no --project="$BEFORE" \
+  "$ROOT/scripts/cloud_convection.jl" "$TABLES" "$OUT/before" "$SPECTRAL" 1 34 36 41
+julia -O0 --compiled-modules=existing --startup-file=no --project="$AFTER" \
+  "$ROOT/scripts/cloud_convection.jl" "$TABLES" "$OUT/after" "$SPECTRAL" 1 34 36 41
+cmp "$OUT/before/convection.csv" "$OUT/after/convection.csv"
+```
+
+The 396 rows matched byte for byte. SHA-256 of either file is
+`296c5e8889c62805c6f6dc4c52af2607827a9553faabc39851eb9706882899ad`.
+This compares the endpoint operator at fixed inputs.
+
+At 8346737 the smoke checks (272), integration checks (778), managed
+workflow checks (31), solver checks (12,309) and production checks
+(184) passed with Julia -O0. The production time refinement orders
+were 2.07 and 2.10 on the production fixture.
