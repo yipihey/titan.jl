@@ -60,3 +60,73 @@ separate check before using a collapse time as a scientific result.
 julia --startup-file=no --compiled-modules=existing -t1 -O0 --project=. test/test_thin_flux.jl
 julia --startup-file=no --compiled-modules=existing -t1 -O0 --project=. scripts/background_balance.jl
 ```
+
+## z = 19 control and static correction
+
+The [matched cloud comparison](cloud/differences.csv) uses the same
+verified initial state, fixed grid, gas boundary, time interval, H₂
+transfer inputs and gravity work. The solver revisions are `fd44f5e`
+(control, held at step 26) and `9cacbab` (static flux correction).
+The source of the latter solver is identical to `caeb343`. Only the
+interior continuum thin flux rule changed. At 151503009764.2541 s
+(4800.84 yr), the maximum absolute difference anywhere was 6.18e−9 K
+in temperature and 2.03e−7 cm/s in velocity. These early differences
+are small. The absorbing sphere still requires the sign correction.
+
+The [energy audit](cloud/intervals.csv) shows an increase of 2.55e49 erg
+in radiation energy in both trials. For comparison the advective boundary
+term alone carried 2.47e49 erg inward. The trial with the static correction
+had a signed cumulative energy imbalance of 4.51e−5 relative to escaping
+H₂ energy. The moving test above demonstrates why a small ledger error
+alone cannot establish a correct radiation solution.
+
+Use the [one-thread pinned environment and H₂ data](../h2/evolution/README.md)
+with Julia 1.12.6 and `--compiled-modules=existing -O2 -t1` for the two
+runs. The reference was stopped by interruption at step 26 during a 32-step
+trial. A 26-step budget gives the same prefix. Supply absolute run paths
+when working across checkouts.
+
+```sh
+# fd44f5e
+bin/titan run z19 --nz 100 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 26 --out "$D/control"
+# 9cacbab
+bin/titan run z19 --nz 100 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 60 --until 151503009764.2541 --out "$D/total"
+# This report's checkout
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/compare_clouds.jl "$D/comparison" "$D/control" "$D/total"
+```
+
+## Unattenuated incident blackbody experiment
+
+Keep this diagnostic separate from the accepted static fix. For a
+prescribed isotropic lab blackbody, the first-order temperature seen
+by a gas element is T(1 − μu/c). Its comoving group flux is
+−u T (dE_g/dT) / 3. Write b_g for the group Planck fraction and w_g
+for the fraction of the temperature derivative. Then the required dipole
+is −(4/3)u E w_g. The gas advection and pressure-work terms in the
+transport equation already contribute (4/3)u E b_g for this uniform field.
+The missing term for the fixed laboratory frequency bounds is therefore
+(4/3)u E(w_g − b_g). It sums to zero across all groups.
+
+The [flux-only experiment](groups/frame-group.csv) at `723992f` cancels
+the grey and production-group errors in the transparent bath. At 54.5 K
+the lowest production group contains almost all the incident energy.
+Splitting the Planck spectrum instead at 0.002, 0.01, 0.02, 0.03 and
+0.05 eV exposes errors up to 0.1044 of the bolometric transport scale
+in individual energy rows. The total still cancels to about 6e−15.
+After including the [bin-edge term](groups/band-group.csv) in `d8292f1`
+the largest magnitude of an individual residual in those six bins
+falls to 2.23e−15. Normalization uses the magnitude of the outer
+first-order energy flow. The interior column is the largest absolute
+flux residual scaled by the speed at the outer boundary. Compare
+[the static result](groups/totalflux-group.csv) and the
+[grey velocity sweep](groups/bath-motion.csv).
+
+Run `scripts/background_groups.jl` against each of the three solvers.
+The angular check in `test/test_background_transform.jl` on branch
+`science-incident-bath` directly integrates the direction-dependent
+temperature at both signs of u/c = 1e−5. The largest absolute deviation
+from the first-order weights was 1.12e−10. All 15 comparisons passed.
+The branch assumes an unattenuated incident field. It has no verified
+treatment of shielding, a stellar spectrum or radiation redistribution
+across the transition to diffusion. Do not infer validity there from
+the uniform test.

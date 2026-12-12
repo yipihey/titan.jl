@@ -1,17 +1,19 @@
-# Single-state, grey transfer diagnostic. No gas step or nonlinear solve.
+# Single-state transfer diagnostic. No gas step or nonlinear solve.
 using Titan
 using Titan.Config, Titan.Residuals
 using Titan.Constants: A_RAD, C_LIGHT
 using Titan.MeshMotion: zone_volume
+using Titan.MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 
-function radiation_rows(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0)
+function radiation_rows(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0, edges=Float64[])
     radius = 1e18
     density = 1e-20
     temp = 54.5
+    ng = length(edges)+1
     cfg = TitanConfig(
         mesh=MeshConfig(geometry=:spherical,mode=:eulerian,regular_centre=true),
         hydro=HydroConfig(gravity=:none),
-        radiation=RadiationConfig(enabled=true,ngroups=1,edges_ev=Float64[],t_cmb=temp),
+        radiation=RadiationConfig(enabled=true,ngroups=ng,edges_ev=edges,t_cmb=temp),
         microphysics=MicrophysicsConfig(eos=:ideal,opacity=:constant,
             kappa_const=τ/(density*radius),kinetics=:none,include_deuterium=false,
             include_h2_ali=false,include_nucnet=false,include_neutrinos=false),
@@ -29,9 +31,11 @@ function radiation_rows(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0)
     # An isotropic lab-frame field has comoving F0 = -(E + P)u
     # through first order in u/c. Keep E unchanged to this order.
     E = A_RAD*temp^4
-    st.E .= E*energy_ratio
+    b = planck_group_fracs!(zeros(ng),temp,ng,edges)
+    st.E .= (E*energy_ratio) .* b
     if comoving
-        st.F[1,:] .= -(4/3)*E .* st.u
+        w = planck_dB_group_fracs!(zeros(ng),temp,ng,edges)
+        st.F .= (-(4/3)*E .* w) .* transpose(st.u)
     end
     L = EqLayout(cfg)
     δ = zeros(L.neqn*(n+1))
