@@ -73,6 +73,6 @@ function load(root)
     model = read_lines(lines)
     files = (H="H_07",He="He_ORNL",Hp="Hp",H2o="H2ortho_LeBourlot",H2p="H2para_LeBourlot")
     tables = map(f->read_rates(joinpath(dir,"coll_rates_$(f).dat"),model),files)
-    H2Tables(model,tables)
+    H2Tables(model,tables,bytes2hex(open(SHA.sha256,TABLES)))
 end
 end

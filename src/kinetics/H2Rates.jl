@@ -19,7 +19,9 @@ end
 struct H2Tables
     model::H2Model
     collisions::NamedTuple{(:H,:He,:Hp,:H2o,:H2p),NTuple{5,H2CollisionTable}}
+    source_sha256::String
 end
+H2Tables(model,collisions) = H2Tables(model,collisions,"")
 
 # Reproduce v1's log-log interpolation, holding the endpoint coefficients
 # outside the measured grid. Detailed balance still uses the gas temperature.

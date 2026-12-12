@@ -16,6 +16,7 @@ using Printf
 using ..Constants: C_LIGHT, G_NEWTON, SIGMA_SB, A_RAD, M_SUN, R_SUN, L_SUN, YR_S, M_H
 using ..Config: TitanConfig
 using ..State: SimState
+using ..Trbdf2: H2Coupling, check_h2_mode, _line_snapshot, _transfer!, _with_lines
 using ..MeshMotion: is_spherical, face_area
 using ..MultigroupRad: planck_group_fracs!, inv_kappa_cond
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
@@ -59,13 +60,20 @@ All zone fields and scalars of one explorer frame for the state `st` (one residu
 diagnostic sink).  `bc` must be the run's `BoundarySpec` (boundary radiation and the external halo enter the Eddington
 factors and the convective flux).  v1 keys are used wherever the quantity is the same; see each description string.
 """
-function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg),
+function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines::Union{Nothing,H2Coupling}=nothing, L::EqLayout = EqLayout(cfg),
                         dt::Float64 = (st.dt_next > 0 ? st.dt_next : (st.dt > 0 ? st.dt : 1.0)),
                         sink::Dict{Symbol,Any} = Dict{Symbol,Any}())
     n = st.nz; nb = n + 1; ng = st.ngroups
     sph = is_spherical(cfg.mesh)
     empty!(sink)
     old = build_old_stage(st, cfg)
+    if lines !== nothing
+        check_h2_mode(st,cfg,lines)
+        snapshot = _line_snapshot(st,old,cfg,bc,L,dt,1.0,nothing)
+        field = _transfer!(lines,snapshot,cfg,bc)
+        lines.ws.pops == st.h2_pops || error("Endpoint H₂ populations differ from replay")
+        old = _with_lines(old,field,n)
+    end
     sc = compute_scales(st, cfg)
     δ = zeros(Float64, L.neqn * nb)
     R = zeros(Float64, L.neqn * nb)
@@ -225,6 +233,21 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
         kg = _photo(τg[g])
         adds!("r_ph_$g", kg == 0 ? NaN : r[kg] / R_SUN)
         adds!("L_ph_$g", kg == 0 ? NaN : A[kg] * st.F[g, kg] / L_SUN)
+    end
+    if lines !== nothing
+        ws = lines.ws
+        volume = sink[:h2_volume]
+        loss = sink[:h2_loss]
+        divergence = diff(ws.luminosity) ./ volume
+        ortho = vec(sum(view(st.h2_pops,lines.tables.model.ortho_idx,:);dims=1))
+        add!("h2_line_net","Coupled H₂ gas loss after continuum return [erg cm⁻³ s⁻¹]",loss)
+        add!("h2_absorbed","Excess H₂ line power absorbed by continuum [erg cm⁻³ s⁻¹]",ws.Λ_cont)
+        add!("h2_div","Endpoint H₂ luminosity difference per shell volume [erg cm⁻³ s⁻¹]",divergence)
+        add!("h2_ortho","Fraction of H₂ in odd J levels",ortho)
+        add!("h2_L","Endpoint net outward H₂ line luminosity at outer face [L☉]",ws.luminosity[2:end] ./ L_SUN)
+        adds!("h2_escape",last(ws.luminosity))
+        scale = sum(abs,ws.Λ_net .* volume)
+        adds!("h2_closure",scale > 0 ? sum(abs,loss .* volume .- diff(ws.luminosity))/scale : NaN)
     end
     return ExplorerFrameData(F, sn, sv)
 end

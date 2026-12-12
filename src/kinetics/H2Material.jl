@@ -117,7 +117,7 @@ matches v1, with explicit failure on exhaustion. Supports first derivatives.
 function material_cooling!(work::H2MaterialWorkspace,field::H2MaterialField,k,ρ,T,nH,nH2,nHe,nHp;
                            tol=_SPIN_TOL,max_iter=_SPIN_ITERS)
     work.model === field.tables.model || throw(ArgumentError("H₂ material workspace model differs"))
-    0 < pval(ρ) < Inf && 0 < tol < 1 && max_iter > 0 || throw(ArgumentError("Invalid density or spin controls"))
+    0 < tol < 1 && max_iter > 0 || throw(ArgumentError("Invalid spin controls"))
     _material_loss!(work,field,k,ρ,(T,nH,nH2,nHe,nHp),tol,max_iter,nothing)
 end
 
@@ -127,6 +127,9 @@ function material_cooling!(stage::H2Stage,k,ρ,T,nH,nH2,nHe,nHp)
 end
 
 function _material_loss!(work,field,k,ρ,gas,tol,max_iter,memo)
+    0 < pval(ρ) < Inf || throw(ArgumentError("Invalid density"))
+    any(v->v isa ForwardDiff.Dual && ForwardDiff.value(v) isa ForwardDiff.Dual,gas) &&
+        throw(ArgumentError("H₂ material response only supports first derivatives"))
     g = map(pval,gas)
     tangent = any(v->v isa ForwardDiff.Dual,gas)
     entry = memo === nothing ? nothing : memo[k]

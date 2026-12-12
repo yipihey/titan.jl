@@ -297,19 +297,32 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     return (flux_work = flux_work, src_net = src_net)
 end
 
+# The line field carries energy separately from the multigroup fluxes.
+# A coupled state alone cannot recover the time-integrated boundary work.
+function _line_work(st,cfg,h2)
+    if cfg.microphysics.include_h2_ali && st.nh2lev > 0
+        h2 !== nothing && isfinite(h2.escaped_erg) ||
+            throw(ArgumentError("Supply the H₂ boundary budget from the accepted step"))
+        return h2.escaped_erg
+    end
+    h2 === nothing || throw(ArgumentError("Unexpected H₂ boundary budget"))
+    0.0
+end
+
 """
 Check total energy conservation over a single step of duration `dt` from `st_old` to `st_new`.
 `θ` is the time-centring used in the step (`0.5` for TR, `1.0` for BE).
 """
 function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
-                           bc::BoundarySpec, dt::Float64, θ::Float64)
+                           bc::BoundarySpec, dt::Float64, θ::Float64; h2=nothing)
     s0 = energy_snapshot(st_old, cfg; ext_halo = bc.ext_halo)
     s1 = energy_snapshot(st_new, cfg; ext_halo = bc.ext_halo)
     dE = s1.E_tot - s0.E_tot
     fs = _stage_flux_and_sources(st_old, st_new, cfg, bc, dt, θ)
-    imb = dE + fs.flux_work - fs.src_net
-    scale = max(abs(s0.E_tot), abs(s1.E_tot), abs(fs.flux_work), abs(fs.src_net), 1e-30)
-    return LedgerReport(dE, fs.flux_work, fs.src_net, imb, abs(imb) / scale)
+    flux_work = fs.flux_work + _line_work(st_new,cfg,h2)
+    imb = dE + flux_work - fs.src_net
+    scale = max(abs(s0.E_tot), abs(s1.E_tot), abs(flux_work), abs(fs.src_net), 1e-30)
+    return LedgerReport(dE, flux_work, fs.src_net, imb, abs(imb) / scale)
 end
 
 """
@@ -327,7 +340,7 @@ i.e. `ΔE = (γ/2) F(t_n) + (γ/2) F(t_γ) ...` with exact quadrature weights
 Notice `(1 + B) γ + c₂ = (1/(2 - γ)) + (1 - γ)/(2 - γ) === 1` identically!
 """
 function check_trbdf2_energy(st_n::SimState, st_g::SimState, st_1::SimState,
-                             cfg::TitanConfig, bc::BoundarySpec, dt::Float64)
+                             cfg::TitanConfig, bc::BoundarySpec, dt::Float64; h2=nothing)
     γ  = 2.0 - sqrt(2.0)
     B  = (1.0 - γ)^2 / (γ * (2.0 - γ))
     c2 = (1.0 - γ) / (2.0 - γ)
@@ -337,7 +350,7 @@ function check_trbdf2_energy(st_n::SimState, st_g::SimState, st_1::SimState,
     fs1 = _stage_flux_and_sources(st_n, st_g, cfg, bc, γ * dt, 0.5)
     fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0)
     w1  = 1.0 + B
-    flux_work = w1 * fs1.flux_work + fs2.flux_work
+    flux_work = w1 * fs1.flux_work + fs2.flux_work + _line_work(st_1,cfg,h2)
     src_net   = w1 * fs1.src_net   + fs2.src_net
     imb = dE + flux_work - src_net
     scale = max(abs(s0.E_tot), abs(s1.E_tot), abs(flux_work), abs(src_net), 1e-30)

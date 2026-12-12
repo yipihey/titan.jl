@@ -54,7 +54,8 @@ Base.@kwdef struct MicrophysicsConfig
     kappa_scat_frac::Float64 = 0.0         # scattering fraction for :constant
     kinetics::Symbol       = :primordial_coupled # :none, :lte, :primordial_coupled
     include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
-    include_h2_ali::Bool   = false         # legacy checkpoint flag, no ALI coupling (docs/MISSING_PHYSICS.md)
+    include_h2_ali::Bool   = false         # legacy when no levels and no input identifier
+    h2_tables_sha256::String = ""           # SHA-256 of verified line and collision file manifest
     include_nucnet::Bool   = true          # CF88 + WFHZ78/Timmes nuclear burning through ⁵⁶Ni + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
     metal_eos_mode::Symbol = :exact        # :exact (stack IFT + table warm-start) or :spline (fast 3D Hermite table)
@@ -79,6 +80,7 @@ Base.@kwdef struct SolverConfig
     max_steps::Int         = 10_000        # max accepted steps
     newton_tol::Float64    = 1.0e-6        # relative step + residual tolerance
     newton_max_iter::Int   = 25
+    h2_coupling_tol::Float64 = 1e-6         # default matches the production Newton tolerance
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
     use_krylov::Bool       = true          # matrix-free GMRES with Ruiz-equilibrated band precond
@@ -122,6 +124,11 @@ function validate_config(cfg::TitanConfig)
     cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
     cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
     cfg.microphysics.metal_eos_mode in (:exact, :spline) || error("Invalid microphysics.metal_eos_mode: $(cfg.microphysics.metal_eos_mode)")
+    if !isempty(cfg.microphysics.h2_tables_sha256)
+        cfg.microphysics.include_h2_ali && occursin(r"^[a-f0-9]{64}$",cfg.microphysics.h2_tables_sha256) ||
+            throw(ArgumentError("Expected H₂ ALI and a SHA-256 table manifest"))
+        0 < cfg.solver.h2_coupling_tol < 1 || throw(ArgumentError("Invalid H₂ coupling tolerance"))
+    end
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
     cfg.solver.precond_reuse_max >= 0 || error("solver.precond_reuse_max must be ≥ 0")
     if cfg.radiation.enabled

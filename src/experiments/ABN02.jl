@@ -2,6 +2,7 @@ module ABN02
 using ..Constants, ..Config, ..State, ..Gravity, ..MultigroupRad, ..PrimordialNet, ..Residuals
 using ..MeshMotion: zone_volume
 import ..ModelAtom
+using ..H2Levels: H2Tables
 
 const GEV_TO_G = 1.7826619216279e-24  # 1 GeV/c² in grams
 
@@ -65,6 +66,7 @@ function build_abn02_state(;
     include_dm::Bool = true,
     include_convection::Bool = false,
     include_h2_ali::Bool = false,
+    h2_tables::Union{Nothing,H2Tables} = nothing,
     include_nucnet::Bool = false,
     include_neutrinos::Bool = false,
     integrator::Symbol = :trbdf2,
@@ -75,8 +77,11 @@ function build_abn02_state(;
 )
     nz >= 2 || throw(ArgumentError("ABN02 needs at least two zones"))
     base_cfg = load_config(config_path)
-    (include_h2_ali || base_cfg.microphysics.include_h2_ali) &&
-        throw(ArgumentError("ABN02 uses analytic H₂ cooling. Level-resolved ALI is unavailable in the coupled residual."))
+    ali = include_h2_ali || base_cfg.microphysics.include_h2_ali || h2_tables !== nothing
+    sha = h2_tables === nothing ? "" : h2_tables.source_sha256
+    ali && isempty(sha) && throw(ArgumentError("H₂ transfer requires verified line and collision tables"))
+    expected = base_cfg.microphysics.h2_tables_sha256
+    isempty(expected) || expected == sha || throw(ArgumentError("H₂ table manifest differs from configuration"))
     cfg = TitanConfig(
         mesh = MeshConfig(
             geometry       = base_cfg.mesh.geometry,
@@ -99,7 +104,8 @@ function build_abn02_state(;
             kappa_scat_frac   = base_cfg.microphysics.kappa_scat_frac,
             kinetics          = base_cfg.microphysics.kinetics,
             include_deuterium = base_cfg.microphysics.include_deuterium,
-            include_h2_ali    = include_h2_ali,
+            include_h2_ali    = ali,
+            h2_tables_sha256  = sha,
             include_nucnet    = include_nucnet,
             include_neutrinos = include_neutrinos,
         ),
@@ -158,7 +164,7 @@ function build_abn02_state(;
     # Smooth C∞ graded spherical mesh from r = 0 to R_out_pc
     R_out = R_out_pc * PC_CM
     ea_m1 = exp(grade_a) - 1.0
-    st = SimState(nz, cfg)
+    st = SimState(nz, cfg; nh2lev=ali ? length(h2_tables.model.levels) : 0)
     if inner_radius === nothing
         grade_a > 0 || throw(ArgumentError("grade_a must be positive"))
         @inbounds for j in 1:(nz + 1)
@@ -254,7 +260,7 @@ function build_abn02_state(;
 end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
-function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03)
+function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03, h2_tables=nothing)
     problem in (:abn02, :eulerian) || error("Unknown problem $problem")
     fixed = problem == :eulerian
     mesh_mode = something(mode, fixed ? :eulerian : :lagrangian)
@@ -266,7 +272,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, mesh_mode, solver, include_dm=true, include_convection=true,
+    build_abn02_state(; nz, mesh_mode, solver, h2_tables, include_dm=true, include_convection=true,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

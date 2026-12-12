@@ -32,17 +32,7 @@ const W_ERR = (1.0 - GAMMA) / 3.0
 include("StageHistory.jl")
 include("ErrorControl.jl")
 
-# Historical runs requested ALI but stored zero levels and used analytic cooling.
-# Preserve their exact checkpoint config and equations. Never consume or silently
-# freeze a nonempty population array as a substitute for coupled line transfer.
-function check_h2_mode(st::SimState, cfg::TitanConfig)
-    if cfg.microphysics.include_h2_ali
-        st.nh2lev == 0 || throw(ArgumentError("Level-resolved H₂ transfer is unavailable in the coupled solver"))
-        @warn "Legacy include_h2_ali=true with zero levels. No H₂ ALI transfer is performed." maxlog=1
-    end
-    return nothing
-end
-
+include("H2Coupling.jl")
 include("TimestepLimits.jl")
 function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, bc::BoundarySpec, dt_s::Float64)
     cfg.mesh.mode == :lagrangian || return nothing
@@ -65,7 +55,10 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
                 p0[k] = 0.0; e0[k] = 0.0; cs0[k] = 0.0; eos_ok[k] = false
             end
         catch e
-            e isa EOSConvergenceError || rethrow()
+            if !(e isa EOSConvergenceError)
+                copyto!(st,st_n)
+                rethrow()
+            end
             p0[k] = 0.0; e0[k] = 0.0; cs0[k] = 0.0; eos_ok[k] = false
         end
     end
@@ -208,9 +201,10 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        evolve_composition::Bool = true,
                        trace_x_weight::Float64 = 1e-8,
                        underflow_guard::Float64 = 1e-250,
-                       st_g_out::Union{Nothing,SimState} = nothing)
+                       st_g_out::Union{Nothing,SimState} = nothing,
+                       lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
-    check_h2_mode(st, cfg)
+    check_h2_mode(st, cfg, lines)
     st_n = copy(st)
     st_g = copy(st)
     nk.next_limiter = :backward_euler
@@ -241,7 +235,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 copyto!(st_g, st_n)
                 old_n = build_old_stage(st_n, cfg)
                 _predict_lagrangian!(st_g, st_n, cfg, bc, GAMMA * dt)
-                res1 = newton_solve!(st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
+                res1 = _solve_stage!(lines, st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
                                      u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
 
                 if res1.converged
@@ -250,7 +244,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
                         allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
-                        res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                        res2 = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
                                              allow_cross_stage_reuse = allow_csr)
                         st2_it     = res2.niters
@@ -258,7 +252,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         if !res2.converged && allow_csr
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
-                            res2_fb = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                            res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                                     u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
                                                     allow_cross_stage_reuse = false)
                             st2_it     = res2_fb.niters
@@ -324,8 +318,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.ctrl.err_prev = err
                                 st.ctrl.n_accept += 1
                                 _flush_rejects!(st, nrej_newton, nrej_err)
-                                return (ok = true, dt_used = dt, mode = :trbdf2,
-                                        niters = res1.niters + res2.niters, err_est = err)
+                                return _with_budget(lines,(ok = true, dt_used = dt, mode = :trbdf2,
+                                        niters = res1.niters + res2.niters, err_est = err))
                             else
                                 copyto!(st, st_n)
                                 nrej_err += 1
@@ -346,7 +340,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 if nrej_newton >= 2
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
-                    res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
+                    res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
                         st.step += 1
@@ -358,8 +352,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         st.ctrl.be_fallback_left = 3
                         st.ctrl.n_accept += 1
                         _flush_rejects!(st, nrej_newton, nrej_err)
-                        return (ok = true, dt_used = dt, mode = :be_fallback,
-                                niters = res_be.niters, err_est = 0.0)
+                        return _with_budget(lines,(ok = true, dt_used = dt, mode = :be_fallback,
+                                niters = res_be.niters, err_est = 0.0))
                     end
                 end
             else
@@ -367,7 +361,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 old_n = build_old_stage(st_n, cfg)
                 θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
                 _predict_lagrangian!(st, st_n, cfg, bc, dt)
-                res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
+                res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                 if res_be.converged
                     st.step += 1
@@ -385,12 +379,15 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
                     st.ctrl.n_accept += 1
                     _flush_rejects!(st, nrej_newton, nrej_err)
-                    return (ok = true, dt_used = dt, mode = :be,
-                            niters = res_be.niters, err_est = relchg)
+                    return _with_budget(lines,(ok = true, dt_used = dt, mode = :be,
+                            niters = res_be.niters, err_est = relchg))
                 end
             end
         catch e
-            e isa EOSConvergenceError || rethrow()
+            if !(e isa EOSConvergenceError)
+                copyto!(st,st_n)
+                rethrow()
+            end
         end
 
         copyto!(st, st_n)

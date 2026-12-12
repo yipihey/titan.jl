@@ -284,6 +284,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              trace_x_weight::Float64 = 1e-8,
                              underflow_guard::Float64 = 1e-250,
                              allow_cross_stage_reuse::Bool = false)
+    cfg.microphysics.include_h2_ali && st.nh2lev > 0 && old.lines === nothing &&
+        throw(ArgumentError("Newton requires the coupled H₂ radiation field"))
     tol    = cfg.solver.newton_tol
     maxit  = cfg.solver.newton_max_iter
     n      = nk.n

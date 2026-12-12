@@ -7,11 +7,16 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                    cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                    dt::Float64, θ::Float64;
                    u_grid_prescribed::Union{Nothing,Vector{Float64}} = nothing,
+                   prepare_h2::Bool = false,
                    freeze_nonlocal::Bool = false,
                    lresp_mode::Int = 0,
                    eos_nuc_pre = nothing,
                    tdc_F_out::Union{Nothing,AbstractVector{T}} = nothing,   # tdc_F_out: receives the TDC operator F_tdc (nb), for the FB-row merit scale
                    diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}   # diag_out: write-only diagnostic sink (see `_sink!`)
+    if st.nh2lev > 0 && cfg.microphysics.include_h2_ali && old.lines === nothing
+        prepare_h2 && diag_out !== nothing ||
+            throw(ArgumentError("Coupled H₂ residual requires a radiation field"))
+    end
     lcache_in::Union{Nothing,LRespCache} = eos_nuc_pre isa LRespCache ? eos_nuc_pre : nothing
     nuc_pre_in::Union{Nothing,Tuple{Vector{EosLteNucPrecomp},Vector{EosLteNucPrecomp}}} =
         eos_nuc_pre isa Tuple{Vector{EosLteNucPrecomp},Vector{EosLteNucPrecomp}} ? eos_nuc_pre : nothing
@@ -478,11 +483,18 @@ end
         _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               Yθ = has_nuc ? Yθ : nothing,
-                              analytic_h2 = old.lines === nothing, freeze_nonlocal, cr_trips_in = reuse_cr ? rws.cr_trips : nothing,
+                              analytic_h2 = old.lines === nothing && !(st.nh2lev > 0 && cfg.microphysics.include_h2_ali), freeze_nonlocal, cr_trips_in = reuse_cr ? rws.cr_trips : nothing,
                               N_col_H = N_col_H_θ_vec, N_col_He1 = N_col_He1_θ_vec, N_col_He2 = N_col_He2_θ_vec,
                               lcache, diag_out)
     end
 
+    if diag_out !== nothing && st.nh2lev > 0 && cfg.microphysics.include_h2_ali
+        # Use exactly the same time centering and chemistry as the thermal rows.
+        for (key,data) in ((:h2_r,rθ),(:h2_u,uθ),(:h2_rho,dθ),(:h2_T,Tθ),
+                           (:h2_x,xθ),(:h2_Y,Yθ),(:h2_volume,dVθ))
+            _sink!(diag_out,key,data)
+        end
+    end
     line_loss = if old.lines !== nothing
         lchem && lrad && sph && cfg.microphysics.kinetics === :primordial_coupled ||
             throw(ArgumentError("H₂ line field requires coupled spherical radiation chemistry"))
