@@ -1,26 +1,48 @@
 # Matched physical-time audit of alternative solvers on the same gas cloud.
-# julia --project=. scripts/compare_clouds.jl [--vary-initial=F|h2_pops | --refine-time] NEW_DIR REFERENCE EXPERIMENT [...]
+# julia --project=. scripts/compare_clouds.jl [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time] NEW_DIR REFERENCE EXPERIMENT [...]
 include("h2_interval.jl")
 using Titan.Constants: A_RAD
 
-# Exact equality by default. In a fresh-start experiment only the declared
-# calculated field may differ. Record the actual difference before comparing
-# the final solution. Never change a loaded state to make it match.
-function initial_difference(a,b,field)
-    if field === nothing
-        isequal(a,b) || error("Different step-zero state")
-        return nothing
-    end
-    field in (:F,:h2_pops) || error("Expected F or h2_pops")
+# All undeclared initial fields must agree exactly, including the mass
+# coordinate and mesh. Keep every measured difference in physical units.
+function initial_changes(a,b,fields)
+    typeof(a) == typeof(b) || error("Different state layouts")
+    allunique(fields) && all(k->k in (:F,:h2_pops,:rho),fields) ||
+        error("Expected unique fields from F, h2_pops and rho")
     for name in fieldnames(typeof(a))
-        name == field && continue
+        name in fields && continue
         isequal(getfield(a,name),getfield(b,name)) || error("Initial $name differs")
     end
-    x,y = getfield(a,field),getfield(b,field)
-    size(x) == size(y) && all(isfinite,x) && all(isfinite,y) && !isempty(x) ||
-        error("Invalid $field data")
-    δ = abs.(x .- y)
-    (;field=string(field),max_abs=maximum(δ),max_column_L1=maximum(sum(δ;dims=1)))
+    map(fields) do field
+        x,y = getfield(a,field),getfield(b,field)
+        size(x) == size(y) && all(isfinite,x) && all(isfinite,y) && !isempty(x) ||
+            error("Invalid $field data")
+        δ = abs.(x .- y)
+        if field == :rho
+            all(>(0),x) && all(>(0),y) || error("Nonpositive initial density")
+        end
+        (;field=string(field),max_abs=maximum(δ),max_column_L1=maximum(sum(δ;dims=1)),
+          changed=count(!iszero,δ),max_relative_rho=field == :rho ? maximum(δ ./ x) : missing)
+    end
+end
+
+function initial_difference(a,b,field)
+    changes = initial_changes(a,b,isnothing(field) ? Symbol[] : [field])
+    isempty(changes) ? nothing : only(changes)
+end
+
+# An inflow revision changes both the gas it supplies and the energy
+# budget. Hold the velocity, radiation bath, halo and all other data fixed.
+function check_reservoir(reference,trial)
+    a,b = Experiment.boundary_dict(reference),Experiment.boundary_dict(trial)
+    for d in (a,b)
+        d["outer_kind"] == "inflow" && d["u_outer"] < 0 || error("Expected inflow")
+        for key in ("rho_outer","T_outer")
+            0 < pop!(d,key) < Inf || error("Invalid reservoir $key")
+        end
+    end
+    isequal(a,b) || error("Other boundary or halo data differ")
+    nothing
 end
 
 function same_controls(a,b,refine_time)
@@ -32,35 +54,47 @@ function same_controls(a,b,refine_time)
     0 < s < r && x == y
 end
 
-function matched_clouds(out,dirs;vary=nothing,refine_time=false)
+function matched_clouds(out,dirs;vary=Symbol[],refine_time=false,vary_reservoir=false)
     length(dirs) >= 2 || error("Supply a reference and at least one comparison")
-    refine_time && !isnothing(vary) && error("Change only one control at a time")
+    refine_time && (!isempty(vary) || vary_reservoir) && error("Change only one control at a time")
     runs = profiles.(dirs)
     ref = first(runs)
     reference_bc = read(joinpath(first(dirs),"boundary.toml"))
+    bc = Experiment.read_boundary(joinpath(first(dirs),"boundary.toml"))
     initial = map(eachindex(runs)) do i
         dir,run = dirs[i],runs[i]
-        same_controls(ref.cfg,run.cfg,refine_time && i != 1) &&
-            read(joinpath(dir,"boundary.toml")) == reference_bc ||
+        same_controls(ref.cfg,run.cfg,refine_time && i != 1) ||
             error("Different physical or numerical controls at $dir")
+        path = joinpath(dir,"boundary.toml")
+        if vary_reservoir
+            check_reservoir(bc,Experiment.read_boundary(path))
+        else
+            read(path) == reference_bc || error("Different boundary at $dir")
+        end
         run.final.s.time == ref.final.s.time || error("Different elapsed time at $dir")
         run.final.s.r == ref.final.s.r || error("Different final grid at $dir")
-        initial_difference(ref.initial.s,run.initial.s,vary)
+        initial_changes(ref.initial.s,run.initial.s,vary)
     end
     # Use the independent energy reduction and radial overlay, then examine
     # changes in the group radiation field and material response against the first run.
     mkdir(out)
     a = ref.final.s
-    bc = Experiment.read_boundary(joinpath(first(dirs),"boundary.toml"))
     bc.rad_outer === :cmb && bc.T_rad_outer > 0 || error("Expected an incident blackbody")
     background = A_RAD*bc.T_rad_outer^4
     area = 4π*a.r[end]^2
-    for (dir,run,change) in zip(dirs,runs,initial)
-        if change !== nothing
+    for (dir,run,changes) in zip(dirs,runs,initial)
+        for change in changes
             Experiment.append_row(joinpath(out,"initial.csv"),(;run=basename(dir),change...))
         end
         interval(dir,out)
         b = run.final.s
+        if vary_reservoir
+            reservoir = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
+            mdot = -area*reservoir.rho_outer*reservoir.u_outer
+            Experiment.append_row(joinpath(out,"reservoir.csv"),(;run=basename(dir),
+                reservoir.T_outer,reservoir.rho_outer,reservoir.u_outer,mdot_g_s=mdot,
+                supplied_g=mdot*b.time,net_mass_change_g=b.m[end]-run.initial.s.m[end]))
+        end
         d = distances(ref.final,run.final)
         delta(x,y) = maximum(abs,x .- y)
         # The comparison uses the radiation energy summed over all groups.
@@ -83,8 +117,10 @@ function matched_clouds(out,dirs;vary=nothing,refine_time=false)
     end
 end
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    vary_reservoir = first(ARGS) == "--vary-reservoir"
+    vary_reservoir && popfirst!(ARGS)
     refine_time = first(ARGS) == "--refine-time"
     refine_time && popfirst!(ARGS)
-    varied = startswith(first(ARGS),"--vary-initial=") ? Symbol(split(popfirst!(ARGS),'=';limit=2)[2]) : nothing
-    matched_clouds(first(ARGS),ARGS[2:end];vary=varied,refine_time)
+    varied = startswith(first(ARGS),"--vary-initial=") ? Symbol.(split(split(popfirst!(ARGS),'=';limit=2)[2],',')) : Symbol[]
+    matched_clouds(first(ARGS),ARGS[2:end];vary=varied,refine_time,vary_reservoir)
 end
