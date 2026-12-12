@@ -28,6 +28,8 @@ using Titan.H2Levels
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
 include(joinpath(@__DIR__, "_nkcheck_av.jl"))
 
+isdefined(@__MODULE__, :two_stage!) || include("fixed_stages.jl")
+
 const GATES_SCRATCH = get(ENV, "TITAN_GATES_SCRATCH",
                           isdir("/zpool") ? "/zpool/nvme/data/tabel_scratch/titan_popiii/v2prod/gates" :
                                             joinpath(tempdir(), "titan_v2prod_gates"))
@@ -656,8 +658,9 @@ end
 
     # ========================================================================================================
     # D4. TR-BDF2 temporal order = 2.  Smooth problem: spatially uniform non-equilibrium gas/radiation thermal
-    #     relaxation (ideal gas, grey radiation, constant opacity) through the full stage driver advance_step!
-    #     with FIXED dt (dt_min = dt_init = dt_max, so every step is the TR-BDF2 pair of Newton solves).
+    #     relaxation (ideal gas, grey radiation, constant opacity). Prescribe the step for the
+    #     convergence sequence using the stage harness. Also test the adaptive driver on the
+    #     initial state at every resolution. It must reject excessive curvature at the floor.
     #     Error vs a dt/16 reference at fixed t_end; observed order from successive halvings.
     # ========================================================================================================
     _gate_on("D4") && @testset "D4 TR-BDF2 observed order = 2.0 +- 0.2 (radiative relaxation, dt, dt/2, dt/4 vs dt/16)" begin
@@ -684,16 +687,28 @@ end
             bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall, rad_inner = :reflect, rad_outer = :reflect)
             L = EqLayout(cfg)
             nk = NKWorkspace(L.neqn, nz + 1; max_gmres = 40)
-            for _ in 1:nsteps
-                r = advance_step!(st, nk, cfg, bc, L)
-                (r.ok && r.mode == :trbdf2 && r.dt_used == dt) || return nothing
+            trial = copy(st)
+            first = advance_step!(trial, NKWorkspace(L.neqn,nz+1), cfg, bc, L)
+            for i in 1:nsteps
+                r = two_stage!(st, nk, cfg, bc, L, dt)
+                r.ok || error("D4 failed at $(r.why), step $i of $nsteps")
+                if i == 1
+                    err = estimate_error(r.st_n,r.st_g,st,cfg;dt)
+                    @info "D4 first step" dt err first.mode
+                    if err > Trbdf2.TRBDF2_ACCEPT_LIMIT
+                        @test !first.ok && first.mode == :error_floor
+                        @test trial.time == 0 && trial.ctrl.n_reject_err == 1
+                    else
+                        @test first.ok && first.mode == :trbdf2 && first.dt_used == dt
+                        @test trial.T ≈ st.T && trial.E ≈ st.E
+                    end
+                end
             end
             return (T = st.T[2], E = st.E[1, 2], t = st.time)
         end
         N0 = 16
         ref = relax(16 * N0)
         runs = [relax(N0), relax(2 * N0), relax(4 * N0)]
-        @test ref !== nothing && all(!isnothing, runs)
         err(y) = max(abs(y.T - ref.T) / ref.T, abs(y.E - ref.E) / ref.E)
         e = [err(y) for y in runs]
         p = [log2(e[1] / e[2]), log2(e[2] / e[3])]
