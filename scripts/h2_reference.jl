@@ -125,6 +125,28 @@ function spin_check(tables,lv,T,cfg,gas,dv,r,u,out,label)
     row = (;fixture=label,max_l1=maximum(err),T_min_K=minimum(T),T_max_K=maximum(T),outside...)
     Experiment.append_row(joinpath(out,"spin.csv"),row)
     println(row)
+    ws
+end
+
+# One independent frame per fixture. These diagnostics do not enter the
+# hydrodynamic residual and the fixtures do not constitute a time series.
+function export_lines(st,cfg,bc,model,ws,analytic,dv,out,label)
+    frames = Titan.ExplorerFrame
+    frame = frames.explorer_frame(st,cfg;bc)
+    ortho = [sum(view(ws.pops,model.ortho_idx,k)) for k in 1:st.nz]
+    flux = diff(ws.luminosity)
+    emitted = dv .* ws.Λ_net
+    gap = sum(abs,emitted .- dv .* ws.Λ_cont .- flux)/sum(abs,emitted)
+    push!(frame.fields,
+        ("h2_line_net","Standalone H₂ radiative loss [erg cm⁻³ s⁻¹], positive for cooling",ws.Λ_net),
+        ("h2_ir","Analytic H₂ exchange with the saved IR field [erg cm⁻³ s⁻¹]",analytic),
+        ("h2_div","Standalone H₂ luminosity difference divided by shell volume [erg cm⁻³ s⁻¹]",flux ./ dv),
+        ("h2_ortho","Fraction of H₂ in odd J levels from line transfer",ortho),
+        ("h2_L","Standalone net outward H₂ line luminosity at outer face [L☉]",ws.luminosity[2:end] ./ Titan.Constants.L_SUN))
+    push!(frame.scal_names,"h2_escape","h2_closure")
+    push!(frame.scalars,ws.luminosity[end],gap)
+    rec = frames.recorder_open(mkdir(joinpath(out,"H2-"*label)))
+    frames.record_frame!(rec,st,cfg;bc,frame)
 end
 
 # Subdivide each shell for the transfer integral only. Preserve piecewise
@@ -214,7 +236,8 @@ function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, 
         native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;quadrature...)
     end
     if tables !== nothing
-        spin_check(tables,lv,T,cfg,gas,dv,r,u,joinpath(out,"iterated"),label)
+        solved = spin_check(tables,lv,T,cfg,gas,dv,r,u,joinpath(out,"iterated"),label)
+        export_lines(st,cfg,bc,tables.model,solved,analytic,dv,out,label)
     end
     println(summary)
     flush(stdout)
@@ -237,7 +260,9 @@ function main(args)
         "threads"=>Threads.nthreads(),"manifest"=>Experiment.digest(joinpath(@__DIR__,"..","Manifest.toml")),
         "sources"=>Dict(f=>Experiment.digest(joinpath(@__DIR__,"..",f)) for f in
             ("archive/julia/H2Lines.jl","archive/julia/H2Levels.jl","src/kinetics/H2Lines.jl",
-             "src/kinetics/H2Formal.jl","scripts/h2_inputs.jl","src/kinetics/H2Rates.jl","src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
+             "src/kinetics/H2Formal.jl","scripts/h2_inputs.jl","src/kinetics/H2Rates.jl",
+             "src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml",
+             "src/diagnostics/ExplorerFrame.jl","scripts/experiment.jl"))))
     for label in labels
         evaluate(label,lines,lv,out;native,tables)
     end

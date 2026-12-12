@@ -210,6 +210,13 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </details>
   </section>
 
+  <section id="sec_h2" hidden>
+    <div class="sechead"><h2>H₂ line transfer · fixed gas profile</h2></div>
+    <p class="note">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
+    <p id="h2range" class="specwarn" hidden></p>
+    <div class="grid" id="profiles_h2"></div>
+    <p class="note">The closure error sums absolute shell energy discrepancies and divides by the integrated absolute radiative rate. It uses the original Float64 calculation. Displayed profiles have Float32 precision.</p>
+  </section>
   <section id="sec_struct"><div class="sechead"><h2>Structure</h2></div><div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
     <div class="grid" id="profiles_mg"></div>
@@ -327,12 +334,19 @@ const PANELS = [
   { s: "cv", t: "Mach number |u| / c_s", c: [["cv_mach", "|u|/c_s", false, false, "--run-a"]], ref: 0.5, cur: true },
   { s: "cv", t: "Adiabatic exponent Γ₁ (TDC block)", c: [["cv_gam1", "Γ₁", false, false, "--run-a"]], ref: 5 / 3, refs: [[4 / 3, "--c4", "4/3"]], leg: true, cur: true },
   { s: "cv", t: "δ = −∂ln ρ / ∂ln T at constant P (TDC block)", c: [["cv_delta", "δ", false, false, "--run-a"]], cur: true },
+  { s: "h2", t: "H₂ exchange (erg cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"]] },
+  { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
+    c: [["h2_L", "outward"]] },
+  { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
 ];
 PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
 const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
 // track quantities: scalar -> [label, log axis]
 const SLAB = {
+  h2_escape: ["Standalone escaping H₂ line power (erg/s)", false],
+  h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
   gmres: ["GMRES iterations", false], error_estimate: ["Step error estimate", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
@@ -656,7 +670,7 @@ function drawProfiles() {
   const R = RUNS[ST.run];
   if (!R || !R.frames.length) {
     $("key").innerHTML = `<span>${esc(ST.run || "")}: ${R && R.err ? "frames could not be loaded (" + esc(R.err) + ")" : R ? "no frames published for this run yet" : "loading…"}</span>`;
-    for (const cv of document.querySelectorAll("#profiles_struct canvas,#profiles_mg canvas,#profiles_cv canvas")) { const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height) }
+    for (const cv of document.querySelectorAll(".prof canvas")) { const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height) }
     return;
   }
   const xk = $("xax").value, fr = R.frames[ST.i];
@@ -727,7 +741,7 @@ function drawProfiles() {
     const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
     el.textContent = (tapped && xk !== "zone" ? "zone " + (bi + 1) + " · " : "") + xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
   });
-  for (const s of ["struct", "mg", "cv"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
+  for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
@@ -745,6 +759,14 @@ function chips() {
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");
   if (finite(s.u_min)) add("u_min", fmt(s.u_min) + " km/s");
   add("zones", s.nz);
+  if (finite(s.h2_escape)) {
+    add("H₂ escape", fmt(s.h2_escape) + " erg/s");
+    add("H₂ closure", fmt(s.h2_closure));
+    const T = RUNS[ST.run].frames[ST.i].f.logT;
+    const outside = T.filter(v => v < 2 || v > Math.log10(6000)).length;
+    $("h2range").hidden = outside === 0;
+    $("h2range").textContent = outside + " of " + s.nz + " shells lie outside the common 100–6,000 K range. Each collider holds its endpoint coefficient beyond its own table. Reverse rates use the gas temperature.";
+  }
   $("chips").innerHTML = c.join("");
 }
 
@@ -958,7 +980,7 @@ $("trackCSV").addEventListener("click", () => exportCSV(false));
 function seek(i) { const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
 function drawAll() {
   const R = RUNS[ST.run];
-  for (const id of ["probe","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
+  for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;
   if (!R?.frames.length && ST.playing) $("play").click();
   $("pin").textContent = ST.pin == null ? "Pin profile" : "Unpin step " + ST.pin;
@@ -1072,7 +1094,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   $("srcnote").textContent = "Data from " + new URL(BASE, location.href).href + " · Refreshes every 30 seconds";
   try { applyManifest(await getManifest()) } catch (e) { $("livestamp").textContent = "run list not available (" + e.message + ")"; $("chips").innerHTML = `<div class="empty err">No runs.json at ${esc(new URL(BASE, location.href).href)}: ${esc(e.message)}</div>`; return }
   if (!MAN.runs.length) { $("chips").innerHTML = `<div class="empty">The manifest lists no runs.</div>`; return }
-  $("run").value = defaultRun(MAN);
+  const requested = QS.get("run");
+  $("run").value = MAN.runs.some(r => r.name === requested) ? requested : defaultRun(MAN);
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
   showWarnings(); window.__ready = true;
