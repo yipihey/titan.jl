@@ -143,3 +143,28 @@ include("inflow_ledger.jl")
     end
 end
 end
+
+module ProfileInputs
+using Test
+include(joinpath(@__DIR__,"..","scripts","profile_cost.jl"))
+
+@testset "Profile only identified states" begin
+    p = profile_input("cloud")
+    @test profile_input(nothing).cfg.mesh.mode == :lagrangian
+    @test profile_input(joinpath(Experiment.LIBRARY,"cloud.h5")).cfg.mesh.mode == :eulerian
+    mktempdir() do dir
+        Experiment.initialize(dir,p)
+        p.st.T[1] += 1
+        name = Experiment.checkpoint(dir,p.st,p.cfg)
+        for source in (dir,joinpath(dir,"ck",name))
+            saved = profile_input(source)
+            @test isequal(saved.st,p.st)
+            @test saved.cfg == p.cfg
+            @test Experiment.boundary_dict(saved.bc) == Experiment.boundary_dict(p.bc)
+        end
+        detached = joinpath(dir,"detached.h5")
+        write(detached,"unrecognized")
+        @test_throws ErrorException profile_input(detached)
+    end
+end
+end

@@ -120,6 +120,12 @@ not a TR-BDF2 estimate. Diagnostic CSV uses full precision. Explorer stores
 rounded scalar text and Float32 profiles. Time in solver.csv is in seconds,
 and the diagnostic t_yr is in years.
 
+For a [reproducible profile](verification/controller/README.md), run
+`julia --project=. scripts/profile_cost.jl cloud` and optionally add
+`--stacks`. Supply a managed directory to restore the saved configuration
+and boundary. A raw HDF5 file must match a verified fixture or the latest
+managed checkpoint. A state alone cannot identify the external halo.
+
 ### Observable definitions
 
 Mass and radius are in solar units, luminosity in solar luminosities,
