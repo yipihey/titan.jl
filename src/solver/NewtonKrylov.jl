@@ -23,7 +23,7 @@ using ..FreeEnergyEOS: EOSConvergenceError
 using ..NucNet: NS as NNUC_NS, I_P, I_D, I_HE3, I_HE4
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_softmax
 using ..LinearResponse: LRespCache
-using ..Residuals: BoundarySpec, EqLayout, NewtonScales, OldStageData,
+using ..Residuals: fixed_radius, BoundarySpec, EqLayout, NewtonScales, OldStageData,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!
 
@@ -152,6 +152,21 @@ const _BAND_FAST_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_FAST_CHUNK,Floa
 include("BandAssembly.jl")
 include("GMRES.jl")
 include("NewtonScaling.jl")
+# An already satisfied fixed-face equation has an exactly zero Newton
+# increment. Krylov roundoff and especially an unconstrained Cauchy direction
+# can move these faces through coupling to the other equations. Restrict the
+# direction before measuring it or evaluating a trial. Leave a displaced
+# initial guess free to solve its radius equation. Never reset a checkpoint.
+@inline function _restrict_grid_step!(direction, st, old, cfg, bc, L)
+    nb = st.nz + 1
+    @inbounds for j in 1:nb
+        if fixed_radius(cfg, bc, j, nb) && st.r[j] == old.r[j]
+            direction[(j - 1) * L.neqn + L.ir] = 0.0
+        end
+    end
+    return nothing
+end
+
 function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero::Vector{Float64},
                        sc_it::NewtonScales, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout, dt::Float64, θ::Float64, α::Float64, underflow_guard::Float64,
@@ -769,6 +784,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 end
             end
 
+            _restrict_grid_step!(nk.δ, st, old, cfg, bc, L)
             # Save raw linear step in `nk.gdir` (unused until any Cauchy fallback after line search): if the first
             # 3 `_linear_to_posmap_step` trials reject (e.g. when `δ_raw ∈ (-9, -0.9)` maps to `δ_pm ≈ -9000` and
             # distorts small-α slopes), trials `4..12` fall back to `posmap(α * δ_raw)` with exact tangent `δ_raw`.
@@ -926,6 +942,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                     end
                                 end
                             end
+                            _restrict_grid_step!(nk.δ, st, old, cfg, bc, L)
                             copyto!(nk.gdir, nk.δ)
                             if L.ng > 0 || has_ny_pm
                                 @inbounds for k in 1:st.nz
@@ -1063,6 +1080,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     end
                 end
             end
+            _restrict_grid_step!(gdir, st, old, cfg, bc, L)
             Jg = nk.Jg; fill!(Jg, 0.0)
             jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
             slope = 0.0

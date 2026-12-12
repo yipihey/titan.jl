@@ -44,6 +44,7 @@ function integrate(enabled,velocity; steps=1)
         res = newton_solve!(s,build_old_stage(copy(s),cfg),nk,cfg,bc,L,10.0,0.5)
         @test res.converged
     end
+    @test isequal(s.r,before.r)
     report = check_step_energy(before,s,cfg,bc,10.0,0.5)
     @info "closed sphere" enabled velocity steps report.rel_imbalance max_u=maximum(abs,s.u)
     s,before,report

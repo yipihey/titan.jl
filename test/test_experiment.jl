@@ -13,6 +13,10 @@ using .Experiment
         end
         cont = start("continuous",2)
         split_dir = start("split",1)
+        # Fixed Eulerian faces must survive both stages and a fresh workspace.
+        grid = Titan.ABN02.production(:eulerian;nz=12).st.r
+        @test isequal(Experiment.restore(split_dir).st.r,grid)
+        @test isequal(Experiment.restore(cont).st.r,grid)
         before=read(joinpath(split_dir,"ck","ck_000000001.h5"))
         open(joinpath(split_dir,"solver.csv"),"a") do io
             println(io,"9999,stale")
@@ -64,5 +68,13 @@ using Titan.NewtonKrylov: NKWorkspace
     initial.ctrl.n_reject_err += 1
     @test isequal(st,initial)
     @test isempty(nk.δd_band) && length(nk.δd_band25) == nk.n
+
+    stage = copy(st)
+    for _ in 1:2
+        step = advance_step!(st,nk,cfg,bc,L;st_g_out=stage)
+        @test step.ok && step.mode == :trbdf2
+        @test isequal(stage.r,initial.r)
+        @test isequal(st.r,initial.r)
+    end
 end
 end
