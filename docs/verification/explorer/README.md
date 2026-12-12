@@ -1,0 +1,131 @@
+# Explorer verification
+
+These are diagnostic tests of the Eulerian recipe and a separate saved
+stellar fixture. The short cloud run uses analytic molecular cooling.
+Neither experiment demonstrates a continuous stellar trajectory.
+
+## Reproduction
+
+From the repository root with the pinned verification manifest, choose
+a new output directory. Use one Julia process per calculation.
+
+```sh
+export JULIA_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 JULIA_IMAGE_THREADS=1
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+D=runs/explorer-check
+bin/titan run eulerian --nz 12 --steps 2 --every 1 --snap 1 --out "$D/cloud"
+bin/titan resume "$D/cloud" --steps 2 --every 1 --snap 1
+bin/titan run eulerian --nz 12 --steps 4 --every 1 --snap 1 --out "$D/continuous"
+bin/titan replay massive --steps 0 --out "$D/massive"
+julia --startup-file=no --compiled-modules=existing -O0 --project=. scripts/export_checkpoints.jl "$D/cloud" "$D/rebuilt"
+for file in frames.f32 frames.json track.csv; do
+  cmp "$D/cloud/export/$file" "$D/rebuilt/$file"
+  cmp "$D/cloud/export/$file" "$D/continuous/export/$file"
+done
+julia --startup-file=no --compiled-modules=existing -O0 --project=. docs/verification/explorer/check.jl "$D/cloud" "$D/massive"
+python3 -B test/test_explorer_server.py
+bin/titan explore "$D/continuous" "$D/cloud" "$D/massive"
+```
+
+For the optional Chrome test, use a second terminal with Node and Playwright.
+Pass the printed loopback URL and the first run directory. Adding a target
+step lets the test wait for live updates after launch.
+
+```sh
+NODE_PATH=$(npm root -g) node test/explorer_browser.cjs "$URL" runs/explorer-check/continuous 4
+```
+
+## Local experiment
+
+On 12 December 2026, Julia 1.12.6 on arm64 macOS used a local Julia
+launcher adding `--compiled-modules=existing -O0` for the run commands too.
+Use the same compiler settings when comparing byte digests. The calculation
+used a092504, the viewer and browser regression used fc1502a. The supervisor
+recorded the source hashes, Julia version and thread count. Its recorded
+arguments omit the external launcher's two extra flags.
+
+The split run reached 16,250,000 s at step 4, with central temperature
+252.9186571474122 K. Snapshot cadence and checkpoint cadence were one.
+The original five frames and the offline reconstruction had identical
+bytes for each file below.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| frames.f32 | 22,080 | d2cb89d2ad2bcbd95dd022b30b415c8329646621ee2456d24115566247c7bcec |
+| frames.json | 10,469 | 609e2b16c98cffeac928c51f6dba8ebb8aec1b62984afb79ec7a3ed68b07f619 |
+| track.csv | 2,303 | 38476bbe6a70d70d191f68084eca11c5da08e60de6a1e2f389f4bc66f3d87a13 |
+
+A first browser pass saw steps 0 through 4 across the restart. The CSV
+comparison exposed loss of negative zero during number formatting. The
+writer now preserves its sign. Server tests replace same-sized data at a
+rewind, reject reads using stale versions, check process status and verify
+that reading leaves the files unchanged.
+
+The original stationary sphere test used a global gravity-based bound of
+2.73 × 10⁻¹² cm s⁻² on the residual and measured 3.76 × 10⁻¹² cm s⁻².
+That estimate omitted cancellation in the pressure gradient. The new test
+propagates pressure roundoff through face area divided by dual mass and
+checks the signed sum against the net at every interior face. It changes
+no solver tolerances.
+
+The uninterrupted run and its restarted counterpart had identical
+frames.json, frames.f32, track.csv, diagnostics.csv and conservation.csv.
+HDF5 writes at different times had different object header timestamps
+and binary digests. Running `h5diff` separately on each of the five
+checkpoint pairs found no differences in datasets or attributes.
+Keep the individual file hashes for integrity checking. The recording
+regression now requires both reloaded solutions to equal the original
+state and configuration, including signed zeros and controller history.
+
+The live Chrome test on the uninterrupted run observed steps 0, 2
+and 4 during three-second polling and loaded all five profiles. It
+checked all 5,520 binary samples and the five scalar rows, then checked
+the 1,104 final profile samples and the history CSV. Polling need not
+catch every solver step in real time. The final browser revision d54b87c
+repeated the saved-data checks with zoom and the derived momentum ratio.
+The face and zone indices differ by one. Zone 1 reports the face between
+zones 1 and 2. The outer boundary has a separate equation and is blank.
+
+## Why store the assembled momentum sum?
+
+On the step 6400 fixture the Mach 0.1 core diagnostic ends at face 38.
+On faces 2 through 37 the maximum of |net| / |gravity| was
+**1.9483 × 10⁻⁸**. Reconstructing the net from the five individually
+rounded Float32 components instead gave **4.1062 × 10⁻⁶**. For example,
+at face 16 the solver recorded −3.7965 × 10⁻⁷ cm s⁻², while the rounded
+components summed to about −0.03125 cm s⁻². Use the assembled net
+for cancellation-sensitive questions. The browser export reproduced
+the maximum and distinguished the recorded zero at face 20 from the
+missing outer boundary value.
+
+The Julia check reads the HDF5 fields and stored boundary without
+running another residual. It checks the temperature, density, H₂,
+outer mass, outer radius, time, central temperature and Newtonian force
+including the existing halo lookup. It passed 107 checks on the cloud
+and 111 on the massive fixture. This comparison tests the diagnostic
+mapping. It does not independently validate the halo model, long-term
+stability, the [gravitational work correction](../gravity/README.md),
+or the treatment of line radiation. The fixture's historical ALI
+request remains uncoupled.
+
+## Remaining limits
+
+The browser loads a complete binary history for each selected run.
+It reuses unchanged binary data across timing updates. The recorder
+still rewrites the cumulative scalar index and track on each snapshot.
+The four-step test does not bound storage, runtime or browser memory for
+a stellar lifetime. Timing comparisons should exclude startup and
+separate the diagnostic cost from the solver. Archived frame exports may
+lack the momentum fields or exact time. The new local server joins only
+managed step histories. Raw profile values remain Float32, and exact
+budgets require solver data. Local file versions detect concurrent changes
+using filesystem metadata. They do not provide archival authentication.
+
+The step timer on this 12-zone unoptimized uninterrupted calculation
+reported 63.15 s on the first step including compilation and 1.03, 0.99
+and 1.02 s on the subsequent steps. This excludes frame writing and
+the separate energy ledger. Last-step allocations totaled 14,516,288 bytes.
+Process peak RSS was 6,652,657,664 bytes including the Julia compiler.
+These are local diagnostic measurements, unsuitable for extrapolating
+optimized throughput. The [controller measurements](../controller/README.md)
+address a 100-zone state separately.

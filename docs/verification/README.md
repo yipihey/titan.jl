@@ -8,7 +8,9 @@ The [H₂ comparison](h2/README.md) distinguishes the analytic exchange
 from the recovered line transport calculation. The [controller checks](controller/README.md)
 cover minimum timesteps, fixed-step accuracy and measured memory. The
 [fixed-face checks](grid/README.md) cover radius constraints during Newton
-steps and the treatment of historical offsets on restart.
+steps and the treatment of historical offsets on restart. The
+[explorer audit](explorer/README.md) checks recorded fields against
+checkpoints and measures cancellation in stellar momentum balance.
 
 ## What is ready
 
