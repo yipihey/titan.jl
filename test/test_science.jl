@@ -10,7 +10,17 @@ include("inflow_ledger.jl")
 @testset "Science workflow" begin
     test_inflow(Titan.EnergyLedger)
     @testset "Time refinement" begin
-        a = Experiment.reference("massive",-1.0).st
+        prob = Experiment.reference("massive",-1.0)
+        a = prob.st
+        rest = copy(a)
+        rest.u .= 0
+        @test gravity_power(rest,rest,prob.bc,0.5) == 0
+        rest.u[end] = -1.0
+        @test gravity_power(rest,rest,prob.bc,1.0) == 0
+        rest.u[2] = -1.0
+        mass = sum(rest.rho[k]*zone_volume(rest.r[k],rest.r[k+1],true) for k in 1:2)/2
+        expected = mass*Titan.Constants.G_NEWTON*rest.m[2]/rest.r[2]^2
+        @test gravity_power(rest,rest,(;ext_halo=nothing),1.0) ≈ expected
         b = copy(a)
         @test all(iszero,profile_changes(a,b))
         b.T[1] *= 2

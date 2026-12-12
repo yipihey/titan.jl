@@ -2,6 +2,28 @@
 # This measures sensitivity to time resolution over one interval only.
 include("study.jl")
 
+using Titan.Trbdf2: GAMMA, B_BDF, C2
+using Titan.MeshMotion: zone_volume
+using Titan.Gravity: grav_accel
+
+# Isolate the change in gravitational potential energy from the Newtonian
+# force term in the interior momentum rows. The fixed inflow face has no
+# momentum equation. The difference includes open-boundary transport.
+function gravity_power(a,b,bc,theta)
+    mix(x,y) = (1-theta)*x + theta*y
+    cell(s,k) = s.rho[k]*zone_volume(s.r[k],s.r[k+1],true)
+    mass(k) = mix(cell(a,k),cell(b,k))
+    power = 0.0
+    for j in 2:b.nz
+        r = mix(a.r[j],b.r[j])
+        m = mix(a.m[j],b.m[j])
+        bc.ext_halo === nothing || (m += halo_mass(bc.ext_halo,r))
+        g = grav_accel(r,m,0.0,0.0,0.0,:newtonian,true)
+        power -= 0.5*(mass(j-1)+mass(j))*mix(a.u[j],b.u[j])*g
+    end
+    power
+end
+
 function check_history(file, n, dt)
     lines = readlines(file)
     header = split(first(lines), ',')
@@ -55,6 +77,11 @@ end
 
 function refine(root, label, span)
     problem = Experiment.reference(label,-1.0)
+    problem.cfg.mesh.mode == :eulerian && problem.cfg.mesh.geometry == :spherical &&
+        problem.cfg.hydro.gravity == :newtonian && !problem.cfg.hydro.hydrostatic &&
+        problem.bc.outer_kind == :inflow || error("Expected a Newtonian spherical inflow fixture")
+    potential(s) = energy_snapshot(s,problem.cfg;ext_halo=problem.bc.ext_halo).E_grav
+    E0 = potential(problem.st)
     t0 = problem.st.time
     target = t0 + span
     isfinite(target) && span/4 >= problem.cfg.solver.dt_min &&
@@ -71,14 +98,22 @@ function refine(root, label, span)
         p = (;problem...,st=copy(problem.st))
         try
             Experiment.initialize(dir,p)
-            Experiment.run(dir,p,n,28800,1,1,target;dt_cap=span/n)
+            work = Ref(0.0)
+            function observe(a,g,b,dt)
+                work[] += dt*((1+B_BDF)*GAMMA*gravity_power(a,g,p.bc,0.5) +
+                              C2*gravity_power(g,b,p.bc,1.0))
+            end
+            Experiment.run(dir,p,n,28800,1,1,target;dt_cap=span/n,stage_observer=observe)
             saved = Experiment.restore(dir)
             check_history(joinpath(dir,"solver.csv"),n,span/n)
             saved.st.time == target || error("Missed requested time")
             push!(states,saved.st)
             s = surfaces(saved.st,saved.cfg)
             budget = interval_budget(joinpath(dir,"conservation.csv"),n)
-            Experiment.append_row(joinpath(root,"energy.csv"),(;n,budget...))
+            dU = potential(saved.st)-E0
+            gap = dU + work[]
+            Experiment.append_row(joinpath(root,"energy.csv"),(;n,budget...,dU,
+                gravity_work=work[],gravity_gap=gap,remainder=budget.imbalance-gap))
             Experiment.append_row(joinpath(root,"endpoints.csv"),(;n,dt_s=span/n,time_s=target,
                 T_c=saved.st.T[1],rho_c=saved.st.rho[1],s...))
         catch err

@@ -129,7 +129,7 @@ function initialize(dir,prob)
     toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
 end
 
-function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf)
+function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_observer=nothing)
     st,cfg,bc = prob
     L = check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -212,6 +212,9 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf)
         append_perf!(rec,st.step,st.time,res.dt_used,elapsed,res.mode,res.niters,res.err_est,rn,re,st.rho[1],st.T[1])
         ledger = res.mode == :trbdf2 ? check_trbdf2_energy(prev,stage,st,cfg,bc,res.dt_used) :
             check_step_energy(prev,st,cfg,bc,res.dt_used,cfg.solver.integrator==:be ? cfg.solver.theta_be : 1.0)
+        if stage_observer !== nothing && res.mode == :trbdf2
+            stage_observer(prev,stage,st,res.dt_used)
+        end
         append_row(joinpath(dir,"conservation.csv"),(;step=st.step,ledger.dE_tot,ledger.flux_work,
             ledger.src_net,ledger.imbalance,ledger.rel_imbalance))
         status["relative_energy_imbalance"] = ledger.rel_imbalance
