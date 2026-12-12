@@ -55,10 +55,8 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
                 p0[k] = 0.0; e0[k] = 0.0; cs0[k] = 0.0; eos_ok[k] = false
             end
         catch e
-            if !(e isa EOSConvergenceError)
-                copyto!(st,st_n)
-                rethrow()
-            end
+            # Only the step driver owns the rollback state.
+            e isa EOSConvergenceError || rethrow()
             p0[k] = 0.0; e0[k] = 0.0; cs0[k] = 0.0; eos_ok[k] = false
         end
     end
