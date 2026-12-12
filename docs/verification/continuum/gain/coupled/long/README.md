@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 201. The exact comparison with
+The histories and hashes extend to 246. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -175,3 +175,28 @@ three-body crossover from the molecular fraction and optical thickness.
 
 The [later radiation check](lw/README.md) finds a large relative error
 in the Lyman–Werner flux equation during contraction.
+
+## Resource and energy record through step 246
+
+At 4.305063 Myr the central temperature was 451.05 K. The protostar
+flag remained zero. The first 246 accepted steps used 4,204 solver
+seconds including the initial compilation. Of 23,497 GMRES iterations,
+12,636 occurred in the last 45 steps alone. Those 45 steps took
+1,505 solver seconds and included 14 Newton rejections and no local
+error rejections. The reported peak resident size was 6.13 GB and
+step 246 allocated 1.03 GB cumulatively. Neither number measures
+the size of the saved state. Wall seconds exclude output and the
+time spent on subsequent uncommitted attempts.
+
+The signed and absolute sums of energy imbalances were 1.541e43
+and 2.024e43 erg, respectively. Escaped line energy totalled
+2.750e47 erg. Over 492 coupled stages the maximum relative and thermal
+closure measures were 9.445e−7 and 4.420e−7 or less. The small signed
+imbalance relative to escaped energy (5.605e−5) does not constrain
+the [weak UV band](lw/README.md).
+
+The original 206 input and checkpoint hashes through 201 verified
+before extending the list to 251. At publication, the 247 frames
+over Funnel matched the run clocks, central scalar histories, flags
+and cumulative energy ratios. The 12,251,200 profile bytes matched
+the local export exactly.
