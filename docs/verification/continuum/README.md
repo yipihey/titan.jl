@@ -153,3 +153,38 @@ alone increased total energy by 1.533e44 erg. That transient is larger
 than the final radiation change and needs a separate initial-flux test.
 This is a comparison of early evolution with the same prescribed
 boundary. The gas has yet to undergo substantial collapse.
+
+## Starting the flux consistently
+
+The outer flux equation enforces a condition on the new endpoint.
+The energy equation uses the average of old and new fluxes during
+the trapezoidal stage. An initially zero comoving flux therefore
+changes the amount of energy entering on that step even if the
+new flux is correct. The old-endpoint weight in TR-BDF2 is
+γ A_BDF / 2 = 1 / (2√2), with γ = 2 − √2. The predicted extra
+energy for an inflow, holding later stages fixed, is
+
+    4π R² (−4 u E_bg / 3) Δt / (2√2).
+
+Start two fresh runs. Use `d8292f1` for the original zero flux and
+`ba24b5d` for a lab-isotropic initial bath. The latter uses the
+blackbody dipole on each face. The [audit](cloud/startup.csv) checks
+all other initial fields, the boundary, solver settings and first
+step duration. It recomputes energy from the checkpoints. No saved
+state is modified.
+
+```sh
+# Set NAME to z19-bands-100 and then z19-bath-initial in the respective checkouts.
+bin/titan run z19 --nz 100 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 80 --until 151503009764.2541 --out "$D/$NAME"
+# Use the analysis checkout once both first checkpoints exist.
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/initial_bath.jl "$D/startup" "$D/z19-bands-100" "$D/z19-bath-initial"
+```
+
+For Δt = 2e6 s, the first-step difference in total energy change
+was 99.855% of the predicted 1.537e44 erg. Re-solving the stages
+allows changes in the remaining fluxes. The increase in radiation
+energy fell from 1.534e44 erg to 5.608e38 erg. The latter run also
+lost 1.755e41 erg in total, including exchange with the external
+gas reservoir. This comparison isolates an initialization error in
+the experimental incident-field treatment. It does not establish
+the accuracy of that treatment in an optically thick cloud.
