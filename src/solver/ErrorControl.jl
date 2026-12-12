@@ -1,0 +1,135 @@
+"""
+Estimate normalized step error `err_norm` from `(y_n, y_γ, y_{n+1})` using the
+second divided difference (curvatures in ρ, T, u, E_g, x_chem, Y_nuc, w).
+Values ≤ 1 meet `dterr_rtol`.
+"""
+function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
+    rtol = cfg.solver.dterr_rtol
+    nz   = st_n.nz
+    ng   = st_n.ngroups
+    ns   = st_n.nspecies
+    ny   = st_n.nnuc
+    has_nuc = ny == NNUC_NS
+    emax = 0.0
+    inv_g  = 1.0 / GAMMA
+    inv_1g = 1.0 / (1.0 - GAMMA)
+    fac    = (1.0 - GAMMA) / 3.0
+
+    p_z     = zeros(Float64, nz)
+    cs_z    = Vector{Float64}(undef, nz)
+    eint_z  = zeros(Float64, nz)
+    lrad_on = ng > 0 && cfg.radiation.enabled
+    sph     = is_spherical(cfg.mesh)
+    if nz >= 2 || lrad_on
+        lte_tab = _lte_tab_for(cfg, st_1)
+        titan_pfor(nz) do k
+            Yk = has_nuc ? view(st_1.Y_nuc, :, k) : nothing
+            xk = ns > 0 ? view(st_1.x_chem, :, k) : nothing
+            p_z[k], eint_z[k], cs_z[k] = eval_eos(st_1.rho[k], st_1.T[k], cfg; Y_nuc = Yk, x_chem = xk, lte_tab)
+        end
+    end
+
+    # Mass-weight subsonic acoustic oscillations deep inside `< 1% M_hs` inner spherical Eulerian zones
+    # (while leaving nuclear burning `e_y`, supersonic/transonic flows, optically thin collapse, and `>= 1% M_hs`
+    # zones at full weight `1.0`).
+    w_core = ones(Float64, nz)
+    if sph && nz >= 2
+        M_hs = 0.0
+        @inbounds for k in 1:nz
+            drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+            uk  = max(abs(st_1.u[k]), abs(st_1.u[k + 1]), abs(st_g.u[k]), abs(st_g.u[k + 1]))
+            if st_1.T[k] >= 2500.0 && st_1.rho[k] * drk >= 1.0 && uk < 0.20 * max(cs_z[k], 1.0e-10)
+                M_hs += max(st_1.m[k + 1] - st_1.m[k], 0.0)
+            end
+        end
+        if M_hs > 0.0
+            m_ref = 1.0e-2 * M_hs
+            @inbounds for k in 1:nz
+                drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                uk  = max(abs(st_1.u[k]), abs(st_1.u[k + 1]), abs(st_g.u[k]), abs(st_g.u[k + 1]))
+                if st_1.m[k + 1] < m_ref && st_1.T[k] >= 2500.0 && st_1.rho[k] * drk >= 1.0 && uk < 0.20 * max(cs_z[k], 1.0e-10)
+                    w_core[k] = clamp(sqrt(max(st_1.m[k + 1], 0.0) / m_ref), 0.05, 1.0)
+                end
+            end
+        end
+    end
+
+    @inbounds for k in 1:nz
+        wc = w_core[k]
+        e_rho = wc * fac * abs((log(st_1.rho[k]) - log(st_g.rho[k])) * inv_1g -
+                               (log(st_g.rho[k]) - log(st_n.rho[k])) * inv_g) / rtol
+        e_T   = wc * fac * abs((log(st_1.T[k])   - log(st_g.T[k]))   * inv_1g -
+                               (log(st_g.T[k])   - log(st_n.T[k]))   * inv_g) / rtol
+        emax = max(emax, e_rho, e_T)
+        if ng > 0
+            Etot_1 = 0.0
+            for g in 1:ng; Etot_1 += st_1.E[g, k]; end
+            efloor = 5.0e-2 * max(Etot_1, 1.0e-30)
+            w_rad = 1.0
+            if lrad_on
+                Tk  = st_1.T[k]
+                ρk  = st_1.rho[k]
+                drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                egas_th = max(ρk * eint_z[k], 1.5 * max(p_z[k], 0.0))
+                f_therm = Etot_1 / max(Etot_1 + egas_th, 1.0e-30)
+                Elte = A_RAD * (Tk * Tk)^2
+                if Tk >= 2500.0 && ρk * drk >= 1.0 && Elte > 0.0 && (0.05 * Elte <= Etot_1 <= 20.0 * Elte)
+                    w_rad = f_therm
+                elseif dt > 0.0 && drk > 0.0
+                    Fk_in  = 0.0
+                    Fk_out = 0.0
+                    for g in 1:ng
+                        Fk_in  += abs(st_1.F[g, k])
+                        Fk_out += abs(st_1.F[g, k + 1])
+                    end
+                    F_abs = max(Fk_in, Fk_out)
+                    if F_abs > 0.0
+                        eta_mem = min(1.0, (drk * Etot_1) / (dt * F_abs))
+                        w_rad = max(f_therm, eta_mem)
+                    end
+                end
+            end
+            for g in 1:ng
+                l1 = log(st_1.E[g, k] + efloor)
+                lg = log(st_g.E[g, k] + efloor)
+                ln = log(st_n.E[g, k] + efloor)
+                e_E = w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
+                emax = max(emax, e_E)
+            end
+        end
+        if ns > 0
+            for s in 1:ns
+                xflr = s <= 4 ? 5.0e-2 : 0.50
+                lx1 = log(st_1.x_chem[s, k] + xflr)
+                lxg = log(st_g.x_chem[s, k] + xflr)
+                lxn = log(st_n.x_chem[s, k] + xflr)
+                e_x = wc * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
+                emax = max(emax, e_x)
+            end
+        end
+        if cfg.microphysics.include_nucnet && has_nuc
+            for i in 1:ny
+                ly1 = log(st_1.Y_nuc[i, k] + 1.0e-2)
+                lyg = log(st_g.Y_nuc[i, k] + 1.0e-2)
+                lyn = log(st_n.Y_nuc[i, k] + 1.0e-2)
+                e_y = fac * abs((ly1 - lyg) * inv_1g - (lyg - lyn) * inv_g) / rtol
+                emax = max(emax, e_y)
+            end
+        end
+    end
+    @inbounds for j in 2:nz
+        cs_j = max(cs_z[j - 1], cs_z[j])
+        usc = max(abs(st_1.u[j]), abs(st_g.u[j]), abs(st_n.u[j]), cs_j, 1e-10)
+        wc_f = max(w_core[j - 1], w_core[j])
+        e_u = wc_f * fac * abs((st_1.u[j] - st_g.u[j]) * inv_1g -
+                               (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
+        emax = max(emax, e_u)
+        if cfg.convection.enabled
+            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), 1.0e-2 * cs_j, cfg.convection.w_floor * cs_j, 1e-10)
+            e_w = wc_f * fac * abs((st_1.w[j] - st_g.w[j]) * inv_1g -
+                                   (st_g.w[j] - st_n.w[j]) * inv_g) / (rtol * wsc)
+            emax = max(emax, e_w)
+        end
+    end
+    return emax
+end

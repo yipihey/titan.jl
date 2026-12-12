@@ -69,6 +69,9 @@ const DEFAULT_MG6_EDGES_EV = (
 )
 
 const TITAN_MAX_SLOTS = 128
+# Parallel calls can overlap. Lease the preferred slot or use the existing
+# task-local buffers (slot 0) when another worker already owns it.
+const _leased = [Threads.Atomic{Bool}(false) for _ in 1:TITAN_MAX_SLOTS]
 
 """Return the current worker's persistent 1-based cache slot (`1..TITAN_MAX_SLOTS`), or `0` if unassigned in external multi-threaded tasks."""
 @inline function titan_slot()::Int
@@ -98,8 +101,9 @@ and transparent exception unwrapping so typed solver errors like `EOSConvergence
     try
         @sync for w in 1:nw
             Threads.@spawn begin
-                task_local_storage(:titan_slot, $w)
+                acquired = !Threads.atomic_cas!(_leased[$w], false, true)
                 try
+                    task_local_storage(:titan_slot, acquired ? $w : 0)
                     while true
                         i = Threads.atomic_add!(next_i, 1)
                         i > n && break
@@ -108,6 +112,8 @@ and transparent exception unwrapping so typed solver errors like `EOSConvergence
                 catch
                     Threads.atomic_xchg!(next_i, n + 1)
                     rethrow()
+                finally
+                    acquired && (_leased[$w][] = false)
                 end
             end
         end
