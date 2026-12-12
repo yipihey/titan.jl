@@ -64,3 +64,6 @@ python3 scripts/compare_cloud_states.py \
 ```
 
 The [weighting experiment](weights/README.md) measures the cost and sensitivity of resolving weaker radiation groups.
+
+The [flux scale check](scale/README.md) compares the measured Newton
+correction to the actual flux change on the same five proposals.
