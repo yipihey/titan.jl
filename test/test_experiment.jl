@@ -13,6 +13,13 @@ using .Experiment
         end
         cont = start("continuous",2)
         split_dir = start("split",1)
+        meta = TOML.parsefile(joinpath(split_dir,"latest.toml"))
+        @test meta["runtime"] == Experiment.runtime_signature()
+        @test meta["runtime"]["opt_level"] == Base.JLOptions().opt_level
+        @test isnothing(Experiment.check_runtime(meta))
+        meta["runtime"]["opt_level"] = (meta["runtime"]["opt_level"] + 1) % 4
+        @test_throws ErrorException Experiment.check_runtime(meta)
+        @test_throws ErrorException Experiment.check_runtime(Dict())
         # Fixed Eulerian faces must survive both stages and a fresh workspace.
         grid = Titan.ABN02.production(:eulerian;nz=12).st.r
         @test isequal(Experiment.restore(split_dir).st.r,grid)

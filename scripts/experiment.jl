@@ -4,6 +4,7 @@ using Titan
 using Titan.Residuals, Titan.NewtonKrylov, Titan.Trbdf2, Titan.EnergyLedger
 using Titan.ExplorerFrame, Titan.Gravity, Titan.StellarDiagnostics
 using Printf, TOML, SHA
+using LinearAlgebra: BLAS
 
 digest(file) = open(io -> bytes2hex(sha256(io)), file)
 function atomic(path, data)
@@ -36,6 +37,26 @@ function read_boundary(path)
     BoundarySpec(;kw...)
 end
 
+# Capture the actual numerical worker. Julia launchers and wrappers can
+# supply different optimization levels under the same version and PATH.
+function runtime_signature()
+    opts = Base.JLOptions()
+    Dict{String,Any}("julia"=>string(VERSION), "machine"=>Sys.MACHINE, "cpu"=>Sys.CPU_NAME,
+        "threads"=>Threads.nthreads(), "blas_threads"=>BLAS.get_num_threads(),
+        "blas"=>string(BLAS.get_config()), "opt_level"=>Int(opts.opt_level),
+        "opt_level_min"=>Int(opts.opt_level_min), "fast_math"=>Int(opts.fast_math),
+        "can_inline"=>Int(opts.can_inline))
+end
+
+function check_runtime(record)
+    previous = get(record,"runtime",nothing)
+    isnothing(previous) && error("Checkpoint lacks a recorded runtime. Use branch for a new experiment.")
+    for (name,value) in runtime_signature()
+        get(previous,name,nothing) == value ||
+            error("Runtime differs for $name. Restore the original settings or use branch.")
+    end
+end
+
 function checkpoint(dir, st, cfg)
     name = @sprintf("ck_%09d.h5", st.step)
     file = joinpath(dir,"ck",name)
@@ -45,14 +66,15 @@ function checkpoint(dir, st, cfg)
     else
         save_checkpoint(file,st,cfg)
     end
-    record = Dict("step"=>st.step, "file"=>name, "sha256"=>digest(file),
+    record = Dict("step"=>st.step, "file"=>name, "sha256"=>digest(file), "runtime"=>runtime_signature(),
         "boundary"=>digest(joinpath(dir,"boundary.toml")), "config"=>digest(joinpath(dir,"config.toml")))
     toml(joinpath(dir,"latest.toml"),record)
     name
 end
 
-function restore(dir)
+function restore(dir;exact_runtime=false)
     record = TOML.parsefile(joinpath(dir,"latest.toml"))
+    exact_runtime && check_runtime(record)
     file = joinpath(dir,"ck",record["file"])
     digest(file) == record["sha256"] || error("Checkpoint checksum mismatch")
     for k in ("boundary","config")
@@ -263,7 +285,7 @@ function main(args)
     tables = isempty(path) ? nothing : H2Inputs.load(path)
     tol = parse(Float64,rtol)
     prob = if action == "resume"
-        restore(dir)
+        restore(dir;exact_runtime=true)
     elseif action == "replay"
         reference(source,tol)
     elseif action == "branch"

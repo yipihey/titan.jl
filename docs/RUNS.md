@@ -179,6 +179,15 @@ resuming. Avoid sharing writable runs across hosts.
   configuration, boundary and checkpoint hashes. It restores the complete
   controller, rebuilds the workspace and trims logs newer than the last
   durable step. It never seeds nuclei, resets velocities or boosts dt.
+  Each checkpoint records the numerical worker's runtime in latest.toml.
+  An exact resume checks Julia version, platform, reported CPU, Julia
+  and BLAS thread counts, BLAS configuration, optimization level,
+  minimum optimization level, inlining and fast math. A wrapper can
+  change these settings while leaving the Julia version unchanged.
+  For a different runtime or an older run without this record, use
+  branch. Analysis and checkpoint export can read old runs directly.
+  These settings do not by themselves guarantee identical arithmetic
+  across machines.
 - **Branch** copies the last state into a new lineage. The child can change
   --rtol or use changed source code. The child pins the selected checkpoint, configuration and boundary in parent/.
   Its manifest records the parent hash, provenance digest and command.
@@ -197,7 +206,7 @@ resuming. Avoid sharing writable runs across hosts.
 |---|---|
 | provenance.json, source/, Manifest.toml, changes.patch | Git revision, input hashes, local sources, Julia dependencies and tracked changes |
 | config.toml, boundary.toml | Resolved solver and physical parameters, complete external halo |
-| latest.toml, ck/ | Authoritative checkpoint pointer and HDF5 files |
+| latest.toml, ck/ | Authoritative checkpoint pointer, worker runtime and HDF5 files |
 | status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
