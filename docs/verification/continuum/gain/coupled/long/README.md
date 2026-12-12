@@ -163,3 +163,5 @@ also covers a different radial interval at each resolution. Compare
 the force profiles at shared faces alongside the integrated moments.
 Verify times, grids, reservoir conditions and controls before comparing
 endpoints. Budgets do not guarantee arrival at the requested time.
+
+The [endpoint radiation check](../../../freefall/contraction/trace/flux/mask/scale/closure/README.md) tests the algebraic flux equation over the first 130 steps.

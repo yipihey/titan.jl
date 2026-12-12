@@ -67,3 +67,6 @@ python3 scripts/radiation_faces.py "$OUT"/trial-{200,148,166,195,115}.h5
 
 The [isolated correction test](step/README.md) restores the reference
 residual weights and checks whether the accepted states change.
+
+The [thin flux audit](closure/README.md) evaluates the unsummed radiation
+flux equations directly from these saved states.
