@@ -146,3 +146,6 @@ julia --startup-file=no --project="$SOLVER" scripts/cloud_parcels.jl \
 ```
 
 The [next 91 steps](slowdown/README.md) show the cost of the sustained timestep reduction.
+
+The [mixing replay](mixing/README.md) separates the H₂ transport rate
+from local chemistry and measures the effect of velocity smoothing.
