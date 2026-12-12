@@ -46,3 +46,5 @@ python3 scripts/cloud_centre.py "$RUN" 286 342 > centre.csv
 python3 scripts/force_window.py "$RUN" 286 342 > forces.csv
 (cd "$RUN" && shasum -a 256 -c "$REPORT/checkpoints.sha256")
 ```
+
+The [offline replay](replay.md) verifies new face diagnostics against the original saved states.

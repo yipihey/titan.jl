@@ -96,6 +96,9 @@ separately from total energy. No cloud trajectory in these checks
 establishes protostar formation.
 
 Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
+For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
+--alpha-t sets the nonnegative coefficient for turbulent energy diffusion
+on a fresh run. The v2 default is 1. A restart retains the stored value.
 Changing --mesh changes grid motion while preserving the initial profile
 and boundary. Choose compatible physics and inspect the resulting boundaries.
 A resolution change starts new initial conditions. No interpolation from
@@ -134,6 +137,17 @@ A numerical stop carries no implication for stellar death.
   report the signed offset, take the first frame on ties and do no
   interpolation. A large offset or repeated central density can put the
   selected frame in a different physical phase.
+- Hover or tap a profile to read linked values without moving the plots.
+  The radiation face profiles compare |F|/c on the outer face of a shell
+  with the larger of the two adjacent cell energies, separately by group.
+  Unity marks a useful check for weak groups. A ratio above one can also
+  reflect the staggered grid. Inspect the absolute flux and the energy
+  density together. Logarithmic profiles omit zero flux. The ratio is
+  unavailable on the outer boundary.
+- Positive cv_heat denotes gas heating by the difference of convective
+  powers across a shell, divided by shell mass. It is computed before
+  conversion to solar luminosities and Float32 storage. The H₂ curve
+  uses minus the net line loss per volume divided by density.
 - Click a profile or enter a zone to read the stored field and its definition.
   The momentum panel shows the outward signed RHS per dual cell mass on the
   **outer face** of each zone. The outer boundary has a separate equation and
@@ -158,6 +172,21 @@ For offline recomputation from durable checkpoints, use a **new** directory.
 julia --project=. scripts/export_checkpoints.jl runs/cloud runs/recomputed
 bin/titan explore runs/cloud runs/recomputed
 ```
+
+For a legacy coupled H₂ cloud saved at every step without reaction
+channels, keep the original line transfer and add local chemistry,
+convective heating and radiation face checks from checkpoints. The
+following assumes the 342-step control and a new directory. The
+independent check requires h5dump and a spherical regular centre.
+
+```sh
+julia --project=. scripts/replay_h2_sources.jl "$RUN" "$REPLAY" 342
+python3 test/check_cloud_replay.py "$RUN" "$REPLAY"
+bin/titan explore "$RUN" "$REPLAY"
+```
+
+See the [control replay](verification/continuum/freefall/heating/slowdown/budget/replay.md)
+for exact checks and for including the original solver timings.
 
 The exporter checks the latest checkpoint and recorded configuration and
 boundary. It skips unpublished steps and reports individual loading failures.
