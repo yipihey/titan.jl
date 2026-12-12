@@ -9,6 +9,7 @@ using PrecompileTools
 
 include("Constants.jl")
 include("Config.jl")
+include("Composition.jl")
 include("State.jl")
 include("IO.jl")
 include("solver/BlockSolver.jl")
@@ -38,6 +39,8 @@ include("hydro/EnergyLedger.jl")
 include("solver/NewtonKrylov.jl")
 include("solver/Trbdf2.jl")
 include("solver/Driver.jl")
+include("experiments/ABN02.jl")
+include("diagnostics/StellarDiagnostics.jl")
 include("diagnostics/ExplorerFrame.jl")
 
 using .Constants

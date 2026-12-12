@@ -289,7 +289,7 @@ PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
 const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"]];
 // track quantities: scalar -> [label, log axis]
-const SLAB = { M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
+const SLAB = { R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log central density n_c (cm⁻³)", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
   L_cond_ph: ["Conduction luminosity at the photosphere (L☉)", true], t_yr: ["Time (yr)", false], step: ["Step", false] };
@@ -619,7 +619,7 @@ function chips() {
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log n_c", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
-  if (finite(s.M_star)) add("M*", s.M_star.toFixed(3) + " M☉"); if (finite(s.R_star)) add("R*", fmt(s.R_star) + " R☉");
+  if (finite(s.M_star)) add("M core", s.M_star.toFixed(3) + " M☉"); if (finite(s.R_star)) add("R core", fmt(s.R_star) + " R☉");
   if (finite(s.r_ph)) { add("r_ph", fmt(s.r_ph) + " R☉"); add("T_eff", fmt(s.T_eff_lum) + " K"); add("L_ph", fmt(s.L_ph) + " L☉") }
   if (finite(s.L_nuc) && s.L_nuc > 0) add("L_nuc", fmt(s.L_nuc) + " L☉");
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");

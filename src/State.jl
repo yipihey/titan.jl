@@ -9,6 +9,8 @@ Design invariant:
 """
 module State
 
+import ..Composition
+
 using ..Config: TitanConfig
 
 mutable struct StepControllerState
@@ -81,7 +83,7 @@ mutable struct SimState
     ctrl::StepControllerState
 end
 
-const NNUC_COUPLED = 19 # matches NucNet.NS
+const NNUC_COUPLED = Composition.NS
 
 function n_coupled_species(cfg::TitanConfig)
     if cfg.microphysics.kinetics == :primordial_coupled
@@ -98,26 +100,8 @@ function SimState(nz::Int, cfg::TitanConfig;
     ns = n_coupled_species(cfg)
     Y_nuc = zeros(Float64, nnuc, nz)
     if nnuc == NNUC_COUPLED
-        # Strictly positive primordial default (I_P = 1, I_HE4 = 4) for positive-by-construction Y_nuc
-        X = cfg.microphysics.x_primordial
-        Y = cfg.microphysics.y_primordial
-        # (A 1e-30 trace in the metal slots activates all 14 metals in `FreeEnergyEOS._comp_from_nuc`; the
-        #  EOS adds metals to the metal-free H/He solution, so a trace metal leaves P, e unchanged to ~1e-11.)
-        fill!(Y_nuc, 1e-30)
-        if cfg.microphysics.include_deuterium
-            Yp_bbn = X / (1.0 + 2.0 * 2.527e-5)
-            Yd_bbn = 2.527e-5 * Yp_bbn
-            @inbounds for k in 1:nz
-                Y_nuc[1, k] = max(Yp_bbn, 1e-30)
-                Y_nuc[2, k] = max(Yd_bbn, 1e-30)
-                Y_nuc[4, k] = max(Y / 4.0, 1e-30)
-            end
-        else
-            @inbounds for k in 1:nz
-                Y_nuc[1, k] = max(X, 1e-30)
-                Y_nuc[4, k] = max(Y / 4.0, 1e-30)
-            end
-        end
+        mp = cfg.microphysics
+        Composition.primordial!(Y_nuc, mp.x_primordial, mp.y_primordial, mp.include_deuterium)
     end
     return SimState(
         nz, ng, ns, nnuc, nh2lev,
@@ -243,3 +227,5 @@ export NNUC_COUPLED, StepControllerState, SimState, SimWorkspace,
        n_coupled_species, n_coupled_nuc, n_unknowns_per_zone
 
 end # module State
+
+import ..Composition

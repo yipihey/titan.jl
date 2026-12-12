@@ -27,30 +27,8 @@ export core_MR, explorer_frame, ExplorerFrameData, ExplorerRecorder, recorder_op
 
 const GROUP_NAMES = ("IR", "opt", "LW", "HI", "HeI", "HeII")
 
-# ---------------------------------------------------------------------------------------------------------------
-# Hydrostatic-core definition (moved here from scripts/run_production.jl, unchanged)
-# ---------------------------------------------------------------------------------------------------------------
-"""
-Hydrostatic-core definition (no existing one in code/tests): contiguous run of nodes from the centre with
-|u| < 0.1 c_s (zone EOS sound speed); M* = m, R* = r of the last such node.  Returns `(M [M☉], R [cm], j)`.
-"""
-function core_MR(st, cfg)
-    nz = st.nz
-    jstar = 1
-    for j in 2:nz
-        k = j - 1   # zone inside node j
-        p, _, cs = eval_eos(st.rho[k], st.T[k], cfg;
-                            x_chem = view(st.x_chem, :, k),
-                            Y_nuc = st.nnuc > 0 ? view(st.Y_nuc, :, k) : nothing)
-        abs(st.u[j]) < 0.1 * cs || break
-        jstar = j
-    end
-    return (M = st.m[jstar] / M_SUN, R = st.r[jstar], j = jstar)
-end
+using ..StellarDiagnostics: core_MR, surfaces
 
-# ---------------------------------------------------------------------------------------------------------------
-# One frame
-# ---------------------------------------------------------------------------------------------------------------
 """One frame: ordered `(key, description, values[n])` fields and the scalars (`scal_names`, `scalars`), all Float64."""
 struct ExplorerFrameData
     fields::Vector{Tuple{String,String,Vector{Float64}}}
@@ -210,14 +188,18 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqL
     # ---- scalars ----
     sn = String[]; sv = Float64[]
     adds!(k, v) = (push!(sn, k); push!(sv, Float64(v)); nothing)
-    cm = core_MR(st, cfg)
+    surface = surfaces(st, cfg)
     kph = _photo(τR)
     Lph = kph == 0 ? NaN : Lrad[kph]
     Teff = (kph == 0 || !(Lph > 0)) ? NaN : (Lph * L_SUN / (A[kph] * SIGMA_SB))^0.25
     j4 = findfirst(>=(1e4 * R_SUN), r)
     adds!("step", st.step); adds!("t_yr", st.time / YR_S); adds!("dt_s", st.dt)
     adds!("logn_c", _l10(ρ[1] / M_H)); adds!("T_c", T[1])
-    adds!("M_star", cm.M); adds!("R_star", cm.R / R_SUN)
+    # Stable aliases for legacy Explorer clients.
+    adds!("M_star", surface.M_hydrostatic); adds!("R_star", surface.R_hydrostatic)
+    for key in keys(surface)
+        adds!(string(key), surface[key])
+    end
     adds!("r_ph", kph == 0 ? NaN : r[kph] / R_SUN); adds!("T_eff_lum", Teff); adds!("L_ph", Lph)
     adds!("Mdot_1e4", j4 === nothing ? NaN : md[j4]); adds!("u_min", minimum(st.u) / 1e5)
     dm = has(:dm) ? sink[:dm] : nanv

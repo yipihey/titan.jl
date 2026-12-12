@@ -23,17 +23,7 @@ using LinearAlgebra
 using ..Constants: N_AVOG, MEV_ERG, K_BOLTZ, H_BAR, E_CHARGE, M_AMU
 using ..FermiDirac: pval
 
-const SPECIES = (
-    :p, :d, :he3, :he4,
-    :c12, :n14, :o16, :ne20, :mg24, :si28,
-    :s32, :ar36, :ca40, :ti44, :cr48, :fe52, :ni56,
-    :fe54, :n,
-)
-const NS = length(SPECIES)
-const IDX = Dict{Symbol,Int}(s => i for (i, s) in enumerate(SPECIES))
-
-const ZZ = Float64[1, 1, 2, 2,  6,  7,  8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 26, 0]
-const AA = Float64[1, 2, 3, 4, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 54, 1]
+using ..Composition: SPECIES, NS, IDX, ZZ, AA
 
 # Atomic mass excesses [MeV], AME2020 (Wang et al. 2021, Chin. Phys. C 45, 030003)
 const MASS_EXCESS_MEV = Float64[

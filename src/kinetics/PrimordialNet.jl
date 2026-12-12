@@ -48,7 +48,7 @@ using ..H2Levels: h2_kdiss_analytic
 using ..ModelAtom: CRTripletThermo, solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
 
 # Primordial cosmic abundances (Cooke et al. 2018; BBN)
-const D_OVER_H    = 2.527e-5
+using ..Composition: D_OVER_H
 const LI_OVER_H   = 4.6e-10
 const CHI_LI_ERG  = 5.39171476 * EV_ERG
 const _KEV_AAZN   = 11605.0
