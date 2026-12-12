@@ -52,3 +52,36 @@ state comparisons use the checkpoints. The [energy reduction](intervals.csv)
 and [individual steps](increments.csv) use high precision for the sums
 of stored energies. The tighter integration took 670.17 s in steps
 2–59 compared with 461.23 s in steps 2–42 for the reference.
+
+## Third tolerance
+
+The [three matched runs](fine/intervals.csv) now include a fresh z = 19
+integration at 0.00125. It took 98 accepted steps to reach the exact
+same time, with 1,082.24 s of measured step time after the first step.
+Comparing it to the 0.005 run gives a smaller difference than the
+previous refinement but still a 5.04% change in central density.
+
+| Quantity | 0.00125 result | Change from 0.005 |
+|---|---:|---:|
+| Central temperature (K) | 159.210 | +2.87% |
+| Central density (g cm⁻³) | 3.50497e−21 | +5.04% |
+| Escaped H₂ energy (erg) | 3.8509098e45 | −0.000144% |
+| Final H₂ luminosity (erg/s) | 5.5311778e32 | +0.0000163% |
+
+The [two tighter profiles](fine/from-quarter.csv) differ by at most
+4.829 K and 0.02191 km/s. Against the [original reference](fine/differences.csv)
+the changes reach 16.39 K and 0.08828 km/s. The small discrepancy in
+integrated line emission does not establish local accuracy. A change
+in controller tolerance does not prescribe a uniform step ratio, so
+the sequence does not support a formal order estimate.
+
+The fine run includes [hashes](fine/z19-time-sixteenth.sha256),
+[controller history](fine/solver.csv), [diagnostics](fine/diagnostics.csv),
+[H₂ power](fine/h2_stages.csv), [energy history](fine/conservation.csv)
+and [independent energy differences](fine/increments.csv).
+
+```sh
+PATH="$worker_dir:$PATH" bin/titan run z19 --nz 100 --rtol 0.00125 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 256 --until 7144017782260.681 --out "$D/z19-time-sixteenth"
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/compare_clouds.jl --refine-time "$D/sixteenth-check" "$D/z19-freefall-100" "$D/z19-time-quarter" "$D/z19-time-sixteenth"
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/compare_clouds.jl --refine-time "$D/quarter-v-sixteenth" "$D/z19-time-quarter" "$D/z19-time-sixteenth"
+```
