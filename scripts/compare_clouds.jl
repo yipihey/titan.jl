@@ -1,5 +1,5 @@
 # Matched physical-time audit of alternative solvers on the same gas cloud.
-# julia --project=. scripts/compare_clouds.jl [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time] NEW_DIR REFERENCE EXPERIMENT [...]
+# julia --project=. scripts/compare_clouds.jl [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time | --vary-diffusion] NEW_DIR REFERENCE EXPERIMENT [...]
 include("h2_interval.jl")
 using Titan.Constants: A_RAD
 
@@ -45,25 +45,30 @@ function check_reservoir(reference,trial)
     nothing
 end
 
-function same_controls(a,b,refine_time)
-    refine_time || return a == b
-    # Compare complete configurations after removing only the declared
-    # controller setting. Leave all loaded states and controls untouched.
+function same_controls(a,b,variation)
+    variation === nothing && return a == b
+    # Compare all controls except the single setting selected for the trial.
     x,y = Titan.Config.config_to_dict(a),Titan.Config.config_to_dict(b)
-    r,s = pop!(x["solver"],"dterr_rtol"),pop!(y["solver"],"dterr_rtol")
-    0 < s < r && x == y
+    if variation === :time
+        r,s = pop!(x["solver"],"dterr_rtol"),pop!(y["solver"],"dterr_rtol")
+        return 0 < s < r && x == y
+    elseif variation === :diffusion
+        r,s = pop!(x["convection"],"alpha_t"),pop!(y["convection"],"alpha_t")
+        return 0 <= r < Inf && 0 <= s < Inf && s != r && x == y
+    end
+    error("Unknown control variation")
 end
 
-function matched_clouds(out,dirs;vary=Symbol[],refine_time=false,vary_reservoir=false)
+function matched_clouds(out,dirs;vary=Symbol[],variation=nothing,vary_reservoir=false)
     length(dirs) >= 2 || error("Supply a reference and at least one comparison")
-    refine_time && (!isempty(vary) || vary_reservoir) && error("Change only one control at a time")
+    variation !== nothing && (!isempty(vary) || vary_reservoir) && error("Change only one control at a time")
     runs = profiles.(dirs)
     ref = first(runs)
     reference_bc = read(joinpath(first(dirs),"boundary.toml"))
     bc = Experiment.read_boundary(joinpath(first(dirs),"boundary.toml"))
     initial = map(eachindex(runs)) do i
         dir,run = dirs[i],runs[i]
-        same_controls(ref.cfg,run.cfg,refine_time && i != 1) ||
+        same_controls(ref.cfg,run.cfg,i == 1 ? nothing : variation) ||
             error("Different physical or numerical controls at $dir")
         path = joinpath(dir,"boundary.toml")
         if vary_reservoir
@@ -109,18 +114,35 @@ function matched_clouds(out,dirs;vary=Symbol[],refine_time=false,vary_reservoir=
                max_abs_dH2=delta(b.x_chem[Titan.PrimordialNet.I_H2,:],a.x_chem[Titan.PrimordialNet.I_H2,:]),
                max_abs_dpops=delta(b.h2_pops,a.h2_pops),
                d.rho_volume,d.T_mass,d.loss_volume)
-        if refine_time
+        if variation === :time
             row = (;row...,dterr_rtol=run.cfg.solver.dterr_rtol)
+        elseif variation === :diffusion
+            row = (;row...,alpha_t=run.cfg.convection.alpha_t,max_abs_dw_cm_s=delta(b.w,a.w))
         end
         Experiment.append_row(joinpath(out,"differences.csv"),row)
         println(row)
     end
 end
+function cloud_cli(args)
+    vary_reservoir = false
+    variation = nothing
+    vary = Symbol[]
+    while !isempty(args) && startswith(first(args),"--")
+        flag = popfirst!(args)
+        if flag == "--vary-reservoir" && !vary_reservoir
+            vary_reservoir = true
+        elseif startswith(flag,"--vary-initial=") && isempty(vary)
+            vary = Symbol.(split(last(split(flag,'=';limit=2)),','))
+        elseif flag in ("--refine-time","--vary-diffusion") && isnothing(variation)
+            variation = flag == "--refine-time" ? :time : :diffusion
+        else
+            error("Unknown or conflicting option $flag")
+        end
+    end
+    length(args) >= 3 || error("Supply NEW_DIR REFERENCE EXPERIMENT [...]")
+    matched_clouds(first(args),args[2:end];vary,variation,vary_reservoir)
+end
+
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    vary_reservoir = first(ARGS) == "--vary-reservoir"
-    vary_reservoir && popfirst!(ARGS)
-    refine_time = first(ARGS) == "--refine-time"
-    refine_time && popfirst!(ARGS)
-    varied = startswith(first(ARGS),"--vary-initial=") ? Symbol.(split(split(popfirst!(ARGS),'=';limit=2)[2],',')) : Symbol[]
-    matched_clouds(first(ARGS),ARGS[2:end];vary=varied,refine_time,vary_reservoir)
+    cloud_cli(copy(ARGS))
 end

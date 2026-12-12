@@ -30,6 +30,25 @@ include("../scripts/initial_bath.jl")
     @test a.rho == [1.,2.] && c.rho == nextfloat.([1.,2.])
 end
 
+@testset "Single control variation" begin
+    ref = Titan.ABN02.production(:z19;nz=12).cfg
+    d = Titan.Config.config_to_dict(ref)
+    d["convection"]["alpha_t"] = ref.convection.alpha_t/2
+    trial = Titan.Config.config_from_dict(d)
+    @test same_controls(ref,trial,:diffusion)
+    @test !same_controls(ref,ref,:diffusion)
+    @test !same_controls(ref,trial,nothing)
+    @test !same_controls(ref,trial,:time)
+    d["solver"]["dterr_rtol"] /= 2
+    both = Titan.Config.config_from_dict(d)
+    @test same_controls(trial,both,:time)
+    @test !same_controls(ref,both,:time)
+    @test !same_controls(ref,both,:diffusion)
+    @test_throws ErrorException cloud_cli(["--vary-diffusion","--refine-time","out","a","b"])
+    @test_throws ErrorException cloud_cli(["--vary-diffusion","--vary-initial=rho","out","a","b"])
+    @test_throws ErrorException matched_clouds("",["",""];variation=:diffusion,vary_reservoir=true)
+end
+
 @testset "Explicit reservoir variation" begin
     boundary(;rho=1.,T=10.,u=-1.,rad=54.5) = BoundarySpec(outer_kind=:inflow,u_outer=u,
         rho_outer=rho,T_outer=T,T_rad_outer=rad)
