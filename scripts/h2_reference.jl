@@ -75,13 +75,13 @@ function precision_check(lv,Q,β,J,nH2)
 end
 
 function native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;
-                         rays_per_shell=1,samples_per_width=2,tol=1e-8)
+                         tables=nothing,rays_per_shell=1,samples_per_width=2,tol=1e-8)
     ws = Titan.H2Lines.H2ALIWorkspace(length(T),model)
     fields = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
-    # Frozen collider mixture from the v1 population solution. Vary only
-    # the radiation solve. No continuum or stellar source in either problem.
+    # C holds frozen v1 rates, or tables supplies an independent collider
+    # calculation. Both use the same CMB with zero continuum and no star.
     timed = @timed Titan.H2Lines.solve_h2_ali!(ws,r,T,fields...,zeros(length(T));
-        u,T_cmb=cfg.radiation.t_cmb,model,C_deexc_zones=C,tol,rays_per_shell,samples_per_width)
+        u,T_cmb=cfg.radiation.t_cmb,model,tables,C_deexc_zones=C,tol,rays_per_shell,samples_per_width)
     stats = timed.value
     stats.converged || error("v2 ALI failed at $label, change $(stats.max_dp)")
     emitted = ws.Λ_net .* dv
@@ -103,6 +103,28 @@ function native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;
     Experiment.append_row(joinpath(out,"cost.csv"),(;fixture=label,seconds=timed.time,
         allocated_bytes=timed.bytes,peak_rss_bytes=Sys.maxrss()))
     println(trial)
+    ws
+end
+
+# Re-solve every shell with the archived population solver, holding only
+# the final radiation coefficients fixed. This checks the spin iteration
+# independently of the photon balance in the transport sweep.
+function spin_check(tables,lv,T,cfg,gas,dv,r,u,out,label)
+    ws = native_transfer(tables.model,T,cfg,gas,nothing,dv,r,u,out,label;tables,tol=1e-12)
+    err = map(eachindex(T)) do k
+        sp = gas[k]
+        β,Jbar = view(ws.β_eff,:,k),view(ws.J_eff,:,k)
+        p = H2Levels.populations(lv,T[k],sp.nH,sp.nH2,sp.nHe,sp.nHp;β,Jbar)
+        pop = view(ws.pops,:,k)
+        l1 = sum(abs,pop-p)
+        row = (;zone=k,T_K=T[k],ortho=sum(pop[lv.ortho]),v1_ortho=sum(p[lv.ortho]),l1)
+        Experiment.append_row(joinpath(out,label*"-spin.csv"),row)
+        l1
+    end
+    outside = map(t->count(x -> !(first(t.logT) <= log(x) <= last(t.logT)),T),tables.collisions)
+    row = (;fixture=label,max_l1=maximum(err),T_min_K=minimum(T),T_max_K=maximum(T),outside...)
+    Experiment.append_row(joinpath(out,"spin.csv"),row)
+    println(row)
 end
 
 # Subdivide each shell for the transfer integral only. Preserve piecewise
@@ -116,7 +138,7 @@ function split_faces(x,n)
     push!(sub,last(x))
 end
 
-function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, native=false, quadrature=(;))
+function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, native=false, quadrature=(;), tables=nothing)
     st,cfg,bc = Experiment.reference(label,-1.0)
     cfg.microphysics.include_deuterium && st.nspecies == 6 || error("Expected ABN02 chemistry")
     subdivisions >= 1 || error("Invalid subdivision count")
@@ -191,6 +213,9 @@ function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, 
     if native
         native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;quadrature...)
     end
+    if tables !== nothing
+        spin_check(tables,lv,T,cfg,gas,dv,r,u,joinpath(out,"iterated"),label)
+    end
     println(summary)
     flush(stdout)
 end
@@ -204,7 +229,9 @@ function main(args)
     isempty(labels) && error("Select a fixture")
     allunique(labels) && all(in(("cloud","dense","bounce")),labels) || error("Expected unique collapse fixtures")
     lines,lv = load_reference(root)
+    tables = native ? H2Inputs.load(root) : nothing
     mkdir(out)
+    native && mkdir(joinpath(out,"iterated"))
     cp(TABLES,joinpath(out,"tables.toml"))
     Experiment.toml(joinpath(out,"run.toml"),Dict("args"=>args,"julia"=>string(VERSION),
         "threads"=>Threads.nthreads(),"manifest"=>Experiment.digest(joinpath(@__DIR__,"..","Manifest.toml")),
@@ -212,7 +239,7 @@ function main(args)
             ("archive/julia/H2Lines.jl","archive/julia/H2Levels.jl","src/kinetics/H2Lines.jl",
              "src/kinetics/H2Formal.jl","scripts/h2_inputs.jl","src/kinetics/H2Rates.jl","src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
     for label in labels
-        evaluate(label,lines,lv,out;native)
+        evaluate(label,lines,lv,out;native,tables)
     end
     if study
         for (name,kw) in (("all_lines",(;thin_tol=0.0)), ("tight",(;ntol=1e-9)),

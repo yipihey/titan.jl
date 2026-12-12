@@ -7,7 +7,7 @@ module H2Lines
 
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H
 using ..MeshMotion: zone_volume
-using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, h2_populations!, _collision_energy
+using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, h2_populations!, _collision_energy, H2Tables, downward!
 
 export H2ALIWorkspace, solve_h2_ali!
 
@@ -129,10 +129,23 @@ end
 
 include("H2Formal.jl")
 
+# Normalize using the two nonnegative sums. This avoids a spurious ortho
+# fraction above one if the population sum rounds slightly high.
+function _ortho(p,model)
+    o = sum(i -> p[i],model.ortho_idx)
+    a = sum(i -> p[i],model.para_idx)
+    o/(o+a)
+end
+
 """
     solve_h2_ali!(ws, r, T, nH, nH2, nHe, nHp, ne, chi_c; u=nothing, ...)
 
-Solve statistical equilibrium with prescribed collisions and a thermal
+Use either prescribed downward matrices (C_deexc_zones) or H2Tables
+(tables). The latter updates the H₂ collider spin mixture together with
+the radiation field, using v1's 3:1 ratio only when both reactive collider
+densities vanish. No electron table is present in that data set.
+
+Solve statistical equilibrium with a thermal
 continuum of extinction chi_c [cm^-1]. Uses observer velocity bins separated
 by at most the minimum thermal width divided by `samples_per_width` and
 `rays_per_shell` equal-area annuli per shell. The outer CMB is isotropic.
@@ -148,7 +161,8 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                        nHe::AbstractVector{Float64}, nHp::AbstractVector{Float64},
                        ne::AbstractVector{Float64}, chi_c::AbstractVector{Float64};
                        u::Union{Nothing,AbstractVector{Float64}} = nothing,
-                       T_cmb::Float64 = 54.5, model::H2Model = DEFAULT_H2_MODEL,
+                       T_cmb::Float64 = 54.5, tables::Union{Nothing,H2Tables} = nothing,
+                       model::H2Model = isnothing(tables) ? DEFAULT_H2_MODEL : tables.model,
                        C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}} = nothing,
                        max_iter::Int = 15, tol::Float64 = 1e-4, warm_start::Bool = false,
                        rays_per_shell::Int = 1, samples_per_width::Int = 2)
@@ -165,6 +179,10 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     length(r) == nz+1 && (u === nothing || length(u) == nz+1) &&
         all(v -> length(v) == nz, (T,nH,nH2,nHe,nHp,ne,chi_c)) ||
         throw(DimensionMismatch("ALI requires nz shells and nz+1 interfaces"))
+    if tables !== nothing
+        C_deexc_zones === nothing || throw(ArgumentError("Specify collision tables or fixed matrices"))
+        model === tables.model || throw(ArgumentError("Use the level set belonging to the collision tables"))
+    end
     if C_deexc_zones !== nothing
         length(C_deexc_zones) == nz && all(c -> size(c) == (nlev,nlev), C_deexc_zones) ||
             throw(DimensionMismatch("Expected one square collision matrix per zone"))
@@ -205,6 +223,15 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         end
     end
 
+    # One matrix reused across all shells, including the final energy sum.
+    Q = isnothing(tables) ? nothing : zeros(nlev,nlev)
+    function collisions(k)
+        if tables === nothing
+            return isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        end
+        xo = _ortho(view(ws.pops,:,k),model)
+        downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+    end
     p_new = zeros(nlev)
     nit = 0
     max_dp = Inf
@@ -214,9 +241,13 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,false)
         max_dp = 0.0
         for k in 1:nz
-            C = isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+            C = collisions(k)
+            opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
             h2_populations!(p_new,ws.h2ws,T[k],nH[k],nH2[k],nHe[k],nHp[k],ne[k];
-                model,C_deexc=C,Jbar=view(ws.J_eff,:,k),β_esc=view(ws.β_eff,:,k))
+                model,opr,C_deexc=C,Jbar=view(ws.J_eff,:,k),β_esc=view(ws.β_eff,:,k))
+            if tables !== nothing
+                max_dp = max(max_dp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
+            end
             for i in eachindex(p_new)
                 max_dp = max(max_dp,abs(p_new[i]-ws.pops[i,k]))
                 ws.pops[i,k] = p_new[i]
@@ -234,7 +265,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
             energy += tr.ΔE*(p[tr.u]*tr.Aul*ws.β_eff[i,k] - den*ws.J_eff[i,k])
         end
         ws.Λ_net[k] = nH2[k]*energy
-        C = isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        C = collisions(k)
         ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
     end
     all(x -> all(isfinite,x),(ws.Λ_net,ws.Λ_cont,ws.luminosity,ws.Λ_coll)) ||

@@ -123,6 +123,36 @@ end
     chic_thick = fill(1e-12, nz) # τ_c ~ 1e3 >> 1
     Cz = [C_sub for _ in 1:nz]
 
+    @testset "Tabulated spin mixture" begin
+        function table(pairs,k)
+            H2Levels.H2CollisionTable([100.,400.],pairs,repeat([k 4k],length(pairs),1))
+        end
+        react = table([(2,1),(4,3)],1.e-14)
+        rot = table([(3,1),(4,2)],1.e-12)
+        slow = table([(3,1),(4,2)],1.e-13)
+        tables = H2Levels.H2Tables(m_sub,(H=react,He=rot,Hp=react,H2o=rot,H2p=slow))
+        @test_throws ArgumentError table([(1,2)],1.e-14)
+        @test_throws ArgumentError table([(2,1),(2,1)],1.e-14)
+        @test_throws ArgumentError table([(2,1)],0.)
+        Q = similar(C_sub)
+        for (T,factor) in ((50.,1.),(200.,2.),(800.,4.))
+            H2Levels.downward!(Q,tables,T,0.,1.,0.,0.,0.25)
+            @test Q[3,1] ≈ factor*(0.25e-12+0.75e-13) rtol=32eps()
+        end
+        work = H2ALIWorkspace(nz,m_sub)
+        run(H,Hp;kwargs...) = solve_h2_ali!(work,r,T_vec,H,nH2_v,nHe_v,Hp,ne_v,chic_thin;
+                                            tables,tol=1e-12,kwargs...)
+        @test_throws ArgumentError run(nH_v,nHp_v;C_deexc_zones=Cz)
+        wrong = H2Model(sub_levs,reverse(trs),idx_of,[2,4],[1,3])
+        @test_throws ArgumentError run(nH_v,nHp_v;model=wrong)
+        @test run(nH_v,nHp_v).converged
+        previous = copy(work.pops)
+        @test run(nH_v,nHp_v;warm_start=true).niters == 1
+        @test maximum(abs,work.pops-previous) < 1e-12
+        @test run(zeros(nz),zeros(nz)).converged
+        @test all(k->sum(work.pops[m_sub.ortho_idx,k]) ≈ 0.75,1:nz)
+    end
+
     # (a) Isothermal LTE: T_cmb = T => Λ_net == 0 identically!
     ali = H2ALIWorkspace(nz, m_sub)
     stats = solve_h2_ali!(ali, r, T_vec, nH_v, nH2_v, nHe_v, nHp_v, ne_v, chic_thin;
