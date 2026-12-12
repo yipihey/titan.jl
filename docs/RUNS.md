@@ -70,8 +70,8 @@ resuming. Avoid sharing writable runs across hosts.
   controller, rebuilds the workspace and trims logs newer than the last
   durable step. It never seeds nuclei, resets velocities or boosts dt.
 - **Branch** copies the last state into a new lineage. The child can change
-  --rtol or use changed source code. The parent hash, provenance digest
-  and command record the fork. Preserve the parent directory.
+  --rtol or use changed source code. The child pins the selected checkpoint, configuration and boundary in parent/.
+  Its manifest records the parent hash, provenance digest and command.
 - **Replay** starts from a checksummed regression fixture. See
   [the fixture notes](../test/fixtures/abn02/README.md). Boundary reconstruction
   is specific to the saved log grid. A replay has no authority to alter the

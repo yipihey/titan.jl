@@ -6,7 +6,7 @@ on:
     inputs:
       tier:
         type: choice
-        options: [smoke, unit, solver, production, integration, full]
+        options: [smoke, unit, workflow, solver, production, integration, full]
         default: smoke
 permissions:
   contents: read
@@ -27,4 +27,5 @@ jobs:
           version: '1.12'
       - uses: julia-actions/cache@v2
       - run: bin/titan setup
+      - run: python3 test/test_supervisor.py
       - run: bin/titan test "${{ inputs.tier || 'smoke' }}"

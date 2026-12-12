@@ -1,0 +1,81 @@
+"""Fast process and lineage tests. Solver continuation lives in test_experiment.jl."""
+
+import importlib.machinery
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+path = Path(__file__).resolve().parents[1] / "bin/titan"
+cli = types.ModuleType("titan")
+cli.__file__ = str(path)
+importlib.machinery.SourceFileLoader("titan", str(path)).exec_module(cli)
+
+
+class Supervisor(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def test_writer(self):
+        with (
+            cli.writer(self.root),
+            self.assertRaises(FileExistsError),
+            cli.writer(self.root),
+        ):
+            self.fail("overlapping writer")
+        self.assertFalse((self.root / ".writer").exists())
+
+    def test_branch_pins_read_only_parent(self):
+        src = self.root / "src"
+        child = self.root / "child"
+        (src / "ck").mkdir(parents=True)
+        ck = src / "ck/step.h5"
+        ck.write_bytes(b"test state")
+        (src / "latest.toml").write_text(f'file="step.h5"\nsha256="{cli.sha(ck)}"\n')
+        for name in ("boundary.toml", "config.toml", "provenance.json"):
+            (src / name).touch()
+        argv = ["titan", "branch", str(src), "--out", str(child), "--rtol", "0.005"]
+        meta = {"files": {}, "git": "test", "args": argv}
+
+        def fake_julia(script, action, out, source, *args):
+            self.assertEqual(action, "branch")
+            self.assertEqual(Path(source), child / "parent")
+            self.assertEqual(
+                (Path(source) / "ck/step.h5").read_bytes(), ck.read_bytes()
+            )
+            self.assertEqual(args[1], 0.005)
+            (out / "status.toml").write_text('step=1\nstate="target"\nr_ph=nan\n')
+
+        with (
+            cli.writer(src),
+            patch.object(sys, "argv", argv),
+            patch.object(cli, "provenance", return_value=(meta, b"")),
+            patch.object(cli, "julia", fake_julia),
+            patch("builtins.print"),
+        ):
+            cli.main()
+        self.assertEqual(
+            json.loads((child / "provenance.json").read_text())["parent"]["sha256"],
+            cli.sha(ck),
+        )
+        self.assertIsNone(cli.info(child)["r_ph"])
+        self.assertFalse(cli.info(child)["writer_lock"])
+
+    def test_resume_requires_matching_inputs(self):
+        (self.root / "latest.toml").touch()
+        cli.emit(self.root / "provenance.json", {"files": {"src/State.jl": "changed"}})
+        with (
+            patch.object(sys, "argv", ["titan", "resume", str(self.root)]),
+            patch.object(cli, "provenance", return_value=({"files": {}}, b"")),
+            self.assertRaisesRegex(ValueError, "Changed files"),
+        ):
+            cli.main()
+
+
+if __name__ == "__main__":
+    unittest.main()

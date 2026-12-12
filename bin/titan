@@ -161,17 +161,25 @@ def launch(a):
                 raise ValueError(f"Changed {k}. Use branch to record a new experiment.")
     else:
         if branch:
-            if (a.source / ".writer").exists():
-                raise ValueError("Parent is being written")
             meta["parent"] = dict(read(a.source / "latest.toml"), path=source)
             meta["parent_provenance_sha256"] = sha(a.source / "provenance.json")
         out.mkdir(parents=True, exist_ok=False)
-    with contextlib.ExitStack() as stack:
+    with writer(out):
         if branch:
-            stack.enter_context(writer(a.source))
-            if read(a.source / "latest.toml")["sha256"] != meta["parent"]["sha256"]:
-                raise ValueError("Parent advanced. Retry with a new output directory.")
-        stack.enter_context(writer(out))
+            # Pin the selected immutable files. Child runs can then proceed
+            # independently, even if the parent advances or is archived.
+            pinned = out / "parent"
+            (pinned / "ck").mkdir(parents=True)
+            name = meta["parent"]["file"]
+            if Path(name).name != name or not name.endswith(".h5"):
+                raise ValueError("Invalid parent checkpoint name")
+            for path in ("latest.toml", "boundary.toml", "config.toml", "ck/" + name):
+                shutil.copyfile(a.source / path, pinned / path)
+            if read(pinned / "latest.toml")["sha256"] != meta["parent"]["sha256"]:
+                raise ValueError(
+                    "Parent advanced during setup. Retry with a new output directory."
+                )
+            source = str(pinned)
         if not resume:
             emit(out / "provenance.json", meta)
             (out / "changes.patch").write_bytes(patch)
@@ -284,13 +292,17 @@ def main():
             )
         case "doctor":
             julia(
+                "--compiled-modules=existing",
+                "-O0",
                 "-e",
                 'using Titan; println("Titan ",pkgversion(Titan)," Julia ", VERSION," threads ",Threads.nthreads())',
             )
         case "setup":
-            julia("-e", "using Pkg; Pkg.instantiate()")
+            julia("-e", "using Pkg; Pkg.instantiate(;allow_autoprecomp=false)")
         case "validate":
             julia(
+                "--compiled-modules=existing",
+                "-O0",
                 "-e",
                 "using Titan; println(config_to_toml(load_config(ARGS[1])))",
                 a.config,
