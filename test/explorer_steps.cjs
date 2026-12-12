@@ -41,6 +41,9 @@ async function verifyInteraction(page,touch) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
       if (j===1201) Object.assign(row,{mode:"be_fallback",err_est:0});
       if (j===1202) Object.assign(row,{mode:"be",err_est:0.125});
+      // Actual z19 step 88 would round to 1.00 with the generic formatter.
+      if (j===1203) Object.assign(row,{mode:"trbdf2",err_est:1.0001894431864735});
+      if (j===1204) Object.assign(row,{mode:"trbdf2",err_est:""});
       rows.push(rows[0].split(",").map(k=>row[k]).join(","));
     }
     R.perf = parsePerf(rows.join("\n")+"\n");
@@ -71,11 +74,19 @@ async function verifyInteraction(page,touch) {
   await page.locator("#costStep").press("Tab");
   assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
   assert.match(await page.textContent("#pv6"),/t_ff –/);
-  for (const [step,pattern] of [[1301,/BE fallback · no estimate$/],[1302,/BE · max \|Δln\| 0\.125/]]) {
+  const chart = page.locator("#pf7");
+  const top = () => chart.evaluate(c=>c.getBoundingClientRect().top+scrollY);
+  const start = await top();
+  for (const [step,pattern] of [
+    [1301,/BE fallback · no estimate$/], [1302,/BE · max \|Δln\| 0\.125/],
+    [1303,/step 1303 · 1\.0001894431864735$/], [1304,/step 1304 · –$/]
+  ]) {
     await page.locator("#costStep").fill(String(step));
     await page.locator("#costStep").press("Tab");
     assert.match(await page.textContent("#pv7"),pattern);
-    assert(await page.locator("#pv7").evaluate(v=>v.scrollHeight<=v.clientHeight+1));
+    assert(await page.locator("#pv7").evaluate(v=>
+      v.scrollHeight<=v.clientHeight+1 && v.scrollWidth<=v.clientWidth+1));
+    assert.equal(await top(),start);
   }
   assert.equal(stats.redraws,0);
   assert.equal(stats.shift,0);

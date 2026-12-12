@@ -271,7 +271,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
     <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
-    <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
+    <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
 </div>
@@ -989,7 +989,8 @@ function nearestStep(rows, step) {
   return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
 }
 function controllerReadout(o) {
-  if (o.mode === "trbdf2") return fmt(o.err_est);
+  // Three significant digits can round an overshoot back to the target.
+  if (o.mode === "trbdf2") return finite(o.err_est) ? String(o.err_est) : "–";
   if (o.mode === "be") return "BE · max |Δln| " + fmt(o.err_est);
   if (o.mode === "be_fallback") return "BE fallback · no estimate";
   return "no curvature estimate";
