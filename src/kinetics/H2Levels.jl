@@ -61,6 +61,8 @@ struct H2Model
     para_idx::Vector{Int}
 end
 
+include("H2Rates.jl")
+
 """Exact Dunham ro-vibrational energy [cm⁻¹] of X¹Σ⁺_g H₂ (Huber & Herzberg 1979; Komasa et al. 2011)."""
 function _h2_energy_cm(v::Int, J::Int)
     ωe   = 4401.213

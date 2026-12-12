@@ -5,7 +5,8 @@ include("experiment.jl")
 using Titan.PrimordialNet: species_densities, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
 const V2 = Titan.H2Levels
 const V1_SOURCE = joinpath(@__DIR__, "..", "archive", "julia")
-const TABLES = joinpath(@__DIR__, "..", "docs", "verification", "h2", "tables.toml")
+include("h2_inputs.jl")
+using .H2Inputs: TABLES
 
 # Isolate the switches read at load time by the unmodified v1 source. These
 # settings match the CPU transfer path in archive/julia/popiii_stack.jl.
@@ -16,13 +17,7 @@ withenv("LINESRC"=>"zone", "LINEQUAD"=>"p2", "LINEFAST"=>"1",
 end
 
 function load_reference(root)
-    for (path, hash) in TOML.parsefile(TABLES)
-        file = joinpath(root,path)
-        isfile(file) || error("Missing v1 H₂ input $file")
-        Experiment.digest(file) == hash || error("Changed v1 H₂ input $file")
-    end
-    dir_lines = joinpath(root,"H2lines")
-    dir_coll = joinpath(root,"H2coll","cloudy","c25.00_extract","data","h2")
+    dir_lines,dir_coll = H2Inputs.verified_paths(root)
     lines = H2Lines.load(dir_lines)
     lv = H2Levels.load(;dir_lines,dir_coll)
     H2Lines.check_levels(lines,lv)
@@ -215,7 +210,7 @@ function main(args)
         "threads"=>Threads.nthreads(),"manifest"=>Experiment.digest(joinpath(@__DIR__,"..","Manifest.toml")),
         "sources"=>Dict(f=>Experiment.digest(joinpath(@__DIR__,"..",f)) for f in
             ("archive/julia/H2Lines.jl","archive/julia/H2Levels.jl","src/kinetics/H2Lines.jl",
-             "src/kinetics/H2Formal.jl","src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
+             "src/kinetics/H2Formal.jl","scripts/h2_inputs.jl","src/kinetics/H2Rates.jl","src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
     for label in labels
         evaluate(label,lines,lv,out;native)
     end
