@@ -62,6 +62,28 @@ function H2ALIWorkspace(nz::Int, model::H2Model = DEFAULT_H2_MODEL)
 end
 
 """
+Constant-source ray segment. Return outgoing and path-averaged intensities
+and the contribution of the local line source to the latter. Use positive
+weights to retain weak emission against a dark sky and weak transmission
+through an opaque cell. All opacities are per unit length.
+"""
+@inline function _segment(I, ds, α, S, χc, B)
+    χ = α + χc
+    τ = χ * ds
+    τ == 0 && return (I, I, 0.0)
+    source = (α * S + χc * B) / χ
+    emitted = -expm1(-τ)
+    incoming = emitted / τ
+    # 1 - (1 - exp(-τ))/τ loses all significant digits as τ approaches
+    # zero. Below 1/64 the first omitted term τ^7/8! is < 6e-18.
+    local_weight = τ < 1/64 ?
+        τ * evalpoly(τ, (1/2, -1/6, 1/24, -1/120, 1/720, -1/5040)) :
+        1 - incoming
+    return (I * exp(-τ) + source * emitted,
+            I * incoming + source * local_weight, (α / χ) * local_weight)
+end
+
+"""
 Static (`u == 0`) 1-zone short-characteristic formal solution along tangent rays with
 exact continuum `(chi_c, B_c)` coupling.
 """
@@ -96,15 +118,7 @@ function _sweep_transition_static!(Jbar_tr::AbstractVector{Float64}, Lstar_tr::A
                 ds = sqrt(max(r_hi * r_hi - p * p, 0.0)) - sqrt(max(r_lo * r_lo - p * p, 0.0))
                 ds <= 0.0 && continue
                 α_l = α_line[k] * ϕ
-                χ_t = α_l + chi_c[k]
-                τ   = χ_t * ds
-                S_t = χ_t > 0.0 ? (α_l * S_line[k] + chi_c[k] * B_c[k]) / χ_t : B_c[k]
-                eτ  = τ < 1e-6 ? (1.0 - τ + 0.5 * τ * τ) : exp(-τ)
-                om  = τ < 1e-6 ? (τ - 0.5 * τ * τ + τ * τ * τ / 6.0) : -expm1(-τ)
-                fac = τ < 1e-6 ? (1.0 - 0.5 * τ + τ * τ / 6.0) : om / τ
-                I_avg = S_t + (I_cur - S_t) * fac
-                l_loc = χ_t > 0.0 ? (α_l / χ_t) * (1.0 - fac) : 0.0
-                I_cur = I_cur * eτ + S_t * om
+                I_cur, I_avg, l_loc = _segment(I_cur, ds, α_l, S_line[k], chi_c[k], B_c[k])
 
                 wt = 0.5 * w_ray[ir, k] * wq * ϕ
                 Jbar_tr[k]  += wt * I_avg
@@ -116,15 +130,7 @@ function _sweep_transition_static!(Jbar_tr::AbstractVector{Float64}, Lstar_tr::A
                 ds = sqrt(max(r_hi * r_hi - p * p, 0.0)) - sqrt(max(r_lo * r_lo - p * p, 0.0))
                 ds <= 0.0 && continue
                 α_l = α_line[k] * ϕ
-                χ_t = α_l + chi_c[k]
-                τ   = χ_t * ds
-                S_t = χ_t > 0.0 ? (α_l * S_line[k] + chi_c[k] * B_c[k]) / χ_t : B_c[k]
-                eτ  = τ < 1e-6 ? (1.0 - τ + 0.5 * τ * τ) : exp(-τ)
-                om  = τ < 1e-6 ? (τ - 0.5 * τ * τ + τ * τ * τ / 6.0) : -expm1(-τ)
-                fac = τ < 1e-6 ? (1.0 - 0.5 * τ + τ * τ / 6.0) : om / τ
-                I_avg = S_t + (I_cur - S_t) * fac
-                l_loc = χ_t > 0.0 ? (α_l / χ_t) * (1.0 - fac) : 0.0
-                I_cur = I_cur * eτ + S_t * om
+                I_cur, I_avg, l_loc = _segment(I_cur, ds, α_l, S_line[k], chi_c[k], B_c[k])
 
                 wt = 0.5 * w_ray[ir, k] * wq * ϕ
                 Jbar_tr[k]  += wt * I_avg
@@ -181,15 +187,7 @@ function _sweep_transition_vel!(Jbar_tr::AbstractVector{Float64}, Lstar_tr::Abst
                 x   = (vb + μ * um) / vth[k]
                 ϕ_v = abs(x) < 6.0 ? exp(-x * x) / (SQRT_PI * vth[k]) : 0.0
                 α_l = α_int[k] * ϕ_v
-                χ_t = α_l + chi_c[k]
-                τ   = χ_t * ds
-                S_t = χ_t > 0.0 ? (α_l * S_line[k] + chi_c[k] * B_c[k]) / χ_t : B_c[k]
-                eτ  = τ < 1e-6 ? (1.0 - τ + 0.5 * τ * τ) : exp(-τ)
-                om  = τ < 1e-6 ? (τ - 0.5 * τ * τ + τ * τ * τ / 6.0) : -expm1(-τ)
-                fac = τ < 1e-6 ? (1.0 - 0.5 * τ + τ * τ / 6.0) : om / τ
-                I_avg = S_t + (I_cur - S_t) * fac
-                l_loc = χ_t > 0.0 ? (α_l / χ_t) * (1.0 - fac) : 0.0
-                I_cur = I_cur * eτ + S_t * om
+                I_cur, I_avg, l_loc = _segment(I_cur, ds, α_l, S_line[k], chi_c[k], B_c[k])
 
                 wt = 0.5 * w_ray[ir, k] * dvb * ϕ_v
                 Jbar_tr[k]  += wt * I_avg
@@ -210,15 +208,7 @@ function _sweep_transition_vel!(Jbar_tr::AbstractVector{Float64}, Lstar_tr::Abst
                 x   = (vb - μ * um) / vth[k]
                 ϕ_v = abs(x) < 6.0 ? exp(-x * x) / (SQRT_PI * vth[k]) : 0.0
                 α_l = α_int[k] * ϕ_v
-                χ_t = α_l + chi_c[k]
-                τ   = χ_t * ds
-                S_t = χ_t > 0.0 ? (α_l * S_line[k] + chi_c[k] * B_c[k]) / χ_t : B_c[k]
-                eτ  = τ < 1e-6 ? (1.0 - τ + 0.5 * τ * τ) : exp(-τ)
-                om  = τ < 1e-6 ? (τ - 0.5 * τ * τ + τ * τ * τ / 6.0) : -expm1(-τ)
-                fac = τ < 1e-6 ? (1.0 - 0.5 * τ + τ * τ / 6.0) : om / τ
-                I_avg = S_t + (I_cur - S_t) * fac
-                l_loc = χ_t > 0.0 ? (α_l / χ_t) * (1.0 - fac) : 0.0
-                I_cur = I_cur * eτ + S_t * om
+                I_cur, I_avg, l_loc = _segment(I_cur, ds, α_l, S_line[k], chi_c[k], B_c[k])
 
                 wt = 0.5 * w_ray[ir, k] * dvb * ϕ_v
                 Jbar_tr[k]  += wt * I_avg
@@ -237,7 +227,9 @@ including continuum opacity `chi_c[k]` [cm⁻¹], continuum Planck emission `chi
 and optional radial velocity field `u[1..nz+1]` [cm s⁻¹] (comoving-frame Doppler shifts).
 
 Populates `ws.pops`, `ws.Jbar`, `ws.Λ_net` [erg cm⁻³ s⁻¹], and `ws.Λ_coll` [erg cm⁻³ s⁻¹]
-(guaranteeing `Λ_net == Λ_coll` at convergence and `Λ_net == 0` identically in LTE!).
+and returns `converged`, `niters`, and the maximum absolute population change
+`max_dp`. Check convergence explicitly. The two cooling estimates use the same
+final mean intensities, so agreement alone cannot establish transport accuracy.
 """
 function solve_h2_ali!(ws::H2ALIWorkspace,
                        r::AbstractVector{Float64}, T::AbstractVector{Float64},
@@ -253,6 +245,25 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     trans  = model.transitions
     nlev   = ws.nlev
     ntrans = ws.ntrans
+
+    # The sweeps use @inbounds. Reject mismatched tables and grids before
+    # touching the previous solution, including a caller's warm start.
+    nlev == length(levels) && ntrans == length(trans) ||
+        throw(DimensionMismatch("ALI workspace and line model differ"))
+    length(r) == nz+1 && (u === nothing || length(u) == nz+1) &&
+        all(v -> length(v) == nz, (T,nH,nH2,nHe,nHp,ne,chi_c)) ||
+        throw(DimensionMismatch("ALI requires nz shells and nz+1 interfaces"))
+    if C_deexc_zones !== nothing
+        length(C_deexc_zones) == nz && all(c -> size(c) == (nlev,nlev), C_deexc_zones) ||
+            throw(DimensionMismatch("Expected one square collision matrix per zone"))
+    end
+    nz > 0 && max_iter > 0 && 0 < tol < Inf || throw(ArgumentError("Invalid ALI dimensions or convergence controls"))
+    all(t -> 0 < t < Inf,T) && 0 <= T_cmb < Inf || throw(ArgumentError("Invalid ALI temperature"))
+    all(isfinite,r) && r[1] >= 0 && all(k -> r[k] < r[k+1],1:nz) ||
+        throw(ArgumentError("ALI radii must increase"))
+    all(v -> all(x -> 0 <= x < Inf,v), (nH,nH2,nHe,nHp,ne,chi_c)) ||
+        throw(ArgumentError("Invalid ALI density or continuum extinction"))
+    u === nothing || all(isfinite,u) || throw(ArgumentError("Invalid ALI velocity"))
 
     # Impact-parameter ray grid (core ray + tangent ray per shell midpoint)
     p_rays = Vector{Float64}(undef, nz + 1)
@@ -307,7 +318,9 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
             use_vel = true
             v_span = umax + 4.0 * maximum(vth)
             dvb    = 0.35 * vth_min
-            nb     = clamp(2 * ceil(Int, v_span / dvb) + 1, 25, 201)
+            # Bound the half-grid before integer conversion. The established
+            # 25..201 bin budget is unchanged even for extreme velocity spans.
+            nb     = 2 * ceil(Int, clamp(v_span / dvb, 12, 100)) + 1
             vb_grid = collect(range(-v_span, v_span; length = nb))
             dvb     = vb_grid[2] - vb_grid[1]
         end
@@ -401,7 +414,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                                   model, C_deexc = C_k, Jbar = J_eff, β_esc = β_eff)
             for i in 1:nlev
                 dp = abs(p_new[i] - p_old[i])
-                dp > max_dp && (max_dp = dp)
+                max_dp = max(max_dp, dp)
                 ws.pops[i, k] = p_new[i]
             end
             ws.Λ_net[k]  = nH2[k] * res.Λ_rad
@@ -419,7 +432,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         ws.Λ_net[k]  = nH2[k] * res.Λ_rad
         ws.Λ_coll[k] = nH2[k] * res.Λ_coll
     end
-    return (niters = nit, max_dp = max_dp)
+    return (niters = nit, max_dp = max_dp, converged = max_dp < tol)
 end
 
 export H2ALIWorkspace, solve_h2_ali!
