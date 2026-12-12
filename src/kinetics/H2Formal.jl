@@ -68,6 +68,12 @@ end
     e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
 end
 
+"""Prescribed continuum at each transition and shell, in cm⁻¹ and erg cm⁻³ s⁻¹ sr⁻¹ Hz⁻¹."""
+struct SpectralContinuum
+    χ::Matrix{Float64}
+    jν::Matrix{Float64}
+end
+
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics)
@@ -76,9 +82,11 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
         ds = ray.path[k]
         fraction = ray.area*ds/volume[k]
-        c = χc[k]*ds
-        ec,qc,wc = _weights(c)
-        emission = coeff.emission_chi === nothing ? c : coeff.emission_chi[k]*ds
+        if !(χc isa SpectralContinuum)
+            c = χc[k]*ds
+            ec,qc,wc = _weights(c)
+            emission = coeff.emission_chi === nothing ? c : coeff.emission_chi[k]*ds
+        end
         # One profile for all transitions, including their Doppler shifts.
         for b in eachindex(grid.v)
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
@@ -86,7 +94,13 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
         end
         for (i,tr) in enumerate(model.transitions)
             α,η = coeff.α[i,k],coeff.η[i,k]
-            S = emission*coeff.B[i,k]
+            if χc isa SpectralContinuum
+                c = χc.χ[i,k]*ds
+                ec,qc,wc = _weights(c)
+                S = χc.jν[i,k]*ds
+            else
+                S = emission*coeff.B[i,k]
+            end
             base = Ic[i]
             J = L = beta = Je = absorption = power = 0.0
             for b in eachindex(grid.v)

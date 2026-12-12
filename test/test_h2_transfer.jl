@@ -121,6 +121,16 @@ end
             @test work.Λ_cont[1] ≈ scale*3*(-expm1(-c)) rtol=4eps()
             @test all(iszero,work.J_eff)
         end
+        # With zero local line profile both transitions must follow
+        # their own prescribed continua on the very same ray.
+        spectra = H2Lines.SpectralContinuum(reshape([-0.2,0.7],2,1),reshape([2.,3.],2,1))
+        work = H2ALIWorkspace(1,m_sub)
+        I,D = [4.0 1.0],[3.0 0.0]
+        H2Lines._leg!(work,ray,grid,coeff,spectra,[1.0],m_sub,zeros(1),I,D,ones(2),1,true)
+        @test I[1] ≈ 4exp(0.2) + 2expm1(0.2)/0.2
+        @test I[2] ≈ exp(-0.7) - 3expm1(-0.7)/0.7
+        @test D[1] ≈ 3exp(0.2)
+        @test D[2] == 0
     end
 
     C_sub = zeros(Float64, 4, 4)
@@ -162,6 +172,23 @@ end
     chic_thin  = fill(1e-22, nz)
     chic_thick = fill(1e-12, nz) # τ_c ~ 1e3 >> 1
     Cz = [C_sub for _ in 1:nz]
+
+    @testset "Spectral continuum inputs" begin
+        work = H2ALIWorkspace(nz,m_sub)
+        run_spectral(c;kwargs...) = solve_h2_ali!(work,r,T_vec,nH_v,nH2_v,nHe_v,nHp_v,ne_v,c;
+            model=m_sub,C_deexc_zones=Cz,tol=1e-12,kwargs...)
+        χ = fill(1e-15,nz)
+        spectra = H2Lines.SpectralContinuum(repeat(χ',2,1),
+            [χ[k]*H2Lines._planck_Bnu(tr.ν,T_vec[k]) for tr in trs,k in 1:nz])
+        @test run_spectral(χ).converged
+        reference = copy(work.luminosity)
+        @test run_spectral(spectra).converged
+        @test work.luminosity ≈ reference rtol=1e-12
+        @test_throws DimensionMismatch run_spectral(H2Lines.SpectralContinuum(zeros(nz,2),spectra.jν))
+        @test_throws ArgumentError run_spectral(spectra;emission_chi=χ)
+        spectra.jν[1,1] = -1
+        @test_throws ArgumentError run_spectral(spectra)
+    end
 
     @testset "Tabulated spin mixture" begin
         function table(pairs,k)
