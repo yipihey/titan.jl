@@ -1,0 +1,5 @@
+run,field,max_abs,max_column_L1,changed,max_relative_rho
+z19-time-quarter,rho,0.0,0.0,0,0.0
+z19-time-quarter,h2_pops,0.0,0.0,0,missing
+z19-spectral-quarter,rho,1.504632769052528e-36,4.137740114894452e-35,47,4.2342034119335877e-16
+z19-spectral-quarter,h2_pops,1.6653345369377348e-15,4.014473732349924e-15,6215,missing
