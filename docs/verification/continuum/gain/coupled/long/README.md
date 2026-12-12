@@ -172,3 +172,6 @@ The [later contraction](slow/README.md) reaches steps comparable with the centra
 
 The [H₂ histories and line depths](chemistry/README.md) distinguish the
 three-body crossover from the molecular fraction and optical thickness.
+
+The [later radiation check](lw/README.md) finds a large relative error
+in the Lyman–Werner flux equation during contraction.
