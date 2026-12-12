@@ -264,8 +264,19 @@ function build_abn02_state(;
     end
 
     if inner_radius !== nothing
+        # The fixed reservoir is sampled at the boundary, not in the final
+        # cell. With log-linear M(r), dM/dr = (d log M/d log r) M/r.
+        # At a tabulated radius use the slope approaching from inside.
+        ρ_out = if R_out <= r_p
+            ρ_core
+        else
+            i = searchsortedfirst(10.0 .^ M_lr,R_out_pc)
+            slope = (M_lM[i]-M_lM[i-1])/(M_lr[i]-M_lr[i-1])
+            slope * st.m[end] / (4π*R_out^3)
+        end
+        T_out = 10.0^_lininterp(T_lM,T_lT,log10(st.m[end]/M_SUN))
         bc = BoundarySpec(inner_kind = :wall, outer_kind = :inflow, u_outer = st.u[end],
-            rho_outer = st.rho[end], T_outer = st.T[end], rad_inner = :reflect,
+            rho_outer = ρ_out, T_outer = T_out, rad_inner = :reflect,
             rad_outer = :cmb, T_rad_outer = T_cmb, ext_halo = ext_halo)
         return (; st, cfg, bc)
     end
