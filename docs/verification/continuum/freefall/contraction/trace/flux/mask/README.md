@@ -62,3 +62,5 @@ julia --project=. --startup-file=no scripts/trace_cloud.jl \
 python3 scripts/compare_cloud_states.py \
   "$ORIGINAL/ck/ck_000000201.h5" "$OUT/trial-200.h5"
 ```
+
+The [weighting experiment](weights/README.md) measures the cost and sensitivity of resolving weaker radiation groups.
