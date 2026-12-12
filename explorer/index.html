@@ -263,13 +263,14 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Time step Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Newton iterations per step</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Step error estimate</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>TR-BDF2 curvature / tolerance</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. The curvature estimate measures local step error relative to the controller tolerance. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
 </div>
@@ -367,7 +368,7 @@ const SLAB = {
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
-  gmres: ["GMRES iterations", false], error_estimate: ["Step error estimate", false],
+  gmres: ["GMRES iterations", false], error_estimate: ["Raw controller value (mode dependent)", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
@@ -939,6 +940,12 @@ function nearestStep(rows, step) {
   }
   return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
 }
+function controllerReadout(o) {
+  if (o.mode === "trbdf2") return fmt(o.err_est);
+  if (o.mode === "be") return "BE · max |Δln| " + fmt(o.err_est);
+  if (o.mode === "be_fallback") return "BE fallback · no estimate";
+  return "no curvature estimate";
+}
 function perfCursor(o) {
   if (document.activeElement !== $("costStep")) {
     $("costStep").value = o?.step ?? "";
@@ -946,7 +953,7 @@ function perfCursor(o) {
   }
   const values = o ? [fmt(o.wall_s)+" s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
-    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",fmt(o.err_est)] : [];
+    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o)] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -973,11 +980,11 @@ function drawPerf() {
   const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
   $("perfchips").innerHTML = [["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
     ["last 100 steps median", fmt(pct(P.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
-    ["mean Newton iterations", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
+    ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {
     const { g, w, h } = setup(cv), fy = ys.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
-    if (!L.length) { cv._A = null; note(g, log ? "No positive values." : "No finite values."); $(vid).textContent = ""; return null }
+    if (!L.length) { cv._A = null; note(g, o.none || (log ? "No positive values." : "No finite values.")); $(vid).textContent = ""; return null }
     let yl = mm(L); if (o.zero) yl[0] = Math.min(0, yl[0]); const p = 0.06 * (yl[1] - yl[0] || 1); yl = [yl[0] - (o.zero ? 0 : p), yl[1] + p];
     const A = axes(g, w, h, xl, yl, { ylog: log, xlabel: "step" }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
@@ -1003,7 +1010,8 @@ function drawPerf() {
     g.restore();
   }
   panel(perfCharts[5], "pv6", P.map(o => o.dt_over_t_ff), true, { c: "--run-b" });
-  panel(perfCharts[6], "pv7", P.map(o => o.err_est), true, { c: "--c3", ref:0 });
+  panel(perfCharts[6], "pv7", P.map(o => o.mode === "trbdf2" ? o.err_est : NaN), true,
+    { c: "--c3", ref:0, dots:true, none:"No positive TR-BDF2 estimates." });
   for (const cv of perfCharts) {
     const A = cv._A;
     if (A) {

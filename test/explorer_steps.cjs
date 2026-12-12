@@ -39,6 +39,8 @@ async function verifyInteraction(page,touch) {
     const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff"].includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
+      if (j===1201) Object.assign(row,{mode:"be_fallback",err_est:0});
+      if (j===1202) Object.assign(row,{mode:"be",err_est:0.125});
       rows.push(rows[0].split(",").map(k=>row[k]).join(","));
     }
     R.perf = parsePerf(rows.join("\n")+"\n");
@@ -69,6 +71,12 @@ async function verifyInteraction(page,touch) {
   await page.locator("#costStep").press("Tab");
   assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
   assert.match(await page.textContent("#pv6"),/t_ff –/);
+  for (const [step,pattern] of [[1301,/BE fallback · no estimate$/],[1302,/BE · max \|Δln\| 0\.125/]]) {
+    await page.locator("#costStep").fill(String(step));
+    await page.locator("#costStep").press("Tab");
+    assert.match(await page.textContent("#pv7"),pattern);
+    assert(await page.locator("#pv7").evaluate(v=>v.scrollHeight<=v.clientHeight+1));
+  }
   assert.equal(stats.redraws,0);
   assert.equal(stats.shift,0);
   assert(Math.abs(stats.offset)<=1);
