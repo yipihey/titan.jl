@@ -119,25 +119,25 @@ const DEFAULT_H2_MODEL = build_h2_model()
 # ==============================================================================
 # 2. Zero-Global GTH Steady-State Population Solver (Table-Driven Infrastructure)
 # ==============================================================================
-struct H2Workspace
-    P::Matrix{Float64}
-    M::Matrix{Float64}
-    Qo::Matrix{Float64}
-    Mo::Matrix{Float64}
-    po::Vector{Float64}
-    Qp::Matrix{Float64}
-    Mp::Matrix{Float64}
-    pp::Vector{Float64}
+struct H2Workspace{V<:Real}
+    P::Matrix{V}
+    M::Matrix{V}
+    Qo::Matrix{V}
+    Mo::Matrix{V}
+    po::Vector{V}
+    Qp::Matrix{V}
+    Mp::Matrix{V}
+    pp::Vector{V}
 end
 
-function H2Workspace(model::H2Model = DEFAULT_H2_MODEL)
+function H2Workspace(model::H2Model = DEFAULT_H2_MODEL, ::Type{V} = Float64) where {V<:Real}
     N  = length(model.levels)
     no = length(model.ortho_idx)
     np = length(model.para_idx)
     return H2Workspace(
-        zeros(Float64, N, N), zeros(Float64, N, N),
-        zeros(Float64, no, no), zeros(Float64, no, no), zeros(Float64, no),
-        zeros(Float64, np, np), zeros(Float64, np, np), zeros(Float64, np),
+        zeros(V, N, N), zeros(V, N, N),
+        zeros(V, no, no), zeros(V, no, no), zeros(V, no),
+        zeros(V, np, np), zeros(V, np, np), zeros(V, np),
     )
 end
 
@@ -146,14 +146,14 @@ Grassmann–Taksar–Heyman (GTH) stationary distribution solver for an irreduci
 continuous-time Markov rate matrix `P` (`P[i, j] ≥ 0` rate `i → j`, diagonal ignored).
 Eliminates catastrophic subtraction so populations are strictly non-negative and sum to 1.
 """
-function _gth_solve!(p::AbstractVector{Float64}, M::Matrix{Float64}, P::Matrix{Float64})
+function _gth_solve!(p::AbstractVector{V}, M::Matrix{V}, P::Matrix{V}) where {V}
     N = length(p)
     copyto!(M, P)
     @inbounds for i in 1:N
         M[i, i] = 0.0
     end
     @inbounds for k in N:-1:2
-        S = 0.0
+        S = zero(V)
         for j in 1:(k - 1)
             S += M[k, j]
         end
@@ -171,9 +171,9 @@ function _gth_solve!(p::AbstractVector{Float64}, M::Matrix{Float64}, P::Matrix{F
         end
     end
     p[1] = 1.0
-    tot  = 1.0
+    tot  = one(V)
     @inbounds for k in 2:N
-        s = 0.0
+        s = zero(V)
         for i in 1:(k - 1)
             s += p[i] * M[i, k]
         end
@@ -199,7 +199,7 @@ with tabulated `transitions`. For runtime Pop III H₂ cooling and dissociation,
 published Glover & Abel (2008) / Hollenbach & McKee (1979) functions `h2_cooling_analytic`
 and `h2_kdiss_analytic`.
 """
-function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
+function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace{Float64},
                          T::Float64, nH::Float64, nH2::Float64, nHe::Float64,
                          nHp::Float64, ne::Float64;
                          model::H2Model = DEFAULT_H2_MODEL,
@@ -212,6 +212,22 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
               "ExoMol radiative tables are not bundled; unsourced fits were removed (see " *
               "docs/MISSING_PHYSICS.md). Pass tabulated C_deexc/model or use h2_cooling_analytic.")
     end
+    _stationary!(p,ws,T,model,C_deexc,Jbar,β_esc,opr)
+    trans = model.transitions
+    Λ_rad = 0.0
+    @inbounds for it in eachindex(trans)
+        tr = trans[it]
+        b  = β_esc === nothing ? 1.0 : β_esc[it]
+        Jb = Jbar  === nothing ? 0.0 : Jbar[it]
+        Λ_rad += tr.ΔE * (p[tr.u] * (tr.Aul * b + tr.Bul * Jb) - p[tr.l] * (tr.Blu * Jb))
+    end
+    Λ_coll = _collision_energy(p,model.levels,C_deexc,K_BOLTZ*T,opr === nothing)
+    return (p = p, Λ_rad = Λ_rad, Λ_coll = Λ_coll)
+end
+
+# The material response also differentiates this solve. It needs only the
+# populations, not the raw (ill-conditioned near LTE) collisional energy.
+function _stationary!(p::AbstractVector{V}, ws::H2Workspace{V}, T, model, C_deexc, Jbar, β_esc, opr) where {V}
     levels = model.levels
     trans  = model.transitions
     N      = length(levels)
@@ -250,7 +266,7 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
     cross = false
     if allow_op
         @inbounds for j in pa, i in o
-            if P[i, j] > 0.0 || P[j, i] > 0.0
+            if pval(P[i, j]) > 0.0 || pval(P[j, i]) > 0.0
                 cross = true
                 break
             end
@@ -290,15 +306,7 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
         end
     end
 
-    Λ_rad = 0.0
-    @inbounds for it in eachindex(trans)
-        tr = trans[it]
-        b  = β_esc === nothing ? 1.0 : β_esc[it]
-        Jb = Jbar  === nothing ? 0.0 : Jbar[it]
-        Λ_rad += tr.ΔE * (p[tr.u] * (tr.Aul * b + tr.Bul * Jb) - p[tr.l] * (tr.Blu * Jb))
-    end
-    Λ_coll = _collision_energy(p,levels,C_deexc,kT,allow_op)
-    return (p = p, Λ_rad = Λ_rad, Λ_coll = Λ_coll)
+    return p
 end
 
 # Evaluate the collision diagnostic on the same populations used for

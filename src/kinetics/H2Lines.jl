@@ -7,7 +7,7 @@ module H2Lines
 
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H
 using ..MeshMotion: zone_volume
-using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, h2_populations!, _collision_energy, H2Tables, downward!
+using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, _collision_energy, H2Tables, downward!, _stationary!
 
 export H2ALIWorkspace, solve_h2_ali!
 
@@ -30,7 +30,7 @@ struct H2ALIWorkspace
     Λ_coll::Vector{Float64}
     Λ_cont::Vector{Float64}     # excess absorbed by continuum [erg cm^-3 s^-1]
     luminosity::Vector{Float64} # excess outward power on each face [erg/s]
-    h2ws::H2Workspace
+    h2ws::H2Workspace{Float64}
 end
 
 function H2ALIWorkspace(nz::Int, model::H2Model = DEFAULT_H2_MODEL)
@@ -243,8 +243,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         for k in 1:nz
             C = collisions(k)
             opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
-            h2_populations!(p_new,ws.h2ws,T[k],nH[k],nH2[k],nHe[k],nHp[k],ne[k];
-                model,opr,C_deexc=C,Jbar=view(ws.J_eff,:,k),β_esc=view(ws.β_eff,:,k))
+            _stationary!(p_new,ws.h2ws,T[k],model,C,view(ws.J_eff,:,k),view(ws.β_eff,:,k),opr)
             if tables !== nothing
                 max_dp = max(max_dp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
             end
@@ -259,18 +258,22 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,true)
     for k in 1:nz
         p = view(ws.pops,:,k)
-        energy = 0.0
-        for (i,tr) in enumerate(trans)
-            den = p[tr.l]*tr.Blu - p[tr.u]*tr.Bul
-            energy += tr.ΔE*(p[tr.u]*tr.Aul*ws.β_eff[i,k] - den*ws.J_eff[i,k])
-        end
-        ws.Λ_net[k] = nH2[k]*energy
+        ws.Λ_net[k] = nH2[k]*_net_power(p,trans,view(ws.β_eff,:,k),view(ws.J_eff,:,k))
         C = collisions(k)
         ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
     end
     all(x -> all(isfinite,x),(ws.Λ_net,ws.Λ_cont,ws.luminosity,ws.Λ_coll)) ||
         error("Nonfinite H₂ energy accounting")
     return (niters=nit,max_dp=max_dp,converged=max_dp < tol,bins=nb,rays=length(rays))
+end
+
+function _net_power(p,trans,β,J)
+    energy = zero(eltype(p))
+    for (i,tr) in enumerate(trans)
+        den = p[tr.l]*tr.Blu - p[tr.u]*tr.Bul
+        energy += tr.ΔE*(p[tr.u]*tr.Aul*β[i] - den*J[i])
+    end
+    energy
 end
 
 end # module H2Lines
