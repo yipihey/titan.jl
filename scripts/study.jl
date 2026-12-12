@@ -5,7 +5,7 @@ include("experiment.jl")
 using Titan, TOML
 using Titan.StellarDiagnostics: surfaces
 
-function archive_inputs(root, target, budget)
+function archive_inputs(root, target, budget; extra=String[])
     # Record the executable environment once for the whole matrix.
     repo=dirname(@__DIR__)
     inputs = [joinpath(repo,n) for n in ("bin/titan","Project.toml","Manifest.toml","scripts/experiment.jl",
@@ -16,6 +16,7 @@ function archive_inputs(root, target, budget)
         name == "data" && occursin(r"^fe_lte_X.*_Y.*_Z.*_.*\.h5",f) && continue
         push!(inputs,joinpath(d,f))
     end
+    append!(inputs, joinpath.(repo,extra))
     hashes = Dict(relpath(f,repo)=>Experiment.digest(f) for f in inputs)
     for (path, digest) in hashes
         dst = joinpath(root,"source",path)

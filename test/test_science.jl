@@ -3,12 +3,43 @@ using Titan, Test
 using Titan.StellarDiagnostics: surfaces
 using Titan.Constants: R_SUN, M_SUN, titan_pfor, titan_slot
 using Titan.NewtonKrylov: _at_floor
-include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
+include(joinpath(@__DIR__,"..","scripts","refine.jl"))
 
 include("inflow_ledger.jl")
 
 @testset "Science workflow" begin
     test_inflow(Titan.EnergyLedger)
+    @testset "Time refinement" begin
+        a = Experiment.reference("massive",-1.0).st
+        b = copy(a)
+        @test all(iszero,profile_changes(a,b))
+        b.T[1] *= 2
+        @test profile_changes(a,b).T_c_rel == 0.5
+        b.time += 1
+        @test_throws ErrorException profile_changes(a,b)
+        b.time = a.time
+        b.r[5] *= 1.1
+        @test_throws ErrorException profile_changes(a,b)
+        mktempdir() do dir
+            path = joinpath(dir,"solver.csv")
+            header = "step,mode,dt_s,rejected_newton,rejected_error\n"
+            write(path,header*"1,trbdf2,100,0,0\n")
+            @test isnothing(check_history(path,1,100.0))
+            @test_throws ErrorException check_history(path,2,100.0)
+            @test_throws ErrorException check_history(path,1,200.0)
+            for row in ("1,be_fallback,100,0,0","1,trbdf2,100,1,0","1,trbdf2,100,0,1")
+                write(path,header*row*"\n")
+                @test_throws ErrorException check_history(path,1,100.0)
+            end
+            energy = joinpath(dir,"conservation.csv")
+            write(energy,"dE_tot,flux_work,src_net\n-3,5,1\n-2,5,2\n")
+            @test interval_budget(energy,2).relative_to_largest_term == 0.2
+            @test_throws ErrorException interval_budget(energy,3)
+            out = joinpath(dir,"changes.csv")
+            refinement_table(out,a,a,a)
+            @test all(endswith(",missing"), readlines(out)[2:end])
+        end
+    end
     @test Titan.State.NNUC_COUPLED == Titan.NucNet.NS
     @test Titan.PrimordialNet.D_OVER_H == Titan.Composition.D_OVER_H
     @test_throws ArgumentError Titan.ABN02.production(:eulerian;nz=1)

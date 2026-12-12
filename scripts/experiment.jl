@@ -124,7 +124,12 @@ function observe(dir,st,cfg,bc,L,rec)
     scalars
 end
 
-function run(dir, prob, steps, wall, every, snap, until)
+function initialize(dir,prob)
+    save_config(joinpath(dir,"config.toml"),prob.cfg)
+    toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
+end
+
+function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf)
     st,cfg,bc = prob
     L = check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -180,7 +185,7 @@ function run(dir, prob, steps, wall, every, snap, until)
         gm = nk.gmres_total
         target-st.time >= cfg.solver.dt_min ||
             error("Requested time increment is smaller than dt_min")
-        elapsed = @elapsed res = advance_step!(st,nk,cfg,bc,L;dt_cap=target-st.time,st_g_out=stage)
+        elapsed = @elapsed res = advance_step!(st,nk,cfg,bc,L;dt_cap=min(dt_cap,target-st.time),st_g_out=stage)
         if !res.ok
             copyto!(st,prev)
             ck = checkpoint(dir,st,cfg)
@@ -237,8 +242,7 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     if action != "resume"
-        save_config(joinpath(dir,"config.toml"),prob.cfg)
-        toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
+        initialize(dir,prob)
     end
     run(dir,prob,parse(Int,steps),parse(Float64,wall),parse(Int,every),parse(Int,snap),parse(Float64,until))
 end
