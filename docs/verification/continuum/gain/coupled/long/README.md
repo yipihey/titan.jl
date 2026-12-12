@@ -19,9 +19,9 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
   --until 284018400000000 --wall 10800 --out "$RUN"
 ```
 
-## Before the first Newton retry
+## Before the first difference in the proposed timestep
 
-[Step 34](diagnostics.csv) reached 69,480.715 years and 164.006 K
+[Step 57](diagnostics.csv) reached 223,979.284 years and 147.177 K
 at the centre. For comparison the [early spectral run](../quarter/README.md)
 in f47f5a3 uses the same configuration and boundaries with an earlier
 target. The [initial fields](initial.csv) differed in 99 group 2
@@ -30,8 +30,8 @@ flux values with a maximum difference of 4.22e−81 erg cm⁻² s⁻¹,
 in the Rosseland derivative differently. These weights enter the
 initial background dipole. No state was edited to remove this difference.
 
-All 34 accepted HDF5 state trees compared equal. Every [solver field](solver.csv)
-except wall time, the [energy histories](conservation.csv), and all 68
+All 57 accepted HDF5 state trees compared equal. Every [solver field](solver.csv)
+except wall time, the [energy histories](conservation.csv), and all 114
 [implicit line stages](h2_stages.csv) agreed exactly. The comparison
 covers this interval only. It establishes early reproducibility, without
 establishing convergence or accuracy later in the collapse.
@@ -39,7 +39,7 @@ establishing convergence or accuracy later in the collapse.
 ```sh
 cmp "$REFERENCE/config.toml" "$RUN/config.toml"
 cmp "$REFERENCE/boundary.toml" "$RUN/boundary.toml"
-for i in {1..34}; do
+for i in {1..57}; do
   f=$(printf 'ck/ck_%09d.h5' "$i")
   h5diff -q "$REFERENCE/$f" "$RUN/$f" /state || exit 1
 done
@@ -51,3 +51,11 @@ Eulerian check, 31 workflow checks, 12,309 solver checks and 184
 production checks at -O0. In the production refinement fixture the
 estimated orders were 2.07 and 2.10. The cloud has separate
 [refinement limitations](../../../freefall/contraction/trace/rosseland/replay/refinement/README.md).
+
+For step 58 the early run had only 7.5769e10 seconds left to its
+requested stop. After a Newton retry it advanced 3.78845614644e10
+seconds. The longer run rejected two error estimates and advanced
+3.77568364983e10 seconds. The endpoint times differ by 1.27725e8
+seconds. Comparing the states at step 58 as if they were simultaneous
+would introduce a spurious difference. This is why the exact comparison
+ends at 57.
