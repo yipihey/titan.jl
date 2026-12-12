@@ -158,7 +158,12 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("KcKr", "K_cond/K_rad = kappa_R / kappa_cond (conductivity ratio; both K = 16 sigma T^3/(3 rho kappa); 0 where the conduction table gives no conduction)",
          [kapR[k] * inv_kappa_cond(kc[k]) for k in 1:n])
     ltdc = cfg.convection.enabled && L.iw > 0
-    Lcv = has(:F_conv) ? A .* sink[:F_conv] ./ L_SUN : fill(NaN, nb)
+    # Difference the face powers in cgs before averaging or compressing
+    # the luminosities for display. Positive convergence heats the gas.
+    conv_power = has(:F_conv) ? A .* sink[:F_conv] : fill(NaN, nb)
+    Lcv = conv_power ./ L_SUN
+    add!("cv_heat", "Convective heating [erg g⁻¹ s⁻¹], inner minus outer enthalpy power per shell mass at the snapshot",
+         ltdc ? -diff(conv_power) ./ old.dm : nanv)
     Lcd = has(:F_cond) ? A .* sink[:F_cond] ./ L_SUN : fill(NaN, nb)
     add!("L_conv", "L_conv [L_sun] = 4 pi r^2 F_conv (TDC enthalpy flux)", _avg(Lcv))
     add!("L_cond", "L_cond [L_sun] = 4 pi r^2 F_cond (electron conduction)", _avg(Lcd))
@@ -185,7 +190,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("cv_w", "TDC: turbulent velocity w at the interface [km/s], averaged onto the cells", ltdc ? _avg(st.w) ./ 1e5 : nanv)
     add!("cv_PtP", "TDC: P_turb / p_gas of the zone (P_turb = TDC turbulent pressure, p_gas = zone EOS pressure)", ltdc && has(:P_turb) ? sink[:P_turb] ./ pg : nanv)
     add!("cv_Dmix", "TDC: species mixing diffusivity D = alpha_D l w / 3 [cm^2/s] (interface, averaged)", has(:D_if) && ltdc ? _avg(sink[:D_if]) : nanv)
-    add!("cv_Q", "TDC: gas -> turbulence exchange Q_gas of the zone, as it enters the gas-energy row", has(:Q_gas) && ltdc ? sink[:Q_gas] : nanv)
+    add!("cv_Q", "Turbulent exchange Q_gas [erg/s] per shell, positive into gas. Snapshot evaluation excludes the time increment.", has(:Q_gas) && ltdc ? sink[:Q_gas] : nanv)
     add!("cv_lmix", "TDC: mixing length l = alpha_MLT H_P [R_sun] (interface, averaged)", has(:ell_if) ? _avg(sink[:ell_if]) ./ R_SUN : nanv)
     add!("cv_sup", "TDC: blob superadiabaticity sup (interface, averaged)", has(:sup_if) ? _avg(sink[:sup_if]) : nanv)
     add!("cv_Fconv_Ftot", "F_conv/(F_rad+F_conv), as used (TDC flux over radiative + TDC flux)", _nanavg(FcL))

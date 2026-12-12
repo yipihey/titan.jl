@@ -293,7 +293,8 @@ end
 
     _ex_on("E7") && @testset "E7 star state: burning luminosities and convective fields" begin
         st, cfg, bc = _state_star(nz = 24)
-        fd = explorer_frame(st, cfg; bc)
+        sink = Dict{Symbol,Any}()
+        fd = explorer_frame(st, cfg; bc,sink)
         S = Dict(zip(fd.scal_names, fd.scalars)); F = Dict(f[1] => f[3] for f in fd.fields)
         @test S["L_nuc"] > 0
         parts = S["L_pp"] + S["L_D"] + S["L_He3"] + S["L_CNO"] + S["L_3a"] + S["L_heavy"]
@@ -301,6 +302,12 @@ end
         for k in ("cv_w", "cv_PtP", "cv_Dmix", "cv_lmix", "cv_sup", "cv_Fconv_Ftot", "cv_mach", "logxHm", "logkap", "logkapP", "Gamma")
             @test haskey(F, k) && any(isfinite, F[k])
         end
+        power = (4π .* st.r.^2) .* sink[:F_conv]
+        dm = build_old_stage(st,cfg).dm
+        @test F["cv_heat"] ≈ (power[1:end-1] .- power[2:end]) ./ dm
+        @test any(>(0),F["cv_heat"]) && any(<(0),F["cv_heat"])
+        @test F["cv_Q"] == sink[:Q_gas]
+        @test occursin("positive into gas",only(d for (k,d,_) in fd.fields if k=="cv_Q"))
         @test maximum(F["cv_w"]) > 0 && maximum(F["L_conv"]) > 0
         @test maximum(abs.(sum(F["L_$g"] for g in 1:cfg.radiation.ngroups) .- F["L"])) <= 1e-12 * maximum(abs.(F["L"]))
     end
