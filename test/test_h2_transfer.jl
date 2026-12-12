@@ -98,6 +98,29 @@ end
     idx_of = zeros(Int, 1, 4)
     for i in 1:4; idx_of[1, i] = i; end
     m_sub = H2Model(sub_levs, trs, idx_of, [2, 4], [1, 3])
+    @testset "Doppler-shifted excess outside the local line profile" begin
+        # One outward ray carrying excess at seven local Doppler widths.
+        # The local line vanishes, but continuum absorption still removes
+        # part of the incoming excess. Check both sides of the energy budget.
+        grid = (;v=[7.0],widths=[1.0],weights=[1.0])
+        ray = (;path=[1.0],area=1.0,shift=[0.0],first=1)
+        coeff = H2Lines._coefficients(m_sub,[1.0],0.0)
+        coeff.B .= 2.0
+        coeff.α .= 1.0
+        coeff.η .= 3.0
+        for c in (0.0,1e-12,0.7,100.0)
+            work = H2ALIWorkspace(1,m_sub)
+            I,D = [4.0 1.0],[3.0 0.0]
+            H2Lines._leg!(work,ray,grid,coeff,[c],[1.0],m_sub,zeros(1),I,D,ones(2),1,true)
+            scale = 4π*trs[1].ν/C_LIGHT
+            @test I[1] ≈ 2+2exp(-c) rtol=4eps()
+            @test D[1] == 3exp(-c)
+            @test work.luminosity[end] ≈ scale*3exp(-c) rtol=4eps()
+            @test work.Λ_cont[1] ≈ scale*3*(-expm1(-c)) rtol=4eps()
+            @test all(iszero,work.J_eff)
+        end
+    end
+
     C_sub = zeros(Float64, 4, 4)
     C_sub[3, 1] = 1e-6; C_sub[4, 2] = 1e-6
     C_sub[2, 1] = 1e-8; C_sub[4, 3] = 1e-8

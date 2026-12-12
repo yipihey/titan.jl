@@ -63,8 +63,16 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
             for b in eachindex(grid.v)
                 ϕ = profile[b]
                 Δv = grid.weights[b]
-                # Vacuum at this frequency transmits even the incoming excess.
-                if ϕ == 0 && c == 0
+                # Outside this shell's profile only the continuum acts.
+                # Attenuate incoming excess from other shells even here.
+                if ϕ == 0
+                    if c != 0
+                        I[b,i] = I[b,i]*ec + (c*B)*qc
+                        if diagnostics
+                            absorption += Δv*(qc*D[b,i])
+                            D[b,i] *= ec
+                        end
+                    end
                     diagnostics && (power += Δv*D[b,i])
                     continue
                 end
