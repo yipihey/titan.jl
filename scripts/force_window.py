@@ -1,7 +1,8 @@
 """Face force and timescale audit from saved, fixed-grid cloud profiles.
 
-Usage: python3 force_window.py RUN FIRST_STEP LAST_STEP > force-window.csv
+Usage: python3 force_window.py RUN FIRST_STEP LAST_STEP [--shells N [N ...]] > force-window.csv
 """
+import argparse
 import csv
 import json
 import math
@@ -13,17 +14,23 @@ G = 6.67430e-8  # cm^3 g^-1 s^-2, src/Constants.jl
 TERMS = ("gravity", "pressure", "radiation", "viscosity", "advection", "net")
 
 
-def measure(fields, step, fraction):
+def measure(fields, step, fraction=None, *, shells=None):
+    """Integrate over faces with both adjacent shells inside the selected region."""
     # These dimensionless force ratios use radii and masses in solar units.
     # The dual mass is half the sum of the two neighbouring shell masses.
     rho = fields["logrho"]
-    edge = next((i for i, v in enumerate(rho) if v < rho[0] + math.log10(fraction)), None)
-    if edge is None:
-        raise ValueError("No threshold crossing in profile")
-    # Exclude the last interface where the density crosses the threshold.
-    faces = range(edge-1)
-    if not faces:
-        raise ValueError("Density contour unresolved")
+    if (fraction is None) == (shells is None):
+        raise ValueError("Select one density contour or shell count")
+    if shells is None:
+        if not 0 < fraction <= 1 or not all(map(math.isfinite, rho)):
+            raise ValueError("Invalid density contour or profile")
+        threshold = rho[0] + math.log10(fraction)
+        shells = next((i for i, v in enumerate(rho) if v < threshold), None)
+        if shells is None:
+            raise ValueError("No threshold crossing in profile")
+    if not 2 <= shells <= len(rho):
+        raise ValueError("Need at least two resolved shells within the grid")
+    faces = range(shells-1)
     masses = [0.] + [10**v for v in fields["logm_o"]]
     radii = [10**v for v in fields["logr_o"]]
     weights = [0.5*(masses[i+2]-masses[i])*radii[i] for i in faces]
@@ -51,7 +58,7 @@ def measure(fields, step, fraction):
     tff = math.sqrt(3*math.pi/(32*G*density))
     return dict(step=int(step["step"]),time_s=step["t_s"],dt_s=step["dt_s"],t_ff_s=tff,
                 dt_over_t_ff=float(step["dt_s"])/tff,rho_c=step["rho_c"],T_c=step["T_c"],
-                fraction=fraction,core_shells=edge,outer_mass_solar=masses[edge],max_mach=max(fields["cv_mach"][:edge]),
+                fraction=fraction,core_shells=shells,outer_mass_solar=masses[shells],max_mach=max(fields["cv_mach"][:shells]),
                 **ratios,net_absolute=moment("net",abs)/scale,closure=gap)
 
 
@@ -78,16 +85,38 @@ def frames_for_steps(path, start, stop):
             yield fields, steps[i]
 
 
-def main(path, start, stop):
+def windows(frames, shells=None):
+    grid = None
+    for fields, step in frames:
+        if shells is None:
+            for fraction in (0.25, 0.5, 0.75):
+                yield measure(fields, step, fraction)
+        else:
+            # Check at the precision used in the moments, including every
+            # interior face. A fixed index on a moving grid changes radius.
+            if grid is None:
+                grid = fields["logr_o"]
+            if fields["logr_o"] != grid:
+                raise ValueError("Fixed-radius comparison requires the same grid")
+            for count in shells:
+                yield measure(fields, step, shells=count)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("first", type=int)
+    parser.add_argument("last", type=int)
+    parser.add_argument("--shells", nargs="+", type=int,
+                        help="Compare fixed inner shell counts instead of moving density contours")
+    args = parser.parse_args()
     out = None
-    for fields, step in frames_for_steps(path, start, stop):
-        for fraction in (0.25,0.5,0.75):
-            row = measure(fields,step,fraction)
-            if out is None:
-                out = csv.DictWriter(sys.stdout,fieldnames=row.keys(),lineterminator="\n")
-                out.writeheader()
-            out.writerow(row)
+    for row in windows(frames_for_steps(args.run, args.first, args.last), args.shells):
+        if out is None:
+            out = csv.DictWriter(sys.stdout,fieldnames=row.keys(),lineterminator="\n")
+            out.writeheader()
+        out.writerow(row)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]),int(sys.argv[2]),int(sys.argv[3]))
+    main()
