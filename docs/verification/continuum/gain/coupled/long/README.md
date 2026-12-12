@@ -165,3 +165,5 @@ Verify times, grids, reservoir conditions and controls before comparing
 endpoints. Budgets do not guarantee arrival at the requested time.
 
 The [endpoint radiation check](../../../freefall/contraction/trace/flux/mask/scale/closure/README.md) tests the algebraic flux equation over the first 130 steps.
+
+The [shared-face comparison](nested/README.md) identifies an initial pressure gradient that depends on how the digitized enclosed mass is sampled.
