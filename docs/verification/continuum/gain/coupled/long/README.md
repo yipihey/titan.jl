@@ -114,3 +114,26 @@ python3 -B test/test_force_window.py
 python3 -B scripts/force_window.py "$RUN" 1 93 --shells 80 85 88 > fixed.csv
 python3 -B scripts/cloud_centre.py "$RUN" 1 93 > centre.csv
 ```
+
+## Radiation transport screen and public replay
+
+The [interior flux check](radiation.csv) used the 94 saved checkpoints
+from initialization through step 93. None of the 55,836 interior
+face and group samples exceeded both neighbouring cE values. The
+largest ratio to their maximum was 0.9974625 in group 3 at step 1.
+The [weak-band experiment](../../../freefall/contraction/trace/flux/mask/scale/README.md)
+illustrates why this screen alone cannot certify the group solution.
+
+```sh
+python3 -B scripts/radiation_faces.py "$RUN"/ck/ck_0000000{00..93}.h5 > radiation.csv
+```
+
+During live monitoring, a versioned public snapshot through step 105
+contained 106 frames, 100 shells and 124 fields per frame. Its
+5,257,600 profile bytes matched the local export prefix exactly.
+Time, central temperature, log number density, step duration and
+protostar flag matched diagnostics.csv on every frame. The cumulative
+ratio agreed with the sum of signed ledger discrepancies divided by
+the sum of absolute escaping line energies to within 1e−13 relative,
+allowing for differences in floating-point summation order. This checks
+publication and display inputs. The physical solution remains provisional.
