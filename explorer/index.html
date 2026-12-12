@@ -921,17 +921,39 @@ function trackX(fr) { const xk = $("tx").value, s = fr.s; return xk === "M_star"
 function xOpts() { const xk = $("tx").value;
   return { xlabel: xk === "t" ? "years since the run's first frame" : xk === "t_yr" ? "time (yr)" : xk === "step" ? "step" : xk === "logn_c" ? "log₁₀(ρ_c/m_H) in cm⁻³" : "Mach 0.1 core mass (M☉)", xfmt: xk === "M_star" ? v => fmt(10 ** v) : null } }
 const lgp = v => v > 0 ? Math.log10(v) : NaN;
-function seekNearest(cv, e, xs) {
-  const px = e.clientX - cv.getBoundingClientRect().left, m = cv._map; if (!m) return;
-  let bi = -1, bd = Infinity; xs.forEach((x, j) => { if (!finite(x)) return; const d = Math.abs(m.A.X(x) - px); if (d < bd) { bd = d; bi = j } }); if (bi >= 0) seek(bi);
+// History abscissae can reverse during collapse. Keep the first closest
+// frame for both inspection and click-to-seek, even when x repeats.
+function nearestHistoryFrame(map, px) {
+  if (!map || !finite(px)) return -1;
+  let best = -1, distance = Infinity;
+  map.xs.forEach((x, i) => {
+    if (!finite(x)) return;
+    const d = Math.abs(map.A.X(x) - px);
+    if (d < distance) { distance = d; best = i }
+  });
+  return best;
 }
-function nearestIdx(cv, xs, px) { const m = cv._map; let bi = -1, bd = Infinity; if (!m) return -1; xs.forEach((x, j) => { if (!finite(x)) return; const d = Math.abs(m.A.X(x) - px); if (d < bd) { bd = d; bi = j } }); return bi }
+function historyCursor(cv, px) {
+  cv._hover = px;
+  const map = cv._map, i = nearestHistoryFrame(map, px);
+  cv._guide.hidden = i < 0;
+  if (i >= 0) cv._guide.style.left = map.A.X(map.xs[i]) + "px";
+  const q = map && RUNS[ST.run].frames[i < 0 ? ST.i : i]?.s;
+  cv._readout.textContent = q ? map.label(q) : "";
+}
+function historyMap(cv, map) {
+  cv._map = map;
+  if (map) {
+    cv._guide.style.top = map.A.m.t + "px";
+    cv._guide.style.bottom = map.A.m.b + "px";
+  }
+  historyCursor(cv, cv._hover);
+}
 function frameLine(g, A, h, x) { if (finite(x)) { g.strokeStyle = tok("--fg"); g.lineWidth = 1; g.beginPath(); g.moveTo(A.X(x), A.m.t); g.lineTo(A.X(x), h - A.m.b); g.stroke() } }
-function hoverLine(g, A, h, x) { if (finite(x)) { g.strokeStyle = tok("--muted"); g.lineWidth = 1; g.beginPath(); g.moveTo(A.X(x), A.m.t); g.lineTo(A.X(x), h - A.m.b); g.stroke() } }
 
 // generic multi-series chart of scalars of the selected run: ser = [{k, lab, c, dash}], log axis of |value| (negative as dotted) if opt.log
 function scalarChart(cv, ser, opt) {
-  const cur = ST.hv[cv.id], { g, w, h } = setup(cv), R = RUNS[ST.run], xs = R.frames.map(trackX);
+  const { g, w, h } = setup(cv), R = RUNS[ST.run], xs = R.frames.map(trackX);
   const Y = ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return opt.log ? (opt.abs ? (v > 0 ? Math.log10(v) : NaN) : lgp(v)) : v }));
   const Yn = opt.abs ? ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return v < 0 ? Math.log10(-v) : NaN })) : [];
   const fx = xs.filter(finite), fy = Y.flat().concat(Yn.flat()).filter(finite);
@@ -944,9 +966,7 @@ function scalarChart(cv, ser, opt) {
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
   ser.forEach((S, j) => { line(g, xs, Y[j], A.X, A.Y, S.c, S.dash, S.w || 1.8); if (opt.abs) line(g, xs, Yn[j], A.X, A.Y, S.c, 2, 1.6) });
   frameLine(g, A, h, xs[ST.i]); g.restore();
-  cv._map = { A, xs };
-  let ri = ST.i; if (cur !== null && cur !== undefined) { const b = nearestIdx(cv, xs, cur); if (b >= 0) { ri = b; hoverLine(g, A, h, xs[ri]) } }
-  return { ri, xs };
+  return { A, xs };
 }
 const xdesc = (q, xk) => xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
 
@@ -957,9 +977,9 @@ function fillTrackSel() {
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
 }
 function drawTrack() {
-  const cv = $("track"), R0 = RUNS[ST.run], yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
+  const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
   $("peakNote").hidden = !Object.hasOwn(peakLabels, yk);
-  if (!yk) { note(g, "No scalars in this run."); return }
+  if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {
     const R = RUNS[key]; if (!R || !R.frames.length || !onTrack(key) || !R.scalars.includes(yk)) continue;
@@ -967,7 +987,7 @@ function drawTrack() {
   }
   const xs = [], ys = []; series.forEach(S => S.pts.forEach(([x, y]) => { if (finite(x) && finite(y)) { xs.push(x); ys.push(y) } }));
   $("trh").textContent = (SLAB[yk] || [yk])[0];
-  if (!xs.length) { note(g, "No finite values of this quantity yet."); cv._map = null; $("trv").textContent = ""; return }
+  if (!xs.length) { note(g, "No finite values of this quantity yet."); historyMap(cv, null); return }
   let xl = mm(xs), yl = mm(ys);
   if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1]; const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog }, xOpts()));
@@ -977,10 +997,9 @@ function drawTrack() {
   if (cur) { const [x, y] = cur.pts[Math.min(ST.i, cur.pts.length - 1)]; frameLine(g, A, h, x);
     if (finite(x) && finite(y)) { g.fillStyle = col(ST.run); g.strokeStyle = tok("--panel"); g.lineWidth = 2; g.beginPath(); g.arc(A.X(x), A.Y(y), 4.5, 0, 7); g.fill(); g.stroke() } }
   g.restore();
-  cv._map = { A, pts: cur ? cur.pts : [] };
-  let ri = cur ? ST.i : -1;
-  if (cur && ST.tcur !== null && ST.tcur !== undefined) { const b = nearestIdx(cv, cur.pts.map(q => finite(q[1]) ? q[0] : NaN), ST.tcur); if (b >= 0) { ri = b; hoverLine(g, A, h, cur.pts[b][0]) } }
-  if (ri >= 0 && R0.frames[ri]) { const q = R0.frames[ri].s; $("trv").textContent = xdesc(q, xk) + "  ·  " + fmt(q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "") } else $("trv").textContent = "";
+  historyMap(cv, cur ? { A, xs:cur.pts.map(([x,y]) => finite(y) ? x : NaN),
+    label:q => xdesc(q, xk) + "  ·  " + fmt(q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "")
+  } : null);
 }
 function drawPhot() {
   const R = RUNS[ST.run], has = R && R.scalars && R.scalars.includes("r_ph_1") && R.frames.some(fr => GC.some((_,i) => finite(fr.s["r_ph_" + (i+1)])));
@@ -988,9 +1007,10 @@ function drawPhot() {
   const gs = []; for (let g = 1; g <= NGMAX; g++) if (R.scalars.includes("r_ph_" + g)) gs.push(g);
   const gn = groupNames(R);
   $("photkey").innerHTML = gs.map(g => `<span><i class="sw" style="background:${tok(GC[g - 1])}"></i>g${g}${gn[g] ? " " + gn[g] : ""}</span>`).join("");
-  for (const [id, pre, vid, lab] of [["phr", "r_ph_", "phv1", "r"], ["phl", "L_ph_", "phv2", "|L|"]]) {
-    const cv = $(id), r = scalarChart(cv, gs.map(g => ({ k: pre + g, c: tok(GC[g - 1]) })), { log: true, abs: lab === "|L|", none: "No group has a photosphere in this run yet." });
-    if (r) { const q = R.frames[r.ri].s; $(vid).textContent = xdesc(q, $("tx").value) + "  ·  " + gs.map(g => "g" + g + " " + fmt(q[pre + g])).join("  ") } else $(vid).textContent = "";
+  for (const [id, pre] of [["phr", "r_ph_"], ["phl", "L_ph_"]]) {
+    const cv = $(id), r = scalarChart(cv, gs.map(g => ({ k: pre + g, c: tok(GC[g - 1]) })), { log: true, abs: id === "phl", none: "No group has a photosphere in this run yet." });
+    historyMap(cv, r && {...r, label:q => xdesc(q, $("tx").value) + "  ·  " +
+      gs.map(g => "g" + g + " " + fmt(q[pre + g])).join("  ")});
   }
 }
 function drawNuc() {
@@ -999,7 +1019,8 @@ function drawNuc() {
   if (R.scalars.includes("L_nuc")) ser.push({ k: "L_nuc", lab: "total", c: tok("--faint"), dash: 3, w: 1.3 });
   $("nuckey").innerHTML = ser.map(S => `<span><i class="sw${S.dash ? " dash" : ""}" style="background:${S.c};color:${S.c}"></i>${S.lab}</span>`).join("");
   const r = scalarChart($("nuc"), ser, { log: true, none: "No positive process luminosity in these frames." });
-  if (r) { const q = R.frames[r.ri].s; $("nuv").textContent = xdesc(q, $("tx").value) + "  ·  " + ser.map(S => S.lab + " " + (q[S.k] > 0 ? fmt(q[S.k]) : "0")).join("  ·  ") } else $("nuv").textContent = "";
+  historyMap($("nuc"), r && {...r, label:q => xdesc(q, $("tx").value) + "  ·  " +
+    ser.map(S => S.lab + " " + (q[S.k] === 0 ? "0" : fmt(q[S.k]))).join("  ·  ")});
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1292,13 +1313,17 @@ $("cmpclear").addEventListener("click", async () => {
   CMP.clear(); saveCmp(); cmpUI(); $("ovr").value = "none";
   await loadSelected(MAN); showWarnings(); drawAll();
 });
-ST.hv = {};
-for (const [id, fn] of [["track", () => drawTrack()], ["phr", () => drawPhot()], ["phl", () => drawPhot()], ["nuc", () => drawNuc()]]) {
+for (const id of ["track","phr","phl","nuc"]) {
   const cv = $(id);
-  cv.addEventListener("pointermove", e => { const px = e.clientX - cv.getBoundingClientRect().left; ST.hv[id] = px; if (id === "track") ST.tcur = px; fn() });
-  cv.addEventListener("pointerleave", () => { ST.hv[id] = null; if (id === "track") ST.tcur = null; fn() });
-  cv.addEventListener("click", e => { const m = cv._map; if (!m) return; const px = e.clientX - cv.getBoundingClientRect().left;
-    const xs = id === "track" ? m.pts.map(q => finite(q[1]) ? q[0] : NaN) : m.xs, b = nearestIdx(cv, xs, px); if (b >= 0) seek(b) });
+  addPlotGuides(cv, ["_guide"]);
+  cv._readout = cv.closest(".card").querySelector(".hd .val");
+  const position = e => e.clientX - cv.getBoundingClientRect().left;
+  cv.addEventListener("pointermove", e => historyCursor(cv, position(e)));
+  cv.addEventListener("pointerleave", () => historyCursor(cv, null));
+  cv.addEventListener("click", e => {
+    const i = nearestHistoryFrame(cv._map, position(e));
+    if (i >= 0) seek(i);
+  });
 }
 function selectCost(o) {
   if (!o) return;
@@ -1318,12 +1343,12 @@ $("costStep").addEventListener("change",e=>{
   e.target.setCustomValidity("No measurement for this step.");
   e.target.reportValidity();
 });
-for (const cv of perfCharts) {
+function addPlotGuides(cv, keys) {
   const plot = document.createElement("div");
   plot.className = "plot";
   cv.replaceWith(plot);
   plot.appendChild(cv);
-  for (const key of ["_frame","_guide"]) {
+  for (const key of keys) {
     const guide = document.createElement("div");
     guide.className = "guide";
     guide.hidden = true;
@@ -1331,6 +1356,9 @@ for (const cv of perfCharts) {
     plot.appendChild(guide);
     cv[key] = guide;
   }
+}
+for (const cv of perfCharts) {
+  addPlotGuides(cv, ["_frame","_guide"]);
   function atPointer(e) {
     const A = cv._A, P = RUNS[ST.run]?.perf;
     if (!A || !P?.length) return null;

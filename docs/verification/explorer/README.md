@@ -318,3 +318,24 @@ derived columns. The coupled test compared both derived fields at all
 59 interval budgets. The running 100-zone control had 50 visible charts
 with zero displacement across three profile axes at widths 375, 760,
 1064 and 1300 pixels.
+
+## Stationary time histories
+
+The track, photospheric radii and luminosities, and nuclear histories
+reuse the last drawn axes and sample coordinates. Moving the cursor
+changes the vertical guide and text. A click uses the same nearest
+sample, with the first frame winning ties on non-monotone axes.
+The nuclear readout preserves signed measurements and shows a dash for
+unavailable values. The logarithmic nuclear plot shows positive values.
+
+The browser regression now counts canvas clears during pointer motion
+and leave, checks restoration of the selected frame and verifies that
+the track click selects the inspected step. It passed on the 343-frame
+control locally and over Funnel on the ongoing spectral pilot. The
+public version showed zero movement across 55 visible charts on all
+three radial axes at 375, 760, 1064 and 1300 CSS pixels. The control
+comparison over Funnel checked 171,500 H₂ samples and 342 step budgets.
+At pilot step 217, all 218 public frames agreed with the saved scalar
+and energy histories for the tested fields, and all 10,812,800 profile
+bytes matched the local export. These are Chromium tests with mobile
+emulation at the narrowest width.

@@ -56,6 +56,44 @@ async function check(browser, url, width, touch) {
     assert(stats.guideError <= 1,"Guide should be within one CSS pixel of the pointer");
     assert.deepEqual(stats.overflow,[]);
   }
+  // Hovering a history used to repaint both photosphere charts and
+  // rebuild every series on each event. Count clears across all canvases.
+  await page.selectOption("#tx","step");
+  const history = await page.evaluate(()=>{
+    const {RUNS, ST} = window.__ex, frames = RUNS[ST.run].frames;
+    const track = document.getElementById("track");
+    const canvas = CanvasRenderingContext2D.prototype, clear = canvas.clearRect;
+    const repaints = [], badGuides = [];
+    canvas.clearRect = function(...args) {
+      repaints.push(this.canvas.id);
+      return clear.apply(this,args);
+    };
+    // Mouse clicks can round to whole CSS pixels on high-density plots.
+    const box = track.getBoundingClientRect();
+    const pos = {clientX:Math.round(box.left + box.width/3),pointerType:"mouse"};
+    const distance = frames.map(f=>Math.abs(track._map.A.X(f.s.step) - (pos.clientX-box.left)));
+    const index = distance.indexOf(Math.min(...distance));
+    let inspected;
+    try {
+      for (const c of document.querySelectorAll("#track,#phr,#phl,#nuc")) {
+        if (!c.offsetWidth) continue;
+        const before = c._readout.textContent;
+        c.dispatchEvent(new PointerEvent("pointermove",pos));
+        if (c===track) inspected = c._readout.textContent;
+        if (c._map && c._guide.hidden) badGuides.push(c.id);
+        c.dispatchEvent(new PointerEvent("pointerleave"));
+        if (!c._guide.hidden || before!==c._readout.textContent) badGuides.push(c.id);
+      }
+    } finally { canvas.clearRect = clear }
+    track.dispatchEvent(new MouseEvent("click",pos));
+    return {repaints,badGuides,inspected,selected:track._readout.textContent,
+            step:frames[ST.i].s.step,expected:frames[index].s.step};
+  });
+  assert.deepEqual(history.repaints,[]);
+  assert.deepEqual(history.badGuides,[]);
+  assert.equal(history.step,history.expected);
+  assert(history.inspected.startsWith("step "+history.step+" "));
+  assert.equal(history.inspected,history.selected);
   // Verify the real controller history when a live run has switched
   // integrators. Check every canvas, since a header can move later rows.
   const recovery = await page.evaluate(()=>{
