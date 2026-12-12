@@ -242,3 +242,32 @@ profile axes. The coupled test on `z19-bands-200` compared 27 frames,
 27,000 line samples and 26 ledger entries, including cumulative ratios.
 The five-frame Eulerian replay checked both signed support ratios against
 the binary profiles, including their CSV exports and the outer boundary.
+
+## Accepted steps and time resolution
+
+The cost panels retain each complete row of perf.csv even when profile
+output is sparse. Hover or tap selects an actual step. The step field
+can resolve individual records when multiple points share a pixel.
+The frame cursor uses the closest saved profile, which may differ from
+the selected performance step. The Step CSV contains all eleven recorded
+columns plus t_ff_s and dt_over_t_ff, with the run identifiers. It uses
+the precision of perf.csv, including the recorded central density.
+
+For the [time comparison](../continuum/freefall/time/README.md) the
+browser check compared all 59 rows, including the two derived columns,
+against the file and G from src/Constants.jl. A separate browser-only
+series of 2,401 records includes one step with seven Newton rejections
+and an invalid density. The test checks that the retry peak survives
+and unavailable time scales stay blank. On a 375-pixel touch viewport
+and a 1300-pixel desktop the linked guide moved without redrawing the
+cost canvases. The hover test measured zero layout shift for all 48
+charts at 375, 760, 1064 and 1300 pixels, on all three profile axes.
+
+Use a completed managed run. For the checks below RUN_URL selects
+the same run as the local directory.
+
+```sh
+node test/explorer_steps.cjs "$RUN_URL" "$D/z19-time-quarter"
+node test/explorer_hover.cjs "$RUN_URL"
+node test/coupled_explorer.cjs "$RUN_URL" "$D/z19-time-quarter"
+```

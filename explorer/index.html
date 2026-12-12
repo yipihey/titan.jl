@@ -63,7 +63,7 @@ input[type=number]::placeholder { color: var(--faint) }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 @media (max-width: 600px) { #nuv { height: 4lh } }
-.plot { position: relative; min-width: 0; align-self: end }
+.plot { position: relative; overflow: clip; min-width: 0; align-self: end }
 .guide { position: absolute; width: 1px; background: var(--muted); pointer-events: none }
 canvas { width: 100%; display: block; touch-action: pan-y }
 .prof canvas { height: 190px; cursor: crosshair }
@@ -258,16 +258,19 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note">Integrals of the network's own energy generation rate over the zones of the frame, split by process (pp, D, ³He, CNO, 3α, heavier). A process that produces nothing is a gap on the logarithmic axis.</p>
   </section>
 
-  <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div></div>
+  <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div><label>Inspect step <input type="number" id="costStep" step="1" inputmode="numeric"></label><button id="stepsCSV" disabled>Step CSV</button></div>
     <div class="chips" id="perfchips" aria-live="polite"></div>
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Time step Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Newton iterations per step</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Step error estimate</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">One point per accepted step, from the run's perf.csv (or its log). The vertical line is the step of the frame shown. Rejections: Newton failures and error-estimate failures (stacked) before the step was accepted.</p>
+    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. The curvature estimate measures local step error relative to the controller tolerance. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
 </div>
 <script>
@@ -451,6 +454,7 @@ async function loadRun(e) {
       if (r.ok) perf = parsePerf(await r.text());
       else if (e.perf) throw Error("step history unavailable");
     }
+    if (key === ST.run) ST.pfcur = null;
     RUNS[key] = { frames, buf, meta, desc, fin, scalars: meta.scalars, ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
@@ -461,9 +465,11 @@ async function loadRun(e) {
 function parsePerf(txt) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
   lines.pop(); // Ignore a trailing row still being appended.
-  return lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
+  const rows = lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
     Object.fromEntries(hd.map((k,j) => [k,k === "mode" ? v[j] : v[j] === "" ? NaN : Number(v[j])])))
-    .filter(o => Number.isSafeInteger(o.step));
+    .filter(o => Number.isSafeInteger(o.step)).map(stepScales);
+  if (rows.some((o,i)=>i && o.step <= rows[i-1].step)) throw Error("Unordered step history");
+  return rows;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -915,60 +921,110 @@ function drawNuc() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Run cost from perf.csv (step, t_s, dt_s, wall_s, mode, newton_iters, err_est, rej_newton, rej_err, rho_c, T_c)
-// ---------------------------------------------------------------------------------------------------------------------
+// One record per completed step. Keep the raw series separate from saved
+// profiles, which may be sparse. The gas reference time uses G in cgs.
+function stepScales(o) {
+  const G = 6.67430e-8; // Constants.G_NEWTON
+  const t = finite(o.rho_c) && o.rho_c > 0 ? Math.sqrt(3*Math.PI/(32*G*o.rho_c)) : NaN;
+  return {...o, t_ff_s:t, dt_over_t_ff:finite(t) && t > 0 && finite(o.dt_s) && o.dt_s > 0 ? o.dt_s/t : NaN};
+}
+const perfCharts = Array.from({length:7},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
-function bucket(P, nb) {      // at most nb points: mean of wall, dt, nit; sum of rejections; first of the bucket for the step
-  if (P.length <= nb) return P;
-  const out = [], sz = P.length / nb;
-  for (let b = 0; b < nb; b++) { const lo = Math.floor(b * sz), hi = Math.max(lo + 1, Math.floor((b + 1) * sz)), sl = P.slice(lo, hi), n = sl.length, av = k => sl.reduce((a, o) => a + o[k], 0) / n;
-    out.push({ step: sl[Math.floor(n / 2)].step, wall_s: av("wall_s"), dt_s: av("dt_s"), newton_iters: av("newton_iters"), rej_newton: av("rej_newton"), rej_err: av("rej_err"), mode: sl[Math.floor(n / 2)].mode, t_s: sl[0].t_s }) }
-  return out;
+// Search the measured steps directly, including gaps and nonzero starts.
+function nearestStep(rows, step) {
+  let lo=0, hi=rows.length;
+  while (lo < hi) {
+    const i = (lo+hi) >>> 1;
+    if (rows[i].step < step) lo = i+1; else hi = i;
+  }
+  return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
+}
+function perfCursor(o) {
+  if (document.activeElement !== $("costStep")) {
+    $("costStep").value = o?.step ?? "";
+    $("costStep").setCustomValidity("");
+  }
+  const values = o ? [fmt(o.wall_s)+" s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
+    "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
+    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",fmt(o.err_est)] : [];
+  perfCharts.forEach((cv,i)=>{
+    const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
+    const text = o ? "step "+o.step+" · "+values[i] : "";
+    if (v.textContent !== text) v.textContent = text;
+    guide.hidden = !o || !A;
+    if (!guide.hidden) guide.style.left = A.X(o.step)+"px";
+  });
 }
 function drawPerf() {
-  const R = RUNS[ST.run], P0 = R ? R.perf : [], cvs = ["pf1", "pf2", "pf3", "pf4", "pf5"].map($), step = R && R.frames.length ? R.frames[ST.i].s.step : NaN;
-  $("perfh").textContent = "Run cost (" + (ST.run || "") + ")";
-  if (!P0.length) { cvs.forEach(cv => { const { g } = setup(cv); note(g, "No perf.csv for this run (no per-step cost record published).") }); $("perfchips").innerHTML = ""; $("perfkey").innerHTML = ""; ["pv1", "pv2", "pv3", "pv4", "pv5"].forEach(i => $(i).textContent = ""); return }
-  const P = bucket(P0, 1200), xs = P.map(o => o.step), xl0 = mm(xs), xl = xl0[1] > xl0[0] ? xl0 : [xl0[0] - 1, xl0[1] + 1];
-  const wall = P0.map(o => o.wall_s).filter(x => x > 0), tot = wall.reduce((a, b) => a + b, 0), nrej = P0.filter(o => o.rej_newton + o.rej_err > 0).length;
-  const modes = [...new Set(P0.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
-  $("perfchips").innerHTML = [["steps", P0.length + " (" + P0[0].step + "–" + P0[P0.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
-    ["last 100 steps median", fmt(pct(P0.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P0.length).toFixed(1) + " %)"],
-    ["mean Newton iterations", fmt(P0.reduce((a, o) => a + o.newton_iters, 0) / P0.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
+  const R = RUNS[ST.run], P = R.perf;
+  // The chart data stay fixed during playback. Only move the two guides.
+  const layout = [perfCharts[0].clientWidth,devicePixelRatio,tok("--fg"),tok("--bg")].join("/");
+  $("sec_perf").hidden = !P.length;
+  if (P.length && drawPerf.rows === P && drawPerf.layout === layout) return updateStepGuides(R);
+  drawPerf.rows = P;
+  drawPerf.layout = layout;
+  $("perfh").textContent = "Run cost and time resolution (" + ST.run + ")";
+  $("stepsCSV").disabled = !P.length;
+  if (!P.length) return;
+  $("costStep").min = P[0].step;
+  $("costStep").max = P.at(-1).step;
+  const xs = P.map(o => o.step), xl = P.length > 1 ? [xs[0], xs.at(-1)] : [xs[0] - 1, xs[0] + 1];
+  const wall = P.map(o => o.wall_s).filter(x => x > 0), tot = wall.reduce((a, b) => a + b, 0), nrej = P.filter(o => o.rej_newton + o.rej_err > 0).length;
+  const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
+  $("perfchips").innerHTML = [["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
+    ["last 100 steps median", fmt(pct(P.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
+    ["mean Newton iterations", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
-  const cur = ST.pfcur, nearest = px => { const A = cvs[0]._A; if (!A) return -1; let bi = 0, bd = Infinity; P.forEach((o, j) => { const d = Math.abs(A.X(o.step) - px); if (d < bd) { bd = d; bi = j } }); return bi };
-  const hi = cur === null || cur === undefined ? -1 : nearest(cur);
   const panel = (cv, vid, ys, log, o) => {
     const { g, w, h } = setup(cv), fy = ys.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
-    if (!L.length) { note(g, "No finite values."); $(vid).textContent = ""; return null }
+    if (!L.length) { cv._A = null; note(g, log ? "No positive values." : "No finite values."); $(vid).textContent = ""; return null }
     let yl = mm(L); if (o.zero) yl[0] = Math.min(0, yl[0]); const p = 0.06 * (yl[1] - yl[0] || 1); yl = [yl[0] - (o.zero ? 0 : p), yl[1] + p];
     const A = axes(g, w, h, xl, yl, { ylog: log, xlabel: "step" }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
     const Y = ys.map(v => log ? lgp(v) : v);
-    if (o.dots) { P.forEach((q, j) => { g.fillStyle = mcol[q.mode] || tok(o.c); if (finite(Y[j])) { g.beginPath(); g.arc(A.X(q.step), A.Y(Y[j]), 1.6, 0, 7); g.fill() } }) } else line(g, xs, Y, A.X, A.Y, tok(o.c), false, 1.2);
-    if (o.ref !== undefined) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(A.m.l, A.Y(o.ref)); g.lineTo(w, A.Y(o.ref)); g.stroke(); g.setLineDash([]) }
-    frameLine(g, A, h, step); if (hi >= 0) hoverLine(g, A, h, xs[hi]);
+    if (o.dots || P.length === 1) { P.forEach((q, j) => { g.fillStyle = mcol[q.mode] || tok(o.c); if (finite(Y[j])) { g.beginPath(); g.arc(A.X(q.step), A.Y(Y[j]), 1.6, 0, 7); g.fill() } }) } else line(g, xs, Y, A.X, A.Y, tok(o.c), false, 1.2);
+    if (o.ref !== undefined && o.ref >= yl[0] && o.ref <= yl[1]) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(A.m.l, A.Y(o.ref)); g.lineTo(w, A.Y(o.ref)); g.stroke(); g.setLineDash([]) }
     g.restore(); return A;
   };
-  panel(cvs[0], "pv1", P.map(o => o.wall_s), true, { c: "--run-a", dots: P.length < 400 });
-  panel(cvs[1], "pv2", P.map(o => o.dt_s), true, { c: "--run-b" });
-  panel(cvs[2], "pv3", P.map(o => o.newton_iters), false, { c: "--c3", zero: true });
+  panel(perfCharts[0], "pv1", P.map(o => o.wall_s), true, { c: "--run-a", dots: P.length < 400 });
+  panel(perfCharts[1], "pv2", P.map(o => o.dt_s), true, { c: "--run-b" });
+  panel(perfCharts[2], "pv3", P.map(o => o.newton_iters), false, { c: "--c3", zero: true });
   {   // rejections: stacked bars
-    const cv = cvs[3], { g, w, h } = setup(cv), tt = P.map(o => o.rej_newton + o.rej_err), top = Math.max(1, ...tt), A = axes(g, w, h, xl, [0, top * 1.08], { xlabel: "step" }); cv._A = A;
+    const cv = perfCharts[3], { g, w, h } = setup(cv), tt = P.map(o => o.rej_newton + o.rej_err), top = Math.max(1, mm(tt)[1]), A = axes(g, w, h, xl, [0, top * 1.08], { xlabel: "step" }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
     const bw = Math.max(1, (A.X(xl[1]) - A.X(xl[0])) / P.length - 0.5);
     P.forEach(o => { const x = A.X(o.step) - bw / 2; let y0 = 0; for (const [v, c] of [[o.rej_newton, "--c4"], [o.rej_err, "--c5"]]) { if (!(v > 0)) continue; g.fillStyle = tok(c); g.fillRect(x, A.Y(y0 + v), bw, A.Y(y0) - A.Y(y0 + v)); y0 += v } });
-    frameLine(g, A, h, step); if (hi >= 0) hoverLine(g, A, h, xs[hi]); g.restore();
-      }
+    g.restore();
+  }
   {   // mode strip: one row per mode
-    const cv = cvs[4], { g, w, h } = setup(cv), A = axes(g, w, h, xl, [-0.5, modes.length - 0.5], { xlabel: "step", noy: true }); cv._A = A;
+    const cv = perfCharts[4], { g, w, h } = setup(cv), A = axes(g, w, h, xl, [-0.5, modes.length - 0.5], { xlabel: "step", noy: true }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
     P.forEach(o => { const i = modes.indexOf(o.mode); g.fillStyle = mcol[o.mode]; g.fillRect(A.X(o.step) - 1, A.Y(i) - 8, 2, 16) });
-    frameLine(g, A, h, step); g.restore();
+    g.restore();
   }
-  if (hi >= 0) { const o = P[hi], t = "step " + o.step + (P.length < P0.length ? " (binned)" : ""); $("pv1").textContent = t + "  ·  " + fmt(o.wall_s) + " s"; $("pv2").textContent = t + "  ·  " + fmt(o.dt_s) + " s"; $("pv3").textContent = t + "  ·  " + fmt(o.newton_iters);
-    $("pv4").textContent = t + "  ·  Newton " + fmt(o.rej_newton) + ", error " + fmt(o.rej_err); $("pv5").textContent = t + "  ·  " + o.mode }
-  else ["pv1", "pv2", "pv3", "pv4", "pv5"].forEach(i => $(i).textContent = "");
+  panel(perfCharts[5], "pv6", P.map(o => o.dt_over_t_ff), true, { c: "--run-b" });
+  panel(perfCharts[6], "pv7", P.map(o => o.err_est), true, { c: "--c3", ref:0 });
+  for (const cv of perfCharts) {
+    const A = cv._A;
+    if (A) {
+      for (const guide of [cv._guide,cv._frame]) {
+        guide.style.top = A.m.t+"px";
+        guide.style.bottom = A.m.b+"px";
+      }
+    }
+  }
+  updateStepGuides(R);
+}
+function updateStepGuides(R) {
+  const step = R.frames[ST.i].s.step;
+  for (const cv of perfCharts) {
+    const A = cv._A;
+    cv._frame.hidden = !A || A.X(step) < A.m.l || A.X(step) > A.X.w;
+    if (!cv._frame.hidden) cv._frame.style.left = A.X(step)+"px";
+  }
+  const requested = ST.costStep ?? step;
+  const shown = R.perf[nearestStep(R.perf,requested)];
+  perfCursor(ST.pfcur ?? (shown?.step === requested ? shown : null));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1019,15 +1075,28 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  downloadCSV(R,header,rows,profile ? "-step-" + fr.s.step : "-history");
+}
+function downloadCSV(R,header,rows,suffix) {
   const quote = x => '"' + String(x).replaceAll('"', '""') + '"';
   const id = [quote(ST.run), quote(R.source.source_id || ""), quote(R.source.provenance_id || "")];
-  const lines = [header.map(quote).join(","), ...rows.map(row =>
-    [...id, ...row.map(x => Object.is(x,-0) ? "-0" : finite(x) ? x : "")].join(","))];
+  function cell(x) {
+    if (typeof x === "string") return /^[A-Za-z][A-Za-z0-9_]*$/.test(x) ? quote(x) : "";
+    return Object.is(x,-0) ? "-0" : finite(x) ? x : "";
+  }
+  const lines = [header.map(quote).join(","), ...rows.map(row => [...id,...row.map(cell)].join(","))];
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type:"text/csv"}));
-  a.download = ST.run + (profile ? "-step-" + fr.s.step : "-history") + ".csv";
+  a.download = ST.run + suffix + ".csv";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+$("stepsCSV").addEventListener("click",()=>{
+  const R = RUNS[ST.run];
+  if (!R?.perf.length) return;
+  const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff"];
+  downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
+              R.perf.map(o=>keys.map(k=>o[k])),"-steps");
+});
 function selectZone() {
   probe();
   if (touchProfiles.matches) { ST.cursor = null; updateProfileCursor(); }
@@ -1037,7 +1106,7 @@ $("field").addEventListener("change", probe);
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
-function seek(i) { const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
+function seek(i) { ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
 function drawAll() {
   const R = RUNS[ST.run];
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
@@ -1049,7 +1118,7 @@ function drawAll() {
   safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
 async function selectRun() {
-  if (ST.run !== $("run").value) { ST.pin = null; ST.cursor = null; if (ST.playing) $("play").click(); }
+  if (ST.run !== $("run").value) { ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
   if (!RUNS[ST.run]?.frames.length) {
@@ -1141,10 +1210,55 @@ for (const [id, fn] of [["track", () => drawTrack()], ["phr", () => drawPhot()],
   cv.addEventListener("click", e => { const m = cv._map; if (!m) return; const px = e.clientX - cv.getBoundingClientRect().left;
     const xs = id === "track" ? m.pts.map(q => finite(q[1]) ? q[0] : NaN) : m.xs, b = nearestIdx(cv, xs, px); if (b >= 0) seek(b) });
 }
-for (const id of ["pf1", "pf2", "pf3", "pf4", "pf5"]) { const cv = $(id);
-  cv.addEventListener("pointermove", e => { ST.pfcur = e.clientX - cv.getBoundingClientRect().left; drawPerf() }); cv.addEventListener("pointerleave", () => { ST.pfcur = null; drawPerf() });
-  cv.addEventListener("click", e => { const A = cv._A, R = RUNS[ST.run]; if (!A || !R || !R.frames.length) return; const px = e.clientX - cv.getBoundingClientRect().left;
-    const sv = (() => { const x0 = A.X(0), x1 = A.X(1); return (px - x0) / (x1 - x0) })(); let bi = 0, bd = Infinity; R.frames.forEach((fr, j) => { const d = Math.abs(fr.s.step - sv); if (d < bd) { bd = d; bi = j } }); seek(bi) }) }
+function selectCost(o) {
+  if (!o) return;
+  const R = RUNS[ST.run];
+  ST.pfcur = null;
+  seek(nearestStep(R.frames.map(f=>f.s),o.step));
+  ST.costStep = o.step;
+  $("costStep").value = o.step;
+  perfCursor(o);
+}
+$("costStep").addEventListener("input",e=>e.target.setCustomValidity(""));
+$("costStep").addEventListener("change",e=>{
+  const P = RUNS[ST.run]?.perf, s = e.target.valueAsNumber;
+  if (!P?.length) return;
+  const row = P[nearestStep(P,s)];
+  if (row?.step === s) return selectCost(row);
+  e.target.setCustomValidity("No measurement for this step.");
+  e.target.reportValidity();
+});
+for (const cv of perfCharts) {
+  const plot = document.createElement("div");
+  plot.className = "plot";
+  cv.replaceWith(plot);
+  plot.appendChild(cv);
+  for (const key of ["_frame","_guide"]) {
+    const guide = document.createElement("div");
+    guide.className = "guide";
+    guide.hidden = true;
+    if (key === "_frame") guide.style.background = "var(--fg)";
+    plot.appendChild(guide);
+    cv[key] = guide;
+  }
+  function atPointer(e) {
+    const A = cv._A, P = RUNS[ST.run]?.perf;
+    if (!A || !P?.length) return null;
+    const px = e.clientX - cv.getBoundingClientRect().left;
+    return P[nearestStep(P,(px - A.X(0))/(A.X(1) - A.X(0)))];
+  }
+  cv.addEventListener("pointermove",e=>{
+    if (e.pointerType !== "mouse") return;
+    const o = atPointer(e);
+    if (o !== ST.pfcur) { ST.pfcur = o; perfCursor(o); }
+  });
+  cv.addEventListener("pointerleave",()=>{
+    ST.pfcur = null;
+    const R = RUNS[ST.run];
+    if (R?.frames.length) updateStepGuides(R);
+  });
+  cv.addEventListener("click",e=>selectCost(atPointer(e)));
+}
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(drawAll, 120) });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
 new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

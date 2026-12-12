@@ -1,0 +1,92 @@
+// node test/explorer_steps.cjs URL_WITH_RUN MANAGED_RUN
+// Verify the actual per-step export, then stress-test an isolated copy of
+// the in-browser data with sparse profiles and a single narrow retry spike.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require("playwright");
+const [url,dir] = process.argv.slice(2);
+const constants = fs.readFileSync(path.join(__dirname,"../src/Constants.jl"),"utf8");
+const G = Number(constants.match(/const G_NEWTON\s*=\s*([\d.e+-]+)/)[1]);
+const [header,...records] = fs.readFileSync(path.join(dir,"export/perf.csv"),"utf8").trim().split("\n");
+const names = header.split(",");
+assert(records.length > 1);
+
+async function verifyData(page) {
+  const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
+  const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
+  const keys = JSON.parse("["+columns+"]").slice(3);
+  assert.deepEqual(keys,[...names,"t_ff_s","dt_over_t_ff"]);
+  assert.equal(csv.length,records.length);
+  for (const [i,record] of records.entries()) {
+    const row = csv[i].split(",").slice(3);
+    const raw = record.split(",");
+    names.forEach((name,j)=>{
+      if (name==="mode") assert.equal(JSON.parse(row[j]),raw[j]);
+      else assert.equal(row[j]==="" ? NaN : Number(row[j]), raw[j]==="" ? NaN : Number(raw[j]));
+    });
+    const rho = +raw[names.indexOf("rho_c")], dt = +raw[names.indexOf("dt_s")];
+    const rate = Math.sqrt(32*G*rho/(3*Math.PI));
+    assert(Math.abs(Number(row.at(-2))*rate-1)<8*Number.EPSILON);
+    assert(Math.abs(Number(row.at(-1))/(dt*rate)-1)<8*Number.EPSILON);
+  }
+  console.log("Verified",csv.length,"accepted steps, reference times, timestep ratios and raw fields");
+}
+
+async function verifyInteraction(page,touch) {
+  const stats = await page.evaluate(touch=>{
+    const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
+    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff"].includes(k)).join(",")];
+    for (let j=0;j<2401;j++) {
+      const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
+      rows.push(rows[0].split(",").map(k=>row[k]).join(","));
+    }
+    R.perf = parsePerf(rows.join("\n")+"\n");
+    drawAll();
+    const cv = document.getElementById("pf2"), box=cv.getBoundingClientRect();
+    const read = id=>document.getElementById(id).textContent;
+    const ctx=cv.getContext("2d"), clear=ctx.clearRect;
+    let redraws=0;
+    ctx.clearRect = function(...args) { redraws++; return clear.apply(this,args); };
+    const x=box.left+cv._A.X(1300);
+    cv.dispatchEvent(new PointerEvent(touch?"click":"pointermove",{
+      pointerType:touch?"touch":"mouse",clientX:x,clientY:box.top+5
+    }));
+    const picked = Number(document.getElementById("costStep").value);
+    const readout = read("pv4");
+    const result = {readout,picked,redraws,pixelError:cv._A.X(picked)-cv._A.X(1300),
+      shift:cv.getBoundingClientRect().top-box.top,
+      offset:cv._guide.getBoundingClientRect().left-box.left-cv._A.X(picked)};
+    cv.dispatchEvent(new PointerEvent("pointerleave"));
+    return result;
+  },touch);
+  // Touch click coordinates may be rounded to a whole CSS pixel. Several
+  // steps occupy a pixel, so check the exact probe as well as the tap.
+  assert(Math.abs(stats.pixelError)<=1);
+  if (!touch) assert.equal(stats.picked,1300);
+  assert(stats.readout.startsWith("step "+stats.picked+" · Newton "+(stats.picked===1300?"7":"0")));
+  await page.locator("#costStep").fill("1300");
+  await page.locator("#costStep").press("Tab");
+  assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
+  assert.match(await page.textContent("#pv6"),/t_ff –/);
+  assert.equal(stats.redraws,0);
+  assert.equal(stats.shift,0);
+  assert(Math.abs(stats.offset)<=1);
+}
+(async()=>{
+  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  try {
+    for (const touch of [false,true]) {
+      const page = await browser.newPage({viewport:{width:touch?375:1300,height:812},isMobile:touch,hasTouch:touch});
+      const errors=[];
+      page.on("pageerror",e=>errors.push(String(e)));
+      page.on("console",m=>{if(m.type()==="error") errors.push(m.text());});
+      await page.goto(url);
+      await page.waitForFunction(()=>window.__ready);
+      await verifyData(page);
+      await verifyInteraction(page,touch);
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});
