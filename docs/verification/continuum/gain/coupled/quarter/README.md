@@ -42,3 +42,5 @@ julia --project=. scripts/compare_clouds.jl --vary-reservoir \
   --vary-initial=rho,h2_pops "$D/cloud-quarter-compare" \
   "$D/z19-time-quarter" "$D/z19-spectral-quarter"
 ```
+
+The [diffusion study](diffusion/README.md) varies the turbulent energy diffusion coefficient on the same grid.
