@@ -173,6 +173,24 @@ A numerical stop carries no implication for stellar death.
   mapping in provenance.json. The provenance digest identifies that file
   byte for byte.
 
+To preserve a growing coupled H₂ cloud record from step zero with one
+snapshot and checkpoint per step, choose a directory outside the run.
+Use Python 3.11 or later with h5dump. The following example records
+the first 246 accepted steps and then checks them without writing.
+
+```sh
+python3 -B scripts/cloud_prefix.py "$RUN" 246 "$RECORD" --extend
+python3 -B scripts/cloud_prefix.py "$RUN" 246 "$RECORD"
+```
+
+Use a higher committed step with `--extend` to grow the same record.
+This checks the checkpoint step, elapsed seconds and Δt against the
+histories, checks stage order for each integrator and compares all
+previously recorded bytes before writing. It skips later steps being
+appended. The record contains the four CSV histories and SHA-256 hashes
+of inputs and checkpoints. Preserve the managed run separately for
+restart. A digest verifies file identity only.
+
 For offline recomputation from durable checkpoints, use a **new** directory.
 
 ```sh

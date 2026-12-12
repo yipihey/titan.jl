@@ -1,0 +1,112 @@
+"""Check or extend a coupled cloud history with a snapshot and checkpoint at every step.
+
+Requires Python 3.11+ and h5dump. Run from a separate directory from the
+simulation. The output records digests, not copies of the checkpoint files.
+"""
+import argparse
+import csv
+import hashlib
+import math
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import tomllib
+
+INPUTS = ("Manifest.toml", "config.toml", "boundary.toml", "provenance.json")
+STAGES = {"trbdf2": ("midpoint", "endpoint"), "be": ("endpoint",), "be_fallback": ("endpoint",)}
+
+
+def history(path, expected):
+    """Read exactly the requested records, ignoring even a partial following row."""
+    with path.open(newline="") as f:
+        lines = [f.readline()]
+        keys = next(csv.reader(lines))
+        rows = []
+        for step, stage in expected:
+            line = f.readline()
+            if not line.endswith("\n"):
+                raise ValueError(f"Incomplete {path.name} at step {step}")
+            row = dict(zip(keys, next(csv.reader([line])), strict=True))
+            if float(row["step"]) != step or row.get("stage") != stage:
+                raise ValueError(f"Expected {path.name} step {step} stage {stage}")
+            lines.append(line)
+            rows.append(row)
+    return "".join(lines).encode(), rows
+
+
+def clock(path):
+    args = ["h5dump", "-y", "-m", "%.17g", "-a", "/meta/step", "-a", "/meta/time", "-a", "/meta/dt"]
+    text = subprocess.check_output([*args, path], text=True)
+    step, time, dt = re.findall(r"DATA \{\s*(\S+)\s*\}", text)
+    return int(step), float(time), float(dt)
+
+
+def collect(run, stop):
+    # latest.toml is published after the ledger, snapshots and checkpoint.
+    latest = tomllib.loads((run/"latest.toml").read_text())
+    if not 1 <= stop <= latest["step"]:
+        raise ValueError(f"Requested step {stop} outside committed history")
+    out = {}
+    steps = range(1, stop+1)
+    out["solver.csv"], solver = history(run/"solver.csv", ((i,None) for i in steps))
+    out["conservation.csv"], _ = history(run/"conservation.csv", ((i,None) for i in steps))
+    out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(stop+1)))
+    stages = ((i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]])
+    out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
+    hashes = []
+
+    def record(name):
+        with (run/name).open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        hashes.append(f"{digest}  {name}\n")
+        return digest
+
+    for name in INPUTS:
+        record(name)
+    for i, row in enumerate(diag):
+        t, dt = float(row["time_s"]), float(row["dt_s"])
+        path = f"ck/ck_{i:09d}.h5"
+        if not math.isfinite(t) or not 0 < dt < math.inf or clock(run/path) != (i,t,dt):
+            raise ValueError(f"Invalid or inconsistent checkpoint clock at {i}")
+        if i:
+            accepted = solver[i-1]
+            previous = float(diag[i-1]["time_s"])
+            if (float(accepted["time_s"]) != t or float(accepted["dt_s"]) != dt
+                    or not previous < t or previous + dt != t):
+                raise ValueError(f"Inconsistent solver clock at {i}")
+        digest = record(path)
+        if i == latest["step"] and digest != latest["sha256"]:
+            raise ValueError("Latest checkpoint digest mismatch")
+    out["prefix.sha256"] = "".join(hashes).encode()
+    return out
+
+
+def publish(out, files, extend):
+    # Compare *all* retained bytes before replacing any file. Never allow
+    # an older request, a changed input or another run to rewrite a prefix.
+    for name, data in files.items():
+        path = out/name
+        old = path.read_bytes() if path.exists() or not extend else b""
+        if old != data and not (extend and data.startswith(old)):
+            raise ValueError(f"History mismatch in {name}")
+    if extend:
+        out.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            for name, data in files.items():
+                (Path(tmp)/name).write_bytes(data)
+            for name in files:
+                (Path(tmp)/name).replace(out/name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("stop", type=int)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--extend", action="store_true", help="Create or extend the record. Default is verification only.")
+    args = parser.parse_args()
+    if args.run.resolve() in (args.out.resolve(), *args.out.resolve().parents):
+        parser.error("Keep the record outside the managed run")
+    publish(args.out, collect(args.run, args.stop), args.extend)
+    print(f"Verified through step {args.stop} ({args.stop+1} checkpoints)")

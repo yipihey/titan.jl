@@ -1,0 +1,76 @@
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import cloud_prefix as prefix
+
+
+class CloudPrefix(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run = Path(tmp.name)
+        self.out = self.run/"record"
+        (self.run/"ck").mkdir()
+        for name in prefix.INPUTS:
+            (self.run/name).write_text("input")
+        for i in range(4):
+            (self.run/f"ck/ck_{i:09d}.h5").write_text(str(i))
+        (self.run/"latest.toml").write_text('step=3\nsha256="wrong"\n')
+        (self.run/"solver.csv").write_text(
+            "step,time_s,dt_s,mode\n1,1,1,trbdf2\n2,2,1,be_fallback\n3,3,1,be\n4,")
+        (self.run/"conservation.csv").write_text("step\n1\n2\n3\n4")
+        (self.run/"diagnostics.csv").write_text(
+            "step,time_s,dt_s\n0.0,0,1\n1.0,1,1\n2.0,2,1\n3.0,3,1\n")
+        (self.run/"h2_stages.csv").write_text(
+            "step,stage\n1,midpoint\n1,endpoint\n2,endpoint\n3,endpoint\n")
+        def clock(path):
+            i = int(path.read_text())
+            return i, float(i), 1.
+        mock = patch.object(prefix, "clock", clock)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def test_recovery_and_incomplete_tail(self):
+        first = prefix.collect(self.run, 1)
+        prefix.publish(self.out, first, True)
+        files = prefix.collect(self.run, 2)
+        self.assertEqual(files["h2_stages.csv"].count(b"endpoint"), 2)
+        self.assertTrue(files["solver.csv"].endswith(b"be_fallback\n"))
+        prefix.publish(self.out, files, True)
+        prefix.publish(self.out, files, False)
+        with self.assertRaises(ValueError):
+            prefix.publish(self.out, first, True)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            prefix.collect(self.run, 3)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            prefix.collect(self.run, 4)
+
+    def test_changed_input_prevents_partial_publication(self):
+        first = prefix.collect(self.run, 1)
+        prefix.publish(self.out, first, True)
+        (self.run/"config.toml").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "prefix.sha256"):
+            prefix.publish(self.out, prefix.collect(self.run, 2), True)
+        prefix.publish(self.out, first, False)
+
+    def test_different_step_and_clock(self):
+        (self.run/"ck/ck_000000001.h5").write_text("2")
+        with self.assertRaisesRegex(ValueError, "checkpoint clock"):
+            prefix.collect(self.run, 2)
+        (self.run/"ck/ck_000000001.h5").write_text("1")
+        (self.run/"solver.csv").write_text("step,time_s,dt_s,mode\n1,1.0000000000000002,1,trbdf2\n")
+        with self.assertRaisesRegex(ValueError, "solver clock"):
+            prefix.collect(self.run, 1)
+
+    def test_missing_stage(self):
+        (self.run/"h2_stages.csv").write_text("step,stage\n1,endpoint\n")
+        with self.assertRaisesRegex(ValueError, "midpoint"):
+            prefix.collect(self.run, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
