@@ -7,6 +7,7 @@ include(joinpath(@__DIR__,"..","scripts","refine.jl"))
 
 include("inflow_ledger.jl")
 include("fixed_faces.jl")
+include("test_rosseland_tail.jl")
 
 @testset "Science workflow" begin
     test_inflow(Titan.EnergyLedger)

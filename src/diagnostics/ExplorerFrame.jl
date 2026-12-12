@@ -112,7 +112,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("L", "L [L_sun] = 4 pi r^2 sum_g F_g (radiative luminosity, interface values averaged onto the cells)", Lrad_c)
     xc(i) = size(st.x_chem, 1) >= i ? st.x_chem[i, :] : nanv
     add!("xHp", "x(H+) per H nucleus", xc(I_HP))
-    add!("xH2", "x(H2) (per H nucleus)", xc(I_H2))
+    add!("xH2", "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot", xc(I_H2))
     add!("logxHm", "log x(H-) = log n(H-)/n_H,tot (algebraic steady state of the network)",
          has(:nHm) ? _l10.(sink[:nHm] ./ sink[:nH_tot]) : nanv)
     add!("logtau", "log tau_R: grey Rosseland optical depth (multigroup Rosseland mean, radiative only), integrated inwards from the outer mesh boundary", _l10.(τRc))
@@ -158,7 +158,12 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("KcKr", "K_cond/K_rad = kappa_R / kappa_cond (conductivity ratio; both K = 16 sigma T^3/(3 rho kappa); 0 where the conduction table gives no conduction)",
          [kapR[k] * inv_kappa_cond(kc[k]) for k in 1:n])
     ltdc = cfg.convection.enabled && L.iw > 0
-    Lcv = has(:F_conv) ? A .* sink[:F_conv] ./ L_SUN : fill(NaN, nb)
+    # Difference the face powers in cgs before averaging or compressing
+    # the luminosities for display. Positive convergence heats the gas.
+    conv_power = has(:F_conv) ? A .* sink[:F_conv] : fill(NaN, nb)
+    Lcv = conv_power ./ L_SUN
+    add!("cv_heat", "Convective heating [erg g⁻¹ s⁻¹], inner minus outer enthalpy power per shell mass at the snapshot",
+         ltdc ? -diff(conv_power) ./ old.dm : nanv)
     Lcd = has(:F_cond) ? A .* sink[:F_cond] ./ L_SUN : fill(NaN, nb)
     add!("L_conv", "L_conv [L_sun] = 4 pi r^2 F_conv (TDC enthalpy flux)", _avg(Lcv))
     add!("L_cond", "L_cond [L_sun] = 4 pi r^2 F_cond (electron conduction)", _avg(Lcd))
@@ -185,7 +190,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("cv_w", "TDC: turbulent velocity w at the interface [km/s], averaged onto the cells", ltdc ? _avg(st.w) ./ 1e5 : nanv)
     add!("cv_PtP", "TDC: P_turb / p_gas of the zone (P_turb = TDC turbulent pressure, p_gas = zone EOS pressure)", ltdc && has(:P_turb) ? sink[:P_turb] ./ pg : nanv)
     add!("cv_Dmix", "TDC: species mixing diffusivity D = alpha_D l w / 3 [cm^2/s] (interface, averaged)", has(:D_if) && ltdc ? _avg(sink[:D_if]) : nanv)
-    add!("cv_Q", "TDC: gas -> turbulence exchange Q_gas of the zone, as it enters the gas-energy row", has(:Q_gas) && ltdc ? sink[:Q_gas] : nanv)
+    add!("cv_Q", "Turbulent exchange Q_gas [erg/s] per shell, positive into gas. Snapshot evaluation excludes the time increment.", has(:Q_gas) && ltdc ? sink[:Q_gas] : nanv)
     add!("cv_lmix", "TDC: mixing length l = alpha_MLT H_P [R_sun] (interface, averaged)", has(:ell_if) ? _avg(sink[:ell_if]) ./ R_SUN : nanv)
     add!("cv_sup", "TDC: blob superadiabaticity sup (interface, averaged)", has(:sup_if) ? _avg(sink[:sup_if]) : nanv)
     add!("cv_Fconv_Ftot", "F_conv/(F_rad+F_conv), as used (TDC flux over radiative + TDC flux)", _nanavg(FcL))
@@ -203,6 +208,8 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         add!("mom_$key", "$label [cm s^-2] at zone outer face, outward positive, per dual cell mass",
              sink[:momentum][key])
     end
+
+    has(:h2_sources) && _add_rate_columns!(add!,_h2_sources(sink))
 
     # ---- scalars ----
     sn = String[]; sv = Float64[]
@@ -241,7 +248,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         divergence = diff(ws.luminosity) ./ volume
         ortho = vec(sum(view(st.h2_pops,lines.tables.model.ortho_idx,:);dims=1))
         add!("h2_line_net","Coupled H₂ gas loss after continuum return [erg cm⁻³ s⁻¹]",loss)
-        add!("h2_absorbed","Excess H₂ line power absorbed by continuum [erg cm⁻³ s⁻¹]",ws.Λ_cont)
+        add!("h2_absorbed","Excess H₂ line power absorbed by continuum [erg cm⁻³ s⁻¹]. Each line uses the extinction and emissivity of its own radiation group.",ws.Λ_cont)
         add!("h2_div","Endpoint H₂ luminosity difference per shell volume [erg cm⁻³ s⁻¹]",divergence)
         add!("h2_ortho","Fraction of H₂ in odd J levels",ortho)
         add!("h2_L","Endpoint net outward H₂ line luminosity at outer face [L☉]",ws.luminosity[2:end] ./ L_SUN)
@@ -250,6 +257,35 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         adds!("h2_closure",scale > 0 ? sum(abs,loss .* volume .- diff(ws.luminosity))/scale : NaN)
     end
     return ExplorerFrameData(F, sn, sv)
+end
+
+# Use the same fields for live diagnostics and offline rate reconstruction.
+function _h2_sources(sink)
+    fields = Tuple{String,String,Vector{Float64}}[]
+    add!(k,d,v) = push!(fields,(k,d,v))
+    rates = sink[:h2_sources]
+    for (key,label) in ((:hm,"H⁻ channel"),(:ion,"H₂⁺ channel"),
+                        (:neutral,"three-body formation with neutral colliders and reverse dissociation"),
+                        (:electron,"electron-impact dissociation and reverse recombination"),
+                        (:lw,"Lyman–Werner dissociation and reverse production"),
+                        (:hd,"H₂ exchange with D and D⁺ producing or destroying HD"))
+        add!("h2_rate_$key","Net H₂ formation via $label [molecules cm⁻³ s⁻¹]",
+             getproperty.(rates,key))
+    end
+    add!("h2_rate_net","Net local chemical H₂ formation, excluding transport [molecules cm⁻³ s⁻¹]",
+         0.5 .* sink[:nH_tot] .* sink[:dxH2_dt])
+    fields
+end
+
+# The standard recorder stores Float32 columns. A rate of 1e-69 is
+# physically distinct from zero. Store a signed fraction and integral
+# binary exponent so the display retains the range of the calculation.
+function _add_rate_columns!(add!,fields)
+    for (key,desc,values) in fields
+        parts = frexp.(values)
+        add!("frac_$key","Binary fraction of $desc",first.(parts))
+        add!("exp2_$key","Binary exponent of $key",Float64.(last.(parts)))
+    end
 end
 
 # ---------------------------------------------------------------------------------------------------------------

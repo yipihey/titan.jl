@@ -2,6 +2,44 @@ module H2TransferChecks
 using Test, ForwardDiff, Titan
 using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
 
+include("line_excess.jl")
+
+@testset "H₂ line continua follow the radiation bands" begin
+    spectrum = Titan.Trbdf2._line_continuum
+    edges = [0.7551]
+    transitions = [(;ν=e*EV_ERG/H_PLANCK) for e in (0.75,0.7552)]
+    x = (;T=[5.,5.],ρ=[2.,3.],κ=[1. 4.; -3. 0.],emiss=[1. 1.; 7. 7.],edges)
+    c = spectrum(x,transitions)
+    @test c.χ == [2. 12.; -6. 0.]
+    # At 5 K both the unscaled Planck intensity and the second group's
+    # fraction round to zero. Integrate the Wien tail at high precision.
+    # Omitted harmonics are smaller by exp(-1752), below BigFloat precision.
+    ν = BigFloat(transitions[2].ν)
+    kT = BigFloat(K_BOLTZ)*5
+    z = BigFloat(first(edges))*EV_ERG/kT
+    b = 15/big(π)^4*exp(-z)*(z^3 + 3z^2 + 6z + 6)
+    B = 2H_PLANCK*ν^3/C_LIGHT^2/expm1(H_PLANCK*ν/kT)
+    @test Float64(b) == Float64(B) == 0
+    # Rounding the two frequencies before subtraction costs O(z*eps()).
+    for k in 1:2
+        expected = x.ρ[k]*x.emiss[2,k]*B/(4SIGMA_SB*5^4*b)
+        @test c.jν[2,k] ≈ Float64(expected) rtol=4Float64(z)*eps()
+        @test c.jν[2,k] > 0
+    end
+    # In LTE, every transition must recover κρ Bν independently of the
+    # partition. Include a grey configuration with unused default edges.
+    for ng in (1,2), T in (300.,3000.,1e6)
+        weights = planck_group_fracs!(zeros(ng),T,ng,edges)
+        κ = reshape(collect(1.:ng),ng,1)
+        emiss = κ .* weights .* (4SIGMA_SB*T^4)
+        c = spectrum((;T=[T],ρ=[2.],κ,emiss,edges),transitions)
+        for (i,tr) in enumerate(transitions)
+            @test c.χ[i,1] == 2min(i,ng)
+            @test c.jν[i,1] ≈ c.χ[i,1]*H2Lines._planck_Bnu(tr.ν,T) rtol=128eps()
+        end
+    end
+end
+
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
     # Deliberately equal integrated energies with opposite local errors.
@@ -119,6 +157,16 @@ end
             @test work.Λ_cont[1] ≈ scale*3*(-expm1(-c)) rtol=4eps()
             @test all(iszero,work.J_eff)
         end
+        # With zero local line profile both transitions must follow
+        # their own prescribed continua on the very same ray.
+        spectra = H2Lines.SpectralContinuum(reshape([-0.2,0.7],2,1),reshape([2.,3.],2,1))
+        work = H2ALIWorkspace(1,m_sub)
+        I,D = [4.0 1.0],[3.0 0.0]
+        H2Lines._leg!(work,ray,grid,coeff,spectra,[1.0],m_sub,zeros(1),I,D,ones(2),1,true)
+        @test I[1] ≈ 4exp(0.2) + 2expm1(0.2)/0.2
+        @test I[2] ≈ exp(-0.7) - 3expm1(-0.7)/0.7
+        @test D[1] ≈ 3exp(0.2)
+        @test D[2] == 0
     end
 
     C_sub = zeros(Float64, 4, 4)
@@ -160,6 +208,23 @@ end
     chic_thin  = fill(1e-22, nz)
     chic_thick = fill(1e-12, nz) # τ_c ~ 1e3 >> 1
     Cz = [C_sub for _ in 1:nz]
+
+    @testset "Spectral continuum inputs" begin
+        work = H2ALIWorkspace(nz,m_sub)
+        run_spectral(c;kwargs...) = solve_h2_ali!(work,r,T_vec,nH_v,nH2_v,nHe_v,nHp_v,ne_v,c;
+            model=m_sub,C_deexc_zones=Cz,tol=1e-12,kwargs...)
+        χ = fill(1e-15,nz)
+        spectra = H2Lines.SpectralContinuum(repeat(χ',2,1),
+            [χ[k]*H2Lines._planck_Bnu(tr.ν,T_vec[k]) for tr in trs,k in 1:nz])
+        @test run_spectral(χ).converged
+        reference = copy(work.luminosity)
+        @test run_spectral(spectra).converged
+        @test work.luminosity ≈ reference rtol=1e-12
+        @test_throws DimensionMismatch run_spectral(H2Lines.SpectralContinuum(zeros(nz,2),spectra.jν))
+        @test_throws ArgumentError run_spectral(spectra;emission_chi=χ)
+        spectra.jν[1,1] = -1
+        @test_throws ArgumentError run_spectral(spectra)
+    end
 
     @testset "Tabulated spin mixture" begin
         function table(pairs,k)
@@ -319,6 +384,21 @@ end
             saved = copy(work.luminosity)
             @test budget!(work,velocity,χ;warm_start=true).converged
             @test work.luminosity ≈ saved rtol=1e-10
+        end
+        # The net extinction and the spontaneous source have separate
+        # signs in the non-LTE IR group. Test attenuation, exact zero, and
+        # amplification with the same finite, positive continuum emission.
+        gain = H2ALIWorkspace(nz,m_sub)
+        χneg = fill(-1e-17,nz)
+        @test_throws ArgumentError budget!(gain,vel,χneg)
+        @test_throws ArgumentError budget!(gain,vel,χneg;emission_chi=χneg)
+        @test_throws DimensionMismatch budget!(gain,vel,χneg;emission_chi=zeros(nz-1))
+        for c in (-1e-17,0.,1e-17)
+            @test budget!(gain,vel,fill(c,nz);emission_chi=fill(1e-16,nz)).converged
+            @test all(gain.J_eff .>= 0)
+            terms = (gain.Λ_net .- gain.Λ_cont).*V
+            scale = sum(abs,gain.Λ_net .* V) + sum(abs,gain.Λ_cont .* V)
+            @test sum(abs,terms .- diff(gain.luminosity)) <= 1e-10scale
         end
         cold = H2ALIWorkspace(nz,m_sub)
         @test !budget!(cold,vel,zeros(nz);max_iter=1).converged

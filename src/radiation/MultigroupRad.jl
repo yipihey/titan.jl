@@ -241,7 +241,10 @@ end
     elseif xv < 1e-4
         return x^3 * (one(x) - 0.5 * x + x * x / 12.0)
     end
-    return (x * x * x * x) / expm1(x)
+    # The primal expm1(x) fits at x = 699, but its tangent exp(x)*dx
+    # can overflow for a finite Krylov seed. Use only decaying exponentials.
+    # expm1 preserves 1 - exp(-x) near zero.
+    return (x * x * x * x) * exp(-x) / (-expm1(-x))
 end
 
 """
@@ -251,7 +254,9 @@ Exact normalized Rosseland weight fractions
 `w_g(T) = ∫_{ν_g}^{ν_{g+1}} (∂B_ν/∂T) dν / ∫_0^∞ (∂B_ν/∂T) dν`
 via the exact integration-by-parts identity
 `w_g = b_g - (15 / (4 π⁴)) [x_hi⁴/(e^{x_hi} - 1) - x_lo⁴/(e^{x_lo} - 1)]`.
-Strictly non-negative, sums identically to 1, C∞ smooth, ForwardDiff-safe, and equals `[1.0]` for `ng == 1`.
+The single-group result is exactly one. Multiple weights are nonnegative
+up to rounding and sum to one to working precision. As in planck_tail,
+the high-frequency contributions beyond x = 700 are neglected.
 """
 function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::Vector{Float64}) where {T<:Real}
     if ng == 1

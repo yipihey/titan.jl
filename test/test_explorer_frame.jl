@@ -73,7 +73,7 @@ function _json(s::AbstractString)
         @assert s[i[]] == '"'; i[] += 1; io = IOBuffer()
         while s[i[]] != '"'
             if s[i[]] == '\\'; i[] += 1; end
-            print(io, s[i[]]); i[] += 1
+            print(io, s[i[]]); i[] = nextind(s, i[])
         end
         i[] += 1; return String(take!(io))
     end
@@ -101,6 +101,8 @@ function _run(nsteps; rec = nothing, snap_every = 2, nz = _EX_NZ)
 end
 
 @testset "Explorer frame recorder (v2-prod-rec)" begin
+    # Frame descriptions use UTF-8 chemistry labels, units and Unicode symbols.
+    @test _json("""["H₂","cm⁻³","κ",null]""") == Any["H₂","cm⁻³","κ",nothing]
     # states shared by E1, E2-E5
     local stA, cfgA, bcA, LA, rundir, rec, saved
     if any(_ex_on, ("E1", "E2", "E3", "E4", "E5"))
@@ -190,7 +192,7 @@ end
         raw = reinterpret(Float32, read(joinpath(ex, "frames.f32")))
         for (i, (s, st)) in enumerate(saved)
             fd = explorer_frame(st, cfgA; bc = bcA)
-            @test [f[1] for f in fd.fields] == [f[1] for f in meta["fields"]]
+            @test [[k,d] for (k,d,_) in fd.fields] == meta["fields"]
             blk = reshape(raw[(i - 1) * nf * n + 1:i * nf * n], n, nf)
             for (j, f) in enumerate(fd.fields)
                 ref = (x -> (y = Float32(x); isfinite(y) ? y : Float32(NaN))).(f[3])
@@ -291,7 +293,8 @@ end
 
     _ex_on("E7") && @testset "E7 star state: burning luminosities and convective fields" begin
         st, cfg, bc = _state_star(nz = 24)
-        fd = explorer_frame(st, cfg; bc)
+        sink = Dict{Symbol,Any}()
+        fd = explorer_frame(st, cfg; bc,sink)
         S = Dict(zip(fd.scal_names, fd.scalars)); F = Dict(f[1] => f[3] for f in fd.fields)
         @test S["L_nuc"] > 0
         parts = S["L_pp"] + S["L_D"] + S["L_He3"] + S["L_CNO"] + S["L_3a"] + S["L_heavy"]
@@ -299,6 +302,12 @@ end
         for k in ("cv_w", "cv_PtP", "cv_Dmix", "cv_lmix", "cv_sup", "cv_Fconv_Ftot", "cv_mach", "logxHm", "logkap", "logkapP", "Gamma")
             @test haskey(F, k) && any(isfinite, F[k])
         end
+        power = (4π .* st.r.^2) .* sink[:F_conv]
+        dm = build_old_stage(st,cfg).dm
+        @test F["cv_heat"] ≈ (power[1:end-1] .- power[2:end]) ./ dm
+        @test any(>(0),F["cv_heat"]) && any(<(0),F["cv_heat"])
+        @test F["cv_Q"] == sink[:Q_gas]
+        @test occursin("positive into gas",only(d for (k,d,_) in fd.fields if k=="cv_Q"))
         @test maximum(F["cv_w"]) > 0 && maximum(F["L_conv"]) > 0
         @test maximum(abs.(sum(F["L_$g"] for g in 1:cfg.radiation.ngroups) .- F["L"])) <= 1e-12 * maximum(abs.(F["L"]))
     end
@@ -313,4 +322,8 @@ end
         @info "E8: nz=100 residual! = $(round(tr; digits = 3)) s, explorer_frame = $(round(tf; digits = 3)) s, ratio = $(round(tf / tr; digits = 2))"
         @test tf > 0
     end
+end
+
+module H2SourceTests
+include("test_h2_sources.jl")
 end

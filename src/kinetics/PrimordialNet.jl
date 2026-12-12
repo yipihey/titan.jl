@@ -889,12 +889,9 @@ end
 Compute exact coupled chemical rates `(dx_Hp/dt, dx_H2/dt, dx_Hep/dt, dx_Hepp/dt, [dx_Dp/dt, dx_HD/dt])`
 [s⁻¹] AND algebraic steady-state trace intermediate densities `(nHm, nH2p, nLip)` [cm⁻³].
 
-Guaranteed mathematical invariants:
-1. Exact element & charge conservation (including trace `Li⁺` electrons in charge neutrality).
-2. Exact detailed balance with `FreeEnergyEOS.equilibrate`: when `E_g = a_rad T⁴ b_g(T)` and
-   `x` equals the `FreeEnergyEOS` equilibrium composition, EVERY `dx_s/dt` vanishes to machine
-   precision across ALL temperatures `T ∈ [10 K, 10¹⁰ K]` with zero floor clamps!
-3. Smooth ForwardDiff-safe with nesting depth strictly 1 (uses non-`Real` `SDual{7}`).
+The optional write-only h2_sources receives the signed net production of
+H₂ molecules in each reaction channel [cm⁻³ s⁻¹]. Positive values form H₂.
+These local rates exclude bulk motion and turbulent mixing.
 """
 function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         E_g::AbstractVector, b_g::AbstractVector,
@@ -909,7 +906,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
                         par::HSPar = DEFAULT_HSPAR,
                         cr_trip = nothing, dr = zero(ρ),
                         N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
-                        straight_through::Bool = false)
+                        straight_through::Bool = false, h2_sources = nothing)
     S = promote_type(typeof(ρ), typeof(T), typeof(X), typeof(Y), typeof(d_over_h),
                      typeof(xHp), eltype(E_g), typeof(hi.n_I), Float64)
     d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, d_over_h, straight_through)
@@ -1171,7 +1168,10 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     dx_Hp = pval(nH_tot) > 1.0e-100 ? (R_Hp_tot - R_cx + R_fr) / nH_tot : (S_eff_H * d.xH - α_eff_ne_H * xHp)
     dx_H2 = pval(nH_tot) > 1.0e-100 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
 
-
+    if h2_sources !== nothing
+        h2_sources[] = (;hm=R_H2_Hm,ion=R_H2_H2p,neutral=R_H2_3b_neu,
+                        electron=R_H2_e,lw=R_H2_lw,hd=-R_fr-R_nx)
+    end
     return (; dx_Hp, dx_H2, dx_Hep, dx_Hepp, dx_Dp, dx_HD,
               nHm, nH2p, nLip,
               Γ_h1, Γ_he1, Γ_he2, Γ_hm = Γ_hm_eff,

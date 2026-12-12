@@ -1,6 +1,6 @@
 """
-Spherical tangent-ray H₂ transfer and statistical equilibrium. The thermal
-continuum is prescribed. Its line-free solution is subtracted from the
+Spherical tangent-ray H₂ transfer and statistical equilibrium. The continuum
+is prescribed. Its line-free solution is subtracted from the
 luminosity and continuum heating so only the effect of the lines is counted.
 """
 module H2Lines
@@ -39,14 +39,18 @@ function H2ALIWorkspace(nz::Int, model::H2Model = DEFAULT_H2_MODEL)
                    zeros(nt,nz),zeros(nz),zeros(nz),zeros(nz),zeros(nz+1),H2Workspace(model))
 end
 
+# The path-mean excess also needs a divided difference of w. At
+# |t| = 1/16, the first omitted derivative term 9|t|^8/11! < 5.3e-17.
+const _THIN_DEPTH = 1/16
+const _W_SERIES = (1/2,-1/6,1/24,-1/120,1/720,-1/5040,1/40320,-1/362880,1/3628800)
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
-    if abs(t) < 1/64
+    if abs(t) < _THIN_DEPTH
         # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
         # series once and recover both other weights without division.
-        # In q the first omitted term |t|^7/8! is below 6e-18.
-        w = evalpoly(t,(1/2,-1/6,1/24,-1/120,1/720,-1/5040))
+        w = evalpoly(t,_W_SERIES)
         q = muladd(-t,w,1.0)
         return muladd(-t,q,1.0),q,w
     end
@@ -150,8 +154,12 @@ Use either prescribed downward matrices (C_deexc_zones) or H2Tables
 the radiation field, using v1's 3:1 ratio only when both reactive collider
 densities vanish. No electron table is present in that data set.
 
-Solve statistical equilibrium with a thermal
-continuum of extinction chi_c [cm^-1]. Uses observer velocity bins separated
+Solve statistical equilibrium with continuum extinction chi_c [cm^-1].
+The continuum emissivity is emission_chi times Bν(T). By default the
+source is thermal (emission_chi = chi_c). Supply an independent
+nonnegative emission_chi when extinction includes net gain. Alternatively
+pass a SpectralContinuum containing both fields at each line frequency.
+Uses observer velocity bins separated
 by at most the minimum thermal width divided by `samples_per_width` and
 `rays_per_shell` equal-area annuli per shell. The outer CMB is isotropic.
 
@@ -164,8 +172,9 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                        r::AbstractVector{Float64}, T::AbstractVector{Float64},
                        nH::AbstractVector{Float64}, nH2::AbstractVector{Float64},
                        nHe::AbstractVector{Float64}, nHp::AbstractVector{Float64},
-                       ne::AbstractVector{Float64}, chi_c::AbstractVector{Float64};
+                       ne::AbstractVector{Float64}, chi_c::Union{SpectralContinuum,AbstractVector{Float64}};
                        u::Union{Nothing,AbstractVector{Float64}} = nothing,
+                       emission_chi::Union{Nothing,AbstractVector{Float64}} = nothing,
                        T_cmb::Float64 = 54.5, tables::Union{Nothing,H2Tables} = nothing,
                        model::H2Model = isnothing(tables) ? DEFAULT_H2_MODEL : tables.model,
                        C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}} = nothing,
@@ -182,7 +191,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     nlev == length(levels) && ntrans == length(trans) ||
         throw(DimensionMismatch("ALI workspace and line model differ"))
     length(r) == nz+1 && (u === nothing || length(u) == nz+1) &&
-        all(v -> length(v) == nz, (T,nH,nH2,nHe,nHp,ne,chi_c)) ||
+        all(v -> length(v) == nz, (T,nH,nH2,nHe,nHp,ne)) ||
         throw(DimensionMismatch("ALI requires nz shells and nz+1 interfaces"))
     if tables !== nothing
         C_deexc_zones === nothing || throw(ArgumentError("Specify collision tables or fixed matrices"))
@@ -196,8 +205,23 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     all(t -> 0 < t < Inf,T) && 0 <= T_cmb < Inf || throw(ArgumentError("Invalid ALI temperature"))
     all(isfinite,r) && r[1] >= 0 && all(k -> r[k] < r[k+1],1:nz) ||
         throw(ArgumentError("ALI radii must increase"))
-    all(v -> all(x -> 0 <= x < Inf,v), (nH,nH2,nHe,nHp,ne,chi_c)) ||
-        throw(ArgumentError("Invalid ALI density or continuum extinction"))
+    all(v -> all(x -> 0 <= x < Inf,v), (nH,nH2,nHe,nHp,ne)) ||
+        throw(ArgumentError("Invalid ALI collider density"))
+    # Signed net continuum extinction is meaningful only with an
+    # independently specified nonnegative emission coefficient.
+    if chi_c isa SpectralContinuum
+        emission_chi === nothing || throw(ArgumentError("Spectral continuum already includes emission"))
+        size(chi_c.χ) == size(chi_c.jν) == (ntrans,nz) ||
+            throw(DimensionMismatch("Expected transition by shell continuum fields"))
+        extinction,emission = chi_c.χ,chi_c.jν
+    else
+        extinction = chi_c
+        emission = emission_chi === nothing ? chi_c : emission_chi
+        length(emission) == length(extinction) == nz ||
+            throw(DimensionMismatch("Expected one continuum value per shell"))
+    end
+    all(isfinite,extinction) && all(x -> 0 <= x < Inf,emission) ||
+        throw(ArgumentError("Invalid ALI continuum extinction or emission"))
     u === nothing || all(isfinite,u) || throw(ArgumentError("Invalid ALI velocity"))
 
     rays_per_shell > 0 && samples_per_width > 0 || throw(ArgumentError("Invalid ALI quadrature"))
@@ -209,7 +233,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     grid = _grid(T,u,samples_per_width)
     nb = length(grid.v)
     scratch = (;I=zeros(nb,ntrans),D=zeros(nb,ntrans),Ic=zeros(ntrans),profile=zeros(nb))
-    coeff = _coefficients(model,T,T_cmb)
+    coeff = _coefficients(model,T,T_cmb,emission_chi;spectral=chi_c isa SpectralContinuum)
 
     # Initialize populations to Boltzmann LTE if not warm-starting
     if !warm_start || sum(ws.pops) <= 0.0

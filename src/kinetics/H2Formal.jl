@@ -1,10 +1,10 @@
 # A single frequency interval in velocity units works for every transition.
 # α and η below are integrated over velocity, not over frequency.
-function _coefficients(model,T,T_cmb)
+function _coefficients(model,T,T_cmb,emission_chi=nothing; spectral=false)
     nt,n = length(model.transitions),length(T)
-    B = [_planck_Bnu(tr.ν,t) for tr in model.transitions, t in T]
+    B = spectral ? nothing : [_planck_Bnu(tr.ν,t) for tr in model.transitions, t in T]
     bg = [_planck_Bnu(tr.ν,T_cmb) for tr in model.transitions]
-    (;B,bg,α=zeros(nt,n),η=zeros(nt,n))
+    (;B,bg,emission_chi,α=zeros(nt,n),η=zeros(nt,n))
 end
 
 function _update_lines!(coeff,model,pops,nH2)
@@ -17,27 +17,61 @@ function _update_lines!(coeff,model,pops,nH2)
     end
 end
 
-# Excess over the continuum-only solution, propagated separately so that a
-# faint line in a bright field need not be recovered by subtracting spectra.
-# e, q and w correspond to total depth t = a + c. For positive line opacity
-# factor q(t)-q(c) = a/t * (exp(-c)*q(a)-q(c)) to avoid losing weak lines.
-@inline function _excess(D,Ic,B,a,j,c,e,q,w,ec,qc,wc)
-    if c == 0
-        return e*D + q*(j-a*Ic), 0.0
-    elseif a == 0
-        return e*D + q*j, q*D + w*j
-    elseif a > 0
-        _,_,wa = _weights(a)
-        de = ec*expm1(-a)
-        # q(c)-exp(-c) = c*(q(c)-w(c)); avoid cancellation at either end.
-        difference = c < 1 ? c*(qc-wc) : qc-ec
-        dq = -a/(a+c)*(difference+ec*a*wa)
-    else
-        # True gain. No source-function division or extinction clipping.
-        de = -e*expm1(a)
-        dq = q-qc
+# Move away from zero in optical depth. When x and d have the same
+# sign, the two terms in q(x) - exp(-x)*q(d) have that sign too.
+@inline function _attenuation_change(x,d,e,q,w)
+    _,qd,wd = _weights(d)
+    difference = abs(x) < 1 ? x*(q-w) : q-e
+    -e*(d*qd), -d/(x+d)*(difference+e*d*wd)
+end
+
+# w(t)-w(c) with t=c+a. Subtract t*w(t)=1-q(t) and its continuum
+# counterpart, dividing by the larger depth. For two small depths,
+# evaluate the divided difference of the same series by Horner's rule.
+@inline function _mean_change(a,c,t,w,wc,dq)
+    if max(abs(t),abs(c)) < _THIN_DEPTH
+        p,dd = last(_W_SERIES),0.0
+        for i in length(_W_SERIES)-1:-1:1
+            dd = muladd(c,dd,p)
+            p = muladd(t,p,_W_SERIES[i])
+        end
+        return a*dd
     end
-    return e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
+    abs(t) > abs(c) ? (-dq-a*wc)/t : (-dq-a*w)/c
+end
+
+# Propagate excess above the continuum solution. The incident excess D
+# has its own ray history. Compute changes in transmission and its mean
+# without subtracting intensities, even when the line has negative depth.
+@inline function _excess(D,Ic,S,a,j,c,e,q,w,ec,qc,wc)
+    a == 0 && return e*D + q*j, q*D + w*j
+    t = a+c
+    if signbit(c) != signbit(t)
+        # The two depths straddle zero, so q(t)-q(c) is well conditioned
+        # in terms of w. Scale the exponential by the larger transmission.
+        de = a > 0 ? ec*expm1(-a) : -e*expm1(a)
+        dq = c*wc-t*w
+    elseif signbit(a) == signbit(c)
+        de,dq = _attenuation_change(c,a,ec,qc,wc)
+    else
+        loss,mean_loss = _attenuation_change(t,-a,e,q,w)
+        de,dq = -loss,-mean_loss
+    end
+    # S is continuum emissivity times path length. Reference the smaller
+    # intensity for absorption. For an amplifying medium or zero extinction,
+    # use the incident continuum directly and never divide by extinction.
+    if S >= c*Ic
+        dw = _mean_change(a,c,t,w,wc,dq)
+        return e*D + q*(j-a*Ic) + dq*(S-c*Ic), q*D + w*(j-a*Ic) + dw*(S-c*Ic)
+    end
+    B = S/c
+    e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
+end
+
+"""Prescribed continuum at each transition and shell, in cm⁻¹ and erg cm⁻³ s⁻¹ sr⁻¹ Hz⁻¹."""
+struct SpectralContinuum
+    χ::Matrix{Float64}
+    jν::Matrix{Float64}
 end
 
 # One leg of a projected annulus. At a given transition the incident
@@ -48,8 +82,11 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
         ds = ray.path[k]
         fraction = ray.area*ds/volume[k]
-        c = χc[k]*ds
-        ec,qc,wc = _weights(c)
+        if !(χc isa SpectralContinuum)
+            c = χc[k]*ds
+            ec,qc,wc = _weights(c)
+            emission = coeff.emission_chi === nothing ? c : coeff.emission_chi[k]*ds
+        end
         # One profile for all transitions, including their Doppler shifts.
         for b in eachindex(grid.v)
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
@@ -57,7 +94,13 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
         end
         for (i,tr) in enumerate(model.transitions)
             α,η = coeff.α[i,k],coeff.η[i,k]
-            B = coeff.B[i,k]
+            if χc isa SpectralContinuum
+                c = χc.χ[i,k]*ds
+                ec,qc,wc = _weights(c)
+                S = χc.jν[i,k]*ds
+            else
+                S = emission*coeff.B[i,k]
+            end
             base = Ic[i]
             J = L = beta = Je = absorption = power = 0.0
             for b in eachindex(grid.v)
@@ -66,8 +109,8 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
                 # Outside this shell's profile only the continuum acts.
                 # Attenuate incoming excess from other shells even here.
                 if ϕ == 0
-                    if c != 0
-                        I[b,i] = I[b,i]*ec + (c*B)*qc
+                    if c != 0 || S != 0
+                        I[b,i] = I[b,i]*ec + S*qc
                         if diagnostics
                             absorption += Δv*(qc*D[b,i])
                             D[b,i] *= ec
@@ -80,8 +123,8 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
                 j = η*(ϕ*ds)
                 e,q,w = _weights(a+c)
                 incident = I[b,i]
-                I[b,i] = incident*e + (j+c*B)*q
-                external = incident*q + c*w*B
+                I[b,i] = incident*e + (j+S)*q
+                external = incident*q + S*w
                 avg = external + j*w
                 wt = Δv*ϕ
                 J += wt*avg
@@ -96,7 +139,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
                     Je += wt*avg
                 end
                 if diagnostics
-                    Dout,Davg = _excess(D[b,i],base,B,a,j,c,e,q,w,ec,qc,wc)
+                    Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
                     D[b,i] = Dout
                     power += Δv*Dout
                     absorption += Δv*Davg
@@ -107,7 +150,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
             ws.β_eff[i,k] += fraction*beta
             ws.J_eff[i,k] += fraction*Je
             if diagnostics
-                Ic[i] = ec*base + (c*qc)*B
+                Ic[i] = ec*base + S*qc
                 # 4π directions, projected area of the annulus and dν/dv.
                 scale = 4π*ray.area*(tr.ν/C_LIGHT)
                 ws.Λ_cont[k] += scale*c*absorption/volume[k]

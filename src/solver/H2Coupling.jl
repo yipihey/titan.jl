@@ -1,6 +1,9 @@
+using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT
 using ..H2Levels: H2Tables
 using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
-using ..MultigroupOpacity: get_opacity_table
+using ..H2Lines: SpectralContinuum
+using ..MultigroupOpacity: _b_group_scaled_bs
+using ..PrimordialNet: get_photo_table
 using ..Residuals: _line_colliders, compute_scales, residual!
 
 """Line powers in erg/s, and dimensionless defects after refreshing transport."""
@@ -16,7 +19,7 @@ end
 # the fixed tables and fixed solver controls. Own the arrays across calls.
 const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
     ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
-    χ::Vector{Float64},T_cmb::Float64}
+    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64}
 
 struct _LastTransfer
     inputs::_RadiationInputs
@@ -86,9 +89,35 @@ function _transfer_inputs(sink,cfg,bc)
     r[1] = u[1] = 0.0
     gas = [_line_colliders(cfg,ρ[k],view(x,:,k),view(Y,:,k)) for k in eachindex(ρ)]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
-    pt = get_opacity_table(cfg.radiation.ngroups,cfg.radiation.edges_ev).pt
-    χ = ρ .* sink[:kap_P][pt.g_ir,:]
-    (;r,u,ρ,T,n,χ,T_cmb=cfg.radiation.t_cmb)
+    (;r,u,ρ,T,n,κ=copy(sink[:kap_P]),emiss=copy(sink[:emiss]),
+      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb)
+end
+
+# Use the net extinction of the band containing the line. Distribute
+# spontaneous emission independently, with a Planck shape within the band
+# so that 4π ∫ jν dν = ρ emiss[g,k]. Scaling both Bν and its integral by
+# exp(hν_low/kT) avoids 0/0 in cold gas. No division by signed extinction.
+function _line_continuum(x,transitions)
+    pt = get_photo_table(size(x.κ,1),x.edges)
+    groups = [searchsortedlast(pt.lo_ev,H_PLANCK*tr.ν/EV_ERG) for tr in transitions]
+    χ = zeros(length(groups),length(x.T))
+    jν = similar(χ)
+    for g in unique(groups)
+        ids = findall(==(g),groups)
+        ν0 = pt.lo_ev[g]*EV_ERG/H_PLANCK
+        for (k,T) in enumerate(x.T)
+            norm = 4SIGMA_SB*T^4*_b_group_scaled_bs(pt,g,T)
+            norm > 0 && isfinite(norm) || error("Invalid Planck integral in group $g at $T K")
+            for i in ids
+                ν = transitions[i].ν
+                scaled_B = (2H_PLANCK*ν^3/C_LIGHT^2) *
+                    exp(-H_PLANCK*(ν-ν0)/(K_BOLTZ*T))/(-expm1(-H_PLANCK*ν/(K_BOLTZ*T)))
+                χ[i,k] = x.ρ[k]*x.κ[g,k]
+                jν[i,k] = x.ρ[k]*x.emiss[g,k]*(scaled_B/norm)
+            end
+        end
+    end
+    SpectralContinuum(χ,jν)
 end
 
 function _transfer!(lines::H2Coupling,sink,cfg,bc)
@@ -103,8 +132,9 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc)
     # A failed sweep may have overwritten any workspace array.
     lines.last = nothing
     lines.transfers += 1
-    (;r,u,ρ,T,n,χ,T_cmb) = input
-    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb,tol=1e-12)
+    (;r,u,ρ,T,n,T_cmb) = input
+    continuum = _line_continuum(input,lines.tables.model.transitions)
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12)
     lines.last = _LastTransfer(input,field)
     field
 end

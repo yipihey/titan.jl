@@ -220,6 +220,14 @@ function build_abn02_state(;
     ng = cfg.radiation.ngroups
     b_cmb = zeros(Float64, ng)
     planck_group_fracs!(b_cmb, T_cmb, ng, cfg.radiation.edges_ev)
+    # The incident field is isotropic in the lab. Initialize the comoving
+    # dipole at every face, including the old endpoint of the first TR stage.
+    if epoch === :z19
+        w = planck_dB_group_fracs!(zeros(ng), T_cmb, ng, cfg.radiation.edges_ev)
+        for j in eachindex(st.u), g in 1:ng
+            st.F[g,j] = -st.u[j] * ((4/3) * A_RAD * T_cmb^4 * w[g])
+        end
+    end
     cr_H_ic, _, _ = ModelAtom.get_cr_atoms(0, Float64[])
 
     @inbounds for k in 1:nz
