@@ -41,3 +41,14 @@ or initial state requires a new experiment. The incident-field
 prescription needs the [attenuation check](../sightlines/README.md)
 at later epochs. This run does not validate that prescription for a
 shielded core or a stellar source.
+
+A second trial at the same revision uses the [outer spacing of the
+200-shell grid](../grid/README.md) with 100 shells. The central sphere
+extends to 4.050044147366567e14 cm, approximately 27 AU. This is a
+sensitivity experiment restricted to the early cloud. The smaller
+central cell in the first calculation remains essential for later
+stellar structure. Both runs start from new initial states.
+
+```sh
+PATH="$worker_dir:$PATH" bin/titan run z19 --nz 100 --inner-rsun 5821.538231086052 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 256 --until 35239384443425.62 --out "$D/z19-freefall-outer"
+```

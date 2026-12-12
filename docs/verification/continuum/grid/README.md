@@ -55,3 +55,41 @@ opacity and depth samples in the fine run. Its conservative bound on
 direct dipole attenuation was below 2.92e−6. A second check of the
 faster 100-shell transfer run matched 32,400 samples. Both are in
 [the time series](depths.csv) and [group table](groups.csv).
+
+## Locating the initial sampling error
+
+To vary the outer spacing independently of shell count, keep the
+central sphere and set its radius to
+
+    r₁(n,m) = R (r₁,standard / R)^((n−1)/(m−1)).
+
+With n shells this yields the same n outer interfaces as the full
+m-shell grid, up to floating-point rounding. The innermost m−n+1
+shells are represented by a single central sphere in the smaller
+grid. Reconstruct each state from the original digitized data. Solve
+the H₂ populations and transfer again for every grid. No evolved
+state is remapped.
+
+Run the analysis script with the project at `d8292f1` and its pinned
+manifest, using the same one-thread options as the reference runs.
+It verifies the complete step-zero states and Float32 H₂ loss profiles
+of both saved controls before publishing [the comparisons](sampling.csv).
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$solver" scripts/cloud_sampling.jl "$T" "$D/sample-outer" "$D/z19-bands-100" "$D/z19-bands-200"
+```
+
+| Shell count | Outer spacing matches | Reference | H₂ loss profile difference | Escaping power difference |
+|---:|---:|---:|---:|---:|
+| 100 | 100 | 200 | 13.14% | +0.281% |
+| 100 | 200 | 200 | < 2e−15 | +2.23e−16 or less |
+| 200 | 200 | 400 | 7.35% | −0.129% |
+| 100 | 400 | 400 | < 2e−15 | +2.23e−16 or less |
+
+Values in scientific notation are dimensionless fractions. At step
+zero, changing only the sampling of the uniform interior has little
+effect on the recorded gas loss. The larger differences come from
+sampling the outer cloud. This result tests the reconstructed initial
+conditions only. Sampling the full 400-shell case at the centre
+requires a first shell extending to 1.704e17 cm on the 100-shell grid.
+Such a grid cannot represent later infall at stellar radii.
