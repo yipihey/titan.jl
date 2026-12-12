@@ -339,3 +339,28 @@ At pilot step 217, all 218 public frames agreed with the saved scalar
 and energy histories for the tested fields, and all 10,812,800 profile
 bytes matched the local export. These are Chromium tests with mobile
 emulation at the narrowest width.
+
+## Local H₂ history tracks
+
+For the centre and density peak, the track selector now offers the
+fraction of hydrogen nuclei in H₂, the neutral three-body to H⁻
+production ratio, and the neutral three-body to net rate ratio.
+The production comparison requires both channels positive. The net
+ratio retains signs and omits zero denominators. Missing fields do
+not create tracks. A missing density anywhere makes the peak unknown.
+All six quantities are included in the track CSV when available.
+
+The [spectral pilot history](../continuum/gain/coupled/long/chemistry/README.md)
+supplies the two test files. A Chromium test on the 375 pixel public
+view compared 372 exported values with this history, including both
+density peak locations and central measurements at each frame. It
+also checked undefined ratios, signs and switching the explanatory
+notes. The four-width hover regression still reported zero
+displacement for the 55 visible charts. The 199-shell comparison was
+briefly suspended during step 52 for these browser checks. Exclude its
+wall time from performance comparisons.
+
+```sh
+node test/explorer_h2_tracks.cjs "$RUN_URL" central.csv peak.csv
+node test/explorer_hover.cjs "$RUN_URL"
+```

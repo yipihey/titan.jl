@@ -244,6 +244,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       </div></div>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre.</p>
+    <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
     <p class="note">Click a track to jump to the nearest frame of the selected run. The vertical line marks the frame shown above. The x axis chosen here is shared by the burning and photosphere charts below.</p>
   </section>
 
@@ -383,8 +384,27 @@ const peakLabels = {
   peak_m_solar: ["Density peak · enclosed mass (M☉)", true],
   peak_T_K: ["Density peak · gas temperature (K)", true]
 };
+// Keep the three-body production crossover distinct from the abundance.
+const chemTracks = {};
+for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
+  chemTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
+  chemTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
+    fields:["h2_rate_neutral","h2_rate_hm"]};
+  chemTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
+    fields:["h2_rate_neutral","h2_rate_net"]};
+}
+function chemistryAt(f, fields, i) {
+  const [key,den] = fields, value = f[key]?.[i];
+  if (!finite(value)) return NaN;
+  if (!den) return value;
+  const d = f[den]?.[i];
+  if (!finite(d) || d === 0 || (den === "h2_rate_hm" && !(value > 0 && d > 0))) return NaN;
+  const ratio = value/d;
+  return finite(ratio) ? ratio : NaN;
+}
 const SLAB = {
   ...peakLabels,
+  ...Object.fromEntries(Object.entries(chemTracks).map(([k,v])=>[k,v.label])),
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -457,6 +477,8 @@ async function loadRun(e) {
     }
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT"))) : [];
+    const chemistry = Object.keys(chemTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.startsWith("peak_") || names.includes("logrho")) && chemTracks[k].fields.every(field => field in desc));
     const frames = [];
     let offset = 0, last = -1;
     const stepIndex = meta.scalars.indexOf("step");
@@ -479,9 +501,11 @@ async function loadRun(e) {
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
-      if (derived.length) {
-        const peak = densityPeak(f);
-        for (const k of derived) s[k] = peak?.[k] ?? NaN;
+      const peak = f.logrho ? densityPeak(f) : null;
+      for (const k of derived) s[k] = peak?.[k] ?? NaN;
+      for (const k of chemistry) {
+        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : 0;
+        s[k] = chemistryAt(f, chemTracks[k].fields, zone);
       }
       if (f.logT && f.logTrad && !f.lte_energy_ratio) {
         desc.lte_energy_ratio = "Derived from stored temperatures as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
@@ -531,7 +555,7 @@ async function loadRun(e) {
       else if (e.perf) throw Error("step history unavailable");
     }
     if (key === ST.run) ST.pfcur = null;
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived], ranges: {}, perf, v, source:e };
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...chemistry], ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -978,7 +1002,9 @@ function fillTrackSel() {
 }
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
-  $("peakNote").hidden = !Object.hasOwn(peakLabels, yk);
+  const chemical = Object.hasOwn(chemTracks, yk);
+  $("chemNote").hidden = !chemical;
+  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (chemical && yk.startsWith("peak_")));
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {

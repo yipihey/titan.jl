@@ -1,0 +1,63 @@
+// node test/explorer_h2_tracks.cjs URL central.csv peak.csv
+// Compare against two histories from scripts/cloud_chemistry.py.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const {chromium} = require("playwright");
+
+function rows(path) {
+  const [head,...body] = fs.readFileSync(path,"utf8").trim().split("\n");
+  const keys = head.split(",");
+  return body.map(line=>Object.fromEntries(line.split(",").map((x,i)=>[keys[i],Number(x)])));
+}
+
+(async()=>{
+  const [url,central,peak] = process.argv.slice(2);
+  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+    const errors = [];
+    page.on("pageerror",e=>errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForFunction(()=>window.__ready);
+    const [download] = await Promise.all([page.waitForEvent("download"),page.click("#trackCSV")]);
+    const [header,...records] = fs.readFileSync(await download.path(),"utf8").trim().split("\r\n");
+    const names = JSON.parse("["+header+"]");
+    const values = new Map(records.map(line=>{
+      const cells = line.split(",");
+      return [Number(cells[names.indexOf("step")]),cells];
+    }));
+    let count = 0;
+    for (const [site,path] of [["centre",central],["peak",peak]]) {
+      const samples = rows(path);
+      for (const field of ["xH2","neutral_over_hm","neutral_over_net"]) {
+        const key = site+"_"+field;
+        const col = names.indexOf(key);
+        assert(col>=0,key);
+        await page.selectOption("#ty",key);
+        assert(await page.isVisible("#chemNote"));
+        assert.equal(await page.isVisible("#peakNote"),site==="peak");
+        for (const s of samples) {
+          const row = values.get(s.step);
+          if (site==="peak") assert.equal(Number(row[names.indexOf("peak_zone")]),s.zone);
+          const expected = field==="xH2" ? Math.fround(s.xH2) :
+            field==="neutral_over_hm" ? (s.hm>0 && s.neutral>0 ? s.neutral/s.hm : NaN) :
+            s.net!==0 ? s.neutral/s.net : NaN;
+          assert.equal(row[col],Number.isFinite(expected)?String(expected):"",key+" step "+s.step);
+          count++;
+        }
+      }
+    }
+    assert(count>0);
+    assert(await page.evaluate(()=>{
+      const f = {h2_rate_neutral:[-1,1,1],h2_rate_hm:[2,-2,0],h2_rate_net:[-2,0,-0.5]};
+      const at = (den,i)=>chemistryAt(f,["h2_rate_neutral","h2_rate_"+den],i);
+      return [0,1,2].every(i=>Number.isNaN(at("hm",i))) && at("net",0)===0.5 &&
+             Number.isNaN(at("net",1)) && at("net",2)===-2 && Number.isNaN(at("net",NaN));
+    }));
+    await page.selectOption("#ty","T_c");
+    assert(!await page.isVisible("#chemNote"));
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(errors,[]);
+    console.log(count,"recorded H₂ history values matched");
+  } finally { await browser.close() }
+})().catch(e=>{console.error(e);process.exitCode=1});
