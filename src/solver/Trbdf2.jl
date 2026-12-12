@@ -234,6 +234,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        st_g_out::Union{Nothing,SimState} = nothing)
     st_n = copy(st)
     st_g = copy(st)
+    nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
     dt = min(st.dt_next, cfg.solver.dt_max, dt_cap, dt_phys0)
     dt = max(dt, cfg.solver.dt_min)
@@ -298,9 +299,19 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 else
                                     fac_max
                                 end
-                                dt_phys_next = min(_lagrangian_dt_phys(st, cfg, bc),
-                                                   _convective_wakeup_dt_cap(st_n, st, cfg, dt),
-                                                   _thermal_cliff_dt_cap(st_n, st, cfg, dt))
+                                compression = _lagrangian_dt_phys(st, cfg, bc)
+                                convection = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
+                                thermal = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
+                                dt_phys_next = min(compression, convection, thermal)
+                                nk.next_limiter = if dt * fac <= dt_phys_next
+                                    nrej_newton > 0 ? :newton_retry : :controller
+                                elseif compression == dt_phys_next
+                                    :compression
+                                elseif convection == dt_phys_next
+                                    :convection
+                                else
+                                    :thermal
+                                end
                                 st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
                                 st.ctrl.err_prev = err

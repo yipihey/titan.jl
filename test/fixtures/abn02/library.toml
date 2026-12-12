@@ -1,0 +1,28 @@
+[cloud]
+step = 0
+sha256 = "12cac57a0ff955fafad92c6b90d56cd07dfbed0587b34816f95c3e3093688a81"
+
+[dense]
+step = 110
+sha256 = "4f1c2e18683888d9fdb1238f073aaf78ca70373c90297f8032bc73ef9608bb47"
+
+[bounce]
+step = 140
+sha256 = "aab8faa647f65c22bfdc4012450088f64d8c29a71404d9137531341ba199865f"
+
+[accretion]
+step = 758
+sha256 = "5cd2967ef42da118d67fca0f92f93d80484c6e3b672684fde1b5423c6a3149ce"
+
+[deuterium]
+step = 2637
+sha256 = "92f5a66ccb35828495fb4846425a83f4ade95fda2dcfc6b7482c83878c37eabb"
+
+[hot]
+step = 5657
+sha256 = "e160a3572dddbbb97dad947d406b6cddebe5ea0ac749fbf85e54bb9e7f9fdabd"
+
+[massive]
+step = 6400
+sha256 = "8aa20ad587c05fe1e2f2e2087411941852788b60e4ba5934ab922c0847690c1a"
+

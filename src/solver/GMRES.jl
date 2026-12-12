@@ -60,6 +60,7 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     k_used = 0
     relres = 1.0
     for k in 1:maxit
+        nk.gmres_total += 1
         k_used = k
         # Right precondition: z_k = D_s J_b^{-1} D_r v_k (with D_s = s_band ./ s_cur, D_r = cross-stage row ratio)
         if row_precond_scale === nothing

@@ -87,6 +87,7 @@ mutable struct NKWorkspace
     n_band_assem::Int
     n_band_reuse::Int
     gmres_total::Int
+    next_limiter::Symbol
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -110,7 +111,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0,
+        false, 0.0, 0.0, 0, 0, 0, :initial,
     )
 end
 
@@ -596,7 +597,6 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     continue
                 end
                 gmres_it = gres.iters
-                nk.gmres_total += gres.iters
             else
                 has_fm = any(nk.floor_mask)
                 @inbounds for i in 1:n

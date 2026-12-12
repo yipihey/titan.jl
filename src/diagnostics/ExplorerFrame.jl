@@ -332,8 +332,8 @@ function recorder_open(dir::AbstractString; restart_step::Union{Nothing,Int} = n
 end
 
 """Append one frame (schema fixed by the first frame; a different schema in an existing export moves it aside) and rewrite the index atomically."""
-function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg))
-    fd = explorer_frame(st, cfg; bc, L, sink = rec.sink)
+function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg), frame=nothing)
+    fd = frame === nothing ? explorer_frame(st, cfg; bc, L, sink = rec.sink) : frame
     keys = [f[1] for f in fd.fields]
     if !isempty(rec.frames) && (keys != rec.keys || fd.scal_names != rec.scal)
         old = rec.dir * ".schema_old_" * Dates_stamp()

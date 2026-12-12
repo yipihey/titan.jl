@@ -1,0 +1,30 @@
+name: Science verification
+on:
+  pull_request:
+    paths: ['src/**', 'test/**', 'data/**', 'configs/**', 'bin/**', 'scripts/**', 'Project.toml', '.github/workflows/science.yml']
+  workflow_dispatch:
+    inputs:
+      tier:
+        type: choice
+        options: [smoke, unit, solver, production, integration, full]
+        default: smoke
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      JULIA_NUM_THREADS: '2'
+      JULIA_NUM_PRECOMPILE_TASKS: '1'
+      JULIA_IMAGE_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - run: bin/titan setup
+      - run: bin/titan test "${{ inputs.tier || 'smoke' }}"

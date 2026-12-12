@@ -1,0 +1,248 @@
+"""Filesystem adapter for the ABN02 experiments. No physics switches live here."""
+module Experiment
+using Titan
+using Titan.Residuals, Titan.NewtonKrylov, Titan.Trbdf2, Titan.EnergyLedger
+using Titan.ExplorerFrame, Titan.Gravity, Titan.StellarDiagnostics
+using Printf, TOML, SHA
+
+digest(file) = open(io -> bytes2hex(sha256(io)), file)
+function atomic(path, data)
+    open(path * ".tmp", "w") do io
+        write(io, data)
+    end
+    Base.Filesystem.rename(path * ".tmp", path)
+end
+toml(path, data) = atomic(path, sprint(io -> TOML.print(io, data; sorted=true)))
+
+# Store the complete boundary, including every tabulated halo moment.
+function boundary_dict(bc)
+    d = Dict{String,Any}()
+    for name in fieldnames(BoundarySpec)
+        v = getfield(bc, name)
+        v === nothing && continue
+        d[string(name)] = v isa Symbol ? string(v) : v isa ExternalHalo ?
+            Dict(string(k)=>getfield(v,k) for k in fieldnames(ExternalHalo)) : v
+    end
+    d
+end
+function read_boundary(path)
+    d = TOML.parsefile(path)
+    kw = Dict{Symbol,Any}()
+    for (key, value) in d
+        k = Symbol(key)
+        kw[k] = k == :ext_halo ? ExternalHalo((value[string(f)] for f in fieldnames(ExternalHalo))...) :
+            fieldtype(BoundarySpec,k) == Symbol ? Symbol(value) : value
+    end
+    BoundarySpec(;kw...)
+end
+
+function checkpoint(dir, st, cfg)
+    name = @sprintf("ck_%09d.h5", st.step)
+    file = joinpath(dir,"ck",name)
+    if isfile(file)
+        s,c = load_checkpoint(file)
+        isequal(s,st) && c == cfg || error("Refusing to overwrite $file")
+    else
+        save_checkpoint(file,st,cfg)
+    end
+    record = Dict("step"=>st.step, "file"=>name, "sha256"=>digest(file),
+        "boundary"=>digest(joinpath(dir,"boundary.toml")), "config"=>digest(joinpath(dir,"config.toml")))
+    toml(joinpath(dir,"latest.toml"),record)
+    name
+end
+
+function restore(dir)
+    record = TOML.parsefile(joinpath(dir,"latest.toml"))
+    file = joinpath(dir,"ck",record["file"])
+    digest(file) == record["sha256"] || error("Checkpoint checksum mismatch")
+    for k in ("boundary","config")
+        digest(joinpath(dir,k*".toml")) == record[k] || error("Changed $k. Resume refused.")
+    end
+    st,cfg = load_checkpoint(file)
+    st.step == record["step"] && cfg == load_config(joinpath(dir,"config.toml")) ||
+        error("Checkpoint metadata mismatch")
+    (;st,cfg,bc=read_boundary(joinpath(dir,"boundary.toml")))
+end
+
+function check_layout(st,cfg)
+    L = EqLayout(cfg)
+    n = st.nz
+    n >= 2 && (L.ng,L.ns,L.ny) == (st.ngroups,st.nspecies,st.nnuc) &&
+        size(st.E)==(L.ng,n) && size(st.F)==(L.ng,n+1) &&
+        size(st.x_chem)==(L.ns,n) && size(st.Y_nuc)==(L.ny,n) &&
+        size(st.h2_pops)==(st.nh2lev,n) &&
+        all(v->length(v)==n+1,(st.r,st.u,st.w,st.m)) &&
+        length(st.rho)==length(st.T)==n || error("Incompatible state layout")
+    all(>(0), diff(st.r)) && all(>(0), st.rho) && all(>(0), st.T) ||
+        error("Invalid cell geometry, density or temperature")
+    L
+end
+
+include("references.jl")
+include("milestones.jl")
+
+function with_tolerance(cfg,rtol)
+    if rtol > 0
+        d = Titan.Config.config_to_dict(cfg)
+        d["solver"]["dterr_rtol"] = rtol
+        cfg = Titan.Config.config_from_dict(d)
+    end
+    cfg
+end
+
+function branch(parent,rtol)
+    st,cfg,bc = restore(parent)
+    (;st,cfg=with_tolerance(cfg,rtol),bc)
+end
+
+function trim_csv(file, step)
+    isfile(file) || return
+    lines = readlines(file)
+    isempty(lines) && return
+    kept = [first(lines)]
+    for line in Iterators.drop(lines,1)
+        value = tryparse(Int,first(split(line,',';limit=2)))
+        value !== nothing && value <= step && push!(kept,line)
+    end
+    atomic(file,join(kept,"\n")*"\n")
+end
+function append_row(path, row)
+    new = !isfile(path) || filesize(path)==0
+    open(path,"a") do io
+        new && println(io, join(keys(row),","))
+        println(io,join(values(row),","))
+    end
+end
+
+function observe(dir,st,cfg,bc,L,rec)
+    # A single residual evaluation feeds both the CSV and binary frames.
+    frame = explorer_frame(st,cfg;bc,L,sink=rec.sink)
+    record_frame!(rec,st,cfg;bc,L,frame)
+    scalars = NamedTuple{Tuple(Symbol.(frame.scal_names))}(Tuple(frame.scalars))
+    append_row(joinpath(dir,"diagnostics.csv"),scalars)
+    milestones!(dir,st,cfg,scalars)
+    scalars
+end
+
+function run(dir, prob, steps, wall, every, snap, until)
+    st,cfg,bc = prob
+    L = check_layout(st,cfg)
+    nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
+    ck = checkpoint(dir,st,cfg)
+    for name in ("solver","diagnostics","conservation")
+        trim_csv(joinpath(dir,name*".csv"),st.step)
+    end
+    # A crash may leave frames and milestone records ahead of the durable step.
+    milestone_dir = joinpath(dir,"milestones")
+    if isdir(milestone_dir)
+        for file in readdir(milestone_dir;join=true)
+            endswith(file,".h5") || continue
+            saved,_ = load_checkpoint(file)
+            saved.step > st.step && mv(file,file*".ahead-"*string(time_ns()))
+        end
+    end
+    rec = recorder_open(joinpath(dir,"export");restart_step=st.step)
+    status = Dict{String,Any}("pid"=>getpid(), "nz"=>st.nz)
+    function report(reason)
+        merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"dt_next_s"=>st.dt_next,
+            "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))
+        toml(joinpath(dir,"status.toml"),status)
+    end
+    function snapshot()
+        s = observe(dir,st,cfg,bc,L,rec)
+        for k in (:M_hydrostatic,:R_hydrostatic,:M_surface,:R_surface,:R_accretion_shock,:r_ph,:L_nuc)
+            status[string(k)] = s[k]
+        end
+        status["snapshot_step"] = st.step
+    end
+    report("running")
+    if isempty(rec.frames)
+        snapshot()
+    else
+        last = rec.frames[end].s
+        status["snapshot_step"] = Int(last[1])
+        for key in ("M_hydrostatic","R_hydrostatic","M_surface","R_surface","R_accretion_shock","r_ph","L_nuc")
+            i = findfirst(==(key), rec.scal)
+            i === nothing || (status[key] = last[i])
+        end
+    end
+    prev,stage = copy(st),copy(st)
+    target = min(until,cfg.solver.t_stop)
+    stop = st.step + steps
+    started = time()
+    reason = "step_budget"
+    while st.step < stop && st.time < target
+        if time()-started >= wall
+            reason = "wall_budget"
+            break
+        end
+        copyto!(prev,st)
+        gm = nk.gmres_total
+        target-st.time >= cfg.solver.dt_min ||
+            error("Requested time increment is smaller than dt_min")
+        elapsed = @elapsed res = advance_step!(st,nk,cfg,bc,L;dt_cap=target-st.time,st_g_out=stage)
+        if !res.ok
+            copyto!(st,prev)
+            ck = checkpoint(dir,st,cfg)
+            report("failed")
+            error("Step failed: $(res.mode), dt=$(res.dt_used)")
+        end
+        if st.time <= prev.time || !isfinite(res.err_est) || (res.mode==:trbdf2 && res.err_est > 1.2)
+            copyto!(st,prev)
+            ck = checkpoint(dir,st,cfg)
+            report("stalled")
+            error("No physical progress or unresolved error at timestep floor")
+        end
+        rn = st.ctrl.n_reject_newton-prev.ctrl.n_reject_newton
+        re = st.ctrl.n_reject_err-prev.ctrl.n_reject_err
+        row = (;step=st.step, time_s=st.time, dt_s=res.dt_used, mode=string(res.mode),
+            next_limiter=string(st.dt_next==cfg.solver.dt_min ? :minimum :
+                st.dt_next==cfg.solver.dt_max ? :maximum : nk.next_limiter),
+            newton=res.niters, gmres=nk.gmres_total-gm, error_estimate=res.err_est,
+            rejected_newton=rn,rejected_error=re,wall_s=elapsed)
+        append_row(joinpath(dir,"solver.csv"),row)
+        for k in keys(row)
+            status[string(k)] = row[k]
+        end
+        append_perf!(rec,st.step,st.time,res.dt_used,elapsed,res.mode,res.niters,res.err_est,rn,re,st.rho[1],st.T[1])
+        ledger = res.mode == :trbdf2 ? check_trbdf2_energy(prev,stage,st,cfg,bc,res.dt_used) :
+            check_step_energy(prev,st,cfg,bc,res.dt_used,cfg.solver.integrator==:be ? cfg.solver.theta_be : 1.0)
+        append_row(joinpath(dir,"conservation.csv"),(;step=st.step,ledger.dE_tot,ledger.flux_work,
+            ledger.src_net,ledger.imbalance,ledger.rel_imbalance))
+        status["relative_energy_imbalance"] = ledger.rel_imbalance
+        snap > 0 && st.step % snap == 0 && snapshot()
+        if st.step % every == 0
+            ck = checkpoint(dir,st,cfg)
+        end
+        report("running")
+        println("step=$(st.step) t=$(st.time) dt=$(st.dt) nit=$(res.niters) energy=$(ledger.rel_imbalance)")
+        flush(stdout)
+    end
+    ck = checkpoint(dir,st,cfg)
+    rec.frames[end].s[1] < st.step && snapshot()
+    report(st.time >= target ? "target" : reason)
+end
+
+function main(args)
+    action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    tol = parse(Float64,rtol)
+    prob = if action == "resume"
+        restore(dir)
+    elseif action == "replay"
+        reference(source,tol)
+    elseif action == "branch"
+        branch(source,tol)
+    else
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),rtol=tol>0 ? tol : nothing,
+            mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
+    end
+    if action != "resume"
+        save_config(joinpath(dir,"config.toml"),prob.cfg)
+        toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
+    end
+    run(dir,prob,parse(Int,steps),parse(Float64,wall),parse(Int,every),parse(Int,snap),parse(Float64,until))
+end
+end
+if abspath(PROGRAM_FILE) == @__FILE__
+    Experiment.main(ARGS)
+end
