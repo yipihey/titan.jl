@@ -478,6 +478,7 @@ end
     chi_mom = rws.chi_mom
     g_out   = rws.g_out
     E_cmb   = Vector{Float64}(undef, ng)
+    bath_dipole = zeros(ng)
     E_in_rad = Vector{Float64}(undef, ng)
 
     if lrad
@@ -561,6 +562,15 @@ end
         planck_group_fracs!(b_cmb, max(T_cmb, 1e-30), ng, cfg.radiation.edges_ev)
         b_in = Vector{Float64}(undef, ng)
         planck_group_fracs!(b_in, max(bc.T_rad_inner, 1e-30), ng, cfg.radiation.edges_ev)
+        # Transparent incident blackbody experiment. Its apparent temperature
+        # in the gas frame is T(1 - μ u/c), to first order. Integrating the
+        # dipole over a fixed group gives -u T (dE_g/dT)/3. Use absolute
+        # gas velocity, even when the grid moves. The VEF sweep already
+        # treats the isotropic monopole as a separate term.
+        if bc.rad_outer === :cmb && T_cmb > 0
+            planck_dB_group_fracs!(bath_dipole,T_cmb,ng,cfg.radiation.edges_ev)
+            bath_dipole .*= (4/3)*A_RAD*T_cmb^4
+        end
         F_in_rad = zeros(Float64, ng)
         A1_in = face_area(value(rθ[1]), sph)
         for g in 1:ng
@@ -975,6 +985,12 @@ end
         for g in 1:ng
             ie = idx_E(L, g)
             iF = idx_F(L, g)
+            # The first-order lab flux of the incident bath in fixed bins
+            # is u*T*dE_g/dT / 3. The advection and pressure-work terms
+            # already supply 4*u*E_g / 3. Their difference is a bin-edge
+            # flux, which telescopes over all groups. Only this prescribed
+            # bath has a known spectrum. No assumption about stellar light.
+            edge = bc.rad_outer === :cmb ? bath_dipole[g] - (4/3)*E_cmb[g] : 0.0
             @inbounds for k in 1:nz
                 Eg_row[k] = Eθ[g, k]
             end
@@ -1025,10 +1041,11 @@ end
                 xch_g = (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
                         Λ_line[g, k] * dVθ[k]
 
+                edge_div = edge * (Aθ[k+1]*uθ[k+1] - Aθ[k]*uθ[k])
                 rad_tr_g = (En[g, k] * dVn[k] - old.E_vol[g, k]) / dt +
                            (Aθ[k + 1] * Fθ[g, k + 1] - Aθ[k] * Fθ[g, k]) +
                            (E_adv_f[k + 1] - E_adv_f[k]) +
-                           wk
+                           wk + edge_div
 
                 R[off + ie] = rad_tr_g + xch_g
                 if k <= length(sc.rad_therm) && sc.rad_therm[k]
@@ -1063,7 +1080,7 @@ end
                 wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
                 if value(wt) > 0.0
                     target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
-                    R_tie = Aθ[j] * (Fθ[g,j] / C_LIGHT - target)
+                    R_tie = Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
                     R[off + iF] = R_mom_rad
@@ -1076,7 +1093,7 @@ end
             elseif bc.rad_outer == :marshak
                 R[off_b + iF] = Fn[g, nb] - 0.5 * C_LIGHT * (En[g, nz] - E_cmb[g])
             else
-                R[off_b + iF] = Fn[g, nb] - C_LIGHT * _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
+                R[off_b + iF] = Fn[g, nb] + un[nb]*bath_dipole[g] - C_LIGHT * _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
             end
         end
     end
