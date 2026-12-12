@@ -1,0 +1,17 @@
+julia = "1.12.6"
+manifest = "00d00cb87ef634a7a500005b76792f62019a8056eb6aaf99eff20e27114d8878"
+threads = 1
+
+[sources]
+"archive/julia/H2Levels.jl" = "d52a022b1ef9f51fcacec6a8af261b8b5b6e4fb02d4d9e8b503b5e34648929da"
+"archive/julia/H2Lines.jl" = "db41d139c13e8fa75a94f9044da81a88ed7180d955ebf2044cccca8cb5caaf6d"
+"scripts/experiment.jl" = "67f86349fbc6a86de8de7585d7570f5c2e9f79bfb67ad75249fa74ad67a19814"
+"scripts/h2_inputs.jl" = "18d7b760ff0df6c29352915e16bad900ea281d5f9905ee0f5dbcfbf6074d8c38"
+"scripts/h2_reference.jl" = "a4f701b79016d11572924d904afe9369418c3c3902806eb0a36b0441e143a9b4"
+"scripts/references.jl" = "032379a4371f843bc6d16b7ddc187bf435ffd358c2d0f19e1ef59fff8bfc0a19"
+"src/diagnostics/ExplorerFrame.jl" = "a501f726b30c0f975fc3748293f8b1ed372e82396b310134d26c12c666125840"
+"src/kinetics/H2Formal.jl" = "fa1621d40a85ab22ce8f22157ed59b7b813eea65e7822e1d5499028a8248d075"
+"src/kinetics/H2Levels.jl" = "899ca0905e3a33200eee0267f0a15839045d584f7605f45798f235bd3367b98e"
+"src/kinetics/H2Lines.jl" = "30fe25c5452e9dc51308d9cc806d100ed3ecc4d6c40e74ffed8ddaee8de5cae0"
+"src/kinetics/H2Rates.jl" = "090dd4b001eaa3e2e08c1cd6b63816bdbb65015b20868fabeb29f9f94aa646cf"
+"test/fixtures/abn02/library.toml" = "c005109c57e85f157b8171e40a09766c199f29144d751472afcae0d2cfb79882"

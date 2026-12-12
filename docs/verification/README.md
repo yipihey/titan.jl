@@ -5,7 +5,9 @@ work discrepancy at step 6400 and compares the code variants on equal
 timesteps. Consult it before interpreting accretion results.
 
 The [H₂ comparison](h2/README.md) distinguishes the analytic exchange
-from the recovered line transport calculation. The [controller checks](controller/README.md)
+from the recovered line transport calculation. The [collider and explorer
+check](h2/iterated/README.md) reproduces the three independent H₂ profiles
+with the original external tables. The [controller checks](controller/README.md)
 cover minimum timesteps, fixed-step accuracy and measured memory. The
 [fixed-face checks](grid/README.md) cover radius constraints during Newton
 steps and the treatment of historical offsets on restart. The
