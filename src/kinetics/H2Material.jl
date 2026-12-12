@@ -81,6 +81,29 @@ function _material_gradient!(work,field,k,g,x)
     grad
 end
 
+# A stage owns one scratch area and a small exact memo per shell. Every
+# Jacobian direction at the same base state can reuse the same five partials.
+const _SPIN_TOL = 1e-12
+const _SPIN_ITERS = 50
+
+struct _LineResponse
+    gas::NTuple{5,Float64}
+    rate::Float64
+    grad::NTuple{5,Float64}
+end
+
+struct H2Stage
+    field::H2MaterialField
+    work::H2MaterialWorkspace
+    memo::Vector{Union{Nothing,_LineResponse}}
+    guard::ReentrantLock
+end
+
+function H2Stage(field::H2MaterialField,nz::Int)
+    length(field.ρ) == nz || throw(DimensionMismatch("H₂ field and gas mesh differ"))
+    H2Stage(field,H2MaterialWorkspace(field.tables.model),fill(nothing,nz),ReentrantLock())
+end
+
 """
     material_cooling!(work, field, k, ρ, T, nH, nH2, nHe, nHp; tol=1e-12, max_iter=50)
 
@@ -92,15 +115,32 @@ the absolute fraction used in the transfer verification. The iteration limit
 matches v1, with explicit failure on exhaustion. Supports first derivatives.
 """
 function material_cooling!(work::H2MaterialWorkspace,field::H2MaterialField,k,ρ,T,nH,nH2,nHe,nHp;
-                           tol=1e-12,max_iter=50)
+                           tol=_SPIN_TOL,max_iter=_SPIN_ITERS)
     work.model === field.tables.model || throw(ArgumentError("H₂ material workspace model differs"))
     0 < pval(ρ) < Inf && 0 < tol < 1 && max_iter > 0 || throw(ArgumentError("Invalid density or spin controls"))
-    gas = (T,nH,nH2,nHe,nHp)
+    _material_loss!(work,field,k,ρ,(T,nH,nH2,nHe,nHp),tol,max_iter,nothing)
+end
+
+function material_cooling!(stage::H2Stage,k,ρ,T,nH,nH2,nHe,nHp)
+    @lock stage.guard _material_loss!(stage.work,stage.field,k,ρ,(T,nH,nH2,nHe,nHp),
+                                      _SPIN_TOL,_SPIN_ITERS,stage.memo)
+end
+
+function _material_loss!(work,field,k,ρ,gas,tol,max_iter,memo)
     g = map(pval,gas)
-    x,rate = _local_solution!(work.primal,field,k,g,tol,max_iter)
+    tangent = any(v->v isa ForwardDiff.Dual,gas)
+    entry = memo === nothing ? nothing : memo[k]
+    if entry === nothing || entry.gas != g
+        x,rate = _local_solution!(work.primal,field,k,g,tol,max_iter)
+        if tangent
+            grad = _material_gradient!(work.tangent,field,k,g,x)
+            memo === nothing || (memo[k] = _LineResponse(g,rate,grad))
+        end
+    else
+        rate,grad = entry.rate,entry.grad
+    end
     loss = rate - field.absorbed[k]*(ρ/field.ρ[k])
-    if any(v->v isa ForwardDiff.Dual,gas)
-        grad = _material_gradient!(work.tangent,field,k,g,x)
+    if tangent
         for j in 1:5
             loss += grad[j]*(gas[j]-g[j])
         end

@@ -166,6 +166,20 @@ end
             @test abs(f(v)-(work.Λ_net[1]-work.Λ_cont[1])) < 1e-11*(abs(work.Λ_net[1])+abs(work.Λ_cont[1]))
             @test field.absorbed[1] != 0
             ref = f(v)
+            @test_throws DimensionMismatch H2Lines.H2Stage(field,nz+1)
+            stage = H2Lines.H2Stage(field,nz)
+            held(v) = material_cooling!(stage,1,v...)
+            @test held(v) == ref
+            @test ForwardDiff.gradient(held,v) == ForwardDiff.gradient(f,v)
+            @test held(v) == ref
+            # Reuse the same tangent in other directions, then change the
+            # base point. No approximate cache match is permitted.
+            for j in eachindex(v)
+                u = copy(v)
+                u[j] *= 1.01
+                @test held(u) == f(u)
+                @test ForwardDiff.gradient(held,u) == ForwardDiff.gradient(f,u)
+            end
             work.J_eff .= NaN
             work.β_eff .= NaN
             work.Λ_cont .= NaN

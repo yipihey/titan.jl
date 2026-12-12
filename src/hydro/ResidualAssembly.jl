@@ -478,10 +478,17 @@ end
         _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               Yθ = has_nuc ? Yθ : nothing,
-                              freeze_nonlocal, cr_trips_in = reuse_cr ? rws.cr_trips : nothing,
+                              analytic_h2 = old.lines === nothing, freeze_nonlocal, cr_trips_in = reuse_cr ? rws.cr_trips : nothing,
                               N_col_H = N_col_H_θ_vec, N_col_He1 = N_col_He1_θ_vec, N_col_He2 = N_col_He2_θ_vec,
                               lcache, diag_out)
     end
+
+    line_loss = if old.lines !== nothing
+        lchem && lrad && sph && cfg.microphysics.kinetics === :primordial_coupled ||
+            throw(ArgumentError("H₂ line field requires coupled spherical radiation chemistry"))
+        _line_losses(old.lines,cfg,dθ,Tθ,xθ,Yθ)
+    end
+    line_loss === nothing || _sink!(diag_out,:h2_loss,line_loss)
 
     # Single-pass implicit nuclear rates (feeds BOTH Y_nuc Newton rows AND src_nuc in gas energy row!)
     Ydot_z  = rws.Ydot_z
@@ -922,6 +929,11 @@ end
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
                         conv_div + cond_div - turb_xch -
                         rad_xch - src_nuc + src_nu
+        # The line loss leaves through a separate radiation boundary. It
+        # survives summing gas and multigroup energy in thermalized rows.
+        if line_loss !== nothing
+            R[off + L.it] += line_loss[k] * dVθ[k]
+        end
     end
     R[(nb - 1) * neqn + L.it] = δ[(nb - 1) * neqn + L.it]
 

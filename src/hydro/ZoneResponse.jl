@@ -1207,7 +1207,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k,
                              cfg::TitanConfig, inc_D::Bool,
                              ng::Int, ns::Int, ng_eff::Int, lrad::Bool, use_mg_opac::Bool,
-                             edges_ev::Vector{Float64}, ot, pt) where {S<:Real}
+                             edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool=true) where {S<:Real}
     b_g    = Vector{S}(undef, ng_eff)
     E_col  = Vector{S}(undef, ng_eff)
     χ_col  = Vector{S}(undef, ng_eff)
@@ -1278,7 +1278,9 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                                  sig_s_out = sigS_c)
     end
     E_ir = lrad ? E_col[pt.g_ir] : zero(S); b_ir = b_g[pt.g_ir]
-    Λ_ir = h2_cooling_analytic(T_k, sp.nH, sp.nH2, sp.nHe, sp.nHp, ne_tot, E_ir, b_ir)
+    # Explicit transfer has its own escape channel in the thermal row.
+    # HD and atomic emission still exchange with the multigroup field.
+    Λ_ir = analytic_h2 ? h2_cooling_analytic(T_k, sp.nH, sp.nH2, sp.nHe, sp.nHp, ne_tot, E_ir, b_ir) : zero(S)
     if inc_D
         Λ_ir += hd_cooling(T_k, sp.nH, sp.nH2, sp.nHD, E_ir, b_ir)
     end
@@ -1304,7 +1306,7 @@ function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                  NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k,
                                  cfg::TitanConfig, inc_D::Bool,
                                  ng::Int, ns::Int, ng_eff::Int, lrad::Bool, use_mg_opac::Bool,
-                                 edges_ev::Vector{Float64}, ot, pt) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
+                                 edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{Tag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     cr_sub = cr_k === nothing ? nothing :
@@ -1315,7 +1317,7 @@ function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_any(Dsub, E_k, lanes), _proj_any(Dsub, x_k, lanes),
         _proj_dual(Dsub, X_k, lanes), _proj_dual(Dsub, Y_k, lanes), _proj_dual(Dsub, N_H2_k, lanes),
         _proj_any(Dsub, NcH_k, lanes), _proj_any(Dsub, NcHe1_k, lanes), _proj_any(Dsub, NcHe2_k, lanes),
-        cr_sub, Y_sub, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt
+        cr_sub, Y_sub, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2
     )
     dx_s, Λ_s, nH_s, χ_s, κP_s, κE_s, em_s, sigS_s, nHt_f, ne_f, nHm_f = res
     return (_scat_any(T, dx_s, inv_map), _scat_any(T, Λ_s, inv_map), _scat_dual(T, nH_s, inv_map),
@@ -1336,6 +1338,7 @@ end
                                          Eθ::Matrix{T}, xθ::Matrix{T},
                                          cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool;
                                          Yθ::Union{Nothing,AbstractMatrix} = nothing,
+                                         analytic_h2::Bool = true,
                                          freeze_nonlocal::Bool = false,
                                          cr_trips_in = nothing,
                                          N_col_H::Union{Nothing,Vector{T}} = nothing,
@@ -1380,6 +1383,7 @@ end
             if n_act == 0
                 ent = lcache === nothing ? nothing : lcache.entries[k]
                 ckey = _get_key_buf()
+                _key_push!(ckey,analytic_h2)
                 _key_push!(ckey, dθ[k]); _key_push!(ckey, Tθ[k]); _key_push!(ckey, dr_k)
                 _key_push!(ckey, N_H2_col[k]); _key_push!(ckey, X_z[k]); _key_push!(ckey, Y_z[k])
                 _key_push!(ckey, Y_nuc_k)
@@ -1400,7 +1404,7 @@ end
                         NcH_k === nothing ? nothing : Float64(pval(NcH_k)),
                         NcHe1_k === nothing ? nothing : Float64(pval(NcHe1_k)),
                         NcHe2_k === nothing ? nothing : Float64(pval(NcHe2_k)),
-                        cr_f, Yf, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt
+                        cr_f, Yf, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2
                     )
                     if ent !== nothing && all(isfinite, cv[1]) && all(isfinite, cv[2]) && (!use_mg_opac || all(isfinite, cv[4]))
                         ent.chem_key = ckey_saved; ent.chem_owner = cfg; ent.chem_val = cv
@@ -1424,23 +1428,23 @@ end
                 return nothing
             elseif n_act == 1
                 res = _eval_chem_rad_zone_sub(T, Val(1), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt)
+                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
             elseif n_act <= 18
                 res = _eval_chem_rad_zone_sub(T, Val(18), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt)
+                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
             else
                 rem_mask = mask
                 sub1 = _peel_submask(rem_mask, 18)
                 rem_mask ⊻= sub1
                 dxa, Λa, nHa, χa, κPa, κEa, ema, sigSa, nHt_a, ne_a, nHm_a = _eval_chem_rad_zone_sub(
                     T, Val(18), sub1, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                    NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt)
+                    NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
                 while rem_mask != UInt64(0)
                     sub = _peel_submask(rem_mask, 18)
                     rem_mask ⊻= sub
                     dxb, Λb, nHb, χb, κPb, κEb, emb, sigSb, _, _, _ = _eval_chem_rad_zone_sub(
                         T, Val(18), sub, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                        NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt)
+                        NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
                     dxa   = _merge_any_sub(dxa,   dxb,   sub)
                     Λa    = _merge_any_sub(Λa,    Λb,    sub)
                     nHa   = _merge_dual_sub(nHa,  nHb,   sub)
@@ -1456,7 +1460,7 @@ end
             end
         else
             res = _eval_chem_rad_zone(T, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                                      NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt)
+                                      NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
         end
         dx_o, Λ_o, nH_o, χ_o, κP_o, κE_o, em_o, sigS_o, nHt_f, ne_f, nHm_f = res
         @inbounds for s in 1:ns; dx_dt[s, k] = dx_o[s]; end
@@ -1609,4 +1613,19 @@ function _resid_ws(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
     CR = ng <= CR_SUMMARY_MAXG ? Union{CRTripletSummary{T},CRTripletSummary{Float64},Nothing} :
                                  Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
     return ws::_ResidWS{T,CR}
+end
+
+# Same composition convention at the transfer call and at Newton iterates.
+function _line_colliders(cfg,ρ,x,Y)
+    X,He,doh,_ = _chem_comp_from_nuc(typeof(ρ),ρ,cfg,Y)
+    D = cfg.microphysics.include_deuterium && length(x) >= 6
+    species_densities(ρ,X,He,x[I_HP],x[I_H2],x[I_HEP],x[I_HEPP];
+        xDp=D ? x[I_DP] : zero(ρ),xHD=D ? x[I_HD] : zero(ρ),include_D=D,d_over_h=doh)
+end
+
+function _line_losses(stage::H2Stage,cfg,ρ,T,x,Y)
+    map(eachindex(ρ)) do k
+        s = _line_colliders(cfg,ρ[k],view(x,:,k),view(Y,:,k))
+        material_cooling!(stage,k,ρ[k],T[k],s.nH,s.nH2,s.nHe,s.nHp)
+    end
 end

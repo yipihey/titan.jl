@@ -47,6 +47,7 @@ using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_summary, solve_cr_triplet_
                    CRAtomSummary, CRTripletSummary, _alloc_cr_sum_buf,
                    CRAtomResult, CRTripletResult, CRTripletThermo
 using ..H2Levels: h2_cooling_analytic
+using ..H2Lines: H2Stage, H2MaterialField, material_cooling!
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, D_OVER_H,
                        get_photo_table, unpack_species_softmax, species_densities,
                        equilibrium_constants, primordial_rhs, hd_cooling
@@ -808,7 +809,11 @@ struct OldStageData
     x_chem::Matrix{Float64}        # old coupled chemical species fractions (ns × nz)
     Y_nuc::Matrix{Float64}         # old coupled nuclear abundances (nnuc × nz)
     kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
+    lines::Union{Nothing,H2Stage}  # held radiation, transient and stage-local
 end
+
+# Historical stage constructors carry conserved history only.
+OldStageData(history::Vararg{Any,17}) = OldStageData(history...,nothing)
 
 """
     accum_lyman_cols!(N_col_H, N_col_He1, N_col_He2, N_out_H, N_out_He1, N_out_He2,
@@ -905,7 +910,8 @@ function state_lyman_cols(st::SimState, cfg::TitanConfig)
     return (NcH, NcHe1, NcHe2)
 end
 
-function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} = zeros(Float64, st.nz))
+function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} = zeros(Float64, st.nz),
+                         h2_field::Union{Nothing,H2MaterialField} = nothing)
     nz  = st.nz
     ng  = st.ngroups
     sph = is_spherical(cfg.mesh)
@@ -945,7 +951,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
-        copy(kstar),
+        copy(kstar), h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )
 end
 
