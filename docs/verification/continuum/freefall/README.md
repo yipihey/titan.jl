@@ -124,3 +124,82 @@ The velocity, halo and outer pressure gradients are still present.
 This change applies to fresh starts. Both dynamical-time trials above
 retain the earlier initialization. The initial comparison alone cannot
 assign their later central motion to rounding.
+
+## First elapsed free-fall time
+
+At 86 accepted steps the 100-shell trial reached the specified
+35,239,384,443,425.62 s. The [time history](first/diagnostics.csv)
+shows an oscillating center. Its final density was 7.66734e−21 g cm⁻³,
+2.158 times the initial density. Temperatures at the center ranged
+from 107.1 to 179.2 K and ended at 174.70 K. The contiguous Mach 0.1
+region contained 15.01 solar masses. The protostar criterion remained
+false throughout. This calculation is a cloud experiment.
+
+The [line stage checks](first/h2_stages.csv) give a largest discrepancy
+of 1.53e−9 relative to the integrated absolute luminosity differences
+and a largest local error of 5.28e−9 or less on the shell thermal scale.
+The [recorded budget](first/conservation.csv) reports 2.33927e46 erg
+escaping in H₂. Recomputing [the step increments](first/increments.csv)
+from checkpoint states with higher precision in the extensive sums
+gives a [cumulative imbalance](first/intervals.csv) of −1.56708e44 erg,
+−0.670% on the line energy scale. This uses the original boundary work.
+It includes any errors in that accounting.
+
+The [solver history](first/solver.csv) records six Newton retries and
+four error-test retries. The largest accepted curvature estimate was
+1.026 at step 80, within the solver's 1.2 acceptance band. The estimate
+targets one and does not bound the error in the central temperature.
+One Julia thread spent 1,056.55 s in steps 2–86 including retries.
+Step 1 with compilation took 302.44 s. Elapsed time from launch to
+the final status was about 25.1 min. Peak RSS was 6.38 GB, much larger
+than the 17.15 MB of stored files, including 87 checkpoints and the
+source snapshot. The run made 293 transfer calls and reused the field
+179 times including initialization and output.
+
+The [hash list](first/z19-freefall-100.sha256) identifies the original
+artifacts at the [saved endpoint](first/latest.toml). Check hashes in
+the frozen directory. The original trial can advance independently.
+To audit a repeat use the procedure above and then run
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/h2_interval.jl "$D/first-dynamical" "$D/z19-freefall-100"
+```
+
+### Comparing initial conditions
+
+Both 100-shell trials match in physical time at step 26 (4,800.84 yr).
+Their central temperatures differ by 2.04e−7 K. The integrated H₂
+energies are 8.04109e43 and 8.01859e43 erg. The later central evolution
+differs substantially. At 223,891 yr in the reference trial and
+223,840 yr in the outer-spacing trial the temperatures were 139.89
+and 79.03 K. Those two outputs are 51 yr apart. The next output of
+the latter trial at 225,312 yr has a central temperature of 77.85 K.
+These are neighboring samples, not a matched endpoint measurement.
+
+The fixed outer gas reservoirs in these two runs also differ. At
+22.55 pc, the same −0.401344 km/s velocity advects 1.35034e−4 and
+1.25384e−4 solar masses per year, respectively. Each run used its
+own last shell's mean density and midpoint temperature. Holding the
+face inflow fixed across resolutions is necessary for a controlled
+grid comparison. Neither trajectory establishes a converged collapse
+time.
+
+### Outer-spacing stop and background check
+
+The outer-spacing run stopped during the second implicit stage of
+step 56. Keep [the original artifacts](first/z19-freefall-outer.sha256).
+The line solver rejected an input to the transfer before accepting
+another step. Checkpoint 55 at 227,079.33 yr has central temperature
+76.4800 K and density 1.39827e−21 g cm⁻³. The failure has no physical
+endpoint interpretation.
+
+The same [direct attenuation test](../sightlines/README.md) across all
+87 and 56 frames verified 104,400 and 67,200 Float32 samples respectively.
+The [group bounds](first/groups.csv) give a maximum [incident dipole
+attenuation bound](first/depths.csv) below 2.92e−6 for these two early
+trials. This test covers the radiative transport opacity. The separate
+signed Planck absorption used for the H₂ continuum needs its own check.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/bath_depths.jl "$D/first-depths" "$D/z19-freefall-100" "$D/z19-freefall-outer"
+```
