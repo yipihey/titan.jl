@@ -20,6 +20,42 @@ using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
     end
 end
 
+
+@testset "Annular chords integrate shell volumes" begin
+    for r in ([0.,1.,1.001,3.,1e6], [1.,2.,12.,100.]), n in (1,3,8)
+        rays = H2Lines._rays(r,nothing,n)
+        for k in 1:length(r)-1
+            V = Titan.MeshMotion.zone_volume(r[k],r[k+1],true)
+            @test 2sum(ray.area*ray.path[k] for ray in rays) ≈ V rtol=32eps()
+        end
+    end
+end
+
+# Uniform sphere of unit radius, constant source and thermal speed one.
+# Integrate the analytical brightness over the projected disk, then do
+# an independent frequency integral at 1/100 of a Doppler width.
+function disk(t)
+    # 2∫₀¹ μ (1-exp(-t μ)) dμ. Use its convergent series near t=0.
+    t < 0.1 && return 2sum((-1)^(i+1)*t^i/(factorial(i)*(i+2)) for i in 1:12)
+    1-2*(1-(1+t)*exp(-t))/t^2
+end
+
+function sphere(m,n,α,η,c,B,bg)
+    ws = H2ALIWorkspace(1,m)
+    rays = H2Lines._rays([0.,1.],nothing,n)
+    grid = H2Lines._grid([M_H/K_BOLTZ],nothing,8)
+    coeff = H2Lines._coefficients(m,[1.],0.)
+    coeff.B .= B
+    coeff.bg .= bg
+    coeff.α[1,1] = α
+    coeff.η[1,1] = η
+    nb,nt = length(grid.v),length(m.transitions)
+    scratch = (;I=zeros(nb,nt),D=zeros(nb,nt),Ic=zeros(nt),profile=zeros(nb))
+    H2Lines._formal!(ws,coeff,m,rays,grid,[c],[4π/3],scratch,true)
+    # Only the first transition has nonzero emissivity or opacity.
+    ws.luminosity[end]/(4π^2*m.transitions[1].ν/C_LIGHT)
+end
+
 @testset "H2Levels & H2Lines Tangent-Ray ALI with Continuum" begin
     m = DEFAULT_H2_MODEL
     @test maximum(lv.v for lv in m.levels) == 4
@@ -112,6 +148,64 @@ end
     solve_h2_ali!(ali3, r, T_vec, nH_v, nH2_v, nHe_v, nHp_v, ne_v, chic_thick;
                   T_cmb = 54.5, model = m_sub, C_deexc_zones = Cz, max_iter = 15, tol = 1e-6)
     @test ali3.Λ_net[1] < 0.05 * ali2.Λ_net[1]
+    @testset "Absolute emerging luminosity and continuum subtraction" begin
+        for c in (0.0,0.7)
+            α,η,B,bg = 3.,12.,2.,0.5
+            expected = 0.01sum(-1000:1000) do i
+                phi = exp(-(i/100)^2)/sqrt(π)
+                χ = c+α*phi
+                S = (η*phi + c*B)/χ
+                (S-bg)*disk(2χ) - (B-bg)*disk(2c)
+            end
+            err = [abs(sphere(m_sub,n,α,η,c,B,bg)/expected - 1) for n in (16,64,256)]
+            @info "uniform sphere" c err
+            # Mean-chord error is second order except for the limb.
+            @test all(err[2:end] .< err[1:end-1]/4)
+            @test err[end] < 1e-4
+        end
+        # Zero opacity with nonzero emission has a finite free-streaming
+        # limit. Volume/area = 4/3, including both legs. Retain weak signals.
+        @test sphere(m_sub,8,0.,1e-22,0.,1.,1.) ≈ 4e-22/3 rtol=64eps()
+    end
+
+    @testset "Signed shell energy, moving gas and final populations" begin
+        V = [Titan.MeshMotion.zone_volume(r[k],r[k+1],true) for k in 1:nz]
+        vel = [0.0,-2e5,1e5,-4e5,0.,3e5,1e5]
+        temperatures = [1700.,2000.,1300.,700.,400.,200.]
+        function budget!(work,velocity,χ;kwargs...)
+            solve_h2_ali!(work,r,temperatures,nH_v,nH2_v,nHe_v,nHp_v,ne_v,χ;
+               u=velocity,T_cmb=600.,model=m_sub,C_deexc_zones=Cz,tol=1e-12,kwargs...)
+        end
+        for velocity in (nothing,vel), c in (0.,1e-15,1e-12)
+            χ = fill(c,nz)
+            work = H2ALIWorkspace(nz,m_sub)
+            stats = budget!(work,velocity,χ)
+            @test stats.converged
+            @test work.luminosity[1] == 0
+            @test all(work.β_eff .>= 0) && all(work.J_eff .>= 0)
+            @test maximum(abs,work.Lstar + work.β_eff .- 1) < 256eps()
+            @test c > 0 ? any(!iszero,work.Λ_cont) : all(iszero,work.Λ_cont)
+            # Each shell separately. Allow for all summands and for a
+            # cancellation between local absorption and emission in LTE.
+            terms = (work.Λ_net .- work.Λ_cont).*V
+            scale = sum(abs,work.Λ_net .* V) + sum(abs,work.Λ_cont .* V)
+            @test sum(abs,terms .- diff(work.luminosity)) <= 1e-10scale
+            @test any(<(0),work.Λ_net) || c > 0
+            saved = copy(work.luminosity)
+            @test budget!(work,velocity,χ;warm_start=true).converged
+            @test work.luminosity ≈ saved rtol=1e-10
+        end
+        cold = H2ALIWorkspace(nz,m_sub)
+        @test !budget!(cold,vel,zeros(nz);max_iter=1).converged
+        @test_throws ArgumentError budget!(cold,vel,zeros(nz);rays_per_shell=0)
+        @test_throws ArgumentError budget!(cold,vel,zeros(nz);samples_per_width=0)
+        # Reflection reverses the spectrum but preserves the frequency sum.
+        @test budget!(cold,vel,zeros(nz)).converged
+        L = copy(cold.luminosity)
+        @test budget!(cold,-vel,zeros(nz)).converged
+        @test cold.luminosity ≈ L rtol=256eps()
+    end
+
 end
 
 end

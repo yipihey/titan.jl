@@ -295,6 +295,14 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
         Jb = Jbar  === nothing ? 0.0 : Jbar[it]
         Λ_rad += tr.ΔE * (p[tr.u] * (tr.Aul * b + tr.Bul * Jb) - p[tr.l] * (tr.Blu * Jb))
     end
+    Λ_coll = _collision_energy(p,levels,C_deexc,kT,allow_op)
+    return (p = p, Λ_rad = Λ_rad, Λ_coll = Λ_coll)
+end
+
+# Evaluate the collision diagnostic on the same populations used for
+# transport. A second stationary solve would evaluate a different state.
+function _collision_energy(p,levels,C_deexc,kT,allow_op)
+    N = length(levels)
     Λ_coll = 0.0
     if C_deexc !== nothing
         @inbounds for u in 2:N
@@ -310,7 +318,7 @@ function h2_populations!(p::AbstractVector{Float64}, ws::H2Workspace,
             end
         end
     end
-    return (p = p, Λ_rad = Λ_rad, Λ_coll = Λ_coll)
+    return Λ_coll
 end
 
 # ==============================================================================

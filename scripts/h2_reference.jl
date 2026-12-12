@@ -79,15 +79,35 @@ function precision_check(lv,Q,β,J,nH2)
     end
 end
 
-function native_transfer(model,st,cfg,gas,C,dv,r,u)
-    ws = Titan.H2Lines.H2ALIWorkspace(st.nz,model)
+function native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;
+                         rays_per_shell=1,samples_per_width=2,tol=1e-8)
+    ws = Titan.H2Lines.H2ALIWorkspace(length(T),model)
     fields = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     # Frozen collider mixture from the v1 population solution. Vary only
     # the radiation solve. No continuum or stellar source in either problem.
-    stats = Titan.H2Lines.solve_h2_ali!(ws,r,st.T,fields...,zeros(st.nz);
-        u,T_cmb=cfg.radiation.t_cmb,model,C_deexc_zones=C,tol=1e-8)
-    stats.converged || error("v2 ALI failed at step $(st.step), change $(stats.max_dp)")
-    (;stats.niters,stats.max_dp,net_erg_s=sum(ws.Λ_net .* dv),coll_erg_s=sum(ws.Λ_coll .* dv))
+    timed = @timed Titan.H2Lines.solve_h2_ali!(ws,r,T,fields...,zeros(length(T));
+        u,T_cmb=cfg.radiation.t_cmb,model,C_deexc_zones=C,tol,rays_per_shell,samples_per_width)
+    stats = timed.value
+    stats.converged || error("v2 ALI failed at $label, change $(stats.max_dp)")
+    emitted = ws.Λ_net .* dv
+    returned = ws.Λ_cont .* dv
+    flux = diff(ws.luminosity)
+    scale = sum(abs,emitted)
+    for k in eachindex(T)
+        row = (;zone=k,r_outer_cm=r[k+1],net=ws.Λ_net[k],continuum=ws.Λ_cont[k],
+               flux_divergence=flux[k]/dv[k],L_outer=ws.luminosity[k+1],
+               closure_erg_s=emitted[k]-returned[k]-flux[k])
+        Experiment.append_row(joinpath(out,label*"-native.csv"),row)
+    end
+    trial = (;fixture=label,stats.niters,stats.max_dp,stats.bins,stats.rays,
+             rays_per_shell,samples_per_width,tol,net_erg_s=sum(emitted),
+             coll_erg_s=sum(ws.Λ_coll .* dv),continuum_erg_s=sum(returned),
+             escaping_erg_s=ws.luminosity[end],closure=(sum(emitted)-sum(returned)-ws.luminosity[end])/scale,
+             closure_l1=sum(abs,emitted-returned-flux)/scale)
+    Experiment.append_row(joinpath(out,"native.csv"),trial)
+    Experiment.append_row(joinpath(out,"cost.csv"),(;fixture=label,seconds=timed.time,
+        allocated_bytes=timed.bytes,peak_rss_bytes=Sys.maxrss()))
+    println(trial)
 end
 
 # Subdivide each shell for the transfer integral only. Preserve piecewise
@@ -101,7 +121,7 @@ function split_faces(x,n)
     push!(sub,last(x))
 end
 
-function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, native=false)
+function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, native=false, quadrature=(;))
     st,cfg,bc = Experiment.reference(label,-1.0)
     cfg.microphysics.include_deuterium && st.nspecies == 6 || error("Expected ABN02 chemistry")
     subdivisions >= 1 || error("Invalid subdivision count")
@@ -174,9 +194,7 @@ function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, 
     Experiment.append_row(joinpath(out,"precision.csv"),(;fixture=label,zone=k,
         coll_64=worst.coll,rad_64=worst.v2,check...))
     if native
-        subdivisions == 1 || error("Native comparison requires the original grid")
-        trial = native_transfer(model,st,cfg,gas,C,dv,r,u)
-        Experiment.append_row(joinpath(out,"native.csv"),(;fixture=label,trial...))
+        native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;quadrature...)
     end
     println(summary)
     flush(stdout)
@@ -197,7 +215,7 @@ function main(args)
         "threads"=>Threads.nthreads(),"manifest"=>Experiment.digest(joinpath(@__DIR__,"..","Manifest.toml")),
         "sources"=>Dict(f=>Experiment.digest(joinpath(@__DIR__,"..",f)) for f in
             ("archive/julia/H2Lines.jl","archive/julia/H2Levels.jl","src/kinetics/H2Lines.jl",
-             "src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
+             "src/kinetics/H2Formal.jl","src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml"))))
     for label in labels
         evaluate(label,lines,lv,out;native)
     end
@@ -205,7 +223,13 @@ function main(args)
         for (name,kw) in (("all_lines",(;thin_tol=0.0)), ("tight",(;ntol=1e-9)),
                           ("split2",(;subdivisions=2)), ("split4",(;subdivisions=4)))
             sub = mkdir(joinpath(out,name))
-            evaluate("dense",lines,lv,sub;kw...)
+            evaluate("dense",lines,lv,sub;native=native && haskey(kw,:subdivisions),kw...)
+        end
+        if native
+            for (name,q) in (("angle2",(;rays_per_shell=2)), ("angle4",(;rays_per_shell=4)),
+                             ("frequency2",(;samples_per_width=4)), ("population",(;tol=1e-12)))
+                evaluate("dense",lines,lv,mkdir(joinpath(out,name));native,quadrature=q)
+            end
         end
     end
 end
