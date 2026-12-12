@@ -101,8 +101,8 @@ function trim_csv(file, step)
     isempty(lines) && return
     kept = [first(lines)]
     for line in Iterators.drop(lines,1)
-        value = tryparse(Int,first(split(line,',';limit=2)))
-        value !== nothing && value <= step && push!(kept,line)
+        value = tryparse(Float64,first(split(line,',';limit=2)))
+        value !== nothing && isinteger(value) && 0 <= value <= step && push!(kept,line)
     end
     atomic(file,join(kept,"\n")*"\n")
 end
