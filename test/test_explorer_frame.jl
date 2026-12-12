@@ -159,6 +159,17 @@ end
             for g in 1:ng, key in ("logE_$g", "logTrad_$g", "L_$g", "f_$g", "logkap_$g", "logkapP_$g", "logtau_$g")
                 @test haskey(F, key) && length(F[key]) == n
             end
+            for g in 1:ng
+                fc = abs.(st.F[g, 2:end]) ./ C_LIGHT
+                adjacent = max.(st.E[g, 1:end-1], st.E[g, 2:end])
+                @test isnan(last(F["logFratio_$g"]))
+                for (values, raw) in ((F["logFc_$g"], fc),
+                                      (F["logFratio_$g"][1:end-1], fc[1:end-1] ./ adjacent))
+                    @test isequal(isfinite.(values), isfinite.(raw) .& (raw .> 0))
+                    good = isfinite.(values)
+                    @test 10. .^ values[good] ≈ raw[good]
+                end
+            end
             Lsum = sum(F["L_$g"] for g in 1:ng)
             @test maximum(abs.(Lsum .- F["L"])) <= 1e-12 * maximum(abs.(F["L"]))
             Eg = sum(10.0 .^ F["logE_$g"] for g in 1:ng)
