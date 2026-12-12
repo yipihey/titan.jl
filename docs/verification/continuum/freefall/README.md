@@ -203,3 +203,5 @@ signed Planck absorption used for the H₂ continuum needs its own check.
 ```sh
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/bath_depths.jl "$D/first-depths" "$D/z19-freefall-100" "$D/z19-freefall-outer"
 ```
+
+The [stage input trace](../gain/README.md) identifies the coefficient that stopped the alternate grid and separates it from the last accepted state.

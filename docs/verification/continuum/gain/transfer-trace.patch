@@ -1,0 +1,12 @@
+diff --git a/src/solver/H2Coupling.jl b/src/solver/H2Coupling.jl
+index 3611c6d..6f9134a 100644
+--- a/src/solver/H2Coupling.jl
++++ b/src/solver/H2Coupling.jl
+@@ -106,2 +106,7 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc)
+     (;r,u,ρ,T,n,χ,T_cmb) = input
++    for (key,v) in zip((:nH,:nH2,:nHe,:nHp,:ne,:chi),(n...,χ))
++        k = argmin(v)
++        println((;key,k,T=T[k],rho=ρ[k],val=v[k],kap=sink[:kap_P][:,k],x=sink[:h2_x][:,k]))
++    end
++    flush(stdout)
+     field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb,tol=1e-12)
