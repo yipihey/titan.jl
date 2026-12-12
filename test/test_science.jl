@@ -10,6 +10,17 @@ include("fixed_faces.jl")
 include("test_rosseland_tail.jl")
 
 @testset "Science workflow" begin
+    @testset "Turbulent diffusion" begin
+        d = Titan.Config.config_to_dict(Titan.Config.TitanConfig())
+        for a in (0.,0.01,1.)
+            d["convection"]["alpha_t"] = a
+            @test Titan.Config.config_from_dict(d).convection.alpha_t == a
+        end
+        for a in (-0.01,Inf,NaN)
+            d["convection"]["alpha_t"] = a
+            @test_throws ErrorException Titan.Config.config_from_dict(d)
+        end
+    end
     test_inflow(Titan.EnergyLedger)
     @testset "Time refinement" begin
         prob = Experiment.reference("massive",-1.0)

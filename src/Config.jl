@@ -111,6 +111,7 @@ end
 
 """Validate cross-field invariants of a `TitanConfig` and throw an informative error on mismatch."""
 function validate_config(cfg::TitanConfig)
+    0 <= cfg.convection.alpha_t < Inf || error("Invalid convection.alpha_t")
     cfg.mesh.geometry in (:planar, :spherical) || error("Invalid mesh.geometry: $(cfg.mesh.geometry)")
     cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
     if cfg.hydro.compatible_gravity_work

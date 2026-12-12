@@ -21,6 +21,13 @@ class Supervisor(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
+    def test_invalid_diffusion_rejected_before_launch(self):
+        for value in ["-0.01", "inf", "nan"]:
+            argv = ["titan","run","z19","--out",str(self.root/"unused"),"--alpha-t",value]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"alpha-t"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_coupled_inputs_ignore_only_generated_tables(self):
         data = self.root / "data"
         data.mkdir()

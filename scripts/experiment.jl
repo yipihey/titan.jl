@@ -280,8 +280,9 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    length(args) in (12,15) || error("Unexpected experiment inputs")
-    path,threshold,gravity = length(args) == 15 ? args[13:15] : ("","","false")
+    length(args) in (12,15,16) || error("Unexpected experiment inputs")
+    path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
+    diffusion = length(args) == 16 ? args[16] : ""
     tables = isempty(path) ? nothing : H2Inputs.load(path)
     tol = parse(Float64,rtol)
     prob = if action == "resume"
@@ -295,10 +296,11 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || parse(Bool,gravity)
-        action == "run" || error("Only new clouds accept changes to gravity and line controls")
+    if !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion)
+        action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
+        isempty(diffusion) || (d["convection"]["alpha_t"] = parse(Float64,diffusion))
         parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
     end
