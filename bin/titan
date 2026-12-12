@@ -244,9 +244,9 @@ def main():
     study.add_argument("--until", type=float, required=True)
     study.add_argument("--steps", type=int, default=100)
     commands.add_parser("compare").add_argument("directories", type=Path, nargs=2)
-    commands.add_parser("migrate").add_argument(
-        "paths", type=Path, nargs=2, metavar=("SOURCE", "DESTINATION")
-    )
+    migrate = commands.add_parser("migrate")
+    migrate.add_argument("source", type=Path)
+    migrate.add_argument("destination", type=Path)
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
         cmd.set_defaults(nz=100, inner_rsun=0.03, mesh="default", rtol=None)
@@ -301,7 +301,7 @@ def main():
         case "benchmark":
             julia(ROOT / "benchmarks/abn02_popiii.jl")
         case "migrate":
-            src, dst = a.paths
+            src, dst = a.source, a.destination
             if Path(str(dst) + ".json").exists():
                 raise ValueError("Migration metadata destination exists")
             julia(ROOT / "scripts/migrate_checkpoint_av.jl", src, dst)
