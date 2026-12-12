@@ -64,3 +64,6 @@ for i in 200 148 166 195 115; do
 done
 python3 scripts/radiation_faces.py "$OUT"/trial-{200,148,166,195,115}.h5
 ```
+
+The [isolated correction test](step/README.md) restores the reference
+residual weights and checks whether the accepted states change.
