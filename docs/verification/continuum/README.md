@@ -130,3 +130,26 @@ The branch assumes an unattenuated incident field. It has no verified
 treatment of shielding, a stellar spectrum or radiation redistribution
 across the transition to diffusion. Do not infer validity there from
 the uniform test.
+
+## Motion of the incident field in the cloud
+
+At `723992f`, repeat the 100-shell control with the velocity term
+in the interior flux relation and at the outer boundary. Keep the
+initial flux at zero to start with the exact same stored state. Include
+this run after the static solution in `scripts/compare_clouds.jl`.
+
+```sh
+bin/titan run z19 --nz 100 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 26 --out "$D/z19-bath-motion"
+```
+
+Over 4800.84 yr the change in stored continuum radiation energy fell
+from +2.554e49 erg to +2.342e42 erg. The final energy density ranged
+from 1 + 2.16e−12 to 1 + 4.74e−7 times the initial background. The
+largest temperature difference from the original control anywhere
+on the grid was 5.03e−6 K. The signed cumulative imbalance was
+4.33e−5 of 8.04e43 erg in escaping H₂ radiation. This experiment
+took 282 s after the first step on one Julia thread. Its first step
+alone increased total energy by 1.533e44 erg. That transient is larger
+than the final radiation change and needs a separate initial-flux test.
+This is a comparison of early evolution with the same prescribed
+boundary. The gas has yet to undergo substantial collapse.
