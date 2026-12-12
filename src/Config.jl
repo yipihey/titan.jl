@@ -132,7 +132,9 @@ function validate_config(cfg::TitanConfig)
             issorted(cfg.radiation.edges_ev; lt = <) || error("radiation.edges_ev must be strictly increasing")
         end
     end
-    cfg.solver.dt_min > 0 && cfg.solver.dt_max >= cfg.solver.dt_min || error("Invalid solver dt bounds")
+    0 < cfg.solver.dt_min <= cfg.solver.dt_max < Inf || error("Invalid solver dt bounds")
+    0 < cfg.solver.dt_init < Inf || error("Invalid solver.dt_init")
+    0 < cfg.solver.dterr_rtol < Inf || error("Invalid solver.dterr_rtol")
     cfg.solver.nchunks >= 1 || error("solver.nchunks must be ≥ 1")
     # viscous heating cqvis ρ qm dudr² ≥ 0 needs qm ≥ 0, i.e. all four AV coefficients ≥ 0 (Residuals.av_stress)
     for (nm, v) in (("av_zone", cfg.hydro.av_zone), ("cq1", cfg.hydro.cq1), ("cq2", cfg.hydro.cq2), ("cqvis", cfg.hydro.cqvis))

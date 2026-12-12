@@ -185,20 +185,20 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         end
         copyto!(prev,st)
         gm = nk.gmres_total
-        target-st.time >= cfg.solver.dt_min ||
-            error("Requested time increment is smaller than dt_min")
-        elapsed = @elapsed res = advance_step!(st,nk,cfg,bc,L;dt_cap=min(dt_cap,target-st.time),st_g_out=stage)
+        timing = @timed advance_step!(st,nk,cfg,bc,L;dt_cap=min(dt_cap,target-st.time),st_g_out=stage)
+        res = timing.value
+        elapsed = timing.time
+        status["step_allocated_bytes"] = timing.bytes
+        status["step_gc_s"] = timing.gctime
+        status["process_peak_rss_bytes"] = Int(Sys.maxrss())
         if !res.ok
+            status["failure_mode"] = string(res.mode)
+            status["attempt_dt_s"] = res.dt_used
+            status["attempt_error"] = res.err_est
             copyto!(st,prev)
             ck = checkpoint(dir,st,cfg)
             report("failed")
             error("Step failed: $(res.mode), dt=$(res.dt_used)")
-        end
-        if st.time <= prev.time || !isfinite(res.err_est) || (res.mode==:trbdf2 && res.err_est > 1.2)
-            copyto!(st,prev)
-            ck = checkpoint(dir,st,cfg)
-            report("stalled")
-            error("No physical progress or unresolved error at timestep floor")
         end
         rn = st.ctrl.n_reject_newton-prev.ctrl.n_reject_newton
         re = st.ctrl.n_reject_err-prev.ctrl.n_reject_err

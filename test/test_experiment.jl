@@ -27,6 +27,42 @@ using .Experiment
         @test read(joinpath(cont,"conservation.csv"))==read(joinpath(split_dir,"conservation.csv"))
         @test read(joinpath(cont,"export","frames.f32"))==read(joinpath(split_dir,"export","frames.f32"))
         @test TOML.parsefile(joinpath(split_dir,"status.toml"))["step"]==2
+        status = TOML.parsefile(joinpath(split_dir,"status.toml"))
+        @test status["h2_cooling"] == "analytic" && !status["h2_ali_coupled"]
+        @test status["step_allocated_bytes"] > 0 && status["process_peak_rss_bytes"] > 0
     end
+end
+end
+
+module ControllerChecks
+using Test, Titan
+using Titan.Residuals: EqLayout
+using Titan.Trbdf2: advance_step!, TRBDF2_ACCEPT_LIMIT
+using Titan.NewtonKrylov: NKWorkspace
+@testset "Time and error bounds hold for direct callers" begin
+    st,cfg,bc = Titan.ABN02.production(:eulerian;nz=12)
+    L = EqLayout(cfg)
+    nk = NKWorkspace(L.neqn, st.nz+1)
+    initial = copy(st)
+    @test advance_step!(st,nk,cfg,bc,L;dt_cap=cfg.solver.dt_min/2).mode == :infeasible_dt
+    @test isequal(st,initial)
+    late = copy(st)
+    late.time = 1e14
+    before = copy(late)
+    @test advance_step!(late,nk,cfg,bc,L;dt_cap=cfg.solver.dt_min).mode == :time_resolution
+    @test isequal(late,before)
+
+    # Force an accurate Newton solve with an impossible curvature target at
+    # the floor. The rejected state must survive for a clean restart.
+    d = Titan.Config.config_to_dict(cfg)
+    d["solver"]["dt_min"] = st.dt_next
+    d["solver"]["dterr_rtol"] = eps(Float64)
+    strict = Titan.Config.config_from_dict(d)
+    r = advance_step!(st,nk,strict,bc,L)
+    @test !r.ok && r.mode == :error_floor
+    @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
+    initial.ctrl.n_reject_err += 1
+    @test isequal(st,initial)
+    @test isempty(nk.δd_band) && length(nk.δd_band25) == nk.n
 end
 end

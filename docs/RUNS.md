@@ -100,6 +100,19 @@ resuming. Avoid sharing writable runs across hosts.
 Energy accounting uses the existing EnergyLedger stage quadrature. Check
 inflow and moving-boundary terms before drawing conservation conclusions.
 The controller label covers both error-based and Newton-cost growth limits.
+TR-BDF2 targets a normalized curvature of 1 and accepts up to 1.2. The
+existing margin limits retries near the target. This is a weighted indicator,
+so check sensitivity at equal physical times. The minimum dt is a stop
+condition if the error remains too large (`error_floor`) or a hard bound
+requires a smaller dt (`infeasible_dt`). If adding dt cannot advance the
+Float64 clock, the step fails with `time_resolution`. Inspect `failure_mode`
+and `attempt_error` in status.toml. The last accepted checkpoint stays intact.
+
+`step_allocated_bytes` is cumulative allocation during the last step, including
+temporary arrays and JIT compilation. `step_gc_s` measures collection time.
+`process_peak_rss_bytes` is the process high-water mark including the Julia
+runtime, compiled code and previous steps. Compare warm steps separately.
+
 For backward Euler the error field is a change metric or a fallback marker,
 not a TR-BDF2 estimate. Diagnostic CSV uses full precision. Explorer stores
 rounded scalar text and Float32 profiles. Time in solver.csv is in seconds,

@@ -170,11 +170,6 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
     return nothing
 end
 
-"""
-Advance `st` by one accepted time step (with automatic retry halving, BE fallback on
-TR-BDF2 shock stiffness or non-positive BDF2 extrapolation, and error-controlled `dt_next`).
-Nuclear burning and turbulent mixing are integrated fully implicitly inside every Newton solve.
-"""
 @inline function _flush_rejects!(st::SimState, nn::Int, ne::Int)
     st.ctrl.n_reject_newton += nn
     st.ctrl.n_reject_err += ne
@@ -202,6 +197,14 @@ end
                                   fix_inner = fix_in, fix_outer = fix_out)
 end
 
+# The controller targets one normalized curvature unit. Preserve the established
+# 20% acceptance band to avoid retries for small controller overshoots. This is
+# a numerical policy, not a bound on the error of a physical observable.
+const TRBDF2_ACCEPT_LIMIT = 1.2
+
+"""Advance one step, retrying failed stages. A failed result leaves the physical
+state untouched. Rejection counters include all attempted steps. A hard cap
+or physical bound below dt_min cannot be satisfied by rounding dt upward."""
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
                        evolve_composition::Bool = true,
@@ -214,13 +217,21 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     st_g = copy(st)
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
-    dt = min(st.dt_next, cfg.solver.dt_max, dt_cap, dt_phys0)
-    dt = max(dt, cfg.solver.dt_min)
+    dt = min(max(st.dt_next, cfg.solver.dt_min), cfg.solver.dt_max, dt_cap, dt_phys0)
+    dt >= cfg.solver.dt_min && isfinite(dt) ||
+        return (ok=false, dt_used=dt, mode=:infeasible_dt, niters=0, err_est=Inf)
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
 
     for _ in 1:cfg.solver.max_retries
+        # Deep into an evolution, dt_min may be smaller than the spacing of
+        # Float64 timestamps. Never evolve state without advancing the clock.
+        if !(st_n.time < st_n.time + dt < Inf)
+            copyto!(st, st_n)
+            _flush_rejects!(st, nrej_newton, nrej_err)
+            return (ok=false, dt_used=dt, mode=:time_resolution, niters=0, err_est=Inf)
+        end
         use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)
         ug_step = _step_u_grid(st_n, cfg, bc, dt, u_grid_prescribed)
 
@@ -263,7 +274,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
                         if res2.converged
                             err = estimate_error(st_n, st_g, st, cfg; dt = dt)
-                            if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
+                            if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 st.step += 1
                                 st.time += dt
@@ -320,6 +331,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             else
                                 copyto!(st, st_n)
                                 nrej_err += 1
+                                if dt == cfg.solver.dt_min || !isfinite(err)
+                                    _flush_rejects!(st, nrej_newton, nrej_err)
+                                    mode = isfinite(err) ? :error_floor : :nonfinite_error
+                                    return (ok=false, dt_used=dt, mode=mode,
+                                            niters=res1.niters + res2.niters, err_est=err)
+                                end
                                 fac = clamp(0.8 * err^(-0.5), 0.2, 0.7)
                                 dt = max(dt * fac, cfg.solver.dt_min)
                                 continue
@@ -338,7 +355,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         st.time += dt
                         st.dt    = dt
                         dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
-                        st.dt_next = clamp(min(dt * (nrej_newton > 0 ? 1.0 : 1.15), dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        st.dt_next = clamp(min(dt, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
                         st.ctrl.be_fallback_left = 3
                         st.ctrl.n_accept += 1
