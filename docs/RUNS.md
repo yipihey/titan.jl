@@ -60,6 +60,57 @@ The scratch driver's feedback stop and state repairs are intentionally
 excluded. The legacy scripts/run_production.jl keeps the old absolute step
 budget and wall hours, and accepts managed resumes only.
 
+## Inspect runs locally
+
+```sh
+bin/titan explore runs/cloud
+bin/titan explore runs/cloud runs/branch runs/previous/export
+```
+
+Open the printed loopback URL. Ctrl-C stops the viewer independently
+of the solver. No publication, file copying or Internet access is required.
+The server reads only the selected directories. Run numbers follow argument
+order. The table distinguishes a saved export, a managed process and an
+unverified writer. Inspect the underlying status if the solver stops.
+A numerical stop carries no implication for stellar death.
+
+- At the last frame, refresh follows new frames every 30 seconds. Scrubbing
+  backward holds a frame for inspection. A version change during reads
+  triggers a warning and preserves the last complete view for retry.
+- Pin a profile and scrub to compare times. Across runs the default requires
+  the same step. For different timesteps choose nearest time. Nearest matches
+  report the signed offset, take the first frame on ties and do no
+  interpolation. A large offset or repeated central density can put the
+  selected frame in a different physical phase.
+- Click a profile or enter a zone to read the stored field and its definition.
+  The momentum panel shows the outward signed RHS per dual cell mass on the
+  **outer face** of each zone. The outer boundary has a separate equation and
+  has no sample. Pressure includes turbulent pressure. Advection contributes
+  to momentum change, so the net term need not equal material acceleration.
+  The net comes from the assembled row before Float32 component rounding.
+- Profile CSV includes every zone and field at the selected step. History
+  CSV includes every sampled step. Empty cells mean unavailable. Logarithmic
+  fields retain their stored base-10 values. For managed runs the viewer adds
+  solver and conservation columns by exact step, leaving the initial frame
+  blank where appropriate. Use the full solver.csv and conservation.csv for
+  unsampled steps. The source digest identifies the sorted JSON file-hash
+  mapping in provenance.json. The provenance digest identifies that file
+  byte for byte.
+
+For offline recomputation from durable checkpoints, use a **new** directory.
+
+```sh
+julia --project=. scripts/export_checkpoints.jl runs/cloud runs/recomputed
+bin/titan explore runs/cloud runs/recomputed
+```
+
+The exporter checks the latest checkpoint and recorded configuration and
+boundary. It skips unpublished steps and reports individual loading failures.
+Only the latest checkpoint has an authoritative digest. Recomputed profiles
+use the current checkout. Keep them separate from the original run.
+The explicit `--legacy-abn02` option assumes the old graded-grid boundary
+for historical production directories lacking boundary metadata.
+
 ## Continuation and recovery
 
 Each run owns an exclusive .writer file. A directory must be new for run,
@@ -116,9 +167,10 @@ temporary arrays and JIT compilation. `step_gc_s` measures collection time.
 runtime, compiled code and previous steps. Compare warm steps separately.
 
 For backward Euler the error field is a change metric or a fallback marker,
-not a TR-BDF2 estimate. Diagnostic CSV uses full precision. Explorer stores
-rounded scalar text and Float32 profiles. Time in solver.csv is in seconds,
-and the diagnostic t_yr is in years.
+not a TR-BDF2 estimate. Diagnostic CSV uses full precision. New Explorer frames preserve
+Float64 scalars with round-trip text and use Float32 profiles. Older exports
+round their scalar text to 12 significant digits. Use time_s for small
+intervals at late times. The diagnostic t_yr uses Julian years.
 
 For a [reproducible profile](verification/controller/README.md), run
 `julia --project=. scripts/profile_cost.jl cloud` and optionally add

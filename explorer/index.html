@@ -22,7 +22,7 @@
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.45;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 40px }
-.wrap { max-width: 1440px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px }
+.wrap { max-width: 1440px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
 .wrap > *, section, header, details { min-width: 0 }
 header { display: grid; gap: 6px }
 h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; text-wrap: balance }
@@ -43,8 +43,8 @@ input[type=number]::placeholder { color: var(--faint) }
 .leg { font-size: 11.5px; gap: 2px 12px }
 .nucc canvas { height: 300px; cursor: crosshair }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
-.scrub { display: flex; gap: 10px; align-items: center; flex: 1 1 360px; min-width: 0 }
-.scrub input[type=range] { flex: 1; min-width: 0; accent-color: var(--run-a) }
+.scrub { display: flex; gap: 8px; align-items: center; flex: 1 1 410px; flex-wrap: wrap; min-width: 0 }
+.scrub input[type=range] { flex: 1 1 90px; min-width: 0; accent-color: var(--run-a) }
 .chips { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums }
 .chip { display: flex; gap: 6px; align-items: baseline }
 .chip b { font-weight: 500; color: var(--fg) }
@@ -93,7 +93,9 @@ details.specmore[open] > summary { margin-bottom: 8px }
 .fltab tr { cursor: pointer }
 .flctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
 .card .hd h3 sub, .note sub { font-size: 0.75em }
-section { display: grid; gap: 10px }
+section { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
+.sechead .key { min-width: 0; max-width: 100% }
+[hidden] { display: none !important }
 .sechead { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; justify-content: space-between }
 .note { color: var(--muted); font-size: 12.5px; margin: 0; max-width: 90ch }
 .tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px }
@@ -103,7 +105,7 @@ th:first-child, td:first-child { text-align: left }
 th { color: var(--muted); font-weight: 500; font-size: 11.5px; letter-spacing: 0.03em }
 td.mono { font-family: var(--mono) }
 .empty { color: var(--muted); font-size: 13px; padding: 16px }
-.live { display: grid; gap: 8px }
+.live { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
 .live .sechead .ctl { font-family: var(--mono); font-size: 11.5px; color: var(--faint) }
 #livetab tr.row, #stoptab tr.row { cursor: pointer }
 #livetab tr.row:hover td, #stoptab tr.row:hover td { background: var(--bg) }
@@ -141,13 +143,14 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 <div class="wrap">
   <header>
     <h1>Titan.jl v2 · Pop III Run Explorer</h1>
-    <p class="lede" id="lede">Profiles, track and computing cost of the Titan.jl v2 production runs (multigroup radiation, TDC convection, primordial network, nuclear burning). Everything shown is read from the run's own exported frames: nothing is post-processed in the browser. Missing values (NaN) are gaps, never zero.</p>
-    <p class="note" id="srcnote"></p>
+    <p class="lede" id="lede">Radial structure, evolution and solver diagnostics. Missing measurements appear as gaps.</p>
+
+    <div id="warning" role="alert" class="err"></div>
   </header>
 
   <section class="live" aria-label="Runs">
-    <div class="sechead"><h2>Running now</h2><span class="ctl" style="display:inline-flex;gap:10px;align-items:center"><span id="livestamp" aria-live="polite">loading…</span><button id="refreshbtn" type="button" title="Fetch latest manifest, frames, and step cost">Refresh</button></span></div>
-    <div class="cmpbar" id="cmpbar"><span>Tick <b>Compare</b> on any rows to overlay those runs, dashed in their own colours, on the selected run's profiles and track.</span><span id="cmplist"></span><button id="cmpclear" type="button" hidden>Clear</button></div>
+    <div class="sechead"><h2>Runs</h2><span class="ctl" style="display:inline-flex;gap:10px;align-items:center"><span id="livestamp" aria-live="polite">loading…</span><button id="refreshbtn" type="button" title="Fetch latest manifest, frames, and step cost">Refresh</button></span></div>
+    <div class="cmpbar" id="cmpbar"><span>Select runs to compare with the current profile and track. Dashed curves show overlays.</span><span id="cmplist"></span><button id="cmpclear" type="button" hidden>Clear</button></div>
     <div class="tablewrap"><table id="livetab"></table></div>
     <details class="stopped"><summary id="stoppedsum">Stopped runs</summary><div class="tablewrap"><table id="stoptab"></table></div></details>
   </section>
@@ -155,9 +158,9 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
     <div class="ctl"><label for="ovr">Overlay</label>
-      <select id="ovr"><option value="auto">nearest other run</option><option value="none">none</option></select></div>
+      <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="logn_c">log n_c</option><option value="step">step</option><option value="time">time</option><option value="M_star">M*</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log n_c</option><option value="M_star">nearest core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -168,6 +171,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <button id="prev" aria-label="Previous frame">◀</button>
       <button id="play" aria-label="Play">Play</button>
       <button id="next" aria-label="Next frame">▶</button>
+      <button id="pin" type="button">Pin profile</button>
       <span class="ctl"><input type="checkbox" id="loop" checked><label for="loop">Loop</label></span>
       <input type="range" id="frame" min="0" max="0" value="0" aria-label="Frame">
     </div>
@@ -175,6 +179,23 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
+  <section id="probe" hidden>
+    <div class="bar">
+      <h2>Probe</h2>
+      <div class="ctl"><label for="zone">Zone</label><input type="number" min="1" value="1" step="1" id="zone"></div>
+      <div class="ctl"><label for="field">Field</label><select id="field"></select></div>
+      <output class="mono" id="sample"></output>
+      <button id="profileCSV">Profile CSV</button><button id="trackCSV">History CSV</button>
+    </div>
+    <p class="note" id="definition"></p>
+    <details class="hist"><summary>Data and definitions</summary>
+      <p class="note" id="srcnote"></p>
+      <p id="origin" style="overflow-wrap:anywhere"></p>
+      <p>Click a profile or enter a 1-based zone. Profile values are Float32. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
+      <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
+      <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
+    </details>
+  </section>
 
   <section id="sec_struct"><div class="sechead"><h2>Structure</h2></div><div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
@@ -226,13 +247,13 @@ const finite = Number.isFinite;
 const QS = new URLSearchParams(location.search);
 let BASE = QS.get("data") || "./data/"; if (!BASE.endsWith("/")) BASE += "/";
 const url = (p, v) => BASE + p + (v ? "?v=" + encodeURIComponent(v) : "");
-const RUNS = {};            // name -> { frames, meta, desc, fin, ranges, perf, v, err }
+const RUNS = Object.create(null);            // name -> { frames, meta, desc, fin, ranges, perf, v, err }
 const CMP = new Set((() => { try { return JSON.parse(localStorage.getItem("cmpRuns2") || "[]") } catch (e) { return [] } })());
 const ST = { run: null, i: 0, cursor: null, playing: false, timer: null, xlim: { logr: [null, null], logm: [null, null], zone: [null, null] } };
 const XLAB = { logr: "radius r (R☉), log scale", logm: "enclosed mass m (M☉), log scale", zone: "zone number (from the centre)" };
 const XINP = { logr: "log₁₀ r (R☉)", logm: "log₁₀ m (M☉)", zone: "zone number" };
 const COLS = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7", "--c8"];
-const RUNCOL = {};          // a run keeps its colour whichever run is selected
+const RUNCOL = Object.create(null);          // a run keeps its colour whichever run is selected
 const col = k => tok(RUNCOL[k] || "--c7");
 let MAN = null, CHECKED = null;
 const GC = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6"];      // groups 1..6, fixed
@@ -246,11 +267,15 @@ const NGMAX = GC.length;
 // ---------------------------------------------------------------------------------------------------------------------
 const grp = (base, label, o) => Object.assign({ grp: base, c: Array.from({ length: NGMAX }, (_, g) => [base + "_" + (g + 1), "g" + (g + 1), false, !!(o && o.isl), GC[g]]), t: label, leg: !!(o && (o.abs || o.ref !== undefined)) }, o);
 const PANELS = [
+  { s: "struct", t: "Momentum per mass at outer faces (cm s⁻²)", face: true, cur: true, leg: true, ref: 0,
+    c: [["mom_pressure", "pressure", false, false, "--run-a"], ["mom_gravity", "gravity", false, false, "--run-b"],
+        ["mom_radiation", "radiation", false, false, "--c3"], ["mom_advection", "advection", false, false, "--c4"],
+        ["mom_viscosity", "viscosity", false, false, "--c5"], ["mom_net", "net", false, false, "--c6"]] },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
   { s: "struct", t: "Radiative luminosity |L| (L☉)", c: [["L"]], log: true, abs: true },
-  { s: "struct", t: "Species: ionised, molecular and H⁻ fractions", c: [["xHp", "H⁺/H", false, false, "--run-a"], ["xH2", "H₂/H", false, false, "--run-b"], ["logxHm", "H⁻/H", false, true, "--c3"],
+  { s: "struct", t: "Species: ionised, molecular and H⁻ fractions", c: [["xHp", "H⁺/H", false, false, "--run-a"], ["xH2", "2n(H₂)/n_H,tot", false, false, "--run-b"], ["logxHm", "H⁻/H", false, true, "--c3"],
       ["xHep", "He⁺/He", false, false, "--c4"], ["xHepp", "He⁺⁺/He", false, false, "--c5"], ["xDp", "D⁺/D", false, false, "--c6"], ["xHD", "HD/D", false, false, "--c7"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No species abundance above 1e-30 in the range shown." },
   { s: "struct", t: "Grey Rosseland optical depth τ_R", c: [["logtau", "", false, true]], log: true, ref: 2 / 3 },
@@ -292,7 +317,15 @@ PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
 const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
 // track quantities: scalar -> [label, log axis]
-const SLAB = { R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
+const SLAB = {
+  time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
+  gmres: ["GMRES iterations", false], error_estimate: ["Step error estimate", false],
+  rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
+  dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
+  src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
+  rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
+  R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Surface inflow rate (M☉ yr⁻¹)", false],
+  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log central density n_c (cm⁻³)", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],
   L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
@@ -304,44 +337,65 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // ---------------------------------------------------------------------------------------------------------------------
 async function getJSON(p, v) { const r = await fetch(url(p, v), { cache: "no-store" }); if (!r.ok) throw new Error(p + ": HTTP " + r.status); return r.json() }
 async function loadRun(e) {
-  const key = e.name, prev = RUNS[key], v = e.mtime || Date.now();
-  if (prev && prev.v === v && prev.frames.length) return;
+  const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
+  if (!e.frames) {
+    RUNS[key] = {frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], v};
+    return;
+  }
+  if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
     const meta = await getJSON(key + "/frames.json", v);
-    const rb = await fetch(url(key + "/frames.f32", v), { cache: "no-store" }); if (!rb.ok) throw new Error(key + "/frames.f32: HTTP " + rb.status);
-    const buf = await rb.arrayBuffer();
-    const names = meta.fields.map(f => f[0]), nf = names.length, desc = {}; meta.fields.forEach(f => desc[f[0]] = f[1]);
+    let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
+    if (!buf) {
+      const rb = await fetch(url(key + "/frames.f32", v), { cache: "no-store" });
+      if (!rb.ok) throw new Error(key + "/frames.f32: HTTP " + rb.status);
+      buf = await rb.arrayBuffer();
+    }
+    const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
+    if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
     const frames = [];
+    let offset = 0, last = -1;
+    const stepIndex = meta.scalars.indexOf("step");
+    if (!nf || !names.includes("logr") || !names.includes("logm") ||
+        new Set(names).size !== nf || new Set(meta.scalars).size !== meta.scalars.length ||
+        meta.frames.length !== e.frames) throw Error("inconsistent schema or frame count");
     for (const fr of meta.frames) {
-      if (fr.off + 4 * fr.n * nf > buf.byteLength) break;      // json newer than the data: keep what both cover
-      const a = new Float32Array(buf, fr.off, fr.n * nf), f = {}, s = {};
+      const step = fr.s[stepIndex];
+      if (fr.off !== offset || !Number.isSafeInteger(fr.n) || fr.n <= 0 ||
+          fr.s.length !== meta.scalars.length || !Number.isSafeInteger(step) || step <= last)
+        throw Error("invalid frame offset, step or dimensions");
+      last = step;
+      offset += 4 * fr.n * nf;
+      if (offset > buf.byteLength) throw Error("incomplete binary frame");
+      const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
-      if (f.logr && f.logr_o) f.logr = Float32Array.from({ length: fr.n }, (_, k) => {
-        const ro = f.logr_o[k]; if (!finite(ro)) return NaN;
-        if (k === 0) return ro - Math.log10(2) / 3;
-        const ri = f.logr_o[k - 1]; return finite(ri) ? ro + Math.log10(0.5 * (1 + Math.pow(10, -3 * Math.max(0, ro - ri)))) / 3 : ro - Math.log10(2) / 3;
-      });
-      if (f.logm && f.logm_o) f.logm = Float32Array.from({ length: fr.n }, (_, k) => {
-        const mo = f.logm_o[k]; if (!finite(mo)) return NaN;
-        if (k === 0) return mo - Math.log10(2);
-        const mi = f.logm_o[k - 1]; return finite(mi) ? mo + Math.log10(0.5 * (1 + Math.pow(10, -Math.max(0, mo - mi)))) : mo - Math.log10(2);
-      });
       f.zone = Float32Array.from({ length: fr.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: fr.n }, (_, k) => k + 1.5);
       frames.push({ f, s, n: fr.n });
     }
-    const t0 = frames.length ? frames[0].s.t_yr : 0; frames.forEach(fr => fr.s.t = fr.s.t_yr - t0);
+    const first = frames[0].s;
+    for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
+      ? (s.time_s - first.time_s) / 31557600 : s.t_yr - first.t_yr;
     const fin = new Set(); for (const k of names) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
-    RUNS[key] = { frames, meta, desc, fin, scalars: meta.scalars, ranges: {}, perf: prev ? prev.perf : [], v, t0 };
-  } catch (err) { RUNS[key] = prev && prev.frames.length ? prev : { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err: String(err.message || err) } }
+    let perf = [];
+    if (e.perf !== false) {
+      const r = await fetch(url(key + "/perf.csv", v), { cache: "no-store" });
+      if (r.ok) perf = parsePerf(await r.text());
+      else if (e.perf) throw Error("step history unavailable");
+    }
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: meta.scalars, ranges: {}, perf, v, source:e };
+  } catch (err) {
+    const error = String(err.message || err);
+    RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
+      { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err:error };
+  }
 }
 function parsePerf(txt) {
-  const L = txt.trim().split("\n"), hd = L[0].split(",");
-  return L.slice(1).map(l => { const v = l.split(","), o = {}; hd.forEach((k, j) => o[k] = k === "mode" ? v[j] : +v[j]); return o }).filter(o => finite(o.step));
-}
-async function loadPerf(e) {
-  const R = RUNS[e.name]; if (!R || e.perf === false) return;
-  try { const r = await fetch(url(e.name + "/perf.csv", e.mtime || Date.now()), { cache: "no-store" }); if (r.ok) R.perf = parsePerf(await r.text()) } catch (err) { /* no cost records */ }
+  const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
+  lines.pop(); // Ignore a trailing row still being appended.
+  return lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
+    Object.fromEntries(hd.map((k,j) => [k,k === "mode" ? v[j] : v[j] === "" ? NaN : Number(v[j])])))
+    .filter(o => Number.isSafeInteger(o.step));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -427,6 +481,7 @@ function steps(fr, xk, ys) {
 }
 function zoneAt(fr, xk, x) {
   const xo = fr.f[xk + "_o"], xc = fr.f[xk];
+  if (xo && (x < xc[0] || x > xo[xo.length-1])) return -1;
   if (xo) { for (let k = 0; k < xo.length; k++) if (x <= xo[k]) return k; return xo.length - 1 }
   let bi = -1, bd = Infinity; for (let i = 0; i < xc.length; i++) { const d = Math.abs(xc[i] - x); if (d < bd) { bd = d; bi = i } } return bi;
 }
@@ -472,31 +527,37 @@ function rangesFor(key, xk, win) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Frame matching between runs: by step, time, core mass or central density
 // ---------------------------------------------------------------------------------------------------------------------
-function match(key, s) {
-  const F = RUNS[key] ? RUNS[key].frames : []; if (!F.length) return -1;
-  const mode = $("mtch").value; let best = -1, bd = Infinity, tol;
-  const lr = (a, b) => a > 0 && b > 0 ? Math.abs(Math.log10(a / b)) : Infinity;
-  const dist = q => mode === "step" ? Math.abs(q.step - s.step) / Math.max(10, s.step) : mode === "time" ? lr(q.t_yr, s.t_yr) : mode === "M_star" ? lr(q.M_star, s.M_star) : Math.abs(q.logn_c - s.logn_c);
-  tol = mode === "step" ? 0.2 : mode === "time" ? 0.05 : mode === "M_star" ? 0.1 : 0.3;
-  F.forEach((fr, j) => { const d = dist(fr.s); if (d < bd) { bd = d; best = j } });
-  return bd < tol ? best : -1;
-}
-function overlayRun(s) {
-  const v = $("ovr").value; if (v === "none") return null;
-  if (v !== "auto") return v === ST.run ? null : v;
-  const c = RUNNAMES().filter(k => k !== ST.run && RUNS[k] && RUNS[k].frames.length);
-  return c.find(k => match(k, s) >= 0) || null;
-}
 const RUNNAMES = () => MAN ? MAN.runs.map(r => r.name) : Object.keys(RUNS);
-function onTrack(key) { if (CMP.size) return key === ST.run || CMP.has(key); const v = $("ovr").value; return key === ST.run || v === "auto" || v === key }
+const onTrack = key => key === ST.run || (CMP.size ? CMP.has(key) : $("ovr").value === key);
+function match(key, s) {
+  const mode = $("mtch").value;
+  const coord = q => mode === "time" ? (finite(q.time_s) ? q.time_s : q.t_yr * 31557600) : q[mode];
+  let fr = null, delta = Infinity;
+  for (const candidate of RUNS[key].frames) {
+    const d = coord(candidate.s) - coord(s);
+    // Ties retain the first saved frame. Never extrapolate an interpolated state.
+    if (Math.abs(d) < Math.abs(delta) && (mode !== "step" || d === 0)) {
+      fr = candidate; delta = d;
+    }
+  }
+  const unit = {time:"s", logn_c:"dex", M_star:"M☉", step:"steps"}[mode];
+  return {k:key, fr, label:mode === "step" ? "exact step" : "offset " + fmt(delta) + " " + unit};
+}
 function overlayList(s) {
-  if (CMP.size) return [...CMP].filter(k => k !== ST.run && RUNS[k] && RUNS[k].frames.length).map(k => { const j = match(k, s); return { k, fr: j >= 0 ? RUNS[k].frames[j] : null } });
-  const ok = overlayRun(s); if (!ok) return []; const j = match(ok, s); return [{ k: ok, fr: j >= 0 ? RUNS[ok].frames[j] : null }];
+  const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
+  if (ST.pin != null) list.push({k:ST.run,fr:RUNS[ST.run].frames.find(f => f.s.step === ST.pin),label:"pinned"});
+  return list;
+}
+async function loadSelected(man) {
+  for (const r of man.runs) {
+    if (onTrack(r.name)) await loadRun(r);
+    else delete RUNS[r.name];
+  }
 }
 function saveCmp() { try { localStorage.setItem("cmpRuns2", JSON.stringify([...CMP])) } catch (e) {} }
 async function toggleCmp(k, on) {
   if (on) CMP.add(k); else CMP.delete(k); saveCmp(); cmpUI();
-  if (on && !(RUNS[k] && RUNS[k].frames.length)) { const e = MAN.runs.find(r => r.name === k); if (e) { await loadRun(e); await loadPerf(e) } }
+  await loadSelected(MAN); showWarnings();
   drawAll();
 }
 function cmpUI() {
@@ -532,10 +593,17 @@ function groupNames(R) { const o = {}; for (let g = 1; g <= NGMAX; g++) { const 
 function buildProfiles() {
   PANELS.forEach((P, k) => {
     const box = $("profiles_" + P.s), c = document.createElement("div"); c.className = "card prof hid"; c.id = "pcard" + k;
-    c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="pv${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<canvas id="pc${k}"></canvas>`;
+    c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<canvas id="pc${k}"></canvas>`;
     box.appendChild(c);
     const cv = c.querySelector("canvas");
     const mv = e => { const r = cv.getBoundingClientRect(); ST.cursor = { k, px: e.clientX - r.left }; drawProfiles() };
+    cv.addEventListener("click", ev => {
+      const fr = RUNS[ST.run]?.frames[ST.i], a = cv._profile;
+      if (!fr || !a) return;
+      const x = a.lo + (ev.clientX - cv.getBoundingClientRect().left - a.left) * a.scale;
+      const zone = zoneAt(fr, $("xax").value, x);
+      if (zone >= 0) { $("zone").value = zone + 1; probe(); }
+    });
     cv.addEventListener("pointermove", mv); cv.addEventListener("pointerdown", mv);
     cv.addEventListener("pointerleave", () => { ST.cursor = null; drawProfiles() });
   });
@@ -564,7 +632,7 @@ function drawProfiles() {
   if (xk === "logm") [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { if (ST.xlim[xk][j] === null && auto && finite(auto[j])) $(id).placeholder = auto[j].toFixed(2) });
   const xl = xwin(xk, auto), zoom = xl !== auto;
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
-  const inx = (F, j) => !zoom || (F.f[xk][j] >= xl[0] && F.f[xk][j] <= xl[1]);
+  const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
   const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
   let cx = null;
   if (ST.cursor && PANELS[ST.cursor.k]) { const Pk = PANELS[ST.cursor.k], wk = $("pc" + ST.cursor.k).getBoundingClientRect().width, mr = Pk.sec ? 62 : 8;
@@ -578,14 +646,15 @@ function drawProfiles() {
     let yl = rg.y[k], lo = Infinity, hi = -Infinity, any = false;
     const frs = [fr, ...ofrs.map(o => o.fr)];
     for (const F of frs) for (const e of ents) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(F, P, e, neg); if (!a) continue;
-      for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
+      for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j, P.face ? xk+"_o" : xk) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
+    cv._profile = null;
     if (!any) { note(g, P.none || "No finite values in the range shown."); return }
     if (P.cur) {
       if (P.ref !== undefined) { const rv = P.log ? Math.log10(P.ref) : P.ref; lo = Math.min(lo, rv); hi = Math.max(hi, rv) }
       if (P.refs) P.refs.forEach(([v]) => { const rv = P.log ? Math.log10(v) : v; lo = Math.min(lo, rv); hi = Math.max(hi, rv) });
       if (P.span && hi - lo > P.span) lo = hi - P.span;
       const pad = 0.06 * (hi - lo || 1); yl = [lo - pad, hi + pad];
-    }
+    } else if (!P.fix) yl = [Math.min(yl[0],lo),Math.max(yl[1],hi)];
     const xsp = xl[1] - xl[0];
     const sks = P.sec ? (xk === "logr" ? ["logm"] : xk === "logm" ? ["logr"] : ["logr", "logm"]) : [];
     let y2 = null;
@@ -595,10 +664,11 @@ function drawProfiles() {
     const A = axes(g, w, h, xl, yl, { ylog: P.log, y2, y2label: xk === "logr" ? "enclosed mass m (M☉)" : xk === "logm" ? "radius r (R☉)" : "r (R☉) solid · m (M☉) dotted", xint: xk === "zone", xlabel: XLAB[xk],
       xfmt: xk === "zone" ? v => String(Math.round(v)) : (xsp < 1 ? v => v.toFixed(Math.min(6, Math.max(2, Math.ceil(-Math.log10(xsp)) + 1))) : null) });
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+    cv._profile = {lo:xl[0],left:A.m.l,scale:(xl[1]-xl[0])/(w-A.m.l-A.m.r)};
     if (P.ref !== undefined) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); const y = A.Y(P.log ? Math.log10(P.ref) : P.ref); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) }
     if (P.refs) P.refs.forEach(([rv, rc]) => { g.strokeStyle = tok(rc); g.setLineDash([5, 4]); g.beginPath(); const y = A.Y(P.log ? Math.log10(rv) : rv); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) });
     const draw = (F, cfun, dash, wid) => ents.forEach(e => { for (const neg of P.abs ? [false, true] : [false]) { const ys = tcol(F, P, e, neg); if (!ys) continue;
-      const [xs, Ys] = steps(F, xk, Array.from(ys)); line(g, xs, Ys, A.X, A.Y, cfun(e), neg ? 2 : (dash === undefined ? e[2] : dash), wid) } });
+      const [xs, Ys] = P.face ? [F.f[xk + "_o"], ys] : steps(F, xk, Array.from(ys)); line(g, xs, Ys, A.X, A.Y, cfun(e), neg ? 2 : (dash === undefined ? e[2] : dash), wid) } });
     for (const o of ofrs) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
@@ -606,10 +676,11 @@ function drawProfiles() {
     if (cx !== null) { const px = A.X(cx); if (px >= A.m.l && px <= w - A.m.r) { g.strokeStyle = tok("--muted"); g.lineWidth = 1; g.beginPath(); g.moveTo(px, A.m.t); g.lineTo(px, h - A.m.b); g.stroke() } }
   });
   PANELS.forEach((P, k) => {
-    const el = $("pv" + k), vis = present(R, P);
+    const el = $("profileValue" + k), vis = present(R, P);
     if (cx === null || !vis) { el.textContent = ""; return }
     const bi = zoneAt(fr, xk, cx); if (bi < 0) { el.textContent = ""; return }
-    const rr = "r " + fmt(10 ** fr.f.logr[bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f.logm[bi]) + " M☉";
+    const suffix = P.face ? "_o" : "";
+    const rr = "r " + fmt(10 ** fr.f["logr"+suffix][bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix][bi]) + " M☉";
     const xlab = xk === "logr" ? rr : xk === "logm" ? mm_ : "zone " + (bi + 1) + "  ·  " + rr + "  ·  " + mm_;
     const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
     el.textContent = xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
@@ -617,7 +688,7 @@ function drawProfiles() {
   for (const s of ["struct", "mg", "cv"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
-    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (matched by ${esc($("mtch").selectedOptions[0].textContent)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
+    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
     `<span>Hover a panel for the zone values. Each panel's description strings (from the run's frames.json) are under its title.</span>`;
 }
 
@@ -659,7 +730,7 @@ function scalarChart(cv, ser, opt) {
   cv._map = null;
   if (!fx.length || !fy.length) { note(g, opt.none || "No values of this quantity yet."); return null }
   let xl = mm(xs); if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1];
-  let yl = mm(fy); if (opt.clip) { yl = [pct(fy, 0.5), pct(fy, 99.5)] } if (opt.maxdec && yl[1] - yl[0] > opt.maxdec) yl[0] = yl[1] - opt.maxdec;
+  let yl = mm(fy);
   const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog: opt.log }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
@@ -674,7 +745,7 @@ const xdesc = (q, xk) => xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? 
 function fillTrackSel() {
   const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => k !== "nz" && k !== "t_yr" && k !== "step") : [];
   const sig = keys.join(",") + "|" + (R ? R.frames.length > 0 : 0); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
-  sel.innerHTML = keys.map(k => `<option value="${k}">${esc((SLAB[k] || [k])[0])}</option>`).join("");
+  sel.innerHTML = keys.map(k => `<option value="${esc(k)}">${esc((SLAB[k] || [k])[0])}</option>`).join("");
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
 }
 function drawTrack() {
@@ -688,7 +759,7 @@ function drawTrack() {
   const xs = [], ys = []; series.forEach(S => S.pts.forEach(([x, y]) => { if (finite(x) && finite(y)) { xs.push(x); ys.push(y) } }));
   $("trh").textContent = (SLAB[yk] || [yk])[0];
   if (!xs.length) { note(g, "No finite values of this quantity yet."); cv._map = null; $("trv").textContent = ""; return }
-  let xl = mm(xs), yl = yk === "u_min" ? mm(ys) : [pct(ys, 0.5), pct(ys, 99.5)];
+  let xl = mm(xs), yl = mm(ys);
   if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1]; const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
@@ -703,7 +774,7 @@ function drawTrack() {
   if (ri >= 0 && R0.frames[ri]) { const q = R0.frames[ri].s; $("trv").textContent = xdesc(q, xk) + "  ·  " + fmt(q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "") } else $("trv").textContent = "";
 }
 function drawPhot() {
-  const R = RUNS[ST.run], has = R && R.scalars && R.scalars.includes("r_ph_1") && R.frames.some(fr => finite(fr.s.r_ph_1) || finite(fr.s.r_ph_6) || finite(fr.s.r_ph_3));
+  const R = RUNS[ST.run], has = R && R.scalars && R.scalars.includes("r_ph_1") && R.frames.some(fr => GC.some((_,i) => finite(fr.s["r_ph_" + (i+1)])));
   $("sec_phot").classList.toggle("hid", !has); if (!has) return;
   const gs = []; for (let g = 1; g <= NGMAX; g++) if (R.scalars.includes("r_ph_" + g)) gs.push(g);
   const gn = groupNames(R);
@@ -718,7 +789,7 @@ function drawNuc() {
   const ser = NUC.filter(([k]) => R.scalars.includes(k)).map(([k, lab, c]) => ({ k, lab, c: tok(c) }));
   if (R.scalars.includes("L_nuc")) ser.push({ k: "L_nuc", lab: "total", c: tok("--faint"), dash: 3, w: 1.3 });
   $("nuckey").innerHTML = ser.map(S => `<span><i class="sw${S.dash ? " dash" : ""}" style="background:${S.c};color:${S.c}"></i>${S.lab}</span>`).join("");
-  const r = scalarChart($("nuc"), ser, { log: true, maxdec: 30, none: "No nuclear burning in this run yet: every process luminosity is zero." });
+  const r = scalarChart($("nuc"), ser, { log: true, none: "No positive process luminosity in these frames." });
   if (r) { const q = R.frames[r.ri].s; $("nuv").textContent = xdesc(q, $("tx").value) + "  ·  " + ser.map(S => S.lab + " " + (q[S.k] > 0 ? fmt(q[S.k]) : "0")).join("  ·  ") } else $("nuv").textContent = "";
 }
 
@@ -782,35 +853,106 @@ function drawPerf() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Controls, run list, refresh
 // ---------------------------------------------------------------------------------------------------------------------
+function showWarnings() {
+  $("warning").textContent = MAN.runs.map(({name}) => {
+    const r = RUNS[name];
+    if (!r?.err) return "";
+    const state = r.frames.length ? "showing cached frames" : "no frames available";
+    return name + " · " + r.err + " · " + state + ". Refresh to retry.";
+  }).filter(Boolean).join(" ");
+}
+function probe() {
+  const R = RUNS[ST.run], fr = R?.frames[ST.i];
+  if (!fr) return;
+  const field = $("field"), zone = $("zone");
+  const keys = R.meta.fields.map(([k]) => k);
+  if (field.dataset.keys !== keys.join(",")) {
+    const old = field.value;
+    field.replaceChildren(...keys.map(k => new Option(k, k)));
+    field.value = keys.includes(old) ? old : keys.includes("logT") ? "logT" : keys[0];
+    field.dataset.keys = keys.join(",");
+  }
+  zone.max = fr.n;
+  if (+zone.value > fr.n) zone.value = fr.n;
+  const k = field.value, z = +zone.value;
+  const v = fr.f[k][z - 1];
+  $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
+    finite(v) ? v.toPrecision(9) : "Unavailable";
+  $("definition").textContent = R.desc[k];
+  const e = R.source;
+  $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
+    finite(fr.s.time_s) ? fr.s.time_s + " s" : fr.s.t_yr + " yr",
+    e.commit ? "commit " + e.commit : "commit unknown",
+    e.source_id ? "source SHA-256 " + e.source_id : "",
+    e.provenance_id ? "provenance SHA-256 " + e.provenance_id : "",
+    e.checkpoint ? "last checkpoint at refresh " + e.checkpoint : ""].filter(Boolean).join(" · ");
+}
+function exportCSV(profile) {
+  const R = RUNS[ST.run], fr = R.frames[ST.i];
+  const keys = profile ? R.meta.fields.map(([k]) => k) : R.scalars;
+  const fixed = profile ? ["step", "t_yr", "zone"] : [];
+  const header = ["run", "source_sha256", "provenance_sha256", ...fixed, ...keys];
+  const rows = profile ? Array.from({length:fr.n}, (_,i) =>
+    [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
+    R.frames.map(({s}) => keys.map(k => s[k]));
+  const quote = x => '"' + String(x).replaceAll('"', '""') + '"';
+  const id = [quote(ST.run), quote(R.source.source_id || ""), quote(R.source.provenance_id || "")];
+  const lines = [header.map(quote).join(","), ...rows.map(row =>
+    [...id, ...row.map(x => Object.is(x,-0) ? "-0" : finite(x) ? x : "")].join(","))];
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type:"text/csv"}));
+  a.download = ST.run + (profile ? "-step-" + fr.s.step : "-history") + ".csv";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("zone").addEventListener("input", probe);
+$("field").addEventListener("change", probe);
+$("profileCSV").addEventListener("click", () => exportCSV(true));
+$("trackCSV").addEventListener("click", () => exportCSV(false));
+
 function seek(i) { const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
 function drawAll() {
   const R = RUNS[ST.run];
+  for (const id of ["probe","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
+    if ($(id)) $(id).hidden = !R?.frames.length;
+  if (!R?.frames.length && ST.playing) $("play").click();
+  $("pin").textContent = ST.pin == null ? "Pin profile" : "Unpin step " + ST.pin;
+  $("pin").disabled = $("frame").disabled = $("play").disabled = !R?.frames.length;
   if (!R || !R.frames.length) { $("chips").innerHTML = `<div class="empty">No frames in this run yet${R && R.err ? " (" + esc(R.err) + ")" : ""}.</div>`; safe(drawProfiles); return }
-  safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
+  safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
 async function selectRun() {
+  if (ST.run !== $("run").value) { ST.pin = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
-  if (!(RUNS[ST.run] && RUNS[ST.run].frames.length)) { $("chips").innerHTML = `<div class="empty">Loading ${esc(ST.run)}…</div>`; await loadRun(e); await loadPerf(e) }
+  if (!e) return;
+  if (!RUNS[ST.run]?.frames.length) {
+    drawAll();
+    $("chips").textContent = "Loading " + ST.run + "…";
+  }
+  await loadSelected(MAN);
+  if (ST.run !== e.name) return;
+  showWarnings();
   markSel(); const R = RUNS[ST.run]; $("frame").max = Math.max(0, R.frames.length - 1); syncX(); seek(R.frames.length - 1); if (!R.frames.length) drawAll();
 }
 const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 function ago(t) { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 60 ? m + " min" : m < 2880 ? (m / 60).toFixed(1) + " h" : Math.round(m / 1440) + " d" }
 const mb = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " kB";
+const isLive = r => ["running","starting"].includes(r.status);
 function applyManifest(man) {
   MAN = man;
   for (const r of man.runs) if (!RUNCOL[r.name]) RUNCOL[r.name] = COLS[Object.keys(RUNCOL).length % COLS.length];
   const run = $("run"), ovr = $("ovr"), cur = run.value || ST.run, ov = ovr.value;
-  run.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${r.status === "running" ? " · running" : ""} — ${esc(r.label || r.name)}</option>`).join("");
-  ovr.innerHTML = `<option value="auto">nearest other run</option>` + man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("") + `<option value="none">none</option>`;
-  run.value = man.runs.some(r => r.name === cur) ? cur : defaultRun(man); ovr.value = [...ovr.options].some(o => o.value === ov) ? ov : "auto";
+  run.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${isLive(r) ? " · running" : ""} — ${esc(r.label || r.name)}</option>`).join("");
+  ovr.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("") + `<option value="none" selected>none</option>`;
+  run.value = man.runs.some(r => r.name === cur) ? cur : defaultRun(man); ovr.value = [...ovr.options].some(o => o.value === ov) ? ov : "none";
   const head = `<tr><th class="cmp">Compare</th><th>Run</th><th>Step</th><th>t (yr)</th><th>Frames</th><th>Zones</th><th>Groups</th><th>Data</th><th>Last data</th><th>Commit</th><th>What it is</th></tr>`;
   const row = r => `<tr class="row" data-k="${esc(r.name)}" tabindex="0"><td class="cmp"><input type="checkbox" class="cmpcb" aria-label="Compare ${esc(r.name)}"${CMP.has(r.name) ? " checked" : ""}></td>` +
-    `<td><i class="sw" style="background:${col(r.name)}"></i>${esc(r.name)}${r.status === "running" ? '<span class="pill run">running</span>' : ""}</td>` +
+    `<td><i class="sw" style="background:${col(r.name)}"></i>${esc(r.name)}<span class="pill ${isLive(r) ? "run" : ""}">${esc(r.status)}</span></td>` +
     `<td class="mono">${r.step ?? "–"}${r.log_step && r.log_step !== r.step ? ` <span style="color:var(--faint)">(log ${r.log_step})</span>` : ""}</td><td class="mono">${r.t_yr != null ? r.t_yr.toExponential(4) : "–"}</td><td>${r.frames}</td><td>${r.nz ?? "–"}</td><td>${r.ng ?? "–"}</td>` +
     `<td>${mb(r.bytes)}</td><td>${r.data_time ? ago(r.data_time) + " ago" : "–"}</td><td class="mono">${esc((r.commit || "–").slice(0, 8))}</td><td class="lab">${esc(r.label || "")}</td></tr>`;
-  const live = man.runs.filter(r => r.status === "running"), dead = man.runs.filter(r => r.status !== "running");
-  $("livetab").innerHTML = head + (live.length ? live.map(row).join("") : `<tr><td colspan="11" class="empty">No run is active.</td></tr>`);
-  $("stoptab").innerHTML = head + dead.map(row).join(""); $("stoppedsum").textContent = `Stopped runs (${dead.length})`; if (!live.length) $("stoptab").closest("details").open = true;
+  const live = man.runs.filter(r => isLive(r)), dead = man.runs.filter(r => !isLive(r));
+  $("livetab").parentElement.hidden = !live.length;
+  $("livetab").innerHTML = head + live.map(row).join("");
+  $("stoptab").innerHTML = head + dead.map(row).join(""); $("stoppedsum").textContent = `Saved and inactive runs (${dead.length})`; if (!live.length) $("stoptab").closest("details").open = true;
   for (const tr of document.querySelectorAll("#livetab tr.row, #stoptab tr.row")) {
     const go = () => { $("run").value = tr.dataset.k; selectRun() }, cb = tr.querySelector("input.cmpcb");
     if (cb) { cb.addEventListener("click", e => e.stopPropagation()); cb.addEventListener("keydown", e => e.stopPropagation()); cb.addEventListener("change", () => toggleCmp(tr.dataset.k, cb.checked)) }
@@ -819,25 +961,33 @@ function applyManifest(man) {
   stamp(); markSel(); cmpUI();
 }
 // the default run: the first running job of the manifest, else the newest data
-function defaultRun(man) { const r = man.runs.find(r => r.status === "running") || man.runs.slice().sort((a, b) => (b.mtime || 0) - (a.mtime || 0))[0]; return r ? r.name : "" }
+function defaultRun(man) { const r = man.runs.find(r => isLive(r)) || man.runs.slice().sort((a, b) => (b.mtime || 0) - (a.mtime || 0))[0]; return r ? r.name : "" }
 function markSel() { for (const tr of document.querySelectorAll("#livetab tr.row, #stoptab tr.row")) tr.classList.toggle("sel", tr.dataset.k === ST.run) }
 function stamp() { $("livestamp").textContent = MAN ? `manifest ${hm(MAN.updated)} (${ago(MAN.updated)} ago) · checked ${CHECKED ? hm(CHECKED) : "–"}` : "no run list yet" }
 async function getManifest() { const r = await fetch(BASE + "runs.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw new Error("runs.json: HTTP " + r.status); CHECKED = Date.now() / 1000; return r.json() }
 async function refresh() {
-  const btn = $("refreshbtn"); if (btn) { btn.disabled = true; btn.textContent = "Refreshing…" }
+  const btn = $("refreshbtn"); if (btn?.disabled) return; if (btn) { btn.disabled = true; btn.textContent = "Refreshing…" }
   try {
-    let man; try { man = await getManifest() } catch (e) { stamp(); return }
-    const old = MAN ? Object.fromEntries(MAN.runs.map(r => [r.name, r.mtime])) : {};
-    const todo = man.runs.filter(r => r.frames && (r.status === "running" || !RUNS[r.name] || old[r.name] !== r.mtime));
+    let man; try { man = await getManifest() } catch (e) {
+      $("warning").textContent = "Refresh failed. Showing cached data. " + e.message; return;
+    }
+    const todo = man.runs.filter(r => onTrack(r.name) && (!RUNS[r.name] || RUNS[r.name].err ||
+      RUNS[r.name].v !== (r.version || r.mtime) || RUNS[r.name].frames.length !== r.frames));
     const atEnd = RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
-    await Promise.all(todo.map(async r => { await loadRun(r); await loadPerf(r) }));
+    for (const r of todo) await loadRun(r);
     applyManifest(man);
-    const R = RUNS[ST.run]; if (R && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
+    showWarnings();
+    const R = RUNS[ST.run]; if (R?.frames.length && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
   } finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh" } }
 }
 $("refreshbtn").addEventListener("click", refresh);
 $("run").addEventListener("change", selectRun);
-$("ovr").addEventListener("change", drawAll); $("mtch").addEventListener("change", drawAll);
+$("pin").addEventListener("click", () => {
+  ST.pin = ST.pin == null ? RUNS[ST.run].frames[ST.i].s.step : null; drawAll();
+});
+$("ovr").addEventListener("change", async () => {
+  CMP.clear(); saveCmp(); cmpUI(); await loadSelected(MAN); showWarnings(); drawAll();
+}); $("mtch").addEventListener("change", drawAll);
 $("xax").addEventListener("change", () => { syncX(); drawAll() });
 [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => $(id).addEventListener("input", e => {
   const t = e.target.value.trim(), v = t === "" ? null : Number(t); ST.xlim[$("xax").value][j] = v !== null && finite(v) ? v : null; drawProfiles() }));
@@ -851,7 +1001,10 @@ $("play").addEventListener("click", () => {
     ST.timer = setInterval(() => { if (ST.i >= RUNS[ST.run].frames.length - 1) { if ($("loop").checked) seek(0); else $("play").click(); return } seek(ST.i + 1) }, 110) }
 });
 document.addEventListener("keydown", e => { if (e.target.tagName === "SELECT" || e.target.type === "number") return; if (e.key === "ArrowLeft") seek(ST.i - 1); if (e.key === "ArrowRight") seek(ST.i + 1) });
-document.addEventListener("click", e => { if (e.target && e.target.id === "cmpclear") { CMP.clear(); saveCmp(); cmpUI(); drawAll() } });
+$("cmpclear").addEventListener("click", async () => {
+  CMP.clear(); saveCmp(); cmpUI(); $("ovr").value = "none";
+  await loadSelected(MAN); showWarnings(); drawAll();
+});
 ST.hv = {};
 for (const [id, fn] of [["track", () => drawTrack()], ["phr", () => drawPhot()], ["phl", () => drawPhot()], ["nuc", () => drawNuc()]]) {
   const cv = $(id);
@@ -870,17 +1023,13 @@ new MutationObserver(drawAll).observe(document.documentElement, { attributes: tr
 buildProfiles();
 window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get MAN() { return MAN } };
 (async () => {
-  $("srcnote").textContent = "Data from " + new URL(BASE, location.href).href + " (set another source with ?data=<url>; it must send CORS headers when served from another origin).";
+  $("srcnote").textContent = "Data from " + new URL(BASE, location.href).href + " · Refreshes every 30 seconds";
   try { applyManifest(await getManifest()) } catch (e) { $("livestamp").textContent = "run list not available (" + e.message + ")"; $("chips").innerHTML = `<div class="empty err">No runs.json at ${esc(new URL(BASE, location.href).href)}: ${esc(e.message)}</div>`; return }
   if (!MAN.runs.length) { $("chips").innerHTML = `<div class="empty">The manifest lists no runs.</div>`; return }
   $("run").value = defaultRun(MAN);
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
-  await Promise.all(MAN.runs.filter(r => r.status === "running" && r.frames).map(async r => { await loadRun(r); await loadPerf(r) }));
-  for (const k of [...CMP]) { const r = MAN.runs.find(x => x.name === k); if (r && !RUNS[k]) { await loadRun(r); await loadPerf(r) } }
   cmpUI(); await selectRun();
-  for (const r of MAN.runs) if (r.frames && !RUNS[r.name]) { await loadRun(r); await loadPerf(r) }      // the other runs (overlay, track) in the background
-  drawAll();
-  window.__ready = true;
+  showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
 </script>

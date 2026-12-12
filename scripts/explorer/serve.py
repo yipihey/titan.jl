@@ -51,10 +51,12 @@ class Run:
         if self.managed:
             self.files.update({k: self.root / k for k in LEDGERS})
 
-    def version(self):
+    def version(self, binary_only=False):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         for path in self.files.values():
+            if binary_only and path.name != "frames.f32":
+                continue
             if path.is_symlink():
                 raise ValueError("unexpected link")
             if path.is_file():
@@ -65,13 +67,19 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
+        lock = self.root / ".writer"
+        if status.get("supervisor_alive") and lock.stat().st_mtime > status.get("updated", 0):
+            state = "starting"
         if state in ("starting", "running") and not status.get("supervisor_alive"):
             state = "unverified"
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
-                     version=self.version(), mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
+                     version=self.version(), binary_version=self.version(binary_only=True),
+                     mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
         if self.managed:
-            source = json.loads((self.root / "provenance.json").read_text())
+            raw = (self.root / "provenance.json").read_bytes()
+            entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
+            source = json.loads(raw)
             args = source["args"]
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
