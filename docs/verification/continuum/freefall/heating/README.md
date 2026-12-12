@@ -98,3 +98,49 @@ python3 scripts/cloud_centre.py "$RUN" 1 194 > centre.csv
 julia --startup-file=no --project="$SOLVER" scripts/cloud_convection.jl \
   "$TABLES" "$OUT" "$RUN" 1 86 130 150 165 180 188 194
 ```
+
+## Frozen parcel response and velocity balance
+
+The [parcel study](parcels.csv) recomputed the original heat capacity,
+thermal expansion coefficient, pressure and first adiabatic exponent
+in every shell. At all 792 interior faces, the original flux and
+superadiabaticity were reproduced exactly. The gas columns keep
+radiation in the reaction rates. Only the explicit equilibrium
+radiation contributions to the parcel thermodynamics were removed.
+The turnover frequency, composition, opacity, gravity model, turbulent
+velocity and resolved fields were held fixed. No evolution used this
+alternative response.
+
+At the first interior face at step 194, the inner shell's heat capacity
+at constant pressure changes from 7.516e12 to 1.672e8 erg g⁻¹ K⁻¹.
+The dimensionless loss term changes from 0.004348 to 30,495. The
+convective flux changes from −3.032e−5 to −132.16 erg cm⁻² s⁻¹.
+This enormous sensitivity comes from applying the original loss law
+at the same velocity. The alternative real part of the heat capacity
+is negative in all 99 reported shells at step 1 and 16 at step 194.
+The original values are positive on these samples. The gas limit
+cannot be adopted as a general correction on this evidence.
+
+The velocity columns in cm s⁻² evaluate the existing transport operator
+with zero time increment in the state. They separate advection and
+diffusion by differencing two evaluations at identical inputs. They
+exclude complementarity projection. At the same face, local acceleration
+is −1.32695e−7, diffusion +1.32784e−7 and advection +3.96e−12. Their
+near cancellation explains why the steady local root alone is a poor
+predictor of the velocity. The columns omega_s (s⁻¹), cp and delta refer
+to the cell on the inner side. Both fluxes are positive outwards.
+The loss columns represent 2Uw/a in the two parcel evaluations.
+
+At 6e912d8 the v1 Population III driver in julia/popiii_run_body.jl
+uses 0.01 for turbulent energy diffusion in its default TDCPAR, consistent
+with julia/TDC.jl. Its turbulent pressure coefficient is 1.0. The v2
+cloud takes alpha_t = 1.0 from Config.jl, despite the TDCPar default
+and several test fixtures specifying 0.01. The v2 turbulent pressure
+coefficient is 2/3. The diffusion acceleration is linear in alpha_t
+at fixed state. An evolving comparison must vary this separately
+from turbulent pressure and parcel thermodynamics.
+
+```sh
+julia --startup-file=no --project="$SOLVER" scripts/cloud_parcels.jl \
+  "$TABLES" "$OUT" "$RUN" 194 188 180 165 150 130 86 1
+```

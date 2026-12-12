@@ -7,7 +7,7 @@ using Titan.ExplorerFrame: explorer_frame
 using Titan.TDC: tdc_mlt_w
 include("experiment.jl")
 
-function inspect_cloud(root,out,dir,steps)
+function inspect_cloud(root,out,dir,steps; observe=nothing)
     bc = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
     tables = Experiment.H2Inputs.load(root)
     export_dir = joinpath(dir,"export")
@@ -34,6 +34,7 @@ function inspect_cloud(root,out,dir,steps)
                 isequal(vals,Float32.(v)) || error("Different $key in frame $step")
             end
         end
+        isnothing(observe) || observe(out,s,cfg,bc,sink)
         # Include the outer interface of every shell except the boundary.
         for k in 1:s.nz-1
             j = k+1
