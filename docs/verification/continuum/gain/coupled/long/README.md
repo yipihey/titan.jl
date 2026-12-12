@@ -203,7 +203,7 @@ the local export exactly.
 
 ## Checkpoint record through step 258
 
-The [history checker](../../../../../../RUNS.md) reproduced the record
+The [history checker](../../../../../RUNS.md) reproduced the record
 through 246 before extension. It then matched the checkpoint clocks
 against the solver and diagnostic records through 258. The hashes for
 247–249 also match the separate [trace](lw/trace/README.md). From the
