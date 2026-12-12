@@ -1,5 +1,9 @@
 # Recovering the v1 H₂ calculation
 
+The v2 native column below records the earlier solver identified by inputs.toml.
+The [conservative sweep and its refinement study](conservative/README.md)
+supersede that column and add an independent boundary luminosity.
+
 The archived v1 H2Lines and H2Levels files match the historical checkout byte
 for byte. They use 63 states with v ≤ 2 and J ≤ 20, 231 ExoMol transitions,
 and five Cloudy collision tables. The literature files are external. Supply a
