@@ -681,7 +681,7 @@ end
     if lrad
         _sink!(diag_out, :chi_m, chi_m); _sink!(diag_out, :kap_P, kap_P); _sink!(diag_out, :kap_E, kap_E)
         _sink!(diag_out, :sig_s, sig_s_m); _sink!(diag_out, :f_edd, f_edd); _sink!(diag_out, :h_edd, h_edd)
-        _sink!(diag_out, :g_out, g_out)
+        _sink!(diag_out, :g_out, g_out); _sink!(diag_out, :emiss, emiss)
     end
     _sink!(diag_out, :kcond, kcond)
 

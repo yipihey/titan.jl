@@ -154,8 +154,10 @@ Use either prescribed downward matrices (C_deexc_zones) or H2Tables
 the radiation field, using v1's 3:1 ratio only when both reactive collider
 densities vanish. No electron table is present in that data set.
 
-Solve statistical equilibrium with a thermal
-continuum of extinction chi_c [cm^-1]. Uses observer velocity bins separated
+Solve statistical equilibrium with continuum extinction chi_c [cm^-1].
+The continuum emissivity is emission_chi times Bν(T). By default the
+source is thermal (emission_chi = chi_c). Supply an independent
+nonnegative emission_chi when extinction includes net gain. Uses observer velocity bins separated
 by at most the minimum thermal width divided by `samples_per_width` and
 `rays_per_shell` equal-area annuli per shell. The outer CMB is isotropic.
 
@@ -170,6 +172,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                        nHe::AbstractVector{Float64}, nHp::AbstractVector{Float64},
                        ne::AbstractVector{Float64}, chi_c::AbstractVector{Float64};
                        u::Union{Nothing,AbstractVector{Float64}} = nothing,
+                       emission_chi::Union{Nothing,AbstractVector{Float64}} = nothing,
                        T_cmb::Float64 = 54.5, tables::Union{Nothing,H2Tables} = nothing,
                        model::H2Model = isnothing(tables) ? DEFAULT_H2_MODEL : tables.model,
                        C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}} = nothing,
@@ -200,8 +203,14 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     all(t -> 0 < t < Inf,T) && 0 <= T_cmb < Inf || throw(ArgumentError("Invalid ALI temperature"))
     all(isfinite,r) && r[1] >= 0 && all(k -> r[k] < r[k+1],1:nz) ||
         throw(ArgumentError("ALI radii must increase"))
-    all(v -> all(x -> 0 <= x < Inf,v), (nH,nH2,nHe,nHp,ne,chi_c)) ||
-        throw(ArgumentError("Invalid ALI density or continuum extinction"))
+    all(v -> all(x -> 0 <= x < Inf,v), (nH,nH2,nHe,nHp,ne)) ||
+        throw(ArgumentError("Invalid ALI collider density"))
+    # Signed net continuum extinction is meaningful only with an
+    # independently specified nonnegative emission coefficient.
+    emission = emission_chi === nothing ? chi_c : emission_chi
+    length(emission) == nz || throw(DimensionMismatch("Expected one continuum emissivity per shell"))
+    all(isfinite,chi_c) && all(x -> 0 <= x < Inf,emission) ||
+        throw(ArgumentError("Invalid ALI continuum extinction or emission"))
     u === nothing || all(isfinite,u) || throw(ArgumentError("Invalid ALI velocity"))
 
     rays_per_shell > 0 && samples_per_width > 0 || throw(ArgumentError("Invalid ALI quadrature"))
@@ -213,7 +222,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     grid = _grid(T,u,samples_per_width)
     nb = length(grid.v)
     scratch = (;I=zeros(nb,ntrans),D=zeros(nb,ntrans),Ic=zeros(ntrans),profile=zeros(nb))
-    coeff = _coefficients(model,T,T_cmb)
+    coeff = _coefficients(model,T,T_cmb,emission_chi)
 
     # Initialize populations to Boltzmann LTE if not warm-starting
     if !warm_start || sum(ws.pops) <= 0.0

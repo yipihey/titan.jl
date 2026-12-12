@@ -322,6 +322,21 @@ end
             @test budget!(work,velocity,χ;warm_start=true).converged
             @test work.luminosity ≈ saved rtol=1e-10
         end
+        # The net extinction and the spontaneous source have separate
+        # signs in the non-LTE IR group. Test attenuation, exact zero, and
+        # amplification with the same finite, positive continuum emission.
+        gain = H2ALIWorkspace(nz,m_sub)
+        χneg = fill(-1e-17,nz)
+        @test_throws ArgumentError budget!(gain,vel,χneg)
+        @test_throws ArgumentError budget!(gain,vel,χneg;emission_chi=χneg)
+        @test_throws DimensionMismatch budget!(gain,vel,χneg;emission_chi=zeros(nz-1))
+        for c in (-1e-17,0.,1e-17)
+            @test budget!(gain,vel,fill(c,nz);emission_chi=fill(1e-16,nz)).converged
+            @test all(gain.J_eff .>= 0)
+            terms = (gain.Λ_net .- gain.Λ_cont).*V
+            scale = sum(abs,gain.Λ_net .* V) + sum(abs,gain.Λ_cont .* V)
+            @test sum(abs,terms .- diff(gain.luminosity)) <= 1e-10scale
+        end
         cold = H2ALIWorkspace(nz,m_sub)
         @test !budget!(cold,vel,zeros(nz);max_iter=1).converged
         @test_throws ArgumentError budget!(cold,vel,zeros(nz);rays_per_shell=0)

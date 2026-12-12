@@ -1,3 +1,4 @@
+using ..Constants: SIGMA_SB
 using ..H2Levels: H2Tables
 using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
 using ..MultigroupOpacity: get_opacity_table
@@ -16,7 +17,7 @@ end
 # the fixed tables and fixed solver controls. Own the arrays across calls.
 const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
     ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
-    χ::Vector{Float64},T_cmb::Float64}
+    χ::Vector{Float64},emission_chi::Vector{Float64},T_cmb::Float64}
 
 struct _LastTransfer
     inputs::_RadiationInputs
@@ -88,7 +89,16 @@ function _transfer_inputs(sink,cfg,bc)
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     pt = get_opacity_table(cfg.radiation.ngroups,cfg.radiation.edges_ev).pt
     χ = ρ .* sink[:kap_P][pt.g_ir,:]
-    (;r,u,ρ,T,n,χ,T_cmb=cfg.radiation.t_cmb)
+    # Existing grey IR approximation. Preserve the group's independent
+    # spontaneous emission as well as its signed net extinction. Weight
+    # the emission within the group by Bν(T) as in the thermal limit.
+    # Integration over 4π and this band recovers ρ*emiss[g_ir,k].
+    b = zeros(cfg.radiation.ngroups)
+    emission_chi = map(eachindex(T)) do k
+        planck_group_fracs!(b,T[k],length(b),cfg.radiation.edges_ev)
+        ρ[k]*sink[:emiss][pt.g_ir,k]/(4SIGMA_SB*T[k]^4*b[pt.g_ir])
+    end
+    (;r,u,ρ,T,n,χ,emission_chi,T_cmb=cfg.radiation.t_cmb)
 end
 
 function _transfer!(lines::H2Coupling,sink,cfg,bc)
@@ -103,8 +113,8 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc)
     # A failed sweep may have overwritten any workspace array.
     lines.last = nothing
     lines.transfers += 1
-    (;r,u,ρ,T,n,χ,T_cmb) = input
-    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb,tol=1e-12)
+    (;r,u,ρ,T,n,χ,emission_chi,T_cmb) = input
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb,emission_chi,tol=1e-12)
     lines.last = _LastTransfer(input,field)
     field
 end

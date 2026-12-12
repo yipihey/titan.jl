@@ -17,13 +17,18 @@ include("../scripts/h2_inputs.jl")
 
     # The key owns all transport arrays. Even a one-ulp difference matters.
     key = baseline.inputs
-    for i in 1:10
+    for i in 1:11
         x = deepcopy(key)
-        (r,u,ρ,T,n,χ) = x
-        a = (r,u,ρ,T,n...,χ)[i]
+        (r,u,ρ,T,n,χ,emission) = x
+        a = (r,u,ρ,T,n...,χ,emission)[i]
         a[2] = nextfloat(a[2])
         @test !isequal(x,key)
     end
+    altered = deepcopy(sink)
+    altered[:emiss][1,2] *= 2
+    changed = Trbdf2._transfer_inputs(altered,cfg,bc)
+    @test changed.χ == key.χ
+    @test changed.emission_chi[2] == 2key.emission_chi[2] > 0
     @test !isequal(merge(key,(T_cmb=nextfloat(key.T_cmb),)),key)
     sink[:h2_T][2] = nextfloat(sink[:h2_T][2])
     @test key.T[2] != sink[:h2_T][2]
