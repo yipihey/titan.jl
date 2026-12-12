@@ -194,3 +194,25 @@ and the protostar criterion unmet. The viewer reports the two separately.
 The legacy CSV keys `M_star` and `R_star` still refer to this velocity
 criterion. See [the surface definitions](../../../src/diagnostics/StellarDiagnostics.jl)
 for the additional density, chemical and shock tests.
+
+## Signed transport and linked cursor
+
+The [moving background trial](../continuum/README.md) includes inward
+and outward comoving flux in a single snapshot. In the last frame, the
+luminosity, flux factor and Eddington ratio each have 12 negative and
+88 positive cells. Logarithmic axes show magnitude. A dotted line
+indicates inward flux, a solid line the outward direction for the
+selected run. Zero has no logarithm and the probe preserves zero.
+
+On the published run in Chrome with a 375-pixel touch viewport the
+signed test checked both sets of horizontal steps actually drawn on
+each canvas and the negative readout at zone 80. The linked cursor
+test measured zero displacement of 45 charts on each axis at widths
+375, 760, 1064 and 1300 pixels. Across 27 frames, 13,500 stored H₂
+samples and all 26 accepted step budgets matched the managed run.
+
+```sh
+node test/explorer_signed.cjs "$RUN_URL"
+node test/explorer_hover.cjs "$RUN_URL"
+node test/coupled_explorer.cjs "$RUN_URL" "$D/z19-bath-motion"
+```

@@ -222,7 +222,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="grid" id="profiles_h2"></div>
     <p class="note">The closure error sums absolute shell energy discrepancies and divides by the integrated absolute radiative rate. It uses the original Float64 calculation. Displayed profiles have Float32 precision.</p>
   </section>
-  <section id="sec_struct"><div class="sechead"><h2>Structure</h2></div><div class="grid" id="profiles_struct"></div></section>
+  <section id="sec_struct"><div class="sechead"><h2>Structure</h2></div>
+    <p class="note">Dotted curves show negative values on magnitude plots. The probe keeps the sign.
+    Negative radiative flux is inward in the gas frame. Negative Ṁ is outflow.
+    Γ uses the Rosseland opacity and enclosed gas mass.</p>
+    <div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
     <div class="grid" id="profiles_mg"></div>
     <p class="note">Groups 1–6 in fixed colours (the frequency bands are named in the legend). L<sub>g</sub> is the group's radiative luminosity (negative = inward, drawn dotted); T<sub>rad,g</sub> is the temperature of the full-spectrum blackbody with the group's energy density; τ<sub>g</sub> is accumulated inwards from the outer mesh boundary with the group's total extinction.</p></section>
@@ -306,8 +310,8 @@ const PANELS = [
       ["xHep", "He⁺/He", false, false, "--c4"], ["xHepp", "He⁺⁺/He", false, false, "--c5"], ["xDp", "D⁺/D", false, false, "--c6"], ["xHD", "HD/D", false, false, "--c7"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No species abundance above 1e-30 in the range shown." },
   { s: "struct", t: "Grey Rosseland optical depth τ_R", c: [["logtau", "", false, true]], log: true, ref: 2 / 3 },
-  { s: "struct", t: "Eddington ratio Γ", c: [["Gamma"]], log: true, ref: 1 },
-  { s: "struct", t: "F / cE", c: [["FcE"]], log: true, ref: 1 },
+  { s: "struct", t: "Eddington ratio |Γ|", c: [["Gamma"]], log: true, abs: true, ref: 1 },
+  { s: "struct", t: "Flux factor |F| / (cE)", c: [["FcE"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Inflow rate |Ṁ| (M☉ yr⁻¹)", c: [["Mdot"]], log: true, abs: true },
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
