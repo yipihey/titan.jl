@@ -57,6 +57,13 @@ async function test(browser, url, root, target) {
   const f = meta.frames.at(-1);
   const field = key => meta.fields.findIndex(([k]) => k === key);
   const value = (j,z) => data.readFloatLE(f.off + 4 * (j*f.n + z));
+  const ratio = z => {
+    const g = value(field("mom_gravity"),z), net = value(field("mom_net"),z);
+    return g === 0 ? NaN : Math.abs(net/g);
+  };
+  await page.selectOption("#field","relative_momentum");
+  await page.fill("#zone","2");
+  assert.equal(Number(await page.textContent("#sample")), Number(ratio(1).toPrecision(9)));
   for (const key of ["logr","logm","logT","mom_gravity","mom_pressure","mom_net"]) {
     await page.selectOption("#field", key);
     await page.fill("#zone","2");
@@ -65,6 +72,7 @@ async function test(browser, url, root, target) {
   await page.fill("#zone",String(f.n));
   assert.equal(await page.textContent("#sample"), "Unavailable");
   await page.selectOption("#xax","zone");
+  await page.fill("#xmax",String(f.n - 0.5));
   await page.locator("#pc0").click();
   const chosen = Number(await page.locator("#zone").inputValue());
   assert(chosen > 1 && chosen < f.n);
@@ -74,8 +82,11 @@ async function test(browser, url, root, target) {
   };
   const profile = await download("#profileCSV");
   assert.equal(profile.length, f.n+1);
+  assert.equal(JSON.parse("[" + profile[0] + "]").at(-1),"relative_momentum");
   for (let z=0; z<f.n; z++) {
     const row = profile[z+1].split(",").slice(6);
+    const derived = row.pop();
+    assert.equal(derived === "" ? NaN : Number(derived),ratio(z));
     assert.equal(row.length,meta.fields.length);
     row.forEach((x,j) => assert.equal(x === "" ? NaN : Number(x), value(j,z)));
   }

@@ -191,7 +191,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <details class="hist"><summary>Data and definitions</summary>
       <p class="note" id="srcnote"></p>
       <p id="origin" style="overflow-wrap:anywhere"></p>
-      <p>Click a profile or enter a 1-based zone. Profile values are Float32. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
+      <p>Click a profile or enter a 1-based zone. Recorded profile values are Float32. The browser derives relative_momentum from the magnitude of the stored net divided by the magnitude of gravity. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
       <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
     </details>
@@ -271,6 +271,8 @@ const PANELS = [
     c: [["mom_pressure", "pressure", false, false, "--run-a"], ["mom_gravity", "gravity", false, false, "--run-b"],
         ["mom_radiation", "radiation", false, false, "--c3"], ["mom_advection", "advection", false, false, "--c4"],
         ["mom_viscosity", "viscosity", false, false, "--c5"], ["mom_net", "net", false, false, "--c6"]] },
+  { s: "struct", t: "Relative momentum imbalance |net| / |gravity|", face: true, cur: true, log: true,
+    c: [["relative_momentum"]], none: "No nonzero ratios here. Probe a face for zeros or missing data." },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
@@ -370,13 +372,22 @@ async function loadRun(e) {
       const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      // Preserve cancellation in the solver's instantaneous momentum row.
+      // Re-summing the individually rounded forces can swamp this signal.
+      if (f.mom_net && f.mom_gravity) {
+        desc.relative_momentum = "Derived from stored outer-face |mom_net / mom_gravity| including transport. Zero gravity is undefined. Log axis omits zeros.";
+        f.relative_momentum = Float64Array.from(f.mom_net, (net,j) => {
+          const g = f.mom_gravity[j];
+          return finite(net) && finite(g) && g !== 0 ? Math.abs(net/g) : NaN;
+        });
+      }
       f.zone = Float32Array.from({ length: fr.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: fr.n }, (_, k) => k + 1.5);
       frames.push({ f, s, n: fr.n });
     }
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? (s.time_s - first.time_s) / 31557600 : s.t_yr - first.t_yr;
-    const fin = new Set(); for (const k of names) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
+    const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
     let perf = [];
     if (e.perf !== false) {
       const r = await fetch(url(key + "/perf.csv", v), { cache: "no-store" });
@@ -659,7 +670,7 @@ function drawProfiles() {
     const sks = P.sec ? (xk === "logr" ? ["logm"] : xk === "logm" ? ["logr"] : ["logr", "logm"]) : [];
     let y2 = null;
     if (sks.length) { let l2 = Infinity, h2 = -Infinity;
-      for (const sk of sks) { const a = fr.f[sk + "_o"]; if (!a) continue; for (let j = 0; j < a.length; j++) if (finite(a[j]) && inx(fr, j)) { l2 = Math.min(l2, a[j]); h2 = Math.max(h2, a[j]) } }
+      for (const sk of sks) { const a = fr.f[sk + "_o"]; if (!a) continue; for (let j = 0; j < a.length; j++) if (finite(a[j]) && inx(fr, j, xk + "_o")) { l2 = Math.min(l2, a[j]); h2 = Math.max(h2, a[j]) } }
       if (l2 < h2) { const pad = 0.05 * (h2 - l2); y2 = [l2 - pad, h2 + pad] } }
     const A = axes(g, w, h, xl, yl, { ylog: P.log, y2, y2label: xk === "logr" ? "enclosed mass m (M☉)" : xk === "logm" ? "radius r (R☉)" : "r (R☉) solid · m (M☉) dotted", xint: xk === "zone", xlabel: XLAB[xk],
       xfmt: xk === "zone" ? v => String(Math.round(v)) : (xsp < 1 ? v => v.toFixed(Math.min(6, Math.max(2, Math.ceil(-Math.log10(xsp)) + 1))) : null) });
@@ -668,7 +679,14 @@ function drawProfiles() {
     if (P.ref !== undefined) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); const y = A.Y(P.log ? Math.log10(P.ref) : P.ref); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) }
     if (P.refs) P.refs.forEach(([rv, rc]) => { g.strokeStyle = tok(rc); g.setLineDash([5, 4]); g.beginPath(); const y = A.Y(P.log ? Math.log10(rv) : rv); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) });
     const draw = (F, cfun, dash, wid) => ents.forEach(e => { for (const neg of P.abs ? [false, true] : [false]) { const ys = tcol(F, P, e, neg); if (!ys) continue;
-      const [xs, Ys] = P.face ? [F.f[xk + "_o"], ys] : steps(F, xk, Array.from(ys)); line(g, xs, Ys, A.X, A.Y, cfun(e), neg ? 2 : (dash === undefined ? e[2] : dash), wid) } });
+      const [xs, Ys] = P.face ? [F.f[xk + "_o"], ys] : steps(F, xk, Array.from(ys)); line(g, xs, Ys, A.X, A.Y, cfun(e), neg ? 2 : (dash === undefined ? e[2] : dash), wid);
+      if (P.face && !dash) {
+        g.fillStyle = cfun(e);
+        for (let j = 0; j < xs.length; j++) if (finite(xs[j]) && finite(Ys[j])) {
+          g.beginPath(); g.arc(A.X(xs[j]), A.Y(Ys[j]), 1.8, 0, 2*Math.PI); g.fill();
+        }
+      }
+    } });
     for (const o of ofrs) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
@@ -865,7 +883,7 @@ function probe() {
   const R = RUNS[ST.run], fr = R?.frames[ST.i];
   if (!fr) return;
   const field = $("field"), zone = $("zone");
-  const keys = R.meta.fields.map(([k]) => k);
+  const keys = Object.keys(R.desc);
   if (field.dataset.keys !== keys.join(",")) {
     const old = field.value;
     field.replaceChildren(...keys.map(k => new Option(k, k)));
@@ -889,7 +907,7 @@ function probe() {
 }
 function exportCSV(profile) {
   const R = RUNS[ST.run], fr = R.frames[ST.i];
-  const keys = profile ? R.meta.fields.map(([k]) => k) : R.scalars;
+  const keys = profile ? Object.keys(R.desc) : R.scalars;
   const fixed = profile ? ["step", "t_yr", "zone"] : [];
   const header = ["run", "source_sha256", "provenance_sha256", ...fixed, ...keys];
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>

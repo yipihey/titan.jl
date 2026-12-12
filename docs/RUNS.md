@@ -88,6 +88,9 @@ A numerical stop carries no implication for stellar death.
   has no sample. Pressure includes turbulent pressure. Advection contributes
   to momentum change, so the net term need not equal material acceleration.
   The net comes from the assembled row before Float32 component rounding.
+  The browser computes relative_momentum = |mom_net / mom_gravity| from
+  those stored samples. Zero gravity is undefined. The probe and CSV
+  distinguish an exact zero from a missing value on the logarithmic plot.
 - Profile CSV includes every zone and field at the selected step. History
   CSV includes every sampled step. Empty cells mean unavailable. Logarithmic
   fields retain their stored base-10 values. For managed runs the viewer adds
