@@ -1,3 +1,9 @@
+# The formal sweep returns H / J_total. Use the total energy of the
+# upwind cell. Subtracting the isotropic bath again reverses an inward
+# flux when the material is cooler than the bath. At H=0 a static
+# interface transports no energy even if its cell energies differ.
+@inline _thin_flux_over_c(h, left, right) = h * (value(h) >= 0 ? left : right)
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -1050,12 +1056,8 @@ end
                                   dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
                 wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
                 if value(wt) > 0.0
-                    # Tight C∞ M-matrix upwind splitting h = h_pos - h_neg
-                    h_abs = sqrt(h_edd[g, j] * h_edd[g, j] + 1.0e-12)
-                    h_pos = 0.5 * (h_abs + h_edd[g, j])
-                    h_neg = 0.5 * (h_abs - h_edd[g, j])
-                    R_tie = Aθ[j] * (Fθ[g, j] / C_LIGHT -
-                                     (h_pos * (Eθ[g, j - 1] - E_cmb[g]) - h_neg * (Eθ[g, j] - E_cmb[g])))
+                    target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
+                    R_tie = Aθ[j] * (Fθ[g,j] / C_LIGHT - target)
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
                     R[off + iF] = R_mom_rad
