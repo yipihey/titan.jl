@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 246. The exact comparison with
+The histories and hashes extend to 258. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -200,3 +200,27 @@ before extending the list to 251. At publication, the 247 frames
 over Funnel matched the run clocks, central scalar histories, flags
 and cumulative energy ratios. The 12,251,200 profile bytes matched
 the local export exactly.
+
+## Checkpoint record through step 258
+
+The [history checker](../../../../../../RUNS.md) reproduced the record
+through 246 before extension. It then matched the checkpoint clocks
+against the solver and diagnostic records through 258. The hashes for
+247–249 also match the separate [trace](lw/trace/README.md). From the
+repository root, with RUN set to this managed run, verify with
+
+```sh
+python3 -B scripts/cloud_prefix.py "$RUN" 258 docs/verification/continuum/gain/coupled/long
+```
+
+Steps 247–258 advanced 8,220 years in 982 solver seconds. Of their
+9,880 GMRES iterations, 6,946 occurred in the first of these steps.
+The full record has 33,377 GMRES iterations, 30 Newton rejections
+and 12 error rejections in 5,186 solver seconds including compilation.
+A single unusually expensive step strongly affects throughput.
+
+At 4.313283 Myr the central gas reached 507.81 K. The protostar flag
+and nuclear luminosity were both zero. Signed and absolute sums of the
+energy imbalance reached 1.550e43 and 2.033e43 erg with 2.778e47 erg
+escaped in lines. All 516 recorded stages had relative and thermal
+closure measures below 9.728e−7 and 4.420e−7 respectively.
