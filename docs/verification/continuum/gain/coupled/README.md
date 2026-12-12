@@ -77,3 +77,5 @@ The production and solver suites have not been repeated for the
 recorder-only change. The long control, the alternate active set,
 the clock scheduling experiment and the diffusion study each use
 separate checkouts. Resume them with their recorded source.
+
+The [extended z = 19 trial](long/README.md) checks reproducibility through its first 34 accepted steps.
