@@ -153,7 +153,10 @@ Anyone with the URL can read and download them. The random URL path is
 not authentication. Use only data approved for public access. Wait for
 the Tailscale activation message, then open the printed URL with the
 trailing slash on your phone. Use Ctrl-C to stop both the foreground
-Funnel and the local viewer. Existing routes on port 10000 are left
+Funnel and the local viewer. A separate process watches a pipe from
+the viewer and holds the loopback socket. When the viewer exits abruptly,
+the pipe closes and the guard terminates the foreground client and its
+shell wrapper before releasing the socket. Existing routes on port 10000 are left
 untouched and cause the command to stop. The default viewer stays local.
 Append `?run=run3` to the trailing slash to open the third run directly.
 Run numbers follow the order passed to the viewer and apply only to that

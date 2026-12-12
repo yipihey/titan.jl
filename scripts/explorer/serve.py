@@ -3,8 +3,7 @@ import csv
 import hashlib
 import json
 import math
-import os
-import signal
+import sys
 import secrets
 import subprocess
 import time
@@ -205,14 +204,14 @@ def serve(paths, port, info, *, funnel=False):
 
 
 def serve_funnel(http, host, prefix):
-    # A foreground mount belongs to this CLI session. A persistent
-    # background route could later expose an unrelated recycled port.
-    local = f"http://127.0.0.1:{http.server_port}"
-    command = ["tailscale", "funnel", "--https=10000", "--set-path=" + prefix + "/", local]
+    # Isolate the guard from signals to the viewer's process group. Closing
+    # the pipe on normal exit and losing the viewer have the same effect.
+    guard = Path(__file__).with_name("funnel_guard.py")
+    fd = http.fileno()
+    command = [sys.executable, "-I", str(guard), str(fd), prefix]
     print(f"Public explorer URL after activation: https://{host}{prefix}/", flush=True)
-    # On macOS the installed command can be a shell wrapper. Stop both
-    # wrapper and client together, so no proxy survives the viewer.
-    with subprocess.Popen(command, start_new_session=True) as child:
+    with subprocess.Popen(command, stdin=subprocess.PIPE, pass_fds=(fd,),
+                          start_new_session=True) as child:
         try:
             http.timeout = 1
             while child.poll() is None:
@@ -221,9 +220,3 @@ def serve_funnel(http, host, prefix):
                 raise subprocess.CalledProcessError(child.returncode, command)
         except KeyboardInterrupt:
             pass
-        finally:
-            if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass

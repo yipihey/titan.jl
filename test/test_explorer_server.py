@@ -3,6 +3,9 @@ import json
 import os
 import runpy
 import signal
+import subprocess
+import sys
+import time
 import struct
 import tempfile
 import threading
@@ -125,15 +128,54 @@ class Explorer(unittest.TestCase):
                 viewer["funnel_host"]()
 
     def test_funnel_stops_with_viewer(self):
-        with server([self.run_dir],0,info,proxy_host="test.example:10000",prefix="/titan-test") as http:
+        guard = runpy.run_path(str(ROOT / "scripts/explorer/funnel_guard.py"))["guard"]
+        with server([self.run_dir],0,info) as http:
             with (patch("subprocess.Popen") as start, patch("os.killpg") as stop,
-                  patch.object(http,"handle_request",side_effect=KeyboardInterrupt)):
+                  patch("select.select",return_value=([sys.stdin],[],[]))):
                 child = start.return_value.__enter__.return_value
                 child.poll.return_value = None
-                viewer["serve_funnel"](http,"test.example:10000","/titan-test")
+                guard(http.socket,"/titan-test")
                 start.assert_called_once_with(["tailscale","funnel","--https=10000",
                     "--set-path=/titan-test/",f"http://127.0.0.1:{http.server_port}"],start_new_session=True)
                 stop.assert_called_once_with(child.pid,signal.SIGTERM)
+
+    def test_abrupt_viewer_exit(self):
+        # Fake client in a disposable PATH. No contact with the user's tailnet.
+        client = self.run_dir / "tailscale"
+        client.write_text(f"""#!{sys.executable}
+import signal, time
+from pathlib import Path
+def stop(*_):
+    Path("stopped").touch()
+    raise SystemExit
+signal.signal(signal.SIGTERM,stop)
+Path("started").touch()
+time.sleep(12)
+""")
+        client.chmod(0o700)
+        script = """
+import runpy, sys
+from http.server import HTTPServer, BaseHTTPRequestHandler
+serve = runpy.run_path(sys.argv[1])['serve_funnel']
+with HTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler) as http:
+    serve(http,'test.example:10000','/titan-test')
+"""
+        def wait_for(marker):
+            for _ in range(150):
+                if (self.run_dir/marker).exists():
+                    return
+                time.sleep(0.02)
+            self.fail(f"Mock Funnel client never {marker}")
+
+        with subprocess.Popen([sys.executable,"-I","-c",script,viewer["__file__"]],
+                              cwd=self.run_dir, env={**os.environ,"PATH":str(self.run_dir)},
+                              stdout=subprocess.DEVNULL) as process:
+            try:
+                wait_for("started")
+            finally:
+                process.kill()
+                process.wait()
+            wait_for("stopped")
 
     def test_proxy_mount(self):
         proxy = "test.example:10000"
