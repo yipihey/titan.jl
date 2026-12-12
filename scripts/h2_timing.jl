@@ -6,7 +6,7 @@ import Titan
 using Titan.Trbdf2: H2Coupling, check_h2_mode, _line_snapshot, _transfer!, _with_lines
 using Titan.Residuals: build_old_stage, EqLayout
 
-function measure(dir,tables,out,same_compiler)
+function evaluate_cloud(dir,tables)
     st,cfg = Titan.load_checkpoint(joinpath(dir,"ck","ck_000000000.h5"))
     bc = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
     lines = H2Coupling(tables,st.nz)
@@ -17,7 +17,6 @@ function measure(dir,tables,out,same_compiler)
     snapshot(h) = _line_snapshot(st,h,cfg,bc,L,st.dt_next,1.0,nothing)
     prep = @timed snapshot(old)
     transport = @timed _transfer!(lines,prep.value,cfg,bc)
-    lines.ws.pops == st.h2_pops || error("Population mismatch at step zero")
     coupled = _with_lines(old,transport.value,st.nz)
     probe = @timed snapshot(coupled)
     expected = open(joinpath(dir,"diagnostics.csv")) do file
@@ -26,6 +25,12 @@ function measure(dir,tables,out,same_compiler)
     volume = probe.value[:h2_volume]
     ws = lines.ws
     closure = sum(abs,probe.value[:h2_loss] .* volume .- diff(ws.luminosity))/sum(abs,ws.Λ_net .* volume)
+    (;st,lines,ws,volume,expected,closure,prep,transport,probe)
+end
+
+function measure(dir,tables,out,same_compiler)
+    (;st,lines,ws,volume,expected,closure,prep,transport,probe) = evaluate_cloud(dir,tables)
+    ws.pops == st.h2_pops || error("Population mismatch at step zero")
     parse(Float64,expected["h2_escape"]) == last(ws.luminosity) || error("Escaping luminosity differs")
     recorded = parse(Float64,expected["h2_closure"])
     if same_compiler && recorded != closure
