@@ -53,6 +53,17 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_gas_epoch_comes_from_the_initial_recipe(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        self.assertNotIn("gas_epoch", self.entry())  # replay
+        for recipe, epoch in (("z19", "z = 19"), ("abn02", "red (+9 Myr)"), ("eulerian", "red (+9 Myr)")):
+            meta["args"] = ["run", recipe]
+            path.write_text(json.dumps(meta))
+            entry = self.entry()
+            self.assertEqual(entry["gas_epoch"], epoch)
+            self.assertIn(epoch, entry["label"])
+
     def test_line_budget(self):
         (self.run_dir / "conservation.csv").write_text(
             "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"

@@ -96,6 +96,10 @@ class Run:
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
+            if args[0] == "run" and args[1] in ("z19", "eulerian", "abn02"):
+                epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
+                entry["gas_epoch"] = epoch
+                recipe += f" · gas at {epoch}"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
         index = self.files["frames.json"]
         if index.is_file():

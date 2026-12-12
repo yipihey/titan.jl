@@ -155,3 +155,26 @@ No sampled readout overflowed. These are browser checks on this machine,
 not measurements on physical phones. The separate export and H₂ checks
 passed after the change. Run selection in the export test now waits for
 the chosen data to load even when the server opens a different run.
+
+## Initial epoch
+
+Managed fresh runs carry the initial recipe in provenance.json. For
+known ABN02 recipes the viewer shows the gas epoch and flags comparisons
+between the first epoch and red output. A fixture or branch can lack
+this information. Do not infer it from the halo or configuration alone.
+
+```sh
+bin/titan explore runs/z19-check runs/h2-evolution/grid-lines-200
+# In another shell, set URL to the printed address including its final slash.
+export NODE_PATH=$(npm root -g)
+node test/explorer_epochs.cjs "${URL}?run=run1" run2
+node test/explorer_hover.cjs "${URL}?run=run1"
+node test/explorer_hover.cjs "${URL}?run=run2"
+node test/coupled_explorer.cjs "${URL}?run=run2" runs/h2-evolution/grid-lines-200
+```
+
+The epoch warning appeared and cleared on a 375-pixel Chrome viewport
+over Funnel. The four-width geometry checks also passed over Funnel,
+with zero pixel shift for the initial z = 19 frame (44 charts) and the
+200-shell red run (45 charts). The local adapter reproduced 5000 H₂
+profile samples and all four recorded step budgets on the latter run.

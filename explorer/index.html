@@ -951,12 +951,15 @@ function drawPerf() {
 // Controls, run list, refresh
 // ---------------------------------------------------------------------------------------------------------------------
 function showWarnings() {
-  $("warning").textContent = MAN.runs.map(({name}) => {
+  const warnings = MAN.runs.map(({name}) => {
     const r = RUNS[name];
     if (!r?.err) return "";
     const state = r.frames.length ? "showing cached frames" : "no frames available";
     return name + " · " + r.err + " · " + state + ". Refresh to retry.";
-  }).filter(Boolean).join(" ");
+  }).filter(Boolean);
+  const epochs = new Set(MAN.runs.filter(r => onTrack(r.name) && r.gas_epoch).map(r => r.gas_epoch));
+  if (epochs.size > 1) warnings.push("These ABN02 gas profiles start 9 Myr apart. Each clock measures time since its own start.");
+  $("warning").textContent = warnings.join(" ");
 }
 function probe() {
   const R = RUNS[ST.run], fr = R?.frames[ST.i];
