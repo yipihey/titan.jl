@@ -26,14 +26,22 @@ def join_steps(meta, path, names):
     """Sample only the accepted step of each frame, never the nearest step."""
     i = meta["scalars"].index("step")
     frames = {row["s"][i]: row for row in meta["frames"]}
-    if len(frames) != len(meta["frames"]) or set(names).intersection(meta["scalars"]):
-        raise ValueError("ambiguous snapshot")
-    meta["scalars"].extend(names)
-    for row in frames.values():
-        row["s"].extend([None] * len(names))
     with path.open() as file:
+        rows = csv.DictReader(line for line in file if line.endswith("\n"))
+        if path.name == "conservation.csv":
+            extra = ("h2_escaped_erg", "h2_held_erg")
+            header = set(rows.fieldnames or ())
+            if header.intersection(extra):
+                if not header.issuperset(extra):
+                    raise ValueError("incomplete H₂ budget")
+                names += extra
+        if len(frames) != len(meta["frames"]) or set(names).intersection(meta["scalars"]):
+            raise ValueError("ambiguous snapshot")
+        meta["scalars"].extend(names)
+        for row in frames.values():
+            row["s"].extend([None] * len(names))
         previous = -1
-        for row in csv.DictReader(line for line in file if line.endswith("\n")):
+        for row in rows:
             step = int(row["step"])
             if step <= previous:
                 raise ValueError("unordered history")

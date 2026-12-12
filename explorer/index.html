@@ -215,8 +215,9 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   </section>
 
   <section id="sec_h2" hidden>
-    <div class="sechead"><h2>H₂ line transfer · fixed gas profile</h2></div>
-    <p class="note">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
+    <div class="sechead"><h2 id="h2heading">H₂ line transfer</h2></div>
+    <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Gas loss includes continuum heating from line absorption using the infrared Planck mean. Transfer uses CMB illumination without a stellar line source. Values shown are at the saved time. The step energy budget uses both integration stages for TR-BDF2.</p>
+    <p class="note" id="h2fixed">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
     <p id="h2range" class="specwarn" hidden></p>
     <div class="grid" id="profiles_h2"></div>
     <p class="note">The closure error sums absolute shell energy discrepancies and divides by the integrated absolute radiative rate. It uses the original Float64 calculation. Displayed profiles have Float32 precision.</p>
@@ -339,7 +340,7 @@ const PANELS = [
   { s: "cv", t: "Adiabatic exponent Γ₁ (TDC block)", c: [["cv_gam1", "Γ₁", false, false, "--run-a"]], ref: 5 / 3, refs: [[4 / 3, "--c4", "4/3"]], leg: true, cur: true },
   { s: "cv", t: "δ = −∂ln ρ / ∂ln T at constant P (TDC block)", c: [["cv_delta", "δ", false, false, "--run-a"]], cur: true },
   { s: "h2", t: "H₂ exchange (erg cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
-    c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"]] },
+    c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
   { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
@@ -349,7 +350,9 @@ PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
 // track quantities: scalar -> [label, log axis]
 const SLAB = {
-  h2_escape: ["Standalone escaping H₂ line power (erg/s)", false],
+  h2_escape: ["Escaping H₂ line power (erg/s)", false],
+  h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
+  h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
   gmres: ["GMRES iterations", false], error_estimate: ["Step error estimate", false],
@@ -786,6 +789,10 @@ function chips() {
   if (finite(s.u_min)) add("u_min", fmt(s.u_min) + " km/s");
   add("zones", s.nz);
   if (finite(s.h2_escape)) {
+    const coupled = !!RUNS[ST.run].frames[ST.i].f.h2_absorbed;
+    $("h2heading").textContent = "H₂ line transfer · " + (coupled ? "coupled evolution" : "fixed gas profile");
+    $("h2coupled").hidden = !coupled;
+    $("h2fixed").hidden = coupled;
     add("H₂ escape", fmt(s.h2_escape) + " erg/s");
     add("H₂ closure", fmt(s.h2_closure));
     const T = RUNS[ST.run].frames[ST.i].f.logT;

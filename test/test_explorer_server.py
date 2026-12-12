@@ -53,6 +53,15 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_line_budget(self):
+        (self.run_dir / "conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "2,15,-6,10,-1,0.02,13,14\n3,17")
+        meta = json.loads(self.get("data/run1/frames.json?v=" + self.entry()["version"]))
+        self.assertEqual(meta["scalars"][-2:], ["h2_escaped_erg","h2_held_erg"])
+        self.assertEqual(meta["frames"][0]["s"][-2:], [None,None])
+        self.assertEqual(meta["frames"][1]["s"][-2:], [13,14])
+
     def test_exact_join_and_rewind(self):
         initial = self.entry()
         self.assertEqual(initial["status"], "unverified")

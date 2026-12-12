@@ -2,6 +2,21 @@ module H2TransferChecks
 using Test, ForwardDiff, Titan
 using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
 
+@testset "Implicit stage power and thermal scales" begin
+    solver = Titan.Trbdf2
+    # Deliberately equal integrated energies with opposite local errors.
+    sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.])
+    ws = (;luminosity=[0.,2.,1.])
+    b = solver._line_balance(sink,ws,2.,1)
+    @test b.held == b.escaped == 1.0
+    @test b.relative ≈ 2/3
+    @test b.thermal == 0.5
+    dark = (;luminosity=zeros(3))
+    @test isinf(solver._line_balance(sink,dark,2.,1).relative)
+    fill!(sink[:h2_loss],0)
+    @test solver._line_balance(sink,dark,2.,1).relative == 0.0
+end
+
 @testset "Constant-source transport from vacuum to diffusion" begin
     segment = H2Lines._segment
     @test segment(7.0, 1.0, 0.0, 2.0, 0.0, 3.0) == (7.0,7.0,0.0)
@@ -169,6 +184,9 @@ end
             @test_throws DimensionMismatch H2Lines.H2Stage(field,nz+1)
             stage = H2Lines.H2Stage(field,nz)
             held(v) = material_cooling!(stage,1,v...)
+            @test_throws ArgumentError held([0.0;v[2:end]])
+            @test_throws ArgumentError ForwardDiff.hessian(held,v)
+            @test_throws ArgumentError ForwardDiff.hessian(f,v)
             @test held(v) == ref
             @test ForwardDiff.gradient(held,v) == ForwardDiff.gradient(f,v)
             @test held(v) == ref
