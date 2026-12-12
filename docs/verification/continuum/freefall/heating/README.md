@@ -40,3 +40,61 @@ For reproduction, continue the same run using the command in the
 and divide by 31,557,600 seconds per year. Sum wall_s, gmres and the two
 rejection columns over the corresponding accepted steps. The histories
 retain the time spent in failed attempts. The step counts exclude them.
+
+## Central heating and radiation in the convection calculation
+
+At step 194 the density maximum lies in shell 42, at a cell-centre
+radius of 619 solar radii. Pressure here and at the centre agrees to
+1.4e−5 fractionally. The [force moments](moments.csv) still use contours
+relative to the centre, which has fallen to 49.3% of the peak density.
+The 0.75 contour thus encloses material down to 37% of peak density.
+
+| Step 194 quantity | Central shell | Densest shell |
+|---|---:|---:|
+| Gas temperature (K) | 1387.515 | 683.843 |
+| Radiation temperature from summed group energy (K) | 151.766 | 158.898 |
+| EOS gas pressure (dyn cm⁻²) | 1.122010e−4 | 1.121994e−4 |
+| Convective heating (erg g⁻¹ s⁻¹) | 35.93454 | 0.00255 |
+| H₂ net cooling (erg g⁻¹ s⁻¹) | 35.05106 | 0.98042 |
+| Equilibrium radiation energy divided by evolved group sum | 6986.46 | 343.05 |
+
+The [frame reduction](centre.csv) uses the first maximum in Float32
+log density, so ties can change the reported zone in a nearly uniform
+core. The centre has zero area. Twice the first cell's averaged convective
+luminosity therefore gives the signed power leaving the first shell.
+Dividing its negative by that shell's gas mass gives the heating rate.
+The [independent checkpoint replay](convection.csv) differences both
+face powers in Float64. It checked all H₂ populations and nine recorded
+fields exactly at their storage precision on eight snapshots. Rates are
+instantaneous. They omit compression, advection, turbulent exchange and
+other terms needed for the full step energy increment.
+
+In the a120310 source, ZoneResponse calls lresp with include_rad set by
+the radiation switch. LinearResponse adds equilibrium radiation at the
+gas temperature to parcel pressure and derivatives. This assumption
+also appears in julia/LResp.jl at v1 revision 6e912d8. At the first
+interior interface the model's eddy optical depth is 1.47e−13.
+The central equilibrium radiation pressure alone is 83.3 times the gas
+pressure. The evolved radiation energy divided by three would give only
+0.0119 times the gas pressure. That last comparison assumes isotropy.
+
+In the replay table gas properties are cell centred. Optical depth,
+superadiabaticity, loss, turbulent velocity and flux refer to each
+cell's outer interior face. The central outward flux is negative because
+the loss term 2Uw/a exceeds the superadiabaticity by 2.49e−7. The
+actual turbulent velocity is 20.38 cm/s. The local steady root at fixed
+coefficients gives 0.02124 cm/s and excludes turbulent transport and
+time dependence. These differences warrant checking the parcel response
+and transport before interpreting central heating as a physical result.
+The replay leaves the evolved equations and states unchanged.
+
+Run the Python checks with the managed directory as RUN. For the Julia
+replay point SOLVER at the original a120310 checkout and use the same
+line tables. OUT must be a new directory.
+
+```sh
+python3 scripts/force_window.py "$RUN" 133 194 > moments.csv
+python3 scripts/cloud_centre.py "$RUN" 1 194 > centre.csv
+julia --startup-file=no --project="$SOLVER" scripts/cloud_convection.jl \
+  "$TABLES" "$OUT" "$RUN" 1 86 130 150 165 180 188 194
+```
