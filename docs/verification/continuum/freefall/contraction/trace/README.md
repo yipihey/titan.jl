@@ -56,3 +56,33 @@ contain line search and fallback flags. [Residuals](residual.csv) identify
 the worst weighted equation. Match [linear solves](linear.csv) to
 [products](product.csv) by step and product. Active-set changes may lead
 to multiple linear solves in one nonlinear iteration.
+
+## Splitting the large step
+
+Start every comparison at the identical step 111 checkpoint. Replay
+step 112 once with the original proposal, then with the integrator's
+normal time cap set to each successive subdivision of the same interval.
+Keep the stored controller state, limiter, retry logic and original
+tolerances. Each subdivision took one accepted TR-BDF2 step. All
+[endpoints](resolution.csv) have the same grid and time in seconds.
+The [step history](substeps.csv) retains individual controller values.
+
+| Steps | Central density (g cm⁻³) | Central temperature (K) | Escaped H₂ energy (erg) |
+|---:|---:|---:|---:|
+| 1 | 4.234191e−18 | 123.9626 | 1.336108e46 |
+| 2 | 4.277914e−18 | 124.1792 | 1.335346e46 |
+| 4 | 4.293457e−18 | 124.3170 | 1.335166e46 |
+| 8 | 4.297591e−18 | 124.3704 | 1.335122e46 |
+
+Relative to one step the eight-step result changes central density by
++1.4973%, temperature by +0.3290%, central H₂ fraction by −0.1041%
+and escaped H₂ energy by −0.07376%. The last halving changes central
+density by +0.09629% and temperature by +0.04297%. The largest
+corresponding changes across the grid are 0.1138% and 0.04587%.
+These are successive differences, not bounds on error. This local
+comparison inherits all errors before step 111. It cannot establish a
+general timestep limit or certify a trajectory starting at z = 19.
+
+To reproduce both measurements together, replace trace_cloud.jl above
+with trace_refine.jl and choose a new output directory. The first listed
+step determines the interval to subdivide.
