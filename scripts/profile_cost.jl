@@ -6,7 +6,7 @@ using Titan, Titan.Constants, Titan.Config, Titan.State, Titan.IO, Titan.Residua
 using Titan.NewtonKrylov, Titan.Trbdf2, Titan.BlockSolver
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
 
-prob = build_abn02_state(; nz = 100, include_dm = true, include_convection = true, include_h2_ali = true,
+prob = build_abn02_state(; nz = 100, include_dm = true, include_convection = true,
     include_nucnet = true, include_neutrinos = true, integrator = :trbdf2, dt_init = 2.0e6,
     dt_max = 1.0e13, newton_tol = 1e-6, dterr_rtol = 0.03)
 st, cfg, bc = prob.st, prob.cfg, prob.bc

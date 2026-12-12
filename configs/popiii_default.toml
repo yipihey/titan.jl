@@ -40,7 +40,7 @@ kappa_const = 0.4
 kappa_scat_frac = 0.0
 kinetics = "primordial_coupled"
 include_deuterium = true
-include_h2_ali = true
+include_h2_ali = false # analytic H2 cooling in the IR group
 include_nucnet = true
 include_neutrinos = true
 

@@ -35,7 +35,7 @@ _with(x::T; kw...) where {T} =
 function _prod_cfg(; mesh = nothing, solver = nothing)
     c = load_config(PROD_TOML)
     @assert c.radiation.ngroups == 6 && c.convection.enabled && c.microphysics.kinetics == :primordial_coupled
-    @assert c.microphysics.include_deuterium && c.microphysics.include_h2_ali &&
+    @assert c.microphysics.include_deuterium && !c.microphysics.include_h2_ali &&
             c.microphysics.include_nucnet && c.microphysics.include_neutrinos
     mesh === nothing || (c = _with(c; mesh = mesh))
     solver === nothing || (c = _with(c; solver = solver))

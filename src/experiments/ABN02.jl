@@ -75,6 +75,8 @@ function build_abn02_state(;
 )
     nz >= 2 || throw(ArgumentError("ABN02 needs at least two zones"))
     base_cfg = load_config(config_path)
+    (include_h2_ali || base_cfg.microphysics.include_h2_ali) &&
+        throw(ArgumentError("ABN02 uses analytic H₂ cooling. Level-resolved ALI is unavailable in the coupled residual."))
     cfg = TitanConfig(
         mesh = MeshConfig(
             geometry       = base_cfg.mesh.geometry,
@@ -265,7 +267,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
     build_abn02_state(; nz, mesh_mode, solver, include_dm=true, include_convection=true,
-        include_h2_ali=true, include_nucnet=true, include_neutrinos=true,
+        include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end
 end

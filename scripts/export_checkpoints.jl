@@ -19,7 +19,7 @@ function main()
     bcs = Dict{Int,Any}()
     bc_for(st, cfg) = get!(bcs, st.nz) do
         # same builder arguments as scripts/run_production.jl (the boundary spec does not depend on the integrator/dt arguments)
-        build_abn02_state(; nz = st.nz, include_dm = true, include_convection = true, include_h2_ali = true,
+        build_abn02_state(; nz = st.nz, include_dm = true, include_convection = true,
                           include_nucnet = true, include_neutrinos = true, integrator = :trbdf2,
                           dt_init = 2.0e6, dt_max = 1.0e13, newton_tol = 1e-6, dterr_rtol = 0.03).bc
     end

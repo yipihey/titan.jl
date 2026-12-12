@@ -43,7 +43,7 @@ _with(x::T; kw...) where {T} =
 function _prod_cfg(; mesh = nothing, solver = nothing)
     c = load_config(PROD_TOML)
     @assert c.radiation.ngroups == 6 && c.convection.enabled && c.microphysics.kinetics == :primordial_coupled
-    @assert c.microphysics.include_deuterium && c.microphysics.include_h2_ali &&
+    @assert c.microphysics.include_deuterium && !c.microphysics.include_h2_ali &&
             c.microphysics.include_nucnet && c.microphysics.include_neutrinos
     mesh === nothing || (c = _with(c; mesh = mesh))
     solver === nothing || (c = _with(c; solver = solver))
@@ -129,7 +129,7 @@ end
 
 """(i) ABN02 IC (data/abn02_red_fig2.csv, z = 19 halo) with the full production physics, `nsteps` accepted steps."""
 function _state_abn02(; nz = 100, nsteps = 0)
-    prob = build_abn02_state(; nz, include_dm = true, include_convection = true, include_h2_ali = true,
+    prob = build_abn02_state(; nz, include_dm = true, include_convection = true,
                              include_nucnet = true, include_neutrinos = true,
                              integrator = :trbdf2, dt_init = 2.0e6, newton_tol = 1.0e-6)
     st, cfg, bc = prob.st, prob.cfg, prob.bc
@@ -388,7 +388,7 @@ end
     #     (plateau_ok: two_dec_err <= 1e-5).  Not loosened; where the 3-point nkcheck is FD-limited, the same thresholds are
     #     applied with the 5-point stencil (`_jv_gate`) and, for cancelling rows only, relative to the sum of the row's terms.
     # ========================================================================================================
-    _gate_on("D1") && @testset "D1 nkcheck, production config (6 groups, TDC, coupled kinetics + D, H2 ALI, NucNet, neutrinos)" begin
+    _gate_on("D1") && @testset "D1 nkcheck, production config (6 groups, TDC, coupled kinetics + D, analytic H2 cooling, NucNet, neutrinos)" begin
         # ---- (i) ABN02 IC advanced 2 accepted steps ----------------------------------------------------
         @testset "(i) ABN02 IC + 2 steps" begin
             st, cfg, bc = _state_abn02(nz = 100, nsteps = 2)
@@ -554,8 +554,7 @@ end
         N  = parse(Int, get(ENV, "TITAN_GATES_D2_STEPS", "50"))
         @test N >= 50 && iseven(N)
         st0, cfg, bc = _state_abn02(nz = nz, nsteps = 0)
-        # Production builds carry nh2lev = 0: with populations allocated, the post-step H2 ALI hard-errors
-        # (level-resolved collisional tables are not bundled, H2Levels.jl:209).  FINDING, see report.
+        @test !cfg.microphysics.include_h2_ali
         stA = st0
         @test stA.nh2lev == 0
         L = EqLayout(cfg)

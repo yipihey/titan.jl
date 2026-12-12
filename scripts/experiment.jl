@@ -147,7 +147,9 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         end
     end
     rec = recorder_open(joinpath(dir,"export");restart_step=st.step)
-    status = Dict{String,Any}("pid"=>getpid(), "nz"=>st.nz)
+    status = Dict{String,Any}("pid"=>getpid(), "nz"=>st.nz,
+        "h2_cooling"=>(cfg.microphysics.kinetics == :primordial_coupled ? "analytic" : "off"),
+        "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>false)
     function report(reason)
         merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"dt_next_s"=>st.dt_next,
             "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))

@@ -34,9 +34,12 @@ The solver can still allocate substantial memory during compilation.
 Both start with the digitized ABN02 halo, 100 zones, six radiation groups,
 coupled primordial kinetics, nuclear reactions, neutrinos and convection.
 The recipe overrides the defaults in configs/popiii_default.toml. Read the
-resolved config.toml and boundary.toml in each run. The H₂ ALI option is
-enabled, but these recipes have no persistent H₂ population array. The
-post-step population warm start requires that array.
+resolved config.toml and boundary.toml in each run. Both recipes use three-body
+chemistry and analytic H₂ cooling coupled to the IR group. Radial Lyman–Werner
+shielding is separate. Level-resolved line transfer is unavailable in these
+equations. New ABN02 inputs requesting it fail at setup. Historical zero-level
+checkpoints retain their original flag and equations with a warning. Check
+`h2_ali_requested`, `h2_ali_coupled` and `h2_cooling` in status.toml.
 
 Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
 Changing --mesh changes grid motion while preserving the initial profile

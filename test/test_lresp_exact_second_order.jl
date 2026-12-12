@@ -48,7 +48,7 @@ function _front_zone(; Y_nuc = nothing)
 end
 
 function _abn02_zone(; Y_nuc = nothing)
-    prob = build_abn02_state(; nz = 4, include_dm = true, include_convection = true, include_h2_ali = true,
+    prob = build_abn02_state(; nz = 4, include_dm = true, include_convection = true,
                              include_nucnet = true, include_neutrinos = true, integrator = :trbdf2, dt_init = 2.0e6, newton_tol = 1.0e-6)
     st, cfg = prob.st, prob.cfg; k = 1
     return _lr_zone(; rho = st.rho[k], T = st.T[k], x = st.x_chem[:, k], E = st.E[:, k], NH2 = 1.0e10, NoH = 1.0e18,

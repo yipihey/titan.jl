@@ -9,7 +9,7 @@ Key v2 architectural milestones demonstrated directly on the implicit RHD solver
   plus the `z = 19` dark-matter halo (`dm_z19_r`) via `ExternalHalo` with uniform core
   (no central point-mass singularity).
 - Coupled `FreeEnergyEOS + PrimordialNet (H+, H2, He+, He2+, D+, HD) + MultigroupOpacity`
-  + optional `TDC`, `NucNet`, `Neutrinos`, and `H2Lines` ALI.
+  + analytic H₂ cooling and optional `TDC`, `NucNet` and `Neutrinos`.
 - Verifies all 4 Hard CI Gates (`nkcheck < 1e-6`, closed `ETOTMON`, bit-identical HDF5
   restart) and performs a multi-resolution mesh convergence study (e.g. `nz = 32` vs `64`).
 

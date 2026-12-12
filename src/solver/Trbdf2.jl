@@ -14,10 +14,8 @@ using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
 using ..MultigroupRad: planck_group_fracs!
 using ..TDC: TDCPar, tdc_pturb
-using ..NucNet: NS as NNUC_NS, AA as NUC_AA, I_P, I_D, I_HE3, I_HE4
-using ..H2Levels: DEFAULT_H2_MODEL
-using ..H2Lines: H2ALIWorkspace, solve_h2_ali!
-using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, D_OVER_H, species_densities
+using ..NucNet: NS as NNUC_NS
+using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
 using ..Residuals: BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 using ..FreeEnergyEOS: EOSConvergenceError
@@ -33,38 +31,16 @@ const W_ERR = (1.0 - GAMMA) / 3.0
 
 include("StageHistory.jl")
 include("ErrorControl.jl")
-"""
-Optional post-step H₂ ro-vibrational ALI warm-start update (nuclear burning and turbulent
-mixing are solved implicitly inside `Residuals.residual!`, never operator-split here!).
-"""
-function _post_step_diagnostics!(st::SimState, cfg::TitanConfig)
-    nz = st.nz
-    if cfg.microphysics.include_h2_ali && st.nh2lev == length(DEFAULT_H2_MODEL.levels) && st.nspecies >= 4
-        ws = H2ALIWorkspace(nz, DEFAULT_H2_MODEL)
-        copyto!(ws.pops, st.h2_pops)
-        nH  = Vector{Float64}(undef, nz); nH2 = Vector{Float64}(undef, nz)
-        nHe = Vector{Float64}(undef, nz); nHp = Vector{Float64}(undef, nz)
-        ne  = Vector{Float64}(undef, nz); chi_c = zeros(Float64, nz)
-        X = cfg.microphysics.x_primordial; Y = cfg.microphysics.y_primordial
-        inc_D = cfg.microphysics.include_deuterium && st.nspecies >= 6
-        has_y = st.nnuc == NNUC_NS
-        for k in 1:nz
-            X_k = has_y ? (NUC_AA[I_P] * st.Y_nuc[I_P, k] + NUC_AA[I_D] * st.Y_nuc[I_D, k]) : X
-            Y_k = has_y ? (NUC_AA[I_HE3] * st.Y_nuc[I_HE3, k] + NUC_AA[I_HE4] * st.Y_nuc[I_HE4, k]) : Y
-            doh_k = (has_y && inc_D) ? Residuals._doh_from_yp_yd(st.Y_nuc[I_P, k], st.Y_nuc[I_D, k]) : D_OVER_H
-            xDp_k = inc_D ? st.x_chem[I_DP, k] : 0.0
-            xHD_k = inc_D ? st.x_chem[I_HD, k] : 0.0
-            sp = species_densities(st.rho[k], X_k, Y_k, st.x_chem[I_HP, k], st.x_chem[I_H2, k],
-                                   st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k];
-                                   xDp = xDp_k, xHD = xHD_k, include_D = inc_D, d_over_h = doh_k)
-            nH[k] = sp.nH; nH2[k] = sp.nH2; nHe[k] = sp.nHe; nHp[k] = sp.nHp; ne[k] = sp.ne
-            chi_c[k] = 1e-45 * sp.nH2 * sp.nH2
-        end
-        solve_h2_ali!(ws, st.r, st.T, nH, nH2, nHe, nHp, ne, chi_c;
-                      u = st.u, T_cmb = cfg.radiation.t_cmb, max_iter = 6, warm_start = true)
-        copyto!(st.h2_pops, ws.pops)
+
+# Historical runs requested ALI but stored zero levels and used analytic cooling.
+# Preserve their exact checkpoint config and equations. Never consume or silently
+# freeze a nonempty population array as a substitute for coupled line transfer.
+function check_h2_mode(st::SimState, cfg::TitanConfig)
+    if cfg.microphysics.include_h2_ali
+        st.nh2lev == 0 || throw(ArgumentError("Level-resolved H₂ transfer is unavailable in the coupled solver"))
+        @warn "Legacy include_h2_ali=true with zero levels. No H₂ ALI transfer is performed." maxlog=1
     end
-    return st
+    return nothing
 end
 
 include("TimestepLimits.jl")
@@ -232,6 +208,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        trace_x_weight::Float64 = 1e-8,
                        underflow_guard::Float64 = 1e-250,
                        st_g_out::Union{Nothing,SimState} = nothing)
+    evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
+    check_h2_mode(st, cfg)
     st_n = copy(st)
     st_g = copy(st)
     nk.next_limiter = :backward_euler
@@ -286,7 +264,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         if res2.converged
                             err = estimate_error(st_n, st_g, st, cfg; dt = dt)
                             if err <= 1.2 || dt <= cfg.solver.dt_min * 1.01
-                                evolve_composition && _post_step_diagnostics!(st, cfg)
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 st.step += 1
                                 st.time += dt
@@ -357,7 +334,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
-                        evolve_composition && _post_step_diagnostics!(st, cfg)
                         st.step += 1
                         st.time += dt
                         st.dt    = dt
@@ -379,7 +355,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                 if res_be.converged
-                    evolve_composition && _post_step_diagnostics!(st, cfg)
                     st.step += 1
                     st.time += dt
                     st.dt    = dt

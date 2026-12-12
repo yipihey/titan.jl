@@ -4,7 +4,7 @@ using Printf
 using Titan, Titan.Constants, Titan.Config, Titan.State, Titan.IO, Titan.Residuals, Titan.NewtonKrylov, Titan.Trbdf2, Titan.Driver
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
 nsteps = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 13
-prob = build_abn02_state(; nz = 100, include_dm = true, include_convection = true, include_h2_ali = true,
+prob = build_abn02_state(; nz = 100, include_dm = true, include_convection = true,
     include_nucnet = true, include_neutrinos = true, integrator = :trbdf2, dt_init = 2.0e6, dt_max = 1.0e13,
     newton_tol = 1e-6, dterr_rtol = 0.03)
 cfg0, bc = prob.cfg, prob.bc

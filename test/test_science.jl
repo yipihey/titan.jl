@@ -54,9 +54,11 @@ include("inflow_ledger.jl")
     @test Titan.PrimordialNet.D_OVER_H == Titan.Composition.D_OVER_H
     @test_throws ArgumentError Titan.ABN02.production(:eulerian;nz=1)
     @test_throws ErrorException Titan.ABN02.production(:abn02;rtol=0.0)
+    @test_throws ArgumentError Titan.ABN02.build_abn02_state(;include_h2_ali=true)
     for name in (:abn02,:eulerian)
         p = Titan.ABN02.production(name;nz=8)
         st,cfg,bc = p
+        @test !cfg.microphysics.include_h2_ali && st.nh2lev == 0
         @test all(>(0), diff(st.r))
         @test all(>(0), diff(st.m))
         @test st.Y_nuc[2,1] == Titan.PrimordialNet.D_OVER_H * st.Y_nuc[1,1]

@@ -352,7 +352,7 @@ fdiff(a, b) = a == b ? 0.0 : maximum(abs.(a .- b) ./ max.(abs.(a), abs.(b), 1e-3
         @info "Gate 1 skipped (TRBDF2_HISTORY_SKIP_PROD=1)"
     else
         prob = build_abn02_state(; nz = 100, include_dm = true, include_convection = true,
-                                 include_h2_ali = true, include_nucnet = true, include_neutrinos = true,
+                                 include_nucnet = true, include_neutrinos = true,
                                  integrator = :trbdf2, dt_init = 2.0e6, dt_max = 1.0e13,
                                  newton_tol = 1e-6, dterr_rtol = 0.03)
         st, cfg, bc = prob.st, prob.cfg, prob.bc
