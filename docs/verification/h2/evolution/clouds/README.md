@@ -65,3 +65,33 @@ work, material inflow and gravity also enter the ledger. A small error
 relative to total system energy does not establish accurate gas energy
 or cooling. Audit the radiation boundary treatment and time dependence
 before drawing conclusions about the collapse timescale.
+
+## Exact restart on the z = 19 cloud
+
+At revision `fd44f5e`, the first trial reached step 26 before an external
+interruption. The checkpoint SHA-256 was
+`002ad5c795e14f96d3c33c96c823bff98691fabb12f902a37cb98430de7339f3`.
+The last saved time was 151503009764.2541 s (4800.84 yr). The independently
+reduced signed energy imbalance was +3.57064e39 erg, 0.00444% of the
+8.04109e43 erg in escaping H₂ lines. The central temperature reached
+174.77754 K. The trial is a numerical control for the continuum flux audit.
+
+An independent continuation from step 4 was interrupted before its first
+accepted step. Both supervisors and both workers were absent. Copies
+were preserved before clearing the stale locks. The latest checkpoint,
+boundary, configuration and 85 input and source digests were verified
+for each run. Resuming the branch from disk produced steps 5 and 6.
+All 31 comparisons passed, including full checkpoint states and the
+individual explorer payloads at steps 4, 5 and 6. File offsets differ
+because the branch does not contain steps 0–3. No data from the branch
+were appended to the parent.
+
+To reproduce the check, use the same one-thread optimized environment,
+the four-step prefix above, and a separately launched longer reference.
+For the final comparison use the checkout containing the test.
+
+```sh
+bin/titan run z19 --nz 100 --h2-tables "$T" --compatible-gravity-work --steps 26 --every 1 --snap 1 --out "$D/z19-control"
+bin/titan branch "$D/z19-first-four" --out "$D/z19-check" --steps 2 --h2-tables "$T" --every 1 --snap 1
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. test/check_h2_branch.jl "$D/z19-control" "$D/z19-check"
+```
