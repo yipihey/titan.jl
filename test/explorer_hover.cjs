@@ -56,6 +56,29 @@ async function check(browser, url, width, touch) {
     assert(stats.guideError <= 1,"Guide should be within one CSS pixel of the pointer");
     assert.deepEqual(stats.overflow,[]);
   }
+  // Verify the real controller history when a live run has switched
+  // integrators. Check every canvas, since a header can move later rows.
+  const recovery = await page.evaluate(()=>{
+    const {RUNS,ST} = window.__ex;
+    const rows = RUNS[ST.run].perf;
+    const y = ()=>[...document.querySelectorAll(".card canvas")].map(c=>c.getBoundingClientRect().top);
+    const start = y(), values=[];
+    for (const mode of ["be_fallback","be"]) {
+      const step = rows.find(r=>r.mode===mode);
+      if (!step) continue;
+      perfCursor(step);
+      const v = document.getElementById("pv7");
+      values.push({mode,text:v.textContent,overflow:v.scrollHeight>v.clientHeight+1,
+        shift:Math.max(...y().map((t,i)=>Math.abs(t-start[i])))});
+    }
+    perfCursor(null);
+    return values;
+  });
+  for (const v of recovery) {
+    assert.match(v.text,v.mode==="be" ? /BE · max \|Δln\|/ : /BE fallback · no estimate/);
+    assert(!v.overflow);
+    assert.equal(v.shift,0);
+  }
   if (!touch) {
     // A real mouse just inside the top edge used to leave the canvas as
     // the first readout appeared, erasing it until the next movement.

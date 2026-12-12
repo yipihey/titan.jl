@@ -218,7 +218,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <section id="sec_h2" hidden>
     <div class="sechead"><h2 id="h2heading">H₂ line transfer</h2></div>
-    <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Gas loss includes continuum heating from line absorption using the infrared Planck mean. Transfer uses CMB illumination without a stellar line source. Values shown are at the saved time. The step energy budget uses both integration stages for TR-BDF2.</p>
+    <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Gas loss includes continuum heating from line absorption. <span id="h2continuum"></span> Transfer uses CMB illumination without a stellar line source. Values shown are at the saved time. The step energy budget uses both integration stages for TR-BDF2.</p>
     <p class="note" id="h2fixed">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
     <p id="h2range" class="specwarn" hidden></p>
     <div class="grid" id="profiles_h2"></div>
@@ -228,6 +228,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note">Dotted curves show negative values on magnitude plots. The probe keeps the sign.
     Negative radiative flux is inward in the gas frame. Negative Ṁ is outflow.
     Γ uses the Rosseland opacity and enclosed gas mass.</p>
+    <p class="note" id="h2rates" hidden>H₂ rates count molecules per cm³ per second at the selected time. Positive values form H₂. Each channel includes its reverse reaction. The total excludes transport and mixing. Zero lies outside the logarithmic scale. Use the probe for signed values.</p>
     <div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
     <div class="grid" id="profiles_mg"></div>
@@ -263,13 +264,14 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Time step Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Newton iterations per step</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Step error estimate</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>TR-BDF2 curvature / tolerance</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. The curvature estimate measures local step error relative to the controller tolerance. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
 </div>
@@ -356,6 +358,12 @@ const PANELS = [
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
   { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
+  { s: "struct", t: "H₂ formation and destruction (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_rate_net", "total", false, false, "--run-a"], ["h2_rate_neutral", "3-body", false, false, "--run-b"],
+        ["h2_rate_hm", "H⁻", false, false, "--c3"], ["h2_rate_ion", "H₂⁺", false, false, "--c6"]] },
+  { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_rate_electron", "e⁻", false, false, "--c5"], ["h2_rate_lw", "LW", false, false, "--c4"],
+        ["h2_rate_hd", "HD", false, false, "--c7"]] },
 ];
 PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
@@ -367,7 +375,7 @@ const SLAB = {
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
-  gmres: ["GMRES iterations", false], error_estimate: ["Step error estimate", false],
+  gmres: ["GMRES iterations", false], error_estimate: ["Raw controller value (mode dependent)", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
@@ -376,7 +384,7 @@ const SLAB = {
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Surface inflow rate (M☉ yr⁻¹)", false],
-  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
+  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log₁₀(ρ_c/m_H) in cm⁻³", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],
   L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
@@ -404,6 +412,14 @@ async function loadRun(e) {
     }
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
+    // One Float32 significand per rate, with a separate binary exponent
+    // so cold molecular gas can retain nonzero values below 10⁻⁴⁵.
+    const rateKeys = names.filter(k=>k.startsWith("frac_h2_rate_")).map(k=>k.slice(5));
+    for (const k of rateKeys) {
+      if (k in desc || !("exp2_"+k in desc)) throw Error("Inconsistent H₂ rate columns");
+      desc[k] = desc["frac_"+k].replace(/^Binary fraction of /,"");
+      delete desc["frac_"+k]; delete desc["exp2_"+k];
+    }
     const frames = [];
     let offset = 0, last = -1;
     const stepIndex = meta.scalars.indexOf("step");
@@ -420,6 +436,11 @@ async function loadRun(e) {
       if (offset > buf.byteLength) throw Error("incomplete binary frame");
       const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
+      for (const k of rateKeys) {
+        const exponent = f["exp2_"+k];
+        f[k] = Float64Array.from(f["frac_"+k],(m,j)=>m * 2 ** exponent[j]);
+        delete f["frac_"+k]; delete f["exp2_"+k];
+      }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
@@ -818,10 +839,15 @@ function chips() {
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");
   if (finite(s.u_min)) add("u_min", fmt(s.u_min) + " km/s");
   add("zones", s.nz);
+  $("h2rates").hidden = !RUNS[ST.run].fin.has("h2_rate_net");
   if (finite(s.h2_escape)) {
     const coupled = !!RUNS[ST.run].frames[ST.i].f.h2_absorbed;
     $("h2heading").textContent = "H₂ line transfer · " + (coupled ? "coupled evolution" : "fixed gas profile");
     $("h2coupled").hidden = !coupled;
+    const absorption = RUNS[ST.run].desc.h2_absorbed || "";
+    $("h2continuum").textContent = absorption.includes("own radiation group")
+      ? "Continuum properties use the radiation group containing each line."
+      : "The original cloud calculations use the infrared Planck mean.";
     $("h2fixed").hidden = coupled;
     add("H₂ escape", fmt(s.h2_escape) + " erg/s");
     add("H₂ closure", fmt(s.h2_closure));
@@ -939,6 +965,12 @@ function nearestStep(rows, step) {
   }
   return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
 }
+function controllerReadout(o) {
+  if (o.mode === "trbdf2") return fmt(o.err_est);
+  if (o.mode === "be") return "BE · max |Δln| " + fmt(o.err_est);
+  if (o.mode === "be_fallback") return "BE fallback · no estimate";
+  return "no curvature estimate";
+}
 function perfCursor(o) {
   if (document.activeElement !== $("costStep")) {
     $("costStep").value = o?.step ?? "";
@@ -946,7 +978,7 @@ function perfCursor(o) {
   }
   const values = o ? [fmt(o.wall_s)+" s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
-    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",fmt(o.err_est)] : [];
+    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o)] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -973,11 +1005,11 @@ function drawPerf() {
   const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
   $("perfchips").innerHTML = [["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
     ["last 100 steps median", fmt(pct(P.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
-    ["mean Newton iterations", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
+    ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {
     const { g, w, h } = setup(cv), fy = ys.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
-    if (!L.length) { cv._A = null; note(g, log ? "No positive values." : "No finite values."); $(vid).textContent = ""; return null }
+    if (!L.length) { cv._A = null; note(g, o.none || (log ? "No positive values." : "No finite values.")); $(vid).textContent = ""; return null }
     let yl = mm(L); if (o.zero) yl[0] = Math.min(0, yl[0]); const p = 0.06 * (yl[1] - yl[0] || 1); yl = [yl[0] - (o.zero ? 0 : p), yl[1] + p];
     const A = axes(g, w, h, xl, yl, { ylog: log, xlabel: "step" }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
@@ -1003,7 +1035,8 @@ function drawPerf() {
     g.restore();
   }
   panel(perfCharts[5], "pv6", P.map(o => o.dt_over_t_ff), true, { c: "--run-b" });
-  panel(perfCharts[6], "pv7", P.map(o => o.err_est), true, { c: "--c3", ref:0 });
+  panel(perfCharts[6], "pv7", P.map(o => o.mode === "trbdf2" ? o.err_est : NaN), true,
+    { c: "--c3", ref:0, dots:true, none:"No positive TR-BDF2 estimates." });
   for (const cv of perfCharts) {
     const A = cv._A;
     if (A) {

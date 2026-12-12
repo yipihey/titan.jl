@@ -271,3 +271,21 @@ node test/explorer_steps.cjs "$RUN_URL" "$D/z19-time-quarter"
 node test/explorer_hover.cjs "$RUN_URL"
 node test/coupled_explorer.cjs "$RUN_URL" "$D/z19-time-quarter"
 ```
+
+## Recovery modes in the cost readout
+
+A real change of integrator occurred in the 100-shell control. Step 152
+used the backward Euler fallback, 153–155 used backward Euler and 156
+returned to TR-BDF2. Only the latter reports the normalized curvature.
+The fallback stores zero as a placeholder. Ordinary backward Euler
+stores the largest absolute change in log density or log temperature.
+The Step CSV retains these original values with their mode. The plotted
+curvature excludes both backward Euler modes. The controller field on
+the time-history selector is labeled as raw and mode dependent.
+
+On the public viewer, the hover test checked the recovery readouts on
+the running control and found zero displacement for 48 charts across
+the four viewport widths and three axes above. The step test verified
+all 98 accepted steps in the completed 0.00125 run against perf.csv on
+desktop and mobile layouts. Both layouts also exercised a fallback and
+a backward Euler step in the synthetic series.
