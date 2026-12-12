@@ -87,10 +87,11 @@ function native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;
     emitted = ws.Λ_net .* dv
     returned = ws.Λ_cont .* dv
     flux = diff(ws.luminosity)
+    divergence = flux ./ dv
     scale = sum(abs,emitted)
     for k in eachindex(T)
         row = (;zone=k,r_outer_cm=r[k+1],net=ws.Λ_net[k],continuum=ws.Λ_cont[k],
-               flux_divergence=flux[k]/dv[k],L_outer=ws.luminosity[k+1],
+               flux_divergence=divergence[k],L_outer=ws.luminosity[k+1],
                closure_erg_s=emitted[k]-returned[k]-flux[k])
         Experiment.append_row(joinpath(out,label*"-native.csv"),row)
     end
@@ -103,21 +104,23 @@ function native_transfer(model,T,cfg,gas,C,dv,r,u,out,label;
     Experiment.append_row(joinpath(out,"cost.csv"),(;fixture=label,seconds=timed.time,
         allocated_bytes=timed.bytes,peak_rss_bytes=Sys.maxrss()))
     println(trial)
-    ws
+    (;ws,trial,divergence)
 end
 
 # Re-solve every shell with the archived population solver, holding only
 # the final radiation coefficients fixed. This checks the spin iteration
 # independently of the photon balance in the transport sweep.
 function spin_check(tables,lv,T,cfg,gas,dv,r,u,out,label)
-    ws = native_transfer(tables.model,T,cfg,gas,nothing,dv,r,u,out,label;tables,tol=1e-12)
+    solved = native_transfer(tables.model,T,cfg,gas,nothing,dv,r,u,out,label;tables,tol=1e-12)
+    ws = solved.ws
+    ortho = [sum(view(ws.pops,tables.model.ortho_idx,k)) for k in eachindex(T)]
     err = map(eachindex(T)) do k
         sp = gas[k]
         β,Jbar = view(ws.β_eff,:,k),view(ws.J_eff,:,k)
         p = H2Levels.populations(lv,T[k],sp.nH,sp.nH2,sp.nHe,sp.nHp;β,Jbar)
         pop = view(ws.pops,:,k)
         l1 = sum(abs,pop-p)
-        row = (;zone=k,T_K=T[k],ortho=sum(pop[lv.ortho]),v1_ortho=sum(p[lv.ortho]),l1)
+        row = (;zone=k,T_K=T[k],ortho=ortho[k],v1_ortho=sum(p[lv.ortho]),l1)
         Experiment.append_row(joinpath(out,label*"-spin.csv"),row)
         l1
     end
@@ -125,26 +128,23 @@ function spin_check(tables,lv,T,cfg,gas,dv,r,u,out,label)
     row = (;fixture=label,max_l1=maximum(err),T_min_K=minimum(T),T_max_K=maximum(T),outside...)
     Experiment.append_row(joinpath(out,"spin.csv"),row)
     println(row)
-    ws
+    (;solved...,ortho)
 end
 
 # One independent frame per fixture. These diagnostics do not enter the
 # hydrodynamic residual and the fixtures do not constitute a time series.
-function export_lines(st,cfg,bc,model,ws,analytic,dv,out,label)
+function export_lines(st,cfg,bc,solved,analytic,out,label)
     frames = Titan.ExplorerFrame
     frame = frames.explorer_frame(st,cfg;bc)
-    ortho = [sum(view(ws.pops,model.ortho_idx,k)) for k in 1:st.nz]
-    flux = diff(ws.luminosity)
-    emitted = dv .* ws.Λ_net
-    gap = sum(abs,emitted .- dv .* ws.Λ_cont .- flux)/sum(abs,emitted)
+    (;ws,trial,divergence,ortho) = solved
     push!(frame.fields,
         ("h2_line_net","Standalone H₂ radiative loss [erg cm⁻³ s⁻¹], positive for cooling",ws.Λ_net),
         ("h2_ir","Analytic H₂ exchange with the saved IR field [erg cm⁻³ s⁻¹]",analytic),
-        ("h2_div","Standalone H₂ luminosity difference divided by shell volume [erg cm⁻³ s⁻¹]",flux ./ dv),
+        ("h2_div","Standalone H₂ luminosity difference divided by shell volume [erg cm⁻³ s⁻¹]",divergence),
         ("h2_ortho","Fraction of H₂ in odd J levels from line transfer",ortho),
         ("h2_L","Standalone net outward H₂ line luminosity at outer face [L☉]",ws.luminosity[2:end] ./ Titan.Constants.L_SUN))
     push!(frame.scal_names,"h2_escape","h2_closure")
-    push!(frame.scalars,ws.luminosity[end],gap)
+    push!(frame.scalars,trial.escaping_erg_s,trial.closure_l1)
     rec = frames.recorder_open(mkdir(joinpath(out,"H2-"*label)))
     frames.record_frame!(rec,st,cfg;bc,frame)
 end
@@ -237,7 +237,7 @@ function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, 
     end
     if tables !== nothing
         solved = spin_check(tables,lv,T,cfg,gas,dv,r,u,joinpath(out,"iterated"),label)
-        export_lines(st,cfg,bc,tables.model,solved,analytic,dv,out,label)
+        export_lines(st,cfg,bc,solved,analytic,out,label)
     end
     println(summary)
     flush(stdout)
@@ -262,7 +262,7 @@ function main(args)
             ("archive/julia/H2Lines.jl","archive/julia/H2Levels.jl","src/kinetics/H2Lines.jl",
              "src/kinetics/H2Formal.jl","scripts/h2_inputs.jl","src/kinetics/H2Rates.jl",
              "src/kinetics/H2Levels.jl","scripts/h2_reference.jl","test/fixtures/abn02/library.toml",
-             "src/diagnostics/ExplorerFrame.jl","scripts/experiment.jl"))))
+             "src/diagnostics/ExplorerFrame.jl","scripts/experiment.jl","scripts/references.jl"))))
     for label in labels
         evaluate(label,lines,lv,out;native,tables)
     end
