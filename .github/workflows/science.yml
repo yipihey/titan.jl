@@ -6,7 +6,7 @@ on:
     inputs:
       tier:
         type: choice
-        options: [smoke, unit, workflow, solver, production, integration, full]
+        options: [smoke, unit, workflow, gravity, solver, production, integration, full]
         default: smoke
 permissions:
   contents: read

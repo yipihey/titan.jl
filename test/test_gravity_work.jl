@@ -1,0 +1,122 @@
+module GravityWorkTests
+using Titan, Test
+using Titan.Constants, Titan.MeshMotion, Titan.Residuals, Titan.EnergyLedger
+include("noh.jl")
+include("test_gravity_operator.jl")
+
+function ideal_config(enabled)
+    return TitanConfig(
+        hydro=HydroConfig(compatible_gravity_work=enabled,cq2=0.0),
+        radiation=RadiationConfig(enabled=false),
+        microphysics=MicrophysicsConfig(eos=:ideal,mu_ideal=1.0,kinetics=:none,
+            include_deuterium=false,include_nucnet=false,include_neutrinos=false),
+        convection=ConvectionConfig(enabled=false),
+        solver=SolverConfig(newton_tol=1e-11,use_krylov=false))
+end
+
+function model(enabled)
+    cfg = ideal_config(enabled)
+    n = 24
+    s = SimState(n,cfg)
+    s.r .= 1e10 .* range(0,1,length=n+1).^1.2
+    s.rho .= [1/(1+5*(k/n)^2) for k in 1:n]
+    dm = [s.rho[k]*zone_volume(s.r[k],s.r[k+1],true) for k in 1:n]
+    s.m[1] = 0
+    s.m[2:end] .= cumsum(dm)
+    # Construct exact discrete hydrostatic pressure from the outer cell inward.
+    P = fill(1e12,n)
+    for j in n:-1:2
+        P[j-1] = P[j] + G_NEWTON*s.m[j]*(dm[j-1]+dm[j])/(8π*s.r[j]^4)
+    end
+    s.T .= P ./ s.rho .* (M_H/K_BOLTZ)
+    s.u .= 0
+    s,cfg
+end
+
+function integrate(enabled,velocity; steps=1)
+    s,cfg = model(enabled)
+    L = EqLayout(cfg)
+    nk = NKWorkspace(L.neqn,s.nz+1)
+    bc = BoundarySpec()
+    s.u[2:end-1] .= velocity .* sinpi.(s.r[2:end-1]./s.r[end])
+    before = copy(s)
+    for i in 1:steps
+        res = newton_solve!(s,build_old_stage(copy(s),cfg),nk,cfg,bc,L,10.0,0.5)
+        @test res.converged
+    end
+    report = check_step_energy(before,s,cfg,bc,10.0,0.5)
+    @info "closed sphere" enabled velocity steps report.rel_imbalance max_u=maximum(abs,s.u)
+    s,before,report
+end
+
+# Independent continuum check. A sphere with rho = rho_c sin(x)/x,
+# x = pi*r/R and P = 2G R² rho²/pi satisfies dP/dr = -rho Gm/r².
+# Truncate at 0.8R inside a wall to avoid introducing a vacuum boundary.
+function polytrope(n,enabled)
+    cfg = ideal_config(enabled)
+    s = SimState(n,cfg)
+    radius = 1e10
+    rho_c = 1.0
+    s.r .= range(0,0.8radius,length=n+1)
+    s.u .= 0
+    x = π .* s.r ./ radius
+    s.m .= (4π*rho_c*(radius/π)^3) .* (sin.(x) .- x.*cos.(x))
+    dm = diff(s.m)
+    for k in 1:n
+        s.rho[k] = dm[k]/zone_volume(s.r[k],s.r[k+1],true)
+        s.T[k] = 2G_NEWTON*radius^2/π*s.rho[k]*M_H/K_BOLTZ
+    end
+    L = EqLayout(cfg)
+    nk = NKWorkspace(L.neqn,n+1)
+    bc = BoundarySpec()
+    for i in 1:10
+        res = newton_solve!(s,build_old_stage(copy(s),cfg),nk,cfg,bc,L,10.0,0.5)
+        @test res.converged
+    end
+    rms = sqrt(sum(dm .* (s.u[1:n].^2 .+ s.u[2:end].^2))/2sum(dm))
+    @info "polytrope after 100 s" enabled n rms
+    rms
+end
+
+@testset "Eulerian gravity work" begin
+    @testset "Continuum pressure balance" begin
+        for enabled in (false,true)
+            drift = [polytrope(n,enabled) for n in (24,48,96)]
+            @test all(drift[2:end] .< drift[1:end-1]./3)
+        end
+    end
+    @test !HydroConfig().compatible_gravity_work
+    @test_throws ErrorException Titan.Config.validate_config(TitanConfig(
+        mesh=MeshConfig(mode=:lagrangian),hydro=HydroConfig(compatible_gravity_work=true)))
+    @testset "Stationary star" begin
+        s,b,r = integrate(true,0.0;steps=20)
+        @test maximum(abs,s.u) < 1e-5
+        @test maximum(abs,s.T./b.T .- 1) < 1e-11
+        @test r.rel_imbalance < 1e-12
+    end
+    @testset "Compression and expansion" begin
+        for v in (-1e5,1e5)
+            _,_,original = integrate(false,v)
+            s,b,r = integrate(true,v)
+            @test r.rel_imbalance < 1e-11
+            @test r.rel_imbalance < original.rel_imbalance*1e-3
+            @test s.m[end] ≈ b.m[end] rtol=1e-12
+        end
+    end
+    @testset "Coupled gravity Jacobian" begin
+        s,cfg = model(true)
+        s.u[2:end-1] .= -1e5 .* sinpi.(s.r[2:end-1]./s.r[end])
+        old = build_old_stage(s,cfg)
+        s.T .*= 1.001
+        L = EqLayout(cfg)
+        c = nkcheck(s,old,cfg,BoundarySpec(),10.0,0.5;
+            fixed_dofs=[L.ir,L.iu,s.nz*L.neqn+L.ir,s.nz*L.neqn+L.iu])
+        @info "gravity Jacobian" c
+        @test c.max_rel_err < 1e-6
+        @test c.ad_repeat_err == 0.0
+    end
+    @testset "Weak gravity spherical shock" begin
+        check_noh(HydroConfig(compatible_gravity_work=true))
+    end
+end
+end

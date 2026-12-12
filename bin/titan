@@ -22,6 +22,7 @@ TIERS = {
     "smoke": "test_science",
     "unit": "test_rates",
     "solver": "test_v2_perf_improvements",
+    "gravity": "test_gravity_work",
     "production": "test_production_gates",
     "workflow": "test_experiment",
     "integration": "test_explorer_frame",

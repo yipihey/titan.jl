@@ -1,0 +1,60 @@
+module GravityOperatorTests
+using Test, Titan, ForwardDiff
+using Titan.Constants: G_NEWTON
+using Titan.MeshMotion: zone_volume
+using Titan.Gravity: potential_jump, outer_specific_energy, halo_potential, halo_mass, add_gravity_work!
+
+# Differentiate the entire discrete potential independently of the local stencil.
+function binding(dm,r,h)
+    m = [zero(eltype(dm)); cumsum(dm)]
+    M = ([zero(eltype(dm)); dm] .+ [dm; zero(eltype(dm))])./2
+    self = -G_NEWTON*sum(m[j]*M[j]/r[j] for j in 2:length(r))
+    return h === nothing ? self : self + sum(M .* halo_potential.(Ref(h),r))
+end
+
+@testset "Eulerian potential derivatives" begin
+    cloud = Titan.ABN02.production(:eulerian;nz=12)
+    for h in (nothing,cloud.bc.ext_halo)
+        n = 12
+        r = 1e11 .* range(0,1,length=n+1).^1.3
+        dm = [zone_volume(r[k],r[k+1],true)/(1+k/n) for k in 1:n]
+        m = [0.0;cumsum(dm)]
+        grad = ForwardDiff.gradient(x->binding(x,r,h),dm)
+        exact = diff(grad)
+        jumps = [potential_jump(r,m,j,(dm[j-1]+dm[j])/2,h) for j in 2:n]
+        @test jumps ≈ exact rtol=1e-12
+        q = outer_specific_energy(r[n],r[end],m[n],m[end],dm[n],h)
+        @test q ≈ grad[end] rtol=1e-12
+        # Check the actual ledger against the boundary derivative for both
+        # inflow and a reversal, keeping every other term identical.
+        ideal = MicrophysicsConfig(eos=:ideal,kinetics=:none,include_deuterium=false,
+            include_nucnet=false,include_neutrinos=false)
+        config(flag) = TitanConfig(hydro=HydroConfig(compatible_gravity_work=flag),
+            microphysics=ideal,convection=ConvectionConfig(enabled=false),
+            radiation=RadiationConfig(enabled=false))
+        s = SimState(n,config(true))
+        s.m .= m
+        s.r .= r
+        s.T .= 1e6
+        s.rho .= dm ./ [zone_volume(r[k],r[k+1],true) for k in 1:n]
+        bc = BoundarySpec(outer_kind=:inflow,ext_halo=h,rho_outer=1.0,T_outer=1e6)
+        L = EqLayout(cloud.cfg)
+        for direction in (-1,1)
+            u = direction .* range(0,2e5,length=n+1)
+            s.u .= u
+            ledger(flag) = check_step_energy(s,s,config(flag),bc,2.0,0.5).flux_work
+            rho_up = direction < 0 ? bc.rho_outer : s.rho[end]
+            @test ledger(true)-ledger(false) ≈ 2*4π*r[end]^2*u[end]*rho_up*grad[end] rtol=1e-11
+            flux = 4π .* r.^2 .* u
+            R = zeros(L.neqn*(n+1))
+            add_gravity_work!(R,L,r,m,u,dm,flux,h)
+            work = sum(-G_NEWTON*(m[j]+(h===nothing ? 0.0 : halo_mass(h,r[j]))) *
+                       (dm[j-1]+dm[j])/2*u[j]/r[j]^2 for j in 2:n)
+            # Includes the outer advected energy in the ledger.
+            @test sum(R) ≈ work - sum(grad .* diff(flux)) + flux[end]*q rtol=1e-11
+            R[L.it:L.neqn:n*L.neqn] .= 0
+            @test all(iszero,R)
+        end
+    end
+end
+end
