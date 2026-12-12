@@ -31,3 +31,28 @@ each. At sampling, 3.2 and 3.1 GB were reported as untagged regions.
 This includes the Julia process and generated code. Attribution to a
 specific subsystem requires further profiling. The workspace sizes
 alone substantially understate process memory.
+
+## Small optical depths
+
+On the separate `science-thin-weights` branch, revision `d9cf986`
+uses the existing series for w = (1−q)/τ at |τ| < 1/64. Recover
+q = 1−τw and then transmission = 1−τq. This retains the old
+crossover and removes two exponential calls and a division for small
+depths. It covers weak gain as well as absorption. It changes rounding.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. test/test_thin_weights.jl
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. test/test_h2_transfer.jl
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. scripts/compare_h2_operator.jl "$T" "$D/z19-weights" "$D/z19-totalflux" "$D/z19-bands-200" "$D/grid-lines-100"
+```
+
+All 2155 weight checks and 221 H₂ checks passed. On the two initial
+z = 19 states, [the candidate](weights.csv) took 1.33 and 5.25 s,
+respectively. Allocation and workspace sizes were unchanged.
+The largest sum of absolute differences in level fractions within
+a shell was 2.38e−16. The relative change in escaping power was at
+most 2.31e−15. A third state from the independent red cloud had a
+relative change of −5.00e−15. These measurements use a new sensitivity
+script because the original timing gate requires bitwise equality.
+The exact gate remains intact. The speed ratio applies to transfer
+on fixed inputs and cannot be used to predict the entire trajectory.
