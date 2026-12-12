@@ -22,6 +22,22 @@ include("test_rosseland_tail.jl")
         end
     end
     test_inflow(Titan.EnergyLedger)
+    @testset "Target spacing after a retry" begin
+        t = 1.3577726555507456e14
+        target = 1.3578317821007898e14
+        proposal = 5.9126550044140625e9
+        @test nextfloat(t+proposal) == target
+        cap = Experiment.target_cap(t,target,proposal,1e-9)
+        @test t < t+cap < target
+        @test cap <= proposal && target-(t+cap) <= proposal
+        @test t+cap+Experiment.target_cap(t+cap,target,proposal,1e-9) == target
+        @test Experiment.target_cap(t,target,2proposal,1e-9,proposal) == cap
+        @test Experiment.target_cap(t,target,proposal,1e-9,1.) == 1.
+        @test Experiment.target_cap(t,target,target-t,1e-9) == target-t
+        @test Experiment.target_cap(t,target,proposal,proposal) == target-t
+        @test Experiment.target_cap(t,Inf,proposal,1e-9) == Inf
+        @test Experiment.target_cap(t,nextfloat(t),proposal,1e-9) == eps(t)
+    end
     @testset "Time refinement" begin
         prob = Experiment.reference("massive",-1.0)
         archived = Experiment.reference("cloud",-1.0)
