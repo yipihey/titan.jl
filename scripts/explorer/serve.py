@@ -180,27 +180,31 @@ def serve(paths, port, info, *, funnel=False):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
     with server(paths, port, info, proxy_host=host, prefix=prefix) as http:
-        local = f"http://127.0.0.1:{http.server_port}"
-        print(local + "/", flush=True)
+        print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:
                 http.serve_forever()
             except KeyboardInterrupt:
                 pass
             return
-        # A foreground mount belongs to this CLI session. A persistent
-        # background route could later expose an unrelated recycled port.
-        command = ["tailscale", "funnel", "--https=10000", "--set-path=" + prefix + "/", local]
-        print(f"Public explorer URL after activation: https://{host}{prefix}/", flush=True)
-        with subprocess.Popen(command) as child:
-            try:
-                http.timeout = 1
-                while child.poll() is None:
-                    http.handle_request()
-                if child.returncode:
-                    raise subprocess.CalledProcessError(child.returncode, command)
-            except KeyboardInterrupt:
-                pass
-            finally:
-                if child.poll() is None:
-                    child.terminate()
+        serve_funnel(http, host, prefix)
+
+
+def serve_funnel(http, host, prefix):
+    # A foreground mount belongs to this CLI session. A persistent
+    # background route could later expose an unrelated recycled port.
+    local = f"http://127.0.0.1:{http.server_port}"
+    command = ["tailscale", "funnel", "--https=10000", "--set-path=" + prefix + "/", local]
+    print(f"Public explorer URL after activation: https://{host}{prefix}/", flush=True)
+    with subprocess.Popen(command) as child:
+        try:
+            http.timeout = 1
+            while child.poll() is None:
+                http.handle_request()
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if child.poll() is None:
+                child.terminate()

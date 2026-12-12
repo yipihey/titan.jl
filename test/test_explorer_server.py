@@ -103,6 +103,16 @@ class Explorer(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Sign in"):
                 viewer["funnel_host"]()
 
+    def test_funnel_stops_with_viewer(self):
+        with server([self.run_dir],0,info,proxy_host="test.example:10000",prefix="/titan-test") as http:
+            with patch("subprocess.Popen") as start, patch.object(http,"handle_request",side_effect=KeyboardInterrupt):
+                child = start.return_value.__enter__.return_value
+                child.poll.return_value = None
+                viewer["serve_funnel"](http,"test.example:10000","/titan-test")
+                start.assert_called_once_with(["tailscale","funnel","--https=10000",
+                    "--set-path=/titan-test/",f"http://127.0.0.1:{http.server_port}"])
+                child.terminate.assert_called_once()
+
     def test_proxy_mount(self):
         proxy = "test.example:10000"
         with server([self.run_dir],0,info,proxy_host=proxy,prefix="/titan-test") as http:
