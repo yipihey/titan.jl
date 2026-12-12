@@ -2,6 +2,8 @@ module H2TransferChecks
 using Test, ForwardDiff, Titan
 using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
 
+include("line_excess.jl")
+
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
     # Deliberately equal integrated energies with opposite local errors.

@@ -39,14 +39,18 @@ function H2ALIWorkspace(nz::Int, model::H2Model = DEFAULT_H2_MODEL)
                    zeros(nt,nz),zeros(nz),zeros(nz),zeros(nz),zeros(nz+1),H2Workspace(model))
 end
 
+# The path-mean excess also needs a divided difference of w. At
+# |t| = 1/16, the first omitted derivative term 9|t|^8/11! < 5.3e-17.
+const _THIN_DEPTH = 1/16
+const _W_SERIES = (1/2,-1/6,1/24,-1/120,1/720,-1/5040,1/40320,-1/362880,1/3628800)
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
-    if abs(t) < 1/64
+    if abs(t) < _THIN_DEPTH
         # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
         # series once and recover both other weights without division.
-        # In q the first omitted term |t|^7/8! is below 6e-18.
-        w = evalpoly(t,(1/2,-1/6,1/24,-1/120,1/720,-1/5040))
+        w = evalpoly(t,_W_SERIES)
         q = muladd(-t,w,1.0)
         return muladd(-t,q,1.0),q,w
     end

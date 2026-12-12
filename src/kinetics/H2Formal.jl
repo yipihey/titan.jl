@@ -17,27 +17,57 @@ function _update_lines!(coeff,model,pops,nH2)
     end
 end
 
-# Excess over the continuum-only solution, propagated separately so that a
-# faint line in a bright field need not be recovered by subtracting spectra.
-# e, q and w correspond to total depth t = a + c. For positive line opacity
-# factor q(t)-q(c) = a/t * (exp(-c)*q(a)-q(c)) to avoid losing weak lines.
+# Increase nonnegative depth x by d > 0. The two contributions to
+# q(x) - exp(-x)*q(d) are nonnegative, even for a sub-ulp increment.
+@inline function _attenuation_change(x,d,e,q,w)
+    _,qd,wd = _weights(d)
+    difference = x < 1 ? x*(q-w) : q-e
+    -e*(d*qd), -d/(x+d)*(difference+e*d*wd)
+end
+
+# w(t)-w(c) with t=c+a. Subtract t*w(t)=1-q(t) and its continuum
+# counterpart, dividing by the larger depth. For two small depths,
+# evaluate the divided difference of the same series by Horner's rule.
+@inline function _mean_change(a,c,t,w,wc,dq)
+    if max(abs(t),c) < _THIN_DEPTH
+        p,dd = last(_W_SERIES),0.0
+        for i in length(_W_SERIES)-1:-1:1
+            dd = muladd(c,dd,p)
+            p = muladd(t,p,_W_SERIES[i])
+        end
+        return a*dd
+    end
+    abs(t) > c ? (-dq-a*wc)/t : (-dq-a*w)/c
+end
+
+# Propagate excess above the continuum solution. The incident excess D
+# has its own ray history. Compute changes in transmission and its mean
+# without subtracting intensities, even when the line has negative depth.
 @inline function _excess(D,Ic,B,a,j,c,e,q,w,ec,qc,wc)
     if c == 0
         return e*D + q*(j-a*Ic), 0.0
     elseif a == 0
         return e*D + q*j, q*D + w*j
-    elseif a > 0
-        _,_,wa = _weights(a)
-        de = ec*expm1(-a)
-        # q(c)-exp(-c) = c*(q(c)-w(c)); avoid cancellation at either end.
-        difference = c < 1 ? c*(qc-wc) : qc-ec
-        dq = -a/(a+c)*(difference+ec*a*wa)
-    else
-        # True gain. No source-function division or extinction clipping.
-        de = -e*expm1(a)
-        dq = q-qc
     end
-    return e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
+    t = a+c
+    if a > 0
+        de,dq = _attenuation_change(c,a,ec,qc,wc)
+    elseif t >= 0
+        # Reverse the increment from total depth to continuum alone.
+        loss,mean_loss = _attenuation_change(t,-a,e,q,w)
+        de,dq = -loss,-mean_loss
+    else
+        # q(t) ≥ 1 ≥ q(c). Both terms in their difference are positive.
+        de,dq = -e*expm1(a), c*wc-t*w
+    end
+    # Reference the smaller intensity. With a hot, almost transparent
+    # continuum its effect enters at order a*c and is easily lost in
+    # the difference of two terms of order a*B.
+    if B > Ic
+        dw = _mean_change(a,c,t,w,wc,dq)
+        return e*D + q*(j-a*Ic) + c*dq*(B-Ic), q*D + w*(j-a*Ic) + c*dw*(B-Ic)
+    end
+    e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
 end
 
 # One leg of a projected annulus. At a given transition the incident
