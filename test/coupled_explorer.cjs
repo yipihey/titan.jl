@@ -39,7 +39,7 @@ const rows = file => {
       assert.equal(s.h2_closure,diagnostic[i].h2_closure);
       const step = budget.find(row=>row.step===s.step);
       for (const k of ["h2_escaped_erg","h2_held_erg"])
-        assert.equal(s[k]??null,step?.[k]??null);
+        assert.equal(s[k],step ? step[k] : NaN);
       const {off,n} = meta.frames[i];
       for (const k of ["h2_L","h2_ortho","h2_div","h2_absorbed","h2_line_net"]) {
         const j = meta.fields.findIndex(([name])=>k===name);

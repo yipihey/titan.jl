@@ -134,3 +134,19 @@ matched byte for byte, including the two energy histories, diagnostics
 and three explorer files. See the [standard hashes](standard/SHA256SUMS)
 and the [strict hashes](strict/SHA256SUMS). Runtime columns and HDF5
 container metadata are excluded from the byte comparison.
+
+The stricter calculation exported five out of five checkpoints to a new
+directory. Its profile file, frame index and time series matched the live
+output byte for byte. In Chrome with touch emulation at 375 × 812 through
+the public Funnel, 300 H₂ profile values and four step budgets matched
+the managed files. The test initially expected a JSON null for an absent
+step-zero budget. The viewer uses NaN internally for unavailable values,
+so the final test checks NaN explicitly. All 45 visible canvases stayed
+fixed during the cursor test at four viewport widths. The standalone
+line checks and analytic export checks also passed after switching viewers.
+
+The solver and production suites on the coupled solver revision passed
+12,309 and 184 checks respectively. They cover the baseline equations.
+The workflow suite passed 26 checks. The H₂ suite passed 201, smoke 111
+and explorer server 8. The restart and transfer measurements above test
+the new path independently of those baseline suites.
