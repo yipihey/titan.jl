@@ -52,3 +52,41 @@ julia --compiled-modules=existing -O2 -t1 --startup-file=no --project=. "$R/prob
 
 The temperature table takes the first shell printed after each input
 marker. The trace retains the minima and the original error message.
+
+## Eight-step diagnostic replay
+
+Revision 09fa1c2 adds stable excess-intensity differences and independent
+spontaneous emission to a120310. It retains the first-group approximation.
+With b₁ the fraction of Planck power in that group, the prescribed
+emissivity at a line frequency ν is
+
+    jν = ρ emiss₁ Bν(T) / (4 σ T⁴ b₁).
+
+Its integral over solid angle and the first band recovers ρ emiss₁.
+Net extinction remains ρ κP,1, including stimulated recombination. No
+division by net extinction is required. The Planck spectral shape is
+an assumption even when emission and absorption are independent.
+
+Run this from the signed trial checkout at 09fa1c2 with the same tables,
+checkpoint and runtime. The choice of eight steps measures the excursion
+through negative extinction. No simulation checkpoint or trajectory was
+created. The first new solve recomputes transport from the old gas in a
+fresh workspace using the candidate equations.
+
+```sh
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project=. scripts/replay_transfer.jl "$D/z19-freefall-outer" "$T" 8 > "$D/signed-probe55.csv"
+```
+
+[Steps 56–63](grey/replay.csv) passed the stage solver and the explorer
+population consistency check. The center cooled to 71.01 K before warming
+to 76.11 K. At most 36 shells had negative extinction at the accepted
+endpoints. All were positive at 240,666.18 yr. The maximum endpoint
+line power residual relative to the sum of absolute shell powers was
+3.70e−12 or less. The largest local residual on the thermal scale was
+3.69e−13 or less. These are coupling checks, independent of the accuracy
+of the assumed continuum spectrum or the time evolution.
+
+Of 231 transitions in the verified 63-level subset, 50 have energies
+above the first group's 0.7551 eV edge. The first-group approximation
+applies its opacity to those lines too. It requires a separate sensitivity
+check before any adoption.
