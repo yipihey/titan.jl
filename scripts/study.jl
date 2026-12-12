@@ -5,22 +5,36 @@ include("experiment.jl")
 using Titan, TOML
 using Titan.StellarDiagnostics: surfaces
 
-function study(root, target, budget)
-    ispath(root) && error("Give a fresh study directory")
-    isfinite(target) && target > 0 && budget > 0 || error("Invalid limits")
-    mkdir(root)
+function archive_inputs(root, target, budget)
     # Record the executable environment once for the whole matrix.
     repo=dirname(@__DIR__)
-    inputs = [joinpath(repo,n) for n in ("Project.toml","Manifest.toml","scripts/experiment.jl",
+    inputs = [joinpath(repo,n) for n in ("bin/titan","Project.toml","Manifest.toml","scripts/experiment.jl",
                                         "scripts/study.jl","scripts/references.jl","scripts/milestones.jl")]
     for name in ("src","configs","data"), (d,_,files) in walkdir(joinpath(repo,name)), f in files
+        startswith(f, ".") && continue
+        # Same exclusion as bin/titan for the unused LTE table and temporary files.
+        name == "data" && occursin(r"^fe_lte_X.*_Y.*_Z.*_.*\.h5",f) && continue
         push!(inputs,joinpath(d,f))
+    end
+    hashes = Dict(relpath(f,repo)=>Experiment.digest(f) for f in inputs)
+    for (path, digest) in hashes
+        dst = joinpath(root,"source",path)
+        mkpath(dirname(dst))
+        cp(joinpath(repo,path),dst)
+        Experiment.digest(dst) == digest || error("Input changed during setup: $path")
     end
     Experiment.toml(joinpath(root,"study.toml"),Dict("julia"=>string(VERSION),
         "threads"=>Threads.nthreads(),"target_s"=>target,"step_budget"=>budget,
         "commit"=>readchomp(`git -C $repo rev-parse HEAD`),
-        "files"=>Dict(relpath(f,repo)=>Experiment.digest(f) for f in inputs)))
-    cp(joinpath(repo,"Manifest.toml"),joinpath(root,"Manifest.toml"))
+        "files"=>hashes))
+    cp(joinpath(root,"source","Manifest.toml"),joinpath(root,"Manifest.toml"))
+end
+
+function study(root, target, budget)
+    ispath(root) && error("Give a fresh study directory")
+    isfinite(target) && target > 0 && budget > 0 || error("Invalid limits")
+    mkdir(root)
+    archive_inputs(root, target, budget)
     cases=[(100,:eulerian,0.02),(200,:eulerian,0.02),(400,:eulerian,0.02),
            (100,:eulerian,0.01),(100,:eulerian,0.005),
            (100,:lagrangian,0.02),(100,:adaptive,0.02)]
@@ -49,4 +63,6 @@ function study(root, target, budget)
     end
     isempty(failed) || error("Incomplete cases $failed")
 end
-study(abspath(ARGS[1]),parse(Float64,ARGS[2]),parse(Int,ARGS[3]))
+if abspath(PROGRAM_FILE) == @__FILE__
+    study(abspath(ARGS[1]),parse(Float64,ARGS[2]),parse(Int,ARGS[3]))
+end

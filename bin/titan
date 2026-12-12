@@ -79,6 +79,15 @@ def git(*args):
     return subprocess.check_output(["git", "-C", ROOT, *args])
 
 
+def source_files(name):
+    # ABN02 uses coupled kinetics. Ignore the generated table used by LTE tests.
+    for path in sorted((ROOT / name).rglob("*")):
+        if name == "data" and path.match("fe_lte_X*_Y*_Z*_*.h5*"):
+            continue
+        if path.is_file() and not path.name.startswith("."):
+            yield path
+
+
 def provenance():
     files = [
         ROOT / "Project.toml",
@@ -89,11 +98,7 @@ def provenance():
         ROOT / "bin/titan",
     ]
     for name in ("src", "configs", "data"):
-        files.extend(
-            p
-            for p in sorted((ROOT / name).rglob("*"))
-            if p.is_file() and not p.name.startswith(".")
-        )
+        files.extend(source_files(name))
     hashes = {str(f.relative_to(ROOT)): sha(f) for f in files}
     patch = git(
         "diff",

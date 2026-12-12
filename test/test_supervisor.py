@@ -21,6 +21,16 @@ class Supervisor(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
+    def test_coupled_inputs_ignore_only_generated_tables(self):
+        data = self.root / "data"
+        data.mkdir()
+        physical = data / "profile.h5"
+        physical.touch()
+        (data / "fe_lte_X750000_Y250000_Z0_v4.h5").touch()
+        (data / "fe_lte_X750000_Y250000_Z0_v4.h5.tmp.42").touch()
+        with patch.object(cli, "ROOT", self.root):
+            self.assertEqual(list(cli.source_files("data")), [physical])
+
     def test_writer(self):
         with (
             cli.writer(self.root),
