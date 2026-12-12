@@ -1,0 +1,154 @@
+# Reproducible Titan v2 runs
+
+Use a Git checkout, Julia 1.12 (tested with 1.12.6), and Python 3.11+ for
+the command-line supervisor. The Julia API can run without Python. The
+supervisor uses only Python's standard library. Run from the checkout root.
+
+```sh
+export JULIA_NUM_THREADS=2
+bin/titan setup
+bin/titan doctor
+bin/titan list-problems
+bin/titan validate configs/popiii_default.toml
+bin/titan test smoke
+bin/titan run eulerian --out runs/cloud --steps 2 --snap 1
+bin/titan status runs/cloud
+bin/titan branch runs/cloud --out runs/control --steps 1
+bin/titan resume runs/cloud --steps 1
+bin/titan compare runs/cloud runs/control
+```
+
+A cold Julia build can take many minutes. Smoke bypasses automatic image
+generation. Setup instantiates Julia dependencies. With an installed
+environment, status and list-problems need no Julia start. The launcher
+defaults to two Julia threads and one BLAS, precompile and image worker.
+The solver can still allocate substantial memory during compilation.
+
+## Choose a physical problem
+
+| Recipe | Initial grid | Outer gas boundary | Default error tolerance |
+|---|---|---|---|
+| abn02 | exponential grading, Lagrangian | constant pressure | 0.01 |
+| eulerian | logarithmic from 0.03 solar radii, fixed | inflow | 0.02 |
+
+Both start with the digitized ABN02 halo, 100 zones, six radiation groups,
+coupled primordial kinetics, nuclear reactions, neutrinos and convection.
+The recipe overrides the defaults in configs/popiii_default.toml. Read the
+resolved config.toml and boundary.toml in each run. The H₂ ALI option is
+enabled, but these recipes have no persistent H₂ population array. The
+post-step population warm start requires that array.
+
+Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
+Changing --mesh changes grid motion while preserving the initial profile
+and boundary. Choose compatible physics and inspect the resulting boundaries.
+A resolution change starts new initial conditions. No interpolation from
+a different resolution is implicit.
+
+--steps is an additional step budget, default one. --until is an absolute
+simulation time in seconds. --wall is a wall-time budget checked between
+steps, excluding initialization. A long step can exceed it. --every sets
+checkpoint cadence and --snap sets diagnostics cadence. Zero snapshot
+cadence retains endpoints. Milestones are sampled on diagnostic frames.
+For event timing use --snap 1 and refine the timestep. A threshold crossing
+is a diagnostic candidate. It does not establish equilibrium or halt a run.
+The scratch driver's feedback stop and state repairs are intentionally
+excluded. The legacy scripts/run_production.jl keeps the old absolute step
+budget and wall hours, and accepts managed resumes only.
+
+## Continuation and recovery
+
+Each run owns an exclusive .writer file. A directory must be new for run,
+branch or replay. Status reports the local supervisor PID, last accepted
+step, age, latest checkpoint, solver statistics and the last sampled
+observables. During compilation status can be starting. A stale heartbeat
+can mean a long step. If the supervisor dies, verify the Julia child has
+also exited and preserve the stale lock under a different name before
+resuming. Avoid sharing writable runs across hosts.
+
+- **Resume** checks environment and input fingerprints, the saved
+  configuration, boundary and checkpoint hashes. It restores the complete
+  controller, rebuilds the workspace and trims logs newer than the last
+  durable step. It never seeds nuclei, resets velocities or boosts dt.
+- **Branch** copies the last state into a new lineage. The child can change
+  --rtol or use changed source code. The parent hash, provenance digest
+  and command record the fork. Preserve the parent directory.
+- **Replay** starts from a checksummed regression fixture. See
+  [the fixture notes](../test/fixtures/abn02/README.md). Boundary reconstruction
+  is specific to the saved log grid. A replay has no authority to alter the
+  original file.
+- **Migrate** supports the existing legacy artificial-viscosity schema
+  conversion only. It writes a new HDF5 file and a hash sidecar. Legacy
+  files lack complete run provenance. Reconstruct and check their boundary
+  conditions separately before advancing.
+
+### Outputs
+
+| File | Interpretation |
+|---|---|
+| provenance.json, source/, Manifest.toml, changes.patch | Git revision, input hashes, local sources, Julia dependencies and tracked changes |
+| config.toml, boundary.toml | Resolved solver and physical parameters, complete external halo |
+| latest.toml, ck/ | Authoritative checkpoint pointer and HDF5 files |
+| status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
+| solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
+| conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
+| diagnostics.csv, export/ | Frame scalars, Explorer index, profiles and timings |
+| milestones/ | First sampled states meeting named criteria in the lineage |
+
+Energy accounting uses the existing EnergyLedger stage quadrature. Check
+inflow and moving-boundary terms before drawing conservation conclusions.
+The controller label covers both error-based and Newton-cost growth limits.
+For backward Euler the error field is a change metric or a fallback marker,
+not a TR-BDF2 estimate. Diagnostic CSV uses full precision. Explorer stores
+rounded scalar text and Float32 profiles. Time in solver.csv is in seconds,
+and the diagnostic t_yr is in years.
+
+### Observable definitions
+
+Mass and radius are in solar units, luminosity in solar luminosities,
+and inflow in solar masses per year.
+
+- M_hydrostatic and R_hydrostatic use contiguous Mach below 0.1. M_star
+  and R_star remain matching legacy aliases. A slow central cloud can
+  satisfy this criterion before star formation.
+- M_surface and R_surface preserve the Eulerian driver's density, Mach
+  and shock selection. Check has_protostar. Mdot_surface samples two
+  faces farther out using adjacent densities. Mdot_1e4 uses the first
+  face at or beyond 10,000 solar radii and the exterior zone density.
+- R_accretion_shock and M_enclosed_shock require the localized velocity
+  jump. NaN means unresolved. r_ph is the separate Rosseland photosphere.
+  L_ph, L_conv_ph and L_cond_ph are evaluated there.
+- logn_c is log10 of central density divided by hydrogen mass. The
+  primordial_nH milestones additionally multiply by initial hydrogen mass
+  fraction. Neither estimates the evolving free proton fraction.
+
+These boundaries are face estimates. Plot j_surface and j_hydrostatic
+with the radius history to identify jumps of a single grid cell.
+
+## Verification
+
+| Command after bin/titan | Scope |
+|---|---|
+| test smoke | Composition, boundaries, checkpoint identity, tampering, stellar criteria, active set, overlapping worker slots |
+| test workflow | Uninterrupted versus split run with a fresh workspace and stale output |
+| test unit | Rates suite |
+| test solver | Solver, AD, EOS, kinetics, network and mesh regression tests |
+| test integration | Explorer frame and recording checks |
+| test production | D1–D4 Jacobian, restart, convection and order gates |
+| test full | Entire Julia test suite |
+| benchmark | Existing end-to-end ABN02 benchmark |
+
+```sh
+bin/titan replay bounce --out runs/bounce --steps 1
+bin/titan replay massive --out runs/massive --steps 0
+bin/titan study --out runs/early --until 2000000 --steps 3
+```
+
+The study runs seven cases sequentially with 100/200/400 zones,
+0.02/0.01/0.005 tolerances, and Eulerian, Lagrangian and adaptive motion.
+Each axis varies separately. Only cases reaching the specified time enter
+study.csv. Failures leave error.txt and a nonzero exit. Each case is a
+checkpoint and diagnostics directory with shared study-level provenance.
+The example is an initial-condition check. For scientific conclusions,
+repeat to meaningful epochs and compare trajectories at common physical
+times, energy closure, phase timing and resolution dependence. Include
+independent physical benchmarks in any validation claim.

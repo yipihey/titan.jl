@@ -6,13 +6,19 @@ A clean, pure-Julia 1D implicit spherical/planar multigroup radiation-hydrodynam
 
 ---
 
+## Running and developing v2
+
+Start with the [run guide](docs/RUNS.md) and [development map](AGENTS.md).
+Use `bin/titan test smoke` for quick checks and `bin/titan run eulerian --out runs/cloud --steps 1`
+for a managed run. Keep the Mach-based core, accretion surface and photosphere distinct.
+
 ## Core Architecture
 
 Titan.jl v2 is built from first principles around strict mathematical invariants:
 
-- **Pure Julia, Zero Global State, Zero `ENV` Physics Switches**
+- **Julia solver with explicit physical state and typed settings**
   - Every physical and numerical option lives in typed, validated structs (`TitanConfig`) serialized cleanly to/from TOML (`configs/popiii_default.toml`).
-  - Zero module-level mutable globals (`JSTATE`, `ZONE[]`, `Threads.threadid()` scratch pools); all solver workspaces (`NKWorkspace`, `H2ALIWorkspace`) are passed explicitly.
+  - The solver passes primary state and Newton workspaces explicitly. Transient caches use worker slots and task-local scratch.
 - **Unified Helmholtz Thermodynamics (`FreeEnergyEOS.jl` + `LteCache.jl`)**
   - Single Helmholtz free-energy model (Saumon–Chabrier–Van Horn / Potekhin unbounding, Chabrier–Potekhin Coulomb OCP, relativistic Fermi–Dirac electrons + $e^\pm$ pairs, arbitrary primordial $(X, Y, Z)$ and 19-isotope `NucNet` cores) driving **both** LTE and non-LTE kinetics.
   - Non-nested parametric stack-allocated dual numbers (`SDual{N,T}`) evaluate exact chemical-potential derivatives (`delta_mu_ex_7`) inside `ForwardDiff` residuals with strictly 1-level AD nesting.
@@ -78,7 +84,7 @@ archive/                  Preserved v1 reference scripts, notebooks, reports, an
 julia -t 2 --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-Every phase enforces all four Hard CI Gates with zero exemptions:
+Verification targets include the following checks. See each suite for the applicable states and tolerances.
 1. **Exact AD Jacobian (`nkcheck < 1e-6`)** across every equation and zone (including 24-unknown/zone coupled states).
 2. **Closed Discrete Energy Ledger (`ETOTMON`)** across gas, kinetic, radiation, turbulent, nuclear, neutrino, and self + DM gravitational work.
 3. **Bit-Identical HDF5 Restart** with zero workspace serialization.
