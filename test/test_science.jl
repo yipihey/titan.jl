@@ -12,6 +12,9 @@ include("fixed_faces.jl")
     test_inflow(Titan.EnergyLedger)
     @testset "Time refinement" begin
         prob = Experiment.reference("massive",-1.0)
+        archived = Experiment.reference("cloud",-1.0)
+        @test prob.bc.rho_outer == archived.st.rho[end]
+        @test prob.bc.T_outer == archived.st.T[end]
         a = prob.st
         rest = copy(a)
         rest.u .= 0

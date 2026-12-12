@@ -18,7 +18,13 @@ function reference(label,rtol)
     # protects exact stored values. This independent check detects grid mixups.
     all(abs.(st.r .- cloud.r) .<= 1e-8 .* max.(cloud.r, cloud.r[2])) ||
         error("Inconsistent reference grid")
-    (cloud.u[end],cloud.rho[end],cloud.T[end]) == (p.bc.u_outer,p.bc.rho_outer,p.bc.T_outer) ||
-        error("Inflow changed")
-    (;st,cfg=with_tolerance(cfg,rtol),bc=p.bc)
+    # These fixtures prescribed the last initial cell as their inflow.
+    # Compare that state with the original recipe and keep the archived
+    # values, even when new production runs sample the outer face.
+    (cloud.u[end],cloud.rho[end],cloud.T[end]) == (p.st.u[end],p.st.rho[end],p.st.T[end]) ||
+        error("Historical inflow changed")
+    names = fieldnames(BoundarySpec)
+    data = NamedTuple{names}(map(k->getfield(p.bc,k),names))
+    bc = BoundarySpec(;data...,u_outer=cloud.u[end],rho_outer=cloud.rho[end],T_outer=cloud.T[end])
+    (;st,cfg=with_tolerance(cfg,rtol),bc)
 end
