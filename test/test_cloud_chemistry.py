@@ -5,10 +5,19 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from lw_budget import band, contribution
 from cloud_chemistry import CHANNELS, M_H, forward, measure, rate
 
 
 class CloudChemistryTest(unittest.TestCase):
+    def test_band(self):
+        group, coeff = band([0.7551,11.2,13.58993546844375,24.5873888,54.417765])
+        self.assertEqual(group,3)
+        self.assertEqual(round(coeff,2),5697.04)  # cgs, rounded to two decimals
+        self.assertEqual(band([10.,12.4,20.])[0],2)
+        for edges in ([],[3.,7.],[14.,19.],[11.,10.,16.],[11.,math.inf]):
+            self.assertRaises(ValueError,band,edges)
+
     def test_colliders(self):
         # At 10,000 K the two hydrogen contributions are equal for
         # eight H2 molecules per neutral atom.
@@ -42,6 +51,8 @@ class CloudChemistryTest(unittest.TestCase):
             frame["frac_h2_rate_"+key] = [m]
             frame["exp2_h2_rate_"+key] = [float(e)]
         step = dict(step=3,t_s=7.,dt_s=1.)
+        self.assertEqual(contribution(frame,0),4/7)
+        self.assertIsNone(contribution({k:[0.] for k in frame},0))
         row = measure(frame,step,state,0)
         self.assertEqual(row["dt_over_chem"],0.5)
         self.assertEqual(row["net"],-1.)
