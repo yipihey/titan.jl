@@ -134,6 +134,10 @@ function audit(args)
         interval(dir,out)
         current = profiles(dir)
         if previous !== nothing && previous.cfg == current.cfg
+            # z19 and red share the same physical controls. In a fixed
+            # domain both reconstruct M(r_outer) directly from their own table.
+            previous.initial.s.m[end] == current.initial.s.m[end] ||
+                error("Different initial enclosed masses. Audit these clouds separately.")
             for phase in (:initial,:final)
                 diff = distances(getproperty(previous,phase),getproperty(current,phase))
                 Experiment.append_row(joinpath(out,"profiles.csv"),diff)

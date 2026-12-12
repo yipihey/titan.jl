@@ -1,7 +1,8 @@
 # Early Eulerian shell refinement
 
 These experiments repeat the [coupled cloud check](../README.md) at
-25, 50 and 100 shells. The 12-shell case is the standard run from that
+25, 50, 100 and 200 shells. They use the red gas output from nine
+Myr after [the required starting time](../../../z19.md). The 12-shell case is the standard run from that
 check. The inner face of the logarithmic mesh outside the origin remains
 at 0.03 solar radii. Each calculation samples the original digitized
 cloud independently. No checkpoint was regridded.
@@ -19,7 +20,10 @@ T=../popiii_lit
 for n in 25 50 100; do
   bin/titan run eulerian --nz "$n" --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 12 --until 16250000 --out "$D/grid-lines-$n"
 done
-julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/h2_interval.jl "$D/interval" "$D/strict" "$D/full" "$D/grid-lines-25" "$D/grid-lines-50" "$D/grid-lines-100"
+# Use revision 2aa2b42 with Julia -O2 for the 200-shell run.
+bin/titan run eulerian --nz 200 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 12 --until 16250000 --out "$D/grid-lines-200"
+# Run the audits from the checkout containing this report.
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/h2_interval.jl "$D/interval" "$D/strict" "$D/full" "$D/grid-lines-25" "$D/grid-lines-50" "$D/grid-lines-100" "$D/grid-lines-200"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/h2_timing.jl "$T" "$D/cost" "$D/full" "$D/grid-lines-25" "$D/grid-lines-50" "$D/grid-lines-100"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. test/test_h2_stages.jl "$T"
 ```
@@ -80,7 +84,7 @@ each optimization level. A mismatch within a pair fails the comparison.
 
 ## Results on 12 December 2026
 
-All four cases reached 1.625e7 s in four accepted TR-BDF2 steps.
+All five resolutions reached 1.625e7 s in four accepted TR-BDF2 steps.
 No step was rejected. The [intervals](intervals.csv) include the
 separate tight-tolerance 12-shell control. The [increments](increments.csv)
 give the signed energy audit per step. The [profile comparison](profiles.csv)
@@ -94,6 +98,7 @@ on the finer grid.
 | 12 and 25 | 43.42% | 71.68% | 98.30% | 40.35% |
 | 25 and 50 | 9.19% | 46.80% | 60.44% | 21.74% |
 | 50 and 100 | 5.65% | 28.80% | 36.48% | 7.45% |
+| 100 and 200 | 2.68% | 13.93% | 18.67% | 1.91% |
 
 The 50 and 100 shell cases differ by just 0.79% in escaping line
 energy across the full interval. Their largest cumulative line
@@ -129,3 +134,24 @@ The final H₂ suite passed 221 checks including propagation through a
 continuum-only bin at seven local Doppler widths. Smoke passed 111.
 The optional backward Euler and retry checks passed 18 before the
 shortcut, including rollback after a deliberately failed solve.
+
+## Extension to 200 shells
+
+At 200 shells the integrated escaping energy is 3.38911e40 erg.
+Relative to this result the 100-shell estimate is low by 0.512%.
+The maximum cumulative difference in line power occurs at 4.829e19 cm.
+The profile difference in gas cooling is already 18.674% at step zero
+and remains 18.674% after four steps. This points to initial spatial
+sampling and the transfer discretization as important factors. This
+comparison also spans different compiler settings and the continuum
+shortcut validated above. It cannot isolate the order of spatial accuracy.
+
+The [200-shell trial](SHA256SUMS-200) used one thread and the optimized
+transfer code, before reuse of identical fields. After compilation,
+steps took 64.0–65.7 s excluding frame creation. The last step allocated
+295 MB in total and peak process RSS including compilation was 6.56 GB.
+The independent reduced imbalance was −5.71e−4 of escaping line energy.
+The audit now refuses to compare meshes with different enclosed masses
+at the initial outer face even if the code settings match. The first
+and second ABN02 epochs have that same configuration but differ in
+mass, thermal and velocity profiles.
