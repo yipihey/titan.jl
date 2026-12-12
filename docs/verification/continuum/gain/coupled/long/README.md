@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 93. The exact comparison with
+The histories and hashes extend to 201. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -167,3 +167,5 @@ endpoints. Budgets do not guarantee arrival at the requested time.
 The [endpoint radiation check](../../../freefall/contraction/trace/flux/mask/scale/closure/README.md) tests the algebraic flux equation over the first 130 steps.
 
 The [shared-face comparison](nested/README.md) identifies an initial pressure gradient that depends on how the digitized enclosed mass is sampled.
+
+The [later contraction](slow/README.md) reaches steps comparable with the central free-fall time and needs a separate accuracy check.
