@@ -152,6 +152,22 @@ function initialize(dir,prob)
     toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
 end
 
+# Two rounded half steps can leave exactly one clock tick before an
+# output time. Taking that last tick resets the controller to a step of
+# order eps(t). Split the remaining interval instead, only when both
+# pieces fit above dt_min. Never increase a proposal or any hard cap.
+function target_cap(t,target,proposal,dt_min,limit=Inf)
+    cap = min(target-t,limit)
+    endpoint = t + min(proposal,cap)
+    if isfinite(target) && t < endpoint < target && nextfloat(endpoint) == target
+        mid = t + (target-t)/2
+        if dt_min <= mid-t <= min(proposal,cap) && target-mid >= dt_min
+            return mid-t
+        end
+    end
+    cap
+end
+
 function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_observer=nothing, lines=nothing)
     st,cfg,bc = prob
     Trbdf2.check_h2_mode(st,cfg,lines)
@@ -216,7 +232,8 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         if lines !== nothing
             transfers,reuses = lines.transfers,lines.reuses
         end
-        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=min(dt_cap,target-st.time),st_g_out=stage)
+        cap = target_cap(st.time,target,st.dt_next,cfg.solver.dt_min,dt_cap)
+        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
         res = timing.value
         elapsed = timing.time
         status["step_allocated_bytes"] = timing.bytes
