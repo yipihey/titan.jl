@@ -153,6 +153,10 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         "h2_cooling"=>(lines !== nothing ? "coupled" : cfg.microphysics.kinetics == :primordial_coupled ? "analytic" : "off"),
         "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>(lines !== nothing))
     function report(reason)
+        if lines !== nothing
+            status["h2_transfers_this_process"] = lines.transfers
+            status["h2_reuses_this_process"] = lines.reuses
+        end
         merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"dt_next_s"=>st.dt_next,
             "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))
         toml(joinpath(dir,"status.toml"),status)
@@ -187,6 +191,9 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         end
         copyto!(prev,st)
         gm = nk.gmres_total
+        if lines !== nothing
+            transfers,reuses = lines.transfers,lines.reuses
+        end
         timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=min(dt_cap,target-st.time),st_g_out=stage)
         res = timing.value
         elapsed = timing.time
@@ -209,6 +216,9 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
                 st.dt_next==cfg.solver.dt_max ? :maximum : nk.next_limiter),
             newton=res.niters, gmres=nk.gmres_total-gm, error_estimate=res.err_est,
             rejected_newton=rn,rejected_error=re,wall_s=elapsed)
+        if lines !== nothing
+            row = (;row...,h2_transfers=lines.transfers-transfers,h2_reuses=lines.reuses-reuses)
+        end
         append_row(joinpath(dir,"solver.csv"),row)
         for k in keys(row)
             status[string(k)] = row[k]

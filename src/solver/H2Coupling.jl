@@ -1,5 +1,5 @@
 using ..H2Levels: H2Tables
-using ..H2Lines: H2ALIWorkspace, H2Stage, material_field!
+using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
 using ..MultigroupOpacity: get_opacity_table
 using ..Residuals: _line_colliders, compute_scales, residual!
 
@@ -12,15 +12,31 @@ struct H2Balance
     solves::Int
 end
 
-"""Scratch for one calculation. A fresh instance is equivalent at a restart."""
-mutable struct H2Coupling
-    tables::H2Tables
-    ws::H2ALIWorkspace
-    midpoint::Union{Nothing,H2Balance}
-    endpoint::Union{Nothing,H2Balance}
+# Every argument of the formal sweep and material response other than
+# the fixed tables and fixed solver controls. Own the arrays across calls.
+const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
+    ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
+    χ::Vector{Float64},T_cmb::Float64}
+
+struct _LastTransfer
+    inputs::_RadiationInputs
+    field::H2MaterialField
 end
 
-H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),nothing,nothing)
+"""One calculation's private scratch. Treat tables and returned arrays as read-only.
+A fresh instance at restart recomputes the first radiation field from scratch."""
+mutable struct H2Coupling
+    const tables::H2Tables
+    const ws::H2ALIWorkspace
+    midpoint::Union{Nothing,H2Balance}
+    endpoint::Union{Nothing,H2Balance}
+    last::Union{Nothing,_LastTransfer}
+    transfers::Int
+    reuses::Int
+end
+
+H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
+    nothing,nothing,nothing,0,0)
 
 function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
     m = cfg.microphysics
@@ -61,18 +77,36 @@ function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
     sink
 end
 
-function _transfer!(lines,sink,cfg,bc)
-    r,u,ρ,T,x,Y = (sink[k] for k in (:h2_r,:h2_u,:h2_rho,:h2_T,:h2_x,:h2_Y))
+function _transfer_inputs(sink,cfg,bc)
+    bc.inner_kind === :wall || throw(ArgumentError("H₂ transfer needs a closed centre"))
+    r,u,ρ,T = (copy(sink[k]) for k in (:h2_r,:h2_u,:h2_rho,:h2_T))
+    x,Y = sink[:h2_x],sink[:h2_Y]
     # Close the central ray exactly at the regular origin. The hydro
     # constraint can leave a roundoff-sized displacement in the trial state.
-    bc.inner_kind === :wall || throw(ArgumentError("H₂ transfer needs a closed centre"))
     r[1] = u[1] = 0.0
     gas = [_line_colliders(cfg,ρ[k],view(x,:,k),view(Y,:,k)) for k in eachindex(ρ)]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     pt = get_opacity_table(cfg.radiation.ngroups,cfg.radiation.edges_ev).pt
     χ = ρ .* sink[:kap_P][pt.g_ir,:]
-    # Same cold start and population tolerance as the v1 response comparison.
-    material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb=cfg.radiation.t_cmb,tol=1e-12)
+    (;r,u,ρ,T,n,χ,T_cmb=cfg.radiation.t_cmb)
+end
+
+function _transfer!(lines::H2Coupling,sink,cfg,bc)
+    input = _transfer_inputs(sink,cfg,bc)
+    last = lines.last
+    if last !== nothing && isequal(input,last.inputs)
+        # At a saved endpoint the explorer and the next Eulerian predictor
+        # often request exactly this field, including its diagnostic arrays.
+        lines.reuses += 1
+        return last.field
+    end
+    # A failed sweep may have overwritten any workspace array.
+    lines.last = nothing
+    lines.transfers += 1
+    (;r,u,ρ,T,n,χ,T_cmb) = input
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,χ;u,T_cmb,tol=1e-12)
+    lines.last = _LastTransfer(input,field)
+    field
 end
 
 function initialize_h2!(st,cfg,bc,lines::H2Coupling)
