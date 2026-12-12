@@ -1,8 +1,7 @@
 # Compare first-step boundary transport in fresh z19 runs. Read only the
 # initial pair of checkpoints, which can be audited during a longer run.
 # julia --project=. scripts/initial_bath.jl NEW_DIR ZERO_FLUX MOVING_BATH
-include("h2_interval.jl")
-using Titan.Constants: A_RAD
+include("compare_clouds.jl")
 using Titan.MultigroupRad: planck_dB_group_fracs!
 
 function startup(dir)
@@ -27,10 +26,7 @@ function audit_startup(out,zero_dir,moving_dir)
     x.cfg == y.cfg && x.b.time == y.b.time &&
         read(joinpath(zero_dir,"boundary.toml")) == read(joinpath(moving_dir,"boundary.toml")) ||
         error("Different controls, step size or boundary")
-    for name in fieldnames(typeof(x.a))
-        name === :F && continue
-        isequal(getfield(x.a,name),getfield(y.a,name)) || error("Initial $name differs")
-    end
+    initial_difference(x.a,y.a,:F)
     s = y.a
     T = y.bc.T_rad_outer
     w = planck_dB_group_fracs!(zeros(s.ngroups),T,s.ngroups,y.cfg.radiation.edges_ev)
