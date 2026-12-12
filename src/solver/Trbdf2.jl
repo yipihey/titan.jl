@@ -8,7 +8,7 @@ splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
-using ..Constants: A_RAD, titan_pfor
+using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
@@ -262,9 +262,26 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
+                        allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
-                                             allow_cross_stage_reuse = (res1.niters <= 10 && res1.ncauchy == 0))
+                                             allow_cross_stage_reuse = allow_csr)
+                        st2_it     = res2.niters
+                        st2_cauchy = res2.ncauchy
+                        if !res2.converged && allow_csr
+                            copyto!(st, st_g)
+                            _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
+                            res2_fb = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                                                    u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
+                                                    allow_cross_stage_reuse = false)
+                            st2_it     = res2_fb.niters
+                            st2_cauchy = res2_fb.ncauchy
+                            res2 = (converged = res2_fb.converged,
+                                    niters    = res2.niters + res2_fb.niters,
+                                    dmax      = res2_fb.dmax,
+                                    trueres   = res2_fb.trueres,
+                                    ncauchy   = res2.ncauchy + res2_fb.ncauchy)
+                        end
 
                         if res2.converged
                             err = estimate_error(st_n, st_g, st, cfg; dt = dt)
@@ -274,16 +291,20 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.step += 1
                                 st.time += dt
                                 st.dt    = dt
-                                max_st_it  = max(res1.niters, res2.niters)
-                                has_cauchy = (res1.ncauchy + res2.ncauchy) > 0
+                                max_st_it  = max(res1.niters, st2_it)
+                                has_cauchy = (res1.ncauchy + st2_cauchy) > 0
+                                under_res  = (0.0 < err < 0.15)
+                                low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
                                 fac_max = if nrej_newton > 0
                                     1.0
-                                elseif has_cauchy || max_st_it >= 16
-                                    clamp(16.0 / max(max_st_it, 16), 0.75, 1.0)
+                                elseif has_cauchy
+                                    (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
+                                elseif max_st_it >= 16
+                                    under_res ? 1.35 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
                                 elseif max_st_it >= 11
-                                    1.05
+                                    under_res ? 1.35 : 1.05
                                 elseif max_st_it >= 7
-                                    1.2
+                                    under_res ? 1.5 : 1.2
                                 else
                                     1.5
                                 end

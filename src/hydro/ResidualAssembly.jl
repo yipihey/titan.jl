@@ -229,8 +229,13 @@ end
             if _no_partials(dθ[k]) && _no_partials(Tθ[k]) && _const_in(xθk) && (!lrad || _const_in(Eθk)) &&
                _no_partials(N_H2_col[k]) && _no_partials(rws.N_out_H_θ[k]) && _no_partials(rws.N_out_He1_θ[k]) &&
                _no_partials(rws.N_out_He2_θ[k]) && _no_partials(dr_θk) && _const_in(Yθk)
+                inc_D_lr = cfg.microphysics.include_deuterium && ns >= 6
+                fm_lr = _lresp_flip_mask(xθk, ns, inc_D_lr)
                 v_k = _get_key_buf()
                 _key_push!(v_k, dθ[k]); _key_push!(v_k, Tθ[k]); _key_push!(v_k, xθk)
+                (fm_lr & 1) != 0 && (v_k[3] = max(1.0 - pval(xθk[1]) - pval(xθk[2]), 0.0))
+                (fm_lr & 2) != 0 && (v_k[6] = max(1.0 - pval(xθk[3]) - pval(xθk[4]), 0.0))
+                (fm_lr & 4) != 0 && (v_k[7] = max(1.0 - pval(xθk[5]) - pval(xθk[6]), 0.0))
                 ng_eff_lr = max(ng, 1)
                 if lrad
                     _key_push!(v_k, Eθk)
@@ -239,11 +244,12 @@ end
                 end
                 _key_push!(v_k, N_H2_col[k]); _key_push!(v_k, rws.N_out_H_θ[k])
                 _key_push!(v_k, rws.N_out_He1_θ[k]); _key_push!(v_k, rws.N_out_He2_θ[k]); _key_push!(v_k, dr_θk)
-                ex_k = if isempty(Yθk)
+                ex_k = if isempty(Yθk) && fm_lr == 0
                     _EMPTY_F64_VEC
                 else
-                    eb = _get_ex_buf()
-                    _key_push!(eb, Yθk)
+                    eb = _get_exkey_buf()
+                    !isempty(Yθk) && _key_push!(eb, Yθk)
+                    fm_lr != 0 && push!(eb, -Float64(fm_lr))
                     eb
                 end
                 ent_θ = lresp_lookup(lcache.entries[k], v_k, ex_k, cfg)

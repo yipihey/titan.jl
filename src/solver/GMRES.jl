@@ -45,6 +45,11 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     @inline dotω(a, b) = (s = 0.0; @inbounds for i in 1:n; s += (ωe[i] * a[i]) * (ωe[i] * b[i]); end; s)
     fmask = nk.floor_mask
     has_fmask = any(fmask)
+    if has_fmask
+        @inbounds for i in 1:n
+            fmask[i] && (ωe[i] = 0.0)
+        end
+    end
     @inbounds for i in 1:n
         V[i, 1] = (has_fmask && fmask[i]) ? 0.0 : -nk.R0[i]
     end

@@ -49,16 +49,27 @@ function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWork
             end
         end
         dm_dt = max(old.dm[k], 1.0e-30) / dt
+        lifted_x = false
         for s in 1:L.ns
             if st.x_chem[s, k] <= 1.0e-100
+                ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) && continue
+                ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12) && continue
                 r_x = nk.R0[off + L.ix0 + s]
                 if r_x < 0.0
                     dx = (-r_x) / dm_dt
                     if dx > 1.0e-16
                         st.x_chem[s, k] = clamp(dx, 1.0e-15, 1.0e-12)
                         lifted = true
+                        lifted_x = true
                     end
                 end
+            end
+        end
+        if lifted_x && L.ns >= 4
+            st.x_chem[I_HP, k],  st.x_chem[I_H2, k]   = _clamp_simplex_pair(st.x_chem[I_HP, k],  st.x_chem[I_H2, k],   underflow_guard)
+            st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k], underflow_guard)
+            if L.ns >= 6
+                st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(st.x_chem[I_DP, k], st.x_chem[I_HD, k], underflow_guard)
             end
         end
         if has_ny
@@ -100,13 +111,15 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                                      old::Union{Nothing,OldStageData} = nothing,
                                      w_row::Union{Nothing,Vector{Float64}} = nothing,
                                      row_mer::Union{Nothing,Vector{Float64}} = nothing,
-                                     tol::Float64 = 0.0)
+                                     tol::Float64 = 0.0,
+                                     trueres::Float64 = 0.0)
     underflow_guard > 0.0 || return false
     q_thr = 1.01 * underflow_guard
+    c_thr = 1.01 * SIMPLEX_COMP_MIN
     fmask = nk.floor_mask
     has_ny = L.ny > 0 && st.nnuc == L.ny
     has_ext = (old !== nothing) && (w_row !== nothing) && (row_mer !== nothing) && (tol > 0.0)
-    res_cap = 0.05 * tol
+    res_cap = 0.05 * max(tol, trueres)
     added = false
     @inbounds for k in 1:st.nz
         off = (k - 1) * L.neqn
@@ -124,9 +137,15 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             idx = off + L.ix0 + s
             fmask[idx] && continue
             d = nk.δ[idx]
-            if _at_floor(st.x_chem[s, k], q_thr, d, nk.R0[idx],
-                        has_ext ? old.x_chem[s, k] : nothing, has_ext ? w_row[idx] : 0.0,
-                        has_ext ? row_mer[idx] : 0.0, res_cap, false, false)
+            xs = st.x_chem[s, k]
+            s_pair = isodd(s) ? (s + 1) : (s - 1)
+            at_ceil = (s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+            if (xs <= q_thr && d < 0.0) ||
+               (at_ceil && d > 0.0) ||
+               (has_ext &&
+                ((nk.R0[idx] > 0.0 && d < -2.0 && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0))) ||
+                 ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && abs(d) > 50.0)) &&
+                w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
                 fmask[idx] = true; added = true
             end
         end
@@ -176,7 +195,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                                          old::Union{Nothing,OldStageData} = nothing,
                                          w_row::Union{Nothing,Vector{Float64}} = nothing,
                                          row_mer::Union{Nothing,Vector{Float64}} = nothing,
-                                         tol::Float64 = 0.0)
+                                         tol::Float64 = 0.0,
+                                         trueres::Float64 = 0.0)
     fmask = nk.floor_mask
     fill!(fmask, false)
     n_proj = 0
@@ -185,6 +205,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         return false
     end
     q_thr = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
+    c_thr = underflow_guard > 0.0 ? 1.01 * SIMPLEX_COMP_MIN : -1.0
     has_cand = false
     has_ny = L.ny > 0 && st.nnuc == L.ny
     @inbounds for k in 1:st.nz
@@ -196,7 +217,10 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         end
         has_cand && break
         for s in 1:L.ns
-            if st.x_chem[s, k] <= q_thr || (has_ext && (w_row[off + L.ix0 + s] < 1.0 || old.x_chem[s, k] <= 0.0))
+            xs = st.x_chem[s, k]
+            s_pair = isodd(s) ? (s + 1) : (s - 1)
+            at_ceil = (c_thr > 0.0 && s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+            if xs <= q_thr || at_ceil || (has_ext && (w_row[off + L.ix0 + s] < 1.0 || old.x_chem[s, k] <= 0.0))
                 has_cand = true; break
             end
         end
@@ -213,7 +237,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
     has_cand || return false
 
     n = nk.n
-    res_cap = 0.05 * tol
+    res_cap = 0.05 * max(tol, trueres)
     for pass in 1:3
         @inbounds @simd for i in 1:n
             nk.w[i] = fmask[i] ? 0.0 : -nk.R0[i]
@@ -237,10 +261,18 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 eq = L.ix0 + s; idx = off + eq
                 fmask[idx] && continue
                 gd = nk.gdir[idx]
-                d_neg = (!isfinite(gd) && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
-                if _at_floor(st.x_chem[s, k], q_thr, gd, nk.R0[idx],
-                        has_ext ? old.x_chem[s, k] : nothing, has_ext ? w_row[idx] : 0.0,
-                        has_ext ? row_mer[idx] : 0.0, res_cap, true, d_neg)
+                d_bad = !isfinite(gd)
+                d_neg = (d_bad && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
+                d_pos = (d_bad && nk.R0[idx] < 0.0 && nk.E[3][eq, eq, k] >= 0.0)
+                xs = st.x_chem[s, k]
+                s_pair = isodd(s) ? (s + 1) : (s - 1)
+                at_ceil = (c_thr > 0.0 && s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+                if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
+                   (at_ceil && (d_pos || gd >= 0.0)) ||
+                   (has_ext &&
+                    ((nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0)))) ||
+                     ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && (d_bad || abs(gd) > 50.0))) &&
+                    w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end

@@ -64,36 +64,52 @@ end
 
 function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Float64},
                             L::EqLayout, trace_x_weight::Float64, α::Float64 = 1.0,
-                            sc::Union{Nothing,NewtonScales} = nothing)
+                            sc::Union{Nothing,NewtonScales} = nothing;
+                            θdt::Float64 = 0.0)
     dmax = 0.0
     dmax_exp = 0.0
+    dmax_qs = 0.0
     @inbounds for j in 1:(st.nz + 1)
         off = (j - 1) * L.neqn
-        dmax = max(dmax, α * abs(δ[off + L.ir]), α * abs(δ[off + L.im]), α * abs(δ[off + L.iu]))
+        dj = max(α * abs(δ[off + L.ir]), α * abs(δ[off + L.im]), α * abs(δ[off + L.iu]))
         if j <= st.nz
             drho = α * abs(δ[off + L.id])
             dT   = α * abs(δ[off + L.it])
-            dmax     = max(dmax, drho, dT)
+            dj       = max(dj, drho, dT)
             dmax_exp = max(dmax_exp, drho, dT)
             for g in 1:L.ng
                 idx = off + L.iE0 + 2 * g - 1
                 # Measure actual physical relative change |E_new - E| / max(E, 1e-10 ΣE) = w_E |posmap(α δ_E) - 1|
                 # (asymptotically |α δ_E| on active groups; prevents algebraic w_E * δ_E cancellation lock on draining stiff groups)
                 dE_w = w_row[idx] * abs(posmap(α * δ[idx]) - 1.0)
-                dmax     = max(dmax, dE_w)
+                dj       = max(dj, dE_w)
                 dmax_exp = max(dmax_exp, log1p(dE_w))
             end
             if L.ns > 0
-                xH_rem  = max(1.0 - st.x_chem[1, j] - st.x_chem[2, j], 0.0)
-                xHe_rem = max(1.0 - st.x_chem[3, j] - st.x_chem[4, j], 0.0)
-                xD_rem  = L.ns >= 6 ? max(1.0 - st.x_chem[5, j] - st.x_chem[6, j], 0.0) : 1.0
+                has_ny = L.ny == NNUC_NS && st.nnuc == NNUC_NS && trace_x_weight > 0.0
+                w_H  = 1.0
+                w_He = 1.0
+                w_D  = 1.0
+                w_HD = 1.0
+                if has_ny
+                    yH  = max(st.Y_nuc[I_P, j] + st.Y_nuc[I_D, j], 0.0)
+                    yHe = max(st.Y_nuc[I_HE3, j] + st.Y_nuc[I_HE4, j], 0.0)
+                    yD  = max(st.Y_nuc[I_D, j], 0.0)
+                    yHD = min(yH, yD)
+                    w_H  = yH  / max(yH,  trace_x_weight)
+                    w_He = yHe / max(yHe, trace_x_weight)
+                    w_D  = yD  / max(yD,  trace_x_weight)
+                    w_HD = yHD / max(yHD, trace_x_weight)
+                end
+                inc_D = L.ns >= 6
+                δx_t = ntuple(s -> (s <= L.ns ? α * δ[off + L.ix0 + s] : 0.0), Val(6))
+                sp_new = unpack_species_softmax(view(st.x_chem, :, j), δx_t, inc_D)
+                x_new_t = (sp_new.xHp, sp_new.xH2, sp_new.xHep, sp_new.xHepp, sp_new.xDp, sp_new.xHD)
                 for s in 1:L.ns
-                    dxs = α * δ[off + L.ix0 + s]
-                    xs  = st.x_chem[s, j]
-                    xr  = s <= 2 ? xH_rem : (s <= 4 ? xHe_rem : xD_rem)
-                    w_x = (xs / max(xs, trace_x_weight)) * (xr / max(xr, trace_x_weight))
-                    dx_w = w_x * abs(posmap(dxs) - 1.0)
-                    dmax     = max(dmax, dx_w)
+                    x0_s = st.x_chem[s, j]
+                    w_el = s <= 2 ? w_H : (s <= 4 ? w_He : (s == 5 ? w_D : w_HD))
+                    dx_w = w_el * abs(x_new_t[s] - x0_s) / max(x0_s, trace_x_weight, 1.0e-300)
+                    dj       = max(dj, dx_w)
                     dmax_exp = max(dmax_exp, log1p(dx_w))
                 end
             end
@@ -103,23 +119,34 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     Yi  = st.Y_nuc[i, j]
                     w_y = Yi / max(Yi, trace_x_weight)
                     dY_w = w_y * abs(posmap(dYi) - 1.0)
-                    dmax     = max(dmax, dY_w)
+                    dj       = max(dj, dY_w)
                     dmax_exp = max(dmax_exp, log1p(dY_w))
                 end
             end
         end
         for g in 1:L.ng
             idx = off + L.iF0 + 2 * g
-            dmax = max(dmax, w_row[idx] * α * abs(δ[idx]))
+            dj = max(dj, w_row[idx] * α * abs(δ[idx]))
         end
+        dmax    = max(dmax, dj)
+        dmax_qs = max(dmax_qs, dj)
         if L.iw > 0
             dw_raw = α * δ[off + L.iw]
             dw_eff = (sc === nothing || st.w[j] < 0.0) ? abs(dw_raw) :
                 abs(max(st.w[j] + sc.s_w[j] * dw_raw, 0.0) - st.w[j]) / max(sc.s_w[j], 1.0e-30)
             dmax = max(dmax, dw_eff)
+            if sc !== nothing && st.w[j] >= 0.0 && θdt > 0.0 && sc.s_u[j] * θdt > 100.0 * sc.s_r[j]
+                dw_phys = abs(max(st.w[j] + sc.s_w[j] * dw_raw, 0.0) - st.w[j])
+                cs_sc   = max(sc.s_u[j], 1.0e-30)
+                w_mach  = max(abs(st.w[j]), sc.s_w[j])
+                dw_qs   = min(dw_eff, max(1.0e-3 * dw_phys / cs_sc, 2.0 * w_mach * dw_phys / (cs_sc * cs_sc)))
+                dmax_qs = max(dmax_qs, dw_qs)
+            else
+                dmax_qs = max(dmax_qs, dw_eff)
+            end
         end
     end
-    return (dmax, dmax_exp)
+    return (dmax, dmax_exp, dmax_qs)
 end
 
 """
@@ -157,9 +184,30 @@ function _row_weights(st::SimState, L::EqLayout, trace_x_weight::Float64)
             end
         end
         if j <= st.nz
+            has_ny = L.ny == NNUC_NS && st.nnuc == NNUC_NS && trace_x_weight > 0.0
+            w_H  = 1.0
+            w_He = 1.0
+            w_D  = 1.0
+            w_HD = 1.0
+            if has_ny
+                yH  = max(st.Y_nuc[I_P, j] + st.Y_nuc[I_D, j], 0.0)
+                yHe = max(st.Y_nuc[I_HE3, j] + st.Y_nuc[I_HE4, j], 0.0)
+                yD  = max(st.Y_nuc[I_D, j], 0.0)
+                yHD = min(yH, yD)
+                w_H  = yH  / max(yH,  trace_x_weight)
+                w_He = yHe / max(yHe, trace_x_weight)
+                w_D  = yD  / max(yD,  trace_x_weight)
+                w_HD = yHD / max(yHD, trace_x_weight)
+            end
             for s in 1:L.ns
                 xs = st.x_chem[s, j]
-                w[off + L.ix0 + s] = xs / max(xs, trace_x_weight)
+                s_pair = isodd(s) ? (s + 1) : (s - 1)
+                xc = (s_pair <= L.ns && xs >= st.x_chem[s_pair, j]) ?
+                     max(1.0 - xs - st.x_chem[s_pair, j], 0.0) : max(1.0 - xs, 0.0)
+                w_el = s <= 2 ? w_H : (s <= 4 ? w_He : (s == 5 ? w_D : w_HD))
+                rc_w = trace_x_weight > 0.0 ? (xc / max(xc, trace_x_weight)) : 1.0
+                w_c  = rc_w * rc_w
+                w[off + L.ix0 + s] = w_el * (xs / max(xs, trace_x_weight)) * w_c
             end
             for i in 1:L.ny
                 Yi = st.Y_nuc[i, j]

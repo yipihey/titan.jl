@@ -695,6 +695,31 @@ end
     return one(δ) / (one(δ) + u + 0.5 * r * r)
 end
 
+const SIMPLEX_COMP_MIN = 5.0e-16
+
+"""Keep coupled 3-vertex simplex `(1 - a - b, a, b)` strictly inside IEEE-754 `Float64` mantissa resolution
+(`1 - a - b >= SIMPLEX_COMP_MIN ≈ 90 ULPs` when `ug > 0`) without perturbing a minor trace species (`<= 0.25`)."""
+@inline function _clamp_simplex_pair(xa::Float64, xb::Float64, ug::Float64)
+    a = max(xa, ug)
+    b = max(xb, ug)
+    if ug > 0.0
+        smax = 1.0 - SIMPLEX_COMP_MIN
+        ab = a + b
+        if ab > smax
+            if a >= b && b <= 0.25 * smax
+                a = max(smax - b, ug)
+            elseif b > a && a <= 0.25 * smax
+                b = max(smax - a, ug)
+            else
+                fac = smax / ab
+                a = max(a * fac, ug)
+                b = max(b * fac, ug)
+            end
+        end
+    end
+    return a, b
+end
+
 """Apply dimensionless Newton step `α * δ` to `st` in place (positive-by-construction via `exp`,
 `posmap`, and `unpack_species_softmax`). `underflow_guard` (default `1e-250`, well above
 `floatmin(Float64) ≈ 2.2e-308`) prevents unpopulated Wien-tail `E_g` groups, recombined/dissociated
@@ -733,13 +758,10 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
                     δx_buf[s] = α * δ[off + idx_x(L, s)]
                 end
                 sp = unpack_species_softmax(view(st.x_chem, :, j), δx_buf, inc_D)
-                st.x_chem[I_HP, j]   = max(sp.xHp,   underflow_guard)
-                st.x_chem[I_H2, j]   = max(sp.xH2,   underflow_guard)
-                st.x_chem[I_HEP, j]  = max(sp.xHep,  underflow_guard)
-                st.x_chem[I_HEPP, j] = max(sp.xHepp, underflow_guard)
+                st.x_chem[I_HP, j],  st.x_chem[I_H2, j]   = _clamp_simplex_pair(sp.xHp,  sp.xH2,   underflow_guard)
+                st.x_chem[I_HEP, j], st.x_chem[I_HEPP, j] = _clamp_simplex_pair(sp.xHep, sp.xHepp, underflow_guard)
                 if inc_D
-                    st.x_chem[I_DP, j] = max(sp.xDp, underflow_guard)
-                    st.x_chem[I_HD, j] = max(sp.xHD, underflow_guard)
+                    st.x_chem[I_DP, j], st.x_chem[I_HD, j] = _clamp_simplex_pair(sp.xDp, sp.xHD, underflow_guard)
                 end
             end
             if ny > 0 && st.nnuc == ny

@@ -51,6 +51,31 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                     w_core[k] = clamp(sqrt(max(st_1.m[k + 1], 0.0) / m_ref), 0.05, 1.0)
                 end
             end
+            # Symmetric tenuous-shell mass weighting for `< 0.2% M_hs` deeply optically thick ionized subsurface
+            # stellar layers (`ρ Δr >= 8 g cm⁻²`, `T >= 9500 K`) of massive stars (`M_hs >= 10 M_☉`), preventing
+            # 10⁻⁵ M_* super-Eddington He II subsurface pulsations from collapsing global KH/nuclear timesteps while
+            # keeping photospheres, H II ionization fronts (`ρ Δr < 8`), and envelopes at full weight `1.0`.
+            if M_hs >= 10.0 * M_SUN
+                k_opt = 0
+                @inbounds for k in 1:nz
+                    drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                    if st_1.T[k] >= 9500.0 && st_1.rho[k] * drk >= 8.0
+                        k_opt = k
+                    else
+                        break
+                    end
+                end
+                if k_opt >= 2
+                    M_opt = st_1.m[k_opt + 1]
+                    m_sub_ref = 2.0e-3 * M_hs
+                    @inbounds for k in 1:k_opt
+                        dm_ext = max(M_opt - st_1.m[k], 0.0)
+                        if dm_ext < m_sub_ref
+                            w_core[k] = min(w_core[k], clamp(sqrt(dm_ext / m_sub_ref), 0.05, 1.0))
+                        end
+                    end
+                end
+            end
         end
     end
 
@@ -93,7 +118,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 l1 = log(st_1.E[g, k] + efloor)
                 lg = log(st_g.E[g, k] + efloor)
                 ln = log(st_n.E[g, k] + efloor)
-                e_E = w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
+                e_E = wc * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
                 emax = max(emax, e_E)
             end
         end
@@ -125,7 +150,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                                (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
         emax = max(emax, e_u)
         if cfg.convection.enabled
-            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), 1.0e-2 * cs_j, cfg.convection.w_floor * cs_j, 1e-10)
+            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), cs_j, cfg.convection.w_floor * cs_j, 1e-10)
             e_w = wc_f * fac * abs((st_1.w[j] - st_g.w[j]) * inv_1g -
                                    (st_g.w[j] - st_n.w[j]) * inv_g) / (rtol * wsc)
             emax = max(emax, e_w)

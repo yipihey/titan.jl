@@ -16,6 +16,21 @@ function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothi
     return (Γ1, δ, cP, P_tot, cs)
 end
 
+struct _SVec6{S} <: AbstractVector{S}
+    t::NTuple{6,S}
+    n::Int
+end
+Base.size(v::_SVec6) = (v.n,)
+Base.IndexStyle(::Type{<:_SVec6}) = IndexLinear()
+@inline Base.getindex(v::_SVec6, i::Int) = @inbounds v.t[i]
+
+@inline _lr_compl(c) = pval(c) <= 0.0 ? c - pval(c) : c
+
+@inline _lresp_flip_mask(x_col, ns::Int, inc_D::Bool)::Int =
+    ((ns >= 2 && pval(x_col[1]) > 0.5) ? 1 : 0) |
+    ((ns >= 4 && pval(x_col[4]) > 0.5) ? 2 : 0) |
+    ((inc_D && ns >= 6 && pval(x_col[5]) > 0.5) ? 4 : 0)
+
 struct _LRespLocal{PT,YF,CRT}
     cfg::TitanConfig
     X::Float64
@@ -26,6 +41,7 @@ struct _LRespLocal{PT,YF,CRT}
     ng_eff::Int
     ns::Int
     n_in::Int
+    flip_mask::Int
     edges::Vector{Float64}
     pt::PT
     Y_nuc::YF                               # frozen abundances (Nothing or Vector{Float64})
@@ -39,6 +55,7 @@ struct _LRespLocalDynY{PT}
     ng_eff::Int
     ns::Int
     n_base::Int
+    flip_mask::Int
     edges::Vector{Float64}
     pt::PT
 end
@@ -119,7 +136,8 @@ _lift_const(::Type{T}, x) where {T} = x
 end
 
 const _SLOT_KEY_BUF = [sizehint!(Float64[], 64) for _ in 1:TITAN_MAX_SLOTS]
-const _SLOT_EX_BUF  = [sizehint!(Float64[], 32) for _ in 1:TITAN_MAX_SLOTS]
+const _SLOT_EX_BUF    = [sizehint!(Float64[], 32) for _ in 1:TITAN_MAX_SLOTS]
+const _SLOT_EXKEY_BUF = [sizehint!(Float64[], 32) for _ in 1:TITAN_MAX_SLOTS]
 @inline function _get_key_buf()
     s = titan_slot()
     buf = s > 0 ? (@inbounds _SLOT_KEY_BUF[s]) :
@@ -131,6 +149,13 @@ end
     s = titan_slot()
     buf = s > 0 ? (@inbounds _SLOT_EX_BUF[s]) :
           get!(() -> sizehint!(Float64[], 32), task_local_storage(), :titan_ex_buf)::Vector{Float64}
+    empty!(buf)
+    return buf
+end
+@inline function _get_exkey_buf()
+    s = titan_slot()
+    buf = s > 0 ? (@inbounds _SLOT_EXKEY_BUF[s]) :
+          get!(() -> sizehint!(Float64[], 32), task_local_storage(), :titan_exkey_buf)::Vector{Float64}
     empty!(buf)
     return buf
 end
@@ -153,10 +178,14 @@ end
 
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
-    x_vec = view(z, 3:(2 + fl.ns))
-    xHp = x_vec[1]; xH2 = x_vec[2]; xHep = x_vec[3]; xHepp = x_vec[4]
-    xDp = fl.inc_D ? x_vec[5] : zero(S)
-    xHD = fl.inc_D ? x_vec[6] : zero(S)
+    fm = fl.flip_mask
+    xH2   = fl.ns >= 2 ? z[4] : zero(S)
+    xHp   = fl.ns >= 1 ? ((fm & 1) != 0 ? (one(S) - z[3] - xH2) : z[3]) : zero(S)
+    xHep  = fl.ns >= 4 ? z[5] : zero(S)
+    xHepp = fl.ns >= 4 ? ((fm & 2) != 0 ? (one(S) - xHep - z[6]) : z[6]) : zero(S)
+    xHD   = fl.inc_D ? z[8] : zero(S)
+    xDp   = fl.inc_D ? ((fm & 4) != 0 ? (one(S) - z[7] - xHD) : z[7]) : zero(S)
+    x_vec = _SVec6{S}((xHp, xH2, xHep, xHepp, xDp, xHD), fl.ns)
     Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
     Ez_cr  = fl.lrad ? Ez_all : view(z, 1:0)
     N_H2_z     = z[fl.n_in - 4]
@@ -191,9 +220,13 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                              cr_trip = crt, straight_through = true)
         @inbounds begin
             out[1] = p_z; out[2] = u_z
-            out[3] = rhs.dx_Hp; out[4] = rhs.dx_H2; out[5] = rhs.dx_Hep; out[6] = rhs.dx_Hepp
+            out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
+            out[4] = rhs.dx_H2
+            out[5] = rhs.dx_Hep
+            out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
             if fl.inc_D
-                out[7] = rhs.dx_Dp; out[8] = rhs.dx_HD
+                out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
+                out[8] = rhs.dx_HD
             end
         end
         return out
@@ -211,12 +244,12 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     @inbounds begin
         out[1] = p_z
         out[2] = u_z
-        out[3] = rhs.dx_Hp
+        out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
         out[4] = rhs.dx_H2
         out[5] = rhs.dx_Hep
-        out[6] = rhs.dx_Hepp
+        out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
         if fl.inc_D
-            out[7] = rhs.dx_Dp
+            out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
             out[8] = rhs.dx_HD
         end
     end
@@ -225,10 +258,14 @@ end
 
 function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
-    x_vec = view(z, 3:(2 + fl.ns))
-    xHp = x_vec[1]; xH2 = x_vec[2]; xHep = x_vec[3]; xHepp = x_vec[4]
-    xDp = fl.inc_D ? x_vec[5] : zero(S)
-    xHD = fl.inc_D ? x_vec[6] : zero(S)
+    fm = fl.flip_mask
+    xH2   = fl.ns >= 2 ? z[4] : zero(S)
+    xHp   = fl.ns >= 1 ? ((fm & 1) != 0 ? (one(S) - z[3] - xH2) : z[3]) : zero(S)
+    xHep  = fl.ns >= 4 ? z[5] : zero(S)
+    xHepp = fl.ns >= 4 ? ((fm & 2) != 0 ? (one(S) - xHep - z[6]) : z[6]) : zero(S)
+    xHD   = fl.inc_D ? z[8] : zero(S)
+    xDp   = fl.inc_D ? ((fm & 4) != 0 ? (one(S) - z[7] - xHD) : z[7]) : zero(S)
+    x_vec = _SVec6{S}((xHp, xH2, xHep, xHepp, xDp, xHD), fl.ns)
     Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
     Ez_cr  = fl.lrad ? Ez_all : view(z, 1:0)
     N_H2_z     = z[fl.n_base - 4]
@@ -275,9 +312,13 @@ function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
     end
     @inbounds begin
         out[1] = p_z; out[2] = u_z
-        out[3] = rhs.dx_Hp; out[4] = rhs.dx_H2; out[5] = rhs.dx_Hep; out[6] = rhs.dx_Hepp
+        out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
+        out[4] = rhs.dx_H2
+        out[5] = rhs.dx_Hep
+        out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
         if fl.inc_D
-            out[7] = rhs.dx_Dp; out[8] = rhs.dx_HD
+            out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
+            out[8] = rhs.dx_HD
         end
     end
     return out
@@ -300,6 +341,7 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
                       dr_k::T, cfg::TitanConfig, ng::Int, ns::Int, lrad::Bool,
                       Y_nuc::Union{Nothing,AbstractVector}) where {T<:Real}
     inc_D = cfg.microphysics.include_deuterium && ns >= 6
+    fm = _lresp_flip_mask(x_col, ns, inc_D)
     ng_eff = max(ng, 1)
     edges  = cfg.radiation.edges_ev
     pt     = get_photo_table(ng_eff, edges)
@@ -311,6 +353,15 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         ins[2] = Tgas
         for s in 1:ns
             ins[2 + s] = x_col[s]
+        end
+        if (fm & 1) != 0
+            ins[3] = _lr_compl(one(T) - x_col[1] - x_col[2])
+        end
+        if (fm & 2) != 0
+            ins[6] = _lr_compl(one(T) - x_col[3] - x_col[4])
+        end
+        if (fm & 4) != 0
+            ins[7] = _lr_compl(one(T) - x_col[5] - x_col[6])
         end
         for g in 1:ng_eff
             ins[2 + ns + g] = lrad ? E_col[g] : zT
@@ -333,11 +384,21 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         end
         eb
     end
+    ex_key = if fm == 0
+        Yfro === nothing ? _EMPTY_F64_VEC : Yfro
+    else
+        ek = _get_exkey_buf()
+        if Yfro !== nothing
+            append!(ek, Yfro)
+        end
+        push!(ek, -Float64(fm))
+        ek
+    end
     X, Y, d_over_h, _ = _chem_comp_from_nuc(Float64, Float64(pval(rho)), cfg, Yfro)
     CRT = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{Float64} : CRTripletResult{Float64}
-    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, edges, pt, Yfro,
+    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro,
                           Ref{Union{Nothing,CRT}}(nothing))
-    return f_local, ins, (Yfro === nothing ? _EMPTY_F64_VEC : Yfro)
+    return f_local, ins, ex_key
 end
 
 """
@@ -416,7 +477,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                 @inbounds for (k_a, c) in enumerate(act), l in 1:n_ext
                     Dir[l, k_a] = ForwardDiff.partials(ins_ext[l])[c]
                 end
-                f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.edges, f_local.pt)
+                f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
                 dJ_act = lresp_dJ(f_dyn, v_ext, m_resp, Dir; ny = m_resp)
                 dJ_full = zeros(Float64, m_resp, m_resp, C_p)
                 @inbounds for (k_a, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
@@ -1064,8 +1125,8 @@ end
         sup_if[j] = sup_j
         eps_if[j] = cfg.convection.fb_eps * cs_j
         F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
-        # Smooth non-negative turbulent diffusivity D_if = (α_D / 3) ℓ w_+ [cm² s⁻¹]
-        w_pos   = 0.5 * (wθ[j] + sqrt(wθ[j] * wθ[j] + (1e-12 * cs_j)^2))
+        # Smooth C¹ non-negative turbulent diffusivity D_if = (α_D / 3) ℓ w_+ [cm² s⁻¹] (identically 0 with 0 slope for wθ <= 0)
+        w_pos   = pval(wθ[j]) <= 0.0 ? zero(T) : (wθ[j] * wθ[j]) / sqrt(wθ[j] * wθ[j] + (1.0e-5 * cs_j)^2)
         D_if[j] = (tdc_par.α_D / 3.0) * ell_j * w_pos
     end
 

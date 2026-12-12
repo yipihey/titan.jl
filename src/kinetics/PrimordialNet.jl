@@ -39,7 +39,7 @@ using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, M_E, M_P, M_H, M_D
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG,
                    D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, DEFAULT_HSPAR, HSPar, HeavyIons, empty_heavy_ions,
+using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, V_H2_UNIT, DEFAULT_HSPAR, HSPar, HeavyIons, empty_heavy_ions,
                        lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, equilibrate
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ForwardDiff
@@ -262,10 +262,22 @@ function _equilibrium_constants_core(T::S, nH2::S, nH::S, nHp::S, nHe::S, nHep::
     lnK_He1 = lnK_He1_noexp - CHI_HE1_ERG / kT
     lnK_He2 = lnK_He2_noexp - CHI_HE2_ERG / kT
 
-    lnK_Hm_noexp  = -log(le) + lnZH_id - dμ_H - dμ_e
-    lnK_Hm1_noexp = -log(le) + ln_g1_H - dμ_H - dμ_e
+    # Non-ideal Potekhin (1996) / Hummer–Mihalas (1988) unbounding + FreeEnergyEOS hard-sphere & Coulomb
+    # excess chemical potentials for trace bound ions H⁻ (1s² ¹S₀, |Z|=1, χ = 0.754 eV, r_orb = a₀√(χ_H/χ_Hm))
+    # and H₂⁺ (|Z|=1, D₀ = 2.65 eV). At low density (nc → 0) g_Hm, g_H2p → 0 and lnZ_H_ub → lnZH_id identically;
+    # in dense stellar interiors (ρ ≳ 1 g cm⁻³) this prevents unphysical e^{+dμ_H} pile-up of dissolved H⁻/H₂⁺
+    # while preserving exact machine-precision Kirchhoff & Saha detailed balance across all (ρ, T).
+    ne_pos   = pval(ne) > 0.0 ? ne : z0
+    nc_ub    = ne_pos + nH + nH2 + nHe + nHep
+    lnZ_H_ub = lnZ_atom(HI_DATA, T, nc_ub, par.α_ub_H^3)
+    g_Hm     = nc_ub * (par.α_ub_H^3 * ((CHI_H_ERG / CHI_HM_ERG)^1.5) * HI_DATA[1][3])
+    g_H2     = nc_ub * (par.α_ub_H2^3 * V_H2_UNIT)
+    g_H2p    = nc_ub * (par.α_ub_H2^3 * ((D0_H2_ERG / D0_H2P_ERG)^1.5) * V_H2_UNIT)
+
+    lnK_Hm_noexp  = -log(le) + lnZ_H_ub + g_Hm + dμ_Hp - dμ_e
+    lnK_Hm1_noexp = lnK_Hm_noexp + ln_g1_H - lnZH_id
     lnK_Hm        = lnK_Hm_noexp - CHI_HM_ERG / kT
-    lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) - dμ_H - dμ_Hp
+    lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) + (g_H2p - g_H2) + (dμ_H2 - dμ_H)
     lnK_H2p       = lnK_H2p_noexp - D0_H2P_ERG / kT
     lnK_Li_noexp  = log(2.0 / (le * Z_Li_el(T))) - dμ_e
     lnK_Li        = lnK_Li_noexp - CHI_LI_ERG / kT
@@ -702,7 +714,7 @@ and dimensionless Newton corrections `δx` using positive-by-construction simple
 Guarantees strict positivity and exact element conservation `x_H + x_Hp + x_H2 ≡ 1`,
 `x_He + x_Hep + x_Hepp ≡ 1` (and `x_D + x_Dp + x_HD ≡ 1` when deuterium is active).
 """
-@inline function unpack_species_softmax(x0::AbstractVector{Float64}, δx::AbstractVector,
+@inline function unpack_species_softmax(x0::AbstractVector{Float64}, δx,
                                         include_D::Bool)
     S = promote_type(eltype(δx), Float64)
     # Hydrogen simplex: (H, H+, H2)
@@ -844,6 +856,20 @@ end
     end
     return zero(a * b * c * lnc)
 end
+# Smooth C∞ overflow-free L⁴ soft-minimum `(a⁻⁴ + b⁻⁴)^(-1/4)` for strictly positive `a, b > 0`:
+# equals `a` to full 16-digit Float64 precision whenever `a / b ≤ 10⁻⁵` (`(1 + 10⁻²⁰)^(-1/4) === 1.0`).
+@inline function _smooth_min4(a::S, b::S)::S where {S}
+    pa = pval(a); pb = pval(b)
+    (pa > 0.0 && pb > 0.0) || return zero(S)
+    if pa <= pb
+        r = a / b
+        return pval(r) < 1.0e-5 ? a : (a / sqrt(sqrt(one(S) + (r * r)^2)))
+    else
+        q = b / a
+        return pval(q) < 1.0e-5 ? b : (b / sqrt(sqrt(one(S) + (q * q)^2)))
+    end
+end
+
 # `x·exp(lnc)` for x > 0 evaluated as exp(lnc + ln x) (overflow only if the product does).
 @inline function _xexp(lnc, x)
     if pval(x) > 0.0
@@ -1006,12 +1032,21 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_H2_H2p = k_ct * nH2p * nH - R_ctr
 
     # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
+    # Smooth C∞ guard against IEEE-754 Float64 `1 - x_Hp` mantissa-floor (≳ 5e-16) amplification by exp(-lnK_H2)
+    # in ultra-hot, ultra-dense fully ionized stellar interiors (T ≫ 10⁶ K, ρ ≳ 30 g cm⁻³ where x_H,Saha ≪ 10⁻¹⁶).
+    # At exact LTE (nH == nH_saha) and for all T ≲ 3×10⁵ K, nH / nH_mol_lim ≤ 10⁻⁶ so nH_mol === nH bit-identically.
+    t6_sq      = (T * 1.0e-6)^2
+    mol_t_gate = pval(t6_sq) > 30.0 ? zero(S) : exp(-25.0 * t6_sq)
+    nH_saha    = _scx(-eqk.lnK_H, nHp, ne)
+    nH_mol_lim = 1.0e6 * nH_saha + 1.0e3 * nH_tot * mol_t_gate
+    nH_mol     = _smooth_min4(nH, nH_mol_lim)
+
     k4 = k4_pss(T)
     R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
-    R_H2_3b_neu = R_3b_neu * ((nH * nH) - _xexp(eqk.lnK_H2, nH2))
+    R_H2_3b_neu = R_3b_neu * ((nH_mol * nH_mol) - _xexp(eqk.lnK_H2, nH2))
     _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
     # electron-impact formation by detailed balance: ke_form nH² = ke_d exp(-lnK_H2) nH²
-    R_H2_e  = pval(ke_d) > 0.0 ? ne * ke_d * (_scx(-eqk.lnK_H2, nH, nH) - nH2) : -ne * ke_d * nH2
+    R_H2_e  = pval(ke_d) > 0.0 ? ne * ke_d * (_scx(-eqk.lnK_H2, nH_mol, nH_mol) - nH2) : -ne * ke_d * nH2
     R_H2_3b = R_H2_3b_neu + R_H2_e
 
     # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1; f_sh applied ONCE here!)
@@ -1025,7 +1060,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
         xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
         bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-        R_H2_lw  = c_lw_eff * ((Btot * bs_lw) * _scx(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT, nH, nH) - E_lw * nH2)
+        R_H2_lw  = c_lw_eff * ((Btot * bs_lw) * _scx(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT, nH_mol, nH_mol) - E_lw * nH2)
     end
 
     # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
@@ -1087,36 +1122,42 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         nD_tot = d.nD_tot
         if pval(nD_tot) > 1.0e-80
             nD, nDp, nHD = d.nD, d.nDp, d.nHD
+            nD_saha    = _scx(-eqk.lnK_H, nDp, ne)
+            nD_mol_lim = 1.0e6 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
+            nD_mol     = _smooth_min4(nD, nD_mol_lim)
             R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
             R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
             R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
             R_hd_hm = k56 * (nD * nHm - k56_revden)
             R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
-            R_HD_3b = R_3b_neu * (nH * nD - _xexp(lnK_HD, nHD))
+            R_HD_3b = R_3b_neu * (nH_mol * nD_mol - _xexp(lnK_HD, nHD))
             R_HD_lw = zero(S)
             if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
                 xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
                 xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
                 bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-                R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, nD) - E_g[pt.g_lw] * nHD)
+                R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, nD_mol) - E_g[pt.g_lw] * nHD)
             end
 
             dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
             dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
         else
             xD = d.xD
+            xD_saha    = _scx(-eqk.lnK_H, xDp, ne)
+            xD_mol_lim = 1.0e6 * xD_saha + 1.0e3 * mol_t_gate
+            xD_mol     = _smooth_min4(xD, xD_mol_lim)
             r_cx = hd_k50(T) * xD * nHp - hd_k51(T) * xDp * nH
             r_fr = hd_k52(T) * xDp * nH2 - hd_k53(T) * xHD * nHp
             r_nx = hd_k54(T) * xD * nH2 - hd_k55(T) * xHD * nH
             r_hd_hm = k56 * (xD * nHm - _scx(lnK_HD - eqk.lnK_Hm, xHD, ne))
             r_D_ion = S_eff_H * xD - α_eff_ne_H * xDp
-            r_HD_3b = R_3b_neu * (nH * xD - _xexp(lnK_HD, xHD))
+            r_HD_3b = R_3b_neu * (nH_mol * xD_mol - _xexp(lnK_HD, xHD))
             r_HD_lw = zero(S)
             if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
                 xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
                 xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
                 bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-                r_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH, xD) - E_g[pt.g_lw] * xHD)
+                r_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, xD_mol) - E_g[pt.g_lw] * xHD)
             end
             R_cx  = nD_tot * r_cx
             R_fr  = nD_tot * r_fr
