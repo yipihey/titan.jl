@@ -102,6 +102,19 @@ include("fixed_faces.jl")
         radius = 10.0^(-0.69968) * Titan.Constants.PC_CM
         mass = 10.0^0.24324 * M_SUN
         @test st.rho[1] ≈ mass/(4π*radius^3/3)
+        for n in (100,200,400)
+            cloud = Titan.ABN02.production(:z19;nz=n).st
+            kmax = searchsortedlast(cloud.r,radius)-1
+            @test 1 < kmax < n
+            @test all(==(cloud.rho[1]),view(cloud.rho,1:kmax))
+            @test cloud.rho[kmax+1] != cloud.rho[1]
+            # The mass and the factored volume are evaluated by different
+            # products. Use enclosed mass to scale subtraction roundoff.
+            @test all(1:n) do k
+                dm = cloud.rho[k]*zone_volume(cloud.r[k],cloud.r[k+1],true)
+                abs(cloud.m[k+1]-cloud.m[k]-dm) <= 16eps()*cloud.m[k+1]
+            end
+        end
         @test st.T[1] ≈ 10.0^2.24260
         @test st.x_chem[Titan.PrimordialNet.I_H2,1]*cfg.microphysics.x_primordial ≈ 10.0^(-3.12589)
         @test all(==(1e-4),st.x_chem[Titan.PrimordialNet.I_HP,:])

@@ -223,9 +223,15 @@ function build_abn02_state(;
     cr_H_ic, _, _ = ModelAtom.get_cr_atoms(0, Float64[])
 
     @inbounds for k in 1:nz
-        dV = inner_radius !== nothing ? zone_volume(st.r[k], st.r[k+1], true) : (4.0 * π / 3.0) * (st.r[k + 1]^3 - st.r[k]^3)
-        dm = st.m[k + 1] - st.m[k]
-        st.rho[k] = dm / dV
+        # Use the prescribed density throughout the unresolved uniform core.
+        # Differencing enclosed masses and dividing by another difference
+        # introduces pressure gradients where the analytic profile is flat.
+        # A shell straddling r_p still needs its full mass and volume.
+        st.rho[k] = if st.r[k+1] <= r_p
+            ρ_core
+        else
+            (st.m[k+1] - st.m[k]) / zone_volume(st.r[k],st.r[k+1],true)
+        end
         M_mid_msun = 0.5 * (st.m[k] + st.m[k + 1]) / M_SUN
         lM = log10(max(M_mid_msun, 10.0^T_lM[1]))
         st.T[k] = 10.0^_lininterp(T_lM, T_lT, lM)
