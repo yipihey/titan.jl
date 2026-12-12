@@ -89,3 +89,35 @@ These quantities have different relative sensitivities.
 ```sh
 python3 -B scripts/compare_cloud_states.py "$OUT/bins-8.h5" "$OUT/bins-1.h5" > 189-fields.csv
 ```
+
+## Subdividing step 201
+
+Repeat the commands above with step 201, starting from 200 and
+using a fresh directory. The one-step replay reproduced the original
+state and controller exactly. All [15 accepted steps](201-substeps.csv)
+hit their requested endpoints. The final clock was 123704660073468.86 s.
+
+| Intervals | Central T (K) | Central density (g cm⁻³) | Escaped H₂ (erg) | Imbalance / escaped |
+|---:|---:|---:|---:|---:|
+| 1 | 128.1071 | 3.71534e−18 | 7.087046e45 | 2.757e−4 |
+| 2 | 128.2962 | 3.72506e−18 | 7.085761e45 | 6.820e−5 |
+| 4 | 128.3571 | 3.72810e−18 | 7.085443e45 | 1.690e−5 |
+| 8 | 128.3777 | 3.72897e−18 | 7.085364e45 | 4.192e−6 |
+
+Despite a 44.7% density increase over 2.10 final free-fall times, the
+[original central density](201.csv) was 0.366% below the eight-part
+value. The original central temperature was 0.211% lower and the H₂
+fraction was 0.0177% higher. The [largest fractional differences](201-fields.csv)
+across all shells were 0.438% in density and 0.211% in temperature.
+Between four and eight intervals these fell to 0.0282% and 0.0167%
+using the four-part solution as denominator. The original escaped line
+energy was 0.0237% higher than with eight steps. The last digit of its
+eight-step sum differs by one Float64 unit between an ordered sum and a
+compensated sum.
+
+The first call including compilation took 356 s. The 14 subsequent
+calls took 173.6 s and allocated a cumulative 4.00 GB. The [hashes](201.sha256)
+identify the four final states. The local agreement and the [larger
+accumulated sensitivity earlier](../nested/time/README.md) are
+compatible. This replay starts from one common state and cannot bound
+the accumulated error of the collapse. No time limit was changed.
