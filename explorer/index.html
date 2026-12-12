@@ -211,6 +211,8 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p>Click a profile or enter a 1-based zone. Recorded profile values are Float32. The browser derives relative_momentum from the magnitude of the stored net divided by the magnitude of gravity. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
       <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
+      <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
+      <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The net momentum term includes transport and tracks momentum change per unit mass, which can differ from velocity change when mass crosses a face.</p>
     </details>
   </section>
 
@@ -323,6 +325,9 @@ const PANELS = [
   { s: "struct", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
       ["logXS_Ca", "³²S–⁴⁰Ca", false, true, "--c4"], ["logXTi_Fe", "⁴⁴Ti–⁵⁴Fe", false, true, "--c5"], ["logXNi56", "⁵⁶Ni", false, true, "--c6"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No Ne–Ni nuclei above a mass fraction of 1e-30 in the range shown." },
+  { s: "struct", t: "Support against gravity at outer faces", face: true, log: true, abs: true, leg: true, ref: 1,
+    c: [["pressure_support", "pressure", false, false, "--run-a"], ["radiation_support", "radiation", false, false, "--run-b"]],
+    none: "No nonzero support ratios here. Probe individual faces for zeros or missing values." },
   // multigroup
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
@@ -363,6 +368,9 @@ const SLAB = {
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
+  cumulative_imbalance_erg: ["Cumulative signed energy imbalance (erg)", false],
+  cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
+  imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Surface inflow rate (M☉ yr⁻¹)", false],
   has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
@@ -410,6 +418,17 @@ async function loadRun(e) {
       const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      for (const [key,term,label] of [
+        ["pressure_support","mom_pressure","Gas and turbulent pressure"],
+        ["radiation_support","mom_radiation","Radiation force"]
+      ]) {
+        if (!f[term] || !f.mom_gravity) continue;
+        desc[key] = label + " at the outer face / |gravity|, outward positive. Derived from Float32 forces. Zero gravity is undefined.";
+        f[key] = Float64Array.from(f[term],(a,j)=>{
+          const g = f.mom_gravity[j];
+          return finite(a) && finite(g) && g !== 0 ? a/Math.abs(g) : NaN;
+        });
+      }
       // Preserve cancellation in the solver's instantaneous momentum row.
       // Re-summing the individually rounded forces can swamp this signal.
       if (f.mom_net && f.mom_gravity) {

@@ -68,6 +68,17 @@ async function test(browser, url, root, target) {
     const g = value(field("mom_gravity"),z), net = value(field("mom_net"),z);
     return g === 0 ? NaN : Math.abs(net/g);
   };
+  const support = (term,z) => {
+    const g = value(field("mom_gravity"),z);
+    return g === 0 ? NaN : value(field(term),z)/Math.abs(g);
+  };
+  for (const key of ["pressure","radiation"]) {
+    await page.selectOption("#field",key+"_support");
+    await page.fill("#zone","2");
+    assert.equal(Number(await page.textContent("#sample")), Number(support("mom_"+key,1).toPrecision(9)));
+    await page.fill("#zone",String(f.n));
+    assert.equal(await page.textContent("#sample"),"Unavailable");
+  }
   await page.selectOption("#field","relative_momentum");
   await page.fill("#zone","2");
   assert.equal(Number(await page.textContent("#sample")), Number(ratio(1).toPrecision(9)));
@@ -89,11 +100,12 @@ async function test(browser, url, root, target) {
   };
   const profile = await download("#profileCSV");
   assert.equal(profile.length, f.n+1);
-  assert.equal(JSON.parse("[" + profile[0] + "]").at(-1),"relative_momentum");
+  assert.deepEqual(JSON.parse("[" + profile[0] + "]").slice(-3),
+    ["pressure_support","radiation_support","relative_momentum"]);
   for (let z=0; z<f.n; z++) {
     const row = profile[z+1].split(",").slice(6);
-    const derived = row.pop();
-    assert.equal(derived === "" ? NaN : Number(derived),ratio(z));
+    const derived = row.splice(-3).map(x=>x==="" ? NaN : Number(x));
+    assert.deepEqual(derived,[support("mom_pressure",z),support("mom_radiation",z),ratio(z)]);
     assert.equal(row.length,meta.fields.length);
     row.forEach((x,j) => assert.equal(x === "" ? NaN : Number(x), value(j,z)));
   }

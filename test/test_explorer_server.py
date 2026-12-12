@@ -72,9 +72,23 @@ class Explorer(unittest.TestCase):
             "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
             "2,15,-6,10,-1,0.02,13,14\n3,17")
         meta = json.loads(self.get("data/run1/frames.json?v=" + self.entry()["version"]))
-        self.assertEqual(meta["scalars"][-2:], ["h2_escaped_erg","h2_held_erg"])
-        self.assertEqual(meta["frames"][0]["s"][-2:], [None,None])
-        self.assertEqual(meta["frames"][1]["s"][-2:], [13,14])
+        self.assertEqual(meta["scalars"][-5:-3], ["h2_escaped_erg","h2_held_erg"])
+        self.assertEqual(meta["frames"][0]["s"][-5:], [None]*5)
+        self.assertEqual(meta["frames"][1]["s"][-5:], [13,14,None,None,None])
+
+    def test_line_prefix_uses_unsampled_steps_and_branch_origin(self):
+        path = self.run_dir / "conservation.csv"
+        path.write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "31,0,0,0,1e18,0,0,0\n32,0,0,0,1,0,-3,-3\n33,0,0,0,-1e18,0,5,5\n34,17")
+        def prefix(steps):
+            meta = dict(scalars=["step"],frames=[dict(s=[i]) for i in steps])
+            viewer["join_steps"](meta,path,viewer["LEDGERS"][path.name])
+            return [row["s"][-3:] for row in meta["frames"]]
+        self.assertEqual(prefix([30,31,33]),[[None]*3,[1e18,0,None],[1,8,0.125]])
+        self.assertEqual(prefix([30,32])[-1],[1e18,3,float(10**18/3)])
+        path.write_text(path.read_text().replace(",1,0,-3,",",nan,0,-3,"))
+        self.assertEqual(prefix([30,33])[-1],[None]*3)
 
     def test_exact_join_and_rewind(self):
         initial = self.entry()

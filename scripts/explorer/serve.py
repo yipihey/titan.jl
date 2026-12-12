@@ -1,5 +1,6 @@
 """Read-only loopback adapter for explicitly selected Titan runs."""
 import csv
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -22,11 +23,12 @@ def finite(value):
 
 
 def join_steps(meta, path, names):
-    """Sample only the accepted step of each frame, never the nearest step."""
+    """Join exact steps and accumulate the H₂ comparison over all accepted steps."""
     i = meta["scalars"].index("step")
     frames = {row["s"][i]: row for row in meta["frames"]}
     with path.open() as file:
         rows = csv.DictReader(line for line in file if line.endswith("\n"))
+        derived = ()
         if path.name == "conservation.csv":
             extra = ("h2_escaped_erg", "h2_held_erg")
             header = set(rows.fieldnames or ())
@@ -34,19 +36,42 @@ def join_steps(meta, path, names):
                 if not header.issuperset(extra):
                     raise ValueError("incomplete H₂ budget")
                 names += extra
-        if len(frames) != len(meta["frames"]) or set(names).intersection(meta["scalars"]):
+                derived = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
+        columns = names + derived
+        if len(frames) != len(meta["frames"]) or set(columns).intersection(meta["scalars"]):
             raise ValueError("ambiguous snapshot")
-        meta["scalars"].extend(names)
+        meta["scalars"].extend(columns)
         for row in frames.values():
-            row["s"].extend([None] * len(names))
+            row["s"].extend([None] * len(columns))
         previous = -1
+        # Branches begin at their own first frame. A missing step makes
+        # every later prefix incomplete, but exact step values remain useful.
+        start = min(frames, default=0)
+        complete = bool(derived)
+        drift = escaped = Decimal(0)
         for row in rows:
             step = int(row["step"])
             if step <= previous:
                 raise ValueError("unordered history")
+            if complete and step > start:
+                complete = (step == max(previous, start) + 1 and
+                            finite(row["imbalance"]) is not None and
+                            finite(row["h2_escaped_erg"]) is not None)
+                if complete:
+                    # Sum the recorded decimal values before rounding a
+                    # prefix for JSON. No subtraction of snapshot energies.
+                    drift += Decimal(row["imbalance"])
+                    escaped += abs(Decimal(row["h2_escaped_erg"]))
             previous = step
             if step in frames:
-                frames[step]["s"][-len(names):] = [finite(row[k]) for k in names]
+                values = [finite(row[k]) for k in names]
+                if derived:
+                    if complete and step > start:
+                        values.extend((finite(drift), finite(escaped),
+                                       finite(drift / escaped) if escaped else None))
+                    else:
+                        values.extend([None] * len(derived))
+                frames[step]["s"][-len(columns):] = values
 
 
 class Run:

@@ -32,7 +32,10 @@ const rows = file => {
     const raw = read("export/frames.f32"), meta = JSON.parse(read("export/frames.json"));
     assert.equal(data.length,diagnostic.length);
     assert(data.length>=2);
-    let samples=0;
+    let samples=0, index=0, drift=0, magnitude=0, escaped=0;
+    const origin=data[0].s.step;
+    while (budget[index]?.step<=origin) index++;
+    let previous=origin;
     for (const [i,{s,f}] of data.entries()) {
       assert.equal(s.step,diagnostic[i].step);
       assert.equal(s.h2_escape,diagnostic[i].h2_escape);
@@ -40,6 +43,26 @@ const rows = file => {
       const step = budget.find(row=>row.step===s.step);
       for (const k of ["h2_escaped_erg","h2_held_erg"])
         assert.equal(s[k],step ? step[k] : NaN);
+      while (budget[index]?.step<=s.step) {
+        const row=budget[index++];
+        assert.equal(row.step,++previous);
+        drift+=row.imbalance;
+        magnitude+=Math.abs(row.imbalance);
+        escaped+=Math.abs(row.h2_escaped_erg);
+      }
+      assert.equal(previous,s.step);
+      if (previous===origin) {
+        for (const k of ["cumulative_imbalance_erg","cumulative_abs_h2_erg","imbalance_per_h2"])
+          assert(Number.isNaN(s[k]));
+      } else {
+        // Allow rounding of the inputs and each binary addition versus
+        // summing decimal records and rounding once on the server.
+        const eps=(previous-origin+2)*Number.EPSILON;
+        assert(Math.abs(s.cumulative_imbalance_erg-drift)<=eps*magnitude);
+        assert(Math.abs(s.cumulative_abs_h2_erg-escaped)<=eps*escaped);
+        if (escaped) assert(Math.abs(s.imbalance_per_h2-drift/escaped)<=2*eps*magnitude/escaped);
+        else assert(Number.isNaN(s.imbalance_per_h2));
+      }
       const {off,n} = meta.frames[i];
       for (const k of ["h2_L","h2_ortho","h2_div","h2_absorbed","h2_line_net"]) {
         const j = meta.fields.findIndex(([name])=>k===name);
@@ -55,7 +78,8 @@ const rows = file => {
     const z = Number(await page.inputValue("#zone"))-1;
     const i = await page.evaluate(()=>window.__ex.ST.i);
     assert.equal(+await page.textContent("#sample"),+data[i].f.h2_line_net[z].toPrecision(9));
-    await page.selectOption("#ty","h2_escaped_erg");
+    for (const key of ["h2_escaped_erg","imbalance_per_h2"])
+      await page.selectOption("#ty",key);
     assert.deepEqual(errors,[]);
     console.log(data.length,"frames,",samples,"H₂ samples,",budget.length,"step budgets");
   } finally {await browser.close();}

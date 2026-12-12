@@ -216,3 +216,29 @@ node test/explorer_signed.cjs "$RUN_URL"
 node test/explorer_hover.cjs "$RUN_URL"
 node test/coupled_explorer.cjs "$RUN_URL" "$D/z19-bath-motion"
 ```
+
+## Support and energy scale
+
+The face probe divides pressure and radiation contributions separately
+by |gravity|. Each is signed and dimensionless. The plot shows magnitudes
+with dotted inward segments. Probe the sign of isolated points. The
+ratios are unavailable where gravity is zero or the boundary has no
+momentum equation. They use the exported Float32 components. For total
+momentum use the separately recorded net, which includes transport and
+preserves the solver's cancellation before conversion to Float32.
+
+For coupled runs select `imbalance_per_h2` on the history plot.
+The numerator sums recorded signed step imbalances. The denominator
+sums absolute step energies in `h2_escaped_erg`, so absorption cannot
+cancel emission. Counting begins after the first frame of this run.
+A missing or nonfinite entry invalidates subsequent sums. Zero exchange
+leaves the ratio undefined. The first frame has no interval. The result
+includes rounding in the step records. Use [the independent endpoint
+reduction](../../../scripts/h2_interval.jl) to investigate that effect.
+
+With the support panel enabled, the same cursor test measured zero
+displacement across 46 charts at all four widths and on all three
+profile axes. The coupled test on `z19-bands-200` compared 27 frames,
+27,000 line samples and 26 ledger entries, including cumulative ratios.
+The five-frame Eulerian replay checked both signed support ratios against
+the binary profiles, including their CSV exports and the outer boundary.
