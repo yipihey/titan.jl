@@ -10,6 +10,8 @@ function compare_material(tables,lv,label,out,continuum)
     gas = [colliders(st,cfg,k) for k in 1:st.nz]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     χ = zeros(st.nz)
+    # Deliberately reproduce the thermal first-band v1 comparison here.
+    # The coupled stage is checked separately in h2_stage_check.jl.
     if continuum
         sink = Dict{Symbol,Any}()
         Titan.ExplorerFrame.explorer_frame(st,cfg;bc,sink)

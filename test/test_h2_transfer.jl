@@ -4,6 +4,42 @@ using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
 
 include("line_excess.jl")
 
+@testset "H₂ line continua follow the radiation bands" begin
+    spectrum = Titan.Trbdf2._line_continuum
+    edges = [0.7551]
+    transitions = [(;ν=e*EV_ERG/H_PLANCK) for e in (0.75,0.7552)]
+    x = (;T=[5.,5.],ρ=[2.,3.],κ=[1. 4.; -3. 0.],emiss=[1. 1.; 7. 7.],edges)
+    c = spectrum(x,transitions)
+    @test c.χ == [2. 12.; -6. 0.]
+    # At 5 K both the unscaled Planck intensity and the second group's
+    # fraction round to zero. Integrate the Wien tail at high precision.
+    # Omitted harmonics are smaller by exp(-1752), below BigFloat precision.
+    ν = BigFloat(transitions[2].ν)
+    kT = BigFloat(K_BOLTZ)*5
+    z = BigFloat(first(edges))*EV_ERG/kT
+    b = 15/big(π)^4*exp(-z)*(z^3 + 3z^2 + 6z + 6)
+    B = 2H_PLANCK*ν^3/C_LIGHT^2/expm1(H_PLANCK*ν/kT)
+    @test Float64(b) == Float64(B) == 0
+    # Rounding the two frequencies before subtraction costs O(z*eps()).
+    for k in 1:2
+        expected = x.ρ[k]*x.emiss[2,k]*B/(4SIGMA_SB*5^4*b)
+        @test c.jν[2,k] ≈ Float64(expected) rtol=4Float64(z)*eps()
+        @test c.jν[2,k] > 0
+    end
+    # In LTE, every transition must recover κρ Bν independently of the
+    # partition. Include a grey configuration with unused default edges.
+    for ng in (1,2), T in (300.,3000.,1e6)
+        weights = planck_group_fracs!(zeros(ng),T,ng,edges)
+        κ = reshape(collect(1.:ng),ng,1)
+        emiss = κ .* weights .* (4SIGMA_SB*T^4)
+        c = spectrum((;T=[T],ρ=[2.],κ,emiss,edges),transitions)
+        for (i,tr) in enumerate(transitions)
+            @test c.χ[i,1] == 2min(i,ng)
+            @test c.jν[i,1] ≈ c.χ[i,1]*H2Lines._planck_Bnu(tr.ν,T) rtol=128eps()
+        end
+    end
+end
+
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
     # Deliberately equal integrated energies with opposite local errors.

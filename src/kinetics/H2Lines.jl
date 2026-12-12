@@ -233,7 +233,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     grid = _grid(T,u,samples_per_width)
     nb = length(grid.v)
     scratch = (;I=zeros(nb,ntrans),D=zeros(nb,ntrans),Ic=zeros(ntrans),profile=zeros(nb))
-    coeff = _coefficients(model,T,T_cmb,emission_chi)
+    coeff = _coefficients(model,T,T_cmb,emission_chi;spectral=chi_c isa SpectralContinuum)
 
     # Initialize populations to Boltzmann LTE if not warm-starting
     if !warm_start || sum(ws.pops) <= 0.0

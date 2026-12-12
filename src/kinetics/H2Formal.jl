@@ -1,8 +1,8 @@
 # A single frequency interval in velocity units works for every transition.
 # α and η below are integrated over velocity, not over frequency.
-function _coefficients(model,T,T_cmb,emission_chi=nothing)
+function _coefficients(model,T,T_cmb,emission_chi=nothing; spectral=false)
     nt,n = length(model.transitions),length(T)
-    B = [_planck_Bnu(tr.ν,t) for tr in model.transitions, t in T]
+    B = spectral ? nothing : [_planck_Bnu(tr.ν,t) for tr in model.transitions, t in T]
     bg = [_planck_Bnu(tr.ν,T_cmb) for tr in model.transitions]
     (;B,bg,emission_chi,α=zeros(nt,n),η=zeros(nt,n))
 end

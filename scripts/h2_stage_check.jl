@@ -19,8 +19,9 @@ function transfer(st,cfg,bc,L,dt,tables,ws)
     gas = [Residuals._line_colliders(cfg,st.rho[k],view(st.x_chem,:,k),view(st.Y_nuc,:,k)) for k in 1:st.nz]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     pt = Titan.MultigroupOpacity.get_opacity_table(st.ngroups,cfg.radiation.edges_ev).pt
-    χ = st.rho .* sink[:kap_P][pt.g_ir,:]
-    field = material_field!(ws,tables,st.r,st.rho,st.T,n...,χ;u=st.u,T_cmb=cfg.radiation.t_cmb,tol=1e-12)
+    input = (;ρ=st.rho,T=st.T,κ=sink[:kap_P],emiss=sink[:emiss],edges=cfg.radiation.edges_ev)
+    continuum = Titan.Trbdf2._line_continuum(input,tables.model.transitions)
+    field = material_field!(ws,tables,st.r,st.rho,st.T,n...,continuum;u=st.u,T_cmb=cfg.radiation.t_cmb,tol=1e-12)
     field,pt.g_ir
 end
 
