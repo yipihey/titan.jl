@@ -57,3 +57,42 @@ module in the script loads just the candidate ledger by path.
 ```sh
 julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" scripts/inflow_audit.jl "$T" "$D/face-replay" "$D/z19-freefall-100" 35239384443425.62 42 58 73 86
 ```
+
+## Complete interval through 1.11667 Myr
+
+The [full replay](full.csv) matched the entire state and all four original
+ledger quantities on **86 of 86** steps. Each step began at its own saved
+predecessor. The revised ledger changes only the boundary work diagnostic.
+This test keeps the old last-cell reservoir throughout. The effect of
+changing the reservoir itself requires a new integration.
+
+The [interval sums](budget.csv) use the original
+[high-precision changes in stored energy](../freefall/first/increments.csv)
+for both ledgers. Subtract the recorded rounding difference from each
+imbalance before summing. This corrects endpoint summation error only.
+The flux, source and residual evaluations retain their original precision.
+The scale is the sum of absolute escaped H₂ energies, 2.33927e46 erg.
+All 86 escaped energies were positive.
+
+| Ledger | Signed imbalance (erg) | Signed fraction | Sum of absolute errors / scale |
+|---|---:|---:|---:|
+| Original | −1.56708e44 | −6.69902e−3 | 7.35457e−3 |
+| Revised | +1.39020e41 | +5.94286e−6 | 5.95595e−6 |
+
+The absolute error sum also falls by over three orders of magnitude.
+Cancellation between steps cannot explain the improvement. The remaining
+imbalance and timestep sensitivity still need separate investigation.
+
+Run as above against the [frozen step 86 files](../freefall/first/z19-freefall-100.sha256).
+Check the hashes before starting. The trial script and ledger from the
+inflow branch are identical to the copies at f6b9ff7. The last command
+checks step numbers, times, ledger entries and H₂ energies against the
+complete original histories before computing either sum.
+
+```sh
+history="$PWD/docs/verification/continuum/freefall/first"
+frozen="$D/first-dynamical/frozen/z19-freefall-100"
+(cd "$frozen" && shasum -a 256 -c "$history/z19-freefall-100.sha256")
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" scripts/inflow_audit.jl "$T" "$D/face-all" "$frozen" 35239384443425.62 {1..86}
+python3 -B scripts/inflow_interval.py "$D/face-all/replay.csv" "$history"
+```
