@@ -3,26 +3,7 @@
 include("study.jl")
 
 using Titan.Trbdf2: GAMMA, B_BDF, C2
-using Titan.MeshMotion: zone_volume
-using Titan.Gravity: grav_accel
-
-# Isolate the change in gravitational potential energy from the Newtonian
-# force term in the interior momentum rows. The fixed inflow face has no
-# momentum equation. The difference includes open-boundary transport.
-function gravity_power(a,b,bc,theta)
-    mix(x,y) = (1-theta)*x + theta*y
-    cell(s,k) = s.rho[k]*zone_volume(s.r[k],s.r[k+1],true)
-    mass(k) = mix(cell(a,k),cell(b,k))
-    power = 0.0
-    for j in 2:b.nz
-        r = mix(a.r[j],b.r[j])
-        m = mix(a.m[j],b.m[j])
-        bc.ext_halo === nothing || (m += halo_mass(bc.ext_halo,r))
-        g = grav_accel(r,m,0.0,0.0,0.0,:newtonian,true)
-        power -= 0.5*(mass(j-1)+mass(j))*mix(a.u[j],b.u[j])*g
-    end
-    power
-end
+include("gravity_power.jl")
 
 function check_history(file, n, dt)
     lines = readlines(file)
@@ -93,7 +74,7 @@ function refine(root, label, span, compatible=false)
         all(i -> (t0+i*span/4)-t0 == i*span/4,1:4) ||
         error("Use a positive interval divisible into four representable timesteps, e.g. a power of two seconds")
     mkdir(root)
-    archive_inputs(root,target,4;extra=["scripts/refine.jl","test/fixtures/abn02/library.toml",
+    archive_inputs(root,target,4;extra=["scripts/refine.jl","scripts/gravity_power.jl","test/fixtures/abn02/library.toml",
         "test/fixtures/abn02/cloud.h5","test/fixtures/abn02/$label.h5"])
     Experiment.toml(joinpath(root,"refinement.toml"),Dict("compatible_gravity_work"=>compatible,"fixture"=>label,"span_s"=>span,"start_s"=>t0))
     states = SimState[]

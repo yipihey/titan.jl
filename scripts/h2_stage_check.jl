@@ -2,6 +2,7 @@
 using Titan
 using Titan.Residuals, Titan.H2Lines, Titan.NewtonKrylov
 include("experiment.jl")
+include("gravity_power.jl")
 include("h2_inputs.jl")
 
 function evaluate_stage(st,old,cfg,bc,L,dt;thermal=nothing)
@@ -52,29 +53,61 @@ function check_stage(args)
     L = EqLayout(cfg)
     dt = parse(Float64,args[4])
     mkdir(out)
-    Experiment.initialize(out,(;st,cfg,bc))
+    Experiment.toml(joinpath(out,"study.toml"),Dict("argv"=>args, "dt_s"=>dt, "nz"=>nz,
+        "method"=>"diagnostic backward Euler", "accepted_steps"=>0,
+        "tables_sha256"=>Experiment.digest(H2Inputs.TABLES),
+        "source"=>readchomp(`git rev-parse HEAD`),
+        "dirty"=>!isempty(readchomp(`git status --porcelain`))))
+    for compatible in (false,true)
+        d = Titan.Config.config_to_dict(cfg)
+        d["hydro"]["compatible_gravity_work"] = compatible
+        trial = Titan.Config.config_from_dict(d)
+        dir = mkdir(joinpath(out,string(compatible)))
+        Experiment.initialize(dir,(;st,cfg=trial,bc))
+        for lines in (false,true)
+            measure(st,trial,bc,L,dt,tables,lines,dir)
+        end
+    end
+end
+
+function measure(st,cfg,bc,L,dt,tables,lines,dir)
+    nz = st.nz
     ws = H2ALIWorkspace(nz,tables.model)
-    field,ir = transfer(st,cfg,bc,L,dt,tables,ws)
+    field,ir = lines ? transfer(st,cfg,bc,L,dt,tables,ws) : (nothing,0)
     guess = copy(st)
+    snapshot(s) = Titan.EnergyLedger.energy_snapshot(s,cfg;ext_halo=bc.ext_halo)
+    start = snapshot(st)
     for iteration in 1:3
         old = build_old_stage(st,cfg;h2_field=field)
-        iteration == 1 && check_rows(st,old,cfg,bc,L,dt,ir)
+        lines && iteration == 1 && check_rows(st,old,cfg,bc,L,dt,ir)
         nk = NKWorkspace(L.neqn,nz+1;max_gmres=cfg.solver.gmres_max_iter)
         timed = @timed newton_solve!(guess,old,nk,cfg,bc,L,dt,1.0)
         sol = timed.value
         sol.converged || error("Newton failed at radiation iteration $iteration, $sol")
-        _,sink = evaluate_stage(guess,old,cfg,bc,L,dt)
-        field,ir = transfer(guess,cfg,bc,L,dt,tables,ws)
-        dv = [Titan.MeshMotion.zone_volume(guess.r[k],guess.r[k+1],true) for k in 1:nz]
-        held = dv .* sink[:h2_loss]
-        flux = diff(ws.luminosity)
+        held,escaped,changed = 0.0,0.0,missing
+        if lines
+            _,sink = evaluate_stage(guess,old,cfg,bc,L,dt)
+            field,ir = transfer(guess,cfg,bc,L,dt,tables,ws)
+            dv = [zone_volume(guess.r[k],guess.r[k+1],true) for k in 1:nz]
+            loss = dv .* sink[:h2_loss]
+            flux = diff(ws.luminosity)
+            held,escaped = sum(loss),last(ws.luminosity)
+            changed = sum(abs,loss-flux)/sum(abs,flux)
+        end
         ledger = Titan.EnergyLedger.check_step_energy(st,guess,cfg,bc,dt,1.0)
-        row = (;iteration,dt,sol.niters,sol.dmax,sol.trueres,Tc=guess.T[1],ρc=guess.rho[1],
-            held=sum(held),escaped=last(ws.luminosity),changed=sum(abs,held-flux)/sum(abs,flux),
-            imbalance=ledger.imbalance+dt*sum(held),seconds=timed.time,allocated=timed.bytes,peak=Sys.maxrss())
+        stop = snapshot(guess)
+        dU = stop.E_grav-start.E_grav
+        gravity_work = dt*gravity_power(st,guess,bc,1.0)
+        imbalance = ledger.imbalance + dt*held
+        row = (;lines,compatible=cfg.hydro.compatible_gravity_work,iteration,dt,sol.niters,sol.dmax,
+            sol.trueres,Tc=guess.T[1],ρc=guess.rho[1],held,escaped,changed,
+            d_int=stop.E_int-start.E_int,d_kin=stop.E_kin-start.E_kin,d_turb=stop.E_turb-start.E_turb,
+            d_rad=stop.E_rad-start.E_rad,dU,gravity_work,gravity_gap=dU+gravity_work,
+            ledger.dE_tot,ledger.flux_work,ledger.src_net,imbalance,
+            seconds=timed.time,allocated=timed.bytes,peak=Int(Sys.maxrss()))
         println(row)
         flush(stdout)
-        Experiment.append_row(joinpath(out,"stage.csv"),row)
+        Experiment.append_row(joinpath(dir,"stage.csv"),row)
     end
 end
 abspath(PROGRAM_FILE) == (@__FILE__) && check_stage(ARGS)
