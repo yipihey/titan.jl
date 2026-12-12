@@ -144,3 +144,5 @@ from turbulent pressure and parcel thermodynamics.
 julia --startup-file=no --project="$SOLVER" scripts/cloud_parcels.jl \
   "$TABLES" "$OUT" "$RUN" 194 188 180 165 150 130 86 1
 ```
+
+The [next 91 steps](slowdown/README.md) show the cost of the sustained timestep reduction.
