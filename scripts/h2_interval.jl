@@ -113,7 +113,17 @@ function distances(coarse,fine)
     ib = [searchsortedfirst(b.r,r)-1 for r in edges[2:end]]
     dv = [Titan.MeshMotion.zone_volume(edges[i-1],edges[i],true) for i in 2:length(edges)]
     rel(x,y,weight) = sum(abs,(x[ia]-y[ib]).*weight)/sum(abs,y[ib].*weight)
-    (;nz=a.nz,ref=b.nz,time_s=a.time,rho_volume=rel(a.rho,b.rho,dv),
+    # The running integral distinguishes a local mismatch from its
+    # effect on enclosed mass and luminosity at any common radius.
+    function enclosed(x,y)
+        diff = cumsum((x[ia]-y[ib]).*dv)
+        value,i = findmax(abs.(diff))
+        value/sum(abs,y[ib].*dv),edges[i+1]
+    end
+    mass_error,mass_r_cm = enclosed(a.rho,b.rho)
+    line_error,line_r_cm = enclosed(coarse.gas_loss,fine.gas_loss)
+    (;nz=a.nz,ref=b.nz,time_s=a.time,mass_error,mass_r_cm,line_error,line_r_cm,
+      rho_volume=rel(a.rho,b.rho,dv),
       T_mass=rel(a.T,b.T,dv.*b.rho[ib]),loss_volume=rel(coarse.gas_loss,fine.gas_loss,dv))
 end
 
