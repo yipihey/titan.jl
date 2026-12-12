@@ -63,7 +63,8 @@ mutable struct NKWorkspace
     ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
     ωg::Vector{Float64}      # Jacobian-row-max (`1/row_jmax`) GMRES row factors (prevents Fjmax/s_w dilution on TDC w=0 rows)
     ωe::Vector{Float64}      # regularized positive-definite GMRES row factors (floor on zero-weight rows)
-    # Preallocated AD residual buffers for jv_ad! and assemble_band!
+    # Jv is preallocated. Grow each band buffer on first use of that AD width.
+    # Most runs only use one of the two widths. Reuse across all Newton iterations.
     δd_jv::Vector{_NKJvDual}
     Rd_jv::Vector{_NKJvDual}
     δd_band::Vector{_NKBandDual}
@@ -109,8 +110,8 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(max_gmres + 1), zeros(n), zeros(max_gmres),
         zeros(n), zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
         Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
-        Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, n), Vector{_NKBandDual}(undef, nb),
-        Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, n), Vector{_NKBandFastDual}(undef, nb),
+        _NKBandDual[], _NKBandDual[], _NKBandDual[],
+        _NKBandFastDual[], _NKBandFastDual[], _NKBandFastDual[],
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),

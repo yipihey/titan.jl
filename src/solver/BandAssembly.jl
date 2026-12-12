@@ -61,9 +61,9 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
         end
 
         D25 = _NKBandFastDual
-        δd25 = nk.δd_band25
-        Rd25 = nk.Rd_band25
-        Fd25 = nk.Fd_band25
+        δd25 = resize!(nk.δd_band25, n)
+        Rd25 = resize!(nk.Rd_band25, n)
+        Fd25 = resize!(nk.Fd_band25, nb)
         zero_p25 = _BAND_FAST_ZERO_P
         unit_p25 = _BAND_FAST_UNIT_P
         p_lane = _BAND_FAST_CHUNK
@@ -189,9 +189,9 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
 
     C = _BAND_CHUNK
     D = _NKBandDual
-    δd = nk.δd_band
-    Rd = nk.Rd_band
-    Fd = nk.Fd_band
+    δd = resize!(nk.δd_band, n)
+    Rd = resize!(nk.Rd_band, n)
+    Fd = resize!(nk.Fd_band, nb)
     zero_p = _BAND_ZERO_P
     unit_p = _BAND_UNIT_P
 
