@@ -59,3 +59,58 @@ seconds. The longer run rejected two error estimates and advanced
 seconds. Comparing the states at step 58 as if they were simultaneous
 would introduce a spurious difference. This is why the exact comparison
 ends at 57.
+
+## Pressure and gravity over the first 523,365 years
+
+At step 93 the cloud was still diffuse. The [centre](centre.csv) cooled
+from 174.82 to 112.09 K. The maximum density moved from shell 1 at
+step 79 to shell 81 at step 93. At the latter step the central density
+was 74.1% of the maximum. The [fixed-radius moments](fixed.csv)
+distinguish a change in force from a change in the comparison region.
+
+The first radius where density falls below half its central value
+can move between shells. Over this interval the number of shells
+before the crossing ranged from 80 to 88 and began at 85. Use all
+three counts throughout. For N shells, sum over the N−1 faces with
+both neighbours in the region. Weight each signed face acceleration
+by radius and the mean of the adjacent shell masses. Normalize by
+the magnitude of the inward gravity moment, including the halo.
+Pressure includes gas and turbulent contributions. The net also
+includes gravity, radiation, viscosity and advection. These moments
+are measured from the saved Float32 profiles. Fixed radii were checked
+at the stored precision. The checks retain the separately recorded
+net acceleration and bound discrepancies due to rounding of each term.
+
+| Shells | Outer radius (R☉) | Pressure range | Net range |
+|---|---:|---:|---:|
+| 80 | 7.486e6 | −3.252 to +4.427 | −4.261 to +3.414 |
+| 85 | 2.545e7 | +0.676 to +1.087 | −0.469 to +0.078 |
+| 88 | 5.304e7 | +0.531 to +0.761 | −0.468 to −0.286 |
+
+For the inner 80 shells the pressure maximum occurs at 79 and the
+minimum at 93. The reversal persists at a fixed radius, even as
+the wider 88-shell region has a net inward moment throughout. The
+regions exchange mass. The moment is neither the acceleration of
+a material shell nor a test of static equilibrium. Check the phase,
+amplitude and location of this feature under refinement before
+interpreting it physically.
+
+The largest step was 0.0230 of the instantaneous central gas free-fall
+time. This ratio does not establish resolution of local sound waves.
+The [solver](solver.csv) spent 1,323.3 seconds in the 93 accepted
+step calls including retries and 297.0 seconds in the first call
+including compilation. Peak process RSS at 93 was 6.13 GB.
+The [recorded imbalances](conservation.csv) sum to +5.064e39 erg
+versus 9.310e45 erg escaping in H₂ lines. This is a signed sum and
+can hide cancellation. It uses the recorded ledger, without an
+independent endpoint energy calculation.
+
+Reproduce with the run above and the analysis scripts at 3c95f09.
+The histories and hashes extend to 93. The exact comparison with
+the shorter run still ends at 57.
+
+```sh
+python3 -B test/test_force_window.py
+python3 -B scripts/force_window.py "$RUN" 1 93 --shells 80 85 88 > fixed.csv
+python3 -B scripts/cloud_centre.py "$RUN" 1 93 > centre.csv
+```
