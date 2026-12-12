@@ -162,8 +162,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     # the luminosities for display. Positive convergence heats the gas.
     conv_power = has(:F_conv) ? A .* sink[:F_conv] : fill(NaN, nb)
     Lcv = conv_power ./ L_SUN
-    add!("cv_heat", "Convective heating [erg g⁻¹ s⁻¹], inner minus outer enthalpy power per shell mass at the snapshot",
-         ltdc ? -diff(conv_power) ./ old.dm : nanv)
+    _add_convective_heat!(add!, ltdc ? conv_power : nothing, old.dm)
     Lcd = has(:F_cond) ? A .* sink[:F_cond] ./ L_SUN : fill(NaN, nb)
     add!("L_conv", "L_conv [L_sun] = 4 pi r^2 F_conv (TDC enthalpy flux)", _avg(Lcv))
     add!("L_cond", "L_cond [L_sun] = 4 pi r^2 F_cond (electron conduction)", _avg(Lcd))
@@ -171,9 +170,10 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     # ---- multigroup ----
     τg = Vector{Vector{Float64}}(undef, ng)
     for g in 1:ng
-        gn = g <= length(GROUP_NAMES) ? GROUP_NAMES[g] : "g$g"
+        gn = _group_name(g)
         Eg = st.E[g, :]
         add!("logE_$g", "log E_$g [erg cm^-3] radiation energy density of group $g ($gn)", _l10.(Eg))
+        _add_face_columns!(add!, st, g, Eg, gn)
         add!("logTrad_$g", "log T_rad,$g [K] = (E_$g / a)^1/4: temperature of the full-spectrum blackbody with the energy density of group $g ($gn)", _l10.((max.(Eg, 0.0) ./ A_RAD) .^ 0.25))
         add!("L_$g", "L_$g [L_sun] = 4 pi r^2 F_$g (group $g ($gn), interface values averaged onto the cells)", _avg(A .* st.F[g, :] ./ L_SUN))
         add!("f_$g", "Eddington factor f_$g = P_$g/E_$g of group $g ($gn), Bezier VEF closure of the residual", has(:f_edd) ? sink[:f_edd][g, :] : nanv)
@@ -257,6 +257,26 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         adds!("h2_closure",scale > 0 ? sum(abs,loss .* volume .- diff(ws.luminosity))/scale : NaN)
     end
     return ExplorerFrameData(F, sn, sv)
+end
+
+function _add_convective_heat!(add!, conv_power, dm)
+    add!("cv_heat", "Convective heating [erg g⁻¹ s⁻¹], inner minus outer enthalpy power per shell mass at the snapshot",
+         isnothing(conv_power) ? fill(NaN, length(dm)) : -diff(conv_power) ./ dm)
+end
+
+_group_name(g) = g <= length(GROUP_NAMES) ? GROUP_NAMES[g] : "g$g"
+
+function _add_face_columns!(add!, st, g, Eg, gn)
+    # Use the unaveraged flux on each shell's outer face. A comparison
+    # with both neighbours is defined only on the interior faces.
+    # Keep logarithms so even weak UV signals survive Float32 export.
+    logFc = _l10.(abs.(st.F[g, 2:end]) ./ C_LIGHT)
+    ratio = fill(NaN, st.nz)
+    for k in 1:st.nz-1
+        ratio[k] = logFc[k] - _l10(max(Eg[k], Eg[k+1]))
+    end
+    add!("logFc_$g", "log |F_$g|/c [erg cm^-3] on each shell's outer face for group $g ($gn). Zero flux omitted.", logFc)
+    add!("logFratio_$g", "log |F_$g|/(c max adjacent E) for group $g ($gn). Staggered grid check only. Zero flux and outer boundary omitted.", ratio)
 end
 
 # Use the same fields for live diagnostics and offline rate reconstruction.

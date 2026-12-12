@@ -1,7 +1,9 @@
-# Append signed H₂ chemistry from checkpoints to a separate copy of a
+# Append signed H₂ chemistry and face diagnostics to a separate copy of a
 # coupled cloud export. The original spectral transfer is never replaced.
 using Titan, Titan.ExplorerFrame, Titan.Residuals
 using Titan.PrimordialNet: I_H2
+using Titan.MeshMotion: face_area, is_spherical
+using Titan.Constants: L_SUN
 include("experiment.jl")
 
 function replay_h2_sources(dir,out,last_step)
@@ -35,9 +37,24 @@ function replay_h2_sources(dir,out,last_step)
                 end
                 # The preparation pass evaluates local chemistry at the saved
                 # endpoint, independently of subsequent line transport.
-                sink = Titan.Trbdf2._line_snapshot(st,build_old_stage(st,cfg),cfg,bc,L,st.dt_next,1.,nothing)
+                old = build_old_stage(st,cfg)
+                sink = Titan.Trbdf2._line_snapshot(st,old,cfg,bc,L,st.dt_next,1.,nothing)
                 rates = ExplorerFrame._h2_sources(sink)
-                ExplorerFrame._add_rate_columns!((k,d,v)->push!(fields,(k,d,v)),rates)
+                function append_field(k,d,v)
+                    k in names && error("Source already includes $k")
+                    push!(fields,(k,d,v))
+                end
+                ExplorerFrame._add_rate_columns!(append_field,rates)
+                for g in 1:st.ngroups
+                    ExplorerFrame._add_face_columns!(append_field,st,g,st.E[g,:],ExplorerFrame._group_name(g))
+                end
+                if cfg.convection.enabled && L.iw > 0 && !("cv_heat" in names)
+                    power = face_area.(st.r,is_spherical(cfg.mesh)) .* sink[:F_conv]
+                    stored = fields[only(findall(==("L_conv"),names))][3]
+                    isequal(stored,Float32.(ExplorerFrame._avg(power ./ L_SUN))) ||
+                        error("Convective luminosity differs at step $step")
+                    ExplorerFrame._add_convective_heat!(append_field,power,old.dm)
+                end
                 step == 0 && println(csv,"step,zone,",join(first.(rates),','))
                 worst = 0.
                 for k in 1:st.nz

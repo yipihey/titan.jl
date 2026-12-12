@@ -342,6 +342,8 @@ const PANELS = [
   grp("logkapP", "Planck absorption κ_P,g (cm² g⁻¹)", { s: "mg", log: true, isl: true }),
   grp("logtau", "Optical depth τ_g", { s: "mg", log: true, isl: true, ref: 2 / 3 }),
   grp("logE", "Radiation energy density E_g (erg cm⁻³)", { s: "mg", log: true, isl: true }),
+  grp("logFc", "Outer face |F_g| / c (erg cm⁻³)", { s: "mg", face: true, log: true, isl: true }),
+  grp("logFratio", "Interior face |F_g| / (c max adjacent E_g)", { s: "mg", face: true, log: true, isl: true, ref: 1 }),
   // convection and conduction
   { s: "cv", t: "L_conv and L_cond against L: |L| (L☉)", c: [["L", "radiative L", false, false, "--run-a"], ["L_conv", "convective", false, false, "--run-b"], ["L_cond", "conduction", false, false, "--c3"]], log: true, abs: true, leg: true, need: ["L_conv", "L_cond"] },
   { s: "cv", t: "Convective flux fraction F_conv / (F_rad + F_conv)", c: [["cv_Fconv_Ftot", "as used", false, false, "--run-a"]], ref: 0, cur: true },
