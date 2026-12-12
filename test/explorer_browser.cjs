@@ -110,6 +110,27 @@ async function test(browser, url, root, target) {
   assert.deepEqual(errors, []);
   console.log("Checked", rawProfile.length, "loaded values,", f.n*meta.fields.length, "exported profile samples and", history.length, "history rows.");
   await page.close();
+
+  const phone = await browser.newPage({ viewport:{width:375,height:812}, isMobile:true, hasTouch:true });
+  phone.on("pageerror", err => errors.push(String(err)));
+  await phone.goto(url);
+  await phone.waitForFunction(() => window.__ready);
+  await phone.selectOption("#run","run1");
+  await phone.selectOption("#xax","zone");
+  await phone.selectOption("#field","mom_gravity");
+  await phone.locator("#pc0").tap();
+  const zone = Number(await phone.inputValue("#zone"));
+  assert(zone > 1 && zone < f.n);
+  assert.equal(Number(await phone.textContent("#sample")),Number(value(field("mom_gravity"),zone-1).toPrecision(9)));
+  for (const action of ["#prev","#next","#refreshbtn"]) {
+    await phone.tap(action);
+    assert((await phone.textContent("#profileValue0")).startsWith("zone " + zone + " "));
+  }
+  await phone.selectOption("#xax","logr");
+  assert((await phone.textContent("#profileValue0")).startsWith("zone " + zone + " "));
+  assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+  await phone.close();
 }
 (async () => {
   const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});

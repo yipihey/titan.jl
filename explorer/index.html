@@ -137,6 +137,19 @@ details.stopped summary { cursor: pointer; font-size: 13px; color: var(--muted);
 .err { color: var(--c4) }
 .mono { font-family: var(--mono) }
 td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--muted); font-size: 12px }
+@media (pointer: coarse) {
+  button, input[type=range], select, input[type=number] { min-height: 44px }
+  button { min-width: 44px }
+  input[type=number], select { font-size: 16px }
+  input[type=checkbox], td.cmp input { width: 22px; height: 22px }
+  .card .hd { display: block }
+  .card .hd .val { text-align: left; overflow-wrap: anywhere }
+  /* Keep the touched chart in place when the readout changes length. */
+  .prof .hd .val { margin-top: 4px; height: 2.9em; overflow: auto; font-size: 12px }
+  .prof.multi .hd .val { height: 7.25em }
+  .prof .ydesc { display: block; overflow: visible; order: 1; color: var(--muted) }
+  .scrub input[type=range] { flex-basis: 100% }
+}
 </style>
 </head>
 <body>
@@ -601,22 +614,30 @@ function panelDesc(R, P) {
 }
 function groupNames(R) { const o = {}; for (let g = 1; g <= NGMAX; g++) { const m = /group \d+ \((\w+)\)/.exec(R.desc["L_" + g] || ""); o[g] = m ? m[1] : "" } return o }
 
+const touchProfiles = matchMedia("(pointer: coarse)");
 function buildProfiles() {
   PANELS.forEach((P, k) => {
     const box = $("profiles_" + P.s), c = document.createElement("div"); c.className = "card prof hid"; c.id = "pcard" + k;
+    c.classList.toggle("multi", P.c.length > 2);
     c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<canvas id="pc${k}"></canvas>`;
     box.appendChild(c);
     const cv = c.querySelector("canvas");
-    const mv = e => { const r = cv.getBoundingClientRect(); ST.cursor = { k, px: e.clientX - r.left }; drawProfiles() };
+    const coordinate = e => {
+      const a = cv._profile;
+      return a.lo + (e.clientX - cv.getBoundingClientRect().left - a.left) * a.scale;
+    };
     cv.addEventListener("click", ev => {
-      const fr = RUNS[ST.run]?.frames[ST.i], a = cv._profile;
-      if (!fr || !a) return;
-      const x = a.lo + (ev.clientX - cv.getBoundingClientRect().left - a.left) * a.scale;
-      const zone = zoneAt(fr, $("xax").value, x);
-      if (zone >= 0) { $("zone").value = zone + 1; probe(); }
+      const fr = RUNS[ST.run]?.frames[ST.i];
+      if (!fr || !cv._profile) return;
+      const zone = zoneAt(fr, $("xax").value, coordinate(ev));
+      if (zone >= 0) { $("zone").value = zone + 1; selectZone(); }
     });
-    cv.addEventListener("pointermove", mv); cv.addEventListener("pointerdown", mv);
-    cv.addEventListener("pointerleave", () => { ST.cursor = null; drawProfiles() });
+    cv.addEventListener("pointermove", e => {
+      if (e.pointerType === "mouse" && cv._profile) { ST.cursor = coordinate(e); drawProfiles(); }
+    });
+    cv.addEventListener("pointerleave", () => {
+      if (ST.cursor !== null) { ST.cursor = null; drawProfiles(); }
+    });
   });
 }
 function legendHTML(R, P, multi, ca) {
@@ -645,9 +666,12 @@ function drawProfiles() {
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
   const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
-  let cx = null;
-  if (ST.cursor && PANELS[ST.cursor.k]) { const Pk = PANELS[ST.cursor.k], wk = $("pc" + ST.cursor.k).getBoundingClientRect().width, mr = Pk.sec ? 62 : 8;
-    cx = xl[0] + (ST.cursor.px - 50) / (wk - 50 - mr) * (xl[1] - xl[0]) }
+  // On touch screens keep the probe on the chosen shell across redraws.
+  // Face quantities live at the outer interface of that same shell.
+  const selected = $("zone").valueAsNumber - 1;
+  const tapped = touchProfiles.matches && ST.cursor === null &&
+                 Number.isInteger(selected) && selected >= 0 && selected < fr.n;
+  const bi = tapped ? selected : ST.cursor === null ? -1 : zoneAt(fr, xk, ST.cursor);
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
@@ -691,23 +715,23 @@ function drawProfiles() {
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
     g.restore();
+    const cx = tapped ? fr.f[P.face ? xk + "_o" : xk][bi] : ST.cursor;
     if (cx !== null) { const px = A.X(cx); if (px >= A.m.l && px <= w - A.m.r) { g.strokeStyle = tok("--muted"); g.lineWidth = 1; g.beginPath(); g.moveTo(px, A.m.t); g.lineTo(px, h - A.m.b); g.stroke() } }
   });
   PANELS.forEach((P, k) => {
     const el = $("profileValue" + k), vis = present(R, P);
-    if (cx === null || !vis) { el.textContent = ""; return }
-    const bi = zoneAt(fr, xk, cx); if (bi < 0) { el.textContent = ""; return }
+    if (bi < 0 || !vis) { el.textContent = ""; return }
     const suffix = P.face ? "_o" : "";
     const rr = "r " + fmt(10 ** fr.f["logr"+suffix][bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix][bi]) + " M☉";
     const xlab = xk === "logr" ? rr : xk === "logm" ? mm_ : "zone " + (bi + 1) + "  ·  " + rr + "  ·  " + mm_;
     const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
-    el.textContent = xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
+    el.textContent = (tapped && xk !== "zone" ? "zone " + (bi + 1) + " · " : "") + xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
   });
   for (const s of ["struct", "mg", "cv"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
-    `<span>Hover a panel for the zone values. Each panel's description strings (from the run's frames.json) are under its title.</span>`;
+    `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
 }
 
 function chips() {
@@ -922,7 +946,11 @@ function exportCSV(profile) {
   a.download = ST.run + (profile ? "-step-" + fr.s.step : "-history") + ".csv";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$("zone").addEventListener("input", probe);
+function selectZone() {
+  probe();
+  if (touchProfiles.matches) { ST.cursor = null; drawProfiles(); }
+}
+$("zone").addEventListener("input", selectZone);
 $("field").addEventListener("change", probe);
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
@@ -939,7 +967,7 @@ function drawAll() {
   safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
 async function selectRun() {
-  if (ST.run !== $("run").value) { ST.pin = null; if (ST.playing) $("play").click(); }
+  if (ST.run !== $("run").value) { ST.pin = null; ST.cursor = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
   if (!RUNS[ST.run]?.frames.length) {
