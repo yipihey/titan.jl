@@ -6,7 +6,9 @@ supersede that column and add an independent boundary luminosity.
 The [independent collider calculation](iterated/README.md) repeats the
 three profiles with spin updates and exports them to the explorer.
 The [implicit response study](material/README.md) checks derivatives,
-thermal coupling and gravity work on an experimental stage.
+thermal coupling and gravity work on an experimental stage. The
+[evolution check](evolution/README.md) records coupled steps and a
+restart comparison on the initial Eulerian cloud.
 
 The archived v1 H2Lines and H2Levels files match the historical checkout byte
 for byte. They use 63 states with v ≤ 2 and J ≤ 20, 231 ExoMol transitions,
