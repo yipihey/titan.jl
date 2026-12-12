@@ -4,15 +4,14 @@ Time-Dependent Convection (TDC) module for Titan.jl v2.
 Pure, stateless, number-type-generic functions (Float64 and arbitrarily nested
 `ForwardDiff.Dual`). Key v2 design properties:
 - Uses Titan.jl v2 outward-positive mass flux `dmdt = +A u_rel ρ` sign convention.
-- Replaces the non-smooth `w = 0, F = 0` kink in the Fischer–Burmeister complementarity
-  function with the C∞ regularized form:
-      φ_ε(w, F) = w + F - √(w² + F² + ε²),   ε = fb_eps * c_s,
-  eliminating Newton limit cycles at marginal convective core onset (`s5_zams15`).
+- Uses the semismooth Fischer–Burmeister row at the default fb_eps = 0.
+  A positive fb_eps selects the regularized form with ε = fb_eps * c_s.
 - Exact Henyey–Vardya–Bodenheimer (1965) thick/thin radiative eddy losses (`tdc_ay`).
 - Exact telescoping turbulent-gas energy exchange (`tdc_exchange` + `tdc_gas_exchange`).
 """
 module TDC
 
+using ..Config: TitanConfig
 using ..Constants: A_RAD, C_LIGHT
 using ..FermiDirac: pval
 
@@ -40,6 +39,11 @@ Base.@kwdef struct TDCPar{T<:Real}
     α_D::T = 1.0
     α_m::T = 0.0
 end
+
+# Standalone kernel defaults retain the historical diffusion coefficient.
+# The coupled solver and the standalone mixing step use the run configuration.
+@inline _tdc_par(cfg::TitanConfig) =
+    TDCPar(α_t = cfg.convection.alpha_t, α_D = cfg.convection.alpha_d)
 
 @inline _sqrtd(x) = pval(x) > 0.0 ? sqrt(x) : x * NaN
 
@@ -107,7 +111,19 @@ end
 
 @inline tdc_pturb(w1, w2, ρ, par::TDCPar) = par.α_p * ρ * 0.5 * (w1 * w1 + w2 * w2)
 
+"""Species diffusivity [cm²/s] for an already nonnegative mixing speed."""
 @inline tdc_dmix(w, ℓ, par::TDCPar) = (par.α_D / 3.0) * ℓ * w
+
+"""
+Coupled diffusivity. Use the existing C¹ onset at zero so the tangent of
+the species flux vanishes on a stationary interface. At w = 1e-5 c_s
+the mixing speed is w/√2. This inherited scale affects mixing, even at
+convergence. It is independent of Newton's velocity normalization.
+"""
+@inline function tdc_dmix(w, ℓ, cs, par::TDCPar)
+    speed = pval(w) <= 0 ? zero(w) : (w * w) / sqrt(w * w + (1.0e-5 * cs)^2)
+    return tdc_dmix(speed, ℓ, par)
+end
 
 @inline tdc_mlt_zeta(U, sup) = pval(sup) > 0.0 ? sup / (sqrt(U * U + sup) + U) : zero(sup + U)
 @inline tdc_mlt_w(a, U, sup) = a * tdc_mlt_zeta(U, sup)

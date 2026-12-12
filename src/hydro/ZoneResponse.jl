@@ -1125,9 +1125,7 @@ end
         sup_if[j] = sup_j
         eps_if[j] = cfg.convection.fb_eps * cs_j
         F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
-        # Smooth C¹ non-negative turbulent diffusivity D_if = (α_D / 3) ℓ w_+ [cm² s⁻¹] (identically 0 with 0 slope for wθ <= 0)
-        w_pos   = pval(wθ[j]) <= 0.0 ? zero(T) : (wθ[j] * wθ[j]) / sqrt(wθ[j] * wθ[j] + (1.0e-5 * cs_j)^2)
-        D_if[j] = (tdc_par.α_D / 3.0) * ell_j * w_pos
+        D_if[j] = tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
     end
 
     ell_z = rws === nothing ? Vector{T}(undef, nz) : rws.ell_z

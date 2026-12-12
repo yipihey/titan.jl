@@ -8,6 +8,7 @@ include(joinpath(@__DIR__,"..","scripts","refine.jl"))
 include("inflow_ledger.jl")
 include("fixed_faces.jl")
 include("test_rosseland_tail.jl")
+include("test_tdc_mixing.jl")
 
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin
