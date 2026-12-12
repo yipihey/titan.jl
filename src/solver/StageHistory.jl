@@ -152,7 +152,7 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
     w_s = zeros(Float64, nz + 1)
     P_turb_s = zeros(Float64, nz)
     if cfg.convection.enabled
-        par = TDCPar(α_p = 2.0 / 3.0, α_t = cfg.convection.alpha_t, α_D = cfg.convection.alpha_d)
+        par = _tdc_par(cfg)
         w_s[1]      = _cb(st_g.w[1], st_n.w[1])
         w_s[nz + 1] = _cb(st_g.w[nz + 1], st_n.w[nz + 1])
         for j in 2:nz

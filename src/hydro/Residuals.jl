@@ -53,7 +53,7 @@ using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, D_OVER_H,
                        equilibrium_constants, primordial_rhs, hd_cooling
 using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
-using ..TDC: TDCPar, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
+using ..TDC: TDCPar, _tdc_par, tdc_dmix, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
 using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
 import ..LinearResponse: lresp_aux
@@ -606,13 +606,6 @@ end
     end
     return get_lte_table(cfg.microphysics.x_primordial, cfg.microphysics.y_primordial, 0.0)
 end
-
-@inline _tdc_par(cfg::TitanConfig) = TDCPar(
-    A_s = 1.0, A_d = 1.0, A_c = 1.0,
-    α_p = 2.0 / 3.0,
-    α_t = cfg.convection.alpha_t,
-    α_D = cfg.convection.alpha_d,
-)
 
 function compute_scales(st::SimState, cfg::TitanConfig;
                         dt::Float64 = 0.0,

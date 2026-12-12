@@ -13,7 +13,7 @@ using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
 using ..MultigroupRad: planck_group_fracs!
-using ..TDC: TDCPar, tdc_pturb
+using ..TDC: _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
 using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols

@@ -11,6 +11,7 @@ module Mixing
 
 using LinearAlgebra
 using ..Config: TitanConfig
+using ..TDC: _tdc_par, tdc_dmix
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
 
@@ -19,7 +20,8 @@ using ..MeshMotion: is_spherical, face_area, zone_volume
 
 Conservatively diffuse a `(ns × nz)` abundance matrix `Y` (e.g., `st.Y_nuc` or `st.x_chem`)
 over `dt` using TDC turbulent velocity `st.w` and mixing length `ell` (length `nz + 1`).
-Zero `bridge`/`tmax`/`capmix` hacks; unconditionally stable and strictly mass-conserving.
+This standalone backward Euler problem uses max(w, 0). The coupled
+residual uses a differentiable onset and solves mixing with the other rows.
 """
 function mix_field!(Y::Matrix{Float64}, st::SimState, ell::AbstractVector{Float64},
                     cfg::TitanConfig, dt::Float64)
@@ -36,13 +38,13 @@ function mix_field!(Y::Matrix{Float64}, st::SimState, ell::AbstractVector{Float6
 
     # Interface diffusion conductances C_j = dt * A_j * ρ_j * D_j / Δr_{c,j} [g]
     C = zeros(Float64, nz + 1)
-    αD_3 = cfg.convection.alpha_d / 3.0
+    par = _tdc_par(cfg)
     @inbounds for j in 2:nz
         wj = max(st.w[j], 0.0)
         wj == 0.0 && continue
         Aj   = face_area(st.r[j], sph)
         ρj   = 0.5 * (st.rho[j - 1] + st.rho[j])
-        Dj   = αD_3 * ell[j] * wj
+        Dj   = tdc_dmix(wj, ell[j], par)
         drc  = max(rc[j] - rc[j - 1], 1e-30)
         C[j] = dt * Aj * ρj * Dj / drc
     end

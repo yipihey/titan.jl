@@ -189,7 +189,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     pg = has(:p_gas) ? sink[:p_gas] : nanv
     add!("cv_w", "TDC: turbulent velocity w at the interface [km/s], averaged onto the cells", ltdc ? _avg(st.w) ./ 1e5 : nanv)
     add!("cv_PtP", "TDC: P_turb / p_gas of the zone (P_turb = TDC turbulent pressure, p_gas = zone EOS pressure)", ltdc && has(:P_turb) ? sink[:P_turb] ./ pg : nanv)
-    add!("cv_Dmix", "TDC: species mixing diffusivity D = alpha_D l w / 3 [cm^2/s] (interface, averaged)", has(:D_if) && ltdc ? _avg(sink[:D_if]) : nanv)
+    add!("cv_Dmix", "Species diffusivity [cm²/s], averaged from faces. D = α_D ℓ w_eff / 3 with w_eff = w² / √(w² + (10⁻⁵ c_s)²) for w > 0 and zero otherwise.", has(:D_if) && ltdc ? _avg(sink[:D_if]) : nanv)
     add!("cv_Q", "Turbulent exchange Q_gas [erg/s] per shell, positive into gas. Snapshot evaluation excludes the time increment.", has(:Q_gas) && ltdc ? sink[:Q_gas] : nanv)
     add!("cv_lmix", "TDC: mixing length l = alpha_MLT H_P [R_sun] (interface, averaged)", has(:ell_if) ? _avg(sink[:ell_if]) ./ R_SUN : nanv)
     add!("cv_sup", "TDC: blob superadiabaticity sup (interface, averaged)", has(:sup_if) ? _avg(sink[:sup_if]) : nanv)
