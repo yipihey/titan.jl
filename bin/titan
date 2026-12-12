@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 JULIA = ["julia", "--startup-file=no", "--project=" + str(ROOT)]
 LIBRARY = ROOT / "test/fixtures/abn02"
-PROBLEMS = ["abn02", "eulerian"]
+PROBLEMS = ["abn02", "eulerian", "z19"]
 TIERS = {
     "smoke": "test_science",
     "unit": "test_rates",
@@ -164,7 +164,7 @@ def launch(a):
         raise ValueError("Run bin/titan setup first")
     if a.h2_tol is not None and (not a.h2_tables or not 0 < a.h2_tol < 1):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
-    if a.compatible_gravity_work and (source != "eulerian" or a.mesh not in ("default","eulerian")):
+    if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
         raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
     if a.h2_tables:
         tables = a.h2_tables.resolve()
@@ -338,7 +338,7 @@ def main():
     match a.command:
         case "list-problems":
             print(
-                "abn02     graded mesh, constant pressure\neulerian  logarithmic mesh, outer inflow"
+                "abn02     red gas (+9 Myr), graded mesh, constant pressure\neulerian  red gas (+9 Myr), logarithmic mesh, outer inflow\nz19       first gas and halo at z=19, logarithmic mesh, outer inflow"
             )
         case "doctor":
             julia(

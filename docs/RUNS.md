@@ -28,13 +28,18 @@ The solver can still allocate substantial memory during compilation.
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |
 |---|---|---|---|
+| z19 | logarithmic from 0.03 solar radii, fixed | inflow | 0.02 |
 | abn02 | exponential grading, Lagrangian | constant pressure | 0.01 |
 | eulerian | logarithmic from 0.03 solar radii, fixed | inflow | 0.02 |
 
-Both start with the digitized ABN02 halo, 100 zones, six radiation groups,
+Use `z19` for the [first output of ABN02](verification/z19.md).
+The historical `eulerian` and `abn02` recipes start with the red gas
+profile nine Myr later. All three use the static z = 19 halo.
+
+Each starts with 100 zones, six radiation groups,
 coupled primordial kinetics, nuclear reactions, neutrinos and convection.
 The recipe overrides the defaults in configs/popiii_default.toml. Read the
-resolved config.toml and boundary.toml in each run. Both recipes use three-body
+resolved config.toml and boundary.toml in each run. All three use three-body
 chemistry and default to analytic H₂ cooling coupled to the IR group.
 Radial Lyman–Werner shielding is separate. Supply `--h2-tables ROOT` to
 use the experimental implicit line calculation instead. The

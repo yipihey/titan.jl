@@ -6,8 +6,10 @@ using ..H2Levels: H2Tables
 
 const GEV_TO_G = 1.7826619216279e-24  # 1 GeV/c² in grams
 
-"""Parse all digitized curves from `data/abn02_red_fig2.csv` into `Dict{String, Tuple{Vector{Float64}, Vector{Float64}}}`."""
-function load_abn02_csv(csv_path::AbstractString = joinpath(@__DIR__, "..", "..", "data", "abn02_red_fig2.csv"))
+_figure(epoch) = joinpath(@__DIR__, "..", "..", "data", "abn02_$(epoch)_fig2.csv")
+
+"""Parse the digitized profiles of one output in ABN02 Figure 2."""
+function load_abn02_csv(csv_path::AbstractString = _figure(:red))
     curves = Dict{String,Tuple{Vector{Float64},Vector{Float64}}}()
     open(csv_path, "r") do io
         for line in eachline(io)
@@ -52,14 +54,16 @@ end
 
 """
 Build an ABN02 `SimState`, `TitanConfig`, and `BoundarySpec` (with static `z = 19`
-`ExternalHalo`) directly from `configs/popiii_default.toml` and `data/abn02_red_fig2.csv`.
+`ExternalHalo`) from Figure 2. Use `epoch=:z19` for the first output, or `:red` (historical
+default) for gas nine Myr later in the same static halo.
 """
 function build_abn02_state(;
     nz::Int = 48,
     R_out_pc::Float64 = 22.55,
     grade_a::Float64 = 10.5,
     config_path::AbstractString = joinpath(@__DIR__, "..", "..", "configs", "popiii_default.toml"),
-    csv_path::AbstractString = joinpath(@__DIR__, "..", "..", "data", "abn02_red_fig2.csv"),
+    epoch::Symbol = :red,
+    csv_path::AbstractString = _figure(epoch),
     inner_radius::Union{Nothing,Float64} = nothing,
     solver::Union{Nothing,SolverConfig} = nothing,
     mesh_mode::Symbol = :lagrangian,
@@ -75,6 +79,7 @@ function build_abn02_state(;
     newton_tol::Float64 = 1.0e-6,
     dterr_rtol::Float64 = 0.05,
 )
+    epoch in (:red,:z19) || throw(ArgumentError("Unknown ABN02 epoch $epoch"))
     nz >= 2 || throw(ArgumentError("ABN02 needs at least two zones"))
     base_cfg = load_config(config_path)
     ali = include_h2_ali || base_cfg.microphysics.include_h2_ali || h2_tables !== nothing
@@ -154,12 +159,18 @@ function build_abn02_state(;
         nothing
     end
 
-    # Core plateau edge r_p = 10^-2.03419 pc (~9.24e-3 pc) matching ABN02 Fig. 2
-    lr_p   = -2.03419
+    # Preserve panel B mass at the first resolved radius (z19), or at
+    # the end of the flat density plateau (red). Use its mean density inside.
+    lr_p = epoch === :z19 ? first(M_lr) : curves["n_r"][1][2]
+    all(>(0),diff(M_lM)) || throw(ArgumentError("Non-increasing ABN02 enclosed mass"))
+    R_out_pc <= 10.0^last(M_lr) || throw(ArgumentError("Radius beyond the ABN02 mass profile"))
     r_p    = 10.0^lr_p * PC_CM
     M_rp   = 10.0^_lininterp(M_lr, M_lM, lr_p) * M_SUN
     ρ_core = M_rp / ((4.0 * π / 3.0) * r_p^3)
-    vr_rp  = _lininterp(v_lM, v_kms, log10(M_rp / M_SUN)) * 1.0e5 # [cm s⁻¹]
+    # Panel E resolves velocities inside the first panel B radius at z19.
+    # Extend only its unresolved part homologously to zero at the origin.
+    r_v = epoch === :z19 ? r_p * cbrt(10.0^first(v_lM) * M_SUN / M_rp) : r_p
+    v_v = epoch === :z19 ? first(v_kms) : _lininterp(v_lM,v_kms,log10(M_rp / M_SUN))
 
     # Smooth C∞ graded spherical mesh from r = 0 to R_out_pc
     R_out = R_out_pc * PC_CM
@@ -187,17 +198,17 @@ function build_abn02_state(;
         if rj <= r_p
             st.m[j] = (4.0 * π / 3.0) * ρ_core * rj^3
         else
-            m_raw = 10.0^_lininterp(M_lr, M_lM, log10(rj / PC_CM)) * M_SUN
-            st.m[j] = max(m_raw, st.m[j - 1] * (1.0 + 1e-6))
+            st.m[j] = 10.0^_lininterp(M_lr, M_lM, log10(rj / PC_CM)) * M_SUN
         end
+        st.m[j] > st.m[j-1] || throw(ArgumentError("Unresolved shell mass at interface $j"))
     end
 
-    # Nodal infall velocities (homologous inside r_p, interpolated outside)
+    # Retain the sign of the measured velocity, including outward motion.
     st.u[1] = 0.0
     @inbounds for j in 2:(nz + 1)
         rj = st.r[j]
-        if rj <= r_p
-            st.u[j] = vr_rp * (rj / r_p)
+        if rj <= r_v
+            st.u[j] = (v_v * 1.0e5) * (rj / r_v)
         else
             st.u[j] = _lininterp(v_lM, v_kms, log10(st.m[j] / M_SUN)) * 1.0e5
         end
@@ -222,16 +233,22 @@ function build_abn02_state(;
             st.E[g, k] = max(A_RAD * T_cmb^4 * b_cmb[g], 1e-35)
         end
 
-        # Coupled primordial species (ABN02 recipe: f_H2 from panel C; x_e = 2e-4 recombined for 1 local t_ff)
-        f_H2_mass = 10.0^_lininterp(H2_lM, H2_lf, lM)
-        x_H2 = clamp(f_H2_mass / X, 1e-8, 0.99)
-        nH_tot = st.rho[k] * X / M_H
-        t_ff = sqrt(3.0 * π / (32.0 * G_NEWTON * st.rho[k]))
-        αB = ModelAtom.solve_atom_qss(cr_H_ic, st.T[k], max(2.0e-4 * nH_tot, 1.0e-6), 0.0, 1.0,
-                                            Float64[], Float64[], Float64[]; N_col = 0.0).α_B
-        x_Hp = clamp(1.0 / (1.0 / 2.0e-4 + αB * nH_tot * t_ff), 1e-10, 0.5)
+        # Panel C reports a mass fraction. x_H2 counts H nuclei bound in H₂.
+        x_H2 = 10.0^_lininterp(H2_lM,H2_lf,lM) / X
+        # Ionization was not plotted. Retain the v1 z19 assumption and
+        # the historical red prescription (recombination for one local t_ff).
+        x_Hp = if epoch === :z19
+            1.0e-4
+        else
+            nH_tot = st.rho[k] * X / M_H
+            t_ff = sqrt(3.0 * π / (32.0 * G_NEWTON * st.rho[k]))
+            αB = ModelAtom.solve_atom_qss(cr_H_ic, st.T[k], max(2.0e-4 * nH_tot, 1.0e-6), 0.0, 1.0,
+                                         Float64[], Float64[], Float64[]; N_col = 0.0).α_B
+            clamp(1.0 / (1.0 / 2.0e-4 + αB * nH_tot * t_ff), 1e-10, 0.5)
+        end
+        0 < x_H2 < 1 - x_Hp || throw(ArgumentError("Invalid ABN02 hydrogen abundance in shell $k"))
         st.x_chem[I_HP, k]   = x_Hp
-        st.x_chem[I_H2, k]   = min(x_H2, 1.0 - x_Hp - 1e-8)
+        st.x_chem[I_H2, k]   = x_H2
         st.x_chem[I_HEP, k]  = 1.0e-10
         st.x_chem[I_HEPP, k] = 1.0e-14
         if st.nspecies >= 6
@@ -261,8 +278,9 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03, h2_tables=nothing)
-    problem in (:abn02, :eulerian) || error("Unknown problem $problem")
-    fixed = problem == :eulerian
+    problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
+    fixed = problem != :abn02
+    epoch = problem == :z19 ? :z19 : :red
     mesh_mode = something(mode, fixed ? :eulerian : :lagrangian)
     mesh_mode in (:lagrangian, :eulerian, :adaptive) || error("Unsupported mesh mode")
     tol = something(rtol, fixed ? 0.02 : 0.01)
@@ -272,7 +290,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, mesh_mode, solver, h2_tables, include_dm=true, include_convection=true,
+    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, include_dm=true, include_convection=true,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

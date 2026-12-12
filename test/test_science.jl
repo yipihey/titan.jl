@@ -56,7 +56,7 @@ include("fixed_faces.jl")
     @test_throws ArgumentError Titan.ABN02.production(:eulerian;nz=1)
     @test_throws ErrorException Titan.ABN02.production(:abn02;rtol=0.0)
     @test_throws ArgumentError Titan.ABN02.build_abn02_state(;include_h2_ali=true)
-    for name in (:abn02,:eulerian)
+    for name in (:abn02,:eulerian,:z19)
         p = Titan.ABN02.production(name;nz=8)
         st,cfg,bc = p
         @test !cfg.microphysics.include_h2_ali && st.nh2lev == 0
@@ -88,6 +88,29 @@ include("fixed_faces.jl")
             end
             @test_throws ErrorException Experiment.restore(dir)
         end
+    end
+
+    @testset "ABN02 first epoch" begin
+        st,cfg,bc = Titan.ABN02.production(:z19;nz=100)
+        red = Titan.ABN02.production(:eulerian;nz=100)
+        @test cfg == red.cfg
+        @test st.r == red.st.r
+        @test bc.ext_halo.r_tab == red.bc.ext_halo.r_tab
+        @test bc.ext_halo.rho_tab == red.bc.ext_halo.rho_tab
+        @test 0 < st.rho[1] < red.st.rho[1]
+        # Independent Figure 2 blue-curve anchors at the inner and outer boundaries.
+        radius = 10.0^(-0.69968) * Titan.Constants.PC_CM
+        mass = 10.0^0.24324 * M_SUN
+        @test st.rho[1] ≈ mass/(4π*radius^3/3)
+        @test st.T[1] ≈ 10.0^2.24260
+        @test st.x_chem[Titan.PrimordialNet.I_H2,1]*cfg.microphysics.x_primordial ≈ 10.0^(-3.12589)
+        @test all(==(1e-4),st.x_chem[Titan.PrimordialNet.I_HP,:])
+        f = (log10(22.55)-1.27742)/(1.36697-1.27742)
+        @test log10(st.m[end]/M_SUN) ≈ (1-f)*3.67024+f*3.76775
+        @test st.u[1] == 0 && maximum(st.u)>0 && st.u[end]<0
+        @test st.u[2]/st.r[2] ≈ st.u[3]/st.r[3]
+        @test_throws ArgumentError Titan.ABN02.build_abn02_state(epoch=:unknown)
+        @test_throws ArgumentError Titan.ABN02.build_abn02_state(epoch=:z19,R_out_pc=300.0)
     end
 
     for label in keys(Experiment.TOML.parsefile(joinpath(Experiment.LIBRARY,"library.toml")))
