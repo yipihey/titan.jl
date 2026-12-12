@@ -90,3 +90,31 @@ Of 231 transitions in the verified 63-level subset, 50 have energies
 above the first group's 0.7551 eV edge. The first-group approximation
 applies its opacity to those lines too. It requires a separate sensitivity
 check before any adoption.
+
+## Group placement at two saved states
+
+The [frozen comparisons](bands.csv) use the two saved endpoints above
+and in the first free-fall trial. Each comparison first reproduces the
+single-group calculation using a matrix of continuum values at the line
+frequencies. It then changes the group assignment according to each
+transition's energy. The continuum shape within each group remains
+Planckian. Scaling the spectrum and its integral by the same exponential
+avoids dividing two vanishing quantities in the Wien tail.
+
+Both single-group controls reproduce the original signed solver's
+escaping power exactly. The group-dependent calculation changes that
+power by −1.27e−13 in relative terms at step 55 and −9.49e−14 at step
+86. Shell differences normalized by absolute shell powers are below
+1.27e−13. Both states are cold and have positive net extinction at the
+sampled lines. This test does not cover the negative intermediate state,
+hot gas or optically thick collapse. It does not validate the spectral
+shape within each band.
+
+Use revision 7c255c0 and the original frozen step 86 directory, with D
+and T as above. The test suite includes independent continua along a
+common ray and recovery of thermal transport from spectral inputs.
+
+```sh
+julia --compiled-modules=existing -O0 -t1 --startup-file=no --project=. test/test_h2_transfer.jl
+julia --compiled-modules=existing -O0 -t1 --startup-file=no --project=. scripts/compare_h2_bands.jl "$T" "$D/frozen-bands" "$D/z19-freefall-outer" "$D/first-dynamical/frozen/z19-freefall-100"
+```
