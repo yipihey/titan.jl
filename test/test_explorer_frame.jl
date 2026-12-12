@@ -73,7 +73,7 @@ function _json(s::AbstractString)
         @assert s[i[]] == '"'; i[] += 1; io = IOBuffer()
         while s[i[]] != '"'
             if s[i[]] == '\\'; i[] += 1; end
-            print(io, s[i[]]); i[] += 1
+            print(io, s[i[]]); i[] = nextind(s, i[])
         end
         i[] += 1; return String(take!(io))
     end
@@ -101,6 +101,8 @@ function _run(nsteps; rec = nothing, snap_every = 2, nz = _EX_NZ)
 end
 
 @testset "Explorer frame recorder (v2-prod-rec)" begin
+    # Frame descriptions use UTF-8 chemistry labels, units and Unicode symbols.
+    @test _json("""["H₂","cm⁻³","κ",null]""") == Any["H₂","cm⁻³","κ",nothing]
     # states shared by E1, E2-E5
     local stA, cfgA, bcA, LA, rundir, rec, saved
     if any(_ex_on, ("E1", "E2", "E3", "E4", "E5"))
@@ -190,7 +192,7 @@ end
         raw = reinterpret(Float32, read(joinpath(ex, "frames.f32")))
         for (i, (s, st)) in enumerate(saved)
             fd = explorer_frame(st, cfgA; bc = bcA)
-            @test [f[1] for f in fd.fields] == [f[1] for f in meta["fields"]]
+            @test [[k,d] for (k,d,_) in fd.fields] == meta["fields"]
             blk = reshape(raw[(i - 1) * nf * n + 1:i * nf * n], n, nf)
             for (j, f) in enumerate(fd.fields)
                 ref = (x -> (y = Float32(x); isfinite(y) ? y : Float32(NaN))).(f[3])
