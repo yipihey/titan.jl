@@ -113,7 +113,7 @@ td.cmp, th.cmp { width: 2.2em; text-align: center }
 td.cmp input { width: 16px; height: 16px; accent-color: var(--focus); cursor: pointer; margin: 0 }
 #livetab tr.cmpon td, #stoptab tr.cmpon td { background: color-mix(in srgb, var(--focus) 8%, transparent) }
 .cmpbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted) }
-.cmpbar button { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer }
+.cmpbar button, .live .sechead button { font: inherit; font-size: 12px; padding: 2px 10px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer }
 #livetab td.desc, #stoptab td.desc { text-align: left; white-space: normal; min-width: 26em; color: var(--muted); font-size: 12px }
 .pill { display: inline-block; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; padding: 1px 6px; border-radius: 9px; border: 1px solid var(--rule); color: var(--muted); margin-left: 6px }
 .pill.run { color: var(--c3); border-color: var(--c3) }
@@ -146,7 +146,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   </header>
 
   <section class="live" aria-label="Runs">
-    <div class="sechead"><h2>Running now</h2><span class="ctl" id="livestamp" aria-live="polite">loading…</span></div>
+    <div class="sechead"><h2>Running now</h2><span class="ctl" style="display:inline-flex;gap:10px;align-items:center"><span id="livestamp" aria-live="polite">loading…</span><button id="refreshbtn" type="button" title="Fetch latest manifest, frames, and step cost">Refresh</button></span></div>
     <div class="cmpbar" id="cmpbar"><span>Tick <b>Compare</b> on any rows to overlay those runs, dashed in their own colours, on the selected run's profiles and track.</span><span id="cmplist"></span><button id="cmpclear" type="button" hidden>Clear</button></div>
     <div class="tablewrap"><table id="livetab"></table></div>
     <details class="stopped"><summary id="stoppedsum">Stopped runs</summary><div class="tablewrap"><table id="stoptab"></table></div></details>
@@ -264,6 +264,9 @@ const PANELS = [
     log: true, fix: [-12, 0.3], leg: true },
   { s: "struct", t: "C, N and O (mass fraction)", c: [["logXC", "C", false, true, "--c5"], ["logXN", "N", false, true, "--c6"], ["logXO", "O", false, true, "--c7"]],
     log: true, cur: true, span: 12, floor: -30, leg: true, none: "No C, N or O above a mass fraction of 1e-30 in the range shown." },
+  { s: "struct", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
+      ["logXS_Ca", "³²S–⁴⁰Ca", false, true, "--c4"], ["logXTi_Fe", "⁴⁴Ti–⁵⁴Fe", false, true, "--c5"], ["logXNi56", "⁵⁶Ni", false, true, "--c6"]],
+    log: true, cur: true, span: 14, floor: -30, leg: true, none: "No Ne–Ni nuclei above a mass fraction of 1e-30 in the range shown." },
   // multigroup
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
@@ -282,16 +285,17 @@ const PANELS = [
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
   { s: "cv", t: "Mach number |u| / c_s", c: [["cv_mach", "|u|/c_s", false, false, "--run-a"]], ref: 0.5, cur: true },
-  { s: "cv", t: "Adiabatic exponent Γ₁ (TDC block)", c: [["cv_gam1", "Γ₁", false, false, "--run-a"]], ref: 5 / 3, cur: true },
+  { s: "cv", t: "Adiabatic exponent Γ₁ (TDC block)", c: [["cv_gam1", "Γ₁", false, false, "--run-a"]], ref: 5 / 3, refs: [[4 / 3, "--c4", "4/3"]], leg: true, cur: true },
   { s: "cv", t: "δ = −∂ln ρ / ∂ln T at constant P (TDC block)", c: [["cv_delta", "δ", false, false, "--run-a"]], cur: true },
 ];
 PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
-const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"]];
+const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
 // track quantities: scalar -> [label, log axis]
 const SLAB = { R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log central density n_c (cm⁻³)", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
-  L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
+  L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],
+  L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
   L_cond_ph: ["Conduction luminosity at the photosphere (L☉)", true], t_yr: ["Time (yr)", false], step: ["Step", false] };
 for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of group " + g + " (R☉)", true]; SLAB["L_ph_" + g] = ["Luminosity at the photosphere of group " + g + " (L☉)", true] }
 
@@ -543,7 +547,8 @@ function legendHTML(R, P, multi, ca) {
     const l = lab, c = ct ? tok(ct) : ca;
     items.push(`<span><i class="sw${dash === true || dash === 3 ? " dash" : dash === 2 ? " dot" : ""}" style="background:${c};color:${c}"></i>${l}</span>`) });
   if (P.abs) items.push(`<span><i class="sw dot" style="color:${tok("--muted")}"></i>negative values (|v|)</span>`);
-  if (P.ref !== undefined) items.push(`<span><i class="sw dot" style="color:${tok("--faint")}"></i>${P.ref === 2 / 3 ? "2/3" : P.ref === 1 / 3 ? "1/3" : P.ref}</span>`);
+  if (P.ref !== undefined) items.push(`<span><i class="sw dot" style="color:${tok("--faint")}"></i>${P.ref === 2 / 3 ? "2/3" : P.ref === 1 / 3 ? "1/3" : P.ref === 5 / 3 ? "5/3" : P.ref}</span>`);
+  if (P.refs) P.refs.forEach(([, rc, rl]) => items.push(`<span><i class="sw dash" style="color:${tok(rc)}"></i>${rl}</span>`));
   return items.join("");
 }
 
@@ -577,6 +582,7 @@ function drawProfiles() {
     if (!any) { note(g, P.none || "No finite values in the range shown."); return }
     if (P.cur) {
       if (P.ref !== undefined) { const rv = P.log ? Math.log10(P.ref) : P.ref; lo = Math.min(lo, rv); hi = Math.max(hi, rv) }
+      if (P.refs) P.refs.forEach(([v]) => { const rv = P.log ? Math.log10(v) : v; lo = Math.min(lo, rv); hi = Math.max(hi, rv) });
       if (P.span && hi - lo > P.span) lo = hi - P.span;
       const pad = 0.06 * (hi - lo || 1); yl = [lo - pad, hi + pad];
     }
@@ -590,6 +596,7 @@ function drawProfiles() {
       xfmt: xk === "zone" ? v => String(Math.round(v)) : (xsp < 1 ? v => v.toFixed(Math.min(6, Math.max(2, Math.ceil(-Math.log10(xsp)) + 1))) : null) });
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
     if (P.ref !== undefined) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); const y = A.Y(P.log ? Math.log10(P.ref) : P.ref); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) }
+    if (P.refs) P.refs.forEach(([rv, rc]) => { g.strokeStyle = tok(rc); g.setLineDash([5, 4]); g.beginPath(); const y = A.Y(P.log ? Math.log10(rv) : rv); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) });
     const draw = (F, cfun, dash, wid) => ents.forEach(e => { for (const neg of P.abs ? [false, true] : [false]) { const ys = tcol(F, P, e, neg); if (!ys) continue;
       const [xs, Ys] = steps(F, xk, Array.from(ys)); line(g, xs, Ys, A.X, A.Y, cfun(e), neg ? 2 : (dash === undefined ? e[2] : dash), wid) } });
     for (const o of ofrs) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
@@ -817,14 +824,18 @@ function markSel() { for (const tr of document.querySelectorAll("#livetab tr.row
 function stamp() { $("livestamp").textContent = MAN ? `manifest ${hm(MAN.updated)} (${ago(MAN.updated)} ago) · checked ${CHECKED ? hm(CHECKED) : "–"}` : "no run list yet" }
 async function getManifest() { const r = await fetch(BASE + "runs.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw new Error("runs.json: HTTP " + r.status); CHECKED = Date.now() / 1000; return r.json() }
 async function refresh() {
-  let man; try { man = await getManifest() } catch (e) { stamp(); return }
-  const old = MAN ? Object.fromEntries(MAN.runs.map(r => [r.name, r.mtime])) : {};
-  const todo = man.runs.filter(r => r.frames && (r.status === "running" || old[r.name] !== r.mtime) && RUNS[r.name]);      // runs already loaded whose data changed
-  const atEnd = RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
-  await Promise.all(todo.map(async r => { await loadRun(r); await loadPerf(r) }));
-  applyManifest(man);
-  const R = RUNS[ST.run]; if (R && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
+  const btn = $("refreshbtn"); if (btn) { btn.disabled = true; btn.textContent = "Refreshing…" }
+  try {
+    let man; try { man = await getManifest() } catch (e) { stamp(); return }
+    const old = MAN ? Object.fromEntries(MAN.runs.map(r => [r.name, r.mtime])) : {};
+    const todo = man.runs.filter(r => r.frames && (r.status === "running" || !RUNS[r.name] || old[r.name] !== r.mtime));
+    const atEnd = RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
+    await Promise.all(todo.map(async r => { await loadRun(r); await loadPerf(r) }));
+    applyManifest(man);
+    const R = RUNS[ST.run]; if (R && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
+  } finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh" } }
 }
+$("refreshbtn").addEventListener("click", refresh);
 $("run").addEventListener("change", selectRun);
 $("ovr").addEventListener("change", drawAll); $("mtch").addEventListener("change", drawAll);
 $("xax").addEventListener("change", () => { syncX(); drawAll() });
@@ -870,7 +881,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   for (const r of MAN.runs) if (r.frames && !RUNS[r.name]) { await loadRun(r); await loadPerf(r) }      // the other runs (overlay, track) in the background
   drawAll();
   window.__ready = true;
-  setInterval(refresh, 120000); setInterval(stamp, 30000);
+  setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
 </script>
 </body>
