@@ -12,10 +12,11 @@ using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
 using ..Gravity: outer_specific_energy, ExternalHalo, halo_potential, halo_mass, gr_factor
-using ..TDC: TDCPar, tdc_pturb
+using ..TDC: tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
-using ..Residuals: eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
+using ..Trbdf2: GAMMA, C2, B_BDF, _cb
+using ..Residuals: EqLayout, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
 
 struct EnergySnapshot
     E_int::Float64
@@ -97,11 +98,33 @@ struct LedgerReport
     rel_imbalance::Float64
 end
 
+# The incoming specific energy uses prescribed species where available.
+# Otherwise ResidualAssembly uses the old coupled composition. For BDF2
+# this is the history of species mass divided by the history of gas mass.
+function _incoming_energy(old,st,cfg,bc,initial)
+    L = EqLayout(cfg)
+    function history(field)
+        v = view(getfield(old,field),:,old.nz)
+        initial === nothing && return v
+        dm(s) = s.rho[end]*zone_volume(s.r[end-1],s.r[end],is_spherical(cfg.mesh))
+        mg,mn = dm(old),dm(initial)
+        u = view(getfield(initial,field),:,initial.nz)
+        [_cb(mg*v[i],mn*u[i])/_cb(mg,mn) for i in eachindex(v)]
+    end
+    x = bc.x_outer !== nothing ? bc.x_outer : L.ns > 0 ? history(:x_chem) : nothing
+    Y = if bc.Y_outer !== nothing
+        bc.Y_outer
+    elseif st.nnuc == NNUC_NS
+        L.ny == NNUC_NS ? history(:Y_nuc) : view(st.Y_nuc,:,st.nz)
+    end
+    eval_eos(bc.rho_outer,bc.T_outer,cfg;x_chem=x,Y_nuc=Y,lte_tab=_lte_tab_for(cfg,st))[2]
+end
+
 """Compute single-stage boundary mechanical/radiative work and volumetric sources `(flux_work, src_net)`
 matching the `θ`-centred `Residuals.residual!` discretization over duration `dt` (including the exact
 `:tov_1pn` post-Newtonian gravitational work excess when `cfg.hydro.gravity == :tov_1pn`)."""
 function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanConfig,
-                                 bc::BoundarySpec, dt::Float64, θ::Float64)
+                                 bc::BoundarySpec, dt::Float64, θ::Float64; initial=nothing)
     nz  = st_new.nz
     ng  = st_new.ngroups
     sph = is_spherical(cfg.mesh)
@@ -116,23 +139,27 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     A1 = face_area(r1, sph)
     Ab = face_area(rb, sph)
 
-    Y1n = has_nuc ? view(st_new.Y_nuc, :, 1) : nothing
-    Y1o = has_nuc ? view(st_old.Y_nuc, :, 1) : nothing
-    x1n = st_new.nspecies > 0 ? view(st_new.x_chem, :, 1) : nothing
-    x1o = st_old.nspecies > 0 ? view(st_old.x_chem, :, 1) : nothing
-    E1n = ng > 0 ? view(st_new.E, :, 1) : nothing
-    E1o = ng > 0 ? view(st_old.E, :, 1) : nothing
-    p1n, _, _ = eval_eos(st_new.rho[1], st_new.T[1], cfg; Y_nuc = Y1n, x_chem = x1n,
-                         E_g = E1n, dr = st_new.r[2] - st_new.r[1],
-                         N_col_H   = NcHn   === nothing ? nothing : NcHn[1],
-                         N_col_He1 = NcHe1n === nothing ? nothing : NcHe1n[1],
-                         N_col_He2 = NcHe2n === nothing ? nothing : NcHe2n[1])
-    p1o, _, _ = eval_eos(st_old.rho[1], st_old.T[1], cfg; Y_nuc = Y1o, x_chem = x1o,
-                         E_g = E1o, dr = st_old.r[2] - st_old.r[1],
-                         N_col_H   = NcHo   === nothing ? nothing : NcHo[1],
-                         N_col_He1 = NcHe1o === nothing ? nothing : NcHe1o[1],
-                         N_col_He2 = NcHe2o === nothing ? nothing : NcHe2o[1])
-    p1 = θ * p1n + (1.0 - θ) * p1o
+    mix(a,b) = (1-θ)*a + θ*b
+    # Summing p dV and the pressure force on interior faces leaves the
+    # adjacent cell's pressure on each prescribed-velocity face. TDC
+    # supplies the matching turbulent pressure work through gas exchange.
+    function cell(st,k,cols)
+        Y = has_nuc ? view(st.Y_nuc,:,k) : nothing
+        x = st.nspecies > 0 ? view(st.x_chem,:,k) : nothing
+        E = ng > 0 ? view(st.E,:,k) : nothing
+        col(a) = a === nothing ? nothing : a[k]
+        p,e,_ = eval_eos(st.rho[k],st.T[k],cfg;Y_nuc=Y,x_chem=x,E_g=E,
+            dr=st.r[k+1]-st.r[k],N_col_H=col(cols[1]),N_col_He1=col(cols[2]),
+            N_col_He2=col(cols[3]),lte_tab=_lte_tab_for(cfg,st))
+        pt = cfg.convection.enabled ? tdc_pturb(st.w[k],st.w[k+1],st.rho[k],_tdc_par(cfg)) : 0.0
+        (p,pt,e)
+    end
+    function face_state(k)
+        pn,tn,en = cell(st_new,k,(NcHn,NcHe1n,NcHe2n))
+        po,to,eo = cell(st_old,k,(NcHo,NcHe1o,NcHe2o))
+        mix(po,pn)+mix(to,tn),mix(eo,en)
+    end
+    p1 = iszero(u1) ? 0.0 : first(face_state(1))
 
     # TITAN tensor viscous stress of zone k (θ-stage values, the same `av_stress` as the residual). Boundary work A u qf:
     # node 1 (no momentum row) and an outer wall/inflow node; free/constant_p outer nodes carry the force in the momentum row.
@@ -163,21 +190,19 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     P_in_mech = A1 * (p1 + q1) * u1
     if bc.outer_kind in (:free, :constant_p)
         P_out += Ab * bc.p_outer * ub
-    elseif bc.outer_kind == :inflow && ub < 0.0
-        Yz = has_nuc ? view(st_new.Y_nuc, :, nz) : nothing
-        xz = st_old.nspecies > 0 ? view(st_old.x_chem, :, nz) : nothing
-        p_in, e_in, _ = eval_eos(bc.rho_outer, bc.T_outer, cfg; Y_nuc = Yz, x_chem = xz)
-        P_out += Ab * ub * (bc.rho_outer * (e_in + 0.5 * ub^2) + p_in)
+    elseif bc.outer_kind == :inflow
+        p_face,e_zone = face_state(nz)
+        vrel = ub - (st_new.r[end]-st_old.r[end])/dt
+        rho_up = vrel < 0 ? bc.rho_outer : mix(st_old.rho[nz],st_new.rho[nz])
+        e_up = vrel < 0 ? _incoming_energy(st_old,st_new,cfg,bc,initial) : e_zone
+        P_out += Ab * (ub*p_face + vrel*rho_up*(e_up + 0.5*ub^2))
     end
 
     if cfg.hydro.compatible_gravity_work && bc.outer_kind == :inflow
-        mix(a,b) = (1-θ)*a + θ*b
         outer_dm(s) = s.rho[end]*zone_volume(s.r[end-1],s.r[end],true)
         specific = outer_specific_energy(mix(st_old.r[nz],st_new.r[nz]),rb,
             mix(st_old.m[nz],st_new.m[nz]),mix(st_old.m[end],st_new.m[end]),
             mix(outer_dm(st_old),outer_dm(st_new)),bc.ext_halo)
-        vrel = ub - (st_new.r[end]-st_old.r[end])/dt
-        rho_up = vrel < 0 ? bc.rho_outer : mix(st_old.rho[nz],st_new.rho[nz])
         P_out += Ab*vrel*rho_up*specific
     end
 
@@ -234,7 +259,7 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
     # Residuals applies g_tov = g_N * f_gr, while Newtonian E_grav tracks -G m M / r,
     # so the non-Newtonian 1PN force does discrete work -dt * ∑ M_j uθ_j * g_N * (f_gr - 1).
     if sph && cfg.hydro.gravity == :tov_1pn
-        par = TDCPar(α_p = 2.0 / 3.0, α_t = cfg.convection.alpha_t, α_D = cfg.convection.alpha_d)
+        par = _tdc_par(cfg)
         dVn = [zone_volume(st_new.r[k], st_new.r[k + 1], true) for k in 1:nz]
         dVo = [zone_volume(st_old.r[k], st_old.r[k + 1], true) for k in 1:nz]
         dmθ = [θ * st_new.rho[k] * dVn[k] + (1.0 - θ) * st_old.rho[k] * dVo[k] for k in 1:nz]
@@ -326,14 +351,9 @@ function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
 end
 
 """
-Check exact full 2-stage TR-BDF2 total energy conservation over a step `(st_n → st_g → st_1)`
-of duration `dt` using Bank et al. (1985) weights (`γ = 2 - √2`, `a = 1/(γ(2-γ))`,
-`b = (1-γ)²/(γ(2-γ))`, `c₂ = (1-γ)/(2-γ)`).
+Check TR-BDF2 energy conservation with the same Bank et al. (1985)
+coefficients as the solver. Combining the two residual equations gives
 
-Combines Stage 1 (`st_n → st_g`, `γ dt`, `θ = 0.5`) and Stage 2 (`y* → st_1`, `c₂ dt`, `θ = 1.0`)
-with the exact algebraic identity `E(t_{n+1}) - E(t_n) = c₂ ΔE_stage2/c₂ + (1 - c₂/...)`,
-i.e. `ΔE = (γ/2) F(t_n) + (γ/2) F(t_γ) ...` with exact quadrature weights
-`w_n = γ/2 * (1 - γ)/(2 - γ) * ...` simplified directly from the two discrete residual equations:
   Stage 1: `E_γ - E_n + γ dt (W_1 - S_1) = 0`
   Stage 2: `E_1 - [E_γ + B (E_γ - E_n)] + c₂ dt (W_2 - S_2) = 0`
   ⇒ `E_1 - E_n + [(1 + B) γ dt W_1 + c₂ dt W_2] - [(1 + B) γ dt S_1 + c₂ dt S_2] ≡ 0`!
@@ -341,14 +361,12 @@ Notice `(1 + B) γ + c₂ = (1/(2 - γ)) + (1 - γ)/(2 - γ) === 1` identically!
 """
 function check_trbdf2_energy(st_n::SimState, st_g::SimState, st_1::SimState,
                              cfg::TitanConfig, bc::BoundarySpec, dt::Float64; h2=nothing)
-    γ  = 2.0 - sqrt(2.0)
-    B  = (1.0 - γ)^2 / (γ * (2.0 - γ))
-    c2 = (1.0 - γ) / (2.0 - γ)
+    γ,B,c2 = GAMMA,B_BDF,C2
     s0 = energy_snapshot(st_n, cfg; ext_halo = bc.ext_halo)
     s1 = energy_snapshot(st_1, cfg; ext_halo = bc.ext_halo)
     dE = s1.E_tot - s0.E_tot
     fs1 = _stage_flux_and_sources(st_n, st_g, cfg, bc, γ * dt, 0.5)
-    fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0)
+    fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0; initial=st_n)
     w1  = 1.0 + B
     flux_work = w1 * fs1.flux_work + fs2.flux_work + _line_work(st_1,cfg,h2)
     src_net   = w1 * fs1.src_net   + fs2.src_net
