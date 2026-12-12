@@ -1,4 +1,4 @@
-# julia --project=. scripts/profile_cost.jl [fixture | managed_directory] [--stacks]
+# julia --project=. scripts/profile_cost.jl [fixture | managed_directory] [--h2-tables=ROOT] [--stacks]
 # One frozen state, with a warm response cache as in preconditioner reuse.
 # Step cost including retries and cold caches is measured in the managed driver.
 using Printf, Profile, Random
@@ -42,7 +42,31 @@ function stacks(label,f,n)
     Profile.print(;format=:flat,sortedby=:count,mincount=2,C=false)
 end
 
-function profile_cost(prob; sample=false)
+# The saved endpoint must be reproduced with this solver and line table.
+# A different continuum prescription can have the same table digest.
+function profile_stage(st,cfg,bc,L,dt,θ,root)
+    old = build_old_stage(st,cfg)
+    if st.nh2lev == 0
+        isnothing(root) || error("Unexpected H₂ tables for a state without level populations")
+        return old
+    end
+    isnothing(root) && error("Coupled profile requires --h2-tables=ROOT and the matching solver")
+    lines = Trbdf2.H2Coupling(Experiment.H2Inputs.load(root),st.nz)
+    Trbdf2.check_h2_mode(st,cfg,lines)
+    snapshot(weight) = Trbdf2._line_snapshot(st,old,cfg,bc,L,dt,weight,nothing)
+    Trbdf2._transfer!(lines,snapshot(1.0),cfg,bc)
+    isequal(lines.ws.pops,st.h2_pops) || error("H₂ populations differ from checkpoint")
+    inputs = snapshot(θ)
+    function refresh()
+        lines.last = nothing  # measure a full solve, bypassing exact reuse
+        Trbdf2._transfer!(lines,inputs,cfg,bc)
+    end
+    measure("H₂ transfer",refresh,2)
+    println((;lines_bytes=Base.summarysize(lines),escape_erg_s=last(lines.ws.luminosity)))
+    Trbdf2._with_lines(old,lines.last.field,st.nz)
+end
+
+function profile_cost(prob; sample=false,root=nothing)
     st,cfg,bc = prob
     L = Experiment.check_layout(st,cfg)
     nk = NKWorkspace(L.neqn, st.nz+1; max_gmres=cfg.solver.gmres_max_iter)
@@ -51,7 +75,7 @@ function profile_cost(prob; sample=false)
     dt = tr ? Trbdf2.GAMMA * st.dt_next : st.dt_next
     θ = tr ? 0.5 : cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
     println((;step=st.step,time_s=st.time,st.nz,mesh=cfg.mesh.mode,dt,θ,threads=Threads.nthreads()))
-    old = build_old_stage(st,cfg)
+    old = profile_stage(st,cfg,bc,L,dt,θ,root)
     sc = compute_scales(st,cfg;dt)
     precompute() = Residuals.precomp_nuc_eos(st,old,cfg,θ)
     pre = precompute()
@@ -60,10 +84,14 @@ function profile_cost(prob; sample=false)
     R,δ,Jv,x = ntuple(_->zeros(nk.n),4)
     residual() = residual!(R,δ,st,old,sc,cfg,bc,L,dt,θ;eos_nuc_pre=pre)
     product() = jv_ad!(Jv,v,st,old,sc,cfg,bc,L,dt,θ;eos_nuc_pre=pre,nk)
+    krylov() = jv_ad!(Jv,v,st,old,sc,cfg,bc,L,dt,θ;eos_nuc_pre=pre,nk,lresp_mode=3)
     assemble() = assemble_band!(nk,st,old,sc,cfg,bc,L,dt,θ;
                                 eos_nuc_pre=pre,precond_only=cfg.solver.use_krylov)
     measure("residual",residual,5)
     measure("Jacobian product",product,5)
+    full = copy(Jv)
+    measure("GMRES product",krylov,5)
+    println((;product_max_abs=maximum(abs,Jv-full),identical=isequal(Jv,full)))
     measure("precompute",precompute,3)
     measure("band assembly",assemble,2)
     factor() = BlockSolver.factorize!(nk.penta,nk.E) || error("Singular band matrix")
@@ -73,13 +101,15 @@ function profile_cost(prob; sample=false)
     println((;workspace_bytes=Base.summarysize(nk),process_peak_rss_bytes=Int(Sys.maxrss())))
     if sample
         stacks("residual",residual,60)
-        stacks("Jacobian product",product,40)
+        stacks("GMRES product",krylov,40)
         stacks("band assembly",assemble,2)
     end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    sources = filter(!=("--stacks"),ARGS)
+    flags = filter(a->startswith(a,"--h2-tables="),ARGS)
+    root = isempty(flags) ? nothing : last(split(only(flags),'=';limit=2))
+    sources = filter(a->a!="--stacks" && !(a in flags),ARGS)
     length(sources) <= 1 || error("Expected one fixture or managed directory")
-    profile_cost(profile_input(isempty(sources) ? nothing : only(sources));sample="--stacks" in ARGS)
+    profile_cost(profile_input(isempty(sources) ? nothing : only(sources));sample="--stacks" in ARGS,root)
 end

@@ -240,6 +240,12 @@ For a [reproducible profile](verification/controller/README.md), run
 `--stacks`. Supply a managed directory to restore the saved configuration
 and boundary. A raw HDF5 file must match a verified fixture or the latest
 managed checkpoint. A state alone cannot identify the external halo.
+For an H₂ run use the solver and compiler settings recorded for the run,
+and pass `--h2-tables=/absolute/path/to/tables`. The probe checks the
+saved populations, times a full transfer without cache reuse, then holds
+the line field fixed during the implicit operator measurements. Compare
+the full directional derivative to the GMRES path at the same input.
+The optional stacks sample the path used by GMRES.
 
 ### Observable definitions
 

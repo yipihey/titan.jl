@@ -83,3 +83,33 @@ These counts overlap. Profile the exact directional response in an
 optimized build before changing it. The band preconditioner already
 uses a cheaper approximation. An approximation there does not establish
 the accuracy of the Jacobian product used by GMRES.
+
+## Optimized profile at step 165
+
+The 100-cell z = 19 trial at a120310 uses 63 H₂ levels, 231 lines and
+the original continuum treatment. To repeat [the measurement](step165/timing.txt)
+with Julia 1.12.6, make a new directory with [this saved
+manifest](step165/latest.toml), the run's boundary.toml and config.toml,
+and ck/ck_000000165.h5 from that run. Do not change the live manifest.
+Use the new script with the original solver checkout as the Julia project.
+
+```sh
+OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 julia --compiled-modules=existing \
+    -O2 -t1 --startup-file=no --project="$ORIGINAL" scripts/profile_cost.jl \
+    "$FROZEN" --h2-tables="$TABLES" --stacks
+```
+
+The saved endpoint populations reproduced exactly. An uncached transfer
+took 1.616 s. A GMRES product took 68.2 ms and allocated 2.04 MB. On
+the single seeded direction, the GMRES and full response products
+were identical. This checks neither the accuracy of the derivatives nor
+their finiteness for other directions. Of 1,928 samples in the GMRES
+directional residual, 1,412 involved the convection thermodynamics
+response and 1,138 included lresp_dJ. The counts overlap. At this cost
+24 products take about as long as one transfer. Both the number and
+the cost of Krylov iterations matter.
+
+The Newton workspace occupied 20.76 MB and line coupling 1.99 MB.
+The process peak was 6.28 GB including compilation before stack sampling.
+The workspace sizes alone do not explain that peak. Cumulative allocation
+figures in the timing log are per call and must not be added to RSS.
