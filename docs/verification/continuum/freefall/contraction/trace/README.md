@@ -86,3 +86,5 @@ general timestep limit or certify a trajectory starting at z = 19.
 To reproduce both measurements together, replace trace_cloud.jl above
 with trace_refine.jl and choose a new output directory. The first listed
 step determines the interval to subdivide.
+
+The [step 166 directional replay](flux/README.md) separates the flux derivative from errors in masked equations.
