@@ -16,7 +16,7 @@ using ..MultigroupRad: planck_group_fracs!
 using ..TDC: TDCPar, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
-using ..Residuals: BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols
+using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 using ..FreeEnergyEOS: EOSConvergenceError
 
@@ -71,10 +71,8 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
     end
 
     @inbounds for j in 1:nb
-        if j == 1 && (cfg.mesh.regular_centre || bc.inner_kind == :wall)
-            st_p.r[1] = st_0.r[1]
-        elseif j == nb && bc.outer_kind in (:wall, :inflow)
-            st_p.r[nb] = st_0.r[nb]
+        if fixed_radius(cfg, bc, j, nb)
+            st_p.r[j] = st_0.r[j]
         else
             cs_j = j == 1 ? cs0[1] : (j == nb ? cs0[nz] : max(cs0[j - 1], cs0[j]))
             dr_j = if j == 1
@@ -190,8 +188,8 @@ end
         end
         Etot[k] = max(s, A_RAD * st.T[k]^4, 1.0e-30)
     end
-    fix_in  = cfg.mesh.regular_centre || bc.inner_kind == :wall
-    fix_out = bc.outer_kind in (:wall, :inflow)
+    fix_in  = fixed_radius(cfg, bc, 1, nz + 1)
+    fix_out = fixed_radius(cfg, bc, nz + 1, nz + 1)
     return adaptive_grid_velocity(st.r, st.rho, st.T, Etot, dt;
                                   spherical = is_spherical(cfg.mesh),
                                   fix_inner = fix_in, fix_outer = fix_out)

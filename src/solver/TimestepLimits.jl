@@ -78,8 +78,8 @@ function _lagrangian_dt_phys(st::SimState, cfg::TitanConfig, bc::BoundarySpec; c
     cfg.mesh.mode == :lagrangian || return Inf
     nz  = st.nz
     sph = is_spherical(cfg.mesh)
-    fix_in  = cfg.mesh.regular_centre || bc.inner_kind == :wall
-    fix_out = bc.outer_kind in (:wall, :inflow)
+    fix_in  = fixed_radius(cfg, bc, 1, nz + 1)
+    fix_out = fixed_radius(cfg, bc, nz + 1, nz + 1)
     dt_p = Inf
     @inbounds for k in 1:nz
         r1 = st.r[k]

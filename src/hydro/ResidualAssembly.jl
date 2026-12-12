@@ -704,15 +704,9 @@ end
     # 6a. GRID EQUATION (IR) for j = 1..nb
     @inbounds for j in 1:nb
         off = (j - 1) * neqn
-        if j == 1 && (cfg.mesh.regular_centre || bc.inner_kind == :wall)
-            R[off + L.ir] = rn[1] - old.r[1]
-        elseif j == 1 && bc.inner_kind == :piston
-            R[off + L.ir] = (rn[1] - old.r[1]) / dt - uθ[1]
-        elseif j == nb && bc.outer_kind in (:wall, :inflow)
-            R[off + L.ir] = rn[nb] - old.r[nb]
-        elseif cfg.mesh.mode == :eulerian
+        if fixed_radius(cfg, bc, j, nb)
             R[off + L.ir] = rn[j] - old.r[j]
-        elseif cfg.mesh.mode == :lagrangian
+        elseif (j == 1 && bc.inner_kind == :piston) || cfg.mesh.mode == :lagrangian
             R[off + L.ir] = (rn[j] - old.r[j]) / dt - uθ[j]
         elseif cfg.mesh.mode in (:prescribed, :adaptive)
             vg = u_grid_prescribed === nothing ? 0.0 : u_grid_prescribed[j]

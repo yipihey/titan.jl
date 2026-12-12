@@ -96,6 +96,20 @@ Base.@kwdef struct BoundarySpec
     Y_outer::Union{Nothing,Vector{Float64}} = nothing # optional inflow nuclear composition at j = nz + 1
 end
 
+"""True exactly where the radius row prescribes r_new = r_old.
+A piston can move on an Eulerian grid. In hydrostatic mode interior
+and free-surface radius rows instead impose momentum balance.
+"""
+@inline function fixed_radius(cfg::TitanConfig, bc::BoundarySpec, j::Int, nb::Int)
+    if j == 1
+        (cfg.mesh.regular_centre || bc.inner_kind == :wall) && return true
+        bc.inner_kind == :piston && return false
+    elseif j == nb && bc.outer_kind in (:wall, :inflow)
+        return true
+    end
+    return cfg.mesh.mode == :eulerian && (j == 1 || !cfg.hydro.hydrostatic)
+end
+
 """Equation index layout within each block `b ∈ 1 .. nz + 1`."""
 struct EqLayout
     neqn::Int
