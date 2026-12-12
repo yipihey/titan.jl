@@ -62,13 +62,12 @@ def measure(fields, step, fraction=None, *, shells=None):
                 **ratios,net_absolute=moment("net",abs)/scale,closure=gap)
 
 
-def frames_for_steps(path, start, stop):
-    if start < 1 or start > stop:
-        raise ValueError("Expected an inclusive interval of accepted steps")
+def saved_frames(path, start, stop):
+    """Read full published frames, including the initial profile without a step row."""
+    if start < 0 or start > stop:
+        raise ValueError("Expected an inclusive interval of snapshots")
     root = path/"export"
     meta = json.loads((root/"frames.json").read_bytes())
-    with (root/"perf.csv").open() as perf:
-        steps = {int(s["step"]): s for s in csv.DictReader(line for line in perf if line.endswith("\n"))}
     idx = meta["scalars"].index("step")
     frames = {f["s"][idx]: f for f in meta["frames"]}
     if len(frames) != len(meta["frames"]):
@@ -80,9 +79,19 @@ def frames_for_steps(path, start, stop):
             record = struct.Struct("<%df" % f["n"])
             fields = {name:record.unpack(data.read(record.size)) for name, _ in meta["fields"]}
             t = f["s"][meta["scalars"].index("time_s")]
-            if t != float(steps[i]["t_s"]):
-                raise ValueError("Inconsistent step time")
-            yield fields, steps[i]
+            yield i, t, fields
+
+
+def frames_for_steps(path, start, stop):
+    if start < 1 or start > stop:
+        raise ValueError("Expected an inclusive interval of accepted steps")
+    root = path/"export"
+    with (root/"perf.csv").open() as perf:
+        steps = {int(s["step"]): s for s in csv.DictReader(line for line in perf if line.endswith("\n"))}
+    for i, t, fields in saved_frames(path, start, stop):
+        if t != float(steps[i]["t_s"]):
+            raise ValueError("Inconsistent step time")
+        yield fields, steps[i]
 
 
 def windows(frames, shells=None):
