@@ -46,3 +46,5 @@ for step in 115 166; do
     h5diff "$CLOUD/ck/ck_000000${step}.h5" "$OUT/trial-${step}.h5"
 done
 ```
+
+The [matched subdivision study](refinement/README.md) reaches the same time with one to eight requested intervals.
