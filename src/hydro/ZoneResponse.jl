@@ -1201,13 +1201,17 @@ function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ
     return nothing
 end
 
+const _H2Sources = @NamedTuple{hm::Float64,ion::Float64,neutral::Float64,
+                               electron::Float64,lw::Float64,hd::Float64}
+
 function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                              E_k::AbstractVector{S}, x_k::AbstractVector{S},
                              X_k::S, Y_k::S, N_H2_k::S,
                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k,
                              cfg::TitanConfig, inc_D::Bool,
                              ng::Int, ns::Int, ng_eff::Int, lrad::Bool, use_mg_opac::Bool,
-                             edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool=true) where {S<:Real}
+                             edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool=true,
+                             h2_sources=nothing) where {S<:Real}
     b_g    = Vector{S}(undef, ng_eff)
     E_col  = Vector{S}(undef, ng_eff)
     χ_col  = Vector{S}(undef, ng_eff)
@@ -1256,7 +1260,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                          xDp = xDp_k, xHD = xHD_k, include_D = inc_D,
                          N_H2_col = N_H2_k, dr = dr_k,
                          N_col_H = NcH_k, N_col_He1 = NcHe1_k, N_col_He2 = NcHe2_k,
-                         cr_trip = cr_S)
+                         cr_trip = cr_S, h2_sources)
     dx_out = Vector{S}(undef, ns)
     dx_out[I_HP]   = rhs.dx_Hp
     dx_out[I_H2]   = rhs.dx_H2
@@ -1347,6 +1351,9 @@ end
                                          lcache::Union{Nothing,LRespCache} = nothing,
                                          diag_out::Union{Nothing,AbstractDict{Symbol,Any}} = nothing) where {T<:Real}
     nz = length(dθ)
+    # Only materialize the breakdown for diagnostic value evaluations.
+    # Each shell owns a separate slot, including in threaded runs.
+    sources = diag_out !== nothing && T === Float64 ? Vector{_H2Sources}(undef,nz) : nothing
     nHm_s = diag_out === nothing ? nothing : zeros(Float64, nz)    # sink arrays (write-only)
     nHt_s = diag_out === nothing ? nothing : zeros(Float64, nz)
     ne_s  = diag_out === nothing ? nothing : zeros(Float64, nz)
@@ -1460,7 +1467,8 @@ end
             end
         else
             res = _eval_chem_rad_zone(T, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                                      NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
+                                      NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2,
+                                      sources === nothing ? nothing : view(sources,k))
         end
         dx_o, Λ_o, nH_o, χ_o, κP_o, κE_o, em_o, sigS_o, nHt_f, ne_f, nHm_f = res
         @inbounds for s in 1:ns; dx_dt[s, k] = dx_o[s]; end
@@ -1478,6 +1486,10 @@ end
         end
     end
     if diag_out !== nothing
+        if sources !== nothing
+            diag_out[:h2_sources] = sources
+            _sink!(diag_out,:dxH2_dt,view(dx_dt,I_H2,:))
+        end
         _sink!(diag_out, :nHm, nHm_s); _sink!(diag_out, :nH_tot, nHt_s); _sink!(diag_out, :ne, ne_s)
     end
     return nothing
