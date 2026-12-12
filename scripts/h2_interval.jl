@@ -1,15 +1,40 @@
 # Independent endpoint reduction for the fixed-grid Eulerian cloud.
-# Usage: julia --project=. scripts/h2_interval.jl NEW_DIR RUN [RUN ...]
+# Usage: julia --project=. scripts/h2_interval.jl [--reference-step=N] NEW_DIR RUN [RUN ...]
 using Titan
+using Printf: @sprintf
 using Titan.Constants: G_NEWTON
 using Titan.Gravity: halo_potential
 using Titan.Residuals: build_old_stage
 include("experiment.jl")
 
-function rows(path)
-    data = readlines(path)
-    headers = split(first(data),',')
-    [Dict(zip(headers,split(row,','))) for row in data[2:end]]
+# Pin the state once for the ledger and explorer. Only an explicit prefix
+# may ignore later checkpoints or rows from a concurrent writer.
+function cloud_snapshot(dir,through=nothing)
+    latest = Experiment.restore(dir)
+    isnothing(through) && return (;latest...,prefix=false)
+    0 < through <= latest.st.step || error("Reference step outside published history")
+    st,cfg = load_checkpoint(joinpath(dir,"ck",@sprintf("ck_%09d.h5",through)))
+    st.step == through && cfg == latest.cfg && st.r == latest.st.r ||
+        error("Reference checkpoint or grid differs")
+    (;st,cfg,bc=latest.bc,prefix=true)
+end
+
+function reference_step(flag)
+    step = tryparse(Int,chopprefix(flag,"--reference-step="))
+    !isnothing(step) && step > 0 || error("Expected --reference-step=N for positive integer N")
+    step
+end
+
+function rows(path,count=nothing)
+    open(path) do io
+        headers = split(readline(io),',')
+        records = isnothing(count) ? eachline(io) : Iterators.take(eachline(io),count)
+        map(collect(records)) do row
+            values = split(row,',')
+            length(values) == length(headers) || error("Incomplete record in $path")
+            Dict(zip(headers,values))
+        end
+    end
 end
 
 # Pair each shell with half the mass on each adjoining node. This regrouping
@@ -41,21 +66,25 @@ function endpoint(st,cfg,bc)
     (;U,K,W,gas,rad,total)
 end
 
-function interval(dir,out)
-    st,cfg,bc = Experiment.restore(dir)
+function interval(dir,out,snapshot=cloud_snapshot(dir))
+    (;st,cfg,bc,prefix) = snapshot
     nz = st.nz
     cfg.mesh.mode == :eulerian && cfg.mesh.regular_centre && cfg.hydro.gravity == :newtonian &&
         cfg.convection.enabled && cfg.microphysics.include_h2_ali && st.nh2lev > 0 &&
         bc.ext_halo !== nothing || error("Expected the Eulerian coupled cloud")
     ck = sort(filter(f->occursin(r"^ck_\d+\.h5$",f),readdir(joinpath(dir,"ck"))))
+    prefix && length(ck)>st.step+1 && resize!(ck,st.step+1)
     length(ck)==st.step+1 || error("Save each checkpoint starting at step zero")
-    budget = rows(joinpath(dir,"conservation.csv"))
-    diag = rows(joinpath(dir,"diagnostics.csv"))
-    solver = rows(joinpath(dir,"solver.csv"))
+    budget = rows(joinpath(dir,"conservation.csv"),prefix ? st.step : nothing)
+    diag = rows(joinpath(dir,"diagnostics.csv"),prefix ? st.step+1 : nothing)
+    solver = rows(joinpath(dir,"solver.csv"),prefix ? st.step : nothing)
     length(budget)==length(solver)==length(diag)-1==st.step || error("Incomplete histories")
     energies = map(enumerate(ck)) do (i,name)
         s,c = load_checkpoint(joinpath(dir,"ck",name))
         s.step == i-1 && c == cfg && s.r == st.r || error("History or fixed mesh differs")
+        check(row) = parse(Float64,row["step"]) == s.step && parse(Float64,row["time_s"]) == s.time
+        check(diag[i]) && (i == 1 || check(solver[i-1])) || error("History clock mismatch at step $(i-1)")
+        i == length(ck) && !isequal(s,st) && error("Endpoint changed")
         endpoint(s,c,bc)
     end
     drift = zero(BigFloat)
@@ -84,23 +113,26 @@ function interval(dir,out)
     Experiment.append_row(joinpath(out,"intervals.csv"),summary)
 end
 
-function profiles(dir)
-    st,cfg,bc = Experiment.restore(dir)
+function profiles(dir,snapshot=cloud_snapshot(dir))
+    (;st,cfg,prefix) = snapshot
     root = joinpath(dir,"export")
     fields,_,scalars,frames = Titan.ExplorerFrame._read_index(joinpath(root,"frames.json"))
+    (prefix ? length(frames) >= st.step+1 : length(frames) == st.step+1) || error("Incomplete frame history")
     line = only(findall(==("h2_line_net"),fields))
     step = only(findall(==("step"),scalars))
+    clock = only(findall(==("time_s"),scalars))
     initial,initial_cfg = load_checkpoint(joinpath(dir,"ck","ck_000000000.h5"))
     initial_cfg == cfg || error("Configuration changed")
     function sample(s,frame)
-        frame.n == s.nz && frame.s[step] == s.step || error("Profile step mismatch")
+        frame.n == s.nz && frame.s[step] == s.step && frame.s[clock] == s.time ||
+            error("Profile clock mismatch")
         gas_loss = open(joinpath(root,"frames.f32")) do io
             seek(io,frame.off+4*s.nz*(line-1))
             Float64.(read!(io,Vector{Float32}(undef,s.nz)))
         end
         (;s,gas_loss)
     end
-    (;cfg,initial=sample(initial,first(frames)),final=sample(st,last(frames)))
+    (;cfg,initial=sample(initial,first(frames)),final=sample(st,frames[st.step+1]))
 end
 
 # Compare piecewise constant fields on the union of shell edges. There
@@ -128,11 +160,14 @@ function distances(coarse,fine)
 end
 
 function audit(args)
+    through = startswith(first(args),"--reference-step=") ? reference_step(popfirst!(args)) : nothing
+    length(args) >= 2 || error("Supply NEW_DIR RUN [RUN ...]")
     out = mkdir(first(args))
     previous = nothing
-    for dir in args[2:end]
-        interval(dir,out)
-        current = profiles(dir)
+    for (i,dir) in enumerate(args[2:end])
+        snapshot = cloud_snapshot(dir,i == 1 ? through : nothing)
+        current = profiles(dir,snapshot)
+        interval(dir,out,snapshot)
         if previous !== nothing && previous.cfg == current.cfg
             # z19 and red share the same physical controls. In a fixed
             # domain both reconstruct M(r_outer) directly from their own table.

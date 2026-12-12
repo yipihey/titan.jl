@@ -1,5 +1,5 @@
 # Matched physical-time audit of alternative solvers on the same gas cloud.
-# julia --project=. scripts/compare_clouds.jl [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time | --vary-diffusion] NEW_DIR REFERENCE EXPERIMENT [...]
+# julia --project=. scripts/compare_clouds.jl [--reference-step=N] [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time | --vary-diffusion] NEW_DIR REFERENCE EXPERIMENT [...]
 include("h2_interval.jl")
 using Titan.Constants: A_RAD
 
@@ -59,10 +59,11 @@ function same_controls(a,b,variation)
     error("Unknown control variation")
 end
 
-function matched_clouds(out,dirs;vary=Symbol[],variation=nothing,vary_reservoir=false)
+function matched_clouds(out,dirs;through=nothing,vary=Symbol[],variation=nothing,vary_reservoir=false)
     length(dirs) >= 2 || error("Supply a reference and at least one comparison")
     variation !== nothing && (!isempty(vary) || vary_reservoir) && error("Change only one control at a time")
-    runs = profiles.(dirs)
+    snapshots = [cloud_snapshot(dir,i == 1 ? through : nothing) for (i,dir) in enumerate(dirs)]
+    runs = profiles.(dirs,snapshots)
     ref = first(runs)
     reference_bc = read(joinpath(first(dirs),"boundary.toml"))
     bc = Experiment.read_boundary(joinpath(first(dirs),"boundary.toml"))
@@ -87,11 +88,11 @@ function matched_clouds(out,dirs;vary=Symbol[],variation=nothing,vary_reservoir=
     bc.rad_outer === :cmb && bc.T_rad_outer > 0 || error("Expected an incident blackbody")
     background = A_RAD*bc.T_rad_outer^4
     area = 4π*a.r[end]^2
-    for (dir,run,changes) in zip(dirs,runs,initial)
+    for (dir,run,changes,snapshot) in zip(dirs,runs,initial,snapshots)
         for change in changes
             Experiment.append_row(joinpath(out,"initial.csv"),(;run=basename(dir),change...))
         end
-        interval(dir,out)
+        interval(dir,out,snapshot)
         b = run.final.s
         if vary_reservoir
             reservoir = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
@@ -125,11 +126,14 @@ function matched_clouds(out,dirs;vary=Symbol[],variation=nothing,vary_reservoir=
 end
 function cloud_cli(args)
     vary_reservoir = false
+    through = nothing
     variation = nothing
     vary = Symbol[]
     while !isempty(args) && startswith(first(args),"--")
         flag = popfirst!(args)
-        if flag == "--vary-reservoir" && !vary_reservoir
+        if startswith(flag,"--reference-step=") && isnothing(through)
+            through = reference_step(flag)
+        elseif flag == "--vary-reservoir" && !vary_reservoir
             vary_reservoir = true
         elseif startswith(flag,"--vary-initial=") && isempty(vary)
             vary = Symbol.(split(last(split(flag,'=';limit=2)),','))
@@ -140,7 +144,7 @@ function cloud_cli(args)
         end
     end
     length(args) >= 3 || error("Supply NEW_DIR REFERENCE EXPERIMENT [...]")
-    matched_clouds(first(args),args[2:end];vary,variation,vary_reservoir)
+    matched_clouds(first(args),args[2:end];through,vary,variation,vary_reservoir)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)

@@ -2,6 +2,36 @@ module CloudAuditChecks
 using Test
 include("../scripts/initial_bath.jl")
 
+@testset "Read only a published prefix" begin
+    @test reference_step("--reference-step=93") == 93
+    for arg in ("0","-1","one","")
+        @test_throws ErrorException reference_step("--reference-step="*arg)
+    end
+    @test_throws ErrorException cloud_cli(["--reference-step=3","--reference-step=4","out","a","b"])
+    mktempdir() do dir
+        prob = Titan.ABN02.production(:z19;nz=12)
+        Experiment.initialize(dir,prob)
+        mkdir(joinpath(dir,"ck"))
+        for k in 0:2
+            prob.st.step = k
+            prob.st.time = 10.0*k
+            Experiment.checkpoint(dir,prob.st,prob.cfg)
+        end
+        latest = read(joinpath(dir,"latest.toml"))
+        snapshot = cloud_snapshot(dir,1)
+        @test snapshot.prefix && snapshot.st.time == 10
+        @test cloud_snapshot(dir).st.time == 20
+        @test_throws ErrorException cloud_snapshot(dir,3)
+        @test read(joinpath(dir,"latest.toml")) == latest
+        ledger = joinpath(dir,"solver.csv")
+        write(ledger,"step,time_s\n1,10\n2")
+        @test only(rows(ledger,1))["time_s"] == "10"
+        @test_throws ErrorException rows(ledger)
+        cp(joinpath(dir,"ck","ck_000000000.h5"),joinpath(dir,"ck","ck_000000001.h5");force=true)
+        @test_throws ErrorException cloud_snapshot(dir,1)
+    end
+end
+
 @testset "Controlled cloud comparison" begin
     s = Titan.ABN02.production(:z19;nz=12).st
     other = deepcopy(s)

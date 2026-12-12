@@ -405,3 +405,31 @@ On the science-gravity branch, add `--compatible-gravity-work` to
 The default leaves the existing physics in place. Read the
 [scope, limitations and numerical checks](verification/gravity/README.md)
 before interpreting the energy columns.
+
+### Compare saved epochs during cloud collapse
+
+For fixed Eulerian meshes with coupled H₂, keep every checkpoint and
+explorer frame starting at step zero. Set `--reference-step=N` to read
+the first run through an already published step while later steps are
+being written. The other runs must end at the reference time in seconds.
+Record the input digests separately. The managed checksum covers the
+latest checkpoint, and earlier files are checked for consistency with
+the grid, configuration and saved clocks.
+
+For example, step 93 of the [spectral pilot](verification/continuum/gain/coupled/long/README.md)
+ends at 16516135376983.941 s. Use a fresh output directory for each test.
+
+```sh
+julia --project=. scripts/compare_clouds.jl --reference-step=93 --refine-time \
+  runs/time-93 "$REFERENCE" "$TIGHTER"
+julia --project=. scripts/h2_interval.jl --reference-step=93 \
+  runs/grid-93 "$REFERENCE" "$FINER"
+```
+
+The time comparison checks for the same initial state, grid and boundary
+and a tighter time tolerance. The grid comparison integrates piecewise
+constant fields over the union of the shell edges for adjacent runs with
+matching configuration and initial total enclosed mass. Check the input
+tables and boundaries separately for grid comparisons. Both tools reduce
+endpoint energies from checkpoints. Radial H₂ gas losses come from the
+Float32 explorer profiles. Escaped line energy comes from the stage ledger.
