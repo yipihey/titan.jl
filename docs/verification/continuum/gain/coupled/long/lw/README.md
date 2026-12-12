@@ -71,3 +71,6 @@ julia -O0 --compiled-modules=existing --startup-file=no --project="$SOLVER" \
 python3 -B test/test_cloud_chemistry.py
 python3 -B scripts/lw_budget.py "$RUN" "$THIN/summary.csv" > lw.csv
 ```
+
+The [solver replay](trace/README.md) distinguishes failed iterations
+dominated by the group 3 flux from those dominated by turbulence.
