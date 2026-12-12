@@ -156,3 +156,37 @@ times, energy closure, phase timing and resolution dependence. Include
 independent physical benchmarks in any validation claim.
 
 Measured results and limitations are in the [verification report](verification/README.md).
+
+### Time refinement from a checkpoint
+
+Use a fresh directory and a physical interval in seconds. The following
+case ran on the experimental branch. The baseline encountered Newton
+failures on this input. See the [late-state report](verification/late/README.md).
+
+```sh
+JULIA_NUM_THREADS=1 bin/titan refine massive --span 1073741824 --out runs/refinement
+```
+
+Each case starts from the same checksummed fixture and controller.
+The runner caps the step at the interval divided by 1, 2 or 4. It leaves
+the normal stability, acceptance and retry checks enabled. Use an interval
+that divides exactly at the saved clock time. A power of two seconds
+usually works. A retry, shorter step, fallback or missed endpoint
+invalidates the comparison and leaves the failed case for inspection.
+The solver can spend a long time retrying before returning.
+
+- `endpoints.csv` records the matched states and stellar surfaces.
+- `changes.csv` compares adjacent refinements. Relative changes use the
+  finer result as denominator. Profile metrics are maximum absolute
+  values of cellwise changes. Radiation uses the group sum. The last
+  column is the base-two logarithm of the ratio of successive differences.
+  Zero differences have no inferred order.
+- `energy.csv` sums signed energies in erg. The interval imbalance is
+  normalized to the largest magnitude of the energy change, boundary
+  work and net sources. The gravity gap adds the change in potential
+  energy to interior work by gravity. Boundary transport can contribute.
+  The remainder is a diagnostic and must never replace the total imbalance.
+
+Each case retains checkpoints, solver history, the energy ledger and
+Explorer output. The study root stores the source, fixture and environment.
+Use the recorded command to repeat the comparison in a new directory.

@@ -1,5 +1,9 @@
 # Science workflow verification, 12 December 2026
 
+The [late-state follow-up](late/README.md) identifies a large gravity
+work discrepancy at step 6400 and compares the code variants on equal
+timesteps. Consult it before interpreting accretion results.
+
 ## What is ready
 
 Use the refactored baseline for development and controlled early collapse

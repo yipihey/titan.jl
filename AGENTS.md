@@ -42,3 +42,14 @@ from files on disk. Never infer its exact revision from current HEAD alone.
   Dec 7 active-set metal and Hessian shortcuts were removed. Recheck the
   exact model before proposing similar speedups. New network links need
   external rate checks in addition to internal detailed balance.
+
+## Late accretion checks
+
+Read [the step 6400 report](docs/verification/late/README.md) before
+changing species weights, high-temperature reactions or Eulerian gravity.
+The standard production tests can pass while the massive fixture has a
+large energy imbalance over an accretion interval. Compare signed energy
+terms over equal physical times and inspect the gravity gap. Keep the
+unmodified fixture and record rejected stage results. The experimental
+solver heavily downweights nearly saturated species. Check the underlying
+equations before treating a small weighted residual as chemical agreement.
