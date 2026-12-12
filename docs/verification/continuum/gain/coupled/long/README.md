@@ -137,3 +137,29 @@ ratio agreed with the sum of signed ledger discrepancies divided by
 the sum of absolute escaping line energies to within 1e−13 relative,
 allowing for differences in floating-point summation order. This checks
 publication and display inputs. The physical solution remains provisional.
+
+### Separate refinement experiments
+
+The following fresh runs target the elapsed time of step 93 in the
+reference, 16516135376983.941 seconds. Use the same 601792e checkout,
+one-thread environment and tables as above. They do not continue the
+reference trajectory.
+
+```sh
+bin/titan run z19 --nz 100 --rtol 0.0025 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 16516135376983.941 --wall 10800 --out "$D/z19-spectral-r93-t0025"
+bin/titan run z19 --nz 199 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 16516135376983.941 --wall 14400 --out "$D/z19-spectral-r93-n199"
+```
+
+The first halves the curvature tolerance. The second keeps the first
+shell and bisects the 99 logarithmic intervals outside it. The coarse
+outer faces of shells 80, 85 and 88 should coincide with the finer
+outer faces of shells 159, 169 and 175. The unchanged innermost cell
+limits the scope of this spatial check. The final interior dual cell
+also covers a different radial interval at each resolution. Compare
+the force profiles at shared faces alongside the integrated moments.
+Verify times, grids, reservoir conditions and controls before comparing
+endpoints. Budgets do not guarantee arrival at the requested time.
