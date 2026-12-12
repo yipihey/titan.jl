@@ -178,3 +178,19 @@ over Funnel. The four-width geometry checks also passed over Funnel,
 with zero pixel shift for the initial z = 19 frame (44 charts) and the
 200-shell red run (45 charts). The local adapter reproduced 5000 H₂
 profile samples and all four recorded step budgets on the latter run.
+
+The history key `logn_c` is log₁₀ of central mass density divided by
+the mass of one hydrogen atom, in cm⁻³. Both the legacy run recorder
+and ExplorerFrame use this definition. At the first z = 19 frame the
+value 3.327018 corresponds to 2123.33 cm⁻³. The initial hydrogen nuclei
+density at X = 0.75 is 1592.50 cm⁻³. Particle counts additionally depend
+on molecular and ionization state. Matching by `logn_c` matches a mass
+density scale.
+
+The Mach 0.1 core runs out from the centre to the last contiguous
+interface with speed below 10% of the inner shell sound speed.
+The z = 19 trial starts with 16.02 solar masses inside that boundary
+and the protostar criterion unmet. The viewer reports the two separately.
+The legacy CSV keys `M_star` and `R_star` still refer to this velocity
+criterion. See [the surface definitions](../../../src/diagnostics/StellarDiagnostics.jl)
+for the additional density, chemical and shock tests.

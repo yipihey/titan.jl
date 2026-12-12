@@ -48,7 +48,7 @@ input[type=number]::placeholder { color: var(--faint) }
 .chips { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums }
 .chip { display: flex; gap: 6px; align-items: baseline }
 .chip b { font-weight: 500; color: var(--fg) }
-.chip span { color: var(--faint); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase }
+.chip span { color: var(--faint); font-size: 11px; letter-spacing: 0.04em }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
 .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center }
 .sw { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 6px; border-radius: 1px }
@@ -177,7 +177,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="ctl"><label for="ovr">Overlay</label>
       <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log n_c</option><option value="M_star">nearest core mass</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -233,7 +233,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="key">
         <div class="ctl"><label for="ty">Quantity</label><select id="ty"></select></div>
         <div class="ctl"><label for="tx">against</label><select id="tx">
-          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="step">step</option><option value="logn_c">log n_c</option><option value="M_star">core mass M*</option></select></div>
+          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="M_star">Mach 0.1 core mass</option></select></div>
       </div></div>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note">Click a track to jump to the nearest frame of the selected run. The vertical line marks the frame shown above. The x axis chosen here is shared by the burning and photosphere charts below.</p>
@@ -361,8 +361,8 @@ const SLAB = {
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Surface inflow rate (M☉ yr⁻¹)", false],
-  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Hydrostatic-core mass M* (M☉)", true], R_star: ["Hydrostatic-core radius R* (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
-  T_c: ["Central temperature (K)", true], logn_c: ["log central density n_c (cm⁻³)", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
+  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], Mdot_surface: ["Inflow near surface (M☉/yr)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
+  T_c: ["Central temperature (K)", true], logn_c: ["log₁₀(ρ_c/m_H) in cm⁻³", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],
   L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
   L_cond_ph: ["Conduction luminosity at the photosphere (L☉)", true], t_yr: ["Time (yr)", false], step: ["Step", false] };
@@ -780,9 +780,10 @@ function updateProfileCursor() {
 function chips() {
   const s = RUNS[ST.run].frames[ST.i].s, c = [];
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
-  add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log n_c", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
+  add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
-  if (finite(s.M_star)) add("M core", s.M_star.toFixed(3) + " M☉"); if (finite(s.R_star)) add("R core", fmt(s.R_star) + " R☉");
+  if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+  if (finite(s.M_star)) add("Mach 0.1 core mass", s.M_star.toFixed(3) + " M☉"); if (finite(s.R_star)) add("Core radius", fmt(s.R_star) + " R☉");
   if (finite(s.r_ph)) { add("r_ph", fmt(s.r_ph) + " R☉"); add("T_eff", fmt(s.T_eff_lum) + " K"); add("L_ph", fmt(s.L_ph) + " L☉") }
   if (finite(s.L_nuc) && s.L_nuc > 0) add("L_nuc", fmt(s.L_nuc) + " L☉");
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");
@@ -808,7 +809,7 @@ function chips() {
 // ---------------------------------------------------------------------------------------------------------------------
 function trackX(fr) { const xk = $("tx").value, s = fr.s; return xk === "M_star" ? (s.M_star > 0 ? Math.log10(s.M_star) : NaN) : s[xk] }
 function xOpts() { const xk = $("tx").value;
-  return { xlabel: xk === "t" ? "years since the run's first frame" : xk === "t_yr" ? "time (yr)" : xk === "step" ? "step" : xk === "logn_c" ? "log n_c (cm⁻³)" : "core mass M* (M☉)", xfmt: xk === "M_star" ? v => fmt(10 ** v) : null } }
+  return { xlabel: xk === "t" ? "years since the run's first frame" : xk === "t_yr" ? "time (yr)" : xk === "step" ? "step" : xk === "logn_c" ? "log₁₀(ρ_c/m_H) in cm⁻³" : "Mach 0.1 core mass (M☉)", xfmt: xk === "M_star" ? v => fmt(10 ** v) : null } }
 const lgp = v => v > 0 ? Math.log10(v) : NaN;
 function seekNearest(cv, e, xs) {
   const px = e.clientX - cv.getBoundingClientRect().left, m = cv._map; if (!m) return;
@@ -837,7 +838,7 @@ function scalarChart(cv, ser, opt) {
   let ri = ST.i; if (cur !== null && cur !== undefined) { const b = nearestIdx(cv, xs, cur); if (b >= 0) { ri = b; hoverLine(g, A, h, xs[ri]) } }
   return { ri, xs };
 }
-const xdesc = (q, xk) => xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log n_c " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
+const xdesc = (q, xk) => xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
 
 function fillTrackSel() {
   const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => k !== "nz" && k !== "t_yr" && k !== "step") : [];
