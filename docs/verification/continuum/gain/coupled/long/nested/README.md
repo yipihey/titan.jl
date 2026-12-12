@@ -92,3 +92,9 @@ first-call compilation were suspended for about 10 seconds for browser
 verification within the four-core budget. Exclude those wall times
 from speed comparisons. Neither the baseline nor the time refinement
 was suspended.
+
+The 199-shell job was also suspended for about 20 seconds in step 32
+for the checkpoint reader tests and 17 seconds in step 39 for browser
+checks. Exclude those two recorded step durations as well. The
+[comparison tools](../../../../../../RUNS.md#compare-saved-epochs-during-cloud-collapse)
+can now read the reference at step 93 during later evolution.
