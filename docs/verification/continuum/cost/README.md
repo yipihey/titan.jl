@@ -56,3 +56,28 @@ relative change of −5.00e−15. These measurements use a new sensitivity
 script because the original timing gate requires bitwise equality.
 The exact gate remains intact. The speed ratio applies to transfer
 on fixed inputs and cannot be used to predict the entire trajectory.
+
+## Coupled evolution with the revised weights
+
+Use the 100-shell static correction run as the control. For the
+candidate checkout `d9cf986`, repeat the same fresh start with the
+new numerical weights. The [initial state test](trajectory/initial.csv)
+detects differences in H₂ populations of at most 2.23e−16 and
+requires exact equality in every other field.
+
+```sh
+bin/titan run z19 --nz 100 --compatible-gravity-work --h2-tables "$T" --every 1 --snap 1 --steps 80 --until 151503009764.2541 --out "$D/z19-fast-weights"
+# Analysis checkout
+julia --project=. -t1 -O0 scripts/compare_clouds.jl --vary-initial=h2_pops "$D/weights-comparison" "$D/z19-totalflux" "$D/z19-fast-weights"
+```
+
+The [26-step trajectory](trajectory/differences.csv) gives a maximum
+temperature change of 3.16e−10 K between solvers. The [integrated
+escaping power](trajectory/intervals.csv) changed by 1.94e−13 in
+relative terms. Both variants made 78 transfers, reused 26 fields,
+and took 215 Newton iterations. GMRES counts changed from 406 to
+397. The [step times](trajectory/cost.csv) for steps 2–26 decreased
+from 290.61 to 173.24 seconds, or 40.4%. The first step includes
+compilation. The sum excludes frame construction and initialization.
+Reported peak RSS and last-step allocations come from status.toml.
+They are different measures and neither is a sustained memory rate.
