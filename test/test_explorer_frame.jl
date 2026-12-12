@@ -314,3 +314,7 @@ end
         @test tf > 0
     end
 end
+
+module H2SourceTests
+include("test_h2_sources.jl")
+end
