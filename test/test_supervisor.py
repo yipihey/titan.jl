@@ -47,7 +47,8 @@ class Supervisor(unittest.TestCase):
         ck = src / "ck/step.h5"
         ck.write_bytes(b"test state")
         (src / "latest.toml").write_text(f'file="step.h5"\nsha256="{cli.sha(ck)}"\n')
-        for name in ("boundary.toml", "config.toml", "provenance.json"):
+        (src / "config.toml").write_text("[microphysics]\n")
+        for name in ("boundary.toml", "provenance.json"):
             (src / name).touch()
         argv = ["titan", "branch", str(src), "--out", str(child), "--rtol", "0.005"]
         meta = {"files": {}, "git": "test", "args": argv}
@@ -76,7 +77,19 @@ class Supervisor(unittest.TestCase):
         self.assertIsNone(cli.info(child)["r_ph"])
         self.assertFalse(cli.info(child)["writer_lock"])
 
+    def test_coupled_resume_requires_tables_before_launch(self):
+        (self.root / "latest.toml").touch()
+        (self.root / "config.toml").write_text('[microphysics]\nh2_tables_sha256 = "pinned"\n')
+        with (
+            patch.object(sys, "argv", ["titan", "resume", str(self.root)]),
+            patch.object(cli, "julia") as worker,
+            self.assertRaisesRegex(ValueError, "h2-tables"),
+        ):
+            cli.main()
+        worker.assert_not_called()
+
     def test_resume_requires_matching_inputs(self):
+        (self.root / "config.toml").write_text("[microphysics]\n")
         (self.root / "latest.toml").touch()
         cli.emit(self.root / "provenance.json", {"files": {"src/State.jl": "changed"}})
         with (
