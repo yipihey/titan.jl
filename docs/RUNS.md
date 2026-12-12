@@ -133,6 +133,7 @@ with the radius history to identify jumps of a single grid cell.
 | test unit | Rates suite |
 | test solver | Solver, AD, EOS, kinetics, network and mesh regression tests |
 | test integration | Explorer frame and recording checks |
+| test gravity | Pressure support, potential derivatives, energy closure, mass transport and shock propagation |
 | test production | D1–D4 Jacobian, restart, convection and order gates |
 | test full | Entire Julia test suite |
 | benchmark | Existing end-to-end ABN02 benchmark |
@@ -190,3 +191,10 @@ The solver can spend a long time retrying before returning.
 Each case retains checkpoints, solver history, the energy ledger and
 Explorer output. The study root stores the source, fixture and environment.
 Use the recorded command to repeat the comparison in a new directory.
+
+
+On the science-gravity branch, add `--compatible-gravity-work` to
+`bin/titan refine` for the experimental Newtonian thermal correction.
+The default leaves the existing physics in place. Read the
+[scope, limitations and numerical checks](verification/gravity/README.md)
+before interpreting the energy columns.
