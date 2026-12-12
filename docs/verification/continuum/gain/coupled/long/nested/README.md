@@ -98,3 +98,6 @@ for the checkpoint reader tests and 17 seconds in step 39 for browser
 checks. Exclude those two recorded step durations as well. The
 [comparison tools](../../../../../../RUNS.md#compare-saved-epochs-during-cloud-collapse)
 can now read the reference at step 93 during later evolution.
+
+The [time comparison](time/README.md) follows both 100-shell runs to
+the same elapsed time and measures the last pressure reversal.

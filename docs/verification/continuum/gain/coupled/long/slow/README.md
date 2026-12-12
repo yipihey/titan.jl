@@ -78,3 +78,14 @@ The first call took 365 seconds including compilation. The following
 This allocation count measures memory traffic, not peak resident memory.
 The [endpoint hashes](189.sha256) identify the four replay outputs.
 They must never be substituted for the continuous checkpoints.
+
+The [all-shell comparison](189-fields.csv) uses eight intervals as
+reference. The largest temperature difference was 0.277 K. The
+largest fractional differences were 0.208% for temperature and
+0.0820% for density. The maximum change in turbulent speed was
+0.268 cm s⁻¹, 3.47% of the reference peak, which was only 7.73 cm s⁻¹.
+These quantities have different relative sensitivities.
+
+```sh
+python3 -B scripts/compare_cloud_states.py "$OUT/bins-8.h5" "$OUT/bins-1.h5" > 189-fields.csv
+```
