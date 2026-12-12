@@ -147,8 +147,12 @@ The study runs seven cases sequentially with 100/200/400 zones,
 0.02/0.01/0.005 tolerances, and Eulerian, Lagrangian and adaptive motion.
 Each axis varies separately. Only cases reaching the specified time enter
 study.csv. Failures leave error.txt and a nonzero exit. Each case is a
-checkpoint and diagnostics directory with shared study-level provenance.
+checkpoint and diagnostics directory. The study root contains study.toml,
+Manifest.toml and a shared source/ snapshot of the inputs. The ABN02
+workflows skip generated fe_lte caches because coupled kinetics bypass them.
 The example is an initial-condition check. For scientific conclusions,
 repeat to meaningful epochs and compare trajectories at common physical
 times, energy closure, phase timing and resolution dependence. Include
 independent physical benchmarks in any validation claim.
+
+Measured results and limitations are in the [verification report](verification/README.md).
