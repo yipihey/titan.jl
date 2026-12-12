@@ -42,11 +42,16 @@ end
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
-    t == 0 && return (1.0,1.0,0.5)
+    if abs(t) < 1/64
+        # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
+        # series once and recover both other weights without division.
+        # In q the first omitted term |t|^7/8! is below 6e-18.
+        w = evalpoly(t,(1/2,-1/6,1/24,-1/120,1/720,-1/5040))
+        q = muladd(-t,w,1.0)
+        return muladd(-t,q,1.0),q,w
+    end
     q = -expm1(-t)/t
-    # In t*w the first omitted term |t|^7/8! is below 6e-18 here.
-    w = abs(t) < 1/64 ? evalpoly(t,(1/2,-1/6,1/24,-1/120,1/720,-1/5040)) : (1-q)/t
-    exp(-t),q,w
+    exp(-t),q,(1-q)/t
 end
 
 @inline function _segment(I, ds, α, S, χc, B)
