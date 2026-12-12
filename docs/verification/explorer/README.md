@@ -289,3 +289,32 @@ the four viewport widths and three axes above. The step test verified
 all 98 accepted steps in the completed 0.00125 run against perf.csv on
 desktop and mobile layouts. Both layouts also exercised a fallback and
 a backward Euler step in the synthetic series.
+
+## Radiation energy and convective heating
+
+The equilibrium ratio is (T_gas / T_rad)⁴, computed from the difference
+of the stored base-ten log temperatures. The probe and CSV use the
+dimensionless linear ratio. Equal energies alone do not prove a thermal
+spectrum. The line_heating column is −h2_line_net divided by the
+density recovered from logrho, in erg g⁻¹ s⁻¹. A positive value heats
+the gas. Both derived quantities inherit the precision of the original
+Float32 fields.
+
+The stored cv_Q is a signed power per shell. Positive means energy
+enters the gas, as in the gas row of ResidualAssembly. The historical
+description reversed this direction. The viewer corrects that label
+without changing the data. This field evaluates the exchange at the
+snapshot with identical old and new states. It excludes time evolution
+of the turbulent energy. Mixing diffusivity has a separate plot in
+cm² s⁻¹. When cv_heat is present, the per-mass heating panel compares
+convective enthalpy flux convergence with line heating. Archived runs
+without that field cannot supply the full radial convergence from
+rounded, cell-averaged luminosities alone.
+
+On the public viewer the browser test checked 5,520 stored values in
+the five-frame Eulerian run and exported 1,104 profile values plus the
+derived columns. The coupled test compared both derived fields at all
+6,000 zone samples of z19-time-quarter, alongside 30,000 H₂ samples and
+59 interval budgets. The running 100-zone control had 50 visible charts
+with zero displacement across three profile axes at widths 375, 760,
+1064 and 1300 pixels.

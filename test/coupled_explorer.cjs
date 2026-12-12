@@ -25,7 +25,7 @@ const rows = file => {
     const data = await page.evaluate(()=>{
       const {ST,RUNS} = window.__ex;
       return RUNS[ST.run].frames.map(({f,s})=>({s,f:Object.fromEntries(
-        Object.keys(f).filter(k=>k.startsWith("h2_")).map(k=>[k,Array.from(f[k])])
+        Object.keys(f).filter(k=>k.startsWith("h2_") || ["line_heating","lte_energy_ratio"].includes(k)).map(k=>[k,Array.from(f[k])])
       )}));
     });
     const diagnostic = rows("diagnostics.csv"), budget = rows("conservation.csv");
@@ -64,6 +64,12 @@ const rows = file => {
         else assert(Number.isNaN(s.imbalance_per_h2));
       }
       const {off,n} = meta.frames[i];
+      const field = k => meta.fields.findIndex(([name])=>k===name);
+      const val = (k,z) => raw.readFloatLE(off+4*(field(k)*n+z));
+      for (let z=0;z<n;z++) {
+        assert.equal(f.line_heating[z],-val("h2_line_net",z)/10**val("logrho",z));
+        assert.equal(f.lte_energy_ratio[z],10**(4*(val("logT",z)-val("logTrad",z))));
+      }
       for (const k of ["h2_L","h2_ortho","h2_div","h2_absorbed","h2_line_net"]) {
         const j = meta.fields.findIndex(([name])=>k===name);
         assert(j>=0);

@@ -64,6 +64,11 @@ async function test(browser, url, root, target) {
   const f = meta.frames.at(-1);
   const field = key => meta.fields.findIndex(([k]) => k === key);
   const value = (j,z) => data.readFloatLE(f.off + 4 * (j*f.n + z));
+  const equilibriumRatio = z => 10 ** (4*(value(field("logT"),z)-value(field("logTrad"),z)));
+  await page.selectOption("#field","lte_energy_ratio");
+  await page.fill("#zone","2");
+  assert.equal(Number(await page.textContent("#sample")), Number(equilibriumRatio(1).toPrecision(9)));
+  assert.match(await page.evaluate(()=>window.__ex.RUNS.run1.desc.cv_Q),/positive into gas/);
   const ratio = z => {
     const g = value(field("mom_gravity"),z), net = value(field("mom_net"),z);
     return g === 0 ? NaN : Math.abs(net/g);
@@ -100,12 +105,12 @@ async function test(browser, url, root, target) {
   };
   const profile = await download("#profileCSV");
   assert.equal(profile.length, f.n+1);
-  assert.deepEqual(JSON.parse("[" + profile[0] + "]").slice(-3),
-    ["pressure_support","radiation_support","relative_momentum"]);
+  assert.deepEqual(JSON.parse("[" + profile[0] + "]").slice(-4),
+    ["lte_energy_ratio","pressure_support","radiation_support","relative_momentum"]);
   for (let z=0; z<f.n; z++) {
     const row = profile[z+1].split(",").slice(6);
-    const derived = row.splice(-3).map(x=>x==="" ? NaN : Number(x));
-    assert.deepEqual(derived,[support("mom_pressure",z),support("mom_radiation",z),ratio(z)]);
+    const derived = row.splice(-4).map(x=>x==="" ? NaN : Number(x));
+    assert.deepEqual(derived,[equilibriumRatio(z),support("mom_pressure",z),support("mom_radiation",z),ratio(z)]);
     assert.equal(row.length,meta.fields.length);
     row.forEach((x,j) => assert.equal(x === "" ? NaN : Number(x), value(j,z)));
   }

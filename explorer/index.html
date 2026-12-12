@@ -347,7 +347,10 @@ const PANELS = [
   { s: "cv", t: "Convective flux fraction F_conv / (F_rad + F_conv)", c: [["cv_Fconv_Ftot", "as used", false, false, "--run-a"]], ref: 0, cur: true },
   { s: "cv", t: "TDC turbulent velocity w (km s⁻¹)", c: [["cv_w", "w", false, false, "--run-a"]], log: true, cur: true, none: "w = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent pressure P_turb / p_gas", c: [["cv_PtP", "P_t/P", false, false, "--run-a"]], log: true, cur: true, none: "P_t/P = 0 everywhere in the range shown." },
-  { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹) and exchange Q", c: [["cv_Dmix", "D_mix", false, false, "--run-a"], ["cv_Q", "|Q| (gas → turbulence)", true, false, "--run-b"]], log: true, abs: true, cur: true, leg: true, none: "D_mix = Q = 0 everywhere in the range shown." },
+  { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
+  { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
+  { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
+  { s: "cv", t: "Equilibrium / evolved radiation energy", c: [["lte_energy_ratio","aT⁴ / ΣE"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
   { s: "cv", t: "Mach number |u| / c_s", c: [["cv_mach", "|u|/c_s", false, false, "--run-a"]], ref: 0.5, cur: true },
@@ -414,6 +417,10 @@ async function loadRun(e) {
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
     // One Float32 significand per rate, with a separate binary exponent
     // so cold molecular gas can retain nonzero values below 10⁻⁴⁵.
+    // Older frames already hold the signed source added to gas. Their
+    // description instead gave the direction of the turbulence source.
+    if (desc.cv_Q?.startsWith("TDC: gas -> turbulence exchange Q_gas"))
+      desc.cv_Q = "Turbulent exchange Q_gas [erg/s] per shell, positive into gas. Snapshot evaluation excludes the time increment.";
     const rateKeys = names.filter(k=>k.startsWith("frac_h2_rate_")).map(k=>k.slice(5));
     for (const k of rateKeys) {
       if (k in desc || !("exp2_"+k in desc)) throw Error("Inconsistent H₂ rate columns");
@@ -442,6 +449,20 @@ async function loadRun(e) {
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      if (f.logT && f.logTrad && !f.lte_energy_ratio) {
+        desc.lte_energy_ratio = "Derived from stored temperatures as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
+        f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
+          const ratio = 10 ** (4*(t-f.logTrad[j]));
+          return finite(ratio) && ratio > 0 ? ratio : NaN;
+        });
+      }
+      if (f.h2_line_net && f.logrho && !f.line_heating) {
+        desc.line_heating = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+        f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>{
+          const rho = 10 ** f.logrho[j];
+          return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
+        });
+      }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
         ["radiation_support","mom_radiation","Radiation force"]
