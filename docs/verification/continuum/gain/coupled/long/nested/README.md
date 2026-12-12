@@ -95,7 +95,8 @@ was suspended.
 
 The 199-shell job was also suspended for about 20 seconds in step 32
 for the checkpoint reader tests and 17 seconds in step 39 for browser
-checks. Exclude those two recorded step durations as well. The
+checks. Additional scheduling pauses affected steps 52, 65, 74 and
+75. Exclude those durations as well. The
 [comparison tools](../../../../../../RUNS.md#compare-saved-epochs-during-cloud-collapse)
 can now read the reference at step 93 during later evolution.
 

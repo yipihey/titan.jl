@@ -250,7 +250,8 @@ output is sparse. Hover or tap selects an actual step. The step field
 can resolve individual records when multiple points share a pixel.
 The frame cursor uses the closest saved profile, which may differ from
 the selected performance step. The Step CSV contains all eleven recorded
-columns plus t_ff_s and dt_over_t_ff, with the run identifiers. It uses
+columns plus t_ff_s, dt_over_t_ff, dt_over_wall and gmres, with the run
+identifiers. It uses
 the precision of perf.csv, including the recorded central density.
 
 For the [time comparison](../continuum/freefall/time/README.md) the
@@ -271,6 +272,26 @@ node test/explorer_steps.cjs "$RUN_URL" "$D/z19-time-quarter"
 node test/explorer_hover.cjs "$RUN_URL"
 node test/coupled_explorer.cjs "$RUN_URL" "$D/z19-time-quarter"
 ```
+
+## Linear solver work
+
+GMRES is a counter difference across one entire advance, including
+rejected attempts. Its source is solver.csv, attached by step to
+managed frames. The browser requires the same step and exact time in
+seconds in the frame and perf.csv. It shows dots only at matching
+observations. Steps without a count are blank in the export and a run
+without any matches omits the panel. A genuine zero remains visible.
+The speed is simulated seconds per wall second computed from perf.csv.
+Managed wall time includes compilation and retries during the advance
+and excludes writing outputs. It is stored to four significant digits.
+
+The public viewer passed the step check above on desktop and mobile.
+Synthetic cases cover missing profiles, mismatched clocks, zero counts,
+six-digit counts and zero durations. For the live 100-shell spectral
+run at 375 pixels, steps 246 through 248 showed 306, 6,946 and 265
+linear iterations and no chart displacement. The middle step advanced
+1.09 × 10⁷ simulated seconds per wall second. With this panel present,
+all 56 charts stayed in place across the four widths and three axes.
 
 ## Recovery modes in the cost readout
 

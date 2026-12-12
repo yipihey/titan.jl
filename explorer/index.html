@@ -270,9 +270,10 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
       <div class="card perf"><div class="hd"><h3>TR-BDF2 curvature / tolerance</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>GMRES iterations across all attempts</h3><div class="val" id="pv8"></div></div><canvas id="pf8"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
@@ -410,7 +411,7 @@ const SLAB = {
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
-  gmres: ["GMRES iterations", false], error_estimate: ["Raw controller value (mode dependent)", false],
+  gmres: ["GMRES iterations including retries", false], error_estimate: ["Raw controller value (mode dependent)", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
@@ -551,7 +552,7 @@ async function loadRun(e) {
     let perf = [];
     if (e.perf !== false) {
       const r = await fetch(url(key + "/perf.csv", v), { cache: "no-store" });
-      if (r.ok) perf = parsePerf(await r.text());
+      if (r.ok) perf = parsePerf(await r.text(), frames);
       else if (e.perf) throw Error("step history unavailable");
     }
     if (key === ST.run) ST.pfcur = null;
@@ -562,13 +563,20 @@ async function loadRun(e) {
       { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err:error };
   }
 }
-function parsePerf(txt) {
+function parsePerf(txt, frames = []) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
   lines.pop(); // Ignore a trailing row still being appended.
   const rows = lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
     Object.fromEntries(hd.map((k,j) => [k,k === "mode" ? v[j] : v[j] === "" ? NaN : Number(v[j])])))
     .filter(o => Number.isSafeInteger(o.step)).map(stepScales);
   if (rows.some((o,i)=>i && o.step <= rows[i-1].step)) throw Error("Unordered step history");
+  // Sparse snapshots carry the solver ledger. Never borrow a neighbour's cost.
+  const saved = new Map(frames.map(({s})=>[s.step,s]));
+  for (const o of rows) {
+    const s = saved.get(o.step);
+    o.gmres = finite(o.t_s) && s?.time_s === o.t_s && Number.isSafeInteger(s.gmres)
+      && s.gmres >= 0 ? s.gmres : NaN;
+  }
   return rows;
 }
 
@@ -1055,9 +1063,10 @@ function drawNuc() {
 function stepScales(o) {
   const G = 6.67430e-8; // Constants.G_NEWTON
   const t = finite(o.rho_c) && o.rho_c > 0 ? Math.sqrt(3*Math.PI/(32*G*o.rho_c)) : NaN;
-  return {...o, t_ff_s:t, dt_over_t_ff:finite(t) && t > 0 && finite(o.dt_s) && o.dt_s > 0 ? o.dt_s/t : NaN};
+  const ratio = seconds => finite(seconds) && seconds > 0 && finite(o.dt_s) && o.dt_s > 0 ? o.dt_s/seconds : NaN;
+  return {...o, t_ff_s:t, dt_over_t_ff:ratio(t), dt_over_wall:ratio(o.wall_s)};
 }
-const perfCharts = Array.from({length:7},(_,i)=>$("pf"+(i+1)));
+const perfCharts = Array.from({length:8},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
 // Search the measured steps directly, including gaps and nonzero starts.
 function nearestStep(rows, step) {
@@ -1080,9 +1089,9 @@ function perfCursor(o) {
     $("costStep").value = o?.step ?? "";
     $("costStep").setCustomValidity("");
   }
-  const values = o ? [fmt(o.wall_s)+" s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
+  const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
-    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o)] : [];
+    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–"] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -1141,6 +1150,10 @@ function drawPerf() {
   panel(perfCharts[5], "pv6", P.map(o => o.dt_over_t_ff), true, { c: "--run-b" });
   panel(perfCharts[6], "pv7", P.map(o => o.mode === "trbdf2" ? o.err_est : NaN), true,
     { c: "--c3", ref:0, dots:true, none:"No positive TR-BDF2 estimates." });
+  const gmres = perfCharts[7];
+  gmres.parentElement.hidden = !P.some(o=>finite(o.gmres));
+  if (gmres.parentElement.hidden) gmres._A = null;
+  else panel(gmres, "pv8", P.map(o=>o.gmres), false, { c:"--c3", zero:true, dots:true });
   for (const cv of perfCharts) {
     const A = cv._A;
     if (A) {
@@ -1230,7 +1243,7 @@ function downloadCSV(R,header,rows,suffix) {
 $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];
   if (!R?.perf.length) return;
-  const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff"];
+  const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres"];
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });
