@@ -213,3 +213,47 @@ for name in files(x)
     @assert c == d && isequal(a,b) name
 end' "$D/z19-bath-motion" "$D/z19-bands-100"
 ```
+
+Both initial-flux experiments subsequently reached 151503009764.2541 s
+in 26 steps. At this time the largest differences anywhere between
+the two states were 1.96e−10 K in gas temperature and 8.94e−8 cm/s
+in velocity. The [profiles](startup/differences.csv) and
+[energy audit](startup/intervals.csv) show that the first-step
+transient largely decayed in this comparison. An identical endpoint
+alone could have missed the transient.
+
+```sh
+julia --project=. -t1 -O0 scripts/compare_clouds.jl --vary-initial=F "$D/startup-end" "$D/z19-bands-100" "$D/z19-bath-initial"
+```
+
+Without an option, the script requires exact initial equality. The
+option records the [initial difference](startup/initial.csv) and
+requires every other state field to agree exactly. Use the separate
+first-step audit to verify that F is the predicted dipole.
+
+## Outer radiation boundary
+
+The VEF sweep returns g as the average direction cosine of the total
+outgoing intensity. For isotropic incident light the inward hemisphere
+has energy density E_bg/2 and signed flux −c E_bg/4. The net boundary
+flux divided by c is therefore g(E−E_bg/2)−E_bg/4. The earlier formula
+g(E−E_bg) applied the same direction cosine to both hemispheres. They
+agree for g = 1/2 or a dark boundary.
+
+At revision `2f693a1`, the constant-source sphere check above also
+integrates the intensity at the surface. Giving both closures the
+independent surface mean isolates the angular relation. The table
+uses 256 shells and the same normalization as the interior check.
+
+| τ | S | Reference H | Earlier H | Corrected H |
+|---:|---:|---:|---:|---:|
+| 0.01 | 0.5 | −0.001654233 | −0.001239648 | −0.001654481 |
+| 0.01 | 2 | 0.003308466 | 0.002491536 | 0.003308962 |
+| 0.5 | 0.5 | −0.058939721 | −0.043061726 | −0.058953911 |
+| 0.5 | 2 | 0.117879441 | 0.098945873 | 0.117908641 |
+
+Errors decreased at each doubling from 32 to 256 shells. All 45
+checks in `test/test_thin_flux.jl` passed. This test isolates the
+boundary equation. In a live step the outermost cell mean still
+approximates the surface energy, and motion requires a frame
+transformation.
