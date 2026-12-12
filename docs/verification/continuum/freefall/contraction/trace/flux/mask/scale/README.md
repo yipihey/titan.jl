@@ -70,3 +70,6 @@ residual weights and checks whether the accepted states change.
 
 The [thin flux audit](closure/README.md) evaluates the unsummed radiation
 flux equations directly from these saved states.
+
+The [group-local scaling trial](group/README.md) tests the cost of
+removing normalization by the total radiation energy.
