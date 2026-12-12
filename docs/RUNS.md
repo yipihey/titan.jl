@@ -39,7 +39,9 @@ chemistry and analytic H₂ cooling coupled to the IR group. Radial Lyman–Wern
 shielding is separate. Level-resolved line transfer is unavailable in these
 equations. New ABN02 inputs requesting it fail at setup. Historical zero-level
 checkpoints retain their original flag and equations with a warning. Check
-`h2_ali_requested`, `h2_ali_coupled` and `h2_cooling` in status.toml.
+`h2_ali_requested`, `h2_ali_coupled` and `h2_cooling` in status.toml. Run `bin/titan test h2` without external
+tables. For an independent check with the v1 solver and data, see the
+[H₂ comparison and grid study](verification/h2/README.md).
 
 Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
 Changing --mesh changes grid motion while preserving the initial profile
@@ -147,6 +149,7 @@ with the radius history to identify jumps of a single grid cell.
 | test smoke | Composition, boundaries, checkpoint identity, tampering, stellar criteria, active set, overlapping worker slots |
 | test workflow | Uninterrupted versus split run with a fresh workspace and stale output |
 | test unit | Rates suite |
+| test h2 | Constant-source transport, statistical equilibrium, optically thin and thick limits |
 | test solver | Solver, AD, EOS, kinetics, network and mesh regression tests |
 | test integration | Explorer frame and recording checks |
 | test gravity | Pressure support, potential derivatives, energy closure, mass transport and shock propagation |

@@ -23,6 +23,7 @@ TIERS = {
     "unit": "test_rates",
     "solver": "test_v2_perf_improvements",
     "gravity": "test_gravity_work",
+    "h2": "test_h2_transfer",
     "production": "test_production_gates",
     "workflow": "test_experiment",
     "integration": "test_explorer_frame",
@@ -253,6 +254,12 @@ def main():
     commands.add_parser("validate").add_argument("config", type=Path)
     commands.add_parser("test").add_argument("tier", choices=TIERS)
     commands.add_parser("status").add_argument("directory", type=Path)
+    h2 = commands.add_parser("h2-check", help="Compare v1 H2 transfer with v2 level kinetics on saved collapse states")
+    h2.add_argument("fixtures", choices=("cloud", "dense", "bounce"), nargs="+")
+    h2.add_argument("--tables", type=Path, required=True, help="v1 literature root containing H2lines and H2coll")
+    h2.add_argument("--out", type=Path, required=True)
+    h2.add_argument("--native", action="store_true", help="also run standalone v2 line transfer")
+    h2.add_argument("--study", action="store_true", help="repeat dense transfer with numerical controls varied")
     study = commands.add_parser("study")
     study.add_argument("--out", type=Path, required=True)
     study.add_argument("--until", type=float, required=True)
@@ -320,8 +327,12 @@ def main():
                 a.config,
             )
         case "test":
-            flags = ["--compiled-modules=existing", "-O0"] if a.tier == "smoke" else []
+            flags = ["--compiled-modules=existing", "-O0"] if a.tier in ("smoke", "h2") else []
             julia(*flags, ROOT / "test" / (TIERS[a.tier] + ".jl"))
+        case "h2-check":
+            flags = [key for key, enabled in (("--study", a.study), ("--native", a.native)) if enabled]
+            julia("--compiled-modules=existing", "-O0", ROOT / "scripts/h2_reference.jl",
+                  a.tables, a.out, *a.fixtures, *flags)
         case "benchmark":
             julia(ROOT / "benchmarks/abn02_popiii.jl")
         case "migrate":
