@@ -7,7 +7,7 @@ energy, nuclear heating, thermal neutrino cooling, and boundary mechanical/radia
 """
 module EnergyLedger
 
-using ..Constants: G_NEWTON
+using ..Constants: G_NEWTON, A_RAD
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
@@ -179,6 +179,15 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
             P_rad += Ab * Fb - A1 * F1
             Er1 += θ * st_new.E[g, 1]  + (1.0 - θ) * st_old.E[g, 1]
             Erb += θ * st_new.E[g, nz] + (1.0 - θ) * st_old.E[g, nz]
+        end
+        # Sum the upwind E_adv_f[nb] in ResidualAssembly across groups.
+        # The Planck fractions partition a*T^4. Use the outer zone on reversal.
+        # The inflow boundary is fixed, and transport uses grid-relative velocity.
+        if bc.outer_kind == :inflow
+            vrel = ub - (st_new.r[end] - st_old.r[end]) / dt
+            Tbg = bc.T_rad_outer >= 0.0 ? bc.T_rad_outer : cfg.radiation.t_cmb
+            E_upwind = vrel < 0 ? A_RAD * max(Tbg, 0.0)^4 : Erb
+            P_rad += Ab * vrel * E_upwind
         end
         # Moving-boundary radiation pressure work matching Residuals.jl wk = A_{k+1} u_{k+1} f E - A_k u_k f E
         P_rad += Ab * ub * (Erb / 3.0) - A1 * u1 * (Er1 / 3.0)

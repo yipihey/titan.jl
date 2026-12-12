@@ -5,7 +5,10 @@ using Titan.Constants: R_SUN, M_SUN, titan_pfor, titan_slot
 using Titan.NewtonKrylov: _at_floor
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 
+include("inflow_ledger.jl")
+
 @testset "Science workflow" begin
+    test_inflow(Titan.EnergyLedger)
     @test Titan.State.NNUC_COUPLED == Titan.NucNet.NS
     @test Titan.PrimordialNet.D_OVER_H == Titan.Composition.D_OVER_H
     @test_throws ArgumentError Titan.ABN02.production(:eulerian;nz=1)

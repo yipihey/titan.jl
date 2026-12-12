@@ -18,6 +18,8 @@ using .Experiment
             println(io,"9999,stale")
         end
         Experiment.main(["resume",split,"-","100","-1","default","0.03","1","1e6","1","1","1e15"])
+        first_row = split(readlines(joinpath(split,"conservation.csv"))[2],',')
+        @test parse(Float64, last(first_row)) < 1e-11
         @test before == read(joinpath(split,"ck","ck_000000001.h5"))
         @test isequal(Experiment.restore(cont).st,Experiment.restore(split).st)
         @test length(readlines(joinpath(split,"solver.csv")))==3
