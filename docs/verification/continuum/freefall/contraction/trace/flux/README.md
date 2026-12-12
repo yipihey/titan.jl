@@ -39,3 +39,5 @@ julia -O2 --compiled-modules=existing --startup-file=no --project=. \
 julia -O0 --compiled-modules=existing --startup-file=no --project=. \
   "$REPORT/trace_mask.jl" "$OUT/flux" "$OUT/masks.csv"
 ```
+
+The [radiation mask experiment](mask/README.md) compares five retries and three matched endpoints.
