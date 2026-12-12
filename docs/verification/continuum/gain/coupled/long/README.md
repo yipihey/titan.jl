@@ -169,3 +169,6 @@ The [endpoint radiation check](../../../freefall/contraction/trace/flux/mask/sca
 The [shared-face comparison](nested/README.md) identifies an initial pressure gradient that depends on how the digitized enclosed mass is sampled.
 
 The [later contraction](slow/README.md) reaches steps comparable with the central free-fall time and needs a separate accuracy check.
+
+The [H₂ histories and line depths](chemistry/README.md) distinguish the
+three-body crossover from the molecular fraction and optical thickness.
