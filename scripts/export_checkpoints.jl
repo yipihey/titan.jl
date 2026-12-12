@@ -2,10 +2,14 @@
 # julia --project=. scripts/export_checkpoints.jl RUN NEW_DIRECTORY [--legacy-abn02]
 using Titan, Titan.IO, Titan.ExplorerFrame
 include("experiment.jl")
+using Titan.Trbdf2: H2Coupling
 
 function main(args)
     legacy = length(args) == 3 && last(args) == "--legacy-abn02"
-    length(args) == 2 || legacy || error("Expected RUN NEW_DIRECTORY [--legacy-abn02]")
+    coupled = length(args) == 4 && args[3] == "--h2-tables"
+    length(args) == 2 || legacy || coupled ||
+        error("Expected RUN NEW_DIRECTORY [--legacy-abn02 | --h2-tables ROOT]")
+    lines = nothing
     rundir,outdir = args[1:2]
     ckdir = joinpath(rundir,"ck")
     files = filter(f -> occursin(r"^ck_\d+\.h5$",basename(f)), readdir(ckdir;join=true))
@@ -16,6 +20,8 @@ function main(args)
     if managed
         legacy && error("Use the recorded boundary for this run")
         prob = Experiment.restore(rundir)
+        coupled && (lines = H2Coupling(Experiment.H2Inputs.load(args[4]),prob.st.nz))
+        Titan.Trbdf2.check_h2_mode(prob.st,prob.cfg,lines)
         # Never include an unpublished or orphaned checkpoint ahead of latest.toml.
         filter!(f -> step(f) <= prob.st.step,files)
         bc_for = (_,_) -> prob.bc
@@ -35,7 +41,7 @@ function main(args)
         Experiment.check_layout(st,cfg)
         st,cfg
     end
-    nok,nskip = export_checkpoint_dir(files,outdir,bc_for;load=checked_load)
+    nok,nskip = export_checkpoint_dir(files,outdir,bc_for;load=checked_load,lines)
     println("frames=$nok skipped=$nskip")
     nskip == 0 && nok > 0 || error("Incomplete export")
 end

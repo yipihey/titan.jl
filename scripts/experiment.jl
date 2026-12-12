@@ -79,6 +79,7 @@ function check_layout(st,cfg)
 end
 
 include("references.jl")
+include("h2_inputs.jl")
 include("milestones.jl")
 
 function with_tolerance(cfg,rtol)
@@ -247,6 +248,9 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    length(args) in (12,15) || error("Unexpected experiment inputs")
+    path,threshold,gravity = length(args) == 15 ? args[13:15] : ("","","false")
+    tables = isempty(path) ? nothing : H2Inputs.load(path)
     tol = parse(Float64,rtol)
     prob = if action == "resume"
         restore(dir)
@@ -255,13 +259,24 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),rtol=tol>0 ? tol : nothing,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
+    end
+    lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
+    if !isempty(threshold) || parse(Bool,gravity)
+        action == "run" || error("Only new clouds accept changes to gravity and line controls")
+        d = Titan.Config.config_to_dict(prob.cfg)
+        isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
+        parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
+        prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
+    end
+    if action == "run" && lines !== nothing
+        initialize_h2!(prob.st,prob.cfg,prob.bc,lines)
     end
     if action != "resume"
         initialize(dir,prob)
     end
-    run(dir,prob,parse(Int,steps),parse(Float64,wall),parse(Int,every),parse(Int,snap),parse(Float64,until))
+    run(dir,prob,parse(Int,steps),parse(Float64,wall),parse(Int,every),parse(Int,snap),parse(Float64,until);lines)
 end
 end
 if abspath(PROGRAM_FILE) == @__FILE__

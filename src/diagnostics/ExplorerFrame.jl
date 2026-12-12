@@ -432,14 +432,16 @@ end
 Build `outdir/{frames.f32,frames.json,track.csv}` from checkpoint files through the same frame function and writer as the live
 recorder.  `files` are read-only; a file that fails to load or to frame is skipped (reported through `on_error(file, exception)`).
 """
-function export_checkpoint_dir(files, outdir, bc_for; load = nothing, on_error = (f, e) -> @warn("skipping checkpoint $f: $(sprint(showerror, e))"))
+function export_checkpoint_dir(files, outdir, bc_for; lines = nothing, load = nothing, on_error = (f, e) -> @warn("skipping checkpoint $f: $(sprint(showerror, e))"))
     mkdir(outdir)  # exclusive creation, never clear a live export
     rec = recorder_open(outdir)
     nok = 0; nskip = 0
     for f in files
         try
             st, cfg = load(f)
-            record_frame!(rec, st, cfg; bc = bc_for(st, cfg))
+            bc = bc_for(st,cfg)
+            frame = explorer_frame(st,cfg;bc,lines)
+            record_frame!(rec, st, cfg; bc,frame)
             nok += 1
         catch e
             on_error(f, e); nskip += 1

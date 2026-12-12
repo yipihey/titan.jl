@@ -95,6 +95,8 @@ def provenance():
         ROOT / "Project.toml",
         ROOT / "Manifest.toml",
         ROOT / "scripts/experiment.jl",
+        ROOT / "scripts/h2_inputs.jl",
+        ROOT / "docs/verification/h2/tables.toml",
         ROOT / "scripts/references.jl",
         ROOT / "scripts/milestones.jl",
         ROOT / "bin/titan",
@@ -109,6 +111,8 @@ def provenance():
         "--",
         "src",
         "scripts/experiment.jl",
+        "scripts/h2_inputs.jl",
+        "docs/verification/h2/tables.toml",
         "scripts/references.jl",
         "scripts/milestones.jl",
         "bin/titan",
@@ -158,6 +162,19 @@ def launch(a):
         raise ValueError("Expected a managed run directory containing latest.toml")
     if not (ROOT / "Manifest.toml").exists():
         raise ValueError("Run bin/titan setup first")
+    if a.h2_tol is not None and (not a.h2_tables or not 0 < a.h2_tol < 1):
+        raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
+    if a.compatible_gravity_work and (source != "eulerian" or a.mesh not in ("default","eulerian")):
+        raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
+    if a.h2_tables:
+        tables = a.h2_tables.resolve()
+        for path, expected in read(ROOT / "docs/verification/h2/tables.toml").items():
+            if sha(tables / path) != expected:
+                raise ValueError(f"Changed H₂ input {path}")
+    if resume or branch:
+        has_tables = bool(read(a.source / "config.toml")["microphysics"].get("h2_tables_sha256"))
+        if has_tables != bool(a.h2_tables):
+            raise ValueError("Use --h2-tables only for a checkpoint with coupled H₂ lines")
     meta, patch = provenance()
     if a.command == "replay":
         meta["reference"] = read(LIBRARY / "library.toml")[source]
@@ -221,6 +238,9 @@ def launch(a):
                 a.every,
                 a.snap,
                 a.until,
+                a.h2_tables.resolve() if a.h2_tables else "",
+                a.h2_tol if a.h2_tol is not None else "",
+                str(a.compatible_gravity_work).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -282,11 +302,17 @@ def main():
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
         cmd.set_defaults(nz=100, inner_rsun=0.03, mesh="default", rtol=None)
+        cmd.set_defaults(h2_tables=None, h2_tol=None, compatible_gravity_work=False)
+        if name != "replay":
+            cmd.add_argument("--h2-tables", type=Path, help="Verified v1 data for experimental coupled H₂ transfer")
         if name == "replay":
             cmd.add_argument("problem", choices=read(LIBRARY / "library.toml"))
         elif name == "run":
             cmd.add_argument("problem", choices=PROBLEMS)
             cmd.add_argument("--nz", type=int)
+            cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
+            cmd.add_argument("--compatible-gravity-work", action="store_true",
+                             help="Experimental Eulerian gravity work correction")
             cmd.add_argument("--inner-rsun", type=float)
             cmd.add_argument("--mesh", choices=["lagrangian", "adaptive", "eulerian"])
         else:

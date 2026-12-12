@@ -12,7 +12,7 @@ using ..State: SimState
 using ..IO: save_checkpoint
 using ..Residuals: BoundarySpec, EqLayout
 using ..NewtonKrylov: NKWorkspace
-using ..Trbdf2: advance_step!
+using ..Trbdf2: advance_step!, H2Coupling
 
 """
 Run `st` forward in time under `cfg` and `bc` until `st.time >= cfg.solver.t_stop` or
@@ -21,7 +21,7 @@ Run `st` forward in time under `cfg` and `bc` until `st.time >= cfg.solver.t_sto
 Returns `(reason::Symbol, steps_taken::Int)`.
 """
 function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
-              on_step = nothing,
+              on_step = nothing, lines::Union{Nothing,H2Coupling} = nothing,
               checkpoint_dir::Union{Nothing,String} = nothing,
               verbose::Bool = false)
     validate_config(cfg)
@@ -31,7 +31,7 @@ function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
     steps_taken = 0
     while steps_taken < cfg.solver.max_steps && st.time < cfg.solver.t_stop - 1e-14 * max(1.0, cfg.solver.t_stop)
         rem = cfg.solver.t_stop - st.time
-        res = advance_step!(st, nk, cfg, bc, L; dt_cap = rem)
+        res = advance_step!(st, nk, cfg, bc, L; dt_cap = rem, lines)
         if !res.ok
             verbose && @printf("Step failed at step=%d t=%.6e dt=%.3e (%s)\n",
                                st.step, st.time, res.dt_used, res.mode)
