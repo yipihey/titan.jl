@@ -5,14 +5,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
 
+async function openFirstRun(page,url) {
+  await page.goto(url);
+  await page.waitForFunction(() => window.__ready);
+  await page.selectOption("#run","run1");
+  // A different default run may have loaded first on the live server.
+  await page.waitForFunction(() => window.__ex.ST.run === "run1" &&
+      window.__ex.RUNS.run1 && document.querySelector("#key").textContent.includes("run1"));
+}
+
 async function test(browser, url, root, target) {
   const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
   const errors = [];
   page.on("pageerror", err => errors.push(String(err)));
   page.on("console", msg => { if (msg.type() === "error" && !msg.text().includes("409")) errors.push(msg.text()); });
-  await page.goto(url);
-  await page.waitForFunction(() => window.__ready);
-  await page.selectOption("#run", "run1");
+  await openFirstRun(page,url);
   const seen = new Set();
   if (target) {
     const deadline = Date.now() + 600000;
@@ -113,9 +120,7 @@ async function test(browser, url, root, target) {
 
   const phone = await browser.newPage({ viewport:{width:375,height:812}, isMobile:true, hasTouch:true });
   phone.on("pageerror", err => errors.push(String(err)));
-  await phone.goto(url);
-  await phone.waitForFunction(() => window.__ready);
-  await phone.selectOption("#run","run1");
+  await openFirstRun(phone,url);
   await phone.selectOption("#xax","zone");
   await phone.selectOption("#field","mom_gravity");
   await phone.locator("#pc0").tap();

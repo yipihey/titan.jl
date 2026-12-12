@@ -1,0 +1,81 @@
+// node test/explorer_hover.cjs EXPLORER_URL
+// Use a populated run. Probe every shared readout, including distant rows
+// that might move the hovered canvas out from under a stationary pointer.
+const assert = require("node:assert/strict");
+const {chromium} = require("playwright");
+
+async function check(browser, url, width, touch) {
+  const page = await browser.newPage({viewport:{width,height:812},isMobile:touch,hasTouch:touch});
+  const errors = [];
+  page.on("pageerror",e=>errors.push(String(e)));
+  await page.goto(url);
+  await page.waitForFunction(()=>window.__ready && document.querySelector("#pc0")._profile);
+  await page.evaluate(()=>document.fonts.ready);
+  for (const axis of ["logr","zone","logm"]) {
+    await page.selectOption("#xax",axis);
+    const stats = await page.evaluate(touch=>{
+      const charts = [...document.querySelectorAll(".card canvas")].filter(c=>c.offsetWidth);
+      const profile = charts.filter(c=>c._profile).at(-1);
+      const rects = ()=>charts.flatMap(c=>{
+        const b = c.getBoundingClientRect();
+        return [b.x+scrollX,b.y+scrollY,b.width,b.height];
+      });
+      const start = rects(), readings = new Set(), overflow = new Set();
+      let shift = 0, guideError = 0;
+      function sample() {
+        rects().forEach((x,i)=>shift = Math.max(shift,Math.abs(x-start[i])));
+        for (const v of document.querySelectorAll(".hd .val")) {
+          if (v.clientHeight && (v.scrollHeight>v.clientHeight+1 || v.scrollWidth>v.clientWidth+1))
+            overflow.add(v.id);
+        }
+      }
+      const targets = touch ? [profile] : [profile,...charts.filter(c=>!c.closest(".prof"))];
+      for (const c of targets) {
+        const b = c.getBoundingClientRect();
+        for (const f of [.31,.62,.91]) {
+          const pos = {clientX:b.left+f*b.width,clientY:b.top+1,pointerType:touch?"touch":"mouse"};
+          c.dispatchEvent(new PointerEvent(touch?"click":"pointermove",pos));
+          if (c===profile) {
+            readings.add(document.querySelector("#profileValue0").textContent);
+            if (!touch) {
+              const guide = c.parentElement.querySelector(".guide");
+              const x = guide?.getBoundingClientRect().x;
+              guideError = Math.max(guideError,Math.abs(x-pos.clientX));
+            }
+          }
+          sample();
+        }
+        c.dispatchEvent(new PointerEvent("pointerleave"));
+        sample();
+      }
+      return {count:charts.length,shift,guideError,readings:[...readings],overflow:[...overflow]};
+    },touch);
+    console.log(width,axis,stats.count,"charts, maximum shift",stats.shift,"px");
+    assert(stats.readings.length>1 && stats.readings.every(Boolean));
+    assert.equal(stats.shift,0);
+    assert(stats.guideError <= 1,"Guide should be within one CSS pixel of the pointer");
+    assert.deepEqual(stats.overflow,[]);
+  }
+  if (!touch) {
+    // A real mouse just inside the top edge used to leave the canvas as
+    // the first readout appeared, erasing it until the next movement.
+    const chart = page.locator("#pc3");
+    await chart.evaluate(c=>c.scrollIntoView({block:"center"}));
+    const box = await chart.boundingBox();
+    await page.mouse.move(box.x + box.width/2,box.y + 2);
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert(await chart.evaluate(c=>c.matches(":hover")));
+    assert(await page.textContent("#profileValue3"));
+    await page.mouse.move(1,1);
+    assert.equal(await page.textContent("#profileValue3"),"");
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
+
+(async()=>{
+  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  try {
+    for (const width of [1300,1064,760,375]) await check(browser,process.argv[2],width,width===375);
+  } finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

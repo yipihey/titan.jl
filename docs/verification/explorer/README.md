@@ -129,3 +129,29 @@ Process peak RSS was 6,652,657,664 bytes including the Julia compiler.
 These are local diagnostic measurements, unsuitable for extrapolating
 optimized throughput. The [controller measurements](../controller/README.md)
 address a 100-zone state separately.
+
+## Linked chart readouts
+
+Run the geometry check on a populated page with the server above. Select
+the third run to include a stellar profile with large signed values.
+
+```sh
+NODE_PATH=$(npm root -g) node test/explorer_hover.cjs "${URL}?run=run3"
+```
+
+On 12 December 2026 the previous page moved charts by up to 362.5 CSS
+pixels at a viewport width of 1300 pixels when profile values appeared.
+Each header now reserves room for the values independently of the title.
+Pointer motion updates only the linked text and guide lines on profiles.
+The guide ignores pointer events. Long values can scroll inside the
+reserved area without changing the chart geometry.
+
+Through the public Funnel URL the maximum shift was zero for the cloud,
+massive and H₂ bounce views (42, 42 and 45 visible canvases). The test
+covered radius, mass and zone axes at 1300, 1064, 760 and 375 CSS pixels
+in Chrome. It sampled text overflow, guide alignment, repeated changes,
+a mouse just inside a canvas edge and touch emulation at 375 pixels.
+No sampled readout overflowed. These are browser checks on this machine,
+not measurements on physical phones. The separate export and H₂ checks
+passed after the change. Run selection in the export test now waits for
+the chosen data to load even when the server opens a different run.

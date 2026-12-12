@@ -54,9 +54,17 @@ input[type=number]::placeholder { color: var(--faint) }
 .sw { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 6px; border-radius: 1px }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px }
 .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px 8px; min-width: 0; display: grid; gap: 4px }
-.card .hd { display: flex; justify-content: space-between; gap: 8px; align-items: baseline }
+/* A linked cursor changes every header at once. Keep titles independent
+   and reserve whole text lines so no canvas moves on enter, wrap or leave. */
+.card .hd { min-width: 0 }
 .card .hd h3 { font-size: 12.5px; font-weight: 600; margin: 0 }
-.card .hd .val { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right }
+.card .hd .val { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+  margin-top: 4px; height: 2lh; overflow: auto; overflow-wrap: anywhere }
+.prof.pair .hd .val, .grp .hd .val { height: 3lh }
+.prof.multi .hd .val { height: 5lh }
+@media (max-width: 600px) { #nuv { height: 4lh } }
+.plot { position: relative; min-width: 0; align-self: end }
+.guide { position: absolute; width: 1px; background: var(--muted); pointer-events: none }
 canvas { width: 100%; display: block; touch-action: pan-y }
 .prof canvas { height: 190px; cursor: crosshair }
 .wide canvas { height: 260px }
@@ -142,11 +150,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   button { min-width: 44px }
   input[type=number], select { font-size: 16px }
   input[type=checkbox], td.cmp input { width: 22px; height: 22px }
-  .card .hd { display: block }
-  .card .hd .val { text-align: left; overflow-wrap: anywhere }
-  /* Keep the touched chart in place when the readout changes length. */
-  .prof .hd .val { margin-top: 4px; height: 2.9em; overflow: auto; font-size: 12px }
-  .prof.multi .hd .val { height: 7.25em }
+  .card .hd .val { font-size: 12px }
   .prof .ydesc { display: block; overflow: visible; order: 1; color: var(--muted) }
   .scrub input[type=range] { flex-basis: 100% }
 }
@@ -632,8 +636,9 @@ const touchProfiles = matchMedia("(pointer: coarse)");
 function buildProfiles() {
   PANELS.forEach((P, k) => {
     const box = $("profiles_" + P.s), c = document.createElement("div"); c.className = "card prof hid"; c.id = "pcard" + k;
+    c.classList.toggle("pair", P.c.length === 2);
     c.classList.toggle("multi", P.c.length > 2);
-    c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<canvas id="pc${k}"></canvas>`;
+    c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<div class="plot"><canvas id="pc${k}"></canvas><div class="guide" id="guide${k}" hidden></div></div>`;
     box.appendChild(c);
     const cv = c.querySelector("canvas");
     const coordinate = e => {
@@ -647,10 +652,10 @@ function buildProfiles() {
       if (zone >= 0) { $("zone").value = zone + 1; selectZone(); }
     });
     cv.addEventListener("pointermove", e => {
-      if (e.pointerType === "mouse" && cv._profile) { ST.cursor = coordinate(e); drawProfiles(); }
+      if (e.pointerType === "mouse" && cv._profile) { ST.cursor = coordinate(e); updateProfileCursor(); }
     });
     cv.addEventListener("pointerleave", () => {
-      if (ST.cursor !== null) { ST.cursor = null; drawProfiles(); }
+      if (ST.cursor !== null) { ST.cursor = null; updateProfileCursor(); }
     });
   });
 }
@@ -680,12 +685,6 @@ function drawProfiles() {
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
   const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
-  // On touch screens keep the probe on the chosen shell across redraws.
-  // Face quantities live at the outer interface of that same shell.
-  const selected = $("zone").valueAsNumber - 1;
-  const tapped = touchProfiles.matches && ST.cursor === null &&
-                 Number.isInteger(selected) && selected >= 0 && selected < fr.n;
-  const bi = tapped ? selected : ST.cursor === null ? -1 : zoneAt(fr, xk, ST.cursor);
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
@@ -713,7 +712,10 @@ function drawProfiles() {
     const A = axes(g, w, h, xl, yl, { ylog: P.log, y2, y2label: xk === "logr" ? "enclosed mass m (M☉)" : xk === "logm" ? "radius r (R☉)" : "r (R☉) solid · m (M☉) dotted", xint: xk === "zone", xlabel: XLAB[xk],
       xfmt: xk === "zone" ? v => String(Math.round(v)) : (xsp < 1 ? v => v.toFixed(Math.min(6, Math.max(2, Math.ceil(-Math.log10(xsp)) + 1))) : null) });
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
-    cv._profile = {lo:xl[0],left:A.m.l,scale:(xl[1]-xl[0])/(w-A.m.l-A.m.r)};
+    cv._profile = {lo:xl[0],left:A.m.l,right:w-A.m.r,scale:(xl[1]-xl[0])/(w-A.m.l-A.m.r)};
+    const guide = $("guide" + k);
+    guide.style.top = A.m.t + "px";
+    guide.style.bottom = A.m.b + "px";
     if (P.ref !== undefined) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); const y = A.Y(P.log ? Math.log10(P.ref) : P.ref); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) }
     if (P.refs) P.refs.forEach(([rv, rc]) => { g.strokeStyle = tok(rc); g.setLineDash([5, 4]); g.beginPath(); const y = A.Y(P.log ? Math.log10(rv) : rv); g.moveTo(A.m.l, y); g.lineTo(w, y); g.stroke(); g.setLineDash([]) });
     const draw = (F, cfun, dash, wid) => ents.forEach(e => { for (const neg of P.abs ? [false, true] : [false]) { const ys = tcol(F, P, e, neg); if (!ys) continue;
@@ -729,18 +731,8 @@ function drawProfiles() {
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
     g.restore();
-    const cx = tapped ? fr.f[P.face ? xk + "_o" : xk][bi] : ST.cursor;
-    if (cx !== null) { const px = A.X(cx); if (px >= A.m.l && px <= w - A.m.r) { g.strokeStyle = tok("--muted"); g.lineWidth = 1; g.beginPath(); g.moveTo(px, A.m.t); g.lineTo(px, h - A.m.b); g.stroke() } }
   });
-  PANELS.forEach((P, k) => {
-    const el = $("profileValue" + k), vis = present(R, P);
-    if (bi < 0 || !vis) { el.textContent = ""; return }
-    const suffix = P.face ? "_o" : "";
-    const rr = "r " + fmt(10 ** fr.f["logr"+suffix][bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix][bi]) + " M☉";
-    const xlab = xk === "logr" ? rr : xk === "logm" ? mm_ : "zone " + (bi + 1) + "  ·  " + rr + "  ·  " + mm_;
-    const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
-    el.textContent = (tapped && xk !== "zone" ? "zone " + (bi + 1) + " · " : "") + xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
-  });
+  updateProfileCursor();
   for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
@@ -752,6 +744,34 @@ function drawProfiles() {
 function outsideH2Tables(logT) {
   const upper = Math.fround(Math.log10(6000));
   return logT.filter(v => finite(v) && (v < 2 || v > upper)).length;
+}
+
+// Pointer motion changes only the linked guides and text. Reuse the
+// transform of the last draw, including each chart's secondary axis.
+function updateProfileCursor() {
+  const R = RUNS[ST.run], fr = R?.frames[ST.i], xk = $("xax").value;
+  if (!fr) return;
+  // On touch screens keep the probe on the chosen shell across redraws.
+  // Face quantities live at the outer interface of that same shell.
+  const selected = $("zone").valueAsNumber - 1;
+  const tapped = touchProfiles.matches && ST.cursor === null &&
+                 Number.isInteger(selected) && selected >= 0 && selected < fr.n;
+  const bi = tapped ? selected : ST.cursor === null ? -1 : zoneAt(fr, xk, ST.cursor);
+  PANELS.forEach((P, k) => {
+    const el = $("profileValue" + k), vis = present(R, P);
+    const a = $("pc" + k)._profile, guide = $("guide" + k);
+    const cx = tapped ? fr.f[P.face ? xk + "_o" : xk][bi] : ST.cursor;
+    const px = a && cx !== null ? a.left + (cx - a.lo) / a.scale : NaN;
+    guide.hidden = !(vis && a && px >= a.left && px <= a.right);
+    if (!guide.hidden) guide.style.left = px + "px";
+    if (bi < 0 || !vis) { el.textContent = ""; return }
+    const suffix = P.face ? "_o" : "";
+    const rr = "r " + fmt(10 ** fr.f["logr"+suffix][bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix][bi]) + " M☉";
+    const xlab = xk === "logr" ? rr : xk === "logm" ? mm_ : "zone " + (bi + 1) + "  ·  " + rr + "  ·  " + mm_;
+    const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
+    const text = (tapped && xk !== "zone" ? "zone " + (bi + 1) + " · " : "") + xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;
+    if (el.textContent !== text) el.textContent = text;
+  });
 }
 
 function chips() {
@@ -976,7 +996,7 @@ function exportCSV(profile) {
 }
 function selectZone() {
   probe();
-  if (touchProfiles.matches) { ST.cursor = null; drawProfiles(); }
+  if (touchProfiles.matches) { ST.cursor = null; updateProfileCursor(); }
 }
 $("zone").addEventListener("input", selectZone);
 $("field").addEventListener("change", probe);
