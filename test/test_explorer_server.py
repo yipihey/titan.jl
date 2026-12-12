@@ -1,5 +1,6 @@
 """Read-only explorer snapshot checks. Run with python3 -B test/test_explorer_server.py."""
 import json
+import os
 import runpy
 import struct
 import tempfile
@@ -65,6 +66,27 @@ class Explorer(unittest.TestCase):
         new = self.entry()
         self.assertEqual(new["step"], 1)
         self.assertEqual(json.loads(self.get(url+new["version"]))["frames"][-1]["s"][-2], 1)
+
+    def test_start_resume_and_failed_states(self):
+        root = self.run_dir
+        (root / "status.toml").write_text('state = "step_budget"\nstep = 2\nupdated = 1.0\n')
+        self.assertEqual(self.entry()["status"], "step_budget")
+        lock = root / ".writer"
+        lock.write_text(f"{os.uname().nodename} {os.getpid()}\n")
+        self.assertEqual(self.entry()["status"], "starting")
+        (root / "status.toml").write_text(
+            f'state = "running"\nupdated = {lock.stat().st_mtime + 1}\n')
+        self.assertEqual(self.entry()["status"], "running")
+        lock.unlink()
+        (root / "failure.json").write_text("{}")
+        self.assertEqual(self.entry()["status"], "failed")
+
+    def test_perf_only_refresh_can_reuse_profiles(self):
+        before = self.entry()
+        (self.export / "perf.csv").write_text("step,wall_s\n1,1.0\n")
+        after = self.entry()
+        self.assertNotEqual(before["version"], after["version"])
+        self.assertEqual(before["binary_version"], after["binary_version"])
 
     def test_only_selected_data_are_read(self):
         def state():

@@ -120,7 +120,14 @@ end
         @test isequal(stA, stB)
         pa = joinpath(rundir, "ckA.h5"); pb = joinpath(rundir, "ckB.h5")
         save_checkpoint(pa, stA, cfgA); save_checkpoint(pb, stB, cfgB)
-        @test read(pa) == read(pb)
+        # HDF5 object headers can carry different wall-clock timestamps.
+        # Require both serialized solutions to reproduce the original state,
+        # including controller history and signed zeros.
+        for file in (pa,pb)
+            restored, params = load_checkpoint(file)
+            @test isequal(restored, stA)
+            @test params == cfgA
+        end
         @test stA.step == _EX_STEPS
     end
 
@@ -228,10 +235,21 @@ end
         @test st2 == [s for (s, _) in saved] && issorted(st2) && allunique(st2)
         @test [Int(f["off"]) for f in meta["frames"]] == [fb * (i - 1) for i in 1:length(st2)]
         @test filesize(joinpath(ex, "frames.f32")) == fb * length(st2)
+        prior = read(joinpath(ex, "frames.f32"))
+        @test_throws ErrorException record_frame!(rec2,stA,cfgA;bc=bcA)
+        fd = explorer_frame(stA,cfgA;bc=bcA)
+        fd.scal_names[end] = "different_quantity"
+        @test_throws ErrorException record_frame!(rec2,stA,cfgA;bc=bcA,frame=fd)
+        @test read(joinpath(ex, "frames.f32")) == prior
+        @test_throws Base.IOError export_checkpoint_dir([],ex,identity)
         # reopening with restart_step = 0 (fresh start) drops everything
         rec3 = recorder_open(ex; restart_step = 0)
         @test isempty(rec3.frames) && filesize(joinpath(ex, "frames.f32")) == 0
         @test length(readlines(joinpath(ex, "perf.csv"))) == 1
+        orphan = mktempdir(rundir)
+        write(joinpath(orphan,"frames.f32"),prior)
+        @test_throws ErrorException recorder_open(orphan)
+        @test read(joinpath(orphan,"frames.f32")) == prior
     end
 
     _ex_on("E6") && @testset "E6 isothermal LTE bath: f_g = 1/3" begin
