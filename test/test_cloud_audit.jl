@@ -16,8 +16,29 @@ include("../scripts/initial_bath.jl")
     other = deepcopy(s)
     other.F[1,2] = NaN
     @test_throws ErrorException initial_difference(s,other,:F)
-    a = (;h2_pops=[1. 0.;0. 1.],rho=s.rho)
-    b = (;h2_pops=[0.75 0.;0.25 1.],rho=s.rho)
+    a = (;h2_pops=[1. 0.;0. 1.],rho=[1.,2.])
+    b = (;h2_pops=[0.75 0.;0.25 1.],rho=[1.,2.])
     @test initial_difference(a,b,:h2_pops).max_column_L1 == 0.5
+    c = merge(b,(;rho=nextfloat.(b.rho)))
+    @test_throws ErrorException initial_changes(a,c,[:rho])
+    @test_throws ErrorException initial_changes(a,c,[:h2_pops])
+    @test_throws ErrorException initial_changes(a,c,[:h2_pops,:rho,:rho])
+    @test_throws ErrorException initial_changes(a,merge(c,(;rho=[0.,2.])),[:h2_pops,:rho])
+    changes = initial_changes(a,c,[:rho,:h2_pops])
+    @test changes[1].max_relative_rho == eps()
+    @test changes[2].changed == 2
+    @test a.rho == [1.,2.] && c.rho == nextfloat.([1.,2.])
+end
+
+@testset "Explicit reservoir variation" begin
+    boundary(;rho=1.,T=10.,u=-1.,rad=54.5) = BoundarySpec(outer_kind=:inflow,u_outer=u,
+        rho_outer=rho,T_outer=T,T_rad_outer=rad)
+    ref = boundary()
+    @test isnothing(check_reservoir(ref,boundary(;T=12.,rho=2.)))
+    @test_throws ErrorException check_reservoir(ref,boundary(;u=-2.))
+    @test_throws ErrorException check_reservoir(ref,boundary(;rad=55.))
+    @test_throws ErrorException check_reservoir(ref,boundary(;rho=0.))
+    @test_throws ErrorException check_reservoir(ref,boundary(;T=NaN))
+    @test_throws ErrorException check_reservoir(ref,BoundarySpec())
 end
 end

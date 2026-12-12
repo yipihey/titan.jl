@@ -55,7 +55,7 @@ def measure(fields, step, fraction):
                 **ratios,net_absolute=moment("net",abs)/scale,closure=gap)
 
 
-def main(path, start, stop):
+def frames_for_steps(path, start, stop):
     if start < 1 or start > stop:
         raise ValueError("Expected an inclusive interval of accepted steps")
     root = path/"export"
@@ -66,7 +66,6 @@ def main(path, start, stop):
     frames = {f["s"][idx]: f for f in meta["frames"]}
     if len(frames) != len(meta["frames"]):
         raise ValueError("Repeated frame")
-    out = None
     with (root/"frames.f32").open("rb") as data:
         for i in range(start,stop+1):
             f = frames[i]
@@ -76,12 +75,18 @@ def main(path, start, stop):
             t = f["s"][meta["scalars"].index("time_s")]
             if t != float(steps[i]["t_s"]):
                 raise ValueError("Inconsistent step time")
-            for fraction in (0.25,0.5,0.75):
-                row = measure(fields,steps[i],fraction)
-                if out is None:
-                    out = csv.DictWriter(sys.stdout,fieldnames=row.keys(),lineterminator="\n")
-                    out.writeheader()
-                out.writerow(row)
+            yield fields, steps[i]
+
+
+def main(path, start, stop):
+    out = None
+    for fields, step in frames_for_steps(path, start, stop):
+        for fraction in (0.25,0.5,0.75):
+            row = measure(fields,step,fraction)
+            if out is None:
+                out = csv.DictWriter(sys.stdout,fieldnames=row.keys(),lineterminator="\n")
+                out.writeheader()
+            out.writerow(row)
 
 
 if __name__ == "__main__":

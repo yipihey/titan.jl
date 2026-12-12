@@ -38,3 +38,5 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
     --h2-tables "$TABLES" --every 1 --snap 1 --steps 256 \
     --until 7144017782260.681 --out "$NEW"
 ```
+
+The [matched early cloud comparison](quarter/README.md) measures the combined changes in two 100-shell calculations.
