@@ -11,7 +11,7 @@ using ..Constants: G_NEWTON, A_RAD
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
-using ..Gravity: ExternalHalo, halo_potential, halo_mass, gr_factor
+using ..Gravity: outer_specific_energy, ExternalHalo, halo_potential, halo_mass, gr_factor
 using ..TDC: TDCPar, tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
@@ -168,6 +168,17 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
         xz = st_old.nspecies > 0 ? view(st_old.x_chem, :, nz) : nothing
         p_in, e_in, _ = eval_eos(bc.rho_outer, bc.T_outer, cfg; Y_nuc = Yz, x_chem = xz)
         P_out += Ab * ub * (bc.rho_outer * (e_in + 0.5 * ub^2) + p_in)
+    end
+
+    if cfg.hydro.compatible_gravity_work && bc.outer_kind == :inflow
+        mix(a,b) = (1-θ)*a + θ*b
+        outer_dm(s) = s.rho[end]*zone_volume(s.r[end-1],s.r[end],true)
+        specific = outer_specific_energy(mix(st_old.r[nz],st_new.r[nz]),rb,
+            mix(st_old.m[nz],st_new.m[nz]),mix(st_old.m[end],st_new.m[end]),
+            mix(outer_dm(st_old),outer_dm(st_new)),bc.ext_halo)
+        vrel = ub - (st_new.r[end]-st_old.r[end])/dt
+        rho_up = vrel < 0 ? bc.rho_outer : mix(st_old.rho[nz],st_new.rho[nz])
+        P_out += Ab*vrel*rho_up*specific
     end
 
     P_rad = 0.0

@@ -141,6 +141,44 @@ function halo_potential(h::ExternalHalo, r)
     return h.phi_tab[i + 1] - _seg_dphi(h.r_tab[i], h.r_tab[i + 1], h.rho_tab[i], h.m_tab[i], h.alpha[i], r)
 end
 
+# At fixed radii, U = sum_j M_j phi_j with nodal masses M_j and
+# phi_j = -G m_j/r_j + phi_halo. Adding mass to cell k affects the two
+# half weights AND all enclosed masses exterior to k.
+@inline function nodal_potential(r,m,h)
+    self = value(r) > 0 ? -G_NEWTON*m/r : zero(m)
+    return h === nothing ? self : self + halo_potential(h,r)
+end
+
+# Difference of adjacent cell derivatives of U. The nonlocal sums
+# telescope. The central node has no self term, even if r[1] has drifted.
+@inline function potential_jump(r,m,j,M,h)
+    left = j == 2 ? (h === nothing ? zero(M) : halo_potential(h,r[1])) :
+           nodal_potential(r[j-1],m[j-1],h)
+    right = nodal_potential(r[j+1],m[j+1],h)
+    return (right-left)/2 + G_NEWTON*M/r[j]
+end
+
+@inline function outer_specific_energy(ri,ro,mi,mo,dm,h)
+    return (nodal_potential(ri,mi,h)+nodal_potential(ro,mo,h))/2 -
+           G_NEWTON*dm/(2ro)
+end
+
+# Add the signed mismatch to the implicit internal energy residual.
+# Momentum still sees the original force, including at u = 0. A single
+# correction per interior face gives equal specific power to its two cells.
+function add_gravity_work!(R,L,r,m,u,dm,flux,h)
+    @inbounds for j in 2:length(dm)
+        M = (dm[j-1]+dm[j])/2
+        enclosed = h === nothing ? m[j] : m[j]+halo_mass(h,r[j])
+        g = grav_accel(r[j],enclosed,0.0,0.0,0.0,:newtonian,true)
+        gap = flux[j]*potential_jump(r,m,j,M,h) - M*u[j]*g
+        left = gap * (dm[j-1]/(dm[j-1]+dm[j]))
+        R[(j-2)*L.neqn+L.it] += left
+        R[(j-1)*L.neqn+L.it] += gap-left
+    end
+    nothing
+end
+
 export gr_factor, grav_accel, ExternalHalo, halo_mass, halo_potential
 
 end # module Gravity

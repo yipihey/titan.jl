@@ -913,6 +913,12 @@ end
     end
     R[(nb - 1) * neqn + L.it] = δ[(nb - 1) * neqn + L.it]
 
+    if cfg.hydro.compatible_gravity_work
+        bc.outer_kind in (:wall,:inflow) && bc.inner_kind == :wall ||
+            error("Compatible gravity work requires a closed centre and a wall or inflow exterior")
+        add_gravity_work!(R,L,rθ,mθ,uθ,dmθ,dmdt,bc.ext_halo)
+    end
+
     # 6f. MULTIGROUP LAB-FRAME RADIATION ENERGY & MOMENTUM ROWS (g = 1..ng)
     if lrad
         Eg_row  = rws.row_z

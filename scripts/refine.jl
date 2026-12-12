@@ -75,8 +75,13 @@ function refinement_table(path,coarse,medium,fine)
     end
 end
 
-function refine(root, label, span)
+function refine(root, label, span, compatible=false)
     problem = Experiment.reference(label,-1.0)
+    if compatible
+        d = Titan.Config.config_to_dict(problem.cfg)
+        d["hydro"]["compatible_gravity_work"] = true
+        problem = (;problem...,cfg=Titan.Config.config_from_dict(d))
+    end
     problem.cfg.mesh.mode == :eulerian && problem.cfg.mesh.geometry == :spherical &&
         problem.cfg.hydro.gravity == :newtonian && !problem.cfg.hydro.hydrostatic &&
         problem.bc.outer_kind == :inflow || error("Expected a Newtonian spherical inflow fixture")
@@ -90,7 +95,7 @@ function refine(root, label, span)
     mkdir(root)
     archive_inputs(root,target,4;extra=["scripts/refine.jl","test/fixtures/abn02/library.toml",
         "test/fixtures/abn02/cloud.h5","test/fixtures/abn02/$label.h5"])
-    Experiment.toml(joinpath(root,"refinement.toml"),Dict("fixture"=>label,"span_s"=>span,"start_s"=>t0))
+    Experiment.toml(joinpath(root,"refinement.toml"),Dict("compatible_gravity_work"=>compatible,"fixture"=>label,"span_s"=>span,"start_s"=>t0))
     states = SimState[]
     for n in (1,2,4)
         dir = joinpath(root,"steps_$n")
@@ -125,5 +130,5 @@ function refine(root, label, span)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    refine(abspath(ARGS[1]),ARGS[2],parse(Float64,ARGS[3]))
+    refine(abspath(ARGS[1]),ARGS[2],parse(Float64,ARGS[3]),length(ARGS)>3 && parse(Bool,ARGS[4]))
 end

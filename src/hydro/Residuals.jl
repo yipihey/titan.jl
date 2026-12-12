@@ -28,7 +28,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_M
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
-using ..Gravity: grav_accel, ExternalHalo, halo_mass
+using ..Gravity: add_gravity_work!, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
                        electron_conduction_flux, inv_kappa_cond

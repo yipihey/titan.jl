@@ -25,6 +25,7 @@ Base.@kwdef struct HydroConfig
     cq2::Float64           = 1.0           # quadratic (compression) coefficient
     cqvis::Float64         = 4.0 / 3.0     # stress-tensor coefficient (TITAN start*.f: 4/3)
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
+    compatible_gravity_work::Bool = false  # experimental, fixed spherical Newtonian grid
     hydrostatic::Bool      = false         # drop du/dt in momentum row
 end
 
@@ -110,6 +111,12 @@ end
 function validate_config(cfg::TitanConfig)
     cfg.mesh.geometry in (:planar, :spherical) || error("Invalid mesh.geometry: $(cfg.mesh.geometry)")
     cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
+    if cfg.hydro.compatible_gravity_work
+        cfg.mesh.geometry == :spherical && cfg.mesh.mode == :eulerian &&
+            cfg.mesh.regular_centre && cfg.mesh.inner_mass == 0 &&
+            cfg.hydro.gravity == :newtonian && !cfg.hydro.hydrostatic ||
+            error("Compatible gravity work requires dynamic Newtonian spherical Eulerian hydro with a regular centre")
+    end
     cfg.hydro.gravity in (:none, :newtonian, :tov_1pn) || error("Invalid hydro.gravity: $(cfg.hydro.gravity)")
     cfg.microphysics.eos in (:ideal, :free_energy) || error("Invalid microphysics.eos: $(cfg.microphysics.eos)")
     cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")

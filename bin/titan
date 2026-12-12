@@ -257,6 +257,8 @@ def main():
     study.add_argument("--until", type=float, required=True)
     study.add_argument("--steps", type=int, default=100)
     refine = commands.add_parser("refine", help="Check timestep refinement from a saved ABN02 state")
+    refine.add_argument("--compatible-gravity-work", action="store_true",
+                        help="experimental fixed-grid gravitational work correction")
     refine.add_argument("fixture", choices=read(LIBRARY / "library.toml"))
     refine.add_argument("--out", type=Path, required=True)
     refine.add_argument("--span", type=float, required=True, help="physical interval in seconds")
@@ -337,7 +339,7 @@ def main():
         case "refine":
             if not math.isfinite(a.span) or a.span <= 0:
                 raise ValueError("Use a finite positive interval")
-            julia(ROOT / "scripts/refine.jl", a.out, a.fixture, a.span)
+            julia(ROOT / "scripts/refine.jl", a.out, a.fixture, a.span, str(a.compatible_gravity_work).lower())
         case "compare":
             julia(ROOT / "scripts/compare.jl", *a.directories)
         case _:
