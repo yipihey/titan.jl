@@ -26,8 +26,11 @@ end
 function _add_collider!(Q, table, logT, density)
     iszero(density) && return
     t = table.logT
-    x = clamp(logT,first(t),last(t))
-    i = min(searchsortedlast(t,x),length(t)-1)
+    # Search on the primal value. At a knot use the right derivative,
+    # including zero slope at the upper end where the table is held.
+    v = pval(logT)
+    x = v < first(t) ? first(t) : v >= last(t) ? last(t) : logT
+    i = min(searchsortedlast(t,pval(x)),length(t)-1)
     w = (x-t[i])/(t[i+1]-t[i])
     for (j,(u,l)) in enumerate(table.pairs)
         Q[u,l] += density * exp((1-w)*table.logk[j,i] + w*table.logk[j,i+1])
@@ -38,7 +41,7 @@ end
 function downward!(Q,tables::H2Tables,T,nH,nH2,nHe,nHp,xo)
     n = length(tables.model.levels)
     size(Q) == (n,n) || throw(DimensionMismatch("Collision matrix and level set differ"))
-    0 < T < Inf && all(x -> 0 <= x < Inf,(nH,nH2,nHe,nHp)) && 0 <= xo <= 1 ||
+    0 < pval(T) < Inf && all(x -> 0 <= pval(x) < Inf,(nH,nH2,nHe,nHp)) && 0 <= pval(xo) <= 1 ||
         throw(ArgumentError("Invalid H₂ collider state"))
     fill!(Q,0.0)
     for (table,density) in zip(values(tables.collisions),(nH,nHe,nHp,xo*nH2,(1-xo)*nH2))

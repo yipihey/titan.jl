@@ -157,7 +157,7 @@ function _gth_solve!(p::AbstractVector{V}, M::Matrix{V}, P::Matrix{V}) where {V}
         for j in 1:(k - 1)
             S += M[k, j]
         end
-        S <= 0.0 && continue
+        pval(S) > 0.0 || error("H₂ level $k has no path to lower states in the reduced rate matrix")
         invS = 1.0 / S
         for i in 1:(k - 1)
             mik = M[i, k] * invS
@@ -177,10 +177,11 @@ function _gth_solve!(p::AbstractVector{V}, M::Matrix{V}, P::Matrix{V}) where {V}
         for i in 1:(k - 1)
             s += p[i] * M[i, k]
         end
-        p[k] = max(s, 0.0)
+        p[k] = s
         tot += p[k]
     end
-    invtot = tot > 0.0 ? 1.0 / tot : 1.0 / N
+    isfinite(pval(tot)) || error("Nonfinite H₂ population sum")
+    invtot = 1.0 / tot
     @inbounds for i in 1:N
         p[i] *= invtot
     end
@@ -243,7 +244,8 @@ function _stationary!(p::AbstractVector{V}, ws::H2Workspace{V}, T, model, C_deex
                 ll = levels[l]
                 (!allow_op && lu.ortho != ll.ortho) && continue
                 Cul = C_deexc[u, l]
-                Cul > 0.0 || continue
+                iszero(Cul) && continue
+                pval(Cul) >= 0.0 || throw(ArgumentError("Negative H₂ collision rate"))
                 P[u, l] += Cul
                 ex = -(lu.E_erg - ll.E_erg) / kT
                 if ex > -700.0

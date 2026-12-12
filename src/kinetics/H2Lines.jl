@@ -276,4 +276,6 @@ function _net_power(p,trans,β,J)
     energy
 end
 
+include("H2Material.jl")
+
 end # module H2Lines

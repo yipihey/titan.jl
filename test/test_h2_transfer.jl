@@ -151,6 +151,46 @@ end
         @test maximum(abs,work.pops-previous) < 1e-12
         @test run(zeros(nz),zeros(nz)).converged
         @test all(k->sum(work.pops[m_sub.ortho_idx,k]) ≈ 0.75,1:nz)
+
+        @testset "Implicit material response with held radiation" begin
+            ρ = fill(2e-18,nz)
+            χ = fill(1e-15,nz)
+            mat = H2MaterialWorkspace(m_sub)
+            compute(;kw...) = material_field!(work,tables,r,ρ,T_vec,nH_v,nH2_v,nHe_v,nHp_v,ne_v,χ;tol=1e-12,kw...)
+            @test_throws ErrorException compute(max_iter=1)
+            field = compute()
+            f(v) = material_cooling!(mat,field,1,v...)
+            v = [ρ[1],T_vec[1],nH_v[1],nH2_v[1],nHe_v[1],nHp_v[1]]
+            # Compare to the transfer solution on a scale set by the two
+            # terms before continuum subtraction, even in an opaque shell.
+            @test abs(f(v)-(work.Λ_net[1]-work.Λ_cont[1])) < 1e-11*(abs(work.Λ_net[1])+abs(work.Λ_cont[1]))
+            @test field.absorbed[1] != 0
+            ref = f(v)
+            work.J_eff .= NaN
+            work.β_eff .= NaN
+            work.Λ_cont .= NaN
+            @test f(v) == ref
+            @test ForwardDiff.derivative(x->material_cooling!(mat,field,1,x,v[2:end]...),v[1]) ≈ -field.absorbed[1]/v[1]
+            for temp in (180.,1200.)
+                v[2] = temp
+                d = ForwardDiff.gradient(f,v).*v
+                # The derivative and central differences must agree within
+                # the O(h²) error of the finite difference in log variables.
+                h = 1e-5
+                for j in eachindex(v)
+                    lo,hi = copy(v),copy(v)
+                    lo[j] *= exp(-h)
+                    hi[j] *= exp(h)
+                    @test abs(d[j]-(f(hi)-f(lo))/(2h)) <= 100h^2*maximum(abs,d)
+                end
+            end
+            v[4] = 0.0
+            @test f(v) == -field.absorbed[1]
+            @test ForwardDiff.gradient(f,v)[4] > 0.0
+            @test_throws ArgumentError material_cooling!(mat,field,1,v...;tol=0.0)
+            @test_throws ErrorException material_cooling!(mat,field,1,ρ[1],100.,1.,1.,1.,1.;max_iter=1)
+            @test_throws ErrorException H2Levels._gth_solve!(zeros(2),zeros(2,2),zeros(2,2))
+        end
     end
 
     # (a) Isothermal LTE: T_cmb = T => Λ_net == 0 identically!
