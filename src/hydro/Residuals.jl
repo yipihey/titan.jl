@@ -88,7 +88,7 @@ Base.@kwdef struct BoundarySpec
     T_outer::Float64     = 0.0        # inflow temperature at outer boundary [K]
     p_outer::Float64     = 0.0        # external pressure for :free / :constant_p
     rad_inner::Symbol    = :reflect   # :reflect (F = 0), :incident, or :flux (F_g = (L_rad_inner/A_1)*b_g(T_rad_inner))
-    rad_outer::Symbol    = :cmb       # :cmb (F = c g_out (E - E_cmb)), :reflect (F = 0), :marshak
+    rad_outer::Symbol    = :cmb       # :cmb (isotropic incident hemisphere), :reflect (F = 0), :marshak
     T_rad_inner::Float64 = 0.0        # incident/spectral temperature at inner boundary if :incident or :flux
     L_rad_inner::Float64 = 0.0        # total inner radiative luminosity [erg s⁻¹] if rad_inner == :flux
     T_rad_outer::Float64 = -1.0       # if < 0, uses cfg.radiation.t_cmb

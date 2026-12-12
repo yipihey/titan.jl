@@ -64,3 +64,36 @@ include("../scripts/background_balance.jl")
         @test computed_H ≈ H rtol=0.002
     end
 end
+
+using Titan.Residuals: _outer_flux_over_c
+
+@testset "Incident and outgoing hemispheres at the surface" begin
+    # For uniform incident light the mean inward direction cosine is 1/2,
+    # even if the outgoing intensity is strongly anisotropic.
+    @test _outer_flux_over_c(0.5,1.,1.) == 0
+    @test _outer_flux_over_c(0.75,2.,0.) == 1.5
+    @test _outer_flux_over_c(0.75,0.5,1.) == -0.25
+    @test _outer_flux_over_c(0.75,1.,1.) == 0.125
+    @test ForwardDiff.gradient(x->_outer_flux_over_c(x...),[0.75,2.,1.]) == [1.5,0.75,-0.625]
+    # Supply the exact surface mean so a cell-centre extrapolation error
+    # cannot mask a wrong hemispherical closure. Probe both flux directions.
+    for τ in (0.01,0.5), S in (0.5,2.0)
+        J,H = sphere_reference(1.,τ,S,1.,65536)
+        errors = Float64[]
+        for n in (32,64,128,256)
+            h = zeros(n+1)
+            g = bezier_eddfac!(zeros(n),h,collect(0:n)./n,fill(τ,n),fill(S,n);I_out=1.).g_out
+            flux = _outer_flux_over_c(g,J,1.)
+            push!(errors,abs(flux/H-1))
+            if n==256
+                @info "Surface flux" τ S H flux previous=g*(J-1) errors
+            end
+        end
+        @test all(diff(errors) .< 0)
+        @test last(errors) < 1e-3  # same angular accuracy as the interior test
+        n = 128
+        (;R,L,E) = radiation_rows(n,τ,0.,false;source_ratio=S,energy_ratio=J)
+        target = -R[n*L.neqn+idx_F(L,1)]/(C_LIGHT*E)
+        @test target ≈ H rtol=0.002
+    end
+end

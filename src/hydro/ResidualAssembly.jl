@@ -4,6 +4,12 @@
 # interface transports no energy even if its cell energies differ.
 @inline _thin_flux_over_c(h, left, right) = h * (value(h) >= 0 ? left : right)
 
+# g is the mean direction cosine of the *outgoing* hemisphere.
+# Incoming isotropic radiation carries energy E_bg/2 and flux -c E_bg/4.
+# Write g*(E - E_bg/2) - E_bg/4 as deviations from an isotropic bath
+# so that exact equilibrium gives zero and small E-E_bg is retained.
+@inline _outer_flux_over_c(g, E, E_bg) = g*(E-E_bg) + (g-0.5)*(0.5*E_bg)
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -1070,7 +1076,7 @@ end
             elseif bc.rad_outer == :marshak
                 R[off_b + iF] = Fn[g, nb] - 0.5 * C_LIGHT * (En[g, nz] - E_cmb[g])
             else
-                R[off_b + iF] = Fn[g, nb] - C_LIGHT * g_out[g] * (En[g, nz] - E_cmb[g])
+                R[off_b + iF] = Fn[g, nb] - C_LIGHT * _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
             end
         end
     end
