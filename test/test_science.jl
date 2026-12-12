@@ -102,8 +102,21 @@ include("fixed_faces.jl")
         radius = 10.0^(-0.69968) * Titan.Constants.PC_CM
         mass = 10.0^0.24324 * M_SUN
         @test st.rho[1] ≈ mass/(4π*radius^3/3)
+        # Independent slopes and temperature samples bracketing 22.55 pc.
+        slope = (3.76775-3.67024)/(1.36697-1.27742)
+        logmass = 3.67024+slope*(log10(22.55)-1.27742)
+        @test bc.rho_outer ≈ slope*10^logmass*M_SUN/(4π*st.r[end]^3) rtol=32eps()
+        @test log10(bc.T_outer) ≈ 2.93670+(logmass-3.67134)*(2.96832-2.93670)/(3.76232-3.67134)
+        tiny = Titan.ABN02.build_abn02_state(;epoch=:z19,inner_radius=R_SUN,R_out_pc=0.1)
+        @test tiny.bc.rho_outer == tiny.st.rho[1]
+        knot = Titan.ABN02.build_abn02_state(;epoch=:z19,inner_radius=R_SUN,R_out_pc=10.0^1.36697)
+        @test knot.bc.rho_outer ≈ slope*knot.st.m[end]/(4π*knot.st.r[end]^3) rtol=8eps()
         for n in (100,200,400)
-            cloud = Titan.ABN02.production(:z19;nz=n).st
+            p = Titan.ABN02.production(:z19;nz=n)
+            cloud = p.st
+            @test Experiment.boundary_dict(p.bc) == Experiment.boundary_dict(bc)
+            @test Experiment.boundary_dict(Titan.ABN02.production(:eulerian;nz=n).bc) ==
+                  Experiment.boundary_dict(red.bc)
             kmax = searchsortedlast(cloud.r,radius)-1
             @test 1 < kmax < n
             @test all(==(cloud.rho[1]),view(cloud.rho,1:kmax))
