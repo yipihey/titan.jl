@@ -54,9 +54,11 @@ require exact agreement with stored populations. The displayed H₂
 luminosity is instantaneous, so multiplying it by the full step duration
 would give a different quadrature.
 
-Current limits include one continuum mean for all lines, CMB illumination
-without a stellar line source, the collider temperature endpoints and
-absence of electron-impact rates. The cold transfer solve is deliberately
+This experiment used one continuum mean for all lines. The subsequent
+[group-specific solver](../../continuum/gain/coupled/README.md) assigns
+each line to its own band. Both treatments use CMB illumination
+without a stellar line source. The collision tables have finite temperature
+ranges and omit electron-impact rates. The cold transfer solve is deliberately
 expensive. Validate warm starts separately before using the checkpoint
 populations to accelerate convergence.
 

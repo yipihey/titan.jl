@@ -1,5 +1,14 @@
 # Science workflow verification, 12 December 2026
 
+The [z = 19 spectral cloud](continuum/gain/coupled/long/README.md)
+records the inputs, accepted checkpoints and force diagnostics for
+the current collapse study. Its time and step limits are computational
+budgets. The [thin-flux measurements](continuum/freefall/contraction/trace/flux/mask/scale/closure/README.md)
+quantify an unresolved weak-band error. The
+[mixing comparison](continuum/freefall/heating/mixing/README.md)
+separates H₂ transport from chemistry. Both studies include independent
+diagnostic replays. None of those replays continues the spectral cloud.
+
 The [late-state follow-up](late/README.md) identifies a large gravity
 work discrepancy at step 6400 and compares the code variants on equal
 timesteps. Consult it before interpreting accretion results.
