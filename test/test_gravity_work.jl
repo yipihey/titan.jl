@@ -99,9 +99,19 @@ end
         @test all(iszero,f["mom_radiation"][1:end-1])
         @test all(iszero,f["mom_advection"][1:end-1])
         @test all(iszero,f["mom_viscosity"][1:end-1])
-        # Allow only roundoff in reconstructing P from T and differencing
-        # adjacent pressures. A tolerance relative to the net would be singular.
-        @test maximum(abs,f["mom_net"][1:end-1]) < s.nz * eps(maximum(abs,gravity))
+        # Compare at each face. Cancellation amplifies roundoff in both
+        # adjacent pressures by A/M. P -> T -> P takes six operations per
+        # side, plus the pressure recurrence. Bound the remaining geometry
+        # and force products separately on the gravity scale.
+        dm = [s.rho[k]*zone_volume(s.r[k],s.r[k+1],true) for k in 1:s.nz]
+        P = s.rho .* (K_BOLTZ/M_H) .* s.T
+        for k in eachindex(gravity)
+            area_mass = 8π*s.r[k+1]^2 / (dm[k]+dm[k+1])
+            pressure_error = 7eps(Float64)*(P[k]+P[k+1])*area_mass
+            force_error = 12eps(Float64)*abs(gravity[k])
+            @test abs(f["mom_net"][k]) <= pressure_error + force_error
+            @test abs(f["mom_net"][k] - (gravity[k]+f["mom_pressure"][k])) <= force_error
+        end
         @test all(isnan(v[end]) for (k,v) in f if startswith(k,"mom_"))
     end
     @testset "Stationary star" begin
