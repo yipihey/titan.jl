@@ -26,3 +26,5 @@ refer to the control directory.
 To reproduce, use the continuation from the preceding interval. Select
 steps 195 through 285 inclusive from each managed history and run
 `python3 scripts/cloud_centre.py "$RUN" 195 285` for the profile summary.
+
+The [remaining control budget](budget/README.md) includes a backward Euler fallback and the final checkpoint.
