@@ -19,8 +19,8 @@ Start with a transfer sweep at the stage guess. Evaluate the
 [local response](../material/README.md) inside Newton. A new sweep at the
 converged trial uses the exact θ-weighted gas and velocity from the
 residual, including the IR Planck opacity for the continuum. The ray
-origin and its velocity are zero by central symmetry. Recompute the entire
-transport solution from a Boltzmann guess each time, using 1e−12 for the
+origin and its velocity are zero by central symmetry. Solve each distinct
+transport problem from a Boltzmann guess, using 1e−12 for the
 absolute population and ortho fraction changes. This keeps the solution
 independent of any scratch data left behind by a rejected step.
 
@@ -49,7 +49,7 @@ accepted step, `h2_stages.csv` lists the held and escaping powers in
 erg/s, the two defects and number of Newton solves per stage. The
 time-weighted escaping energy is included once in outward flux work.
 The last two columns in `conservation.csv` compare that energy to the
-time-weighted gas loss in erg. Endpoint frames recompute the field and
+time-weighted gas loss in erg. Endpoint frames obtain the field and
 require exact agreement with stored populations. The displayed H₂
 luminosity is instantaneous, so multiplying it by the full step duration
 would give a different quadrature.
@@ -150,3 +150,26 @@ The solver and production suites on the coupled solver revision passed
 The workflow suite passed 26 checks. The H₂ suite passed 201, smoke 111
 and explorer server 8. The restart and transfer measurements above test
 the new path independently of those baseline suites.
+
+## Identical field reuse
+
+Revision `ce0a13b` retains one converged field for fixed tables and
+solver controls within a process. Reuse requires exact equality of radii,
+velocities, densities, temperatures, the five collider profiles, continuum
+extinction and CMB temperature. The key owns its arrays. A failed sweep
+invalidates the entry. Repeated measurements at an accepted endpoint
+still check the saved level populations. No field is checkpointed.
+
+On the four-step standard problem above this avoided 9 of 22 calls,
+including all five frame requests. The first solve initializes the cloud,
+then three new fields are needed per step. The solver.csv counters cover
+the step including retries. Process totals in status.toml also include
+initialization and frames. Restart with empty scratch can cost another
+sweep. The four-step result matched the earlier uncached reference in
+all five states, the three science CSV files and all three export files
+(`test/check_h2_evolution.jl`, 78 checks). Run the following additional
+test to exercise one-ulp key changes, invalidation and replay integrity.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. test/test_h2_reuse.jl ../popiii_lit
+```
