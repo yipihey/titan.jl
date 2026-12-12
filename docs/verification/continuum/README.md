@@ -188,3 +188,28 @@ lost 1.755e41 erg in total, including exchange with the external
 gas reservoir. This comparison isolates an initialization error in
 the experimental incident-field treatment. It does not establish
 the accuracy of that treatment in an optically thick cloud.
+
+The 100-shell zero-initial-flux run at `d8292f1` reached the same
+time as `723992f` after 26 steps. For all 27 pairs of corresponding
+files in `ck`, `load_checkpoint` yielded equal configurations and
+`isequal` states. The checkpoint containers themselves differed.
+The six files below were byte-identical. This insensitivity is specific
+to the incident spectrum in the production groups. The test with
+frequency boundaries near the thermal peak still needs the edge term.
+
+```sh
+for f in diagnostics.csv conservation.csv h2_stages.csv export/frames.f32 export/frames.json export/track.csv
+do
+    cmp "$D/z19-bath-motion/$f" "$D/z19-bands-100/$f" || exit 1
+done
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. -e '
+using Titan
+files(dir) = sort(filter(endswith(".h5"),readdir(joinpath(dir,"ck"))))
+x,y = ARGS
+@assert length(files(x)) == 27 && files(x) == files(y)
+for name in files(x)
+    a,c = load_checkpoint(joinpath(x,"ck",name))
+    b,d = load_checkpoint(joinpath(y,"ck",name))
+    @assert c == d && isequal(a,b) name
+end' "$D/z19-bath-motion" "$D/z19-bands-100"
+```
