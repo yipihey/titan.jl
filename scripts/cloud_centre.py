@@ -13,11 +13,14 @@ M_SUN = 1.98847e33  # g
 def centre(f, step):
     rho = f["logrho"]
     k = rho.index(max(rho))  # first maximum at the precision of the frame
-    mass = M_SUN * 10**f["logm_o"][0]
-    # ExplorerFrame averages neighbouring face luminosities. The inner
-    # luminosity vanishes by spherical symmetry, so the outer one is twice
-    # the first cell value. Positive specific heating adds energy to gas.
-    conv = -2 * L_SUN * f["L_conv"][0] / mass
+    if "cv_heat" in f:
+        conv = f["cv_heat"][0]
+    else:
+        # Legacy frames average the two face luminosities. The inner
+        # luminosity vanishes by spherical symmetry. This reconstruction
+        # loses any signal below the Float32 luminosity range.
+        mass = M_SUN * 10**f["logm_o"][0]
+        conv = -2 * L_SUN * f["L_conv"][0] / mass
     loss = f["h2_line_net"]
     row = dict(step=int(step["step"]), time_s=step["t_s"], peak_zone=k+1,
                peak_r_solar=10**f["logr"][k], peak_m_solar=10**f["logm"][k],
