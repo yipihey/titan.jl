@@ -243,6 +243,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
           <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="M_star">Mach 0.1 core mass</option></select></div>
       </div></div>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
+    <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre.</p>
     <p class="note">Click a track to jump to the nearest frame of the selected run. The vertical line marks the frame shown above. The x axis chosen here is shared by the burning and photosphere charts below.</p>
   </section>
 
@@ -374,7 +375,16 @@ PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
 const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
 // track quantities: scalar -> [label, log axis]
+const peakLabels = {
+  peak_zone: ["Density peak · zone", false],
+  peak_rho: ["Peak density (g cm⁻³)", true],
+  centre_over_peak_rho: ["Central / peak density", false],
+  peak_r_solar: ["Density peak · radius (R☉)", true],
+  peak_m_solar: ["Density peak · enclosed mass (M☉)", true],
+  peak_T_K: ["Density peak · gas temperature (K)", true]
+};
 const SLAB = {
+  ...peakLabels,
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -400,6 +410,22 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
 async function getJSON(p, v) { const r = await fetch(url(p, v), { cache: "no-store" }); if (!r.ok) throw new Error(p + ": HTTP " + r.status); return r.json() }
+// Use the same cell-centred samples as scripts/cloud_centre.py. A gap
+// anywhere in a density profile makes the position of its maximum unknown.
+function densityPeak(f) {
+  const rho = f.logrho;
+  let i = 0;
+  for (let j=0; j<rho.length; j++) {
+    if (!finite(rho[j])) return null;
+    if (rho[j] > rho[i]) i = j;
+  }
+  const value = key => finite(f[key]?.[i]) ? 10 ** f[key][i] : NaN;
+  return {
+    peak_zone: i+1, peak_rho: value("logrho"),
+    centre_over_peak_rho: 10 ** (rho[0]-rho[i]),
+    peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
+  };
+}
 async function loadRun(e) {
   const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
   if (!e.frames) {
@@ -429,6 +455,8 @@ async function loadRun(e) {
       desc[k] = desc["frac_"+k].replace(/^Binary fraction of /,"");
       delete desc["frac_"+k]; delete desc["exp2_"+k];
     }
+    const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
+      !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT"))) : [];
     const frames = [];
     let offset = 0, last = -1;
     const stepIndex = meta.scalars.indexOf("step");
@@ -451,6 +479,10 @@ async function loadRun(e) {
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      if (derived.length) {
+        const peak = densityPeak(f);
+        for (const k of derived) s[k] = peak?.[k] ?? NaN;
+      }
       if (f.logT && f.logTrad && !f.lte_energy_ratio) {
         desc.lte_energy_ratio = "Derived from stored temperatures as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
@@ -499,7 +531,7 @@ async function loadRun(e) {
       else if (e.perf) throw Error("step history unavailable");
     }
     if (key === ST.run) ST.pfcur = null;
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: meta.scalars, ranges: {}, perf, v, source:e };
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived], ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -926,6 +958,7 @@ function fillTrackSel() {
 }
 function drawTrack() {
   const cv = $("track"), R0 = RUNS[ST.run], yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
+  $("peakNote").hidden = !Object.hasOwn(peakLabels, yk);
   if (!yk) { note(g, "No scalars in this run."); return }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {

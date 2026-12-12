@@ -137,6 +137,13 @@ A numerical stop carries no implication for stellar death.
   report the signed offset, take the first frame on ties and do no
   interpolation. A large offset or repeated central density can put the
   selected frame in a different physical phase.
+- In Track, choose Peak density, Central / peak density, or the peak zone,
+  radius, enclosed mass or gas temperature. History CSV includes these
+  quantities. The peak is the first maximum of the stored Float32 log
+  densities. A tie can result from rounding. A missing density anywhere
+  leaves the peak undefined for that frame. Radius and enclosed mass
+  refer to the zone centre. A switch between maxima can look like motion
+  even on a fixed grid.
 - Hover or tap a profile to read linked values without moving the plots.
   The radiation face profiles compare |F|/c on the outer face of a shell
   with the larger of the two adjacent cell energies, separately by group.

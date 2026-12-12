@@ -33,6 +33,7 @@ const rows = file => {
     assert.equal(data.length,diagnostic.length);
     assert(data.length>=2);
     let samples=0, index=0, drift=0, magnitude=0, escaped=0;
+    const peakKeys = ["peak_zone","peak_rho","centre_over_peak_rho","peak_r_solar","peak_m_solar","peak_T_K"];
     const origin=data[0].s.step;
     while (budget[index]?.step<=origin) index++;
     let previous=origin;
@@ -66,6 +67,10 @@ const rows = file => {
       const {off,n} = meta.frames[i];
       const field = k => meta.fields.findIndex(([name])=>k===name);
       const val = (k,z) => raw.readFloatLE(off+4*(field(k)*n+z));
+      const rho = Array.from({length:n},(_,j)=>val("logrho",j));
+      const peak = Math.max(...rho), zone = rho.indexOf(peak);
+      assert.deepEqual(peakKeys.map(k=>s[k]),[zone+1,10**peak,10**(rho[0]-peak),
+        10**val("logr",zone),10**val("logm",zone),10**val("logT",zone)]);
       for (let z=0;z<n;z++) {
         assert.equal(f.line_heating[z],-val("h2_line_net",z)/10**val("logrho",z));
         assert.equal(f.lte_energy_ratio[z],10**(4*(val("logT",z)-val("logTrad",z))));
@@ -84,8 +89,21 @@ const rows = file => {
     const z = Number(await page.inputValue("#zone"))-1;
     const i = await page.evaluate(()=>window.__ex.ST.i);
     assert.equal(+await page.textContent("#sample"),+data[i].f.h2_line_net[z].toPrecision(9));
-    for (const key of ["h2_escaped_erg","imbalance_per_h2"])
+    for (const key of [...peakKeys,"h2_escaped_erg","imbalance_per_h2"]) {
       await page.selectOption("#ty",key);
+      assert.equal(await page.isVisible("#peakNote"),peakKeys.includes(key));
+    }
+    assert.equal(await page.evaluate(()=>densityPeak({logrho:[2,2,1]}).peak_zone),1);
+    assert.equal(await page.evaluate(()=>densityPeak({logrho:[0,NaN,1]})),null);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    const [download] = await Promise.all([page.waitForEvent("download"),page.click("#trackCSV")]);
+    const [header,...records] = fs.readFileSync(await download.path(),"utf8").trim().split("\r\n");
+    const names = JSON.parse("["+header+"]");
+    assert.equal(records.length,data.length);
+    records.forEach((row,j)=>{
+      const values = row.split(",");
+      for (const key of peakKeys) assert.equal(Number(values[names.indexOf(key)]),data[j].s[key]);
+    });
     assert.deepEqual(errors,[]);
     console.log(data.length,"frames,",samples,"H₂ samples,",budget.length,"step budgets");
   } finally {await browser.close();}
