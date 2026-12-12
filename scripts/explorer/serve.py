@@ -3,6 +3,8 @@ import csv
 import hashlib
 import json
 import math
+import os
+import signal
 import secrets
 import subprocess
 import time
@@ -196,7 +198,9 @@ def serve_funnel(http, host, prefix):
     local = f"http://127.0.0.1:{http.server_port}"
     command = ["tailscale", "funnel", "--https=10000", "--set-path=" + prefix + "/", local]
     print(f"Public explorer URL after activation: https://{host}{prefix}/", flush=True)
-    with subprocess.Popen(command) as child:
+    # On macOS the installed command can be a shell wrapper. Stop both
+    # wrapper and client together, so no proxy survives the viewer.
+    with subprocess.Popen(command, start_new_session=True) as child:
         try:
             http.timeout = 1
             while child.poll() is None:
@@ -207,4 +211,7 @@ def serve_funnel(http, host, prefix):
             pass
         finally:
             if child.poll() is None:
-                child.terminate()
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
