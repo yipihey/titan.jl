@@ -8,7 +8,7 @@ splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
-using ..Constants: A_RAD, titan_pfor
+using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
@@ -292,6 +292,31 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                     w_core[k] = clamp(sqrt(max(st_1.m[k + 1], 0.0) / m_ref), 0.05, 1.0)
                 end
             end
+            # Symmetric tenuous-shell mass weighting for `< 0.2% M_hs` deeply optically thick ionized subsurface
+            # stellar layers (`ρ Δr >= 8 g cm⁻²`, `T >= 9500 K`) of massive stars (`M_hs >= 10 M_☉`), preventing
+            # 10⁻⁵ M_* super-Eddington He II subsurface pulsations from collapsing global KH/nuclear timesteps while
+            # keeping photospheres, H II ionization fronts (`ρ Δr < 8`), and envelopes at full weight `1.0`.
+            if M_hs >= 10.0 * M_SUN
+                k_opt = 0
+                @inbounds for k in 1:nz
+                    drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                    if st_1.T[k] >= 9500.0 && st_1.rho[k] * drk >= 8.0
+                        k_opt = k
+                    else
+                        break
+                    end
+                end
+                if k_opt >= 2
+                    M_opt = st_1.m[k_opt + 1]
+                    m_sub_ref = 2.0e-3 * M_hs
+                    @inbounds for k in 1:k_opt
+                        dm_ext = max(M_opt - st_1.m[k], 0.0)
+                        if dm_ext < m_sub_ref
+                            w_core[k] = min(w_core[k], clamp(sqrt(dm_ext / m_sub_ref), 0.05, 1.0))
+                        end
+                    end
+                end
+            end
         end
     end
 
@@ -334,7 +359,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 l1 = log(st_1.E[g, k] + efloor)
                 lg = log(st_g.E[g, k] + efloor)
                 ln = log(st_n.E[g, k] + efloor)
-                e_E = w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
+                e_E = wc * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
                 emax = max(emax, e_E)
             end
         end
@@ -366,7 +391,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                                (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
         emax = max(emax, e_u)
         if cfg.convection.enabled
-            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), 1.0e-2 * cs_j, cfg.convection.w_floor * cs_j, 1e-10)
+            wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), cs_j, cfg.convection.w_floor * cs_j, 1e-10)
             e_w = wc_f * fac * abs((st_1.w[j] - st_g.w[j]) * inv_1g -
                                    (st_g.w[j] - st_n.w[j]) * inv_g) / (rtol * wsc)
             emax = max(emax, e_w)
@@ -709,9 +734,26 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
+                        allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
                         res2 = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
-                                             allow_cross_stage_reuse = (res1.niters <= 10 && res1.ncauchy == 0))
+                                             allow_cross_stage_reuse = allow_csr)
+                        st2_it     = res2.niters
+                        st2_cauchy = res2.ncauchy
+                        if !res2.converged && allow_csr
+                            copyto!(st, st_g)
+                            _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
+                            res2_fb = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                                                    u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
+                                                    allow_cross_stage_reuse = false)
+                            st2_it     = res2_fb.niters
+                            st2_cauchy = res2_fb.ncauchy
+                            res2 = (converged = res2_fb.converged,
+                                    niters    = res2.niters + res2_fb.niters,
+                                    dmax      = res2_fb.dmax,
+                                    trueres   = res2_fb.trueres,
+                                    ncauchy   = res2.ncauchy + res2_fb.ncauchy)
+                        end
 
                         if res2.converged
                             err = estimate_error(st_n, st_g, st, cfg; dt = dt)
@@ -721,16 +763,20 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st.step += 1
                                 st.time += dt
                                 st.dt    = dt
-                                max_st_it  = max(res1.niters, res2.niters)
-                                has_cauchy = (res1.ncauchy + res2.ncauchy) > 0
+                                max_st_it  = max(res1.niters, st2_it)
+                                has_cauchy = (res1.ncauchy + st2_cauchy) > 0
+                                under_res  = (0.0 < err < 0.15)
+                                low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
                                 fac_max = if nrej_newton > 0
                                     1.0
-                                elseif has_cauchy || max_st_it >= 16
-                                    clamp(16.0 / max(max_st_it, 16), 0.75, 1.0)
+                                elseif has_cauchy
+                                    (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
+                                elseif max_st_it >= 16
+                                    under_res ? 1.35 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
                                 elseif max_st_it >= 11
-                                    1.05
+                                    under_res ? 1.35 : 1.05
                                 elseif max_st_it >= 7
-                                    1.2
+                                    under_res ? 1.5 : 1.2
                                 else
                                     1.5
                                 end
@@ -821,7 +867,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
         copyto!(st, st_n)
         nrej_newton += 1
-        dt *= 0.5
+        dt *= (nrej_newton >= 3 ? 0.25 : 0.5)
         if dt < cfg.solver.dt_min
             _flush_rejects!(st, nrej_newton, nrej_err)
             return (ok = false, dt_used = dt, mode = :failed, niters = 0, err_est = Inf)
