@@ -748,6 +748,12 @@ function drawProfiles() {
     `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
 }
 
+// Compare at profile precision. Float32(log10(6000)) rounds upward.
+function outsideH2Tables(logT) {
+  const upper = Math.fround(Math.log10(6000));
+  return logT.filter(v => finite(v) && (v < 2 || v > upper)).length;
+}
+
 function chips() {
   const s = RUNS[ST.run].frames[ST.i].s, c = [];
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
@@ -763,9 +769,9 @@ function chips() {
     add("H₂ escape", fmt(s.h2_escape) + " erg/s");
     add("H₂ closure", fmt(s.h2_closure));
     const T = RUNS[ST.run].frames[ST.i].f.logT;
-    const outside = T.filter(v => v < 2 || v > Math.log10(6000)).length;
+    const outside = outsideH2Tables(T);
     $("h2range").hidden = outside === 0;
-    $("h2range").textContent = outside + " of " + s.nz + " shells lie outside the common 100–6,000 K range. Each collider holds its endpoint coefficient beyond its own table. Reverse rates use the gas temperature.";
+    $("h2range").textContent = outside + " of " + s.nz + " shells lie outside the common 100–6,000 K range at profile precision. Each collider holds its endpoint coefficient beyond its own table. Reverse rates use the gas temperature.";
   }
   $("chips").innerHTML = c.join("");
 }

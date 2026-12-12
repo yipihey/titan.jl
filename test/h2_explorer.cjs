@@ -21,6 +21,8 @@ function rows(file) {
     phone.on("pageerror", e => errors.push(String(e)));
     await phone.goto(url);
     await phone.waitForFunction(() => window.__ready);
+    assert.equal(await phone.evaluate(() =>
+      outsideH2Tables(Float32Array.from([99,100,6000,6001],Math.log10))),2);
     const runs = await phone.evaluate(()=>window.__ex.MAN.runs);
     for (const label of ["cloud","dense","bounce"]) {
       const run = runs.find(r => r.label === "H2-"+label);
