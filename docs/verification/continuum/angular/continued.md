@@ -118,6 +118,58 @@ python3 -B scripts/cloud_boundary_work.py --ledger "$base/transient" "$out/check
 cmp "$out/check.csv" "$base/continued/pressure.csv"
 ```
 
+## Following infrared radiation through the restart
+
+The [angular test](continued/ir/audit.csv) extends through step 62
+(76,132 yr). It starts at the original bath. There is no radiation
+reset at step 27. The two initial conditions at the join must agree
+in every saved field. The SHA-256 identifier now covers both prefix
+manifests in order. Apart from this new identifier, the first 27
+accepted rows of the audit and every corresponding row of the
+[storage test](continued/ir/storage.csv) match the parent study byte
+for byte.
+
+At each of the 12,400 shell endpoints the group 1 line source equals
+the HD plus atomic contribution. There is no second explicit H₂
+line contribution in that term. This check cannot establish accuracy
+of the opacities or populations. Use B for the bath energy density.
+At step 62 the shell 2 excess in the offline calculation is
+3.0000032e−7 B and the HD contribution is 2.9998002e−7 B. The
+evolved moment differs from the offline value by −7.37e−13 B and
+from the stored angular mean by −7.36e−13 B. Across all shells the
+largest absolute storage discrepancy is 3.14e−11 B in shell 14 at
+step 58. This has grown since the [parent interval](transient.md).
+
+In 20 of 35 added steps the absolute difference between shell 2 and
+the offline calculation exceeds the shift on jointly refining that
+calculation in space and time. The largest such absolute difference
+is 7.40e−13 B. This offline sweep uses endpoint matter and omits gas
+motion. Its refinement does not measure convergence of the coupled run.
+
+Use the original Run 54 solver and run_solver function from the
+[comparison procedure](transient.md#reproduce-the-comparison). Set
+PARENT and CHILD as below. The original run directories stay separate.
+The prefix check validates the parent provenance and solver as well
+as comparing the checkpoint with h5diff.
+
+```sh
+set -eu
+base=docs/verification/continuum/angular
+out=$(mktemp -d)
+pin="$base/transient/prefix.sha256"
+python3 -B scripts/cloud_prefix.py "$PARENT" 27 "$base/transient"
+python3 -B scripts/cloud_prefix.py "$CHILD" 62 "$out/record" --parent "$PARENT" --extend
+childpin="$out/record/prefix.sha256"
+cmp "$childpin" "$base/continued/ir/prefix.sha256"
+run_solver -O0 scripts/cloud_angular_storage.jl "$CHILD" "$childpin" 62 "$PARENT" "$pin" > "$out/storage.csv"
+run_solver -O0 scripts/cloud_ir_medium.jl "$TABLES" "$CHILD" "$childpin" "$out/gas" 62 "$PARENT" "$pin"
+run_solver -O2 scripts/cloud_ir_history.jl "$out/gas/medium.csv" "$out/replay"
+python3 -B scripts/cloud_ir_audit.py "$out/replay" "$out/record" \
+  --parent "$base/transient" --storage "$out/storage.csv" > "$out/audit.csv"
+cmp "$out/storage.csv" "$base/continued/ir/storage.csv"
+cmp "$out/audit.csv" "$base/continued/ir/audit.csv"
+```
+
 ## Reproduce the wave history
 
 Use the [run instructions](transient.md#reproduce-the-comparison)

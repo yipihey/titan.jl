@@ -3,16 +3,17 @@
 # row. Do not insert a separate H₂ line luminosity into the continuum.
 include("cloud_energy.jl")
 include("verified_cloud.jl")
+include("cloud_ir_segments.jl")
 include("replay_tables.jl")
 include("cloud_colliders.jl")
 using Titan.PrimordialNet: hd_cooling
 using Titan.Constants: A_RAD
 using Titan.MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 
-function ir_medium(tables,root,prefix,out,last)
-    verify_cloud_inputs(root,prefix,0,last)
+function ir_medium(tables,root,prefix,out,last,parent...)
+    parts,_ = ir_segments(root,prefix,last,parent...)
     replay_tables(tables,root)
-    initial,c = load_checkpoint(joinpath(root,"ck","ck_000000000.h5"))
+    initial,c = load_checkpoint(joinpath(first(parts).path,"ck","ck_000000000.h5"))
     initial.step==0 && initial.time==0 && initial.r[1]==0 || error("Need the full history")
     function observe(st,cfg,bc,w)
         cfg==c && initial.r==st.r && bc.rad_inner==:reflect && bc.rad_outer==:cmb ||
@@ -51,10 +52,14 @@ function ir_medium(tables,root,prefix,out,last)
             end
         end
     end
-    energy_history(root,out,1,last,3;observe)
+    length(parts)>1 && mkdir(out)
+    for part in parts
+        dest = length(parts)==1 ? out : joinpath(out,"from_$(part.start)")
+        energy_history(part.path,dest,part.start+1,part.stop,3;observe)
+    end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==5 || error("Expected TABLES RUN PREFIX NEW_OUT LAST")
-    ir_medium(ARGS[1:4]...,parse(Int,ARGS[5]))
+    length(ARGS) in (5,7) || error("Expected TABLES RUN PREFIX NEW_OUT LAST [PARENT PARENT_PREFIX]")
+    ir_medium(ARGS[1:4]...,parse(Int,ARGS[5]),ARGS[6:end]...)
 end

@@ -5,6 +5,10 @@ import math
 from pathlib import Path
 import tomllib
 import unittest
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from cloud_ir_audit import audit, attach_storage
 
 DOC = Path(__file__).resolve().parents[1]/"docs/verification"
 CONTROL = DOC/"continuum/angular/coupled"
@@ -17,6 +21,24 @@ def read(path):
 
 
 class IRHistory(unittest.TestCase):
+    def test_verified_continuation(self):
+        parent = CONTROL.parent/"transient"
+        child = CONTROL.parent/"continued/ir"
+        rows = list(audit(child,child,False,parent=parent))
+        attach_storage(rows,child/"storage.csv")
+        self.assertEqual([r["step"] for r in rows],list(range(1,63)))
+        original = read(parent/"ir-audit.csv")
+        self.assertEqual(len(original),27)
+        for before,after in zip(original,rows[:27],strict=True):
+            self.assertNotEqual(before["prefix_sha256"],after["prefix_sha256"])
+            for name,val in before.items():
+                if name!="prefix_sha256":
+                    self.assertEqual(float(val),float(after[name]))
+        with self.assertRaisesRegex(ValueError,"Mismatched"):
+            list(audit(child,child,False))
+        with self.assertRaisesRegex(ValueError,"initial IR bath"):
+            attach_storage(rows,parent/"storage.csv")
+
     def test_archived_sweeps(self):
         for root,name,prefix,count in ((RAYS,"red",RAYS/"fit",88),
                                        (RAYS,"z19",RAYS/"cloud",365),

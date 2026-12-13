@@ -2,11 +2,15 @@
 
 python3 -B scripts/cloud_ir_audit.py REPLAYS VERIFIED_PREFIX [--red] [--storage CSV]
 For red, substitute only IR stress in the saved buoyancy calculation.
+For a continuation give --parent VERIFIED_PARENT_PREFIX. The angular
+replay must span the complete history, with one copy of the join.
 """
 import argparse
 import csv
 import math
 import hashlib
+from contextlib import ExitStack
+from itertools import chain
 from pathlib import Path
 import sys
 
@@ -38,16 +42,18 @@ def buoyancy(row,face,inner,outer):
                 trial_jump=row["pressure3"]-row["pressure2"])
 
 
-def audit(root,prefix,red):
-    digest = hashlib.sha256((prefix/"prefix.sha256").read_bytes()).hexdigest()
+def audit(root,prefix,red,*,parent=None):
+    segments = (parent,prefix) if parent else (prefix,)
+    digest = hashlib.sha256(b"".join((p/"prefix.sha256").read_bytes() for p in segments)).hexdigest()
     files = ("base","spatial","temporal","both","fixed","hd")
     if red:
         faces = [r for r in data(HERE/"faces.csv") if r["zone"]==2]
         groups = [r for r in data(HERE/"ir.csv") if r["angles"]==256]
         if len(groups)!=3*len(faces):
             raise ValueError("Missing original IR profiles")
-    with (prefix/"solver.csv").open() as f:
-        ledger = csv.DictReader(f)
+    with ExitStack() as stack:
+        ledger = chain.from_iterable(csv.DictReader(stack.enter_context((p/"solver.csv").open()))
+                                     for p in segments)
         variants = [data(root/(name+".csv")) for name in files]
         for step,(clock,*tables) in enumerate(zip(ledger,*variants,strict=True),1):
             a,space,time,both,fixed,hd = tables
@@ -110,8 +116,9 @@ if __name__=="__main__":
     parser.add_argument("prefix",type=Path)
     parser.add_argument("--red",action="store_true")
     parser.add_argument("--storage",type=Path)
+    parser.add_argument("--parent",type=Path)
     args = parser.parse_args()
-    rows = list(audit(args.root,args.prefix,args.red))
+    rows = list(audit(args.root,args.prefix,args.red,parent=args.parent))
     if args.storage:
         attach_storage(rows,args.storage)
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")

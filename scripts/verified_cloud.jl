@@ -13,6 +13,7 @@ function verify_cloud_inputs(root,manifest,steps)
     for step in steps
         verify(@sprintf("ck/ck_%09d.h5",step))
     end
+    return hashes
 end
 
 # Trial solvers can change the heat flux. Recompute the endpoint residual
