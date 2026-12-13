@@ -238,6 +238,44 @@ do
 done
 ```
 
+## Second wall-time stop
+
+The [red calculation](continued/stop112/status.toml) reached step 112,
+233,068 yr from its own initial condition. The [archive](continued/stop112/archive.sha256)
+contains the original continuation from the parent. The wall budget
+expired before the requested output time. No stellar surface has been
+identified. The [last 16 steps](continued/stop112/cost.csv) advanced
+1,284 yr in 1,522 s, with 11,299 linear iterations, 62 H₂ transfers
+and 18 reuses. The two steps with retries consumed 633 s.
+
+All noncentral faces move inward at each of the 54 saved states from
+59 to 112. The [first and third temperatures](continued/stop112/core.csv)
+remain within 1.67e−10 K of the second over that interval. At step 112
+the central temperature is 586.94 K, and shell 137 carries 5.96% of
+the positive H₂ cooling. The earlier outward motion did not develop
+into a persistent central temperature split over these samples.
+The [central](continued/stop112/central.csv) and
+[volume-integrated](continued/stop112/integrated.csv) fractions of net
+H₂ formation from neutral three-body reactions are 73.1% and 22.7%.
+
+Use the previous shell variables, with the step 112 archive as CHILD.
+The timing comparison needs the original machine records.
+
+```sh
+stop="$record/stop112"
+python3 -B scripts/cloud_prefix.py "$CHILD" 112 "$out/end" --parent "$PARENT" --extend
+cat "$out/check/prefix.sha256" "$stop/prefix.sha256" | cmp - "$out/end/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$out/end" 27 84 85 96 112 | cmp - "$stop/cost.csv"
+python3 -B scripts/red_reversal.py "$PARENT" 112 --core --continuation "$CHILD" > "$out/end/core.csv"
+python3 -B scripts/cloud_line_budget.py "$record/../transient" "$out/end" > "$out/end/lines.csv"
+for file in solver diagnostics conservation h2_stages radiation_budget core lines
+do
+  awk -F, 'NR==1 || $1+0>=97' "$out/end/$file.csv" | cmp - "$stop/$file.csv"
+done
+python3 -B scripts/cloud_chemistry.py "$CHILD" 97 112 | cmp - "$stop/central.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 97 112 --zone integrated | cmp - "$stop/integrated.csv"
+```
+
 ## Refining the interval with the largest relative imbalance
 
 For an independent time resolution check, restart at step 72 for each
