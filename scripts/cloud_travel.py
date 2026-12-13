@@ -18,6 +18,12 @@ def samples(path, zones):
     return seen
 
 
+def radiation_cp(energy, rho, temperature, delta):
+    """Explicit equilibrium terms in the coupled isobaric derivative."""
+    direct = 4 * energy / (rho * temperature)
+    return direct, direct * delta / 3
+
+
 def transport(root, face):
     """Integrate since the first sampled state. No extrapolation to startup."""
     faces = samples(root / "faces.csv", (face,))
@@ -49,8 +55,8 @@ def transport(root, face):
             # dh = de - P dln(rho)/rho at fixed total pressure.
             # Keep each zone's *full* isobaric density response. The
             # arithmetic face average comes after differentiation.
-            direct = 4 * parcel["equilibrium"] / (parcel["rho"] * parcel["T_K"])
-            radiation.append((direct, direct * parcel["delta"] / 3))
+            radiation.append(radiation_cp(parcel["equilibrium"], parcel["rho"],
+                                           parcel["T_K"], parcel["delta"]))
         h = 2.5 * sum(pressures) / (a["rho"] + b["rho"])
         factor = 0.5 * f["T"] * f["theta"]
         direct = factor * sum(r[0] for r in radiation)

@@ -208,6 +208,47 @@ below 0.002. The parcel expansion is outside its small perturbation
 regime. Agreement between the two implementations of the power
 diagnostic cannot validate the physical approximation.
 
+## Which term heats the centre?
+
+The sign test differs from the [outer donor and receiver](../../buoyancy/drivers/detachment/evolution/).
+At the first interior face, the driving contribution to the parcel
+temperature contrast is **positive** in all 59 [original](expansion-base.csv)
+and 49 [refined](expansion-fine.csv) samples. Yet the final contrast θ
+is **negative** in every sample. The eddy radiative loss exceeds the
+drive. With positive w and c_P this gives inward heat transfer from
+shell 2 to the hotter central shell. This loss term affects the sign
+of convective transport. It is distinct from the explicit radiative
+transfer through the face.
+
+| Grid, step | Central T (K) | Driving contrast | Loss contrast | Net θ | Inner radiation share of c_P |
+|---|---:|---:|---:|---:|---:|
+| Original 282 | 4082 | 6.3162e−4 | 6.3623e−4 | −4.6145e−6 | 96.97% |
+| Refined 272 | 4048 | 2.2021e−4 | 2.2027e−4 | −6.4652e−8 | 98.82% |
+| Original 298 | 7171 | 2.9308e−4 | 1.7546e−3 | −1.4615e−3 | 99.99% |
+| Refined 288 | 7019 | 6.3988e−5 | 1.3998e−4 | −7.5994e−5 | 99.96% |
+
+Use the replayed θ directly to avoid subtracting two nearly equal
+rounded components. The driving contrast is α_MLT times the first
+cell's saved cv_sup because the origin value is zero and the profile
+averages the two faces. Loss contrast is drive minus θ. Independent
+validation here concerns the sign and algebra of the flux. The loss
+is inferred, with no independent opacity estimate.
+
+The equilibrium photon terms in the coupled c_P account for at least
+99.44% of the face mean in both samples taken together. The shares
+use the same direct and expansion terms as the outer donor analysis.
+Here the receiving side is the inner shell. Δh and c_P fractions
+agree at fixed θ. This decomposition cannot predict the flux after
+changing thermodynamics. In particular the loss coefficient includes
+1/c_P and cancels c_P in that part of the flux. The inner and outer
+cases test different limits of the same prescription.
+
+The check compares the face expansion coefficient to the mean of
+two Float32 values within one relative spacing. Reconstructing the
+net flux from the replayed θ uses 16 Float64 epsilons for reordering
+the short product. The archived face flux is also checked against
+the two neighboring shell powers in the original replay.
+
 ## Reproduction
 
 Use the [cloud environment](../../) and the [parent checks](../)
@@ -321,5 +362,7 @@ do
   python3 -B test/check_cloud_enthalpy.py "$run" "$dest/contrast.csv" "$last" 1 \
     --first 242 > "$dest/verified.csv"
   cmp "$HERE/contrast-$side.csv" "$dest/verified.csv"
+  python3 -B test/check_cloud_expansion.py "$run" "$dest/verified.csv" \
+    | cmp - "$HERE/expansion-$side.csv"
 done
 ```
