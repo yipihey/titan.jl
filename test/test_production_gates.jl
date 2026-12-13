@@ -3,8 +3,8 @@
 #   D2  restart bit-identity over >= 50 steps (HDF5 checkpoint, fresh state + fresh NKWorkspace)
 #   D3  semismooth Newton on the exact Fischer-Burmeister w rows: converges without fallback, exact residual and complementarity satisfied
 #   D4  TR-BDF2 temporal order = 2 on a smooth radiative-relaxation problem
-# D2 size: TITAN_GATES_D2_NZ (default 6: ~5.7 s/step) and TITAN_GATES_D2_STEPS (default 50; nz = 4 hits an escaping ArgumentError at step ~35).
-# The 100-zone run costs ~55 s/step (~85 min for the 90 steps); run it with TITAN_GATES_D2_NZ=100 TITAN_GATES_ONLY=D2.
+# D2 runs the requested mesh and duration (TITAN_GATES_D2_NZ=6,
+# TITAN_GATES_D2_STEPS=50 by default) plus a fixed active convection case.
 # TITAN_GATES_ONLY=D1|D2|D3|D4 selects one gate.
 using Test
 using LinearAlgebra
@@ -551,9 +551,21 @@ end
     #     checkpointed at step N/2 (writing a checkpoint does not touch the state), so the two runs share the
     #     first N/2 steps.  Every array is compared bitwise (UInt64 reinterpretation), plus dt history.
     # ========================================================================================================
-    _gate_on("D2") && @testset "D2 restart bit-identity over N steps (production physics)" begin
-        nz = parse(Int, get(ENV, "TITAN_GATES_D2_NZ", "6"))
-        N  = parse(Int, get(ENV, "TITAN_GATES_D2_STEPS", "50"))
+    # With the first-law parcel response all five interior faces of the
+    # six-zone cloud are stable. D3's 24-zone grid has moving eddies at
+    # steps 25 and 26, but they can decay to zero before step 50. Require
+    # activity across this particular checkpoint and compare every resumed
+    # velocity, including the return to the active constraint w = 0.
+    active_case = (24, 50)
+    cases = Tuple{Int,Int}[]
+    if _gate_on("D2")
+        requested = (parse(Int, get(ENV, "TITAN_GATES_D2_NZ", "6")),
+                     parse(Int, get(ENV, "TITAN_GATES_D2_STEPS", "50")))
+        push!(cases, requested)
+        requested == active_case || push!(cases, active_case)
+    end
+    @testset "D2 restart bit-identity (zones, steps) = $fixture" for fixture in cases
+        nz, N = fixture
         @test N >= 50 && iseven(N)
         st0, cfg, bc = _state_abn02(nz = nz, nsteps = 0)
         @test !cfg.microphysics.include_h2_ali
@@ -561,7 +573,8 @@ end
         @test stA.nh2lev == 0
         L = EqLayout(cfg)
         nkA = NKWorkspace(L.neqn, nz + 1; max_gmres = cfg.solver.gmres_max_iter)
-        x_0 = copy(stA.x_chem); Y_0 = copy(stA.Y_nuc); w_0 = copy(stA.w)
+        x_0 = copy(stA.x_chem)
+        w_history = Vector{Float64}[]
         dts = Float64[]; modes = Symbol[]
         bits(a) = reinterpret(UInt64, vec(a))
         mkpath(GATES_SCRATCH)
@@ -572,11 +585,13 @@ end
                 @test r.ok
                 r.ok || break
                 push!(dts, r.dt_used); push!(modes, r.mode)
+                i >= N ÷ 2 && push!(w_history, copy(stA.w))
                 i == N ÷ 2 && save_checkpoint(ck, stA, cfg)
             end
             stB, cfgB = load_checkpoint(ck)
             @test cfgB == cfg
             @test stB.step == N ÷ 2
+            @test bits(stB.w) == bits(first(w_history))
             nkB = NKWorkspace(L.neqn, nz + 1; max_gmres = cfgB.solver.gmres_max_iter)
             dtsB = Float64[]
             for i in (N ÷ 2 + 1):N
@@ -584,6 +599,7 @@ end
                 @test r.ok
                 r.ok || break
                 push!(dtsB, r.dt_used)
+                @test bits(stB.w) == bits(w_history[i - N ÷ 2 + 1])
             end
             @test dtsB == dts[(N ÷ 2 + 1):N]                         # dt history bit-identical
             @test stB.step == stA.step == N
@@ -600,8 +616,13 @@ end
         end
         # the run really evolved the quantities the checkpoint must carry
         @test maximum(abs.(stA.x_chem .- x_0)) > 1e-8
-        @test maximum(abs.(stA.w .- w_0)) > 0.0
-        @info "D2: nz=$nz N=$N modes=$(Dict(m => count(==(m), modes) for m in unique(modes))) t_end=$(stA.time) s"
+        if fixture == active_case
+            @test maximum(w_history[1]) > 0
+            @test maximum(w_history[2]) > 0
+            @test w_history[1] != w_history[2]
+        end
+        counts = Dict(m => count(==(m), modes) for m in unique(modes))
+        @info "D2: nz=$nz N=$N modes=$counts t_end=$(stA.time) s" w_checkpoint=maximum(w_history[1]) w_next=maximum(w_history[2])
     end
 
     # ====================================================================================================
@@ -663,6 +684,7 @@ end
     #     initial state at every resolution. It must reject excessive curvature at the floor.
     #     Error vs a dt/16 reference at fixed t_end; observed order from successive halvings.
     # ========================================================================================================
+    _gate_on("D4") && include("test_tdc_time.jl")
     _gate_on("D4") && @testset "D4 TR-BDF2 observed order = 2.0 +- 0.2 (radiative relaxation, dt, dt/2, dt/4 vs dt/16)" begin
         t_end = 0.4
         function relax(nsteps)

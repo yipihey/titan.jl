@@ -694,7 +694,7 @@ end
         nuc_pre_θ = nuc_pre_in !== nothing ? nuc_pre_in[2] : nothing
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, D_if,
                          rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
-                         dmn, old.dm, dmdt, wn, wθ, old.w, Ptθ,
+                         dmn, old.dm, dmθ, dmdt, wn, wθ, old.w, Ptθ,
                          chi_m, kcond, lcond, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;

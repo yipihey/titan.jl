@@ -148,7 +148,8 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
 
     # TDC: the w row is linear in the conserved M·w (tdc_F!: `mo*wo[k]`), the energy exchange in M·w²
     # (tdc_exchange: `mo*wo²`, made exact through `kstar`). w* is therefore the interface-mass-weighted
-    # BDF2 history of M·w; it has no sign requirement (w_n = 0, w_γ ≥ 0 legitimately gives w* < 0).
+    # BDF2 history of M·w. If w_n > 0 and w_γ = 0, the history is negative.
+    # Only the physical endpoints are constrained to nonnegative speeds.
     w_s = zeros(Float64, nz + 1)
     P_turb_s = zeros(Float64, nz)
     if cfg.convection.enabled

@@ -1001,7 +1001,7 @@ end
                                     D_if::Vector{T},
                                     rθ::Vector{T}, rcθ::Vector{T}, Azθ::Vector{T}, Aθ::Vector{T},
                                     mθ::Vector{T}, uθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T}, eθ::Vector{T},
-                                    dmn::Vector{T}, dm_old::Vector{Float64}, dmdt::Vector{T},
+                                    dmn::Vector{T}, dm_old::Vector{Float64}, dmθ::Vector{T}, dmdt::Vector{T},
                                     wn::Vector{T}, wθ::Vector{T}, w_old::Vector{Float64}, Ptθ::Vector{T},
                                     chi_m::Matrix{T}, kcond::Vector{T}, lcond::Bool,
                                     Eθ::Matrix{T}, xθ::Matrix{T}, Yθ::Matrix{T},
@@ -1147,7 +1147,7 @@ end
     G_tdc = TDCGeom(nz, rθ, Azθ, dmn, dm_old, dmdt, dVdt)
     B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z)
     F_tdc = rws === nothing ? Vector{T}(undef, nb) : rws.F_tdc
-    tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par)
+    tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par; wθ, dmθ)
     if lcache !== nothing && length(lcache.f_pos) == nb && (T === Float64 || !lcache.f_pos_valid)
         lcache.f_pos[1]  = true
         lcache.f_pos[nb] = true
@@ -1168,7 +1168,7 @@ end
     @inbounds for j in 2:nz
         R_tdc[j] = has_g[j] ? fb_smooth(wn[j], F_tdc[j], eps_if[j]) : wn[j]
     end
-    Q_tdc, _ = tdc_exchange(wn, w_old, G_tdc, B_tdc, dt, tdc_par; Ptc = Ptθ)
+    Q_tdc, _ = tdc_exchange(wn, w_old, G_tdc, B_tdc, dt, tdc_par; Ptc = Ptθ, wθ)
     Q_gas .= tdc_gas_exchange(Q_tdc)
     return nothing
 end
