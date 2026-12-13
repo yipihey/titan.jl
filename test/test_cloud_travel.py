@@ -24,7 +24,7 @@ class Travel(unittest.TestCase):
             for k in (3, 4):
                 zone = dict(step=n, zone=k, time_s=t, T_K=3, rho=2)
                 self.gas.append(dict(zone, mass_g=128*math.pi, w_outer=w, pressure=99))
-                self.responses.append(dict(zone, gas_pressure=4))
+                self.responses.append(dict(zone, gas_pressure=4, equilibrium=1.5, delta=3))
 
     def evaluate(self):
         for key, rows in (("faces", self.faces), ("energy", self.gas), ("response", self.responses)):
@@ -43,6 +43,18 @@ class Travel(unittest.TestCase):
         self.assertEqual(last["mass_over_inner"], 1)
         self.assertAlmostEqual(last["heat_erg"], 384*math.pi)
         self.assertEqual(last["delta_h_over_trans"], 0.6)
+        self.assertEqual(last["radiation_direct"], 0.75)
+        self.assertEqual(last["radiation_expansion"], 0.75)
+        self.assertEqual(last["radiation_outer"], 0.75)
+        self.assertEqual(last["material_remainder"], 1.5)
+
+    def test_outer_only(self):
+        for row in self.responses:
+            if row["zone"] == 3:
+                row["equilibrium"] = 0
+        last = self.evaluate()[-1]
+        self.assertEqual(last["radiation_outer"], 0.75)
+        self.assertEqual(last["material_remainder"], 2.25)
 
     def test_flux(self):
         self.faces[-1]["power"] *= -1

@@ -55,7 +55,7 @@ It cannot identify other types of stagnation.
 set -e
 python3 -B scripts/cloud_prefix.py --extend "$RUN" 512 "$OUT"
 cmp "$HERE/prefix.sha256" "$OUT/prefix.sha256"
-python3 -B test/check_cloud_stall.py
+python3 -B test/test_cloud_stall.py
 python3 -B scripts/cloud_stall.py "$RUN" 512 | cmp - "$HERE/intervals.csv"
 node test/explorer_step_energy.cjs "$VIEW" "$RUN/conservation.csv"
 ```

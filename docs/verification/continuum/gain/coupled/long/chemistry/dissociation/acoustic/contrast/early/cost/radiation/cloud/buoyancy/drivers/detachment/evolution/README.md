@@ -71,19 +71,66 @@ by the same trapezoids. They estimate a transport scale and endpoint
 quadrature only. They do not measure net advected mass or replace
 the integrator's stage weights in an energy audit.
 
+## Which side sets the heat per gram?
+
+Keep the full, coupled isobaric derivative in each shell. Write
+δ = −d ln ρ / d ln T and E = aᵣT⁴ at the **gas** temperature. In
+dh = de − (P/ρ) d ln ρ the equilibrium radiation contributions are
+
+    c_direct    = 4 E / (ρ T)
+    c_expansion = (4/3) E δ / (ρ T)
+
+The first is the temperature derivative at fixed density. The second
+includes dilution of E/ρ and pressure work with P_rad = E/3. Evaluate
+each term independently on both sides, then take the same arithmetic
+mean as the solver and multiply by T_face θ_face to obtain erg g⁻¹.
+The [table](travel.csv) gives these two terms, their contribution from
+the outer shell alone and the remainder of Δh. The outer contribution
+overlaps both terms. The remainder still uses the coupled density
+response. It cannot predict what a gas-only calculation would do.
+
+| Step | Direct / Δh | Expansion / Δh | Outer radiation / Δh |
+|---|---:|---:|---:|
+| 1 | 6.84e−6 | 0.999815 | 0.313810 |
+| 19 | 7.92e−6 | 0.999781 | 0.473547 |
+| 33 | 4.15e−6 | 0.999915 | 0.999919 |
+
+The receiving shell first supplies more than half of Δh through
+its radiation derivative at step 20. By step 33 nearly the entire
+contrast comes from that hotter side. The large term is the density
+response assigned to equilibrium radiation. This is a decomposition
+of a coefficient in the convection model. It does not describe photons
+crossing the face or identify a comparable flux in the transported
+radiation field. The [independent local transport probes](../../wave/)
+test the equilibrium assumption on Run 36.
+
+## Later donor temperatures
+
+At step 44 (964.55 yr) the [donor](donor44.csv) has cooled to 2.47 K
+and the [receiver](receiver44.csv) has warmed to 235.49 K. The donor
+H₂ fraction remains 0.001076. The prescribed CMB boundary is 54.5 K.
+It imposes a radiation field, not a lower limit on gas temperature.
+No temperature floor has been applied. These later chemistry profiles
+extend the record beyond the face replay, which ends at step 33.
+
 ## Reproduce
 
 From the analysis checkout set RUN36 and RUN41 to the run roots,
 SOLVER to the Run 41 checkout HERE to this report directory and OUT to a new directory. The
-[history](history/) pins checkpoints 0 through 33.
+[history](history/) pins checkpoints 0 through 33. The [extended
+manifest](through44.sha256) also covers the later profiles.
 
 ```sh
 python3 -B scripts/cloud_prefix.py --at-least "$RUN41" 33 "$HERE/history"
+python3 -B scripts/cloud_prefix.py --extend "$RUN41" 44 "$OUT-history"
+cmp "$OUT-history/prefix.sha256" "$HERE/through44.sha256"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
   scripts/cloud_shell.jl "$RUN41" "$HERE/history/prefix.sha256" "$OUT" 1 33 84
 python3 -B scripts/cloud_chemistry.py "$RUN41" 1 33 --zone 83 > "$OUT/donor.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN41" 34 44 --zone 83 | cmp - "$HERE/donor44.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN41" 34 44 --zone 84 | cmp - "$HERE/receiver44.csv"
 python3 -B test/check_cloud_shell.py "$RUN41" "$OUT" 1 33 84 > "$OUT/check.csv"
-python3 -B test/check_cloud_travel.py
+python3 -B test/test_cloud_travel.py
 python3 -B scripts/cloud_travel.py "$OUT" 83 | cmp - "$HERE/travel.csv"
 python3 -B scripts/cloud_travel.py "$HERE/../../.." 83 | cmp - "$HERE/../../../travel.csv"
 for n in 0 1 10 19; do
