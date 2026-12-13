@@ -72,6 +72,13 @@ def peak_change(f, prev, s, dt):
     return row
 
 
+def connected_outward(velocities):
+    """Count strictly outward faces from the first positive radius to the first stop."""
+    if not all(map(math.isfinite,velocities)):
+        raise ValueError("Nonfinite face velocity")
+    return next((i for i,u in enumerate(velocities[1:]) if u<=0),len(velocities)-1)
+
+
 def measure(f, prev, s, dt):
     if prev["r"]!=s["r"] or len(s["rho"])<2 or s["r"][0]!=0:
         raise ValueError("Expected fixed grid with regular central boundary")
@@ -97,7 +104,7 @@ def measure(f, prev, s, dt):
         raise ValueError("Inconsistent saved force components")
     # Count the connected region of strictly outward faces. Use its
     # outermost sample instead of interpolating a stagnation point.
-    n = next((k for k,u in enumerate(s["u"][1:]) if u<=0),len(s["rho"]))
+    n = connected_outward(s["u"])
     result = dict(rho=rho,T_K=T,u_origin_cm_s=s["u"][0],u_face_cm_s=v,cs_cm_s=cs,
         outward_faces=n,outer_cm=s["r"][n] if n else None,
         t_sound_s=crossing,t_ff_s=freefall,dt_over_sound=dt/crossing if crossing else None,

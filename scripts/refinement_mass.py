@@ -2,6 +2,7 @@
 
 Use the run and refinement directory with the same --trial-reference and
 --window-s as refine_cloud_step.jl. The replay must include --shells.
+Use --centre to include the endpoint velocities and temperature contrasts.
 """
 import argparse
 import csv
@@ -10,6 +11,7 @@ from pathlib import Path
 import sys
 import tomllib
 
+from cloud_acoustics import connected_outward
 from compare_cloud_states import read, shell_volume
 from refinement_cost import cost, stamp
 from refinement_heat import validate_pass
@@ -31,7 +33,16 @@ def mass_change(radii, before, after):
                 spacing_g=math.fsum(spacings))
 
 
-def audit(root, out, **kwargs):
+def centre_sample(state):
+    u,T = state["u"],state["T"]
+    if len(T)<3 or len(u)!=len(T)+1 or not all(map(math.isfinite,T[:3])):
+        raise ValueError("Need three central shells with matching face velocities")
+    return dict(origin_u_cm_s=u[0],first_face_u_cm_s=u[1],
+                connected_outward=connected_outward(u),centre_minus_next_K=T[0]-T[1],
+                third_minus_second_K=T[2]-T[1])
+
+
+def audit(root, out, *, centre=False, **kwargs):
     levels = list(cost(root,out,**kwargs))
     step = levels[0]["step"]
     config,_,before = read(root/"ck"/f"ck_{step-1:09d}.h5")
@@ -72,7 +83,8 @@ def audit(root, out, **kwargs):
                        clock_s=math.fsum((*t,-start,-lo)),inflow_g=mdot*dt,**m,
                        missing_g=mdot*dt-m["delta_g"],dE_erg=change,work_erg=work,
                        sources_erg=source,imbalance_erg=residual,
-                       absolute_imbalance_erg=math.fsum(abs(float(x["imbalance"])) for x in sub))
+                       absolute_imbalance_erg=math.fsum(abs(float(x["imbalance"])) for x in sub),
+                       **(centre_sample(after) if centre else {}))
         if next(rows,None) is not None or next(intervals,None) is not None:
             raise ValueError("Unreported replay data")
 
@@ -83,6 +95,7 @@ if __name__ == "__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--window-s",type=float)
     parser.add_argument("--trial-reference",type=Path)
+    parser.add_argument("--centre",action="store_true")
     rows = list(audit(**vars(parser.parse_args())))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()

@@ -4,7 +4,18 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from refinement_mass import mass_change
+from refinement_mass import centre_sample, mass_change
+
+
+class CentralSample(unittest.TestCase):
+    def test_connected_wave_excludes_origin_and_detached_outflow(self):
+        state = dict(T=[7.,8.,6.],u=[-1.e-27,2.,0.,8.])
+        self.assertEqual(centre_sample(state),dict(origin_u_cm_s=-1.e-27,
+            first_face_u_cm_s=2.,connected_outward=1,centre_minus_next_K=-1.,
+            third_minus_second_K=-2.))
+        state["u"][2] = float("nan")
+        with self.assertRaises(ValueError):
+            centre_sample(state)
 from compare_cloud_states import shell_volume
 
 
