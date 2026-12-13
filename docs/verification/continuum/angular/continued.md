@@ -1,0 +1,91 @@
+# The inner three shells during the remapping wave
+
+This is an early diagnostic of the red dotted ABN02 reconstruction.
+[Run 55](transient.md#continuation) advances the exact Run 54 state with
+the same solver and enabled physics. The times below start at the red
+profile. The [continuation record](continued/prefix.sha256) covers the
+shared step 27 and the next 20 steps. It ends at 23,751 yr. The
+[original instability](../../red/density/settling/README.md) became
+large much later, so this interval cannot establish long-term stability.
+
+## Infall and outward motion coexist
+
+In the [joined history](continued/core.csv), the fastest sampled
+outward face moves at 21.25 m/s at 13,676 yr. The largest outward
+shell Mach number inside the original plateau is 0.01242, at the
+same time. Throughout these samples, velocity at the fixed plateau
+edge (0.00906715 pc) remains negative and all positive shell-mean
+velocities occur inside it. Interior gas mass grows from 0.08542 to
+0.10991 M☉. The wave is retained. The [grid comparison](../../red/density/space/wave/README.md)
+shows why precise amplitudes and phases need further resolution checks.
+
+At the last sample shell 190 carries 5.954% of positive H₂ line
+losses. The largest share over all samples is 6.451% at initialization.
+These figures exclude heating. They cannot establish energy closure.
+The maximum reported turbulent to gas pressure ratio over the history
+is 4.26 × 10⁻¹¹. Low pressure alone says little about convective heat
+transport in the tiny inner shells.
+
+## Is shell 2 separating from its neighbours?
+
+Measure both differences directly from the checkpoint. The maximum
+absolute T₁ − T₂ is 1.63 × 10⁻¹⁰ K and the maximum absolute T₃ − T₂
+is 2.48 × 10⁻¹⁰ K. The largest relative jump in group 1 energy
+density across either adjacent face is 4.17 × 10⁻¹⁵. These very small
+differences are numerical measurements. No sign is imposed on them.
+
+For context the [older run](continued/control49.csv) samples different
+times. The rows on either side of the new endpoint are shown without
+interpolation. Several solver changes separate these runs.
+
+| Run, step | Years | T₁ − T₂ (K) | T₃ − T₂ (K) | (E₃ − E₂) / E₂ in IR | Power from 2 to 3 (erg/s) |
+|---|---:|---:|---:|---:|---:|
+| 49, 45 | 22,710 | +4.07e−7 | +7.06e−7 | −8.22e−6 | +37.6 |
+| 55, 47 | 23,751 | −7.28e−11 | +4.30e−11 | +3.77e−15 | unresolved |
+| 49, 46 | 24,921 | +9.10e−7 | +1.55e−6 | −1.06e−5 | +70.4 |
+
+Power is convective luminosity inferred from both adjacent shell
+means and their heating rates. Each estimate is the mean luminosity
+plus or minus half the shell mass times its specific heating. Require
+overlap of their Float32 export error intervals and retain the estimate
+with the smaller bound. No sample of the new history resolves the sign
+at this face. At step 47 the bound is 5.36 × 10⁻¹² erg/s. An unresolved
+power must not be interpreted as zero.
+
+## Cost and validation
+
+The [20 additional steps](continued/solver.csv) use 63 H₂ transfers
+and 1,197.6 s in the driver including compilation. The sole Newton
+retry at step 34 takes the step total to 444.3 s and 3,143 of the
+4,226 GMRES iterations. The [archived energy ledger](continued/conservation.csv)
+reports a cumulative signed imbalance of −8.29e38 erg against
+1.532e45 erg escaped in H₂ over steps 28–47. It retains the
+[isotropic pressure approximation](transient.md#boundary-work-and-restart).
+
+For solver 0757d84e the smoke and workflow tests passed and all
+12,309 solver checks passed. The production suite passed 396 checks
+and failed three derivative checks. The initial-cloud group 1 energy
+error was 1.58e−6 (limit 1e−6), and group 4 flux error was 1.14e−4
+(limit 1e−4). The ionization-front temperature test gave best and
+adjacent-pair errors 6.29e−9 and 1.41e−8 (limits 2e−9 and 1e−8).
+Keep the original limits. These failures remain open.
+
+## Reproduce
+
+Use the [run instructions](transient.md#reproduce-the-comparison)
+and the original archives to verify file hashes. Set PARENT to Run 54,
+CHILD to Run 55 and OLD to Run 49. Use the analysis checkout. The
+parent check compares the state including angular history and controller.
+The child record begins at step 27 and includes solver work from step 28.
+The combined measurement counts step 27 once.
+
+```sh
+set -eu
+out=$(mktemp -d)
+record=docs/verification/continuum/angular/continued
+python3 -B scripts/cloud_prefix.py "$CHILD" 47 "$record" --parent "$PARENT"
+python3 -B scripts/red_reversal.py "$PARENT" 47 --core --continuation "$CHILD" > "$out/core.csv"
+python3 -B scripts/red_reversal.py "$OLD" 76 --core > "$out/control49.csv"
+cmp "$out/core.csv" "$record/core.csv"
+cmp "$out/control49.csv" "$record/control49.csv"
+```
