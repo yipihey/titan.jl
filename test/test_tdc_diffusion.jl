@@ -92,3 +92,83 @@ using Test, Titan, ForwardDiff, LinearAlgebra
     # successive refinements so one fortuitous error ratio cannot pass.
     @test all(p -> p > 1.9,orders[end-1:end])
 end
+
+@testset "Finite steps of turbulent diffusion and advection" begin
+    t = Titan.TDC
+    p = t.TDCPar(α_t=1.,A_s=0.,A_d=0.)
+    # Two free speeds (u,v), unit masses and unit conductance.
+    # u' = v(v-u), v' = -u(v-u). The solution moves on the unit
+    # circle, with tan((angle-π/4)/2) decaying at rate √2.
+    g = t.TDCGeom(3,collect(0.:3.),ones(3),ones(3),ones(3),zeros(4),zeros(3))
+    b = t.TDCBack(ones(4),zeros(4),zeros(4),ones(4),ones(3),ones(3))
+    function solve(old,h,θ)
+        v = copy(old)
+        r = similar(v)
+        # For these small steps the Picard map contracts. Stop at
+        # roundoff in the unit speeds, or fail if the map stalls.
+        for _ in 1:64
+            wθ = θ*v + (1-θ)*old
+            t.tdc_F!(r,v,old,g,b,h,p;wθ)
+            if maximum(abs,r) <= 4eps()
+                Q,_ = t.tdc_exchange(v,old,g,b,h,p;wθ)
+                return v,h*Q
+            end
+            v .-= r
+        end
+        error("Unconverged diffusion stage")
+    end
+    initial = [0.,0.6,0.8,0.]
+    angle = π/4 + 2atan(tan((atan(0.8,0.6)-π/4)/2)*exp(-sqrt(2.)))
+    exact = [0.,cos(angle),sin(angle),0.]
+    tr = Titan.Trbdf2
+    function evolve(n)
+        w = copy(initial)
+        first_error = 0.
+        energy = zeros(4)
+        for _ in 1:n
+            mid,q1 = solve(w,tr.GAMMA/n,0.5)
+            first_error = max(first_error,maximum(abs,q1))
+            history = tr._cb.(mid,w)
+            next,q2 = solve(history,tr.C2/n,1.)
+            # Difference between square of the combined history and
+            # history of squares. The solver folds this into kstar.
+            correction = history.^2 - tr._cb.(mid.^2,w.^2)
+            energy .+= tr.A_BDF*q1 + q2 + correction
+            w = next
+        end
+        # The midpoint product rule is exact up to the root tolerance
+        # and rounding the endpoint squares. Sum the final balance
+        # allowance over n steps and two velocity unknowns.
+        @test first_error <= 32eps()
+        @test abs(sum(energy) - (sum(abs2,w)-1)) <= 32n*eps()
+        (;speed=maximum(abs,w-exact),energy=abs(sum(energy)))
+    end
+    results = evolve.((4,8,16,32))
+    for field in (:speed,:energy)
+        errors = getproperty.(results,field)
+        orders = log2.(errors[1:end-1] ./ errors[2:end])
+        @info "Finite turbulent diffusion" field errors orders
+        @test all(p -> 1.8 <= p <= 2.2, orders)
+    end
+
+    # A unit-duration transfer of 0.5 between the two free nodes.
+    # A uniform speed remains unchanged. A gradient moves at the
+    # midpoint donor speed, with the new and old masses differenced.
+    adv = t.TDCPar(α_t=0.,A_s=0.,A_d=0.)
+    for sign in (-1.,1.)
+        G = t.TDCGeom(3,g.r,g.Az,fill(2.,3)+sign*[-1.,0.,1.],fill(2.,3),
+                      sign*[-0.5,0.5,0.5,-0.5],zeros(3))
+        dmθ = (G.mzn+G.mzo)/2
+        for (old,w) in (([0.,1.,1.,0.],[0.,1.,1.,0.]),([0.,1.,2.,0.],[0.,2.,4.,0.]))
+            wθ = (old+w)/2
+            donor = sign > 0 ? wθ[2] : wθ[3]
+            power = sign*donor^2/2
+            F = similar(w)
+            t.tdc_F!(F,w,old,G,b,1.,adv;wθ,dmθ)
+            _,parts = t.tdc_exchange(w,old,G,b,1.,adv;wθ)
+            @test parts.Fe == [0.,power,0.]
+            @test F[2] ≈ ((2-sign/2)*w[2]-2old[2]+sign*donor/2)/(2-sign/4)
+            @test F[3] ≈ ((2+sign/2)*w[3]-2old[3]-sign*donor/2)/(2+sign/4)
+        end
+    end
+end

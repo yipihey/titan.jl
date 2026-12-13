@@ -663,6 +663,7 @@ end
     #     initial state at every resolution. It must reject excessive curvature at the floor.
     #     Error vs a dt/16 reference at fixed t_end; observed order from successive halvings.
     # ========================================================================================================
+    _gate_on("D4") && include("test_tdc_time.jl")
     _gate_on("D4") && @testset "D4 TR-BDF2 observed order = 2.0 +- 0.2 (radiative relaxation, dt, dt/2, dt/4 vs dt/16)" begin
         t_end = 0.4
         function relax(nsteps)
