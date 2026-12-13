@@ -264,6 +264,19 @@ and a 1300-pixel desktop the linked guide moved without redrawing the
 cost canvases. The hover test measured zero layout shift for all 48
 charts at 375, 760, 1064 and 1300 pixels, on all three profile axes.
 
+The [red startup comparison](../red/startup/README.md) illustrates
+how a wave can peak between archived profiles. Use `view=steps` to
+inspect central temperature and gas density at every accepted step.
+The browser checks below verified all 109 steps of Run 47 and 85
+steps of Run 55 on 375 and 1300 pixel viewports. Interval exports
+recovered temperature ranges of 160.65383 K and 335.84505 K over
+their **entire** respective records. Run 55 starts at step 27.
+Its full range includes the secular temperature rise during collapse.
+Do not compare it with the 15,000 yr startup range. The step file
+rounds the physical values. Use original checkpoints for small
+temperature differences. A sparse test also covers a repeated
+maximum between frames, a missing temperature and a missing step.
+
 Use a completed managed run. For the checks below RUN_URL selects
 the same run as the local directory.
 

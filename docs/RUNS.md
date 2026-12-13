@@ -263,9 +263,16 @@ A numerical stop carries no implication for stellar death.
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
   frame in a different physical phase.
-- Pin a profile and select another in the same run. **Run cost and
-  time resolution** reports work after the earlier step through the
-  later one, including steps between sparse profiles. **Interval CSV**
+- Open **Accepted steps and run cost** with `?run=run55&view=steps`
+  or scroll down. The central temperature and density plots use
+  every accepted step, even between sparse profiles. Clicking a
+  point selects the nearest available profile. The step readout
+  retains the actual measurement.
+- Pin a profile and select another in the same run. **Interval CSV**
+  reports work and central extrema after the earlier step through the
+  later one. The temperature range is the difference between the
+  highest and lowest recorded temperatures in this interval. The
+  export gives the first step at each extremum. It also
   includes both the sum of accepted step durations and the difference
   in stored clocks. Step timings have four significant digits in
   perf.csv and include retries. Compilation can dominate the first

@@ -350,9 +350,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div id="intervalPanel" hidden>
       <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
       <div class="chips" id="intervalChips"></div>
-      <p class="note">The interval begins after the earlier profile and includes the later step. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
+      <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
     </div>
     <div class="grid2">
+      <div class="card perf"><div class="hd"><h3>Central gas temperature (K)</h3><div class="val" id="pv9"></div></div><canvas id="pf9"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Central gas density (g cm⁻³)</h3><div class="val" id="pv10"></div></div><canvas id="pf10"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Accepted Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
@@ -1927,7 +1929,7 @@ function stepScales(o) {
   const t = freeFallSeconds(o.rho_c);
   return {...o, t_ff_s:t, dt_over_t_ff:positiveRatio(o.dt_s,t), dt_over_wall:positiveRatio(o.dt_s,o.wall_s)};
 }
-const perfCharts = Array.from({length:8},(_,i)=>$("pf"+(i+1)));
+const perfCharts = Array.from({length:10},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
 // Search the measured steps directly, including gaps and nonzero starts.
 function nearestStep(rows, step) {
@@ -1937,6 +1939,16 @@ function nearestStep(rows, step) {
     if (rows[i].step < step) lo = i+1; else hi = i;
   }
   return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
+}
+function centralExtrema(rows, start, n, key) {
+  let low = rows[start], high = low;
+  for (let i=start; i<start+n; i++) {
+    const row = rows[i], v = row[key];
+    if (!finite(v) || v <= 0) return {min:NaN,max:NaN,minStep:NaN,maxStep:NaN};
+    if (v < low[key]) low = row;
+    if (v > high[key]) high = row;
+  }
+  return {min:low[key],max:high[key],minStep:low.step,maxStep:high.step};
 }
 // Include unsampled steps between two saved profiles. A missing count
 // invalidates that total alone. A gap in the time history invalidates the span.
@@ -1959,9 +1971,13 @@ function intervalCost(rows, a, b) {
     error += count(o.rej_err);
   }
   if (!sameClock(time,b) || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
+  const t = centralExtrema(rows,start,n,"T_c"), d = centralExtrema(rows,start,n,"rho_c");
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
     clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
-    gmres, rejected_newton:newton, rejected_error:error};
+    gmres, rejected_newton:newton, rejected_error:error,
+    min_T_c_K:t.min, min_T_c_step:t.minStep, max_T_c_K:t.max, max_T_c_step:t.maxStep,
+    range_T_c_K:t.max-t.min, min_rho_c_g_cm3:d.min, min_rho_c_step:d.minStep,
+    max_rho_c_g_cm3:d.max, max_rho_c_step:d.maxStep};
 }
 function drawInterval(R) {
   const panel = $("intervalPanel"), current = R.frames[ST.i].s;
@@ -1974,7 +1990,13 @@ function drawInterval(R) {
   $("intervalTitle").textContent = span ? "Steps " + (span.from_step+1) + "–" + span.to_step :
     "Interval unavailable · incomplete or inconsistent step history";
   const integer = v => finite(v) ? String(v) : "–";
+  const at = (v,k) => finite(v) ? v+" · step "+k : "–";
   $("intervalChips").innerHTML = span ? costChips([
+    ["central T min (K)",at(span.min_T_c_K,span.min_T_c_step)],
+    ["central T max (K)",at(span.max_T_c_K,span.max_T_c_step)],
+    ["central T range (K)",fmt(span.range_T_c_K)],
+    ["central ρ min (g cm⁻³)",at(span.min_rho_c_g_cm3,span.min_rho_c_step)],
+    ["central ρ max (g cm⁻³)",at(span.max_rho_c_g_cm3,span.max_rho_c_step)],
     ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
     ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
     ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)]
@@ -1994,7 +2016,8 @@ function perfCursor(o) {
   }
   const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
-    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–"] : [];
+    fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–",
+    finite(o.T_c) && o.T_c>0 ? o.T_c+" K" : "–",finite(o.rho_c) && o.rho_c>0 ? o.rho_c+" g cm⁻³" : "–"] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -2015,7 +2038,7 @@ function drawPerf() {
   if (P.length && drawPerf.rows === P && drawPerf.layout === layout) return updateStepGuides(R);
   drawPerf.rows = P;
   drawPerf.layout = layout;
-  $("perfh").textContent = "Run cost and time resolution (" + ST.run + ")";
+  $("perfh").textContent = "Accepted steps and run cost (" + ST.run + ")";
   $("stepsCSV").disabled = !P.length;
   if (!P.length) return;
   $("costStep").min = P[0].step;
@@ -2062,6 +2085,8 @@ function drawPerf() {
   gmres.closest(".card").hidden = !hasCounts;
   if (!hasCounts) gmres._A = null;
   else panel(gmres, "pv8", P.map(o=>o.gmres), false, { c:"--c3", zero:true, dots:true });
+  panel(perfCharts[8], "pv9", P.map(o=>o.T_c), true, { c:"--run-a", dots:true });
+  panel(perfCharts[9], "pv10", P.map(o=>o.rho_c), true, { c:"--run-b", dots:true });
   for (const cv of perfCharts) {
     const A = cv._A;
     if (A) {
@@ -2568,6 +2593,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
   if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
+  if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
+    $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
   if (requested===ST.run && QS.get("view")==="hd" &&
       RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");

@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
+const {download} = require("./explorer_numeric_csv.cjs");
 const [url,dir] = process.argv.slice(2);
 const constants = fs.readFileSync(path.join(__dirname,"../src/Constants.jl"),"utf8");
 const G = Number(constants.match(/const G_NEWTON\s*=\s*([\d.e+-]+)/)[1]);
@@ -13,6 +14,8 @@ const names = header.split(",");
 assert(records.length > 1);
 const meta = JSON.parse(fs.readFileSync(path.join(dir,"export/frames.json"),"utf8"));
 const times = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[meta.scalars.indexOf("time_s")]]));
+const tails = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[meta.scalars.indexOf("time_lo_s")] ?? 0]));
+const low = row => names.includes("time_lo_s") ? Number(row[names.indexOf("time_lo_s")]) : 0;
 const [solver,...steps] = fs.readFileSync(path.join(dir,"solver.csv"),"utf8").trim().split("\n");
 const counts = new Map(steps.map(line=>{
   const row = line.split(","), get = name => +row[solver.split(",").indexOf(name)];
@@ -23,14 +26,17 @@ async function verifyData(page) {
   const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
   const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
   const keys = JSON.parse("["+columns+"]").slice(3);
-  assert.deepEqual(keys,[...names,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"]);
+  const rawKeys = names.filter(k=>k!=="time_lo_s");
+  assert.deepEqual(keys,[...rawKeys,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s",
+    ...(names.includes("time_lo_s") ? ["time_lo_s"] : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
     const raw = record.split(",");
     names.forEach((name,j)=>{
-      if (name==="mode") assert.equal(JSON.parse(row[j]),raw[j]);
-      else assert.equal(row[j]==="" ? NaN : Number(row[j]), raw[j]==="" ? NaN : Number(raw[j]));
+      const v = row[keys.indexOf(name)];
+      if (name==="mode") assert.equal(JSON.parse(v),raw[j]);
+      else assert.equal(v==="" ? NaN : Number(v), raw[j]==="" ? NaN : Number(raw[j]));
     });
     const rho = +raw[names.indexOf("rho_c")], dt = +raw[names.indexOf("dt_s")];
     const rate = Math.sqrt(32*G*rho/(3*Math.PI));
@@ -39,15 +45,56 @@ async function verifyData(page) {
     assert(Math.abs(Number(get("dt_over_t_ff"))/(dt*rate)-1)<8*Number.EPSILON);
     const wall = +raw[names.indexOf("wall_s")], step = +raw[names.indexOf("step")];
     assert.equal(get("dt_over_wall"),wall>0 ? String(dt/wall) : "");
-    const gmres = times.get(step)===+raw[names.indexOf("t_s")] ? counts.get(step) : NaN;
+    const gmres = times.get(step)===+raw[names.indexOf("t_s")] && tails.get(step)===low(raw) ? counts.get(step) : NaN;
     assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
     const prev = i && records[i-1].split(",");
-    const before = prev && +prev[names.indexOf("step")]===step-1 ? +prev[names.indexOf("t_s")] : times.get(step-1);
-    const clock = +raw[names.indexOf("t_s")] - before;
+    const consecutive = prev && +prev[names.indexOf("step")]===step-1;
+    const before = consecutive ? +prev[names.indexOf("t_s")] : times.get(step-1);
+    const clock = (+raw[names.indexOf("t_s")] - before) + (low(raw)-(consecutive ? low(prev) : tails.get(step-1)));
     assert.equal(get("clock_increment_s"), Number.isFinite(clock) ? String(clock) : "");
     assert.equal(get("clock_minus_dt_s"), Number.isFinite(clock) && dt>0 ? String(clock-dt) : "");
   }
   console.log("Verified",csv.length,"accepted steps, time ratios, GMRES and raw fields");
+}
+
+async function verifyCentralHistory(page) {
+  const result = await page.evaluate(()=>{
+    const {RUNS,ST}=window.__ex, R=RUNS[ST.run];
+    const frames = R.frames, start=frames[0].s, end=frames.at(-1).s;
+    const first=intervalCost(R.perf,start,end), reverse=intervalCost(R.perf,end,start);
+    if (!first || JSON.stringify(first)!==JSON.stringify(reverse)) throw Error("Inconsistent interval");
+    const a={step:0,time_s:0}, b={step:4,time_s:4};
+    const data=[204,281,241,281].map((T_c,i)=>({step:i+1,t_s:i+1,dt_s:1,T_c,rho_c:4-i}));
+    const sparse=intervalCost(data,a,b);
+    data[1].T_c=NaN;
+    const partial=intervalCost(data,a,b);
+    if (sparse.max_T_c_step!==2 || sparse.range_T_c_K!==77 || sparse.min_rho_c_step!==4 ||
+        !Number.isNaN(partial.range_T_c_K) || partial.max_rho_c_g_cm3!==4 ||
+        intervalCost(data.slice(1),a,b)) throw Error("Sparse interval failure");
+    return first;
+  });
+  const rows=records.map(l=>l.split(",").map(Number)).filter(row=>
+    row[0]>result.from_step && row[0]<=result.to_step);
+  for (const [field,unit] of [["T_c","K"],["rho_c","g_cm3"]]) {
+    const values=rows.map(r=>r[names.indexOf(field)]);
+    for (const extreme of ["min","max"]) {
+      const v=values.reduce((a,b)=>Math[extreme](a,b));
+      assert.equal(result[extreme+"_"+field+"_"+unit],v);
+      assert.equal(result[extreme+"_"+field+"_step"],rows[values.indexOf(v)][0]);
+    }
+  }
+  assert.equal(result.range_T_c_K,result.max_T_c_K-result.min_T_c_K);
+  await page.evaluate(()=>window.__ex.seek(0));
+  await page.click("#pin");
+  await page.evaluate(()=>{const {seek,RUNS,ST}=window.__ex;seek(RUNS[ST.run].frames.length-1)});
+  const [summary] = await download(page,"#intervalCSV");
+  for (const [key,value] of Object.entries(result)) {
+    if (key.includes("_T_c_") || key.includes("_rho_c_")) assert.equal(summary[key],value);
+  }
+  assert.match(await page.textContent("#intervalChips"),/central T range/);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.click("#pin");
+  console.log("Verified interval",result.from_step,result.to_step,"T range (K)",result.range_T_c_K);
 }
 
 async function verifyRefresh(page) {
@@ -77,7 +124,7 @@ async function verifyInteraction(page,touch) {
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
     const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"].includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
-      const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
+      const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19,T_c:j===1200?291.6164:252};
       if (j===1201) Object.assign(row,{wall_s:0,mode:"be_fallback",err_est:0});
       if (j===1202) Object.assign(row,{mode:"be",err_est:0.125});
       // Actual z19 step 88 would round to 1.00 with the generic formatter.
@@ -85,14 +132,14 @@ async function verifyInteraction(page,touch) {
       if (j===1204) Object.assign(row,{mode:"trbdf2",err_est:""});
       rows.push(rows[0].split(",").map(k=>row[k]).join(","));
     }
-    const text = rows.join("\n")+"\n", time_s = R.perf[0].t_s;
+    const text = rows.join("\n")+"\n", time_s = R.perf[0].t_s, time_lo_s = R.perf[0].time_lo_s ?? 0;
     R.perf = parsePerf(text);
     drawAll();
     const hidden = !document.getElementById("pf8").closest(".card").offsetWidth;
     R.perf = parsePerf(text, [
-      {s:{step:1300,time_s,gmres:100005}},
-      {s:{step:1301,time_s:time_s*2,gmres:8}},
-      {s:{step:1302,time_s,gmres:0}}
+      {s:{step:1300,time_s,time_lo_s,gmres:100005}},
+      {s:{step:1301,time_s:time_s*2,time_lo_s,gmres:8}},
+      {s:{step:1302,time_s,time_lo_s,gmres:0}}
     ]);
     drawAll();
     const cv = document.getElementById("pf2"), box=cv.getBoundingClientRect();
@@ -132,6 +179,8 @@ async function verifyInteraction(page,touch) {
   await page.locator("#costStep").press("Tab");
   assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
   assert.match(await page.textContent("#pv6"),/t_ff –/);
+  assert.equal(await page.textContent("#pv9"),"step 1300 · 291.6164 K");
+  assert.equal(await page.textContent("#pv10"),"step 1300 · –");
   assert(stats.hidden);
   assert(await page.locator("#pf8").isVisible());
   assert.equal(await page.textContent("#pv8"),"step 1300 · 100005");
@@ -156,7 +205,7 @@ async function verifyInteraction(page,touch) {
   assert(Math.abs(stats.offset)<=1);
 }
 (async()=>{
-  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  const browser = await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
   try {
     for (const touch of [false,true]) {
       const page = await browser.newPage({viewport:{width:touch?375:1300,height:812},isMobile:touch,hasTouch:touch});
@@ -166,6 +215,7 @@ async function verifyInteraction(page,touch) {
       await page.goto(url);
       await page.waitForFunction(()=>window.__ready);
       await verifyData(page);
+      await verifyCentralHistory(page);
       if (!touch) await verifyRefresh(page);
       await verifyInteraction(page,touch);
       assert.deepEqual(errors,[]);
