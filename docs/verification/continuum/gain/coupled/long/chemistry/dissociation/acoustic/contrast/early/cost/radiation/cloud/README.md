@@ -8,14 +8,15 @@ are experiments with 100 radial shells and six continuum groups.
 
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
-| [Cell donor](donor/step20.csv) | 2596df8 | 251 | 1.92e−12 | 1.52e−12 |
+| [Cell donor](donor/step20.csv) | 2596df8 | 266 | 1.92e−12 | 1.52e−12 |
 | [Reconstructed energy](face/step20.csv) | af78d1e | 57 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
 13297026920.318604 s, the same initial fields, boundary conditions,
 tables, configuration, grid and Julia manifest. Differences are relative
 to the original value in each shell. This close early agreement says
-little about the later collapse.
+little about the later collapse. The [matched-time and density
+comparison](matched/) finds substantial differences later.
 
 ## Transient in the donor trial
 
@@ -98,7 +99,7 @@ compare physical arrays and histories separately. Use a fresh OUT.
 ```sh
 set -e
 mkdir "$OUT"
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 251 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 266 "$HERE/donor"
 python3 -B scripts/cloud_prefix.py --at-least "$FACE" 57 "$HERE/face"
 for name in donor face
 do
