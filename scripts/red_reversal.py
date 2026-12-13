@@ -13,6 +13,9 @@ group 1 energy density and convective power from shell 2 to shell 3.
 With --z19, measure the initial pressure-fit region or, without a fit,
 the mesh interior to the first measured mass radius. Outflow is present
 in the blue input. Report its change and force moments separately.
+With --z19 --report-origin, retain and report nonzero saved origin
+velocities in old histories. Still require an exact, fixed zero radius
+and initially stationary centre. All sums use the recorded velocities.
 With --match, compare complete, verified histories at all common
 two-component clocks, including the requested endpoint. A change in
 the outer inflow density is part of the reconstruction. With --refine,
@@ -85,24 +88,29 @@ def inner_three(snap):
                 conv_23_sign_resolved=int(abs(transfer["power_erg_s"])>transfer["error_erg_s"]))
 
 
-def blue_motion(snap,k):
+def blue_motion(snap,k,*,report_origin=False):
     """Eulerian velocity changes from each initial face, including the fit edge."""
     if not 0 < k < len(snap.mass) or snap.initial["r"] != snap.state["r"]:
         raise ValueError("Need a fixed grid and an interior face")
     change = [u-v for u,v in zip(snap.state["u"],snap.initial["u"],strict=True)]
-    if not all(map(math.isfinite,change)) or change[0] != 0:
+    if (not all(map(math.isfinite,change)) or snap.state["r"][0] != 0
+            or snap.initial["u"][0] != 0 or (not report_origin and change[0] != 0)):
         raise ValueError("Invalid velocity change or moving origin")
     peak = max(range(1,k+1),key=lambda j:abs(change[j]))
     # Split each shell mass equally over its faces. This is a measure
     # of velocity change, not a difference of kinetic energies.
     energy = math.fsum(snap.mass[j]*(change[j]**2+change[j+1]**2)/4 for j in range(k))
     force = through_radius(snap,k)
-    return dict(core_edge_face=k,peak_change_face=peak if change[peak] else None,peak_du_cm_s=change[peak],
+    row = dict(core_edge_face=k,peak_change_face=peak if change[peak] else None,peak_du_cm_s=change[peak],
                 core_du_erg=energy,core_pressure_over_gravity=force["pressure"],
                 core_net_over_gravity=force["net"],core_abs_net_over_gravity=force["net_absolute"])
+    if report_origin:
+        row.update(origin_u_cm_s=snap.state["u"][0],first_face_u_cm_s=snap.state["u"][1])
+    return row
 
 
-def history(root,last,*,with_wave=False,settling=False,core=False,continuation=None,z19=False):
+def history(root,last,*,with_wave=False,settling=False,core=False,continuation=None,z19=False,
+            report_origin=False):
     if last < 0:
         raise ValueError("Negative last step")
     settling = settling or core
@@ -136,7 +144,7 @@ def history(root,last,*,with_wave=False,settling=False,core=False,continuation=N
             row.update(inner_three(snap))
         if z19:
             row = {name.replace("plateau_","core_"):value for name,value in row.items()}
-            row.update(blue_motion(snap,k))
+            row.update(blue_motion(snap,k,report_origin=report_origin))
         yield row
 
 
@@ -233,7 +241,10 @@ if __name__=="__main__":
     mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
     parser.add_argument("--continuation",type=Path)
     parser.add_argument("--z19",action="store_true")
+    parser.add_argument("--report-origin",action="store_true")
     args = parser.parse_args()
+    if args.report_origin and not args.z19:
+        parser.error("--report-origin requires --z19")
     if args.continuation and (args.match or args.refine):
         parser.error("Use a continuation with the single history diagnostics")
     pair = args.match or args.refine
@@ -241,7 +252,13 @@ if __name__=="__main__":
         parser.error("Matching only supports red profiles")
     rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),refine=bool(args.refine))
                 if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling,
-                                     core=args.core,continuation=args.continuation,z19=args.z19))
+                                     core=args.core,continuation=args.continuation,z19=args.z19,
+                                     report_origin=args.report_origin))
+    if args.report_origin:
+        moved = [r for r in rows if r["origin_u_cm_s"] != 0]
+        if moved:
+            peak = max(abs(r["origin_u_cm_s"]) for r in moved)
+            print(f"Nonzero origin velocities in {len(moved)} frames, max |u| = {peak} cm/s",file=sys.stderr)
     out = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)

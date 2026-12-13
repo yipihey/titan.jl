@@ -174,9 +174,21 @@ class RedInitial(unittest.TestCase):
         self.assertEqual(row["core_pressure_over_gravity"],.75)
         self.assertEqual(row["core_net_over_gravity"],-.25)
         self.assertEqual(row["core_abs_net_over_gravity"],.25)
-        snap.state["u"][0] = 1.
+        snap.state["u"] = [1.,10.,20.,-5.]
         with self.assertRaisesRegex(ValueError,"origin"):
             blue_motion(snap,2)
+        report = blue_motion(snap,2,report_origin=True)
+        self.assertEqual(report["origin_u_cm_s"],1.)
+        self.assertEqual(report["first_face_u_cm_s"],10.)
+        self.assertEqual(report["core_du_erg"],1.)
+        for bad in (float("nan"),float("inf")):
+            snap.state["u"][0] = bad
+            with self.assertRaisesRegex(ValueError,"origin"):
+                blue_motion(snap,2,report_origin=True)
+        snap.state["u"][0] = 0.
+        snap.state["r"][0] = 0.1
+        with self.assertRaisesRegex(ValueError,"origin"):
+            blue_motion(snap,2,report_origin=True)
 
     def test_plateau_wave(self):
         # The first two shells have the same sign but very different mass.
