@@ -94,3 +94,23 @@ python3 -B -m unittest test/test_cloud_cost.py test/test_cloud_prefix.py
 To inspect a window on the explorer, pin the profile immediately
 before it and select its last step. For steps 273–281 use profiles
 272 and 281. The explorer reads rounded performance timings.
+
+### Explorer checks
+
+For the first-law trial and the pilot respectively, give the explorer URL
+including the selected run. With Playwright on the Node module path, run
+
+```sh
+node test/explorer_acoustics.cjs "$FIRST_LAW_URL" "$HERE/acoustics.csv"
+node test/explorer_acoustics.cjs "$PILOT_URL" "$HERE/../../../acoustics.csv"
+```
+
+The exported acoustic time, step ratio and temperature change per
+crossing agreed at 43 trial and 68 pilot steps on a 375-pixel viewport.
+The browser uses Float32 log radius and mean velocity. The independent
+calculation uses checkpoint radius and velocity. Both use the same
+Float32 Mach number. On this grid log₁₀(r/R☉) lies between −2 and −1.
+The test allows half a Float32 spacing in that log, half a relative
+spacing in velocity and 16 Float64 epsilons for the remaining arithmetic
+and function evaluations. It checks for gaps on absent data, zero
+speed, skipped steps, inconsistent clocks and changed radius.

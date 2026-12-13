@@ -175,6 +175,18 @@ A numerical stop carries no implication for stellar death.
   relative to that timescale. It excludes pressure and halo gravity.
   Missing data and the initial frame leave a blank. The step chart
   uses central density and includes accepted steps between profiles.
+- **Centre · acoustic time** in Track uses the first outer radius
+  divided by the endpoint sound speed. This is a crossing time for
+  the innermost shell on a grid that begins at the origin. The browser
+  infers sound speed from the magnitude of the mean face velocity
+  divided by the zone Mach number. Both must be nonzero. History CSV
+  exports `centre_sound_s`, `centre_dt_over_sound` and
+  `centre_dlnT_per_crossing`. The last quantity divides the signed
+  change in ln T by the step length in acoustic times. It requires
+  consecutive profiles with consistent clocks and unchanged saved
+  first outer radius. A positive value means heating. The
+  [first-law comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/README.md)
+  checks the export against the original checkpoints.
 - Under Structure, compare H nuclei density with Step / H₂ chemical
   time. Track and History CSV give both at the centre and the density
   peak. Profile CSV includes nH_tot and dt_over_chem by shell.
