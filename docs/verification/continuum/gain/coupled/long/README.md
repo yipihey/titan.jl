@@ -286,3 +286,32 @@ Steps 341–350 advanced 844.55 simulated seconds in 285.28 solver
 seconds using 1,236 GMRES iterations, four Newton rejections and
 three error rejections. The explorer matched all six scalar checks
 and 17,657,600 profile bytes through step 355.
+
+## Pilot stopped at step 377
+
+The [final status](status.toml) records a time resolution failure
+at 4.33663636 Myr before a protostar was identified. The [checkpoint
+record](latest.toml) matches the [digest manifest](prefix.sha256).
+The replay verified all 378 checkpoints including the initial state.
+The six explorer checks over Funnel matched all 378 frames and the
+18,748,800 profile bytes matched the local export. The signed
+cumulative imbalance divided by the sum of absolute escaped H₂
+energies was 6.244e−5. The process peak resident set was 6.13 GB.
+
+The [last 27 steps](chemistry/dissociation/acoustic/README.md#numerical-stop)
+took 405 solver seconds to advance just under seven seconds of model
+time. The absolute simulation clock reached its precision limit
+during a rapid increase in inward heat flux. The physical validity
+of this transport is unresolved. Keep this run as a failure case.
+
+A separate comparison starts from z = 19 using the [v1 turbulent
+diffusion coefficient](../quarter/diffusion/README.md) with a target
+equal to the pilot time at step 330. Use the same checkout, runtime
+and line tables as above. The target and budgets are experimental
+controls. The only change to the physics configuration is α_t.
+
+```sh
+bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 136853835481474.06 --alpha-t 0.01 --wall 14400 --out "$TRIAL"
+```

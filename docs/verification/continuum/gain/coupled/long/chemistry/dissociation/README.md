@@ -185,6 +185,14 @@ The maximum with excitation over steps 281–350 is 4.34e−8.
 The columns for the ground-state comparison are retained. These
 diagnostics leave the solver and its table choices unchanged.
 
+The [last accepted step](acoustic/README.md#numerical-stop) extends
+the chemistry audit through 377. The ground-state neutral approximation
+then misses 2.47% of the gross neutral rate. With excitation included,
+the largest absolute discrepancy over 281–377 is 1.95e−7 or less.
+This compares one reversible channel. The [central net rate](central.csv)
+is dominated by the H⁻ channel at this endpoint. A check of neutral
+detailed balance alone cannot establish the accuracy of this state.
+
 ## Reproduction
 
 Use the [pilot](../../README.md), solver 601792e, analysis a409c9e and
@@ -195,13 +203,13 @@ digest for each optical depth record with [the manifest](../../prefix.sha256).
 ```sh
 python3 -B test/test_cloud_chemistry.py
 python3 -B test/test_cloud_dissociation.py
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 > central.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 --zone peak > peak.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 --zone integrated > integrated.csv
-python3 -B scripts/cloud_centre.py "$RUN" 310 350 > centre.csv
-python3 -B scripts/cloud_heat.py "$RUN" 281 350 > heat.csv
-python3 -B scripts/force_window.py "$RUN" 281 350 --shells 55 60 65 > forces.csv
-julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 350
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 377 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 377 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 377 --zone integrated > integrated.csv
+python3 -B scripts/cloud_centre.py "$RUN" 310 377 > centre.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 377 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 377 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 377
 julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
 python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
 ```
