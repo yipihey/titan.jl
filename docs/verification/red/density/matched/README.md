@@ -111,3 +111,25 @@ The selected replay used the same line and collision-induced continuum
 tables as evolution. All three frames reproduced the live field bytes
 and scalar values, with 7,200 independently checked radiation samples.
 An intentionally wrong step list failed verification.
+
+## Watch the adjustment in the explorer
+
+In Structure, the signed radial Mach number uses the sign of the saved
+mean velocity and the archived |u|/cₛ. In the time history, select
+**Maximum signed radial Mach number** or the zone of that maximum.
+The history covers the whole grid. A negative maximum indicates inward
+flow in all shells. If a shell is missing the entire maximum is unknown.
+The selected zone can change between samples. It is not a material path.
+
+With the explorer serving the verified Run 49 prefix and Playwright
+available to Node, run the following phone viewport checks.
+
+```sh
+node test/explorer_wave.cjs "$RUN49_URL"
+node test/explorer_abn02.cjs "$RUN49_URL"
+```
+
+The wave check covers 28 time samples and the CSV profiles at steps
+0, 26 and 27 (600 shells). Through this prefix there is no outward
+motion beyond the plateau, so the positive part of the whole-grid
+maximum equals the plateau result from the checkpoint analysis.

@@ -396,6 +396,7 @@ const PANELS = [
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
+  { s: "struct", t: "Signed radial Mach number", c: [["radial_mach", "u / cₛ"]], ref: 0, cur: true },
   { s: "struct", t: "Radiative luminosity |L| (L☉)", c: [["L"]], log: true, abs: true },
   { s: "struct", t: "Species: ionised, molecular and H⁻ fractions", c: [["xHp", "H⁺/H", false, false, "--run-a"], ["xH2", "2n(H₂)/n_H,tot", false, false, "--run-b"], ["logxHm", "H⁻/H", false, true, "--c3"],
       ["xHep", "He⁺/He", false, false, "--c4"], ["xHepp", "He⁺⁺/He", false, false, "--c5"], ["xDp", "D⁺/D", false, false, "--c6"], ["xHD", "HD/D", false, false, "--c7"]],
@@ -566,6 +567,11 @@ function chemistryStep(s, n, x, rate) {
   return finite(ratio) ? ratio : NaN;
 }
 const G_CGS = 6.67430e-8, R_SUN_CM = 6.957e10;
+const machNote = "Mean face velocity divided by the local EOS sound speed. The sign comes from the saved velocity, the magnitude from the saved Mach number. Positive is outward. Missing or inconsistent data leave a gap.";
+function signedMach(u,mach) {
+  if (!finite(u) || !finite(mach) || mach<0 || (u===0 && mach!==0)) return NaN;
+  return u<0 ? -mach : mach;
+}
 const jeansNote = "Local Jeans length λⱼ = cₛ √(π/Gρ) in cm. Uniform gas reference using the EOS sound speed inferred from mean velocity and Mach number. Omits the halo and turbulent support. Zero velocity or Mach leaves a gap.";
 const meshNote = "λⱼ / Δr uses the local radial width. The first width assumes a grid starting at zero. This ratio alone cannot establish convergence. " + jeansNote;
 function gasSoundSpeed(f,i) {
@@ -638,6 +644,11 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["h2_rate_neutral","h2_rate_hm"]};
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
     fields:["h2_rate_neutral","h2_rate_net"]};
+}
+for (const [key,label] of [["max_radial_mach","Maximum signed radial Mach number"],
+                           ["max_radial_mach_zone","Zone at maximum signed radial Mach number"]]) {
+  siteTracks[key] = {label:[label,false], fields:["radial_mach"],
+    note:"First maximum over all shells. A negative maximum means every shell is falling inward. Missing samples anywhere leave a gap. " + machNote};
 }
 for (const [key,label] of [["min_jeans_over_dr","Minimum Jeans length / shell width"],
                            ["min_jeans_zone","Zone at minimum Jeans length / shell width"]]) {
@@ -864,6 +875,8 @@ async function loadRun(e, retry=true) {
       width_ratio:"Width divided by that of the next shell inward. The first has no predecessor. " + widthNote});
     const hasSound = desc.cv_mach?.startsWith("|u|/c_s of the zone") &&
       desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]");
+    const deriveMach = hasSound && !("radial_mach" in desc);
+    if (deriveMach) desc.radial_mach = machNote;
     const deriveJeans = hasSound && desc.logrho?.includes("[g cm^-3]") &&
       !("jeans_cm" in desc || "jeans_over_dr" in desc);
     if (deriveJeans) Object.assign(desc,{jeans_cm:jeansNote,jeans_over_dr:meshNote});
@@ -921,6 +934,7 @@ async function loadRun(e, retry=true) {
         f.dr_cm = shellWidths(f.logr_o);
         f.width_ratio = Float64Array.from(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
       }
+      if (deriveMach) f.radial_mach = Float64Array.from(f.cv_mach,(m,i)=>signedMach(f.u[i],m));
       if (deriveJeans) Object.assign(f,jeansProfile(f,deriveWidths ? f.dr_cm : undefined));
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
@@ -943,10 +957,12 @@ async function loadRun(e, retry=true) {
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
+      const maxMach = f.radial_mach ? extremeZone(f.radial_mach,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
         const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
+          k.startsWith("max_radial_mach") ? maxMach :
           k.startsWith("max_hm_") ? maxHm : k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
         s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
