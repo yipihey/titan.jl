@@ -48,7 +48,7 @@ function compare_step(tables,root,pin,out,anchor,target)
         row = (;step=k,trial=include_masked_rows[],same,matched,dt=res.dt_used,
             ref_dt=ref.dt,gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,
             rejections=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
-            res.niters,res.err_est,budget.imbalance,budget.h2_escaped_erg,
+            res.niters,res.err_est,budget.imbalance,h2_escaped_erg=res.h2.escaped_erg,
             centre_K=st.T[1],rho=st.rho[1],max_dT=diff(st.T,ref.T),
             max_drho=diff(st.rho,ref.rho),max_dx=diff(st.x_chem,ref.x_chem))
         Experiment.append_row(joinpath(out,"comparison.csv"),row)
