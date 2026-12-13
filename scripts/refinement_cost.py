@@ -3,6 +3,7 @@
 python3 -B scripts/refinement_cost.py RUN REFINEMENT_DIR > cost.csv
 """
 import csv
+import json
 import math
 from pathlib import Path
 import sys
@@ -33,7 +34,17 @@ def interval(rows, start, end, n):
         raise ValueError("Missing accepted substep")
 
 
-def check_proposals(rows, initial, final, rejected, limits):
+def requested_target(root, end):
+    """Only count an archived output cap at a documented launch target."""
+    args = json.loads((root/"provenance.json").read_text())["args"]
+    targets = [args[i+1] for i,v in enumerate(args[:-1]) if v=="--until"]
+    targets.extend(v.split("=",1)[1] for v in args if v.startswith("--until="))
+    if len(targets)!=1 or float(targets[0])!=end:
+        raise ValueError("Reference cap differs from the recorded output target")
+    return end
+
+
+def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None):
     """Check the controller chain, including the last-tick split in target_cap."""
     proposal = initial
     rn = re = splits = 0
@@ -43,7 +54,12 @@ def check_proposals(rows, initial, final, rejected, limits):
         cap = float(row["cap_s"])
         if not 0 < proposal < math.inf or float(row["proposal_s"]) != proposal:
             raise ValueError("Broken timestep proposal chain")
-        expected = math.inf if int(row["bins"]) == 1 else target-start
+        expected = target-start
+        if int(row["bins"]) == 1:
+            if reference_target is None:
+                expected = math.inf
+            elif reference_target != target:
+                raise ValueError("Reference step has the wrong target")
         endpoint = start + min(proposal,expected)
         midpoint = start + (target-start)/2
         if (math.isfinite(expected) and start < endpoint < target and
@@ -105,7 +121,9 @@ def cost(root, out):
         extra = {}
         if detail.issubset(steps[0]):
             final = float(attributes(trial,"/meta/dt_next")[0])
-            extra["last_tick_splits"] = check_proposals(sub,initial,final,(rn,re),limits)
+            reference = requested_target(root,end) if n == 1 and math.isfinite(float(sub[0]["cap_s"])) else None
+            extra["last_tick_splits"] = check_proposals(sub,initial,final,(rn,re),limits,
+                                                       reference_target=reference)
         yield dict(step=k,bins=n,accepted=accepted,rejected_newton=rn,rejected_error=re,
                    gmres=sum(int(s["gmres"]) for s in sub),
                    min_dt_s=min(float(s["dt_used"]) for s in sub),

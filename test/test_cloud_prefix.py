@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
-from refinement_cost import check_proposals, interval
+from refinement_cost import check_proposals, interval, requested_target
 
 
 class CloudPrefix(unittest.TestCase):
@@ -140,6 +140,19 @@ class CloudPrefix(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check(dict(row,**{field:value}),rest)
         self.assertRaises(ValueError,check,row,dict(rest,next_s=dt))
+
+    def test_output_capped_reference(self):
+        path = self.run/"provenance.json"
+        path.write_text('{"args":["run","z19","--until","12.0"]}')
+        row = dict(bins=1,from_s=10.,target_s=12.,cap_s=2.,dt_used=2.,proposal_s=4.,
+                   next_s=3.,rejected_newton=0,rejected_error=0)
+        args = ([row],4.,3.,(0,0),dict(dt_min=1e-4,dt_max=1e13))
+        self.assertEqual(check_proposals(*args,reference_target=requested_target(self.run,12.)),0)
+        self.assertRaises(ValueError,check_proposals,*args)
+        self.assertRaises(ValueError,check_proposals,*args,reference_target=11.)
+        self.assertRaises(ValueError,requested_target,self.run,13.)
+        path.write_text('{"args":["run","z19"]}')
+        self.assertRaises(ValueError,requested_target,self.run,12.)
 
     def test_missing_stage(self):
         (self.run/"h2_stages.csv").write_text("step,stage\n1,endpoint\n")
