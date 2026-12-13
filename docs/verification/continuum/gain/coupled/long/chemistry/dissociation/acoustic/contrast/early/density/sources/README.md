@@ -24,6 +24,9 @@ variation of the rates throughout the step. These quantities have
 different denominators. The explorer uses x at the start of the step
 for fractional change and x at its end for chemical time.
 
+The [integrated step-261 budget](refine/README.md) independently
+reproduces the loss from both solver stages and compares a halved step.
+
 Flow at the first interior face reverses between steps 270 and 271.
 An outflow takes the central abundance with it, so the advective
 contribution to the fraction is zero even with a nonzero mass flux.
