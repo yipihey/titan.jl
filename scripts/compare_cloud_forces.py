@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from abn02_density import shell_particles
 from cloud_heat import powers
+from cloud_width import binding_drop
 from compare_cloud_states import checkpoint_config, check_time_refinement, read, shell_volume
 from force_window import G, TERMS, moment_ratios, saved_frames
 
@@ -47,8 +48,12 @@ def snapshot(root, step):
     mesh = config["mesh"]
     if mesh["mode"] != "eulerian" or mesh["geometry"] != "spherical" or not mesh["regular_centre"]:
         raise ValueError("Expected a fixed spherical cloud")
-    cfg, t0, initial = read(root / "ck/ck_000000000.h5")
-    current, time, state = read(root / "ck" / f"ck_{step:09d}.h5")
+    micro = config["microphysics"]
+    # Skip the optional dataset only for a declared analytic run. Compare
+    # the complete on-disk configuration with both checkpoints below.
+    populations = micro.get("include_h2_ali") is not False or bool(micro.get("h2_tables_sha256"))
+    cfg, t0, initial = read(root / "ck/ck_000000000.h5",include_h2=populations)
+    current, time, state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations)
     if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")
     (_, frame_time, frame), = saved_frames(root, step, step)
@@ -136,9 +141,24 @@ def check_gravity(snap, halo):
     """Check all unconstrained faces against gas plus halo gravity."""
     if snap.config["hydro"]["gravity"] != "newtonian":
         raise ValueError("This gravity check requires Newtonian gravity")
-    for i, r in enumerate(snap.state["r"][1:-1], 1):
+    hydro = snap.config["hydro"]
+    weight = hydro.get("gravity_weight","node")
+    if weight not in ("node","shell"):
+        raise ValueError("Unknown gravity weight")
+    if weight == "shell" and not hydro.get("compatible_gravity_work"):
+        raise ValueError("Shell gravity requires compatible work")
+    radii = snap.state["r"]
+    for i, r in enumerate(radii[1:-1], 1):
         gas = math.fsum(snap.mass[:i])
-        g = -G*(gas+halo_mass(halo,r))/(r*r)
+        if weight == "shell":
+            # Independent v1 pressure drop divided by the momentum
+            # row's dual mass per area. Reconstruct enclosed gas mass.
+            rho = snap.state["rho"]
+            drop = binding_drop(radii[i-1],r,radii[i+1],rho[i-1],rho[i],gas)
+            dual = (snap.mass[i-1]+snap.mass[i])/2
+            g = -4*math.pi*r*r*drop/dual - G*halo_mass(halo,r)/(r*r)
+        else:
+            g = -G*(gas+halo_mass(halo,r))/(r*r)
         if struct.pack("<f",g) != struct.pack("<f",snap.frame["mom_gravity"][i-1]):
             raise ValueError(f"Gravity mismatch at shell {i}")
 

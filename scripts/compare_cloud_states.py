@@ -23,22 +23,24 @@ from force_window import frames_for_steps
 FIELDS = ("r", "m", "rho", "T", "u", "w", "E", "F", "x_chem", "Y_nuc", "h2_pops")
 
 
-def read(path):
+def read(path, *, include_h2=True):
+    """Require populations unless the caller identifies an analytic run."""
+    fields = FIELDS if include_h2 else tuple(k for k in FIELDS if k != "h2_pops")
     args = ["h5dump", "-y", "-m", "%.17g", "-a", "/config_toml", "-a", "/meta/time"]
-    for name in FIELDS:
+    for name in fields:
         args.extend(("-d", "/state/"+name))
     dump = subprocess.check_output([*args, path], text=True)
     # h5dump prints round-trip decimal doubles without array indices (-y).
     keys = re.findall(r'^(?:ATTRIBUTE|DATASET) "([^"]+)"', dump, re.M)
     shapes = re.findall(r"^   DATASPACE  SIMPLE \{ \( ([0-9, ]+) \)", dump, re.M)
-    if keys != ["config_toml","time",*("/state/"+k for k in FIELDS)] or len(shapes)!=len(FIELDS):
+    if keys != ["config_toml","time",*("/state/"+k for k in fields)] or len(shapes)!=len(fields):
         raise ValueError("Unexpected field order or shape")
     sections = re.findall(r"DATA \{\n(.*?)\n\s*\}", dump, re.S)
-    if len(sections) != len(FIELDS)+2:
+    if len(sections) != len(fields)+2:
         raise ValueError("Unexpected checkpoint format")
     config, time = sections[:2]
     data = {}
-    for name, shape, block in zip(FIELDS, shapes, sections[2:]):
+    for name, shape, block in zip(fields, shapes, sections[2:]):
         dims = tuple(map(int,shape.split(",")))
         values = list(map(float, block.split(",")))
         if len(values)!=math.prod(dims) or not values or not all(map(math.isfinite,values)):

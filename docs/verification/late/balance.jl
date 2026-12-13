@@ -3,7 +3,7 @@ include(joinpath(@__DIR__,"../../../scripts/refine.jl"))
 using Titan.MeshMotion: face_area, vanleer_face, vanleer_slope
 using Titan.Constants: G_NEWTON, R_SUN
 
-function terms(st,bc)
+function transport_inputs(st,bc)
     r,u,m,d,n = st.r,st.u,st.m,st.rho,st.nz
     rc = (r[1:end-1] .+ r[2:end])./2
     V = [zone_volume(r[k],r[k+1],true) for k in 1:n]
@@ -14,6 +14,11 @@ function terms(st,bc)
         F[j] = face_area(r[j],true)*u[j]*vanleer_face(d,r,rc,u[j],j,n)
     end
     F[end] = face_area(r[end],true)*u[end]*(u[end]<0 ? bc.rho_outer : d[end])
+    (;r,u,m,n,V,dm,M,F)
+end
+
+function terms(st,bc)
+    (;r,u,m,n,V,M,F) = transport_inputs(st,bc)
     # U = sum_j M_j phi_j with m_j the sum of the masses interior to j.
     # dU/d(dm_k) includes both nodal weights and all exterior m_j.
     coeff = [j==1 ? 0.0 : -G_NEWTON/r[j] for j in 1:n+1]
@@ -88,4 +93,6 @@ function balance(out,table)
             potential_rate=adv[j-1],gravity_power=W[j-1],gap_erg_s=adv[j-1]+W[j-1]))
     end
 end
-balance(ARGS...)
+if abspath(PROGRAM_FILE) == @__FILE__
+    balance(ARGS...)
+end

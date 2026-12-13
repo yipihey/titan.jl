@@ -51,6 +51,25 @@ class ForceWindowTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Gravity mismatch"):
             check_gravity(snap,dict(r_tab=[1.,2.],rho_tab=[1.,1.]))
 
+    def test_uniform_shell_gravity(self):
+        # rho = 1, interface at 1, mean r² equal to 3/5 and 93/35.
+        # Analytic pressure drop = (2πG/3) Δ<r²>.
+        mass = [4*math.pi/3,28*math.pi/3]
+        g = -4*math.pi*(2*math.pi*G/3)*(93/35-3/5)/(sum(mass)/2)
+        state = dict(r=[0.,1.,2.],rho=[1.,1.])
+        hydro = dict(gravity="newtonian",gravity_weight="shell",compatible_gravity_work=True)
+        snap = Snapshot(dict(hydro=hydro),{},0.,dict(mom_gravity=[g]),mass,state)
+        check_gravity(snap,None)
+        hydro["compatible_gravity_work"] = False
+        with self.assertRaisesRegex(ValueError,"compatible work"):
+            check_gravity(snap,None)
+        hydro["gravity_weight"] = "node"
+        with self.assertRaisesRegex(ValueError,"Gravity mismatch"):
+            check_gravity(snap,None)
+        hydro["gravity_weight"] = "unknown"
+        with self.assertRaisesRegex(ValueError,"Unknown gravity weight"):
+            check_gravity(snap,None)
+
     def test_same_radius_budget(self):
         state = dict(r=[0.,1.,10.,100.], u=[0.,3.,-4.,5.],
                      T=[1.,2.,3.], x_chem_2=[0.,0.5,0.])

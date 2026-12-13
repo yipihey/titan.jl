@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_width import G, archive, binding_drop, lengths
 
 
-def energy_derivative(lo, r, hi, inner, outer, enclosed):
-    """Differentiate exact shell binding energies at fixed shell masses.
+def energy_derivative(lo, r, hi, inner, outer, enclosed, *, transfer=False):
+    """Pressure drop at fixed masses or mass-transfer cost at fixed radii.
 
     Use M/(4π) throughout, and divide W by (4π)^2 G. Moving this face
     leaves all other shell energies unchanged by spherical symmetry.
@@ -27,6 +27,14 @@ def energy_derivative(lo, r, hi, inner, outer, enclosed):
 
         def energy(y):
             return shell(a,y,m-left,left)+shell(y,b,m,right)
+
+        if transfer:
+            # W is quadratic in shell masses. A symmetric transfer
+            # differentiates it exactly, even at a finite increment.
+            def shifted(q):
+                return shell(a,x,m-left,left-q)+shell(x,b,m-q,right+q)
+            q = min(left,right)/4
+            return 4*math.pi*G*float((shifted(q)-shifted(-q))/(2*q))
 
         # A symmetric step of 1e-20 shell widths gives nominal errors
         # of order 1e-40 from truncation and 1e-60 from subtraction.

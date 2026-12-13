@@ -131,7 +131,8 @@ At the pilot's first interior face GFV increases the force by
 The v1 energy study in docs/POPIII_ENERGY.md §19 reports
 significant changes to the collapse, especially at low resolution.
 Changing just the force would leave an inconsistent binding energy,
-work term and ledger. Neither weight has been applied to the solver.
+work term and ledger. The pilot used neither weight. The separate solver trial below pairs
+GVAR with consistent mass derivatives.
 
 ## Reproduction
 
@@ -151,3 +152,10 @@ python3 -B test/check_cloud_width.py "$OUT/widths.csv" "$HERE/../comparison.csv"
 cmp "$OUT/widths.csv" "$HERE/widths.csv"
 cmp "$OUT/checks.txt" "$HERE/checks.txt"
 ```
+
+## Trial in the implicit solver
+
+[Shell gravity and mass transport](shell/README.md) pairs the v1
+gas force with both derivatives of the discrete binding energy.
+It includes static and moving spheres and a replay of these same
+340 face samples. The pilot itself used nodal gravity throughout.

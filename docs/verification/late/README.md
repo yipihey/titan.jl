@@ -124,6 +124,55 @@ These are evaluations of the spatial operator. No new stellar models
 were evolved on the subdivided grids. The nonmonotone first column is
 a reason to test several resolutions and reconstruction choices.
 
+## Shell gravity on the same saved state
+
+The [shell trial](shell.jl) uses solver revision 943bec2 and the same
+mass fluxes as the baseline. Its momentum force, transport and boundary
+work all derive from the binding energy of uniform-density shells.
+The [interior faces](shell-faces.csv) and [spatial study](shell-space.csv)
+report powers in erg/s. The signed gap is the interior transport rate
+plus the power exerted by gravity. The compatible thermal correction
+is its negative and gross_correction sums absolute face contributions.
+The fraction here divides the signed gap by force power. Unlike the
+earlier table it excludes the outer boundary, which carries its own
+energy flux of about −1.47e34 erg/s.
+
+| Zones | Nodal, linear volume | Shell, linear volume | Shell, constant |
+|---:|---:|---:|---:|
+| 100 | 15.35% | 18.14% | 18.14% |
+| 200 | 5.04% | 5.94% | 20.80% |
+| 400 | 2.14% | 2.38% | 10.37% |
+| 800 | 1.00% | 1.06% | 5.18% |
+| 1600 | 0.524% | 0.540% | 2.59% |
+
+At 100 zones the compatible correction changes from −7.396e39 to
+−8.977e39 erg/s. Changing just momentum gives −8.684e39 erg/s.
+The [symmetric mass transfer check](shell.log) agrees with the
+predicted rate of change of binding energy to 9.58e−10 relative.
+Summing the assembled thermal residual before or after splitting
+over the two adjacent cells agrees within 1e−15 relative. The
+large compensation therefore remains even with a consistent
+derivative. Discretization of the mass flux and the force still
+matters. No additional stellar age is represented by these samples.
+
+To reproduce with Julia 1.12.6 set SOLVER to an instantiated checkout
+at 943bec2 and OUT to a new directory. Run from the analysis root.
+
+```sh
+set -e
+mkdir "$OUT"
+late=docs/verification/late
+for script in shell balance; do
+    OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 julia -t1 --compiled-modules=existing -O0 --startup-file=no --project="$SOLVER" \
+        "$late/$script.jl" "$OUT/$script-faces.csv" "$OUT/$script-space.csv" > "$OUT/$script.log"
+done
+for field in faces space; do
+    cmp "$late/$field.csv" "$OUT/balance-$field.csv"
+    cmp "$late/shell-$field.csv" "$OUT/shell-$field.csv"
+done
+cmp "$late/shell.log" "$OUT/shell.log"
+```
+
 ## Development decision
 
 Keep the physical equations unchanged on the baseline. Test a gravity
