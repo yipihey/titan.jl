@@ -13,6 +13,7 @@ can coexist. The former is no reason to disregard the latter.
 | 49, 76 | 219,138 | 13.8760 | 5.56348e−6 | 5.56264e−6 |
 | 49, 88 | 242,163 | 52.7623 | 2.34896e−4 | 2.34778e−4 |
 | 46, 255 | 4,133,567 | 25.9075 | 4.92895e−7 | 4.92892e−7 |
+| 46, 365 | 4,346,100 | 62.7801 | 1.34232e−4 | 1.34171e−4 |
 
 The [red history](red.csv) and [z = 19 history](z19.csv) give baseline
 results. See the [red comparisons](red-audit.csv) and [early-start
@@ -64,14 +65,14 @@ first three shells. Precompute these geometric weights at extra precision.
 Reconstruct the group 1 energy equation coefficients from the original
 checkpoints and tables. Verify the initial energy and comoving flux,
 the fixed grid and the original atomic plus HD group line source in all
-43,100 shell samples. Keep the separate H₂ line transfer out of this
+54,100 shell samples. Keep the separate H₂ line transfer out of this
 continuum source. At fixed gas state HD cooling is affine in E. Divide
 its zero-field emission by c to get j_HD and by its group equilibrium
 energy density once more to get χ_HD. Include χ_HD in extinction and
 use j_HD − χ_HD B in the excess source. The HD component uses only that
 term with the same total extinction and scattering. For comparison,
 freezing the original net line rate instead changes the z = 19 excess
-at step 255 by −1.22786e−6 B. It produces negative excess at 95 samples,
+at step 255 by −1.22786e−6 B. It produces negative excess at 112 samples,
 with positive total energy. Even an angular replay needs the HD response.
 
 Iterate isotropic scattering from zero excess, retaining the old time
@@ -84,15 +85,94 @@ This bounds iteration truncation in exact arithmetic. Here q stays below
 energy balance cancels scattering. The column gap sums absolute shell
 residuals of storage plus net escape minus net emission in erg. Scale
 sums absolute storage, excess source and absorption contributions.
-Maximum gap/scale is 2.08e−14 for Run 49 and 6.37e−14 for Run 46.
+Maximum gap/scale is 1.80e−14 for Run 49 and 6.63e−15 for Run 46.
 
 The spatial and temporal controls split each shell in radius and each
 step in time, respectively, in two. Each delta is variant minus baseline
 in units of B. Refining both changes shell 2 energy by at most 8.87e−10 B
-and 4.46e−11 B respectively. **All variants use the same endpoint gas.**
+and 5.39e−7 B respectively. Through step 255 the latter was 4.46e−11 B. **All variants use the same endpoint gas.**
 They ignore velocity terms, hold other rates fixed, and retain the
 influence of prior coupled evolution on that gas. They cannot establish
 coupled accuracy, identify a unique defective operator or replace a run.
+
+## Resolving a small net flux and a short step
+
+At a face, outgoing and incoming intensities can agree to nearly all
+stored digits. Start with D = 0 at the tangent, where D is outgoing
+minus incoming intensity. For an incident beam I at the outer face
+of a segment and t = exp(−aL), two formal solutions give
+
+    D_outer = t D_inner + (1−t) [(S_out−I) + t (S_in−I)].
+
+The two sources can differ through angular history. Evaluate 1−t with
+the same stable weights as emission. The [red](red-power.csv) and
+[z = 19](z19-power.csv) first-face powers compare this recurrence to
+direct subtraction and a separate 256-bit inward and outward sweep.
+All use the same discrete path lengths and final scattering source.
+The reference includes the stored angular rounding remainders.
+The maximum relative differences from the reference are
+
+| Run | Direct subtraction | Paired recurrence |
+|---|---:|---:|
+| 49 | 4.06e−8 | 9.33e−15 |
+| 46 | 3.31e−7 | 2.19e−11 |
+
+The power files use erg/s for reference, direct, paired, central
+storage, source and sink. The last three quantities refer to excess
+over the incident bath. The numerical error above cannot explain a
+factor of 63 in energy.
+
+Let w = (1−t)/(aL) and v = 1−w. The path mean is w I + v S.
+When the old intensity has the larger weight v/(ha) > 1/2, compute
+the increment as w (I−I_old) + v (j−χ I_old)/a. Otherwise form the
+mean directly, which avoids subtracting away a departing pulse.
+Carry the rounding remainder of the addition per half path with the
+old-state weight. Sum changes of the stored angular values including
+the remainders before averaging over each shell. The tests accumulate
+64 increments each one sixteenth of a spacing at unity.
+
+Run 46 steps 352–354 have identical rounded times. The high and low
+clock components distinguish them. Check each pair using the solver's
+own compensated addition and target rule. The final step lasts
+0.00036290 s at an elapsed time of 4.3461 Myr. The column rounded_gap
+in the power files recomputes the sum of absolute shell residuals in
+erg from differences of the rounded shell means, with identical
+angular fields, sources and face powers. Dividing by the corresponding
+baseline scale gives a maximum 7.88e−4 in Run 46. Using the stored
+angular changes gives 6.63e−15. Run 49 reaches about 1.80e−14 either
+way. This tests the replay accounting. It does not repair the original
+coupled calculation.
+
+## Final numerical stop in Run 46
+
+The [status](cloud/status.toml) and [last checkpoint digest](cloud/latest.toml)
+record failure after step 365. The next proposed retry, 9.07254e−5 s,
+was below the configured minimum of 1e−4 s. The failed branch in
+Trbdf2 halves the duration before reporting it. It therefore reports
+a proposal, not an accepted increment. The [accepted steps](cloud/solver.csv)
+include 11 advances with repeated rounded times. This failure differs
+from a clock that cannot advance. The failure status alone cannot
+identify which internal trial equation first failed.
+
+Following the [central heating analysis](../../../../h2/exchange/cia/centre/README.md),
+the [final endpoint rates](cloud/centre.csv) cover steps 334–365.
+Shell temperatures at the end are 12,370.61, 20.39 and 2,348.89 K.
+Convective transport heats the first shell at 1.455e12 erg g⁻¹ s⁻¹
+and cools the second at 8.620e11 erg g⁻¹ s⁻¹. Explicit H₂ cooling
+in the first shell is 0.974 erg g⁻¹ s⁻¹. This trajectory is unreliable
+for stellar inference.
+
+[Signed continuum absorption](cloud/gain.csv) occurs in shell 2 from
+step 358 through 365. At the last step the net continuum absorption
+coefficient is −7.831e−21 cm⁻¹ and scattering is +9.113e−21 cm⁻¹.
+The first replay implementation rejected a negative absorption at
+358. The scattering contraction proof requires nonnegative **total**
+extinction and nonnegative scattering. Keep net absorption signed
+in both the transport and energy equations. A three-shell regression
+compares with a direct linear scattering solve, including a zero
+extinction case. Negative total extinction remains outside this
+method's tested regime. These are continuum group coefficients,
+distinct from the H₂ line solver's monochromatic inputs.
 
 ## Transparent pulse check
 
@@ -112,20 +192,22 @@ There is still numerical spreading. On the finest grid at half a
 crossing the first shell retains 0.01047 of the bath versus 1.01e−5
 at its midpoint analytically. At a full crossing the excess is 6.07e−26.
 All sampled excesses are nonnegative. Absolute integrated imbalance
-relative to initial pulse energy stays below 7.4e−14.
+relative to initial pulse energy stays below 1.77e−14.
 
 Storage scales quadratically. Two angular fields plus shared geometry
-for one group occupy 242,888, 990,904 and 3,973,936 bytes for 100, 200
+for one group occupy 406,376, 1,637,592 and 6,534,208 bytes for 100, 200
 and 399 shells on this machine by Julia summarysize. These figures exclude
 the rest of the solver, temporary arrays and Julia itself. The six replay
-variants took 2.08 s for Run 49 and 1.63 s for Run 46 in one process,
+variants took 3.36 s for Run 49 and 3.18 s for Run 46,
 excluding Julia startup and reconstruction of the prescribed media.
 These measurements do not predict the cost of coupled transport.
 
 ## Reproduction
 
 Use the [analysis environment](../README.md) with SOLVER at
-`f88990ef899d7d68bc3b3cdea4d613c3a2f61d34`. FIT and CLOUD are the
+`f88990ef899d7d68bc3b3cdea4d613c3a2f61d34`. Use CLOUD_SOLVER at
+`1fbb2d22d4c6475b43a7cd241910acda84b4363d` for extracting the z = 19
+medium. FIT and CLOUD are the
 original Run 49 and 46 directories. TABLES contains the pinned external
 tables. Run from the analysis repository. The manifests and summaries
 do not include the raw checkpoints.
@@ -134,7 +216,6 @@ do not include the raw checkpoints.
 set -eu
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
 p=docs/verification/red/density/settling/rays
-early=docs/verification/h2/exchange/cia/z19
 out=$(mktemp -d)
 run_julia() {
   julia --startup-file=no --compiled-modules=existing -t1 --project="$SOLVER" "$@"
@@ -144,23 +225,30 @@ run_julia -O2 test/test_cloud_time_rays.jl
 run_julia -O2 test/test_cloud_ir_history.jl
 run_julia -O2 scripts/cloud_ray_pulse.jl | cmp - "$p/pulse.csv"
 python3 -B scripts/cloud_prefix.py "$FIT" 88 "$p/fit"
-python3 -B scripts/cloud_prefix.py "$CLOUD" 255 "$early"
+python3 -B scripts/cloud_prefix.py "$CLOUD" 365 "$out/cloud" --extend
+cmp "$out/cloud/prefix.sha256" "$p/cloud/prefix.sha256"
+cmp "$out/cloud/solver.csv" "$p/cloud/solver.csv"
 replay_ir() {
   name=$1
   run=$2
   prefix=$3
   step=$4
-  shift 4
-  run_julia -O0 scripts/cloud_ir_medium.jl "$TABLES" "$run" \
+  model=$5
+  shift 5
+  julia --startup-file=no --compiled-modules=existing -t1 --project="$model" -O0 \
+    scripts/cloud_ir_medium.jl "$TABLES" "$run" \
     "$prefix/prefix.sha256" "$out/medium$step" "$step"
   run_julia -O2 scripts/cloud_ir_history.jl \
     "$out/medium$step/medium.csv" "$out/replay$step"
+  run_julia -O2 scripts/cloud_ray_balance.jl "$out/medium$step/medium.csv" | cmp - "$p/$name-power.csv"
   cmp "$out/replay$step/base.csv" "$p/$name.csv"
   python3 -B scripts/cloud_ir_audit.py "$out/replay$step" "$prefix" "$@" |
     cmp - "$p/$name-audit.csv"
 }
-replay_ir red "$FIT" "$p/fit" 88 --red
-replay_ir z19 "$CLOUD" "$early" 255
+replay_ir red "$FIT" "$p/fit" 88 "$SOLVER" --red
+replay_ir z19 "$CLOUD" "$p/cloud" 365 "$CLOUD_SOLVER"
+awk -F, 'NR==1 || $1>333' "$out/medium365/energy.csv" | cmp - "$p/cloud/centre.csv"
+awk -F, 'NR==1 || $8<0' "$out/medium365/medium.csv" | cmp - "$p/cloud/gain.csv"
 python3 -B -m unittest discover -s test -p 'test_cloud_ir_audit.py'
 ```
 
@@ -176,7 +264,7 @@ CSV digest only for the covered interval.
 ```sh
 bin/titan explore "$FIT" "$CLOUD" \
   --ir-replay "$FIT" "$p/fit/prefix.sha256" "$p/red-audit.csv" \
-  --ir-replay "$CLOUD" "$early/prefix.sha256" "$p/z19-audit.csv"
+  --ir-replay "$CLOUD" "$p/cloud/prefix.sha256" "$p/z19-audit.csv"
 ```
 
 Use **Compare shell 2 IR** or append `?run=run1&view=ir-replay` to the

@@ -53,6 +53,7 @@ def audit(root,prefix,red):
             a,space,time,both,fixed,hd = tables
             if int(clock["step"])!=step or not all(
                     r["step"]==step and r["time"]==float(clock["time_s"]) and
+                    r["time_lo_s"]==float(clock["time_lo_s"]) and
                     r["dt"]==float(clock["dt_s"]) and r["bath"]==a["bath"] and
                     r["evolved2"]==a["evolved2"] and (r["split"],r["substeps"])==mesh and
                     all(map(math.isfinite,r.values()))
@@ -60,7 +61,7 @@ def audit(root,prefix,red):
                 raise ValueError("Mismatched IR replay")
             def delta(r):
                 return (r["excess2"]-a["excess2"])/a["bath"]
-            result = dict(prefix_sha256=digest,step=step,time_s=a["time"],dt_s=a["dt"],time_lo_s=clock.get("time_lo_s",0),
+            result = dict(prefix_sha256=digest,step=step,time_s=a["time"],dt_s=a["dt"],time_lo_s=clock["time_lo_s"],
                           evolved_over_replay=a["evolved2"]/(a["bath"]+a["excess2"]),
                           excess_over_bath=a["excess2"]/a["bath"],
                           spatial_delta=delta(space),temporal_delta=delta(time),

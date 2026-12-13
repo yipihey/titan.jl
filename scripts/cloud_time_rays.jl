@@ -7,6 +7,7 @@ extinction times that field. Gas properties are prescribed. No gas update.
 module CloudTimeRays
 using Titan.BezierVEF: bzcoef
 using Titan.MeshMotion: zone_volume
+using Titan.State: time_sum
 
 # Divide the projected disk at each radial face. For annulus a..b and
 # shell ri..ro, length is half their intersection volume / projected area.
@@ -47,7 +48,10 @@ end
 struct Field
     inward::Vector{Float64}
     outward::Vector{Float64}
+    in_lo::Vector{Float64}
+    out_lo::Vector{Float64}
     energy::Vector{Float64}
+    change::Vector{Float64}   # change of stored means, including rounding tails
     power_c::Vector{Float64}  # outward luminosity divided by c
 end
 
@@ -55,7 +59,7 @@ function isotropic(grid::Disk,E)
     n = length(grid.area)
     length(E)==n && all(isfinite,E) || throw(ArgumentError("Invalid initial radiation"))
     ray = Float64[E[k] for j in 1:n for k in j:n]
-    Field(ray,copy(ray),Float64.(E),zeros(n+1))
+    Field(ray,copy(ray),zero(ray),zero(ray),Float64.(E),zeros(n),zeros(n+1))
 end
 
 # Solve dI/ds = a(S-I) with fixed S over this path. Integrate the
@@ -66,30 +70,59 @@ end
     if d<0.5
         ex,α,β,γ = bzcoef(d)
         w = α+γ/2
-        return ex*I+(α+β+γ)*S, (1-w)*I+w*S
+        return ex*I+(α+β+γ)*S, (1-w)*I+w*S, ex, α+β+γ, 1-w, w
     end
     ex = exp(-d)
     w = (1-ex)/d
-    ex*I+(1-ex)*S,w*I+(1-w)*S
+    ex*I+(1-ex)*S,w*I+(1-w)*S, ex, 1-ex, w, 1-w
+end
+
+# Mean m = w*I + v*S. If the previous mean supplies most of m, form
+# m-old directly, before rounding. Otherwise use m itself so a pulse
+# leaving the cell does not require cancellation against the old field.
+# The branch compares the two complementary weights, independent of units.
+@inline function store_mean(m,I,w,v,old,lo,emit,chi,a,invh)
+    retained = v*(invh/a)
+    if retained>0.5
+        change = w*(I-old) + v*((emit-chi*old)/a)
+        return time_sum(old,change+retained*lo)
+    end
+    time_sum(m,retained*lo)
+end
+
+# At the inner end of a half chord let D be outgoing minus incoming.
+# Two successive formal solutions give the difference at the outer end.
+# Avoid subtraction of large outgoing and incoming intensities. In
+# particular when exp(-d) rounds to one, the integrated source weight
+# is still resolved. Sin and Sout differ because of angular history.
+@inline function paired_difference(D,I,Sin,Sout,ex,weight)
+    ex*D + weight*((Sout-I) + ex*(Sin-I))
 end
 
 """Advance a prescribed medium one backward Euler step of length h = c Δt.
 
 chi is extinction per cm and emit has units of 4πI/c per cm.
 The boundary value is the incoming intensity on the exterior sphere.
-Input and output angular fields must be distinct.
+Input and output angular fields must be distinct. Optional direct_c
+receives the naive face differences for a rounding-error comparison.
 """
-function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary)
+function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=nothing)
     n = length(g.volume)
     0<h<Inf && isfinite(boundary) && length(chi)==length(emit)==n &&
         all(x->0<=x<Inf,chi) && all(isfinite,emit) || throw(ArgumentError("Invalid inputs"))
     old===out && throw(ArgumentError("Time levels alias"))
     for f in (old,out)
-        length(f.inward)==length(f.outward)==length(g.length) &&
-            length(f.energy)==n && length(f.power_c)==n+1 || throw(DimensionMismatch())
+        length(f.inward)==length(f.outward)==length(f.in_lo)==length(f.out_lo)==length(g.length) &&
+            length(f.energy)==length(f.change)==n && length(f.power_c)==n+1 || throw(DimensionMismatch())
     end
     fill!(out.energy,0.)
+    fill!(out.change,0.)
     fill!(out.power_c,0.)
+    if direct_c !== nothing
+        length(direct_c)==n+1 || throw(DimensionMismatch())
+        direct_c===out.power_c && throw(ArgumentError("Flux comparison aliases result"))
+        fill!(direct_c,0.)
+    end
     invh = inv(h)
     top = 0
     for j in 1:n
@@ -102,24 +135,39 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary)
             L = g.length[idx]
             a = chi[k]+invh
             S = (emit[k]+old.inward[idx]*invh)/a
-            I,m = segment(I,S,a*L)
-            out.inward[idx] = m
+            incident = I
+            I,m,_,_,w,v = segment(I,S,a*L)
+            out.inward[idx],out.in_lo[idx] = store_mean(m,incident,w,v,
+                old.inward[idx],old.in_lo[idx],emit[k],chi[k],a,invh)
         end
         # Symmetry at the tangent point. An inward beam continues on
         # the same chord. There is no source or sink at the origin.
+        D = 0.
         for k in j:n
             idx = top-(n-k)
             L = g.length[idx]
             a = chi[k]+invh
             S = (emit[k]+old.outward[idx]*invh)/a
-            I,m = segment(I,S,a*L)
-            out.power_c[k+1] += A*(I-out.outward[idx])
-            out.outward[idx] = m
-            out.energy[k] += A*L*(m+out.inward[idx])
+            incident = I
+            I,m,ex,weight,w,v = segment(I,S,a*L)
+            incoming = out.outward[idx]
+            Sin = (emit[k]+old.inward[idx]*invh)/a
+            D = paired_difference(D,incoming,Sin,S,ex,weight)
+            out.power_c[k+1] += A*D
+            if direct_c !== nothing
+                direct_c[k+1] += A*(I-incoming)
+            end
+            out.outward[idx],out.out_lo[idx] = store_mean(m,incident,w,v,
+                old.outward[idx],old.out_lo[idx],emit[k],chi[k],a,invh)
+            di = (out.inward[idx]-old.inward[idx])+(out.in_lo[idx]-old.in_lo[idx])
+            do_ = (out.outward[idx]-old.outward[idx])+(out.out_lo[idx]-old.out_lo[idx])
+            out.change[k] += A*L*(di+do_)
+            out.energy[k] += A*L*(out.outward[idx]+out.inward[idx])
         end
     end
     out.energy ./= g.volume
-    all(isfinite,out.energy) && all(isfinite,out.power_c) || error("Nonfinite transport")
+    out.change ./= g.volume
+    all(isfinite,out.energy) && all(isfinite,out.change) && all(isfinite,out.power_c) || error("Nonfinite transport")
     out
 end
 
@@ -161,8 +209,8 @@ function pressure_integral(g,field,weight,k)
 end
 
 """Unscaled shell energy residual from storage, net escape and volume exchange."""
-function balance(g,old,out,chi,emit,h,k)
-    g.volume[k]*((out.energy[k]-old.energy[k])+h*(chi[k]*out.energy[k]-emit[k])) +
+function balance(g,out,chi,emit,h,k,change=out.change[k])
+    g.volume[k]*(change+h*(chi[k]*out.energy[k]-emit[k])) +
         h*(out.power_c[k+1]-out.power_c[k])
 end
 end

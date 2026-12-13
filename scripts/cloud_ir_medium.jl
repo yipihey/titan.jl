@@ -44,7 +44,7 @@ function ir_medium(tables,root,prefix,out,last)
                 row = (;step=st.step,time_s=st.time,dt_s=st.dt,shell=k,r=st.r[k+1],B,
                        evolved=st.E[1,k],absorb=ρ*w.kap_E[1,k],scatter=ρ*w.sig_s_m[1,k],
                        continuum=ρ*w.emiss[1,k]/C_LIGHT,group_lines=w.Λ_line[1,k]/C_LIGHT,
-                       v=st.u[k+1],hd_emit,hd_absorb,atomic=atom/C_LIGHT)
+                       v=st.u[k+1],hd_emit,hd_absorb,atomic=atom/C_LIGHT,time_lo_s=st.time_lo)
                 all(isfinite,values(row)) || error("Nonfinite IR data")
                 st.step==k==1 && println(f,join(keys(row),","))
                 println(f,join(values(row),","))

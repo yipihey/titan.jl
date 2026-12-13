@@ -33,7 +33,7 @@ function ray_pulse(n,steps,τ)
         remaining = 0.
         for k in 1:n
             remaining += g.volume[k]*b.energy[k]
-            worst = max(worst,abs(Rays.balance(g,a,b,chi,emit,h,k))/g.volume[k])
+            worst = max(worst,abs(Rays.balance(g,b,chi,emit,h,k))/g.volume[k])
         end
         absorbed += h*τ*remaining
         if i%(steps÷4)==0

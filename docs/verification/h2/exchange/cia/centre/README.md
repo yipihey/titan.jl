@@ -93,9 +93,8 @@ Neither sensitivity is a coupled evolution. Switching just the heat
 capacity or clipping the flux would leave the physical question open.
 
 The independent [time-dependent infrared check](../../../../red/density/settling/rays/README.md)
-extends to step 331 here. The first 255 baseline records match the
-earlier calculation exactly. The [additional records](ir.csv) and
-[controls](ir-audit.csv) show shell 2 at 62.79 times the offline
+extends to step 365. Its [records](../../../../red/density/settling/rays/z19.csv) and
+[controls](../../../../red/density/settling/rays/z19-audit.csv) show shell 2 at 62.79 times the offline
 energy by step 331. The largest change on refining rays and time
 together is 5.39e−7 of the incident bath over this extension.
 Gas feedback and velocity terms are still absent. This finding and
@@ -109,7 +108,8 @@ recipe](../README.md). Set SOLVER to a clean checkout of
 `1fbb2d22d4c6475b43a7cd241910acda84b4363d`. Run the analysis from this
 repository. The [manifest](fit/prefix.sha256) binds the configuration,
 boundary, dependencies, provenance and 334 checkpoints. The IR
-comparison uses a shorter prefix of the same inputs.
+comparison uses a longer prefix of the same inputs. See the
+[angular replay recipe](../../../../red/density/settling/rays/README.md) for that test.
 
 ```sh
 set -eu
@@ -142,13 +142,5 @@ for file in energy faces response
 do
   cmp "$out/stress/$file.csv" "$p/$file.csv"
 done
-python3 -B scripts/cloud_prefix.py "$CLOUD" 331 "$out/pin" --extend
-run_julia -O0 scripts/cloud_ir_medium.jl "$TABLES" "$CLOUD" \
-  "$out/pin/prefix.sha256" "$out/medium" 331
-run_julia -O2 scripts/cloud_ir_history.jl "$out/medium/medium.csv" "$out/replay"
-head -256 "$out/replay/base.csv" | cmp - docs/verification/red/density/settling/rays/z19.csv
-awk 'NR==1 || NR>256' "$out/replay/base.csv" | cmp - "$p/ir.csv"
-python3 -B scripts/cloud_ir_audit.py "$out/replay" "$out/pin" |
-  awk 'NR==1 || NR>256' | cmp - "$p/ir-audit.csv"
 python3 -B -m unittest discover -s test -p 'test_cloud_centre_response.py'
 ```

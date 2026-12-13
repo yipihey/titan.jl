@@ -1,6 +1,5 @@
 """Verify Run 46 heat transport against the saved checkpoint diagnostics."""
 import csv
-import hashlib
 import math
 from pathlib import Path
 import sys
@@ -53,14 +52,9 @@ class CentreResponse(unittest.TestCase):
                 # One significant decimal decade above the measured error.
                 self.assertTrue(math.isclose(state[k],state["check_"+k],rel_tol=1e-12))
 
-    def test_shorter_ir_prefix(self):
+    def test_extended_ir_prefix(self):
         pins = (DATA/"fit/prefix.sha256").read_bytes().splitlines(keepends=True)
         self.assertEqual(len(pins),4+334)
-        self.assertTrue(pins[-3].endswith(b"ck_000000331.h5\n"))
-        digest = hashlib.sha256(b"".join(pins[:-2])).hexdigest()
-        with (DATA/"ir-audit.csv").open() as stream:
-            for i,a,b in zip(range(256,332),csv.DictReader(stream),rows("ir.csv"),strict=True):
-                self.assertEqual(i,b["step"])
-                self.assertEqual(int(a["step"]),i)
-                self.assertEqual(a["prefix_sha256"],digest)
-                self.assertEqual(float(a["evolved_over_replay"]),b["evolved2"]/(b["bath"]+b["excess2"]))
+        extended = ROOT/"docs/verification/red/density/settling/rays/cloud"
+        self.assertTrue((extended/"prefix.sha256").read_bytes().startswith(b"".join(pins)))
+        self.assertTrue((extended/"solver.csv").read_bytes().startswith((DATA/"fit/solver.csv").read_bytes()))

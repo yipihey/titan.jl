@@ -3,6 +3,7 @@ import csv
 import hashlib
 import math
 from pathlib import Path
+import tomllib
 import unittest
 
 DOC = Path(__file__).resolve().parents[1]/"docs/verification"
@@ -16,7 +17,7 @@ def read(path):
 
 class IRHistory(unittest.TestCase):
     def test_archived_sweeps(self):
-        for name,prefix,count in (("red",RAYS/"fit",88),("z19",DOC/"h2/exchange/cia/z19",255)):
+        for name,prefix,count in (("red",RAYS/"fit",88),("z19",RAYS/"cloud",365)):
             digest = hashlib.sha256((prefix/"prefix.sha256").read_bytes()).hexdigest()
             audit = read(RAYS/(name+"-audit.csv"))
             self.assertEqual(len(audit),count)
@@ -30,6 +31,7 @@ class IRHistory(unittest.TestCase):
                 x = {k:float(v) for k,v in base.items()}
                 self.assertTrue(all(map(math.isfinite,x.values())))
                 self.assertEqual(x["time"],float(row["time_s"]))
+                self.assertEqual(x["time_lo_s"],float(row["time_lo_s"]))
                 self.assertEqual(x["dt"],float(row["dt_s"]))
                 self.assertEqual(x["excess2"]/x["bath"],float(row["excess_over_bath"]))
                 self.assertEqual(x["evolved2"]/(x["bath"]+x["excess2"]),float(row["evolved_over_replay"]))
@@ -37,7 +39,45 @@ class IRHistory(unittest.TestCase):
                 self.assertLess(x["scatter_depth"],1)
                 # Rounded up to the next decade above the observed maxima.
                 self.assertLess(x["gap"]/x["scale"],1e-13)
-                self.assertLess(abs(float(row["both_delta"])),1e-9)
+                self.assertLess(abs(float(row["both_delta"])),1e-9 if i<=255 else 1e-6)
+
+    def test_paired_power(self):
+        for name in ("red","z19"):
+            powers = read(RAYS/(name+"-power.csv"))
+            history = read(RAYS/(name+".csv"))
+            errors = {"direct":[],"paired":[]}
+            for row,base in zip(powers,history,strict=True):
+                self.assertEqual(row["step"],base["step"])
+                self.assertEqual(row["time_s"],base["time"])
+                self.assertEqual(row["time_lo_s"],base["time_lo_s"])
+                self.assertEqual(row["dt_s"],base["dt"])
+                for key in errors:
+                    errors[key].append(abs(float(row[key])/float(row["reference"])-1))
+            self.assertLess(max(errors["paired"]),max(errors["direct"]))
+            self.assertLess(max(errors["paired"]),1e-10)
+            if name=="z19":
+                self.assertEqual(len({x["time_s"] for x in powers[351:354]}),1)
+                self.assertEqual(len({x["time_lo_s"] for x in powers[351:354]}),3)
+                self.assertGreater(float(powers[-1]["rounded_gap"]),float(history[-1]["gap"]))
+
+    def test_numerical_endpoint(self):
+        root = RAYS/"cloud"
+        status = tomllib.loads((root/"status.toml").read_text())
+        end = tomllib.loads((root/"latest.toml").read_text())
+        self.assertEqual(status["state"],"failed")
+        self.assertEqual(status["step"],end["step"])
+        self.assertEqual(status["checkpoint"],end["file"])
+        pins = (root/"prefix.sha256").read_text().splitlines()
+        self.assertEqual(pins[-1],end["sha256"]+"  ck/"+end["file"])
+        last = read(root/"solver.csv")[-1]
+        for key in ("step","dt_s","time_s","time_lo_s"):
+            self.assertEqual(float(last[key]),status[key])
+        gain = read(root/"gain.csv")
+        self.assertEqual([int(x["step"]) for x in gain],list(range(358,366)))
+        for row in gain:
+            self.assertEqual(int(row["shell"]),2)
+            self.assertLess(float(row["absorb"]),0)
+            self.assertGreater(float(row["absorb"])+float(row["scatter"]),0)
 
     def test_pressure_sensitivity_coverage(self):
         rows = read(RAYS/"red-audit.csv")
