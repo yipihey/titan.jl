@@ -186,6 +186,55 @@ and no retries. The public explorer matched the first 81 published
 frames. On steps 24–72 the maximum relative error of the browser
 cloud net rate was 7.95e−7 against checkpoint radii.
 
+## Is the HD abundance consistent with chemical exchange?
+
+The [offline comparison](ir/exchange.csv) freezes H, H⁺, H₂ and
+temperature in shell 1 at each saved state. The first model includes
+charge exchange and ionic fractionation. Its per-particle rates
+in s⁻¹ are a and b for D ⇌ D⁺, and c and d for D⁺ ⇌ HD, forward
+and reverse respectively. Equilibrium weights for D, D⁺ and HD
+are bd, ad and ac. The two decay rates have sum a+b+c+d and
+product bd+ad+ac. The reported times are their reciprocals.
+The second calculation adds e and f for D ⇌ HD via neutral
+collisions and solves for a stationary distribution. Pairwise
+balance need not hold around this cycle.
+
+| Step | T (K) | Simulated HD/D total | Ion pairs only | With neutral pair |
+|---:|---:|---:|---:|---:|
+| 0 | 174.82 | 0.000010 | 0.009128 | 0.009128 |
+| 36 | 167.80 | 0.010986 | 0.011403 | 0.011402 |
+| 69 | 101.29 | 0.073004 | 0.078129 | 0.078129 |
+| 72 | 108.13 | 0.069969 | 0.063219 | 0.063212 |
+| 90 | 471.60 | 0.009467 | 0.016417 | 0.009467 |
+
+Initialization prescribes an HD seed nearly three orders of
+magnitude below this stationary estimate. The initial slow exchange
+time is about 3,050 yr. This is a separate potential sensitivity
+from mechanical remapping. At step 69 the slow mode takes 166,350 yr
+and the accepted interval spans 0.49 of that time. By step 90 the
+ionic and neutral contributions to the HD fraction derivative are
++6.62e−13 and −6.47e−13 s⁻¹. Their cancellation makes a single
+formation channel a poor proxy for the net rate.
+
+This diagnostic reuses Titan's rate coefficients. It omits changes
+in the hydrogen bath, transport, other ionization and recombination,
+the H⁻ channel, three-body reactions and photodissociation.
+Agreement tests the expected partition in this reduced system only.
+No initial abundances or solver rates were adjusted. The HD LTE
+and low-density cooling tests use [Coppola et al., Table 1](https://academic.oup.com/view-large/17316599)
+and [Grackle's HDlow_rate](https://github.com/grackle-project/grackle/blob/main/src/clib/rate_functions.c).
+
+After verifying the step 90 prefix in the origin check below, run
+the exchange test and regenerate the data with the archived solver.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" test/hd_balance.jl
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" test/check_hd_exchange.jl
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/cloud_hd_exchange.jl "$RUN" "$check/data/prefix.sha256" "$check/exchange.csv" 90
+cmp "$check/exchange.csv" "$record/ir/exchange.csv"
+```
+
 ## Timestep checks on the remapping wave and density crossing
 
 Each check starts at its own preceding checkpoint. One unsplit
