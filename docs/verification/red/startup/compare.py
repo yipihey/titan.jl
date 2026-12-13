@@ -1,6 +1,7 @@
 """Compare accepted steps on a common clock. Run from any directory with Python 3."""
 import csv
 import math
+from fractions import Fraction
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -17,7 +18,7 @@ FILES = {
 
 
 def samples(path):
-    """Require the step after the cutoff so an incomplete run cannot look quiet."""
+    """Require a clock at or beyond the cutoff. Include an exact endpoint."""
     previous = 0
     expected = 1
     with path.open() as f:
@@ -32,13 +33,19 @@ def samples(path):
             else:
                 keys = ("time_s", "centre_K", "centre_g_cm3", "max_u_km_s")
             t, temp, rho, speed = (float(row[k]) for k in keys)
-            if step != expected or not previous < t or not all(map(math.isfinite, (t, temp, rho, speed))):
+            lo = float(row.get("time_lo_s",0))
+            if step != expected or not all(map(math.isfinite, (t, lo, temp, rho, speed))):
                 raise ValueError(f"Invalid history at {path} step {step}")
-            if t > END * YEAR:
+            clock = Fraction(t) + Fraction(lo)
+            if clock <= previous:
+                raise ValueError(f"Non-increasing clock at {path} step {step}")
+            if clock > END * YEAR:
                 return
             yield step, t / YEAR, temp, rho, max(0., speed) * 1000
+            if clock == END * YEAR:
+                return
             expected += 1
-            previous = t
+            previous = clock
     raise ValueError(f"Truncated history at {path}")
 
 
@@ -51,8 +58,14 @@ def summarize(name, rows):
 
 if __name__ == "__main__":
     import sys
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("histories", type=Path, nargs="*", help="Additional red_reversal CSV files")
+    args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["run", "steps", "min_K", "max_K", "range_K", "min_g_cm3", "max_g_cm3",
                      "peak_out_m_s", "peak_out_yr", "peak_out_step"])
     for label, source in FILES.items():
         writer.writerow(summarize(label, list(samples(source))))
+    for source in args.histories:
+        writer.writerow(summarize(source.stem, list(samples(source))))

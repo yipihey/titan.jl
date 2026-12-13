@@ -92,6 +92,9 @@ before proposing a change to the coupled model.
 
 ## Face reconstruction trial
 
+The [coupled red trial](paired/README.md) follows the bounded
+reconstruction through 15,000 yr with all H₂ lines active.
+
 The useful earlier change in 2cc0e3e bounds extrapolation on a
 stretched grid. Its harmonic formula uses distances from the donor
 centre to its faces. For edges [0,1,5,6] and linear data equal to
