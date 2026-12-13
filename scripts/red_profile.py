@@ -65,16 +65,21 @@ def startup(root, last):
         snap = snapshot(root,step)
         s, f = snap.state, snap.frame
         rho, t = s["rho"], s["T"]
-        power = [max(loss*dm/d,0.0) for loss,dm,d in
-                 zip(f["h2_line_net"],snap.mass,rho,strict=True)]
-        total = math.fsum(power)
-        if not math.isfinite(total):
-            raise ValueError(f"Nonfinite H2 power at step {step}")
         yield dict(step=step,time_s=snap.time,centre_K=t[0],centre_minus_next_K=t[0]-t[1],
                    peak_density_shell=rho.index(max(rho))+1,
                    max_face_cm_s=max(s["u"][1:]),max_Pt_P=max(f["cv_PtP"]),
-                   peak_cooling_shell=power.index(max(power))+1 if total else None,
-                   peak_positive_fraction=max(power)/total if total else None)
+                   **cooling_peak(snap))
+
+
+def cooling_peak(snap):
+    f,rho = snap.frame,snap.state["rho"]
+    power = [max(loss*dm/d,0.0) for loss,dm,d in
+             zip(f["h2_line_net"],snap.mass,rho,strict=True)]
+    total = math.fsum(power)
+    if not math.isfinite(total):
+        raise ValueError(f"Nonfinite H2 power at time {snap.time}")
+    return dict(peak_cooling_shell=power.index(max(power))+1 if total else None,
+                peak_positive_fraction=max(power)/total if total else None)
 
 
 if __name__=="__main__":

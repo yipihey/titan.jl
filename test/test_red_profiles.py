@@ -2,7 +2,11 @@
 import csv
 import math
 from pathlib import Path
+import sys
 import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from red_reversal import common_clocks, timeline
 
 ROOT = Path(__file__).resolve().parents[1] / "docs/verification/red"
 
@@ -13,6 +17,22 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_match_includes_low_clock_and_unshared_increments(self):
+        def ledger(steps):
+            times = "step,time_s,time_lo_s\n"
+            powers = "step,h2_escaped_erg,imbalance\n"
+            for k,(lo,energy) in enumerate(steps,1):
+                times += f"{k},1e17,{lo}\n"
+                powers += f"{k},{energy},{-energy}\n"
+            return timeline({"solver.csv":times.encode(),"conservation.csv":powers.encode()})
+        a = ledger([(0,1),(1,2),(2,3)])
+        b = ledger([(0,1),(2,5)])
+        self.assertEqual(common_clocks(a,b),[(0.,0.),(1e17,0.),(1e17,2.)])
+        self.assertEqual(a[1e17,2.],(3,6.,-6.))
+        self.assertEqual(b[1e17,2.],(2,6.,-6.))
+        with self.assertRaisesRegex(ValueError,"complete clock"):
+            common_clocks(a,ledger([(0,1),(1,5)]))
+
     def test_integrated_density(self):
         knots = rows("density/knots.csv")
         forces = rows("density/forces.csv")
