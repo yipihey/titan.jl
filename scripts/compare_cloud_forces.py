@@ -1,7 +1,8 @@
 """Compare signed accelerations in cm/s² on shared interior faces at equal times.
 
 python3 -B scripts/compare_cloud_forces.py BASE STEP TRIAL STEP > forces.csv
-Pass --regions to integrate through shared radii instead.
+Use --regions for force moments or --powers for convective and H₂
+powers integrated through shared radii.
 Requires h5dump and Python 3.11+. No temporal or spatial interpolation.
 """
 import argparse
@@ -15,6 +16,7 @@ import tomllib
 from typing import NamedTuple
 
 from abn02_density import shell_particles
+from cloud_heat import powers
 from compare_cloud_states import checkpoint_config, check_time_refinement, read, shell_volume
 from force_window import G, TERMS, moment_ratios, saved_frames
 
@@ -167,15 +169,21 @@ def through_radius(snap, n):
                 mean_minus_surface_dyn_cm2=contrast, **ratios)
 
 
-def regions(base, first, trial, second):
+def regions(base, first, trial, second, *, heat=False):
     x,y,indices = matched(base,first,trial,second)
     halo = tomllib.loads((base/"boundary.toml").read_text()).get("ext_halo")
     for snap in (x,y):
         check_gravity(snap,halo)
-    for i,j in enumerate(indices[1:-1],1):
+    # Power fluxes include the exterior boundary. An acceleration needs
+    # two adjacent shells, so force moments end at the last interior face.
+    for i,j in enumerate(indices[1:] if heat else indices[1:-1],1):
         row = dict(time_s=x.time, step=first, trial_step=second, shell=i,
                    trial_shell=j, radius_cm=x.state["r"][i])
         for prefix, snap, n in (("",x,i), ("trial_",y,j)):
+            if heat:
+                terms = powers(snap.frame,snap.state,n)
+                row.update((prefix+k,v) for k,v in terms.items() if k != "shells")
+                continue
             data = through_radius(snap,n)
             # The adjacent cell averages explain differences in the force
             # stencil at a shared radius. Radii bound the two-cell interval.
@@ -189,14 +197,16 @@ def regions(base, first, trial, second):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--regions",action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--regions",action="store_true")
+    mode.add_argument("--powers",action="store_true")
     parser.add_argument("base",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("trial",type=Path)
     parser.add_argument("second",type=int)
     args = parser.parse_args()
-    report = regions if args.regions else compare
-    rows = list(report(args.base,args.first,args.trial,args.second))
+    inputs = args.base,args.first,args.trial,args.second
+    rows = list(regions(*inputs,heat=args.powers) if args.regions or args.powers else compare(*inputs))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
