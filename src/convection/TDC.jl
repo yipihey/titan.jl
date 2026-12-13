@@ -161,41 +161,56 @@ With Titan.jl v2 outward-positive `Φ`: `Φ ≥ 0` flows from `k → k+1` so don
     return cen == 0.0 ? don : (1.0 - cen) * don + cen * 0.5 * (wlo + whi)
 end
 
+# Common factor of the equal and opposite powers across zone j.
+# For positive speeds, use the harmonic mean of w in the diffusivity:
+#   Fd = -K (2wl wr / (wl+wr)) (wr²-wl²) = -2wl wr H
+#   H  = K (wr-wl), K = α_t A ρ ℓ / Δr.
+# Dividing the powers by 2w gives wr H and -wl H in the two speed
+# rows. Cancel analytically so a resting neighbour can start moving
+# without a speed floor, special derivative, or division by zero.
+@inline function _diffusion_factor(j, w, G, B, par)
+    gradient = (w[j+1] - w[j]) / (G.r[j+1] - G.r[j])
+    return par.α_t * G.Az[j] * B.rhoz[j] * B.ellz[j] * gradient
+end
+
 """
-    tdc_F!(F, w, wo, G, B, dt, par; cen = 0.0)
+    tdc_F!(F, w, wo, G, B, dt, par; cen = 0.0, wθ = w, dmθ = G.mzn)
 
 Evaluate the TDC operator `F_k` [cm s⁻¹] on interior interfaces `k = 2 .. nz`
 (`F[1] = w[1]`, `F[nz+1] = w[nz+1]`), using Titan.jl v2 outward-positive `dmdt`.
+Only the time difference and constraints use endpoint speeds. Transport
+and local acceleration use the same stage speed and mass as the gas rows.
+The defaults give backward Euler or the second stage of TR-BDF2.
 """
-function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen::Float64 = 0.0)
-    nz = G.nz; r = G.r; dm = G.dmdt
+function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen::Float64 = 0.0, wθ = w, dmθ = G.mzn)
+    nz = G.nz; dm = G.dmdt
     F[1] = w[1]
     F[nz + 1] = w[nz + 1]
+    Hl = _diffusion_factor(1, wθ, G, B, par)
     @inbounds for k in 2:nz
         mn  = 0.5 * (G.mzn[k - 1] + G.mzn[k])
         mo  = 0.5 * (G.mzo[k - 1] + G.mzo[k])
+        mθ  = 0.5 * (dmθ[k - 1] + dmθ[k])
         Φh  = 0.5 * (dm[k] + dm[k + 1])
         Φl  = 0.5 * (dm[k - 1] + dm[k])
-        wbh = tdc_facew(Φh, w[k],     w[k + 1], cen)
-        wbl = tdc_facew(Φl, w[k - 1], w[k],     cen)
+        wbh = tdc_facew(Φh, wθ[k],     wθ[k + 1], cen)
+        wbl = tdc_facew(Φl, wθ[k - 1], wθ[k],     cen)
         # Outward-positive continuity: (mn - mo) + dt*(Φh - Φl) = 0
         adv = ((mn * w[k] - mo * wo[k]) + dt * (Φh * wbh - Φl * wbl) -
-               w[k] * ((mn - mo) + dt * (Φh - Φl))) / mn
-        gh  = (w[k + 1] - w[k]) / (r[k + 1] - r[k])
-        gl  = (w[k] - w[k - 1]) / (r[k] - r[k - 1])
-        Gh  = par.α_t * B.rhoz[k]     * B.ellz[k]     * 0.5 * (w[k] + w[k + 1]) * gh
-        Gl  = par.α_t * B.rhoz[k - 1] * B.ellz[k - 1] * 0.5 * (w[k - 1] + w[k]) * gl
-        dif = (G.Az[k] * Gh - G.Az[k - 1] * Gl) / mn + par.α_t * B.ell[k] * 0.5 * (gl * gl + gh * gh)
-        F[k] = adv - dt * dif - dt * tdc_local(w[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par)
+               wθ[k] * ((mn - mo) + dt * (Φh - Φl))) / mθ
+        Hh = _diffusion_factor(k, wθ, G, B, par)
+        dif = (wθ[k+1]*Hh - wθ[k-1]*Hl) / mθ
+        Hl = Hh
+        F[k] = adv - dt * dif - dt * tdc_local(wθ[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par)
     end
     return F
 end
 
 """Evaluate smoothed complementarity residual `φ_k = fb_smooth(w_k, F_k, eps_k)`."""
 function tdc_rows!(φ, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar,
-                   eps_vec::AbstractVector; cen::Float64 = 0.0)
+                   eps_vec::AbstractVector; cen::Float64 = 0.0, wθ = w, dmθ = G.mzn)
     F = similar(φ)
-    tdc_F!(F, w, wo, G, B, dt, par; cen)
+    tdc_F!(F, w, wo, G, B, dt, par; cen, wθ, dmθ)
     nz = G.nz
     φ[1] = w[1]
     φ[nz + 1] = w[nz + 1]
@@ -206,27 +221,26 @@ function tdc_rows!(φ, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar,
 end
 
 """
-    tdc_exchange(w, wo, G, B, dt, par; cen = 0.0, Ptc = nothing) -> (Q, parts)
+    tdc_exchange(w, wo, G, B, dt, par; cen = 0.0, Ptc = nothing, wθ = w) -> (Q, parts)
 
 Realised exchange `Q_k` [erg s⁻¹] from gas internal energy into turbulent kinetic energy
 `e_turb = w²` per interface CV (`k = 1 .. nz + 1`). Telescopes identically:
     `Δt Σ_k Q_k = Δ(Σ_k M_k w_k²) + Δt Σ_j P_{t,j} dVdt_j`.
 """
 function tdc_exchange(w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar;
-                      cen::Float64 = 0.0, Ptc = nothing)
-    nz = G.nz; r = G.r; dm = G.dmdt
+                      cen::Float64 = 0.0, Ptc = nothing, wθ = w)
+    nz = G.nz; dm = G.dmdt
     T  = promote_type(eltype(w), eltype(wo), eltype(G.mzn), eltype(G.dVdt))
     Fe = zeros(T, nz)
     Fd = zeros(T, nz)
     Pt = zeros(T, nz)
     @inbounds for j in 1:nz
         Φ     = 0.5 * (dm[j] + dm[j + 1])
-        wb    = tdc_facew(Φ, w[j], w[j + 1], cen)
+        wb    = tdc_facew(Φ, wθ[j], wθ[j + 1], cen)
         # Outward-positive turbulent energy flux Fe = +Φ wb²
         Fe[j] = Φ * wb * wb
-        Fd[j] = -par.α_t * G.Az[j] * B.rhoz[j] * B.ellz[j] * 0.5 * (w[j] + w[j + 1]) *
-                (w[j + 1] * w[j + 1] - w[j] * w[j]) / (r[j + 1] - r[j])
-        Pt[j] = tdc_pturb(w[j], w[j + 1], B.rhoz[j], par)
+        Fd[j] = -2 * wθ[j] * wθ[j+1] * _diffusion_factor(j, wθ, G, B, par)
+        Pt[j] = tdc_pturb(wθ[j], wθ[j + 1], B.rhoz[j], par)
     end
     Q    = zeros(T, nz + 1)
     dedt = zeros(T, nz + 1)
