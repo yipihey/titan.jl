@@ -94,6 +94,75 @@ on the first step including compilation. Subsequent steps averaged
 4.51 s. [Peak resident memory](first/status.toml) was 6.60 GB
 including compilation, still high for 100 shells.
 
+## Reaching the initial density of the red calculation
+
+Run 56 resumed from the verified step 23 checkpoint. The [new hashes](crossing/prefix.sha256)
+cover steps 24–72. The original prefix, including diagnostics and the
+stage ledger, remained byte-identical. All times in this section start at
+the blue profile. This is a 100-zone test with a fixed halo and imposed
+inflow. Convergence in time and space remains open.
+
+| Step | Age (Myr) | Central density (g cm⁻³) | Central temperature (K) | Δt / central free-fall time |
+|---|---:|---:|---:|---:|
+| 35 | 0.1644 | 3.582e−21 | 173.14 | 0.049 |
+| 36 | 0.2221 | 3.504e−21 | 167.80 | 0.051 |
+| 68 | 3.7258 | 1.339e−18 | 100.87 | 1.492 |
+| 69 | 3.8074 | 2.129e−18 | 101.29 | 1.789 |
+| 72 | 4.0276 | 8.860e−18 | 108.13 | 3.008 |
+
+The [central density](crossing/core.csv) declines between steps 35
+and 36. By step 38 the mass inside the original pressure fit is
+8.68 M☉ below its initial value. By step 45 the region has regained
+that mass. The central and third shell temperatures stay within
+2.87e−10 K of the second through step 72. No shell supplies more
+than 15.70% of the positive H₂ line cooling over steps 0–72.
+
+The first [peak-density bracket](crossing/peak.csv) for the
+[red initial central density](../continuum/angular/continued/core.csv)
+of 1.85161e−18 g cm⁻³ is steps 68–69. The central density crosses
+within the same interval. The maximum moves from shell 8 to 9,
+exceeding the central value by less than two parts in 10¹¹ in both
+outputs. The centre is about 101 K compared with 254 K in the red
+initialization. The [panel comparison](crossing/abn.csv) uses step
+69 at its own time, 5.19 Myr before the nominal 9 Myr interval to
+the red profile. Matching one density does not establish the same
+thermodynamic history, velocity field or elapsed time.
+
+The [free-fall reference](crossing/acoustics.csv) is √(3π / 32Gρ)
+at the accepted central gas density. It omits pressure and halo forces.
+The timestep spans 1.67 free-fall times evaluated at the bracket
+density. The [local Jeans length](crossing/resolved.csv) at step 69
+is at least 20.49 radial widths where measurable, with the minimum in
+shell 77. The pressure moment through that shell is 1.002 times
+the magnitude of gravity. The net moment including transport is
+−0.0367 times that magnitude. Close balance can slow evolution.
+Neither this force ratio nor the local length comparison establishes
+that a large implicit step resolves the trajectory.
+
+### Molecular rates and energy
+
+The [net neutral three-body rate](crossing/central.csv) first exceeds
+positive H⁻ production between steps 70 and 71 at central hydrogen
+nuclei densities of 1.54e6 and 2.51e6 cm⁻³. At step 72 it accounts
+for 74.55% of central net production and only 0.212% of the
+[volume-integrated net rate](crossing/integrated.csv). The central
+H₂ fraction is still 0.001552. A dominant production channel does
+not indicate a fully molecular core. At the same step the maximum
+Δt / local H₂ chemical time is 0.02935. This ratio concerns the
+net molecular rate and cannot validate thermal relaxation or the
+individual forward and reverse reactions.
+
+Over steps 1–72 the [stage reconstruction](crossing/lines.csv)
+including the [first segment](first/lines.csv) gives 2.93943e47 erg
+escaped in H₂, with held minus escaped energy +7.60e39 erg. Signed
+total energy imbalance is +1.64e43 erg, 0.00560% of the escape.
+The sum of absolute imbalances is 2.31e43 erg. The [driver](crossing/cost.csv)
+took 352.5 s for step 24 including compilation, then 254.1 s
+for the next 48 steps with 1,122 GMRES iterations, 144 line transfers
+and no retries. The public explorer matched the first 81 published
+frames. On steps 24–72 the maximum relative error of the browser
+cloud net rate was 7.95e−7 against checkpoint radii.
+
 ## Reproduction
 
 Use solver `6bb989bcb042146bcce9dcf988691628e89d4d52`, Julia 1.12.6,
@@ -136,4 +205,33 @@ It is a comparison time with no assumption that the cloud reaches it.
 python3 -B scripts/cloud_prefix.py "$RUN" 23 "$record/first"
 PATH="$out/bin:$PATH" "$SOLVER/bin/titan" resume "$RUN" --h2-tables "$TABLES" \
   --every 1 --snap 1 --steps 1024 --wall 14400 --until 2.840184e14
+```
+
+Verify the resumed run through step 72. The cost rows describe the
+original machine. Exact file digests require the original run. For
+the published peak table use the original directory name.
+
+```sh
+set -eu
+record=docs/verification/z19-wide
+audit=$(mktemp -d)/history
+python3 -B scripts/cloud_prefix.py "$RUN" 72 "$audit" --extend
+cat "$record/first/prefix.sha256" "$record/crossing/prefix.sha256" | cmp - "$audit/prefix.sha256"
+python3 -B scripts/red_reversal.py "$RUN" 72 --core --z19 > "$audit/core.csv"
+python3 -B scripts/cloud_line_budget.py "$audit" > "$audit/lines.csv"
+for file in solver diagnostics conservation radiation_budget h2_stages lines core
+do
+  awk -F, 'NR==1 || $1+0>=24' "$audit/$file.csv" | cmp - "$record/crossing/$file.csv"
+done
+python3 -B scripts/cloud_cost.py "$audit" 0 23 24 72 > "$audit/cost.csv"
+python3 -B scripts/cloud_acoustics.py "$RUN" 24 72 > "$audit/acoustics.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 24 72 > "$audit/central.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 24 72 --zone integrated > "$audit/integrated.csv"
+python3 -B scripts/cloud_resolution.py "$RUN" 35 36 68 69 72 > "$audit/resolved.csv"
+python3 -B scripts/cloud_density.py "$RUN" --shell 77 --density 1.8516069328435103e-18 > "$audit/peak.csv"
+python3 -B scripts/abn02_compare.py "$RUN" 69 red --summary > "$audit/abn.csv"
+for file in cost acoustics central integrated resolved peak abn
+do
+  cmp "$audit/$file.csv" "$record/crossing/$file.csv"
+done
 ```
