@@ -200,6 +200,8 @@ def launch(a):
         raise ValueError("Run bin/titan setup first")
     if a.alpha_t is not None and not 0 <= a.alpha_t < math.inf:
         raise ValueError("--alpha-t must be finite and nonnegative")
+    if a.no_convection and (source != "z19" or a.alpha_t is not None):
+        raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
     if a.h2_tol is not None and (not a.h2_tables or not 0 < a.h2_tol < 1):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
@@ -282,6 +284,7 @@ def launch(a):
                 a.alpha_t if a.alpha_t is not None else "",
                 a.core_cells,
                 a.spacing,
+                str(a.no_convection).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -346,7 +349,7 @@ def main():
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None)
-        cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False)
+        cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False, no_convection=False)
         if name != "replay":
             cmd.add_argument("--h2-tables", type=Path, help="Verified v1 data for experimental coupled H₂ transfer")
         if name == "replay":
@@ -355,6 +358,8 @@ def main():
             cmd.add_argument("problem", choices=PROBLEMS)
             cmd.add_argument("--nz", type=int)
             cmd.add_argument("--alpha-t", type=float, help="Turbulent energy diffusion coefficient in a fresh cloud")
+            cmd.add_argument("--no-convection", action="store_true",
+                             help="Diagnostic z19 control without stellar convection for the entire run")
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")

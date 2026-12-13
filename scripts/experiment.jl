@@ -230,6 +230,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     end
     rec = recorder_open(joinpath(dir,"export");restart_step=st.step)
     status = Dict{String,Any}("pid"=>getpid(), "nz"=>st.nz,
+        "convection_enabled"=>cfg.convection.enabled,
         "h2_cooling"=>(lines !== nothing ? "coupled" : cfg.microphysics.kinetics == :primordial_coupled ? "analytic" : "off"),
         "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>(lines !== nothing))
     function report(reason)
@@ -340,11 +341,16 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    length(args) in (12,15,16,17,18) || error("Unexpected experiment inputs")
+    length(args) in (12,15,16,17,18,19) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
     spacing = length(args) >= 18 ? Symbol(args[18]) : :log
+    no_convection = length(args) >= 19 && parse(Bool,args[19])
+    if no_convection
+        action == "run" && source == "z19" && isempty(diffusion) ||
+            error("Only a fresh z19 control without turbulent diffusion options can omit convection")
+    end
     action == "run" || (core_cells == 1 && spacing === :log) || error("Spacing changes require a fresh grid")
     tables = isempty(path) ? nothing : H2Inputs.load(path)
     tol = parse(Float64,rtol)
@@ -355,7 +361,8 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,h2_tables=tables,rtol=tol>0 ? tol : nothing,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,include_convection=!no_convection,
+            h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)

@@ -129,6 +129,22 @@ include("test_radiation_work.jl")
 
     @testset "ABN02 first epoch" begin
         st,cfg,bc = Titan.ABN02.production(:z19;nz=100)
+        @testset "Cloud convection control" begin
+            p = Titan.ABN02.production(:z19;nz=100,include_convection=false)
+            @test isequal(st,p.st)
+            @test Experiment.boundary_dict(bc) == Experiment.boundary_dict(p.bc)
+            @test cfg.convection.enabled && !p.cfg.convection.enabled
+            d = Titan.Config.config_to_dict(cfg)
+            d["convection"]["enabled"] = false
+            @test Titan.Config.config_to_dict(p.cfg) == d
+            @test Experiment.check_layout(p.st,p.cfg).iw == 0
+            @test all(iszero,p.st.w)
+            for action in ("branch","resume","replay")
+                args = [action,"unused","z19","12","-1","default","0.03","0","60","1","1","1e15",
+                        "","","false","","1","log","true"]
+                @test_throws ErrorException Experiment.main(args)
+            end
+        end
         @testset "Resolve the central sphere at fixed outer faces" begin
             for n in (2,4,8)
                 fine = Titan.ABN02.production(:z19;nz=99+n,core_cells=n)

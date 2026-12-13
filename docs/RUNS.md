@@ -49,6 +49,17 @@ a coupled run. Historical zero-level checkpoints retain their original
 flag and equations with a warning. Check `h2_ali_requested`,
 `h2_ali_coupled` and `h2_cooling` in status.toml.
 
+For a diagnostic of the diffuse cloud, `run z19 --no-convection`
+omits the stellar convection model for the entire calculation. Compare
+with a fresh run at the same physical times using identical inputs
+except for this flag. The initial gas, radiation, chemistry, velocity
+and mesh are unchanged. This removes the turbulent velocity equation
+and associated heat, pressure, energy exchange and species transport.
+It leaves hydrodynamic advection and radiative transport active.
+Check `convection_enabled` in status.toml and `[convection]` in config.toml.
+Continuation inherits the saved choice. This experiment cannot establish
+when to activate stellar convection or serve as a stellar evolution run.
+
 ```sh
 bin/titan run eulerian --h2-tables ../popiii_lit --compatible-gravity-work --nz 12 --every 1 --snap 1 --steps 2 --out runs/line-test
 bin/titan resume runs/line-test --h2-tables ../popiii_lit --every 1 --snap 1 --steps 2

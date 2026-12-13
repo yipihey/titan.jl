@@ -29,6 +29,13 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_no_convection_is_an_explicit_cloud_control(self):
+        for problem,extra in (("eulerian",[]),("abn02",[]),("z19",["--alpha-t","0"])):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--no-convection",*extra]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"no-convection"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_invalid_diffusion_rejected_before_launch(self):
         for value in ["-0.01", "inf", "nan"]:
             argv = ["titan","run","z19","--out",str(self.root/"unused"),"--alpha-t",value]
