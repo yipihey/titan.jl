@@ -107,3 +107,54 @@ for k in (282,283,281)
 end' "$TABLES" "$TRIAL" "$OUT"
 python3 -B test/check_cloud_momentum.py "$TRIAL" "$OUT/281" "$OUT/282" "$OUT/283" > "$OUT/balance.csv"
 ```
+
+## What happens at steps 281–283
+
+The [three local replays](momentum/resolution.csv) reproduced all
+three checkpoints exactly, including the retries at 281. The
+[stage records](momentum/momentum.csv) expose two separate effects.
+The force reverses within the step at 281 and 282. The first stage
+also leaves a significant residual at 281.
+
+| Step | First stage | End | Mean force | Momentum change | Force minus change |
+|---:|---:|---:|---:|---:|---:|
+| 281 | +4.64236e−7 | −3.49714e−7 | +2.26542e−7 | +2.23736e−7 | +2.80592e−9 |
+| 282 | +4.91979e−7 | −3.92268e−9 | +3.47653e−7 | +3.47653e−7 | −4.30441e−15 |
+| 283 | +6.33845e−7 | +3.49335e−7 | +5.52437e−7 | +5.52437e−7 | +2.07271e−14 |
+
+All values are in cm s⁻². Each stage uses its own evaluation mass.
+The [integrated quantities](momentum/balance.csv) use the final
+dual mass. The excess at 281 is 1.254% of the measured change.
+Its first-stage residual is +3.960e−9 cm s⁻² and its endpoint residual
+is −4.446e−14 cm s⁻². The weighted sum explains the discrepancy to
+1.1e−22 cm s⁻² or better in all three rows. This tests the arithmetic
+independently of whether the nonlinear error is acceptable.
+
+Over step 281 the discrepancy corresponds to 0.00467 cm/s. This
+is only 7.58e−9 of the [central sound speed](acoustics.csv), while
+the actual change of momentum per final mass is 0.373 cm/s. The
+Newton velocity scale uses at least the face sound speed. The
+momentum residual is normalized by a row maximum of the scaled
+Jacobian. Neither scale directly tests error relative to the small
+net momentum change. The stage data alone do not identify the
+active convergence test. No tolerance was adjusted.
+
+The [H₂ budget](momentum/transport.csv) also shows a larger
+abundance closure error at 281, 6.29e−11 versus less than 4e−19
+at 282 and 283. Each step used one interval. The [solver
+records](momentum/substeps.csv) include compilation and pauses for
+other tests. Use the original history for performance.
+
+To rebuild the combined records after the commands above, run
+
+```sh
+for k in 281 282 283
+do
+  python3 -B test/check_cloud_convection.py "$OUT/$k" --run "$TRIAL" > "$OUT/$k/transport.csv"
+done
+for name in momentum substeps resolution convection transport
+do
+  awk 'FNR>1 || NR==1' "$OUT/281/$name.csv" "$OUT/282/$name.csv" "$OUT/283/$name.csv" > "$OUT/$name.csv"
+done
+(cd "$OUT" && shasum -a 256 281/bins-1.h5 282/bins-1.h5 283/bins-1.h5) > "$OUT/bins.sha256"
+```

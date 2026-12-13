@@ -25,7 +25,7 @@ different denominators. The explorer uses x at the start of the step
 for fractional change and x at its end for chemical time.
 
 The [integrated step-261 budget](refine/README.md) independently
-reproduces the loss from both solver stages and compares a halved step.
+reproduces the loss from both solver stages and compares one, two, four and eight output intervals.
 
 Flow at the first interior face reverses between steps 270 and 271.
 An outflow takes the central abundance with it, so the advective

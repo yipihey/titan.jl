@@ -66,8 +66,8 @@ The last column divides the change of dual mass times velocity by
 the timestep and final dual mass. At 281 and 282 even the sign
 differs from the instantaneous net force per gram. An endpoint
 cannot establish closure of an implicit two-stage momentum update.
-This feature requires [stage measurements](momentum.md) before interpreting it
-as a force imbalance.
+The [two-stage replays](momentum.md) explain the sign reversal at
+both steps and reveal a 1.25% residual at 281.
 
 ## Reproduce
 
@@ -207,5 +207,5 @@ PY
 
 The [central infrared energy audit](radiation/README.md) isolates a
 loss through the first face during the repeated retries. It compares
-the pressure work on 57 identical states and includes a transparent
+the pressure work on 84 identical states and includes a transparent
 sphere test of the spatial discretization.
