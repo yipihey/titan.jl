@@ -524,3 +524,28 @@ cmp "$BASE/adiabat.csv" "$HERE/adiabat.csv"
 cmp "$TRIAL/adiabat.csv" "$HERE/adiabat_trial.csv"
 python3 -B test/check_cloud_adiabat.py "$BASE/adiabat.csv" "$TRIAL/adiabat.csv"
 ```
+
+### Coupled test of the first-law correction
+
+Use a fresh TRIAL directory on solver 44aef84 after validating the
+solver, with the pilot tables, manifest, Julia 1.12.6, existing
+compiled modules, -O2 and one thread including BLAS. Keep the
+original eddy opacity and diffusion settings. The only change in
+the solver relative to 771ce5c is the parcel derivative calculation.
+Relative to the pilot, 771ce5c also factors out the shared turbulent
+diffusivity and parameter construction. The tests in
+test/test_tdc_mixing.jl compare the coupled value and its tangent
+with the previous expressions.
+
+```sh
+bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 136853835481474.06 --wall 14400 --out "$TRIAL"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
+  scripts/compare_clouds.jl --reference-step=330 "$REPORT" "$RUN" "$TRIAL"
+```
+
+Use the pilot RUN and a fresh REPORT. The comparison requires equal
+elapsed times and identical initial fields and controls. Preserve
+a failure if either requirement is unmet. A successful comparison
+at step 330 would still precede the pilot failure at step 377.
