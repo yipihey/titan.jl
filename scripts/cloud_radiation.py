@@ -1,15 +1,16 @@
 """Validate and integrate raw central radiation residuals from accepted stages.
 
-python3 -B test/check_cloud_radiation.py RUN radiation.csv > balance.csv
+python3 -B scripts/cloud_radiation.py RUN radiation.csv > balance.csv
 Storage, loss and residual are in erg cm^-2 s^-1. Positive loss drains the shell.
 """
 import csv
+import hashlib
 from itertools import groupby
 import math
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cloud_acoustics import fixed_steps
 from compare_cloud_states import shell_volume
 
@@ -49,7 +50,7 @@ def balance(tr, end, before, after, dt, area, volume):
                 residual_erg=residual*area*dt,accounting_error=gap)
 
 
-def check(root, path):
+def check(root, path, *, details=False):
     prior = 0
     with path.open() as file:
         for k,block in groupby(csv.DictReader(file),lambda r:int(r["step"])):
@@ -77,10 +78,44 @@ def check(root, path):
                     if (row["group"],row["time_s"],row["dt_s"],row["initial_E"]) != (g,time,dt,before):
                         raise ValueError("Different reference state")
                 result = balance(tr,end,before,after,dt,area,volume)
-                yield dict(step=step,group=g,dt_s=dt,initial_E=before,stage_E=tr["E"],
-                           final_E=after,last_mask=mask,**result)
+                summary = dict(step=step,group=g,dt_s=dt,initial_E=before,stage_E=tr["E"],
+                               final_E=after,last_mask=mask,**result)
+                if details:
+                    if tr["err_est"] != end["err_est"]:
+                        raise ValueError("Different error estimates in one step")
+                    total = math.fsum(b[f"E_{j}"][0] for j in range(1,ng+1))*volume
+                    summary.update(time_s=time,mid_residual=tr["residual"],end_residual=end["residual"],
+                                   final_total_erg=total,err_est=end["err_est"])
+                yield summary
     if not prior:
         raise ValueError("Empty radiation record")
+
+
+def replay(root, manifest, path):
+    """Read selected stage data once, checking against the pinned physical lineage."""
+    def digest(file):
+        with file.open("rb") as stream:
+            return hashlib.file_digest(stream,"sha256").hexdigest()
+
+    pinned = {}
+    for line in manifest.read_text().splitlines():
+        sha, name = line.split("  ",1)
+        if name in pinned:
+            raise ValueError("Duplicate pinned file")
+        pinned[name] = sha
+    # Only generated names can select local files. Never use a supplied path
+    # from the manifest or export unrecognized columns of the stage CSV.
+    source = digest(path)
+    rows = list(check(root,path,details=True))
+    if digest(path) != source:
+        raise ValueError("Replay changed during read")
+    steps = {k for r in rows for k in (r["step"]-1,r["step"])}
+    names = ["config.toml","boundary.toml","Manifest.toml","provenance.json"]
+    names.extend(f"ck/ck_{k:09d}.h5" for k in sorted(steps))
+    for name in names:
+        if (root/name).is_symlink() or digest(root/name) != pinned.get(name):
+            raise ValueError("Replay input differs from pinned "+name)
+    return dict(provenance=pinned["provenance.json"],sha256=source,rows=rows)
 
 
 if __name__ == "__main__":

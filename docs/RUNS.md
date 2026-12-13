@@ -288,6 +288,39 @@ use the current checkout. Keep them separate from the original run.
 The explicit `--legacy-abn02` option assumes the old graded-grid boundary
 for historical production directories lacking boundary metadata.
 
+### Central radiation balance from selected steps
+
+For a fully sampled, fixed spherical cloud with the coupled H₂ solver,
+replay both TR-BDF2 stages using the original solver project, runtime
+and tables. Choose accepted steps without a forced output cap. The
+example uses steps 357–359 and 367 of the
+[infrared failure case](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/README.md).
+Use a fresh directory for RECORD and another for REPLAY. Reuse the
+original verified prefix if available.
+
+```sh
+set -e
+python3 -B scripts/cloud_prefix.py "$RUN" 367 "$RECORD" --extend
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/replay_cloud_radiation.jl "$TABLES" "$RUN" "$RECORD/prefix.sha256" \
+  "$REPLAY" 357 358 359 367
+bin/titan explore "$RUN" --radiation-replay "$RUN" "$RECORD/prefix.sha256" "$REPLAY/radiation.csv"
+```
+
+Each replay must reproduce the full saved state exactly. The viewer
+requires Python 3.11+ and h5dump. At startup it checks both checkpoint
+hashes for each step, the original run inputs, geometry, stage history
+and integrated budget. It joins the results only to the named run,
+checking the step clocks and error estimates. Repeat the option for
+additional runs. Only the reduced measurements are served. Restart
+the viewer to attach a new set of replays.
+
+Choose a replayed step to move the profiles there. Changing the
+radiation group leaves the selected frame unchanged. Other steps
+have no inferred values. The CSV includes every checked group, the
+original run identity and the signed residual in erg. The stage file
+digest appears under **How to read the balance**.
+
 ### Phone access via Tailscale Funnel
 
 ```sh

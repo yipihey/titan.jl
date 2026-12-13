@@ -197,6 +197,23 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
+  <section id="radAudit" hidden>
+    <div class="bar">
+      <h2>Central radiation balance</h2>
+      <div class="ctl"><label for="radStep">Replayed step</label><select id="radStep"></select></div>
+      <div class="ctl"><label for="radGroup">Group</label><select id="radGroup"></select></div>
+      <button id="radCSV" type="button">All balances CSV</button>
+    </div>
+    <p class="specwarn" id="radWarning" hidden></p>
+    <p class="note" id="radCoverage"></p>
+    <div class="chips" id="radValues"></div>
+    <details class="hist"><summary>How to read the balance</summary>
+      <p>These checks replay selected TR-BDF2 steps in the original solver. Each replay reproduces the saved state. The measured loss comes from the change of radiation energy in zone 1. The equation loss integrates the two stages before Newton weighting. Both are positive for a loss. Fluxes use the area of the first interior face, in erg cm⁻² s⁻¹.</p>
+      <p>The residual equals equation loss minus measured loss. A positive residual means more radiation remained than the equation predicts. The percentage divides the integrated residual by the final radiation energy across all groups in zone 1. The mask reports whether the solver returned with this equation constrained. Earlier iterations can have different masks.</p>
+      <p>CSV energies E are densities in erg cm⁻³. Times are in seconds. The mid and end residuals use the same flux units. The accounting error measures roundoff in the reduction.</p>
+      <p id="radIdentity" style="overflow-wrap:anywhere"></p>
+    </details>
+  </section>
   <section id="probe" hidden>
     <div class="bar">
       <h2>Probe</h2>
@@ -562,6 +579,9 @@ async function loadRun(e) {
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
     const meta = await getJSON(key + "/frames.json", v);
+    const replay = e.radiation_replay_id ? meta.radiation_replay : null;
+    if (e.radiation_replay_id && (replay?.sha256 !== e.radiation_replay_id ||
+        replay.provenance !== e.provenance_id || !replay.rows?.length)) throw Error("Different radiation replay");
     let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
     if (!buf) {
       const rb = await fetch(url(key + "/frames.f32", v), { cache: "no-store" });
@@ -692,7 +712,7 @@ async function loadRun(e) {
       const p = meta.parcel_replay;
       source = {...e, commit:p.solver, source_id:p.source_id, provenance_id:p.original_sha256};
     }
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
+    RUNS[key] = { frames, buf, meta, replay, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -1572,8 +1592,50 @@ $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
 function seek(i) { ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
+function drawRadiationAudit() {
+  const R = RUNS[ST.run], audit = R?.replay;
+  $("radAudit").hidden = !audit;
+  if (!audit) return;
+  const steps = $("radStep"), groups = $("radGroup");
+  if (steps.dataset.id !== audit.sha256) {
+    const unique = key => Array.from(new Set(audit.rows.map(r=>r[key])));
+    steps.replaceChildren(new Option("Select step",""), ...unique("step").map(k=>new Option(k,k)));
+    groups.replaceChildren(...unique("group").map(g=>new Option(g,g)));
+    const masked = new Set(audit.rows.filter(r=>r.last_mask==="true").map(r=>r.step));
+    $("radWarning").hidden = !masked.size;
+    $("radWarning").textContent = "The solver returned with constrained radiation equations at steps " +
+      [...masked].join(", ") + ". Check the local residual before interpreting this trajectory.";
+    $("radIdentity").textContent = "Stage CSV SHA-256 " + audit.sha256;
+    steps.dataset.id = audit.sha256;
+  }
+  const k = R.frames[ST.i].s.step;
+  const row = audit.rows.find(r=>r.step===k && r.group===Number(groups.value));
+  steps.value = row ? String(k) : "";
+  $("radCoverage").textContent = row ? "Zone 1 · loss and residual fluxes in erg cm⁻² s⁻¹" :
+    "Step " + k + " has no replay. Choose a replayed step to move the profiles there.";
+  $("radValues").innerHTML = row ? costChips([
+    ["measured loss",fmt(row.measured)],["equation loss",fmt(row.loss)],
+    ["midpoint residual",fmt(row.mid_residual)],["endpoint residual",fmt(row.end_residual)],
+    ["residual (erg)",fmt(row.residual_erg)],
+    ["of zone radiation",row.final_total_erg>0 ? fmt(100*row.residual_erg/row.final_total_erg)+"%" : "–"],
+    ["mask at return",row.last_mask==="true" ? "on" : "off"]
+  ]) : "";
+}
+$("radGroup").addEventListener("change",drawRadiationAudit);
+$("radStep").addEventListener("change",()=>{
+  const k = $("radStep").value;
+  if (!k) return drawRadiationAudit();
+  if (ST.playing) $("play").click();
+  seek(RUNS[ST.run].frames.findIndex(f=>f.s.step===Number(k)));
+});
+$("radCSV").addEventListener("click",()=>{
+  const R = RUNS[ST.run], rows = R.replay.rows, fields = Object.keys(rows[0]);
+  downloadCSV(R,["run","source_sha256","provenance_sha256",...fields],
+    rows.map(r=>fields.map(key=>r[key])),"-central-radiation");
+});
 function drawAll() {
   const R = RUNS[ST.run];
+  safe(drawRadiationAudit);
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;
   if (!R?.frames.length && ST.playing) $("play").click();

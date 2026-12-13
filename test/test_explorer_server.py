@@ -57,6 +57,32 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_radiation_replay_binding(self):
+        run = viewer["Run"](self.run_dir, 1, info)
+        original = run.describe()
+        row = dict(step=2,time_s=1.,dt_s=0.5,err_est=0.25)
+        run.replay = dict(sha256="e"*64,provenance=original["provenance_id"],rows=[row])
+        current = run.describe()
+        self.assertEqual(current["radiation_replay_id"],"e"*64)
+        self.assertNotEqual(original["version"],current["version"])
+        self.assertEqual(original["binary_version"],current["binary_version"])
+        def join(step=2, time=1., dt=0.5, estimate=0.25, mode="trbdf2"):
+            meta = dict(scalars=["step","time_s","dt_s","error_estimate"],
+                        frames=[dict(s=[step,time,dt,estimate])])
+            run.join_replay(meta,{step:mode})
+            return meta["radiation_replay"]
+        self.assertEqual(join(),run.replay)
+        for change in (dict(step=3),dict(time=2),dict(dt=0.3),dict(estimate=0.1),dict(mode="be")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                join(**change)
+        run.replay["provenance"] = "a"*64
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            join()
+
+    def test_radiation_replay_requires_explicit_run(self):
+        with self.assertRaisesRegex(ValueError,"distinct selected"):
+            server([self.run_dir],0,info,replays=[(self.export,Path("bad"),Path("bad"))])
+
     def test_full_cloud_audit(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))
         root = self.run_dir

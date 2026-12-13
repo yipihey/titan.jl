@@ -218,7 +218,7 @@ python3 -B -m unittest test/test_cloud_radiation.py
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
   scripts/replay_cloud_radiation.jl "$TABLES" "$TRIAL" "$HERE/../../adiabat/prefix.sha256" \
   "$REPLAY" 357 358 359 367
-python3 -B test/check_cloud_radiation.py "$TRIAL" "$REPLAY/radiation.csv" > "$REPLAY/balance.csv"
+python3 -B scripts/cloud_radiation.py "$TRIAL" "$REPLAY/radiation.csv" > "$REPLAY/balance.csv"
 ```
 
 For each group, the storage term uses the signed extrapolated energy
@@ -230,3 +230,18 @@ means more energy remains than the recorded losses imply. The
 accounting error measures only consistency of this reduction. The
 last mask records a workspace bit on return, repeated on both rows.
 It does not trace the nonlinear iterations.
+
+## Explorer verification
+
+The [viewer instructions](../../../../../../../../../../../../RUNS.md#central-radiation-balance-from-selected-steps)
+describe attaching the stage file. With this run as run30 and the pilot
+as run25, the following browser test checks all 24 reductions and 48
+stage residuals, missing-step handling, navigation, refresh and switching
+to a run without a replay. The desktop and 375-pixel phone layouts passed
+on both the local server and the public route. The profile audit also
+checked 368 frames and 18,252,800 bytes against the source.
+
+```sh
+python3 -B scripts/explorer/verify.py "$URL" run30 "$TRIAL"
+node test/explorer_radiation.cjs "${URL}?run=run30" "$HERE/balance.csv" "$HERE/radiation.csv"
+```
