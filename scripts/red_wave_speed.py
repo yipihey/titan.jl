@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 import sys
 from compare_cloud_forces import snapshot
+from cloud_acoustics import sound_speed
 
 
 def crest(snap):
@@ -26,10 +27,10 @@ def crest(snap):
     # face speeds in the numerator, in cm/s.
     def acoustic(k):
         v = 0.5*(u[k]+u[k+1])
-        mach = snap.frame["cv_mach"][k]
-        if not 0<mach<math.inf or v==0:
+        cs = sound_speed(snap.frame,snap.state,k)
+        if cs is None:
             raise ValueError("Cannot infer local sound speed")
-        return v-abs(v)/mach
+        return v-cs
     return dict(face=j,r_cm=r[j],inner_cm=0.5*(r[j-1]+r[j]),outer_cm=0.5*(r[j]+r[j+1]),
                 peak_cm_s=u[j],inward_cm_s=0.5*(acoustic(j-1)+acoustic(j)))
 

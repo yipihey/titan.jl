@@ -21,8 +21,10 @@ def rows(name):
 
 class RedInitial(unittest.TestCase):
     def test_inward_pattern(self):
-        snap = SimpleNamespace(state={"r":[0.,1.,2.,3.],"u":[0.,2.,1.,-1.]},
-                               frame={"cv_mach":[.25,.375,0.]})
+        snap = SimpleNamespace(state={"r":[0.,1.,2.,3.],"u":[0.,2.,1.,-1.],
+                                      "rho":[1.]*3,"T":[1.]*3},
+                               frame={"cv_mach":[.25,.375,0.],"u":[1e-5,1.5e-5,0.],
+                                      "logT":[0.]*3,"logrho":[0.]*3})
         start = dict(step=1,time_s=0.,time_lo_s=0.,**crest(snap))
         self.assertEqual(start["inward_cm_s"],-2.75)
         end = dict(start,step=2,time_s=2.,r_cm=.5,inner_cm=.25,outer_cm=.75,inward_cm_s=-2.)
