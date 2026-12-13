@@ -35,6 +35,9 @@ class IRHistory(unittest.TestCase):
                 self.assertEqual(x["dt"],float(row["dt_s"]))
                 self.assertEqual(x["excess2"]/x["bath"],float(row["excess_over_bath"]))
                 self.assertEqual(x["evolved2"]/(x["bath"]+x["excess2"]),float(row["evolved_over_replay"]))
+                excess = x["evolved2"]-x["bath"]
+                self.assertEqual(excess/x["bath"],float(row["solver_excess"]))
+                self.assertEqual((excess-x["excess2"])/x["bath"],float(row["excess_gap"]))
                 self.assertGreater(x["min_ratio"],0)
                 self.assertLess(x["scatter_depth"],1)
                 # Rounded up to the next decade above the observed maxima.

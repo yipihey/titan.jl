@@ -280,16 +280,25 @@ IR_FIELDS = ("evolved_over_replay","excess_over_bath","hd_over_bath",
              "both_delta","fixed_delta")
 
 
+IR_SIGNED = ("solver_excess","excess_gap")
+
+
 def ir_history(root,manifest,path):
     from cloud_prefix import pinned_provenance
     pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
     raw = path.read_bytes()
     rows = []
-    for step,row in enumerate(csv.DictReader(io.StringIO(raw.decode())),1):
+    reader = csv.DictReader(io.StringIO(raw.decode()))
+    fields = IR_FIELDS
+    if set(IR_SIGNED).intersection(reader.fieldnames or ()):
+        if not set(IR_SIGNED).issubset(reader.fieldnames):
+            raise ValueError("Incomplete signed IR comparison")
+        fields += IR_SIGNED
+    for step,row in enumerate(reader,1):
         if int(row["step"])!=step or row["prefix_sha256"]!=pin:
             raise ValueError("Different IR prefix or step sequence")
-        values = [finite(row[name]) for name in IR_FIELDS]
-        if None in values or values[0]<=0 or values[1]<=-1:
+        values = [finite(row[name]) for name in fields]
+        if None in values or values[0]<=0 or values[1]<=-1 or (fields!=IR_FIELDS and values[-2]<-1):
             raise ValueError("Invalid IR comparison")
         clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
         if not all(map(math.isfinite,clock)) or clock[2]<=0:
@@ -298,16 +307,17 @@ def ir_history(root,manifest,path):
     if not rows:
         raise ValueError("Empty IR replay")
     provenance = pinned_provenance(root,manifest,range(len(rows)+1))
-    return dict(rows=rows,provenance=provenance,sha256=hashlib.sha256(raw).hexdigest())
+    return dict(rows=rows,fields=fields,provenance=provenance,sha256=hashlib.sha256(raw).hexdigest())
 
 
 def join_ir(meta,replay):
-    frames = extend_frames(meta,["ir_replay_"+key for key in IR_FIELDS])
+    fields = replay["fields"]
+    frames = extend_frames(meta,["ir_replay_"+key for key in fields])
     indices = [meta["scalars"].index(k) for k in ("time_s","time_lo_s","dt_s")]
     for step,clock,values in replay["rows"]:
         if step not in frames or tuple(frames[step]["s"][k] for k in indices)!=clock:
             raise ValueError("IR replay and frame clocks differ")
-        frames[step]["s"][-len(IR_FIELDS):] = values
+        frames[step]["s"][-len(fields):] = values
     meta["ir_replay_id"] = replay["sha256"]
 
 

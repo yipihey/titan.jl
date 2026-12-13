@@ -283,6 +283,11 @@ bin/titan explore "$FIT" "$CLOUD" \
 
 Use **Compare shell 2 IR** or append `?run=run1&view=ir-replay` to the
 base URL for this two-run example. The history selector also gives
-the excess, HD component and sensitivity to refinement and frozen line
-rates. With Playwright and Chrome, check both runs at phone width with
+the solver and replay excesses, their signed gap, the HD contribution
+and sensitivity to refinement and frozen line rates. Each signed curve
+uses the incident bath as its denominator. Subtract the bath from the
+solver energy before dividing to preserve small excesses. A negative
+gap means the solver holds less radiation than the replay. The older
+audit files without the two additional columns still work. They omit
+these tracks. With Playwright and Chrome, check both runs at phone width with
 `node test/explorer_ir.cjs "$BASE_URL" run1 run2`.

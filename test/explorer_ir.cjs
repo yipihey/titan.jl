@@ -27,6 +27,11 @@ const track = "ir_replay_evolved_over_replay";
         assert.match(await page.textContent("#runReview"),/148% denser/);
       }
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      const signed = "ir_replay_excess_gap";
+      await page.selectOption("#ty",signed);
+      assert.equal(await page.inputValue("#ty"),signed);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.selectOption("#ty","ir_replay_solver_excess");
       await page.selectOption("#ty","ir_replay_hd_over_bath");
       await page.tap("#irCompare");
       assert.equal(await page.inputValue("#ty"),track);
@@ -37,6 +42,10 @@ const track = "ir_replay_evolved_over_replay";
       const i = header.indexOf(track), j = header.indexOf("ir_replay_id");
       assert(i>0 && j>0);
       assert.equal(Number(lines[end].split(",")[i]),ratio);
+      const gap = header.indexOf(signed);
+      assert(gap>0);
+      assert.equal(lines[0].split(",")[gap],"");
+      assert.equal(Number(lines[end].split(",")[gap]),run===red ? 51.77445385276517 : 61.78834805599603);
       const digest = await page.evaluate(()=>window.__ex.RUNS[window.__ex.ST.run].source.ir_replay_id);
       assert.match(digest,/^[a-f0-9]{64}$/);
       for (const [k,line] of lines.entries()) {

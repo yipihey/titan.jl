@@ -67,6 +67,11 @@ def audit(root,prefix,red):
                           spatial_delta=delta(space),temporal_delta=delta(time),
                           both_delta=delta(both),fixed_delta=delta(fixed),
                           hd_over_bath=hd["excess2"]/a["bath"])
+            # Subtract the bath before normalization. Recovering an excess
+            # from the rounded total ratio loses the smallest signals.
+            excess = a["evolved2"]-a["bath"]
+            result["solver_excess"] = excess/a["bath"]
+            result["excess_gap"] = (excess-a["excess2"])/a["bath"]
             if red:
                 result.update(dict.fromkeys(("original_drive","trial_drive","original_jump","trial_jump")))
                 if step<=len(faces):

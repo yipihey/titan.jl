@@ -700,6 +700,8 @@ const irTrack = "ir_replay_evolved_over_replay";
 const irNote = "Shell 2, group 1. Offline time-dependent rays through saved gas states, including the response of HD cooling. The gas does not respond to the replay. The angular calculation neglects motion and holds other rates fixed at each endpoint. Gaps mark unavailable steps.";
 for (const [name,title,log,detail] of [
   ["evolved_over_replay","Solver / replay",true,"Ratio of infrared energy densities. One indicates agreement."],
+  ["solver_excess","Solver excess / background",false,"Solver minus the incident bath, divided by the bath energy density. Negative values indicate a deficit."],
+  ["excess_gap","(Solver − replay) / background",false,"Signed difference in energy density relative to the incident bath. Positive means the solver retains more radiation than the replay. Compare with the refinement curve."],
   ["excess_over_bath","Replay excess / background",false,"Replay minus the incident bath, divided by the bath energy density."],
   ["hd_over_bath","HD contribution / background",false,"Contribution to the replay excess from HD with the same total extinction."],
   ["both_delta","Refinement ΔE / background",false,"Two substeps and two subdivisions per shell minus the base replay, divided by the bath."],

@@ -131,6 +131,16 @@ class Explorer(unittest.TestCase):
         for bad in ("",row+row,row.replace(digest,"x"),row.replace(",2,",",nan,")):
             with self.assertRaises(ValueError):
                 load(bad)
+        legacy_header = header
+        header = header.rstrip()+",solver_excess\n"
+        with self.assertRaisesRegex(ValueError,"Incomplete signed"):
+            load(row.rstrip()+",1\n")
+        header = header.rstrip()+",excess_gap\n"
+        replay = load(row.rstrip()+",1,1\n")
+        self.assertEqual(joined(-1e-19)["frames"][1]["s"][-2:],[1.,1.])
+        with self.assertRaises(ValueError):
+            load(row.rstrip()+",1,nan\n")
+        header = legacy_header
         (root/names[-1]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"pinned"):
             load(row)
