@@ -114,3 +114,93 @@ The test allows half a Float32 spacing in that log, half a relative
 spacing in velocity and 16 Float64 epsilons for the remaining arithmetic
 and function evaluations. It checks for gaps on absent data, zero
 speed, skipped steps, inconsistent clocks and changed radius.
+
+## The timestep falls below a sound crossing
+
+The [next twenty steps](transition-acoustics.csv) reach this point at
+302. The comparison uses the first step shorter than a crossing in
+each late heating window. These are different physical times, with
+different overshoots. They do not rank the accuracy of the models.
+
+| Quantity | [Pilot](../../../acoustics.csv) | [Face opacity](../../opacity/fast/cloud_acoustics.csv) | First law |
+|---|---:|---:|---:|
+| Step | 338 | 309 | 302 |
+| Central T (K) | 4,649 | 4,715 | 4,367 |
+| Central density (10⁻¹⁵ g cm⁻³) | 1.366 | 1.368 | 2.051 |
+| Step / acoustic time | 0.521 | 0.674 | 0.881 |
+| Δln T per acoustic time | 0.0372 | 0.0273 | 0.0108 |
+| Outward first-face velocity (cm/s) | 8,271 | 6,514 | 2,670 |
+| Outward convective flux (erg cm⁻² s⁻¹) | −10.51 | −8.00 | −4.12 |
+| F/w divided by mean ρ k T / m_H | −968 | −690 | −362 |
+
+All three runs show inward energy transport during central expansion.
+The last two rows use the [pilot](transition-pilot.csv),
+[opacity](../../opacity/fast/enthalpy.csv) and [trial](transition-enthalpy.csv)
+face reconstructions. The scale ρ k T / m_H is a dimensional comparison.
+Its mean over the two shells is nearly unchanged between trial steps
+284 and 302. Over the same interval, the magnitude of F/w grows from
+0.955 to 362 times this scale. Here w is turbulent speed, distinct
+from the bulk velocity. At step 302 the equilibrium radiation density
+at the gas temperatures averages 1.57 erg cm⁻³. The evolved groups
+sum to only 3.13e−6 erg cm⁻³ on average. This disparity calls into
+question the equilibrium parcel response in this region.
+
+The central convective gain is 2.89e6 erg g⁻¹ s⁻¹ at 302. H₂ lines
+remove 0.0154 erg g⁻¹ s⁻¹. Mixing supplies only 74.3% of the
+[instantaneous molecular destruction](transition-rates.csv). At the
+first face, pressure contributes +0.2297 cm s⁻², gravity −1.20e−12,
+viscosity −0.00587 and advection −0.00954. Eight contiguous faces
+move outwards. These are signs of the same central heating problem
+as in the earlier calculations. Neither a protostar nor physical
+convergence has been established.
+
+### Repeated error retries
+
+For each of 12 consecutive advances, 292–303, the saved proposal
+is 1.2 times the preceding accepted duration. All 12 proposals fail
+the error test once and pass after reduction. There are no Newton
+rejections. The [last two steps](transition-work.csv) use 14 H₂
+transfers and 83 GMRES iterations for 4,675 s of physical evolution
+in 39.91 solver seconds.
+
+The grid is Eulerian and the target and absolute bounds are inactive.
+The [logged durations](../adiabat/solver.csv) divided by their
+proposals range from 0.574 to 0.647, strictly inside the controller's
+retry bounds of 0.2 and 0.7. Thus its formula allows an estimate of
+the rejected indicator, (0.8 × proposal / accepted duration)².
+The inferred range is 1.53–1.94, above the acceptance limit of 1.2.
+Only accepted indicators are logged directly. The subsequent growth
+proposal uses the reduced step's indicator and discards the earlier
+error trend. A useful controller experiment would compare progress
+to the same endpoint while retaining information about that trend.
+These records alone cannot predict the result of changing the controller.
+
+### Reproduce the transition
+
+Use the same working directory, the pilot RUN and face-opacity
+FACE_RUN as in the [density comparison](../density/README.md).
+Check their prefixes as described there. Use a fresh OUT.
+
+```sh
+set -e
+mkdir "$OUT"
+python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 303 "$HERE/../adiabat"
+python3 -B scripts/cloud_acoustics.py "$TRIAL" 284 303 > "$OUT/acoustics.csv"
+python3 -B scripts/cloud_central_h2.py "$TRIAL" --profiles 284 303 > "$OUT/rates.csv"
+python3 -B scripts/cloud_enthalpy.py "$TRIAL" 284 303 1 > "$OUT/enthalpy.csv"
+python3 -B scripts/cloud_enthalpy.py "$RUN" 337 338 1 > "$OUT/pilot.csv"
+python3 -B scripts/cloud_cost.py "$HERE/../adiabat" 283 292 301 303 > "$OUT/work.csv"
+for f in acoustics rates enthalpy pilot work
+do
+  cmp "$OUT/$f.csv" "$HERE/transition-$f.csv"
+done
+PYTHONPATH=scripts python3 -B - "$TRIAL" <<'PY'
+from cloud_prefix import attributes
+from pathlib import Path
+import sys
+for step in range(291,304):
+    path = Path(sys.argv[1]) / "ck" / f"ck_{step:09d}.h5"
+    dt, proposal = map(float, attributes(path, "/meta/dt", "/meta/dt_next"))
+    print(step, dt, proposal, proposal/dt)
+PY
+```
