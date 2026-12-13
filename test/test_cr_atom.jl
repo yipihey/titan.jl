@@ -733,7 +733,7 @@ end
             end
         end
     end
-    # internal overflow at a (T > 0) trial state far below the model range: no exception for any T
+    # Cold positive trial temperatures remain distinct from invalid inputs.
     for dual in (false, true), T in (0.24, 1.0, 2.0)
         r = try
             call(merge(base, (T = T,)), 6, dual)
@@ -742,7 +742,9 @@ end
         end
         @test !(r isa Exception)
     end
-    # the exact H I trial state of the failing 4-zone ABN02 step (T = 0.24 K, Lyman column 2.6e20): was ArgumentError, now NaN
+    # Exact H I trial of the failing 4-zone ABN02 step. The old tail
+    # inverse overflowed before multiplication by the top Boltzmann
+    # factor. This tests arithmetic only, outside the reference fit.
     crH = get_cr_atoms(6, edges)[1]
     Eg = [6.674847191350255e-8, 5.784023843281894e-20, 3.049828018419035e-25, 8.997183153732468e-24, 3.0218832041144237e-30, 1.8814913072678833e-32]
     rg = [2.6059224879340496e9, 3.058788640526139e-16, 4.94296499736611e-25, 8.162459817981248e-24, 4.62922210547379e-31, 2.6585711477062597e-34]
@@ -754,7 +756,13 @@ end
         e
     end
     @test !(rtrial isa Exception)
-    rtrial isa Exception || @test isnan(rtrial.net_ion)
+    if !(rtrial isa Exception)
+        @test all(k -> all(isfinite, getfield(rtrial,k)), fieldnames(typeof(rtrial)))
+        @test all(>=(0),rtrial.n_lev) && rtrial.n_tail >= 0
+        # One rounding allowance per term in the population sum.
+        @test isapprox(sum(rtrial.n_lev)+rtrial.n_tail,3.958551565681229;
+                       rtol=(crH.N+1)*eps())
+    end
     # a valid state is untouched (finite)
     r = call(base, 6, true)
     @test isfinite(ForwardDiff.value(r.H.net_ion)) && all(isfinite, ForwardDiff.partials(r.H.net_ion).values)
