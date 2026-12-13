@@ -10,6 +10,8 @@ inward heat transport. The second mesh alone cannot establish a
 convergence order.
 
 The launch record matched all 86 source hashes in the clean checkout.
+The [radial grid audit](grid/) checks the origin and independently
+integrates shell densities through the end of both runs.
 Both runs use the same configuration, boundary data and Julia manifest.
 All 100 positive face radii and the [outer gas, radiation and
 composition fields](initial.csv) match at initialization. Recomputing

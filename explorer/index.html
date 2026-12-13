@@ -398,6 +398,8 @@ const PANELS = [
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
+  { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
+  { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
   { s: "struct", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
     log: true, fix: [-12, 0.3], leg: true },
@@ -550,17 +552,21 @@ function gasSoundSpeed(f,i) {
   const u = Math.abs(f.u[i])*1e5, mach = f.cv_mach[i];
   return positiveRatio(u,mach);
 }
-function jeansProfile(f) {
+const widthNote = "Radial shell width in cm from adjacent outer radii. Assumes the first shell begins at zero. Saved log radii have Float32 precision. Unresolved widths are blank.";
+function shellWidths(logRadius) {
+  return Float64Array.from(logRadius,(r,i)=>{
+    const outer = 10 ** r, inner = i ? 10 ** logRadius[i-1] : 0;
+    const width = R_SUN_CM*(outer-inner);
+    return finite(width) && width>0 && (!i || inner>0) ? width : NaN;
+  });
+}
+function jeansProfile(f,widths=shellWidths(f.logr_o)) {
   const length = Float64Array.from(f.logrho,(logrho,i)=>{
     const rho = 10 ** logrho;
     const value = gasSoundSpeed(f,i) * Math.sqrt(Math.PI/(G_CGS*rho));
     return finite(value) && value>0 ? value : NaN;
   });
-  const resolution = Float64Array.from(length,(value,i)=>{
-    const outer = 10 ** f.logr_o[i], inner = i ? 10 ** f.logr_o[i-1] : 0;
-    if (i && !(inner>0)) return NaN;
-    return positiveRatio(value,R_SUN_CM*(outer-inner));
-  });
+  const resolution = Float64Array.from(length,(value,i)=>positiveRatio(value,widths[i]));
   return {jeans_cm:length,jeans_over_dr:resolution};
 }
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
@@ -784,6 +790,9 @@ async function loadRun(e, retry=true) {
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT")) &&
       (k !== "peak_dt_over_t_ff" || meta.scalars.includes("dt_s"))) : [];
+    const deriveWidths = desc.logr_o?.includes("[R_sun]") && !("dr_cm" in desc || "width_ratio" in desc);
+    if (deriveWidths) Object.assign(desc,{dr_cm:widthNote,
+      width_ratio:"Width divided by that of the next shell inward. The first has no predecessor. " + widthNote});
     const hasSound = desc.cv_mach?.startsWith("|u|/c_s of the zone") &&
       desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]");
     const deriveJeans = hasSound && desc.logrho?.includes("[g cm^-3]") &&
@@ -833,7 +842,11 @@ async function loadRun(e, retry=true) {
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
-      if (deriveJeans) Object.assign(f,jeansProfile(f));
+      if (deriveWidths) {
+        f.dr_cm = shellWidths(f.logr_o);
+        f.width_ratio = Float64Array.from(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
+      }
+      if (deriveJeans) Object.assign(f,jeansProfile(f,deriveWidths ? f.dr_cm : undefined));
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
