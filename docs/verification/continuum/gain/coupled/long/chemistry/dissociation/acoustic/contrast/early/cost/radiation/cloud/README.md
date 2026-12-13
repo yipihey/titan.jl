@@ -1,5 +1,8 @@
 # Continuous tests of radiation pressure work
 
+The [evolved buoyancy trial](buoyancy/) traces a separate runaway
+to convective heat crossing the interface of shells 83 and 84.
+
 Two independent z = 19 clouds change how pressure work is evaluated
 in optically thin radiation groups. Neither trial uses the later
 [angular interpolation](../spatial/streaming/). Both retain the

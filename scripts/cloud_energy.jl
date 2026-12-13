@@ -68,8 +68,9 @@ function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
     end
 end
 
-function energy_history(root,out,first,last,nshells; observe=nothing)
+function energy_history(root,out,first,last,nshells; observe=nothing,first_shell=1)
     latest,cfg,bc = Experiment.restore(root)
+    1 <= first_shell <= nshells < latest.nz || error("Expected an interior shell range")
     1<=first<=last<=latest.step || error("Unpublished step interval")
     dir = joinpath(root,"export")
     names,_,scalars,frames = Titan.ExplorerFrame._read_index(joinpath(dir,"frames.json"))
@@ -90,6 +91,7 @@ function energy_history(root,out,first,last,nshells; observe=nothing)
                 frame[key] = read!(io,Vector{Float32}(undef,f.n))
             end
             for row in gas_rates(st,cfg,bc,frame,nshells; observe)
+                row.zone < first_shell && continue
                 Experiment.append_row(joinpath(out,"energy.csv"),row)
             end
         end

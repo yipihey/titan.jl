@@ -443,6 +443,10 @@ const PANELS = [
     c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
+  { s: "h2", t: "Net H₂ gas loss per shell (erg s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_shell_power", "cooling positive"]] },
+  { s: "h2", t: "Fraction of H₂ cooling by shell", cur: true,
+    c: [["h2_cooling_share", "positive losses only"]] },
   { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
   { s: "struct", t: "H₂ formation and destruction (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
     c: [["h2_rate_net", "total", false, false, "--run-a"], ["h2_rate_neutral", "3-body", false, false, "--run-b"],
@@ -560,6 +564,25 @@ function shellWidths(logRadius) {
     return finite(width) && width>0 && (!i || inner>0) ? width : NaN;
   });
 }
+const shellPowerNote = "Net H₂ gas loss in erg s⁻¹ equals h2_line_net times spherical shell volume. Positive values cool the gas. The first radius is zero. Float32 log radii limit accuracy for narrow shells.";
+const coolingShareNote = "The fraction uses positive shell losses only. Heating contributes zero. Missing samples or no cooling leave a gap. " + shellPowerNote;
+function lineCooling(f) {
+  const power = Float64Array.from(f.h2_line_net,(loss,i)=>{
+    const b = R_SUN_CM * 10**f.logr_o[i];
+    const a = i ? R_SUN_CM * 10**f.logr_o[i-1] : 0;
+    const value = loss * (4*Math.PI/3) * (b-a) * (a*a+a*b+b*b);
+    return b>a && (!i || a>0) && finite(value) ? value : NaN;
+  });
+  let total = 0, peak = 0;
+  for (let i=0; i<power.length; ++i) {
+    total += Math.max(0,power[i]);
+    if (power[i]>power[peak]) peak = i;
+  }
+  const valid = total>0 && finite(total);
+  f.h2_shell_power = power;
+  f.h2_cooling_share = Float64Array.from(power,x=>valid ? Math.max(0,x)/total : NaN);
+  return valid ? peak : NaN;
+}
 function jeansProfile(f,widths=shellWidths(f.logr_o)) {
   const length = Float64Array.from(f.logrho,(logrho,i)=>{
     const rho = 10 ** logrho;
@@ -600,6 +623,14 @@ for (const [key,label] of [["min_jeans_over_dr","Minimum Jeans length / shell wi
                            ["min_jeans_zone","Zone at minimum Jeans length / shell width"]]) {
   siteTracks[key] = {label:[label,key==="min_jeans_over_dr"], fields:["jeans_over_dr"],
     note:"First minimum across the entire mesh. Missing samples anywhere leave a gap. " + meshNote};
+}
+for (const [key,label,field,log] of [
+  ["cooling_zone","Shell with largest H₂ cooling","h2_shell_power",false],
+  ["cooling_share","Largest shell fraction of H₂ cooling","h2_cooling_share",false],
+  ["cooling_power","Largest shell H₂ cooling (erg s⁻¹)","h2_shell_power",true]
+]) {
+  siteTracks[key] = {label:[label,log],fields:[field],
+    note:"First shell with the largest cooling power in each snapshot. Its location can change. " + coolingShareNote};
 }
 function minimumZone(values) {
   let index = 0;
@@ -811,7 +842,11 @@ async function loadRun(e, retry=true) {
       desc.lte_pressure_ratio = pressureNote;
     }
     if (deriveLineHeat) desc.line_heating = lineNote;
+    const deriveCooling = desc.logr_o?.includes("[R_sun]") && "h2_line_net" in desc &&
+      !("h2_shell_power" in desc || "h2_cooling_share" in desc);
+    if (deriveCooling) Object.assign(desc,{h2_shell_power:shellPowerNote,h2_cooling_share:coolingShareNote});
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.startsWith("cooling_") || deriveCooling) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
     const frames = [];
@@ -864,14 +899,15 @@ async function loadRun(e, retry=true) {
           return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
         });
       }
+      const cooling = deriveCooling ? lineCooling(f) : NaN;
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
-        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 :
+        const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
           k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
-        s[k] = k === "min_jeans_zone" || k === "fastest_zone" ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
+        s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
