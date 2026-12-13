@@ -469,6 +469,37 @@ tables and boundaries separately for grid comparisons. Both tools reduce
 endpoint energies from checkpoints. Radial H₂ gas losses come from the
 Float32 explorer profiles. Escaped line energy comes from the stage ledger.
 
+### Compare forces through a shared radius
+
+For nested spherical Eulerian grids, the same numbered shell usually
+ends at a different radius. Compare checkpoints at exactly equal times
+and use the common faces. These commands require Python 3.11+ and
+h5dump. See the [nested-grid results](verification/continuum/gain/coupled/long/nested/README.md)
+for the z = 19 example.
+
+```sh
+python3 -B scripts/compare_cloud_forces.py "$REFERENCE" 28 "$FINER" 28 > faces.csv
+python3 -B scripts/compare_cloud_forces.py --regions "$REFERENCE" 28 "$FINER" 28 > regions.csv
+python3 -B scripts/cloud_impulse.py "$REFERENCE" 1 28 80 84 85 88 > impulse.csv
+```
+
+The default compares outward accelerations at faces in cm/s².
+`--regions` compares moments through each common interior face.
+It includes half the last shell's mass at the boundary and uses
+the gravity moment magnitude in erg as the normalization. The
+pressure columns split the interior and boundary contributions.
+The gravity check integrates the tabulated halo density and the
+gas shell masses independently and compares with the explorer's
+Float32 gravity field. This mode requires Newtonian gravity.
+
+The impulse command uses one-based outer face indices. Give the
+first and last accepted step and retain every snapshot starting at
+the preceding step. Terms are signed velocity contributions in cm/s
+using the trapezoidal integral of each force divided by the final
+dual mass. The separate mass term accounts for a changing dual mass.
+The residual includes endpoint quadrature error. For an exact stage
+budget, examine the solver stages.
+
 ### Check convective heat over a coupled cloud step
 
 A flux sampled at the end of a step can have the opposite sign from

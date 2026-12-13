@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_acoustics import measure, log_rate
 from force_window import TERMS
+from cloud_impulse import increments, sample, velocity_budget
 from check_cloud_energy import compare, shell_volume
 
 
@@ -18,6 +19,28 @@ class CloudAcoustics(unittest.TestCase):
         self.f = dict(u=[2.e-5],logT=[1.],logrho=[0.],cv_mach=[.5],
                       cv_heat=[3.],h2_line_net=[2.])
         self.f.update({"mom_"+key:[v] for key,v in zip(TERMS,(-1,3,0,0,-1,1),strict=True)})
+
+    def test_impulse_and_changing_mass(self):
+        # Over two seconds a linear force from 2 to 6 adds 8 to momentum.
+        # The face mass doubles, so velocity only increases by 0.5.
+        left = dict.fromkeys(TERMS,0.)
+        left.update(pressure=2.,net=2.)
+        right = dict(left,pressure=6.,net=6.)
+        budget = velocity_budget((2.,3.,left),(4.,3.5,right),[increments(left,right,2.)])
+        self.assertEqual(budget["pressure"],2.)
+        self.assertEqual(budget["mass_term"],-1.5)
+        self.assertEqual(budget["du_cm_s"],0.5)
+        self.assertEqual(budget["residual_cm_s"],0.)
+        with self.assertRaises(ValueError):
+            increments(left,right,0.)
+
+    def test_impulse_face(self):
+        m,u,f = sample(self.s,self.f,1)
+        self.assertEqual(u,4.)
+        self.assertEqual(f["pressure"],3*m)
+        for face in (0,2):
+            with self.assertRaises(ValueError):
+                sample(self.s,self.f,face)
 
     def test_pressure_and_rates(self):
         result = measure(self.f,self.old,self.s,1)

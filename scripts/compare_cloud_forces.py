@@ -1,17 +1,21 @@
 """Compare signed accelerations in cm/s² on shared interior faces at equal times.
 
 python3 -B scripts/compare_cloud_forces.py BASE STEP TRIAL STEP > forces.csv
+Pass --regions to integrate through shared radii instead.
 Requires h5dump and Python 3.11+. No temporal or spatial interpolation.
 """
+import argparse
 import csv
 import math
 from pathlib import Path
 import struct
 import sys
 import tomllib
+from typing import NamedTuple
 
-from compare_cloud_states import check_time_refinement, read
-from force_window import TERMS, saved_frames
+from abn02_density import shell_particles
+from compare_cloud_states import checkpoint_config, check_time_refinement, read, shell_volume
+from force_window import G, TERMS, moment_ratios, saved_frames
 
 R_SUN = 6.957e10  # cm, src/Constants.jl
 
@@ -26,6 +30,15 @@ def shared_faces(base, trial):
     return [index[r] for r in base]
 
 
+class Snapshot(NamedTuple):
+    config: dict
+    initial: dict
+    time: float
+    frame: dict
+    mass: list
+    state: dict
+
+
 def snapshot(root, step):
     config = tomllib.loads((root / "config.toml").read_text())
     mesh = config["mesh"]
@@ -33,38 +46,53 @@ def snapshot(root, step):
         raise ValueError("Expected a fixed spherical cloud")
     cfg, t0, initial = read(root / "ck/ck_000000000.h5")
     current, time, state = read(root / "ck" / f"ck_{step:09d}.h5")
-    if cfg != current or t0 != 0 or initial["r"] != state["r"]:
+    if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")
     (_, frame_time, frame), = saved_frames(root, step, step)
     if not math.isfinite(time) or time != frame_time:
         raise ValueError("Checkpoint and frame differ in time")
-    # One Float32 rounding, as in the explorer. Check the outer-face convention.
-    for r, stored in zip(state["r"][1:], frame["logr_o"], strict=True):
-        if struct.pack("<f", math.log10(r / R_SUN)) != struct.pack("<f", stored):
-            raise ValueError("Profile radii differ from checkpoint")
+    if len(frame["logr_o"]) != len(state["rho"]):
+        raise ValueError("Different profile and checkpoint dimensions")
+    # Check that we are using the right saved profile, including
+    # the outer-face convention and the H₂ species index.
+    for field, values in (
+        ("logr_o", (math.log10(r/R_SUN) for r in state["r"][1:])),
+        ("logT", map(math.log10, state["T"])),
+        ("logrho", map(math.log10, state["rho"])),
+        ("xH2", state["x_chem_2"]),
+    ):
+        for value, stored in zip(values, frame[field], strict=True):
+            if struct.pack("<f", value) != struct.pack("<f", stored):
+                raise ValueError(f"Profile {field} differs from checkpoint")
     # Use the residual's dual mass, based on gas density times shell volume.
-    mass = []
-    for k, rho in enumerate(state["rho"]):
-        r, R = state["r"][k:k+2]
-        mass.append(rho * ((4*math.pi/3)*(R-r)*(R*R + R*r + r*r)))
-    return config, initial, time, frame, mass
+    mass = [rho*shell_volume(r,R) for rho,r,R in zip(
+        state["rho"],state["r"][:-1],state["r"][1:],strict=True)]
+    if not all(0 < x < math.inf for x in mass):
+        raise ValueError("Nonpositive or nonfinite shell mass")
+    return Snapshot(config, initial, time, frame, mass, state)
+
+
+def matched(base, first, trial, second):
+    if (base / "boundary.toml").read_bytes() != (trial / "boundary.toml").read_bytes():
+        raise ValueError("Unequal boundary data")
+    x, y = snapshot(base, first), snapshot(trial, second)
+    if x.time != y.time:
+        raise ValueError(f"Unequal elapsed times {x.time} and {y.time}")
+    if x.config != y.config:
+        check_time_refinement(x.config, y.config)
+        if x.initial != y.initial:
+            raise ValueError("Time refinement requires the same initial state")
+    indices = shared_faces(x.initial["r"], y.initial["r"])
+    for key in ("m", "u"):
+        if x.initial[key] != [y.initial[key][j] for j in indices]:
+            raise ValueError(f"Different initial {key} at shared faces")
+    return x, y, indices
 
 
 def compare(base, first, trial, second):
-    if (base / "boundary.toml").read_bytes() != (trial / "boundary.toml").read_bytes():
-        raise ValueError("Unequal boundary data")
-    cfg, initial, time, a, mass = snapshot(base, first)
-    other, start, end, b, trial_mass = snapshot(trial, second)
-    if time != end:
-        raise ValueError(f"Unequal elapsed times {time} and {end}")
-    if cfg != other:
-        check_time_refinement(cfg, other)
-        if initial != start:
-            raise ValueError("Time refinement requires the same initial state")
-    indices = shared_faces(initial["r"], start["r"])
-    for key in ("m", "u"):
-        if initial[key] != [start[key][j] for j in indices]:
-            raise ValueError(f"Different initial {key} at shared faces")
+    ref, alt, indices = matched(base, first, trial, second)
+    initial,time,a,mass = ref.initial, ref.time, ref.frame, ref.mass
+    b,trial_mass = alt.frame, alt.mass
     # Face i (zero-based) is the outer face of shell i (one-based).
     for i, j in enumerate(indices[1:-1], 1):
         row = dict(time_s=time, step=first, trial_step=second, shell=i, trial_shell=j,
@@ -84,9 +112,89 @@ def compare(base, first, trial, second):
         yield row
 
 
+def halo_mass(halo, radius):
+    """Integrate the input density independently of the cached halo masses."""
+    if halo is None:
+        return 0.
+    r, rho = halo["r_tab"], halo["rho_tab"]
+    if len(r) != len(rho) or len(r) < 2 or not all(x > 0 for x in rho):
+        raise ValueError("Expected a positive tabulated cloud halo")
+    pieces = [rho[0]*shell_volume(0.,min(r[0],radius))]
+    for k in range(len(r)-1):
+        if radius <= r[k]:
+            break
+        pieces.append(shell_particles(r[k],r[k+1],rho[k],rho[k+1],
+                                      stop=min(radius,r[k+1])))
+    return math.fsum(pieces)
+
+
+def check_gravity(snap, halo):
+    """Check all unconstrained faces against gas plus halo gravity."""
+    if snap.config["hydro"]["gravity"] != "newtonian":
+        raise ValueError("This gravity check requires Newtonian gravity")
+    for i, r in enumerate(snap.state["r"][1:-1], 1):
+        gas = math.fsum(snap.mass[:i])
+        g = -G*(gas+halo_mass(halo,r))/(r*r)
+        if struct.pack("<f",g) != struct.pack("<f",snap.frame["mom_gravity"][i-1]):
+            raise ValueError(f"Gravity mismatch at shell {i}")
+
+
+def through_radius(snap, n):
+    """Integrate full shells 1..n with half their mass at each face."""
+    if not 1 <= n < len(snap.mass):
+        raise ValueError("Region must end at an interior face")
+    m = snap.mass[:n]
+    # The contribution at the centre is zero. At the final face only
+    # the inner half of the dual cell belongs to the selected region.
+    weights = [r*(a+b)/2 for r,a,b in zip(
+        snap.state["r"][1:n+1], m, m[1:]+[0.], strict=True)]
+    gravity, ratios = moment_ratios(snap.frame, weights)
+    # The pressure force is 4π r² ΔP. Summing r times that force
+    # telescopes to 3 V (volume-mean P minus surface P). Split the
+    # last term to show the dependence on the adjacent outer shell.
+    boundary = weights[-1]*snap.frame["mom_pressure"][n-1]
+    interior = math.fsum(w*a for w,a in zip(weights[:-1],snap.frame["mom_pressure"]))
+    contrast = (interior+boundary)/(4*math.pi*snap.state["r"][n]**3)
+    gas = math.fsum(m)
+
+    def average(key):
+        return math.fsum(a*b for a,b in zip(m,snap.state[key][:n],strict=True))/gas
+    return dict(mass_g=gas, T_mass_K=average("T"), xH2_mass=average("x_chem_2"),
+                u_outer_cm_s=snap.state["u"][n], gravity_magnitude_erg=gravity,
+                pressure_interior=interior/gravity, pressure_boundary=boundary/gravity,
+                mean_minus_surface_dyn_cm2=contrast, **ratios)
+
+
+def regions(base, first, trial, second):
+    x,y,indices = matched(base,first,trial,second)
+    halo = tomllib.loads((base/"boundary.toml").read_text()).get("ext_halo")
+    for snap in (x,y):
+        check_gravity(snap,halo)
+    for i,j in enumerate(indices[1:-1],1):
+        row = dict(time_s=x.time, step=first, trial_step=second, shell=i,
+                   trial_shell=j, radius_cm=x.state["r"][i])
+        for prefix, snap, n in (("",x,i), ("trial_",y,j)):
+            data = through_radius(snap,n)
+            # The adjacent cell averages explain differences in the force
+            # stencil at a shared radius. Radii bound the two-cell interval.
+            for side, cell, edge in (("inner",n-1,n-1),("outer",n,n+1)):
+                data[side+"_edge_cm"] = snap.state["r"][edge]
+                data[side+"_rho"] = snap.state["rho"][cell]
+                data[side+"_T_K"] = snap.state["T"][cell]
+            row.update((prefix+k,v) for k,v in data.items())
+        yield row
+
+
 if __name__ == "__main__":
-    base, first, trial, second = sys.argv[1:]
-    rows = list(compare(Path(base), int(first), Path(trial), int(second)))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--regions",action="store_true")
+    parser.add_argument("base",type=Path)
+    parser.add_argument("first",type=int)
+    parser.add_argument("trial",type=Path)
+    parser.add_argument("second",type=int)
+    args = parser.parse_args()
+    report = regions if args.regions else compare
+    rows = list(report(args.base,args.first,args.trial,args.second))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

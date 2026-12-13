@@ -14,9 +14,11 @@ from compare_cloud_states import checkpoint_config, read, shell_volume
 from force_window import frames_for_steps, G, TERMS
 
 
-def dual_mass(s):
+def dual_mass(s, face=1):
     r, rho = s["r"], s["rho"]
-    return math.fsum(rho[k]*shell_volume(r[k],r[k+1]) for k in (0,1))/2
+    if not 1 <= face < len(rho):
+        raise ValueError("Expected an interior face")
+    return math.fsum(rho[k]*shell_volume(r[k],r[k+1]) for k in (face-1,face))/2
 
 
 def log_rate(dt, before, after):
@@ -77,7 +79,7 @@ def measure(f, prev, s, dt):
     return result
 
 
-def history(root,first,last):
+def fixed_steps(root,first,last):
     if not 1<=first<=last:
         raise ValueError("Expected a positive step interval")
     def load(k):
@@ -97,8 +99,15 @@ def history(root,first,last):
         if (cfg!=saved or dt!=float(row["dt_s"]) or t+dt!=stop or
                 stop!=float(row["t_s"]) or not t<stop):
             raise ValueError("Inconsistent checkpoint or step clock")
-        yield dict(step=k,time_s=stop,dt_s=dt,**measure(f,prev,s,dt))
+        if s["r"] != prev["r"]:
+            raise ValueError("Unexpected grid change")
+        yield k,t,stop,dt,prev,s,f
         t,prev = stop,s
+
+
+def history(root,first,last):
+    for k,_,stop,dt,prev,s,f in fixed_steps(root,first,last):
+        yield dict(step=k,time_s=stop,dt_s=dt,**measure(f,prev,s,dt))
 
 
 if __name__=="__main__":

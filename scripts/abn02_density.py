@@ -15,10 +15,14 @@ M_H = 1.6735575e-24
 PARTICLE_G = 1.22 * M_H
 
 
-def shell_particles(r0, r1, n0, n1):
+def shell_particles(r0, r1, n0, n1, *, stop=None):
     """Integrate a power law in number density between two positive samples."""
     width = math.log(r1/r0)
     exponent = 3 + math.log(n1/n0)/width
+    if stop is not None:
+        if not r0 <= stop <= r1:
+            raise ValueError("Integration endpoint outside the density interval")
+        width = math.log(stop/r0)
     integral = math.expm1(exponent*width)/exponent if exponent else width
     return 4*math.pi*n0*r0**3*integral
 

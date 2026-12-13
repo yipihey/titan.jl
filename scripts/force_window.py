@@ -14,6 +14,30 @@ G = 6.67430e-8  # cm^3 g^-1 s^-2, src/Constants.jl
 TERMS = ("gravity", "pressure", "radiation", "viscosity", "advection", "net")
 
 
+def moment_ratios(fields, weights):
+    """Normalize weighted moments by inward gravity on the same faces."""
+    if not all(math.isfinite(w) and w > 0 for w in weights):
+        raise ValueError("Nonpositive dual weight")
+
+    faces = range(len(weights))
+    def moment(term, fn=float):
+        return math.fsum(w*fn(fields["mom_"+term][i]) for i, w in enumerate(weights))
+
+    scale = -moment("gravity")
+    if not (math.isfinite(scale) and scale > 0):
+        raise ValueError("Nonpositive gravity moment")
+    ratios = {term: moment(term)/scale for term in TERMS}
+    if not all(map(math.isfinite, ratios.values())):
+        raise ValueError("Missing force terms")
+    # Float32 storage rounds each signed acceleration separately. Use the
+    # pre-rounded total for net, retaining cancellation in the hydro solve.
+    gap = abs(math.fsum(ratios[k] for k in TERMS[:-1])-ratios["net"])
+    bound = 2**-24 * math.fsum(moment(k,abs)/scale for k in TERMS)
+    if gap > bound/(1-2**-24):
+        raise ValueError("Inconsistent momentum decomposition")
+    return scale, dict(**ratios,net_absolute=moment("net",abs)/scale,closure=gap)
+
+
 def measure(fields, step, fraction=None, *, shells=None):
     """Integrate over faces with both adjacent shells inside the selected region."""
     # These dimensionless force ratios use radii and masses in solar units.
@@ -34,24 +58,7 @@ def measure(fields, step, fraction=None, *, shells=None):
     masses = [0.] + [10**v for v in fields["logm_o"]]
     radii = [10**v for v in fields["logr_o"]]
     weights = [0.5*(masses[i+2]-masses[i])*radii[i] for i in faces]
-    if not all(math.isfinite(w) and w > 0 for w in weights):
-        raise ValueError("Nonpositive dual weight")
-
-    def moment(term, fn=float):
-        return math.fsum(w*fn(fields["mom_"+term][i]) for i, w in enumerate(weights))
-
-    scale = -moment("gravity")
-    if not (math.isfinite(scale) and scale > 0):
-        raise ValueError("Nonpositive gravity moment")
-    ratios = {term: moment(term)/scale for term in TERMS}
-    if not all(map(math.isfinite, ratios.values())):
-        raise ValueError("Missing force terms")
-    # Float32 storage rounds each signed acceleration separately. Use the
-    # pre-rounded total for net, retaining cancellation in the hydro solve.
-    gap = abs(math.fsum(ratios[k] for k in TERMS[:-1])-ratios["net"])
-    bound = 2**-24 * math.fsum(moment(k,abs)/scale for k in TERMS)
-    if gap > bound/(1-2**-24):
-        raise ValueError("Inconsistent momentum decomposition")
+    _, ratios = moment_ratios(fields, weights)
     density = float(step["rho_c"])
     if not (math.isfinite(density) and density > 0):
         raise ValueError("Invalid central density")
@@ -59,7 +66,7 @@ def measure(fields, step, fraction=None, *, shells=None):
     return dict(step=int(step["step"]),time_s=step["t_s"],dt_s=step["dt_s"],t_ff_s=tff,
                 dt_over_t_ff=float(step["dt_s"])/tff,rho_c=step["rho_c"],T_c=step["T_c"],
                 fraction=fraction,core_shells=shells,outer_mass_solar=masses[shells],max_mach=max(fields["cv_mach"][:shells]),
-                **ratios,net_absolute=moment("net",abs)/scale,closure=gap)
+                **ratios)
 
 
 def saved_frames(path, start, stop):
