@@ -86,7 +86,7 @@ bin/titan status "$CHECK"
 
 These tests use the original projection of the real part of Γ₁.
 The [separate pressure trial](../thermal/phase/README.md)
-needs its own validation.
+also passed the active convection continuation test.
 
 ## Reproduction
 

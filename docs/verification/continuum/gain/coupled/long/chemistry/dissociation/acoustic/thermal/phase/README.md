@@ -119,7 +119,34 @@ pressure_flux is the independent prediction for the new projection.
 Both revisions passed all 37 analytical checks for a parcel with
 one delayed excitation. The solver trial passed 392 smoke checks,
 including 32 tests of the pressure response and its derivatives.
-The full production and continuation checks are separate.
+The independent derivative suite passed 122 checks of the
+second-order lift and eight checks of identical residual values.
+The managed workflow passed 17 continuation checks and 14 time and
+error-bound checks. Integration passed 746 explorer checks and 32
+signed H₂ chemistry checks. The solver suite passed 12,309 checks and
+the separate production suite passed 341, including the
+[active convection restart](../../restart/README.md). Exclude elapsed
+test times from performance comparisons because validation jobs were
+paused during other diagnostics.
+
+The [driver check](driver.csv) advanced a fresh 12-zone Eulerian cloud
+to 5e6 s in two TR-BDF2 steps with analytic cooling, without rejection.
+This checks the driver with the complex response. It supplies no
+independent cloud trajectory with coupled spectral transfer.
+
+Repeat in an instantiated 98a9f31 checkout with Julia 1.12.6,
+`--compiled-modules=existing -O0 -t1` on the launcher path, one BLAS
+thread and a fresh CHECK directory.
+
+```sh
+set -e
+julia --project=. --startup-file=no test/test_lresp_exact_second_order.jl
+for tier in smoke workflow integration solver production; do
+    bin/titan test "$tier"
+done
+bin/titan run eulerian --out "$CHECK" --nz 12 --steps 2
+bin/titan status "$CHECK"
+```
 
 ## Reproduction
 

@@ -115,6 +115,19 @@ second order. The trial has larger errors for this profile.
 | 256 | 2.2144e−4 | 2.5330e−4 |
 | 512 | 5.6533e−5 | 6.4553e−5 |
 
+### Driver and continuation checks
+
+On c4436d2 the managed workflow passed 17 continuation checks and
+21 time and error-bound checks. Integration passed 746 explorer and
+32 signed chemistry checks. The solver passed 12,309 checks. All 184
+production checks passed. This revision predates the
+[additional active convection restart](../restart/README.md).
+The [two-step driver check](driver.csv) reached 5e6 s without
+rejecting a trial on 12 zones with analytic cooling. Use the
+[pressure trial instructions](../thermal/phase/README.md) with
+checkout c4436d2, omitting the standalone derivative suite.
+Exclude validation wall times because tests were paused for diagnostics.
+
 ## Reproduction
 
 Use analysis 83466f8, the [pilot](../../../../README.md) RUN,
