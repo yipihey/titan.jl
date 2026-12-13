@@ -67,3 +67,7 @@ bin/titan run z19 --nz 100 --rtol 0.00125 --compatible-gravity-work \
   --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
   --until 16516135376983.941 --wall 10800 --out "$D/z19-spectral-r93-t00125"
 ```
+
+The [second halving](quarter/README.md) reached this exact time in
+173 steps. The pressure reversal persists, but the shell 74 pressure
+gradient and the peak density location still depend on the time control.
