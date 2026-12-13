@@ -553,3 +553,18 @@ of step to chemical time and its zone exclude cells with zero abundance.
 A zero rate at positive abundance contributes zero to the ratio.
 The step ratio cannot measure the actual fractional change when rates
 vary or mixing and advection contribute. Compare with the stage budget.
+
+For any completed TR-BDF2 refinement, check the target clocks against
+the accepted substeps and count rejections from the stored controllers.
+
+```sh
+python3 -B scripts/refinement_cost.py "$REFERENCE" "$OUT" > "$OUT/cost.csv"
+```
+
+Keep the original reference and every bins-N.h5 for this check. A
+request for N bins can require more than N accepted steps without a
+rejection. The controller may propose a shorter step, and the target
+scheduler avoids leaving a single floating-point tick when it can
+divide the remainder into two admissible steps. Allocation totals sum
+over all calls, including compilation in a cold process. They do not
+measure peak memory.

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
+from refinement_cost import interval
 
 
 class CloudPrefix(unittest.TestCase):
@@ -65,6 +66,16 @@ class CloudPrefix(unittest.TestCase):
         (self.run/"solver.csv").write_text("step,time_s,dt_s,mode\n1,1.0000000000000002,1,trbdf2\n")
         with self.assertRaisesRegex(ValueError, "solver clock"):
             prefix.collect(self.run, 1)
+
+    def test_extra_steps_must_hit_each_target(self):
+        def step(i,t,u,target):
+            return dict(bin=i,from_s=t,time_s=u,target_s=target,dt_used=u-t,mode="trbdf2")
+        steps = [step(1,10,12,12),step(2,12,13,14),step(2,13,14,14)]
+        interval(steps,10,14,2)
+        self.assertRaises(ValueError,interval,steps[:2],10,14,2)
+        for k,v in (("dt_used",2),("target_s",13),("mode","be"),("bin",1)):
+            with self.subTest(k=k), self.assertRaises(ValueError):
+                interval([steps[0],dict(steps[1],**{k:v}),steps[2]],10,14,2)
 
     def test_missing_stage(self):
         (self.run/"h2_stages.csv").write_text("step,stage\n1,endpoint\n")

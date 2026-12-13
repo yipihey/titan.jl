@@ -35,10 +35,19 @@ def history(path, expected):
     return "".join(lines).encode(), rows
 
 
+def attributes(path, *names):
+    args = ["h5dump", "-y", "-m", "%.17g"]
+    for name in names:
+        args.extend(("-a",name))
+    text = subprocess.check_output([*args,path], text=True)
+    values = re.findall(r"DATA \{\s*(\S+)\s*\}", text)
+    if len(values) != len(names):
+        raise ValueError("Missing scalar checkpoint attribute")
+    return values
+
+
 def clock(path):
-    args = ["h5dump", "-y", "-m", "%.17g", "-a", "/meta/step", "-a", "/meta/time", "-a", "/meta/dt"]
-    text = subprocess.check_output([*args, path], text=True)
-    step, time, dt = re.findall(r"DATA \{\s*(\S+)\s*\}", text)
+    step, time, dt = attributes(path,"/meta/step","/meta/time","/meta/dt")
     return int(step), float(time), float(dt)
 
 
