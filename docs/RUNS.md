@@ -306,6 +306,7 @@ resuming. Avoid sharing writable runs across hosts.
 | status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
+| radiation_budget.csv | Coupled spectral runs only. Raw continuum radiation equation errors for each accepted step, in erg and relative to local radiation energy. |
 | diagnostics.csv, export/ | Frame scalars, Explorer index, profiles and timings |
 | milestones/ | First sampled states meeting named criteria in the lineage |
 
@@ -668,3 +669,43 @@ first interior pressure force. It also compares the summed convective
 power to the outer flux and reports the mean change in central specific
 energy between successive endpoints. Strongly time-dependent sources
 can make the endpoint rate and the interval mean quite different.
+
+## Radiation equation errors in spectral cloud runs
+
+At convergence of a line-coupled stage, Titan already evaluates all
+residuals to refresh transfer. The driver uses the unweighted continuum
+energy rows from this evaluation. These have units of erg/s, positive
+when storage plus outward loss exceeds the supply. Only the accepted
+stages enter radiation_budget.csv. An endpoint alone has weight one
+for backward Euler, including fallback. TR-BDF2 uses 1/√2 and
+1 − 1/√2. Multiply the weighted rows by the accepted step duration
+before summing. Corrections to the state and step acceptance are
+unchanged.
+
+- `centre_group1_erg` is the signed sum in the first shell and group.
+- `signed_erg` sums signed contributions over the full mesh.
+  `absolute_erg` sums their magnitudes before any cancellation.
+- For each shell divide the sum of magnitudes by its final radiation
+  energy across all groups. `relative` gives the largest ratio.
+  `shell` is its first location and `group` the first group with the
+  largest contribution there. Both count from one. `gross_erg` and
+  `energy_erg` are that shell's numerator and denominator. An empty
+  shell with a nonzero error gives infinity. Empty shells with no
+  error are skipped and the peak fields are missing if all are skipped.
+
+Inspect this local measure alongside the global energy budget. Neither
+tests the physical closure or provides a discretization error estimate.
+The step output costs one row. The in-memory pair of residual vectors
+is transient and never needed for restart.
+
+For a spectral run matching the project and runtime, select a verified
+interval with at least two steps and use a fresh OUT directory.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
+  test/check_radiation_budget.jl "$TABLES" "$RUN" "$PREFIX" "$OUT" "$FIRST" "$LAST"
+```
+
+The test compares all continuous and restarted states with the original
+checkpoints, exercises recovery from a stale tail and compares the
+radiation, line and total energy records byte for byte.

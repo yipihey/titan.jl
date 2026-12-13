@@ -36,10 +36,14 @@ mutable struct H2Coupling
     last::Union{Nothing,_LastTransfer}
     transfers::Int
     reuses::Int
+    # Raw continuum rows from the converged refresh. The driver reads
+    # these only for the stages of a successful step, before the next solve.
+    midpoint_rows::Vector{Float64}
+    endpoint_rows::Vector{Float64}
 end
 
 H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
-    nothing,nothing,nothing,0,0)
+    nothing,nothing,nothing,0,0,Float64[],Float64[])
 
 function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
     m = cfg.microphysics
@@ -75,8 +79,10 @@ end
 function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
     δ = zeros((st.nz+1)*L.neqn)
     sink = Dict{Symbol,Any}()
-    residual!(similar(δ),δ,st,old,compute_scales(st,cfg;dt),cfg,bc,L,dt,θ;
+    rows = similar(δ)
+    residual!(rows,δ,st,old,compute_scales(st,cfg;dt),cfg,bc,L,dt,θ;
               diag_out=sink,u_grid_prescribed,prepare_h2=old.lines === nothing)
+    sink[:residual] = rows
     sink
 end
 
@@ -183,9 +189,11 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
             if θ == 1
                 lines.endpoint = balance
+                lines.endpoint_rows = sink[:residual]
                 copyto!(st.h2_pops,lines.ws.pops)
             else
                 lines.midpoint = balance
+                lines.midpoint_rows = sink[:residual]
             end
             return status
         end
