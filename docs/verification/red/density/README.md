@@ -169,3 +169,6 @@ on the right axis. These source points are restricted to step zero.
 
 The [time refinement](time/README.md) compares equal clocks for the
 integrated red profile through the first acoustic crossing.
+
+The [spatial refinement](space/README.md) checks the initial forces on
+two nested grids with identical time tolerance.
