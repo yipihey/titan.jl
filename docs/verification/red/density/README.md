@@ -172,3 +172,8 @@ integrated red profile through the first acoustic crossing.
 
 The [spatial refinement](space/README.md) checks the initial forces on
 two nested grids with identical time tolerance.
+
+The [longer startup audit](settling/README.md) separates the intermittent
+outward wave from a growing temperature contrast near the origin.
+The [next ABN02 comparison](../third/README.md) gives the independent
+reference, plotting conventions and explorer controls.

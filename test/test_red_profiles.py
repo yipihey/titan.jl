@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
 from red_reversal import common_clocks, timeline, wave, M_SUN
+from red_stress import gradient
 
 ROOT = Path(__file__).resolve().parents[1] / "docs/verification/red"
 
@@ -18,6 +19,49 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_radiative_gradient(self):
+        data = dict(ambient_inner=2.,ambient_outer=2.,gas_inner=1.,gas_outer=0.5,
+                    gamma=1.5,dlnrho=0.1)
+        self.assertEqual(gradient(data)["drive"],0.1)
+        data["ambient_outer"] = 1.5
+        self.assertEqual(gradient(data)["radiation_term"],0.)
+        data["gamma"] = 0
+        with self.assertRaisesRegex(ValueError,"positive"):
+            gradient(data)
+
+    def test_red_energy_replay(self):
+        def table(name):
+            return rows("density/settling/"+name+".csv")
+        hist,stress,power = map(table,("history","stress","power"))
+        faces,energy = table("faces"),table("energy")
+        self.assertEqual((len(hist),len(stress),len(power),len(faces),len(energy)),
+                         (77,76,76,456,532))
+        for j,(h,s,p) in enumerate(zip(hist[1:],stress,power,strict=True)):
+            face = faces[6*j+1]
+            inner,outer = energy[7*j+1:7*j+3]
+            for r in (h,s,p,face,inner,outer):
+                self.assertEqual(r["step"],j+1)
+                self.assertEqual(r["time_s"],h["time_s"])
+            self.assertEqual(h["time_lo_s"],s["time_lo_s"])
+            self.assertEqual(s["delta_T_K"],outer["T_K"]-inner["T_K"])
+            self.assertEqual(s["F_conv"],p["replay_flux"])
+            self.assertEqual(s["F_conv"],face["flux"])
+            for k,v in gradient(face).items():
+                self.assertEqual(v,s[k])
+            # Independently check the outer-minus-inner logarithmic difference.
+            d = face["dlnrho"]-math.log(face["ambient_outer"]/face["ambient_inner"])/face["gamma"]
+            self.assertAlmostEqual(d,s["drive"],delta=2*math.ulp(1.))
+            self.assertLess(s["ir_tau_pair"],s["tie_lo"])
+        self.assertLess(s["gas_only"],0.)
+        self.assertGreater(s["drive"],0.)
+        self.assertGreater(s["delta_T_K"],0.)
+        self.assertLess(inner["conv"],0.)
+        self.assertGreater(outer["conv"],0.)
+        self.assertLess(outer["line"],inner["line"])
+        self.assertGreater(outer["total"],inner["total"])
+        self.assertEqual(max(r["outward_faces"] for r in hist[56:]),0.)
+        self.assertEqual(max(r["peak_positive_fraction"] for r in hist),hist[0]["peak_positive_fraction"])
+
     def test_plateau_wave(self):
         # The first two shells have the same sign but very different mass.
         # Shell three is at rest and shell four lies outside the plateau.

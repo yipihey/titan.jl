@@ -33,7 +33,7 @@ function contrast_row(s,cfg,bc,w,k)
     row
 end
 
-function contrast_history(root,manifest,out,first,last; pressure=false)
+function contrast_history(root,manifest,out,first,last; pressure=false, ambient=false, shells=1)
     verify_cloud_inputs(root,manifest,first,last)
     function observe(st,cfg,bc,w)
         cfg.hydro.gravity === :newtonian && bc.ext_halo !== nothing ||
@@ -48,14 +48,21 @@ function contrast_history(root,manifest,out,first,last; pressure=false)
                            gas_inner=w.pθ[k],gas_outer=w.pθ[k+1],
                            eq_inner=A_RAD*st.T[k]^4,eq_outer=A_RAD*st.T[k+1]^4)
                 end
+                if ambient
+                    # Use the exact pressure and response from the coupled
+                    # residual. Reconstructing a radiation field at T_gas
+                    # here would change the sign of some gradients.
+                    row = (;row...,ambient_inner=w.Pambient_z[k],ambient_outer=w.Pambient_z[k+1],
+                           gamma=(w.gam1_z[k]+w.gam1_z[k+1])/2,dr=w.rcθ[k+1]-w.rcθ[k],
+                           dlnrho=log(st.rho[k+1]/st.rho[k]))
+                end
                 st.step == first && k == 1 && println(io,join(keys(row),","))
                 println(io,join(values(row),","))
             end
         end
     end
-    # Check the complete explorer profiles, saving just shell one's gas
-    # budget alongside the face table.
-    energy_history(root,out,first,last,1;observe)
+    # The full profile check in gas_rates is independent of the saved range.
+    energy_history(root,out,first,last,shells;observe)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
