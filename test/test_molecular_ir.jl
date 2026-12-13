@@ -35,3 +35,42 @@ using Titan.FreeEnergyEOS: EOSConvergenceError
     @test _molecular_ir(T,sp,ne,B,0.,false,true) == (hd(0.),(hd(0.),0.))
     @test_throws EOSConvergenceError _angular_coefficients(ρ,T,B,1.,-1.,1.,1.,(1.,2ρ))
 end
+
+@testset "Molecular coefficients in the chemistry band Jacobian" begin
+    cfg = TitanConfig()
+    cache = Titan.LinearResponse.LRespCache(1)
+    function probe(T::S, analytic) where S
+        col() = zeros(S,6,1)
+        mol = Vector{NTuple{2,S}}(undef,1)
+        E = fill(S(1e-30),6,1)
+        E[1] = S(6.67e-8)
+        x = reshape(S[1e-5,.001,1e-8,1e-12,2e-5,.005],6,1)
+        g = Titan.Residuals._eval_chem_rad_block!(
+            col(),col(),zeros(S,1),zeros(S,1),col(),col(),col(),col(),col(),mol,
+            S[.75],S[.25],S[0.,2e9],S[2e-18],[T],E,x,cfg,6,6,true;
+            analytic_h2=analytic,lcache=cache)
+        @test g == 1
+        only(mol)
+    end
+    # The band code uses a constant cache, a one-lane projection,
+    # an 18-lane projection, or several merged projections.
+    D = ForwardDiff.Dual{Nothing,Float64,20}
+    seed(n) = D(350., ForwardDiff.Partials(ntuple(i -> i <= n ? 1. : 0.,20)))
+    for analytic in (true,false)
+        primal = probe(350.,analytic)
+        @test all(>(0),primal)
+        for n in (0,0,1,18,20)
+            result = probe(seed(n),analytic)
+            @test map(ForwardDiff.value,result) == primal
+            if n==0
+                @test all(x -> all(iszero,ForwardDiff.partials(x)), result)
+            else
+                for (i,x) in enumerate(result)
+                    deriv = ForwardDiff.derivative(t->probe(t,analytic)[i],350.)
+                    @test isfinite(deriv) && deriv != 0.
+                    @test ForwardDiff.partials(x).values == ntuple(k -> k <= n ? deriv : 0.,20)
+                end
+            end
+        end
+    end
+end
