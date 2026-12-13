@@ -83,3 +83,6 @@ python3 -B scripts/cloud_chemistry.py "$RUN" 175 236 > central.csv
 python3 -B scripts/cloud_chemistry.py "$RUN" 175 236 --zone peak > peak.csv
 julia --startup-file=no --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 175 236
 ```
+
+The [extension to step 280](late/README.md) measures when both regions
+reach 10⁸ H nuclei cm⁻³ and tracks the change in the deepest line.

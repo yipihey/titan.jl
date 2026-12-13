@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 262. The exact comparison with
+The histories and hashes extend to 280. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -201,21 +201,21 @@ over Funnel matched the run clocks, central scalar histories, flags
 and cumulative energy ratios. The 12,251,200 profile bytes matched
 the local export exactly.
 
-## Checkpoint record through step 262
+## Checkpoint record through step 280
 
 The [history checker](../../../../../RUNS.md) reproduced the record
 through 246 before extension. It then matched the checkpoint clocks
-against the solver and diagnostic records through 262. The hashes for
+against the solver and diagnostic records through 280. The hashes for
 247–249 also match the separate [trace](lw/trace/README.md). From the
 repository root, with RUN set to this managed run, verify with
 
 ```sh
-python3 -B scripts/cloud_prefix.py "$RUN" 262 docs/verification/continuum/gain/coupled/long
+python3 -B scripts/cloud_prefix.py "$RUN" 280 docs/verification/continuum/gain/coupled/long
 ```
 
 Steps 247–258 advanced 8,220 years in 982 solver seconds. Of their
 9,880 GMRES iterations, 6,946 occurred in the first of these steps.
-The full record has 33,377 GMRES iterations, 30 Newton rejections
+The first 258 steps used 33,377 GMRES iterations, 30 Newton rejections
 and 12 error rejections in 5,186 solver seconds including compilation.
 A single unusually expensive step strongly affects throughput.
 
@@ -230,3 +230,13 @@ was 525.65 K and the protostar flag remained zero. The [heat and force
 comparison](heat/README.md) separates the innermost cell from the
 contracting region and whole cloud. The clock and all retained digests
 were checked with the command above.
+
+Through step 280 the recorded signed and absolute imbalances sum to
+1.715e43 and 2.198e43 erg respectively, against 2.878e47 erg escaped
+in H₂ lines. Step 263 includes a power-related pause, so its wall
+time should be excluded from throughput measurements. The [chemistry
+and line audit](chemistry/late/README.md) covers steps 237–280.
+A separate live check through step 285 matched all 286 exported
+clocks, central temperatures, log densities, timesteps, protostar
+flags and cumulative imbalance ratios over Funnel. All 14,185,600
+profile bytes matched the local export.
