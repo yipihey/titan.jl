@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
-from refinement_cost import interval
+from refinement_cost import check_proposals, interval
 
 
 class CloudPrefix(unittest.TestCase):
@@ -76,6 +76,27 @@ class CloudPrefix(unittest.TestCase):
         for k,v in (("dt_used",2),("target_s",13),("mode","be"),("bin",1)):
             with self.subTest(k=k), self.assertRaises(ValueError):
                 interval([steps[0],dict(steps[1],**{k:v}),steps[2]],10,14,2)
+
+    def test_proposal_chain(self):
+        # Repeating the first half step at this cloud age would stop
+        # one Float64 tick before the target.
+        t = 136827940293633.19
+        goal = 136830768262208.28
+        dt = 2827968575.078125
+        half = (goal-t)/2
+        row = dict(bins=2,from_s=t,target_s=goal,cap_s=half,proposal_s=dt,
+                   dt_used=half,next_s=half,rejected_newton=0,rejected_error=0)
+        rest = dict(row,from_s=t+half,proposal_s=half)
+        bounds = dict(dt_min=1e-4,dt_max=1e13)
+        def check(a,b):
+            return check_proposals([a,b],dt,half,(0,0),bounds)
+        self.assertEqual(check(row,rest),1)
+        self.assertRaises(ValueError,check,dict(row,cap_s=goal-t),rest)
+        for field,value in (("dt_used",dt),("proposal_s",half),("cap_s",half/2),
+                            ("rejected_error",1),("next_s",dt)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(dict(row,**{field:value}),rest)
+        self.assertRaises(ValueError,check,row,dict(rest,next_s=dt))
 
     def test_missing_stage(self):
         (self.run/"h2_stages.csv").write_text("step,stage\n1,endpoint\n")

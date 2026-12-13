@@ -6,6 +6,7 @@ import csv
 import math
 from pathlib import Path
 import sys
+import tomllib
 
 from cloud_prefix import attributes, clock
 
@@ -32,11 +33,46 @@ def interval(rows, start, end, n):
         raise ValueError("Missing accepted substep")
 
 
+def check_proposals(rows, initial, final, rejected, limits):
+    """Check the controller chain, including the last-tick split in target_cap."""
+    proposal = initial
+    rn = re = splits = 0
+    for row in rows:
+        dt = float(row["dt_used"])
+        start, target = float(row["from_s"]), float(row["target_s"])
+        cap = float(row["cap_s"])
+        if not 0 < proposal < math.inf or float(row["proposal_s"]) != proposal:
+            raise ValueError("Broken timestep proposal chain")
+        expected = math.inf if int(row["bins"]) == 1 else target-start
+        endpoint = start + min(proposal,expected)
+        midpoint = start + (target-start)/2
+        if (math.isfinite(expected) and start < endpoint < target and
+                math.nextafter(endpoint,math.inf) == target and
+                limits["dt_min"] <= midpoint-start <= min(proposal,expected) and
+                target-midpoint >= limits["dt_min"]):
+            expected = midpoint-start
+            splits += 1
+        if cap != expected:
+            raise ValueError("Unexplained timestep cap")
+        nr, er = int(row["rejected_newton"]), int(row["rejected_error"])
+        if (min(nr,er)<0 or not limits["dt_min"]<=dt<=min(cap,limits["dt_max"],
+                max(proposal,limits["dt_min"]))):
+            raise ValueError("Inconsistent retries or accepted timestep")
+        rn += nr
+        re += er
+        proposal = float(row["next_s"])
+    if not 0 < final < math.inf or proposal!=final or (rn,re)!=rejected:
+        raise ValueError("Proposals or rejections differ from checkpoint")
+    return splits
+
+
 def cost(root, out):
     with (out/"resolution.csv").open() as f:
         results = list(csv.DictReader(f))
     with (out/"substeps.csv").open() as f:
         steps = list(csv.DictReader(f))
+    if not steps or not results:
+        raise ValueError("Missing refinement data")
     k = int(results[0]["step"])
     prior = root/"ck"/f"ck_{k-1:09d}.h5"
     original = root/"ck"/f"ck_{k:09d}.h5"
@@ -45,6 +81,12 @@ def cost(root, out):
     if (a,b)!=(k-1,k) or not start < end or results[0]["bins"]!="1":
         raise ValueError("Invalid reference interval")
     prev = counts(prior)
+    detail = {"proposal_s","next_s","cap_s","rejected_error","rejected_newton"}
+    if detail.intersection(steps[0]) and not detail.issubset(steps[0]):
+        raise ValueError("Partial controller record")
+    if detail.issubset(steps[0]):
+        limits = tomllib.loads((root/"config.toml").read_text())["solver"]
+        initial = float(attributes(prior,"/meta/dt_next")[0])
     offset = last = 0
     for row in results:
         n = int(row["bins"])
@@ -60,12 +102,16 @@ def cost(root, out):
         interval(sub,start,end,n)
         if clock(trial)!=(a+accepted,end,float(sub[-1]["dt_used"])):
             raise ValueError("Inconsistent checkpoint clock")
+        extra = {}
+        if detail.issubset(steps[0]):
+            final = float(attributes(trial,"/meta/dt_next")[0])
+            extra["last_tick_splits"] = check_proposals(sub,initial,final,(rn,re),limits)
         yield dict(step=k,bins=n,accepted=accepted,rejected_newton=rn,rejected_error=re,
                    gmres=sum(int(s["gmres"]) for s in sub),
                    min_dt_s=min(float(s["dt_used"]) for s in sub),
                    max_dt_s=max(float(s["dt_used"]) for s in sub),
                    wall_s=math.fsum(float(s["wall_s"]) for s in sub),
-                   allocated_bytes=sum(int(s["allocated_bytes"]) for s in sub))
+                   allocated_bytes=sum(int(s["allocated_bytes"]) for s in sub),**extra)
         last, offset = n, offset+accepted
     if offset!=len(steps):
         raise ValueError("Unreported substeps")

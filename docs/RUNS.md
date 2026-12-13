@@ -519,6 +519,11 @@ end distinguish the two stage evaluations. The mass-weighted tracer
 m x has units of grams. Converting it to a physical H₂ mass would
 require the hydrogen abundance.
 
+For new replays, initial, stage and final record the first shell's
+fraction x, temperature T in K and density rho in g cm⁻³. The stage
+state is at (2−√2) times the step duration. The tr fluxes use the
+midpoint between the initial and stage states.
+
 The checker integrates each source using both stages of every accepted
 step and reports the gas mass and tracer residuals separately. For
 advection_x it subtracts the initial fraction times the integrated gas
@@ -568,3 +573,10 @@ scheduler avoids leaving a single floating-point tick when it can
 divide the remainder into two admissible steps. Allocation totals sum
 over all calls, including compilation in a cold process. They do not
 measure peak memory.
+
+New substeps.csv files include the incoming timestep proposal, the
+target cap and the next proposal in seconds, plus counts of rejected
+attempts. The one-bin replay has no target cap. The checker follows
+the proposals from checkpoint to checkpoint, checks the caps and
+reports how often the scheduler split a one-tick remainder. Older
+records can recover total rejection counts but lack proposal history.

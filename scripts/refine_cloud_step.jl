@@ -54,7 +54,9 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
       end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
       end_power=endpt.heating,convective_heat_erg=heat,
       initial_g=old_n.dm[1],final_g=endpt.mass,
-      initial_x=before.x_chem[I_H2,1],final_x=after.x_chem[I_H2,1],
+      initial_x=before.x_chem[I_H2,1],stage_x=stage.x_chem[I_H2,1],final_x=after.x_chem[I_H2,1],
+      initial_T=before.T[1],stage_T=stage.T[1],final_T=after.T[1],
+      initial_rho=before.rho[1],stage_rho=stage.rho[1],final_rho=after.rho[1],
       tr_in_g_s=tr.mass_in,tr_face_x=tr.face_x,tr_mix_g_s=tr.mix,tr_chem_g_s=tr.chem,
       end_in_g_s=endpt.mass_in,end_face_x=endpt.face_x,end_mix_g_s=endpt.mix,end_chem_g_s=endpt.chem)
 end
@@ -93,7 +95,10 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
                 res = elapsed.value
                 info = (;step,bins=n,bin=i,from_s=before.time,target_s=target,time_s=st.time,
                         res.dt_used,res.mode,res.niters,gmres=nk.gmres_total-gm,
-                        wall_s=elapsed.time,allocated_bytes=elapsed.bytes)
+                        wall_s=elapsed.time,allocated_bytes=elapsed.bytes,
+                        proposal_s=before.dt_next,cap_s=cap,next_s=st.dt_next,
+                        rejected_newton=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
+                        rejected_error=st.ctrl.n_reject_err-before.ctrl.n_reject_err)
                 if !(res.ok && res.mode==:trbdf2 && before.time < st.time <= target)
                     Experiment.append_row(joinpath(out,"incomplete.csv"),info)
                     error("Cannot compare this interval using TR-BDF2 only: $info")
