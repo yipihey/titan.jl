@@ -29,6 +29,13 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_extent_is_positive_and_for_fresh_clouds(self):
+        for problem,m in (("eulerian","0"),("z19","nan"),("eulerian","inf"),("abn02","20000")):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--cloud-msun",m]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"cloud-msun"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_support_mass_requires_fresh_eulerian_z19(self):
         for problem,m,extra in (("eulerian","1",[]),("z19","1",["--mesh","adaptive"]),
                                 ("z19","0",[]),("z19","nan",[]),("z19","inf",[])):

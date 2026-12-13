@@ -86,9 +86,9 @@ function _sinh_faces!(r, h, R)
     r
 end
 
-function _sample_gas!(st,k,curves,X)
+function _sample_gas!(st,k,curves,X,plateau_mass=0.0)
     T_lM, T_lT = curves["T_M"]
-    lM = log10(max(0.5 * (st.m[k] + st.m[k+1]) / M_SUN,10.0^T_lM[1]))
+    lM = log10(max(0.5 * (st.m[k] + st.m[k+1]) / M_SUN,plateau_mass,10.0^T_lM[1]))
     st.T[k] = 10.0^_lininterp(T_lM,T_lT,lM)
     # Panel C gives mass fraction, Titan counts H nuclei bound in H₂.
     x = 10.0^_lininterp(curves["fH2_M"]...,lM) / X
@@ -103,11 +103,14 @@ default) for gas nine Myr later in the same static halo. For a logarithmic
 grid, `core_cells` of the `nz` shells divide the radius from zero to the
 inner edge of the logarithmic grid into equal widths. With `spacing=:sinh`
 the first face after zero is at `inner_radius` and the grid grades
-continuously towards logarithmic spacing.
+continuously towards logarithmic spacing. Specify either an outer radius
+(default 22.55 pc) or a total gas mass in solar units. The latter inverts
+panel B. Panels C–E can end earlier and then hold their last values.
 """
 function build_abn02_state(;
     nz::Int = 48,
-    R_out_pc::Float64 = 22.55,
+    R_out_pc::Union{Nothing,Real} = nothing,
+    cloud_msun::Union{Nothing,Real} = nothing,
     grade_a::Float64 = 10.5,
     config_path::AbstractString = joinpath(@__DIR__, "..", "..", "configs", "popiii_default.toml"),
     epoch::Symbol = :red,
@@ -220,9 +223,17 @@ function build_abn02_state(;
     # the end of the flat density plateau (red). Use its mean density inside.
     lr_p = epoch === :z19 ? first(M_lr) : curves["n_r"][1][2]
     all(>(0),diff(M_lM)) || throw(ArgumentError("Non-increasing ABN02 enclosed mass"))
-    R_out_pc <= 10.0^last(M_lr) || throw(ArgumentError("Radius beyond the ABN02 mass profile"))
     r_p    = 10.0^lr_p * PC_CM
     M_rp   = 10.0^_lininterp(M_lr, M_lM, lr_p) * M_SUN
+    if cloud_msun !== nothing
+        R_out_pc === nothing || throw(ArgumentError("Specify only one cloud extent"))
+        M_rp/M_SUN <= cloud_msun <= 10.0^last(M_lM) ||
+            throw(ArgumentError("Cloud mass outside the resolved ABN02 envelope"))
+        # Invert exactly the interpolant used below. No independent radius fit.
+        R_out_pc = 10.0^_lininterp(M_lM,M_lr,log10(Float64(cloud_msun)))
+    end
+    R_out_pc = Float64(something(R_out_pc,22.55))
+    0 < R_out_pc <= 10.0^last(M_lr) || throw(ArgumentError("Radius outside the ABN02 mass profile"))
     ρ_core = M_rp / ((4.0 * π / 3.0) * r_p^3)
     # Panel E resolves velocities inside the first panel B radius at z19.
     # Extend only its unresolved part homologously to zero at the origin.
@@ -270,6 +281,14 @@ function build_abn02_state(;
         st.m[j] > st.m[j-1] || throw(ArgumentError("Unresolved shell mass at interface $j"))
     end
 
+    # Report endpoint assumptions even if the last zone midpoint is inside.
+    for field in ("fH2_M","T_M","vr_M")
+        limit = 10.0^last(curves[field][1])
+        if st.m[end]/M_SUN > limit
+            @info "ABN02 holds the last plotted value beyond its mass range" field limit_msun=limit edge_msun=st.m[end]/M_SUN
+        end
+    end
+
     # Zone densities, temperatures, 6-group CMB radiation field, and primordial species
     X = cfg.microphysics.x_primordial
     T_cmb = cfg.radiation.t_cmb
@@ -293,7 +312,9 @@ function build_abn02_state(;
         end
 
         # The red recipe needs temperature before its recombination estimate.
-        _sample_gas!(st,k,curves,X)
+        # Restore the v1 red plateau. Within the uniform-density core
+        # the edge composition and T also set the recombination estimate.
+        _sample_gas!(st,k,curves,X,epoch === :red ? M_rp/M_SUN : 0.0)
         # Ionization was not plotted. Retain the v1 z19 assumption and
         # the historical red prescription (recombination for one local t_ff).
         x_Hp = if epoch === :z19
@@ -332,7 +353,9 @@ function build_abn02_state(;
             st.u[j] = _lininterp(v_lM, v_kms, log10(st.m[j] / M_SUN)) * 1.0e5
         end
     end
-    if epoch === :z19
+    # The inflowing red cloud sees the same lab-isotropic bath as z19.
+    # A zero comoving flux instead creates an initial radiation pulse.
+    if epoch === :z19 || inner_radius !== nothing
         w = planck_dB_group_fracs!(zeros(ng), T_cmb, ng, cfg.radiation.edges_ev)
         for j in eachindex(st.u), g in 1:ng
             st.F[g,j] = -st.u[j] * ((4/3) * A_RAD * T_cmb^4 * w[g])
@@ -371,7 +394,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, spacing=:log, cloud_msun=nothing, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -384,7 +407,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

@@ -1,4 +1,4 @@
-"""Audit a managed ABN02 z19 cloud against its archived Figure 2 inputs.
+"""Audit a managed ABN02 inflow against its archived Figure 2 inputs.
 
 Write one row per positive face. Gas and DM masses are in solar masses.
 Accelerations have outward positive sign. The prescribed outer boundary
@@ -82,7 +82,9 @@ def support_join(root,mass):
 
 
 def audit(root,later=()):
-    path = source_profile(root)
+    args = json.loads((root/"provenance.json").read_text())["args"]
+    red = args[:2]==["run","eulerian"]
+    path = source_profile(root,red=red)
     bc = tomllib.loads((root/"boundary.toml").read_text())
     halo = check_halo(bc["ext_halo"],samples(path,"dm_z19_r"))
     snap = snapshot(root,0)
@@ -91,8 +93,21 @@ def audit(root,later=()):
         check_gravity(snapshot(root,step),halo)
     s = snap.state
     m,v,t,x = (samples(path,name) for name in ("M_r","vr_M","T_M","fH2_M"))
-    rc,mc = (10**z for z in m[0])
+    # Reconstruct the red plateau from the initial flat part of A and
+    # the mass at that radius in B. No power-law continuation at large M.
+    if red:
+        density = samples(path,"n_r")
+        edge = next(i for i,(_,y) in enumerate(density) if y!=density[0][1])-1
+        lr = density[edge][0]
+        rc,mc = 10**lr,10**interpolate(m,lr)
+    else:
+        rc,mc = (10**z for z in m[0])
+    def sample(curve,logmass):
+        return interpolate(curve,min(logmass,curve[-1][0]))
     rv = rc*(10**v[0][0]/mc)**(1/3)
+    if red:
+        rv=rc
+    speed_at_join = interpolate(v,math.log10(mc)) if red else v[0][1]
     join = support_join(root,s["m"])
     if join:
         # The fitted profile keeps the join and exterior fixed. Integrate
@@ -107,7 +122,7 @@ def audit(root,later=()):
     if not (s["m"][0]==s["r"][0]==s["u"][0]==snap.config["mesh"]["inner_mass"]==0
             and all(w==0 for w in s["w"]) and bc["outer_kind"]=="inflow"
             and bc["rad_outer"]=="cmb" and snap.config["radiation"]["ngroups"]==6):
-        raise ValueError("Expected regular z19 cloud with six radiation groups")
+        raise ValueError("Expected regular ABN02 cloud with six radiation groups")
     verify("CMB",snap.config["radiation"]["t_cmb"],cmb)
     verify("outer CMB",bc["T_rad_outer"],cmb)
     speed = max(abs(y) for _,y in v)*1e5
@@ -117,14 +132,19 @@ def audit(root,later=()):
         gas = mc*(pc/rc)**3 if pc<=rc else 10**interpolate(m,math.log10(pc))
         if i<join:
             gas = math.fsum(snap.mass[:i])/M_SUN
-        u = 1e5*(v[0][1]*pc/rv if pc<=rv else interpolate(v,math.log10(gas)))
+        u = 1e5*(speed_at_join*pc/rv if pc<=rv else sample(v,math.log10(gas)))
         verify("gas mass",s["m"][i],gas*M_SUN)
         verify("shell mass",snap.mass[i-1],(gas-prev)*M_SUN)
         verify("velocity",s["u"][i],u,speed)
-        midpoint = math.log10((gas+prev)/2)
-        verify("temperature",s["T"][i-1],10**interpolate(t,midpoint))
-        h2 = 10**interpolate(x,midpoint)/X
-        for j,want in enumerate((1e-4,h2,1e-10,1e-14,1e-4,1e-5),1):
+        midpoint = math.log10(max((gas+prev)/2,mc if red else 0.0))
+        verify("temperature",s["T"][i-1],10**sample(t,midpoint))
+        h2 = 10**sample(x,midpoint)/X
+        # Red recombination depends on the atomic model. Check the
+        # seed range and D coupling without claiming an independent rate.
+        hp = s["x_chem_1"][i-1] if red else 1e-4
+        if red and not 1e-10<=hp<=2e-4:
+            raise ValueError("Invalid red recombination seed")
+        for j,want in enumerate((hp,h2,1e-10,1e-14,hp,1e-5),1):
             verify("species",s[f"x_chem_{j}"][i-1],want)
         verify("CMB energy",math.fsum(s["E"][6*(i-1):6*i]),A_RAD*cmb**4)
         verify("CMB flux",math.fsum(s["F"][6*i:6*(i+1)]),-4/3*u*A_RAD*cmb**4,speed*A_RAD*cmb**4)
@@ -138,7 +158,7 @@ def audit(root,later=()):
                    net_cm_s2=snap.frame["mom_net"][i-1] if interior else None)
         prev = gas
     verify("outer velocity",bc["u_outer"],u,speed)
-    verify("outer temperature",bc["T_outer"],10**interpolate(t,math.log10(gas)))
+    verify("outer temperature",bc["T_outer"],10**sample(t,math.log10(gas)))
     if pc<=rc:
         rho = mc*M_SUN/shell_volume(0.,rc*PC_CM)
     else:

@@ -18,6 +18,7 @@ include("test_radiation_work.jl")
 include("test_outer_reflection.jl")
 
 include("test_clock.jl")
+include("test_red_cloud.jl")
 
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin

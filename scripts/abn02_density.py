@@ -84,12 +84,13 @@ def particles_in_shell(lo,hi,profile):
     return math.fsum(pieces)
 
 
-def source_profile(root):
-    source = "data/abn02_z19_fig2.csv"
+def source_profile(root, *, red=False):
+    source = "data/abn02_red_fig2.csv" if red else "data/abn02_z19_fig2.csv"
     path = root/"source"/source
     provenance = json.loads((root/"provenance.json").read_text())
-    if provenance["args"][:2] != ["run","z19"]:
-        raise ValueError("Expected a fresh z19 run")
+    problem = "eulerian" if red else "z19"
+    if provenance["args"][:2] != ["run",problem]:
+        raise ValueError(f"Expected a fresh {problem} run")
     if hashlib.sha256(path.read_bytes()).hexdigest()!=provenance["files"][source]:
         raise ValueError("Changed ABN02 data")
     return path

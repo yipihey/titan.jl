@@ -1,10 +1,9 @@
-"""Recover the seven blue solid paths in ABN02 Figure 2, using Titan v1's axis fits."""
+"""Recover blue solid or red dotted gas profiles and the blue solid halo in ABN02 Figure 2, using Titan v1's axis fits."""
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -23,13 +22,14 @@ def vertices(path):
         yield a*u+c*v+e,b*u+d*v+f
 
 
-def extract(pdf):
+def extract(pdf, *, red=False):
     if hashlib.sha256(pdf.read_bytes()).hexdigest() != PDF_SHA256:
         raise ValueError("Expected arXiv astro-ph/0112088v1, see pinned PDF hash")
     with tempfile.TemporaryDirectory() as directory:
         page = Path(directory)/"page.svg"
         subprocess.run(["pdftocairo","-f","4","-l","4","-svg",pdf,page],check=True)
-        paths = [p for p in ET.parse(page).iter("{http://www.w3.org/2000/svg}path")
+        strokes = list(ET.parse(page).iter("{http://www.w3.org/2000/svg}path"))
+        paths = [p for p in strokes
                  if p.get("stroke","").replace(" ","") == "rgb(0%,0%,100%)"
                  and "stroke-dasharray" not in p.attrib]
     fits = json.loads(CALIBRATION.read_text())
@@ -40,6 +40,12 @@ def extract(pdf):
 
     # Document order A (gas, dark matter), C (molecular, atomic), E, D, B.
     gas,halo,h2,hi,velocity,temp,mass = paths
+    if red:
+        # The other red epoch is solid. Only the second output has dots
+        # with circular markers. No corresponding red DM curve was drawn.
+        gas,h2,hi,velocity,temp,mass = [
+            p for p in strokes if p.get("stroke","").replace(" ","")=="rgb(100%,0%,0%)"
+            and "stroke-dasharray" in p.attrib]
     radius = axis("x: radius [pc] (A")
     enclosed = axis("x: M_enc")
     fraction = axis("y: mass fractions")
@@ -52,7 +58,8 @@ def extract(pdf):
         ("vr_M",velocity,enclosed,axis("y: v ")),
         ("dm_z19_r",halo,radius,axis("y: n ")),
     ]
-    print("# ABN02 Fig. 2, first output at z = 19, blue solid paths. See scripts/abn02_z19.py.")
+    epoch = "second output, red dotted gas and z19 halo" if red else "first output at z = 19, blue solid paths"
+    print(f"# ABN02 Fig. 2, {epoch}. See scripts/abn02_z19.py.")
     print("# log10 axes in pc, solar masses, cm^-3, GeV cm^-3, mass fraction and K. vr in km/s is linear.")
     print("curve,x,y,page_x_pt,page_y_pt")
     for name,path,fx,fy in curves:
@@ -61,4 +68,9 @@ def extract(pdf):
 
 
 if __name__ == "__main__":
-    extract(Path(sys.argv[1]))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pdf",type=Path)
+    parser.add_argument("--red",action="store_true")
+    args = parser.parse_args()
+    extract(args.pdf,red=args.red)
