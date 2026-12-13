@@ -31,6 +31,19 @@ by the turbulent speed gives −31,956 erg cm⁻³. Its magnitude is
 5.29e7 times the adjacent mean ρ k T / m_H. The heating cannot be
 explained by the line source at this time.
 
+## How accurately is pressure resolved?
+
+The [pressure replay](pressure.csv) measures the spacing between
+representable gas plus turbulent pressures in shell 1. At step 20
+one increment is 92 times the drop needed to balance gravity, as in
+the [central refinement test](../../combined/core/). At step 222 this
+ratio falls to 0.555. At the flow reversal near step 289, the actual
+drop spans 3,459 increments and exceeds the gravitational balance
+scale by a factor of 82.2. At step 345 it spans 8.60e15 increments.
+Rounding the final pressure subtraction cannot account for the large
+outward force. This test cannot exclude accumulated errors from the
+early underresolved gradients or errors in the input states.
+
 The [reconstructed radiation trial](face.csv) brackets the
 [donor stop](donor.csv) between steps 252 and 253. Step 253 is
 632,158 seconds later and has a central temperature of 2,401 K.
@@ -59,4 +72,26 @@ do
   cmp "$OUT/$file.csv" "$HERE/$file.csv"
 done
 node test/explorer_clock.cjs "$DONOR_URL" "$DONOR"
+```
+
+Use a clean 2596df8 checkout as SOLVER for this separate endpoint
+replay. Each call reads a single checkpoint and validates the
+recomputed force against the stored profile.
+
+```sh
+julia --compiled-modules=existing -O0 -t1 --startup-file=no --project="$SOLVER" -e '
+include("scripts/cloud_energy.jl")
+for i in (20,222,272,289,304,345)
+    energy_history(ARGS[1],joinpath(ARGS[2],string(i)),i,i,2)
+end' "$DONOR" "$OUT"
+for i in 20 222 272 289 304 345
+do
+  python3 -B scripts/pressure_spacing.py "$DONOR" "$OUT/$i/energy.csv" 1 > "$OUT/$i.csv"
+done
+head -1 "$OUT/20.csv" > "$OUT/pressure.csv"
+for i in 20 222 272 289 304 345
+do
+  tail -1 "$OUT/$i.csv" >> "$OUT/pressure.csv"
+done
+cmp "$HERE/pressure.csv" "$OUT/pressure.csv"
 ```

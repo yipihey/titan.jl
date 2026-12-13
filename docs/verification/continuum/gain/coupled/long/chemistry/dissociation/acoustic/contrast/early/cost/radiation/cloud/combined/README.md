@@ -11,6 +11,9 @@ residuals and retains the low parts of sums and products in the
 global energy balance. Multiple changes prevent attributing any later
 difference to a single term.
 
+The [central mesh test](core/) repeats this calculation with four
+radial cells inside the original first sphere.
+
 ## Checks before launch
 
 Use the Julia 1.12.6 environment from the [cloud protocol](../) and
