@@ -14,6 +14,8 @@ using ..Residuals: BoundarySpec, EqLayout
 using ..NewtonKrylov: NKWorkspace
 using ..Trbdf2: advance_step!, H2Coupling
 
+include("TargetTime.jl")
+
 """
 Run `st` forward in time under `cfg` and `bc` until `st.time >= cfg.solver.t_stop` or
 `steps_taken >= cfg.solver.max_steps`.
@@ -28,10 +30,11 @@ function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
     L = EqLayout(cfg)
     nk = NKWorkspace(L.neqn, st.nz + 1; max_gmres = cfg.solver.gmres_max_iter)
 
+    target = cfg.solver.t_stop
     steps_taken = 0
-    while steps_taken < cfg.solver.max_steps && st.time < cfg.solver.t_stop - 1e-14 * max(1.0, cfg.solver.t_stop)
-        rem = cfg.solver.t_stop - st.time
-        res = advance_step!(st, nk, cfg, bc, L; dt_cap = rem, lines)
+    while steps_taken < cfg.solver.max_steps && st.time < target
+        cap = target_cap(st.time, target, st.dt_next, cfg.solver.dt_min)
+        res = advance_step!(st, nk, cfg, bc, L; dt_cap = cap, lines)
         if !res.ok
             verbose && @printf("Step failed at step=%d t=%.6e dt=%.3e (%s)\n",
                                st.step, st.time, res.dt_used, res.mode)
@@ -48,7 +51,7 @@ function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
         end
         on_step === nothing || on_step(st, res)
     end
-    reason = st.time >= cfg.solver.t_stop - 1e-14 * max(1.0, cfg.solver.t_stop) ? :t_stop : :max_steps
+    reason = st.time >= target ? :t_stop : :max_steps
     return (reason, steps_taken)
 end
 
