@@ -1,5 +1,8 @@
 # Coupled transport experiment
 
+The [accelerated H₂ solver replay](sweep/) reproduces steps 242
+and 320 from their original preceding checkpoints.
+
 This experiment starts a new 100-shell z = 19 cloud at
 `c1c4becead27560a4f85cabddeedf413ca627c9f`. The comparison run is
 the [reconstructed energy cloud](../face/target/) at af78d1e.
