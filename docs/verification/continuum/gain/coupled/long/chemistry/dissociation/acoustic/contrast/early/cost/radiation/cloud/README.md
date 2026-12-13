@@ -8,8 +8,8 @@ are experiments with 100 radial shells and six continuum groups.
 
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
-| [Cell donor](donor/step20.csv) | 2596df8 | 235 | 1.92e−12 | 1.52e−12 |
-| [Reconstructed energy](face/step20.csv) | af78d1e | 20 | 4.90e−12 | 4.17e−12 |
+| [Cell donor](donor/step20.csv) | 2596df8 | 251 | 1.92e−12 | 1.52e−12 |
+| [Reconstructed energy](face/step20.csv) | af78d1e | 57 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
 13297026920.318604 s, the same initial fields, boundary conditions,
@@ -47,6 +47,27 @@ unambiguous locations and their changes within the rounding bounds.
 For 11 steps only the higher precision checkpoints discriminate the
 locations. The CSV above uses those checkpoints throughout.
 
+## Resource samples
+
+The two processes used one thread each with Julia 1.12.6 on macOS.
+These samples cover different physical conditions and iteration counts.
+They cannot rank the numerical methods by efficiency.
+
+| Live process | Physical footprint at sampling | Peak footprint | Peak RSS in status (bytes) | Allocation in one step (bytes) | Solver time (s) |
+|---|---:|---:|---:|---:|---:|
+| [Donor](donor/memory.txt), [step 251](donor/status251.toml) | 4.0 G | 4.9 G | 6,695,370,752 | 456,670,176 | 17.49 |
+| [Face](face/memory.txt), [step 57](face/status57.toml) | 3.6 G | 4.1 G | 6,104,678,400 | 199,560,528 | 8.28 |
+
+The footprint readings use the G units printed by macOS
+`vmmap -summary PID` during evolution, before the listed status
+samples. The saved memory tables contain only aggregate categories.
+RSS includes shared pages. The cumulative allocation counter includes
+temporary arrays. Neither measure gives the size of the persistent
+simulation state. Most dirty memory is untagged, so these observations
+alone cannot attribute it to the solver or Julia compilation. Compare
+individual operators with `scripts/profile_cost.jl` in the correct
+solver checkout before optimizing them.
+
 ## Reproduction
 
 Use Julia 1.12.6 with the installed manifest, one thread, one BLAS
@@ -73,8 +94,8 @@ compare physical arrays and histories separately. Use a fresh OUT.
 ```sh
 set -e
 mkdir "$OUT"
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 235 "$HERE/donor"
-python3 -B scripts/cloud_prefix.py --at-least "$FACE" 20 "$HERE/face"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 251 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$FACE" 57 "$HERE/face"
 for name in donor face
 do
   case "$name" in donor) run="$DONOR" ;; face) run="$FACE" ;; esac
