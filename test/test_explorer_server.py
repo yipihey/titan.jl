@@ -85,6 +85,80 @@ class Explorer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Solver clock"):
             check["verify"](self.url, "run1", root)
 
+    def test_stage_energy_quadrature(self):
+        check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["check_stage_energy"]
+        stats = dict(mode="be_fallback",dt_s="2",step="3")
+        budget = dict(h2_held_erg="-4",h2_escaped_erg="10")
+        parts = dict(endpoint=dict(held_erg_s="-2",escaped_erg_s="5"))
+        check(stats,budget,parts)
+        stats["mode"] = "trbdf2"
+        parts["midpoint"] = dict(held_erg_s="-2",escaped_erg_s="5")
+        check(stats,budget,parts)
+        parts["midpoint"]["held_erg_s"] = "2"
+        with self.assertRaisesRegex(ValueError,"held stage energy"):
+            check(stats,budget,parts)
+
+    def test_line_stages_and_restart(self):
+        root = self.run_dir
+        solver = root / "solver.csv"
+        stages = root / "h2_stages.csv"
+        solver.write_text("step,time_s,dt_s,mode,newton,gmres,error_estimate,rejected_newton,rejected_error,h2_transfers,h2_reuses\n"
+                          "1,10,10,be,3,4,0.1,0,0,2,0\n2,20,10,trbdf2,7,8,0.3,1,0,9,2\n")
+        head = ("step,stage,solves,held_erg_s,escaped_erg_s,relative,thermal\n"
+                "1,endpoint,1,-4,-5,0.1,0.2\n")
+        mid = "2,midpoint,2,5,6,0.3,0.4\n"
+        end = "2,endpoint,3,7,8,0.5,0.6\n"
+        stages.write_text(head + mid + end[:11])
+
+        def read():
+            path = "data/run1/frames.json?v=" + self.entry()["version"]
+            meta = json.loads(self.get(path))
+            return [dict(zip(meta["scalars"],f["s"],strict=True)) for f in meta["frames"]]
+
+        old = self.entry()["version"]
+        initial, partial = read()
+        self.assertIsNone(initial["h2_transfers"])
+        self.assertEqual(partial["h2_reuses"],2)
+        self.assertIsNone(partial["h2_midpoint_relative"])
+        self.assertIsNone(partial["h2_endpoint_thermal"])
+        stages.write_text(head + mid + end)
+        self.assertNotEqual(old,self.entry()["version"])
+        with self.assertRaises(HTTPError) as changed:
+            self.get("data/run1/frames.json?v=" + old)
+        self.assertEqual(changed.exception.code,409)
+        _, full = read()
+        self.assertEqual(full["h2_transfers"],9)
+        self.assertEqual(full["h2_midpoint_relative"],0.3)
+        self.assertEqual(full["h2_endpoint_thermal"],0.6)
+        self.assertEqual(full["h2_endpoint_solves"],3)
+        # Truncation on resume, followed by a one-stage fallback at the same step.
+        stages.write_text(head)
+        self.assertIsNone(read()[1]["h2_endpoint_solves"])
+        solver.write_text(solver.read_text().replace("trbdf2","be_fallback"))
+        stages.write_text(head + end)
+        _, resumed = read()
+        self.assertIsNone(resumed["h2_midpoint_solves"])
+        self.assertEqual(resumed["h2_endpoint_held_erg_s"],7)
+        self.publish(1)
+        _, first = read()
+        self.assertIsNone(first["h2_midpoint_solves"])
+        self.assertEqual(first["h2_endpoint_escaped_erg_s"],-5)
+        self.assertEqual(first["h2_reuses"],0)
+        with self.assertRaises(HTTPError) as private:
+            self.get("data/run1/h2_stages.csv")
+        self.assertEqual(private.exception.code,404)
+
+    def test_mismatched_solver_clock_and_duplicate_stages(self):
+        meta = dict(scalars=["step","time_s","dt_s"],frames=[dict(s=[4,40,10])])
+        path = self.run_dir / "solver.csv"
+        path.write_text("step,time_s,dt_s,gmres\n4,39,10,7\n")
+        with self.assertRaisesRegex(ValueError,"clocks differ"):
+            viewer["join_steps"](meta,path,("gmres",))
+        line = "4,endpoint,1,1,1,0,0\n"
+        path.write_text("step,stage,solves,held_erg_s,escaped_erg_s,relative,thermal\n"+line+line)
+        with self.assertRaisesRegex(ValueError,"unexpected H₂ stages"):
+            viewer["join_stages"](meta,path,{4:"be"})
+
     def test_gas_epoch_comes_from_the_initial_recipe(self):
         path = self.run_dir / "provenance.json"
         meta = json.loads(path.read_bytes())

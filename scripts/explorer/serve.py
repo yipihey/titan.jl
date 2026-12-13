@@ -2,6 +2,7 @@
 import csv
 from decimal import Decimal
 import hashlib
+from itertools import groupby
 import json
 import math
 import sys
@@ -22,27 +23,62 @@ def finite(value):
     return number if math.isfinite(number) else None
 
 
-def join_steps(meta, path, names):
-    """Join exact steps and accumulate the H₂ comparison over all accepted steps."""
+STAGES = ("midpoint", "endpoint")
+LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
+
+
+def extend_frames(meta, columns):
     i = meta["scalars"].index("step")
     frames = {row["s"][i]: row for row in meta["frames"]}
+    if len(frames) != len(meta["frames"]) or set(columns).intersection(meta["scalars"]):
+        raise ValueError("ambiguous snapshot")
+    meta["scalars"].extend(columns)
+    for frame in frames.values():
+        frame["s"].extend([None] * len(columns))
+    return frames
+
+
+def join_stages(meta, path, modes):
+    """Only publish complete accepted stages that have matching solver rows."""
+    columns = [f"h2_{stage}_{k}" for stage in STAGES for k in LINE_FIELDS]
+    frames = extend_frames(meta, columns)
+    with path.open() as file:
+        rows = csv.DictReader(line for line in file if line.endswith("\n"))
+        previous = -1
+        for step, group in groupby(rows, key=lambda row: int(row["step"])):
+            if step <= previous:
+                raise ValueError("unordered H₂ stages")
+            previous = step
+            if step not in frames or step not in modes:
+                continue
+            records = list(group)
+            expected = {"trbdf2": STAGES, "be": ("endpoint",), "be_fallback": ("endpoint",)}[modes[step]]
+            stages = tuple(row["stage"] for row in records)
+            if stages != expected[:len(stages)]:
+                raise ValueError("unexpected H₂ stages")
+            if stages == expected:
+                values = [finite(row[k]) for row in records for k in LINE_FIELDS]
+                frames[step]["s"][-len(values):] = values
+
+
+def join_steps(meta, path, names):
+    """Join exact steps and accumulate the H₂ comparison over all accepted steps."""
+    modes = {}
     with path.open() as file:
         rows = csv.DictReader(line for line in file if line.endswith("\n"))
         derived = ()
-        if path.name == "conservation.csv":
-            extra = ("h2_escaped_erg", "h2_held_erg")
-            header = set(rows.fieldnames or ())
-            if header.intersection(extra):
-                if not header.issuperset(extra):
-                    raise ValueError("incomplete H₂ budget")
-                names += extra
+        header = set(rows.fieldnames or ())
+        energy = path.name == "conservation.csv"
+        extra = ("h2_escaped_erg", "h2_held_erg") if energy else ("h2_transfers", "h2_reuses")
+        if header.intersection(extra):
+            if not header.issuperset(extra):
+                raise ValueError("incomplete H₂ columns")
+            names += extra
+            if energy:
                 derived = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
         columns = names + derived
-        if len(frames) != len(meta["frames"]) or set(columns).intersection(meta["scalars"]):
-            raise ValueError("ambiguous snapshot")
-        meta["scalars"].extend(columns)
-        for row in frames.values():
-            row["s"].extend([None] * len(columns))
+        frames = extend_frames(meta, columns)
+        clocks = {k: meta["scalars"].index(k) for k in ("time_s","dt_s") if k in meta["scalars"]}
         previous = -1
         # Branches begin at their own first frame. A missing step makes
         # every later prefix incomplete, but exact step values remain useful.
@@ -64,6 +100,12 @@ def join_steps(meta, path, names):
                     escaped += abs(Decimal(row["h2_escaped_erg"]))
             previous = step
             if step in frames:
+                if not energy:
+                    for key, index in clocks.items():
+                        if key in row and finite(row[key]) != frames[step]["s"][index]:
+                            raise ValueError("solver and frame clocks differ")
+                    if "mode" in row:
+                        modes[step] = row["mode"]
                 values = [finite(row[k]) for k in names]
                 if derived:
                     if complete and step > start:
@@ -72,6 +114,7 @@ def join_steps(meta, path, names):
                     else:
                         values.extend([None] * len(derived))
                 frames[step]["s"][-len(columns):] = values
+    return modes
 
 
 class Run:
@@ -85,7 +128,7 @@ class Run:
             raise ValueError(f"Expected a managed run or frame directory at {path}")
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed:
-            self.files.update({k: self.root / k for k in LEDGERS})
+            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv")})
 
     def version(self, binary_only=False):
         # Includes the inode to detect atomic replacement, even at equal size.
@@ -139,9 +182,13 @@ class Run:
         data = self.files[key].read_bytes()
         if key == "frames.json" and self.managed:
             meta = json.loads(data)
+            modes = {}
             for filename, names in LEDGERS.items():
                 if self.files[filename].is_file():
-                    join_steps(meta, self.files[filename], names)
+                    modes.update(join_steps(meta, self.files[filename], names))
+            stages = self.files["h2_stages.csv"]
+            if stages.is_file():
+                join_stages(meta, stages, modes)
             data = json.dumps(meta, allow_nan=False).encode()
         if version != self.version():
             raise ValueError("changed during read")

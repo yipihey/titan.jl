@@ -6,6 +6,7 @@ No run data is uploaded. The URL is the explorer root, including any mount path.
 """
 import argparse
 import csv
+from contextlib import nullcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -32,21 +33,44 @@ def record(rows, step):
     return row
 
 
+def check_stage_energy(stats, budget, parts):
+    """Reproduce the solver's Float64 quadrature, including one-stage fallback."""
+    gamma = 2 - math.sqrt(2)
+    b = (1-gamma)**2 / (gamma*(2-gamma))
+    c = (1-gamma) / (2-gamma)
+    for kind in ("held", "escaped"):
+        field = kind + "_erg_s"
+        power = float(parts["endpoint"][field])
+        if stats["mode"] == "trbdf2":
+            power = gamma*(1+b)*float(parts["midpoint"][field]) + c*power
+        energy = power*float(stats["dt_s"])
+        if not math.isfinite(energy) or energy != float(budget["h2_"+kind+"_erg"]):
+            raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
+
+
 def check_index(root, meta, entry):
     local = json.loads((root / "export/frames.json").read_bytes())
     names = local["scalars"]
     frames = meta["frames"]
     if not frames or len(frames) != entry["frames"] or entry["step"] != len(frames)-1:
         raise ValueError("Expected every frame from step zero")
-    if (len(local["frames"]) < len(frames) or meta["fields"] != local["fields"]
-            or meta["scalars"] != names + list(SOLVER + ENERGY + TOTALS)):
+    if len(local["frames"]) < len(frames) or meta["fields"] != local["fields"]:
         raise ValueError("Index or field definitions differ")
     offset = 0
     drift = escaped = Fraction(0)
+    stages = root / "h2_stages.csv"
     with ((root / "diagnostics.csv").open() as diag,
           (root / "solver.csv").open() as solver,
-          (root / "conservation.csv").open() as energy):
+          (root / "conservation.csv").open() as energy,
+          (stages.open() if stages.exists() else nullcontext()) as source):
         diagnostics, iterations, balances = map(csv.DictReader, (diag, solver, energy))
+        counters = ("h2_transfers","h2_reuses") if "h2_transfers" in iterations.fieldnames else ()
+        fields = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
+        lines = csv.DictReader(source) if source else None
+        extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
+        columns = list(SOLVER + counters + ENERGY + TOTALS) + extra
+        if meta["scalars"] != names + columns:
+            raise ValueError("Unexpected diagnostic columns")
         for step, frame in enumerate(frames):
             source = local["frames"][step]
             if (source["off"] != offset or frame["off"] != offset
@@ -62,14 +86,25 @@ def check_index(root, meta, entry):
                 for key in ("time_s", "dt_s"):
                     if float(stats[key]) != float(row[key]):
                         raise ValueError(f"Solver clock differs at step {step}")
-                expected.extend(number(stats[k]) for k in SOLVER)
+                expected.extend(number(stats[k]) for k in SOLVER + counters)
                 expected.extend(number(budget[k]) for k in ENERGY)
                 # Exact sums of the CSV decimals, independent of server arithmetic.
                 drift += Fraction(budget["imbalance"])
                 escaped += abs(Fraction(budget["h2_escaped_erg"]))
                 expected.extend((float(drift), float(escaped), float(drift/escaped) if escaped else None))
+                if lines:
+                    parts = {}
+                    if stats["mode"] != "trbdf2":
+                        expected.extend([None] * len(fields))
+                    for stage in (("midpoint","endpoint") if stats["mode"] == "trbdf2" else ("endpoint",)):
+                        part = record(lines, step)
+                        if part["stage"] != stage:
+                            raise ValueError(f"Expected {stage} at step {step}")
+                        parts[stage] = part
+                        expected.extend(number(part[k]) for k in fields)
+                    check_stage_energy(stats, budget, parts)
             else:
-                expected.extend([None] * (len(SOLVER) + len(ENERGY) + len(TOTALS)))
+                expected.extend([None] * len(columns))
             for key, actual, value in zip(meta["scalars"], frame["s"], expected, strict=True):
                 if actual != value:
                     raise ValueError(f"Served {key} differs at step {step}")

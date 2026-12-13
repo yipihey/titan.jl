@@ -441,7 +441,31 @@ function profileAt(f, fields, i) {
   const ratio = value/d;
   return finite(ratio) ? ratio : NaN;
 }
+const couplingTracks = {
+  h2_transfers: ["H₂ transfer calculations per step", false],
+  h2_reuses: ["H₂ transfer cache hits per step", false]
+};
+const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
+const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+for (const [stage, label, where] of [
+  ["midpoint","TR","The trapezoidal stage samples the midpoint of the first substep."],
+  ["endpoint","Endpoint","The final stage samples the end of the step, including for backward Euler."]
+]) {
+  const add = (key, title, log, text) => {
+    const name = "h2_" + stage + "_" + key;
+    couplingTracks[name] = [label + " · H₂ " + title, log];
+    couplingNotes[name] = where + " " + text;
+  };
+  const power = "Positive power denotes cooling or outward escape. Stage powers are instantaneous. Step energies include integrator weights.";
+  const comparison = "Compare each shell’s cooling in the gas solve with the luminosity difference from refreshed line transfer. ";
+  add("held_erg_s", "gas loss (erg/s)", false, "Sum of shell losses in the final gas solve. " + power);
+  add("escaped_erg_s", "escape (erg/s)", false, "Outer luminosity after refreshing the line transfer. " + power);
+  add("solves", "coupling iterations", false, "Gas solves in the accepted stage only. Transfer counts cover retries as well.");
+  add("relative", "relative power mismatch", true, comparison + "Sum the absolute differences and divide by the sum of absolute refreshed powers.");
+  add("thermal", "largest thermal mismatch", true, comparison + "Maximum absolute difference times the stage time coefficient divided by shell mass and sound speed squared.");
+}
 const SLAB = {
+  ...couplingTracks,
   ...peakLabels,
   ...Object.fromEntries(Object.entries(siteTracks).map(([k,v])=>[k,v.label])),
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
@@ -1126,8 +1150,9 @@ function drawTrack() {
   if (track) $("zoneNote").textContent = track.definition +
     ". The zone number stays fixed as the mesh changes. It may sample different gas and radii over time or across runs. Only matching field definitions are compared. Missing samples leave gaps. History CSV includes this series.";
   const siteTrack = Object.hasOwn(siteTracks, yk);
-  $("chemNote").hidden = !siteTrack;
-  if (siteTrack) $("chemNote").textContent = siteTracks[yk].note || rateNote;
+  const coupling = Object.hasOwn(couplingNotes, yk);
+  $("chemNote").hidden = !siteTrack && !coupling;
+  if (coupling || siteTrack) $("chemNote").textContent = coupling ? couplingNotes[yk] : siteTracks[yk].note || rateNote;
   $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
   $("recentControl").hidden = $("recentNote").hidden = xk !== "recent_s";
   if (xk === "recent_s") {

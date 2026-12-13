@@ -284,6 +284,30 @@ or is unavailable. Retry with the current index after publication.
 Sparse recordings, branch starts and standalone exports have different
 history coverage and are outside the scope of this check.
 
+### Inspecting H₂ transfer and cooling
+
+For managed runs with a stage history, use Track to select the TR or
+endpoint H₂ coupling iterations, gas loss, escape, relative power
+mismatch or largest thermal mismatch. History CSV includes the results
+at every saved frame. The two transfer counters, when available, include
+rejected attempts. A cache hit reuses an identical transfer input.
+Counts exclude profile generation. A cold restart can reduce cache hits.
+
+Stage powers are in erg/s. Positive gas loss means cooling. Positive
+escape is outward. At each accepted stage the solver compares the shell
+powers used in the gas solve with the refreshed luminosity differences.
+The relative mismatch is the sum of absolute changes divided by the
+sum of absolute refreshed shell powers. The thermal mismatch is the
+maximum absolute change times the stage coefficient in seconds divided
+by the shell mass times the gas sound speed squared. Both are
+dimensionless. Compare each with solver.h2_coupling_tol in config.toml.
+They assess iteration convergence only. A small mismatch cannot
+establish that a coarse time step or grid resolves the line physics.
+
+The [stage checks](verification/explorer/README.md#hydrogen-line-transfer)
+cover both stages of TR-BDF2 and one-stage backward Euler. The verifier
+also reconstructs held and escaping step energies from the stage powers.
+
 ## Continuation and recovery
 
 Each run owns an exclusive .writer file. A directory must be new for run,

@@ -484,3 +484,51 @@ the z = 19 pilot and the first 198 frames of the live interface opacity
 trial. The live test used the public viewer. The clock and hover tests
 also passed on the pilot. Hovering moved none of the 58 charts on any
 of the three horizontal axes at widths 375, 760, 1064 and 1300 pixels.
+
+## Hydrogen line transfer
+
+The managed explorer now includes accepted H₂ coupling stages and
+transfer counters in Track and History CSV. The [run guide](../../RUNS.md#inspecting-h₂-transfer-and-cooling)
+defines each diagnostic. Only complete stages at a saved step with a
+matching solver record are shown. TR is blank for backward Euler,
+including fallback, and the initial state has no preceding step.
+A changed ledger invalidates the saved version even without a new
+profile. No additional files are directly downloadable.
+
+The [independent verifier](../../../scripts/explorer/verify.py) checks
+the raw stage records. For TR-BDF2 let γ = 2 − √2, B = (1 − γ)² /
+[γ(2 − γ)] and C = (1 − γ)/(2 − γ). For each power, multiply the
+weighted sum γ(1 + B) P_TR + C P_end by the full accepted duration.
+For backward Euler use the endpoint alone. Require the resulting
+Float64 energies to match both line entries in the conservation history.
+This tests the records and arithmetic of the implementation.
+
+| Cloud | Last step sampled | Transfers | Reuses | Accepted coupling iterations | Max relative mismatch | Max thermal mismatch |
+|---|---:|---:|---:|---:|---:|---:|
+| Spectral pilot | 377 | 1,544 | 430 | 901 | 9.728e−7 | 4.419e−7 |
+| α_t = 0.01 | 299 | 1,184 | 326 | 757 | 7.879e−7 | 3.093e−7 |
+| Face opacity | 346 | 1,434 | 402 | 833 | 9.998e−7 | 6.356e−7 |
+| First-law trial | 225 | 766 | 251 | 460 | 9.824e−7 | 6.383e−7 |
+
+These prefixes span different physical intervals. All 1,247 steps
+match both energies. The maxima are below the configured 1e−6.
+The face-opacity trial used fallback at 289 and backward Euler at
+290–292. The thermal and relative measures compare cooling against
+refreshed transfer, independently of the convective heat flux.
+
+Use Node with Playwright and Chrome. Set URL to the viewer root, RUN
+to the selected managed cloud with every step saved, and ID to its
+viewer name. Use a saved copy for a reproducible frame count.
+
+```sh
+python3 -B test/test_explorer_server.py
+python3 -B scripts/explorer/verify.py "$URL" "$ID" "$RUN"
+node test/explorer_stages.cjs "${URL}?run=$ID" "$RUN"
+node test/explorer_hover.cjs "${URL}?run=$ID"
+```
+
+All 16 server tests passed. The mobile check compared all 12 new
+columns against source histories on 378 pilot frames locally and
+349 face-opacity frames through Funnel. In the pilot, the maximum
+hover shift was zero pixels across 58 charts on all three radial
+axes at 375, 760, 1064 and 1300 pixels.
