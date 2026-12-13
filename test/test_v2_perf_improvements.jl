@@ -16,6 +16,7 @@ using Titan.Trbdf2
 using Titan.ExplorerFrame
 
 @testset "v2-prod Solver, Exact Performance, Cold-Degenerate EOS/CR & Diagnostics Improvements" begin
+    include("test_cauchy_descent.jl")
 
     @testset "1. Scale-before-squaring GMRES & posmap E_g step dmax" begin
         # Extreme CGS scale (1e160) where ω^2 == 0.0 in IEEE-754 Float64 under naive ω^2 * (a*b) inner products.

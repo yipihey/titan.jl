@@ -271,6 +271,14 @@ function _fill_cross_stage_scales!(r_scale::Vector{Float64}, row_mer::Vector{Flo
 end
 
 include("ActiveSet.jl")
+
+# The Cauchy direction has negative slope. Its Armijo target can round
+# back to the old objective. Equality then gives no measured descent and
+# can consume every remaining Newton iteration on a stalled fallback.
+@inline function _cauchy_decreases(before,after,required_drop)
+    isfinite(after) && after < before && 0.5 * after^2 <= 0.5 * before^2 - required_drop
+end
+
 function _admissible_convection(st, L, cfg, sc, tol)
     L.iw > 0 && cfg.convection.enabled || return true
     limit = max(10.0 * tol, 1.0e-8)
@@ -1097,11 +1105,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 @. nk.δ = tc * gdir
                 dmax, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0, sc_it)
                 α = 1.0
-                Psi0 = 0.5 * merit0^2
                 for _ in 1:12
                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row)
-                    if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope
+                    if _cauchy_decreases(merit0,merit1,-1e-4 * α * tc * slope)
                         dmax_acc, _ = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it)
                         copyto!(st, st_try)
                         accepted = true

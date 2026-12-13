@@ -57,7 +57,8 @@ power must not be interpreted as zero.
 The [20 additional steps](continued/solver.csv) use 63 H₂ transfers
 and 1,197.6 s in the driver including compilation. The sole Newton
 retry at step 34 takes the step total to 444.3 s and 3,143 of the
-4,226 GMRES iterations. The [archived energy ledger](continued/conservation.csv)
+4,226 GMRES iterations. See the [separate retry study](descent.md)
+for the cause and an exact replay. The [archived energy ledger](continued/conservation.csv)
 reports a cumulative signed imbalance of −8.29e38 erg against
 1.532e45 erg escaped in H₂ over steps 28–47. It retains the
 [isotropic pressure approximation](transient.md#boundary-work-and-restart).
