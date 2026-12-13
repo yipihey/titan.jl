@@ -1,5 +1,8 @@
 # Sensitivity to concentrating the initial gas
 
+The [coupled pressure fit](supported/) follows up these offline tests
+with convection enabled and the measured signed velocity retained.
+
 ## Pressure sign
 
 The [initialization audit](../) identifies inward pressure forces near

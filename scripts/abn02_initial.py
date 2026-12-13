@@ -7,6 +7,7 @@ has no independent momentum row. Optional later steps check gravity only.
 import argparse
 from bisect import bisect_left
 import csv
+import json
 from itertools import pairwise
 import math
 from pathlib import Path
@@ -67,6 +68,19 @@ def interpolate(curve,x):
     return b+(x-a)*(d-b)/(c-a)
 
 
+def support_join(root,mass):
+    args = json.loads((root/"provenance.json").read_text())["args"]
+    values = [arg.split("=",1)[1] if "=" in arg else args[i+1]
+              for i,arg in enumerate(args) if arg.split("=",1)[0]=="--support-msun"]
+    if not values:
+        return 0
+    request = float(values[-1])
+    i = bisect_left(mass,request*M_SUN)
+    if not 0<i<len(mass)-1:
+        raise ValueError("Invalid core match")
+    return i
+
+
 def audit(root,later=()):
     path = source_profile(root)
     bc = tomllib.loads((root/"boundary.toml").read_text())
@@ -79,6 +93,15 @@ def audit(root,later=()):
     m,v,t,x = (samples(path,name) for name in ("M_r","vr_M","T_M","fH2_M"))
     rc,mc = (10**z for z in m[0])
     rv = rc*(10**v[0][0]/mc)**(1/3)
+    join = support_join(root,s["m"])
+    if join:
+        # The fitted profile keeps the join and exterior fixed. Integrate
+        # mass from shell densities, including the partial shell at the
+        # innermost measured velocity. Check the fitted pressure separately.
+        anchor = 10**v[0][0]*M_SUN
+        j = bisect_left(s["m"],anchor)
+        inside = (anchor-math.fsum(snap.mass[:j-1]))/s["rho"][j-1]
+        rv = math.cbrt(s["r"][j-1]**3+3*inside/(4*math.pi))/PC_CM
     X = snap.config["microphysics"]["x_primordial"]
     cmb = 2.725*(1+19)
     if not (s["m"][0]==s["r"][0]==s["u"][0]==snap.config["mesh"]["inner_mass"]==0
@@ -92,6 +115,8 @@ def audit(root,later=()):
     for i,r in enumerate(s["r"][1:],1):
         pc = r/PC_CM
         gas = mc*(pc/rc)**3 if pc<=rc else 10**interpolate(m,math.log10(pc))
+        if i<join:
+            gas = math.fsum(snap.mass[:i])/M_SUN
         u = 1e5*(v[0][1]*pc/rv if pc<=rv else interpolate(v,math.log10(gas)))
         verify("gas mass",s["m"][i],gas*M_SUN)
         verify("shell mass",snap.mass[i-1],(gas-prev)*M_SUN)

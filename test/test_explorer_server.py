@@ -327,6 +327,14 @@ class Explorer(unittest.TestCase):
             status.write_text(f'state = "running"\nstep = 3\nconvection_enabled = {value}\n')
             self.assertEqual("convection off" in self.entry()["label"],value=="false")
 
+    def test_initial_pressure_fit_label(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        for args in ([],["--support-msun","72"],["--support-msun=72"]):
+            meta["args"] = ["run","z19",*args]
+            path.write_text(json.dumps(meta))
+            self.assertEqual("fitted core" in self.entry()["label"],bool(args))
+
     def test_line_budget(self):
         (self.run_dir / "conservation.csv").write_text(
             "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"

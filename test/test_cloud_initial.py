@@ -1,14 +1,30 @@
 """Independent uniform sphere and corrupted halo records."""
 import math
+import json
+import tempfile
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from abn02_initial import check_halo, interpolate, PC_CM, G, GEV_G
+from abn02_initial import check_halo, interpolate, support_join, PC_CM, M_SUN, G, GEV_G
 
 
 class CloudInitial(unittest.TestCase):
+    def test_match_face(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def join(*args):
+                (root/"provenance.json").write_text(json.dumps(dict(args=["run","z19",*args])))
+                return support_join(root,[0.,M_SUN,3*M_SUN,5*M_SUN])
+
+            self.assertEqual(join(),0)
+            self.assertEqual(join("--support-msun=1"),1)
+            self.assertEqual(join("--support-msun","2"),2)
+            for m in ("0","-1","nan","inf","4"):
+                with self.assertRaises(ValueError):
+                    join("--support-msun",m)
+
     def test_uniform_sphere(self):
         radii = [0.1*PC_CM,PC_CM,10*PC_CM]
         data = [(-1,0),(0,0),(1,0)]

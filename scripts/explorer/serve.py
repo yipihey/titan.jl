@@ -262,6 +262,8 @@ class Run:
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
+                if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
+                    recipe += " · fitted core"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
             if status.get("convection_enabled") is False:
                 entry["label"] += " · convection off"
