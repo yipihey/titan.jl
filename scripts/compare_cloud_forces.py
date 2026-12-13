@@ -6,6 +6,7 @@ Requires h5dump and Python 3.11+. No temporal or spatial interpolation.
 """
 import argparse
 import csv
+from itertools import pairwise
 import math
 from pathlib import Path
 import struct
@@ -57,6 +58,7 @@ def snapshot(root, step):
     # the outer-face convention and the H₂ species index.
     for field, values in (
         ("logr_o", (math.log10(r/R_SUN) for r in state["r"][1:])),
+        ("u", (0.5*(left+right)/1e5 for left,right in pairwise(state["u"]))),
         ("logT", map(math.log10, state["T"])),
         ("logrho", map(math.log10, state["rho"])),
         ("xH2", state["x_chem_2"]),

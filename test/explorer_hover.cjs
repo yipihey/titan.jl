@@ -10,6 +10,14 @@ async function check(browser, url, width, touch) {
   page.on("pageerror",e=>errors.push(String(e)));
   await page.goto(url);
   await page.waitForFunction(()=>window.__ready && document.querySelector("#pc0")._profile);
+  const fields = await page.evaluate(()=>Object.fromEntries(window.__ex.RUNS[window.__ex.ST.run].meta.fields));
+  if (fields.u === "u [km/s]" && fields.mom_pressure?.includes("at zone outer face")) {
+    await page.selectOption("#field","u");
+    const description = await page.textContent("#definition");
+    assert.match(description,/Mean of inner and outer face velocities .*positive outward/);
+    assert.match(description,/Momentum terms use the outer face/);
+    assert.equal(await page.locator(".prof .ydesc").filter({hasText:description}).count(),1);
+  }
   await page.evaluate(()=>document.fonts.ready);
   for (const axis of ["logr","zone","logm"]) {
     await page.selectOption("#xax",axis);

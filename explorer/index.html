@@ -492,6 +492,10 @@ async function loadRun(e) {
       buf = await rb.arrayBuffer();
     }
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
+    // Older files also use the short label. Only infer the averaging convention
+    // for the schema that records the momentum terms on shell boundaries.
+    if (desc.u === "u [km/s]" && desc.mom_pressure?.includes("at zone outer face"))
+      desc.u = "Mean of inner and outer face velocities [km/s], positive outward. Momentum terms use the outer face.";
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
     // One Float32 significand per rate, with a separate binary exponent
     // so cold molecular gas can retain nonzero values below 10⁻⁴⁵.
