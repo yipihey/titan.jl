@@ -22,7 +22,7 @@ initial agreement does not persist over the collapse.
 
 All 20 elapsed times agree exactly. Step 20 ends at 13297026920.318604 s
 (421.36 years). The next accepted durations are 6.651e9 and 5.173e9 s.
-The [trial history](adiabat239/solver.csv) records the difference.
+The [trial history](adiabat/solver.csv) records the difference.
 
 | Step 20 | Pilot | First-law trial |
 |---|---:|---:|
@@ -99,11 +99,11 @@ do
   cmp "$RUN/$f" "$TRIAL/$f"
 done
 h5diff -q "$RUN/ck/ck_000000000.h5" "$TRIAL/ck/ck_000000000.h5" /state
-python3 -B scripts/cloud_prefix.py "$TRIAL" 239 "$HERE/adiabat239"
+python3 -B scripts/cloud_prefix.py "$TRIAL" 240 "$HERE/adiabat"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
   scripts/cloud_contrast.jl "$RUN" "$HERE/../../../../../prefix.sha256" "$OUT/pilot" 1 20
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$ADIABAT" \
-  scripts/cloud_contrast.jl "$TRIAL" "$HERE/adiabat239/prefix.sha256" "$OUT/trial" 1 20
+  scripts/cloud_contrast.jl "$TRIAL" "$HERE/adiabat/prefix.sha256" "$OUT/trial" 1 20
 python3 -B test/check_cloud_enthalpy.py "$RUN" "$OUT/pilot/contrast.csv" 20 83 > "$OUT/pilot83.csv"
 python3 -B test/check_cloud_enthalpy.py "$TRIAL" "$OUT/trial/contrast.csv" 20 83 > "$OUT/trial83.csv"
 python3 -B scripts/compare_cloud_states.py "$RUN/ck/ck_000000020.h5" \

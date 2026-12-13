@@ -43,7 +43,7 @@ It cannot establish that the trial avoids a later heating instability.
 The [energy reduction](intervals.csv) uses 256-bit sums of extensive
 terms. After the first step, solver times were 9,386 and 3,117 s.
 They cover different numbers of steps along different trajectories.
-The [trial record](../adiabat239/solver.csv) includes retries.
+The [trial record](../adiabat/solver.csv) includes retries.
 The [target status](status.toml) and [checkpoint digest](latest.toml)
 were preserved before continuation.
 
@@ -58,7 +58,7 @@ remains possible after further steps.
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 239 "$HERE/../adiabat239"
+python3 -B scripts/cloud_prefix.py "$TRIAL" 240 "$HERE/../adiabat"
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
   scripts/compare_clouds.jl --at-time=136853835481474.06 "$OUT" "$RUN" "$TRIAL"
 python3 -B scripts/compare_cloud_states.py "$RUN/ck/ck_000000330.h5" \
@@ -86,3 +86,25 @@ the stored configuration, checkpoint and runtime before advancing.
 bin/titan resume "$TRIAL" --h2-tables "$TABLES" --every 1 --snap 1 \
   --steps 128 --wall 10800
 ```
+
+### First new step
+
+The [continuation](../adiabat/solver.csv) reached step 240 at
+136863084386073.48 s. Its first new step of 9.248904599421875e9 s
+advanced the clock past the pilot stop. It took 15 Newton iterations
+and 144 GMRES iterations without a rejected attempt. Exclude its
+356.26 solver seconds from warm timings because of compilation.
+
+The centre reached 1,047.12 K at 1.0895e−15 g cm⁻³ with no
+protostar detected. Both [line stages](../adiabat/h2_stages.csv)
+used two coupling iterations. The original [energy report](../adiabat/conservation.csv)
+gave 4.00947e44 erg escaping in H₂ lines and signed imbalance
++4.46542e40 erg over this step. These are the solver's original
+Float64 totals.
+
+Extending the [verified history](../adiabat/prefix.sha256) preserved
+all input and checkpoint digests and all accepted history bytes through
+239. The public explorer reproduced all 241 frames through step 240
+including 11,953,600 profile bytes. This establishes a published
+continuation of the trial. It does not test an uninterrupted replay
+at this particular boundary or establish accuracy past the pilot stop.
