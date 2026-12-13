@@ -202,6 +202,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="ctl"><label for="zone">Zone</label><input type="number" min="1" value="1" step="1" id="zone"></div>
       <div class="ctl"><label for="field">Field</label><select id="field"></select></div>
       <output class="mono" id="sample"></output>
+      <button id="trackZone">Track zone</button>
       <button id="profileCSV">Profile CSV</button><button id="trackCSV">History CSV</button>
     </div>
     <p class="note" id="definition"></p>
@@ -245,6 +246,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       </div></div>
     <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
+    <p class="note" id="zoneNote" hidden></p>
     <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre.</p>
     <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
     <p class="note">Click a track to jump to the nearest frame of the selected run. The vertical line marks the frame shown above. The x axis chosen here is shared by the burning and photosphere charts below.</p>
@@ -1058,7 +1060,7 @@ function historyCursor(cv, px) {
   cv._guide.hidden = i < 0;
   if (i >= 0) cv._guide.style.left = map.A.X(map.xs[i]) + "px";
   const q = map && RUNS[ST.run].frames[i < 0 ? ST.i : i]?.s;
-  cv._readout.textContent = q ? map.label(q) : "";
+  cv._readout.textContent = q ? map.label(q, i < 0 ? ST.i : i) : "";
 }
 function historyMap(cv, map) {
   cv._map = map;
@@ -1089,15 +1091,32 @@ function scalarChart(cv, ser, opt) {
 }
 const xdesc = (q, xk) => xk === "recent_s" ? fmt(q.recent_s) + " s" : xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
 
+// Keep the chosen index independent of the probe, which can move when
+// replaying an earlier frame with fewer zones. Sample only on demand.
+function zoneValue(fr, track) {
+  const v = fr.f[track.field]?.[track.zone - 1];
+  return finite(v) ? v : NaN;
+}
 function fillTrackSel() {
   const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => !["nz","t_yr","step","recent_s"].includes(k)) : [];
-  const sig = keys.join(",") + "|" + (R ? R.frames.length > 0 : 0); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
-  sel.innerHTML = keys.map(k => `<option value="${esc(k)}">${esc((SLAB[k] || [k])[0])}</option>`).join("");
+  const track = ST.zoneTrack;
+  if (track && R?.desc[track.field] === track.definition) keys.unshift("@zone");
+  const sig = keys.join(",") + "|" + (track?.label || ""); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
+  sel.replaceChildren(...keys.map(k => new Option(k === "@zone" ? track.label : (SLAB[k] || [k])[0], k)));
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
 }
 const rateNote = $("chemNote").textContent;
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
+  const track = yk === "@zone" ? ST.zoneTrack : null;
+  $("trh").textContent = track ? track.label : (SLAB[yk] || [yk])[0];
+  $("zoneNote").hidden = !track;
+  if (track) $("zoneNote").textContent = track.definition +
+    ". The zone number stays fixed as the mesh changes. It may sample different gas and radii over time or across runs. Only matching field definitions are compared. Missing samples leave gaps. History CSV includes this series.";
+  const siteTrack = Object.hasOwn(siteTracks, yk);
+  $("chemNote").hidden = !siteTrack;
+  if (siteTrack) $("chemNote").textContent = siteTracks[yk].note || rateNote;
+  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
   $("recentControl").hidden = $("recentNote").hidden = xk !== "recent_s";
   if (xk === "recent_s") {
     const input = $("recentCount"), frames = RUNS[ST.run].frames;
@@ -1110,24 +1129,19 @@ function drawTrack() {
       }
     }
     if (!(ST.recentStart < 0)) {
-      $("trh").textContent = (SLAB[yk] || [yk])[0];
       note(g, !Number.isSafeInteger(count) || count < 2 ? "Enter at least two frames." : "No verified recent interval.");
       historyMap(cv,null);
       return;
     }
   }
-  const siteTrack = Object.hasOwn(siteTracks, yk);
-  $("chemNote").hidden = !siteTrack;
-  if (siteTrack) $("chemNote").textContent = siteTracks[yk].note || rateNote;
-  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {
-    const R = RUNS[key]; if (!R || !R.frames.length || !onTrack(key) || !R.scalars.includes(yk)) continue;
-    series.push({ key, pts: R.frames.map(fr => { const x = trackX(fr), v = fr.s[yk]; return [x, ylog ? lgp(v) : v] }) });
+    const R = RUNS[key]; if (!R || !R.frames.length || !onTrack(key)) continue;
+    if (track ? R.desc[track.field] !== track.definition : !R.scalars.includes(yk)) continue;
+    series.push({ key, pts: R.frames.map(fr => { const x = trackX(fr), v = track ? zoneValue(fr, track) : fr.s[yk]; return [x, ylog ? lgp(v) : v] }) });
   }
   const xs = [], ys = []; series.forEach(S => S.pts.forEach(([x, y]) => { if (finite(x) && finite(y)) { xs.push(x); ys.push(y) } }));
-  $("trh").textContent = (SLAB[yk] || [yk])[0];
   if (!xs.length) { note(g, "No finite values of this quantity yet."); historyMap(cv, null); return }
   let xl = xk === "recent_s" ? [ST.recentStart,0] : mm(xs), yl = mm(ys);
   if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1]; const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
@@ -1139,7 +1153,7 @@ function drawTrack() {
     if (finite(x) && finite(y)) { g.fillStyle = col(ST.run); g.strokeStyle = tok("--panel"); g.lineWidth = 2; g.beginPath(); g.arc(A.X(x), A.Y(y), 4.5, 0, 7); g.fill(); g.stroke() } }
   g.restore();
   historyMap(cv, cur ? { A, xs:cur.pts.map(([x,y]) => finite(y) ? x : NaN),
-    label:q => xdesc(q, xk) + "  ·  " + fmt(q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "")
+    label:(q,i) => xdesc(q, xk) + "  ·  " + fmt(track ? cur.pts[i][1] : q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "")
   } : null);
 }
 function drawPhot() {
@@ -1317,6 +1331,7 @@ function probe() {
   zone.max = fr.n;
   if (+zone.value > fr.n) zone.value = fr.n;
   const k = field.value, z = +zone.value;
+  $("trackZone").disabled = !Number.isInteger(z) || z < 1 || z > fr.n;
   const v = fr.f[k][z - 1];
   $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
     finite(v) ? v.toPrecision(9) : "Unavailable";
@@ -1337,6 +1352,11 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  if (!profile && $("ty").value === "@zone") {
+    const track = ST.zoneTrack;
+    header.push("zone_" + track.zone + "_" + track.field);
+    rows.forEach((row,i) => row.push(zoneValue(R.frames[i], track)));
+  }
   downloadCSV(R,header,rows,profile ? "-step-" + fr.s.step : "-history");
 }
 function downloadCSV(R,header,rows,suffix) {
@@ -1365,6 +1385,14 @@ function selectZone() {
 }
 $("zone").addEventListener("input", selectZone);
 $("field").addEventListener("change", probe);
+$("trackZone").addEventListener("click", () => {
+  const zone = $("zone").valueAsNumber, field = $("field").value;
+  ST.zoneTrack = { zone, field, definition:RUNS[ST.run].desc[field], label:"Zone " + zone + " · " + field };
+  fillTrackSel();
+  $("ty").value = "@zone";
+  drawTrack();
+  $("sec_track").scrollIntoView();
+});
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 

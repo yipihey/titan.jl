@@ -137,6 +137,13 @@ A numerical stop carries no implication for stellar death.
   report the signed offset, take the first frame on ties and do no
   interpolation. A large offset or repeated central density can put the
   selected frame in a different physical phase.
+- Choose a zone and field in the probe and press **Track zone**. The plot
+  keeps that zone number even if you move the probe. Press the button
+  again to replace the selection. While this track is selected, History
+  CSV adds a column such as `zone_2_logT` in the probe's units. Blank
+  cells mark missing zones or missing values. Overlays require matching
+  field definitions. Changing meshes can put the same numbered zone at
+  different radii or enclosed masses. Gas can flow through a fixed zone.
 - In Track, choose Peak density, Central / peak density, or the peak zone,
   radius, enclosed mass or gas temperature. History CSV includes these
   quantities. The peak is the first maximum of the stored Float32 log

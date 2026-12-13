@@ -465,3 +465,22 @@ node test/explorer_clock.cjs "$URL" "$RUN"
 node test/explorer_steps.cjs "$URL" "$RUN"
 node test/explorer_hover.cjs "$URL"
 ```
+
+## Zone histories
+
+Run the following test with a fully sampled coupled cloud containing
+at least two frames. Use the same managed directory and selected run
+in the URL. The test also accepts an active writer.
+
+```sh
+node test/explorer_zone.cjs "$URL" "$RUN"
+```
+
+On a 375 pixel touch viewport, the test follows zone 2 as the probe
+moves, removes a sample in browser memory to verify a gap, reloads the
+frames and compares every exported logT and cv_heat value with the
+original binary file. Both fields matched exactly on all 378 frames of
+the z = 19 pilot and the first 198 frames of the live interface opacity
+trial. The live test used the public viewer. The clock and hover tests
+also passed on the pilot. Hovering moved none of the 58 charts on any
+of the three horizontal axes at widths 375, 760, 1064 and 1300 pixels.
