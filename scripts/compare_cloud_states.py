@@ -4,6 +4,7 @@ Usage: compare_cloud_states.py [--refine-time | --vary-diffusion] REFERENCE TRIA
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
+With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
 Only positive faces and shells outside the sphere are compared in that mode.
 The first largest absolute change is reported with both signed values and a
@@ -116,13 +117,20 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=False):
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=False, no_convection=False):
     cfg, time, a = read(ref)
     other, stop, b = read(trial)
-    if sum((refine_time,vary_diffusion,split_core))>1:
+    if sum((refine_time,vary_diffusion,split_core,no_convection))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion)
+    elif no_convection:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
+            raise ValueError("Expected a convection-on reference and convection-off trial")
+        base["convection"]["enabled"] = False
+        if base != control or any(b["w"]):
+            raise ValueError("Changed other controls or retained turbulent velocity")
     elif cfg != other:
         raise ValueError("Different configuration")
     if time != stop or not math.isfinite(time) or (not split_core and a["r"] != b["r"]):
@@ -156,12 +164,14 @@ if __name__ == "__main__":
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--split-core", action="store_true")
+    control.add_argument("--no-convection", action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)
     args = parser.parse_args()
     writer = None
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
-                       vary_diffusion=args.vary_diffusion,split_core=args.split_core):
+                       vary_diffusion=args.vary_diffusion,split_core=args.split_core,
+                       no_convection=args.no_convection):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

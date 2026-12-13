@@ -9,6 +9,20 @@ from compare_cloud_states import check_control, compare, differences
 
 
 class CloudStates(unittest.TestCase):
+    def test_convection_only(self):
+        def snap(enabled, alpha=1, w=0.):
+            cfg = f'"[convection]\nenabled = {enabled}\nalpha_t = {alpha}"'
+            return cfg, 0., {"r":[0.,1.], "w":[0.,w]}
+
+        def run(trial):
+            with patch("compare_cloud_states.read", side_effect=[snap("true"),trial]):
+                return list(compare("a","b",no_convection=True))
+
+        self.assertEqual(run(snap("false"))[1]["changed"],0)
+        for bad in (snap("true"),snap("0"),snap("false",0),snap("false",w=1.e-30)):
+            with self.assertRaises(ValueError):
+                run(bad)
+
     def test_time_refinement_is_explicit_and_only_changes_tolerance(self):
         def snapshot(tol, time=1., grid=2., gravity="true", iterations=40):
             text = f'''   "[hydro]

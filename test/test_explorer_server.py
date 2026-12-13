@@ -320,6 +320,13 @@ class Explorer(unittest.TestCase):
             self.assertEqual(entry["gas_epoch"], epoch)
             self.assertIn(epoch, entry["label"])
 
+    def test_cloud_control_label_requires_saved_status(self):
+        self.assertNotIn("convection off",self.entry()["label"])
+        status = self.run_dir/"status.toml"
+        for value in ("false","true"):
+            status.write_text(f'state = "running"\nstep = 3\nconvection_enabled = {value}\n')
+            self.assertEqual("convection off" in self.entry()["label"],value=="false")
+
     def test_line_budget(self):
         (self.run_dir / "conservation.csv").write_text(
             "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"

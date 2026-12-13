@@ -38,6 +38,9 @@ alone gives no evidence of a line-solver failure.
 
 ## A density inversion in the initial data
 
+The [initialization audit](initial/) checks the paper's gas and dark
+matter profiles against the saved states and signed accelerations.
+
 The [initial shell averages](initial.csv) put 49.46% denser gas
 outside face 83 than inside it. This feature is present before the
 first solver step. The z = 19 initialization uses differences of

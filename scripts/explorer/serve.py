@@ -263,6 +263,8 @@ class Run:
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
+            if status.get("convection_enabled") is False:
+                entry["label"] += " · convection off"
         index = self.files["frames.json"]
         if index.is_file():
             meta = json.loads(index.read_text())

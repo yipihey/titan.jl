@@ -84,9 +84,7 @@ def particles_in_shell(lo,hi,profile):
     return math.fsum(pieces)
 
 
-def mesh_audit(root):
-    from compare_cloud_forces import snapshot
-    from compare_cloud_states import shell_volume
+def source_profile(root):
     source = "data/abn02_z19_fig2.csv"
     path = root/"source"/source
     provenance = json.loads((root/"provenance.json").read_text())
@@ -94,6 +92,13 @@ def mesh_audit(root):
         raise ValueError("Expected a fresh z19 run")
     if hashlib.sha256(path.read_bytes()).hexdigest()!=provenance["files"][source]:
         raise ValueError("Changed ABN02 data")
+    return path
+
+
+def mesh_audit(root):
+    from compare_cloud_forces import snapshot
+    from compare_cloud_states import shell_volume
+    path = source_profile(root)
     snap = snapshot(root,0)
     state = snap.state
     profile = [(10**x*PC_CM,10**y) for x,y in samples(path,"n_r")]
