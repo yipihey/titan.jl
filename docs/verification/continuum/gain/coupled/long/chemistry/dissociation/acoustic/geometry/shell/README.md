@@ -160,3 +160,23 @@ python3 -B test/check_gravity_frames.py "$SHELL_RUN" 0 1 2
 python3 -B test/check_gravity_frames.py "$NODE_RUN" 0 1 2
 python3 -B test/check_gravity_frames.py "$RUN" 0 377
 ```
+
+## Validation of 943bec2
+
+The complete workflow suite passed 61 checks, including exact managed
+continuations with each gravity weight. Integration passed 778 checks,
+the solver passed 12,309 and production passed 184. The production
+test was paused to share the CPU budget. Exclude its wall time from
+performance comparisons. Run in the solver checkout with one Julia
+and BLAS thread, Julia 1.12.6, existing compiled modules and -O0.
+
+```sh
+for suite in workflow integration solver production
+do
+  bin/titan test "$suite" || exit 1
+done
+```
+
+These checks validate the tested fixtures and interfaces. The
+shell-weighted force and work still need a coupled collapse and
+resolution comparison.

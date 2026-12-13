@@ -300,8 +300,9 @@ do not measure the accuracy of convective heat transport in the pilot.
 
 ### Coupled comparison protocol
 
-The [face-opacity run through step 316](contrast/opacity/README.md)
-shows rapid heating before reaching the requested comparison time.
+The [face-opacity run](contrast/opacity/README.md) shows rapid
+heating and [stopped at step 348](contrast/opacity/stop/README.md)
+before reaching the requested comparison time.
 The first accepted step shorter than the central sound crossing
 in the measured window was 309.
 

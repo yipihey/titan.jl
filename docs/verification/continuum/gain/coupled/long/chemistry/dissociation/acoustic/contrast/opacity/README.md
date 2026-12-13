@@ -6,8 +6,10 @@ fields](initial.csv) checked against pilot 601792e agree, including
 the 6,300 level populations and each group flux. The Planck weights
 also changed in this revision. The trajectories have different clocks.
 This is a check for recurrence of the heating problem, not an estimate
-of the isolated opacity effect. The [history](../eddy316/solver.csv)
-ends at step 316 and 136832387158781.28 s, short of the target 136853835481474.06 s.
+of the isolated opacity effect. The [history](../eddy348/solver.csv)
+ends at step 348 and 136832387158883.22 s, short of the target
+136853835481474.06 s. The [numerical stop](stop/README.md) came
+when the proposed step was too small to advance the clock.
 
 | Step | Central T (K) | Central ρ (g cm⁻³) | Δt (s) | Δt / crossing | Convective heating (erg g⁻¹ s⁻¹) | H₂ line loss (erg g⁻¹ s⁻¹) |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -75,7 +77,7 @@ the effect of changing optimization without writing to the simulation.
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
 mkdir "$OUT" "$OUT/fast"
-python3 -B scripts/cloud_prefix.py "$FACE_RUN" 316 "$HERE/../eddy316"
+python3 -B scripts/cloud_prefix.py "$FACE_RUN" 348 "$HERE/../eddy348"
 python3 -B scripts/compare_cloud_states.py "$RUN/ck/ck_000000000.h5" \
   "$FACE_RUN/ck/ck_000000000.h5" > "$OUT/initial.csv"
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$FACE" \
@@ -97,7 +99,7 @@ do
   cmp "$file" "$OUT/${file#"$HERE"/}"
 done
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$FACE" \
-  scripts/check_cloud_populations.jl "$TABLES" "$FACE_RUN" "$HERE/../eddy316/prefix.sha256" \
+  scripts/check_cloud_populations.jl "$TABLES" "$FACE_RUN" "$HERE/../eddy348/prefix.sha256" \
   298 299 > "$OUT/populations.txt"
 cmp "$HERE/populations.txt" "$OUT/populations.txt"
 ```
