@@ -60,7 +60,10 @@ the development of the temperature split.
    history stays positive for both rate sets. The [cold H⁻ inverse][hm]
    separately explains a spurious molecular source after cooling
    starts. Restoring the historical low-temperature treatment in Run
-   41 leaves the convective temperature split intact.
+   41 leaves the convective temperature split intact. In the
+   [cold-shell energy balance][binding], most of the later atomic
+   radiation loss tracks the decrease in H ionization energy.
+   The temperature drop continues to track convective heat loss.
 
 ## Tests for a proposed modification
 
@@ -103,6 +106,7 @@ comparisons. None of these trajectories is a verified stellar endpoint.
 [initial]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/README.md
 [fit]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/README.md
 [fresh]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/README.md
+[binding]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/end128/README.md
 [budget]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/README.md#can-that-warm-parcel-exist-at-fixed-pressure
 [wave]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/wave/README.md
 [finite]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/finite/README.md

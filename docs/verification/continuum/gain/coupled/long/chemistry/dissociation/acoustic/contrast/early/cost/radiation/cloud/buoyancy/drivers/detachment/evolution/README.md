@@ -184,6 +184,10 @@ missing surface and exported the last profile through the public route.
 
 ## Later donor temperatures
 
+The [energy ledger through step 128](end128/) separates the
+decrease in hydrogen ionization energy from the temperature drop.
+The gas continues to cool as the simulation slows dramatically.
+
 At step 44 (964.55 yr) the [donor](donor44.csv) has cooled to 2.47 K
 and the [receiver](receiver44.csv) has warmed to 235.49 K. The donor
 H₂ fraction remains 0.001076. The prescribed CMB boundary is 54.5 K.
