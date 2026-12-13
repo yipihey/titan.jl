@@ -253,6 +253,10 @@ trajectory. These are local error checks on the 100-shell mesh.
 | 69 | 2 | 101.5412 | −1.30413e−4 | 0 | 1.011968e46 |
 | 69 | 4 | 101.6103 | −1.30530e−4 | 0 | 1.011944e46 |
 | 69 | 8 | 101.6307 | −1.30581e−4 | 0 | 1.011938e46 |
+| 74 | 1 | 120.0291 | −1.64696e−4 | 0 | 9.451096e45 |
+| 74 | 2 | 120.1310 | −1.64200e−4 | 0 | 9.446964e45 |
+| 74 | 4 | 120.1835 | −1.64135e−4 | 0 | 9.445955e45 |
+| 74 | 8 | 120.1998 | −1.63910e−4 | 0 | 9.445706e45 |
 
 At step 35 the first positive-radius face moved inward at
 6.17e−6 cm/s. The [reversal](ref36/centre.csv) persists at all
@@ -278,6 +282,19 @@ drops from 1.57e42 to 2.36e40 erg. The single interval cannot
 explain the temperature gap to the red input or bound accumulated
 error in the collapse time.
 
+Step 74 spans 4.12 central free-fall times evaluated at its final
+density. The [eight-part replay](ref74/resolution.csv) increases
+central density by 0.298% and T by 0.171 K relative to the unsplit
+step. Central H₂ fraction decreases by 0.327% and escaped energy by
+0.057%. The energy imbalance falls from 5.13e42 to 7.37e40 erg.
+The [face 75 momentum check](ref74/momentum-audit.csv) again finds
+that advection exceeds the difference between gravity and pressure.
+The [central audit](ref74/centre.csv) retains the original solver's
+tiny nonzero origin velocities in the two- and eight-part replays.
+The [eight substeps](ref74/cost.csv) took 69 s. This comparison
+supports checking the physical changes over a step alongside any
+free-fall time ratio. No timestep limit was changed.
+
 The [step 36](ref36/cost.csv) and [step 69](ref69/cost.csv) costs
 include cold compilation at one substep. At eight substeps the
 measured solves took 37 and 52 seconds respectively. Allocations
@@ -287,10 +304,16 @@ Use the archived solver and the verified Run 56 inputs described below.
 
 ```sh
 trial=$(mktemp -d)
-for step in 36 69
+for step in 36 69 74
 do
   face=82
-  if [ "$step" = 69 ]; then face=77; fi
+  if [ "$step" = 69 ]
+  then
+    face=77
+  elif [ "$step" = 74 ]
+  then
+    face=75
+  fi
   dest="$trial/ref$step"
   julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
     scripts/refine_cloud_step.jl "$TABLES" "$RUN" "$dest" "$step" 1 2 4 8 \
