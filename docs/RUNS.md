@@ -96,6 +96,15 @@ separately from total energy. No cloud trajectory in these checks
 establishes protostar formation.
 
 Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
+
+For the z19 and eulerian grids, `--core-cells` sets the number of
+equal radial shells from the origin to `--inner-rsun`. They count
+toward `--nz`. The default is one. To refine the central sphere
+alone, keep `--nz` minus `--core-cells` fixed. For instance, compare
+`--nz 100` with `--nz 103 --core-cells 4`. Both use the same 99
+outer shells. Test this on fresh clouds so that line transfer is
+initialized separately on each grid. A checkpoint keeps its grid.
+
 For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
 --alpha-t sets the nonnegative coefficient for turbulent energy diffusion
 on a fresh run. The v2 default is 1. A restart retains the stored value.

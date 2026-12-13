@@ -129,6 +129,36 @@ include("test_radiation_work.jl")
 
     @testset "ABN02 first epoch" begin
         st,cfg,bc = Titan.ABN02.production(:z19;nz=100)
+        @testset "Resolve the central sphere at fixed outer faces" begin
+            for n in (2,4,8)
+                fine = Titan.ABN02.production(:z19;nz=99+n,core_cells=n)
+                f = fine.st
+                @test fine.cfg == cfg
+                @test Experiment.boundary_dict(fine.bc) == Experiment.boundary_dict(bc)
+                @test f.nz == 99+n
+                @test f.r[1:n+1] == [st.r[2]*(i/n) for i in 0:n]
+                @test all(>(0),diff(f.r))
+                for name in (:r,:m,:u,:w)
+                    @test getproperty(f,name)[n+1:end] == getproperty(st,name)[2:end]
+                end
+                @test f.F[:,n+1:end] == st.F[:,2:end]
+                for name in (:rho,:T)
+                    @test getproperty(f,name)[n+1:end] == getproperty(st,name)[2:end]
+                end
+                for name in (:E,:x_chem,:Y_nuc)
+                    @test getproperty(f,name)[:,n+1:end] == getproperty(st,name)[:,2:end]
+                end
+                @test all(==(st.rho[1]),f.rho[1:n])
+                # Enclosed mass varies as r³, and velocity as r inside
+                # the unresolved uniform centre of the initial profile.
+                @test f.m[2:n+1] ≈ st.m[2].*((1:n)./n).^3 rtol=8eps()
+                @test f.u[2:n+1] ≈ st.u[2].*((1:n)./n) rtol=8eps()
+            end
+            for n in (0,100)
+                @test_throws ArgumentError Titan.ABN02.production(:z19;nz=100,core_cells=n)
+            end
+            @test_throws ArgumentError Titan.ABN02.production(:abn02;core_cells=2)
+        end
         red = Titan.ABN02.production(:eulerian;nz=100)
         @test cfg == red.cfg
         @test st.r == red.st.r

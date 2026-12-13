@@ -21,6 +21,14 @@ class Supervisor(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
+    def test_core_requires_a_fresh_log_grid(self):
+        for problem,n in (("z19",0),("eulerian",12),("abn02",2)):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),
+                    "--nz","12","--core-cells",str(n)]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"core-cells"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_invalid_diffusion_rejected_before_launch(self):
         for value in ["-0.01", "inf", "nan"]:
             argv = ["titan","run","z19","--out",str(self.root/"unused"),"--alpha-t",value]

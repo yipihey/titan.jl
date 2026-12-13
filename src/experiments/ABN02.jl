@@ -55,7 +55,9 @@ end
 """
 Build an ABN02 `SimState`, `TitanConfig`, and `BoundarySpec` (with static `z = 19`
 `ExternalHalo`) from Figure 2. Use `epoch=:z19` for the first output, or `:red` (historical
-default) for gas nine Myr later in the same static halo.
+default) for gas nine Myr later in the same static halo. For a logarithmic
+grid, `core_cells` of the `nz` shells divide the radius from zero to the
+inner edge of the logarithmic grid into equal widths.
 """
 function build_abn02_state(;
     nz::Int = 48,
@@ -65,6 +67,7 @@ function build_abn02_state(;
     epoch::Symbol = :red,
     csv_path::AbstractString = _figure(epoch),
     inner_radius::Union{Nothing,Float64} = nothing,
+    core_cells::Int = 1,
     solver::Union{Nothing,SolverConfig} = nothing,
     mesh_mode::Symbol = :lagrangian,
     include_dm::Bool = true,
@@ -81,6 +84,9 @@ function build_abn02_state(;
 )
     epoch in (:red,:z19) || throw(ArgumentError("Unknown ABN02 epoch $epoch"))
     nz >= 2 || throw(ArgumentError("ABN02 needs at least two zones"))
+    1 <= core_cells < nz || throw(ArgumentError("Need at least one core and one outer shell"))
+    inner_radius === nothing && core_cells != 1 &&
+        throw(ArgumentError("Core subdivision requires a logarithmic grid"))
     base_cfg = load_config(config_path)
     ali = include_h2_ali || base_cfg.microphysics.include_h2_ali || h2_tables !== nothing
     sha = h2_tables === nothing ? "" : h2_tables.source_sha256
@@ -184,9 +190,15 @@ function build_abn02_state(;
         end
     else
         0 < inner_radius < R_out || throw(ArgumentError("invalid inner radius"))
-        for j in 2:(nz + 1)
-            lr = log10(inner_radius) + (j - 2) / (nz - 1) * (log10(R_out) - log10(inner_radius))
-            st.r[j] = 10.0^lr
+        # Keep each outer face bit-identical when splitting just the first
+        # sphere. The log/power round trip also defines the shared face.
+        outer = nz - core_cells
+        for i in 0:outer
+            lr = log10(inner_radius) + i / outer * (log10(R_out) - log10(inner_radius))
+            st.r[core_cells + 1 + i] = 10.0^lr
+        end
+        for i in 1:(core_cells - 1)
+            st.r[i+1] = st.r[core_cells+1] * (i / core_cells)
         end
         st.r[end] = R_out
     end
@@ -302,7 +314,8 @@ function build_abn02_state(;
 end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
-function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03, h2_tables=nothing)
+function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
+                    core_cells=1, h2_tables=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -315,7 +328,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, include_dm=true, include_convection=true,
+    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, include_dm=true, include_convection=true,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end
