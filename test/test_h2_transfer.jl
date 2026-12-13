@@ -3,6 +3,7 @@ using Test, ForwardDiff, Titan
 using Titan.Constants, Titan.MultigroupRad, Titan.H2Levels, Titan.H2Lines
 
 include("line_excess.jl")
+include("test_cia.jl")
 
 @testset "H₂ line continua follow the radiation bands" begin
     spectrum = Titan.Trbdf2._line_continuum

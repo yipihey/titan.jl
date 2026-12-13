@@ -327,6 +327,14 @@ class Explorer(unittest.TestCase):
             status.write_text(f'state = "running"\nstep = 3\nconvection_enabled = {value}\n')
             self.assertEqual("convection off" in self.entry()["label"],value=="false")
 
+    def test_cia_is_unknown_for_legacy_exports(self):
+        self.assertNotIn("h2_cia",self.entry())
+        for value in ("false","true"):
+            (self.run_dir/"status.toml").write_text(f'state = "running"\nstep = 3\nh2_cia = {value}\n')
+            entry = self.entry()
+            self.assertIs(entry["h2_cia"],value=="true")
+            self.assertEqual(" · CIA" in entry["label"],value=="true")
+
     def test_initial_pressure_fit_label(self):
         path = self.run_dir / "provenance.json"
         meta = json.loads(path.read_bytes())

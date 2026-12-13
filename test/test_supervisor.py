@@ -126,6 +126,25 @@ class Supervisor(unittest.TestCase):
             cli.main()
         worker.assert_not_called()
 
+    def test_collision_continuum_needs_verified_data(self):
+        with (
+            patch.object(sys, "argv", ["titan", "run", "z19", "--cia", "--out", str(self.root/"unused")]),
+            patch.object(cli, "julia") as worker,
+            self.assertRaisesRegex(ValueError, "h2-tables"),
+        ):
+            cli.main()
+        worker.assert_not_called()
+        self.assertFalse((self.root/"unused").exists())
+        (self.root / "latest.toml").touch()
+        (self.root / "config.toml").write_text('[microphysics]\ncia_tables_sha256 = "changed"\n')
+        with (
+            patch.object(sys, "argv", ["titan", "resume", str(self.root)]),
+            patch.object(cli, "julia") as worker,
+            self.assertRaisesRegex(ValueError, "different CIA"),
+        ):
+            cli.main()
+        worker.assert_not_called()
+
     def test_resume_requires_matching_inputs(self):
         (self.root / "config.toml").write_text("[microphysics]\n")
         (self.root / "latest.toml").touch()

@@ -25,10 +25,8 @@ Audited physical sources and validity ranges:
   (`λ ≥ 600 Å`).
 - H₂ Rayleigh scattering `sigma_ray_H2`: Victor & Dalgarno (1969) / Tarafdar & Vardya
   (1973) (`λ ≥ 110 nm`).
-- H₂–H₂, H₂–He, H₂–H CIA `cia_coeffs`: optional HITRAN (Karman et al. 2019; Abel et al.
-  2011, 2012; Gustafsson & Frommhold 2003) + Borysow et al. (1997, A&A 324, 185) tables
-  when present under `data/cia/`, with self-contained analytical multi-band fallback
-  calibrated to Borysow et al. (1997, 2001) & Abel et al. (2011, 2012) over `100–7000 K`.
+- H₂ collision-induced absorption with verified external tables lives in
+  `CollisionInduced`. There is no analytic fallback or implicit data search.
 - H₂ Lyman–Werner self-shielding `h2_lw_shield`: Wolcott-Green, Haiman & Bryan (2011,
   MNRAS 418, 838) eq. (10), `N_H2 ≥ 0`, `10 K ≤ T ≤ 10⁴ K`.
 - Electron-impact Stark width `impact_width`: Griem (1974) / Gigosos et al. (2003),
@@ -547,13 +545,11 @@ end
 """
     cia_coeffs(ν::Float64, T) -> (k_H2H2, k_H2He, k_H2H) [cm⁵]
 
-Non-LTE monochromatic H₂–H₂, H₂–He, and H₂–H collision-induced absorption (CIA) binary
-coefficients. Raw HITRAN / Borysow / Abel et al. (2011, 2012) CIA tables are not bundled
-in this repository (LTE CIA is included in `data/kaptable_stellar.bin.gz`); therefore
-monochromatic non-LTE CIA is currently omitted (`(0, 0, 0)`) rather than approximated by
-an unsourced Gaussian fit. See `docs/MISSING_PHYSICS.md`.
+Legacy zero-opacity result retained for callers without a projected table.
+The coupled solver uses `CollisionInduced.absorption` with verified spectra.
 """
 @inline function cia_coeffs(ν::Float64, T)
+    Base.depwarn("cia_coeffs without a table always returns zero. Use CollisionInduced.absorption with verified spectra.", :cia_coeffs)
     z = zero(T)
     return (z, z, z)
 end

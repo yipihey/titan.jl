@@ -22,6 +22,11 @@ const rows = file => {
     await page.waitForFunction(()=>window.__ready);
     assert(await page.isVisible("#h2coupled"));
     assert(!(await page.isVisible("#h2fixed")));
+    const cia = read("status.toml").toString().match(/^h2_cia = (true|false)$/m);
+    const note = await page.textContent("#h2continuum");
+    if (!cia) assert.match(note,/does not specify/);
+    else if (cia[1] === "true") assert.match(note,/collision-induced absorption uses frequencies at the line centres/);
+    else assert.match(note,/collision-induced absorption is off/);
     const data = await page.evaluate(()=>{
       const {ST,RUNS} = window.__ex;
       return RUNS[ST.run].frames.map(({f,s})=>({s,f:Object.fromEntries(

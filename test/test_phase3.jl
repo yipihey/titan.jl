@@ -56,7 +56,8 @@ using Titan.Trbdf2
         @test sigma_ray_He(C_LIGHT / 2000e-8) > 0.0
         @test sigma_ray_H2(C_LIGHT / 2000e-8) > 0.0
 
-        # CIA omitted until external HITRAN tables are bundled (see docs/MISSING_PHYSICS.md)
+        # Compatibility of the table-free call. Projected spectra have
+        # separate absorption, thermal balance and AD tests in test_cia.jl.
         k22, k2he, k2h = cia_coeffs(C_LIGHT * 4300.0, 2000.0)
         @test k22 == 0.0 && k2he == 0.0 && k2h == 0.0
         @test h2_lw_shield(0.0, 1000.0) == 1.0

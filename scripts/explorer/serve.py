@@ -267,6 +267,10 @@ class Run:
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
+            if isinstance(status.get("h2_cia"),bool):
+                entry["h2_cia"] = status["h2_cia"]
+                if status["h2_cia"]:
+                    entry["label"] += " · CIA"
             if status.get("convection_enabled") is False:
                 entry["label"] += " · convection off"
         index = self.files["frames.json"]

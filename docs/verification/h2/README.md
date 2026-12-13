@@ -2,6 +2,8 @@
 
 The [Run 39 energy audit](exchange/README.md) follows line and continuum
 energy through the coupled equations and the accepted step budgets.
+The [collision-induced absorption study](cia/README.md) recovers the
+external v1 continuum and checks how it changes the line solution.
 
 The v2 native column below records the earlier solver identified by inputs.toml.
 The [conservative sweep and its refinement study](conservative/README.md)

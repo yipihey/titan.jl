@@ -1486,6 +1486,14 @@ function chips() {
     $("h2continuum").textContent = absorption.includes("own radiation group")
       ? "Continuum properties use the radiation group containing each line."
       : "The original cloud calculations use the infrared Planck mean.";
+    const cia = RUNS[ST.run].source?.h2_cia;
+    if (cia === true) {
+      $("h2continuum").textContent = "H₂ collision-induced absorption uses frequencies at the line centres and separate group means for the continuum. Other continuum processes use each line’s own group. The H₂–H table starts at 1,000 K. Colder gas uses its first temperature.";
+    } else if (cia === false) {
+      $("h2continuum").textContent += " H₂ collision-induced absorption is off.";
+    } else {
+      $("h2continuum").textContent += " This export does not specify the collision-induced absorption setting.";
+    }
     $("h2fixed").hidden = coupled;
     add("H₂ escape", fmt(s.h2_escape) + " erg/s");
     add("H₂ closure", fmt(s.h2_closure));

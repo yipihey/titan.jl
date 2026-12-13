@@ -33,8 +33,9 @@ atomic rates and convection closure remain in use.
    H₂ cooling in the IR group only when explicit transfer is absent.
    [ResidualAssembly](../../../../src/hydro/ResidualAssembly.jl) suppresses
    it both during preparation and with a line field. HD and atomic
-   exchange remain. H₂ collision-induced continuum absorption, scattering
-   and Lyman–Werner chemistry have different roles.
+   exchange remain. Scattering and Lyman–Werner chemistry have different
+   roles. **This solver had zero H₂ collision-induced continuum absorption.**
+   See the [separate recovery and fixed-state tests](../cia/README.md).
 2. [Coupling](../../../../src/solver/H2Coupling.jl) uses the Planck mean
    extinction of each line's group and its group emissivity with a Planck
    shape. The incident field here is a 54.5 K CMB. The
