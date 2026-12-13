@@ -204,3 +204,8 @@ for step in range(291,304):
     print(step, dt, proposal, proposal/dt)
 PY
 ```
+
+The [central infrared energy audit](radiation/README.md) isolates a
+loss through the first face during the repeated retries. It compares
+the pressure work on 57 identical states and includes a transparent
+sphere test of the spatial discretization.
