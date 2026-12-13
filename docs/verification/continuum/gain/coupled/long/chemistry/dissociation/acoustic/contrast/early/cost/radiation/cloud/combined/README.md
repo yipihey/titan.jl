@@ -72,6 +72,52 @@ largest local residual divided by shell radiation energy is 5.04e−16
 at step 12. This is an equation check, not a bound on the solution
 error. Central heating at high density remains untested by this sample.
 
+## Same elapsed time with two transport discretizations
+
+At 136853835481474.06 s Run 34 reached step 242. The
+[reconstructed radiation trial](../face/target/) reached that time
+at step 235. The two [density maxima](target/states.csv) lie in
+shell 42. Run 34 has a 10.23% lower peak and a 4.31% cooler
+centre. This is well beyond the discrepancy at step 20. The trials
+change several terms together and sample the same physical time
+at different stages of contraction.
+
+| Quantity | Run 33 | Run 34 |
+|---|---:|---:|
+| Peak density (10⁻¹⁵ g/cm³) | 2.051 | 1.841 |
+| Central temperature (K) | 1,199 | 1,147 |
+| Central 2 n(H₂) / n_H | 0.01037 | 0.00950 |
+| Central convective heating / H₂ line cooling | 1.038 | 1.012 |
+| H₂ luminosity at outer face (10³⁴ erg/s) | 4.876 | 4.629 |
+| Pressure moment / absolute gravity moment through shell 65 | 0.944 | 0.937 |
+| Net moment / absolute gravity moment through shell 65 | −0.202 | −0.188 |
+| Solver seconds after the first step | 3,207 | 3,352 |
+
+Compare the [shell rates](target/lines.csv), [powers](target/powers.csv)
+and [force moments](target/regions.csv). The central ratio compares
+two instantaneous terms. Other powers also enter the energy budget.
+In Run 34 the largest recorded local radiation residual relative to
+the energy of all groups in the same shell was 4.77e−7, at step
+112 in shell 30, group 1. The [cost](target/cost.csv) includes
+32 steps with retries after step one. All 243 profile frames matched
+the local export through the public Explorer (12,052,800 bytes).
+
+Use the variables below with a separate unused TARGET directory.
+
+```sh
+set -e
+python3 -B scripts/cloud_prefix.py --at-least "$RUN" 242 "$HERE/history"
+python3 -B scripts/compare_line_profiles.py "$FACE" 235 "$RUN" 242 --report "$TARGET"
+python3 -B scripts/cloud_cost.py "$HERE/history" 1 242 > "$TARGET/cost.csv"
+python3 -B scripts/cloud_density.py "$RUN" --window 241 242 --shell 65 > "$TARGET/final.csv"
+for f in states lines forces regions powers cost final
+do
+  cmp "$HERE/target/$f.csv" "$TARGET/$f.csv"
+done
+```
+
+## Reproduce the initial comparison
+
 From the analysis checkout, set FACE and RUN to the two run directories,
 HERE to this directory and OUT to a new directory.
 

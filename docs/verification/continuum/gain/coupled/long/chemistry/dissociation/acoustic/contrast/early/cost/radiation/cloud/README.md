@@ -9,7 +9,7 @@ are experiments with 100 radial shells and six continuum groups.
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
 | [Cell donor](donor/step20.csv) | 2596df8 | 345 | 1.92e−12 | 1.52e−12 |
-| [Reconstructed energy](face/step20.csv) | af78d1e | 301 | 4.90e−12 | 4.17e−12 |
+| [Reconstructed energy](face/step20.csv) | af78d1e | 322 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
 13297026920.318604 s, the same initial fields, boundary conditions,
@@ -38,8 +38,6 @@ The final step in this sample lasts 148,239 s, or 46.8 central
 sound crossings. The [solver history](face/solver.csv) records a
 Newton retry on every step from 272 through 277. Reconstruction
 of the radiation work alone has not eliminated the heating pattern.
-The public Explorer matched all 15,177,600 bytes of the first 306
-profiles. The archived history below ends at step 301.
 
 By step 301 the centre reaches 7,854 K. The step lasts just 0.401 s
 compared with a central sound crossing of 2,227 s. At the first face
@@ -47,6 +45,29 @@ pressure accelerates the gas outward at 330 cm/s² and gravity pulls
 inward at 8.99e−13 cm/s². The central density is falling. The
 [two-shell comparison](donor/pair/) tests how a small heat exchange
 changes the convective power in both runs.
+
+### Clock failure at step 322
+
+The [final checkpoint](face/latest.toml) is at 136920778007622.75 s.
+The [next attempt](face/status.toml) of 0.0076209822803399475 s
+cannot advance the stored clock. The [last four steps](face/heating/cost.csv)
+took 79.59 solver seconds and advanced 0.06012 s by accepted
+durations, while the absolute clock changed by 0.0625 s. Both
+radiation work calculations stopped for this numerical reason.
+Neither reached a protostar.
+
+At the [last endpoint](face/heating/final.csv) the centre is at
+10,371 K and 1.54e−15 g/cm³. The peak density is in shell 40 at
+1.07e−14 g/cm³ and 737 K. Central convective heating is 3.59e25
+erg/s. The H₂ line term also heats the centre at 1.73e14 erg/s.
+Pressure accelerates the first face outward at 660 cm/s². See the
+[donor endpoint](donor/stop/) for comparison. The public Explorer
+matched all 16,020,800 bytes of the 323 profiles. Desktop and touch
+checks verified the clock warning and recent-time axis.
+
+The [central ray calculation](ray/) finds that a narrow interval
+below the H I threshold dominates the inverse-opacity sum of group 4
+in both runs. It tests the response to heating the central shell.
 
 ## Transient in the donor trial
 
@@ -126,9 +147,9 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
 
 The donor and reconstructed energy trials reached the target after
 266 and 235 steps respectively. Use
-the same solver, tables and runtime for continuation. The donor
-continuation exits with a time resolution error. The reconstructed
-history includes 66 further steps.
+the same solver, tables and runtime for continuation. Both continuations
+exit with a time resolution error after
+79 and 87 further accepted steps respectively.
 
 ```sh
 bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 \
@@ -136,7 +157,8 @@ bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 \
 ```
 
 From the analysis checkout set DONOR and FACE to the respective
-original directories. Hash verification checks the archived files.
+original directories. Use DONOR_URL and FACE_URL for the Explorer
+with Run 32 and Run 33 selected. Hash verification checks the archived files.
 Independent launches produce new provenance and timings. For those,
 compare physical arrays and histories separately. Use a fresh OUT.
 
@@ -144,9 +166,16 @@ compare physical arrays and histories separately. Use a fresh OUT.
 set -e
 mkdir "$OUT"
 python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 345 "$HERE/donor"
-python3 -B scripts/cloud_prefix.py --at-least "$FACE" 301 "$HERE/face"
-python3 -B scripts/cloud_acoustics.py "$FACE" 265 301 > "$OUT/acoustics.csv"
-python3 -B scripts/cloud_enthalpy.py "$FACE" 265 301 1 > "$OUT/enthalpy.csv"
+python3 -B scripts/cloud_prefix.py --at-least "$FACE" 322 "$HERE/face"
+cmp "$FACE/latest.toml" "$HERE/face/latest.toml"
+cmp "$FACE/status.toml" "$HERE/face/status.toml"
+python3 -B scripts/cloud_acoustics.py "$FACE" 265 322 > "$OUT/acoustics.csv"
+python3 -B scripts/cloud_enthalpy.py "$FACE" 265 322 1 > "$OUT/enthalpy.csv"
+python3 -B scripts/cloud_cost.py "$HERE/face" 1 235 277 292 301 318 322 > "$OUT/face-cost.csv"
+python3 -B scripts/cloud_density.py "$FACE" --window 321 322 --shell 65 > "$OUT/final.csv"
+cmp "$HERE/face/heating/cost.csv" "$OUT/face-cost.csv"
+cmp "$HERE/face/heating/final.csv" "$OUT/final.csv"
+node test/explorer_clock.cjs "$FACE_URL" "$FACE"
 cmp "$HERE/face/heating/acoustics.csv" "$OUT/acoustics.csv"
 cmp "$HERE/face/heating/enthalpy.csv" "$OUT/enthalpy.csv"
 for name in donor face
