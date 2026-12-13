@@ -1,5 +1,8 @@
 # Run 36 and the heat source in shell 84
 
+The run later [stalls numerically](stall/) with 376 identical accepted
+states. The analysis below addresses the earlier physical failure.
+
 Run 36 is a failed physical consistency test. The [first 69 steps](history/)
 of solver `5f07fbdb853a6bb066cceea646afd9d338e7360a` use the same
 configuration, boundary and package manifest as [Run 34](../combined/).
