@@ -92,7 +92,7 @@ def valid_advance(previous, current, dt):
     return tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt)
 
 
-def collect(run, stop):
+def collect(run, stop, *, input_files=INPUTS):
     # latest.toml is published after the ledger, snapshots and checkpoint.
     latest = tomllib.loads((run/"latest.toml").read_text())
     if not 1 <= stop <= latest["step"]:
@@ -123,7 +123,7 @@ def collect(run, stop):
         hashes.append(f"{digest}  {name}\n")
         return digest
 
-    for name in INPUTS:
+    for name in input_files:
         record(name)
     precise = "time_lo_s" in diag[0]
     if precise != ("time_lo_s" in solver[0]):

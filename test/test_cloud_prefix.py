@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
+import red_momentum
 from refinement_cost import check_proposals, interval, interval_end, requested_target
 
 
@@ -34,6 +35,28 @@ class CloudPrefix(unittest.TestCase):
         mock = patch.object(prefix, "clock", clock)
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_momentum_parent_and_drivers(self):
+        trial = self.run/"trial"
+        trial.mkdir()
+        parent = prefix.collect(self.run,2)["prefix.sha256"]
+        (trial/"parent.sha256").write_bytes(parent)
+        sha = prefix.file_digest(self.run/"provenance.json")
+        control = trial/"control.toml"
+        control.write_text(f'parent_provenance_sha256="{sha}"\nflux_tie_hi=0.0\n')
+        for name in red_momentum.DRIVERS:
+            src = Path(red_momentum.__file__).with_name(name)
+            (trial/name).write_bytes(src.read_bytes())
+        red_momentum.check_parent(self.run,trial,2)
+        with self.assertRaisesRegex(ValueError,"pinned"):
+            red_momentum.check_parent(self.run,trial,3)
+        driver = trial/red_momentum.DRIVERS[0]
+        driver.write_text("changed")
+        with self.assertRaisesRegex(ValueError,"driver"):
+            red_momentum.check_parent(self.run,trial,2)
+        control.write_text(f'parent_provenance_sha256="{sha}"\nflux_tie_hi=1.0\n')
+        with self.assertRaisesRegex(ValueError,"control"):
+            red_momentum.check_parent(self.run,trial,2)
 
     def test_optional_central_budget(self):
         path = self.run/"central_h2.csv"
