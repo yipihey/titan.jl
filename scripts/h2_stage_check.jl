@@ -5,17 +5,19 @@ include("experiment.jl")
 include("gravity_power.jl")
 include("h2_inputs.jl")
 
-function evaluate_stage(st,old,cfg,bc,L,dt;thermal=nothing)
+function evaluate_stage(st,old,cfg,bc,L,dt;thermal=nothing,kwargs...)
     sc = compute_scales(st,cfg;dt,rad_therm_fixed=thermal)
     δ = zeros((st.nz+1)*L.neqn)
     R = similar(δ)
     diag_out = Dict{Symbol,Any}()
-    residual!(R,δ,st,old,sc,cfg,bc,L,dt,1.0;diag_out)
+    residual!(R,δ,st,old,sc,cfg,bc,L,dt,1.0;diag_out,kwargs...)
     R,diag_out
 end
 
 function transfer(st,cfg,bc,L,dt,tables,ws)
-    _,sink = evaluate_stage(st,build_old_stage(st,cfg),cfg,bc,L,dt)
+    # The diagnostic predates explicit level populations in SimState.
+    prep = hasproperty(st,:nh2lev) && st.nh2lev>0 ? (;prepare_h2=true) : (;)
+    _,sink = evaluate_stage(st,build_old_stage(st,cfg),cfg,bc,L,dt;prep...)
     gas = [Residuals._line_colliders(cfg,st.rho[k],view(st.x_chem,:,k),view(st.Y_nuc,:,k)) for k in 1:st.nz]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
     pt = Titan.MultigroupOpacity.get_opacity_table(st.ngroups,cfg.radiation.edges_ev).pt

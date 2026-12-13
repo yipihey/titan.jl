@@ -2,7 +2,7 @@
 # instrumented backward Euler stage. Run with ../popiii_lit as sole argument.
 using Test, Titan
 using Titan.Trbdf2, Titan.Residuals, Titan.NewtonKrylov, Titan.EnergyLedger
-include("../scripts/h2_inputs.jl")
+include("../scripts/h2_stage_check.jl")
 
 function controls(cfg;kwargs...)
     d = Titan.Config.config_to_dict(cfg)
@@ -45,13 +45,21 @@ end
     @test_throws ArgumentError check_trbdf2_energy(initial,initial,st,cfg,bc,st.dt;h2=accepted.h2)
     rebuilt = Titan.EnergyLedger._radiation_pressure_work(initial,st,cfg,bc,st.dt,1.,nothing,nothing)
     @test rebuilt == accepted.h2.endpoint.rad_pressure_erg_s
-    file = joinpath(@__DIR__,"..","docs","verification","h2","material","compatible.csv")
-    rows = readlines(file)
-    ref = Dict(zip(split(first(rows),','),split(first(filter(s->startswith(s,"true,true,1,"),rows)),',')))
-    @test st.dt == parse(Float64,ref["dt"])
-    # Cross-check solved quantities to the requested Newton accuracy.
-    @test st.T[1] ≈ parse(Float64,ref["Tc"]) rtol=cfg.solver.newton_tol
-    @test accepted.h2.endpoint.escaped ≈ parse(Float64,ref["escaped"]) rtol=cfg.solver.newton_tol
+    # The archived compatible.csv used the earlier red interpolation.
+    # Repeat its first backward Euler solve from the same initial state
+    # as the driver, bypassing stage orchestration and the transfer cache.
+    dt = initial.dt_next
+    @test st.dt == dt
+    @test accepted.h2.endpoint.solves == 1
+    ws = H2ALIWorkspace(initial.nz,tables.model)
+    field,_ = transfer(initial,cfg,bc,L,dt,tables,ws)
+    old = build_old_stage(initial,cfg;h2_field=field)
+    reference = copy(initial)
+    direct = newton_solve!(reference,old,workspace(),cfg,bc,L,dt,1.0)
+    @test direct.converged
+    transfer(reference,cfg,bc,L,dt,tables,ws)
+    @test st.T[1] ≈ reference.T[1] rtol=cfg.solver.newton_tol
+    @test accepted.h2.endpoint.escaped ≈ last(ws.luminosity) rtol=cfg.solver.newton_tol
     # Exercise an already scheduled BE recovery from TR-BDF2 with cold scratch.
     recovery = copy(initial)
     recovery.ctrl.be_fallback_left = 1
