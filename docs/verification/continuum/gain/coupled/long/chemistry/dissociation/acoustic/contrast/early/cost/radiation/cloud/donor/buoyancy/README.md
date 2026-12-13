@@ -8,6 +8,10 @@ the same substitution increases its magnitude by over five orders of
 magnitude. Neither result predicts the heat flux after the gas and
 turbulent speed respond.
 
+The [heat exchange test](../pair/) isolates the effect of this
+pressure change on local feedback with a control at the parent
+revision.
+
 ## Experiment
 
 Titan v1 at 6e912d8 uses gas pressure plus fE in `_tdc!` in

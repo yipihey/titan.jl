@@ -1,0 +1,29 @@
+donor 18 endpoints
+fixed_rate max fractional changes (1.0589346675258482e-06, 316) (2.65365463041833e-07, 316)
+fixed_rate positive at finest h [317, 318, 320, 324, 328, 336, 345]
+fixed_rate sign changes with h []
+fixed_rate steps 317 318 duration_s 11.413754611981776 left sum -0.006286857843154341 right sum 0.03933229792611881 trapezoid 0.016522720041482232
+rate max fractional changes (0.0001467587166966386, 324) (3.6879718683900075e-05, 324)
+rate positive at finest h []
+rate sign changes with h []
+max condition 55.71673595886048 max linear residual 3.190874196218198e-16 max normalized rate gap 1.0829762064425645e-11
+buoyancy 18 endpoints
+fixed_rate max fractional changes (1.285204855135639e-05, 309) (3.211018795269186e-06, 309)
+fixed_rate positive at finest h [309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 320, 324, 328, 336, 345]
+fixed_rate sign changes with h []
+fixed_rate steps 310 318 duration_s 831.5383303549105 left sum 0.6311862946360829 right sum 1.3609521740024204 trapezoid 0.9960692343192517
+rate max fractional changes (1.8757133715708455e-05, 309) (4.6905637809974185e-06, 309)
+rate positive at finest h [309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 320, 324, 328]
+rate sign changes with h []
+rate steps 310 318 duration_s 831.5383303549105 left sum 0.33840606875735335 right sum 0.7363473638955393 trapezoid 0.5373767163264463
+max condition 55.71673595886048 max linear residual 3.190874196218198e-16 max normalized rate gap 1.0333020982406284e-11
+face 18 endpoints
+fixed_rate max fractional changes (3.700821322476865e-06, 292) (9.227138686335409e-07, 292)
+fixed_rate positive at finest h [293, 294, 295, 296, 297, 298, 299, 300, 301]
+fixed_rate sign changes with h []
+fixed_rate steps 293 301 duration_s 23.168828696365225 left sum 0.12902882123524775 right sum 0.2137158159133189 trapezoid 0.1713723185742833
+rate max fractional changes (1.122865968094674e-05, 296) (2.8251522715348376e-06, 296)
+rate positive at finest h [297, 298, 299, 300, 301]
+rate sign changes with h []
+rate steps 297 301 duration_s 4.331791977094115 left sum 0.005431997056536218 right sum 0.01034121727726848 trapezoid 0.00788660716690235
+max condition 3.2512890635626404 max linear residual 2.5229036673843125e-16 max normalized rate gap 3.3426751089796292e-12

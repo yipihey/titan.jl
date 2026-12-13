@@ -19,6 +19,7 @@ function thermal_sample(st,cfg,bc,L,n)
     # Rearranging the two products and a nearly cancelling subtraction.
     abs(drive-loss-flux) <= 16eps()*(abs(drive)+abs(loss)) || error("Flux decomposition failed")
     (;power,conv=-diff(luminosity),flux,drive,loss,e=old.e_int[1:n],dm=old.dm[1:n],
+      p=old.p_gas[1:n],vol=old.dV[1:n],area=face_area(st.r[2],true),
       crossing=st.r[2]/ws.csθ[1])
 end
 

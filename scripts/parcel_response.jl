@@ -1,5 +1,5 @@
 using Titan.Gravity: grav_accel, halo_mass
-using Titan.LinearResponse: lresp, lresp_eval_lifted
+using Titan.LinearResponse: lresp, lresp_frozen, lresp_eval_lifted
 using Titan.TDC: TDCPar, TDCGeom, TDCBack, tdc_F!, tdc_local, tdc_flux, tdc_ay
 using Titan.Residuals: _resid_ws, _lresp_setup, _tdc_face_geom_sup, _tdc_par
 
@@ -13,7 +13,7 @@ function parcel(ws,k,cfg,halo,ng,ns)
     d = lresp_eval_lifted(f,ins,ns;ex,owner=cfg)
     rc = (r[k]+r[k+1])/2
     m = (ws.mθ[k]+ws.mθ[k+1])/2 + halo_mass(halo,rc)
-    P = ws.Ptot_z[k]
+    P = lresp_frozen(d;include_rad=true).P
     g = grav_accel(rc,m,d.ρ,P,d.u,cfg.hydro.gravity,true)
     hp = P/(d.ρ*g)
     ell = cfg.convection.alpha_mlt*(hp*rc/(hp+rc))
@@ -26,9 +26,12 @@ end
 
 function face_response(ws,k,a,b,cfg,halo,par)
     j = k+1
+    # Older solvers use the pressure of the chosen parcel here, so
+    # switching to the gas-only response also changes that gradient.
+    pl,pr = hasproperty(ws,:Pambient_z) ? (ws.Pambient_z[k],ws.Pambient_z[j]) : (a.P,b.P)
     active,rho,_,g,hp,δ,sup = _tdc_face_geom_sup(
         ws.rθ[j],ws.rcθ[j]-ws.rcθ[k],ws.mθ[j],ws.dθ[k],ws.dθ[j],
-        a.P,b.P,ws.eθ[k],ws.eθ[j],a.gam1,b.gam1,a.del,b.del,halo,cfg,true)
+        pl,pr,ws.eθ[k],ws.eθ[j],a.gam1,b.gam1,a.del,b.del,halo,cfg,true)
     active || error("Expected positive gravity")
     T = (ws.Tθ[k]+ws.Tθ[j])/2
     cp = (a.cp+b.cp)/2
