@@ -182,8 +182,7 @@ using Titan.Trbdf2
         @test isapprox(hd_k53(1000.0), 1.1e-9 * exp(-0.488); rtol = 1e-12)
         @test hd_k54(1000.0) > 0.0 && hd_k55(100.0) > 0.0 && hd_k55(1000.0) > 0.0
         @test isapprox(hd_k56(300.0), k_hm_assoc(300.0); rtol = 1e-12)
-        @test 1e-22 < hd_lte(100.0)  < 1e-20
-        @test 1e-25 < hd_low(100.0)  < 1e-23
+        include("hd_balance.jl")
     end
 
     # ==========================================================================
