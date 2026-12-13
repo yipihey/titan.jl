@@ -55,6 +55,39 @@ comparisons of final state and timestep history. The fixed case
 must have positive, changing speeds across steps 25 and 26. No
 solver source, initial speed or error tolerance changed in 341bbab.
 
+## Verification on 341bbab
+
+All 341 production checks passed. The six-shell run reached
+1.791868280402372e12 s and the 24-shell run reached
+5.918925515229973e12 s. Both used 50 TR-BDF2 steps. The 24-shell
+maximum speed changed from 48.742240017260045 to 61.30706089410933
+cm/s on the first resumed step. All resumed speeds agreed bit for
+bit with the uninterrupted calculation. The D4 radiation test
+gave observed orders 2.067 and 2.098. The production process
+was suspended during other checks. Its elapsed time is unsuitable
+for benchmarking.
+
+An independent 12-zone Eulerian run on the same revision reached
+5,000,000 s after two steps with central temperature 252.9183075 K
+and final relative energy imbalance 3.08e−13. The process peak was
+6.02 GB including cold compilation. This checks the managed driver
+and output path. It does not measure the memory cost per zone.
+
+To repeat both checks, use a fresh CHECK directory and the installed
+Julia 1.12.6 with `--compiled-modules=existing -O0 -t1` on the
+launcher path. Leave the production selector and D2 overrides unset.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 JULIA_NUM_THREADS=1
+bin/titan test production
+bin/titan run eulerian --out "$CHECK" --nz 12 --steps 2
+bin/titan status "$CHECK"
+```
+
+These tests use the original projection of the real part of Γ₁.
+The [separate pressure trial](../thermal/phase/README.md)
+needs its own validation.
+
 ## Reproduction
 
 Use analysis 1458c2c with Julia 1.12.6 and one thread including
