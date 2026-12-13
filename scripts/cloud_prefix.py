@@ -82,8 +82,14 @@ def collect(run, stop):
     out["solver.csv"], solver = history(run/"solver.csv", ((i,None) for i in steps))
     out["conservation.csv"], _ = history(run/"conservation.csv", ((i,None) for i in steps))
     out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(stop+1)))
-    stages = ((i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]])
+    stages = [(i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]]]
     out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
+    central = run/"central_h2.csv"
+    if central.is_file():
+        out[central.name], rows = history(central, stages)
+        for (i,_),row in zip(stages,rows,strict=True):
+            if any(float(row[k])!=float(solver[i-1][k]) for k in ("time_s","dt_s")):
+                raise ValueError(f"Inconsistent central H₂ clock at step {i}")
     radiation = run/"radiation_budget.csv"
     if radiation.is_file():
         out[radiation.name], budgets = history(radiation, ((i,None) for i in steps))
@@ -129,8 +135,9 @@ def recorded_stop(out, minimum):
 def publish(out, files, extend):
     # Compare *all* retained bytes before replacing any file. Never allow
     # an older request, a changed input or another run to rewrite a prefix.
-    if (out/"radiation_budget.csv").exists() and "radiation_budget.csv" not in files:
-        raise ValueError("Missing retained radiation budget")
+    for name in ("radiation_budget.csv","central_h2.csv"):
+        if (out/name).exists() and name not in files:
+            raise ValueError(f"Missing retained {name}")
     for name, data in files.items():
         path = out/name
         old = path.read_bytes() if path.exists() or not extend else b""

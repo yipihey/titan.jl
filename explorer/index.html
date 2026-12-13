@@ -202,6 +202,19 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="chips" id="continuumValues"></div>
     <p class="note" id="continuumNote"></p>
   </section>
+  <section id="tracerBudget" hidden>
+    <div class="bar">
+      <h2>Central H₂ balance</h2>
+      <div class="ctl"><label for="tracerStep">Accepted step</label><select id="tracerStep"></select></div>
+    </div>
+    <div class="chips" id="tracerValues"></div>
+    <p class="note" id="tracerNote"></p>
+    <details class="hist"><summary>How to read the balance</summary>
+      <p>The fraction x = 2 n(H₂) / n<sub>H</sub> counts the share of hydrogen nuclei bound in H₂. Each contribution is an absolute change in x over one accepted step in zone 1. A positive value supplies H₂. These are integrated terms from the accepted solver stages.</p>
+      <p>Advection accounts for the changing gas mass. Mixing exchanges molecules across the shell boundary. Chemistry includes formation and destruction. Closure is the part of the measured change left after subtracting these three contributions. All terms and the solver residuals are in History CSV.</p>
+      <p class="note" id="tracerIdentity" style="overflow-wrap:anywhere"></p>
+    </details>
+  </section>
   <section id="heatAudit" hidden>
     <div class="bar">
       <h2>Convective heat replay</h2>
@@ -578,6 +591,20 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const tracerNote = "Central H₂ fraction x = 2 n(H₂) / n_H. Contributions are signed changes over one accepted step, with dilution removed from advection. Closure is Δx minus the three contributions.";
+for (const [name,title,note] of [
+  ["initial_g","Initial shell mass (g)"], ["final_g","Final shell mass (g)"],
+  ["initial_x","Initial fraction"], ["final_x","Final fraction"],
+  ["delta_x","Change Δx"], ["advection_x","Advection Δx"], ["mixing_x","Mixing Δx"],
+  ["chemistry_x","Chemistry Δx"], ["closure_x","Closure Δx"],
+  ["mass_gap_g","Mass residual (g)"], ["tracer_gap_g","Tracer residual (g)","The conserved tracer is shell mass times x."],
+  ["row_residual_x","Equation residual Δx","Integrated tracer residual minus initial x times the gas mass residual, per gram of final gas."],
+  ["normalization_x","Normalization Δx","Difference between the stored fractions and the normalized values evaluated in the solver equations."],
+  ["accounting_gap_x","Accounting gap Δx","Closure after subtracting the equation and normalization terms. Includes floating-point rounding."]
+]) {
+  couplingTracks["tracer_"+name] = ["Central H₂ · "+title,false];
+  couplingNotes["tracer_"+name] = [tracerNote,note].filter(Boolean).join(" ");
+}
 const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross error sums magnitudes across groups and stages before cancellation. The largest local ratio divides each zone’s gross error by its final radiation energy. The group shown contributes most in that zone.";
 for (const [name,title,log] of [
   ["centre_group1_erg","Centre · group 1 signed error (erg)",false],
@@ -688,6 +715,8 @@ async function loadRun(e, retry=true) {
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
     const meta = await (await runFile(key + "/frames.json", v)).json();
+    if (e.tracer_replay_id && e.tracer_replay_id !== meta.tracer_replay_id)
+      throw Error("Different central H₂ replay");
     const heat = e.heat_replay_id ? meta.heat_replay : null;
     if (e.heat_replay_id && (heat?.sha256 !== e.heat_replay_id ||
         heat.provenance !== e.provenance_id || !heat.rows?.length)) throw Error("Different heat replay");
@@ -839,7 +868,7 @@ async function loadRun(e, retry=true) {
     if (retry && err.status === 409 && e.provenance_id) {
       try {
         const next = (await getManifest()).runs.find(r => r.name === key);
-        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id"];
+        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id"];
         if (!onTrack(key) || RUNS[key] !== prev) return;
         if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
           Object.assign(e, next);
@@ -1676,6 +1705,10 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  if (!profile && R.source.tracer_replay_id) {
+    header.push("central_h2_replay_id");
+    rows.forEach((row,i) => row.push(finite(R.frames[i].s.tracer_delta_x) ? "sha256_"+R.source.tracer_replay_id : null));
+  }
   if (!profile && $("ty").value === "@zone") {
     const track = ST.zoneTrack;
     header.push("zone_" + track.zone + "_" + track.field);
@@ -1745,6 +1778,34 @@ function drawContinuumBudget() {
     ["Mesh gross (erg)",fmt(s?.radiation_absolute_erg)]
   ]);
 }
+function drawTracerBudget() {
+  const R = RUNS[ST.run], steps = $("tracerStep");
+  $("tracerBudget").hidden = !R?.scalars.includes("tracer_delta_x");
+  if ($("tracerBudget").hidden) return;
+  if (steps._source !== R.meta) {
+    steps._source = R.meta;
+    steps.replaceChildren(new Option("Select step",""));
+    for (const [i,frame] of R.frames.entries()) {
+      if (finite(frame.s.tracer_delta_x)) steps.add(new Option(String(frame.s.step),String(i)));
+    }
+    $("tracerIdentity").textContent = R.source.tracer_replay_id ?
+      "Verified replay · stage file SHA-256 " + R.source.tracer_replay_id : "Recorded by the solver during this run.";
+  }
+  const s = R.frames[ST.i]?.s, known = finite(s?.tracer_delta_x);
+  steps.value = known ? String(ST.i) : "";
+  $("tracerNote").textContent = known ? tracerNote : "No accepted budget at this frame. Choose a recorded step to see its contributions.";
+  $("tracerValues").innerHTML = costChips([
+    ["Initial x",fmt(s?.tracer_initial_x)], ["Final x",fmt(s?.tracer_final_x)],
+    ["Change Δx",fmt(s?.tracer_delta_x)], ["Advection",fmt(s?.tracer_advection_x)],
+    ["Mixing",fmt(s?.tracer_mixing_x)], ["Chemistry",fmt(s?.tracer_chemistry_x)],
+    ["Closure",fmt(s?.tracer_closure_x)]
+  ]);
+}
+$("tracerStep").addEventListener("change",()=>{
+  if ($("tracerStep").value==="") return;
+  if (ST.playing) $("play").click();
+  seek(Number($("tracerStep").value));
+});
 function drawHeatReplay() {
   const audit = RUNS[ST.run]?.heat, zone = $("heatZone");
   $("heatAudit").hidden = !audit;
@@ -1831,6 +1892,7 @@ $("radCSV").addEventListener("click",()=>{
 function drawAll() {
   const R = RUNS[ST.run];
   safe(drawContinuumBudget);
+  safe(drawTracerBudget);
   safe(drawHeatReplay);
   safe(drawRadiationAudit);
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])

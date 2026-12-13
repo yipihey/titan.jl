@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
+sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
+import central_h2_budget as tracer
 LEDGERS = {"solver.csv": ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error"),
            "conservation.csv": ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance")}
 
@@ -61,6 +63,34 @@ def join_stages(meta, path, modes):
             if stages == expected:
                 values = [finite(row[k]) for row in records for k in LINE_FIELDS]
                 frames[step]["s"][-len(values):] = values
+
+
+def join_tracer(meta, path, modes, replay=None):
+    """A snapshot has one accepted budget or no data. Never interpolate."""
+    frames = extend_frames(meta, ["tracer_"+name for name in tracer.FIELDS])
+    time,dt = (meta["scalars"].index(k) for k in ("time_s","dt_s"))
+    def publish(k,values):
+        frames[k]["s"][-len(tracer.FIELDS):] = [values[name] for name in tracer.FIELDS]
+    if replay is not None:
+        if path.exists():
+            raise ValueError("Cannot overwrite a native central H₂ budget")
+        for r in replay["rows"]:
+            k = r["step"]
+            if k not in frames or modes.get(k)!=r["mode"]:
+                raise ValueError("No matching central H₂ snapshot")
+            scalars = frames[k]["s"]
+            if (scalars[time],scalars[dt])!=(r["time_s"],r["dt_s"]):
+                raise ValueError("Central H₂ replay clocks differ")
+            publish(k,r)
+        meta["tracer_replay_id"] = replay["sha256"]
+        return
+    for k,rows in tracer.groups(path,live=True):
+        if k not in frames or k not in modes:
+            continue
+        if modes[k]=="trbdf2" and len(rows)==1 and rows[0]["stage"]=="midpoint":
+            continue
+        scalars = frames[k]["s"]
+        publish(k,tracer.balance(rows,modes[k],scalars[time],scalars[dt]))
 
 
 def join_radiation(meta, path, modes):
@@ -164,7 +194,7 @@ class Run:
         self.root = path.resolve(strict=True)
         self.name = f"run{index}"
         self.info = info
-        self.replay = self.heat = None
+        self.replay = self.heat = self.tracer = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -175,15 +205,15 @@ class Run:
             raise ValueError(f"Expected a managed run or frame directory at {path}")
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed or self.julia_output:
-            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv")})
+            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv","central_h2.csv")})
 
     def version(self, binary_only=False):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
-        if self.replay and not binary_only:
-            stats.append(("radiation_replay", self.replay["sha256"]))
-        if self.heat and not binary_only:
-            stats.append(("heat_replay", self.heat["sha256"]))
+        if not binary_only:
+            for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
+                if entry:
+                    stats.append((kind+"_replay",entry["sha256"]))
         for path in self.files.values():
             if binary_only and path.name != "frames.f32":
                 continue
@@ -207,10 +237,9 @@ class Run:
         if self.managed:
             raw = (self.root / "provenance.json").read_bytes()
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
-            if self.replay:
-                entry["radiation_replay_id"] = self.replay["sha256"]
-            if self.heat:
-                entry["heat_replay_id"] = self.heat["sha256"]
+            for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
+                if item:
+                    entry[kind+"_replay_id"] = item["sha256"]
             source = json.loads(raw)
             args = source["args"]
             entry["commit"] = source["git"]
@@ -242,6 +271,7 @@ class Run:
             meta = json.loads(data)
             meta.pop("radiation_replay",None)
             meta.pop("heat_replay",None)
+            meta.pop("tracer_replay_id",None)
             modes = {}
             for filename, names in LEDGERS.items():
                 if self.files[filename].is_file():
@@ -252,6 +282,11 @@ class Run:
             radiation = self.files["radiation_budget.csv"]
             if radiation.is_file():
                 join_radiation(meta, radiation, modes)
+            central = self.files["central_h2.csv"]
+            if self.tracer or central.is_file():
+                if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
+                    raise ValueError("Central H₂ replay provenance differs")
+                join_tracer(meta,central,modes,self.tracer)
             if self.replay:
                 self.join_replay(meta, modes)
             if self.heat:
@@ -283,7 +318,7 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=()):
+def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=(), tracer_replays=()):
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
@@ -291,7 +326,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             raise ValueError("Each replay requires one distinct selected managed run")
         return matches[0]
 
-    if replays or heat_replays:
+    if replays or heat_replays or tracer_replays:
         import runpy
         scripts = PAGE.parents[1]/"scripts"
         if replays:
@@ -311,8 +346,13 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                 if run.heat:
                     raise ValueError("Expected one checkpoint manifest per heat replay")
                 run.heat = check(run.root,manifest,paths)
+        for root,manifest,path in tracer_replays:
+            run = selected(root)
+            if run.tracer:
+                raise ValueError("Expected a single central H₂ interval per run")
+            run.tracer = tracer.replay(run.root,manifest,path)
         for run in runs:
-            if run.replay or run.heat:
+            if run.replay or run.heat or run.tracer:
                 run.files["provenance.json"] = run.root/"provenance.json"
                 run.read("frames.json",run.version())
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
@@ -343,7 +383,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                             "perf.csv":"text/csv"}[key]
                 else:
                     return self.send_error(404)
-            except (OSError, ValueError, KeyError, TypeError, IndexError):
+            except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):
                 return self.send_error(409, "Run changed or data unavailable. Refresh to retry.")
             self.send_response(200)
             self.send_header("Content-Type",mime)
@@ -374,10 +414,11 @@ def funnel_host():
     return host + ":10000"
 
 
-def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=()):
+def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=(), tracer_replays=()):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
-    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays, heat_replays=heat_replays) as http:
+    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays,
+                heat_replays=heat_replays, tracer_replays=tracer_replays) as http:
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:

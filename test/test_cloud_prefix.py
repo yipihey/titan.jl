@@ -35,6 +35,23 @@ class CloudPrefix(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_optional_central_budget(self):
+        path = self.run/"central_h2.csv"
+        header = "step,stage,time_s,dt_s\n"
+        mid = "1,midpoint,1,1\n"
+        rows = header+mid+"1,endpoint,1,1\n2,endpoint,2,1\n"
+        path.write_text(rows+"3,")
+        files = prefix.collect(self.run,2)
+        self.assertEqual(files[path.name],rows.encode())
+        prefix.publish(self.out,files,True)
+        for bad in (rows.replace(mid,""),rows.replace(mid,"1,midpoint,1,2\n")):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                prefix.collect(self.run,2)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError,"retained central"):
+            prefix.publish(self.out,prefix.collect(self.run,2),True)
+
     def test_optional_continuum_budget(self):
         path = self.run/"radiation_budget.csv"
         path.write_text("step,dt_s\n1,1.0\n2,1.0\n3,")

@@ -13,8 +13,12 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import central_h2_budget as tracer
 
 SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
 ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
@@ -51,7 +55,7 @@ def check_stage_energy(stats, budget, parts):
             raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
 
 
-def check_index(root, meta, entry):
+def check_index(root, meta, entry, tracer_path=None):
     local = json.loads((root / "export/frames.json").read_bytes())
     names = local["scalars"]
     frames = meta["frames"]
@@ -65,6 +69,10 @@ def check_index(root, meta, entry):
     drift = escaped = Fraction(0)
     stages = root / "h2_stages.csv"
     radiation = root / "radiation_budget.csv"
+    identity = tracer.file_digest(tracer_path) if tracer_path else None
+    if entry.get("tracer_replay_id")!=identity or meta.get("tracer_replay_id")!=identity:
+        raise ValueError("Central H₂ replay identity differs")
+    central = tracer_path or root/"central_h2.csv"
     solver, energy = root / "solver.csv", root / "conservation.csv"
     # Before the first accepted step, Julia publishes the initial snapshot
     # without any step ledgers. A partial ledger set is never this case.
@@ -84,6 +92,12 @@ def check_index(root, meta, entry):
         records = csv.DictReader(continuum) if continuum else None
         if records:
             columns.extend("radiation_"+k for k in RADIATION)
+        budgets = None
+        if central.exists():
+            columns.extend("tracer_"+k for k in tracer.FIELDS)
+            budgets = {r["step"]:r for r in tracer.verified(root,central)}
+            if tracer_path and not all(origin < step <= entry["step"] for step in budgets):
+                raise ValueError("Central H₂ replay extends beyond published frames")
         if meta["scalars"] != names + columns:
             raise ValueError("Unexpected diagnostic columns")
         for i, frame in enumerate(frames):
@@ -124,6 +138,10 @@ def check_index(root, meta, entry):
                     if float(r["dt_s"]) != float(stats["dt_s"]):
                         raise ValueError(f"Radiation duration differs at step {step}")
                     expected.extend(number(r[k]) if r[k]!="missing" else None for k in RADIATION)
+                if budgets is not None:
+                    if not tracer_path and step not in budgets:
+                        raise ValueError(f"Missing central H₂ budget at step {step}")
+                    expected.extend(budgets.get(step,{}).get(k) for k in tracer.FIELDS)
             else:
                 expected.extend([None] * len(columns))
             for key, actual, value in zip(meta["scalars"], frame["s"], expected, strict=True):
@@ -144,7 +162,7 @@ def check_profiles(root, stream, size):
             raise ValueError("Profile bytes beyond published frames")
 
 
-def verify(url, name, root):
+def verify(url, name, root, tracer_path=None):
     base = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/data/"
     with urlopen(base + "runs.json", timeout=30) as response:
         entry, = [r for r in json.load(response)["runs"] if r["name"] == name]
@@ -157,7 +175,7 @@ def verify(url, name, root):
         return urlopen(f"{base}{name}/{key}?v={entry['version']}", timeout=30)
 
     with fetch("frames.json") as response:
-        size = check_index(root, json.load(response), entry)
+        size = check_index(root, json.load(response), entry, tracer_path)
     with fetch("frames.f32") as response:
         check_profiles(root, response, size)
     return dict(run=name, frames=entry["frames"], profile_bytes=size,
@@ -169,4 +187,6 @@ if __name__ == "__main__":
     parser.add_argument("url")
     parser.add_argument("name")
     parser.add_argument("root", type=Path)
+    parser.add_argument("--tracer", dest="tracer_path", type=Path,
+                        help="Central H₂ stage file from a separate replay")
     print(json.dumps(verify(**vars(parser.parse_args())), indent=2))

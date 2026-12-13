@@ -65,7 +65,7 @@ async function exercise(browser, file, changed) {
   const browser = await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
   try {
     for (const file of ["frames.json","frames.f32","perf.csv"]) await exercise(browser,file);
-    for (const change of ["provenance_id","source_id","heat_replay_id","radiation_replay_id"])
+    for (const change of ["provenance_id","source_id","heat_replay_id","radiation_replay_id","tracer_replay_id"])
       await exercise(browser,"frames.json",change);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_chemistry import measure
 from cloud_central_h2 import profile_terms
+from central_h2_budget import tracer_change
 from compare_cloud_forces import snapshot
 
 
@@ -50,16 +51,7 @@ def tracer_balance(rows):
             mixing.append(h*float(row[stage+"_mix_g_s"]))
             chemistry.append(h*float(row[stage+"_chem_g_s"]))
     dm, adv, mix, chem = map(math.fsum,(mass,carried,mixing,chemistry))
-    # Use one reference abundance across all substeps, so partitioning
-    # the interval does not change the definition of advective dilution.
-    mass_gap = m-m0-dm
-    tracer_gap = math.fsum((m*x,-m0*x0,-adv,-mix,-chem))
-    result = dict(delta_x=x-x0,advection_x=(adv-x0*dm)/m,mixing_x=mix/m,
-                  chemistry_x=chem/m,mass_gap_g=mass_gap,tracer_gap_g=tracer_gap,
-                  closure_x=(tracer_gap-x0*mass_gap)/m)
-    if not all(map(math.isfinite,result.values())):
-        raise ValueError("Nonfinite H₂ budget")
-    return result
+    return tracer_change(m0,x0,m,x,dm,adv,mix,chem)
 
 
 def check_step(row, radius):
