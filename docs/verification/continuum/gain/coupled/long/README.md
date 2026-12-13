@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 280. The exact comparison with
+The histories and hashes extend to 292. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -201,16 +201,16 @@ over Funnel matched the run clocks, central scalar histories, flags
 and cumulative energy ratios. The 12,251,200 profile bytes matched
 the local export exactly.
 
-## Checkpoint record through step 280
+## Checkpoint record through step 292
 
 The [history checker](../../../../../RUNS.md) reproduced the record
 through 246 before extension. It then matched the checkpoint clocks
-against the solver and diagnostic records through 280. The hashes for
+against the solver and diagnostic records through 292. The hashes for
 247–249 also match the separate [trace](lw/trace/README.md). From the
 repository root, with RUN set to this managed run, verify with
 
 ```sh
-python3 -B scripts/cloud_prefix.py "$RUN" 280 docs/verification/continuum/gain/coupled/long
+python3 -B scripts/cloud_prefix.py "$RUN" 292 docs/verification/continuum/gain/coupled/long
 ```
 
 Steps 247–258 advanced 8,220 years in 982 solver seconds. Of their
@@ -240,3 +240,10 @@ A separate live check through step 285 matched all 286 exported
 clocks, central temperatures, log densities, timesteps, protostar
 flags and cumulative imbalance ratios over Funnel. All 14,185,600
 profile bytes matched the local export.
+
+The [central transport check](chemistry/transport/README.md) separates
+mixing, chemistry and advection when the central reactions begin
+destroying H₂. Step 290 includes a seven-second pause for browser
+tests. At step 292, 4.335986 Myr, the centre was at 1,964.5 K. The
+solver used 1,282 GMRES iterations and one Newton retry for this
+step. The cloud had no identified protostar.
