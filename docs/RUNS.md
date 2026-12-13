@@ -343,6 +343,42 @@ have no inferred values. The CSV includes every checked group, the
 original run identity and the signed residual in erg. The stage file
 digest appears under **How to read the balance**.
 
+### Convective heat across a saved step
+
+Use **Convective heat replay** to compare the energy transported
+through each shell face at different time resolutions. The replay stays
+on the same physical interval as the live solution advances. Choose
+**View step** to move the profiles to the original endpoint. The zone
+selector initially points to the shell with the largest absolute change
+in log density. **All zones CSV** includes the accepted duration of
+the original interval, the source and provenance hashes and a digest
+of the checked measurements.
+
+For a fully sampled, fixed spherical TR-BDF2 cloud, first create a
+[time refinement](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/refinement/)
+with `scripts/refine_cloud_step.jl --shells` in a fresh OUT directory.
+Use the original solver, inputs and runtime. RECORD contains the
+verified prefix through at least the replayed step. Run the following
+from the analysis checkout with Python 3.11+ and h5dump.
+
+```sh
+python3 -B scripts/refinement_faces.py "$RUN" "$OUT" > "$OUT/faces.csv"
+bin/titan explore "$RUN" --heat-replay "$RUN" "$RECORD/prefix.sha256" "$OUT"
+```
+
+Repeat the option with a second output directory to add refinements
+of that step. Each replay must start with a single step. Shared levels
+must agree exactly on the reported measurements. The viewer checks
+both original checkpoint hashes, inputs, solver clocks, error estimate
+and shell data before attaching a replay. The replay digest covers the
+measurements and their association with the original run. Preserve
+the raw substeps and checkpoints separately for reproducibility.
+
+The live viewer reads versioned files. If a managed run advances during
+a download, the viewer requests one fresh snapshot after checking the
+run and replay identities. A second conflict leaves the previous
+complete view in place with a warning. Refresh to try again.
+
 ### Phone access via Tailscale Funnel
 
 ```sh

@@ -17,6 +17,27 @@ INPUTS = ("Manifest.toml", "config.toml", "boundary.toml", "provenance.json")
 STAGES = {"trbdf2": ("midpoint", "endpoint"), "be": ("endpoint",), "be_fallback": ("endpoint",)}
 
 
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def pinned_provenance(root,manifest,steps):
+    """Only check generated filenames, never paths supplied by the manifest."""
+    pinned = {}
+    for line in manifest.read_text().splitlines():
+        sha, name = line.split("  ",1)
+        if name in pinned:
+            raise ValueError("Duplicate pinned file")
+        pinned[name] = sha
+    names = list(INPUTS)
+    names.extend(f"ck/ck_{k:09d}.h5" for k in sorted(steps))
+    for name in names:
+        if (root/name).is_symlink() or file_digest(root/name) != pinned.get(name):
+            raise ValueError("Replay input differs from pinned "+name)
+    return pinned["provenance.json"]
+
+
 def history(path, expected):
     """Read exactly the requested records, ignoring even a partial following row."""
     with path.open(newline="") as f:
@@ -72,8 +93,7 @@ def collect(run, stop):
     hashes = []
 
     def record(name):
-        with (run/name).open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        digest = file_digest(run/name)
         hashes.append(f"{digest}  {name}\n")
         return digest
 

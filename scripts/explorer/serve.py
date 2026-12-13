@@ -164,7 +164,7 @@ class Run:
         self.root = path.resolve(strict=True)
         self.name = f"run{index}"
         self.info = info
-        self.replay = None
+        self.replay = self.heat = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -182,6 +182,8 @@ class Run:
         stats = []
         if self.replay and not binary_only:
             stats.append(("radiation_replay", self.replay["sha256"]))
+        if self.heat and not binary_only:
+            stats.append(("heat_replay", self.heat["sha256"]))
         for path in self.files.values():
             if binary_only and path.name != "frames.f32":
                 continue
@@ -207,6 +209,8 @@ class Run:
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
             if self.replay:
                 entry["radiation_replay_id"] = self.replay["sha256"]
+            if self.heat:
+                entry["heat_replay_id"] = self.heat["sha256"]
             source = json.loads(raw)
             args = source["args"]
             entry["commit"] = source["git"]
@@ -237,6 +241,7 @@ class Run:
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("radiation_replay",None)
+            meta.pop("heat_replay",None)
             modes = {}
             for filename, names in LEDGERS.items():
                 if self.files[filename].is_file():
@@ -249,44 +254,67 @@ class Run:
                 join_radiation(meta, radiation, modes)
             if self.replay:
                 self.join_replay(meta, modes)
+            if self.heat:
+                self.join_replay(meta, modes, heat=True)
             data = json.dumps(meta, allow_nan=False).encode()
         if version != self.version():
             raise ValueError("changed during read")
         return data
 
-    def join_replay(self, meta, modes):
+    def join_replay(self, meta, modes, *, heat=False):
+        replay = self.heat if heat else self.replay
+        rows = [replay["interval"]] if heat else replay["rows"]
         digest = hashlib.sha256((self.root/"provenance.json").read_bytes()).hexdigest()
-        if digest != self.replay["provenance"]:
+        if digest != replay["provenance"]:
             raise ValueError("Different replay provenance")
         keys = meta["scalars"]
         index = keys.index("step")
-        selected = {r["step"] for r in self.replay["rows"]}
+        selected = {r["step"] for r in rows}
         frames = {f["s"][index]: f["s"] for f in meta["frames"]
                   if f["s"][index] in selected}
         if set(frames) != selected:
             raise ValueError("Missing replayed frame")
-        for r in self.replay["rows"]:
+        for r in rows:
             k = r["step"]
             values = frames[k]
             if modes.get(k) != "trbdf2" or any(values[keys.index(field)] != r[name] for field,name in
                     (("time_s","time_s"),("dt_s","dt_s"),("error_estimate","err_est"))):
                 raise ValueError("Replay and solver history disagree")
-        meta["radiation_replay"] = self.replay
+        meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", replays=()):
+def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=()):
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
-    if replays:
+    def selected(root):
+        matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
+        if len(matches)!=1:
+            raise ValueError("Each replay requires one distinct selected managed run")
+        return matches[0]
+
+    if replays or heat_replays:
         import runpy
-        check = runpy.run_path(str(PAGE.parents[1]/"scripts/cloud_radiation.py"))["replay"]
-        for root, manifest, stages in replays:
-            matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
-            if len(matches)!=1 or matches[0].replay:
-                raise ValueError("Each replay requires one distinct selected managed run")
-            run = matches[0]
-            run.replay = check(run.root, manifest, stages)
-            run.files["provenance.json"] = run.root/"provenance.json"
-            run.read("frames.json",run.version())
+        scripts = PAGE.parents[1]/"scripts"
+        if replays:
+            check = runpy.run_path(str(scripts/"cloud_radiation.py"))["replay"]
+            for root,manifest,stages in replays:
+                run = selected(root)
+                if run.replay:
+                    raise ValueError("Each replay requires one distinct selected managed run")
+                run.replay = check(run.root,manifest,stages)
+        if heat_replays:
+            groups = {}
+            for root,manifest,path in heat_replays:
+                run = selected(root)
+                groups.setdefault((run,manifest.resolve(strict=True)),[]).append(path)
+            check = runpy.run_path(str(scripts/"refinement_faces.py"))["replay"]
+            for (run,manifest),paths in groups.items():
+                if run.heat:
+                    raise ValueError("Expected one checkpoint manifest per heat replay")
+                run.heat = check(run.root,manifest,paths)
+        for run in runs:
+            if run.replay or run.heat:
+                run.files["provenance.json"] = run.root/"provenance.json"
+                run.read("frames.json",run.version())
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 
@@ -346,10 +374,10 @@ def funnel_host():
     return host + ":10000"
 
 
-def serve(paths, port, info, *, funnel=False, replays=()):
+def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=()):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
-    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays) as http:
+    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays, heat_replays=heat_replays) as http:
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:

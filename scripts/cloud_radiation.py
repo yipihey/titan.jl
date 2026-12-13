@@ -6,7 +6,6 @@ Storage, loss and residual are in erg cm^-2 s^-1. Positive loss drains the shell
 """
 import argparse
 import csv
-import hashlib
 from itertools import groupby
 import math
 from pathlib import Path
@@ -14,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cloud_acoustics import fixed_steps
-from cloud_prefix import clock
+from cloud_prefix import clock, file_digest, pinned_provenance
 from compare_cloud_states import read, shell_volume
 
 GAMMA = 2-math.sqrt(2)
@@ -112,29 +111,15 @@ def check(root, path, *, details=False, trial=False):
 
 def replay(root, manifest, path):
     """Read selected stage data once, checking against the pinned physical lineage."""
-    def digest(file):
-        with file.open("rb") as stream:
-            return hashlib.file_digest(stream,"sha256").hexdigest()
-
-    pinned = {}
-    for line in manifest.read_text().splitlines():
-        sha, name = line.split("  ",1)
-        if name in pinned:
-            raise ValueError("Duplicate pinned file")
-        pinned[name] = sha
     # Only generated names can select local files. Never use a supplied path
     # from the manifest or export unrecognized columns of the stage CSV.
-    source = digest(path)
+    source = file_digest(path)
     rows = list(check(root,path,details=True))
-    if digest(path) != source:
+    if file_digest(path) != source:
         raise ValueError("Replay changed during read")
     steps = {k for r in rows for k in (r["step"]-1,r["step"])}
-    names = ["config.toml","boundary.toml","Manifest.toml","provenance.json"]
-    names.extend(f"ck/ck_{k:09d}.h5" for k in sorted(steps))
-    for name in names:
-        if (root/name).is_symlink() or digest(root/name) != pinned.get(name):
-            raise ValueError("Replay input differs from pinned "+name)
-    return dict(provenance=pinned["provenance.json"],sha256=source,rows=rows)
+    provenance = pinned_provenance(root,manifest,steps)
+    return dict(provenance=provenance,sha256=source,rows=rows)
 
 
 if __name__ == "__main__":

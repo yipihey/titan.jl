@@ -202,6 +202,29 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="chips" id="continuumValues"></div>
     <p class="note" id="continuumNote"></p>
   </section>
+  <section id="heatAudit" hidden>
+    <div class="bar">
+      <h2>Convective heat replay</h2>
+      <button type="button" id="heatStep"></button>
+      <div class="ctl"><label for="heatZone">Zone</label><select id="heatZone"></select></div>
+      <button type="button" id="heatCSV">All zones CSV</button>
+    </div>
+    <p class="note" id="heatContext"></p>
+    <div class="tablewrap" tabindex="0" aria-label="Heat replay results">
+      <table aria-label="Convection over one original step at different time resolutions">
+        <thead><tr><th scope="col">Steps</th><th scope="col">Heat (erg)</th><th scope="col">Endpoint (erg)</th>
+        <th scope="col">Final T (K)</th><th scope="col">Inner (erg)</th><th scope="col">Outer (erg)</th>
+        <th scope="col">Outer, second half (erg)</th><th scope="col">Bins</th></tr></thead>
+        <tbody id="heatTable"></tbody>
+      </table>
+    </div>
+    <details class="hist"><summary>How to read this replay</summary>
+      <p>All rows replay one saved interval from the same checkpoint. The first row reproduces the original step. Finer rows divide the interval into bins. A bin can take multiple steps. The replay stays fixed while the live run advances.</p>
+      <p>Heat is the energy transported into the shell by convection, integrated over both TR-BDF2 stages. A negative value means net cooling. Endpoint uses only the final power of each substep. Inner and outer face energies are positive outward. Their difference gives the heat. The second half is shown only for an even number of bins.</p>
+      <p>CSV gross energies sum magnitudes before cancellation. Radii are in cm, density in g cm⁻³ and the duration is for the original step in seconds. Turbulent energy exchange and other gas energy terms are separate.</p>
+      <p class="note" id="heatIdentity" style="overflow-wrap:anywhere"></p>
+    </details>
+  </section>
   <section id="radAudit" hidden>
     <div class="bar">
       <h2>Central radiation balance</h2>
@@ -632,7 +655,12 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // ---------------------------------------------------------------------------------------------------------------------
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
-async function getJSON(p, v) { const r = await fetch(url(p, v), { cache: "no-store" }); if (!r.ok) throw new Error(p + ": HTTP " + r.status); return r.json() }
+async function runFile(path, version, optional=false) {
+  const r = await fetch(url(path, version), {cache:"no-store"});
+  if (!r.ok && (!optional || r.status === 409))
+    throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
+  return r;
+}
 // Use the same cell-centred samples as scripts/cloud_centre.py. A gap
 // anywhere in a density profile makes the position of its maximum unknown.
 function densityPeak(f, s) {
@@ -651,7 +679,7 @@ function densityPeak(f, s) {
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
 }
-async function loadRun(e) {
+async function loadRun(e, retry=true) {
   const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
   if (!e.frames) {
     RUNS[key] = {frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], v};
@@ -659,16 +687,15 @@ async function loadRun(e) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const meta = await getJSON(key + "/frames.json", v);
+    const meta = await (await runFile(key + "/frames.json", v)).json();
+    const heat = e.heat_replay_id ? meta.heat_replay : null;
+    if (e.heat_replay_id && (heat?.sha256 !== e.heat_replay_id ||
+        heat.provenance !== e.provenance_id || !heat.rows?.length)) throw Error("Different heat replay");
     const replay = e.radiation_replay_id ? meta.radiation_replay : null;
     if (e.radiation_replay_id && (replay?.sha256 !== e.radiation_replay_id ||
         replay.provenance !== e.provenance_id || !replay.rows?.length)) throw Error("Different radiation replay");
     let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
-    if (!buf) {
-      const rb = await fetch(url(key + "/frames.f32", v), { cache: "no-store" });
-      if (!rb.ok) throw new Error(key + "/frames.f32: HTTP " + rb.status);
-      buf = await rb.arrayBuffer();
-    }
+    if (!buf) buf = await (await runFile(key + "/frames.f32", v)).arrayBuffer();
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
     // Older files also use the short label. Only infer the averaging convention
     // for the schema that records the momentum terms on shell boundaries.
@@ -795,9 +822,8 @@ async function loadRun(e) {
     const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
     let perf = [];
     if (e.perf !== false) {
-      const r = await fetch(url(key + "/perf.csv", v), { cache: "no-store" });
+      const r = await runFile(key + "/perf.csv", v, !e.perf);
       if (r.ok) perf = parsePerf(await r.text(), frames);
-      else if (e.perf) throw Error("step history unavailable");
     }
     recentOffsets(frames,perf);
     let source = e;
@@ -805,8 +831,24 @@ async function loadRun(e) {
       const p = meta.parcel_replay;
       source = {...e, commit:p.solver, source_id:p.source_id, provenance_id:p.original_sha256};
     }
-    RUNS[key] = { frames, buf, meta, replay, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
+    if (!onTrack(key) || RUNS[key] !== prev) return;
+    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
+    // A new step can land between requests. Restart the whole read once,
+    // only for an identified run whose inputs and attached replays still match.
+    if (retry && err.status === 409 && e.provenance_id) {
+      try {
+        const next = (await getManifest()).runs.find(r => r.name === key);
+        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id"];
+        if (!onTrack(key) || RUNS[key] !== prev) return;
+        if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
+          Object.assign(e, next);
+          if (MAN.runs.includes(e)) applyManifest(MAN);
+          return loadRun(e, false);
+        }
+      } catch (refreshError) { err = refreshError; }
+    }
+    if (!onTrack(key) || RUNS[key] !== prev) return;
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
       { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err:error };
@@ -1703,6 +1745,48 @@ function drawContinuumBudget() {
     ["Mesh gross (erg)",fmt(s?.radiation_absolute_erg)]
   ]);
 }
+function drawHeatReplay() {
+  const audit = RUNS[ST.run]?.heat, zone = $("heatZone");
+  $("heatAudit").hidden = !audit;
+  if (!audit) return;
+  if (zone.dataset.id !== audit.sha256) {
+    const shells = audit.rows.filter(r=>r.bins===1);
+    zone.replaceChildren(...shells.map(r=>new Option(r.shell,r.shell)));
+    zone.value = audit.zone;
+    zone.dataset.id = audit.sha256;
+    $("heatStep").textContent = "View step " + audit.interval.step;
+    $("heatIdentity").textContent = "Replay SHA-256 " + audit.sha256;
+  }
+  const table = $("heatTable");
+  const key = audit.sha256 + "/" + zone.value;
+  if (table.dataset.key === key) return;
+  const rows = audit.rows.filter(r=>r.shell===Number(zone.value));
+  const selected = rows[0];
+  $("heatContext").textContent = "Step " + audit.interval.step + " · " + fmt(audit.interval.dt_s) +
+    " s · outer radius " + fmt(selected.outer_cm) + " cm. Positive heat warms the shell. " +
+    "The largest absolute Δln ρ in the original step was in zone " + audit.zone + ".";
+  table.replaceChildren(...rows.map(r=>{
+    const tr = document.createElement("tr");
+    for (const value of [r.accepted,fmt(r.heat_erg),fmt(r.endpoint_estimate_erg),r.T_K.toPrecision(7),
+                         fmt(r.inner_erg),fmt(r.outer_erg),fmt(r.second_half_outer_erg),r.bins]) {
+      tr.insertCell().textContent = value;
+    }
+    return tr;
+  }));
+  table.dataset.key = key;
+}
+$("heatZone").addEventListener("change",drawHeatReplay);
+$("heatStep").addEventListener("click",()=>{
+  const R = RUNS[ST.run];
+  if (ST.playing) $("play").click();
+  seek(R.frames.findIndex(f=>f.s.step===R.heat.interval.step));
+});
+$("heatCSV").addEventListener("click",()=>{
+  const R = RUNS[ST.run], audit = R.heat, fields = Object.keys(audit.rows[0]);
+  downloadCSV(R,["run","source_sha256","provenance_sha256","replay_id","time_s","dt_s",...fields],
+    audit.rows.map(r=>["sha256_"+audit.sha256,audit.interval.time_s,audit.interval.dt_s,...fields.map(k=>r[k])]),
+    "-heat-"+audit.interval.step);
+});
 function drawRadiationAudit() {
   const R = RUNS[ST.run], audit = R?.replay;
   $("radAudit").hidden = !audit;
@@ -1747,6 +1831,7 @@ $("radCSV").addEventListener("click",()=>{
 function drawAll() {
   const R = RUNS[ST.run];
   safe(drawContinuumBudget);
+  safe(drawHeatReplay);
   safe(drawRadiationAudit);
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;

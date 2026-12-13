@@ -79,6 +79,41 @@ class Explorer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"provenance"):
             join()
 
+    def test_replay_types_are_independent(self):
+        run = viewer["Run"](self.run_dir,1,info)
+        initial = run.describe()
+        interval = dict(step=2,time_s=1.,dt_s=0.5,err_est=0.25)
+        run.heat = dict(sha256="1"*64,provenance=initial["provenance_id"],interval=interval,
+                        zone=1,rows=[dict(shell=1,heat_erg=-1.)])
+        current = run.describe()
+        self.assertEqual(current["heat_replay_id"],"1"*64)
+        self.assertNotIn("radiation_replay_id",current)
+        self.assertNotEqual(current["version"],initial["version"])
+        self.assertEqual(current["binary_version"],initial["binary_version"])
+        run.replay = dict(sha256="2"*64,provenance=initial["provenance_id"],rows=[interval])
+        def frame():
+            return dict(scalars=["step","time_s","dt_s","error_estimate"],
+                        frames=[dict(s=[2,1.,0.5,0.25])])
+        data = frame()
+        run.join_replay(data,{2:"trbdf2"})
+        run.join_replay(data,{2:"trbdf2"},heat=True)
+        self.assertEqual(data["heat_replay"],run.heat)
+        self.assertEqual(data["radiation_replay"],run.replay)
+        for key in interval:
+            run.heat["interval"] = dict(interval,**{key:99})
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                run.join_replay(frame(),{2:"trbdf2"},heat=True)
+        run.heat["interval"] = interval
+        with self.assertRaisesRegex(ValueError,"disagree"):
+            run.join_replay(frame(),{2:"be_fallback"},heat=True)
+        run.heat["provenance"] = "3"*64
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            run.join_replay(frame(),{2:"trbdf2"},heat=True)
+
+    def test_heat_requires_selected_managed_run(self):
+        with self.assertRaisesRegex(ValueError,"distinct selected"):
+            server([self.run_dir],0,info,heat_replays=[(self.export,Path("bad"),Path("bad"))])
+
     def test_radiation_replay_requires_explicit_run(self):
         with self.assertRaisesRegex(ValueError,"distinct selected"):
             server([self.run_dir],0,info,replays=[(self.export,Path("bad"),Path("bad"))])

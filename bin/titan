@@ -314,6 +314,9 @@ def main():
     explore.add_argument("--radiation-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach checked central radiation stages to a selected managed run")
+    explore.add_argument("--heat-replay", nargs=3, type=Path, action="append", default=[],
+                         metavar=("RUN", "PREFIX", "REPLAY"),
+                         help="Attach a checked --shells refinement. Repeat for the same step to add resolutions.")
     explore.add_argument("--funnel", action="store_true",
                          help="Publish the selected read-only data via public Tailscale HTTPS on port 10000")
     explore.add_argument("--port", type=int, choices=range(65536), metavar="PORT", default=0)
@@ -417,7 +420,7 @@ def main():
         case "explore":
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
-            viewer["serve"](a.paths, a.port, info, funnel=a.funnel, replays=a.radiation_replay)
+            viewer["serve"](a.paths, a.port, info, funnel=a.funnel, replays=a.radiation_replay, heat_replays=a.heat_replay)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":
