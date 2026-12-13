@@ -125,6 +125,19 @@ class CloudPrefix(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_proposals([row],4.,3.,(0,0),limits,reference_target=13.)
 
+    def test_sub_tick_checkpoint(self):
+        t,dt = 1e14,0.001
+        (self.run/"solver.csv").write_text(f"step,time_s,dt_s,mode,time_lo_s\n1,{t},{dt},trbdf2,{dt}\n")
+        (self.run/"diagnostics.csv").write_text(f"step,time_s,dt_s,time_lo_s\n0,{t},1,0\n1,{t},{dt},{dt}\n")
+        with patch.object(prefix, "clock", side_effect=[(0,t,1.,0.),(1,t,dt,dt)]):
+            prefix.collect(self.run,1)
+        with patch.object(prefix, "clock", side_effect=[(0,t,1.,0.),(1,t,dt,0.)]):
+            with self.assertRaisesRegex(ValueError,"checkpoint clock"):
+                prefix.collect(self.run,1)
+        self.assertFalse(prefix.valid_advance((t,0.),(t,2*dt),dt))
+        self.assertFalse(prefix.valid_advance((t,dt),(t,dt),dt))
+        self.assertTrue(prefix.valid_advance((t,-dt),(t,0.),dt))
+
     def test_extra_steps_must_hit_each_target(self):
         def step(i,t,u,target):
             return dict(bin=i,from_s=t,time_s=u,target_s=target,dt_used=u-t,mode="trbdf2")

@@ -207,8 +207,12 @@ function initialize(dir,prob)
     toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
 end
 
-# Analysis scripts can load this module against an archived Titan project.
-include(joinpath(@__DIR__, "..", "src", "solver", "TargetTime.jl"))
+# Analysis scripts may include this module against archived solver projects.
+if isdefined(Titan.State,:step_clock)
+    using Titan.State: before_target, target_cap
+else
+    include(joinpath(@__DIR__, "..", "src", "solver", "TargetTime.jl"))
+end
 
 function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_observer=nothing, lines=nothing)
     st,cfg,bc = prob
@@ -238,7 +242,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             status["h2_transfers_this_process"] = lines.transfers
             status["h2_reuses_this_process"] = lines.reuses
         end
-        merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"dt_next_s"=>st.dt_next,
+        merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"time_lo_s"=>st.time_lo,"dt_next_s"=>st.dt_next,
             "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))
         toml(joinpath(dir,"status.toml"),status)
     end
@@ -261,11 +265,11 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         end
     end
     prev,stage = copy(st),copy(st)
-    target = min(until,cfg.solver.t_stop)
+    target = Float64(min(until,cfg.solver.t_stop))
     stop = st.step + steps
     started = time()
     reason = "step_budget"
-    while st.step < stop && st.time < target
+    while st.step < stop && before_target(st,target)
         if time()-started >= wall
             reason = "wall_budget"
             break
@@ -275,8 +279,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         if lines !== nothing
             transfers,reuses = lines.transfers,lines.reuses
         end
-        cap = target_cap(st.time,target,st.dt_next,cfg.solver.dt_min,dt_cap)
-        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
+        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage)
         res = timing.value
         elapsed = timing.time
         status["step_allocated_bytes"] = timing.bytes
@@ -301,11 +304,12 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         if lines !== nothing
             row = (;row...,h2_transfers=lines.transfers-transfers,h2_reuses=lines.reuses-reuses)
         end
+        row = (;row..., time_lo_s=st.time_lo)
         append_row(joinpath(dir,"solver.csv"),row)
         for k in keys(row)
             status[string(k)] = row[k]
         end
-        append_perf!(rec,st.step,st.time,res.dt_used,elapsed,res.mode,res.niters,res.err_est,rn,re,st.rho[1],st.T[1])
+        append_perf!(rec,st.step,st.time,res.dt_used,elapsed,res.mode,res.niters,res.err_est,rn,re,st.rho[1],st.T[1],st.time_lo)
         h2 = get(res,:h2,nothing)
         if h2 !== nothing
             append_row(joinpath(dir,"radiation_budget.csv"),radiation_budget(st,L,lines,res))
@@ -331,12 +335,12 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             ck = checkpoint(dir,st,cfg)
         end
         report("running")
-        println("step=$(st.step) t=$(st.time) dt=$(st.dt) nit=$(res.niters) energy=$(ledger.rel_imbalance)")
+        println("step=$(st.step) t=$(st.time) t_lo=$(st.time_lo) dt=$(st.dt) nit=$(res.niters) energy=$(ledger.rel_imbalance)")
         flush(stdout)
     end
     ck = checkpoint(dir,st,cfg)
     rec.frames[end].s[1] < st.step && snapshot()
-    report(st.time >= target ? "target" : reason)
+    report(before_target(st,target) ? reason : "target")
 end
 
 function main(args)

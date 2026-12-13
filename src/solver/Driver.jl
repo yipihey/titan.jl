@@ -8,13 +8,11 @@ module Driver
 
 using Printf
 using ..Config: TitanConfig, validate_config
-using ..State: SimState
+using ..State: SimState, before_target
 using ..IO: save_checkpoint
 using ..Residuals: BoundarySpec, EqLayout
 using ..NewtonKrylov: NKWorkspace
 using ..Trbdf2: advance_step!, H2Coupling
-
-include("TargetTime.jl")
 
 """
 Run `st` forward in time under `cfg` and `bc` until `st.time >= cfg.solver.t_stop` or
@@ -32,9 +30,8 @@ function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
 
     target = cfg.solver.t_stop
     steps_taken = 0
-    while steps_taken < cfg.solver.max_steps && st.time < target
-        cap = target_cap(st.time, target, st.dt_next, cfg.solver.dt_min)
-        res = advance_step!(st, nk, cfg, bc, L; dt_cap = cap, lines)
+    while steps_taken < cfg.solver.max_steps && before_target(st,target)
+        res = advance_step!(st, nk, cfg, bc, L; target, lines)
         if !res.ok
             verbose && @printf("Step failed at step=%d t=%.6e dt=%.3e (%s)\n",
                                st.step, st.time, res.dt_used, res.mode)
@@ -51,7 +48,7 @@ function run!(st::SimState, cfg::TitanConfig, bc::BoundarySpec;
         end
         on_step === nothing || on_step(st, res)
     end
-    reason = st.time >= target ? :t_stop : :max_steps
+    reason = before_target(st,target) ? :max_steps : :t_stop
     return (reason, steps_taken)
 end
 

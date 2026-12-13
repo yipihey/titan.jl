@@ -160,7 +160,9 @@ def join_steps(meta, path, names):
                 derived = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
         columns = names + derived
         frames = extend_frames(meta, columns)
-        clocks = {k: meta["scalars"].index(k) for k in ("time_s","dt_s") if k in meta["scalars"]}
+        clocks = {k: meta["scalars"].index(k) for k in ("time_s","dt_s","time_lo_s") if k in meta["scalars"]}
+        if not energy and ("time_lo_s" in clocks) != ("time_lo_s" in header):
+            raise ValueError("solver and frame clock schemas differ")
         previous = -1
         # Branches begin at their own first frame. A missing step makes
         # every later prefix incomplete, but exact step values remain useful.

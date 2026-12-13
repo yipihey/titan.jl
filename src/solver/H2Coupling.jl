@@ -146,7 +146,7 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc)
 end
 
 function initialize_h2!(st,cfg,bc,lines::H2Coupling)
-    st.step == 0 && st.time == 0 || throw(ArgumentError("Only initialize a fresh H₂ cloud"))
+    st.step == 0 && st.time == 0 && st.time_lo == 0 || throw(ArgumentError("Only initialize a fresh H₂ cloud"))
     check_h2_mode(st,cfg,lines)
     sink = _line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),st.dt_next,1.0,nothing)
     _transfer!(lines,sink,cfg,bc)

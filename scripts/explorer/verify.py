@@ -113,7 +113,9 @@ def check_index(root, meta, entry, tracer_path=None):
                 raise ValueError(f"Local diagnostics and index differ at step {step}")
             if i:
                 stats, budget = record(iterations, step), record(balances, step)
-                for key in ("time_s", "dt_s"):
+                for key in ("time_s", "dt_s", "time_lo_s"):
+                    if key == "time_lo_s" and key not in stats and key not in row:
+                        continue
                     if float(stats[key]) != float(row[key]):
                         raise ValueError(f"Solver clock differs at step {step}")
                 expected.extend(number(stats[k]) for k in SOLVER + counters)

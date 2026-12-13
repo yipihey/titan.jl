@@ -211,6 +211,7 @@ end
             end
             sv = fr[i]["s"]
             @test sv[findfirst(==("time_s"),meta["scalars"])] == st.time
+            @test sv[findfirst(==("time_lo_s"),meta["scalars"])] == st.time_lo
             F = Dict(k=>v for (k,_,v) in fd.fields)
             for k in 1:n-1
                 parts = [F["mom_$term"][k] for term in (:pressure,:gravity,:radiation,:advection,:viscosity)]

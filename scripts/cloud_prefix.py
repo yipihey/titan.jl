@@ -67,9 +67,29 @@ def attributes(path, *names):
     return values
 
 
-def clock(path):
-    step, time, dt = attributes(path,"/meta/step","/meta/time","/meta/dt")
-    return int(step), float(time), float(dt)
+def clock(path, *, precise=False):
+    names = ["/meta/step","/meta/time","/meta/dt"]
+    if precise:
+        names.append("/meta/time_lo")
+    step, *parts = attributes(path,*names)
+    return (int(step), *map(float,parts))
+
+
+def valid_advance(previous, current, dt):
+    t, lo = previous
+    end, tail = current
+    if not previous < current or end + tail != end:
+        return False
+    # Reproduce each rounding separately. A requested output may discard
+    # only the rounding of its final duration, never a tick at the epoch.
+    hi = t + dt
+    v = hi - t
+    residual = ((t - (hi - v)) + (dt - v)) + lo
+    if hi + residual != end:
+        return False
+    v = end - hi
+    error = (hi - (end - v)) + (residual - v)
+    return tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt)
 
 
 def collect(run, stop):
@@ -105,17 +125,23 @@ def collect(run, stop):
 
     for name in INPUTS:
         record(name)
+    precise = "time_lo_s" in diag[0]
+    if precise != ("time_lo_s" in solver[0]):
+        raise ValueError("Inconsistent solver clock schema")
     for i, row in enumerate(diag):
         t, dt = float(row["time_s"]), float(row["dt_s"])
         path = f"ck/ck_{i:09d}.h5"
-        if not math.isfinite(t) or not 0 < dt < math.inf or clock(run/path) != (i,t,dt):
+        lo = float(row.get("time_lo_s",0))
+        saved = clock(run/path,precise=True) if precise else (*clock(run/path),0.)
+        if not math.isfinite(t) or t+lo != t or not 0 < dt < math.inf or saved != (i,t,dt,lo):
             raise ValueError(f"Invalid or inconsistent checkpoint clock at {i}")
         if i:
             accepted = solver[i-1]
-            previous = float(diag[i-1]["time_s"])
+            advance = valid_advance(previous,(t,lo),dt) if precise else previous[0] < t == previous[0]+dt
             if (float(accepted["time_s"]) != t or float(accepted["dt_s"]) != dt
-                    or not previous < t or previous + dt != t):
+                    or float(accepted.get("time_lo_s",0)) != lo or not advance):
                 raise ValueError(f"Inconsistent solver clock at {i}")
+        previous = t,lo
         digest = record(path)
         if i == latest["step"] and digest != latest["sha256"]:
             raise ValueError("Latest checkpoint digest mismatch")

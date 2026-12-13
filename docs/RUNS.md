@@ -647,14 +647,39 @@ TR-BDF2 targets a normalized curvature of 1 and accepts up to 1.2. The
 existing margin limits retries near the target. This is a weighted indicator,
 so check sensitivity at equal physical times. Both the managed runner and
 `Titan.Driver.run!` require the stored time to reach the target. A relative
-tolerance of 10⁻¹⁴ would skip a full second at 10¹⁴ s. If a proposal would
-land one representable timestamp short, the drivers split the remaining
-interval when both parts fit the minimum dt and the first fits the step cap.
+tolerance of 10⁻¹⁴ would skip a full second at 10¹⁴ s. When the remaining
+gap after a proposal is positive and no larger than the greater of one
+timestamp increment and the minimum dt, the solver tries two half intervals.
+This avoids collapsing the next proposal to a tiny final step. The first
+half must fit the current cap and both halves must fit the minimum dt.
 The minimum dt is a stop
 condition if the error remains too large (`error_floor`) or a hard bound
 requires a smaller dt (`infeasible_dt`). If adding dt cannot advance the
-Float64 clock, the step fails with `time_resolution`. Inspect `failure_mode`
+two-part clock, the step fails with `time_resolution`. Inspect `failure_mode`
 and `attempt_error` in status.toml. The last accepted checkpoint stays intact.
+
+Checkpoint format titan-v2.1 records elapsed seconds as a rounded Float64
+`meta/time` plus a signed residual `meta/time_lo`. A compensated sum
+updates both on acceptance. A requested output is represented by a single
+Float64. The final accepted duration must equal the rounded remaining
+interval and any discarded residual must fit half a spacing of that
+duration. There is no tolerance based on the age for declaring success.
+Legacy titan-v2.0 checkpoints start with zero residual. Earlier rounding
+losses cannot be recovered from the checkpoint. Use a fresh branch and
+keep the original export intact when changing solver versions.
+
+Use step numbers for identity. In the solver CSV, profiles and status,
+subtract the two `time_s` values, then add the difference of `time_lo_s`.
+The perf CSV calls the rounded part `t_s`. Summing `dt_s` measures physical
+durations even for legacy runs. Analysis scripts that only use the rounded
+epoch cannot distinguish repeated timestamps.
+
+To audit the original single-word stops, run
+`julia -t1 --startup-file=no scripts/check_clock.jl "$RUN32" "$RUN33"`.
+For the 345 and 322 accepted durations respectively, the recorded time
+minus their BigFloat sum was −0.06499005863 s and +0.06541729946 s.
+The two-part sums agreed exactly at all 667 endpoints. The audit imposes
+no intermediate output targets and does not evolve the physical state.
 
 `step_allocated_bytes` is cumulative allocation during the last step, including
 temporary arrays and JIT compilation. `step_gc_s` measures collection time.

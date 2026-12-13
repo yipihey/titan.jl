@@ -235,6 +235,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     adds!("L_pp", pr[1]); adds!("L_D", pr[2]); adds!("L_He3", pr[3] + pr[4]); adds!("L_CNO", pr[5])
     adds!("L_3a", pr[6] + pr[7]); adds!("L_heavy", pr[8] + pr[9])
     adds!("nz", n); adds!("time_s", st.time)
+    adds!("time_lo_s", st.time_lo)
     adds!("L_conv_ph", kph == 0 ? NaN : Lcv[kph]); adds!("L_cond_ph", kph == 0 ? NaN : Lcd[kph])
     for g in 1:ng
         kg = _photo(τg[g])
@@ -452,15 +453,15 @@ function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc
     return rec
 end
 
-const PERF_HEADER = "step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c"
+const PERF_HEADER = "step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c,time_lo_s"
 
 """Append one row to `perf.csv` (one per accepted step)."""
-function append_perf!(rec::ExplorerRecorder, step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c)
+function append_perf!(rec::ExplorerRecorder, step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c, lo)
     fp = joinpath(rec.dir, "perf.csv")
     new = !isfile(fp)
     open(fp, "a") do io
         new && println(io, PERF_HEADER)
-        @printf(io, "%d,%.17g,%.17g,%.4g,%s,%d,%.17g,%d,%d,%.8g,%.8g\n", step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c)
+        @printf(io, "%d,%.17g,%.17g,%.4g,%s,%d,%.17g,%d,%d,%.8g,%.8g,%.17g\n", step, t, dt, wall, mode, nit, err, rejN, rejE, rho_c, T_c, lo)
     end
     return nothing
 end
@@ -474,7 +475,7 @@ logged (`RECERR`) and swallowed: recording is write-only and must never stop a r
 function record_step!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig, res, wall, rejN, rejE;
                        bc::BoundarySpec, L::EqLayout = EqLayout(cfg), snap_every::Int = 10, log = println)
     try
-        append_perf!(rec, st.step, st.time, res.dt_used, wall, res.mode, res.niters, res.err_est, rejN, rejE, st.rho[1], st.T[1])
+        append_perf!(rec, st.step, st.time, res.dt_used, wall, res.mode, res.niters, res.err_est, rejN, rejE, st.rho[1], st.T[1], st.time_lo)
         snap_every > 0 && st.step % snap_every == 0 && record_frame!(rec, st, cfg; bc, L)
     catch e
         log(@sprintf("RECERR step=%d %s", st.step, sprint(showerror, e)))

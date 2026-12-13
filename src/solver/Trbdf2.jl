@@ -10,7 +10,7 @@ module Trbdf2
 
 using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
-using ..State: SimState
+using ..State: SimState, target_cap, step_clock
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
 using ..MultigroupRad: planck_group_fracs!
 using ..TDC: _tdc_par, tdc_pturb
@@ -191,11 +191,17 @@ end
 # a numerical policy, not a bound on the error of a physical observable.
 const TRBDF2_ACCEPT_LIMIT = 1.2
 
+@inline function _commit_step!(st,dt,clock)
+    st.step += 1
+    st.time,st.time_lo = clock
+    st.dt = dt
+end
+
 """Advance one step, retrying failed stages. A failed result leaves the physical
 state untouched. Rejection counters include all attempted steps. A hard cap
 or physical bound below dt_min cannot be satisfied by rounding dt upward."""
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
-                       L::EqLayout; dt_cap::Float64 = Inf, u_grid_prescribed = nothing,
+                       L::EqLayout; dt_cap::Float64 = Inf, target::Float64 = Inf, u_grid_prescribed = nothing,
                        evolve_composition::Bool = true,
                        trace_x_weight::Float64 = 1e-8,
                        underflow_guard::Float64 = 1e-250,
@@ -208,6 +214,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
     dt = min(max(st.dt_next, cfg.solver.dt_min), cfg.solver.dt_max, dt_cap, dt_phys0)
+    if isfinite(target)
+        dt = min(dt,target_cap(st.time,target,dt,cfg.solver.dt_min;lo=st.time_lo))
+    end
     dt >= cfg.solver.dt_min && isfinite(dt) ||
         return (ok=false, dt_used=dt, mode=:infeasible_dt, niters=0, err_est=Inf)
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
@@ -215,9 +224,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     nrej_err = 0
 
     for _ in 1:cfg.solver.max_retries
-        # Deep into an evolution, dt_min may be smaller than the spacing of
-        # Float64 timestamps. Never evolve state without advancing the clock.
-        if !(st_n.time < st_n.time + dt < Inf)
+        # Propose a new clock on every retry, but only commit on acceptance.
+        clock = step_clock(st_n.time,st_n.time_lo,dt,target)
+        if !(all(isfinite,clock) && (st_n.time,st_n.time_lo) < clock)
             copyto!(st, st_n)
             _flush_rejects!(st, nrej_newton, nrej_err)
             return (ok=false, dt_used=dt, mode=:time_resolution, niters=0, err_est=Inf)
@@ -266,9 +275,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             err = estimate_error(st_n, st_g, st, cfg; dt = dt)
                             if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
-                                st.step += 1
-                                st.time += dt
-                                st.dt    = dt
+                                _commit_step!(st,dt,clock)
                                 max_st_it  = max(res1.niters, st2_it)
                                 has_cauchy = (res1.ncauchy + st2_cauchy) > 0
                                 under_res  = (0.0 < err < 0.15)
@@ -341,9 +348,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
-                        st.step += 1
-                        st.time += dt
-                        st.dt    = dt
+                        _commit_step!(st,dt,clock)
                         dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
                         st.dt_next = clamp(min(dt, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
@@ -362,9 +367,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                 if res_be.converged
-                    st.step += 1
-                    st.time += dt
-                    st.dt    = dt
+                    _commit_step!(st,dt,clock)
                     relchg = 0.0
                     @inbounds for k in 1:st.nz
                         relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))

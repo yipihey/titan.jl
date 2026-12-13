@@ -17,6 +17,8 @@ include("test_tdc_diffusion.jl")
 include("test_radiation_work.jl")
 include("test_outer_reflection.jl")
 
+include("test_clock.jl")
+
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin
         d = Titan.Config.config_to_dict(Titan.Config.TitanConfig())

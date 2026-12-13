@@ -13,6 +13,8 @@ import ..Composition
 
 using ..Config: TitanConfig
 
+include("solver/TargetTime.jl")
+
 mutable struct StepControllerState
     dt_prev::Float64
     err_prev::Float64
@@ -64,6 +66,7 @@ mutable struct SimState
     nh2lev::Int
     step::Int
     time::Float64
+    time_lo::Float64  # residual seconds after rounding time, part of every checkpoint
     dt::Float64
     dt_next::Float64
     # Interface variables (length nz + 1)
@@ -105,7 +108,7 @@ function SimState(nz::Int, cfg::TitanConfig;
     end
     return SimState(
         nz, ng, ns, nnuc, nh2lev,
-        0, 0.0, cfg.solver.dt_init, cfg.solver.dt_init,
+        0, 0.0, 0.0, cfg.solver.dt_init, cfg.solver.dt_init,
         zeros(Float64, nz + 1),
         zeros(Float64, nz + 1),
         zeros(Float64, nz + 1),
@@ -124,7 +127,7 @@ end
 function Base.copy(s::SimState)
     return SimState(
         s.nz, s.ngroups, s.nspecies, s.nnuc, s.nh2lev,
-        s.step, s.time, s.dt, s.dt_next,
+        s.step, s.time, s.time_lo, s.dt, s.dt_next,
         copy(s.r), copy(s.m), copy(s.u), copy(s.F), copy(s.w),
         copy(s.rho), copy(s.T), copy(s.E), copy(s.x_chem), copy(s.Y_nuc), copy(s.h2_pops),
         copy(s.ctrl),
@@ -137,6 +140,7 @@ function Base.copyto!(dst::SimState, src::SimState)
         dst.nh2lev == src.nh2lev || error("SimState shape mismatch in copyto!")
     dst.step    = src.step
     dst.time    = src.time
+    dst.time_lo = src.time_lo
     dst.dt      = src.dt
     dst.dt_next = src.dt_next
     copyto!(dst.r, src.r)
@@ -157,7 +161,7 @@ end
 function Base.isequal(a::SimState, b::SimState)
     return a.nz == b.nz && a.ngroups == b.ngroups && a.nspecies == b.nspecies &&
            a.nnuc == b.nnuc && a.nh2lev == b.nh2lev &&
-           a.step == b.step && isequal(a.time, b.time) &&
+           a.step == b.step && isequal(a.time, b.time) && isequal(a.time_lo,b.time_lo) &&
            isequal(a.dt, b.dt) && isequal(a.dt_next, b.dt_next) &&
            isequal(a.r, b.r) && isequal(a.m, b.m) && isequal(a.u, b.u) &&
            isequal(a.F, b.F) && isequal(a.w, b.w) &&

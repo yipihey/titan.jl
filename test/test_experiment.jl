@@ -63,6 +63,12 @@ using Titan.NewtonKrylov: NKWorkspace
     @test isequal(st,initial)
     late = copy(st)
     late.time = 1e14
+    tiny = advance_step!(late,nk,cfg,bc,L;dt_cap=cfg.solver.dt_min)
+    @test tiny.ok && tiny.dt_used == cfg.solver.dt_min
+    @test late.time == 1e14 && late.time_lo == tiny.dt_used
+    # Exhaust even the second word of the clock.
+    late.time = 1e38
+    late.time_lo = 1e18
     before = copy(late)
     @test advance_step!(late,nk,cfg,bc,L;dt_cap=cfg.solver.dt_min).mode == :time_resolution
     @test isequal(late,before)
@@ -84,6 +90,9 @@ using Titan.NewtonKrylov: NKWorkspace
         @test run!(last,one_step,bc) == (:t_stop,1)
         @test last.time == target
         @test run!(last,one_step,bc) == (:t_stop,0)
+        last.time_lo = -one_step.solver.dt_min
+        @test run!(last,one_step,bc) == (:t_stop,1)
+        @test last.time == target && last.time_lo == 0
 
         # An unbounded target leaves the step budget in control.
         solver["t_stop"] = Inf

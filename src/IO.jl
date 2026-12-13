@@ -10,7 +10,7 @@ using HDF5
 using ..Config: TitanConfig, config_to_toml, config_from_toml, validate_config
 using ..State: SimState, StepControllerState
 
-const CHECKPOINT_FORMAT_VERSION = "titan-v2.0"
+const CHECKPOINT_FORMAT_VERSION = "titan-v2.1"
 
 """Write a self-describing HDF5 checkpoint containing primary state, controller, and TOML config."""
 function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig)
@@ -29,6 +29,7 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
         attrs(g_meta)["nh2lev"]   = state.nh2lev
         attrs(g_meta)["step"]     = state.step
         attrs(g_meta)["time"]     = state.time
+        attrs(g_meta)["time_lo"]  = state.time_lo
         attrs(g_meta)["dt"]       = state.dt
         attrs(g_meta)["dt_next"]  = state.dt_next
 
@@ -69,7 +70,7 @@ end
 function load_checkpoint(path::AbstractString)
     return h5open(path, "r") do f
         ver = read_attribute(f, "format_version")
-        ver == CHECKPOINT_FORMAT_VERSION ||
+        ver in ("titan-v2.0", CHECKPOINT_FORMAT_VERSION) ||
             error("Unsupported checkpoint format `$ver` (expected `$CHECKPOINT_FORMAT_VERSION`)")
         cfg = try
             config_from_toml(read_attribute(f, "config_toml"))
@@ -88,6 +89,11 @@ function load_checkpoint(path::AbstractString)
         nh2lev   = Int(read_attribute(g_meta, "nh2lev"))
         step     = Int(read_attribute(g_meta, "step"))
         time     = Float64(read_attribute(g_meta, "time"))
+        # Older checkpoints define only the rounded time. Their earlier
+        # rounding errors cannot be inferred from an individual state.
+        time_lo = ver == "titan-v2.0" ? 0.0 : Float64(read_attribute(g_meta,"time_lo"))
+        isfinite(time) && isfinite(time_lo) && time+time_lo == time ||
+            error("Invalid checkpoint clock")
         dt       = Float64(read_attribute(g_meta, "dt"))
         dt_next  = Float64(read_attribute(g_meta, "dt_next"))
 
@@ -116,7 +122,7 @@ function load_checkpoint(path::AbstractString)
 
         st = SimState(
             nz, ngroups, nspecies, nnuc, nh2lev,
-            step, time, dt, dt_next,
+            step, time, time_lo, dt, dt_next,
             r, m, u, F, w, rho, T, E, x_chem, Y_nuc, h2_pops,
             ctrl,
         )
