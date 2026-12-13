@@ -53,6 +53,10 @@ of this region. The pressure sign changes near the [density inversion](../)
 survive both grids. These are possible sources of startup motion. The
 observed infall does not require hydrostatic equilibrium.
 
+The [pressure sensitivity study](pressure/) compares both gas
+reconstructions, a mass-conserving pressure fit and the equal-time
+convection control.
+
 Run 38 is a fresh diagnostic without the stellar convection model.
 All [48 field and component comparisons](initial-state.csv) to Run 36
 have zero changes at step zero. The boundary and starting accelerations
