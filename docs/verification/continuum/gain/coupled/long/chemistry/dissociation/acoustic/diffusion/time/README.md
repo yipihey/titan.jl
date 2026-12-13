@@ -155,6 +155,20 @@ smoke checks and all 17 checks selected by
 `TITAN_GATES_ONLY=D4 bin/titan test production` passed.
 `bin/titan run eulerian --nz 12 --steps 2 --out "$CHECK"` reached
 5,000,000 s with a fresh CHECK directory. Use
-`bin/titan status "$CHECK"` to verify the checkpoint. These are
-partial gates. Full workflow, integration, solver and production
-validation are still required before adoption.
+`bin/titan status "$CHECK"` to verify the checkpoint. The full validation on
+6a16ebf then passed in the clean trial checkout on Julia 1.12.6
+with one thread including BLAS, existing compiled modules and -O0.
+
+| Command | Checks passed |
+|---|---:|
+| `bin/titan test workflow` | 17 managed continuation, 21 bounds |
+| `bin/titan test integration` | 746 frame recorder, 32 signed H₂ chemistry |
+| `bin/titan test solver` | 12,309 |
+| `bin/titan test production` | 190 |
+
+A second fresh two-step Eulerian check reached 5e6 s with zero
+rejections and error estimates 1.3054e−5 and 2.9967e−6. Its final
+central temperature was 252.9183 K. Validation was paused during
+other checks, so wall times include idle time. This tests 6a16ebf
+in isolation. It leaves the combined response with the first-law
+parcel derivative and a collapsing spectral cloud unverified.
