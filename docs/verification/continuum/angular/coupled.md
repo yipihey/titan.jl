@@ -221,3 +221,5 @@ julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOURCE" 
 python3 -B scripts/cloud_ir_audit.py "$out/replay" "$out/data" > "$out/ir-audit.csv"
 bin/titan explore "$RUN" --ir-replay "$RUN" "$out/data/prefix.sha256" "$out/ir-audit.csv"
 ```
+
+See the [time-dependent IR experiment](transient.md) for the matching cloud, angular storage and boundary work tests.

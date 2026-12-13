@@ -4,13 +4,13 @@ using Titan
 using Titan.MeshMotion: face_area
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.Residuals: build_old_stage, compute_scales, idx_E, residual!, _resid_ws
-using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, combine_bdf2_old, GAMMA, C2
+using Titan.Trbdf2: B_BDF, H2Coupling, advance_step!, check_h2_mode, combine_bdf2_old, GAMMA, C2
 using Printf: @sprintf
 include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
 include("replay_tables.jl")
 include("verified_cloud.jl")
 
-function radiation_rows(st,old,cfg,bc,L,dt,θ)
+function radiation_rows(st,old,cfg,bc,L,dt,θ;boundary=nothing)
     δ = zeros((st.nz+1)*L.neqn)
     R = similar(δ)
     # The held spectral H₂ loss enters the gas equation only. This pass
@@ -18,6 +18,18 @@ function radiation_rows(st,old,cfg,bc,L,dt,θ)
     residual!(R,δ,st,old,compute_scales(st,cfg;dt),cfg,bc,L,dt,θ;
               diag_out=Dict{Symbol,Any}(),prepare_h2=true)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+    if boundary !== nothing
+        # Same outer area, velocity and radiation field as the stage's
+        # divergence. Compare with the diagnostic isotropic pressure work.
+        # There is no inner boundary work at r=0.
+        for g in 1:L.ng
+            E = w.Eθ[g,end]
+            f = w.f_edd[g,end]
+            Au = w.Aθ[end]*w.uθ[end]
+            boundary[g] = (;E,f,Au,iso_erg_s=Au*(E/3),stage_erg_s=Au*(f*E),
+                            delta_erg_s=Au*((f*E)-(E/3)))
+        end
+    end
     A,V = face_area(st.r[2],true),w.dVn[1]
     map(1:L.ng) do g
         E = st.E[g,1]
@@ -31,7 +43,7 @@ function radiation_rows(st,old,cfg,bc,L,dt,θ)
     end
 end
 
-function replay_radiation(tables,root,manifest,out,steps;trial=false)
+function replay_radiation(tables,root,manifest,out,steps;trial=false,target=Inf)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.mesh.mode == :eulerian && cfg.mesh.geometry == :spherical &&
         cfg.mesh.regular_centre && latest.r[1] == 0 && cfg.radiation.enabled &&
@@ -55,7 +67,7 @@ function replay_radiation(tables,root,manifest,out,steps;trial=false)
         # Experimental endpoints are independent advances. Use the actual
         # accepted duration, which can be smaller than one clock spacing.
         cap = trial ? expected.dt : Inf
-        res = advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
+        res = advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,target,st_g_out=stage)
         res.ok && res.mode == :trbdf2 && res.dt_used == st.dt == expected.dt &&
             st.step == k && st.time == expected.time && st.r == before.r ||
             error("Unmatched step $k at duration $(res.dt_used), mode $(res.mode)")
@@ -67,9 +79,18 @@ function replay_radiation(tables,root,manifest,out,steps;trial=false)
         old_n = build_old_stage(before,cfg)
         old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
         isnothing(old_s) && error("Missing BDF history at step $k")
-        tr = radiation_rows(stage,old_n,cfg,bc,L,GAMMA*st.dt,0.5)
-        en = radiation_rows(st,old_s,cfg,bc,L,C2*st.dt,1.0)
+        mid,finish = (Vector{NamedTuple}(undef,L.ng) for _ in 1:2)
+        tr = radiation_rows(stage,old_n,cfg,bc,L,GAMMA*st.dt,0.5;boundary=mid)
+        en = radiation_rows(st,old_s,cfg,bc,L,C2*st.dt,1.0;boundary=finish)
         verify_cloud_inputs(root,manifest,k-1,k)
+        for (point,records,weight) in ((:midpoint,mid,(1+B_BDF)*GAMMA),(:endpoint,finish,C2))
+            for (group,record) in enumerate(records)
+                all(isfinite,values(record)) || error("Nonfinite outer work")
+                Experiment.append_row(joinpath(out,trial ? "trial_work.csv" : "work.csv"),
+                    (;step=k,time_s=st.time,time_lo_s=st.time_lo,dt_s=st.dt,point,group,weight,
+                      record...,delta_erg=weight*st.dt*record.delta_erg_s))
+            end
+        end
         for (point,rows) in ((:midpoint,tr),(:endpoint,en)), row in rows
             # A workspace snapshot at return does not describe earlier iterations.
             last_mask = nk.floor_mask[idx_E(L,row.group)]
@@ -89,6 +110,13 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     trial = !isempty(ARGS) && first(ARGS) == "--trial"
     trial && popfirst!(ARGS)
-    length(ARGS)>=5 || error("Expected [--trial] TABLES RUN PREFIX NEW_DIR STEP [...]")
-    replay_radiation(replay_tables(ARGS[1],ARGS[2]),ARGS[2:4]...,parse.(Int,ARGS[5:end]);trial)
+    target = Inf
+    if !isempty(ARGS) && first(ARGS)=="--until"
+        trial && error("A trial already uses the accepted step cap")
+        popfirst!(ARGS)
+        target = parse(Float64,popfirst!(ARGS))
+        0<target<Inf || error("Invalid target")
+    end
+    length(ARGS)>=5 || error("Expected [--trial | --until SECONDS] TABLES RUN PREFIX NEW_DIR STEP [...]")
+    replay_radiation(replay_tables(ARGS[1],ARGS[2]),ARGS[2:4]...,parse.(Int,ARGS[5:end]);trial,target)
 end

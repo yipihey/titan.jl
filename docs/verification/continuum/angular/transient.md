@@ -73,3 +73,169 @@ moving, optically thick matter. Direction-dependent velocity effects,
 the diffusion limit, timestep control of angular history, and consistency
 of boundary work in the diagnostic ledger still need validation. A
 small global energy error cannot establish local accuracy.
+
+## Run 54 compared with Run 53
+
+At 5,429.56 yr the time-dependent calculation preserves the small
+startup wave and removes the large shell 2 IR deficit in the stationary
+control. Both experiments start from the same red dotted ABN02 profile,
+with 200 shells and 20,000 M☉ of gas. These are separate red starts,
+not continuations of the low-density z = 19 calculation. The only
+[input](transient/initial.csv) change is the transport option. All
+48 comparisons of shared initial fields give zero differences. The
+inner sphere spans 0 to 0.03 R☉. No velocity or pressure adjustment
+has been applied. Gravity work, convection, explicit H₂ lines, HD,
+collision-induced absorption and the halo are retained.
+
+| Final measurement | [Run 53](coupled.md) | [Run 54](transient/settling.csv) |
+|---|---:|---:|
+| Peak outward face speed (m/s) | 11.94019767 | 11.94019767 |
+| Peak face, counted from first noncentral face | 121 | 121 |
+| Maximum outward shell Mach number in plateau | 0.007006 | 0.007006 |
+| Centre minus shell 2 temperature (K) | −9.78e−12 | −1.24e−10 |
+| Largest fraction of positive H₂ cooling | 6.3333% | 6.3333% |
+| Shell 2 evolved IR excess / B | −7.29290e−5 | +2.3145882e−7 |
+| Shell 2 evolved minus replay / B | −7.31605e−5 | +1.78242e−13 |
+
+The [outward velocity maximum](transient/speed.csv) first appears on
+face 123 at step 26 and moves **inward** to face 121. The propagation
+estimate from just two samples is −1.30 km/s. Allowing half a face
+spacing in the location of each peak gives −1.96 to −0.65 km/s. The
+mean inward acoustic characteristic is −1.68 km/s. This is compatible
+with a small acoustic readjustment. The [grid study](../../red/density/space/wave/README.md)
+still matters for its amplitude. At equal final clocks the
+[largest change](transient/state-27.csv) in any gas temperature is
+9.53e−8 K rounded up. No single shell holds more than 6.46% of
+positive H₂ cooling at any output. This interval ends well before
+the [late split](../../red/density/settling/README.md).
+
+### Two separate storage checks
+
+* [Stored means](transient/storage.csv) at every checkpoint give the
+  same IR energy as the evolved moment within 1.50e−13 B over all
+  200 shells. The final signed gap in shell 2 is −2.92e−14 B.
+* The [offline calculation](transient/ir-audit.csv) sweeps through
+  saved matter histories. It uses the same path kernel but separate
+  history, endpoint material coefficients and backward Euler steps.
+  It omits gas motion and cannot test back reaction. The final signed
+  gap of +1.78e−13 B is smaller than the +2.12e−12 B change under
+  combined replay refinement. The first four gaps exceed their
+  corresponding refinement shifts, with a maximum gap of 3.30e−11 B
+  at step 3. This comparison supplies no rigorous error bound.
+  The HD contribution at the end is +2.31443e−7 B. The extraction
+  checks the actual IR line loss against HD plus atomic rates in
+  every shell. It adds no resolved H₂ luminosity to that source.
+
+### Boundary work and restart
+
+Steps 1, 3, 26 and 27 reproduced bit for bit when initialized separately
+from the preceding checkpoints with fresh workspaces, including all
+angular means, rounding tails and controller state. The terminal step
+uses the same target clock. See the [central rows](transient/radiation.csv)
+and [outer pressures](transient/work.csv) at both stages.
+
+The diagnostic energy ledger assumes isotropic pressure E/3, whereas
+the solver uses fE. At the origin the area vanishes. Compute the outward
+correction A u (fE − E/3) per group at the outer face and integrate it
+with the accepted TR-BDF2 weights. The [correction](transient/work-summary.csv)
+at step 27 is −3.295e37 erg, about 21% of the reported signed imbalance
+and −6.47e−7 times the escaped H₂ energy. Including this difference
+alone changes the imbalance from −1.568e38 to −1.897e38 erg. The
+diagnostic therefore needs correction even in a nearly isotropic
+bath. This comparison leaves the simulation and recorded ledger intact.
+The unadjusted sum is −2.498e39 erg over 4.361e44 erg in escaped H₂.
+Only four steps have been audited for this boundary term.
+
+### Cost and scope
+
+The [27 accepted steps](transient/solver.csv) took 769.74 s in the
+step driver, with no retries. The first took 305.83 s including
+compilation. Subsequent steps averaged 17.84 s versus 17.93 s in Run
+53. Neither difference establishes a speedup. Total elapsed time
+including initialization and output was about 915 s. [Peak process
+memory](transient/status.toml) was 6.81 GB including Julia compilation.
+The last step allocated 451 MB cumulatively, versus 328 MB in Run 53.
+This allocation increase warrants profiling. The complete uncompressed
+run occupies 31,562,184 bytes including source and 28 checkpoints.
+The [local archive digest](transient/archive.sha256) covers that run.
+External H₂ and CIA tables are separate inputs.
+
+The explorer served all 2,979,200 profile bytes and the pinned comparison
+through the phone URL. The mobile test at 375 × 812 checked both new
+tracks, unavailable initial values and CSV exports against the audit.
+
+### Reproduce the comparison
+
+Use the [single-thread environment, Julia manifest and wrapper](coupled.md#reproduction)
+from Run 53. Set CONTROL to its archived run directory and SOLVER to
+0757d84eff4e53f2986aaeebe3f0e2b902129bc6. Run from the analysis
+checkout. TABLES must identify the verified v1 line and CIA inputs.
+Use a fresh directory for a calculation. The replay checks against
+the saved checkpoints require the archived run and its own digests.
+
+```sh
+set -eu
+work=$(mktemp -d)
+RUN="$work/red-time-ir"
+PATH="$out/bin:$PATH" "$SOLVER/bin/titan" run eulerian --red-density \
+  --cloud-msun 20000 --nz 200 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --cia --transient-ir --every 1 --snap 1 \
+  --steps 128 --wall 2300 --until 1.7134386404043484e11 --out "$RUN"
+"$SOLVER/bin/titan" status "$RUN"
+```
+
+Confirm step 27 and the exact two-part clock before comparing.
+For an archive check set RUN to the extracted red-time-ir directory.
+Keep p separate from the original input and the simulation output.
+
+```sh
+p="$work/record"
+python3 -B scripts/cloud_prefix.py "$RUN" 27 "$p" --extend
+for k in 000000000 000000027
+do
+  python3 -B scripts/compare_cloud_states.py --transient-ir \
+    "$CONTROL/ck/ck_$k.h5" "$RUN/ck/ck_$k.h5" > "$work/state-$k.csv"
+done
+python3 -B scripts/red_reversal.py "$RUN" 27 --settling > "$work/settling.csv"
+python3 -B scripts/red_wave_speed.py "$RUN" 27 > "$work/speed.csv"
+run_solver() {
+  julia --startup-file=no --compiled-modules=existing -t1 --project="$SOLVER" "$@"
+}
+run_solver -O0 scripts/cloud_angular_storage.jl "$RUN" "$p/prefix.sha256" 27 > "$work/storage.csv"
+run_solver -O0 scripts/cloud_ir_medium.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$work/gas" 27
+run_solver -O2 scripts/cloud_ir_history.jl "$work/gas/medium.csv" "$work/replay"
+python3 -B scripts/cloud_ir_audit.py "$work/replay" "$p" --storage "$work/storage.csv" > "$work/ir-audit.csv"
+run_solver -O2 scripts/replay_cloud_radiation.jl --until 1.7134386404043484e11 \
+  "$TABLES" "$RUN" "$p/prefix.sha256" "$work/restart" 1 3 26 27
+python3 -B scripts/cloud_boundary_work.py "$p" "$work/restart" > "$work/work-summary.csv"
+bin/titan explore "$RUN" --ir-replay "$RUN" "$p/prefix.sha256" "$work/ir-audit.csv"
+```
+
+The live checks used two separate restart batches (1, 3 and 26, 27).
+Check the served run in a second terminal with the same paths and
+the actual URL and run identifier.
+
+```sh
+python3 -B scripts/explorer/verify.py "$URL" "$NAME" "$RUN" \
+  --ir-replay "$p/prefix.sha256" "$work/ir-audit.csv"
+```
+
+### Continuation
+
+Run 55 starts from the verified step 27 of Run 54. It has a different
+directory so the comparison interval stays immutable. The copied
+parent file matches byte for byte. The newly written initial HDF5
+container has different bytes. Loading both states and configurations
+with the original solver and checking `isequal` gives exact agreement
+including all state, chemistry, angular data and controller fields.
+
+```sh
+PATH="$out/bin:$PATH" "$SOLVER/bin/titan" branch "$RUN" --out "$work/red-time-late" \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 192 --wall 3300 \
+  --until 7.642091454769531e12
+```
+
+The target is the high part of the last Run 49 clock. Its low part
+was +0.000247955322265625 s. Check the actual two-part times before
+asserting equality. Reaching this time would test the delayed
+temperature split. It would not establish a complete collapse.
