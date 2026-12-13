@@ -118,8 +118,8 @@ The impulse estimate trapezoidally integrates the two endpoint forces,
 divides by the final dual mass and accounts separately for changes in
 that mass. The largest discrepancy from the actual velocity increment
 is 2.39 × 10⁻⁸ cm/s over the six samples. This localizes the immediate
-change to pressure. Whether the early velocity reversal returns requires
-a longer comparison at matched times.
+change to pressure. The [matched comparison](matched/README.md) follows the velocity
+reversal through 5,429.56 years.
 
 ## Reproduce the comparison
 
