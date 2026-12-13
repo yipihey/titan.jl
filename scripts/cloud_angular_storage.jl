@@ -9,6 +9,7 @@ import Titan.TimeRays as Rays
 
 function angular_storage(root,manifest,last)
     verify_cloud_inputs(root,manifest,0,last)
+    prefix_sha256 = Experiment.digest(manifest)
     initial,c = load_checkpoint(joinpath(root,"ck","ck_000000000.h5"))
     rad = c.radiation
     rad.transient_ir && initial.nz>=3 && iszero(initial.ir_history) ||
@@ -24,7 +25,7 @@ function angular_storage(root,manifest,last)
         stored = st.E[1,:] .- bath
         gap = (stored .- excess) ./ bath
         peak,k = findmax(abs,gap)
-        row = (;step,time_s=st.time,time_lo_s=st.time_lo,
+        row = (;prefix_sha256,step,dt_s=st.dt,time_s=st.time,time_lo_s=st.time_lo,
             gas1_K=st.T[1],gas2_K=st.T[2],gas3_K=st.T[3],
             energy2_B=stored[2]/bath,angular2_B=excess[2]/bath,gap2_B=gap[2],
             peak_abs_gap_B=peak,peak_zone=k,

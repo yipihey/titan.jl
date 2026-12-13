@@ -150,6 +150,16 @@ class Explorer(unittest.TestCase):
             verify(root,signed,dict(entry,step=0),(pin,audit))
         with self.assertRaises(ValueError):
             load(row.rstrip()+",1,nan\n")
+        header = header.rstrip()+",angular_excess,storage_gap\n"
+        replay = load(row.rstrip()+",1,1,0.9,0.1\n")
+        enriched = joined(-1e-19)
+        self.assertEqual(enriched["frames"][1]["s"][-2:],[0.9,0.1])
+        fields, data = verify(root,enriched,dict(ir_replay_id=enriched["ir_replay_id"],step=2),(pin,audit))
+        self.assertEqual(fields,enriched["scalars"][4:])
+        self.assertEqual(data[1][1],enriched["frames"][1]["s"][4:])
+        for bad in ("1,1,-2,3","-2,0,1,1","0,0,0,nan"):
+            with self.assertRaises(ValueError):
+                load(row.rstrip()+","+bad+"\n")
         header = legacy_header
         (root/names[-1]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"pinned"):
@@ -405,6 +415,14 @@ class Explorer(unittest.TestCase):
             entry = self.entry()
             self.assertEqual(entry["gas_epoch"], epoch)
             self.assertIn(epoch, entry["label"])
+
+    def test_transient_label_is_explicit(self):
+        path = self.run_dir/"provenance.json"
+        meta = json.loads(path.read_bytes())
+        for flag in ([],["--transient-ir"]):
+            meta["args"] = ["run","eulerian",*flag]
+            path.write_text(json.dumps(meta))
+            self.assertEqual("time-dependent IR" in self.entry()["label"],bool(flag))
 
     def test_cloud_control_label_requires_saved_status(self):
         self.assertNotIn("convection off",self.entry()["label"])

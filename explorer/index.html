@@ -710,6 +710,13 @@ for (const [name,title,log,detail] of [
   couplingTracks["ir_replay_"+name] = ["IR · shell 2 · "+title,log];
   couplingNotes["ir_replay_"+name] = detail+" "+irNote;
 }
+for (const [name,title,detail] of [
+  ["angular_excess","Stored rays / background − 1","Mean of inward and outward ray intensities weighted by their shell intersection volumes, relative to the incident bath."],
+  ["storage_gap","(Solver − stored rays) / background","Positive values mean that the evolved energy exceeds the angular mean in the same shell. Both energies use the same incident background for normalization."]
+]) {
+  couplingTracks["ir_replay_"+name] = ["IR · shell 2 · "+title,false];
+  couplingNotes["ir_replay_"+name] = detail+" Shell 2, group 1. Computed from the coupled checkpoint at the selected time. The offline gas replay is a separate comparison. Gaps mark unavailable steps.";
+}
 const tracerNote = "Central H₂ fraction x = 2 n(H₂) / n_H. Contributions are signed changes over one accepted step, with dilution removed from advection. Closure is Δx minus the three contributions.";
 for (const [name,title,note] of [
   ["initial_g","Initial shell mass (g)"], ["final_g","Final shell mass (g)"],

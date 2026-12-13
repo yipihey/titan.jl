@@ -1,6 +1,6 @@
 """Compare prescribed-medium time-dependent IR sweeps at identical endpoints.
 
-python3 -B scripts/cloud_ir_audit.py REPLAYS VERIFIED_PREFIX [--red]
+python3 -B scripts/cloud_ir_audit.py REPLAYS VERIFIED_PREFIX [--red] [--storage CSV]
 For red, substitute only IR stress in the saved buoyancy calculation.
 """
 import argparse
@@ -79,12 +79,41 @@ def audit(root,prefix,red):
             yield result
 
 
+def attach_storage(rows,storage):
+    """Require the same pinned run, exact accepted clocks and shell energy."""
+    with storage.open() as f:
+        reader = csv.DictReader(f)
+        start = next(reader, None)
+        if (not start or start["prefix_sha256"]!=rows[0]["prefix_sha256"] or
+                any(float(start[key])!=0 for key in ("step","time_s","time_lo_s","energy2_B","angular2_B","gap2_B"))):
+            raise ValueError("Missing initial IR bath")
+        for row,entry in zip(rows,reader,strict=True):
+            if (entry["prefix_sha256"]!=row["prefix_sha256"] or
+                    any(float(entry[k])!=float(row[k]) for k in ("step","time_s","time_lo_s","dt_s")) or
+                    float(entry["energy2_B"])!=row["solver_excess"]):
+                raise ValueError("IR storage and replay differ in origin, clock or evolved energy")
+            angular = float(entry["angular2_B"])
+            gap = float(entry["gap2_B"])
+            if not all(map(math.isfinite,(angular,gap))) or angular < -1:
+                raise ValueError("Invalid angular energy")
+            # CSV columns are normalized separately. Allow one ulp per division
+            # and one for the subtraction when reconstructing their difference.
+            limit = sum(math.ulp(x) for x in (angular,gap,row["solver_excess"],row["solver_excess"]-angular))
+            if abs((row["solver_excess"]-angular)-gap)>limit:
+                raise ValueError("Inconsistent storage gap")
+            row.update(angular_excess=angular,storage_gap=gap)
+
+
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
     parser.add_argument("prefix",type=Path)
     parser.add_argument("--red",action="store_true")
-    rows = list(audit(**vars(parser.parse_args())))
+    parser.add_argument("--storage",type=Path)
+    args = parser.parse_args()
+    rows = list(audit(args.root,args.prefix,args.red))
+    if args.storage:
+        attach_storage(rows,args.storage)
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

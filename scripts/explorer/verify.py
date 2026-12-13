@@ -57,7 +57,7 @@ def check_stage_energy(stats, budget, parts):
 
 def ir_values(root, meta, entry, ir_replay):
     from cloud_prefix import pinned_provenance
-    from explorer.serve import IR_FIELDS, IR_SIGNED
+    from explorer.serve import ir_fields
     digest = tracer.file_digest(ir_replay[1]) if ir_replay else None
     if meta.get("ir_replay_id") != digest or entry.get("ir_replay_id") != digest:
         raise ValueError("IR replay identity differs")
@@ -68,9 +68,7 @@ def ir_values(root, meta, entry, ir_replay):
     rows = {}
     with audit.open() as source:
         reader = csv.DictReader(source)
-        fields = IR_FIELDS
-        if any(key in (reader.fieldnames or []) for key in IR_SIGNED):
-            fields += IR_SIGNED
+        fields = ir_fields(reader.fieldnames or [])
         for step, row in enumerate(reader,1):
             if int(row["step"]) != step or row["prefix_sha256"] != pin:
                 raise ValueError("IR replay prefix or step differs")

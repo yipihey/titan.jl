@@ -281,6 +281,17 @@ IR_FIELDS = ("evolved_over_replay","excess_over_bath","hd_over_bath",
 
 
 IR_SIGNED = ("solver_excess","excess_gap")
+IR_STORAGE = ("angular_excess","storage_gap")
+
+
+def ir_fields(names):
+    fields = IR_FIELDS
+    for label,group in (("signed",IR_SIGNED),("storage",IR_STORAGE)):
+        if set(group).intersection(names):
+            if not set(group).issubset(names) or (group==IR_STORAGE and fields==IR_FIELDS):
+                raise ValueError(f"Incomplete {label} IR comparison")
+            fields += group
+    return fields
 
 
 def ir_history(root,manifest,path):
@@ -289,16 +300,13 @@ def ir_history(root,manifest,path):
     raw = path.read_bytes()
     rows = []
     reader = csv.DictReader(io.StringIO(raw.decode()))
-    fields = IR_FIELDS
-    if set(IR_SIGNED).intersection(reader.fieldnames or ()):
-        if not set(IR_SIGNED).issubset(reader.fieldnames):
-            raise ValueError("Incomplete signed IR comparison")
-        fields += IR_SIGNED
+    fields = ir_fields(reader.fieldnames or ())
     for step,row in enumerate(reader,1):
         if int(row["step"])!=step or row["prefix_sha256"]!=pin:
             raise ValueError("Different IR prefix or step sequence")
         values = [finite(row[name]) for name in fields]
-        if None in values or values[0]<=0 or values[1]<=-1 or (fields!=IR_FIELDS and values[-2]<-1):
+        if (None in values or values[0]<=0 or values[1]<=-1 or
+                any(v < -1 for k,v in zip(fields,values) if k in ("solver_excess","angular_excess"))):
             raise ValueError("Invalid IR comparison")
         clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
         if not all(map(math.isfinite,clock)) or clock[2]<=0:
@@ -397,6 +405,9 @@ class Run:
                         recipe += f" · {mass:,.0f} M☉ initial gas"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
+                if "--transient-ir" in args[2:]:
+                    recipe += " · experimental time-dependent IR"
+                    entry["transient_ir"] = True
                 if args[1]=="eulerian" and "--red-density" in args[2:]:
                     recipe += " · integrated red density"
                     entry["red_density"] = True
