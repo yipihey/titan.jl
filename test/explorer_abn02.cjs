@@ -40,7 +40,27 @@ const [url, dir] = process.argv.slice(2);
     assert(values.infall && values.peak>1100 && values.outside<900 && values.fits);
     if (dir) for (const [k,name] of [[2,"temperature"],[4,"velocity"]])
       await page.locator("#pcard"+k).screenshot({path:dir+"/"+key+"-"+name+".png"});
-    await page.selectOption("#xax","logr");
+    await page.tap("#abnRadius");
+    assert.equal(await page.inputValue("#xax"),"logr");
+    assert.match(await page.textContent("#abnPoints"),/Figure 2A.*1.22.*Figure 2B/);
+    const radial = await page.evaluate(()=>{
+      const {drawAll} = window.__ex;
+      const ctx=CanvasRenderingContext2D.prototype, arc=ctx.arc, rect=ctx.strokeRect;
+      let density=0,mass=0;
+      ctx.arc=function(x,y,r,...args){
+        if (this.canvas.id==="pc3" && r===2.5 && Number.isFinite(x+y)) density++;
+        return arc.call(this,x,y,r,...args);
+      };
+      ctx.strokeRect=function(x,y,w,h){
+        if (this.canvas.id==="pc3" && w===5 && h===5 && Number.isFinite(x+y)) mass++;
+        return rect.call(this,x,y,w,h);
+      };
+      try { drawAll(); } finally {ctx.arc=arc;ctx.strokeRect=rect;}
+      return {density,mass,fits:document.documentElement.scrollWidth<=innerWidth};
+    });
+    assert.deepEqual(radial,{density:49,mass:52,fits:true});
+    if (dir) await page.locator("#pcard3").screenshot({path:dir+"/"+key+"-density.png"});
+    await page.selectOption("#xax","zone");
     assert(await page.isHidden("#abnPoints"));
     await page.tap("#abnInitial");
     assert(await page.isVisible("#abnPoints"));

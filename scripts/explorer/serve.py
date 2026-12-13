@@ -218,13 +218,22 @@ def initial_profiles(source):
     X = tomllib.loads((PAGE.parents[1]/config).read_text())["microphysics"]["x_primordial"]
     series = {"vr_M":"u","T_M":"logT","fH2_M":"xH2"}
     curves = {key:[] for key in series.values()}
+    # Fig. 2A is number density. Compare a nominal neutral gas mass
+    # density, without imposing this conversion on the dynamical state.
+    radius = {"logrho":[], "logm":[]}
+    log_pc_solar = math.log10(3.08567758149e18/6.957e10)
+    log_particle_g = math.log10(1.22*1.6735575e-24)
     with (PAGE.parents[1]/table).open() as f:
         for row in csv.DictReader(line for line in f if not line.startswith("#")):
+            if row["curve"] in ("n_r","M_r"):
+                key = "logrho" if row["curve"]=="n_r" else "logm"
+                y = float(row["y"]) + (log_particle_g if key=="logrho" else 0.)
+                radius[key].append([float(row["x"])+log_pc_solar,y])
             key = series.get(row["curve"])
             if key:
                 y = float(row["y"])
                 curves[key].append([float(row["x"]), y-math.log10(X) if key=="xH2" else y])
-    return dict(epoch=epoch,sha256=files[table],X=X,curves=curves)
+    return dict(epoch=epoch,sha256=files[table],X=X,curves=curves,radius=radius)
 
 
 class Run:
@@ -301,6 +310,9 @@ class Run:
                         recipe += f" · {mass:,.0f} M☉ initial gas"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
+                if args[1]=="eulerian" and "--red-density" in args[2:]:
+                    recipe += " · integrated red density"
+                    entry["red_density"] = True
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
             if isinstance(status.get("h2_cia"),bool):
                 entry["h2_cia"] = status["h2_cia"]

@@ -198,6 +198,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <div id="abnPanel" hidden>
     <button id="abnInitial" type="button">ABN02 initial profile</button>
+    <button id="abnRadius" type="button">ABN02 density and mass</button>
     <span id="abnSource"></span>
   </div>
   <p id="clockStop" class="note" hidden></p>
@@ -1380,31 +1381,39 @@ function legendHTML(R, P, multi, ca) {
 
 // Reference points use the actual abscissa of Figure 2C–E, never
 // a radius read from a later solution. Leave all unmeasured tails blank.
-function initialView() {
+function initialView(radial=false) {
   const R = RUNS[ST.run], ref = R?.meta?.abn02;
   if (!ref || R.frames[0]?.s.step !== 0) return;
-  const masses = Object.values(ref.curves).flat().map(p=>p[0]);
-  const edge = R.frames[0].f.logm_o.at(-1);
-  $("xax").value = "logm";
+  const axis = radial ? "logr" : "logm";
+  const samples = radial ? ref.radius?.logm : Object.values(ref.curves).flat();
+  if (!samples?.length) return;
+  const positions = samples.map(p=>p[0]);
+  const edge = R.frames[0].f[axis+"_o"].at(-1);
+  $("xax").value = axis;
   // Leave room for the endpoint markers at phone widths.
-  const lo = Math.min(...masses), hi = Math.max(edge,...masses), pad = 0.02*(hi-lo);
-  ST.xlim.logm = [lo-pad,hi+pad];
+  const lo = Math.min(...positions), hi = Math.max(edge,...positions), pad = 0.02*(hi-lo);
+  ST.xlim[axis] = [lo-pad,hi+pad];
   ST.cursor = null;
   // Start the linked probes at the hottest visible gas shell, even
   // when the small central shells lie below the first Figure 2 sample.
   const f = R.frames[0].f;
   let hottest = -1;
   for (let i=0;i<f.logT.length;++i) {
-    if (f.logm[i]>=ST.xlim.logm[0] && finite(f.logT[i]) &&
+    if (f[axis][i]>=ST.xlim[axis][0] && finite(f.logT[i]) &&
         (hottest<0 || f.logT[i]>f.logT[hottest])) hottest = i;
   }
-  if (hottest>=0) { $("zone").value = hottest+1; $("field").value = "logT"; }
+  if (radial) {
+    const start = ref.radius.logm[0][0];
+    const i = f.logr_o.findIndex(r=>r>=start);
+    if (i>=0) { $("zone").value = i+1; $("field").value = "logrho"; }
+  } else if (hottest>=0) { $("zone").value = hottest+1; $("field").value = "logT"; }
   ST.keepInitial = true;
   if (ST.playing) $("play").click();
   seek(0); syncX();
   $("sec_struct").scrollIntoView();
 }
-$("abnInitial").addEventListener("click",initialView);
+$("abnInitial").addEventListener("click",()=>initialView());
+$("abnRadius").addEventListener("click",()=>initialView(true));
 
 function drawProfiles() {
   const R = RUNS[ST.run];
@@ -1416,8 +1425,14 @@ function drawProfiles() {
   }
   const xk = $("xax").value, fr = R.frames[ST.i];
   const ref = xk==="logm" && fr.s.step===0 ? R.meta.abn02 : null;
+  const radial = xk==="logr" && fr.s.step===0 ? R.meta.abn02?.radius : null;
   const pointNote = $("abnPoints");
-  pointNote.hidden = !ref;
+  pointNote.hidden = !ref && !radial;
+  if (radial) {
+    pointNote.textContent = ST.run+" · step 0 · On the density plot, circles mark ABN02 Figure 2A "+
+      "using 1.22 hydrogen masses per particle (neutral gas estimate). Squares mark enclosed gas mass "+
+      "from Figure 2B on the right axis. Titan shows shell densities and outer-face masses.";
+  }
   if (ref) {
     const epoch = ref.epoch==="red" ? "red dotted, +9 Myr" : "blue solid, z = 19";
     const stops = [["xH2","H₂"],["logT","T"],["u","velocity"]].map(([key,name])=>
@@ -1441,7 +1456,10 @@ function drawProfiles() {
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
-    const ds = panelDesc(R, P); $("pd" + k).textContent = ds.join(" · "); card.title = ds.join("\n");
+    const ds = panelDesc(R, P);
+    const density = radial && P.s==="struct" && P.c[0][0]==="logrho";
+    if (density) ds.push("○ density on left · □ enclosed gas mass (M☉) on right");
+    $("pd" + k).textContent = ds.join(" · "); card.title = ds.join("\n");
     if (P.leg) $("pl" + k).innerHTML = legendHTML(R, P, multi, ca);
     const cv = $("pc" + k), { g, w, h } = setup(cv), ents = P.c.filter(e => entPresent(R, e));
     let yl = rg.y[k], lo = Infinity, hi = -Infinity, any = false;
@@ -1449,7 +1467,8 @@ function drawProfiles() {
     const frs = [fr, ...overlays.map(o => o.fr)];
     for (const F of frs) for (const e of ents) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(F, P, e, neg); if (!a) continue;
       for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j, P.face ? xk+"_o" : xk) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
-    const points = ref && P.s==="struct" ? ents.flatMap(([key])=>ref.curves[key] || []) : [];
+    const points = density ? radial.logrho :
+      ref && P.s==="struct" ? ents.flatMap(([key])=>ref.curves[key] || []) : [];
     for (const [x,y] of points) if (x>=xl[0] && x<=xl[1]) {
       lo = Math.min(lo,y); hi = Math.max(hi,y);
     }
@@ -1466,6 +1485,9 @@ function drawProfiles() {
     let y2 = null;
     if (sks.length) { let l2 = Infinity, h2 = -Infinity;
       for (const sk of sks) { const a = fr.f[sk + "_o"]; if (!a) continue; for (let j = 0; j < a.length; j++) if (finite(a[j]) && inx(fr, j, xk + "_o")) { l2 = Math.min(l2, a[j]); h2 = Math.max(h2, a[j]) } }
+      if (density) for (const [x,y] of radial.logm) if (x>=xl[0] && x<=xl[1]) {
+        l2 = Math.min(l2,y); h2 = Math.max(h2,y);
+      }
       if (l2 < h2) { const pad = 0.05 * (h2 - l2); y2 = [l2 - pad, h2 + pad] } }
     const A = axes(g, w, h, xl, yl, { ylog: P.log, y2, y2label: xk === "logr" ? "enclosed mass m (M☉)" : xk === "logm" ? "radius r (R☉)" : "r (R☉) solid · m (M☉) dotted", xint: xk === "zone", xlabel: XLAB[xk],
       xfmt: xk === "zone" ? v => String(Math.round(v)) : (xsp < 1 ? v => v.toFixed(Math.min(6, Math.max(2, Math.ceil(-Math.log10(xsp)) + 1))) : null) });
@@ -1494,6 +1516,10 @@ function drawProfiles() {
       }
     }
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
+    if (density && y2) {
+      g.strokeStyle = tok("--muted"); g.lineWidth = 1.25; g.setLineDash([]);
+      for (const [x,y] of radial.logm) g.strokeRect(A.X(x)-2.5,A.Y2(y)-2.5,5,5);
+    }
     g.restore();
   });
   updateProfileCursor();
@@ -2160,6 +2186,8 @@ function drawAll() {
   if (!$("abnPanel").hidden) {
     const mass = Math.round(10**first.f.logm_o.at(-1)).toLocaleString("en-US");
     $("abnSource").textContent = ST.run+" · "+R.source.gas_epoch+" · "+mass+" M☉ of gas";
+    $("abnRadius").hidden = !ref.radius?.logm?.length;
+    if (R.source.red_density) $("abnSource").textContent += " · integrated red density";
     $("abnSource").title = "Figure 2 CSV SHA-256 "+ref.sha256;
   }
   const review = R?.source?.review;
@@ -2342,7 +2370,10 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   $("run").value = MAN.runs.some(r => r.name === requested) ? requested : defaultRun(MAN);
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
-  if (requested===ST.run && QS.get("view")==="abn02" && !$("abnPanel").hidden) initialView();
+  if (requested===ST.run && !$("abnPanel").hidden) {
+    if (QS.get("view")==="abn02") initialView();
+    if (QS.get("view")==="abn02-density") initialView(true);
+  }
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

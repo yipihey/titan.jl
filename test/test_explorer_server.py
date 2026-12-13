@@ -362,6 +362,17 @@ class Explorer(unittest.TestCase):
         ref=reference()
         self.assertEqual(ref["epoch"],"red")
         self.assertEqual(ref["sha256"],meta["files"][table])
+        self.assertNotIn("red_density",self.entry())
+        meta["args"].append("--red-density")
+        ref=reference()
+        self.assertTrue(self.entry()["red_density"])
+        self.assertIn("integrated red density",self.entry()["label"])
+        a,b=ref["radius"]["logrho"],ref["radius"]["logm"]
+        self.assertEqual((len(a),len(b)),(49,52))
+        self.assertAlmostEqual(10**a[0][0]*6.957e10/3.08567758149e18,10**-5.99673,places=16)
+        self.assertAlmostEqual(10**a[0][1]/(1.22*1.6735575e-24*10**5.81065),1.)
+        self.assertAlmostEqual(10**b[-1][0]*6.957e10/3.08567758149e18,10**2.30268)
+        self.assertEqual(b[-1][1],4.63247)
         v=ref["curves"]["u"]
         self.assertEqual(len(v),47)
         self.assertEqual(min(v,key=lambda pt:pt[1]),[3.52458,-1.78858])
