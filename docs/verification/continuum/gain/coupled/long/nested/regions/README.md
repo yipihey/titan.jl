@@ -116,8 +116,9 @@ whole-shell comparison uses Float64 checkpoint weights and includes
 the final half shell. At 16516135376983.941 s and 0.16877 pc it gives
 pressure ratios −2.3800, −2.3227 and −2.3171 at tolerances 0.005,
 [0.0025](time-half.csv) and [0.00125](time-quarter.csv). These are
-three time controls on the same 100-shell mesh. The spatial comparison
-at this later time requires the 199-shell calculation to reach it.
+three time controls on the same 100-shell mesh. The [199-shell
+comparison](../equal/README.md) gives −2.4346 at the same time
+and tolerance 0.005.
 
 ## Reproduction and limitations
 
@@ -126,7 +127,7 @@ refer to the [original experiments](../README.md#time-refinement-control-and-rep
 QUARTER is the [additional tighter run](../time/quarter/README.md).
 Set HERE to this directory and OUT to a fresh location. All four
 simulations use solver 601792e. The [fine-grid manifest](fine/prefix.sha256)
-covers initialization through step 176. It includes the checkpoint
+covers initialization through step 238. It includes the checkpoint
 digests and identifies the boundary, inputs and provenance. The four
 CSV histories alongside the manifest stop at the same step. The
 original HDF5 files remain in the managed run directories.
@@ -136,7 +137,7 @@ mkdir "$OUT"
 python3 -B test/test_force_window.py
 python3 -B test/test_cloud_states.py
 python3 -B test/test_cloud_acoustics.py
-python3 -B scripts/cloud_prefix.py "$GRID" 176 "$HERE/fine"
+python3 -B scripts/cloud_prefix.py "$GRID" 238 "$HERE/fine"
 python3 -B scripts/compare_cloud_forces.py "$BASE" 28 "$GRID" 28 > "$OUT/grid-28.csv"
 for i in 0 28; do
   python3 -B scripts/compare_cloud_forces.py --regions "$BASE" "$i" "$GRID" "$i" > "$OUT/regions-$i.csv"

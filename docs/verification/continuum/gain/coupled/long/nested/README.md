@@ -116,3 +116,8 @@ At 0.16877 pc the sign of the initial pressure moment depends on
 whether the next shell crosses the edge of the constant-density
 core. At step 28 the gas at that radius moves outward on the
 coarser grid and inward on the finer grid.
+
+At [523,364.75 years](equal/README.md) both flows at this radius
+are inward. The fine grid contains 11.6% less gas inside the sphere
+and gives 41.7% less instantaneous H₂ cooling power there. The
+full cloud's integrated H₂ escape differs by only 0.073%.
