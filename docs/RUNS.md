@@ -250,7 +250,13 @@ Each run owns an exclusive .writer file. A directory must be new for run,
 branch or replay. Status reports the local supervisor PID, last accepted
 step, age, latest checkpoint, solver statistics and the last sampled
 observables. During compilation status can be starting. A stale heartbeat
-can mean a long step. If the supervisor dies, verify the Julia child has
+can mean a long step. Both the viewer and `bin/titan status` check the
+local worker PID and its parent against the writer lock. A stopped
+worker is `paused` and retains its lock. Missing process evidence or
+a mismatched parent gives `unverified`. The saved status file retains
+the solver's last report. A pause can consume the wall budget and
+inflate the current step's recorded duration. Keep interrupted
+intervals out of timing comparisons. If the supervisor dies, verify the Julia child has
 also exited and preserve the stale lock under a different name before
 resuming. Avoid sharing writable runs across hosts.
 

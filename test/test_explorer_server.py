@@ -116,10 +116,43 @@ class Explorer(unittest.TestCase):
         self.assertEqual(self.entry()["status"], "starting")
         (root / "status.toml").write_text(
             f'state = "running"\nupdated = {lock.stat().st_mtime + 1}\n')
-        self.assertEqual(self.entry()["status"], "running")
+        self.assertEqual(self.entry()["status"], "unverified")  # no worker PID
         lock.unlink()
         (root / "failure.json").write_text("{}")
         self.assertEqual(self.entry()["status"], "failed")
+
+    def test_paused_local_worker_and_resume(self):
+        root = self.run_dir
+        lock = root / ".writer"
+        lock.write_text(f"{os.uname().nodename} {os.getpid()}\n")
+        status = root / "status.toml"
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as worker:
+            try:
+                def record(pid):
+                    status.write_text(f'state="running"\nupdated={lock.stat().st_mtime + 1}\npid={pid}\n')
+
+                record(os.getpid())  # real PID, wrong parent
+                self.assertEqual(self.entry()["status"], "unverified")
+                record(worker.pid)
+                before = self.entry()
+                self.assertEqual(before["status"], "running")
+                worker.send_signal(signal.SIGSTOP)
+                _, state = os.waitpid(worker.pid, os.WUNTRACED)
+                self.assertTrue(os.WIFSTOPPED(state))
+                paused = self.entry()
+                self.assertEqual(paused["status"], "paused")
+                self.assertEqual(paused["version"], before["version"])
+                self.assertNotIn("pid", paused)
+                self.assertNotIn("owner", paused)
+                worker.send_signal(signal.SIGCONT)
+                for _ in range(100):
+                    if self.entry()["status"] == "running":
+                        break
+                    time.sleep(.01)
+                self.assertEqual(self.entry()["status"], "running")
+            finally:
+                worker.kill()
+        self.assertEqual(self.entry()["status"], "unverified")
 
     def test_perf_only_refresh_can_reuse_profiles(self):
         before = self.entry()

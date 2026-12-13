@@ -49,6 +49,22 @@ def emit(path, data):
     tmp.replace(path)
 
 
+def worker_state(supervisor, pid):
+    """Check the local worker without signalling it or inferring a pause from elapsed time."""
+    if type(pid) is not int or pid <= 0:
+        return "unverified"
+    try:
+        parent, stat = subprocess.check_output(
+            ["ps", "-p", str(pid), "-o", "ppid=", "-o", "stat="],
+            text=True, stderr=subprocess.DEVNULL,
+        ).split()
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return "unverified"
+    if parent != str(supervisor) or stat.startswith("Z"):
+        return "unverified"
+    return "paused" if stat.startswith(("T", "t")) else "running"
+
+
 def info(directory):
     if not (directory / "provenance.json").is_file():
         raise ValueError("Unknown run directory")
@@ -58,20 +74,36 @@ def info(directory):
         k: None if isinstance(v, float) and not math.isfinite(v) else v
         for k, v in d.items()
     }
-    lock = directory / ".writer"
-    d["writer_lock"] = lock.exists()
-    if lock.exists():
-        d["owner"] = lock.read_text().strip()
-        tokens = d["owner"].split()
-        if len(tokens) == 2 and tokens[0] == os.uname().nodename:
-            try:
-                os.kill(int(tokens[1]), 0)
+    # Liveness comes from this writer, never from the previous status snapshot.
+    d.pop("supervisor_alive", None)
+    d.pop("owner", None)
+    try:
+        with (directory / ".writer").open() as file:
+            d["owner"] = file.read().strip()
+            acquired = os.fstat(file.fileno()).st_mtime
+    except FileNotFoundError:
+        acquired = None
+    d["writer_lock"] = acquired is not None
+    tokens = d.get("owner", "").split()
+    if len(tokens) == 2 and tokens[0] == os.uname().nodename:
+        try:
+            supervisor = int(tokens[1])
+            if supervisor > 0:
+                os.kill(supervisor, 0)
                 d["supervisor_alive"] = True
-            except ProcessLookupError:
-                d["supervisor_alive"] = False
-                d["state"] = "interrupted"
+        except ProcessLookupError:
+            d["supervisor_alive"] = False
+            d["state"] = "interrupted"
+        except (PermissionError, OverflowError, ValueError):
+            pass
     if (directory / "failure.json").exists() and d["state"] != "stalled":
         d["state"] = "failed"
+    if d.get("supervisor_alive") and acquired > d.get("updated", 0):
+        d["state"] = "starting"
+    elif d["state"] == "running" and d.get("supervisor_alive"):
+        d["state"] = worker_state(supervisor, d.get("pid"))
+    elif d["state"] in ("starting", "running"):
+        d["state"] = "unverified"
     if path.exists():
         d["age_seconds"] = round(time.time() - path.stat().st_mtime, 2)
     return d

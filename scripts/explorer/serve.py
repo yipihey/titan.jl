@@ -103,11 +103,6 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
-        lock = self.root / ".writer"
-        if status.get("supervisor_alive") and lock.stat().st_mtime > status.get("updated", 0):
-            state = "starting"
-        if state in ("starting", "running") and not status.get("supervisor_alive"):
-            state = "unverified"
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
                      version=self.version(), binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),

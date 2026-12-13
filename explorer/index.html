@@ -1288,11 +1288,12 @@ const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", min
 function ago(t) { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 60 ? m + " min" : m < 2880 ? (m / 60).toFixed(1) + " h" : Math.round(m / 1440) + " d" }
 const mb = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " kB";
 const isLive = r => ["running","starting"].includes(r.status);
+const hasWorker = r => isLive(r) || r.status === "paused";
 function applyManifest(man) {
   MAN = man;
   for (const r of man.runs) if (!RUNCOL[r.name]) RUNCOL[r.name] = COLS[Object.keys(RUNCOL).length % COLS.length];
   const run = $("run"), ovr = $("ovr"), cur = run.value || ST.run, ov = ovr.value;
-  run.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${isLive(r) ? " · running" : ""} — ${esc(r.label || r.name)}</option>`).join("");
+  run.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${hasWorker(r) ? " · " + esc(r.status) : ""} — ${esc(r.label || r.name)}</option>`).join("");
   ovr.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("") + `<option value="none" selected>none</option>`;
   run.value = man.runs.some(r => r.name === cur) ? cur : defaultRun(man); ovr.value = [...ovr.options].some(o => o.value === ov) ? ov : "none";
   const head = `<tr><th class="cmp">Compare</th><th>Run</th><th>Step</th><th>t (yr)</th><th>Frames</th><th>Zones</th><th>Groups</th><th>Data</th><th>Last data</th><th>Commit</th><th>What it is</th></tr>`;
@@ -1300,7 +1301,7 @@ function applyManifest(man) {
     `<td><i class="sw" style="background:${col(r.name)}"></i>${esc(r.name)}<span class="pill ${isLive(r) ? "run" : ""}">${esc(r.status)}</span></td>` +
     `<td class="mono">${r.step ?? "–"}${r.log_step && r.log_step !== r.step ? ` <span style="color:var(--faint)">(log ${r.log_step})</span>` : ""}</td><td class="mono">${r.t_yr != null ? r.t_yr.toExponential(4) : "–"}</td><td>${r.frames}</td><td>${r.nz ?? "–"}</td><td>${r.ng ?? "–"}</td>` +
     `<td>${mb(r.bytes)}</td><td>${r.data_time ? ago(r.data_time) + " ago" : "–"}</td><td class="mono">${esc((r.commit || "–").slice(0, 8))}</td><td class="lab">${esc(r.label || "")}</td></tr>`;
-  const live = man.runs.filter(r => isLive(r)), dead = man.runs.filter(r => !isLive(r));
+  const live = man.runs.filter(hasWorker), dead = man.runs.filter(r => !hasWorker(r));
   $("livetab").parentElement.hidden = !live.length;
   $("livetab").innerHTML = head + live.map(row).join("");
   $("stoptab").innerHTML = head + dead.map(row).join(""); $("stoppedsum").textContent = `Saved and inactive runs (${dead.length})`; if (!live.length) $("stoptab").closest("details").open = true;
