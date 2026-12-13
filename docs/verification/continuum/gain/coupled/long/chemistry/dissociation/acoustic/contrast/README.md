@@ -93,6 +93,11 @@ The relevant checks include whether the large contrasts persist on
 refined grids, how the actual radiation energy compares to aT⁴ and
 whether the same interior shells supply the central heat.
 
+The [coupled first-law test](early/README.md) finds a large contrast
+in the dilute outer cloud as early as step 1. The trial has D above one
+at face 83 through step 17. Its enthalpy power was checked against a
+full-precision residual replay.
+
 ## Near step 290 in independent runs
 
 The [bracketing samples](window.csv) are at or immediately around

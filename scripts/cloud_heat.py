@@ -17,6 +17,16 @@ from compare_cloud_states import checkpoint_frames, shell_volume
 from force_window import measure
 
 
+def face_power(mean, heat, mass, *, inner):
+    # mean = (L_inner + L_outer)/2 in solar units
+    # heat = (L_inner - L_outer)/mass in erg g^-1 s^-1
+    a, b = mean * L_SUN, heat * mass / 2
+    # One Float32 relative epsilon per saved value covers rounding to nearest
+    # plus Float64 unit/volume conversions. Include subnormal spacing.
+    error = max(abs(mean)*2**-23,2**-149)*L_SUN + max(abs(heat)*2**-23,2**-149)*mass/2
+    return (a + b if inner else a - b), error
+
+
 def powers(frame, state, count):
     r, rho = state["r"], state["rho"]
     if len(r) != len(rho)+1 or r[0] != 0 or not 1 <= count <= len(rho):
@@ -34,7 +44,7 @@ def powers(frame, state, count):
         loss.append(frame["h2_line_net"][k]*volume)
     # L_conv is the mean of the two faces. The heat deposited in the
     # last shell equals inner minus outer power. Recover the outer face.
-    outer = frame["L_conv"][count-1]*L_SUN - heat[-1]/2
+    outer, _ = face_power(frame["L_conv"][count-1], frame["cv_heat"][count-1], mass[-1], inner=False)
     line = frame["h2_L"][count-1]*L_SUN
     if not all(map(math.isfinite, [outer,line,*heat,*loss])):
         raise ValueError("Incomplete powers")

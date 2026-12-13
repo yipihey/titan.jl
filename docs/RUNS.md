@@ -701,6 +701,23 @@ from the saved velocity is a sensitivity measure in cm/s. The
 velocity equation includes advection, diffusion and drag and need
 not settle at that root.
 
+### Check enthalpy transport against local energy scales
+
+For a spherical Eulerian cloud with coupled lines and convection, use
+a one-based interior face and an inclusive interval of saved steps.
+
+```sh
+python3 -B scripts/cloud_enthalpy.py "$RUN" 1 20 83 > face83.csv
+```
+
+The diagnostic estimates a common face power from both neighbouring
+shells, checks consistency at export precision and divides flux by the
+positive turbulent speed. It reports this contrast in erg cm⁻³ alongside
+the evolved radiation energy density, the equilibrium radiation energy
+density and a gas thermal scale. Blank ratios indicate an unresolved
+power or nonpositive speed. See the [early coupled comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/README.md)
+for equations and an independent full-precision check.
+
 ### Examine turbulent heat transport at a shell boundary
 
 The [parcel replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/README.md)
