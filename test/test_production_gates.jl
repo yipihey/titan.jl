@@ -287,10 +287,10 @@ round-off error eps_mach*|terms|/eps, so on stiff rows (terms ~1e19-1e21) it can
 even when AD is exact; the 5-point stencil removes the truncation term and moves the best eps to ~1e-3..3e-4.
 Returns per-row `best`/`pair` errors, the FD values `fd[row, eps]`, AD J.v, the probe direction and the layout.
 """
-function _fd5_check(st, cfg, bc, dt, θ; eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5))
+function _fd5_check(st, cfg, bc, dt, θ; eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5), phase = 0.0)
     L = EqLayout(cfg); nb = st.nz + 1; n = L.neqn * nb
     sc = compute_scales(st, cfg); old = build_old_stage(st, cfg)
-    v = [0.7 * sin(1.3 * i + 0.5) + 0.3 * cos(0.7 * i) for i in 1:n]; v ./= norm(v)
+    v = [0.7 * sin(1.3 * i + 0.5 + phase) + 0.3 * cos(0.7 * i + phase) for i in 1:n]; v ./= norm(v)
     Jv = zeros(n); jv_ad!(Jv, v, st, old, sc, cfg, bc, L, dt, θ)
     R0 = zeros(n); residual!(R0, zeros(n), st, old, sc, cfg, bc, L, dt, θ)
     per_eq_scale = zeros(L.neqn)
@@ -310,7 +310,7 @@ function _fd5_check(st, cfg, bc, dt, θ; eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-
     end
     best = [minimum(errs[i, :]) for i in 1:n]
     pair = [minimum(max(errs[i, ie], errs[i, ie + 1]) for ie in 1:(length(eps_list) - 1)) for i in 1:n]
-    return (; best, pair, fd, Jv, R0, v, L, per_eq_scale)
+    return (; best, pair, fd, Jv, R0, v, L, per_eq_scale, errs)
 end
 
 """
@@ -419,14 +419,25 @@ end
             corner = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if abs(st.w[j]) < 1e-12]
             @info "(i) exact FB corner rows masked: $(length(corner)) of $(st.nz - 1) w rows"
             @test length(corner) > 0   # the count is reported above (61 of 99 here); it depends on the accepted-step path, so it is not pinned
-            c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0)
-            @test all(isfinite, c5.Jv)
             unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if (j - 1) * L.neqn + L.iw ∉ corner]
-            @info "(i) unmasked w rows (fd5): max best=$(maximum(c5.best[unmasked_w])) max pair=$(maximum(c5.pair[unmasked_w])) ($(length(unmasked_w)) rows)"
-            # TDC rows: the response is lifted to the residual's Duals by EXACT nested ForwardDiff (no finite difference of the
-            # response Jacobian), so the AD-vs-5-point-FD error of the w rows is the FD floor of the residual itself
-            # (measured 3.2e-8 best / 7.7e-7 plateau; the former lift's own FD error, ~2e-6 at fronts, is gone).
-            @test all(c5.best[i] < 1e-7 && c5.pair[i] < 2e-6 for i in unmasked_w)
+            # A small nonzero w can still be in the fourth-order truncation regime at 1e-4.
+            # Retain the original best-error check. Measure the plateau across an additional
+            # decade for every active row, requiring three consecutive successful spacings
+            # and repeating with a phase-shifted direction to check for cancellation.
+            standard = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5)
+            for phase in (0.0, π/2)
+                c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0;
+                                eps_list=(standard..., 1e-5, 3e-6, 1e-6), phase)
+                @test all(isfinite, c5.Jv)
+                errors = c5.errs[unmasked_w, :]
+                @test all(isfinite, errors)
+                best = maximum(minimum(errors[:,1:length(standard)], dims=2))
+                triple = maximum(minimum(maximum(@view errors[i,j:j+2]) for j in 1:size(errors,2)-2)
+                                 for i in axes(errors,1))
+                @info "(i) unmasked w rows (fd5)" phase best triple rows=length(unmasked_w)
+                @test best < 1e-7
+                @test triple < 2e-6
+            end
             other = [eq for eq in 1:L.neqn if eq != L.iw && eq != 9 && eq != 13 && eq != L.iu]
             @test all(chk.per_eq_max[eq] < 1e-6 for eq in other)
             # u rows of the EXACT state.  The flat infall core is homologous to round-off (u/r = const, dudr ~ 1e-26 with round-off
