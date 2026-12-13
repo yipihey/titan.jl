@@ -1,4 +1,8 @@
-"""Resolve the change in H₂ luminosity by shell on a shared Eulerian grid."""
+"""Resolve the change in H₂ luminosity by shell on a shared Eulerian grid.
+
+Add --report NEW_DIR for a matched comparison of states, forces, regional
+moments, transport and line profiles. All five use the same two snapshots.
+"""
 import argparse
 import csv
 import math
@@ -8,8 +12,8 @@ import sys
 from cloud_centre import L_SUN
 from cloud_chemistry import measure
 from cloud_prefix import clock as checkpoint_clock
-from compare_cloud_forces import matched
-from compare_cloud_states import shell_volume
+from compare_cloud_forces import matched, face_rows, verify_gravity, region_rows
+from compare_cloud_states import shell_volume, differences
 
 
 def endpoint(root,step,snap):
@@ -51,7 +55,12 @@ def endpoint(root,step,snap):
 
 
 def compare(base,first,trial,second,*,vary_diffusion=False):
-    a,b,_ = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+    pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+    return line_rows(pair,base,first,trial,second)
+
+
+def line_rows(pair,base,first,trial,second):
+    a,b,_ = pair
     if a.state["r"]!=b.state["r"] or a.initial!=b.initial:
         raise ValueError("Require identical grids and initial state")
     data = []
@@ -64,14 +73,45 @@ def compare(base,first,trial,second,*,vary_diffusion=False):
     return data
 
 
+def write_table(stream,rows):
+    writer = csv.DictWriter(stream,fieldnames=list(rows[0]),lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+
+
+def report(out,base,first,trial,second,*,vary_diffusion=False):
+    if any(root.resolve() in (out.resolve(),*out.resolve().parents) for root in (base,trial)):
+        raise ValueError("Write the comparison outside both runs")
+    if out.exists():
+        raise FileExistsError(out)
+    pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+    a,b,_ = pair
+    if a.state.keys() != b.state.keys():
+        raise ValueError("Different checkpoint fields")
+    verify_gravity(base,pair)
+    # Complete all physics checks before creating any result files.
+    tables = dict(lines=line_rows(pair,base,first,trial,second),
+                  states=[differences(a.time,k,v,b.state[k]) for k,v in a.state.items()],
+                  forces=list(face_rows(pair,first,second)),
+                  regions=list(region_rows(pair,first,second)),
+                  powers=list(region_rows(pair,first,second,heat=True)))
+    out.mkdir()
+    for name,rows in tables.items():
+        with (out/(name+".csv")).open("x") as stream:
+            write_table(stream,rows)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report",type=Path)
     parser.add_argument("--vary-diffusion",action="store_true")
     parser.add_argument("base",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("trial",type=Path)
     parser.add_argument("second",type=int)
-    data = compare(**vars(parser.parse_args()))
-    writer = csv.DictWriter(sys.stdout, fieldnames=list(data[0]), lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(data)
+    options = vars(parser.parse_args())
+    out = options.pop("report")
+    if out is None:
+        write_table(sys.stdout,compare(**options))
+    else:
+        report(out,**options)

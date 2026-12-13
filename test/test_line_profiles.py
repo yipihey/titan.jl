@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from compare_cloud_forces import Snapshot, matched
-from compare_line_profiles import endpoint, L_SUN, shell_volume
+from compare_line_profiles import report, endpoint, L_SUN, shell_volume
 
 
 class LineProfiles(unittest.TestCase):
@@ -46,6 +46,14 @@ class LineProfiles(unittest.TestCase):
             self.diag.write_text(self.header+row+"\n")
             with self.subTest(row=row), self.assertRaises(ValueError):
                 self.read()
+
+    def test_comparison_preserves_runs(self):
+        other = self.root/"other"
+        target = self.root/"results"
+        for runs in ((self.root,other),(other,self.root)):
+            with self.assertRaisesRegex(ValueError,"outside both runs"):
+                report(target,runs[0],1,runs[1],1)
+        self.assertFalse(target.exists())
 
     def test_initial_state_and_time(self):
         other = self.snap._replace(config=dict(convection=dict(alpha_t=.01)))

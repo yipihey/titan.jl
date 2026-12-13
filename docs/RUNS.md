@@ -638,6 +638,24 @@ coefficient `convection.alpha_t`. Use this option with `compare_clouds.jl`,
 luminosity at each face and exports signed shell powers and chemistry.
 It requires the same grid, initial state, boundary and elapsed time.
 
+To generate the five same-grid tables from a single pair of loaded
+snapshots, choose a fresh REPORT directory outside both runs. Use
+the checkpoint numbers at the common time. The default accepts
+identical configurations or a decrease in solver.dterr_rtol alone.
+The optional `--vary-diffusion` selects the diffusion comparison.
+
+```sh
+python3 -B scripts/compare_line_profiles.py "$BASE" "$BASE_STEP" \
+  "$TRIAL" "$TRIAL_STEP" --report "$REPORT"
+```
+
+Read states.csv for checkpoint differences, forces.csv for interior
+face accelerations, regions.csv for force moments through each radius,
+powers.csv for convective and H₂ powers, and lines.csv for individual
+shell chemistry and line transport. This mode checks gravity against
+the configured halo. It requires Newtonian gravity, coupled H₂ profiles
+and the saved force fields. Omit `--report` for the standalone line CSV.
+
 The time comparison checks for the same initial state, grid and boundary
 and a tighter time tolerance. The grid comparison integrates piecewise
 constant fields over the union of the shell edges for adjacent runs with
