@@ -213,6 +213,13 @@ A numerical stop carries no implication for stellar death.
   chemistry over a step. It excludes transport and cannot establish
   timestep accuracy. A zero net rate gives zero. The ratio is absent
   at step zero and wherever the abundance is zero or unavailable.
+- **H⁻ density / free electron density** compares the algebraic trace
+  abundance with free electrons. The probe and Profile CSV expose
+  `hm_over_e` from the H nuclei density above and the two stored logs.
+  Track and History CSV give the first maximum and its shell number
+  (`max_hm_over_e`, `max_hm_zone`) only for complete profiles. A ratio
+  near unity challenges the trace assumption. This is a diagnostic
+  with no feedback to the chemistry solver.
 - **H₂ fraction change per step** is (x_end − x_start) / x_start. It
   measures the signed abundance change from all processes together.
   At the density peak the comparison uses the current peak zone at

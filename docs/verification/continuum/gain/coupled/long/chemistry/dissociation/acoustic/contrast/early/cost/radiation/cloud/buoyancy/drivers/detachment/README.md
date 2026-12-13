@@ -30,6 +30,14 @@ reference. The [replay](original.csv) gives a reverse coefficient of
 exceeds the electron density by a factor of 804. The trace-species
 assumption breaks down. It first exceeds n(e) on this track at step 56.
 
+The explorer's Structure panel and history track the density ratio
+and its maximum. On a 375-pixel viewport, the largest relative error
+against all 138 replayed n(H⁻)/n(e) ratios was 2.64e−6. The test
+propagates the rounding bound of each stored log through the ratio
+and checks the profile and history exports before and after the crossing.
+With the Run 36 URL in VIEW and the report path in HERE run
+`node test/explorer_hminus.cjs "$VIEW" "$HERE/original.csv"`.
+
 ## Recovering the historical treatment
 
 The archived `julia/ChemRates.jl` under `archive/` gives k14 a 3000 K

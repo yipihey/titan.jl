@@ -398,6 +398,7 @@ const PANELS = [
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
+  { s: "struct", t: "H⁻ density / free electron density", c: [["hm_over_e", "n(H⁻)/nₑ"]], log: true, ref: 1, cur: true },
   { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
   { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
@@ -544,6 +545,10 @@ function hydrogenDensity(logrho, logH, logD) {
   const n = 10 ** logrho * (10 ** logH + 10 ** logD) / 1.6735575e-24; // Titan.Constants.M_H (g)
   return n > 0 && finite(n) && finite(logrho) && finite(logH) && finite(logD) ? n : NaN;
 }
+const hmNote = "n(H⁻)/nₑ compares the algebraic H⁻ abundance with the free electron density. A ratio near or above unity calls the trace approximation into question. Unity marks equal densities. Missing or nonpositive densities leave a gap. " + hDensityNote;
+function hMinusRatio(n,logX,logNe) {
+  return finite(logX) && finite(logNe) ? positiveRatio(n*10**logX,10**logNe) : NaN;
+}
 function chemistryStep(s, n, x, rate) {
   if (!(s.step > 0 && s.dt_s > 0 && n > 0 && x > 0) || !finite(n) || !finite(x)) return NaN;
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
@@ -632,11 +637,19 @@ for (const [key,label,field,log] of [
   siteTracks[key] = {label:[label,log],fields:[field],
     note:"First shell with the largest cooling power in each snapshot. Its location can change. " + coolingShareNote};
 }
-function minimumZone(values) {
+for (const [key,label,log] of [
+  ["max_hm_over_e","Maximum H⁻ / electron density",true],
+  ["max_hm_zone","Shell at maximum H⁻ / electron density",false]
+]) {
+  siteTracks[key] = {label:[label,log],fields:["hm_over_e"],
+    note:"First maximum across all shells. An incomplete profile leaves a gap. " + hmNote};
+}
+function minimumZone(values) { return extremeZone(values,false); }
+function extremeZone(values,maximum) {
   let index = 0;
   for (let i=0; i<values.length; ++i) {
     if (!finite(values[i])) return NaN;
-    if (values[i]<values[index]) index = i;
+    if (maximum ? values[i]>values[index] : values[i]<values[index]) index = i;
   }
   return index;
 }
@@ -810,6 +823,9 @@ async function loadRun(e, retry=true) {
     }
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
+    const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
+      desc.logxHm?.includes("n(H-)/n_H,tot") && desc.logne?.includes("n_e [cm^-3]");
+    if (deriveHm) desc.hm_over_e = hmNote;
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
@@ -873,6 +889,8 @@ async function loadRun(e, retry=true) {
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (deriveH) f.nH_tot = Float64Array.from(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
+      if (deriveHm) f.hm_over_e = Float64Array.from(f.nH_tot,(n,i)=>
+        hMinusRatio(n,f.logxHm[i],f.logne[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
@@ -903,10 +921,11 @@ async function loadRun(e, retry=true) {
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
+      const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
         const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
-          k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
+          k.startsWith("max_hm_") ? maxHm : k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
         s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
