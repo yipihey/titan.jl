@@ -36,7 +36,8 @@ dynamical response or convergence of an evolving radiation field.
 
 In af78d1e the pressure donor uses the existing van Leer face value
 of E. The angular factor and spherical correction still come from
-the gas donor. They remain untested here for anisotropic radiation.
+the gas donor. The [streaming test](streaming/) finds a first-order error from this
+combination and measures a correction for anisotropic radiation.
 Energy advection follows the grid-relative velocity. Work follows
 the absolute gas velocity. The two reuse a single face value when
 their directions agree. The diffusion pressure is unchanged.
