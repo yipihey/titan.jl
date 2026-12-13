@@ -133,3 +133,34 @@ The wave check covers 28 time samples and the CSV profiles at steps
 0, 26 and 27 (600 shells). Through this prefix there is no outward
 motion beyond the plateau, so the positive part of the whole-grid
 maximum equals the plateau result from the checkpoint analysis.
+
+## First two accepted steps after restart
+
+The [next two frames](resumed-wave.csv) continue the original trajectory
+using the same solver at f88990ef. At 6,184 yr the peak outward Mach
+number has fallen to 0.00629. At 7,316 yr every noncentral face is
+moving inward again. Gas mass inside the fixed edge is up by 0.00359 M☉
+from time zero. These samples establish a return to infall at that time.
+They cannot rule out recurring waves or a timestep dependence.
+
+For a new calculation resume the completed step 27 directory once in the
+original solver checkout. Keep the same table root and thread settings.
+
+```sh
+bin/titan resume "$FIT" --h2-tables "$TABLES" --every 1 --snap 1 \
+  --steps 256 --wall 3600 --until 9467280000000
+```
+
+For the archived calculation use the following read-only checks from
+the analysis checkout with a fresh temporary file.
+
+```sh
+set -eu
+m="$PWD/docs/verification/red/density/matched"
+(cd "$FIT" && shasum -a 256 -c "$m/resumed.sha256")
+wave=$(mktemp)
+python3 -B scripts/red_reversal.py "$FIT" 29 --wave > "$wave"
+head -29 "$wave" | cmp - "$m/fit-wave.csv"
+(head -1 "$wave" && tail -2 "$wave") | cmp - "$m/resumed-wave.csv"
+rm "$wave"
+```
