@@ -7,6 +7,7 @@ import tomllib
 import unittest
 
 DOC = Path(__file__).resolve().parents[1]/"docs/verification"
+CONTROL = DOC/"continuum/angular/coupled"
 RAYS = DOC/"red/density/settling/rays"
 
 
@@ -17,11 +18,13 @@ def read(path):
 
 class IRHistory(unittest.TestCase):
     def test_archived_sweeps(self):
-        for name,prefix,count in (("red",RAYS/"fit",88),("z19",RAYS/"cloud",365)):
+        for root,name,prefix,count in ((RAYS,"red",RAYS/"fit",88),
+                                       (RAYS,"z19",RAYS/"cloud",365),
+                                       (CONTROL,"ir",CONTROL,27)):
             digest = hashlib.sha256((prefix/"prefix.sha256").read_bytes()).hexdigest()
-            audit = read(RAYS/(name+"-audit.csv"))
+            audit = read(root/(name+"-audit.csv"))
             self.assertEqual(len(audit),count)
-            records = zip(audit,read(RAYS/(name+".csv")),read(prefix/"solver.csv"),strict=True)
+            records = zip(audit,read(root/(name+".csv")),read(prefix/"solver.csv"),strict=True)
             for i,(row,base,clock) in enumerate(records,1):
                 self.assertEqual(row["prefix_sha256"],digest)
                 self.assertEqual(int(row["step"]),i)
@@ -43,6 +46,22 @@ class IRHistory(unittest.TestCase):
                 # Rounded up to the next decade above the observed maxima.
                 self.assertLess(x["gap"]/x["scale"],1e-13)
                 self.assertLess(abs(float(row["both_delta"])),1e-9 if i<=255 else 1e-6)
+
+    def test_coupled_clocks_and_flux(self):
+        initial = read(CONTROL/"initial.csv")
+        self.assertEqual(len(initial),48)
+        self.assertTrue(all(int(row["changed"])==0 for row in initial))
+        histories = (read(CONTROL/"balance.csv"),read(CONTROL/"baseline-balance.csv"),
+                     read(CONTROL/"settling.csv")[1:],read(CONTROL/"ir-audit.csv"))
+        for new,old,shell,audit in zip(*histories,strict=True):
+            for key in ("step","time_s","time_lo_s"):
+                self.assertEqual(len({float(x[key]) for x in (new,old,shell,audit)}),1)
+            self.assertEqual(float(new["excess2"]),float(audit["solver_excess"]))
+            self.assertEqual(float(new["temp_jump_K"]),float(shell["centre_minus_next_K"]))
+            for row in (new,old):
+                divergence = 3*float(row["corrected_flux"])/float(row["r_cm"])
+                self.assertEqual(divergence,float(row["divergence"]))
+                self.assertEqual(divergence/float(row["source"]),float(row["div_over_source"]))
 
     def test_paired_power(self):
         for name in ("red","z19"):
