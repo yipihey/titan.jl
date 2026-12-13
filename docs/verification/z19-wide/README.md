@@ -152,6 +152,29 @@ not indicate a fully molecular core. At the same step the maximum
 net molecular rate and cannot validate thermal relaxation or the
 individual forward and reverse reactions.
 
+At each of the 7,200 shell endpoints through step 72 the infrared
+line term is exactly the sum of HD and atomic emission with their
+corresponding absorption. Explicit H₂ line loss enters the gas row
+separately. This checks the accounting in this configuration. It
+does not validate the collision rates or spectral approximation.
+
+The [infrared measurements](ir/balance.csv) give `hd_source` in
+erg cm⁻³ s⁻¹ and `hd1` as the fraction of deuterium nuclei in HD.
+Divide the source by the [central gas density](ir/central.csv)
+and compare with minus `line` at the same step. Positive losses
+cool the gas. The gas term `exchange` already includes HD.
+
+| Step | D in HD | HD loss (erg g⁻¹ s⁻¹) | H₂ loss (erg g⁻¹ s⁻¹) | Compression (erg g⁻¹ s⁻¹) |
+|---:|---:|---:|---:|---:|
+| 68 | 6.96% | 0.0011472 | 0.000013941 | 0.0011662 |
+| 69 | 7.30% | 0.0012221 | 0.000014453 | 0.0012753 |
+
+Thus HD cooling nearly balances the compression term in the central
+shell at the density crossing. These instantaneous rates cannot
+establish the integrated cause of the temperature difference from
+the red profile. Fractionation, the HD cooling function and timestep
+sensitivity deserve independent checks.
+
 Over steps 1–72 the [stage reconstruction](crossing/lines.csv)
 including the [first segment](first/lines.csv) gives 2.93943e47 erg
 escaped in H₂, with held minus escaped energy +7.60e39 erg. Signed
@@ -234,4 +257,9 @@ for file in cost acoustics central integrated resolved peak abn
 do
   cmp "$audit/$file.csv" "$record/crossing/$file.csv"
 done
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/cloud_ir_medium.jl "$TABLES" "$RUN" "$audit/prefix.sha256" "$audit/ir" 72
+awk -F, 'NR==1 || $3==1' "$audit/ir/energy.csv" | cmp - "$record/ir/central.csv"
+python3 -B scripts/cloud_ir_balance.py "$RUN" "$audit/prefix.sha256" \
+  "$audit/ir/medium.csv" 72 | cmp - "$record/ir/balance.csv"
 ```
