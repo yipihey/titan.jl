@@ -7,8 +7,7 @@ using Titan.Residuals: build_old_stage, compute_scales, residual!, _resid_ws
 using Titan.MeshMotion: face_area
 using Printf: @sprintf
 
-function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
-    L = Experiment.check_layout(st,cfg)
+function gas_endpoint(st,cfg,bc,L,nshells)
     cfg.mesh.geometry===:spherical && cfg.mesh.mode===:eulerian && cfg.mesh.regular_centre &&
         st.r[1]==0 && cfg.convection.enabled && cfg.radiation.enabled && st.nh2lev>0 &&
         cfg.microphysics.include_h2_ali && !cfg.hydro.hydrostatic && 1<=nshells<st.nz ||
@@ -24,8 +23,16 @@ function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
     residual!(R,delta,st,old,sc,cfg,bc,L,st.dt_next,1.;prepare_h2=true,diag_out=sink)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     w.dmn==old.dm && w.en==old.e_int && w.dmθ==sink[:dm] && w.F_conv==sink[:F_conv] &&
-        w.dθ==st.rho && w.Tθ==st.T && !haskey(sink,:h2_loss) ||
+        w.dθ==st.rho && w.Tθ==st.T && w.wθ==st.w && !haskey(sink,:h2_loss) ||
         error("Nonzero time term or inconsistent residual snapshot")
+    # d(me)/dt - e d(m)/dt. The H₂ loss is supplied separately.
+    power = [w.en[k]*R[(k-1)*L.neqn+L.id]-R[(k-1)*L.neqn+L.it] for k in 1:nshells]
+    (;old,w,sink,power)
+end
+
+function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
+    L = Experiment.check_layout(st,cfg)
+    (;old,w,sink,power) = gas_endpoint(st,cfg,bc,L,nshells)
     A = face_area.(st.r,true)
     conv = -diff(A .* w.F_conv) ./ old.dm
     cond = -diff(A .* w.F_cond) ./ old.dm
@@ -37,11 +44,10 @@ function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
     observe === nothing || observe(st,cfg,bc,w)
     map(1:nshells) do k
         m = old.dm[k]
-        off = (k-1)*L.neqn
         # d(e)/dt = [d(me)/dt - e d(m)/dt]/m. H2 is the only field
         # read at Float32 precision in the resulting power estimate.
         line = -Float64(frame["h2_line_net"][k])/st.rho[k]
-        total = (-R[off+L.it]+w.en[k]*R[off+L.id])/m + line
+        total = power[k]/m + line
         adv(j) = w.dmdt[j]*(w.e_face[j]-w.en[k])
         advection = (adv(k)-adv(k+1))/m
         work = w.pθ[k]*(A[k]*st.u[k]-A[k+1]*st.u[k+1])/m
