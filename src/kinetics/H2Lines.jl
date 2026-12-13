@@ -44,9 +44,17 @@ end
 const _THIN_DEPTH = 1/16
 const _W_SERIES = (1/2,-1/6,1/24,-1/120,1/720,-1/5040,1/40320,-1/362880,1/3628800)
 
+# Half the spacing *below* 1. At this magnitude the last Horner
+# correction to 1/2 is smaller than half its lower spacing (the tail
+# is < 1/4). Then q and the transmission round to 1, even for gain.
+# Only skip operations whose Float64 results are known exactly. Keep
+# the signed depth in every source and in the excess calculation.
+const _UNIT_ROUNDING = eps(Float64)/4
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
+    t isa Float64 && abs(t) <= _UNIT_ROUNDING && return (1.0,1.0,0.5)
     if abs(t) < _THIN_DEPTH
         # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
         # series once and recover both other weights without division.

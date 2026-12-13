@@ -29,6 +29,12 @@ end
 # counterpart, dividing by the larger depth. For two small depths,
 # evaluate the divided difference of the same series by Horner's rule.
 @inline function _mean_change(a,c,t,w,wc,dq)
+    # Both Horner tails before the -1/6 coefficient have magnitude
+    # < 1/16. Here each correction is < 2^-58, less than half the
+    # spacing of 1/6. Preserve the final product even for tiny lines.
+    if t isa Float64 && c isa Float64 && max(abs(t),abs(c)) <= _UNIT_ROUNDING
+        return a*_W_SERIES[2]
+    end
     if max(abs(t),abs(c)) < _THIN_DEPTH
         p,dd = last(_W_SERIES),0.0
         for i in length(_W_SERIES)-1:-1:1

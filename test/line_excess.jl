@@ -12,6 +12,30 @@ function reference_excess(D,Ic,S,a,j,c)
     Float64.(full .- base)
 end
 
+@testset "Tiny signed H₂ depths retain the original arithmetic" begin
+    h = H2Lines._UNIT_ROUNDING
+    depths = [s*v for s in (-1.,1.) for v in
+              (0.,nextfloat(0.),floatmin(),h/2,prevfloat(h),h,nextfloat(h),2h)]
+    # Reproduce the unshortened thin-depth calculations, including the
+    # signed zero of the excess when the line opacity vanishes.
+    function series(t)
+        w = evalpoly(t,H2Lines._W_SERIES)
+        q = muladd(-t,w,1.0)
+        (muladd(-t,q,1.0),q,w)
+    end
+    for t in depths
+        @test H2Lines._weights(t) === series(t)
+        for c in depths
+            p,dd = last(H2Lines._W_SERIES),0.
+            for i in length(H2Lines._W_SERIES)-1:-1:1
+                dd = muladd(c,dd,p)
+                p = muladd(t,p,H2Lines._W_SERIES[i])
+            end
+            @test H2Lines._mean_change(t-c,c,t,p,series(c)[3],0.) === (t-c)*dd
+        end
+    end
+end
+
 @testset "Excess intensity and path mean through absorbing and amplifying lines" begin
     setprecision(BigFloat,384) do
         for c in (-1.,-1/16,-1e-12,-1e-30,0.,1e-30,1e-12,1/128,1/64,prevfloat(1/16),1/16,nextfloat(1/16),0.5,1.,32.),
