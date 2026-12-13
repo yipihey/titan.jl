@@ -281,3 +281,7 @@ The original replay path still requires exact state equality and rejects
 records carrying the independent trial flag. These tests measure the
 local response to a discretization change on a fixed input. Only a
 fresh integration can test the resulting trajectory.
+
+The [eight independent advances](advance/README.md) compare all
+four durations for both candidates, including the original step 358
+infrared failure.
