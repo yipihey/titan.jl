@@ -59,6 +59,7 @@ def check_fluxes(run, new, balance, tol):
 
 
 def check(pilot, base, trial, run):
+    pilot = pilot.resolve()
     balance = rows(pilot/"balance.csv")
     saved = rows(pilot.parent/"face"/"parcels.csv")
     old, new = (rows(d/"diffusion.csv") for d in (base,trial))
