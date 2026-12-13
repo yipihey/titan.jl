@@ -417,7 +417,8 @@ end
             corner = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if abs(st.w[j]) < 1e-12]
             @info "(i) exact FB corner rows masked: $(length(corner)) of $(st.nz - 1) w rows"
             @test length(corner) > 0   # the count is reported above (61 of 99 here); it depends on the accepted-step path, so it is not pinned
-            c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0)
+            c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0;
+                            eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6))
             @test all(isfinite, c5.Jv)
             unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if (j - 1) * L.neqn + L.iw ∉ corner]
             @info "(i) unmasked w rows (fd5): max best=$(maximum(c5.best[unmasked_w])) max pair=$(maximum(c5.pair[unmasked_w])) ($(length(unmasked_w)) rows)"
@@ -461,7 +462,8 @@ end
             # Same state moved off the corner and off the limiter switch (deterministic 1e-3 relative jitter of T, rho, E_g;
             # w = 1e3 cm/s): the UNMODIFIED nkcheck criterion on all 43 x 101 rows.
             stj = _jittered(st)
-            chkj, _ = _nkgate("i ABN02, jittered + w=1e3", stj, cfg, bc, st.dt_next, 1.0)
+            chkj, _ = _nkgate("i ABN02, jittered + w=1e3", stj, cfg, bc, st.dt_next, 1.0;
+                              eps_list = (7e-3, 7e-4, 7e-5, 7e-6, 7e-7, 7e-8, 7e-9))
             @test chkj.ad_repeat_err == 0.0
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok

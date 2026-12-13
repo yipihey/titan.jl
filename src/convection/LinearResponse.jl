@@ -156,7 +156,7 @@ Supports both:
 - Legacy 2-species NamedTuple `(ρ, T, p, u, dp, du, dS1, dS2)`
 - General `ns`-species NamedTuple `(ρ, T, p, u, dp, du, dS)` where `dS` is `ns × (2 + ns)`.
 """
-function lresp_derivs(d, ω; include_rad::Bool = true)
+function lresp_derivs(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)
     ρ, T = d.ρ, d.T
     Pρ_g = d.dp[1]
     PT_g = d.dp[2]
@@ -190,23 +190,27 @@ function lresp_derivs(d, ω; include_rad::Bool = true)
     else
         Pρ_c = CC(Pρ_g); PT_c = CC(PT_g); eρ_c = CC(eρ_g); eT_c = CC(eT_g)
     end
-    a4 = include_rad ? A_RAD * T^4 : zero(T)
-    PT = PT_c + (include_rad ? (4.0 / 3.0) * A_RAD * T^3 : zero(T))
+    TR = promote_type(typeof(ρ), typeof(T), typeof(rad_wt))
+    rw = include_rad ? convert(TR, rad_wt) : zero(TR)
+    a4 = include_rad ? rw * (A_RAD * T^4) : zero(TR)
+    PT = PT_c + (include_rad ? rw * ((4.0 / 3.0) * A_RAD * T^3) : zero(TR))
     eρ = eρ_c - a4 / (ρ * ρ)
-    eT = eT_c + (include_rad ? 4.0 * A_RAD * T^3 / ρ : zero(T))
+    eT = eT_c + (include_rad ? rw * (4.0 * A_RAD * T^3 / ρ) : zero(TR))
     return Pρ_c, PT, eρ, eT
 end
 
-function _thermo(d, ω; include_rad::Bool = true)
+function _thermo(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)
     # Compute gas-only dynamic derivatives first so radiation terms cancel ANALYTICALLY
-    # (e_rad,ρ - P_rad/ρ² + T P_rad,T/ρ² === (-1 - 1/3 + 4/3) a T⁴/ρ² === 0 identically!)
+    # (e_rad,ρ - P_rad/ρ² + T P_rad,T/ρ² === (-1 - 1/3 + 4/3) w_rad a T⁴/ρ² === 0 identically!)
     # preserving full 16-digit precision even when P_rad / P_gas > 10¹⁰!
     Pρ, PT_g, eρ_g, eT_g = lresp_derivs(d, ω; include_rad = false)
     ρ, T  = d.ρ, d.T
-    P_rad = include_rad ? A_RAD * T^4 / 3.0 : zero(T)
+    TR    = promote_type(typeof(ρ), typeof(T), typeof(rad_wt))
+    rw    = include_rad ? convert(TR, rad_wt) : zero(TR)
+    P_rad = include_rad ? rw * (A_RAD * T^4 / 3.0) : zero(TR)
     P     = d.p + P_rad
-    PT    = PT_g + (include_rad ? (4.0 / 3.0) * A_RAD * T^3 : zero(T))
-    eT    = eT_g + (include_rad ? 4.0 * A_RAD * T^3 / ρ : zero(T))
+    PT    = PT_g + (include_rad ? rw * ((4.0 / 3.0) * A_RAD * T^3) : zero(TR))
+    eT    = eT_g + (include_rad ? rw * (4.0 * A_RAD * T^3 / ρ) : zero(TR))
 
     inv_r2 = one(ρ) / (ρ * ρ)
     PT_Pρ  = PT / Pρ
@@ -220,8 +224,8 @@ function _thermo(d, ω; include_rad::Bool = true)
     return (; gam1 = Γ.re, del = δ.re, cp = cP.re, nad = nad.re, alpha = α.re, P = P)
 end
 
-lresp(d, ω; include_rad::Bool = true)     = _thermo(d, ω; include_rad)
-lresp_frozen(d; include_rad::Bool = true) = _thermo(d, nothing; include_rad)
+lresp(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)     = _thermo(d, ω; include_rad, rad_wt)
+lresp_frozen(d; include_rad::Bool = true, rad_wt::Real = 1.0) = _thermo(d, nothing; include_rad, rad_wt)
 
 function lresp_tau(d)
     a, b, c, e = d.dS1[3], d.dS1[4], d.dS2[3], d.dS2[4]

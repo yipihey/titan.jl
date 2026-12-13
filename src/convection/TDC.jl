@@ -9,6 +9,9 @@ Pure, stateless, number-type-generic functions (Float64 and arbitrarily nested
       φ_ε(w, F) = w + F - √(w² + F² + ε²),   ε = fb_eps * c_s,
   eliminating Newton limit cycles at marginal convective core onset (`s5_zams15`).
 - Exact Henyey–Vardya–Bodenheimer (1965) thick/thin radiative eddy losses (`tdc_ay`).
+- Smooth C∞ Lighthill (1952) / Proudman (1952, Proc. R. Soc. A 214, 119, Eq. 4.11) quadrupole
+  acoustic & transonic shock dissipation `(1 + α_lp M_T⁶)` in `tdc_local`, using the isothermal
+  gas sound speed `c_{T,gas}² = P_gas / ρ` in the radiative-slip limit (Mihalas & Mihalas 1984 §102).
 - Exact telescoping turbulent-gas energy exchange (`tdc_exchange` + `tdc_gas_exchange`).
 """
 module TDC
@@ -39,6 +42,11 @@ Base.@kwdef struct TDCPar{T<:Real}
     α_t::T = 0.01
     α_D::T = 1.0
     α_m::T = 0.0
+    # Proudman (1952, Proc. R. Soc. A 214, 119, Eq. 4.16) isotropic Gaussian quadrupole acoustic/shock
+    # dissipation α_P = 13.5 converted from 1D longitudinal RMS Mach number u'/c_{s,gas} (with Titan's
+    # Kuhfuß e_turb = w² ⟹ P_turb = ρ u'² = (2/3) ρ w² ⟹ u'² = (2/3) w², and c_{s,gas}² = (5/3) P_gas/ρ)
+    # to (w, c_{T,gas}² = P_gas/ρ): (13.5 / 2) * (2/3)^(3/2) * (2/5)^3 ≈ 0.23515.
+    α_lp::T = 0.5 * 13.5 * (2.0 / 3.0)^1.5 * (2.0 / 5.0)^3
 end
 
 @inline _sqrtd(x) = pval(x) > 0.0 ? sqrt(x) : x * NaN
@@ -92,6 +100,22 @@ radiative loss parameter `U = a_rad c T³ κ ℓ / (c_P a (1 + y (κ ρ ℓ)²))
     return a, U
 end
 
+"""
+    tdc_a0_u(ℓ, g, H_P, c_P_rad, ρ, κ, T; y = HENYEY_Y) -> (a0, U0)
+
+δ-free buoyancy velocity scale `a0 = ℓ √(g / (8 H_P))` and radiative eddy loss factor
+`U0 = a_rad c T³ κ ℓ / (c_P_rad a0 (1 + y (κ ρ ℓ)²))`. Satisfies the exact algebraic identities
+`a0² (δ sup) == a² sup` and `a0 U0 == a U` for all `δ > 0`, while remaining C∞ smooth and free of
+`√(δ ≤ 0)` NaNs or `1/δ` poles across non-LTE `δ ≤ 0` interfaces (and preserving `_sqrtd(g / (8 H_P)) = NaN`
+rejection on unphysical negative-pressure trial states `H_P ≤ 0`).
+"""
+@inline function tdc_a0_u(ℓ, g, H_P, c_P_rad, ρ, κ, T; y::Float64 = HENYEY_Y)
+    a0 = ℓ * _sqrtd(g / (8.0 * H_P))
+    ω  = κ * ρ * ℓ
+    U0 = AC_CGS * T^3 * κ * ℓ / (c_P_rad * a0 * (1.0 + y * ω * ω))
+    return a0, U0
+end
+
 """Optically thick (Kippenhahn–Weigert) limit of `tdc_ay`."""
 @inline function tdc_ay_kw(ℓ, g, δ, H_P, c_P, ρ, κ, T)
     a = ℓ * _sqrtd(g * δ / (8.0 * H_P))
@@ -99,11 +123,30 @@ end
     return a, U
 end
 
-@inline tdc_local(w, a, U, sup, ℓ, par::TDCPar) =
-    (par.A_s * a * a * (sup - 2.0 * U * w / a) - par.A_d * w * w) / ℓ
+@inline function tdc_local(w, a, U, sup, ℓ, par::TDCPar, inv_cs2 = zero(w))
+    w2   = w * w
+    m2   = w2 * inv_cs2
+    drag = par.A_d * w2 * (1.0 + par.α_lp * (m2 * m2 * m2))
+    return (par.A_s * a * a * (sup - 2.0 * U * w / a) - drag) / ℓ
+end
 
-@inline tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar) =
-    par.A_c * ρ * c_P * T * w * (ℓ / (2.0 * H_P)) * (sup - 2.0 * U * w / a)
+"""
+    tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par)
+
+Time-dependent convective enthalpy flux using the parcel thermal-balance temperature excess
+`Δ∇(w) = (A_d w / (A_d w + 2 A_s U a)) sup` (Wuchterl & Feuchtinger 1998, A&A 340, 419, Eq. 12;
+Paxton et al. 2018, ApJS 234, 34, Eq. 12–13): C¹ smooth across `w = 0`, algebraically identical to
+steady-state MLT (`sup - 2 U w / a`) at `tdc_local == 0`, and bounded by radiative eddy damping
+(`∝ 1/U`) out of equilibrium (`U ≫ 1`).
+"""
+@inline function tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar)
+    z = zero(w * a * U * sup * ℓ * ρ * c_P * T * H_P)
+    pval(w) <= 0.0 && return z
+    den = par.A_d * w + 2.0 * par.A_s * U * a
+    pval(den) <= 0.0 && return z
+    w_eff = (par.A_d * w * w) / den
+    return par.A_c * ρ * c_P * T * (ℓ / (2.0 * H_P)) * w_eff * sup
+end
 
 @inline tdc_pturb(w1, w2, ρ, par::TDCPar) = par.α_p * ρ * 0.5 * (w1 * w1 + w2 * w2)
 
@@ -127,14 +170,18 @@ struct TDCGeom{Vr,VA,Vm,Vmo,Vdm,VdV}
     dVdt::VdV   # zone volume rate of change (A_{k+1} u_{k+1} - A_k u_k) (nz)
 end
 
-struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz}
-    a::Va       # interface (nz + 1)
-    U::VU       # interface (nz + 1)
-    sup::Vsup   # interface (nz + 1)
-    ell::Vell   # interface (nz + 1)
-    rhoz::Vrho  # zone (nz)
-    ellz::Vellz # zone (nz)
+struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz,Vics2}
+    a::Va          # interface (nz + 1)
+    U::VU          # interface (nz + 1)
+    sup::Vsup      # interface (nz + 1)
+    ell::Vell      # interface (nz + 1)
+    rhoz::Vrho     # zone (nz)
+    ellz::Vellz    # zone (nz)
+    inv_cs2::Vics2 # interface ρ_j / P_{gas,j} = 1 / c_{T,gas}² (nz + 1)
 end
+
+TDCBack(a, U, sup, ell, rhoz, ellz) =
+    TDCBack(a, U, sup, ell, rhoz, ellz, zeros(eltype(a), length(a)))
 
 """
 Upwinded face value of `w` at zone centre `k` between interfaces `k` (`wlo`) and `k+1` (`whi`).
@@ -170,7 +217,7 @@ function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen:
         Gh  = par.α_t * B.rhoz[k]     * B.ellz[k]     * 0.5 * (w[k] + w[k + 1]) * gh
         Gl  = par.α_t * B.rhoz[k - 1] * B.ellz[k - 1] * 0.5 * (w[k - 1] + w[k]) * gl
         dif = (G.Az[k] * Gh - G.Az[k - 1] * Gl) / mn + par.α_t * B.ell[k] * 0.5 * (gl * gl + gh * gh)
-        F[k] = adv - dt * dif - dt * tdc_local(w[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par)
+        F[k] = adv - dt * dif - dt * tdc_local(w[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par, B.inv_cs2[k])
     end
     return F
 end
@@ -252,7 +299,7 @@ end
 
 export AC_CGS, HENYEY_Y, gamma1_inv, gamma1, blob_sup,
        TDCPar, TDCGeom, TDCBack, fb, fb_smooth,
-       tdc_ay, tdc_ay_kw, tdc_local, tdc_flux, tdc_pturb, tdc_dmix,
+       tdc_ay, tdc_a0_u, tdc_ay_kw, tdc_local, tdc_flux, tdc_pturb, tdc_dmix,
        tdc_mlt_zeta, tdc_mlt_w, kw_mlt_flux, tdc_facew,
        tdc_F!, tdc_rows!, tdc_exchange, tdc_gas_exchange, tdc_budget_check
 

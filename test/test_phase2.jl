@@ -343,6 +343,72 @@ end
         @test isapprox(sum(dm .* stm.Y_nuc[2, :]), m2_before; rtol = 1e-14)
         @test minimum(stm.Y_nuc) >= 0.0
         @test stm.Y_nuc[1, 1] < 0.8 && stm.Y_nuc[1, 12] > 0.2
+
+        # 4e. Proudman transonic convective drag, parcel thermal-balance tdc_flux MLT identity & optical-depth rad_wt
+        par_lp = TDCPar()
+        loc_inc = TDC.tdc_local(1.0e5, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 0.0)
+        loc_sub = TDC.tdc_local(1.0e5, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 1.0e-16) # m2 = 1e-6
+        loc_sup = TDC.tdc_local(1.0e6, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 2.0e-12) # m2 = 2.0
+        @test isapprox(loc_sub, loc_inc; rtol = 1e-14)
+        @test loc_sup < TDC.tdc_local(1.0e6, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 0.0)
+        dloc_dw = ForwardDiff.derivative(w -> TDC.tdc_local(w, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 1.0e-12), 8.0e5)
+        dloc_fd = (TDC.tdc_local(8.0e5 + 1.0, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 1.0e-12) -
+                   TDC.tdc_local(8.0e5 - 1.0, 2.0e5, 0.1, 0.05, 1.0e9, par_lp, 1.0e-12)) / 2.0
+        @test isapprox(dloc_dw, dloc_fd; rtol = 1e-7)
+
+        for U_test in (1.0e-3, 1.0, 1.0e7)
+            ρ_t, cP_t, T_t, g_t, δ_t, ℓ_t, HP_t, sup_t = 1.0e-8, 3.5e8, 3.5e4, 1.0e3, 1.0, 1.0e11, 1.0e11, 2.0e-2
+            a_t = ℓ_t * sqrt(g_t * δ_t / (8.0 * HP_t))
+            w_eq = TDC.tdc_mlt_w(a_t, U_test, sup_t)
+            F_tdc_eq = tdc_flux(w_eq, a_t, U_test, sup_t, ℓ_t, ρ_t, cP_t, T_t, HP_t, par_lp)
+            F_mlt_eq = TDC.kw_mlt_flux(ρ_t, cP_t, T_t, g_t, δ_t, ℓ_t, HP_t, U_test, sup_t)
+            @test isapprox(F_tdc_eq, F_mlt_eq; rtol = 1e-13)
+        end
+        @test tdc_flux(0.0, 1.0e5, 1.0e6, 1.0e-3, 1.0e10, 1.0e-12, 3.0e8, 3.0e4, 1.0e10, par_lp) == 0.0
+        @test ForwardDiff.derivative(w -> tdc_flux(w, 1.0e5, 1.0e6, 1.0e-3, 1.0e10, 1.0e-12, 3.0e8, 3.0e4, 1.0e10, par_lp), 0.0) == 0.0
+        # Out-of-equilibrium optically thin (U ≫ 1) parcel flux stays positive and bounded for sup > 0, w > 0
+        F_thin_neq = tdc_flux(1.0e6, 1.0e5, 1.0e7, 1.0e-4, 1.0e11, 1.0e-13, 3.0e8, 3.5e4, 1.0e11, par_lp)
+        @test 0.0 < F_thin_neq < 1.0
+        # δ-free tdc_a0_u identity for δ > 0 and C∞ finiteness across cold non-LTE δ ≤ 0 interfaces
+        let ℓ_u = 1.0e11, g_u = 1.0e3, δ_u = 2.5, HP_u = 1.0e11, cP_u = 3.5e8, ρ_u = 1.0e-8, κ_u = 0.4, T_u = 3.5e4, sup_u = 0.02
+            a_u, U_u   = TDC.tdc_ay(ℓ_u, g_u, δ_u, HP_u, cP_u, ρ_u, κ_u, T_u)
+            a0_u, U0_u = TDC.tdc_a0_u(ℓ_u, g_u, HP_u, cP_u, ρ_u, κ_u, T_u)
+            @test isapprox(a0_u^2 * (δ_u * sup_u), a_u^2 * sup_u; rtol = 1e-14)
+            @test isapprox(a0_u * U0_u, a_u * U_u; rtol = 1e-14)
+            @test isapprox(TDC.tdc_local(1.0e5, a0_u, U0_u, δ_u * sup_u, ℓ_u, par_lp, 1.0e-14),
+                           TDC.tdc_local(1.0e5, a_u,  U_u,  sup_u,       ℓ_u, par_lp, 1.0e-14); rtol = 1e-14)
+            @test isfinite(a0_u) && isfinite(U0_u) && U0_u > 0.0
+            @test isnan(TDC.tdc_a0_u(ℓ_u, g_u, -HP_u, cP_u, ρ_u, κ_u, T_u)[1])
+        end
+
+        # Optical-depth parcel radiation-trapping weight rad_wt in LinearResponse
+        ρ_lr, T_lr, R_lr = 1.0e-13, 4.0e4, 2.0 * K_BOLTZ / M_H
+        d_lr = (; ρ = ρ_lr, T = T_lr, p = ρ_lr * R_lr * T_lr, u = 1.5 * R_lr * T_lr,
+                  dp = [R_lr * T_lr, ρ_lr * R_lr, 0.0], du = [0.0, 1.5 * R_lr, 0.0],
+                  dS = [0.0 0.0 -1.0e-4])
+        th_thick = lresp(d_lr, 1.0e-2; include_rad = true, rad_wt = 1.0)
+        th_thin  = lresp(d_lr, 1.0e-2; include_rad = true, rad_wt = 1.0e-12)
+        @test th_thick.del > 50.0
+        @test isapprox(th_thin.del, 1.0; rtol = 1e-6)
+        @test isapprox(th_thin.gam1, 5.0 / 3.0; rtol = 1e-6)
+
+        # 4f. Face-monotone stretched-grid vanleer_face positivity across evacuated spherical cavities
+        r_unif  = [0.0, 1.0, 2.0, 3.0]
+        rc_unif = [0.5, 1.5, 2.5]
+        q_unif  = [1.0, 2.5, 7.0]
+        @test isapprox(vanleer_slope(q_unif, r_unif, rc_unif, 2, 3), vanleer_slope(q_unif, rc_unif, 2, 3); rtol = 1e-14)
+        q_lin = [3.0 + 7.0 * x for x in rc_unif]
+        @test isapprox(vanleer_face(q_lin, r_unif, rc_unif, -1.0, 2, 3), 3.0 + 7.0 * r_unif[2]; rtol = 1e-14)
+
+        r_sph  = [419.30, 535.57, 684.09, 873.79] .* R_SUN
+        rc_sph = [cbrt(0.5 * (r_sph[k]^3 + r_sph[k + 1]^3)) for k in 1:3]
+        q_cav  = [1.995e-21, 7.918e-14, 3.897e-12]
+        qf_cav = vanleer_face(q_cav, r_sph, rc_sph, -3.8e6, 2, 3)
+        @test q_cav[1] < qf_cav < q_cav[2]
+        dqf_ad = ForwardDiff.derivative(δ -> vanleer_face([q_cav[1], q_cav[2] * exp(δ), q_cav[3]], r_sph, rc_sph, -3.8e6, 2, 3), 0.0)
+        dqf_fd = (vanleer_face([q_cav[1], q_cav[2] * exp(1e-6), q_cav[3]], r_sph, rc_sph, -3.8e6, 2, 3) -
+                  vanleer_face([q_cav[1], q_cav[2] * exp(-1e-6), q_cav[3]], r_sph, rc_sph, -3.8e6, 2, 3)) / 2e-6
+        @test isapprox(dqf_ad, dqf_fd; rtol = 1e-7)
     end
 
     @testset "5. Hard CI Gates 1-3 on Full Phase 2 Coupled RHD (FreeEnergyEOS + NucNet + Neutrinos + TDC + TOV)" begin
