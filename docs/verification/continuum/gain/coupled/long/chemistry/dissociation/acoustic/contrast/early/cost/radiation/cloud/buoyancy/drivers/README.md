@@ -64,6 +64,9 @@ stress. Material uses only gas pressure.
 
 ## Chemical response near rest
 
+The [H⁻ inverse rate check](detachment/) identifies a separate cold
+chemistry failure after the donor shell has cooled below 32 K.
+
 At step one in shell 84, the background x_H₂ is 0.001059 and the local
 chemical rate is +4.51e−17 s⁻¹. The instantaneous abundance timescale
 x/|dx/dt| is 0.744 Myr. The solver's 1/ω is 4.75e13 yr. With such a
