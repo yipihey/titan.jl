@@ -500,3 +500,31 @@ check integrates the linear interpolant through the two powers and
 compares the original endpoint with the saved first-face replay. A
 positive integral represents a gain from convection alone. Other gas
 energy terms, including turbulent exchange, are separate.
+
+The same option records the first shell's gas and H₂ tracer budgets.
+Use the [step 291 endpoint replay](verification/continuum/gain/coupled/long/chemistry/transport/README.md)
+to check the transition to local dissociation.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/refine_cloud_step.jl "$TABLES" "$REFERENCE" "$OUT" 291 1 2 4 --convection
+python3 -B test/check_cloud_convection.py "$OUT" \
+  docs/verification/continuum/gain/coupled/long/chemistry/transport/first.csv > "$OUT/transport.csv"
+```
+
+In convection.csv, in_g_s is inward gas flux, face_x is the upwind
+fraction and mix_g_s and chem_g_s contribute to m x, where m is shell
+mass and x is the fraction of H nuclei in molecules. Prefixes tr and
+end distinguish the two stage evaluations. The mass-weighted tracer
+m x has units of grams. Converting it to a physical H₂ mass would
+require the hydrogen abundance.
+
+The checker integrates each source using both stages of every accepted
+step and reports the gas mass and tracer residuals separately. For
+advection_x it subtracts the initial fraction times the integrated gas
+inflow from the integrated advected tracer and divides by final shell
+mass. It uses the same initial fraction for all substeps to compare
+subdivisions on equal terms. The difference between delta_x and the
+sum of advection_x, mixing_x and chemistry_x is closure_x, subject to
+roundoff. Treat this residual as a measurement. Always compare its size
+with the individual terms before interpreting a cancellation.

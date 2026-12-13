@@ -1,21 +1,21 @@
 # Julia project must point to the solver that made the managed run.
 # Run a single coupled step from disk, then subdivide its physical interval.
-# --convection also reconstructs heat transport at both TR-BDF2 quadrature
+# --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
 # points. These are evaluations of accepted states outside the timed solve.
 include("experiment.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, _line_snapshot,
                     combine_bdf2_old, GAMMA, B_BDF, C2
-using Titan.Residuals: build_old_stage
-using Titan.MeshMotion: face_area
+using Titan.Residuals: build_old_stage, _resid_ws
+using Titan.MeshMotion: face_area, vanleer_face
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 using Printf: @sprintf
 
-# Only the convection block is needed. It depends on the stage gas and
-# radiation state but not on the line source in the energy row. Reuse the
-# solver's pre-transfer diagnostic pass without refreshing any line cache.
+# The convection and chemical blocks use the stage gas and radiation
+# state. Neither needs the line source in the energy row. Reuse the
+# solver's pre-transfer diagnostic pass without refreshing the line cache.
 function convection_stage(st,old,cfg,bc,L,dt,θ)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     j = 2  # first interior face, with zero flux at the regular centre
@@ -23,7 +23,22 @@ function convection_stage(st,old,cfg,bc,L,dt,θ)
     r = θ*st.r[j] + (1-θ)*old.r[j]
     flux = sink[:F_conv][j]
     loss = sink[:a_if][j] == 0 ? missing : 2*sink[:U_if][j]*w/sink[:a_if][j]
-    (;sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux)
+
+    # Sample the workspace before the next residual call overwrites it.
+    # All three tracer contributions below are positive into shell 1.
+    # They advance m*xH2, so advective dilution belongs in the analysis
+    # of the fraction, not in the conservative row.
+    ws = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+    ws.dmθ == sink[:dm] && ws.D_if == sink[:D_if] && ws.xθ == sink[:h2_x] ||
+        error("Residual workspace does not match the accepted stage")
+    x = view(ws.xθ,I_H2,:)
+    face_x = vanleer_face(x,ws.rθ,ws.rcθ,ws.ur[j],j,st.nz)
+    mass_in = -ws.dmdt[j]
+    mix = ws.C_mix[j]*(x[j]-x[j-1])
+    chem = ws.dmθ[1]*sink[:dxH2_dt][1]
+    all(isfinite,(face_x,mass_in,mix,chem)) || error("Nonfinite central H₂ budget")
+    (;sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
+      mass_in,face_x,mix,chem,mass=ws.dmn[1])
 end
 
 function convection_budget(before,stage,after,cfg,bc,L,dt)
@@ -37,7 +52,11 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
     isfinite(heat) || error("Nonfinite convective heat")
     (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
       end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
-      end_power=endpt.heating,convective_heat_erg=heat)
+      end_power=endpt.heating,convective_heat_erg=heat,
+      initial_g=old_n.dm[1],final_g=endpt.mass,
+      initial_x=before.x_chem[I_H2,1],final_x=after.x_chem[I_H2,1],
+      tr_in_g_s=tr.mass_in,tr_face_x=tr.face_x,tr_mix_g_s=tr.mix,tr_chem_g_s=tr.chem,
+      end_in_g_s=endpt.mass_in,end_face_x=endpt.face_x,end_mix_g_s=endpt.mix,end_chem_g_s=endpt.chem)
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false)
@@ -52,8 +71,9 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
         initial.time < expected.time && initial.r == expected.r || error("Invalid reference interval")
     L = Experiment.check_layout(initial,cfg)
     if convection
-        cfg.convection.enabled && L.iw > 0 && initial.nz > 1 && cfg.mesh.regular_centre &&
-            initial.r[1] == expected.r[1] == 0 || error("Expected a regular convective cloud")
+        cfg.mesh.geometry === :spherical && cfg.mesh.mode === :eulerian &&
+            cfg.convection.enabled && L.iw > 0 && initial.nz > 1 && cfg.mesh.regular_centre &&
+            initial.r[1] == expected.r[1] == 0 || error("Expected a fixed spherical convective cloud")
     end
     mkdir(out)
     previous = nothing

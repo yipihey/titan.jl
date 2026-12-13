@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_heat import L_SUN, M_SUN, powers
-from check_cloud_convection import check_step
+from check_cloud_convection import check_step, tracer_balance
 
 
 class CloudHeat(unittest.TestCase):
@@ -51,6 +51,28 @@ class CloudHeat(unittest.TestCase):
         self.assertEqual(check_step(row(1.,1.),1.),8*math.pi)
         for key in ("time_s","end_power","tr_flux","convective_heat_erg"):
             self.assertRaises(ValueError,check_step,{**values,key:123.},1.)
+
+    def test_tracer_mass_and_fraction(self):
+        # In one second 2 g enter carrying x=1/2 into 2 g with x=1/4.
+        # Mixing supplies 1/2 g of tracer and chemistry removes 1/4 g.
+        row = dict(initial_g=2, final_g=4, initial_x=.25, final_x=.4375, dt_used=1)
+        for stage in ("tr","end"):
+            row.update({stage+"_in_g_s":2, stage+"_face_x":.5,
+                        stage+"_mix_g_s":.5, stage+"_chem_g_s":-.25})
+        a = tracer_balance([row])
+        self.assertEqual(a["advection_x"],.125)
+        self.assertEqual(a["mixing_x"],.125)
+        self.assertEqual(a["chemistry_x"],-.0625)
+        self.assertEqual(a["closure_x"],0)
+        halves = [dict(row,dt_used=.5,final_g=3,final_x=.375),
+                  dict(row,dt_used=.5,initial_g=3,initial_x=.375)]
+        self.assertEqual(tracer_balance(halves),a)
+        self.assertRaises(ValueError,tracer_balance,[row,row])
+        self.assertRaises(ValueError,tracer_balance,[dict(row,end_chem_g_s=math.nan)])
+        bad = tracer_balance([dict(row,final_g=5)])
+        self.assertEqual(bad["mass_gap_g"],1)
+        self.assertEqual(bad["tracer_gap_g"],.4375)
+        self.assertEqual(bad["closure_x"],.1875/5)
 
     def test_inconsistent_profile(self):
         self.assertRaises(ValueError,powers,self.frame,self.state,3)
