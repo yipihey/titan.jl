@@ -27,20 +27,43 @@ struct EnergySnapshot
     E_tot::Float64
 end
 
-"""Compute discrete total energy components [erg] (or [erg cm⁻²] in planar geometry)."""
-function energy_snapshot(st::SimState, cfg::TitanConfig;
-                         ext_halo::Union{Nothing,ExternalHalo} = nothing)
-    nz  = st.nz
-    ng  = st.ngroups
+# A single accepted duration can exchange much less energy than the spacing
+# of Float64 totals for the entire cloud. Keep the low part of products,
+# sums and differences until the final report. Use the same two-Float64
+# arithmetic as Julia's floating-point ranges, without per-shell BigFloats.
+const _Wide = Base.TwicePrecision{Float64}
+
+function _energy_components(st::SimState, cfg::TitanConfig, ext_halo)
+    nz = st.nz
+    ng = st.ngroups
     sph = is_spherical(cfg.mesh)
-    dV  = [zone_volume(st.r[k], st.r[k + 1], sph) for k in 1:nz]
-    dm  = [st.rho[k] * dV[k] for k in 1:nz]
+    gravity = sph && cfg.hydro.gravity != :none
     has_nuc = st.nnuc == NNUC_NS
     NcH, NcHe1, NcHe2 = state_lyman_cols(st, cfg)
 
-    E_int = 0.0
-    E_rad = 0.0
-    for k in 1:nz
+    E_int = E_rad = E_kin = E_turb = E_grav = _Wide(0.0)
+    previous = _Wide(0.0)
+    for k in 1:nz+1
+        # Half the mass of each neighbouring shell belongs to the node.
+        # The missing shell at either end has zero mass.
+        volume = k <= nz ? zone_volume(st.r[k], st.r[k+1], sph) : 0.0
+        dm = k <= nz ? _Wide(st.rho[k]) * volume : _Wide(0.0)
+        mass = (previous + dm) * 0.5
+        previous = dm
+        E_kin += mass * 0.5 * st.u[k] * st.u[k]
+        if cfg.convection.enabled
+            E_turb += mass * st.w[k] * st.w[k]
+        end
+        if gravity
+            if k > 1 && st.r[k] > 0
+                E_grav -= mass * G_NEWTON * st.m[k] / st.r[k]
+            end
+            if ext_halo !== nothing
+                E_grav += mass * halo_potential(ext_halo,st.r[k])
+            end
+        end
+        k > nz && break
+
         Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
         xk = st.nspecies > 0 ? view(st.x_chem, :, k) : nothing
         Ek = ng > 0 ? view(st.E, :, k) : nothing
@@ -49,45 +72,30 @@ function energy_snapshot(st::SimState, cfg::TitanConfig;
                             N_col_H   = NcH   === nothing ? nothing : NcH[k],
                             N_col_He1 = NcHe1 === nothing ? nothing : NcHe1[k],
                             N_col_He2 = NcHe2 === nothing ? nothing : NcHe2[k])
-        E_int += dm[k] * ek
+        E_int += dm * ek
         for g in 1:ng
-            E_rad += st.E[g, k] * dV[k]
+            E_rad += _Wide(st.E[g,k]) * volume
         end
     end
+    (;E_int, E_kin, E_turb, E_rad, E_grav)
+end
 
-    # Nodal kinetic energy matching momentum control volumes M_j = 0.5*(dm_{j-1} + dm_j)
-    E_kin  = 0.0
-    E_turb = 0.0
-    for j in 2:nz
-        Mj = 0.5 * (dm[j - 1] + dm[j])
-        E_kin += 0.5 * Mj * st.u[j]^2
-        if cfg.convection.enabled
-            E_turb += Mj * st.w[j]^2
-        end
-    end
-    E_kin += 0.25 * dm[1] * st.u[1]^2 + 0.25 * dm[nz] * st.u[nz + 1]^2
-    if cfg.convection.enabled
-        E_turb += 0.5 * dm[1] * st.w[1]^2 + 0.5 * dm[nz] * st.w[nz + 1]^2
-    end
+_total(s) = s.E_int + s.E_kin + s.E_turb + s.E_rad + s.E_grav
 
-    # Exact node-mass gravitational binding energy: -∑_j G m_j M_j / r_j (+ static DM halo potential)
-    E_grav = 0.0
-    if sph && cfg.hydro.gravity != :none
-        for j in 2:nz
-            Mj = 0.5 * (dm[j - 1] + dm[j])
-            st.r[j] > 0.0 && (E_grav -= G_NEWTON * st.m[j] * Mj / st.r[j])
-            ext_halo !== nothing && (E_grav += Mj * halo_potential(ext_halo, st.r[j]))
-        end
-        if st.r[nz + 1] > 0.0
-            E_grav -= G_NEWTON * st.m[nz + 1] * (0.5 * dm[nz]) / st.r[nz + 1]
-        end
-        if ext_halo !== nothing
-            E_grav += (0.5 * dm[1])  * halo_potential(ext_halo, st.r[1]) +
-                      (0.5 * dm[nz]) * halo_potential(ext_halo, st.r[nz + 1])
-        end
-    end
+"""Compute discrete total energy components [erg] (or [erg cm⁻²] in planar geometry)."""
+function energy_snapshot(st::SimState, cfg::TitanConfig;
+                         ext_halo::Union{Nothing,ExternalHalo} = nothing)
+    s = _energy_components(st,cfg,ext_halo)
+    EnergySnapshot(values(s)..., _total(s))
+end
 
-    return EnergySnapshot(E_int, E_kin, E_turb, E_rad, E_grav, E_int + E_kin + E_turb + E_rad + E_grav)
+# Difference the components separately so a large unchanged contribution
+# (e.g. the external halo) need never be added to a small increment.
+function _energy_change(old, new, cfg, ext_halo)
+    a = _energy_components(old,cfg,ext_halo)
+    b = _energy_components(new,cfg,ext_halo)
+    change = sum(map(-,values(b),values(a)))
+    Float64(change), max(abs(Float64(_total(a))),abs(Float64(_total(b))))
 end
 
 struct LedgerReport
@@ -340,13 +348,11 @@ Check total energy conservation over a single step of duration `dt` from `st_old
 """
 function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
                            bc::BoundarySpec, dt::Float64, θ::Float64; h2=nothing)
-    s0 = energy_snapshot(st_old, cfg; ext_halo = bc.ext_halo)
-    s1 = energy_snapshot(st_new, cfg; ext_halo = bc.ext_halo)
-    dE = s1.E_tot - s0.E_tot
+    dE, stored = _energy_change(st_old,st_new,cfg,bc.ext_halo)
     fs = _stage_flux_and_sources(st_old, st_new, cfg, bc, dt, θ)
     flux_work = fs.flux_work + _line_work(st_new,cfg,h2)
     imb = dE + flux_work - fs.src_net
-    scale = max(abs(s0.E_tot), abs(s1.E_tot), abs(flux_work), abs(fs.src_net), 1e-30)
+    scale = max(stored, abs(flux_work), abs(fs.src_net), 1e-30)
     return LedgerReport(dE, flux_work, fs.src_net, imb, abs(imb) / scale)
 end
 
@@ -362,16 +368,14 @@ Notice `(1 + B) γ + c₂ = (1/(2 - γ)) + (1 - γ)/(2 - γ) === 1` identically!
 function check_trbdf2_energy(st_n::SimState, st_g::SimState, st_1::SimState,
                              cfg::TitanConfig, bc::BoundarySpec, dt::Float64; h2=nothing)
     γ,B,c2 = GAMMA,B_BDF,C2
-    s0 = energy_snapshot(st_n, cfg; ext_halo = bc.ext_halo)
-    s1 = energy_snapshot(st_1, cfg; ext_halo = bc.ext_halo)
-    dE = s1.E_tot - s0.E_tot
+    dE, stored = _energy_change(st_n,st_1,cfg,bc.ext_halo)
     fs1 = _stage_flux_and_sources(st_n, st_g, cfg, bc, γ * dt, 0.5)
     fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0; initial=st_n)
     w1  = 1.0 + B
     flux_work = w1 * fs1.flux_work + fs2.flux_work + _line_work(st_1,cfg,h2)
     src_net   = w1 * fs1.src_net   + fs2.src_net
     imb = dE + flux_work - src_net
-    scale = max(abs(s0.E_tot), abs(s1.E_tot), abs(flux_work), abs(src_net), 1e-30)
+    scale = max(stored, abs(flux_work), abs(src_net), 1e-30)
     return LedgerReport(dE, flux_work, src_net, imb, abs(imb) / scale)
 end
 
