@@ -532,7 +532,12 @@ python3 -B test/check_cloud_adiabat.py "$BASE/adiabat.csv" "$TRIAL/adiabat.csv"
 
 ### Coupled test of the first-law correction
 
-Use a fresh TRIAL directory on solver 44aef84 after validating the
+The [restart coverage check](restart/README.md) found a failure on
+44aef84. Test revision 341bbab preserves the solver and adds an
+active convection case. Check the full suite before starting the
+coupled trial.
+
+Use a fresh TRIAL directory on solver 341bbab after validating the
 solver, with the pilot tables, manifest, Julia 1.12.6, existing
 compiled modules, -O2 and one thread including BLAS. Keep the
 original eddy opacity and diffusion settings. The only change in
