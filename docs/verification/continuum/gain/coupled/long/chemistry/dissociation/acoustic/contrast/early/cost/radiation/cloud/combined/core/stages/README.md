@@ -99,6 +99,57 @@ Neither a converged local momentum budget nor a spatial convergence
 order has been demonstrated. The calculation retained its existing
 pressure operator, convergence tolerances and time controller.
 
+## Pressure resolution at the last endpoint
+
+The [pressure audit](pressure.csv) evaluates both sides of the shared
+face at the last BDF2 endpoint of each replay. The saved total pressure
+jump spans only 41–52 Float64 spacings. A single spacing times area
+divided by dual mass gives `quantum`, 1.59e−14 cm/s² in the control
+and 1.84e−14 cm/s² on the finer mesh. `units` counts those spacings.
+`nearest_excess` gives the mismatch if the jump could move to the
+nearest multiple that balances the other terms at fixed mass and area.
+This arithmetic bound does not imply a reachable hydrodynamic state.
+
+Each row below gives accelerations in units of 10⁻¹⁴ cm/s².
+`excess` is the signed endpoint discrepancy, before time averaging.
+`sum_shift` is the change from adding the gas and turbulent components
+and differencing in higher precision. `eos_shift` includes recomputing
+the species densities, gas equation of state and turbulent pressure.
+Both shifts are relative to the original force. Only the second is
+added to the original excess to give `ref_excess`.
+
+| Grid | Intervals | Excess | Sum shift | EOS shift | Revised excess |
+|---|---:|---:|---:|---:|---:|
+| Control | 1 | 1.735 | −0.799 | +0.278 | 2.013 |
+| Control | 2 | 3.442 | +0.153 | +2.176 | 5.619 |
+| Control | 4 | 5.604 | −0.865 | −3.438 | 2.166 |
+| Refined | 1 | 5.464 | −0.272 | −1.546 | 3.919 |
+| Refined | 2 | 3.058 | −0.013 | +0.409 | 3.467 |
+| Refined | 4 | 0.719 | +0.422 | +6.683 | 7.401 |
+
+The four input pressure components have units of dyn/cm². The
+independent checker forms exact rational sums and differences of their
+binary values. For the two original endpoints it also reproduces the
+archived Float64 calculation with separate gas and turbulent differences.
+That calculation still rounds each difference.
+
+The last four columns of the CSV change one density or temperature
+at a time to the next larger Float64 value in the inner (left) or
+outer (right) shell. They report the change in the higher precision
+pressure force with the original geometry and mass. Magnitudes range
+from 1.12 to 2.51 in the same units. In the last refined case each
+one exceeds the original mismatch. Even an exact final subtraction
+would leave sensitivity to how the thermodynamic state is represented.
+
+The Float64 reconstruction must reproduce both gas pressures and
+the archived acceleration exactly. Repeating with 128 and 256 bits
+must give identical reported Float64 results. The model atom workspace
+requires machine precision. The individual H, He I and He II excitation
+and pressure terms remain fixed at their machine values, as do the
+input constants. These tests measure conditional sensitivity at a
+fixed endpoint. They provide no independent high precision atomic
+solution or bound on the integrated error. No checkpoint was altered.
+
 ## Reproduction
 
 Use Julia 1.12.6 with one Julia and one BLAS thread and the archived
@@ -146,3 +197,17 @@ produce a different byte stream for identical fields. Compare
 the regenerated `resolution.csv`, `momentum.csv`, `balance.csv` and
 `intervals.csv` with the archived tables. Use the checker revision
 in this directory's commit for the absolute residual column.
+
+Use the original six HDF5 files under OUT and this directory as HERE
+to reproduce the pressure audit. The script checks both manifests
+before accepting the corresponding files. For newly generated HDF5
+files, first compare the replay tables as above. In a separate copy
+of HERE record the new byte digests with `shasum -a 256 bins-*.h5`
+from each replay directory in its corresponding `files.sha256`.
+
+```sh
+julia --compiled-modules=existing -O0 -t1 --startup-file=no --project="$SOLVER" \
+  scripts/pressure_precision.jl "$OUT" "$HERE" "$OUT/pressure.csv"
+cmp "$HERE/pressure.csv" "$OUT/pressure.csv"
+python3 -B test/check_pressure_precision.py "$HERE"
+```
