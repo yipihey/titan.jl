@@ -82,12 +82,12 @@ then differ by just 0.61%. Other differences remain large.
 | Net convective heating (erg/s) | 4.8031e14 | 5.4591e14 |
 | [Gravity at the face](pair242/forces.csv) (cm/s²) | −6.3420e−13 | −6.6666e−13 |
 | Pressure acceleration (cm/s²) | +7.0032e−13 | +9.5862e−13 |
-| Net acceleration (cm/s²) | −3.2970e−14 | +1.9753e−13 |
+| Net momentum rate / dual mass (cm/s²) | −3.2970e−14 | +1.9753e−13 |
 
-Positive acceleration points outward. The net includes viscosity,
-advection and radiation. The pressure term changes enough to reverse
-the sign of the net acceleration, even though the radial velocity is
-inward on both grids. At this instant the convective heating exceeds
+Positive values point outward. The net includes viscosity, momentum
+transport and radiation. The momentum rate has opposite signs on the
+two meshes. The radial velocity is inward on both. At this instant
+the convective heating exceeds
 the line loss by 1.16% and 0.88% respectively. Those two terms alone
 do not determine the thermal evolution.
 
@@ -95,9 +95,50 @@ The [exterior density](outer242.csv) differs by up to 4.15% using
 the control as denominator. The final accepted durations were 1.586e10
 and 9.233e8 s. The two adaptive histories confound time and space
 errors. A time refinement on each mesh is needed before attributing
-the force reversal to mesh spacing. No protostar is identified.
+the difference in momentum rates to mesh spacing. No protostar is identified.
 The public Explorer returned all 243 profiles through this step,
 matching 12,414,384 bytes of local radial data.
+
+## Mass transport changes the interpretation
+
+The velocity derivative at the shared radius points outward on both
+meshes at the saved endpoint. Define M as half the sum of the two
+adjacent shell masses. At fixed radius the product rule gives
+
+    ∂u/∂t = ∂(Mu)/∂t / M − (u/M) ∂M/∂t.
+
+The first term is the Explorer field `mom_net`. The second uses both
+continuity rows, checked against the corresponding mass fluxes.
+Gas flows inward and M increases on both meshes. The mass correction
+therefore points outward. In the control it exceeds the first term
+in magnitude. The fixed-radius derivative also differs from the
+acceleration following a moving gas element.
+
+| At step 242 | [Control](velocity-base.csv) | [Four cells](velocity-fine.csv) |
+|---|---:|---:|
+| Dual mass M (g) | 4.661e13 | 4.024e13 |
+| ∂M/∂t (g/s) | +419.4 | +382.5 |
+| −(u/M) ∂M/∂t (cm/s²) | +4.728e−14 | +5.250e−14 |
+| Instantaneous ∂u/∂t (cm/s²) | +1.431e−14 | +2.500e−13 |
+| With separate pressure differences (cm/s²) | +6.323e−15 | +2.473e−13 |
+| Mean Δu/Δt over the accepted step (cm/s²) | −2.691e−14 | −6.257e−14 |
+
+Use the last two velocities in each file and the corresponding accepted
+duration for the final row. These intervals end at the same time but
+start at different times. An instantaneous endpoint derivative cannot
+explain the finite change by itself. The separate pressure calculation
+subtracts adjacent gas pressures and adjacent turbulent pressures before
+adding the differences. It leaves each pressure component unchanged.
+It tests the final additions only and leaves the simulated state intact.
+
+Through step 242, a single pressure spacing equalled or exceeded the
+drop needed to oppose gravity at 173 [control](base.csv) and 178
+[refined](fine.csv) endpoints. The last such steps were 195 and 197.
+There were 43 and 39 exact zero differences. At step 242 the measured
+drops span 44 and 52 spacings. One spacing then corresponds to 2.51%
+and 2.77% of gravity respectively. Earlier errors in the pressure
+components and the accumulated trajectories remain unbounded by this
+last-operation test.
 
 ## Reproduction
 
@@ -149,10 +190,30 @@ and Mach numbers before exporting the full precision pressures.
 julia --compiled-modules=existing -O0 -t1 --startup-file=no --project="$SOLVER" -e '
 include("scripts/cloud_energy.jl")
 for (root,out,shells) in ((ARGS[1],ARGS[2],2),(ARGS[3],ARGS[4],5))
-    energy_history(root,out,1,20,shells)
+    energy_history(root,out,1,242,shells)
 end' "$BASE" "$OUT/base" "$FINE" "$OUT/fine"
 python3 -B scripts/pressure_spacing.py "$BASE" "$OUT/base/energy.csv" 1 > "$OUT/base.csv"
 python3 -B scripts/pressure_spacing.py "$FINE" "$OUT/fine/energy.csv" 4 > "$OUT/fine.csv"
 cmp "$HERE/base.csv" "$OUT/base.csv"
 cmp "$HERE/fine.csv" "$OUT/fine.csv"
+```
+
+For the instantaneous velocity budgets, check each checkpoint against
+its archived digest before evaluating the residual. Compare the three
+replayed momentum fields with the stored Float32 fields at every step.
+
+```sh
+julia --compiled-modules=existing -O0 -t1 --startup-file=no --project="$SOLVER" -e '
+include("scripts/cloud_velocity.jl")
+for (run,manifest,out,face) in ((ARGS[1],ARGS[2],ARGS[3],1),(ARGS[4],ARGS[5],ARGS[6],4))
+    velocity_history(run,manifest,out,220:242,face)
+end' "$BASE" "$HERE/../history/prefix.sha256" "$OUT/speed-base" \
+     "$FINE" "$HERE/history/prefix.sha256" "$OUT/speed-fine"
+for side in base fine
+do
+  run="$BASE"
+  if [ "$side" = fine ]; then run="$FINE"; fi
+  cmp "$HERE/velocity-$side.csv" "$OUT/speed-$side/velocity.csv"
+  python3 -B test/check_cloud_momentum.py --velocity "$run" "$OUT/speed-$side/velocity.csv"
+done
 ```

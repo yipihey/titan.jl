@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_cloud_momentum import B, balance
+from check_cloud_momentum import B, balance, interval_balance
 
 
 class MomentumBudget(unittest.TestCase):
@@ -34,6 +34,20 @@ class MomentumBudget(unittest.TestCase):
         self.assertGreater(result["momentum_mean"], 0.)
         self.assertAlmostEqual(result["residual_mean"], -3.5*(1-1/math.sqrt(2)))
         self.assertAlmostEqual(result["accounting_error"], 0.)
+
+    def test_interval_uses_final_mass(self):
+        # Momentum goes 2 -> 6 -> 3 as mass changes 1 -> 3 -> 2.
+        def substep(dt,m0,u0,m1,u1,force,error):
+            return dict(dt_used=dt,old_g=m0,old_u=u0,new_g=m1,new_u=u1,
+                        force_mean=force,pressure=force,residual_mean=error,
+                        gravity=0.,radiation=0.,viscosity=0.,advection=0.)
+        result = interval_balance([substep(2.,1.,2.,3.,2.,1.,1/3),
+                                   substep(1.,3.,2.,2.,1.5,-1.5,0.)])
+        self.assertAlmostEqual(result["momentum_mean"],1/6)
+        self.assertAlmostEqual(result["residual_mean"],1/3)
+        self.assertAlmostEqual(result["mass_term"],-1/3)
+        self.assertAlmostEqual(result["du_dt"],-1/6)
+        self.assertAlmostEqual(result["accounting_error"],0.)
 
     def test_wrong_force_or_history(self):
         for key, value in (("old_u", 2.), ("pressure", 3.), ("viscosity", math.nan)):
