@@ -713,6 +713,12 @@ function build_he1(; nmax::Int = 40, stem::String = joinpath(_CHIANTI_DIR, "he_1
         νt = levels[t].χ / H_PLANCK
         if t == 1
             push!(σ, sigma_he1_bf)
+        elseif t > nC
+            # These aggregate shells use the same hydrogenic core,
+            # binding energy and shell degeneracy as the Rydberg tail.
+            # Keep the Seaton factor when moving a shell across nmax.
+            n = Float64(nT[t])
+            push!(σ, ν -> ν < νt ? 0.0 : KRAMERS_C / (n^5 * ν^3) * _gaunt_bf_seaton(n, 1, ν))
         else
             ns = sqrt(RY_ERG / levels[t].χ)
             push!(σ, ν -> ν < νt ? 0.0 : 7.906e-18 * ns * (νt / ν)^3)

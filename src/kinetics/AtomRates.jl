@@ -313,6 +313,12 @@ function _eval_ttab_pan_tail!(blk::_TBlock{V}, tab::_TRateTable, cr::CRAtom, T1:
     end
 
     if !isempty(cr.rec_tail)
+        # Shift both inverse moments by exp(-χref/kT), where χref
+        # is the largest tail binding. The remaining top-level factor
+        # is exp(-(χtop-χref)/kT). Neither exponential grows in a
+        # cold gas, even for groups lying above a Rydberg threshold.
+        χref = first(cr.rec_tail).χ
+        e_ref = ng > 0 ? _exp_neg_safe(χref * inv_kT1) : zero(V)
         fill!(blk.tv, false)
         @inbounds for m in 1:tab.n_tl_act
             ti   = tab.tl_ti[m]
@@ -333,14 +339,14 @@ function _eval_ttab_pan_tail!(blk::_TBlock{V}, tab::_TRateTable, cr::CRAtom, T1:
                 TE_st  = _eval_qh_row(knots, idx, rt + 4, h00, h10, h20, h01, h11, h21)
                 e_lo   = E_a == E_lo ? one(V) : _exp_neg_safe((E_a - E_lo) * inv_kT1)
                 E_min  = tab.tl_E_min[m]
-                e_min  = E_min == 0.0 ? one(V) : exp(E_min * inv_kT1)
+                e_min  = E_min == 0.0 ? e_ref : _exp_neg_safe((χref - E_min) * inv_kT1)
                 e_both = e_lo * e_χ
                 acc_st = e_both * T_st
                 ece_st = e_both * TE_st
                 blk.tl[b + 2] = acc_st
-                blk.tl[b + 3] = e_min * T_sp + acc_st
+                blk.tl[b + 3] = e_min * T_sp + e_ref * acc_st
                 blk.tl[b + 5] = ece_st
-                blk.tl[b + 6] = e_min * TE_sp + ece_st
+                blk.tl[b + 6] = e_min * TE_sp + e_ref * ece_st
             else
                 blk.tl[b + 2] = zV; blk.tl[b + 3] = zV
                 blk.tl[b + 5] = zV; blk.tl[b + 6] = zV
@@ -529,6 +535,7 @@ function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V
     if !isempty(cr.rec_tail)
         edges_t = cr.tail_edges_erg
         ngt = length(edges_t) + 1
+        χref = first(cr.rec_tail).χ
         fill!(blk.tv, false)
         @inbounds for (ish, sh) in enumerate(cr.rec_tail)
             beta1 = sh.χ * inv_kT1
@@ -541,13 +548,17 @@ function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V
                 # spontaneous recombination ~ exp(-β w) is negligible beyond here (photoionization is not)
                 ng == 0 && pval(beta1 * w_lo) > 700.0 && break
                 ξ_b = isfinite(E_hi) ? (E_hi / sh.χ - 1.0 - w_lo) / ((E_hi / sh.χ - 1.0 - w_lo) + sc1) : one(T1)
-                eE = E_lo * inv_kT1
+                # Factor out the same binding as the interpolated
+                # path. Evaluate differences before division by kT.
+                photo_edge = (χref - min(E_lo, sh.χ)) * inv_kT1
+                stim_edge = (sh.χ - min(E_lo, sh.χ)) * inv_kT1
                 acc_sp1 = zero(T1); acc_st1 = zero(T1); acc_ph1 = zero(T1)
                 ece_sp1 = zero(T1); ece_st1 = zero(T1); ece_ph1 = zero(T1)
                 for q in 1:8
                     xi = ξ_b * _GL8_X[q]; wi = ξ_b * _GL8_W[q]
                     om = 1.0 - xi
-                    w1 = w_lo + sc1 * (xi / om)
+                    dw = sc1 * (xi / om)
+                    w1 = w_lo + dw
                     arg1 = beta1 * w1
                     opw1 = one(T1) + w1
                     gbf  = _gaunt_bf_seaton(sh.n_eff, sh.Z_eff, sh.ν_th * opw1)
@@ -560,8 +571,8 @@ function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V
                     if ng > 0
                         u1 = beta1 * opw1
                         inv_om_u = one(T1) / (pval(u1) > 35.0 ? one(T1) : -expm1(-u1))
-                        t_st1 = t_sp1 * _exp_neg_safe(u1 - eE) * inv_om_u
-                        t_ph1 = t_core * _exp_neg_safe(arg1 - eE) * inv_om_u
+                        t_st1 = t_sp1 * _exp_neg_safe(stim_edge + beta1 * dw) * inv_om_u
+                        t_ph1 = t_core * _exp_neg_safe(photo_edge + beta1 * dw) * inv_om_u
                         acc_st1 += t_st1
                         ece_st1 += t_st1 * hν1
                         acc_ph1 += t_ph1
@@ -706,7 +717,7 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
             wi = cr.g[idx] * inv_gtop
             P[N + 1, idx] += nes_S * wi * (α_tail_sp + α_st_rg)
             if ng > 0
-                ex_top  = _embed_v(S, _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts1)))
+                ex_top  = _embed_v(S, _tail_inverse_factor(cr, idx, Ts1))
                 fac_inv = inv_gtop * ex_top
                 P[idx, N + 1] += fac_inv * α_rel_rg
             end
@@ -714,6 +725,9 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
     end
     return (Γ_1, zero(S), σ_0)
 end
+
+@inline _tail_inverse_factor(cr, idx, T) =
+    _exp_neg_safe((cr.χ[idx] - first(cr.rec_tail).χ) / (K_BOLTZ * T))
 
 function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
                         r_sc_g::AbstractVector, need_opac::Bool = true) where {S,T1T}
@@ -886,7 +900,7 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             wi = cr.g[idx] * inv_gtop
             P[N + 1, idx] += nes * wi * (α_tail_sp + α_st_rg)
             if ng > 0
-                ex_top = _exp_neg_safe(cr.χ[idx] / (K_BOLTZ * Ts))
+                ex_top = _tail_inverse_factor(cr, idx, Ts)
                 fac_inv = inv_gtop * ex_top
                 P[idx, N + 1] += fac_inv * α_rel_rg
                 if need_opac

@@ -425,8 +425,9 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         end
     end
 
-    # 7. Recombination cascade feed above nmax (10 log-spaced composite bins covering n = nmax+1 .. 500;
-    #    within 0.3% of exact 484-shell sum / <0.02% of total α_A and 4.6x faster per zone!)
+    # 7. Recombination cascade feed above nmax (10 log-spaced composite
+    # bins covering n = nmax+1 .. 500). Accuracy depends on the
+    # threshold, temperature and incident spectrum. See cloud_rydberg.py.
     rec_tail = CRTailShell[]
     Z_eff = atom.Z == 2 ? 2 : 1
     g_mult = atom.Z == 0 ? 4.0 : 2.0 # He I singlet (1) + triplet (3) = 4 n²; H I & He II = 2 n²

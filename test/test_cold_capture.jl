@@ -37,4 +37,63 @@ include(joinpath(@__DIR__,"..","scripts","atomic_panels.jl"))
         end
     end
 end
+
+# The first Rydberg bin and second photon group put the old inverse
+# factor exp(χ_n/kT) outside Float64 at low T. Use the same photon
+# nodes in BigFloat with the two original exponentials kept separate.
+const MA = Titan.ModelAtom
+function inverse_reference(cr,T,moment)
+    sh = first(cr.rec_tail)
+    χ = BigFloat(sh.χ)
+    kT = BigFloat(T)*K_BOLTZ
+    lo,hi = BigFloat.(cr.tail_edges_erg[1:2])
+    @assert χ < lo
+    wlo = lo/χ-1
+    scale = kT/(kT+χ)
+    xmax = (hi-lo)/(hi-lo+χ*scale)
+    integral = sum(eachindex(MA._GL8_X)) do i
+        x = xmax*MA._GL8_X[i]
+        w = wlo+scale*x/(1-x)
+        E = χ*(1+w)
+        jac = scale/((1-x)^2*(1+w))
+        gf = MA._gaunt_bf_seaton(sh.n_eff,sh.Z_eff,E/H_PLANCK)
+        occupation = exp((lo-χ*w)/kT)/(-expm1(-E/kT))
+        MA._GL8_W[i]*xmax*gf*jac*occupation*E^moment
+    end
+    integral*exp(-cr.χ[first(cr.top_indices)]/kT)
+end
+
+function inverse_moment(cr,T,moment)
+    ws = MA._atom_ws(typeof(T),cr.N,cr.ng)
+    block = MA._t_block(ws,cr,T)
+    # Six entries per shell and group. Inverse number and energy
+    # moments are entries 3 and 6, respectively.
+    block.tl[6+3*(moment+1)]*MA._tail_inverse_factor(cr,first(cr.top_indices),T)
+end
+
+@testset "Cold Rydberg inverse and He shell consistency" begin
+    edges = collect(DEFAULT_MG6_EDGES_EV)
+    dark = zeros(6)
+    for nmax in (5,6,8)
+        he = MA.build_cr_atom(MA.build_he1(;nmax),6,edges)
+        result = solve_atom_qss(he,3.,1.e-8,0.,1.,dark,dark,ones(6))
+        @test isfinite(result.α_tot) && result.α_tot>0
+        @test all(isfinite,result.n_lev)
+    end
+    # At T=2 K the first He II tail binding exceeds 709 kT,
+    # while the difference from the top binding is representable.
+    _,he1,he2 = get_cr_atoms(6,edges)
+    @test first(he2.rec_tail).χ/(K_BOLTZ*2)>log(floatmax(Float64))
+    for cr in (he1,he2), T in (2.,3.,29.999,30.,30.001,100.,1.e4), m in 0:1
+        value = inverse_reference(cr,T,m)
+        @test isfinite(value) && value>0
+        @test isapprox(inverse_moment(cr,T,m),value;rtol=1.e-8)
+        # Dimensionless log derivative by a centred difference with
+        # a small fractional step in extended precision.
+        h = big"1e-10"
+        target = (inverse_reference(cr,T*(1+h),m)-inverse_reference(cr,T*(1-h),m))/(2h*value)
+        slope = T*ForwardDiff.derivative(t->inverse_moment(cr,t,m),T)/value
+        @test isapprox(slope,target;atol=1.e-6,rtol=1.e-6)
+    end
+end
 end

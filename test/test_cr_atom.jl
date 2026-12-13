@@ -102,8 +102,9 @@ end
             # With n = 17..500 cascade tail included, H I and He II match VF96 tightly across 10²–10⁶ K!
             tol_H   = (T == 1e2 || T == 1e6) ? 0.06 : 0.03
             tol_He2 = (T == 1e2 || T == 1e6) ? 0.12 : 0.05
-            # He I: VF96 is radiative-only. T <= 3e4 K (no dielectronic recombination yet): 1.5x the measured
-            # deviation (2.2, 2.9, 1.7, 5.9 % at 1e2, 1e3, 1e4, 3e4 K); above 3e4 K the comparison stays loose.
+            # He I: keep the original regression limits across the
+            # quadrature change. VF96 fit a has 2.5% RMS error and
+            # contains radiative recombination only.
             tol_He1 = T <= 1e2 ? 0.035 : T <= 1e3 ? 0.045 : T <= 1e4 ? 0.027 : T <= 3e4 ? 0.09 :
                       T >= 1e6 ? 0.35 : 0.15
             @test isapprox(sH_A.α_tot,   _vf96_H_A(T);   rtol = tol_H)

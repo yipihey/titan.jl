@@ -48,15 +48,54 @@ thread, O2, seven batches of 2000 nearby temperatures after warmup).
 
 | T (K) | [Old](titan-cloud-integration.log) | [New](titan-cold-atom.log) |
 |---:|---:|---:|
-| 3 | 22.12 | 34.13 |
-| 54.5 | 12.40 | 12.83 |
-| 200 | 12.97 | 13.75 |
-| 10000 | 14.39 | 15.18 |
+| 3 | 22.12 | 34.54 |
+| 54.5 | 12.40 | 13.35 |
+| 200 | 12.97 | 13.09 |
+| 10000 | 14.39 | 15.07 |
 
 The H atom grew from 14,471,075 to 14,919,875 bytes. Allocations
 remained 864 bytes per call. Below 30 K the solver evaluates the
 panels directly. The table size above 30 K is unchanged. These are
 local timings under concurrent load, with no full-run speed estimate.
+
+## What the helium regression exposed
+
+The first integration change on its own failed the existing 100 K
+neutral helium test. The excess over the He I a fit was 3.805%.
+Reducing electron density from 100 to 10⁻⁸ cm⁻³ changed this by
+less than 3e−9 percentage points. The more accurate integration
+exposed a discrepancy previously hidden by underintegration.
+
+Above the last resolved fine-structure terms (n = 5), Titan treats
+He I as a hydrogenic series with unit core charge. Explicit shells
+6–8 used a pure inverse-cube frequency dependence. The grouped tail
+starting at 9 included Titan's Seaton Gaunt factor. We now apply
+the same Kramers cross section with that factor throughout the
+hydrogenic extension. The CHIANTI terms retain their original data
+and approximations. No test tolerance changed.
+
+The [shell sweep](helium.csv) varies the last explicit n from 5 to
+40. At 100 K in the dilute limit the spread (max/min − 1) falls
+from 0.779% to 0.455%. The runtime atom now differs from the fit by
++3.249%. At 10⁶ K the spread instead rises from 0.099% to 0.242%.
+This change enforces consistency across the shell boundary. It
+does not establish accuracy at all temperatures. The [authors'
+description](https://www.pa.uky.edu/~verner/dima/rec/table.txt)
+specifies 2.5% RMS for He I a over 3 K < T < 10⁶ K. Treat the
+endpoints as diagnostics. The reference is radiative only.
+
+The sweep also exposed nonfinite rates at 3 K for the n = 5 and 6
+truncations. The old inverse term formed exp[(E_lo − hν + χₙ)/kT]
+before applying exp(−χ_top/kT). The first can overflow even when
+the physical product is tiny. Subtract the largest tail binding
+χ_ref from the first exponent's energy and add it to the second.
+Since hν ≥ E_lo and χₙ ≤ χ_ref ≤ χ_top these exponentials are now
+bounded by one. The direct and interpolated paths use this same
+factorization for both number and energy. The tests compare values
+and temperature derivatives with the original product evaluated at
+extended precision for He I and He II. All 252 shell sweep results
+are finite. The largest fractional change in the three H spectral
+tables from this rearrangement is below 2e−15.
 
 ## The unresolved infrared spectrum
 
@@ -143,6 +182,7 @@ for z in 1 83; do
   runjl -O2 --project=. scripts/cloud_atomic_bands.jl "$out/fit$z.csv" "$z" "$@" > "$out/bands$z.csv"
 done
 runjl -O0 --project=. scripts/atomic_panels.jl > "$out/panels.csv"
+runjl -O0 --project=. scripts/helium_shells.jl > "$out/helium.csv"
 runjl -O2 --project="$OLD" scripts/atomic_cost.jl > "$out/titan-cloud-integration.csv" 2> "$out/titan-cloud-integration.log"
 runjl -O2 --project=. scripts/atomic_cost.jl > "$out/titan-cold-atom.csv" 2> "$out/titan-cold-atom.log"
 runjl -O2 --project=. test/test_cold_capture.jl
