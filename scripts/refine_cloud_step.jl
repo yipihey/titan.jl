@@ -1,7 +1,8 @@
 # Julia project must point to the solver that made the managed run.
 # Run a single coupled step from disk, then subdivide its physical interval.
 # --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
-# points. These are evaluations of accepted states outside the timed solve.
+# points and, for dynamic runs, first-face momentum. The diagnostic calls
+# are outside the timed solve.
 include("experiment.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
@@ -13,8 +14,8 @@ using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 using Printf: @sprintf
 
-# The convection and chemical blocks use the stage gas and radiation
-# state. Neither needs the line source in the energy row. Reuse the
+# The heat flux, tracer and momentum blocks use the stage gas and radiation
+# state. None needs the line source in the energy row. Reuse the
 # solver's pre-transfer diagnostic pass without refreshing the line cache.
 function convection_stage(st,old,cfg,bc,L,dt,θ)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
@@ -37,7 +38,19 @@ function convection_stage(st,old,cfg,bc,L,dt,θ)
     mix = ws.C_mix[j]*(x[j]-x[j-1])
     chem = ws.dmθ[1]*sink[:dxH2_dt][1]
     all(isfinite,(face_x,mass_in,mix,chem)) || error("Nonfinite central H₂ budget")
-    (;sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
+    # At a stage the stored net includes the negative time derivative.
+    # Keep it separate from the instantaneous sum of the accelerations.
+    momentum = if !cfg.hydro.hydrostatic
+        a = sink[:momentum]
+        dual(dm) = (dm[1]+dm[2])/2
+        row = (;old_g=dual(old.dm),old_u=old.u[j],new_g=dual(ws.dmn),new_u=st.u[j],
+               eval_g=dual(ws.dmθ),gravity=a.gravity[1],pressure=a.pressure[1],
+               radiation=a.radiation[1],viscosity=a.viscosity[1],advection=a.advection[1],
+               excess_accel=a.net[1])
+        all(isfinite,values(row)) || error("Nonfinite first-face momentum")
+        row
+    end
+    (;momentum,sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
       mass_in,face_x,mix,chem,mass=ws.dmn[1])
 end
 
@@ -50,7 +63,7 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
     # BDF2 extrapolates the first stage increment by (1+B_BDF).
     heat = dt*(GAMMA*(1+B_BDF)*tr.heating + C2*endpt.heating)
     isfinite(heat) || error("Nonfinite convective heat")
-    (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
+    transport = (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
       end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
       end_power=endpt.heating,convective_heat_erg=heat,
       initial_g=old_n.dm[1],final_g=endpt.mass,
@@ -59,6 +72,7 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
       initial_rho=before.rho[1],stage_rho=stage.rho[1],final_rho=after.rho[1],
       tr_in_g_s=tr.mass_in,tr_face_x=tr.face_x,tr_mix_g_s=tr.mix,tr_chem_g_s=tr.chem,
       end_in_g_s=endpt.mass_in,end_face_x=endpt.face_x,end_mix_g_s=endpt.mix,end_chem_g_s=endpt.chem)
+    (;transport,tr=tr.momentum,endpt=endpt.momentum)
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false)
@@ -106,8 +120,13 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
                 if convection
                     budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used)
-                    Experiment.append_row(joinpath(out,"convection.csv"),
-                        (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used,budget...))
+                    interval = (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used)
+                    Experiment.append_row(joinpath(out,"convection.csv"),(;interval...,budget.transport...))
+                    if budget.tr !== nothing
+                        for (point,terms) in ((:midpoint,budget.tr),(:endpoint,budget.endpt))
+                            Experiment.append_row(joinpath(out,"momentum.csv"),(;interval...,point,terms...))
+                        end
+                    end
                 end
                 escape += res.h2.escaped_erg
                 imbalance += ledger.imbalance

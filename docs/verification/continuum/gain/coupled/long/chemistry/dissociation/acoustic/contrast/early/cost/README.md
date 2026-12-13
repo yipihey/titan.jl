@@ -66,7 +66,7 @@ The last column divides the change of dual mass times velocity by
 the timestep and final dual mass. At 281 and 282 even the sign
 differs from the instantaneous net force per gram. An endpoint
 cannot establish closure of an implicit two-stage momentum update.
-This feature requires stage measurements before interpreting it
+This feature requires [stage measurements](momentum.md) before interpreting it
 as a force imbalance.
 
 ## Reproduce
