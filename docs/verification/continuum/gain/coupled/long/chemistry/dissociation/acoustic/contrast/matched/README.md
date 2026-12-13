@@ -186,3 +186,40 @@ julia --project="$SOLVER" --startup-file=no scripts/compare_clouds.jl \
 Compare both central and peak-density conditions, force moments, H₂
 luminosity by shell and integrated line energy. A run that fails to
 reach the target supplies no equal-time error estimate.
+
+### First separation under time refinement
+
+The [tighter trial](tighter30/solver.csv) starts from the same cloud
+using solver 601792e. Only solver.dterr_rtol changes from 0.005 to
+0.0025. All 30 state groups from step 0 through 29 match. Up to
+511332157954.35754 s, all 1,488,000 bytes of published profiles,
+diagnostic rows, conservation entries and H₂ stage entries agree.
+The force and H₂ shell comparisons at 29 have identical paired values.
+
+The normalized controller value at 29 doubles from 0.11368339 to
+0.22736678. The next accepted duration changes from 2.30101271e11 s
+to 1.78967655e11 s. Matching profiles before this separation verify
+the common starting trajectory. They cannot measure convergence
+afterward. Comparing the two step-30 states would mix different times.
+
+```sh
+set -e
+python3 -B scripts/cloud_prefix.py "$TIGHT" 30 "$HERE/tighter30"
+cmp "$TRIAL/Manifest.toml" "$TIGHT/Manifest.toml"
+cmp "$TRIAL/boundary.toml" "$TIGHT/boundary.toml"
+for k in {0..29}
+do
+  ck=$(printf 'ck/ck_%09d.h5' "$k")
+  h5diff -q "$TRIAL/$ck" "$TIGHT/$ck" /state
+done
+cmp <(head -c 1488000 "$TRIAL/export/frames.f32") <(head -c 1488000 "$TIGHT/export/frames.f32")
+for record in "diagnostics 31" "conservation 30" "h2_stages 59"
+do
+  read -r name count <<< "$record"
+  cmp <(head -n "$count" "$TRIAL/$name.csv") <(head -n "$count" "$TIGHT/$name.csv")
+done
+python3 -B scripts/compare_cloud_states.py --refine-time \
+  "$TRIAL/ck/ck_000000029.h5" "$TIGHT/ck/ck_000000029.h5"
+python3 -B scripts/compare_cloud_forces.py "$TRIAL" 29 "$TIGHT" 29
+python3 -B scripts/compare_line_profiles.py "$TRIAL" 29 "$TIGHT" 29
+```
