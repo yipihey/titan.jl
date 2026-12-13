@@ -14,6 +14,18 @@ from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_wide_cloud_stage_totals_and_clock(self):
+        base = Path(__file__).resolve().parents[1]/"docs/verification/z19-wide/first"
+        totals = list(budgets([base]))
+        self.assertEqual(len(totals),23)
+        core = list(records(base/"core.csv"))
+        self.assertEqual(len(core),24)
+        self.assertEqual(float(core[0]["core_du_erg"]),0.)
+        for saved,row,shell in zip(records(base/"lines.csv"),totals,core[1:],strict=True):
+            self.assertEqual({k:str(v) for k,v in row.items()},saved)
+            for key in ("step","time_s","time_lo_s"):
+                self.assertEqual(saved[key],shell[key])
+
     def test_refinement_covers_exact_archived_interval(self):
         root = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular/continued"
         solver = {int(r["step"]):r for r in records(root/"solver.csv")}

@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
 from cloud_prefix import continuation_step, file_digest
-from red_reversal import common_clocks, timeline, wave, M_SUN, inner_three
+from red_reversal import blue_motion, common_clocks, timeline, wave, M_SUN, inner_three
 from cloud_heat import L_SUN
 from red_stress import gradient
 from red_wave_speed import crest, speeds
@@ -157,6 +157,26 @@ class RedInitial(unittest.TestCase):
         self.assertGreater(outer["total"],inner["total"])
         self.assertEqual(max(r["outward_faces"] for r in hist[56:]),0.)
         self.assertEqual(max(r["peak_positive_fraction"] for r in hist),hist[0]["peak_positive_fraction"])
+
+    def test_initial_outflow_is_not_a_velocity_change(self):
+        initial = dict(r=[0.,1.,2.,3.],u=[0.,10.,20.,-5.])
+        snap = SimpleNamespace(initial=initial,mass=[4.,8.,16.],
+            state=dict(**initial,T=[2.]*3,x_chem_2=[0.01]*3),
+            frame=dict(mom_gravity=[-4.,-4.],mom_pressure=[3.,3.],mom_net=[-1.,-1.],
+                       mom_radiation=[0.,0.],mom_viscosity=[0.,0.],mom_advection=[0.,0.]))
+        start = blue_motion(snap,2)
+        self.assertEqual(start["core_du_erg"],0.)
+        self.assertIsNone(start["peak_change_face"])
+        snap.state["u"] = [0.,11.,18.,500.]
+        row = blue_motion(snap,2)
+        self.assertEqual((row["peak_change_face"],row["peak_du_cm_s"]),(2,-2.))
+        self.assertEqual(row["core_du_erg"],11.)
+        self.assertEqual(row["core_pressure_over_gravity"],.75)
+        self.assertEqual(row["core_net_over_gravity"],-.25)
+        self.assertEqual(row["core_abs_net_over_gravity"],.25)
+        snap.state["u"][0] = 1.
+        with self.assertRaisesRegex(ValueError,"origin"):
+            blue_motion(snap,2)
 
     def test_plateau_wave(self):
         # The first two shells have the same sign but very different mass.
