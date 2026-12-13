@@ -6,10 +6,27 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lw_budget import band, contribution
-from cloud_chemistry import CHANNELS, M_H, forward, integrated, measure, rate
+from cloud_chemistry import CHANNELS, M_H, binding, forward, integrated, measure, rate
 
 
 class CloudChemistryTest(unittest.TestCase):
+    def test_neutral_binding(self):
+        d = 4.478007 * 1.602176634e-12
+        rows = [dict(step=1,time_s=2,rho=2,neutral=n,net=100) for n in (2,-1,4)]
+        radii = [0,1,2,3]
+        a = binding(rows,radii,[d,d,d])
+        self.assertEqual(a["centre_binding_erg_g_s"],d)
+        self.assertEqual(a["centre_ratio"],2)
+        self.assertAlmostEqual(a["ratio"],(2-7+4*19)/27)
+        self.assertEqual(a["inner_shells"],1)
+        self.assertEqual(a["inner_radius_cm"],1)
+        b = binding(rows,radii,[-d,0,0])
+        self.assertIsNone(b["centre_ratio"])
+        self.assertIsNone(b["ratio"])
+        self.assertEqual(b["inner_shells"],0)
+        for losses in ([d], [d,d,math.nan]):
+            self.assertRaises(ValueError,binding,rows,radii,losses)
+
     def test_band(self):
         group, coeff = band([0.7551,11.2,13.58993546844375,24.5873888,54.417765])
         self.assertEqual(group,3)

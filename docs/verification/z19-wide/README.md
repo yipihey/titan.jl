@@ -468,6 +468,12 @@ largest single positive cooling share is 10.32%.
 See the [step profiles](three-body/profile/README.md) for the cost
 of retrying the earlier step 103.
 
+At [step 135](three-body/release/README.md), 7.17% of central
+hydrogen nuclei are molecular. The ground-state binding power of
+net neutral three-body formation reaches 77.3% of central H₂
+line losses and 13.5% of losses integrated over the cloud. This
+is an energy scale already included in the equation of state.
+
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through this step.
 

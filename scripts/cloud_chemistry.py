@@ -5,6 +5,8 @@ Requires h5dump. The selected shell is one-based. Use --zone peak for the
 first density maximum at the resolution of the saved explorer profile.
 Use --zone integrated to sum the signed chemical rates over spherical
 volumes, separating net formation and destruction in different shells.
+Use --zone binding to compare the neutral three-body binding power already
+in the EOS with resolved line cooling at each saved endpoint.
 """
 import argparse
 import csv
@@ -18,6 +20,7 @@ from compare_cloud_states import checkpoint_frames, shell_volume
 
 M_H = 1.6735575e-24  # g, Titan.Constants
 M_HE = 6.646477e-24
+D0_H2 = 4.478007 * 1.602176634e-12  # erg per molecule, Titan.Constants
 CHANNELS = ("hm", "ion", "neutral", "electron", "lw", "hd")
 
 
@@ -103,10 +106,38 @@ def integrated(rows, radii):
                 max_dt_over_chem=worst["dt_over_chem"] if worst else None)
 
 
+def binding(rows, radii, losses):
+    """Ground-state energy release for 2H + M ⇌ H₂ + M, not an added source.
+
+    Other channels can involve photons, ions or HD. Only a neutral
+    collider that is unchanged cancels directly in the energy difference.
+    Line losses are already net of continuum return. Preserve both signs.
+    """
+    if not rows or radii[0] != 0 or len(radii) != len(rows)+1 or len(losses) != len(rows):
+        raise ValueError("Expected a complete spherical line profile")
+    volume = [shell_volume(a,b) for a,b in zip(radii,radii[1:])]
+    release = [r["neutral"] * D0_H2 for r in rows]
+    if not all(map(math.isfinite, (*losses, *release))):
+        raise ValueError("Nonfinite power density")
+    power = math.fsum(v*q for v,q in zip(volume,release))
+    cooling = math.fsum(v*q for v,q in zip(volume,losses))
+    # Count only the connected central region where formation exceeds
+    # positive cooling. Net radiative heating cannot satisfy this test.
+    count = next((i for i,(q,lost) in enumerate(zip(release,losses))
+                  if not q > lost > 0),len(rows))
+    rho = rows[0]["rho"]
+    return dict(step=rows[0]["step"],time_s=rows[0]["time_s"],
+                centre_binding_erg_g_s=release[0]/rho,centre_line_loss_erg_g_s=losses[0]/rho,
+                centre_ratio=release[0]/losses[0] if losses[0]>0 else None,
+                binding_erg_s=power,line_loss_erg_s=cooling,
+                ratio=power/cooling if cooling>0 else None,
+                inner_shells=count,inner_radius_cm=radii[count])
+
+
 def history(root, first, last, zone):
     config = tomllib.loads((root/"config.toml").read_text())
     cfg = config["microphysics"]
-    if zone == "integrated" and config["mesh"]["geometry"] != "spherical":
+    if zone in ("integrated","binding") and config["mesh"]["geometry"] != "spherical":
         raise ValueError("Integrated rates require spherical volumes")
     if not (cfg["kinetics"] == "primordial_coupled" and cfg["include_nucnet"]
             and cfg["include_deuterium"]):
@@ -115,9 +146,14 @@ def history(root, first, last, zone):
         profile = frame["logrho"]
         if len(profile) != len(state["rho"]):
             raise ValueError("Incompatible profile")
-        if zone == "integrated":
+        if zone in ("integrated","binding"):
             rows = [measure(frame,step,state,k) for k in range(len(profile))]
-            yield integrated(rows,state["r"])
+            if zone == "binding":
+                if "h2_line_net" not in frame:
+                    raise ValueError("Binding comparison requires resolved H2 line transfer")
+                yield binding(rows,state["r"],frame["h2_line_net"])
+            else:
+                yield integrated(rows,state["r"])
             continue
         k = profile.index(max(profile)) if zone == "peak" else int(zone)-1
         if not 0 <= k < len(profile):
