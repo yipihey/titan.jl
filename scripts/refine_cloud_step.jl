@@ -2,7 +2,8 @@
 # Run a single coupled step from disk, then subdivide its physical interval.
 # --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
 # points and, for dynamic runs, first-face momentum. The diagnostic calls
-# are outside the timed solve.
+# are outside the timed solve. --shells includes --convection and records
+# each shell's convective heat from flux differences at the same stages.
 include("experiment.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
@@ -17,7 +18,7 @@ using Printf: @sprintf
 # The heat flux, tracer and momentum blocks use the stage gas and radiation
 # state. None needs the line source in the energy row. Reuse the
 # solver's pre-transfer diagnostic pass without refreshing the line cache.
-function convection_stage(st,old,cfg,bc,L,dt,θ)
+function convection_stage(st,old,cfg,bc,L,dt,θ;shells=false)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     j = 2  # first interior face, with zero flux at the regular centre
     w = θ*st.w[j] + (1-θ)*old.w[j]
@@ -50,18 +51,34 @@ function convection_stage(st,old,cfg,bc,L,dt,θ)
         all(isfinite,values(row)) || error("Nonfinite first-face momentum")
         row
     end
-    (;momentum,sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
+    # Copy the powers now. The next residual overwrites the workspace.
+    power = shells ? [face_area(ws.rθ[i],true)*sink[:F_conv][i] for i in 1:st.nz+1] : nothing
+    (;momentum,power,sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
       mass_in,face_x,mix,chem,mass=ws.dmn[1])
 end
 
-function convection_budget(before,stage,after,cfg,bc,L,dt)
+function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false)
     old_n = build_old_stage(before,cfg)
     old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
     old_s === nothing && error("Cannot reconstruct an accepted BDF2 stage")
-    tr = convection_stage(stage,old_n,cfg,bc,L,GAMMA*dt,0.5)
-    endpt = convection_stage(after,old_s,cfg,bc,L,C2*dt,1.0)
+    tr = convection_stage(stage,old_n,cfg,bc,L,GAMMA*dt,0.5;shells)
+    endpt = convection_stage(after,old_s,cfg,bc,L,C2*dt,1.0;shells)
     # BDF2 extrapolates the first stage increment by (1+B_BDF).
-    heat = dt*(GAMMA*(1+B_BDF)*tr.heating + C2*endpt.heating)
+    integrate(a,b) = dt*(GAMMA*(1+B_BDF)*a + C2*b)
+    heat = integrate(tr.heating,endpt.heating)
+    profiles = if shells
+        map(1:after.nz) do k
+            a,b = tr.power[k],tr.power[k+1]
+            c,d = endpt.power[k],endpt.power[k+1]
+            net = integrate(a-b,c-d)
+            all(isfinite,(a,b,c,d,net)) || error("Invalid shell power")
+            k==1 && net!=heat && error("Central heat disagrees with shell profile")
+            (;shell=k,outer_cm=after.r[k+1],tr_inner_erg_s=a,tr_outer_erg_s=b,
+              end_inner_erg_s=c,end_outer_erg_s=d,heat_erg=net,
+              initial_rho=before.rho[k],final_rho=after.rho[k],
+              initial_T=before.T[k],final_T=after.T[k])
+        end
+    end
     isfinite(heat) || error("Nonfinite convective heat")
     transport = (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
       end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
@@ -72,10 +89,11 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
       initial_rho=before.rho[1],stage_rho=stage.rho[1],final_rho=after.rho[1],
       tr_in_g_s=tr.mass_in,tr_face_x=tr.face_x,tr_mix_g_s=tr.mix,tr_chem_g_s=tr.chem,
       end_in_g_s=endpt.mass_in,end_face_x=endpt.face_x,end_mix_g_s=endpt.mix,end_chem_g_s=endpt.chem)
-    (;transport,tr=tr.momentum,endpt=endpt.momentum)
+    (;transport,profiles,tr=tr.momentum,endpt=endpt.momentum)
 end
 
-function refine_cloud_step(tables,dir,out,step,bins;convection=false)
+function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false)
+    convection = convection || shells
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
     0 < step <= latest.step || error("Step not published")
@@ -119,9 +137,14 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
                 if convection
-                    budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used)
+                    budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used;shells)
                     interval = (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used)
                     Experiment.append_row(joinpath(out,"convection.csv"),(;interval...,budget.transport...))
+                    if shells
+                        for profile in budget.profiles
+                            Experiment.append_row(joinpath(out,"shells.csv"),(;interval...,profile...))
+                        end
+                    end
                     if budget.tr !== nothing
                         for (point,terms) in ((:midpoint,budget.tr),(:endpoint,budget.endpt))
                             Experiment.append_row(joinpath(out,"momentum.csv"),(;interval...,point,terms...))
@@ -154,8 +177,9 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    convection = !isempty(ARGS) && last(ARGS) == "--convection"
+    shells = !isempty(ARGS) && last(ARGS) == "--shells"
+    convection = shells || (!isempty(ARGS) && last(ARGS) == "--convection")
     convection && pop!(ARGS)
-    length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection]")
-    refine_cloud_step(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]);convection)
+    length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells]")
+    refine_cloud_step(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]);convection,shells)
 end

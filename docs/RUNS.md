@@ -709,6 +709,13 @@ compares the original endpoint with the saved first-face replay. A
 positive integral represents a gain from convection alone. Other gas
 energy terms, including turbulent exchange, are separate.
 
+Use `--shells` in place of `--convection` to also save both face
+luminosities at both stages for every shell in shells.csv. Run
+`python3 -B scripts/refinement_heat.py "$REFERENCE" "$OUT"` to verify the
+mesh, shared powers, stage quadrature, endpoint profiles and original
+explorer heating. Compare signed integrated heat with the endpoint
+estimate in the resulting CSV. See [the shell 4 refinement](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/refinement/).
+
 The same option records the first shell's gas and H₂ tracer budgets.
 Use the [step 291 endpoint replay](verification/continuum/gain/coupled/long/chemistry/transport/README.md)
 to check the transition to local dissociation.

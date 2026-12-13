@@ -28,6 +28,10 @@ endpoint speeds. The peak change can switch from one pattern to another.
 Its location alone cannot identify a wave, a moving parcel, or the
 component that caused a step rejection.
 
+The [time refinement at step 222](refinement/) measures net cooling
+from convection in shell 4 despite a heating endpoint. Its magnitude
+remains sensitive to step size.
+
 The [step history](donor/solver.csv) and [cost](cost.csv) show the
 duration falling from 1.28e12 s at step 209 to 2.24e9 s at 223.
 Eleven of the thirteen steps from 210 through 222 had retries. Together

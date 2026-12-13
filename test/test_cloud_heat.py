@@ -5,11 +5,31 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_heat import L_SUN, M_SUN, powers
+from refinement_heat import validate_pass
 from cloud_curvature import GAMMA, curvature, indicators
 from check_cloud_convection import check_step, tracer_balance
 
 
 class CloudHeat(unittest.TestCase):
+    def test_shell_heat(self):
+        clock = dict(step=7,bins=1,bin=1,from_s=10,time_s=12,dt_used=2)
+        initial = [(1,3),(1,3)]
+        pair = dict(clock,initial_rho=1,initial_T=3,final_rho=2,final_T=4)
+        heat = 2*(3/math.sqrt(2)-1)
+        a = dict(pair,shell=1,outer_cm=1,tr_inner_erg_s=0,tr_outer_erg_s=-2,
+                 end_inner_erg_s=0,end_outer_erg_s=1,heat_erg=heat)
+        b = dict(pair,shell=2,outer_cm=3,tr_inner_erg_s=-2,tr_outer_erg_s=0,
+                 end_inner_erg_s=1,end_outer_erg_s=0,heat_erg=-heat)
+        state = initial.copy()
+        values = validate_pass(iter([a,b]),clock,[1,3],state)
+        self.assertEqual(state,[(2,4),(2,4)])
+        self.assertEqual(values[0][0],-values[1][0])
+        self.assertEqual(values[0][2],-2)
+        for change in (dict(heat_erg=0),dict(tr_inner_erg_s=0),dict(initial_rho=4),
+                       dict(time_s=13),dict(shell=1),dict(outer_cm=4)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_pass(iter([a,dict(b,**change)]),clock,[1,3],initial.copy())
+
     def setUp(self):
         # Volumes V and 7V, shell masses V and 14V. A negative convective
         # luminosity at the shared face heats the inner shell alone.
