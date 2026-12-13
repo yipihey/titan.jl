@@ -11,7 +11,7 @@ import sys
 import tomllib
 
 from compare_cloud_states import read, shell_volume
-from refinement_cost import cost
+from refinement_cost import cost, stamp
 from refinement_heat import validate_pass
 
 
@@ -47,14 +47,14 @@ def audit(root, out, **kwargs):
         rows, intervals = csv.DictReader(data), csv.DictReader(steps)
         for level in levels:
             n = level["bins"]
-            cfg,t,after = read(out/f"bins-{n}.h5")
+            cfg,t,after = read(out/f"bins-{n}.h5",precise=True)
             if cfg != config or after["r"] != r:
                 raise ValueError("Configuration or grid mismatch")
             state = list(zip(before["rho"],before["T"],strict=True))
             sub = [next(intervals) for _ in range(level["accepted"])]
             for i in sub:
                 validate_pass(rows,i,r[1:],state)
-            if state != list(zip(after["rho"],after["T"],strict=True)) or t != float(sub[-1]["time_s"]):
+            if state != list(zip(after["rho"],after["T"],strict=True)) or t != stamp(sub[-1],"time"):
                 raise ValueError("Inconsistent endpoint")
             def total(key):
                 return math.fsum(float(x[key]) for x in sub)
@@ -67,8 +67,9 @@ def audit(root, out, **kwargs):
             if abs(residual-total("imbalance")) > 8*math.ulp(math.fsum(
                     abs(float(i[k])) for i in sub for k in ("dE_tot","flux_work","src_net"))):
                 raise ValueError("Inconsistent energy ledger")
+            start,lo = stamp(sub[0],"from")
             yield dict(step=step,bins=n,accepted=len(sub),duration_s=dt,
-                       clock_s=t-float(sub[0]["from_s"]),inflow_g=mdot*dt,**m,
+                       clock_s=math.fsum((*t,-start,-lo)),inflow_g=mdot*dt,**m,
                        missing_g=mdot*dt-m["delta_g"],dE_erg=change,work_erg=work,
                        sources_erg=source,imbalance_erg=residual,
                        absolute_imbalance_erg=math.fsum(abs(float(x["imbalance"])) for x in sub))

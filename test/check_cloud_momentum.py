@@ -20,7 +20,7 @@ from cloud_prefix import clock
 from compare_cloud_forces import snapshot
 from compare_cloud_states import checkpoint_config, read
 from force_window import TERMS
-from refinement_cost import cost, interval_end
+from refinement_cost import advanced, cost, interval_end, stamp
 
 GAMMA = 2 - math.sqrt(2)
 B = (1-GAMMA)**2 / (GAMMA*(2-GAMMA))
@@ -111,7 +111,9 @@ def check(root, directory, *, states=False, window_s=None):
     face = int(points[0].get("face",1))
     if not 1 <= face < len(before.mass) or any(int(p.get("face",1))!=face for p in points):
         raise ValueError("Expected the same interior face throughout")
-    stop = interval_end(before.time,after.time,window_s)
+    precise = "time_lo_s" in steps[0]
+    free = precise and window_s is None and float(steps[0]["cap_s"])==math.inf
+    stop = (interval_end(before.time,after.time,window_s),after.time_lo if window_s is None else 0.)
     if window_s is not None:
         reference, = check(root,directory/"reference")
         if int(reference["step"]) != k or reference.get("face",1) != face:
@@ -132,22 +134,25 @@ def check(root, directory, *, states=False, window_s=None):
         if n != bins:
             if n <= bins or (bins and time != stop):
                 raise ValueError("Incomplete interval")
-            bins, time = n, before.time
+            bins, time = n, (before.time,before.time_lo)
             state = dual_mass(before.state,face), before.state["u"][face]
         dt = float(step["dt_used"])
-        if (state != (tr["old_g"], tr["old_u"]) or float(step["from_s"]) != time or
-                not time < time+dt <= stop or time+dt != float(step["time_s"])):
+        new_time = advanced(time,dt,precise=precise,landing=None if free else stamp(step,"target"))
+        if (state != (tr["old_g"], tr["old_u"]) or stamp(step,"from") != time or
+                not time < new_time <= stop or new_time != stamp(step,"time")):
             raise ValueError("Discontinuous clock or face state")
-        time += dt
+        time = new_time
         state = end["new_g"], end["new_u"]
         if i == 0 and window_s is None:
-            if (clock(root/"ck"/f"ck_{k:09d}.h5") != (k, time, dt) or
+            if (clock(root/"ck"/f"ck_{k:09d}.h5") != (k, time[0], dt) or time!=stop or
                     state != (dual_mass(after.state,face), after.state["u"][face])):
                 raise ValueError("Different reference checkpoint")
             for key in FORCES:
                 if struct.pack("<f", end[key]) != struct.pack("<f",after.frame["mom_"+key][face-1]):
                     raise ValueError("Different endpoint "+key)
         result = {**{key:step[key] for key in keys}, **balance(tr,end,dt)}
+        if precise:
+            result.update(from_lo_s=step["from_lo_s"],time_lo_s=step["time_lo_s"])
         if states:
             result.update(old_g=tr["old_g"],old_u=tr["old_u"],new_g=end["new_g"],new_u=end["new_u"])
             result["absolute_residual"] = absolute_residual(tr,end)
@@ -191,13 +196,13 @@ def intervals(root,directory,*,window_s=None):
         face = rows[0].get("face",1)
         if n!=totals["bins"] or len(rows)!=totals["accepted"]:
             raise ValueError("Inconsistent controller and momentum history")
-        cfg,time,state = read(directory/f"bins-{n}.h5")
+        cfg,time,state = read(directory/f"bins-{n}.h5",precise=True)
         if window_s is not None:
             before = snapshot(root,totals["step"]-1)
             if checkpoint_config(cfg) != before.config or state["r"] != before.state["r"]:
                 raise ValueError("Refined configuration or grid changed")
         last = rows[-1]
-        if (time!=float(last["time_s"]) or last["new_g"]!=dual_mass(state,face) or
+        if (time!=stamp(last,"time") or last["new_g"]!=dual_mass(state,face) or
                 last["new_u"]!=state["u"][face]):
             raise ValueError("Refined checkpoint and final momentum state differ")
         yield dict(step=totals["step"],face=face,bins=n,accepted=len(rows),

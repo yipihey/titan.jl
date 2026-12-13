@@ -186,6 +186,38 @@ class CloudPrefix(unittest.TestCase):
             with self.subTest(k=k), self.assertRaises(ValueError):
                 interval([steps[0],dict(steps[1],**{k:v}),steps[2]],10,14,2)
 
+    def test_refinement_resolves_subtick_duration(self):
+        t = 1.e14
+        dt = 2.**-9
+        # Both intermediate and final clocks stay in the same Float64 bin.
+        def sub(i):
+            return dict(bins=2,bin=i,from_s=t,time_s=t,target_s=t,
+                        from_lo_s=(i-1)*dt,time_lo_s=i*dt,target_lo_s=i*dt,
+                        dt_used=dt,mode="trbdf2",proposal_s=4*dt,cap_s=dt,next_s=4*dt,
+                        rejected_newton=0,rejected_error=0)
+        def check(steps):
+            interval(steps,t,t,2,tails=(0.,2*dt),free_dt=2*dt)
+        steps = [sub(1),sub(2)]
+        check(steps)
+        for field in ("time_lo_s","from_lo_s","target_lo_s","dt_used"):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                check([steps[0],dict(steps[1],**{field:0.})])
+        bounds = dict(dt_min=1e-4,dt_max=1e13)
+        self.assertEqual(check_proposals(steps,4*dt,4*dt,(0,0),bounds),0)
+        with self.assertRaisesRegex(ValueError,"cap"):
+            check_proposals([dict(steps[0],cap_s=0.)],4*dt,4*dt,(0,0),bounds)
+
+    def test_only_requested_outputs_round_the_clock(self):
+        # A unit step from a nonzero low component has an exactly
+        # representable high part but retains the low component when free.
+        lo = 2.**-54
+        step = dict(bin=1,from_s=10.,time_s=11.,target_s=11.,from_lo_s=lo,
+                    time_lo_s=0.,target_lo_s=0.,dt_used=1.,mode="trbdf2")
+        interval([step],10.,11.,1,tails=(lo,0.))
+        with self.assertRaises(ValueError):
+            interval([step],10.,11.,1,tails=(lo,0.),free_dt=1.)
+        interval([dict(step,time_lo_s=lo,target_lo_s=lo)],10.,11.,1,tails=(lo,lo),free_dt=1.)
+
     def test_proposal_chain(self):
         # Repeating the first half step at this cloud age would stop
         # one Float64 tick before the target.

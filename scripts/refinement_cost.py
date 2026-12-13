@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tomllib
 
-from cloud_prefix import attributes, clock, file_digest
+from cloud_prefix import attributes, clock, clock_after, file_digest, time_sum
 
 
 def counts(path):
@@ -19,20 +19,53 @@ def counts(path):
                                     "/controller/n_reject_newton","/controller/n_reject_err")))
 
 
-def interval(rows, start, end, n):
+def stamp(row,key):
+    return float(row[key+"_s"]),float(row.get(key+"_lo_s",0.))
+
+
+def remaining(start,target):
+    delta,error = time_sum(target[0],-start[0])
+    return delta+(error+(target[1]-start[1]))
+
+
+def advanced(start,dt,*,precise,landing=None):
+    if not 0 < dt < math.inf:
+        raise ValueError("Invalid substep duration")
+    if not precise:
+        return start[0]+dt,0.
+    hi,lo = clock_after(start,dt)
+    # Only an explicit one-part output time permits rounding the final
+    # duration. A free step must preserve even a sub-tick clock offset.
+    if (landing is not None and (hi,0.)==landing and dt==remaining(start,landing)
+            and abs(lo)<=math.ulp(dt)/2):
+        return landing
+    return hi,lo
+
+
+def interval(rows, start, end, n, *, tails=None, free_dt=None):
     """A bin can require several accepted steps, but must land exactly on its target."""
-    t, i = start, 1
+    precise = tails is not None
+    lo,tail = tails if precise else (0.,0.)
+    initial,final = (start,lo),(end,tail)
+    t, i = initial, 1
     for row in rows:
-        target = end if i==n else start+(end-start)*(i/n)
-        stop = float(row["time_s"])
-        if (int(row["bin"])!=i or float(row["from_s"])!=t or float(row["target_s"])!=target
-                or t+float(row["dt_used"])!=stop or not t < stop <= target
+        if i==n:
+            target = final
+        elif free_dt is not None:
+            target = clock_after(initial,free_dt*(i/n))
+        else:
+            target = start+(end-start)*(i/n),0.
+        stop = stamp(row,"time")
+        expected = advanced(t,float(row["dt_used"]),precise=precise,
+                            landing=target if free_dt is None else None)
+        if (int(row["bin"])!=i or stamp(row,"from")!=t or stamp(row,"target")!=target
+                or expected!=stop or not t < stop <= target
                 or row["mode"]!="trbdf2"):
             raise ValueError("Mismatched refinement target, clock or integrator")
         t = stop
         if t == target:
             i += 1
-    if t != end or i != n+1:
+    if t != final or i != n+1:
         raise ValueError("Missing accepted substep")
 
 
@@ -56,7 +89,8 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
         cap = float(row["cap_s"])
         if not 0 < proposal < math.inf or float(row["proposal_s"]) != proposal:
             raise ValueError("Broken timestep proposal chain")
-        expected = target-start
+        precise = "time_lo_s" in row
+        expected = remaining(stamp(row,"from"),stamp(row,"target")) if precise else target-start
         if int(row["bins"]) == 1:
             if reference_target is None:
                 expected = math.inf
@@ -64,7 +98,7 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
                 raise ValueError("Reference step has the wrong target")
         endpoint = start + min(proposal,expected)
         midpoint = start + (target-start)/2
-        if (math.isfinite(expected) and start < endpoint < target and
+        if (not precise and math.isfinite(expected) and start < endpoint < target and
                 math.nextafter(endpoint,math.inf) == target and
                 limits["dt_min"] <= midpoint-start <= min(proposal,expected) and
                 target-midpoint >= limits["dt_min"]):
@@ -116,15 +150,30 @@ def cost(root, out, *, window_s=None, trial_reference=None):
             raise ValueError("Mismatched trial replay input")
         if window_s is None:
             subprocess.run(["h5diff","-q",original,out/"bins-1.h5"],check=True)
-    a, start, _ = clock(prior)
-    b, end, _ = clock(original)
-    if (a,b)!=(k-1,k) or not start < end or results[0]["bins"]!="1":
+    precise = "time_lo_s" in results[0]
+    keys = {"from_lo_s","time_lo_s","target_lo_s"}
+    if keys.intersection(steps[0]) != (keys if precise else set()):
+        raise ValueError("Inconsistent substep clock columns")
+    with (root/"solver.csv").open() as stream:
+        if ("time_lo_s" in next(csv.reader(stream))) != precise:
+            raise ValueError("Different solver and refinement clock formats")
+    def checkpoint(path):
+        return clock(path,precise=True) if precise else (*clock(path),0.)
+    a, start, _, lo = checkpoint(prior)
+    b, end, duration, tail = checkpoint(original)
+    if (a,b)!=(k-1,k) or not (start,lo) < (end,tail) or results[0]["bins"]!="1":
         raise ValueError("Invalid reference interval")
     end = interval_end(start,end,window_s)
+    free_dt = None
     if window_s is not None:
+        tail = 0.
         reference, = cost(root,out/"reference",trial_reference=trial_reference)
         if reference["step"] != k:
             raise ValueError("Window belongs to a different step")
+    elif precise and float(steps[0]["cap_s"])==math.inf:
+        free_dt = duration
+        if clock_after((start,lo),duration)!=(end,tail):
+            raise ValueError("Free step differs from archived clock")
     prev = counts(prior)
     detail = {"proposal_s","next_s","cap_s","rejected_error","rejected_newton"}
     if detail.intersection(steps[0]) and not detail.issubset(steps[0]):
@@ -138,14 +187,14 @@ def cost(root, out, *, window_s=None, trial_reference=None):
         trial = out/f"bins-{n}.h5"
         accepted, rn, re = (x-y for x,y in zip(counts(trial),prev))
         if (n<=last or min(rn,re)<0 or accepted!=int(row["accepted"]) or accepted<n or
-                int(row["step"])!=k or float(row["time_s"])!=end or
+                int(row["step"])!=k or stamp(row,"time")!=(end,tail) or
                 (n==1 and (accepted!=1 or (window_s is None and counts(trial)!=counts(original))))):
             raise ValueError("Inconsistent step counts or endpoint")
         sub = steps[offset:offset+accepted]
         if any(int(s["step"])!=k or int(s["bins"])!=n for s in sub):
             raise ValueError("Wrong step or subdivision")
-        interval(sub,start,end,n)
-        if clock(trial)!=(a+accepted,end,float(sub[-1]["dt_used"])):
+        interval(sub,start,end,n,tails=(lo,tail) if precise else None,free_dt=free_dt)
+        if checkpoint(trial)!=(a+accepted,end,float(sub[-1]["dt_used"]),tail):
             raise ValueError("Inconsistent checkpoint clock")
         extra = {}
         if detail.issubset(steps[0]):
