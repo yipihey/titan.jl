@@ -8,10 +8,27 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
 from cloud_heat import L_SUN
 from cloud_boundary_work import compare_budget, stage_precision
+from cloud_line_budget import budgets, line_energy
 from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_archived_line_powers_across_restart(self):
+        base = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular"
+        run = [base/"transient",base/"continued"]
+        rows = list(budgets(run))
+        self.assertEqual(len(rows),47)
+        self.assertEqual(rows[26]["escaped_erg"],5.091182493829212e43)
+        with self.assertRaisesRegex(ValueError,"step"):
+            list(budgets(run[::-1]))
+
+    def test_signed_stage_power(self):
+        end = {"stage":"endpoint","power":-2.}
+        for mode in ("be","be_fallback"):
+            self.assertEqual(line_energy(mode,3.,[end],"power"),-6.)
+        with self.assertRaisesRegex(ValueError,"order"):
+            line_energy("trbdf2",3.,[end,end],"power")
+
     def test_pressure_spacing_precedes_flux_cancellation(self):
         big = 2.**60
         data = [dict(point="endpoint",weight=1.,dt_s=2.,Au=-1.,E=3*big,stage_erg_s=-big),
