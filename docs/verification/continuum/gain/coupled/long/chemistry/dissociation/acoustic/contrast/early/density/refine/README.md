@@ -67,7 +67,7 @@ checkout and the Python commands in the analysis checkout.
 
 ```sh
 set -e
-python3 -B scripts/cloud_prefix.py "$TRIAL" 261 "$HERE/../../adiabat"
+python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 202 "$HERE/../../adiabat"
 (cd "$ADIABAT" && julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
   scripts/refine_cloud_step.jl "$TABLES" "$TRIAL" "$OUT" 202 1 2 4 8 --convection)
 python3 -B scripts/refinement_cost.py "$TRIAL" "$OUT" > "$OUT/cost.csv"

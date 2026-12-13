@@ -60,7 +60,7 @@ remains possible after further steps.
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 261 "$HERE/../adiabat"
+python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 240 "$HERE/../adiabat"
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
   scripts/compare_clouds.jl --at-time=136853835481474.06 "$OUT" "$RUN" "$TRIAL"
 python3 -B scripts/compare_cloud_states.py "$RUN/ck/ck_000000330.h5" \

@@ -91,6 +91,15 @@ def collect(run, stop):
     return out
 
 
+def recorded_stop(out, minimum):
+    """Verify the entire retained record even as a live trial grows."""
+    lines = (out/"prefix.sha256").read_text().splitlines()
+    last = re.fullmatch(r"[0-9a-f]{64}  ck/ck_([0-9]{9,})\.h5",lines[-1]) if lines else None
+    if not last or not 1 <= minimum <= int(last[1]):
+        raise ValueError(f"Expected a recorded checkpoint at or beyond step {minimum}")
+    return int(last[1])
+
+
 def publish(out, files, extend):
     # Compare *all* retained bytes before replacing any file. Never allow
     # an older request, a changed input or another run to rewrite a prefix.
@@ -113,9 +122,13 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("stop", type=int)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--extend", action="store_true", help="Create or extend the record. Default is verification only.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--at-least",action="store_true",
+                      help="Verify the entire record, requiring at least STOP steps.")
+    mode.add_argument("--extend", action="store_true", help="Create or extend the record. Default is verification only.")
     args = parser.parse_args()
     if args.run.resolve() in (args.out.resolve(), *args.out.resolve().parents):
         parser.error("Keep the record outside the managed run")
-    publish(args.out, collect(args.run, args.stop), args.extend)
-    print(f"Verified through step {args.stop} ({args.stop+1} checkpoints)")
+    stop = recorded_stop(args.out,args.stop) if args.at_least else args.stop
+    publish(args.out, collect(args.run, stop), args.extend)
+    print(f"Verified through step {stop} ({stop+1} checkpoints)")

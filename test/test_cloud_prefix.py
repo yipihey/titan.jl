@@ -50,6 +50,19 @@ class CloudPrefix(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             prefix.collect(self.run, 4)
 
+    def test_minimum_coverage_still_verifies_later_rows(self):
+        prefix.publish(self.out,prefix.collect(self.run,2),True)
+        stop = prefix.recorded_stop(self.out,1)
+        self.assertEqual(stop,2)
+        with self.assertRaises(ValueError):
+            prefix.recorded_stop(self.out,3)
+        (self.out/"solver.csv").write_bytes(prefix.collect(self.run,1)["solver.csv"])
+        with self.assertRaisesRegex(ValueError,"solver.csv"):
+            prefix.publish(self.out,prefix.collect(self.run,stop),False)
+        (self.out/"prefix.sha256").write_text("not a checkpoint\n")
+        with self.assertRaises(ValueError):
+            prefix.recorded_stop(self.out,1)
+
     def test_changed_input_prevents_partial_publication(self):
         first = prefix.collect(self.run, 1)
         prefix.publish(self.out, first, True)

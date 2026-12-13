@@ -134,7 +134,7 @@ differ in the configuration. Source revisions also differ.
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 261 "$HERE/../adiabat"
+python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 261 "$HERE/../adiabat"
 python3 -B scripts/cloud_prefix.py "$FACE_RUN" 348 "$HERE/../../eddy348"
 python3 -B scripts/cloud_prefix.py "$LOW" 273 "$HERE/../../alpha273"
 python3 -B scripts/cloud_density.py "$RUN" "$TRIAL" "$FACE_RUN" "$LOW" \
