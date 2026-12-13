@@ -54,11 +54,32 @@ ranged from 3.31 to 12.46, so the corrected adaptive driver refused all
 four. D4 now checks this decision on each grid, then uses the shared
 two-stage harness for the prescribed-step order experiment.
 
-The isolated D4 rerun passed all 11 checks. The measured orders were
+An earlier isolated D4 rerun passed all 11 checks. The measured orders were
 2.0672 and 2.0973 at the original fixed endpoint of 0.4 s. The order gate
 remains 1.8 to 2.2. This checks the smooth radiative relaxation problem.
 It does not calibrate stellar timesteps or the empirical mass weighting,
 thermal and convection limits, or backward Euler fallback.
+
+### Closed radiation boundaries
+
+After the reflecting-wall corrections, the integration checkout
+`caab8fe7` passed 351 production assertions but failed the two D4 order
+assertions. At 0.4 s, errors against the 16-times finer calculation
+were 1.694e−14, 1.672e−14 and 1.562e−14. The fixture has an absorption
+time τ = 1/(cρκ) = 0.0083391 s. A uniform closed box obeys
+dE/dt = (aT⁴ − E)/τ, with E + ρ cᵥ T constant. Its equilibrium defect
+decays at least as fast as exp(−t/τ) because increasing radiation
+energy lowers the gas temperature. By 0.4 s that exponential is
+below 2e−21. The late errors no longer resolve the transient.
+
+D4 retains all four original grids through 0.4 s and checks uniformity,
+energy conservation and the final equilibrium. It measures convergence
+at one absorption time with the same step counts, noise floor and
+order bounds. It now compares with both the 16-times finer solution
+and an independent fourth-order integration of the scalar equation.
+The 512- and 1024-step scalar calculations agree within 1e−12.
+The reference at τ is T = 19463.689858 K, E = 739.3238583 erg/cm³.
+The isolated D4 suite passed 63 checks. No evolution controls changed.
 
 ## Frozen first stage
 

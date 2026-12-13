@@ -697,15 +697,37 @@ end
     # ========================================================================================================
     _gate_on("D4") && include("test_tdc_time.jl")
     _gate_on("D4") && @testset "D4 TR-BDF2 observed order = 2.0 +- 0.2 (radiative relaxation, dt, dt/2, dt/4 vs dt/16)" begin
-        t_end = 0.4
-        function relax(nsteps)
+        ρ₀, κ, T₀, Trad = 1e-8, 0.4, 2e4, 1e4
+        γ = 5.0 / 3.0
+        τ = 1/(C_LIGHT*ρ₀*κ)
+        capacity = ρ₀*K_BOLTZ/(M_H*(γ-1))
+        E₀ = A_RAD*Trad^4
+        total = capacity*T₀ + E₀
+        # Uniform closed slab: the only dynamics are local thermal
+        # exchange. Integrate the independent scalar equation in t/τ
+        # by RK4 and verify refinement against the nonlinear solve scale.
+        temp(E) = (total-E)/capacity
+        rhs(E) = A_RAD*temp(E)^4 - E
+        function independent(n)
+            h = 1/n
+            E = E₀
+            for _ in 1:n
+                a = rhs(E)
+                b = rhs(E+h*a/2)
+                c = rhs(E+h*b/2)
+                d = rhs(E+h*c)
+                E += h*(a+2b+2c+d)/6
+            end
+            (;E,T=temp(E))
+        end
+        function relax(nsteps,t_end)
             dt = t_end / nsteps
             cfg = TitanConfig(
                 mesh = MeshConfig(geometry = :planar, mode = :eulerian, regular_centre = false),
                 hydro = HydroConfig(gravity = :none),
                 radiation = RadiationConfig(enabled = true, ngroups = 1, edges_ev = Float64[]),
-                microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = 5.0 / 3.0, mu_ideal = 1.0,
-                    opacity = :constant, kappa_const = 0.4, kinetics = :none, include_deuterium = false,
+                microphysics = MicrophysicsConfig(eos = :ideal, gamma_ideal = γ, mu_ideal = 1.0,
+                    opacity = :constant, kappa_const = κ, kinetics = :none, include_deuterium = false,
                     include_h2_ali = false, include_nucnet = false, include_neutrinos = false),
                 convection = ConvectionConfig(enabled = false),
                 solver = SolverConfig(integrator = :trbdf2, dt_init = dt, dt_min = dt, dt_max = dt,
@@ -713,9 +735,9 @@ end
             nz = 3
             st = SimState(nz, cfg)
             st.r .= collect(range(0.0, 1.0e8; length = nz + 1))
-            st.rho .= 1.0e-8; st.T .= 2.0e4
+            st.rho .= ρ₀; st.T .= T₀
             st.m .= [0.0; cumsum(st.rho .* diff(st.r))]
-            st.E .= A_RAD * 1.0e4^4
+            st.E .= E₀
             st.dt_next = dt
             bc = BoundarySpec(inner_kind = :wall, outer_kind = :wall, rad_inner = :reflect, rad_outer = :reflect)
             L = EqLayout(cfg)
@@ -737,17 +759,33 @@ end
                     end
                 end
             end
-            return (T = st.T[2], E = st.E[1, 2], t = st.time)
+            # Closed reflecting walls preserve spatial uniformity. Allow
+            # a nonlinear-solve tolerance per step for accumulated errors.
+            tol = nsteps*cfg.solver.newton_tol
+            @test maximum(abs.(st.T ./ st.T[2] .- 1)) <= tol
+            @test maximum(abs.(st.E ./ st.E[1,2] .- 1)) <= tol
+            @test maximum(abs.((capacity .* st.T .+ vec(st.E)) ./ total .- 1)) <= tol
+            @test isapprox(st.time,t_end;rtol=1e-12)
+            return (;T = st.T[2], E = st.E[1, 2], tol)
         end
         N0 = 16
-        ref = relax(16 * N0)
-        runs = [relax(N0), relax(2 * N0), relax(4 * N0)]
-        err(y) = max(abs(y.T - ref.T) / ref.T, abs(y.E - ref.E) / ref.E)
-        e = [err(y) for y in runs]
-        p = [log2(e[1] / e[2]), log2(e[2] / e[3])]
-        @info "D4: errors vs dt/16 reference (dt = t_end/$N0, /2, /4) e=$e observed_order=$p T_ref=$(ref.T) E_ref=$(ref.E)"
-        @test all(isapprox(y.t, t_end; rtol = 1e-12) for y in runs)
-        @test e[3] > 1e-9                       # well above Newton-tolerance noise
-        @test all(1.8 <= q <= 2.2 for q in p)
+        # Retain all four original meshes at 0.4 s. After 48 absorption
+        # times the physical disequilibrium is below roundoff.
+        for n in N0 .* (1,2,4,16)
+            y = relax(n,0.4)
+            @test abs(A_RAD*y.T^4/y.E - 1) <= y.tol
+        end
+        # Measure truncation error while the transient is still resolved.
+        runs = [relax(n,τ) for n in N0 .* (1,2,4,16)]
+        exact = independent(1024)
+        err(y,r) = max(abs(y.T - r.T) / r.T, abs(y.E - r.E) / r.E)
+        @test err(independent(512),exact) < 1e-12
+        for ref in (last(runs),exact)
+            e = [err(y,ref) for y in runs[1:3]]
+            p = [log2(e[1] / e[2]), log2(e[2] / e[3])]
+            @info "D4 at one absorption time, errors=$e, observed order=$p" τ ref
+            @test e[3] > 1e-9
+            @test all(1.8 <= q <= 2.2 for q in p)
+        end
     end
 end
