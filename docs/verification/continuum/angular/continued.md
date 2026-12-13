@@ -9,6 +9,29 @@ the [original shell 2 anomaly](../../red/density/settling/README.md).
 The measured split has not returned. This remains a reconstruction
 starting nine million years after the z = 19 output.
 
+## First wall-time stop
+
+The [six following steps](continued/late/solver.csv) reached 230,116.59
+yr before the [wall limit](continued/late/status.toml). The
+[checkpoint](continued/late/latest.toml) records the exact state digest
+and runtime. The stop has no physical significance. At step 84 central
+density is 1.5894e−16 g/cm³ and temperature is 559.458 K. In the
+[inner shells](continued/late/core.csv) T₁ − T₂ is +3.94e−11 K and
+T₃ − T₂ is −9.89e−12 K. Every noncentral face remains inward in these
+six outputs. The largest positive H₂ cooling share at step 84 is
+5.844% in shell 138. The [energy history](continued/late/lines.csv)
+brings cumulative escaped H₂ energy since the red start to 3.237e46
+erg, with +1.597e43 erg imbalance in the original ledger (0.0493%).
+
+The 57 steps of Run 55 consumed 3,356 s in the driver including
+compilation. They took 15,409 GMRES iterations and 217 line transfers,
+including four Newton retries and one error retry. Cost rises sharply.
+The last six steps advanced 9,557 yr in 757 s. All 58 continuation
+frames (6,171,200 profile bytes) and their published diagnostics matched
+the local run through the phone link. Frame 1 is the parent checkpoint.
+Use the checkpoint-based temperature differences in this report for
+sub-Float32 changes.
+
 ## Past the earlier temperature split
 
 The new trajectory brackets Run 49 step 76 in both age and central
@@ -247,10 +270,11 @@ diagnostic Newton solve from the current initial state with its own
 line workspace and transfer calls. It checks the first stage against
 the driver at the same Newton tolerance. This exercises orchestration,
 not the underlying accuracy of the shared microphysics. All 22 checks
-passed with the single-thread environment and the following command.
+passed with the single-thread environment at both optimization levels.
 
 ```sh
 julia --startup-file=no --compiled-modules=existing -t1 -O0 --project=. test/test_h2_stages.jl "$TABLES"
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project=. test/test_h2_stages.jl "$TABLES"
 ```
 
 ## Reproduce the wave history
@@ -273,4 +297,17 @@ cmp "$out/lines.csv" "$record/lines.csv"
 python3 -B scripts/red_reversal.py "$OLD" 76 --core > "$out/control49.csv"
 cmp "$out/core.csv" "$record/core.csv"
 cmp "$out/control49.csv" "$record/control49.csv"
+```
+
+Files under `continued/late` contain only the extension at the first
+wall-time stop. Rebuild the record from the original files and compare
+the ordered digests and the complete line budget.
+
+```sh
+python3 -B scripts/cloud_prefix.py "$CHILD" 84 "$out/stop" --parent "$PARENT" --extend
+cat "$record/prefix.sha256" "$record/late/prefix.sha256" > "$out/expected.sha256"
+cmp "$out/expected.sha256" "$out/stop/prefix.sha256"
+python3 -B scripts/cloud_line_budget.py "$record/../transient" "$out/stop" > "$out/complete.csv"
+tail -n +2 "$record/late/lines.csv" >> "$out/lines.csv"
+cmp "$out/lines.csv" "$out/complete.csv"
 ```

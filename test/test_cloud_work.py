@@ -30,6 +30,10 @@ class Flux(unittest.TestCase):
         rows = list(budgets(run))
         self.assertEqual(len(rows),78)
         self.assertEqual(rows[26]["escaped_erg"],5.091182493829212e43)
+        extended = list(budgets([*run,run[-1]/"late"]))
+        self.assertEqual(len(extended),84)
+        self.assertEqual(rows,extended[:78])
+        self.assertEqual(extended[-1]["escaped_erg"],2.794841486655939e44)
         with self.assertRaisesRegex(ValueError,"step"):
             list(budgets(run[::-1]))
 
