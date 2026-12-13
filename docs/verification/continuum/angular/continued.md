@@ -117,6 +117,75 @@ cmp "$out/central.csv" "$record/resumed/central.csv"
 cmp "$out/integrated.csv" "$record/resumed/integrated.csv"
 ```
 
+## Explorer comparison
+
+The small outgoing wave subsides in the saved red trajectory. Its peak
+outward shell Mach number inside the plateau was 0.01242 at step 39.
+Every noncentral face moves inward at all 35 saved steps from 59
+through 93. Over those steps each neighbour of shell 2 stays within
+6.24e−11 K of it. This checks a specific symptom of the earlier
+instability. It cannot exclude excursions between saved states.
+
+Step 93 takes [two Newton retries](continued/formation/solver.csv),
+3,249 GMRES iterations and 381 s to advance 78.4 yr. At that step
+the [peak positive cooling share](continued/formation/core.csv)
+is 5.920% in shell 138. The [signed energy imbalance](continued/formation/lines.csv)
+is −4.21e−6 times the step’s escaped H₂ line energy. At 231,584 yr
+after the red start the central temperature is 572.47 K and the
+H nuclei density is 8.246e7 cm⁻³. The [stellar flag](continued/formation/diagnostics.csv)
+is still false. The 3.32 M☉ subsonic region does not identify a star.
+
+Neutral three-body production less its reverse accounts for 69.53%
+of [central net H₂ formation](continued/formation/central.csv)
+and 19.60% of [net formation over the cloud](continued/formation/integrated.csv).
+The explorer divides signed integrals over spherical volumes. On a
+375 × 812 phone viewport through the public route, steps 28–93 gave
+maximum relative net rate error 2.82e−7 and maximum absolute ratio
+error 3.66e−8. On [Run 56](../../z19-wide/README.md) steps 1–23
+the corresponding errors were 7.99e−7 and 1.84e−15 or less.
+The offline calculation uses checkpoint radii and independent summation
+with the same exported local rate mantissas. This tests geometry, data
+selection and display precision. It cannot validate the reaction law.
+
+The independent cooling test uses the original parent for the initial
+grid and verifies the child checkpoint at the join. For seven frames
+spanning the outward wave, the chemical crossover and retries, all
+1,400 signed shell powers, positive fractions and peak selections
+agreed within their export precision. The largest relative shell
+power difference was 1.66e−5. The hover regression measured zero
+layout shift for 69 charts on all three radial axes at widths of
+375, 760, 1064 and 1300 CSS pixels.
+
+Reproduce the comparison with a served run and Playwright. Use the
+full interval starting with the first new step so the test sees the
+first crossing. The additional [digests](continued/formation/prefix.sha256)
+extend the step 90 record.
+
+```sh
+set -eu
+record=docs/verification/continuum/angular/continued
+out=$(mktemp -d)
+python3 -B scripts/cloud_prefix.py "$CHILD" 93 "$out/check" --parent "$PARENT" --extend
+cat "$record/prefix.sha256" "$record/late/prefix.sha256" "$record/resumed/prefix.sha256" \
+  "$record/formation/prefix.sha256" | cmp - "$out/check/prefix.sha256"
+python3 -B scripts/red_reversal.py "$PARENT" 93 --core --continuation "$CHILD" > "$out/check/core.csv"
+python3 -B scripts/cloud_line_budget.py "$record/../transient" "$out/check" > "$out/check/lines.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 93 > "$out/check/central.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 93 --zone integrated > "$out/check/integrated.csv"
+for file in "$record"/formation/*.csv
+do
+  awk -F, 'NR==1 || $1+0>=91' "$out/check/${file##*/}" | cmp - "$file"
+done
+node test/explorer_formation.cjs "$CHILD_URL" "$out/check/central.csv" "$out/check/integrated.csv"
+python3 -B test/check_cloud_shell.py --profiles "$CHILD" 39 57 59 78 79 86 93 \
+  --parent "$PARENT" > "$out/profiles.csv"
+node test/explorer_cooling.cjs "$CHILD_URL" "$out/profiles.csv"
+node test/explorer_hover.cjs "${CHILD_URL}&view=h2-formation"
+python3 -B scripts/cloud_chemistry.py "$Z19" 1 23 > "$out/central.csv"
+python3 -B scripts/cloud_chemistry.py "$Z19" 1 23 --zone integrated > "$out/integrated.csv"
+node test/explorer_formation.cjs "$Z19_URL" "$out/central.csv" "$out/integrated.csv"
+```
+
 ## Refining the interval with the largest relative imbalance
 
 For an independent time resolution check, restart at step 72 for each

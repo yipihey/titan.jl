@@ -1,8 +1,9 @@
 """Verify two-sided convective power and identify where H2 gas cooling originates.
 
 python3 -B test/check_cloud_shell.py RUN SHELL_DIR FIRST LAST SHELL
-python3 -B test/check_cloud_shell.py --profiles RUN STEP [STEP ...]
+python3 -B test/check_cloud_shell.py --profiles RUN STEP [STEP ...] [--parent RUN]
 """
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
+from cloud_prefix import continuation_step
 from compare_cloud_forces import snapshot
 from compare_cloud_states import shell_volume
 from check_cloud_energy import numbers, f32
@@ -26,9 +28,12 @@ def line_profile(state,frame):
     return rates, peak+1 if rates[peak]>0 else None
 
 
-def profiles(root,steps):
+def profiles(root,steps,*,parent=None):
+    first = 0 if parent is None else continuation_step(parent,root)
     for step in steps:
-        snap = snapshot(root,step)
+        if step < first:
+            raise ValueError("Profile precedes the first checkpoint of this run")
+        snap = snapshot(root,step,initial_root=parent)
         rates,_ = line_profile(snap.state,snap.frame)
         for j,power in enumerate(rates):
             yield dict(step=step,zone=j+1,outer_cm=snap.state["r"][j+1],power=power)
@@ -85,7 +90,12 @@ def history(root,path,first,last,k):
 
 if __name__=="__main__":
     if sys.argv[1:2]==["--profiles"]:
-        rows = list(profiles(Path(sys.argv[2]),map(int,sys.argv[3:])))
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--profiles",type=Path,required=True)
+        parser.add_argument("steps",type=int,nargs="+")
+        parser.add_argument("--parent",type=Path,help="Original run for an exact continuation")
+        args = parser.parse_args()
+        rows = list(profiles(args.profiles,args.steps,parent=args.parent))
     else:
         rows = list(history(Path(sys.argv[1]),Path(sys.argv[2]),*map(int,sys.argv[3:])))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
