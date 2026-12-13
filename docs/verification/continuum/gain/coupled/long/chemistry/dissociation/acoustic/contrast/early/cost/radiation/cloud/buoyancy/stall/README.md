@@ -1,5 +1,8 @@
 # Run 36 ends in a numerical stall
 
+The [first-iterate retry experiment](retry/) changes the physical
+state at step 137 but still fails the incremental energy check.
+
 The run exhausted its 512-step budget at 1370.455 yr. It is unusable
 for physical interpretation well before this point due to the
 [parcel and chemistry failures](../drivers/). All 513 checkpoints
