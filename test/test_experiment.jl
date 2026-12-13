@@ -47,6 +47,7 @@ end
 
 module ControllerChecks
 using Test, Titan
+using Titan.Driver: run!
 using Titan.Residuals: EqLayout
 using Titan.Trbdf2: advance_step!, TRBDF2_ACCEPT_LIMIT
 using Titan.NewtonKrylov: NKWorkspace
@@ -62,6 +63,30 @@ using Titan.NewtonKrylov: NKWorkspace
     before = copy(late)
     @test advance_step!(late,nk,cfg,bc,L;dt_cap=cfg.solver.dt_min).mode == :time_resolution
     @test isequal(late,before)
+
+    @testset "Completion requires reaching the requested clock time" begin
+        target = 1e14
+        opts = Titan.Config.config_to_dict(cfg)
+        solver = opts["solver"]
+        solver["t_stop"] = target
+        solver["max_steps"] = 1
+        one_step = Titan.Config.config_from_dict(opts)
+        last = copy(initial)
+        last.time = target - 1.0
+        before_last = copy(last)
+        # The old relative stopping tolerance silently skipped this second.
+        solver["dt_min"] = 2.0
+        @test run!(last,Titan.Config.config_from_dict(opts),bc) == (:infeasible_dt,0)
+        @test isequal(last,before_last)
+        @test run!(last,one_step,bc) == (:t_stop,1)
+        @test last.time == target
+        @test run!(last,one_step,bc) == (:t_stop,0)
+
+        # An unbounded target leaves the step budget in control.
+        solver["t_stop"] = Inf
+        @test run!(last,Titan.Config.config_from_dict(opts),bc) == (:max_steps,1)
+        @test last.time > target
+    end
 
     # Force an accurate Newton solve with an impossible curvature target at
     # the floor. The rejected state must survive for a clean restart.

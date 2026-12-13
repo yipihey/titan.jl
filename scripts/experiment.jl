@@ -152,21 +152,8 @@ function initialize(dir,prob)
     toml(joinpath(dir,"boundary.toml"),boundary_dict(prob.bc))
 end
 
-# Two rounded half steps can leave exactly one clock tick before an
-# output time. Taking that last tick resets the controller to a step of
-# order eps(t). Split the remaining interval instead, only when both
-# pieces fit above dt_min. Never increase a proposal or any hard cap.
-function target_cap(t,target,proposal,dt_min,limit=Inf)
-    cap = min(target-t,limit)
-    endpoint = t + min(proposal,cap)
-    if isfinite(target) && t < endpoint < target && nextfloat(endpoint) == target
-        mid = t + (target-t)/2
-        if dt_min <= mid-t <= min(proposal,cap) && target-mid >= dt_min
-            return mid-t
-        end
-    end
-    cap
-end
+# Analysis scripts can load this module against an archived Titan project.
+include(joinpath(@__DIR__, "..", "src", "solver", "TargetTime.jl"))
 
 function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_observer=nothing, lines=nothing)
     st,cfg,bc = prob

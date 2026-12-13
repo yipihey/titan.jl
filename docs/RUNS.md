@@ -314,7 +314,12 @@ inflow and moving-boundary terms before drawing conservation conclusions.
 The controller label covers both error-based and Newton-cost growth limits.
 TR-BDF2 targets a normalized curvature of 1 and accepts up to 1.2. The
 existing margin limits retries near the target. This is a weighted indicator,
-so check sensitivity at equal physical times. The minimum dt is a stop
+so check sensitivity at equal physical times. Both the managed runner and
+`Titan.Driver.run!` require the stored time to reach the target. A relative
+tolerance of 10⁻¹⁴ would skip a full second at 10¹⁴ s. If a proposal would
+land one representable timestamp short, the drivers split the remaining
+interval when both parts fit the minimum dt and the first fits the step cap.
+The minimum dt is a stop
 condition if the error remains too large (`error_floor`) or a hard bound
 requires a smaller dt (`infeasible_dt`). If adding dt cannot advance the
 Float64 clock, the step fails with `time_resolution`. Inspect `failure_mode`
