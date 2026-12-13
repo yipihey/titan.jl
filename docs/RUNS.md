@@ -44,6 +44,12 @@ Without it the red inflow ends at 22.55 pc. Beyond the measured range of
 each of temperature, velocity and H₂ fraction, Titan holds that field's
 last value. Read the individual mass limits before extending the domain.
 
+For the experimental [density reconstruction](verification/red/density/README.md)
+add `--red-density --cloud-msun 20000` to a fresh eulerian run. Specify
+the mass once. This changes the initial distribution and the inflow
+density. The new cloud needs its own output directory. Use the original
+checkpoint, with neither initial option, to resume either formulation.
+
 Each starts with 100 zones, six radiation groups,
 coupled primordial kinetics, nuclear reactions, neutrinos and convection.
 The recipe overrides the defaults in configs/popiii_default.toml. Read the

@@ -111,6 +111,9 @@ stability or collapse.
 identify the original files. Provenance and binary hashes are specific
 to these runs. Use the physical comparisons below on a new run.
 
+See the [continuous density trial](density/README.md) for the observed
+velocity reversal, force refinement and first sound crossing.
+
 ## Reproduce
 
 Use the solver revision for the two fresh runs, the analysis checkout for

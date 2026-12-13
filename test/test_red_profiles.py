@@ -13,6 +13,42 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_integrated_density(self):
+        knots = rows("density/knots.csv")
+        forces = rows("density/forces.csv")
+        self.assertEqual(len(knots),42)
+        for row in knots:
+            residual = row["integral_msun"]/row["panel_b_msun"]-1
+            self.assertEqual(residual,row["relative_error"])
+        self.assertEqual(len(forces),200)
+        for base,trial in zip(rows("forces.csv"),forces,strict=True):
+            self.assertEqual(base["r_pc"],trial["r_pc"])
+            self.assertEqual(base["dm_msun"],trial["dm_msun"])
+            self.assertLess(trial["u_cm_s"],0)
+        self.assertAlmostEqual(forces[-1]["gas_msun"],20000)
+        self.assertGreater(forces[131]["support"],0)
+        with (ROOT/"density/refinement.csv").open() as f:
+            table = list(csv.DictReader(f))
+        self.assertEqual(len(table),8)
+        for original,trial in zip(table[::2],table[1::2],strict=True):
+            self.assertEqual(original["zones"],trial["zones"])
+            self.assertEqual(trial["profile"],"density")
+            self.assertAlmostEqual(float(trial["total_msun"]),float(original["total_msun"]))
+            self.assertLess(abs(float(trial["min_pressure_over_g"])),abs(float(original["min_pressure_over_g"])))
+
+    def test_initial_reversal_precedes_central_rebound(self):
+        track = rows("density/control/reversal.csv")
+        flow = rows("density/centre.csv")
+        self.assertEqual(len(track),41)
+        for row,face in zip(track[1:],flow,strict=True):
+            self.assertEqual(row["time_s"],face["time_s"])
+            self.assertEqual(row["centre_K"],face["T1_K"])
+            self.assertEqual(row["centre_minus_next_K"],face["T1_K"]-face["T2_K"])
+        first = next(row for row in track if row["outward_faces"])
+        self.assertEqual(first["face"],130)
+        self.assertLess(first["time_s"],min(track,key=lambda r:r["centre_K"])["time_s"])
+        self.assertGreater(track[-1]["centre_K"],track[0]["centre_K"])
+
     def test_offline_mass_and_pressure(self):
         p, density, forces = map(rows, ("pressure.csv","panel.csv","forces.csv"))
         self.assertEqual(len(p),200)
