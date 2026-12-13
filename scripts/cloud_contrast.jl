@@ -4,7 +4,7 @@ include("cloud_energy.jl")
 include("verified_cloud.jl")
 using Titan.TDC: tdc_local
 using Titan.Residuals: _tdc_par
-using Titan.Constants: G_NEWTON
+using Titan.Constants: G_NEWTON, A_RAD
 
 function contrast_row(s,cfg,bc,w,k)
     j = k+1
@@ -33,7 +33,7 @@ function contrast_row(s,cfg,bc,w,k)
     row
 end
 
-function contrast_history(root,manifest,out,first,last)
+function contrast_history(root,manifest,out,first,last; pressure=false)
     verify_cloud_inputs(root,manifest,first,last)
     function observe(st,cfg,bc,w)
         cfg.hydro.gravity === :newtonian && bc.ext_halo !== nothing ||
@@ -42,6 +42,12 @@ function contrast_history(root,manifest,out,first,last)
         open(path,"a") do io
             for k in 1:st.nz-1
                 row = contrast_row(st,cfg,bc,w,k)
+                if pressure
+                    # Keep the two local expansion points separate.
+                    row = (;row...,T_inner=st.T[k],T_outer=st.T[k+1],
+                           gas_inner=w.pθ[k],gas_outer=w.pθ[k+1],
+                           eq_inner=A_RAD*st.T[k]^4,eq_outer=A_RAD*st.T[k+1]^4)
+                end
                 st.step == first && k == 1 && println(io,join(keys(row),","))
                 println(io,join(values(row),","))
             end
@@ -53,6 +59,7 @@ function contrast_history(root,manifest,out,first,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==5 || error("Expected RUN MANIFEST NEW_OUT FIRST LAST")
-    contrast_history(ARGS[1:3]...,parse.(Int,ARGS[4:5])...)
+    pressure = length(ARGS)==6 && ARGS[end]=="--pressure"
+    length(ARGS)==5 || pressure || error("Expected RUN MANIFEST NEW_OUT FIRST LAST [--pressure]")
+    contrast_history(ARGS[1:3]...,parse.(Int,ARGS[4:5])...;pressure)
 end

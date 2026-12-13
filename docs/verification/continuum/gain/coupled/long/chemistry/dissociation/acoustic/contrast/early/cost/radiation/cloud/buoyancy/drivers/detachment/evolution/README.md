@@ -151,6 +151,37 @@ feedback or a proposed evolution law. The test leaves unresolved
 the validity of the radiation response and of pressure balance
 during rapid motion.
 
+## Does the pressure problem occur elsewhere?
+
+The pressure replay checks **all 99 interior faces** at steps 1–33.
+Of 3267 samples, 1507 have nonnegative contrast and 1488 of those
+also have positive speed. Every inner (19) and outer (13) pressure
+excess occurs at face 83. All 33 linear deficits there exceed 1.
+These tests differ at step 20. The linearized density derivative
+also includes the chemical response.
+
+The separate explorer replay of Run 41 has a **Warm parcel** plot
+under Convection. Probe zone 83 to see its outer face. Each curve
+applies the same warm perturbation to one of the neighbouring shells.
+Negative contrasts and the surface are unavailable. A large value
+alone need not imply heating. Inspect the velocity and flux too.
+Replay profiles are stored as Float32. The check below independently
+evaluates the pressure difference with 80 decimal digits of precision
+and compares the exported values, including unavailable entries.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_contrast.jl "$RUN41" "$HERE/history/prefix.sha256" "$ALL" 1 33 --pressure
+python3 -B scripts/parcel_profiles.py "$ALL/contrast.csv" "$RUN41" 1 33 "$REPLAY" "$HERE/history/prefix.sha256"
+python3 -B test/check_parcel_profiles.py "$RUN41" "$ALL/contrast.csv" "$REPLAY"
+node test/explorer_parcel.cjs "$VIEW" "$REPLAY" "$HERE/pressure-budget.csv"
+```
+
+ALL and REPLAY must be new directories outside the run. VIEW selects
+the saved REPLAY in the explorer. The 375-pixel browser check compared
+66 pressure values to the independent shell replay, checked the
+missing surface and exported the last profile through the public route.
+
 ## Later donor temperatures
 
 At step 44 (964.55 yr) the [donor](donor44.csv) has cooled to 2.47 K

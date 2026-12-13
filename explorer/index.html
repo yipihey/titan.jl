@@ -434,6 +434,7 @@ const PANELS = [
   { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
   { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
   { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },

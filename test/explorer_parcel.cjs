@@ -1,9 +1,9 @@
-// node test/explorer_parcel.cjs URL_WITH_RUN REPLAY_DIRECTORY
+// node test/explorer_parcel.cjs URL_WITH_RUN REPLAY_DIRECTORY [PRESSURE_BUDGET_CSV]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
-const [url,root] = process.argv.slice(2);
+const [url,root,budget] = process.argv.slice(2);
 const data = fs.readFileSync(path.join(root,"face.csv"),"utf8").trim().split("\n");
 const names = data.shift().split(",");
 const expected = data.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[names[i],+v])));
@@ -31,6 +31,21 @@ const expected = data.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[nam
     await page.fill("#zone","1");
     assert.equal(+(await page.textContent("#sample")), +Math.fround(expected.at(-1).deficit).toPrecision(9));
     assert.match(await page.textContent("#origin"),/Parcel replay of .*contrast SHA-256/);
+    let refPressure;
+    if (budget) {
+      const lines = fs.readFileSync(budget,"utf8").trim().split("\n");
+      const keys = lines.shift().split(",");
+      const refs = lines.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[keys[i],+v])));
+      const face = refs[0].face;
+      const values = await page.evaluate(k=>RUNS[ST.run].frames.map(({s,f})=>
+        [s.step,f.parcel_q_inner[k-1],f.parcel_q_outer[k-1]]),face);
+      assert.deepEqual(values,refs.map(r=>[r.step, Math.fround(r.full_inner), Math.fround(r.full_outer)]));
+      await page.selectOption("#field","parcel_q_outer");
+      await page.fill("#zone",String(face));
+      assert.equal(+(await page.textContent("#sample")), +values.at(-1)[2].toPrecision(9));
+      refPressure = [face,values.at(-1)[2]];
+      console.log("verified pressure fractions on both sides",values.length,values.at(-1));
+    }
     await page.fill("#zone","100");
     assert.equal(await page.textContent("#sample"),"Unavailable");
     const pending = page.waitForEvent("download");
@@ -39,6 +54,7 @@ const expected = data.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[nam
     const header = rows.shift().replaceAll('"',"").split(",");
     assert.equal(+rows[0].split(",")[header.indexOf("parcel_flux")],sample.at(-1)[2]);
     assert.equal(rows.at(-1).split(",")[header.indexOf("parcel_deficit")],"");
+    if (budget) assert.equal(+rows[refPressure[0]-1].split(",")[header.indexOf("parcel_q_outer")],refPressure[1]);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
     console.log("mobile parcel samples, missing surface and CSV",sample.length,sample.at(-1));

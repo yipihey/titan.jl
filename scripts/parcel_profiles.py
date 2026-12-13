@@ -11,6 +11,7 @@ import sys
 import tomllib
 
 from explorer.serve import LEDGERS, join_steps
+from cloud_parcel_pressure import pressure_share
 
 
 def rows(path):
@@ -73,6 +74,14 @@ def verify(path, run, start, stop, output, reference=None):
             heat = r["rho"]*w*r["cp"]*r["T"]
             check("flux",r["flux"],heat*deficit/r["delta"],abs(heat)*scale/r["delta"])
             r.update(drive=4*drive/g,loss=4*loss/g)
+            if "gas_inner" in r:
+                change = r["T"] * r["theta"]
+                if r["T"] != (r["T_inner"]+r["T_outer"])/2:
+                    raise ValueError("Face and shell temperatures differ")
+                for side in ("inner", "outer"):
+                    r["q_"+side] = (pressure_share(r["eq_"+side], r["gas_"+side],
+                                                    r["T_"+side], change)
+                                     if change >= 0 else math.nan)
             group.append(r)
             if zone == 1:
                 first_face.append(r)
@@ -133,7 +142,16 @@ def publish(path,run,start,stop,output,manifest,reference):
     meta = json.loads((source/"frames.json").read_text())
     fields = meta["fields"]
     stride = len(fields)*4
-    added = [["parcel_"+k,d] for k,d in FIELDS.items()]
+    columns = FIELDS.copy()
+    with path.open() as stream:
+        if "gas_inner" in next(csv.reader(stream)):
+            for side in ("inner","outer"):
+                columns["q_"+side] = (
+                    f"At this zone’s outer face, LTE radiation pressure increase divided by "
+                    f"the {side} shell’s gas pressure for the warm contrast ΔT = T_face θ. "
+                    "Above 1 the parcel cannot balance pressure. Negative contrasts are omitted. "
+                    "Check speed for active transport. This tests an assumption, not the evolved field.")
+    added = [["parcel_"+k,d] for k,d in columns.items()]
     if set(k for k,_ in added).intersection(k for k,_ in fields):
         raise ValueError("Duplicate parcel fields")
     fields.extend(added)
@@ -158,7 +176,7 @@ def publish(path,run,start,stop,output,manifest,reference):
                     raise ValueError("Truncated input")
                 f["off"] = dest.tell()
                 dest.write(block)
-                for k in FIELDS:
+                for k in columns:
                     dest.write(struct.pack(f"<{n}f",*(r[k] for r in group),math.nan))
         # Keep solver history for the accepted-duration clock in the viewer.
         with (source/"perf.csv").open() as src, (stage/"perf.csv").open("x") as dst:
@@ -174,7 +192,8 @@ def publish(path,run,start,stop,output,manifest,reference):
                 raise ValueError("Missing final solver record")
         solver = json.loads((run/"provenance.json").read_text())
         scripts = ("cloud_contrast.jl","cloud_energy.jl","verified_cloud.jl",
-                   "parcel_profiles.py","explorer/serve.py","experiment.jl")
+                   "parcel_profiles.py","cloud_parcel_pressure.py","cloud_travel.py",
+                   "explorer/serve.py","experiment.jl")
         meta["parcel_replay"] = dict(source=run.name,first=start,last=stop,
             source_id=hashlib.sha256(json.dumps(solver["files"],sort_keys=True).encode()).hexdigest(),
             solver=solver["git"],original_sha256=hashes["provenance.json"],
