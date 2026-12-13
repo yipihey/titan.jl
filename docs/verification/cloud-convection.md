@@ -35,6 +35,52 @@ pressure-balanced adiabatic displacement. At face 83 even the sound
 crossing time between cell centres is 60,142 yr, much longer than
 the development of the temperature split.
 
+## Does the local gradient persist across an eddy?
+
+No at the main initial inversion. In a pressure-balanced monatomic
+gas, define S = ln ρ − (3/5) ln P. The change in S from the inner to
+the outer endpoint is the logarithm of the ambient density divided
+by the density of an adiabatically displaced parcel. An increasing
+S gives a lighter outward parcel. The **force** also depends on the
+direction of the pressure gradient, as above.
+
+Run 41 uses a half mixing length L of 0.26364 pc on its first
+recorded step, 74.96% of the face radius and 3.03 times the spacing
+of the two cell centres. Use this L/r at both initial inversions
+and on both pressure fits for a controlled comparison. Only the
+original log grid supplies the measured L. The [results](cloud-span.csv)
+compare the extrapolation L ΔS/Δr with three differences measured
+across the initial profile. Each interval has length L. The inner
+interval ends at the face, the outer one starts there and the centred
+interval straddles it. Values below interpolate S linearly in radius
+between the arithmetic shell centres used in Titan.
+
+| Grid and face | Local extrapolation | Inner | Outer | Centred |
+|---|---:|---:|---:|---:|
+| Log 83 | +0.481 | −0.145 | −0.122 | −0.035 |
+| Smooth 82 | +0.311 | −0.166 | −0.078 | −0.033 |
+| Log 83, pressure fit | −0.0068 | −0.113 | −0.156 | −0.086 |
+| Smooth 82, pressure fit | −0.0134 | −0.132 | −0.116 | −0.062 |
+
+At L/8 the three gas contrasts on the original log grid agree
+with the local +0.0601. By L the sign reverses for all three
+intervals on both original grids. Interpolating S in log radius
+gives the same reversal. Neglecting Δln P altogether, a limit
+motivated by the nearly uniform background radiation stress, gives
++1.219 locally versus −0.081 centred at face 83. This is a check
+of spatial extrapolation, independent of the heat capacity error.
+It does not prove an eddy can travel that far, determine the
+appropriate path, or justify replacing the gradient with a spatial
+average. A credible model must explain both the growth of a small
+initial displacement and its response to a reversal along its path.
+
+Reproduce from the repository root with
+
+```sh
+python3 scripts/cloud_span.py docs/verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy > span.csv
+python3 -B -m unittest discover -s test -p test_cloud_span.py
+```
+
 ## What amplifies it?
 
 1. **Parcel expansion.** The [fresh paired-rate run][fresh] reaches
