@@ -2,6 +2,11 @@
 
 Usage: compare_cloud_states.py REFERENCE TRIAL > differences.csv
 The two checkpoints must share initial and boundary data (check run provenance).
+The first largest absolute change is reported with both signed values and a
+one-based index. For individual E_g and F_g fields this denotes the shell
+and face respectively. For aggregate matrices it is the flat h5dump position.
+Identical fields have no change location. relative_sup is normalized by the
+reference peak and is undefined when that peak is zero.
 """
 import csv
 import math
@@ -51,12 +56,21 @@ def compare(ref, trial):
         x,y = a[name],b[name]
         if len(x) != len(y):
             raise ValueError("Different shapes for "+name)
-        gap = [abs(i-j) for i,j in zip(x,y)]
-        scale = max(map(abs,x))
-        yield dict(time_s=time,field=name,entries=len(x),changed=sum(d!=0 for d in gap),
-                   reference_max_abs=scale,max_abs=max(gap),
-                   relative_sup=max(gap)/scale if scale else None,
-                   max_fractional=max(d/v for d,v in zip(gap,x)) if name in ("rho","T") else None)
+        yield differences(time, name, x, y)
+
+
+def differences(time, name, x, y):
+    gap = [abs(i-j) for i,j in zip(x,y,strict=True)]
+    peak = max(gap)
+    where = gap.index(peak) if peak else None
+    scale = max(map(abs,x))
+    return dict(time_s=time, field=name, entries=len(x), changed=sum(d!=0 for d in gap),
+                reference_max_abs=scale, max_abs=peak, relative_sup=peak/scale if scale else None,
+                max_fractional=max(d/v for d,v in zip(gap,x)) if name in ("rho","T") else None,
+                trial_max_abs=max(map(abs,y)),
+                max_abs_index=where+1 if where is not None else None,
+                reference_at_change=x[where] if where is not None else None,
+                trial_at_change=y[where] if where is not None else None)
 
 
 if __name__ == "__main__":
