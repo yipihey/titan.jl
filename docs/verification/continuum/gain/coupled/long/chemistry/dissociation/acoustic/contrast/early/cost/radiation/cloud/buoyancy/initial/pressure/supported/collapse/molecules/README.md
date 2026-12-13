@@ -48,8 +48,9 @@ This is distinct from the earlier unstable original-profile case.
 ## Resolution and cost
 
 The largest ratio of step duration to the instantaneous chemical
-timescale in these 43 profiles is 0.2364 at step 108. A temporal
-refinement test is needed there. The [previous step 99 test](../refinement/)
+timescale in these 43 profiles is 0.2364 at step 108. The [step 108
+refinement](refinement/) finds 0.708% more central H₂ in the original
+step than in eight subdivisions. The [previous step 99 test](../refinement/)
 precedes this transition. The [conservation ledger](../../reference/conservation.csv)
 gives 1.143e46 erg of escaped H₂ energy, +4.307e42 erg signed imbalance
 and 4.557e42 erg summed absolute imbalance for advances 106–147.
