@@ -2,9 +2,11 @@ import math
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from cloud_density import audit_gravity, crossings, stored_log
+from cloud_density import audit_gravity, compare, crossings, stored_log
 from compare_cloud_forces import Snapshot, check_gravity
 from force_window import G
 
@@ -26,6 +28,29 @@ class DensityCrossings(unittest.TestCase):
         frame["mom_gravity"] = [-G*2]
         with self.assertRaisesRegex(ValueError, "checkpoint mass"):
             audit_gravity(snap, None)
+
+    def test_equal_time_refinement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = [Path(tmp)/name for name in ("base","tight")]
+            for root in roots:
+                root.mkdir()
+                (root/"boundary.toml").write_text("")
+                (root/"latest.toml").write_text("step = 9")
+            def snap(time,rtol):
+                return Snapshot({"solver":{"dterr_rtol":rtol}},{"r":[0.,1.]},time,{},[],{})
+            def run(last, steps=(4,7)):
+                with patch("cloud_density.snapshot",side_effect=[snap(0.,0.01),snap(1.,0.01),last]), \
+                     patch("cloud_density.sample",side_effect=lambda i,s,*args:dict(step=i,time_s=s.time)):
+                    return compare(roots,None,1,False,refine_time=True,steps=steps)
+            valid = snap(1.,0.005)
+            self.assertEqual([r["step"] for r in run(valid)],[4,7])
+            for bad in (snap(math.nextafter(1.,0.),0.005), snap(1.,0.01),
+                        valid._replace(initial={"r":[0.,2.]})):
+                with self.assertRaises(ValueError):
+                    run(bad)
+            for steps in ((4,),(-1,7),(4,10)):
+                with self.assertRaises(ValueError):
+                    run(valid,steps)
 
     def test_moving_peak_reversal_and_multiple_targets(self):
         values = [(1, .5), (.8, 3), (1.5, .9), (4, 1)]

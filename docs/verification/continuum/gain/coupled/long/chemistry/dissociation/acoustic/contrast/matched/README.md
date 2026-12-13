@@ -187,6 +187,11 @@ Compare both central and peak-density conditions, force moments, H₂
 luminosity by shell and integrated line energy. A run that fails to
 reach the target supplies no equal-time error estimate.
 
+The [completed time refinement](time/README.md) reached the target
+at step 348. The central H₂ fraction differs by 10.28% and integrated
+escaped energy by 0.0648%. The independent gravity comparison exposed
+a mass discrepancy that changes the rounded profile at one face.
+
 ### First separation under time refinement
 
 The [tighter trial](tighter30/solver.csv) starts from the same cloud
@@ -204,7 +209,7 @@ afterward. Comparing the two step-30 states would mix different times.
 
 ```sh
 set -e
-python3 -B scripts/cloud_prefix.py "$TIGHT" 30 "$HERE/tighter30"
+python3 -B scripts/cloud_prefix.py --at-least "$TIGHT" 30 "$HERE/tighter30"
 cmp "$TRIAL/Manifest.toml" "$TIGHT/Manifest.toml"
 cmp "$TRIAL/boundary.toml" "$TIGHT/boundary.toml"
 for k in {0..29}

@@ -1,8 +1,10 @@
 """Bracket the first saved peak-density crossings on the same cloud grid.
 
 python3 -B scripts/cloud_density.py RUN [TRIAL ...] --shell 65 --density 1e-16 1e-15
-Supply strictly increasing targets in g cm^-3. Requires h5dump. Use
---vary-diffusion to allow a change in convection.alpha_t alone.
+Supply strictly increasing targets in g cm^-3, or use --steps with one
+saved step per run at exactly the same time. Requires h5dump. Use
+--vary-diffusion to change only convection.alpha_t or --refine-time
+to decrease solver.dterr_rtol alone.
 """
 import argparse
 import csv
@@ -82,13 +84,17 @@ def sample(step, snap, shell, halo):
                 **audit_gravity(snap, halo))
 
 
-def compare(roots, targets, shell, vary_diffusion):
+def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=None):
+    if steps is not None and (len(steps)!=len(roots) or any(i<0 for i in steps)):
+        raise ValueError("Select one nonnegative step per run")
+    if (targets is None)==(steps is None) or (vary_diffusion and refine_time):
+        raise ValueError("Choose one comparison and at most one control")
     first = roots[0]
     boundary = (first/"boundary.toml").read_bytes()
     halo = tomllib.loads(boundary.decode()).get("ext_halo")
     reference = snapshot(first, 0)
     rows = []
-    for root in roots:
+    for index,root in enumerate(roots):
         if (root/"boundary.toml").read_bytes() != boundary:
             raise ValueError("Different boundary data")
 
@@ -97,13 +103,22 @@ def compare(roots, targets, shell, vary_diffusion):
             snap = snapshot(root, step)
             if snap.initial != reference.initial:
                 raise ValueError("Different initial states")
-            if snap.config != reference.config:
-                if not vary_diffusion:
-                    raise ValueError("Different controls")
-                check_control(reference.config, snap.config, diffusion=True)
+            if index and (vary_diffusion or refine_time):
+                check_control(reference.config, snap.config, diffusion=vary_diffusion)
+            elif snap.config != reference.config:
+                raise ValueError("Different controls")
             return snap
 
         stop = tomllib.loads((root/"latest.toml").read_text())["step"]
+        if steps is not None:
+            i = steps[index]
+            if i > stop:
+                raise ValueError("Step not published")
+            snap = get(i)
+            if rows and snap.time != rows[0]["time_s"]:
+                raise ValueError("Unequal elapsed times")
+            rows.append(dict(run=root.name, **sample(i,snap,shell,halo)))
+            continue
         frames = saved_frames(root, 0, stop)
         for target, step in crossings(frames, targets, lambda i: max(get(i).state["rho"])):
             before, after = get(step-1), get(step)
@@ -118,11 +133,16 @@ def compare(roots, targets, shell, vary_diffusion):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", type=Path, nargs="+")
-    parser.add_argument("--density", type=float, nargs="+", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--density", type=float, nargs="+")
+    mode.add_argument("--steps", type=int, nargs="+")
     parser.add_argument("--shell", type=int, required=True)
-    parser.add_argument("--vary-diffusion", action="store_true")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--vary-diffusion", action="store_true")
+    control.add_argument("--refine-time", action="store_true")
     args = parser.parse_args()
-    rows = compare(args.runs, args.density, args.shell, args.vary_diffusion)
+    rows = compare(args.runs, args.density, args.shell, args.vary_diffusion,
+                   refine_time=args.refine_time,steps=args.steps)
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
