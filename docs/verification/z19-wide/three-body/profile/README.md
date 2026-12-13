@@ -82,6 +82,38 @@ argument selects the reference step without changing the proposed
 duration. The full proposed step from 102 ends at the saved clock
 of 104, after two equal half-steps in the original calculation.
 
+## One full step against the archived halves
+
+The [corrected replay](masked/comparison.csv) reproduced step 102
+exactly. It then accepted the entire 8.26966876586e9 s proposal at
+step 103. Both clock components matched the archived step 104.
+The step counts and controller histories necessarily differ.
+In [solve 6](masked/iterations.csv) the [first full Newton trial](masked/trials.csv)
+reduced the norm from 4.016684e−6 to 4.011115e−6. The omitted
+rows contributed 3.53e−7 to the new norm. This solve finished
+in nine iterations and 306 GMRES iterations with no fallback.
+The first five solves had already taken a different path. Across
+the full trial, [18 of 68 linear solves](masked/linear.csv) still
+missed their requested targets.
+
+| From step 102 to the same clock | Original solver | Full residual in augmented solve |
+|---|---:|---:|
+| Accepted steps | 2 | 1 |
+| Newton retries | 1 | 0 |
+| GMRES iterations including rejected proposals | 3,217 | 1,588 |
+| H₂ transfers | 12 | 5 |
+| Central T (K) | 612.71653 | 612.75926 |
+| Escaped H₂ energy (erg) | 4.658421e44 | 4.659474e44 |
+| Energy imbalance (erg) | +7.0861e39 | +8.3297e40 |
+| Imbalance / escaped energy | 0.00152% | 0.01788% |
+
+Maximum absolute differences over the cloud were 0.04295 K or
+less in T, 6.88e−19 g/cm³ in density, 9.17 cm/s in face speed
+and 2.24e−5 in chemical fractions. The reduced work came with
+an 11.76-fold increase in energy imbalance. This experiment changes
+the solver path and the accepted step duration together. It gives
+no timing estimate at fixed accuracy. Keep it offline.
+
 Use one Julia thread and the original solver and input hashes
 from the [parent record](../../README.md). Use fresh output
 directories. Timing and sampling counts vary between invocations.
@@ -99,4 +131,12 @@ julia --startup-file=no --compiled-modules=existing -t1 -O0 --project="$SOLVER" 
   test/check_cloud_archive.jl "$RUN" "$check/later/prefix.sha256"
 julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
   scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/masked" 102 2.840184e14 104
+cmp "$check/masked/comparison.csv" "$record/three-body/profile/masked/comparison.csv"
+for name in iterations cauchy linear trials
+do
+  awk -F, 'NR==1||$1==103' "$check/masked/$name.csv" | cmp - "$record/three-body/profile/masked/$name.csv"
+done
+# Repeat both solver paths with each proposal capped at the original duration.
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
+  scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/fixed" 102 2.840184e14 104 --fixed-pair
 ```

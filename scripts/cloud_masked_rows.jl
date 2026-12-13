@@ -20,7 +20,7 @@ function install_trial(root)
     observe_newton(root,false,true;experiment=true)
 end
 
-function compare_step(tables,root,pin,out,anchor,target,last)
+function compare_step(tables,root,pin,out,anchor,target,last;fixed=false,trial=true)
     last > anchor || error("Need an endpoint after the reproduced step")
     verify_cloud_inputs(root,pin,anchor-1,last)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -29,13 +29,16 @@ function compare_step(tables,root,pin,out,anchor,target,last)
     nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(tables,root),st.nz)
     tracefile[] = joinpath(mkdir(out),"iterations.csv")
-    for k in anchor:anchor+1
+    for k in anchor:(fixed ? last : anchor+1)
         before,stage = copy(st),copy(st)
-        include_masked_rows[] = k > anchor
+        include_masked_rows[] = trial && k > anchor
+        ref = archived_cloud_state(root,cfg,fixed || k == anchor ? k : last)
+        # Force only the archived time caps in the separate controls.
+        # An earlier return is a failed match, never a replacement state.
+        cap = fixed && k > anchor ? ref.dt : Inf
         gm,tr = nk.gmres_total,lines.transfers
-        res = advance_step!(st,nk,cfg,bc,L;lines,target,st_g_out=stage)
+        res = advance_step!(st,nk,cfg,bc,L;lines,target,dt_cap=cap,st_g_out=stage)
         res.ok && res.mode == :trbdf2 || error("No TR-BDF2 endpoint at $k")
-        ref = archived_cloud_state(root,cfg,k == anchor ? k : last)
         st !== ref && st.step==k && st.dt==res.dt_used || error("Lost trial endpoint")
         Titan.State.clock_after(before.time,before.time_lo,res.dt_used)==(st.time,st.time_lo) ||
             error("Trial clock does not match duration")
@@ -55,14 +58,26 @@ function compare_step(tables,root,pin,out,anchor,target,last)
         Experiment.append_row(joinpath(out,"comparison.csv"),row)
         println(row)
         flush(stdout)
+        fixed && !matched && error("Failed to match the reference clock at $k")
     end
     verify_cloud_inputs(root,pin,anchor-1,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS) in (6,7) || error("Expected TABLES RUN PIN FRESH_OUTPUT ANCHOR TARGET_S [COMPARE_STEP]")
+    fixed = length(ARGS)==8 && ARGS[8]=="--fixed-pair"
+    length(ARGS) in (6,7) || fixed || error("Expected TABLES RUN PIN FRESH_OUTPUT ANCHOR TARGET_S [COMPARE_STEP [--fixed-pair]]")
     install_trial(ARGS[2])
     anchor = parse(Int,ARGS[5])
-    last = length(ARGS)==7 ? parse(Int,ARGS[7]) : anchor+1
-    Base.invokelatest(compare_step,ARGS[1:4]...,anchor,parse(Float64,ARGS[6]),last)
+    last = length(ARGS)>=7 ? parse(Int,ARGS[7]) : anchor+1
+    target = parse(Float64,ARGS[6])
+    if fixed
+        out = mkdir(ARGS[4])
+        for trial in (false,true)
+            solve_number[] = 0
+            dest = joinpath(out,trial ? "trial" : "control")
+            Base.invokelatest(compare_step,ARGS[1:3]...,dest,anchor,target,last;fixed,trial)
+        end
+    else
+        Base.invokelatest(compare_step,ARGS[1:4]...,anchor,target,last)
+    end
 end
