@@ -1,4 +1,8 @@
-# Science workflow verification, 12 December 2026
+# Science workflow verification
+
+The [ABN02 convection investigation](cloud-convection.md) separates
+the initial density inversion, parcel response, cold chemistry and a
+solver stall. It links the measured histories and reproduction tests.
 
 The [z = 19 spectral cloud](continuum/gain/coupled/long/README.md)
 records the inputs, accepted checkpoints and force diagnostics for

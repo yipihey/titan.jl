@@ -9,6 +9,8 @@ A clean, pure-Julia 1D implicit spherical/planar multigroup radiation-hydrodynam
 ## Running and developing v2
 
 Start with the [run guide](docs/RUNS.md) and [development map](AGENTS.md).
+See the [ABN02 convection investigation](docs/verification/cloud-convection.md)
+for the current limits of the low-density collapse experiments.
 Use `bin/titan test smoke` for quick checks and `bin/titan run eulerian --out runs/cloud --steps 1`
 for a managed run. Keep the Mach-based core, accretion surface and photosphere distinct.
 
@@ -33,7 +35,7 @@ Titan.jl v2 is built from first principles around strict mathematical invariants
   - `PrimordialNet.jl`: Coupled implicit `H⁺, H₂, He⁺, He²⁺` (+ optional `D⁺, HD`) with exact `FreeEnergyEOS` detailed balance, algebraic IFT trace intermediates (`H⁻, H₂⁺, Li⁺`), and branch-free shifted-weight photoionization rates.
   - `MultigroupOpacity.jl`: Direct smooth `N`-group continuum opacities (`χ_R, κ_P, κ_E, emiss`) from kinetic populations + Potekhin unbounding + exact analytical `K_*_noexp` Milne recombination emissivity (zero `NLOIT`, zero `mg_linetab!`), blending smoothly into `HighTOpacity.jl` above $T \approx 2\times 10^5\ \mathrm{K}$.
   - `ModelAtom.jl`: Compact H I ($n=1..5$), He I, He II ($n=1..5$) with exact detailed balance.
-  - `H2Levels.jl` and `H2Lines.jl` provide standalone level and line solvers requiring external tables. ABN02 uses analytic H₂ cooling in the IR group. See [physics limits](docs/MISSING_PHYSICS.md).
+  - ABN02 defaults to analytic H₂ cooling. The [managed runs](docs/RUNS.md) also support coupled H₂ line transfer with external tables. See [physics limits](docs/MISSING_PHYSICS.md).
   - `LyaPressure.jl`: Opt-in $C^\infty$ AD-safe Ly$\alpha$ trapping and radiation-pressure force multiplier.
 - **Convection, Nuclear Burning, Neutrinos & GR Gravity**
   - `TDC.jl` + `LinearResponse.jl` + `Mixing.jl`: Time-dependent convection with $C^\infty$ regularized Fischer–Burmeister complementarity, Henyey radiative losses, exact telescoping gas–turbulence energy exchange, and conservative diffusive mixing.
