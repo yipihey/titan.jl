@@ -63,6 +63,7 @@ input[type=number]::placeholder { color: var(--faint) }
 #coolingPeak { margin-top: 5px; min-height: 44px; width: 100%; white-space: pre-line; font-size: 12px }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
+#sec_track .card .hd .val.formation { height: 4lh }
 @media (max-width: 600px) { #nuv { height: 4lh } }
 .plot { position: relative; overflow: clip; min-width: 0; align-self: end }
 .guide { position: absolute; width: 1px; background: var(--muted); pointer-events: none }
@@ -175,6 +176,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <p id="runReview" class="specwarn" hidden></p>
   <button type="button" id="irCompare" hidden>Compare shell 2 infrared energy</button>
+  <button type="button" id="formationCompare" hidden>Compare H₂ formation in the centre and cloud</button>
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
     <div class="ctl"><label for="ovr">Overlay</label>
@@ -319,6 +321,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="zoneNote" hidden></p>
+    <div id="formationInfo" hidden>
+      <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Centre · shell 1</span>
+        <span><i class="sw" style="background:var(--run-b)"></i>Cloud · all shells</span></div>
+      <p class="note" id="formationBracket"></p>
+    </div>
     <p class="note" id="peakClockNote" hidden>Δt is the accepted step ending at this frame. The free-fall time √(3π / (32 G ρ)) uses the highest gas density at that endpoint. This uniform sphere reference ignores pressure and the halo. The ratio measures time sampling and gives no error bound.</p>
     <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre. When peak density reverses or repeats, the track follows time order and a tap selects the first closest frame.</p>
     <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
@@ -590,12 +597,16 @@ function shellWidths(logRadius) {
 }
 const shellPowerNote = "Net H₂ gas loss in erg s⁻¹ equals h2_line_net times spherical shell volume. Positive values cool the gas. The first radius is zero. Float32 log radii limit accuracy for narrow shells.";
 const coolingShareNote = "The fraction uses positive shell losses only. Heating contributes zero. Missing samples or no cooling leave a gap. " + shellPowerNote;
+function shellVolume(a,b) {
+  const volume = (4*Math.PI/3) * (b-a) * (a*a+a*b+b*b);
+  return b>a && a>=0 && finite(volume) && volume>0 ? volume : NaN;
+}
 function lineCooling(f) {
   const power = Float64Array.from(f.h2_line_net,(loss,i)=>{
     const b = R_SUN_CM * 10**f.logr_o[i];
     const a = i ? R_SUN_CM * 10**f.logr_o[i-1] : 0;
-    const value = loss * (4*Math.PI/3) * (b-a) * (a*a+a*b+b*b);
-    return b>a && (!i || a>0) && finite(value) ? value : NaN;
+    const value = loss * shellVolume(a,b);
+    return (!i || a>0) && finite(value) ? value : NaN;
   });
   let total = 0, peak = 0;
   for (let i=0; i<power.length; ++i) {
@@ -606,6 +617,36 @@ function lineCooling(f) {
   f.h2_shell_power = power;
   f.h2_cooling_share = Float64Array.from(power,x=>valid ? Math.max(0,x)/total : NaN);
   return valid ? peak : NaN;
+}
+const cloudLabels = {
+  cloud_neutral_s:["Cloud · net neutral three-body rate (molecules s⁻¹)",false],
+  cloud_hm_s:["Cloud · net H⁻ channel (molecules s⁻¹)",false],
+  cloud_net_s:["Cloud · net H₂ formation (molecules s⁻¹)",false],
+  cloud_neutral_over_net:["Cloud · three-body / net H₂ formation",false],
+  cloud_net_roundoff_s:["Cloud · net H₂ export uncertainty (molecules s⁻¹)",true]
+};
+const cloudNote = "Rates include reverse reactions and exclude transport. The cloud ratio divides two signed volume integrals over the entire spherical grid starting at zero. The neutral three-body channel includes reverse dissociation. Ratios can exceed one or be negative. A gap marks missing data, unresolved shells or a net rate indistinguishable from zero at export precision. The uncertainty estimates Float32 rounding of log radii and rate mantissas only.";
+function cloudChemistry(f) {
+  const missing = Object.fromEntries(Object.keys(cloudLabels).map(k=>[k,NaN]));
+  let a = 0, da = 0, neutral = 0, hm = 0, net = 0, error = 0;
+  // Round-to-nearest Float32, including half a subnormal spacing at zero.
+  const u = 2**-24 / (1-2**-24);
+  for (let i=0; i<f.logr_o.length; ++i) {
+    const r = f.logr_o[i], b = R_SUN_CM * 10**r, volume = shellVolume(a,b);
+    if (!finite(volume)) return missing;
+    // Propagate rounding through r³, allowing the two faces to err oppositely.
+    const db = (4*Math.PI/3)*b**3*Math.expm1(3*Math.LN10*(Math.abs(r)*u + 2**-150));
+    const rate = f.h2_rate_net[i], dv = da+db;
+    error += Math.abs(rate)*(dv + u*(volume+dv));
+    neutral += volume*f.h2_rate_neutral[i];
+    hm += volume*f.h2_rate_hm[i];
+    net += volume*rate;
+    a = b; da = db;
+  }
+  if (![neutral,hm,net,error].every(finite)) return missing;
+  const ratio = Math.abs(net)>error ? neutral/net : NaN;
+  return {cloud_neutral_s:neutral,cloud_hm_s:hm,cloud_net_s:net,
+    cloud_net_roundoff_s:error,cloud_neutral_over_net:finite(ratio) ? ratio : NaN};
 }
 function jeansProfile(f,widths=shellWidths(f.logr_o)) {
   const length = Float64Array.from(f.logrho,(logrho,i)=>{
@@ -785,10 +826,12 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
   return finite(scale) && scale > 0 ? imbalance/scale : NaN;
 }
 const SLAB = {
+  "@formation":["Three-body / net H₂ formation · selected run",false],
   ...acousticLabels,
   ...couplingTracks,
   ...peakLabels,
   ...Object.fromEntries(Object.entries(siteTracks).map(([k,v])=>[k,v.label])),
+  ...cloudLabels,
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -921,6 +964,9 @@ async function loadRun(e, retry=true) {
     const deriveCooling = desc.logr_o?.includes("[R_sun]") && "h2_line_net" in desc &&
       !("h2_shell_power" in desc || "h2_cooling_share" in desc);
     if (deriveCooling) Object.assign(desc,{h2_shell_power:shellPowerNote,h2_cooling_share:coolingShareNote});
+    const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
+      ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
+      Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
@@ -979,6 +1025,7 @@ async function loadRun(e, retry=true) {
         });
       }
       const cooling = deriveCooling ? lineCooling(f) : NaN;
+      if (cloud) Object.assign(s,cloudChemistry(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
@@ -1014,6 +1061,7 @@ async function loadRun(e, retry=true) {
       f.zone = Float32Array.from({ length: fr.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: fr.n }, (_, k) => k + 1.5);
       frames.push({ f, s, n: fr.n });
     }
+    if (cloud) derived.push(...Object.keys(cloudLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
     if (!meta.scalars.includes("step_imbalance_fraction") &&
         ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
@@ -1036,7 +1084,8 @@ async function loadRun(e, retry=true) {
       source = {...e, commit:p.solver, source_id:p.source_id, provenance_id:p.original_sha256};
     }
     if (!onTrack(key) || RUNS[key] !== prev) return;
-    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
+    const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
+    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
     // A new step can land between requests. Restart the whole read once,
     // only for an identified run whose inputs and attached replays still match.
@@ -1740,11 +1789,22 @@ function fillTrackSel() {
   const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => !["nz","t_yr","step","recent_s"].includes(k)) : [];
   const track = ST.zoneTrack;
   if (track && R?.desc[track.field] === track.definition) keys.unshift("@zone");
+  if (R?.formation) keys.unshift("@formation");
   const sig = keys.join(",") + "|" + (track?.label || ""); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
   sel.replaceChildren(...keys.map(k => new Option(k === "@zone" ? track.label : (SLAB[k] || [k])[0], k)));
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
 }
 const rateNote = $("chemNote").textContent;
+function formationBracket(frames) {
+  for (let i=1; i<frames.length; i++) {
+    const a = frames[i-1].s, b = frames[i].s;
+    if (b.step !== a.step+1 || !(a.centre_neutral_over_hm<=1 && b.centre_neutral_over_hm>1)) continue;
+    const density = finite(a.centre_nH_tot) && finite(b.centre_nH_tot) ?
+      " at central H nuclei densities of "+fmt(a.centre_nH_tot)+" and "+fmt(b.centre_nH_tot)+" cm⁻³" : "";
+    return "The first observed rise above H⁻ production in the centre falls between steps "+a.step+" and "+b.step+density+". Both channels produce H₂ at both samples.";
+  }
+  return "No upward crossing observed. We compare consecutive steps where both central rates are positive.";
+}
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
   const track = yk === "@zone" ? ST.zoneTrack : null;
@@ -1755,7 +1815,12 @@ function drawTrack() {
   const siteTrack = Object.hasOwn(siteTracks, yk);
   const coupling = Object.hasOwn(couplingNotes, yk);
   const acoustic = Object.hasOwn(acousticLabels, yk);
-  $("chemNote").hidden = !siteTrack && !coupling && !acoustic;
+  const formation = yk==="@formation", cloud = Object.hasOwn(cloudLabels,yk);
+  $("formationInfo").hidden = !formation;
+  $("trv").classList.toggle("formation",formation);
+  if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
+  $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud;
+  if (formation || cloud) $("chemNote").textContent = cloudNote;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
     " The signed change in ln T between consecutive profiles is divided by Δt / acoustic time at the endpoint. Requires the same saved outer radius. This is a step average." : "");
   if (coupling || siteTrack) $("chemNote").textContent = coupling ? couplingNotes[yk] : siteTracks[yk].note || rateNote;
@@ -1779,6 +1844,16 @@ function drawTrack() {
     }
   }
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
+  if (formation) {
+    const chart = scalarChart(cv,[
+      {k:"centre_neutral_over_net",c:tok("--run-a")},
+      {k:"cloud_neutral_over_net",c:tok("--run-b")}
+    ],{none:"No resolved net H₂ rates."});
+    historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(xk==="step" ? "" : " · step "+q.step)+
+      " · centre "+fmt(q.centre_neutral_over_net)+" · cloud "+fmt(q.cloud_neutral_over_net)+
+      (finite(q.centre_nH_tot) ? " · central nH "+fmt(q.centre_nH_tot)+" cm⁻³" : "")});
+    return;
+  }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {
     const R = RUNS[key]; if (!R || !R.frames.length || !onTrack(key)) continue;
@@ -2122,12 +2197,19 @@ function irComparison() {
   if (last<0) return;
   if (ST.playing) $("play").click();
   if (!finite(R.frames[ST.i].s[irTrack])) seek(last);
-  $("ty").value = irTrack;
+  openStepTrack(irTrack);
+}
+function openStepTrack(key) {
+  $("ty").value = key;
   $("tx").value = "step";
   drawTrack(); drawPhot(); drawNuc();
   $("sec_track").scrollIntoView();
 }
 $("irCompare").addEventListener("click",irComparison);
+function formationComparison() {
+  if (RUNS[ST.run]?.formation) openStepTrack("@formation");
+}
+$("formationCompare").addEventListener("click",formationComparison);
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
@@ -2281,6 +2363,7 @@ function drawAll() {
   }
   const lastIR = R?.source?.ir_replay_id && R.frames.findLast(f=>finite(f.s[irTrack]));
   $("irCompare").hidden = !lastIR;
+  $("formationCompare").hidden = !R?.formation;
   if (lastIR) $("irCompare").textContent = "Compare shell 2 IR through step "+lastIR.s.step;
   const review = R?.source?.review;
   $("runReview").hidden = !review;
@@ -2469,6 +2552,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
   if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
+  if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

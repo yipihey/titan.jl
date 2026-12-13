@@ -39,21 +39,31 @@ def clock_stop(status):
     return dict(time_s=t,attempt_dt_s=dt,spacing_s=math.ulp(t))
 
 
+def checkpoint_config(root):
+    """Only use settings from the input identified by the checkpoint."""
+    config,latest = root/"config.toml",root/"latest.toml"
+    if config.is_symlink() or latest.is_symlink():
+        return {}, {}
+    try:
+        raw = config.read_bytes()
+        checkpoint = tomllib.loads(latest.read_text())
+        if checkpoint.get("config")==hashlib.sha256(raw).hexdigest():
+            return checkpoint, tomllib.loads(raw.decode())
+    except (OSError,ValueError):
+        pass
+    return {}, {}
+
+
 def retry_stop(root,status):
     """The generic :failed return stores the next proposed half step."""
     if status.get("state")!="failed" or status.get("failure_mode")!="failed":
         return None
-    config,latest = root/"config.toml",root/"latest.toml"
-    if config.is_symlink() or latest.is_symlink():
-        return None
+    checkpoint,config = checkpoint_config(root)
     try:
-        raw = config.read_bytes()
-        checkpoint = tomllib.loads(latest.read_text())
-        if (checkpoint["config"]!=hashlib.sha256(raw).hexdigest() or
-                checkpoint["step"]!=status.get("step") or
+        if (checkpoint["step"]!=status.get("step") or
                 checkpoint["file"]!=status.get("checkpoint")):
             return None
-        minimum = tomllib.loads(raw.decode())["solver"]["dt_min"]
+        minimum = config["solver"]["dt_min"]
     except (OSError,ValueError,KeyError,TypeError):
         return None
     retry = status.get("attempt_dt_s")
@@ -347,10 +357,18 @@ class Run:
         if self.managed or self.julia_output:
             self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv","central_h2.csv")})
 
-    def version(self, binary_only=False):
+    def regular_sphere(self):
+        if not (self.managed or self.julia_output):
+            return False
+        mesh = checkpoint_config(self.root)[1].get("mesh")
+        return (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
+                and mesh.get("regular_centre") is True)
+
+    def version(self, binary_only=False, sphere=None):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         if not binary_only:
+            stats.append(("regular_sphere",self.regular_sphere() if sphere is None else sphere))
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
             for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
@@ -369,8 +387,10 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
+        sphere = self.regular_sphere()
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
-                     version=self.version(), binary_version=self.version(binary_only=True),
+                     regular_sphere=sphere, version=self.version(sphere=sphere),
+                     binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
         if self.julia_output:

@@ -58,6 +58,24 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_shell_geometry_requires_checkpoint_input(self):
+        config,latest = self.run_dir/"config.toml",self.run_dir/"latest.toml"
+        self.assertFalse(self.entry()["regular_sphere"])
+        for geometry,centre in [("plane","true"),("spherical","false"),("spherical","true")]:
+            config.write_text(f'[mesh]\ngeometry="{geometry}"\nregular_centre={centre}\n')
+            latest.write_text(f'config="{hashlib.sha256(config.read_bytes()).hexdigest()}"\n')
+            entry = self.entry()
+            self.assertEqual(entry["regular_sphere"], geometry=="spherical" and centre=="true")
+        config.write_text(config.read_text()+"\n")
+        changed = self.entry()
+        self.assertFalse(changed["regular_sphere"])
+        self.assertNotEqual(changed["version"],entry["version"])
+        self.assertEqual(changed["binary_version"],entry["binary_version"])
+        with self.assertRaises(HTTPError):
+            self.get("data/run1/frames.json?v="+entry["version"])
+        latest.write_text("invalid")
+        self.assertFalse(self.entry()["regular_sphere"])
+
     def test_review_follows_provenance_independently_of_status(self):
         original = self.entry()
         with patch.dict(viewer["REVIEWS"], {original["provenance_id"]: "Review text"}):

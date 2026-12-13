@@ -334,6 +334,25 @@ A numerical stop carries no implication for stellar death.
   chemistry over a step. It excludes transport and cannot establish
   timestep accuracy. A zero net rate gives zero. The ratio is absent
   at step zero and wherever the abundance is zero or unavailable.
+- **Compare H₂ formation in the centre and cloud** opens the selected
+  run’s Track view. A direct link takes the form `?run=run1&view=h2-formation`.
+  For the first observed central rise above H⁻ production, the explorer
+  reports two consecutive accepted steps with both channels positive.
+  The crossing compares neutral three-body production against H⁻.
+  The curves compare the same three-body channel against total net
+  chemistry in shell 1 and the cloud, including reverse reactions
+  and excluding transport. Negative ratios and values above one are
+  possible. The two curves use only the selected run.
+  History CSV gives `centre_neutral_over_net`, `cloud_neutral_over_net`
+  and the signed volume integrals `cloud_neutral_s`, `cloud_hm_s` and
+  `cloud_net_s` in molecules/s. The cloud ratio divides the integrals.
+  This requires a spherical mesh with a regular centre in the config
+  identified by the latest checkpoint. Missing rates or unresolved
+  shells leave gaps. `cloud_net_roundoff_s` propagates Float32 half-spacing
+  estimates for each log radius through the enclosed volume and includes
+  each rate mantissa’s rounding error. The cloud ratio is blank when
+  this estimate reaches the magnitude of the net integral. It excludes
+  integration and model errors. See the [checkpoint comparison](verification/continuum/angular/continued.md#explorer-comparison).
 - **H⁻ density / free electron density** compares the algebraic trace
   abundance with free electrons. The probe and Profile CSV expose
   `hm_over_e` from the H nuclei density above and the two stored logs.
