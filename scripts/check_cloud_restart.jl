@@ -27,11 +27,18 @@ function check_cloud_restart(tables,root,manifest,step,out)
         (;lines,nk,stage=copy(initial))
     end
     mkdir(out)
-    function advance!(label,s,w,reference,cap)
+    function advance!(label,s,w,reference; target=Inf)
         gm,transfers,reuses = w.nk.gmres_total,w.lines.transfers,w.lines.reuses
-        result = advance_step!(s,w.nk,cfg,bc,L;lines=w.lines,dt_cap=cap,st_g_out=w.stage)
+        # Use the same output mechanism as the run's own experiment driver.
+        options = if hasproperty(s,:time_lo)
+            (;target)
+        else
+            (;dt_cap=Experiment.target_cap(s.time,target,s.dt_next,cfg.solver.dt_min))
+        end
+        result = advance_step!(s,w.nk,cfg,bc,L;lines=w.lines,options...,st_g_out=w.stage)
         result.ok && result.mode == :trbdf2 || error("Unsuccessful TR-BDF2 replay for $label")
-        row = (;label,step=s.step,time_s=s.time,dt_s=s.dt,exact=isequal(s,reference),
+        tail = hasproperty(s,:time_lo) ? (;time_lo_s=s.time_lo) : (;)
+        row = (;label,step=s.step,time_s=s.time,tail...,dt_s=s.dt,exact=isequal(s,reference),
                newton=result.niters,gmres=w.nk.gmres_total-gm,
                transfers=w.lines.transfers-transfers,reuses=w.lines.reuses-reuses,
                result.h2.escaped_erg,result.h2.held_erg,
@@ -45,14 +52,13 @@ function check_cloud_restart(tables,root,manifest,step,out)
     s = copy(initial)
     # Reproduce the requested output cap only on the approach. Let the
     # controller select the next duration in both copies independently.
-    cap = Experiment.target_cap(s.time,boundary.time,s.dt_next,cfg.solver.dt_min)
-    advance!("approach",s,warm,boundary,cap)
+    advance!("approach",s,warm,boundary;target=boundary.time)
     isequal(s,boundary) || error("Cannot reproduce the published output")
     explorer_frame(s,cfg;bc,L,lines=warm.lines)
     isequal(s,boundary) || error("Observation altered the state")
-    uninterrupted = advance!("retained",s,warm,expected,Inf)
+    uninterrupted = advance!("retained",s,warm,expected)
     t = read_state(step)
-    restarted = advance!("fresh",t,workspace(),expected,Inf)
+    restarted = advance!("fresh",t,workspace(),expected)
     verify_cloud_inputs(root,manifest,step-1,step+1)
     isequal(s,t) && isequal(t,expected) || error("Restart or published state mismatch")
     isequal(uninterrupted,restarted) || error("Stage results differ after restart")

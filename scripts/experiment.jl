@@ -211,7 +211,12 @@ end
 if isdefined(Titan.State,:step_clock)
     using Titan.State: before_target, target_cap
 else
-    include(joinpath(@__DIR__, "..", "src", "solver", "TargetTime.jl"))
+    # A recorded retry must keep the output policy of the archived
+    # solver, even when the replay script lives in a newer checkout.
+    policy = joinpath(pkgdir(Titan), "src", "solver", "TargetTime.jl")
+    if isfile(policy)
+        include(policy)
+    end
 end
 
 function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_observer=nothing, lines=nothing)
