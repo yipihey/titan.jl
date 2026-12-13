@@ -418,3 +418,109 @@ roots and divisions in the two independent calculations. The flux
 and velocity residuals use the gross driving flux and the positive
 side of the implicit equation as scales. This avoids a relative test
 against a difference that vanishes at equilibrium.
+
+## The first law for a chemically responding parcel
+
+The [original parcel response](adiabat.csv) on 601792e differs from
+a direct adiabatic compression using its own complex derivatives.
+The [isolated correction](adiabat_trial.csv) on 44aef84 agrees with
+that compression. All incoming states, chemistry, radiation fields,
+opacities, turnover frequencies and turbulent speeds are held fixed.
+The calculation retains equilibrium radiation terms in the parcel
+response and the existing time-dependent flux law.
+
+### Derivation
+
+V1 at 6e912d8 states the adiabatic condition in julia/LResp.jl.
+Its test t10_lresp.jl repeats the equilibrium gradient formula. To
+check the condition independently, let P and e be pressure and
+specific internal energy. Subscripts denote dynamic partial
+derivatives with the same chemical response at frequency ω.
+Define Q = P/ρ² − e_ρ. For a closed parcel with no external heat
+input, de = (P/ρ²) dρ gives
+
+    dT/dρ = Q/e_T
+    dP/dρ = P_ρ + P_T Q/e_T
+    Γ₁ = (ρ/P) dP/dρ
+    ∇ad = (P/T) (dT/dρ)/(dP/dρ).
+
+Since cₚ = e_T + Q P_T/P_ρ, the implementation can evaluate
+Γ₁ = (ρ P_ρ/P)(cₚ/e_T) and ∇ad = (P/T)(Q/P_ρ)/cₚ.
+It takes the real part after the complex divisions. This also
+avoids subtracting two large terms in the radiation-dominated
+limit. The previous code used the equilibrium identity
+Q = T P_T/ρ² to relate the gradient to thermal expansion. A
+finite-rate response need not satisfy that identity. The constant
+pressure heat capacity was already algebraically consistent.
+
+The manufactured test in test/test_parcel_adiabat.jl adds an
+internal excitation to the specific energy. For unit gas pressure
+and density the excitation satisfies
+(1 + iω) dx = 0.5 dlnρ + 0.25 dlnT. This is a test input only.
+Without radiation at ω = 0, the energy equation gives
+1.75 dlnT = 0.5 dlnρ and Γ₁ = 9/7. The old code gives 1.8.
+Fifteen of 36 checks failed before the correction. All 36 passed
+afterward, including frozen composition and radiation-dominated
+cases. The full smoke suite passed 348 checks.
+
+### Fixed-state results
+
+The comparison covers the first six zones and their outer faces at
+steps 310–377. The reference uses 256-bit complex arithmetic on
+the original Float64 pressure and energy derivatives. It tests how
+the derivatives are combined. It does not independently establish
+the accuracy of the underlying kinetics or equation of state.
+
+| Maximum relative discrepancy | Original | Trial |
+|---|---:|---:|
+| Γ₁ | 0.284674 | 6.67e−16 |
+| ∇ad | 0.376115 | 6.67e−16 |
+| cₚ | 6.67e−16 | 4.45e−16 |
+| Γ₁ without explicit equilibrium radiation | 0.280038 | 6.67e−16 |
+
+The largest Γ₁ discrepancy was in shell 3 at step 340, with 1.7050
+versus 1.3272. The largest relative gradient discrepancy was in
+shell 2 at step 377, with −0.01023 versus −0.01640. Removing just
+the explicit equilibrium radiation contribution at fixed frequency
+gives negative real cₚ on 35 central samples and nine in shell 2.
+That gas-only diagnostic should not be substituted uncritically
+into the buoyancy or loss equations.
+
+Substituting only the high-precision Γ₁ prediction in the original
+face calculation predicted all 408 trial flux directions. The largest
+absolute discrepancy was 1.17e−10 erg cm⁻² s⁻¹. The trial changed the
+sign on 27 first faces, 25 second faces and 17 third faces. On the
+first face the outward flux changed as follows, in erg cm⁻² s⁻¹.
+
+| Step | Pilot | Trial |
+|---:|---:|---:|
+| 310 | −0.00003989 | +0.15563 |
+| 324 | −0.01430 | +2.3537 |
+| 336 | −3.7609 | +1.1708 |
+| 337 | −7.1276 | −1.5630 |
+| 350 | −8,217 | −8,270 |
+| 377 | −599,515 | −600,551 |
+
+The large inward flux persists on the last saved state. Only a
+separate coupled run starting at z = 19 can establish whether
+correcting the early evolution changes the outcome. Keep this
+trial separate from the opacity and diffusion comparisons.
+
+### Reproducing the parcel audit
+
+Use analysis 779f416, the pilot RUN, SOLVER at 601792e and ADIABAT
+at 44aef84. Use the same one-thread environment as above. Choose
+fresh BASE and TRIAL directories. The trial mode evaluates a fresh
+residual on the pinned inputs and permits the heating profile to
+differ. The original mode also checks the explorer profiles.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_adiabat.jl "$RUN" "$HERE/../../../prefix.sha256" "$BASE" 310 377 6
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$ADIABAT" \
+  scripts/cloud_adiabat.jl --trial "$RUN" "$HERE/../../../prefix.sha256" "$TRIAL" 310 377 6
+cmp "$BASE/energy.csv" "$HERE/energy.csv"
+cmp "$BASE/adiabat.csv" "$HERE/adiabat.csv"
+cmp "$TRIAL/adiabat.csv" "$HERE/adiabat_trial.csv"
+python3 -B test/check_cloud_adiabat.py "$BASE/adiabat.csv" "$TRIAL/adiabat.csv"
+```
