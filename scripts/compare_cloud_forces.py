@@ -100,7 +100,12 @@ def matched(base, first, trial, second, *, vary_diffusion=False):
 
 
 def compare(base, first, trial, second, *, vary_diffusion=False):
-    ref, alt, indices = matched(base, first, trial, second, vary_diffusion=vary_diffusion)
+    pair = matched(base, first, trial, second, vary_diffusion=vary_diffusion)
+    yield from face_rows(pair,first,second)
+
+
+def face_rows(pair,first,second):
+    ref, alt, indices = pair
     initial,time,a,mass = ref.initial, ref.time, ref.frame, ref.mass
     b,trial_mass = alt.frame, alt.mass
     # Face i (zero-based) is the outer face of shell i (one-based).
@@ -197,10 +202,20 @@ def through_radius(snap, n):
 
 
 def regions(base, first, trial, second, *, heat=False, vary_diffusion=False):
-    x,y,indices = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+    pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+    verify_gravity(base,pair)
+    yield from region_rows(pair,first,second,heat=heat)
+
+
+def verify_gravity(base,pair):
+    x,y,_ = pair
     halo = tomllib.loads((base/"boundary.toml").read_text()).get("ext_halo")
     for snap in (x,y):
         check_gravity(snap,halo)
+
+
+def region_rows(pair,first,second,*,heat=False):
+    x,y,indices = pair
     # Power fluxes include the exterior boundary. An acceleration needs
     # two adjacent shells, so force moments end at the last interior face.
     for i,j in enumerate(indices[1:] if heat else indices[1:-1],1):

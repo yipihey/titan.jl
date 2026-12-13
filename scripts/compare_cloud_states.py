@@ -4,6 +4,9 @@ Usage: compare_cloud_states.py [--refine-time | --vary-diffusion] REFERENCE TRIA
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
+With --no-convection only convection.enabled may change from true to false.
+With --split-core the trial subdivides the original central sphere.
+Only positive faces and shells outside the sphere are compared in that mode.
 The first largest absolute change is reported with both signed values and a
 one-based index. For individual E_g and F_g fields this denotes the shell
 and face respectively. For aggregate matrices it is the flat h5dump position.
@@ -97,21 +100,45 @@ def checkpoint_config(block):
     return tomllib.loads(raw[1:-1])
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False):
+def outer_fields(a,b):
+    """Align HDF5 blocks exactly when only the first sphere is split."""
+    n,m = len(a["r"])-1,len(b["r"])-1
+    cells = 1+m-n
+    if not (m>n>=2 and a["r"][0]==b["r"][0]==0 and a["r"][1:]==b["r"][cells:]
+            and all(x<y for x,y in zip(b["r"],b["r"][1:]))):
+        raise ValueError("Expected subdivision of the central sphere alone")
+    for name,x in a.items():
+        y = b[name]
+        face = name in ("r","m","u","w","F") or name.startswith("F_")
+        # h5dump lists trailing components contiguously at each shell or face.
+        width,rem = divmod(len(x),n+int(face))
+        if rem or not width or len(y)!=width*(m+int(face)):
+            raise ValueError("Different component counts for "+name)
+        yield name,x[width:],y[cells*width:]
+
+
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=False, no_convection=False):
     cfg, time, a = read(ref)
     other, stop, b = read(trial)
-    if refine_time and vary_diffusion:
+    if sum((refine_time,vary_diffusion,split_core,no_convection))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion)
+    elif no_convection:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
+            raise ValueError("Expected a convection-on reference and convection-off trial")
+        base["convection"]["enabled"] = False
+        if base != control or any(b["w"]):
+            raise ValueError("Changed other controls or retained turbulent velocity")
     elif cfg != other:
         raise ValueError("Different configuration")
-    if time != stop or not math.isfinite(time) or a["r"] != b["r"]:
+    if time != stop or not math.isfinite(time) or (not split_core and a["r"] != b["r"]):
         raise ValueError("Different elapsed time or grid")
     if a.keys() != b.keys():
         raise ValueError("Different group or species counts")
-    for name in a:
-        x,y = a[name],b[name]
+    pairs = outer_fields(a,b) if split_core else ((name,a[name],b[name]) for name in a)
+    for name,x,y in pairs:
         if len(x) != len(y):
             raise ValueError("Different shapes for "+name)
         yield differences(time, name, x, y)
@@ -136,11 +163,15 @@ if __name__ == "__main__":
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
+    control.add_argument("--split-core", action="store_true")
+    control.add_argument("--no-convection", action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)
     args = parser.parse_args()
     writer = None
-    for row in compare(args.reference, args.trial, refine_time=args.refine_time,vary_diffusion=args.vary_diffusion):
+    for row in compare(args.reference, args.trial, refine_time=args.refine_time,
+                       vary_diffusion=args.vary_diffusion,split_core=args.split_core,
+                       no_convection=args.no_convection):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

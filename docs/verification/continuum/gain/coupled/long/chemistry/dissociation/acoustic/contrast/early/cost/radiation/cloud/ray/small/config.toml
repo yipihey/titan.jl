@@ -1,0 +1,81 @@
+[convection]
+alpha_d = 1.0
+alpha_mlt = 1.5
+alpha_t = 1.0
+enabled = true
+fb_eps = 0.0
+w_floor = 0.0001
+
+[hydro]
+av_zone = 2.0
+compatible_gravity_work = true
+cq1 = 0.0
+cq2 = 1.0
+cqvis = 1.3333333333333333
+gravity = "newtonian"
+hydrostatic = false
+
+[mesh]
+geometry = "spherical"
+inner_mass = 0.0
+mode = "eulerian"
+outer_bc = "inflow"
+outer_pressure = 0.0
+regular_centre = true
+
+[microphysics]
+eos = "free_energy"
+gamma_ideal = 1.6666666666666667
+h2_tables_sha256 = "0430aeabe7d922fd2c1a7ee615d7fdda55cdd583ee411ad07ba6cdee03b4a76d"
+include_deuterium = true
+include_h2_ali = true
+include_neutrinos = true
+include_nucnet = true
+kappa_const = 0.4
+kappa_scat_frac = 0.0
+kinetics = "primordial_coupled"
+metal_eos_mode = "exact"
+mu_ideal = 1.0
+opacity = "multigroup_primordial"
+x_primordial = 0.75
+y_primordial = 0.25
+
+[output]
+checkpoint_every = 100
+out_dir = "output"
+print_every = 10
+snapshot_every = 50
+
+[radiation]
+compton = false
+edges_ev = [0.7551, 11.2, 13.58993546844375, 13.59843449, 24.5873888, 54.417765]
+enabled = true
+flux_tie_hi = 1.0
+flux_tie_lo = 0.1
+lya_pressure = false
+ngroups = 7
+outer_bc = "cmb"
+slab_flux = true
+slab_tie = true
+t_cmb = 54.5
+
+[solver]
+dt_init = 2.0e6
+dt_max = 1.0e13
+dt_min = 0.0001
+dterr_rtol = 0.02
+gmres_max_iter = 40
+gmres_tol = 1.5e-5
+h2_coupling_tol = 1.0e-6
+integrator = "trbdf2"
+max_retries = 40
+max_steps = 250000
+nchunks = 1
+newton_max_iter = 25
+newton_tol = 1.0e-6
+precond_first_order_lresp = true
+precond_reuse_max = 4
+precond_schur_nuc = true
+t_stop = 1.0e15
+theta_be = 1.0
+use_krylov = true

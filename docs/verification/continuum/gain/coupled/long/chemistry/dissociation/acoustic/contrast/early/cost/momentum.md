@@ -19,8 +19,10 @@ reported excess is
     excess_accel = sum(a) − (p_new − p_old) / (M h).
 
 A profile evaluates the same equation with no time increment. Only
-in that case can the diagnostic net be interpreted directly as the
-total acceleration. The line source enters the energy equation and
+in that case does the diagnostic net give the instantaneous momentum
+rate divided by the dual mass. For a fixed face, subtract u (dM/dt) / M
+to obtain the [velocity derivative](radiation/cloud/combined/core/).
+The line source enters the energy equation and
 does not appear in this momentum equation.
 
 The independent check combines stage forces with weights 1/√2 and

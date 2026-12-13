@@ -43,7 +43,8 @@ function phase_sample(st,cfg,bc,L)
     j = 2
     mean(x) = (x[1]+x[2])/2
     H = ws.ell_if[j]/cfg.convection.alpha_mlt
-    jump = log(ws.Pambient_z[2]/ws.Pambient_z[1])
+    back = hasproperty(ws,:Pambient_z) ? ws.Pambient_z : ws.Ptot_z
+    jump = log(back[2]/back[1])
     denom = mean(ws.del_z)*(ws.rcθ[2]-ws.rcθ[1])/H
     sup(response) = (log(st.rho[2]/st.rho[1])-jump*response)/denom
     flux(s) = tdc_flux(st.w[j],ws.a_if[j],ws.U_if[j],s,ws.ell_if[j],

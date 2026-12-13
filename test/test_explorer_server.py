@@ -57,6 +57,18 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_clock_stop(self):
+        record = self.run_dir/"status.toml"
+        failure = ('state = "failed"\nstep = 2\nfailure_mode = "time_resolution"\n'
+                   'time_s = 1.3691189485241373e14\nattempt_dt_s = 0.007\nattempt_error = +inf\n')
+        record.write_text(failure)
+        self.assertEqual(self.entry()["clock_stop"],dict(time_s=1.3691189485241373e14,
+                         attempt_dt_s=.007,spacing_s=.015625))
+        for prior,new in (("0.007","0.008"),("0.007","+inf"),("0.007","-1"),
+                          ("failed","running"),("time_resolution","newton")):
+            record.write_text(failure.replace(prior,new))
+            self.assertNotIn("clock_stop",self.entry())
+
     def test_radiation_replay_binding(self):
         run = viewer["Run"](self.run_dir, 1, info)
         original = run.describe()
@@ -79,9 +91,63 @@ class Explorer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"provenance"):
             join()
 
+    def test_replay_types_are_independent(self):
+        run = viewer["Run"](self.run_dir,1,info)
+        initial = run.describe()
+        interval = dict(step=2,time_s=1.,dt_s=0.5,err_est=0.25)
+        run.heat = dict(sha256="1"*64,provenance=initial["provenance_id"],interval=interval,
+                        zone=1,rows=[dict(shell=1,heat_erg=-1.)])
+        current = run.describe()
+        self.assertEqual(current["heat_replay_id"],"1"*64)
+        self.assertNotIn("radiation_replay_id",current)
+        self.assertNotEqual(current["version"],initial["version"])
+        self.assertEqual(current["binary_version"],initial["binary_version"])
+        run.replay = dict(sha256="2"*64,provenance=initial["provenance_id"],rows=[interval])
+        def frame():
+            return dict(scalars=["step","time_s","dt_s","error_estimate"],
+                        frames=[dict(s=[2,1.,0.5,0.25])])
+        data = frame()
+        run.join_replay(data,{2:"trbdf2"})
+        run.join_replay(data,{2:"trbdf2"},heat=True)
+        self.assertEqual(data["heat_replay"],run.heat)
+        self.assertEqual(data["radiation_replay"],run.replay)
+        for key in interval:
+            run.heat["interval"] = dict(interval,**{key:99})
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                run.join_replay(frame(),{2:"trbdf2"},heat=True)
+        run.heat["interval"] = interval
+        with self.assertRaisesRegex(ValueError,"disagree"):
+            run.join_replay(frame(),{2:"be_fallback"},heat=True)
+        run.heat["provenance"] = "3"*64
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            run.join_replay(frame(),{2:"trbdf2"},heat=True)
+
+    def test_heat_requires_selected_managed_run(self):
+        with self.assertRaisesRegex(ValueError,"distinct selected"):
+            server([self.run_dir],0,info,heat_replays=[(self.export,Path("bad"),Path("bad"))])
+
     def test_radiation_replay_requires_explicit_run(self):
         with self.assertRaisesRegex(ValueError,"distinct selected"):
             server([self.run_dir],0,info,replays=[(self.export,Path("bad"),Path("bad"))])
+
+    def test_initial_snapshot_without_step_ledgers(self):
+        verify = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["verify"]
+        root = self.run_dir
+        (root / "conservation.csv").unlink()
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n")
+        index = self.export / "frames.json"
+        meta = json.loads(index.read_text())
+        meta["frames"].pop()
+        index.write_text(json.dumps(meta))
+        (self.export / "frames.f32").write_bytes(struct.pack("<ff",1,2))
+        self.assertEqual(verify(self.url, "run1", root)["profile_bytes"], 8)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,1\n")
+        with self.assertRaisesRegex(ValueError, "Local diagnostics"):
+            verify(self.url, "run1", root)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n1,0.1\n")
+        self.publish(1)
+        with self.assertRaises(FileNotFoundError):
+            verify(self.url, "run1", root)
 
     def test_full_cloud_audit(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))
@@ -253,6 +319,21 @@ class Explorer(unittest.TestCase):
             entry = self.entry()
             self.assertEqual(entry["gas_epoch"], epoch)
             self.assertIn(epoch, entry["label"])
+
+    def test_cloud_control_label_requires_saved_status(self):
+        self.assertNotIn("convection off",self.entry()["label"])
+        status = self.run_dir/"status.toml"
+        for value in ("false","true"):
+            status.write_text(f'state = "running"\nstep = 3\nconvection_enabled = {value}\n')
+            self.assertEqual("convection off" in self.entry()["label"],value=="false")
+
+    def test_initial_pressure_fit_label(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        for args in ([],["--support-msun","72"],["--support-msun=72"]):
+            meta["args"] = ["run","z19",*args]
+            path.write_text(json.dumps(meta))
+            self.assertEqual("fitted core" in self.entry()["label"],bool(args))
 
     def test_line_budget(self):
         (self.run_dir / "conservation.csv").write_text(

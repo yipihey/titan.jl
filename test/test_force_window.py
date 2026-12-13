@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from force_window import G, measure, windows
 from compare_cloud_forces import Snapshot, check_gravity, halo_mass, shared_faces, through_radius
-from abn02_density import shell_particles
+from abn02_density import shell_particles, particles_in_shell
 
 
 class ForceWindowTest(unittest.TestCase):
@@ -31,6 +31,14 @@ class ForceWindowTest(unittest.TestCase):
         # At r=1 take n=1 and integrate to r=2, including the logarithmic case.
         for outer, integral in [(1, 7/3), (1/4, 1), (1/8, math.log(2)), (2, 15/4)]:
             self.assertAlmostEqual(shell_particles(1, 2, 1, outer)/(4*math.pi), integral)
+
+    def test_arbitrary_shell_across_density_knots(self):
+        # Uniform to r=1, then r^-2 to 2, then a constant outer plateau.
+        p = [(1.,1.),(2.,.25),(4.,.25)]
+        for a,b,value in [(0.,.5,.125/3),(.5,3.,.875/3+1+19/12),(1.25,1.75,.5)]:
+            self.assertAlmostEqual(particles_in_shell(a,b,p)/(4*math.pi),value)
+        for a,b in ((1,1),(-1,1),(3,5)):
+            self.assertRaises(ValueError,particles_in_shell,a,b,p)
 
     def test_halo_integral(self):
         # Constant-density core to r=1, then ρ=r^-3 out to r=2.

@@ -177,7 +177,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="ctl"><label for="ovr">Overlay</label>
       <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time_s">exact elapsed time</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -194,6 +194,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
   </div>
 
+  <p id="clockStop" class="note" hidden></p>
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
@@ -201,6 +202,42 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <h2>Continuum radiation errors</h2>
     <div class="chips" id="continuumValues"></div>
     <p class="note" id="continuumNote"></p>
+  </section>
+  <section id="tracerBudget" hidden>
+    <div class="bar">
+      <h2>Central H₂ balance</h2>
+      <div class="ctl"><label for="tracerStep">Accepted step</label><select id="tracerStep"></select></div>
+    </div>
+    <div class="chips" id="tracerValues"></div>
+    <p class="note" id="tracerNote"></p>
+    <details class="hist"><summary>How to read the balance</summary>
+      <p>The fraction x = 2 n(H₂) / n<sub>H</sub> counts the share of hydrogen nuclei bound in H₂. Each contribution is an absolute change in x over one accepted step in zone 1. A positive value supplies H₂. These are integrated terms from the accepted solver stages.</p>
+      <p>Advection accounts for the changing gas mass. Mixing exchanges molecules across the shell boundary. Chemistry includes formation and destruction. Closure is the part of the measured change left after subtracting these three contributions. All terms and the solver residuals are in History CSV.</p>
+      <p class="note" id="tracerIdentity" style="overflow-wrap:anywhere"></p>
+    </details>
+  </section>
+  <section id="heatAudit" hidden>
+    <div class="bar">
+      <h2>Convective heat replay</h2>
+      <button type="button" id="heatStep"></button>
+      <div class="ctl"><label for="heatZone">Zone</label><select id="heatZone"></select></div>
+      <button type="button" id="heatCSV">All zones CSV</button>
+    </div>
+    <p class="note" id="heatContext"></p>
+    <div class="tablewrap" tabindex="0" aria-label="Heat replay results">
+      <table aria-label="Convection over one original step at different time resolutions">
+        <thead><tr><th scope="col">Steps</th><th scope="col">Heat (erg)</th><th scope="col">Endpoint (erg)</th>
+        <th scope="col">Final T (K)</th><th scope="col">Inner (erg)</th><th scope="col">Outer (erg)</th>
+        <th scope="col">Outer, second half (erg)</th><th scope="col">Bins</th></tr></thead>
+        <tbody id="heatTable"></tbody>
+      </table>
+    </div>
+    <details class="hist"><summary>How to read this replay</summary>
+      <p>All rows replay one saved interval from the same checkpoint. The first row reproduces the original step. Finer rows divide the interval into bins. A bin can take multiple steps. The replay stays fixed while the live run advances.</p>
+      <p>Heat is the energy transported into the shell by convection, integrated over both TR-BDF2 stages. A negative value means net cooling. Endpoint uses only the final power of each substep. Inner and outer face energies are positive outward. Their difference gives the heat. The second half is shown only for an even number of bins.</p>
+      <p>CSV gross energies sum magnitudes before cancellation. Radii are in cm, density in g cm⁻³ and the duration is for the original step in seconds. Turbulent energy exchange and other gas energy terms are separate.</p>
+      <p class="note" id="heatIdentity" style="overflow-wrap:anywhere"></p>
+    </details>
   </section>
   <section id="radAudit" hidden>
     <div class="bar">
@@ -233,8 +270,10 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p class="note" id="srcnote"></p>
       <p id="origin" style="overflow-wrap:anywhere"></p>
       <p>Click a profile or enter a 1-based zone. Recorded profile values are Float32. The browser derives relative_momentum from the magnitude of the stored net divided by the magnitude of gravity. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
+      <p>At a fixed interior face, mom_net is the instantaneous rate of change of momentum divided by the mass M assigned to that face. M is half the sum of the two adjacent shell masses. The velocity rate is mom_net − (u/M) dM/dt. Inflow can change M enough to reverse the sign. The profiles give endpoint values, while a step average also depends on intermediate stages.</p>
       <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
+      <p>The step imbalance fraction uses the signed imbalance divided by |ΔE| + |outward work| + |net sources|. Missing terms or a zero denominator leave a gap. A magnitude near one means little cancellation at the scale of this step. Check the absolute energies and checkpoints before inferring a stalled solution.</p>
       <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
       <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The momentum plots show rates at each zone’s outer face at the saved instant. The net rate includes momentum carried across the face. It can differ from the rate of velocity change when mass moves between zones. It can even have the opposite sign from the average momentum change over the step. Testing the numerical balance requires both solver stages for TR-BDF2.</p>
     </details>
@@ -329,7 +368,7 @@ const COLS = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7", "--c
 const RUNCOL = Object.create(null);          // a run keeps its colour whichever run is selected
 const col = k => tok(RUNCOL[k] || "--c7");
 let MAN = null, CHECKED = null;
-const GC = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6"];      // groups 1..6, fixed
+const GC = COLS;
 const NGMAX = GC.length;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -360,6 +399,9 @@ const PANELS = [
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
+  { s: "struct", t: "H⁻ density / free electron density", c: [["hm_over_e", "n(H⁻)/nₑ"]], log: true, ref: 1, cur: true },
+  { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
+  { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
   { s: "struct", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
     log: true, fix: [-12, 0.3], leg: true },
@@ -374,7 +416,7 @@ const PANELS = [
   // multigroup
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
-    c: Array.from({ length: NGMAX }, (_, g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, GC[g]]).concat([["logT", "gas T", 3, true, "--fg"]]), need: ["logTrad_1", "logTrad_2", "logTrad_3", "logTrad_4", "logTrad_5", "logTrad_6"] },
+    c: GC.map((c,g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, c]).concat([["logT", "gas T", 3, true, "--fg"]]), need: GC.map((_,g) => "logTrad_" + (g+1)) },
   grp("f", "Eddington factor f_g = P_g / E_g", { s: "mg", ref: 1 / 3, fix: [0.3, 1.02] }),
   grp("logkap", "Total extinction χ_g (cm² g⁻¹)", { s: "mg", log: true, isl: true }),
   grp("logkapP", "Planck absorption κ_P,g (cm² g⁻¹)", { s: "mg", log: true, isl: true }),
@@ -393,7 +435,7 @@ const PANELS = [
   { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
-  { s: "cv", t: "Equilibrium / evolved radiation energy", c: [["lte_energy_ratio","aT⁴ / ΣE"]], log: true, ref: 1, leg: true, cur: true },
+  { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
   { s: "cv", t: "Mach number |u| / c_s", c: [["cv_mach", "|u|/c_s", false, false, "--run-a"]], ref: 0.5, cur: true },
@@ -403,6 +445,10 @@ const PANELS = [
     c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
+  { s: "h2", t: "Net H₂ gas loss per shell (erg s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_shell_power", "cooling positive"]] },
+  { s: "h2", t: "Fraction of H₂ cooling by shell", cur: true,
+    c: [["h2_cooling_share", "positive losses only"]] },
   { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
   { s: "struct", t: "H₂ formation and destruction (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
     c: [["h2_rate_net", "total", false, false, "--run-a"], ["h2_rate_neutral", "3-body", false, false, "--run-b"],
@@ -429,14 +475,65 @@ const peakLabels = {
 // Sample profiles at two sites for history plots and CSV export.
 const siteTracks = {};
 const radiationNote = "Equilibrium radiation energy at the gas temperature divided by the evolved group sum, derived as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
+const pressureNote = "Radial radiation pressure ratio (aT_gas⁴/3) / Σ f_g E_g. Derived from saved group energies and Eddington factors. Excludes gas and turbulent pressure. Missing groups leave a gap. This comparison does not identify the pressure used by a particular solver.";
+const A_RAD = 4 * 5.670374419e-5 / 2.99792458e10; // Titan.Constants, cgs
+function stressGroups(desc) {
+  const groups = new Set();
+  for (const name of Object.keys(desc)) {
+    const match = /^(?:logE|logTrad|f|L)_(\d+)$/.exec(name);
+    if (match) groups.add(Number(match[1]));
+  }
+  for (let g=1; g<=groups.size; g++) {
+    if (!desc["logE_"+g]?.includes("[erg cm^-3]") ||
+        !desc["f_"+g]?.includes("P_"+g+"/E_"+g)) return 0;
+  }
+  return groups.size;
+}
+function radialStress(f,n,i) {
+  let pressure=0;
+  for (let g=1; g<=n; g++) {
+    const factor=f["f_"+g][i], energy=10**f["logE_"+g][i];
+    if (!(factor>=0 && factor<=1 && energy>0 && finite(energy))) return NaN;
+    pressure += factor*energy;
+  }
+  return finite(pressure) ? pressure : NaN;
+}
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
 const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
 const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
-function molecularChange(previous, s, f) {
-  const same = previous && previous.s.step+1 === s.step && previous.n === f.xH2.length &&
+function consecutiveGrid(previous,s,f) {
+  return previous && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
     f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
+}
+const changeNote = "Signed Δln ρ and Δln T compare the same zone in consecutive steps with unchanged saved radii. Positive values mean compression or warming. Float32 rounding can hide small changes.";
+const fastestNote = "Largest |Δln ρ| this step. The zone can change between steps. A gap means the profiles are incomplete or Float32 rounding prevents a unique location. " + changeNote;
+for (const [key,label] of [["zone","zone"],["dlnrho","Δln ρ"],["dlnT","Δln T"]]) {
+  siteTracks["fastest_"+key] = {label:["Largest density change · "+label,false],
+    fields:[key==="zone"?"dlnrho":key],note:fastestNote};
+}
+function logChanges(previous,s,f) {
+  const same = consecutiveGrid(previous,s,f);
+  for (const [key,field] of [["logrho","dlnrho"],["logT","dlnT"]]) {
+    f[field] = Float64Array.from(f[key],(x,i)=>{
+      const old = same ? previous.f[key][i] : NaN;
+      return finite(x) && finite(old) ? (x-old)*Math.LN10 : NaN;
+    });
+  }
+  if (!same || !f.dlnrho.every(finite)) return NaN;
+  // Bound both rounded log10 operands by half a Float32 spacing.
+  // Only report an extremum whose lower bound beats all rivals.
+  const delta = i=>Math.abs(f.logrho[i]-previous.f.logrho[i]);
+  const error = i=>(Math.abs(f.logrho[i])+Math.abs(previous.f.logrho[i]))*2**-24 + 2**-149;
+  let best = 0, rival = 0;
+  for (let i=1;i<f.logrho.length;i++) if (delta(i)>delta(best)) best = i;
+  const lower = delta(best)-error(best);
+  for (let i=0;i<f.logrho.length;i++) if (i!==best) rival = Math.max(rival,delta(i)+error(i));
+  return lower > rival ? best : NaN;
+}
+function molecularChange(previous, s, f) {
+  const same = consecutiveGrid(previous,s,f);
   const result = new Float64Array(f.xH2.length);
   if (!same) return result.fill(NaN);
   for (let i=0; i<result.length; i++) {
@@ -448,6 +545,10 @@ function molecularChange(previous, s, f) {
 function hydrogenDensity(logrho, logH, logD) {
   const n = 10 ** logrho * (10 ** logH + 10 ** logD) / 1.6735575e-24; // Titan.Constants.M_H (g)
   return n > 0 && finite(n) && finite(logrho) && finite(logH) && finite(logD) ? n : NaN;
+}
+const hmNote = "n(H⁻)/nₑ compares the algebraic H⁻ abundance with the free electron density. A ratio near or above unity calls the trace approximation into question. Unity marks equal densities. Missing or nonpositive densities leave a gap. " + hDensityNote;
+function hMinusRatio(n,logX,logNe) {
+  return finite(logX) && finite(logNe) ? positiveRatio(n*10**logX,10**logNe) : NaN;
 }
 function chemistryStep(s, n, x, rate) {
   if (!(s.step > 0 && s.dt_s > 0 && n > 0 && x > 0) || !finite(n) || !finite(x)) return NaN;
@@ -461,17 +562,40 @@ function gasSoundSpeed(f,i) {
   const u = Math.abs(f.u[i])*1e5, mach = f.cv_mach[i];
   return positiveRatio(u,mach);
 }
-function jeansProfile(f) {
+const widthNote = "Radial shell width in cm from adjacent outer radii. Assumes the first shell begins at zero. Saved log radii have Float32 precision. Unresolved widths are blank.";
+function shellWidths(logRadius) {
+  return Float64Array.from(logRadius,(r,i)=>{
+    const outer = 10 ** r, inner = i ? 10 ** logRadius[i-1] : 0;
+    const width = R_SUN_CM*(outer-inner);
+    return finite(width) && width>0 && (!i || inner>0) ? width : NaN;
+  });
+}
+const shellPowerNote = "Net H₂ gas loss in erg s⁻¹ equals h2_line_net times spherical shell volume. Positive values cool the gas. The first radius is zero. Float32 log radii limit accuracy for narrow shells.";
+const coolingShareNote = "The fraction uses positive shell losses only. Heating contributes zero. Missing samples or no cooling leave a gap. " + shellPowerNote;
+function lineCooling(f) {
+  const power = Float64Array.from(f.h2_line_net,(loss,i)=>{
+    const b = R_SUN_CM * 10**f.logr_o[i];
+    const a = i ? R_SUN_CM * 10**f.logr_o[i-1] : 0;
+    const value = loss * (4*Math.PI/3) * (b-a) * (a*a+a*b+b*b);
+    return b>a && (!i || a>0) && finite(value) ? value : NaN;
+  });
+  let total = 0, peak = 0;
+  for (let i=0; i<power.length; ++i) {
+    total += Math.max(0,power[i]);
+    if (power[i]>power[peak]) peak = i;
+  }
+  const valid = total>0 && finite(total);
+  f.h2_shell_power = power;
+  f.h2_cooling_share = Float64Array.from(power,x=>valid ? Math.max(0,x)/total : NaN);
+  return valid ? peak : NaN;
+}
+function jeansProfile(f,widths=shellWidths(f.logr_o)) {
   const length = Float64Array.from(f.logrho,(logrho,i)=>{
     const rho = 10 ** logrho;
     const value = gasSoundSpeed(f,i) * Math.sqrt(Math.PI/(G_CGS*rho));
     return finite(value) && value>0 ? value : NaN;
   });
-  const resolution = Float64Array.from(length,(value,i)=>{
-    const outer = 10 ** f.logr_o[i], inner = i ? 10 ** f.logr_o[i-1] : 0;
-    if (i && !(inner>0)) return NaN;
-    return positiveRatio(value,R_SUN_CM*(outer-inner));
-  });
+  const resolution = Float64Array.from(length,(value,i)=>positiveRatio(value,widths[i]));
   return {jeans_cm:length,jeans_over_dr:resolution};
 }
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
@@ -487,6 +611,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["line_heating"], note:lineNote};
   siteTracks[site+"_lte_energy_ratio"] = {label:[label+" · equilibrium / evolved radiation energy",true],
     fields:["lte_energy_ratio"], note:radiationNote};
+  siteTracks[site+"_lte_pressure_ratio"] = {label:[label+" · equilibrium / evolved radiation pressure",true],
+    fields:["lte_pressure_ratio"], note:pressureNote};
   siteTracks[site+"_nH_tot"] = {label:[label+" · H nuclei density (cm⁻³)",true],
     fields:["nH_tot"], note:hDensityNote};
   siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
@@ -504,11 +630,27 @@ for (const [key,label] of [["min_jeans_over_dr","Minimum Jeans length / shell wi
   siteTracks[key] = {label:[label,key==="min_jeans_over_dr"], fields:["jeans_over_dr"],
     note:"First minimum across the entire mesh. Missing samples anywhere leave a gap. " + meshNote};
 }
-function minimumZone(values) {
+for (const [key,label,field,log] of [
+  ["cooling_zone","Shell with largest H₂ cooling","h2_shell_power",false],
+  ["cooling_share","Largest shell fraction of H₂ cooling","h2_cooling_share",false],
+  ["cooling_power","Largest shell H₂ cooling (erg s⁻¹)","h2_shell_power",true]
+]) {
+  siteTracks[key] = {label:[label,log],fields:[field],
+    note:"First shell with the largest cooling power in each snapshot. Its location can change. " + coolingShareNote};
+}
+for (const [key,label,log] of [
+  ["max_hm_over_e","Maximum H⁻ / electron density",true],
+  ["max_hm_zone","Shell at maximum H⁻ / electron density",false]
+]) {
+  siteTracks[key] = {label:[label,log],fields:["hm_over_e"],
+    note:"First maximum across all shells. An incomplete profile leaves a gap. " + hmNote};
+}
+function minimumZone(values) { return extremeZone(values,false); }
+function extremeZone(values,maximum) {
   let index = 0;
   for (let i=0; i<values.length; ++i) {
     if (!finite(values[i])) return NaN;
-    if (values[i]<values[index]) index = i;
+    if (maximum ? values[i]>values[index] : values[i]<values[index]) index = i;
   }
   return index;
 }
@@ -527,6 +669,20 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const tracerNote = "Central H₂ fraction x = 2 n(H₂) / n_H. Contributions are signed changes over one accepted step, with dilution removed from advection. Closure is Δx minus the three contributions.";
+for (const [name,title,note] of [
+  ["initial_g","Initial shell mass (g)"], ["final_g","Final shell mass (g)"],
+  ["initial_x","Initial fraction"], ["final_x","Final fraction"],
+  ["delta_x","Change Δx"], ["advection_x","Advection Δx"], ["mixing_x","Mixing Δx"],
+  ["chemistry_x","Chemistry Δx"], ["closure_x","Closure Δx"],
+  ["mass_gap_g","Mass residual (g)"], ["tracer_gap_g","Tracer residual (g)","The conserved tracer is shell mass times x."],
+  ["row_residual_x","Equation residual Δx","Integrated tracer residual minus initial x times the gas mass residual, per gram of final gas."],
+  ["normalization_x","Normalization Δx","Difference between the stored fractions and the normalized values evaluated in the solver equations."],
+  ["accounting_gap_x","Accounting gap Δx","Closure after subtracting the equation and normalization terms. Includes floating-point rounding."]
+]) {
+  couplingTracks["tracer_"+name] = ["Central H₂ · "+title,false];
+  couplingNotes["tracer_"+name] = [tracerNote,note].filter(Boolean).join(" ");
+}
 const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross error sums magnitudes across groups and stages before cancellation. The largest local ratio divides each zone’s gross error by its final radiation energy. The group shown contributes most in that zone.";
 for (const [name,title,log] of [
   ["centre_group1_erg","Centre · group 1 signed error (erg)",false],
@@ -568,12 +724,17 @@ function acousticSample(previous, s, f) {
   const sound = positiveRatio(R_SUN_CM * 10**f.logr_o[0],gasSoundSpeed(f,0));
   const ratio = s.step>0 ? positiveRatio(s.dt_s,sound) : NaN;
   const start = previous?.s;
-  const same = start && start.step+1 === s.step && start.time_s < s.time_s &&
-    start.time_s+s.dt_s === s.time_s && previous.f.logr_o[0] === f.logr_o[0];
+  const same = start && start.step+1 === s.step && validAdvance(start,s,s.dt_s) &&
+    previous.f.logr_o[0] === f.logr_o[0];
   const heating = same && start.T_c>0 && s.T_c>0 && ratio>0 ?
     Math.log1p((s.T_c-start.T_c)/start.T_c)/ratio : NaN;
   return {centre_sound_s:sound, centre_dt_over_sound:ratio,
     centre_dlnT_per_crossing:finite(heating) ? heating : NaN};
+}
+function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
+  if (![dE_tot,flux_work,src_net,imbalance].every(finite)) return NaN;
+  const scale = Math.abs(dE_tot) + Math.abs(flux_work) + Math.abs(src_net);
+  return finite(scale) && scale > 0 ? imbalance/scale : NaN;
 }
 const SLAB = {
   ...acousticLabels,
@@ -584,11 +745,13 @@ const SLAB = {
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
-  time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
+  time_s: ["Elapsed simulation time (s)", false], time_lo_s: ["Residual added to rounded simulation time (s)", false],
+  newton: ["Newton iterations", false],
   gmres: ["GMRES iterations including retries", false], error_estimate: ["Raw controller value (mode dependent)", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
+  step_imbalance_fraction: ["Step imbalance / (|ΔE| + |work| + |sources|)", false],
   cumulative_imbalance_erg: ["Cumulative signed energy imbalance (erg)", false],
   cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
@@ -604,7 +767,12 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // ---------------------------------------------------------------------------------------------------------------------
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
-async function getJSON(p, v) { const r = await fetch(url(p, v), { cache: "no-store" }); if (!r.ok) throw new Error(p + ": HTTP " + r.status); return r.json() }
+async function runFile(path, version, optional=false) {
+  const r = await fetch(url(path, version), {cache:"no-store"});
+  if (!r.ok && (!optional || r.status === 409))
+    throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
+  return r;
+}
 // Use the same cell-centred samples as scripts/cloud_centre.py. A gap
 // anywhere in a density profile makes the position of its maximum unknown.
 function densityPeak(f, s) {
@@ -623,7 +791,7 @@ function densityPeak(f, s) {
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
 }
-async function loadRun(e) {
+async function loadRun(e, retry=true) {
   const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
   if (!e.frames) {
     RUNS[key] = {frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], v};
@@ -631,16 +799,17 @@ async function loadRun(e) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const meta = await getJSON(key + "/frames.json", v);
+    const meta = await (await runFile(key + "/frames.json", v)).json();
+    if (e.tracer_replay_id && e.tracer_replay_id !== meta.tracer_replay_id)
+      throw Error("Different central H₂ replay");
+    const heat = e.heat_replay_id ? meta.heat_replay : null;
+    if (e.heat_replay_id && (heat?.sha256 !== e.heat_replay_id ||
+        heat.provenance !== e.provenance_id || !heat.rows?.length)) throw Error("Different heat replay");
     const replay = e.radiation_replay_id ? meta.radiation_replay : null;
     if (e.radiation_replay_id && (replay?.sha256 !== e.radiation_replay_id ||
         replay.provenance !== e.provenance_id || !replay.rows?.length)) throw Error("Different radiation replay");
     let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
-    if (!buf) {
-      const rb = await fetch(url(key + "/frames.f32", v), { cache: "no-store" });
-      if (!rb.ok) throw new Error(key + "/frames.f32: HTTP " + rb.status);
-      buf = await rb.arrayBuffer();
-    }
+    if (!buf) buf = await (await runFile(key + "/frames.f32", v)).arrayBuffer();
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
     // Older files also use the short label. Only infer the averaging convention
     // for the schema that records the momentum terms on shell boundaries.
@@ -661,14 +830,23 @@ async function loadRun(e) {
     }
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
+    const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
+      desc.logxHm?.includes("n(H-)/n_H,tot") && desc.logne?.includes("n_e [cm^-3]");
+    if (deriveHm) desc.hm_over_e = hmNote;
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
+    const deriveLogs = ["logrho","logT","logr_o"].every(k=>names.includes(k)) &&
+      !("dlnrho" in desc || "dlnT" in desc);
+    if (deriveLogs) Object.assign(desc,{dlnrho:"Δln ρ per step. "+changeNote,dlnT:"Δln T per step. "+changeNote});
     const deriveChange = !("h2_step_change" in desc) && "xH2" in desc && "logr_o" in desc;
     if (deriveChange) desc.h2_step_change = hChangeNote;
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT")) &&
       (k !== "peak_dt_over_t_ff" || meta.scalars.includes("dt_s"))) : [];
+    const deriveWidths = desc.logr_o?.includes("[R_sun]") && !("dr_cm" in desc || "width_ratio" in desc);
+    if (deriveWidths) Object.assign(desc,{dr_cm:widthNote,
+      width_ratio:"Width divided by that of the next shell inward. The first has no predecessor. " + widthNote});
     const hasSound = desc.cv_mach?.startsWith("|u|/c_s of the zone") &&
       desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]");
     const deriveJeans = hasSound && desc.logrho?.includes("[g cm^-3]") &&
@@ -680,8 +858,19 @@ async function loadRun(e) {
     const deriveRadiation = !("lte_energy_ratio" in desc) && "logT" in desc && "logTrad" in desc;
     const deriveLineHeat = !("line_heating" in desc) && "h2_line_net" in desc && "logrho" in desc;
     if (deriveRadiation) desc.lte_energy_ratio = radiationNote;
+    const nStress = desc.logT?.includes("[K]") && !("lte_pressure_ratio" in desc || "radial_stress" in desc)
+      ? stressGroups(desc) : 0;
+    if (nStress) {
+      desc.radial_stress = "Radial radiation pressure Σ f_g E_g [dyn cm⁻²] from the saved radiation groups.";
+      desc.lte_pressure_ratio = pressureNote;
+    }
     if (deriveLineHeat) desc.line_heating = lineNote;
+    const deriveCooling = desc.logr_o?.includes("[R_sun]") && "h2_line_net" in desc &&
+      !("h2_shell_power" in desc || "h2_cooling_share" in desc);
+    if (deriveCooling) Object.assign(desc,{h2_shell_power:shellPowerNote,h2_cooling_share:coolingShareNote});
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.startsWith("cooling_") || deriveCooling) &&
+      (!k.startsWith("fastest_") || deriveLogs) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
     const frames = [];
     let offset = 0, last = -1;
@@ -707,15 +896,27 @@ async function loadRun(e) {
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (deriveH) f.nH_tot = Float64Array.from(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
+      if (deriveHm) f.hm_over_e = Float64Array.from(f.nH_tot,(n,i)=>
+        hMinusRatio(n,f.logxHm[i],f.logne[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
+      const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
-      if (deriveJeans) Object.assign(f,jeansProfile(f));
+      if (deriveWidths) {
+        f.dr_cm = shellWidths(f.logr_o);
+        f.width_ratio = Float64Array.from(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
+      }
+      if (deriveJeans) Object.assign(f,jeansProfile(f,deriveWidths ? f.dr_cm : undefined));
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
           return finite(ratio) && ratio > 0 ? ratio : NaN;
         });
+      }
+      if (nStress) {
+        f.radial_stress = Float64Array.from(f.logT,(_,i)=>radialStress(f,nStress,i));
+        f.lte_pressure_ratio = Float64Array.from(f.logT,(t,i)=>
+          positiveRatio(A_RAD * 10**(4*t)/3, f.radial_stress[i]));
       }
       if (deriveLineHeat) {
         f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>{
@@ -723,13 +924,16 @@ async function loadRun(e) {
           return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
         });
       }
+      const cooling = deriveCooling ? lineCooling(f) : NaN;
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
+      const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
-        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : k.startsWith("min_") ? minimum : 0;
-        s[k] = k === "min_jeans_zone" ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
+        const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
+          k.startsWith("max_hm_") ? maxHm : k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
+        s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
@@ -745,7 +949,7 @@ async function loadRun(e) {
       // Preserve cancellation in the solver's instantaneous momentum row.
       // Re-summing the individually rounded forces can swamp this signal.
       if (f.mom_net && f.mom_gravity) {
-        desc.relative_momentum = "Instantaneous outer-face |mom_net / mom_gravity| includes transport. A large value can reflect physical acceleration or very weak gravity. This ratio cannot measure solver error. Zero gravity is undefined. The log axis omits zeros.";
+        desc.relative_momentum = "Instantaneous outer-face |mom_net / mom_gravity| includes momentum transport. At a fixed face the velocity rate also requires the changing mass term −(u/M) dM/dt. Weak gravity can inflate this ratio. Zero gravity is undefined. The log axis omits zeros.";
         f.relative_momentum = Float64Array.from(f.mom_net, (net,j) => {
           const g = f.mom_gravity[j];
           return finite(net) && finite(g) && g !== 0 ? Math.abs(net/g) : NaN;
@@ -755,15 +959,19 @@ async function loadRun(e) {
       frames.push({ f, s, n: fr.n });
     }
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
+    if (!meta.scalars.includes("step_imbalance_fraction") &&
+        ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
+      for (const {s} of frames) s.step_imbalance_fraction = stepImbalance(s);
+      if (frames.some(({s})=>finite(s.step_imbalance_fraction))) derived.push("step_imbalance_fraction");
+    }
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
-      ? (s.time_s - first.time_s) / 31557600 : s.t_yr - first.t_yr;
+      ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
     const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
     let perf = [];
     if (e.perf !== false) {
-      const r = await fetch(url(key + "/perf.csv", v), { cache: "no-store" });
+      const r = await runFile(key + "/perf.csv", v, !e.perf);
       if (r.ok) perf = parsePerf(await r.text(), frames);
-      else if (e.perf) throw Error("step history unavailable");
     }
     recentOffsets(frames,perf);
     let source = e;
@@ -771,12 +979,56 @@ async function loadRun(e) {
       const p = meta.parcel_replay;
       source = {...e, commit:p.solver, source_id:p.source_id, provenance_id:p.original_sha256};
     }
-    RUNS[key] = { frames, buf, meta, replay, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
+    if (!onTrack(key) || RUNS[key] !== prev) return;
+    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
+    // A new step can land between requests. Restart the whole read once,
+    // only for an identified run whose inputs and attached replays still match.
+    if (retry && err.status === 409 && e.provenance_id) {
+      try {
+        const next = (await getManifest()).runs.find(r => r.name === key);
+        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id"];
+        if (!onTrack(key) || RUNS[key] !== prev) return;
+        if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
+          Object.assign(e, next);
+          if (MAN.runs.includes(e)) applyManifest(MAN);
+          return loadRun(e, false);
+        }
+      } catch (refreshError) { err = refreshError; }
+    }
+    if (!onTrack(key) || RUNS[key] !== prev) return;
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
       { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err:error };
   }
+}
+// A perf record calls the rounded epoch t_s. A frame calls it time_s.
+// Subtract epochs before applying residuals so a short span stays visible.
+function epoch(o) { return o?.time_s ?? o?.t_s; }
+function residual(o) { return "time_lo_s" in o ? o.time_lo_s : 0; }
+function clockDifference(a,b) {
+  return (epoch(a)-epoch(b)) + (residual(a)-residual(b));
+}
+function sameClock(a,b) {
+  return finite(epoch(a)) && epoch(a) === epoch(b) && finite(residual(a)) && residual(a) === residual(b);
+}
+function clockLabel(s) {
+  const lo = residual(s);
+  return s.time_s + " s" + (lo ? (lo > 0 ? " + " : " − ") + Math.abs(lo) + " s" : "");
+}
+function timeSum(a,b) {
+  const sum = a+b, v = sum-a;
+  return [sum,(a-(sum-v))+(b-v)];
+}
+function validAdvance(a,b,dt) {
+  const t = epoch(a), end = epoch(b);
+  if (!finite(t) || !finite(end) || !(dt>0 && finite(dt))) return false;
+  if (!("time_lo_s" in a || "time_lo_s" in b)) return t < end && t+dt === end;
+  const lo = a.time_lo_s, tail = b.time_lo_s;
+  if (!finite(lo) || !finite(tail) || t+lo !== t || end+tail !== end || !(clockDifference(b,a)>0)) return false;
+  const [hi,err] = timeSum(t,dt), [next,rem] = timeSum(hi,err+lo);
+  const [left,e] = timeSum(end,-t);
+  return next === end && (tail === rem || (tail === 0 && left+(e-lo) === dt));
 }
 function parsePerf(txt, frames = []) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
@@ -790,10 +1042,10 @@ function parsePerf(txt, frames = []) {
   let prev;
   for (const o of rows) {
     const s = saved.get(o.step);
-    o.gmres = finite(o.t_s) && s?.time_s === o.t_s && Number.isSafeInteger(s.gmres)
+    o.gmres = sameClock(s,o) && Number.isSafeInteger(s.gmres)
       && s.gmres >= 0 ? s.gmres : NaN;
-    const before = prev?.step === o.step-1 ? prev.t_s : saved.get(o.step-1)?.time_s;
-    o.clock_increment_s = finite(before) && finite(o.t_s) ? o.t_s-before : NaN;
+    const before = prev?.step === o.step-1 ? prev : saved.get(o.step-1);
+    o.clock_increment_s = finite(epoch(before)) && finite(o.t_s) ? clockDifference(o,before) : NaN;
     o.clock_minus_dt_s = finite(o.dt_s) && o.dt_s > 0 ? o.clock_increment_s-o.dt_s : NaN;
     prev = o;
   }
@@ -823,15 +1075,15 @@ function recentOffsets(frames,perf) {
   const end = frames.at(-1)?.s;
   if (!Number.isSafeInteger(end?.step) || !finite(end.time_s)) return;
   const elapsed = elapsedTime();
-  let time = end.time_s;
+  let time = end;
   for (let k = end.step; k >= frames[0].s.step; k--) {
     const s = saved.get(k), row = ledger.get(k);
-    if ((!s && !row) || (s && s.time_s !== time) || (row && row.t_s !== time)) break;
+    if ((!s && !row) || (s && !sameClock(s,time)) || (row && !sameClock(row,time))) break;
     if (s) s.recent_s = elapsed.seconds ? -elapsed.seconds : 0;
     const dt = row ? row.dt_s : s.dt_s;
     if (!finite(dt) || dt <= 0 || (s && finite(s.dt_s) && s.dt_s !== dt)) break;
-    const before = ledger.get(k-1)?.t_s ?? saved.get(k-1)?.time_s;
-    if (!(before < time && before + dt === time)) break;
+    const before = ledger.get(k-1) ?? saved.get(k-1);
+    if (!validAdvance(before,time,dt)) break;
     elapsed.add(dt);
     time = before;
   }
@@ -978,6 +1230,12 @@ const RUNNAMES = () => MAN ? MAN.runs.map(r => r.name) : Object.keys(RUNS);
 const onTrack = key => key === ST.run || (CMP.size ? CMP.has(key) : $("ovr").value === key);
 function match(key, s) {
   const mode = $("mtch").value;
+  if (mode === "time_s" || mode === "step") {
+    // Rounded years cannot distinguish all steps near the clock limit.
+    const fr = finite(s[mode]) && RUNS[key].frames.find(f =>
+      mode === "step" ? f.s.step === s.step : sameClock(f.s,s));
+    return {k:key, fr, label:mode === "step" ? "exact step" : "exact elapsed time " + clockLabel(s)};
+  }
   const coord = q => {
     if (mode === "time") return finite(q.time_s) ? q.time_s : q.t_yr * 31557600;
     return mode === "peak_rho" ? lgp(q.peak_rho) : q[mode];
@@ -985,17 +1243,18 @@ function match(key, s) {
   const target = coord(s);
   let fr = null, delta = Infinity, lo = Infinity, hi = -Infinity;
   for (const candidate of RUNS[key].frames) {
-    const d = coord(candidate.s) - target;
+    const d = mode === "time" && finite(s.time_s) && finite(candidate.s.time_s)
+      ? clockDifference(candidate.s,s) : coord(candidate.s) - target;
     if (!finite(d)) continue;
     lo = Math.min(lo,d); hi = Math.max(hi,d);
     // Ties retain the first saved frame. Never extrapolate an interpolated state.
-    if (Math.abs(d) < Math.abs(delta) && (mode !== "step" || d === 0)) {
+    if (Math.abs(d) < Math.abs(delta)) {
       fr = candidate; delta = d;
     }
   }
   const unit = {time:"s", logn_c:"dex", peak_rho:"dex", M_star:"M☉"}[mode];
   const outside = lo > 0 || hi < 0 ? " · outside saved range" : "";
-  return {k:key, fr, label:mode === "step" ? "exact step" : "offset " + fmt(delta) + " " + unit + outside};
+  return {k:key, fr, label:"offset " + fmt(delta) + " " + unit + outside};
 }
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
@@ -1036,13 +1295,22 @@ function syncX() {
   [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { const v = ST.xlim[xk][j]; $(id).value = v === null ? "" : v; $(id).placeholder = auto && finite(auto[j]) ? auto[j].toFixed(2) : "" });
 }
 
-// description strings of the file, generalised over the groups for the six-series panels
-function gen(d) { return d.replace(/group 1 \((\w+)\)/, "group g").replace(/(_|,)1(?![0-9])/g, "$1g").replace(/ 1 /, " g ") }
+// The legend carries the energy ranges. The panel describes the quantity once.
+function gen(d) { return d.replace(/group 1 \([^)]+\)/, "group g").replace(/(_|,)1(?![0-9])/g, "$1g").replace(/ 1 /, " g ") }
 function panelDesc(R, P) {
   const seen = []; let gdone = false; for (const e of P.c) { const d = R.desc[e[0]]; if (!d || !R.fin.has(e[0])) continue; if (P.grp && /_\d$/.test(e[0])) { if (gdone) continue; gdone = true } const x = P.grp && /_\d$/.test(e[0]) ? gen(d) : d; if (!seen.includes(x)) seen.push(x) }
   return seen;
 }
-function groupNames(R) { const o = {}; for (let g = 1; g <= NGMAX; g++) { const m = /group \d+ \((\w+)\)/.exec(R.desc["L_" + g] || ""); o[g] = m ? m[1] : "" } return o }
+function groupNames(R) {
+  return Object.fromEntries(GC.map((_,i) => {
+    const m = /group \d+ \(([^)]+)\)/.exec(R.desc["L_"+(i+1)] || "");
+    return [i+1,m ? esc(m[1]) : ""];
+  }));
+}
+function sameBands(A,B) {
+  const names = R => Object.keys(R.desc).filter(k => /^logE_\d+$/.test(k)).sort().map(k => R.desc[k]);
+  return JSON.stringify(names(A)) === JSON.stringify(names(B));
+}
 
 const touchProfiles = matchMedia("(pointer: coarse)");
 function buildProfiles() {
@@ -1074,7 +1342,7 @@ function buildProfiles() {
 function legendHTML(R, P, multi, ca) {
   const gn = groupNames(R), items = [];
   P.c.forEach(([key, lab, dash, , ct]) => { if (!entPresent(R, [key])) return;
-    const g = P.grp && /_(\d)$/.exec(key); if (g) return;      // the six groups are in the legend of the section
+    const g = P.grp && /_(\d)$/.exec(key); if (g) return;
     const l = lab, c = ct ? tok(ct) : ca;
     items.push(`<span><i class="sw${dash === true || dash === 3 ? " dash" : dash === 2 ? " dot" : ""}" style="background:${c};color:${c}"></i>${l}</span>`) });
   if (P.abs) items.push(`<span><i class="sw dot" style="color:${tok("--muted")}"></i>negative values (|v|)</span>`);
@@ -1098,6 +1366,7 @@ function drawProfiles() {
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
   const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
+  const bands = ofrs.filter(o => sameBands(R,RUNS[o.k]));
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
@@ -1105,7 +1374,8 @@ function drawProfiles() {
     if (P.leg) $("pl" + k).innerHTML = legendHTML(R, P, multi, ca);
     const cv = $("pc" + k), { g, w, h } = setup(cv), ents = P.c.filter(e => entPresent(R, e));
     let yl = rg.y[k], lo = Infinity, hi = -Infinity, any = false;
-    const frs = [fr, ...ofrs.map(o => o.fr)];
+    const overlays = P.grp ? bands : ofrs;
+    const frs = [fr, ...overlays.map(o => o.fr)];
     for (const F of frs) for (const e of ents) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(F, P, e, neg); if (!a) continue;
       for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j, P.face ? xk+"_o" : xk) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
     cv._profile = null;
@@ -1140,7 +1410,7 @@ function drawProfiles() {
         }
       }
     } });
-    for (const o of ofrs) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
+    for (const o of overlays) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
     g.restore();
@@ -1148,9 +1418,10 @@ function drawProfiles() {
   updateProfileCursor();
   for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
+  if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy bands differ.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
-    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
+    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: ${$("mtch").value === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`).join("") +
     `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
 }
 
@@ -1408,20 +1679,20 @@ function intervalCost(rows, a, b) {
   if (start+n > rows.length || !finite(a.time_s)) return null;
   const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
   const elapsed = elapsedTime();
-  let time = a.time_s, wall = 0, gmres = 0, newton = 0, error = 0;
+  let time = a, wall = 0, gmres = 0, newton = 0, error = 0;
   for (let i=0; i<n; i++) {
     const o = rows[start+i];
-    if (o.step !== a.step+1+i || !(o.dt_s > 0 && finite(o.t_s) && time < o.t_s && time+o.dt_s === o.t_s)) return null;
+    if (o.step !== a.step+1+i || !validAdvance(time,o,o.dt_s)) return null;
     elapsed.add(o.dt_s);
-    time = o.t_s;
+    time = o;
     wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
     gmres += count(o.gmres);
     newton += count(o.rej_newton);
     error += count(o.rej_err);
   }
-  if (time !== b.time_s || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
+  if (!sameClock(time,b) || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
-    clock_increment_s:b.time_s-a.time_s, wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
+    clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error};
 }
 function drawInterval(R) {
@@ -1554,6 +1825,14 @@ function updateStepGuides(R) {
 // Controls, run list, refresh
 // ---------------------------------------------------------------------------------------------------------------------
 function showWarnings() {
+  const selected = MAN.runs.find(r=>r.name===ST.run);
+  const stop = selected?.clock_stop, note = $("clockStop");
+  note.hidden = !stop;
+  const after = Number.isSafeInteger(selected?.log_step) ? " after step " + selected.log_step : "";
+  note.textContent = stop ?
+    "Numerical stop" + after + ". At " + stop.time_s +
+    " s, adding the attempted " + stop.attempt_dt_s + " s left the clock unchanged. " +
+    "The next representable time is " + stop.spacing_s + " s later. The rejected attempt is excluded from the history." : "";
   const warnings = MAN.runs.map(({name}) => {
     const r = RUNS[name];
     if (!r?.err) return "";
@@ -1585,7 +1864,7 @@ function probe() {
   $("definition").textContent = R.desc[k];
   const e = R.source;
   $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
-    finite(fr.s.time_s) ? fr.s.time_s + " s" : fr.s.t_yr + " yr",
+    finite(fr.s.time_s) ? clockLabel(fr.s) : fr.s.t_yr + " yr",
     R.meta.parcel_replay ? "Parcel replay of " + R.meta.parcel_replay.source + " · contrast SHA-256 " + R.meta.parcel_replay.contrast_sha256 : "",
     e.commit ? "commit " + e.commit : "commit unknown",
     e.source_id ? "source SHA-256 " + e.source_id : "",
@@ -1600,6 +1879,10 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  if (!profile && R.source.tracer_replay_id) {
+    header.push("central_h2_replay_id");
+    rows.forEach((row,i) => row.push(finite(R.frames[i].s.tracer_delta_x) ? "sha256_"+R.source.tracer_replay_id : null));
+  }
   if (!profile && $("ty").value === "@zone") {
     const track = ST.zoneTrack;
     header.push("zone_" + track.zone + "_" + track.field);
@@ -1630,6 +1913,7 @@ $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];
   if (!R?.perf.length) return;
   const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"];
+  if ("time_lo_s" in R.perf[0]) keys.push("time_lo_s");
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });
@@ -1669,6 +1953,76 @@ function drawContinuumBudget() {
     ["Mesh gross (erg)",fmt(s?.radiation_absolute_erg)]
   ]);
 }
+function drawTracerBudget() {
+  const R = RUNS[ST.run], steps = $("tracerStep");
+  $("tracerBudget").hidden = !R?.scalars.includes("tracer_delta_x");
+  if ($("tracerBudget").hidden) return;
+  if (steps._source !== R.meta) {
+    steps._source = R.meta;
+    steps.replaceChildren(new Option("Select step",""));
+    for (const [i,frame] of R.frames.entries()) {
+      if (finite(frame.s.tracer_delta_x)) steps.add(new Option(String(frame.s.step),String(i)));
+    }
+    $("tracerIdentity").textContent = R.source.tracer_replay_id ?
+      "Verified replay · stage file SHA-256 " + R.source.tracer_replay_id : "Recorded by the solver during this run.";
+  }
+  const s = R.frames[ST.i]?.s, known = finite(s?.tracer_delta_x);
+  steps.value = known ? String(ST.i) : "";
+  $("tracerNote").textContent = known ? tracerNote : "No accepted budget at this frame. Choose a recorded step to see its contributions.";
+  $("tracerValues").innerHTML = costChips([
+    ["Initial x",fmt(s?.tracer_initial_x)], ["Final x",fmt(s?.tracer_final_x)],
+    ["Change Δx",fmt(s?.tracer_delta_x)], ["Advection",fmt(s?.tracer_advection_x)],
+    ["Mixing",fmt(s?.tracer_mixing_x)], ["Chemistry",fmt(s?.tracer_chemistry_x)],
+    ["Closure",fmt(s?.tracer_closure_x)]
+  ]);
+}
+$("tracerStep").addEventListener("change",()=>{
+  if ($("tracerStep").value==="") return;
+  if (ST.playing) $("play").click();
+  seek(Number($("tracerStep").value));
+});
+function drawHeatReplay() {
+  const audit = RUNS[ST.run]?.heat, zone = $("heatZone");
+  $("heatAudit").hidden = !audit;
+  if (!audit) return;
+  if (zone.dataset.id !== audit.sha256) {
+    const shells = audit.rows.filter(r=>r.bins===1);
+    zone.replaceChildren(...shells.map(r=>new Option(r.shell,r.shell)));
+    zone.value = audit.zone;
+    zone.dataset.id = audit.sha256;
+    $("heatStep").textContent = "View step " + audit.interval.step;
+    $("heatIdentity").textContent = "Replay SHA-256 " + audit.sha256;
+  }
+  const table = $("heatTable");
+  const key = audit.sha256 + "/" + zone.value;
+  if (table.dataset.key === key) return;
+  const rows = audit.rows.filter(r=>r.shell===Number(zone.value));
+  const selected = rows[0];
+  $("heatContext").textContent = "Step " + audit.interval.step + " · " + fmt(audit.interval.dt_s) +
+    " s · outer radius " + fmt(selected.outer_cm) + " cm. Positive heat warms the shell. " +
+    "The largest absolute Δln ρ in the original step was in zone " + audit.zone + ".";
+  table.replaceChildren(...rows.map(r=>{
+    const tr = document.createElement("tr");
+    for (const value of [r.accepted,fmt(r.heat_erg),fmt(r.endpoint_estimate_erg),r.T_K.toPrecision(7),
+                         fmt(r.inner_erg),fmt(r.outer_erg),fmt(r.second_half_outer_erg),r.bins]) {
+      tr.insertCell().textContent = value;
+    }
+    return tr;
+  }));
+  table.dataset.key = key;
+}
+$("heatZone").addEventListener("change",drawHeatReplay);
+$("heatStep").addEventListener("click",()=>{
+  const R = RUNS[ST.run];
+  if (ST.playing) $("play").click();
+  seek(R.frames.findIndex(f=>f.s.step===R.heat.interval.step));
+});
+$("heatCSV").addEventListener("click",()=>{
+  const R = RUNS[ST.run], audit = R.heat, fields = Object.keys(audit.rows[0]);
+  downloadCSV(R,["run","source_sha256","provenance_sha256","replay_id","time_s","dt_s",...fields],
+    audit.rows.map(r=>["sha256_"+audit.sha256,audit.interval.time_s,audit.interval.dt_s,...fields.map(k=>r[k])]),
+    "-heat-"+audit.interval.step);
+});
 function drawRadiationAudit() {
   const R = RUNS[ST.run], audit = R?.replay;
   $("radAudit").hidden = !audit;
@@ -1713,6 +2067,8 @@ $("radCSV").addEventListener("click",()=>{
 function drawAll() {
   const R = RUNS[ST.run];
   safe(drawContinuumBudget);
+  safe(drawTracerBudget);
+  safe(drawHeatReplay);
   safe(drawRadiationAudit);
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;

@@ -105,14 +105,19 @@ async function test(browser, url, root, target) {
   };
   const profile = await download("#profileCSV");
   assert.equal(profile.length, f.n+1);
-  assert.deepEqual(JSON.parse("[" + profile[0] + "]").slice(-4),
-    ["lte_energy_ratio","pressure_support","radiation_support","relative_momentum"]);
+  const columns = JSON.parse("[" + profile[0] + "]").slice(6);
+  const derivedKeys = ["lte_energy_ratio","pressure_support","radiation_support","relative_momentum"];
+  for (const key of derivedKeys) assert(columns.includes(key));
   for (let z=0; z<f.n; z++) {
     const row = profile[z+1].split(",").slice(6);
-    const derived = row.splice(-4).map(x=>x==="" ? NaN : Number(x));
+    assert.equal(row.length,columns.length);
+    const sample = key => {
+      const x = row[columns.indexOf(key)];
+      return x==="" ? NaN : Number(x);
+    };
+    const derived = derivedKeys.map(sample);
     assert.deepEqual(derived,[equilibriumRatio(z),support("mom_pressure",z),support("mom_radiation",z),ratio(z)]);
-    assert.equal(row.length,meta.fields.length);
-    row.forEach((x,j) => assert.equal(x === "" ? NaN : Number(x), value(j,z)));
+    meta.fields.forEach(([key],j) => assert.equal(sample(key), value(j,z)));
   }
   const track = await download("#trackCSV");
   assert.equal(track.length, history.length + 1);

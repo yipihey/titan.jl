@@ -1,11 +1,11 @@
 # Compare two algebraic forms of the v1 eddy flux on saved states. This
 # diagnostic does not advance the solver or alter its transport coefficients.
-include("cloud_pressure.jl")
-using Titan.TDC: tdc_mlt_zeta
+include("cloud_energy.jl")
+using Titan.TDC: tdc_mlt_zeta, tdc_local
+using Titan.Residuals: _tdc_par
 include("verified_cloud.jl")
 
 function balance_row(st,cfg,bc,w,k)
-    p = pressure_probe(st,cfg,bc,w,k)
     j = k + 1
     pair(x) = (x[k]+x[j])/2
     rho,T,cp = pair(st.rho),pair(st.T),pair(w.cp_z)
@@ -19,8 +19,10 @@ function balance_row(st,cfg,bc,w,k)
     at_speed(v) = factor*v*sup*(v/(v+B))
     local_w = sup > 0 ? a*tdc_mlt_zeta(U,sup) : missing
     local_flux = ismissing(local_w) ? missing : at_speed(local_w)
-    row = (;step=st.step,zone=k,time_s=st.time,rho,T,cp,ell,kap=p.kap_zone,
-           speed,a,U,sup,local_acc=p.acc_eq,flux=p.flux_eq,
+    # Keep the solver's own stress convention. The counterfactual
+    # equilibrium pressure need not be the one that produced sup.
+    row = (;step=st.step,zone=k,time_s=st.time,rho,T,cp,ell,kap=pair(w.kap_z),
+           speed,a,U,sup,local_acc=tdc_local(speed,a,U,sup,ell,_tdc_par(cfg)),flux=w.F_conv[j],
            loss_time_s=ell/(2B),efficiency=speed/(speed+B),
            at_speed_flux=at_speed(speed),local_w,local_flux)
     all(x -> ismissing(x) || isfinite(x),values(row)) || error("Nonfinite eddy diagnostic")

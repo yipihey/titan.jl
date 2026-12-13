@@ -1,15 +1,22 @@
 """Infer the enthalpy contrast carried by the published TDC flux.
 
 python3 -B scripts/cloud_enthalpy.py RUN FIRST LAST FACE > face.csv
+python3 -B scripts/cloud_enthalpy.py RUN 0 LAST FACE --temperature 3000 4000 5000
+Temperature mode includes face one and the requested face at each first
+saved crossing of the central temperature in K, scanning from step zero.
 FACE is the one-based shell at the inner side of an interior face.
 Output uses cgs. Compare F/w with local energy densities without assuming LTE.
 """
+import argparse
 import csv
+from functools import lru_cache
 import math
 from pathlib import Path
 import sys
 
-from cloud_heat import face_power
+from cloud_density import bracket_duration, crossings
+from cloud_heat import face_power, powers
+from force_window import saved_frames
 from cloud_face import A_RAD
 from cloud_chemistry import M_H
 from compare_cloud_forces import snapshot
@@ -52,14 +59,46 @@ def measure(snap, face):
                 over_thermal=contrast/gas if resolved else None)
 
 
+def samples(root, first, last, face, temperature=None):
+    if temperature is None:
+        if not 1 <= first <= last:
+            raise ValueError("Expected an interval of accepted steps")
+        for step in range(first,last+1):
+            yield dict(step=step, **measure(snapshot(root,step),face))
+        return
+    if first != 0:
+        raise ValueError("First crossings require the initial profile")
+
+    @lru_cache(maxsize=2)
+    def get(step):
+        return snapshot(root,step)
+
+    frames = saved_frames(root,first,last)
+    for target,step in crossings(frames,temperature,lambda i:get(i).state["T"][0],
+                                 field="logT",select=lambda v:v[0]):
+        before,now = get(step-1),get(step)
+        dt = bracket_duration(root,step,before.time,now.time)
+        t = now.state["T"]
+        for k in sorted({1,face}):
+            h = measure(now,k)
+            p = powers(now.frame,now.state,k)
+            exchange = math.fsum(now.frame["cv_Q"][:k])
+            if not math.isfinite(exchange):
+                raise ValueError("Missing turbulent exchange")
+            yield dict(nz=len(t),target_K=target,step=step,dt_s=dt,
+                       before_K=before.state["T"][0],T1_K=t[0],T2_K=t[1],rho1=now.state["rho"][0],
+                       heat_erg_s=p["net_conv_erg_s"],h2_loss_erg_s=p["h2_loss_erg_s"],
+                       exchange_erg_s=exchange,**h)
+
+
 if __name__ == "__main__":
-    root = Path(sys.argv[1])
-    first,last,face = map(int,sys.argv[2:])
-    if not 1 <= first <= last:
-        raise ValueError("Expected an interval of accepted steps")
-    for step in range(first,last+1):
-        row = dict(step=step, **measure(snapshot(root,step),face))
-        if step == first:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",type=Path)
+    for name in ("first","last","face"):
+        parser.add_argument(name,type=int)
+    parser.add_argument("--temperature",type=float,nargs="+")
+    for i,row in enumerate(samples(**vars(parser.parse_args()))):
+        if i==0:
             writer = csv.DictWriter(sys.stdout, fieldnames=list(row),lineterminator="\n")
             writer.writeheader()
         writer.writerow(row)

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
-from refinement_cost import check_proposals, interval
+from refinement_cost import check_proposals, interval, interval_end, requested_target
 
 
 class CloudPrefix(unittest.TestCase):
@@ -34,6 +34,23 @@ class CloudPrefix(unittest.TestCase):
         mock = patch.object(prefix, "clock", clock)
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_optional_central_budget(self):
+        path = self.run/"central_h2.csv"
+        header = "step,stage,time_s,dt_s\n"
+        mid = "1,midpoint,1,1\n"
+        rows = header+mid+"1,endpoint,1,1\n2,endpoint,2,1\n"
+        path.write_text(rows+"3,")
+        files = prefix.collect(self.run,2)
+        self.assertEqual(files[path.name],rows.encode())
+        prefix.publish(self.out,files,True)
+        for bad in (rows.replace(mid,""),rows.replace(mid,"1,midpoint,1,2\n")):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                prefix.collect(self.run,2)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError,"retained central"):
+            prefix.publish(self.out,prefix.collect(self.run,2),True)
 
     def test_optional_continuum_budget(self):
         path = self.run/"radiation_budget.csv"
@@ -93,6 +110,21 @@ class CloudPrefix(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "solver clock"):
             prefix.collect(self.run, 1)
 
+    def test_short_window(self):
+        self.assertEqual(interval_end(10.,14.,None),14.)
+        self.assertEqual(interval_end(10.,14.,2.),12.)
+        for dt in (-1.,0.,1e-18,4.,5.,float("nan"),float("inf")):
+            with self.subTest(dt=dt), self.assertRaises(ValueError):
+                interval_end(10.,14.,dt)
+        row = dict(bins=1,from_s=10.,target_s=12.,cap_s=2.,proposal_s=4.,
+                   dt_used=2.,next_s=3.,rejected_newton=0,rejected_error=0)
+        limits = dict(dt_min=.001,dt_max=10.)
+        self.assertEqual(check_proposals([row],4.,3.,(0,0),limits,reference_target=12.),0)
+        with self.assertRaises(ValueError):
+            check_proposals([row],4.,3.,(0,0),limits)
+        with self.assertRaises(ValueError):
+            check_proposals([row],4.,3.,(0,0),limits,reference_target=13.)
+
     def test_extra_steps_must_hit_each_target(self):
         def step(i,t,u,target):
             return dict(bin=i,from_s=t,time_s=u,target_s=target,dt_used=u-t,mode="trbdf2")
@@ -123,6 +155,19 @@ class CloudPrefix(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check(dict(row,**{field:value}),rest)
         self.assertRaises(ValueError,check,row,dict(rest,next_s=dt))
+
+    def test_output_capped_reference(self):
+        path = self.run/"provenance.json"
+        path.write_text('{"args":["run","z19","--until","12.0"]}')
+        row = dict(bins=1,from_s=10.,target_s=12.,cap_s=2.,dt_used=2.,proposal_s=4.,
+                   next_s=3.,rejected_newton=0,rejected_error=0)
+        args = ([row],4.,3.,(0,0),dict(dt_min=1e-4,dt_max=1e13))
+        self.assertEqual(check_proposals(*args,reference_target=requested_target(self.run,12.)),0)
+        self.assertRaises(ValueError,check_proposals,*args)
+        self.assertRaises(ValueError,check_proposals,*args,reference_target=11.)
+        self.assertRaises(ValueError,requested_target,self.run,13.)
+        path.write_text('{"args":["run","z19"]}')
+        self.assertRaises(ValueError,requested_target,self.run,12.)
 
     def test_missing_stage(self):
         (self.run/"h2_stages.csv").write_text("step,stage\n1,endpoint\n")

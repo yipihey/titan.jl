@@ -17,6 +17,27 @@ INPUTS = ("Manifest.toml", "config.toml", "boundary.toml", "provenance.json")
 STAGES = {"trbdf2": ("midpoint", "endpoint"), "be": ("endpoint",), "be_fallback": ("endpoint",)}
 
 
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def pinned_provenance(root,manifest,steps):
+    """Only check generated filenames, never paths supplied by the manifest."""
+    pinned = {}
+    for line in manifest.read_text().splitlines():
+        sha, name = line.split("  ",1)
+        if name in pinned:
+            raise ValueError("Duplicate pinned file")
+        pinned[name] = sha
+    names = list(INPUTS)
+    names.extend(f"ck/ck_{k:09d}.h5" for k in sorted(steps))
+    for name in names:
+        if (root/name).is_symlink() or file_digest(root/name) != pinned.get(name):
+            raise ValueError("Replay input differs from pinned "+name)
+    return pinned["provenance.json"]
+
+
 def history(path, expected):
     """Read exactly the requested records, ignoring even a partial following row."""
     with path.open(newline="") as f:
@@ -61,8 +82,14 @@ def collect(run, stop):
     out["solver.csv"], solver = history(run/"solver.csv", ((i,None) for i in steps))
     out["conservation.csv"], _ = history(run/"conservation.csv", ((i,None) for i in steps))
     out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(stop+1)))
-    stages = ((i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]])
+    stages = [(i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]]]
     out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
+    central = run/"central_h2.csv"
+    if central.is_file():
+        out[central.name], rows = history(central, stages)
+        for (i,_),row in zip(stages,rows,strict=True):
+            if any(float(row[k])!=float(solver[i-1][k]) for k in ("time_s","dt_s")):
+                raise ValueError(f"Inconsistent central H₂ clock at step {i}")
     radiation = run/"radiation_budget.csv"
     if radiation.is_file():
         out[radiation.name], budgets = history(radiation, ((i,None) for i in steps))
@@ -72,8 +99,7 @@ def collect(run, stop):
     hashes = []
 
     def record(name):
-        with (run/name).open("rb") as file:
-            digest = hashlib.file_digest(file, "sha256").hexdigest()
+        digest = file_digest(run/name)
         hashes.append(f"{digest}  {name}\n")
         return digest
 
@@ -109,8 +135,9 @@ def recorded_stop(out, minimum):
 def publish(out, files, extend):
     # Compare *all* retained bytes before replacing any file. Never allow
     # an older request, a changed input or another run to rewrite a prefix.
-    if (out/"radiation_budget.csv").exists() and "radiation_budget.csv" not in files:
-        raise ValueError("Missing retained radiation budget")
+    for name in ("radiation_budget.csv","central_h2.csv"):
+        if (out/name).exists() and name not in files:
+            raise ValueError(f"Missing retained {name}")
     for name, data in files.items():
         path = out/name
         old = path.read_bytes() if path.exists() or not extend else b""

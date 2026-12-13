@@ -1,8 +1,17 @@
 # Julia project must point to the solver that made the managed run.
 # Run a single coupled step from disk, then subdivide its physical interval.
 # --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
-# points and, for dynamic runs, first-face momentum. The diagnostic calls
-# are outside the timed solve.
+# points and, for dynamic runs, momentum at the chosen face (default 1).
+# Use --target-step only when the archived step landed on a requested
+# output time. Its original proposal can exceed the remaining interval.
+# --window-s=SECONDS first reproduces the whole archived step in reference/,
+# then compares refinements over just its leading SECONDS in the main output.
+# --trial-reference=PATH uses a separate trial endpoint when testing a
+# solver change. The run still supplies the initial state. Reproducing the
+# trial exactly is required before interpreting any refined steps.
+# The diagnostic calls
+# are outside the timed solve. --shells includes --convection and records
+# each shell's convective heat from flux differences at the same stages.
 include("experiment.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
@@ -17,7 +26,7 @@ using Printf: @sprintf
 # The heat flux, tracer and momentum blocks use the stage gas and radiation
 # state. None needs the line source in the energy row. Reuse the
 # solver's pre-transfer diagnostic pass without refreshing the line cache.
-function convection_stage(st,old,cfg,bc,L,dt,θ)
+function convection_stage(st,old,cfg,bc,L,dt,θ;shells=false,momentum_face=1)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     j = 2  # first interior face, with zero flux at the regular centre
     w = θ*st.w[j] + (1-θ)*old.w[j]
@@ -42,26 +51,43 @@ function convection_stage(st,old,cfg,bc,L,dt,θ)
     # Keep it separate from the instantaneous sum of the accelerations.
     momentum = if !cfg.hydro.hydrostatic
         a = sink[:momentum]
-        dual(dm) = (dm[1]+dm[2])/2
-        row = (;old_g=dual(old.dm),old_u=old.u[j],new_g=dual(ws.dmn),new_u=st.u[j],
-               eval_g=dual(ws.dmθ),gravity=a.gravity[1],pressure=a.pressure[1],
-               radiation=a.radiation[1],viscosity=a.viscosity[1],advection=a.advection[1],
-               excess_accel=a.net[1])
-        all(isfinite,values(row)) || error("Nonfinite first-face momentum")
+        k = momentum_face
+        dual(dm) = (dm[k]+dm[k+1])/2
+        row = (;old_g=dual(old.dm),old_u=old.u[k+1],new_g=dual(ws.dmn),new_u=st.u[k+1],
+               eval_g=dual(ws.dmθ),gravity=a.gravity[k],pressure=a.pressure[k],
+               radiation=a.radiation[k],viscosity=a.viscosity[k],advection=a.advection[k],
+               excess_accel=a.net[k])
+        all(isfinite,values(row)) || error("Nonfinite momentum at face $k")
         row
     end
-    (;momentum,sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
+    # Copy the powers now. The next residual overwrites the workspace.
+    power = shells ? [face_area(ws.rθ[i],true)*sink[:F_conv][i] for i in 1:st.nz+1] : nothing
+    (;momentum,power,sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux,
       mass_in,face_x,mix,chem,mass=ws.dmn[1])
 end
 
-function convection_budget(before,stage,after,cfg,bc,L,dt)
+function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false,momentum_face=1)
     old_n = build_old_stage(before,cfg)
     old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
     old_s === nothing && error("Cannot reconstruct an accepted BDF2 stage")
-    tr = convection_stage(stage,old_n,cfg,bc,L,GAMMA*dt,0.5)
-    endpt = convection_stage(after,old_s,cfg,bc,L,C2*dt,1.0)
+    tr = convection_stage(stage,old_n,cfg,bc,L,GAMMA*dt,0.5;shells,momentum_face)
+    endpt = convection_stage(after,old_s,cfg,bc,L,C2*dt,1.0;shells,momentum_face)
     # BDF2 extrapolates the first stage increment by (1+B_BDF).
-    heat = dt*(GAMMA*(1+B_BDF)*tr.heating + C2*endpt.heating)
+    integrate(a,b) = dt*(GAMMA*(1+B_BDF)*a + C2*b)
+    heat = integrate(tr.heating,endpt.heating)
+    profiles = if shells
+        map(1:after.nz) do k
+            a,b = tr.power[k],tr.power[k+1]
+            c,d = endpt.power[k],endpt.power[k+1]
+            net = integrate(a-b,c-d)
+            all(isfinite,(a,b,c,d,net)) || error("Invalid shell power")
+            k==1 && net!=heat && error("Central heat disagrees with shell profile")
+            (;shell=k,outer_cm=after.r[k+1],tr_inner_erg_s=a,tr_outer_erg_s=b,
+              end_inner_erg_s=c,end_outer_erg_s=d,heat_erg=net,
+              initial_rho=before.rho[k],final_rho=after.rho[k],
+              initial_T=before.T[k],final_T=after.T[k])
+        end
+    end
     isfinite(heat) || error("Nonfinite convective heat")
     transport = (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
       end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
@@ -72,14 +98,20 @@ function convection_budget(before,stage,after,cfg,bc,L,dt)
       initial_rho=before.rho[1],stage_rho=stage.rho[1],final_rho=after.rho[1],
       tr_in_g_s=tr.mass_in,tr_face_x=tr.face_x,tr_mix_g_s=tr.mix,tr_chem_g_s=tr.chem,
       end_in_g_s=endpt.mass_in,end_face_x=endpt.face_x,end_mix_g_s=endpt.mix,end_chem_g_s=endpt.chem)
-    (;transport,tr=tr.momentum,endpt=endpt.momentum)
+    (;transport,profiles,tr=tr.momentum,endpt=endpt.momentum)
 end
 
-function refine_cloud_step(tables,dir,out,step,bins;convection=false)
+function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
+                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing)
+    convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
     0 < step <= latest.step || error("Step not published")
+    1 <= momentum_face < latest.nz || error("Expected an interior face")
     paths = [joinpath(dir,"ck",@sprintf("ck_%09d.h5",i)) for i in (step-1,step)]
+    if trial_reference !== nothing
+        paths[2] = trial_reference
+    end
     hashes = Experiment.digest.(paths)
     initial,a = load_checkpoint(paths[1])
     expected,b = load_checkpoint(paths[2])
@@ -92,6 +124,18 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
             initial.r[1] == expected.r[1] == 0 || error("Expected a fixed spherical convective cloud")
     end
     mkdir(out)
+    if trial_reference !== nothing
+        Experiment.append_row(joinpath(out,"trial.csv"),
+            (;step,initial_sha256=hashes[1],trial_sha256=hashes[2]))
+    end
+    stop = expected.time
+    if window_s !== nothing
+        stop = initial.time + window_s
+        initial.time < stop < expected.time || error("Window must end strictly inside the step")
+        refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
+                          convection,shells,momentum_face,target_step,trial_reference)
+        hashes == Experiment.digest.(paths) || error("Reference files changed")
+    end
     previous = nothing
     for n in bins
         st,stage = copy(initial),copy(initial)
@@ -100,11 +144,12 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
         check_h2_mode(st,cfg,lines)
         escape = imbalance = 0.0
         for i in 1:n
-            target = i == n ? expected.time : initial.time + (expected.time-initial.time)*(i/n)
+            target = i == n ? stop : initial.time + (stop-initial.time)*(i/n)
             st.time < target || error("Unresolvable output time")
             while st.time < target
                 before,gm = copy(st),nk.gmres_total
-                cap = n==1 ? Inf : Experiment.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min)
+                cap = n==1 && !target_step && window_s === nothing ? Inf :
+                    Experiment.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min)
                 elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
                 res = elapsed.value
                 info = (;step,bins=n,bin=i,from_s=before.time,target_s=target,time_s=st.time,
@@ -119,12 +164,20 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
                 if convection
-                    budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used)
+                    budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used;shells,momentum_face)
                     interval = (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used)
                     Experiment.append_row(joinpath(out,"convection.csv"),(;interval...,budget.transport...))
+                    if shells
+                        for profile in budget.profiles
+                            Experiment.append_row(joinpath(out,"shells.csv"),(;interval...,profile...))
+                        end
+                    end
                     if budget.tr !== nothing
                         for (point,terms) in ((:midpoint,budget.tr),(:endpoint,budget.endpt))
-                            Experiment.append_row(joinpath(out,"momentum.csv"),(;interval...,point,terms...))
+                            # Retain the original first-face file schema for archived replays.
+                            row = (;interval...,point,terms...)
+                            momentum_face == 1 || (row = (;row...,face=momentum_face))
+                            Experiment.append_row(joinpath(out,"momentum.csv"),row)
                         end
                     end
                 end
@@ -136,10 +189,13 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
             end
         end
         hashes == Experiment.digest.(paths) || error("Reference files changed")
-        st.time == expected.time && st.r == expected.r || error("Unmatched endpoint")
-        n==1 && !isequal(st,expected) && error("Original step did not reproduce from disk")
+        st.time == stop && st.r == expected.r || error("Unmatched endpoint")
+        if n==1
+            st.step == step || error("Single interval required multiple accepted steps")
+            window_s === nothing && !isequal(st,expected) && error("Original step did not reproduce from disk")
+        end
         save_checkpoint(joinpath(out,"bins-$n.h5"),st,cfg)
-        base = previous === nothing ? expected : previous.st
+        base = previous === nothing ? (window_s === nothing ? expected : st) : previous.st
         rel(x,y) = maximum(abs,(x .- y)./y)
         row = (;step,bins=n,accepted=st.step-initial.step,time_s=st.time,
                rho=st.rho[1],T=st.T[1],xH2=st.x_chem[I_H2,1],escaped_erg=escape,
@@ -154,8 +210,17 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    convection = !isempty(ARGS) && last(ARGS) == "--convection"
-    convection && pop!(ARGS)
-    length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection]")
-    refine_cloud_step(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]);convection)
+    shells = "--shells" in ARGS
+    target_step = "--target-step" in ARGS
+    windows = filter(arg -> startswith(arg,"--window-s="),ARGS)
+    window_s = isempty(windows) ? nothing : parse(Float64,split(only(windows),'=';limit=2)[2])
+    faces = filter(arg -> startswith(arg,"--momentum-face="),ARGS)
+    momentum_face = isempty(faces) ? 1 : parse(Int,split(only(faces),'=';limit=2)[2])
+    convection = "--convection" in ARGS || !isempty(faces)
+    trials = filter(arg -> startswith(arg,"--trial-reference="),ARGS)
+    trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows || arg in trials),ARGS)
+    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
+    refine_cloud_step(Experiment.H2Inputs.load(args[1]),args[2],args[3],parse(Int,args[4]),
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference)
 end

@@ -24,11 +24,17 @@ function parcel(ws,k,cfg,halo,ng,ns)
     (;full,gas=lresp(d,ω;include_rad=false),ω,d)
 end
 
-function face_response(ws,k,a,b,cfg,halo,par)
+function face_response(ws,k,a,b,cfg,halo,par;ambient=nothing)
     j = k+1
+    # Older solvers use the pressure of the chosen parcel here, so
+    # switching to the gas-only response also changes that gradient.
+    pl,pr = hasproperty(ws,:Pambient_z) ? (ws.Pambient_z[k],ws.Pambient_z[j]) : (a.P,b.P)
+    if ambient !== nothing
+        pl,pr = ambient
+    end
     active,rho,_,g,hp,δ,sup = _tdc_face_geom_sup(
         ws.rθ[j],ws.rcθ[j]-ws.rcθ[k],ws.mθ[j],ws.dθ[k],ws.dθ[j],
-        ws.Pambient_z[k],ws.Pambient_z[j],ws.eθ[k],ws.eθ[j],a.gam1,b.gam1,a.del,b.del,halo,cfg,true)
+        pl,pr,ws.eθ[k],ws.eθ[j],a.gam1,b.gam1,a.del,b.del,halo,cfg,true)
     active || error("Expected positive gravity")
     T = (ws.Tθ[k]+ws.Tθ[j])/2
     cp = (a.cp+b.cp)/2

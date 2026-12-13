@@ -17,6 +17,14 @@ def scan(values, targets):
 
 
 class DensityCrossings(unittest.TestCase):
+    def test_centre_ignores_hotter_exterior_and_rounded_equality(self):
+        values = [2000., math.nextafter(3000.,0.), 4100.]
+        self.assertEqual(stored_log(values[1]),stored_log(3000.))
+        frames = [(i,i,{"logT":[stored_log(t),stored_log(5000.)]}) for i,t in enumerate(values)]
+        found = crossings(frames,[3000.,4000.],values.__getitem__,
+                          field="logT",select=lambda v:v[0])
+        self.assertEqual(list(found),[(3000.,2),(4000.,2)])
+
     def test_crossing_uses_the_accepted_duration_even_below_one_tick(self):
         start, dt = 1.3694730634526269e14, 0.012129365862297506
         stop = start + dt

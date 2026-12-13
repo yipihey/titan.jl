@@ -113,3 +113,11 @@ The Newton workspace occupied 20.76 MB and line coupling 1.99 MB.
 The process peak was 6.28 GB including compilation before stack sampling.
 The workspace sizes alone do not explain that peak. Cumulative allocation
 figures in the timing log are per call and must not be added to RSS.
+
+## Later collapse with spectral radiation
+
+The [step 272 profile](step272/) repeats the operator checks for
+the 100-zone donor cloud near 2,000 K. It includes warm costs for
+17 consecutive steps and identifies the nuclear composition path
+in the convection response. Different states, solver versions and
+continuum treatments prevent a direct speed comparison with step 165.

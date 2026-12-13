@@ -222,7 +222,11 @@ A numerical stop carries no implication for stellar death.
   backward holds a frame for inspection. A version change during reads
   triggers a warning and preserves the last complete view for retry.
 - Pin a profile and scrub to compare times. Across runs the default requires
-  the same step. For different timesteps choose nearest time. Nearest matches
+  the same step. Choose **exact elapsed time** for convergence tests.
+  It requires identical saved seconds, even if step numbers differ.
+  Missing seconds or a one-tick difference suppress the overlay. Check
+  that the starting epochs agree before interpreting the comparison.
+  Choose **nearest time** to allow different times. Nearest matches
   report the signed offset, take the first frame on ties and do no
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
@@ -298,6 +302,13 @@ A numerical stop carries no implication for stellar death.
   chemistry over a step. It excludes transport and cannot establish
   timestep accuracy. A zero net rate gives zero. The ratio is absent
   at step zero and wherever the abundance is zero or unavailable.
+- **H⁻ density / free electron density** compares the algebraic trace
+  abundance with free electrons. The probe and Profile CSV expose
+  `hm_over_e` from the H nuclei density above and the two stored logs.
+  Track and History CSV give the first maximum and its shell number
+  (`max_hm_over_e`, `max_hm_zone`) only for complete profiles. A ratio
+  near unity challenges the trace assumption. This is a diagnostic
+  with no feedback to the chemistry solver.
 - **H₂ fraction change per step** is (x_end − x_start) / x_start. It
   measures the signed abundance change from all processes together.
   At the density peak the comparison uses the current peak zone at
@@ -313,6 +324,13 @@ A numerical stop carries no implication for stellar death.
   reflect the staggered grid. Inspect the absolute flux and the energy
   density together. Logarithmic profiles omit zero flux. The ratio is
   unavailable on the outer boundary.
+- In **Equilibrium / evolved radiation**, compare the energy and
+  radial pressure ratios. The second divides aT⁴/3 at the gas temperature
+  by the sum of group energies times their Eddington factors. Select
+  `radial_stress` for that sum in dyn/cm² or `lte_pressure_ratio` for
+  the ratio. A missing group energy or factor leaves a gap. Neither
+  curve includes gas pressure. Use the run revision to determine the
+  actual buoyancy calculation. See the [pressure replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/donor/buoyancy/).
 - Positive cv_heat denotes gas heating by the difference of convective
   powers across a shell, divided by shell mass. It is computed before
   conversion to solar luminosities and Float32 storage. The H₂ curve
@@ -431,6 +449,71 @@ radiation group leaves the selected frame unchanged. Other steps
 have no inferred values. The CSV includes every checked group, the
 original run identity and the signed residual in erg. The stage file
 digest appears under **How to read the balance**.
+
+### Convective heat across a saved step
+
+Use **Convective heat replay** to compare the energy transported
+through each shell face at different time resolutions. The replay stays
+on the same physical interval as the live solution advances. Choose
+**View step** to move the profiles to the original endpoint. The zone
+selector initially points to the shell with the largest absolute change
+in log density. **All zones CSV** includes the accepted duration of
+the original interval, the source and provenance hashes and a digest
+of the checked measurements.
+
+For a fully sampled, fixed spherical TR-BDF2 cloud, first create a
+[time refinement](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/refinement/)
+with `scripts/refine_cloud_step.jl --shells` in a fresh OUT directory.
+Use the original solver, inputs and runtime. RECORD contains the
+verified prefix through at least the replayed step. Run the following
+from the analysis checkout with Python 3.11+ and h5dump.
+
+```sh
+python3 -B scripts/refinement_faces.py "$RUN" "$OUT" > "$OUT/faces.csv"
+bin/titan explore "$RUN" --heat-replay "$RUN" "$RECORD/prefix.sha256" "$OUT"
+```
+
+Repeat the option with a second output directory to add refinements
+of that step. Each replay must start with a single step. Shared levels
+must agree exactly on the reported measurements. The viewer checks
+both original checkpoint hashes, inputs, solver clocks, error estimate
+and shell data before attaching a replay. The replay digest covers the
+measurements and their association with the original run. Preserve
+the raw substeps and checkpoints separately for reproducibility.
+
+**Central H₂ balance** shows how advection, mixing and reactions
+change the fraction of hydrogen nuclei in molecules. Select a recorded
+step to jump to its profiles. The history includes the mass and tracer
+residuals, the correction from normalization and the remaining closure
+error. A blank cell indicates an unavailable measurement. These numbers
+are integrated over a step and cannot be read from an endpoint rate.
+
+The viewer reads `central_h2.csv` automatically when present. To inspect
+a historical cloud, use a [verified replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/reversal/)
+of consecutive steps with all checkpoints retained. Set STAGES to
+the replay's `central_h2.csv`. Use Python 3.11+ with h5dump.
+
+```sh
+python3 -B scripts/central_h2_budget.py "$RUN" "$STAGES" > "$OUT/balance.csv"
+bin/titan explore "$RUN" --tracer-replay "$RUN" "$RECORD/prefix.sha256" "$STAGES"
+```
+
+The viewer checks the original run identity, checkpoint hashes, times,
+step modes and central shell endpoints. It pins the stage file at
+startup. History CSV includes its SHA-256 only for the replayed rows.
+The prefix identifies the input states. The separate Julia test checks
+the full replayed states against those inputs. Keep its solver version
+and test results with the stage file.
+
+On a numerical clock stop, the viewer reports the last accepted step,
+the rejected duration and the spacing of the simulation clock. When
+the accepted durations are close to that spacing, use their sum for
+the physical interval. The rejected attempt contributes no elapsed time.
+
+The live viewer reads versioned files. If a managed run advances during
+a download, the viewer requests one fresh snapshot after checking the
+run and replay identities. A second conflict leaves the previous
+complete view in place with a warning. Refresh to try again.
 
 ### Phone access via Tailscale Funnel
 
@@ -728,6 +811,24 @@ coefficient `convection.alpha_t`. Use this option with `compare_clouds.jl`,
 luminosity at each face and exports signed shell powers and chemistry.
 It requires the same grid, initial state, boundary and elapsed time.
 
+To generate the five same-grid tables from a single pair of loaded
+snapshots, choose a fresh REPORT directory outside both runs. Use
+the checkpoint numbers at the common time. The default accepts
+identical configurations or a decrease in solver.dterr_rtol alone.
+The optional `--vary-diffusion` selects the diffusion comparison.
+
+```sh
+python3 -B scripts/compare_line_profiles.py "$BASE" "$BASE_STEP" \
+  "$TRIAL" "$TRIAL_STEP" --report "$REPORT"
+```
+
+Read states.csv for checkpoint differences, forces.csv for interior
+face accelerations, regions.csv for force moments through each radius,
+powers.csv for convective and H₂ powers, and lines.csv for individual
+shell chemistry and line transport. This mode checks gravity against
+the configured halo. It requires Newtonian gravity, coupled H₂ profiles
+and the saved force fields. Omit `--report` for the standalone line CSV.
+
 The time comparison checks for the same initial state, grid and boundary
 and a tighter time tolerance. The grid comparison integrates piecewise
 constant fields over the union of the shell edges for adjacent runs with
@@ -798,6 +899,13 @@ check integrates the linear interpolant through the two powers and
 compares the original endpoint with the saved first-face replay. A
 positive integral represents a gain from convection alone. Other gas
 energy terms, including turbulent exchange, are separate.
+
+Use `--shells` in place of `--convection` to also save both face
+luminosities at both stages for every shell in shells.csv. Run
+`python3 -B scripts/refinement_heat.py "$REFERENCE" "$OUT"` to verify the
+mesh, shared powers, stage quadrature, endpoint profiles and original
+explorer heating. Compare signed integrated heat with the endpoint
+estimate in the resulting CSV. See [the shell 4 refinement](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/refinement/).
 
 The same option records the first shell's gas and H₂ tracer budgets.
 Use the [step 291 endpoint replay](verification/continuum/gain/coupled/long/chemistry/transport/README.md)
@@ -963,6 +1071,13 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" 
 python3 -B scripts/cloud_acoustics.py "$RUN" "$FIRST" "$LAST" > "$OUT/acoustics.csv"
 python3 -B test/check_cloud_energy.py "$RUN" "$OUT" > "$OUT/comparison.csv"
 ```
+
+Add `--peak-change` to the acoustic command to select the shell with
+the largest absolute Δln ρ at each step. This uses checkpoint values.
+The explorer offers signed Δln ρ and Δln T profiles for consecutive
+steps with identical saved radii. Its “Largest density change” histories
+leave the zone and both changes blank when rounding prevents a unique
+selection. See the [comparison with checkpoints](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/).
 
 The acoustic calculation uses the first shell radius and gas sound
 speed. Dividing the magnitude of the mean of the two checkpoint

@@ -1,5 +1,5 @@
 // node test/explorer_clock.cjs URL MANAGED_RUN
-// Use the fully sampled step-377 pilot for the sub-tick test.
+// Use a fully sampled clock stop with a final duration below the clock spacing.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -8,7 +8,11 @@ const [url,root] = process.argv.slice(2);
 const [, ...data] = fs.readFileSync(path.join(root,"solver.csv"),"utf8").trim().split("\n");
 const steps = data.map(row=>row.split(",").slice(0,3).map(Number));
 const last = steps.at(-1);
-assert.equal(last[0],377);
+const end=last[0];
+assert.equal(end,steps.length);
+const status=fs.readFileSync(path.join(root,"status.toml"),"utf8");
+const attempt=Number(status.match(/^attempt_dt_s = (.*)$/m)[1]);
+assert(attempt>0 && last[1]+attempt===last[1]);
 const clock = last[1]-steps.at(-2)[1];
 assert.equal(clock,0.015625);
 assert(last[2]<clock);
@@ -18,6 +22,9 @@ async function verify(browser,touch) {
   page.on("pageerror",e=>errors.push(String(e)));
   await page.goto(url);
   await page.waitForFunction(()=>window.__ready);
+  assert(await page.isVisible("#clockStop"));
+  const stop=await page.textContent("#clockStop");
+  for (const value of [end,last[1],attempt,clock]) assert(stop.includes(String(value)));
   await page.selectOption("#ty","T_c");
   await page.selectOption("#tx","recent_s");
   const read = () => page.evaluate(()=>{
@@ -33,8 +40,8 @@ async function verify(browser,touch) {
   const position=await page.locator("#track").evaluate(c=>({x:c._map.A.X(c._map.xs.at(-2)),y:55}));
   const track=page.locator("#track");
   if (touch) await track.tap({position}); else await track.click({position});
-  assert.equal((await read()).step,376);
-  assert.match(await page.textContent("#trv"),/step 376/);
+  assert.equal((await read()).step,end-1);
+  assert((await page.textContent("#trv")).includes("step "+(end-1)));
   assert(Math.abs((await read()).top-first.top)<1);
   await page.selectOption("#ty","time_s");
   assert.deepEqual((await read()).xs,first.xs);
@@ -63,10 +70,10 @@ async function verify(browser,touch) {
   }
   // At this epoch the solver dt is smaller than the clock increment.
   // Pin first in forward and then in reverse chronological order.
-  await page.evaluate(()=>window.__ex.seek(376));
+  await page.evaluate(k=>window.__ex.seek(k),end-1);
   await page.click("#pin");
   assert(!await page.isVisible("#intervalPanel"));
-  await page.evaluate(()=>window.__ex.seek(377));
+  await page.evaluate(k=>window.__ex.seek(k),end);
   assert(await page.isVisible("#intervalPanel"));
   const [one] = await Promise.all([page.waitForEvent("download"),page.click("#intervalCSV")]);
   function summary(file) {
@@ -80,11 +87,11 @@ async function verify(browser,touch) {
   assert.equal(+single.accepted,1);
   await page.click("#pin");
   await page.click("#pin");
-  await page.evaluate(()=>window.__ex.seek(350));
+  await page.evaluate(k=>window.__ex.seek(k),end-27);
   const [multiple] = await Promise.all([page.waitForEvent("download"),page.click("#intervalCSV")]);
   const range = summary(await multiple.path());
-  assert.equal(+range.from_step,350);
-  assert.equal(+range.to_step,377);
+  assert.equal(+range.from_step,end-27);
+  assert.equal(+range.to_step,end);
   assert(Math.abs(+range.duration_s-span) < 8*Number.EPSILON*span);
   const total = i => data.slice(-27).reduce((a,line)=>a+Number(line.split(",")[i]),0);
   assert.equal(+range.gmres,total(6));
@@ -113,6 +120,18 @@ async function verify(browser,touch) {
     return [a,b,c,d,test(rows),test([])];
   });
   assert.deepEqual(sparse,[[-5,0],[NaN,0],[NaN,0],[NaN,NaN],[-6,-1,0],[NaN,-1,0]]);
+  const split = await page.evaluate(()=>{
+    const t=1e14, dt=1/1024;
+    const frames=[0,1,2].map(step=>({s:{step,time_s:t,time_lo_s:step*dt,dt_s:dt,gmres:4}}));
+    const rows=parsePerf("step,t_s,dt_s,time_lo_s\n1,"+t+","+dt+","+dt+"\n2,"+t+","+dt+","+2*dt+"\n",frames);
+    recentOffsets(frames,rows);
+    const span=()=>intervalCost(rows,frames[0].s,frames[2].s);
+    const good=span();
+    rows[0].time_lo_s=0;
+    return [frames.map(f=>f.s.recent_s),good.duration_s,good.clock_increment_s,good.gmres,
+      rows[0].clock_minus_dt_s,span(),sameClock(frames[1].s,frames[2].s)];
+  });
+  assert.deepEqual(split,[[-2/1024,-1/1024,0],2/1024,2/1024,8,0,null,false]);
   assert.deepEqual(errors,[]);
   console.log(touch?"touch":"desktop","history verified",csv.length,"frames, last 27 steps",span);
   await page.close();
