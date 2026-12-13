@@ -474,8 +474,14 @@ net neutral three-body formation reaches 77.3% of central H₂
 line losses and 13.5% of losses integrated over the cloud. This
 is an energy scale already included in the equation of state.
 
+At [step 144](three-body/opacity/README.md), two H₂ lines first
+exceed optical depth one along the diameter at their rest frequencies.
+At step 146 the strongest has depth 2.30. The 63-level populations
+and raw transition data give the same depths as the line solver's
+coefficients to roundoff.
+
 Rebuild with the previous shell variables. The original trajectory
-retains all 27 recorded nonzero origin velocities through this step.
+retains all 27 recorded nonzero origin velocities through step 114.
 
 ```sh
 python3 -B scripts/cloud_prefix.py "$RUN" 104 "$check/later" --extend
