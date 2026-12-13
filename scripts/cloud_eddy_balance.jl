@@ -2,6 +2,7 @@
 # diagnostic does not advance the solver or alter its transport coefficients.
 include("cloud_pressure.jl")
 using Titan.TDC: tdc_mlt_zeta
+include("verified_cloud.jl")
 
 function balance_row(st,cfg,bc,w,k)
     p = pressure_probe(st,cfg,bc,w,k)
@@ -27,15 +28,7 @@ function balance_row(st,cfg,bc,w,k)
 end
 
 function balance_history(root,manifest,out,first,last,n)
-    hashes = Dict(file => sha for (sha,file) in split.(readlines(manifest)))
-    function verify(file)
-        Experiment.digest(joinpath(root,file)) == hashes[file] || error("Changed input: $file")
-    end
-    verify("config.toml")
-    verify("boundary.toml")
-    for step in first:last
-        verify(@sprintf("ck/ck_%09d.h5",step))
-    end
+    verify_cloud_inputs(root,manifest,first,last)
     function observe(st,cfg,bc,w)
         for k in 1:n
             Experiment.append_row(joinpath(out,"balance.csv"),balance_row(st,cfg,bc,w,k))

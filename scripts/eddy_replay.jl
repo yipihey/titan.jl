@@ -6,6 +6,7 @@ using Titan.Residuals: build_old_stage
 using Titan.Trbdf2: _line_snapshot
 using Titan.TDC: tdc_mlt_zeta
 using Printf: @sprintf
+include("verified_cloud.jl")
 
 function eddy_replay(root,manifest,out,first,last,n)
     latest,cfg,bc = Experiment.restore(root)
@@ -13,17 +14,10 @@ function eddy_replay(root,manifest,out,first,last,n)
     1 <= first <= last <= latest.step && 1 <= n < latest.nz && L.ng > 0 &&
         cfg.convection.enabled && cfg.mesh.regular_centre && cfg.mesh.mode === :eulerian ||
         error("Expected a committed, fixed-grid radiation and convection interval")
-    hashes = Dict(file => sha for (sha,file) in split.(readlines(manifest)))
-    function verified(file)
-        p = joinpath(root,file)
-        Experiment.digest(p) == hashes[file] || error("Changed reference file: $file")
-        p
-    end
-    verified("config.toml")
-    verified("boundary.toml")
+    verify_cloud_inputs(root,manifest,first,last)
     mkdir(out)
     for step in first:last
-        s,c = load_checkpoint(verified(@sprintf("ck/ck_%09d.h5",step)))
+        s,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",step)))
         c == cfg && s.step == step && s.r == latest.r || error("Incompatible checkpoint")
         sink = _line_snapshot(s,build_old_stage(s,cfg),cfg,bc,L,s.dt_next,1.,nothing)
         for k in 1:n
