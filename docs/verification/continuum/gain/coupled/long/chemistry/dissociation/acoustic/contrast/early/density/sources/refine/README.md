@@ -53,23 +53,63 @@ were no rejections. Neither the allocation sum nor the cold replay
 time measures resident memory. The original step replay included
 compilation and pauses for analysis. Exclude it from timing comparisons.
 
+## Four and eight output intervals
+
+| Intervals | Accepted steps | Newton retries | GMRES iterations | Final x | Final T (K) | Closure error in x |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 664 | 0.00555065 | 2460.04 | −5.37e−16 |
+| 2 | 2 | 0 | 1389 | 0.00550295 | 2461.42 | −1.93e−15 |
+| 4 | 24 | 6 | 13223 | 0.00544657 | 2463.05 | +1.97e−7 |
+| 8 | 8 | 0 | 5684 | 0.00545327 | 2462.84 | −3.37e−18 |
+
+[Eight intervals versus one](fields-1.csv) increases the net loss of
+central H₂ by 3.08%. Final x is 1.75% smaller and T is 0.114% higher.
+The total escaped energy falls by only 22.8 parts per million. Agreement
+in the integrated luminosity can therefore hide a local transport error.
+
+The adaptive solver took 1, 2, 4 and 17 steps in the four successive
+quarters. Durations ranged from 5.82e6 to 2.46e8 s. All six retries
+were nonlinear failures. No step failed the time error test. The
+[four and eight interval endpoints](fields-4.csv) differ by 0.210 K
+and 6.70e−6 in central x. The unequal internal sampling precludes
+inferring an order of convergence from those differences.
+
+The four-interval calculation leaves 1.20e6 g in the gas mass balance
+and 1.97e7 g in the balance of m x. In accepted-step order, steps 2
+and 12 account for 8.47e6 and 6.08e6 g of the tracer error. Both
+follow a Newton rejection. The accumulated closure error in x is
+2.94% of the four versus eight difference. We retain that discrepancy
+as a solver diagnostic. No endpoint has been adjusted. Cumulative
+allocations are 36.69 and 12.77 GB respectively. Both replays include
+pauses for other diagnostics, so exclude their wall times too.
+
 ## Reproduce
 
 Use solver 341bbab in ADIABAT, the original first-law TRIAL and TABLES
 as absolute paths, Julia 1.12.6 with one thread including BLAS, Python
 3.12 and h5dump. OUT is a fresh absolute path and HERE is this directory.
-The two completed comparisons are the first two subdivisions of the
-longer replay. These are independent local tests of the same step.
+These are independent local tests of the same step.
 
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 261 "$HERE/../../../adiabat"
 (cd "$ADIABAT" && julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
-  scripts/refine_cloud_step.jl "$TABLES" "$TRIAL" "$OUT" 261 1 2 --convection)
+  scripts/refine_cloud_step.jl "$TABLES" "$TRIAL" "$OUT" 261 1 2 4 8 --convection)
 python3 -B scripts/refinement_cost.py "$TRIAL" "$OUT" > "$OUT/cost.csv"
 python3 -B scripts/cloud_curvature.py "$TRIAL" "$OUT" > "$OUT/curvature.csv"
 python3 -B test/check_cloud_convection.py "$OUT" --run "$TRIAL" > "$OUT/transport.csv"
 python3 -B scripts/compare_cloud_states.py "$OUT/bins-1.h5" "$OUT/bins-2.h5" > "$OUT/fields-2.csv"
+for n in 1 4
+do
+  python3 -B scripts/compare_cloud_states.py "$OUT/bins-$n.h5" "$OUT/bins-8.h5" > "$OUT/fields-$n.csv"
+done
+PYTHONPATH=test python3 -B - "$OUT/convection.csv" <<'END'
+import csv, sys
+from check_cloud_convection import tracer_balance
+with open(sys.argv[1]) as file:
+    for i, row in enumerate((r for r in csv.DictReader(file) if r["bins"] == "4"), 1):
+        print(i, tracer_balance([row])["tracer_gap_g"])
+END
 (cd "$OUT" && shasum -a 256 bins-*.h5) > "$OUT/bins.sha256"
 ```
 
