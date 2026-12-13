@@ -13,6 +13,33 @@ The hydrogen fraction bound in H₂ averaged by gas mass in that
 sphere is 0.00117817 versus 0.00117101. Integrated line escape alone
 is a poor test of convergence in the collapsing region.
 
+## Molecular inventory at the common time
+
+The [shell integrals](line-shells.csv) sum all fine shells bounded
+by each pair of original faces. Inside coarse face 80 (0.16877 pc)
+the H₂ inventory is 4.599e53 molecules on the coarse grid and
+4.041e53 on the fine grid, a decrease of 12.1%. The instantaneous
+net chemical production rates there are +7.737e38 and +5.378e38
+molecules/s. These omit transport across the outer face. For the
+whole cloud the inventories differ by just 0.096%.
+
+At this same time the total outward H₂ luminosities are 6.1941e32 and
+6.2421e32 erg/s. The instantaneous difference is 0.775%. The smaller
+energy difference quoted above integrates the history. Each shell
+temperature in the CSV is weighted by gas mass. The H₂ fraction uses
+twice the molecule count divided by the number of hydrogen nuclei.
+Each chemical channel is integrated over the actual shell volumes.
+
+To repeat the additional calculation with the updated analysis scripts,
+use the same BASE and GRID as below. The geometry checks require
+exactly coincident faces. The shell comparison of forces and powers
+reproduced the archived files byte for byte.
+
+```sh
+python3 -B scripts/compare_line_profiles.py "$BASE" 93 "$GRID" 238 --nested > "$OUT/line-shells.csv"
+cmp "$HERE/line-shells.csv" "$OUT/line-shells.csv"
+```
+
 ## Common radii
 
 Each pair lists coarse then fine. The radii are rounded for display.

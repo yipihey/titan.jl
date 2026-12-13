@@ -1,7 +1,9 @@
 """Resolve the change in H₂ luminosity by shell on a shared Eulerian grid.
 
-Add --report NEW_DIR for a matched comparison of states, forces, regional
-moments, transport and line profiles. All five use the same two snapshots.
+Add --report NEW_DIR for forces, regional moments, powers and line profiles.
+The same-grid report also includes field differences. For --nested the
+trial must subdivide the reference shells. Compare shell integrals on the
+original grid, without interpolating fields or matching by shell index.
 """
 import argparse
 import csv
@@ -10,13 +12,13 @@ from pathlib import Path
 import sys
 
 from cloud_centre import L_SUN
-from cloud_chemistry import measure
+from cloud_chemistry import CHANNELS, measure
 from cloud_prefix import clock as checkpoint_clock
 from compare_cloud_forces import matched, face_rows, verify_gravity, region_rows
 from compare_cloud_states import shell_volume, differences
 
 
-def endpoint(root,step,snap):
+def endpoint(root,step,snap,*,integrals=False):
     with (root/"diagnostics.csv").open() as file:
         rec = next((row for row in csv.DictReader(file) if float(row["step"]) == step),None)
     if rec is None:
@@ -45,6 +47,12 @@ def endpoint(root,step,snap):
         # gross power to allow cancellation between emitting and absorbing cells.
         if not math.isfinite(total+outer) or abs(total-outer) > tol*gross:
             raise ValueError(f"Luminosity divergence mismatch in shell {i+1}")
+        if integrals:
+            yield dict(mass_g=mass,temperature_mass_g_K=mass*c["T_K"],
+                       hydrogen=volume*c["nH_tot"],molecules=volume*c["nH_tot"]*c["xH2"]/2,
+                       line_erg_s=power, gas_loss_erg_s=f["h2_line_net"][i]*volume,
+                       **{k+"_molecules_s":volume*c[k] for k in (*CHANNELS,"net")})
+            continue
         yield dict(mass_g=mass,rho=c["rho"],T_K=c["T_K"],xH2=c["xH2"],
                    neutral=c["neutral"],hm=c["hm"],net=c["net"],
                    dt_over_chem=c["dt_over_chem"],line_erg_s=power,
@@ -54,12 +62,42 @@ def endpoint(root,step,snap):
         raise ValueError("Surface H₂ luminosity mismatch")
 
 
-def compare(base,first,trial,second,*,vary_diffusion=False):
+def compare(base,first,trial,second,*,vary_diffusion=False,nested=False):
     pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
-    return line_rows(pair,base,first,trial,second)
+    return line_rows(pair,base,first,trial,second,nested=nested)
 
 
-def line_rows(pair,base,first,trial,second):
+def combine(shells):
+    """Sum extensive quantities before taking any ratios."""
+    values = {k:math.fsum(s[k] for s in shells) for k in shells[0]}
+    if not all(map(math.isfinite,values.values())) or min(values["mass_g"],values["hydrogen"])<=0:
+        raise ValueError("Invalid shell integrals")
+    values["T_mass_K"] = values.pop("temperature_mass_g_K")/values["mass_g"]
+    values["xH2"] = 2*values["molecules"]/values["hydrogen"]
+    return values
+
+
+def nested_rows(pair,base,first,trial,second):
+    a,b,indices = pair
+    if a.config!=b.config or len(a.mass)>=len(b.mass):
+        raise ValueError("Require a refined grid with identical controls")
+    # Exhaust both iterators, including their final surface luminosity checks.
+    coarse = list(endpoint(base,first,a,integrals=True))
+    fine = list(endpoint(trial,second,b,integrals=True))
+    rows = []
+    for i,(lo,hi) in enumerate(zip(indices,indices[1:]),1):
+        x = combine(coarse[i-1:i])
+        y = combine(fine[lo:hi])
+        rows.append(dict(time_s=a.time,step=first,trial_step=second,shell=i,
+                         trial_first=lo+1,trial_last=hi,inner_cm=a.state["r"][i-1],
+                         radius_cm=a.state["r"][i],delta_erg_s=y["line_erg_s"]-x["line_erg_s"],
+                         **x,**{"trial_"+k:v for k,v in y.items()}))
+    return rows
+
+
+def line_rows(pair,base,first,trial,second,*,nested=False):
+    if nested:
+        return nested_rows(pair,base,first,trial,second)
     a,b,_ = pair
     if a.state["r"]!=b.state["r"] or a.initial!=b.initial:
         raise ValueError("Require identical grids and initial state")
@@ -79,7 +117,7 @@ def write_table(stream,rows):
     writer.writerows(rows)
 
 
-def report(out,base,first,trial,second,*,vary_diffusion=False):
+def report(out,base,first,trial,second,*,vary_diffusion=False,nested=False):
     if any(root.resolve() in (out.resolve(),*out.resolve().parents) for root in (base,trial)):
         raise ValueError("Write the comparison outside both runs")
     if out.exists():
@@ -90,11 +128,12 @@ def report(out,base,first,trial,second,*,vary_diffusion=False):
         raise ValueError("Different checkpoint fields")
     verify_gravity(base,pair)
     # Complete all physics checks before creating any result files.
-    tables = dict(lines=line_rows(pair,base,first,trial,second),
-                  states=[differences(a.time,k,v,b.state[k]) for k,v in a.state.items()],
+    tables = dict(lines=line_rows(pair,base,first,trial,second,nested=nested),
                   forces=list(face_rows(pair,first,second)),
                   regions=list(region_rows(pair,first,second)),
                   powers=list(region_rows(pair,first,second,heat=True)))
+    if not nested:
+        tables["states"] = [differences(a.time,k,v,b.state[k]) for k,v in a.state.items()]
     out.mkdir()
     for name,rows in tables.items():
         with (out/(name+".csv")).open("x") as stream:
@@ -104,7 +143,9 @@ def report(out,base,first,trial,second,*,vary_diffusion=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report",type=Path)
-    parser.add_argument("--vary-diffusion",action="store_true")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--vary-diffusion",action="store_true")
+    control.add_argument("--nested",action="store_true")
     parser.add_argument("base",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("trial",type=Path)
