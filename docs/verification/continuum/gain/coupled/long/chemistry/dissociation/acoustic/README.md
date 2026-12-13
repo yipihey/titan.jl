@@ -62,6 +62,11 @@ consistency of the saved fields. Conservative redistribution can
 still drive unphysical heating. Test the transport model and its
 grid and timestep dependence before interpreting this feature.
 
+The [temperature perturbation test](thermal/README.md) separates
+the direction of the heat flux from its response to an exchange
+of gas energy between the central shells. The first face switches
+from damping to amplification between steps 348 and 349.
+
 ## Numerical stop
 
 The first three temperatures at step 377 are 10,458, 157 and 2,050 K.
