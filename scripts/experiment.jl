@@ -341,12 +341,15 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    length(args) in (12,15,16,17,18,19) || error("Unexpected experiment inputs")
+    length(args) in (12,15,16,17,18,19,20) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
     spacing = length(args) >= 18 ? Symbol(args[18]) : :log
     no_convection = length(args) >= 19 && parse(Bool,args[19])
+    support_msun = length(args)==20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
+    support_msun === nothing || (action=="run" && source=="z19") ||
+        error("Only a fresh z19 cloud can request an initial pressure fit")
     if no_convection
         action == "run" && source == "z19" && isempty(diffusion) ||
             error("Only a fresh z19 control without turbulent diffusion options can omit convection")
@@ -361,7 +364,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,support_msun,include_convection=!no_convection,
             h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

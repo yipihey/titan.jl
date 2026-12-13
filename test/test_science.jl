@@ -129,6 +129,36 @@ include("test_radiation_work.jl")
 
     @testset "ABN02 first epoch" begin
         st,cfg,bc = Titan.ABN02.production(:z19;nz=100)
+        @testset "Partial pressure support at fixed enclosed mass" begin
+            mass = 10.0^1.86024 # observed outward velocity maximum
+            for spacing in (:log,:sinh), nz in (100,200)
+                s,c,b = Titan.ABN02.production(:z19;nz,spacing,support_msun=mass)
+                ref = Titan.ABN02.production(:z19;nz,spacing)
+                n = searchsortedfirst(ref.st.m,mass*M_SUN)-1
+                @test c == ref.cfg && Experiment.boundary_dict(b)==Experiment.boundary_dict(ref.bc)
+                @test s.r==ref.st.r && iszero(s.r[1]) && iszero(s.m[1]) && iszero(s.u[1])
+                @test all(diff(s.m).>0) && s.m[n+1:end]==ref.st.m[n+1:end]
+                @test s.u[n+1:end]==ref.st.u[n+1:end] && minimum(s.u)<0<maximum(s.u)
+                @test s.T[n+1:end]==ref.st.T[n+1:end] && s.rho[n+1:end]==ref.st.rho[n+1:end]
+                @test s.x_chem[:,n+1:end]==ref.st.x_chem[:,n+1:end]
+                @test s.E==ref.st.E && s.F[:,n+1:end]==ref.st.F[:,n+1:end]
+                @test isapprox(sum(s.F[:,2])/s.u[2],sum(ref.st.F[:,2])/ref.st.u[2];rtol=4eps())
+                old = Titan.Residuals.build_old_stage(s,c)
+                @test sum(old.dm[1:n]) ≈ s.m[n+1] rtol=32eps()
+                p = old.p_gas
+                need = [Titan.Constants.G_NEWTON*(s.m[i+1]+Titan.Gravity.halo_mass(b.ext_halo,s.r[i+1]))*
+                        (old.dm[i]+old.dm[i+1])/(8π*s.r[i+1]^4) for i in 1:n]
+                f = (p[1]-p[n+1])/sum(need)
+                @test 0 < f < 1
+                # Small central drops can be below one pressure spacing.
+                # Compare absolute errors on the pressure scale instead.
+                @test all(abs.(p[1:n] .- p[2:n+1] .- f.*need) .<= 128 .* eps.(p[1:n]))
+            end
+            for mass in (0.,-1.,Inf,NaN,1e8)
+                @test_throws ArgumentError Titan.ABN02.production(:z19;support_msun=mass)
+            end
+            @test_throws ArgumentError Titan.ABN02.production(:eulerian;support_msun=1.)
+        end
         @testset "Cloud convection control" begin
             p = Titan.ABN02.production(:z19;nz=100,include_convection=false)
             @test isequal(st,p.st)

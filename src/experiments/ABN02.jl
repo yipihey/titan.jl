@@ -3,6 +3,7 @@ using ..Constants, ..Config, ..State, ..Gravity, ..MultigroupRad, ..PrimordialNe
 using ..MeshMotion: zone_volume
 import ..ModelAtom
 using ..H2Levels: H2Tables
+include("CloudSupport.jl")
 
 const GEV_TO_G = 1.7826619216279e-24  # 1 GeV/c² in grams
 
@@ -85,6 +86,16 @@ function _sinh_faces!(r, h, R)
     r
 end
 
+function _sample_gas!(st,k,curves,X)
+    T_lM, T_lT = curves["T_M"]
+    lM = log10(max(0.5 * (st.m[k] + st.m[k+1]) / M_SUN,10.0^T_lM[1]))
+    st.T[k] = 10.0^_lininterp(T_lM,T_lT,lM)
+    # Panel C gives mass fraction, Titan counts H nuclei bound in H₂.
+    x = 10.0^_lininterp(curves["fH2_M"]...,lM) / X
+    0 < x < 1-st.x_chem[I_HP,k] || throw(ArgumentError("Invalid ABN02 hydrogen abundance in shell $k"))
+    st.x_chem[I_H2,k] = x
+end
+
 """
 Build an ABN02 `SimState`, `TitanConfig`, and `BoundarySpec` (with static `z = 19`
 `ExternalHalo`) from Figure 2. Use `epoch=:z19` for the first output, or `:red` (historical
@@ -104,6 +115,7 @@ function build_abn02_state(;
     inner_radius::Union{Nothing,Float64} = nothing,
     core_cells::Int = 1,
     spacing::Symbol = :log,
+    support_msun::Union{Nothing,Real} = nothing,
     solver::Union{Nothing,SolverConfig} = nothing,
     mesh_mode::Symbol = :lagrangian,
     include_dm::Bool = true,
@@ -192,7 +204,6 @@ function build_abn02_state(;
     M_lr, M_lM   = curves["M_r"]
     T_lM, T_lT   = curves["T_M"]
     v_lM, v_kms  = curves["vr_M"]
-    H2_lM, H2_lf = curves["fH2_M"]
     dm_lr, dm_lρ = curves["dm_z19_r"]
 
     # Static z = 19 dark-matter halo (uniform core inside r_tab[1] ≈ 0.087 pc)
@@ -258,31 +269,12 @@ function build_abn02_state(;
         st.m[j] > st.m[j-1] || throw(ArgumentError("Unresolved shell mass at interface $j"))
     end
 
-    # Retain the sign of the measured velocity, including outward motion.
-    st.u[1] = 0.0
-    @inbounds for j in 2:(nz + 1)
-        rj = st.r[j]
-        if rj <= r_v
-            st.u[j] = (v_v * 1.0e5) * (rj / r_v)
-        else
-            st.u[j] = _lininterp(v_lM, v_kms, log10(st.m[j] / M_SUN)) * 1.0e5
-        end
-    end
-
     # Zone densities, temperatures, 6-group CMB radiation field, and primordial species
     X = cfg.microphysics.x_primordial
     T_cmb = cfg.radiation.t_cmb
     ng = cfg.radiation.ngroups
     b_cmb = zeros(Float64, ng)
     planck_group_fracs!(b_cmb, T_cmb, ng, cfg.radiation.edges_ev)
-    # The incident field is isotropic in the lab. Initialize the comoving
-    # dipole at every face, including the old endpoint of the first TR stage.
-    if epoch === :z19
-        w = planck_dB_group_fracs!(zeros(ng), T_cmb, ng, cfg.radiation.edges_ev)
-        for j in eachindex(st.u), g in 1:ng
-            st.F[g,j] = -st.u[j] * ((4/3) * A_RAD * T_cmb^4 * w[g])
-        end
-    end
     cr_H_ic, _, _ = ModelAtom.get_cr_atoms(0, Float64[])
 
     @inbounds for k in 1:nz
@@ -295,15 +287,12 @@ function build_abn02_state(;
         else
             (st.m[k+1] - st.m[k]) / zone_volume(st.r[k],st.r[k+1],true)
         end
-        M_mid_msun = 0.5 * (st.m[k] + st.m[k + 1]) / M_SUN
-        lM = log10(max(M_mid_msun, 10.0^T_lM[1]))
-        st.T[k] = 10.0^_lininterp(T_lM, T_lT, lM)
         for g in 1:ng
             st.E[g, k] = max(A_RAD * T_cmb^4 * b_cmb[g], 1e-35)
         end
 
-        # Panel C reports a mass fraction. x_H2 counts H nuclei bound in H₂.
-        x_H2 = 10.0^_lininterp(H2_lM,H2_lf,lM) / X
+        # The red recipe needs temperature before its recombination estimate.
+        _sample_gas!(st,k,curves,X)
         # Ionization was not plotted. Retain the v1 z19 assumption and
         # the historical red prescription (recombination for one local t_ff).
         x_Hp = if epoch === :z19
@@ -315,14 +304,37 @@ function build_abn02_state(;
                                          Float64[], Float64[], Float64[]; N_col = 0.0).α_B
             clamp(1.0 / (1.0 / 2.0e-4 + αB * nH_tot * t_ff), 1e-10, 0.5)
         end
-        0 < x_H2 < 1 - x_Hp || throw(ArgumentError("Invalid ABN02 hydrogen abundance in shell $k"))
+        st.x_chem[I_H2,k] < 1 - x_Hp || throw(ArgumentError("Invalid ABN02 hydrogen abundance in shell $k"))
         st.x_chem[I_HP, k]   = x_Hp
-        st.x_chem[I_H2, k]   = x_H2
         st.x_chem[I_HEP, k]  = 1.0e-10
         st.x_chem[I_HEPP, k] = 1.0e-14
         if st.nspecies >= 6
             st.x_chem[I_DP, k] = x_Hp
             st.x_chem[I_HD, k] = 1.0e-5
+        end
+    end
+
+    if support_msun !== nothing
+        epoch === :z19 && inner_radius !== nothing && 0 < support_msun < Inf ||
+            throw(ArgumentError("Core support requires a positive z19 match mass on a fixed grid"))
+        fit = _supported_core!(st,cfg,ext_halo,curves,support_msun)
+        r_v = _mass_radius(st,10.0^first(v_lM)*M_SUN)
+        @info "ABN02 initial pressure support" fit mass_msun=st.m[fit.n+1]/M_SUN
+    end
+    # Resample signed velocity and the comoving CMB dipole on the final masses.
+    st.u[1] = 0.0
+    @inbounds for j in 2:(nz + 1)
+        rj = st.r[j]
+        if rj <= r_v
+            st.u[j] = (v_v * 1.0e5) * (rj / r_v)
+        else
+            st.u[j] = _lininterp(v_lM, v_kms, log10(st.m[j] / M_SUN)) * 1.0e5
+        end
+    end
+    if epoch === :z19
+        w = planck_dB_group_fracs!(zeros(ng), T_cmb, ng, cfg.radiation.edges_ev)
+        for j in eachindex(st.u), g in 1:ng
+            st.F[g,j] = -st.u[j] * ((4/3) * A_RAD * T_cmb^4 * w[g])
         end
     end
 
@@ -358,7 +370,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, h2_tables=nothing, include_convection::Bool=true)
+                    core_cells=1, spacing=:log, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -371,7 +383,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, spacing, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

@@ -60,6 +60,35 @@ Check `convection_enabled` in status.toml and `[convection]` in config.toml.
 Continuation inherits the saved choice. This experiment cannot establish
 when to activate stellar convection or serve as a stellar evolution run.
 
+For a separate z19 initialization experiment use `--support-msun M`.
+At the first face enclosing M solar masses, keep the original enclosed
+gas mass and all exterior shells. In the interior require the pressure
+drop at each free face, including the joining face, to supply a common
+fraction of the inward gas and halo acceleration. The fraction follows
+from the mass constraint using the original outer neighbour pressure.
+Reject nonpositive support, support above unity and failed iteration.
+The requested M, actual face and fitted fraction are different quantities.
+The log records the realized fit. The default remains the original grid
+and panel B mass profile.
+
+The discrete drop is f G (Mgas + Mhalo) (dm_left + dm_right) / (8πr⁴).
+At fixed pressure per unit density and fixed gravity the new mass is
+linear in f. Iterate that solve with the gas EOS, original temperature
+and H₂ profiles sampled in enclosed mass, and updated self gravity.
+The 32-epsilon relative initialization test allows roundoff from powers,
+interpolation and sums. A run that fails to reach it within one iteration
+per Float64 precision bit aborts before the first step. Pressure differences
+below one spacing remain unresolved near zero.
+
+One test uses M = 72.48364088190752, the mass coordinate at the largest
+outward velocity in panel E. Repeat at other mass coordinates and resolutions
+to assess the join. The signed velocity is sampled at the new enclosed
+masses, with homologous extrapolation to zero inside its first measurement.
+Radiation and molecular populations initialize on this new cloud.
+The fit is never applied on restart or during evolution and supplies
+no model of nonthermal pressure. Use the same gas physics, time targets
+and mesh in the control.
+
 ```sh
 bin/titan run eulerian --h2-tables ../popiii_lit --compatible-gravity-work --nz 12 --every 1 --snap 1 --steps 2 --out runs/line-test
 bin/titan resume runs/line-test --h2-tables ../popiii_lit --every 1 --snap 1 --steps 2

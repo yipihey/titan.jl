@@ -29,6 +29,14 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_support_mass_requires_fresh_eulerian_z19(self):
+        for problem,m,extra in (("eulerian","1",[]),("z19","1",["--mesh","adaptive"]),
+                                ("z19","0",[]),("z19","nan",[]),("z19","inf",[])):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--support-msun",m,*extra]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"support-msun"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_no_convection_is_an_explicit_cloud_control(self):
         for problem,extra in (("eulerian",[]),("abn02",[]),("z19",["--alpha-t","0"])):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--no-convection",*extra]
