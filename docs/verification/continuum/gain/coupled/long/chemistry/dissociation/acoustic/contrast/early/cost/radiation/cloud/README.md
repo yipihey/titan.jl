@@ -20,6 +20,10 @@ comparison](matched/) finds substantial differences later. The
 [three-way comparison](face/target/) measures how much of the
 spread persists when the peak densities are similar.
 
+The [coupled transport experiment](combined/) retains the reconstructed
+radiation pressure and changes the discretization of convection. It
+starts independently from the same initial checkpoint data.
+
 ## Transient in the donor trial
 
 The [shell with the largest absolute log density change](changes.csv)
