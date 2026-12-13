@@ -1,8 +1,10 @@
-# Offline probe for the transient red cloud. Use the recorded solver project
+# Offline probe for the transient clouds. Use the recorded solver project
 # in a fresh process. Only the in-memory copy of Newton gets logging.
 # Reproduce a known neighbour exactly before interpreting the next proposal.
 # Optional --strict-cauchy tests requiring actual decrease in the fallback
 # line search. Only compare against accepted states. Never write a restart.
+# --published-pair traces the already strict Run 56 solver unchanged,
+# including every GMRES call. Both accepted states must reproduce exactly.
 using Titan, TOML
 using Titan.Trbdf2: H2Coupling, advance_step!
 include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
@@ -38,28 +40,53 @@ function observe_cauchy(st,trial,nk,it,α,tc,slope,before,after,strict)
     nothing
 end
 
-function observe_newton(root,strict)
+function observe_linear(st,it,nk,gres,target,reuse,kind)
+    Experiment.append_row(joinpath(dirname(tracefile[]),"linear.csv"),
+        (;step=st.step+1,solve=solve_number[],iteration=it,kind,reuse,
+          masked=count(nk.floor_mask),gmres_total=nk.gmres_total,
+          gres.iters,gres.ok,gres.relres,target,met=gres.ok && gres.relres<=target))
+    nothing
+end
+
+function linear_observers(body)
+    # The three call sites solve the initial system, the augmented mask
+    # and the active-set fallback respectively. Log after each return.
+    kinds = (:initial,:augmented,:fallback)
+    starts = findall("gres = gmres_solve!",body)
+    length(starts)==length(kinds) || error("Unexpected GMRES call sites")
+    for (kind,site) in reverse(collect(zip(kinds,starts)))
+        stop = last(findnext("u_grid_prescribed, eos_nuc_pre)",body,last(site)))
+        call = "Main.observe_linear(st,it,nk,gres,rtol_gm_eff,used_reuse,:$kind)"
+        body = body[1:stop]*"\n"*call*body[nextind(body,stop):end]
+    end
+    body
+end
+
+function observe_newton(root,strict,published)
     path = "src/solver/NewtonKrylov.jl"
     file = joinpath(pkgdir(Titan),path)
-    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==
-        "3a987f951d67f656b17d4dee1de6ae69c6160fe6670a424b0f691d7458520d6d" ||
-        error("Expected the Run 55 Newton solver")
+    expected = published ? "a2e9aec31e5c1e65b390e36818f831e0a4314c5ec0bc4628e7d27340d01f7605" :
+        "3a987f951d67f656b17d4dee1de6ae69c6160fe6670a424b0f691d7458520d6d"
+    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==expected ||
+        error("Expected the archived Run $(published ? 56 : 55) Newton solver")
     src = read(file,String)
     start = first(findfirst("function newton_solve!",src))
     body = src[start:last(findnext("\nend\n",src,start))]
     entry = "tol    = cfg.solver.newton_tol"
     where_peak = "ω_mer = nk.ωm"
-    armijo = "if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope"
+    armijo = published ? "if _cauchy_decreases(merit0,merit1,-1e-4 * α * tc * slope)" :
+        "if isfinite(merit1) && 0.5 * merit1^2 <= Psi0 + 1e-4 * α * tc * slope"
+    published && (body = linear_observers(body))
     count(entry,body)==count(where_peak,body)==count(armijo,body)==1 || error("Unexpected Newton code")
     body = replace(body,entry=>"Main.solve_number[] += 1\n    "*entry,
-        armijo=>"Main.observe_cauchy(st,st_try,nk,it,α,tc,slope,merit0,merit1,$strict)\n                    "*
+        armijo=>"Main.observe_cauchy(st,st_try,nk,it,α,tc,slope,merit0,merit1,$(strict || published))\n                    "*
                 armijo*(strict ? " && merit1 < merit0" : ""),
         where_peak=>"Main.observe_rows(st,nk,L,it,dt,θ,row_mer,w_row,trueres,used_reuse)\n            "*where_peak)
     Base.include_string(Titan.NewtonKrylov,body,file)
 end
 
-function trace_step(tables,root,manifest,out,anchor,target,strict)
-    pinned_end = strict ? anchor+1 : anchor
+function trace_step(tables,root,manifest,out,anchor,target,pair)
+    pinned_end = pair ? anchor+1 : anchor
     verify_cloud_inputs(root,manifest,anchor-1,pinned_end)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     function restore(k)
@@ -101,8 +128,9 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     strict = !isempty(ARGS) && first(ARGS)=="--strict-cauchy"
-    strict && popfirst!(ARGS)
-    length(ARGS)==6 || error("Expected [--strict-cauchy] TABLES RUN PIN OUTPUT ANCHOR TARGET_S")
-    observe_newton(ARGS[2],strict)
-    Base.invokelatest(trace_step,ARGS[1:4]...,parse(Int,ARGS[5]),parse(Float64,ARGS[6]),strict)
+    published = !isempty(ARGS) && first(ARGS)=="--published-pair"
+    (strict || published) && popfirst!(ARGS)
+    length(ARGS)==6 || error("Expected [--strict-cauchy | --published-pair] TABLES RUN PIN OUTPUT ANCHOR TARGET_S")
+    observe_newton(ARGS[2],strict,published)
+    Base.invokelatest(trace_step,ARGS[1:4]...,parse(Int,ARGS[5]),parse(Float64,ARGS[6]),strict || published)
 end
