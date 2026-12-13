@@ -7,6 +7,21 @@ are **+1,980.42 and −488.40 cm/s** respectively. The time grids
 match through that step. The comparison rejects the unequal
 timestamps at step 29. Neither run continued from the other.
 
+These velocities come from the outer faces of shells 80 and 159.
+The explorer's `u` gives the arithmetic mean of each shell's inner
+and outer face velocities. At the same step those means are +354.07
+and −826.77 cm/s after conversion from km/s. For comparison with
+the momentum equation use `u_outer_cm_s` and `trial_u_outer_cm_s`
+in [the regional table](regions-28.csv).
+
+At step 28 all 299 velocities downloaded through the phone explorer
+matched the face means in the HDF5 checkpoints after Float32 rounding.
+The comparison below checks the same identity on local exports.
+The browser test `node test/explorer_hover.cjs "$URL"` with the
+100-shell pilot selected checked the field and plot descriptions.
+All 58 visible charts held their positions during probing on the
+radius, zone and mass axes at widths of 375, 760, 1064 and 1300 px.
+
 ## What the two grids sample
 
 The [digitized mass profile](../panels.csv) starts at 0.199673 pc.
@@ -106,7 +121,7 @@ at this later time requires the 199-shell calculation to reach it.
 
 ## Reproduction and limitations
 
-Use analysis ea26e43, Python 3.11+ and h5dump. BASE, GRID and TIME
+Use analysis f09c655, Python 3.11+ and h5dump. BASE, GRID and TIME
 refer to the [original experiments](../README.md#time-refinement-control-and-reproduction).
 QUARTER is the [additional tighter run](../time/quarter/README.md).
 Set HERE to this directory and OUT to a fresh location. All four
@@ -160,3 +175,5 @@ The list includes the [earlier exclusions](../README.md).
 
 Step 160 required a Newton retry and step 165 required both Newton
 and error retries. These costs belong to the numerical calculation.
+For later timing studies also exclude step 191, which spans a pause
+for the browser check.

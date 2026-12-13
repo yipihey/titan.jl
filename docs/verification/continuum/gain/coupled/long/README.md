@@ -304,11 +304,32 @@ time. The absolute simulation clock reached its precision limit
 during a rapid increase in inward heat flux. The physical validity
 of this transport is unresolved. Keep this run as a failure case.
 
+### Checking time targets
+
+The direct Julia driver could report success a full second early
+at 10¹⁴ s. Revision 0782e76 removed the relative stopping tolerance
+and shared the managed runner's endpoint logic. This change leaves
+the managed pilot's steps and clock precision unchanged. The regression
+in `test/test_experiment.jl` includes the last second, completed and
+unbounded targets, and a step below the minimum allowed duration.
+
+With one Julia thread, one BLAS thread and `-O0`, the final
+`bin/titan test` suites passed 272 smoke, 38 workflow, 778 integration,
+12,309 solver and 184 production checks. A separate
+`bin/titan run eulerian --out "$CHECK" --nz 12 --steps 2` reached
+step 2 at 5,000,000 s and wrote the corresponding checkpoint.
+Use a fresh CHECK directory. Exclude these runs from performance
+estimates because some checks were paused to share the CPU budget.
+
+### Diffusion comparison
+
 A separate comparison starts from z = 19 using the [v1 turbulent
 diffusion coefficient](../quarter/diffusion/README.md) with a target
 equal to the pilot time at step 330. Use the same checkout, runtime
 and line tables as above. The target and budgets are experimental
 controls. The only change to the physics configuration is α_t.
+Exclude steps 95 and 96 from performance estimates because they
+span pauses for driver and thermodynamic validation.
 
 ```sh
 bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
