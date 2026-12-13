@@ -10,7 +10,9 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
-from red_reversal import continuation_step, file_digest, common_clocks, timeline, wave, M_SUN
+from cloud_prefix import continuation_step, file_digest
+from red_reversal import common_clocks, timeline, wave, M_SUN, inner_three
+from cloud_heat import L_SUN
 from red_stress import gradient
 from red_wave_speed import crest, speeds
 
@@ -23,6 +25,21 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_shell_two_vs_both_neighbours(self):
+        snap = SimpleNamespace(time=1.,mass=[1.,1.,1.],
+            config={"convection":{"enabled":True},"radiation":{"ngroups":1}},
+            state=dict(r=[0.,1.,2.,3.],T=[251.,250.,253.],rho=[1.]*3,
+                       E_1=[6.,4.,3.],w=[0.,0.,1.,0.]),
+            frame=dict(L_conv=[0.,2/L_SUN,2/L_SUN],cv_heat=[0.,-4.,4.]))
+        row = inner_three(snap)
+        self.assertEqual(row["third_minus_second_K"],3.)
+        self.assertEqual(row["ir_first_minus_second_rel"],0.5)
+        self.assertEqual(row["ir_third_minus_second_rel"],-0.25)
+        self.assertAlmostEqual(row["conv_23_erg_s"],4.)
+        snap.state["E_1"][1] = 0.
+        with self.assertRaisesRegex(ValueError,"IR density"):
+            inner_three(snap)
+
     def test_continuation_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -38,7 +55,7 @@ class RedInitial(unittest.TestCase):
             meta = dict(**parent,args=["branch"],parent_provenance_sha256=file_digest(base/"provenance.json"),
                         parent=dict(step=27,file=ck,sha256=file_digest(base/"ck"/ck)))
             (child/"provenance.json").write_text(json.dumps(meta))
-            with patch("red_reversal.subprocess.run") as diff:
+            with patch("cloud_prefix.subprocess.run") as diff:
                 diff.return_value.returncode = 0
                 self.assertEqual(continuation_step(base,child),27)
                 diff.assert_called_once_with(["h5diff","-q",base/"ck"/ck,child/"ck"/ck])

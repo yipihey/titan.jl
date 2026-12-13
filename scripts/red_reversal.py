@@ -8,6 +8,8 @@ With --wave, track outward-moving shell mass and net mass changes
 inside a fixed plateau radius. No minimum speed is imposed.
 With --settling, include the low clock, H₂ cooling concentration and
 local centre-to-neighbour contrasts alongside the wave diagnostics.
+With --core, also resolve shell 2 against both neighbours, including
+group 1 energy density and convective power from shell 2 to shell 3.
 With --match, compare complete, verified histories at all common
 two-component clocks, including the requested endpoint. A change in
 the outer inflow density is part of the reconstruction. With --refine,
@@ -18,7 +20,6 @@ import argparse
 import csv
 from decimal import Decimal
 import json
-import subprocess
 import math
 from pathlib import Path
 import sys
@@ -26,7 +27,8 @@ import tomllib
 from abn02_density import PC_CM, M_SUN, samples, source_profile
 from compare_cloud_forces import snapshot
 from compare_cloud_states import check_control
-from cloud_prefix import collect, file_digest
+from cloud_prefix import collect, continuation_step
+from cloud_enthalpy import measure as enthalpy
 from red_profile import cooling_peak
 
 
@@ -66,31 +68,20 @@ def contrasts(snap):
     return result
 
 
-def continuation_step(root,child):
-    """Require identical solver, inputs and all checkpoint datasets at the join."""
-    parent = json.loads((root/"provenance.json").read_text())
-    meta = json.loads((child/"provenance.json").read_text())
-    if (meta["args"][0]!="branch" or
-            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json") or
-            any(meta[k]!=parent[k] for k in ("git","files"))):
-        raise ValueError("Different parent or solver")
-    for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch"):
-        if file_digest(root/name)!=file_digest(child/name):
-            raise ValueError(f"Different continuation input {name}")
-    record = meta["parent"]
-    step = record["step"]
-    name = f"ck_{step:09d}.h5"
-    if step<0 or record["file"]!=name or any(
-            file_digest(base/"ck"/name)!=record["sha256"] for base in (root,child/"parent")):
-        raise ValueError("Changed parent checkpoint")
-    # Writing the HDF5 container again can change timestamps. Check every
-    # dataset and attribute including angular history and controller state.
-    if subprocess.run(["h5diff","-q",root/"ck"/name,child/"ck"/name]).returncode:
-        raise ValueError("Continuation checkpoint differs from its parent")
-    return step
+def inner_three(snap):
+    """Keep both signed temperature and IR jumps. No assumed cold shell."""
+    a,b,c = snap.state["T"][:3]
+    x,y,z = snap.state["E_1"][:3]
+    if not all(0<v<math.inf for v in (a,b,c,x,y,z)):
+        raise ValueError("Invalid central temperature or IR density")
+    transfer = enthalpy(snap,2)
+    return dict(second_K=b,third_minus_second_K=c-b,ir_second_erg_cm3=y,
+                ir_first_minus_second_rel=(x-y)/y,ir_third_minus_second_rel=(z-y)/y,
+                conv_23_erg_s=transfer["power_erg_s"],conv_23_error_erg_s=transfer["error_erg_s"])
 
 
-def history(root,last,*,with_wave=False,settling=False,continuation=None):
+def history(root,last,*,with_wave=False,settling=False,core=False,continuation=None):
+    settling = settling or core
     # The second vertex is the outer edge of the flat part of panel A.
     radius = 10**samples(source_profile(root,red=True),"n_r")[1][0]*PC_CM
     join = last if continuation is None else continuation_step(root,continuation)
@@ -112,6 +103,8 @@ def history(root,last,*,with_wave=False,settling=False,continuation=None):
             row.update(stats,edge_pc=grid[k]/PC_CM,net_gain_msun=stats["plateau_msun"]-initial)
         if settling:
             row.update(time_lo_s=snap.time_lo,**contrasts(snap),**cooling_peak(snap))
+        if core:
+            row.update(inner_three(snap))
         yield row
 
 
@@ -202,6 +195,7 @@ if __name__=="__main__":
     parser.add_argument("last",type=int)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--settling",action="store_true")
+    mode.add_argument("--core",action="store_true")
     mode.add_argument("--wave",action="store_true")
     mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
     mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
@@ -211,7 +205,8 @@ if __name__=="__main__":
         parser.error("Use a continuation with the single history diagnostics")
     pair = args.match or args.refine
     rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),refine=bool(args.refine))
-                if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling,continuation=args.continuation))
+                if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling,
+                                     core=args.core,continuation=args.continuation))
     out = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)

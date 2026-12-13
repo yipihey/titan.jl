@@ -36,6 +36,21 @@ class CloudPrefix(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_branch_starts_with_parent_checkpoint_then_next_solve(self):
+        for name,skip in (("solver",1),("conservation",1),("diagnostics",1),("h2_stages",2)):
+            path = self.run/f"{name}.csv"
+            header,*rows = path.read_text().splitlines(keepends=True)
+            path.write_text(header+"".join(rows[skip:]))
+        (self.run/"central_h2.csv").write_text("step,stage,time_s,dt_s\n2,endpoint,2,1\n")
+        files = prefix.collect(self.run,2,start=1)
+        self.assertEqual(files["prefix.sha256"].count(b"ck/ck_"),2)
+        self.assertNotIn(b"000000000.h5",files["prefix.sha256"])
+        self.assertEqual(files["h2_stages.csv"],b"step,stage\n2,endpoint\n")
+        with self.assertRaisesRegex(ValueError,"Expected solver"):
+            prefix.collect(self.run,2)
+        with self.assertRaisesRegex(ValueError,"outside"):
+            prefix.collect(self.run,1,start=1)
+
     def test_momentum_parent_and_drivers(self):
         trial = self.run/"trial"
         trial.mkdir()

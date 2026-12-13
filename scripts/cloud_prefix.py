@@ -6,6 +6,7 @@ simulation. The output records digests, not copies of the checkpoint files.
 import argparse
 import csv
 import hashlib
+import json
 import math
 from pathlib import Path
 import re
@@ -20,6 +21,30 @@ STAGES = {"trbdf2": ("midpoint", "endpoint"), "be": ("endpoint",), "be_fallback"
 def file_digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream,"sha256").hexdigest()
+
+
+def continuation_step(root,child):
+    """Require identical solver, inputs and all checkpoint datasets at the join."""
+    parent = json.loads((root/"provenance.json").read_text())
+    meta = json.loads((child/"provenance.json").read_text())
+    if (meta["args"][0]!="branch" or
+            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json") or
+            any(meta[k]!=parent[k] for k in ("git","files"))):
+        raise ValueError("Different parent or solver")
+    for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch"):
+        if file_digest(root/name)!=file_digest(child/name):
+            raise ValueError(f"Different continuation input {name}")
+    record = meta["parent"]
+    step = record["step"]
+    name = f"ck_{step:09d}.h5"
+    if step<0 or record["file"]!=name or any(
+            file_digest(base/"ck"/name)!=record["sha256"] for base in (root,child/"parent")):
+        raise ValueError("Changed parent checkpoint")
+    # Writing the HDF5 container again can change timestamps. Check every
+    # dataset and attribute including angular history and controller state.
+    if subprocess.run(["h5diff","-q",root/"ck"/name,child/"ck"/name]).returncode:
+        raise ValueError("Continuation checkpoint differs from its parent")
+    return step
 
 
 def pinned_provenance(root,manifest,steps):
@@ -92,23 +117,24 @@ def valid_advance(previous, current, dt):
     return tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt)
 
 
-def collect(run, stop, *, input_files=INPUTS):
+def collect(run, stop, *, input_files=INPUTS, start=0):
     # latest.toml is published after the ledger, snapshots and checkpoint.
     latest = tomllib.loads((run/"latest.toml").read_text())
-    if not 1 <= stop <= latest["step"]:
+    if not 0 <= start < stop <= latest["step"]:
         raise ValueError(f"Requested step {stop} outside committed history")
     out = {}
-    steps = range(1, stop+1)
+    steps = range(start+1, stop+1)
     out["solver.csv"], solver = history(run/"solver.csv", ((i,None) for i in steps))
     out["conservation.csv"], _ = history(run/"conservation.csv", ((i,None) for i in steps))
-    out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(stop+1)))
-    stages = [(i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]]]
+    out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(start,stop+1)))
+    accepted_by_step = dict(zip(steps,solver,strict=True))
+    stages = [(i,label) for i,row in accepted_by_step.items() for label in STAGES[row["mode"]]]
     out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
     central = run/"central_h2.csv"
     if central.is_file():
         out[central.name], rows = history(central, stages)
         for (i,_),row in zip(stages,rows,strict=True):
-            if any(float(row[k])!=float(solver[i-1][k]) for k in ("time_s","dt_s")):
+            if any(float(row[k])!=float(accepted_by_step[i][k]) for k in ("time_s","dt_s")):
                 raise ValueError(f"Inconsistent central H₂ clock at step {i}")
     radiation = run/"radiation_budget.csv"
     if radiation.is_file():
@@ -128,15 +154,15 @@ def collect(run, stop, *, input_files=INPUTS):
     precise = "time_lo_s" in diag[0]
     if precise != ("time_lo_s" in solver[0]):
         raise ValueError("Inconsistent solver clock schema")
-    for i, row in enumerate(diag):
+    for i, row in enumerate(diag,start):
         t, dt = float(row["time_s"]), float(row["dt_s"])
         path = f"ck/ck_{i:09d}.h5"
         lo = float(row.get("time_lo_s",0))
         saved = clock(run/path,precise=True) if precise else (*clock(run/path),0.)
         if not math.isfinite(t) or t+lo != t or not 0 < dt < math.inf or saved != (i,t,dt,lo):
             raise ValueError(f"Invalid or inconsistent checkpoint clock at {i}")
-        if i:
-            accepted = solver[i-1]
+        if i>start:
+            accepted = accepted_by_step[i]
             advance = valid_advance(previous,(t,lo),dt) if precise else previous[0] < t == previous[0]+dt
             if (float(accepted["time_s"]) != t or float(accepted["dt_s"]) != dt
                     or float(accepted.get("time_lo_s",0)) != lo or not advance):
@@ -183,13 +209,17 @@ if __name__ == "__main__":
     parser.add_argument("run", type=Path)
     parser.add_argument("stop", type=int)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--parent",type=Path,
+                        help="Verify a continuation against this parent and use absolute step numbers.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--at-least",action="store_true",
                       help="Verify the entire record, requiring at least STOP steps.")
     mode.add_argument("--extend", action="store_true", help="Create or extend the record. Default is verification only.")
     args = parser.parse_args()
-    if args.run.resolve() in (args.out.resolve(), *args.out.resolve().parents):
+    if any(run.resolve() in (args.out.resolve(), *args.out.resolve().parents)
+           for run in (args.run,args.parent) if run):
         parser.error("Keep the record outside the managed run")
     stop = recorded_stop(args.out,args.stop) if args.at_least else args.stop
-    publish(args.out, collect(args.run, stop), args.extend)
-    print(f"Verified through step {stop} ({stop+1} checkpoints)")
+    start = continuation_step(args.parent,args.run) if args.parent else 0
+    publish(args.out, collect(args.run, stop, start=start), args.extend)
+    print(f"Verified through step {stop} ({stop-start+1} checkpoints)")
