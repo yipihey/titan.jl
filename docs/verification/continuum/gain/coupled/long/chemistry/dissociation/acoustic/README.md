@@ -192,3 +192,63 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" 
 cmp "$PROBE/energy.csv" "$HERE/energy.csv"
 cmp "$PROBE/pressure.csv" "$HERE/pressure.csv"
 ```
+
+## Experimental solver replay
+
+Revision a2b2b48 on science-cloud-pressure applies the face
+substitution to the eddy opacity. It retains equilibrium radiation
+in the parcel response. It combines the same electron resistance
+as the conductive gas flux with photon transport in parallel.
+Electron conduction vanishes on this sample. The Rosseland group
+weights now use the face temperature. The photosphere still uses
+zone photon opacities. A separate correction in 9c652bc extends
+the integrated low-frequency Planck series through B₂₀ so its
+derivative also resolves the last terms near the branch at x = 1.
+The tests compare to a high-precision integral and analytic slope.
+
+All 408 [recomputed interface opacities and fluxes](trial.csv)
+matched the kap_face and flux_eq_face columns of the earlier
+[fixed-input prediction](pressure.csv) exactly, including both signs.
+The maximum difference between drive minus loss and the evaluated
+flux was 3.54e−16 or less relative to their summed magnitudes.
+Both calculations use the same Titan thermodynamics and radiation
+kernels. This checks assembly and supports a coupled test. The
+saved trajectory was evolved using the original operator.
+
+### Comparing loss terms away from local equilibrium
+
+The local mixing-length root at step 377 is 0.0953 cm/s and the
+saved turbulent velocity is 20.23 cm/s. In the trial evaluation
+the driving term is +27,174 erg cm⁻² s⁻¹ and the radiative loss
+subtracts 81,310 in the same units. The two velocity scales matter
+because the former term is linear in w and the latter quadratic.
+
+For a comparison on the 383 faces with positive driving, let
+ζ = w_local/a. The steady equation gives ζ² + 2Uζ = sup.
+At that root the ratio of net driving to sup is ζ/(ζ + 2U).
+The efficiency_flux column multiplies the driving flux at the
+saved velocity by that *local* efficiency. This is motivated by
+[Jermyn et al. (2023), section 3.5, equations 20–24](https://arxiv.org/pdf/2208.03651#page=11),
+which distinguish the efficiency in the luminosity from the
+time-dependent speed. The comparison uses Titan's local root and
+normalization. It does not reproduce all of MESA's equations.
+Where there is no positive steady root the column is missing.
+
+At the first face of step 377 this comparison gives +26,791
+erg cm⁻² s⁻¹ versus −54,136 for the trial flux. Agreement at
+the local steady root leaves a large ambiguity away from that root.
+No sign restriction, efficiency multiplier or new convection model
+has been introduced in the solver.
+
+Use analysis 58b0088 and TRIAL_SOLVER at a2b2b48. Set HERE to this
+directory and use a fresh OUT. Compare the original checkpoint
+digests, including configuration and boundary files, before any
+operator evaluation. Use one thread and Julia 1.12.6 as above.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$TRIAL_SOLVER" \
+  scripts/eddy_replay.jl "$RUN" "$HERE/../../../prefix.sha256" "$OUT" 310 377 6
+cmp "$HERE/trial.csv" "$OUT/trial.csv"
+cut -d, -f1,2,20,22 "$HERE/pressure.csv" | tail -n +2 > "$OUT/predicted.csv"
+cut -d, -f1,2,4,9 "$OUT/trial.csv" | tail -n +2 | cmp - "$OUT/predicted.csv"
+```
