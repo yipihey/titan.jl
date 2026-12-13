@@ -4,11 +4,51 @@ This is an early diagnostic of the red dotted ABN02 reconstruction.
 [Run 55](transient.md#continuation) advances the exact Run 54 state with
 the same solver and enabled physics. The times below start at the red
 profile. The [continuation record](continued/prefix.sha256) covers the
-shared step 27 and the next 20 steps. It ends at 23,751 yr. The
-[original instability](../../red/density/settling/README.md) became
-large much later, so this interval cannot establish long-term stability.
+shared step 27 and the next 51 steps. It ends at 220,560 yr, beyond
+the [original shell 2 anomaly](../../red/density/settling/README.md).
+The measured split has not returned. This remains a reconstruction
+starting nine million years after the z = 19 output.
 
-## Infall and outward motion coexist
+## Past the earlier temperature split
+
+The new trajectory brackets Run 49 step 76 in both age and central
+density. Each row below uses a saved state. No interpolation is used.
+The two calculations differ in more than one numerical choice.
+
+| Run and step | Years | Central density (g/cm³) | T₁ (K) | T₁ − T₂ (K) | T₃ − T₂ (K) | (E₃ − E₂) / E₂ in IR |
+|---|---:|---:|---:|---:|---:|---:|
+| 55, 77 | 218,170 | 6.798e−17 | 484.483 | +2.14e−11 | +3.01e−12 | +6.54e−15 |
+| 49, 76 | 219,138 | 7.177e−17 | 489.224 | +0.129 | +0.298 | −0.0126 |
+| 55, 78 | 220,560 | 7.794e−17 | 496.438 | +1.50e−11 | +2.96e−12 | +9.91e−15 |
+
+The fixed plateau edge briefly moves outward at steps 57 and 58
+(+3.92 and +1.39 m/s). All noncentral faces move inward at every
+saved step from 59 through 78. Sampling cannot exclude a short wave
+between outputs. At step 78, mass inside the plateau is 3.106 M☉,
+shell 141 carries 5.474% of positive H₂ cooling and the convective
+power from shell 2 to 3 is −4.77e−11 erg/s with a Float32 export
+bound of 5.36e−12 erg/s. The older positive power at step 76 was
+5.48e8 erg/s. There is no evidence here that suppressing the early
+wave is necessary or that the convection law is generally accurate.
+
+The [stage audit](continued/lines.csv) rebuilds held and escaped H₂
+energy from accepted powers with the solver's quadrature. Both match
+at every step. Across the full 78 steps, escaped energy is 2.865e46
+erg. The original ledger gives a signed imbalance of +1.479e43 erg,
+or +0.0516% of that energy. The sum of absolute imbalances is 0.0518%.
+The largest positive fraction at a single step is 0.153% at step 73.
+That step has 3.26e42 erg imbalance, 1.39e35 erg held minus escaped
+line energy and 5.06e38 erg summed absolute continuum residual. Neither
+of the latter two diagnostics explains the imbalance. Closure remains
+open. The ledger used for this table predates the pressure correction.
+
+Steps 28–78 used 2,599 driver seconds, 10,292 GMRES iterations, 187
+line transfers, two Newton retries and one error retry. Step 75
+allocated 6.62 GB cumulatively over its attempts. The process peak
+resident memory by then was 6.49 GB including compilation. Allocations
+measure churn and can exceed peak resident memory.
+
+## Early comparison through step 47 (23,751 yr)
 
 In the [joined history](continued/core.csv), the fastest sampled
 outward face moves at 21.25 m/s at 13,676 yr. The largest outward
@@ -19,14 +59,14 @@ velocities occur inside it. Interior gas mass grows from 0.08542 to
 0.10991 M☉. The wave is retained. The [grid comparison](../../red/density/space/wave/README.md)
 shows why precise amplitudes and phases need further resolution checks.
 
-At the last sample shell 190 carries 5.954% of positive H₂ line
+At step 47 shell 190 carries 5.954% of positive H₂ line
 losses. The largest share over all samples is 6.451% at initialization.
 These figures exclude heating. They cannot establish energy closure.
 The maximum reported turbulent to gas pressure ratio over the history
 is 4.26 × 10⁻¹¹. Low pressure alone says little about convective heat
 transport in the tiny inner shells.
 
-## Is shell 2 separating from its neighbours?
+### Is shell 2 separating from its neighbours?
 
 Measure both differences directly from the checkpoint. The maximum
 absolute T₁ − T₂ is 1.63 × 10⁻¹⁰ K and the maximum absolute T₃ − T₂
@@ -52,9 +92,9 @@ with the smaller bound. No sample of the new history resolves the sign
 at this face. At step 47 the bound is 5.36 × 10⁻¹² erg/s. An unresolved
 power must not be interpreted as zero.
 
-## Cost and validation
+### Cost and validation
 
-The [20 additional steps](continued/solver.csv) use 63 H₂ transfers
+The [first 20 additional steps](continued/solver.csv) use 63 H₂ transfers
 and 1,197.6 s in the driver including compilation. The sole Newton
 retry at step 34 takes the step total to 444.3 s and 3,143 of the
 4,226 GMRES iterations. See the [separate retry study](descent.md)
@@ -171,6 +211,48 @@ cmp "$out/storage.csv" "$base/continued/ir/storage.csv"
 cmp "$out/audit.csv" "$base/continued/ir/audit.csv"
 ```
 
+## Combined solver check
+
+The [descent change](descent.md) and angular pressure ledger together
+reproduced the full accepted Run 55 states at steps 33, 34 and 74 with
+fresh workspaces. The [pressure check](continued/retry/check.csv)
+gives −9.059e38 erg correction to the step 74 imbalance of +2.457e42
+erg. This accounts for only 0.037% of that discrepancy. Compare stored
+energy differences, sources and both H₂ energies exactly before comparing
+the pressure correction. Keep the checks separate from the trajectory.
+
+Use solver 6bb989bcb042146bcce9dcf988691628e89d4d52 and the Run 55
+manifest. Set SOLVER to that checkout, TABLES to the verified input
+directory and CHILD to Run 55. Run from the analysis checkout.
+
+```sh
+set -eu
+record=docs/verification/continuum/angular/continued
+out=$(mktemp -d)
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
+  "$SOLVER/scripts/replay_cloud_radiation.jl" --until 7.642091454769531e12 \
+  "$TABLES" "$CHILD" "$record/prefix.sha256" "$out/replay" 33 34 74
+python3 -B scripts/cloud_boundary_work.py --ledger "$record" "$out/replay" > "$out/check.csv"
+cmp "$out/check.csv" "$record/retry/check.csv"
+```
+
+The optional H₂ backward Euler test on the pressure branch initially
+passed 18 checks and failed its temperature and escaping luminosity
+comparisons. Its reference was a [historical diagnostic](../../h2/material/README.md)
+from 5790700. That calculation evaluates the temperature at the shell
+midpoint mass with a minimum at the first plotted point (252.918 K).
+The current initialization holds the red core at its edge value
+(254.138 K). Commit 65c59a61 retains the original CSV and repeats the
+diagnostic Newton solve from the current initial state with its own
+line workspace and transfer calls. It checks the first stage against
+the driver at the same Newton tolerance. This exercises orchestration,
+not the underlying accuracy of the shared microphysics. All 22 checks
+passed with the single-thread environment and the following command.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -t1 -O0 --project=. test/test_h2_stages.jl "$TABLES"
+```
+
 ## Reproduce the wave history
 
 Use the [run instructions](transient.md#reproduce-the-comparison)
@@ -184,8 +266,10 @@ The combined measurement counts step 27 once.
 set -eu
 out=$(mktemp -d)
 record=docs/verification/continuum/angular/continued
-python3 -B scripts/cloud_prefix.py "$CHILD" 47 "$record" --parent "$PARENT"
-python3 -B scripts/red_reversal.py "$PARENT" 47 --core --continuation "$CHILD" > "$out/core.csv"
+python3 -B scripts/cloud_prefix.py "$CHILD" 78 "$record" --parent "$PARENT"
+python3 -B scripts/red_reversal.py "$PARENT" 78 --core --continuation "$CHILD" > "$out/core.csv"
+python3 -B scripts/cloud_line_budget.py "$record/../transient" "$record" > "$out/lines.csv"
+cmp "$out/lines.csv" "$record/lines.csv"
 python3 -B scripts/red_reversal.py "$OLD" 76 --core > "$out/control49.csv"
 cmp "$out/core.csv" "$record/core.csv"
 cmp "$out/control49.csv" "$record/control49.csv"

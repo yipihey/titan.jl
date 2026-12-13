@@ -43,15 +43,20 @@ def stage_precision(rows):
 def audit(prefix, directories, *, ledger=False):
     accepted = list(records(prefix/"solver.csv"))
     energies = list(records(prefix/"conservation.csv"))
-    previous = 0
+    # Verified continuation ledgers start at the first new solve. Keep
+    # absolute step numbers on both sides of the restart.
+    start = int(accepted[0]["step"])
+    previous = start-1
+    if start<1 or any(int(a["step"])!=i or int(e["step"])!=i
+                      for i,(a,e) in enumerate(zip(accepted,energies,strict=True),start)):
+        raise ValueError("Missing or mismatched accepted step")
     for directory in directories:
         for step,rows in groupby(records(directory/"work.csv"),lambda row:int(row["step"])):
-            if not previous<step<=len(accepted):
+            if not previous<step<start+len(accepted):
                 raise ValueError("Expected increasing steps from this run")
             previous = step
-            state,budget = accepted[step-1],energies[step-1]
-            if (int(state["step"])!=step or int(budget["step"])!=step or
-                    state["mode"]!="trbdf2"):
+            state,budget = accepted[step-start],energies[step-start]
+            if state["mode"]!="trbdf2":
                 raise ValueError("Missing accepted TR-BDF2 step")
             rows = list(rows)
             expected = [(p,g) for p in ("midpoint","endpoint") for g in range(1,7)]
@@ -105,9 +110,9 @@ if __name__=="__main__":
     if not rows or (args.ledger and len(args.replays)!=1):
         parser.error("Need replay rows and exactly one replay in ledger mode")
     if args.ledger:
-        old = list(records(args.prefix/"conservation.csv"))
+        old = {int(r["step"]):r for r in records(args.prefix/"conservation.csv")}
         corrected = records(args.replays[0]/"conservation.csv")
-        rows = [compare_budget(old[p["step"]-1],r,p) for r,p in zip(corrected,rows,strict=True)]
+        rows = [compare_budget(old[p["step"]],r,p) for r,p in zip(corrected,rows,strict=True)]
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

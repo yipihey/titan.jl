@@ -222,7 +222,7 @@ python3 -B scripts/explorer/verify.py "$URL" "$NAME" "$RUN" \
 
 ### Continuation
 
-See [the first 20 additional steps](continued.md) for a comparison of
+See [the first 51 additional steps](continued.md) for a comparison of
 the wave with the temperature and infrared structure of shells 1–3.
 
 Run 55 starts from the verified step 27 of Run 54. It has a different

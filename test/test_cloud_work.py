@@ -7,17 +7,28 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
 from cloud_heat import L_SUN
-from cloud_boundary_work import compare_budget, stage_precision
+from cloud_boundary_work import audit, compare_budget, records, stage_precision
 from cloud_line_budget import budgets, line_energy
 from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_pressure_on_absolute_branch_steps(self):
+        p = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular/continued"
+        old = {int(r["step"]):r for r in records(p/"conservation.csv")}
+        a = list(audit(p,[p/"retry"],ledger=True))
+        self.assertEqual([r["step"] for r in a],[33,34,74])
+        corrected = records(p/"retry/conservation.csv")
+        published = records(p/"retry/check.csv")
+        for row,new,expected in zip(a,corrected,published,strict=True):
+            check = compare_budget(old[row["step"]],new,row)
+            self.assertEqual({k:str(v) for k,v in check.items()},expected)
+
     def test_archived_line_powers_across_restart(self):
         base = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular"
         run = [base/"transient",base/"continued"]
         rows = list(budgets(run))
-        self.assertEqual(len(rows),47)
+        self.assertEqual(len(rows),78)
         self.assertEqual(rows[26]["escaped_erg"],5.091182493829212e43)
         with self.assertRaisesRegex(ValueError,"step"):
             list(budgets(run[::-1]))
