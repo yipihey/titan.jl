@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lw_budget import band, contribution
-from cloud_chemistry import CHANNELS, M_H, forward, measure, rate
+from cloud_chemistry import CHANNELS, M_H, forward, integrated, measure, rate
 
 
 class CloudChemistryTest(unittest.TestCase):
@@ -36,6 +36,30 @@ class CloudChemistryTest(unittest.TestCase):
         for bad in (float("nan"), 0.3, -1200.):
             f["exp2_h2_rate_hm"] = [bad]
             self.assertRaises(ValueError, rate, f, "hm", 0)
+
+    def test_spherical_chemistry(self):
+        def cell(k,net,dt):
+            rates = dict.fromkeys(CHANNELS,0.)
+            rates["neutral"] = net
+            return dict(step=1,time_s=1.,zone=k,net=net,nH_tot=4.,xH2=.5,
+                        channel_error=0.,dt_over_chem=dt,**rates)
+        # Volumes 1:7:19. The final loss region is disconnected.
+        rows = [cell(1,-2,2),cell(2,3,3),cell(3,-1,1)]
+        result = integrated(rows,[0,1,2,3])
+        v = 4*math.pi/3
+        self.assertAlmostEqual(result["molecules"]/v,27.)
+        self.assertAlmostEqual(result["forming_s"]/v,21.)
+        self.assertAlmostEqual(result["destroying_s"]/v,21.)
+        self.assertAlmostEqual(result["net_s"],0.)
+        self.assertEqual(result["inner_loss_shells"],1)
+        self.assertEqual(result["inner_loss_radius_cm"],1)
+        self.assertAlmostEqual(result["inner_loss_s"]/v,2.)
+        self.assertEqual(result["fastest_zone"],2)
+        absent = integrated([dict(cell(1,1,None),xH2=0.)],[0,1])
+        self.assertIsNone(absent["max_dt_over_chem"])
+        self.assertEqual(absent["inner_loss_shells"],0)
+        for grid in ([1,2,3,4],[0,1,1,2],[0,1]):
+            self.assertRaises(ValueError,integrated,rows,grid)
 
     def test_molecules_and_signed_sources(self):
         # Eight hydrogen nuclei, four bound in two molecules.

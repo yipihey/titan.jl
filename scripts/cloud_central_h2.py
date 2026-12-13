@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import tomllib
 
-from compare_cloud_states import read
+from compare_cloud_states import read, shell_volume
 
 
 def first_face(values, r, u):
@@ -35,7 +35,7 @@ def terms(state, row):
             raise ValueError(f"Replay mismatch in {key}")
     u = state["u"][1]
     area = 4*math.pi*r[1]*r[1]
-    mass = (4*math.pi/3)*r[1]*(r[1]*r[1])*rho[0]
+    mass = shell_volume(r[0],r[1])*rho[0]
     if mass <= 0 or mass != float(row["dm_g"]):
         raise ValueError("Inconsistent central shell mass")
     mdot = area*u*first_face(rho,r,u)

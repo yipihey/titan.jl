@@ -13,7 +13,7 @@ import sys
 import tomllib
 
 from cloud_centre import L_SUN, M_SUN
-from compare_cloud_states import checkpoint_frames
+from compare_cloud_states import checkpoint_frames, shell_volume
 from force_window import measure
 
 
@@ -24,11 +24,11 @@ def powers(frame, state, count):
     heat, loss, mass = [], [], []
     for k in range(count):
         a, b = r[k:k+2]
-        if not a < b or not rho[k] > 0:
+        if not rho[k] > 0:
             raise ValueError("Invalid shell")
         if struct.pack("<f", math.log10(rho[k])) != struct.pack("<f", frame["logrho"][k]):
             raise ValueError("Inconsistent density")
-        volume = (4*math.pi/3)*(b-a)*(b*b+b*a+a*a)
+        volume = shell_volume(a,b)
         mass.append(rho[k]*volume)
         heat.append(frame["cv_heat"][k]*mass[-1])
         loss.append(frame["h2_line_net"][k]*volume)

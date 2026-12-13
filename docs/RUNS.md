@@ -528,3 +528,28 @@ subdivisions on equal terms. The difference between delta_x and the
 sum of advection_x, mixing_x and chemistry_x is closure_x, subject to
 roundoff. Treat this residual as a measurement. Always compare its size
 with the individual terms before interpreting a cancellation.
+
+### Integrate H₂ chemistry across a cloud
+
+Use matched checkpoint and explorer records for the primordial network
+with nuclear abundances and deuterium. The full-grid diagnostic requires
+a regular spherical mesh. FIRST and LAST are accepted step numbers.
+
+```sh
+python3 -B scripts/cloud_chemistry.py "$RUN" "$FIRST" "$LAST" --zone integrated > integrated.csv
+```
+
+The command multiplies the local net rate in molecules cm⁻³ s⁻¹ by
+the volume of each shell computed from checkpoint radii. Forming and
+destroying totals separately sum magnitudes over shells with positive
+and negative net production. Each of the six channel columns retains
+its sign. These rates exclude transport. Inner loss refers to the
+contiguous region of net destruction beginning at the centre. Its
+reported radius is a mesh face with no interpolation.
+
+The instantaneous chemical time uses the local number of molecules
+divided by the magnitude of the net chemical rate. The largest ratio
+of step to chemical time and its zone exclude cells with zero abundance.
+A zero rate at positive abundance contributes zero to the ratio.
+The step ratio cannot measure the actual fractional change when rates
+vary or mixing and advection contribute. Compare with the stage budget.

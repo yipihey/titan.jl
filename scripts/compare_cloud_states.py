@@ -50,6 +50,13 @@ def read(path):
     return config, float(time), data
 
 
+def shell_volume(a, b):
+    """Spherical shell in cm³ from checkpoint radii, factored for thin cells."""
+    if not 0 <= a < b < math.inf:
+        raise ValueError("Invalid shell radii")
+    return (4*math.pi/3)*(b-a)*(b*b+b*a+a*a)
+
+
 def checkpoint_frames(root, first, last):
     """Pair accepted records and profiles with the exact same checkpoint clock."""
     config = None
