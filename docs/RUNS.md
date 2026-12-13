@@ -600,3 +600,24 @@ also includes other variables and shells. None of these indicators
 measure the actual error against a refined trajectory. The check
 requires a central column below 1 g cm⁻² so the solver uses full
 weight for these variables.
+
+### Diagnose the first interior convective flux
+
+For a regular spherical Eulerian cloud with Newtonian gravity, the
+[parcel replay](verification/continuum/freefall/heating/README.md#frozen-parcel-response-and-velocity-balance)
+can be reduced to the first interior face with Python 3.11+ and h5dump.
+
+```sh
+python3 -B scripts/cloud_face.py "$RUN" "$REPLAY" > face.csv
+```
+
+Use the same run and the convection.csv and parcels.csv from one
+invocation of cloud_parcels.jl. The checker matches both shells to
+the checkpoint, then evaluates the two flux terms from the reported
+optical depth and thermodynamic coefficients. It requires the first
+face to be inside the tabulated halo's constant density core. The
+nonzero root zero_flux_w holds the background coefficients fixed.
+It is absent for zero loss or nonpositive driving. Its difference
+from the saved velocity is a sensitivity measure in cm/s. The
+velocity equation includes advection, diffusion and drag and need
+not settle at that root.
