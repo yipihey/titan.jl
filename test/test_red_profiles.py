@@ -6,7 +6,8 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from red_reversal import common_clocks, timeline
+from types import SimpleNamespace
+from red_reversal import common_clocks, timeline, wave, M_SUN
 
 ROOT = Path(__file__).resolve().parents[1] / "docs/verification/red"
 
@@ -17,6 +18,24 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_plateau_wave(self):
+        # The first two shells have the same sign but very different mass.
+        # Shell three is at rest and shell four lies outside the plateau.
+        snap = SimpleNamespace(mass=[M_SUN*x for x in (1,8,7,20)],
+                               state={"u":[0.,2e5,2e5,-2e5,4e5]},
+                               frame={"cv_mach":[0.5,1.,0.,2.]})
+        stats = wave(snap,3)
+        self.assertAlmostEqual(stats["plateau_out_msun"],9.)
+        self.assertAlmostEqual(stats["exterior_out_msun"],20.)
+        self.assertAlmostEqual(stats["plateau_out_rms_km_s"],math.sqrt(33/16))
+        self.assertEqual(stats["plateau_out_max_mach"],1.)
+        self.assertEqual(stats["edge_u_km_s"],-2.)
+        snap.state["u"] = [0.,-1.,-1.,-1.,-1.]
+        self.assertEqual(wave(snap,3)["plateau_out_max_mach"],0.)
+        snap.frame["cv_mach"][0] = math.nan
+        with self.assertRaisesRegex(ValueError,"Mach"):
+            wave(snap,3)
+
     def test_match_includes_low_clock_and_unshared_increments(self):
         def ledger(steps):
             times = "step,time_s,time_lo_s\n"

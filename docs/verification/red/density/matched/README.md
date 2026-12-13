@@ -48,6 +48,41 @@ The later evolution depends on the changed gas distribution and the
 different adaptive timesteps as well. The accuracy of the remaining
 motion needs a refinement check before selecting a preferred start.
 
+## How much gas is involved in the wave?
+
+The remapped gas can readjust even if the initial radial velocity is
+everywhere inward away from the origin. A zero count of outward faces
+would be a poor acceptance criterion. Integrate complete shells inside
+the initial plateau. The last such face is at 0.00906715 pc in both
+runs. Both begin with 0.085425 M☉ inside that fixed radius.
+
+| Inside the plateau at 5,429.56 yr | [Run 47](control-wave.csv) | [Run 49](fit-wave.csv) |
+|---|---:|---:|
+| Net mass gain (M☉) | 0.003433 | 0.002898 |
+| Gas moving outward at this instant (M☉) | 0.001644 | 0.013134 |
+| Largest outward Mach number | 0.0538 | 0.00701 |
+| Kinetic energy of outward motion (erg) | 4.74 × 10³⁷ | 9.67 × 10³⁶ |
+| Outward RMS speed over all plateau gas (km/s) | 0.00732 | 0.00332 |
+| Velocity at the fixed edge (km/s) | −0.0550 | −0.00857 |
+
+Each shell contributes its density times spherical volume. Use the mean
+of the two face speeds and the EOS Mach number saved by the solver,
+as in the explorer. With u⁺ = max(u,0), sum m(u⁺)²/2 for the kinetic
+energy and divide twice this sum by the **entire** plateau mass before
+taking the square root for the RMS speed. These are shell estimates.
+They do not include the compressive energy of the wave. Net mass gain
+is the difference in enclosed gas mass from the initial frame. A shell
+moving outward need never cross the plateau edge.
+
+In Run 49 the sampled edge velocity stays inward, and no exterior
+shell has positive mean velocity through this interval. The largest
+sampled outward Mach numbers in Runs 47 and 49 are 0.0698 and 0.00701.
+The respective peak masses moving outward inside this radius are
+0.0560 and 0.0192 M☉. The later peak in Run 49 occurs one sample
+before the comparison time. Sparse sampling can miss a peak. Whether
+the wave settles and how much it changes the collapse require later
+outputs and refinement at fixed initial conditions.
+
 ## Verification and reproduction
 
 Use the [two pinned runs](../README.md). The analysis requires Python
@@ -61,6 +96,8 @@ and hashes are specific to the original run.
 set -eu
 m=docs/verification/red/density/matched
 python3 -B scripts/cloud_prefix.py "$FIT" 27 "$m/fit"
+python3 -B scripts/red_reversal.py "$BASE" 32 --wave | cmp - "$m/control-wave.csv"
+python3 -B scripts/red_reversal.py "$FIT" 27 --wave | cmp - "$m/fit-wave.csv"
 python3 -B scripts/red_reversal.py "$FIT" 27 | cmp - "$m/fit/reversal.csv"
 python3 -B scripts/red_reversal.py "$BASE" 32 --match "$FIT" 27 | cmp - "$m/paired.csv"
 python3 -B scripts/cloud_impulse.py "$BASE" 1 32 115 121 130 131 132 | cmp - "$m/control-impulse.csv"

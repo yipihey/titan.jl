@@ -1,7 +1,9 @@
 """Locate the first positive radial velocities and follow the red plateau.
 
-python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT FIT_STEP]
+python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT FIT_STEP | --wave]
 
+With --wave, track outward-moving shell mass and net mass changes
+inside a fixed plateau radius. No minimum speed is imposed.
 With --match, compare complete, verified histories at all common
 two-component clocks, including the requested endpoint. A change in
 the outer inflow density is part of the reconstruction.
@@ -20,12 +22,47 @@ from cloud_prefix import collect
 from red_profile import cooling_peak
 
 
-def history(root,last):
+def wave(snap,k):
+    """Shell speeds follow the explorer and the EOS Mach diagnostic."""
+    mass = snap.mass
+    u = snap.state["u"]
+    mach = snap.frame["cv_mach"]
+    if len(u)!=len(mass)+1 or len(mach)!=len(mass) or not 0<k<len(mass):
+        raise ValueError("Invalid shell or plateau dimensions")
+    if not all(0<=x<math.inf for x in mach):
+        raise ValueError("Missing shell Mach number")
+    speed = [(a+b)/2 for a,b in zip(u,u[1:])]
+    if not all(map(math.isfinite,speed)):
+        raise ValueError("Nonfinite shell velocity")
+    positive = [i for i,x in enumerate(speed) if x>0]
+    inside = [i for i in positive if i<k]
+    plateau = math.fsum(mass[:k])
+    outward = math.fsum(mass[i] for i in inside)
+    energy = math.fsum(mass[i]*speed[i]**2 for i in inside)/2
+    return dict(plateau_msun=plateau/M_SUN,plateau_out_msun=outward/M_SUN,
+                exterior_out_msun=math.fsum(mass[i] for i in positive if i>=k)/M_SUN,
+                plateau_out_erg=energy,plateau_out_rms_km_s=math.sqrt(2*energy/plateau)/1e5,
+                plateau_out_max_mach=max((mach[i] for i in inside),default=0.),
+                edge_u_km_s=u[k]/1e5)
+
+
+def history(root,last,*,with_wave=False):
     # The second vertex is the outer edge of the flat part of panel A.
     radius = 10**samples(source_profile(root,red=True),"n_r")[1][0]*PC_CM
     for step in range(last+1):
         snap = snapshot(root,step)
-        yield measure(step,snap,radius)
+        row = measure(step,snap,radius)
+        if with_wave:
+            if step==0:
+                grid = snap.state["r"]
+                k = max(i for i,r in enumerate(grid) if r<=radius)
+            if snap.state["r"]!=grid:
+                raise ValueError("Wave diagnostic needs a fixed grid")
+            stats = wave(snap,k)
+            if step==0:
+                initial = stats["plateau_msun"]
+            row.update(stats,edge_pc=grid[k]/PC_CM,net_gain_msun=stats["plateau_msun"]-initial)
+        yield row
 
 
 def measure(step,snap,radius):
@@ -100,10 +137,12 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root",type=Path)
     parser.add_argument("last",type=int)
-    parser.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wave",action="store_true")
+    mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
     args = parser.parse_args()
     rows = list(matched(args.root,args.last,Path(args.match[0]),int(args.match[1]))
-                if args.match else history(args.root,args.last))
+                if args.match else history(args.root,args.last,with_wave=args.wave))
     out = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)
