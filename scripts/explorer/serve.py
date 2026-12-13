@@ -9,6 +9,7 @@ import sys
 import secrets
 import subprocess
 import time
+import tomllib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -203,6 +204,29 @@ def join_steps(meta, path, names):
     return modes
 
 
+def initial_profiles(source):
+    """Use only bundled Figure 2 data identified by the simulation inputs."""
+    command, problem = (source["args"] + [None,None])[:2]
+    if command!="run" or problem not in ("abn02","eulerian","z19"):
+        return None
+    epoch = "z19" if problem=="z19" else "red"
+    table, config = f"data/abn02_{epoch}_fig2.csv", "configs/popiii_default.toml"
+    files = source["files"]
+    for name in (table,config):
+        if files.get(name)!=hashlib.sha256((PAGE.parents[1]/name).read_bytes()).hexdigest():
+            return None
+    X = tomllib.loads((PAGE.parents[1]/config).read_text())["microphysics"]["x_primordial"]
+    series = {"vr_M":"u","T_M":"logT","fH2_M":"xH2"}
+    curves = {key:[] for key in series.values()}
+    with (PAGE.parents[1]/table).open() as f:
+        for row in csv.DictReader(line for line in f if not line.startswith("#")):
+            key = series.get(row["curve"])
+            if key:
+                y = float(row["y"])
+                curves[key].append([float(row["x"]), y-math.log10(X) if key=="xH2" else y])
+    return dict(epoch=epoch,sha256=files[table],X=X,curves=curves)
+
+
 class Run:
     def __init__(self, path, index, info):
         self.root = path.resolve(strict=True)
@@ -225,6 +249,8 @@ class Run:
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         if not binary_only:
+            if self.managed:
+                stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
             for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
                 if entry:
                     stats.append((kind+"_replay",entry["sha256"]))
@@ -269,6 +295,10 @@ class Run:
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
+                for i,arg in enumerate(args[2:],2):
+                    if arg.split("=",1)[0]=="--cloud-msun":
+                        mass = float(arg.split("=",1)[1] if "=" in arg else args[i+1])
+                        recipe += f" · {mass:,.0f} M☉ initial gas"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
@@ -297,6 +327,11 @@ class Run:
         data = self.files[key].read_bytes()
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
+            meta.pop("abn02",None)
+            if self.managed:
+                profiles = initial_profiles(json.loads((self.root/"provenance.json").read_bytes()))
+                if profiles:
+                    meta["abn02"] = profiles
             meta.pop("radiation_replay",None)
             meta.pop("heat_replay",None)
             meta.pop("tracer_replay_id",None)

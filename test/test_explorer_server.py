@@ -346,6 +346,30 @@ class Explorer(unittest.TestCase):
             self.assertIs(entry["h2_cia"],value=="true")
             self.assertEqual(" · CIA" in entry["label"],value=="true")
 
+    def test_figure_two_points_require_identified_inputs(self):
+        import hashlib
+        path = self.run_dir/"provenance.json"
+        meta = json.loads(path.read_bytes())
+        table = "data/abn02_red_fig2.csv"
+        for name in (table,"configs/popiii_default.toml"):
+            meta["files"][name] = hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+        def reference():
+            path.write_text(json.dumps(meta))
+            version=self.entry()["version"]
+            return json.loads(self.get("data/run1/frames.json?v="+version)).get("abn02")
+        self.assertIsNone(reference())
+        meta["args"] = ["run","eulerian"]
+        ref=reference()
+        self.assertEqual(ref["epoch"],"red")
+        self.assertEqual(ref["sha256"],meta["files"][table])
+        v=ref["curves"]["u"]
+        self.assertEqual(len(v),47)
+        self.assertEqual(min(v,key=lambda pt:pt[1]),[3.52458,-1.78858])
+        self.assertEqual(max(ref["curves"]["logT"],key=lambda pt:pt[1]),[3.84614,3.04851])
+        self.assertAlmostEqual(10**ref["curves"]["xH2"][0][1],10**-2.8536/0.75)
+        meta["files"][table]="b"*64
+        self.assertIsNone(reference())
+
     def test_initial_pressure_fit_label(self):
         path = self.run_dir / "provenance.json"
         meta = json.loads(path.read_bytes())

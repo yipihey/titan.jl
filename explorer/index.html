@@ -196,6 +196,10 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
   </div>
 
+  <div id="abnPanel" hidden>
+    <button id="abnInitial" type="button">ABN02 initial profile</button>
+    <span id="abnSource"></span>
+  </div>
   <p id="clockStop" class="note" hidden></p>
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
@@ -290,6 +294,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note">The closure error sums absolute shell energy discrepancies and divides by the integrated absolute radiative rate. It uses the original Float64 calculation. Displayed profiles have Float32 precision.</p>
   </section>
   <section id="sec_struct"><div class="sechead"><h2>Structure</h2></div>
+    <p class="note" id="abnPoints" hidden></p>
     <p class="note">Dotted curves show negative values on magnitude plots. The probe keeps the sign.
     Negative radiative flux is inward in the gas frame. Negative Ṁ is outflow.
     Γ uses the Rosseland opacity and enclosed gas mass.</p>
@@ -818,6 +823,7 @@ async function loadRun(e, retry=true) {
         replay.provenance !== e.provenance_id || !replay.rows?.length)) throw Error("Different radiation replay");
     let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
     if (!buf) buf = await (await runFile(key + "/frames.f32", v)).arrayBuffer();
+    if (!e.gas_epoch || !e.provenance_id) delete meta.abn02;
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
     // Older files also use the short label. Only infer the averaging convention
     // for the schema that records the momentum terms on shell boundaries.
@@ -1372,6 +1378,34 @@ function legendHTML(R, P, multi, ca) {
   return items.join("");
 }
 
+// Reference points use the actual abscissa of Figure 2C–E, never
+// a radius read from a later solution. Leave all unmeasured tails blank.
+function initialView() {
+  const R = RUNS[ST.run], ref = R?.meta?.abn02;
+  if (!ref || R.frames[0]?.s.step !== 0) return;
+  const masses = Object.values(ref.curves).flat().map(p=>p[0]);
+  const edge = R.frames[0].f.logm_o.at(-1);
+  $("xax").value = "logm";
+  // Leave room for the endpoint markers at phone widths.
+  const lo = Math.min(...masses), hi = Math.max(edge,...masses), pad = 0.02*(hi-lo);
+  ST.xlim.logm = [lo-pad,hi+pad];
+  ST.cursor = null;
+  // Start the linked probes at the hottest visible gas shell, even
+  // when the small central shells lie below the first Figure 2 sample.
+  const f = R.frames[0].f;
+  let hottest = -1;
+  for (let i=0;i<f.logT.length;++i) {
+    if (f.logm[i]>=ST.xlim.logm[0] && finite(f.logT[i]) &&
+        (hottest<0 || f.logT[i]>f.logT[hottest])) hottest = i;
+  }
+  if (hottest>=0) { $("zone").value = hottest+1; $("field").value = "logT"; }
+  ST.keepInitial = true;
+  if (ST.playing) $("play").click();
+  seek(0); syncX();
+  $("sec_struct").scrollIntoView();
+}
+$("abnInitial").addEventListener("click",initialView);
+
 function drawProfiles() {
   const R = RUNS[ST.run];
   if (!R || !R.frames.length) {
@@ -1381,6 +1415,17 @@ function drawProfiles() {
     return;
   }
   const xk = $("xax").value, fr = R.frames[ST.i];
+  const ref = xk==="logm" && fr.s.step===0 ? R.meta.abn02 : null;
+  const pointNote = $("abnPoints");
+  pointNote.hidden = !ref;
+  if (ref) {
+    const epoch = ref.epoch==="red" ? "red dotted, +9 Myr" : "blue solid, z = 19";
+    const stops = [["xH2","H₂"],["logT","T"],["u","velocity"]].map(([key,name])=>
+      name+" "+Math.round(10**ref.curves[key].at(-1)[0]).toLocaleString("en-US"));
+    pointNote.textContent = ST.run+" · step 0 · Circles mark ABN02 Figure 2 ("+epoch+
+      "). Lines show Titan. Velocities average adjacent faces. The H₂ mass fraction is divided by X = "+ref.X+
+      ". Last plotted gas masses in M☉ are "+stops.join(", ")+". Outside these outer limits Titan holds each endpoint.";
+  }
   const peak = $("coolingPeak"), {cooling_zone:zone, cooling_share:share} = fr.s;
   peak.disabled = !Number.isInteger(zone) || !finite(share);
   const identity = ST.run + " · step " + fr.s.step;
@@ -1404,6 +1449,10 @@ function drawProfiles() {
     const frs = [fr, ...overlays.map(o => o.fr)];
     for (const F of frs) for (const e of ents) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(F, P, e, neg); if (!a) continue;
       for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j, P.face ? xk+"_o" : xk) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
+    const points = ref && P.s==="struct" ? ents.flatMap(([key])=>ref.curves[key] || []) : [];
+    for (const [x,y] of points) if (x>=xl[0] && x<=xl[1]) {
+      lo = Math.min(lo,y); hi = Math.max(hi,y);
+    }
     cv._profile = null;
     if (!any) { note(g, P.none || "No finite values in the range shown."); return }
     if (P.cur) {
@@ -1438,6 +1487,12 @@ function drawProfiles() {
     } });
     for (const o of overlays) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
+    if (points.length) {
+      g.strokeStyle = tok("--fg"); g.lineWidth = 1.25; g.setLineDash([]);
+      for (const [x,y] of points) {
+        g.beginPath(); g.arc(A.X(x),A.Y(y),2.5,0,2*Math.PI); g.stroke();
+      }
+    }
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
     g.restore();
   });
@@ -1968,7 +2023,7 @@ $("trackZone").addEventListener("click", () => {
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
-function seek(i) { ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
+function seek(i) { if (i>0) ST.keepInitial=false; ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
 function drawContinuumBudget() {
   const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
   const show = run?.scalars.includes("radiation_absolute_erg");
@@ -2100,6 +2155,13 @@ $("radCSV").addEventListener("click",()=>{
 });
 function drawAll() {
   const R = RUNS[ST.run];
+  const ref = R?.meta?.abn02, first = R?.frames[0];
+  $("abnPanel").hidden = !(ref && first?.s.step===0 && first.f.logm_o && first.f.logm && first.f.logT);
+  if (!$("abnPanel").hidden) {
+    const mass = Math.round(10**first.f.logm_o.at(-1)).toLocaleString("en-US");
+    $("abnSource").textContent = ST.run+" · "+R.source.gas_epoch+" · "+mass+" M☉ of gas";
+    $("abnSource").title = "Figure 2 CSV SHA-256 "+ref.sha256;
+  }
   const review = R?.source?.review;
   $("runReview").hidden = !review;
   $("runReview").textContent = review ? ST.run + " · " + review : "";
@@ -2116,7 +2178,7 @@ function drawAll() {
   safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
 async function selectRun() {
-  if (ST.run !== $("run").value) { ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
+  if (ST.run !== $("run").value) { ST.keepInitial=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
   if (!RUNS[ST.run]?.frames.length) {
@@ -2169,7 +2231,7 @@ async function refresh() {
     }
     const todo = man.runs.filter(r => onTrack(r.name) && (!RUNS[r.name] || RUNS[r.name].err ||
       RUNS[r.name].v !== (r.version || r.mtime) || RUNS[r.name].frames.length !== r.frames));
-    const atEnd = RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
+    const atEnd = !ST.keepInitial && RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
     for (const r of todo) await loadRun(r);
     applyManifest(man);
     showWarnings();
@@ -2280,6 +2342,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   $("run").value = MAN.runs.some(r => r.name === requested) ? requested : defaultRun(MAN);
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
+  if (requested===ST.run && QS.get("view")==="abn02" && !$("abnPanel").hidden) initialView();
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
