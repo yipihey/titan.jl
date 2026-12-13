@@ -164,3 +164,34 @@ head -29 "$wave" | cmp - "$m/fit-wave.csv"
 (head -1 "$wave" && tail -2 "$wave") | cmp - "$m/resumed-wave.csv"
 rm "$wave"
 ```
+
+## Does restarting change the first step after the output cap?
+
+[The independent replay](workspaces.csv) recomputes step 27 from 26
+with the original requested time cap, exports a frame and advances to
+step 28. A second branch reloads step 27 with new line and Newton
+workspaces. The two results and the published step 28 agree exactly,
+including the low clock component of −3.814697265625 × 10⁻⁶ s,
+the step controller, all state arrays and molecular populations.
+Each advance to step 28 used 12 Newton and 27 GMRES iterations. A fresh
+workspace used four transfers. Retaining the workspace replaced one
+transfer with a cache hit. Both give 6.123301150456374 × 10⁴³ erg of
+escaping line energy. This validates a particular restart, so later
+regimes need their own checks.
+
+Set SOLVER to f88990ef899d7d68bc3b3cdea4d613c3a2f61d34 with the
+archived manifest, FIT to the continued run and TABLES to the verified
+table root. Use Julia 1.12.6 and the thread settings of the original run.
+
+```sh
+set -eu
+out=$(mktemp -d)
+p=docs/verification/red/density/matched
+python3 -B scripts/cloud_prefix.py "$FIT" 27 "$p/fit"
+(cd "$FIT" && shasum -a 256 -c "$OLDPWD/$p/resumed.sha256")
+python3 -B scripts/cloud_prefix.py "$FIT" 28 "$out/check" --extend
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/check_cloud_restart.jl "$TABLES" "$FIT" "$out/check/prefix.sha256" 27 "$out/restart"
+python3 -B test/check_cloud_restart.py "$out/check" "$out/restart/restart.csv" 27
+cmp "$out/restart/restart.csv" "$p/workspaces.csv"
+```
