@@ -71,3 +71,6 @@ that would recover later. Use the same command with a fresh output and
 append `--compare` to preserve trial checkpoints. For 5368dd9 include
 247 before that option. Compare clocks before comparing solutions.
 Neither experiment is part of the pilot.
+
+The [first inward preconditioner comparison](band/README.md) reached
+the same clock at 215 but revealed strong sensitivity in group 3.

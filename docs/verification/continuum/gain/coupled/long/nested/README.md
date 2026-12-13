@@ -102,3 +102,8 @@ can now read the reference at step 93 during later evolution.
 
 The [time comparison](time/README.md) follows both 100-shell runs to
 the same elapsed time and measures the last pressure reversal.
+
+For the December 12 power interruption at 16:02 PST exclude the
+199-shell intervals 77–79, the tighter time run at 136 and the
+100-shell pilot at 263 from timing comparisons. The last verified
+checkpoints at suspension were 78, 135 and 262 respectively.
