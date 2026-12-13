@@ -186,6 +186,55 @@ and no retries. The public explorer matched the first 81 published
 frames. On steps 24–72 the maximum relative error of the browser
 cloud net rate was 7.95e−7 against checkpoint radii.
 
+## Origin and remapping
+
+The [later history](origin/core.csv) reaches 4.34539 Myr at step 90.
+Over steps 73–90 both immediate neighbours stay within 2.50e−9 K
+of shell 2. The largest share of positive H₂ cooling carried by
+any one shell in these frames is 10.39%. At step 90 it is 10.19%
+in shell 68. [Neutral three-body formation](origin/central.csv)
+accounts for 98.97% of the central net H₂ rate and 48.77% of the
+[signed cloud integral](origin/integrated.csv). The H₂ fraction
+by hydrogen nuclei at the centre is only 0.00853. The maximum
+[step duration](origin/acoustics.csv) is 4.12 central free-fall
+times in this interval. These coarse results need refinement.
+
+Radius zero is exact in all 91 saved states. The first nonzero
+velocity at the origin occurs at step 78. The maximum magnitude is
+1.03e−28 cm/s at step 89. This violates the boundary condition,
+even though the velocity is negligible compared with the first
+positive-radius velocity. Separate these two faces when testing a
+startup wave. The pressure and gravity imbalance can accelerate
+the first interior face. The origin has a prescribed velocity.
+
+Run 56 uses the original solver throughout. Revision `ec6e51d6`
+restricts a trial direction when a prescribed velocity already
+satisfies its equation exactly. The velocity residual is linear
+with unit derivative, so its exact Newton increment is zero.
+No velocity threshold is needed. The change leaves displaced guesses
+free to correct themselves and preserves unconstrained faces.
+
+Use the same RUN and record as below, from the analysis checkout.
+The explicit reporting option preserves the stored velocities in
+all sums and reports the violation. The default check still fails
+on the first nonzero centre.
+
+```sh
+check=$(mktemp -d)
+python3 -B scripts/cloud_prefix.py "$RUN" 90 "$check/data" --extend
+cat "$record/first/prefix.sha256" "$record/crossing/prefix.sha256" \
+  "$record/origin/prefix.sha256" | cmp - "$check/data/prefix.sha256"
+python3 -B scripts/red_reversal.py "$RUN" 90 --core --z19 --report-origin > "$check/data/core.csv"
+python3 -B scripts/cloud_line_budget.py "$check/data" > "$check/data/lines.csv"
+for file in solver lines core
+do
+  awk -F, 'NR==1 || $1+0>=73' "$check/data/$file.csv" | cmp - "$record/origin/$file.csv"
+done
+python3 -B scripts/cloud_chemistry.py "$RUN" 73 90 | cmp - "$record/origin/central.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 73 90 --zone integrated | cmp - "$record/origin/integrated.csv"
+python3 -B scripts/cloud_acoustics.py "$RUN" 73 90 | cmp - "$record/origin/acoustics.csv"
+```
+
 ## Reproduction
 
 Use solver `6bb989bcb042146bcce9dcf988691628e89d4d52`, Julia 1.12.6,
