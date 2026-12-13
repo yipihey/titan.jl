@@ -23,6 +23,18 @@ pressure prescription and the original reconstruction, gives 23 and
 4187 K. Suppressing the trigger tests the initial data. It cannot
 validate the response to a genuine unstable gradient.
 
+## Is the initial buoyancy force pointing the right way?
+
+The [relative acceleration test][force] gives a restoring force at
+the main inversion on both grids. At log face 83, gas pressure
+accelerates the cloud inward at 3.80 times the magnitude of gravity.
+A lighter parcel under that gradient accelerates inward faster than
+its surroundings. Titan's velocity source uses the hydrostatic sign.
+Two smaller radii give the opposite response. This test assumes a
+pressure-balanced adiabatic displacement. At face 83 even the sound
+crossing time between cell centres is 60,142 yr, much longer than
+the development of the temperature split.
+
 ## What amplifies it?
 
 1. **Parcel expansion.** The [fresh paired-rate run][fresh] reaches
@@ -78,6 +90,7 @@ select **Step imbalance / (|ΔE| + |work| + |sources|)** and inspect
 signed energy terms. Confirm any suspected stall with checkpoint
 comparisons. None of these trajectories is a verified stellar endpoint.
 
+[force]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/acceleration/README.md
 [initial]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/README.md
 [fit]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/README.md
 [fresh]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/README.md
