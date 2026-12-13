@@ -29,7 +29,7 @@ function rows(path) {
     let count = 0;
     for (const [site,path] of [["centre",central],["peak",peak]]) {
       const samples = rows(path);
-      for (const field of ["xH2","neutral_over_hm","neutral_over_net"]) {
+      for (const field of ["xH2","neutral_over_hm","neutral_over_net","nH_tot","dt_over_chem"]) {
         const key = site+"_"+field;
         const col = names.indexOf(key);
         assert(col>=0,key);
@@ -39,6 +39,16 @@ function rows(path) {
         for (const s of samples) {
           const row = values.get(s.step);
           if (site==="peak") assert.equal(Number(row[names.indexOf("peak_zone")]),s.zone);
+          if (field==="nH_tot" || field==="dt_over_chem") {
+            // For these samples |log10 ρ| < 32, |log10 X_H| < 1 and
+            // |log10 X_D| < 8. Bound the roundoff of the two log factors
+            // and the Float32 molecular fraction. Both use the same saved rate.
+            const bound = 10 ** (2**-20 + 2**-22) / (1-2**-24) - 1;
+            assert.notEqual(row[col],"");
+            assert(Math.abs(Number(row[col])/s[field]-1) <= bound, key+" step "+s.step);
+            count++;
+            continue;
+          }
           const expected = field==="xH2" ? Math.fround(s.xH2) :
             field==="neutral_over_hm" ? (s.hm>0 && s.neutral>0 ? s.neutral/s.hm : NaN) :
             s.net!==0 ? s.neutral/s.net : NaN;
@@ -54,6 +64,13 @@ function rows(path) {
       return [0,1,2].every(i=>Number.isNaN(at("hm",i))) && at("net",0)===0.5 &&
              Number.isNaN(at("net",1)) && at("net",2)===-2 && Number.isNaN(at("net",NaN));
     }));
+    assert(await page.evaluate(()=>{
+      const at = (step,n,x,r)=>chemistryStep({step,dt_s:2},n,x,r);
+      return at(1,8,0.5,-4)===4 && at(1,8,0.5,0)===0 &&
+        [at(0,8,0.5,2), at(1,8,0,2), at(1,NaN,0.5,2),
+         at(1,8,0.5,NaN), hydrogenDensity(-15,-1,NaN)].every(Number.isNaN);
+    }));
+    assert.equal(values.get(0)[names.indexOf("centre_dt_over_chem")],"");
     await page.selectOption("#ty","T_c");
     assert(!await page.isVisible("#chemNote"));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));

@@ -144,6 +144,17 @@ A numerical stop carries no implication for stellar death.
   leaves the peak undefined for that frame. Radius and enclosed mass
   refer to the zone centre. A switch between maxima can look like motion
   even on a fixed grid.
+- Under Structure, compare H nuclei density with Step / H₂ chemical
+  time. Track and History CSV give both at the centre and the density
+  peak. Profile CSV includes nH_tot and dt_over_chem by shell.
+  The density is ρ (X_H + X_D) / m_H in cm⁻³, reconstructed from
+  Float32 log fields. A missing isotope log leaves this undefined.
+  The ratio is Δt |R_net| / n(H₂), where n(H₂) = xH2 nH_tot / 2.
+  It uses the accepted step duration at the saved endpoint even if
+  frames are sparse. The ratio estimates the importance of local
+  chemistry over a step. It excludes transport and cannot establish
+  timestep accuracy. A zero net rate gives zero. The ratio is absent
+  at step zero and wherever the abundance is zero or unavailable.
 - Hover or tap a profile to read linked values without moving the plots.
   The radiation face profiles compare |F|/c on the outer face of a shell
   with the larger of the two adjacent cell energies, separately by group.

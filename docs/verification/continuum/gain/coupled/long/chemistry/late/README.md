@@ -57,3 +57,28 @@ python3 -B scripts/cloud_chemistry.py "$RUN" 237 280 > central.csv
 python3 -B scripts/cloud_chemistry.py "$RUN" 237 280 --zone peak > peak.csv
 julia --startup-file=no --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 237 280
 ```
+
+## Explorer check
+
+With the pilot loaded on a 375-pixel touch viewport, the browser
+test compared 1,060 history cells from steps 175–280. For each of
+the two locations it checked xH2, both channel ratios, hydrogen
+density and step / H₂ chemical time. The first three use the stored
+precision. The latter two allow for rounding of the density and
+isotope logs and xH2. Within the sampled exponent ranges the
+half-ulp bounds in dex are 2⁻²⁰ for density and at most 2⁻²² for
+either mass fraction. The sum of the two positive mass fractions
+inherits the larger relative bound. The zero-step ratio was blank.
+
+Run from the project root with Playwright and Chrome available.
+URL should select this run. For the combined check concatenate
+the two intervals with only one header per file.
+
+```sh
+H=docs/verification/continuum/gain/coupled/long/chemistry
+for name in central peak; do
+  { cat "$H/$name.csv"; tail -n +2 "$H/late/$name.csv"; } > "$OUT/$name.csv"
+done
+node test/explorer_h2_tracks.cjs "$URL" "$OUT/central.csv" "$OUT/peak.csv"
+node test/explorer_hover.cjs "$URL"
+```
