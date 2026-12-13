@@ -1,8 +1,9 @@
 """Dilute ideal-gas sensitivity of the neutral H₂ rate to the bound levels.
 
 python3 -B scripts/cloud_dissociation.py TABLE_ROOT DUNHAM.csv CHEMISTRY.csv
-Use one location from cloud_chemistry.py. Both predictions keep the same
-forward rate, neglect nonideal corrections and take ground-state H atoms.
+Use one location from cloud_chemistry.py. Keep the same forward rate and
+neglect nonideal corrections. Compare both H₂ level lists at fixed ground-state
+H, then isolate the effect of H excitation with the original H₂ levels.
 """
 import csv
 import hashlib
@@ -16,7 +17,10 @@ from cloud_chemistry import M_H, forward
 PLANCK = 6.62607015e-27
 C = 2.99792458e10
 KB = 1.380649e-16
-D0 = 4.478007 * 1.602176634e-12  # Titan.Constants, erg
+EV = 1.602176634e-12  # erg
+D0 = 4.478007 * EV  # Titan.Constants
+# Same dilute neutral H level set as HI_DATA in src/eos/Helmholtz.jl.
+H_LEVELS = [(13.59843449*EV*(1-1/n**2), 4*n**2) for n in range(1,51)]
 
 
 def read_states(root):
@@ -61,11 +65,16 @@ def predict(sample, eos, full):
     a, b = partition(T,eos), partition(T,full)
     rev_a = gross*dissociation_constant(T,a)*H2/(H*H)
     rev_b = gross*dissociation_constant(T,b)*H2/(H*H)
+    # The two H atoms in the products contribute two factors of Z_H.
+    # Keep the earlier ground-state predictions available as controls.
+    Z_H = partition(T,H_LEVELS)
+    rev_excited = rev_a*(Z_H/4)**2
     return dict(step=sample["step"],zone=sample["zone"],T_K=T,Z_eos=a,Z_full=b,
                 forward=gross,reverse_eos=rev_a,reverse_full=rev_b,
                 net_eos=gross-rev_a,net_full=gross-rev_b,recorded=observed,
                 eos_error_over_gross=(gross-rev_a-observed)/(gross+rev_a),
-                reverse_ratio=b/a)
+                reverse_ratio=b/a,Z_H=Z_H,reverse_excited_H=rev_excited,
+                excited_error_over_gross=(gross-rev_excited-observed)/(gross+rev_excited))
 
 
 if __name__ == "__main__":
