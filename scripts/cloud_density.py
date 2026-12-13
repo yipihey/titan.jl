@@ -17,6 +17,7 @@ import sys
 import tomllib
 
 from cloud_heat import powers
+from cloud_prefix import clock
 from compare_cloud_forces import gravity_mismatches, snapshot, through_radius
 from compare_cloud_states import check_control
 from force_window import G, saved_frames
@@ -50,6 +51,15 @@ def crossings(frames, targets, exact):
             if index == len(targets):
                 return
     raise ValueError(f"No crossing recorded for {targets[index]}")
+
+
+def bracket_duration(root, step, start, stop):
+    """Use the accepted dt at the upper bracket even below one absolute clock tick."""
+    k, time, dt = clock(root / "ck" / f"ck_{step:09d}.h5")
+    if (k != step or not start < stop < math.inf or time != stop
+            or not 0 < dt < math.inf or start + dt != stop):
+        raise ValueError(f"Inconsistent density crossing clock at step {step}")
+    return dt
 
 
 def audit_gravity(snap, halo):
@@ -98,17 +108,24 @@ def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=N
     halo = tomllib.loads(boundary.decode()).get("ext_halo")
     reference = snapshot(first, 0)
     rows = []
+    varied = False
     for index,root in enumerate(roots):
         if (root/"boundary.toml").read_bytes() != boundary:
             raise ValueError("Different boundary data")
 
         @lru_cache(maxsize=2)
         def get(step):
+            nonlocal varied
             snap = snapshot(root, step)
             if snap.initial != reference.initial:
                 raise ValueError("Different initial states")
-            if index and (vary_diffusion or refine_time):
-                check_control(reference.config, snap.config, diffusion=vary_diffusion)
+            if index and refine_time:
+                check_control(reference.config, snap.config)
+            elif index and vary_diffusion and snap.config != reference.config:
+                # A set can include same-input solver revisions alongside
+                # the lower-diffusion run. Verify each changed control.
+                check_control(reference.config, snap.config, diffusion=True)
+                varied = True
             elif snap.config != reference.config:
                 raise ValueError("Different controls")
             return snap
@@ -129,11 +146,13 @@ def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=N
         frames = saved_frames(root, 0, stop)
         for target, step in crossings(frames, targets, lambda i: max(get(i).state["rho"])):
             before, after = get(step-1), get(step)
-            dt = after.time - before.time
+            dt = bracket_duration(root,step,before.time,after.time)
             tff = math.sqrt(3*math.pi/(32*G*target))
             for i, snap in ((step-1, before), (step, after)):
                 rows.append(dict(run=root.name, target_g_cm3=target, dt_s=dt,
                                  dt_over_tff=dt/tff, **sample(i, snap, shell, halo)))
+    if vary_diffusion and not varied:
+        raise ValueError("Expected at least one change in convection.alpha_t")
     return rows
 
 

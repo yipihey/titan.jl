@@ -134,7 +134,7 @@ collapse timing from differences that persist at similar peak densities.
 Both comparison prefixes retain solver, energy, H₂ stage and
 diagnostic histories with checkpoint hashes. The [opacity prefix](eddy348/prefix.sha256)
 has 349 checkpoints and the [diffusion prefix](alpha273/prefix.sha256)
-has 274, including step zero. Their Julia manifests and boundaries
+has 390, including step zero. Their Julia manifests and boundaries
 agree byte for byte with the pilot. The bracketing tool verifies the
 initial fields read by compare_cloud_states.py and all controls except
 the declared diffusion coefficient. Different source revisions still
@@ -178,7 +178,7 @@ python3 -B scripts/parcel_profiles.py "$table" "$RUN" 1 377 "$OUT/export" "$mani
 python3 -B test/check_parcel_profiles.py "$RUN" "$table" "$OUT/export"
 python3 -B scripts/compare_contrasts.py "$OUT/export/face.csv" "$HERE/.." > "$OUT/sensitivity.csv"
 python3 -B scripts/cloud_prefix.py "$FACE_RUN" 348 "$HERE/eddy348"
-python3 -B scripts/cloud_prefix.py "$DIFFUSION_RUN" 273 "$HERE/alpha273"
+python3 -B scripts/cloud_prefix.py --at-least "$DIFFUSION_RUN" 273 "$HERE/alpha273"
 python3 -B scripts/contrast_window.py "$OUT/export/face.csv" 290 "$RUN" "$FACE_RUN" "$DIFFUSION_RUN" > "$OUT/window.csv"
 cmp "$HERE/window.csv" "$OUT/window.csv"
 cmp "$HERE/face.csv" "$OUT/export/face.csv"

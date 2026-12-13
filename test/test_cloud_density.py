@@ -6,7 +6,7 @@ from unittest.mock import patch
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from cloud_density import audit_gravity, compare, crossings, stored_log
+from cloud_density import audit_gravity, bracket_duration, compare, crossings, stored_log
 from compare_cloud_forces import Snapshot, check_gravity
 from force_window import G
 
@@ -17,6 +17,18 @@ def scan(values, targets):
 
 
 class DensityCrossings(unittest.TestCase):
+    def test_crossing_uses_the_accepted_duration_even_below_one_tick(self):
+        start, dt = 1.3694730634526269e14, 0.012129365862297506
+        stop = start + dt
+        self.assertNotEqual(stop - start, dt)
+        with patch("cloud_density.clock",return_value=(358,stop,dt)) as clock:
+            self.assertEqual(bracket_duration(Path("run"),358,start,stop),dt)
+            clock.assert_called_once_with(Path("run/ck/ck_000000358.h5"))
+            for bad in ((357,stop,dt),(358,start,dt),(358,stop,0.),(358,stop,2*dt)):
+                clock.return_value = bad
+                with self.assertRaisesRegex(ValueError,"clock"):
+                    bracket_duration(Path("run"),358,start,stop)
+
     def test_mass_error_is_separate_from_force_error(self):
         state = dict(r=[0.,1.,2.], m=[0.,1.5,3.])
         frame = dict(mom_gravity=[-G*1.5])
@@ -51,6 +63,24 @@ class DensityCrossings(unittest.TestCase):
             for steps in ((4,),(-1,7),(4,10)):
                 with self.assertRaises(ValueError):
                     run(valid,steps)
+
+    def test_mixed_solver_and_diffusion_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = [Path(tmp)/name for name in ("base","same","low")]
+            for root in roots:
+                root.mkdir()
+                (root/"boundary.toml").write_text("")
+                (root/"latest.toml").write_text("step = 2")
+            def snap(alpha,other=0):
+                return Snapshot({"convection":{"alpha_t":alpha},"other":other},{},1.,{},[],{})
+            def run(last):
+                with patch("cloud_density.snapshot",side_effect=[snap(1),snap(1),snap(1),last]), \
+                     patch("cloud_density.sample",side_effect=lambda i,s,*args:dict(step=i,time_s=s.time)):
+                    return compare(roots,None,1,True,steps=(2,1,2))
+            self.assertEqual(len(run(snap(.01))),3)
+            for bad in (snap(1),snap(-1),snap(.01,1)):
+                with self.assertRaises(ValueError):
+                    run(bad)
 
     def test_window_includes_endpoints_and_requires_ordered_clocks(self):
         with tempfile.TemporaryDirectory() as tmp:

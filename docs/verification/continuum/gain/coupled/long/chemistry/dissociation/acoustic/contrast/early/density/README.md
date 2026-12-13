@@ -84,7 +84,16 @@ the profile, clock, configuration, initial fields and grid. Peaks use
 the first maximizing shell in Float64. Shell numbers start at one,
 radii denote outer faces and xH2 is 2 n(H₂)/n_H.
 
-The reported times are saved clocks. The bracket duration divided by
+The reported times are saved clocks. Both rows of each bracket
+use the accepted duration from its upper checkpoint for `dt_s`.
+At late times the precision of absolute timestamps matters. For
+example, first-law step 358 has a 0.0121294 s duration and changes
+the saved time by 0.015625 s. Subtracting timestamps would overstate
+that duration by 28.8%. This example comes after the crossings
+tabulated here. The largest relative duration correction across
+these tables, [time refinement](../../matched/time/density.csv) and
+[continued collapse](../../matched/late/crossings.csv) is 4.38e−8.
+The accepted bracket duration divided by
 √(3π / (32 G ρ_target)) compares sampling with the pressureless,
 uniform sphere free-fall time. This reference ignores support and the
 halo. It gives no error bound. In particular, trial step 202 spans 1.96
@@ -138,7 +147,7 @@ set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../../.."
 python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 261 "$HERE/../adiabat"
 python3 -B scripts/cloud_prefix.py "$FACE_RUN" 348 "$HERE/../../eddy348"
-python3 -B scripts/cloud_prefix.py "$LOW" 273 "$HERE/../../alpha273"
+python3 -B scripts/cloud_prefix.py --at-least "$LOW" 273 "$HERE/../../alpha273"
 python3 -B scripts/cloud_density.py "$RUN" "$TRIAL" "$FACE_RUN" "$LOW" \
   --vary-diffusion --shell 65 --density 1e-18 1e-17 1e-16 1e-15 \
   1.5091254036110263e-15 2e-15 3e-15 4e-15 4.769788789213835e-15 > "$OUT"
