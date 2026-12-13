@@ -9,6 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
 from red_reversal import common_clocks, timeline, wave, M_SUN
 from red_stress import gradient
+from red_wave_speed import crest, speeds
 
 ROOT = Path(__file__).resolve().parents[1] / "docs/verification/red"
 
@@ -19,6 +20,42 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_inward_pattern(self):
+        snap = SimpleNamespace(state={"r":[0.,1.,2.,3.],"u":[0.,2.,1.,-1.]},
+                               frame={"cv_mach":[.25,.375,0.]})
+        start = dict(step=1,time_s=0.,time_lo_s=0.,**crest(snap))
+        self.assertEqual(start["inward_cm_s"],-2.75)
+        end = dict(start,step=2,time_s=2.,r_cm=.5,inner_cm=.25,outer_cm=.75,inward_cm_s=-2.)
+        row, = speeds([start,end])
+        self.assertEqual(row["pattern_cm_s"],-.25)
+        self.assertEqual(row["acoustic_cm_s"],-2.375)
+        self.assertEqual(row["low_cm_s"],-.625)
+        self.assertEqual(row["high_cm_s"],.125)
+        with self.assertRaises(ValueError):
+            list(speeds([start,dict(end,step=3)]))
+        snap.state["u"] = [0.,-1.,-2.,-3.]
+        self.assertIsNone(crest(snap))
+        snap.state["u"] = [0.,1.,1.,-1.]
+        with self.assertRaises(ValueError):
+            crest(snap)
+
+    def test_resolved_red_wave_samples(self):
+        folder = "density/space/wave/"
+        for name,step in (("base",33),("fine",36)):
+            final = rows(folder+name+".csv")[-1]
+            speed = rows(folder+name+"-speed.csv")[-1]
+            self.assertEqual(final["step"],step)
+            self.assertEqual(final["time_s"],speed["time_s"])
+            self.assertEqual(speed["time_lo_s"],0)
+            self.assertEqual(final["max_u_km_s"],speed["peak_cm_s"]/1e5)
+            self.assertLess(speed["low_cm_s"],speed["acoustic_cm_s"])
+            self.assertLess(speed["acoustic_cm_s"],speed["high_cm_s"])
+            self.assertLess(speed["high_cm_s"],0)
+            self.assertGreater(speed["peak_cm_s"],0)
+        edge = next(r for r in rows(folder+"force.csv") if r["shell"]==130)
+        self.assertGreater(edge["pressure"],0)
+        self.assertLess(edge["trial_pressure"],0)
+
     def test_radiative_gradient(self):
         data = dict(ambient_inner=2.,ambient_outer=2.,gas_inner=1.,gas_outer=0.5,
                     gamma=1.5,dlnrho=0.1)

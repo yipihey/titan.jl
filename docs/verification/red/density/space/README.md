@@ -91,3 +91,5 @@ compare_red_faces force21.csv
 compare_red_faces reg21.csv --regions
 compare_red_faces thermal21.csv --powers
 ```
+
+Both grids now reach the [same time during the startup wave](wave/README.md).
