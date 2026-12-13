@@ -102,7 +102,7 @@ h5dump. Use one Julia and BLAS thread per process. The archived
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 262 "$HERE/../alpha262"
+python3 -B scripts/cloud_prefix.py "$TRIAL" 273 "$HERE/../alpha273"
 julia --project="$SOLVER" --startup-file=no scripts/compare_clouds.jl \
   --at-time=136853835481474.06 --vary-diffusion "$OUT" "$RUN" "$TRIAL"
 python3 -B scripts/compare_cloud_states.py --vary-diffusion \
@@ -129,7 +129,7 @@ Independent runs can differ in elapsed computer time and file digests.
 
 After recording the target in an external directory, continue the
 trial from the same clean solver 601792e and unchanged line tables.
-Run the following once on the target run before verifying step 262.
+Run the following once on the target run before verifying the extended history through step 273.
 
 ```sh
 bin/titan resume "$TRIAL" --h2-tables "$TABLES" --every 1 --snap 1 \
@@ -143,7 +143,7 @@ clock by 1.531086919e9 s with coupled line transfer, 18 Newton iterations,
 1.530966515e9 s. The trial has a different trajectory and no detected
 protostar at step 262. The continuation does not repair the pilot.
 
-Extending the [trial record](../alpha262/prefix.sha256) preserved every
+Extending the [trial record](../alpha273/prefix.sha256) preserved every
 input hash, checkpoint hash and history byte through step 261. Selecting
 the same epoch again after restart reproduced all eight comparison CSVs
 byte for byte. This checks prefix integrity. A side-by-side uninterrupted
@@ -159,6 +159,11 @@ subsequently verified all original scalars, solver statistics, budget
 terms, cumulative ratios and profiles for 378 pilot frames, 265 trial
 frames and 285 frames of the face-opacity experiment. The public
 endpoint also passed this check for all 265 trial frames.
+
+The [replay and radiation audit](retry/README.md) checks the work
+behind steps 265 and 266, the earlier pilot solves, and the weak UV
+field through step 273. Two rejected proposals account for most
+of the solver work at step 265.
 
 ## Test sensitivity to timestep selection
 
