@@ -64,6 +64,41 @@ agreement in bulk fields establishes accuracy of the central force.
 These measurements do not establish a cause for the earlier thermal
 runaway. No clamp or change to the evolution equations was applied.
 
+## Shared time at step 242
+
+Both runs reached 136853835481474.06 s. The two central cells occupy
+different volumes. The innermost [refined temperature](history/diagnostics.csv)
+is 1886.15 K, compared with [1147.20 K in the control](../history/diagnostics.csv).
+To compare equivalent regions, sum over the central sphere of radius
+2.0871e9 cm. The [mass-weighted temperatures](pair242/regions.csv)
+then differ by just 0.61%. Other differences remain large.
+
+| Quantity at this radius | Control | Four inner cells |
+|---|---:|---:|
+| Enclosed mass (g) | 4.1390e13 | 4.3508e13 |
+| Mass-weighted temperature (K) | 1147.20 | 1140.20 |
+| [H₂ inventory](pair242/lines.csv) (molecules) | 8.8084e34 | 9.5390e34 |
+| [H₂ line loss](pair242/powers.csv) (erg/s) | 4.7478e14 | 5.4115e14 |
+| Net convective heating (erg/s) | 4.8031e14 | 5.4591e14 |
+| [Gravity at the face](pair242/forces.csv) (cm/s²) | −6.3420e−13 | −6.6666e−13 |
+| Pressure acceleration (cm/s²) | +7.0032e−13 | +9.5862e−13 |
+| Net acceleration (cm/s²) | −3.2970e−14 | +1.9753e−13 |
+
+Positive acceleration points outward. The net includes viscosity,
+advection and radiation. The pressure term changes enough to reverse
+the sign of the net acceleration, even though the radial velocity is
+inward on both grids. At this instant the convective heating exceeds
+the line loss by 1.16% and 0.88% respectively. Those two terms alone
+do not determine the thermal evolution.
+
+The [exterior density](outer242.csv) differs by up to 4.15% using
+the control as denominator. The final accepted durations were 1.586e10
+and 9.233e8 s. The two adaptive histories confound time and space
+errors. A time refinement on each mesh is needed before attributing
+the force reversal to mesh spacing. No protostar is identified.
+The public Explorer returned all 243 profiles through this step,
+matching 12,414,384 bytes of local radial data.
+
 ## Reproduction
 
 Use the [cloud environment](../../) and the [parent checks](../)
@@ -91,7 +126,7 @@ done
 python3 -B scripts/compare_cloud_states.py --split-core \
   "$BASE/ck/ck_000000000.h5" "$FINE/ck/ck_000000000.h5" > "$OUT/initial.csv"
 cmp "$HERE/initial.csv" "$OUT/initial.csv"
-for n in 1 20
+for n in 1 20 242
 do
   tag=$(printf '%09d' "$n")
   python3 -B scripts/compare_cloud_states.py --split-core \
@@ -101,7 +136,7 @@ do
     --nested --report "$OUT/pair$n"
   diff -r "$HERE/pair$n" "$OUT/pair$n"
 done
-python3 -B scripts/cloud_prefix.py --at-least "$FINE" 20 "$HERE/history"
+python3 -B scripts/cloud_prefix.py --at-least "$FINE" 242 "$HERE/history"
 ```
 
 For the pressure check, use the clean 27876c9 solver as SOLVER for both
