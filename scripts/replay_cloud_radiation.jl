@@ -83,6 +83,19 @@ function replay_radiation(tables,root,manifest,out,steps;trial=false,target=Inf)
         tr = radiation_rows(stage,old_n,cfg,bc,L,GAMMA*st.dt,0.5;boundary=mid)
         en = radiation_rows(st,old_s,cfg,bc,L,C2*st.dt,1.0;boundary=finish)
         verify_cloud_inputs(root,manifest,k-1,k)
+        if !trial && hasproperty(res.h2.endpoint,:rad_pressure_erg_s)
+            # The regular centre contributes zero. Rebuild the work from
+            # individual group pressures and compare with the scalar carried
+            # by the accepted solve, preserving the group summation order.
+            for (records,balance) in ((mid,res.h2.midpoint),(finish,res.h2.endpoint))
+                foldl(+, (r.stage_erg_s for r in records);init=0.0)==balance.rad_pressure_erg_s ||
+                    error("Accepted pressure power differs from projected stage at step $k")
+            end
+            ledger = Titan.EnergyLedger.check_trbdf2_energy(before,stage,st,cfg,bc,st.dt;h2=res.h2)
+            row = (;step=k,ledger.dE_tot,ledger.flux_work,ledger.src_net,ledger.imbalance,
+                   ledger.rel_imbalance,h2_escaped_erg=res.h2.escaped_erg,h2_held_erg=res.h2.held_erg)
+            Experiment.append_row(joinpath(out,"conservation.csv"),row)
+        end
         for (point,records,weight) in ((:midpoint,mid,(1+B_BDF)*GAMMA),(:endpoint,finish,C2))
             for (group,record) in enumerate(records)
                 all(isfinite,values(record)) || error("Nonfinite outer work")

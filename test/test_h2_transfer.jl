@@ -44,10 +44,11 @@ end
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
     # Deliberately equal integrated energies with opposite local errors.
-    sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.])
+    sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.],:rad_pressure_erg_s=>-7.)
     ws = (;luminosity=[0.,2.,1.])
     b = solver._line_balance(sink,ws,2.,1)
     @test b.held == b.escaped == 1.0
+    @test b.rad_pressure_erg_s == -7.0
     @test b.relative ≈ 2/3
     @test b.thermal == 0.5
     dark = (;luminosity=zeros(3))

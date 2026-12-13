@@ -7,13 +7,15 @@ import ..CollisionInduced as CIA
 using ..PrimordialNet: get_photo_table
 using ..Residuals: _line_colliders, compute_scales, residual!
 
-"""Line powers in erg/s, and dimensionless defects after refreshing transport."""
+"""Power in erg/s and line closure defects from the converged stage snapshot."""
 struct H2Balance
     held::Float64
     escaped::Float64
     relative::Float64
     thermal::Float64
     solves::Int
+    # Signed continuum pressure work. Report separately from H₂ escape.
+    rad_pressure_erg_s::Float64
 end
 
 # Every argument of the formal sweep and material response other than
@@ -180,7 +182,7 @@ function _line_balance(sink,ws,dt,iteration)
     scale = sum(abs,fresh)
     relative = scale > 0 ? sum(change)/scale : all(iszero,change) ? 0.0 : Inf
     thermal = maximum(dt .* change ./ (sink[:dm] .* sink[:cs].^2))
-    H2Balance(sum(held),last(ws.luminosity),relative,thermal,iteration)
+    H2Balance(sum(held),last(ws.luminosity),relative,thermal,iteration,sink[:rad_pressure_erg_s])
 end
 
 function _accept_ir!(st,old,sink,θ)

@@ -1,5 +1,6 @@
 # Isolate the radiation energy advected into the outermost zone by varying
-# only the incident bath. Identical states cancel gas and diffusive terms.
+# only the incident bath. Match the wall illumination in each subtraction
+# because the angular pressure itself responds to the incident light.
 function test_inflow(ledger)
     st,cfg,bc = Titan.ABN02.production(:eulerian;nz=8)
     function boundary(;kwargs...)
@@ -8,7 +9,9 @@ function test_inflow(ledger)
         Titan.BoundarySpec(; merge(data,kwargs)...)
     end
     dt = 100.0
-    work(temp) = ledger.check_step_energy(st,st,cfg,boundary(T_rad_outer=temp),dt,1.0).flux_work
+    mechanical(b) = ledger.check_step_energy(st,st,cfg,b,dt,1.0).flux_work
+    work(temp) = mechanical(boundary(T_rad_outer=temp)) -
+                 mechanical(boundary(outer_kind=:wall,T_rad_outer=temp))
     expected = 4π * st.r[end]^2 * st.u[end] * Titan.Constants.A_RAD * 100.0^4 * dt
     @test work(100.0)-work(0.0) ≈ expected rtol=1e-12
     st.u[end] = abs(st.u[end])
@@ -23,8 +26,7 @@ function test_inflow(ledger)
     advected(x,Y) = Titan.Residuals.eval_eos(bc.rho_outer,bc.T_outer,cfg;x_chem=x,Y_nuc=Y)[2]
     e_in = advected(st.x_chem[:,end],st.Y_nuc[:,end])
     area = 4π*st.r[end]^2
-    mechanical(b) = ledger.check_step_energy(st,st,cfg,b,dt,1.0).flux_work
-    wall = boundary(outer_kind=:wall)
+    wall = boundary(outer_kind=:wall,T_rad_outer=0.0)
     for u in (bc.u_outer,-bc.u_outer)
         st.u[end] = u
         density,energy,rad = u < 0 ? (bc.rho_outer,e_in,0.) :

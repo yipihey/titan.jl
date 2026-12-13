@@ -42,6 +42,9 @@ end
     @test_throws ArgumentError check_step_energy(initial,st,cfg,bc,st.dt,1.0)
     report = check_step_energy(initial,st,cfg,bc,st.dt,1.0;h2=accepted.h2)
     @test isfinite(report.imbalance)
+    @test_throws ArgumentError check_trbdf2_energy(initial,initial,st,cfg,bc,st.dt;h2=accepted.h2)
+    rebuilt = Titan.EnergyLedger._radiation_pressure_work(initial,st,cfg,bc,st.dt,1.,nothing,nothing)
+    @test rebuilt == accepted.h2.endpoint.rad_pressure_erg_s
     file = joinpath(@__DIR__,"..","docs","verification","h2","material","compatible.csv")
     rows = readlines(file)
     ref = Dict(zip(split(first(rows),','),split(first(filter(s->startswith(s,"true,true,1,"),rows)),',')))
