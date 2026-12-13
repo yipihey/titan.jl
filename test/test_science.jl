@@ -12,6 +12,7 @@ include("test_rosseland_tail.jl")
 include("test_tdc_mixing.jl")
 include("test_parcel_adiabat.jl")
 include("test_tdc_diffusion.jl")
+include("test_radiation_work.jl")
 
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin
