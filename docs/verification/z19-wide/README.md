@@ -186,6 +186,77 @@ and no retries. The public explorer matched the first 81 published
 frames. On steps 24–72 the maximum relative error of the browser
 cloud net rate was 7.95e−7 against checkpoint radii.
 
+## Timestep checks on the remapping wave and density crossing
+
+Each check starts at its own preceding checkpoint. One unsplit
+step reproduces the entire saved state exactly. Subsequent replays
+divide that same interval into 2, 4 or 8 parts. Both components
+of the final time match. No substep is taken from a different
+trajectory. These are local error checks on the 100-shell mesh.
+
+| Step | Substeps | Central T (K) | First face u (cm/s) | Connected outward faces | Escaped H₂ (erg) |
+|---:|---:|---:|---:|---:|---:|
+| 36 | 1 | 167.8012 | +2.21066e−5 | 85 | 1.439064e45 |
+| 36 | 2 | 167.4609 | +2.22757e−5 | 85 | 1.438995e45 |
+| 36 | 4 | 167.3948 | +2.07794e−5 | 85 | 1.438978e45 |
+| 36 | 8 | 167.3995 | +2.03264e−5 | 85 | 1.438974e45 |
+| 69 | 1 | 101.2923 | −1.30684e−4 | 0 | 1.012064e46 |
+| 69 | 2 | 101.5412 | −1.30413e−4 | 0 | 1.011968e46 |
+| 69 | 4 | 101.6103 | −1.30530e−4 | 0 | 1.011944e46 |
+| 69 | 8 | 101.6307 | −1.30581e−4 | 0 | 1.011938e46 |
+
+At step 35 the first positive-radius face moved inward at
+6.17e−6 cm/s. The [reversal](ref36/centre.csv) persists at all
+four resolutions. Count only successive positive velocities from
+that first face, excluding the origin. The first speed decreases
+by 8.05% between the coarsest and finest endpoints. Its changes
+are nonmonotonic. The [temperature changes](ref36/resolution.csv)
+also change sign. The origin remains stationary and neither
+neighbour of shell 2 differs from it by more than 1.8e−10 K.
+At [face 82](ref36/momentum-audit.csv) the finest replay slows
+an existing outward flow from 9,130 to 3,818 cm/s. Gravity exceeds
+the outward pressure acceleration over this interval.
+
+At the [density crossing](ref69/resolution.csv), subdivision raises
+central T by 0.3384 K and density by 0.204%. The last doubling
+changes T by 0.0204 K. The [central motion](ref69/centre.csv)
+remains inward. The [face 77 momentum budget](ref69/momentum-audit.csv)
+has mean gravitational and pressure accelerations of −3.44983e−8
+and +3.44118e−8 cm/s² with eight substeps. The advective contribution
+is −1.53926e−9 cm/s². Include the change in dual mass to obtain the
+mean velocity derivative of −8.99e−10 cm/s². The energy imbalance
+drops from 1.57e42 to 2.36e40 erg. The single interval cannot
+explain the temperature gap to the red input or bound accumulated
+error in the collapse time.
+
+The [step 36](ref36/cost.csv) and [step 69](ref69/cost.csv) costs
+include cold compilation at one substep. At eight substeps the
+measured solves took 37 and 52 seconds respectively. Allocations
+are cumulative bytes. The machine also ran other jobs.
+
+Use the archived solver and the verified Run 56 inputs described below.
+
+```sh
+trial=$(mktemp -d)
+for step in 36 69
+do
+  face=82
+  if [ "$step" = 69 ]; then face=77; fi
+  dest="$trial/ref$step"
+  julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+    scripts/refine_cloud_step.jl "$TABLES" "$RUN" "$dest" "$step" 1 2 4 8 \
+    --momentum-face="$face" --shells
+  python3 -B scripts/refinement_cost.py "$RUN" "$dest" > "$dest/cost.csv"
+  python3 -B scripts/refinement_mass.py "$RUN" "$dest" --centre > "$dest/centre.csv"
+  python3 -B scripts/refinement_heat.py "$RUN" "$dest" > "$dest/heat.csv"
+  python3 -B test/check_cloud_momentum.py --intervals "$RUN" "$dest" > "$dest/momentum-audit.csv"
+  for file in centre resolution momentum-audit
+  do
+    cmp "$dest/$file.csv" "$record/ref$step/$file.csv"
+  done
+done
+```
+
 ## Origin and remapping
 
 The [later history](origin/core.csv) reaches 4.34539 Myr at step 90.
