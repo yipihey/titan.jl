@@ -374,6 +374,30 @@ and shell data before attaching a replay. The replay digest covers the
 measurements and their association with the original run. Preserve
 the raw substeps and checkpoints separately for reproducibility.
 
+**Central H₂ balance** shows how advection, mixing and reactions
+change the fraction of hydrogen nuclei in molecules. Select a recorded
+step to jump to its profiles. The history includes the mass and tracer
+residuals, the correction from normalization and the remaining closure
+error. A blank cell indicates an unavailable measurement. These numbers
+are integrated over a step and cannot be read from an endpoint rate.
+
+The viewer reads `central_h2.csv` automatically when present. To inspect
+a historical cloud, use a [verified replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/reversal/)
+of consecutive steps with all checkpoints retained. Set STAGES to
+the replay's `central_h2.csv`. Use Python 3.11+ with h5dump.
+
+```sh
+python3 -B scripts/central_h2_budget.py "$RUN" "$STAGES" > "$OUT/balance.csv"
+bin/titan explore "$RUN" --tracer-replay "$RUN" "$RECORD/prefix.sha256" "$STAGES"
+```
+
+The viewer checks the original run identity, checkpoint hashes, times,
+step modes and central shell endpoints. It pins the stage file at
+startup. History CSV includes its SHA-256 only for the replayed rows.
+The prefix identifies the input states. The separate Julia test checks
+the full replayed states against those inputs. Keep its solver version
+and test results with the stage file.
+
 The live viewer reads versioned files. If a managed run advances during
 a download, the viewer requests one fresh snapshot after checking the
 run and replay identities. A second conflict leaves the previous

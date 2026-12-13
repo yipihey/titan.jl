@@ -8,15 +8,17 @@ are experiments with 100 radial shells and six continuum groups.
 
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
-| [Cell donor](donor/step20.csv) | 2596df8 | 284 | 1.92e−12 | 1.52e−12 |
-| [Reconstructed energy](face/step20.csv) | af78d1e | 57 | 4.90e−12 | 4.17e−12 |
+| [Cell donor](donor/step20.csv) | 2596df8 | 304 | 1.92e−12 | 1.52e−12 |
+| [Reconstructed energy](face/step20.csv) | af78d1e | 235 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
 13297026920.318604 s, the same initial fields, boundary conditions,
 tables, configuration, grid and Julia manifest. Differences are relative
 to the original value in each shell. This close early agreement says
 little about the later collapse. The [matched-time and density
-comparison](matched/) finds substantial differences later.
+comparison](matched/) finds substantial differences later. The
+[three-way comparison](face/target/) measures how much of the
+spread persists when the peak densities are similar.
 
 ## Transient in the donor trial
 
@@ -41,8 +43,9 @@ Steps 226–235 had no retries and required 75.5 s and 239 GMRES
 iterations. The two intervals cover different physical durations.
 No controller or physics settings changed. The trial reached the requested time at
 step 266 and resumed from
-that checkpoint. The retained history includes the first 18 steps
-of continuation. See the [cost near 2,000 K](../../../../../../../../../../../../controller/step272).
+that checkpoint. The retained history includes the first 38 steps
+of continuation. See the [cost near 2,000 K](../../../../../../../../../../../../controller/step272)
+and the [central flow reversal and H₂ balance](reversal/).
 
 The explorer computes signed changes per shell from consecutive saved
 logarithms. It reports the fastest changing shell only when its minimum
@@ -93,7 +96,8 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
   --until 136853835481474.06 --wall 14400 --out "$RUN"
 ```
 
-For the donor trial the target was reached after 266 steps. Use
+The donor and reconstructed energy trials reached the target after
+266 and 235 steps respectively. Use
 the same solver, tables and runtime for continuation. The retained
 history only covers the start of this continuation.
 
@@ -110,8 +114,8 @@ compare physical arrays and histories separately. Use a fresh OUT.
 ```sh
 set -e
 mkdir "$OUT"
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 284 "$HERE/donor"
-python3 -B scripts/cloud_prefix.py --at-least "$FACE" 57 "$HERE/face"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 304 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$FACE" 235 "$HERE/face"
 for name in donor face
 do
   case "$name" in donor) run="$DONOR" ;; face) run="$FACE" ;; esac
