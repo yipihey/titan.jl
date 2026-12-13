@@ -58,6 +58,17 @@ The central temperature at initialization is 174.824 K. The first
 profile in the public explorer matched all 49,600 bytes of the local
 export. These checks only cover initialization.
 
+## First twenty steps
+
+At 13297026920.318604 s, both calculations have accepted twenty
+steps. The [largest fractional differences](step20.csv) from the
+reconstructed trial are 6.56e−12 in density and 5.86e−7 in temperature.
+The largest temperature difference is in shell 83. Across the
+[accepted continuum budgets](history/radiation_budget.csv), the
+largest local residual divided by shell radiation energy is 5.04e−16
+at step 12. This is an equation check, not a bound on the solution
+error. Central heating at high density remains untested by this sample.
+
 From the analysis checkout, set FACE and RUN to the two run directories,
 HERE to this directory and OUT to a new directory.
 
@@ -72,4 +83,8 @@ h5diff "$FACE/ck/ck_000000000.h5" "$RUN/ck/ck_000000000.h5"
 python3 -B scripts/compare_cloud_states.py "$FACE/ck/ck_000000000.h5" \
   "$RUN/ck/ck_000000000.h5" > "$OUT/initial.csv"
 cmp "$HERE/initial.csv" "$OUT/initial.csv"
+python3 -B scripts/cloud_prefix.py --at-least "$RUN" 20 "$HERE/history"
+python3 -B scripts/compare_cloud_states.py "$FACE/ck/ck_000000020.h5" \
+  "$RUN/ck/ck_000000020.h5" > "$OUT/step20.csv"
+cmp "$HERE/step20.csv" "$OUT/step20.csv"
 ```
