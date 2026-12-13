@@ -37,6 +37,17 @@ function mixing_faces(s,cfg,sink)
     (;actual,linear,raw,chem=ws.dx_dt[I_H2,:],rate=-diff(actual)./dm,linear_rate=-diff(linear)./dm)
 end
 
+# Reproduce the opacity interpolation used by the active solver. Older
+# solvers save the two zone coefficients, newer ones save the face value.
+function eddy_optical_depth(sink,rho,j)
+    pair(v) = (v[j-1]+v[j])/2
+    haskey(sink,:kap_if) != haskey(sink,:kap_tot) || error("Expected one eddy opacity representation")
+    kap = haskey(sink,:kap_if) ? sink[:kap_if][j] : pair(sink[:kap_tot])
+    tau = kap*pair(rho)*sink[:ell_if][j]
+    0 <= tau < Inf || error("Invalid eddy optical depth at node $j")
+    tau
+end
+
 function inspect_cloud(root,out,dir,steps; observe=nothing)
     bc = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
     tables = Experiment.H2Inputs.load(root)
@@ -83,7 +94,7 @@ function inspect_cloud(root,out,dir,steps; observe=nothing)
                 rho=s.rho[k],T_K=s.T[k],Trad_K=(E/A_RAD)^0.25,p_gas=p,
                 LTE_over_E=A_RAD*s.T[k]^4/E,LTE_over_3p=A_RAD*s.T[k]^4/(3p),
                 cp=sink[:cp][k],delta=sink[:delta][k],
-                tau_blob=pair(sink[:kap_tot])*pair(s.rho)*sink[:ell_if][j],
+                tau_blob=eddy_optical_depth(sink,s.rho,j),
                 sup,loss,w=s.w[j],w_local,F_conv=sink[:F_conv][j],
                 conv_erg_g_s=(power(k)-power(j))/dm,
                 h2_loss_erg_g_s=sink[:h2_loss][k]/s.rho[k],

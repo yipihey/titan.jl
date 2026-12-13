@@ -128,13 +128,15 @@ choices still give very different central temperatures. The bulk of the
 H₂ luminosity difference comes from shells 61–80.
 
 Both comparison prefixes retain solver, energy, H₂ stage and
-diagnostic histories with checkpoint hashes. The [opacity prefix](eddy262/prefix.sha256)
-has 263 checkpoints and the [diffusion prefix](alpha273/prefix.sha256)
+diagnostic histories with checkpoint hashes. The [opacity prefix](eddy316/prefix.sha256)
+has 317 checkpoints and the [diffusion prefix](alpha273/prefix.sha256)
 has 274, including step zero. Their Julia manifests and boundaries
 agree byte for byte with the pilot. The bracketing tool verifies the
 initial fields read by compare_cloud_states.py and all controls except
 the declared diffusion coefficient. Different source revisions still
-matter for the opacity experiment.
+matter for the opacity experiment. The [late opacity trial](opacity/README.md)
+shows strong central heating and outward acceleration even with the
+solver's face opacity. It includes a separate compiler replay check.
 
 For these fixed clouds the centre has zero interface superadiabaticity
 and the first saved zone contains half the first interior value. The
@@ -154,7 +156,7 @@ the managed pilot as RUN, this directory as HERE and a fresh OUT.
 For the bracketing check, FACE_RUN and DIFFUSION_RUN are the
 [face-opacity](../README.md#coupled-comparison-protocol) and
 [diffusion](../../../../README.md#diffusion-comparison) runs through
-at least steps 262 and 273 respectively. Run from the analysis checkout
+at least steps 316 and 273 respectively. Run from the analysis checkout
 with Julia 1.12.6, Python 3.12 and h5dump.
 The replay verifies every checkpoint digest and compares the
 original explorer heat, Mach number, turbulent exchange, pressure
@@ -171,7 +173,7 @@ python3 -B scripts/parcel_profiles.py "$table" "$RUN" 1 377 "$OUT/export" "$mani
     --reference "$HERE/../balance.csv" > "$OUT/verified.txt"
 python3 -B test/check_parcel_profiles.py "$RUN" "$table" "$OUT/export"
 python3 -B scripts/compare_contrasts.py "$OUT/export/face.csv" "$HERE/.." > "$OUT/sensitivity.csv"
-python3 -B scripts/cloud_prefix.py "$FACE_RUN" 262 "$HERE/eddy262"
+python3 -B scripts/cloud_prefix.py "$FACE_RUN" 316 "$HERE/eddy316"
 python3 -B scripts/cloud_prefix.py "$DIFFUSION_RUN" 273 "$HERE/alpha273"
 python3 -B scripts/contrast_window.py "$OUT/export/face.csv" 290 "$RUN" "$FACE_RUN" "$DIFFUSION_RUN" > "$OUT/window.csv"
 cmp "$HERE/window.csv" "$OUT/window.csv"

@@ -300,6 +300,11 @@ do not measure the accuracy of convective heat transport in the pilot.
 
 ### Coupled comparison protocol
 
+The [face-opacity run through step 316](contrast/opacity/README.md)
+shows rapid heating before reaching the requested comparison time.
+The first accepted step shorter than the central sound crossing
+in the measured window was 309.
+
 Use a fresh run directory on solver a2b2b48 with the original tables,
 Julia 1.12.6 at -O2 with compiled modules set to existing, and one
 thread including BLAS. Use the [pilot](../../../README.md) at 601792e
