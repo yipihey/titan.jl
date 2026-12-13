@@ -142,11 +142,18 @@ def check(root, directory, *, states=False):
         result = {**{key:step[key] for key in keys}, **balance(tr,end,dt)}
         if states:
             result.update(old_g=tr["old_g"],old_u=tr["old_u"],new_g=end["new_g"],new_u=end["new_u"])
+            result["absolute_residual"] = absolute_residual(tr,end)
         if face != 1:
             result["face"] = face
         yield result
     if time != after.time:
         raise ValueError("Incomplete final interval")
+
+
+def absolute_residual(tr,end):
+    """Mean absolute stage excess, before cancellation in the impulse."""
+    return (GAMMA*(1+B)*tr["eval_g"]*abs(tr["excess_accel"])/end["new_g"]
+            + C*abs(end["excess_accel"]))
 
 
 def interval_balance(rows):
@@ -164,6 +171,7 @@ def interval_balance(rows):
     return dict(duration_s=dt,initial_u=a["old_u"],final_u=b["new_u"],
                 final_mass_g=b["new_g"],**{k:integrate(k) for k in FORCES},
                 force_mean=force,momentum_mean=delta,residual_mean=residual,
+                absolute_residual=integrate("absolute_residual"),
                 mass_term=mass_term,du_dt=change,
                 accounting_error=math.fsum((force,-residual,mass_term,-change)))
 

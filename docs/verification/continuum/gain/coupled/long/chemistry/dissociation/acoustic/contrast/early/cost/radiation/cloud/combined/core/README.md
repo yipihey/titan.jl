@@ -94,8 +94,9 @@ do not determine the thermal evolution.
 The [exterior density](outer242.csv) differs by up to 4.15% using
 the control as denominator. The final accepted durations were 1.586e10
 and 9.233e8 s. The two adaptive histories confound time and space
-errors. A time refinement on each mesh is needed before attributing
-the difference in momentum rates to mesh spacing. No protostar is identified.
+errors. The [last-step refinement](stages/) probes local sensitivity to
+the time integration. It cannot bound errors accumulated earlier in
+the collapse. No protostar is identified.
 The public Explorer returned all 243 profiles through this step,
 matching 12,414,384 bytes of local radial data.
 
