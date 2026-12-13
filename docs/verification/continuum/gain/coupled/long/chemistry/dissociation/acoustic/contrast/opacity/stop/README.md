@@ -95,3 +95,6 @@ do
   cmp "$file" "$OUT/${file#"$HERE"/}"
 done
 ```
+
+The [revised ledger](precision.md) measures these changes using two
+Float64 parts and checks all 725 steps against the independent sums.
