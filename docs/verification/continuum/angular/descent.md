@@ -59,3 +59,51 @@ probe original
 probe strict --strict-cauchy
 cmp "$out/strict/cauchy.csv" "$record/descent/cauchy.csv"
 ```
+
+## Later retries
+
+Two further pairs reproduce the entire accepted state exactly under
+the same stricter search. Compare the cumulative replay counters
+([85–86](descent/strict85/replay.txt), [92–93](descent/strict92/replay.txt))
+with the archived per-step counts for
+[85–86](continued/resumed/solver.csv) and [92–93](continued/formation/solver.csv).
+
+| Step | Original GMRES | Strict GMRES | Original Newton retries |
+|---:|---:|---:|---:|
+| 85 | 2196 | 714 | 1 |
+| 86 | 1438 | 1438 | 1 |
+| 92 | 455 | 455 | 0 |
+| 93 | 3249 | 3249 | 2 |
+
+Step 85 saves 67.5% of the linear iterations. The cold start at 92
+uses six line transfers with no reuse versus five and one in the
+continuous calculation. The transfer cache is transient.
+
+During iterations 3 through 25 of solve 11 at step 86, the largest
+weighted residual stays at 4.58440e−6 in node 101, group 3 flux.
+The weighted norm decreases from 1.18973788e−5 to 1.18973616e−5.
+At step 93, solve 7, the peak stays at 3.22713e−6 in node 121,
+group 3 energy over the same iteration range. The norm decreases
+from 4.07895455e−6 to 4.07892581e−6. These trials make measurable
+progress in other rows. Rejecting every unchanged peak would
+require a separate test of accuracy and convergence.
+
+Use the same solver and shell variables as above.
+
+```sh
+data="$record/continued"
+cat "$data/prefix.sha256" "$data/late/prefix.sha256" "$data/resumed/prefix.sha256" \
+  "$data/formation/prefix.sha256" > "$out/through93.sha256"
+for k in 85 92
+do
+  julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
+    scripts/cloud_newton_trace.jl --strict-cauchy "$TABLES" "$CHILD" \
+    "$out/through93.sha256" "$out/strict$k" "$k" 7.642091454769531e12 \
+    > "$out/replay$k.txt"
+  cmp "$out/replay$k.txt" "$record/descent/strict$k/replay.txt"
+  for file in iterations cauchy
+  do
+    cmp "$out/strict$k/$file.csv" "$record/descent/strict$k/$file.csv"
+  done
+done
+```

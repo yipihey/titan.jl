@@ -1,0 +1,5 @@
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 85, ok = true, mode = :trbdf2, dt_used = 1.1309855096046242e10, niters = 17, err_est = 0.011281860143270045, transfers = 10, reuse = 1, gmres = 714)
+Exactly reproduced step 85
+(k = 86, ok = true, mode = :trbdf2, dt_used = 5.654927548023121e9, niters = 17, err_est = 0.002892627568233409, transfers = 18, reuse = 2, gmres = 2152)
+Exactly reproduced step 86
