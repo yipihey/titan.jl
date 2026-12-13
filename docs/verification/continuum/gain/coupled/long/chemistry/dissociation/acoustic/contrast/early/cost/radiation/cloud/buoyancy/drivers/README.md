@@ -64,6 +64,9 @@ stress. Material uses only gas pressure.
 
 ## Chemical response near rest
 
+The [finite-time replay](finite/) compares periodic forcing with a
+temperature offset and a ramp over the measured history.
+
 The [H⁻ inverse rate check](detachment/) identifies a separate cold
 chemistry failure after the donor shell has cooled below 32 K.
 
