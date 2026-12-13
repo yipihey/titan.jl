@@ -46,12 +46,12 @@ using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_summary, solve_cr_triplet_
                    CR_SUMMARY_NSH, CR_SUMMARY_MAXG, CR_TRIPLET_SUM_LEN,
                    CRAtomSummary, CRTripletSummary, _alloc_cr_sum_buf,
                    CRAtomResult, CRTripletResult, CRTripletThermo
-using ..H2Levels: h2_cooling_analytic
+using ..H2Levels: h2_emission_analytic, ir_balance
 using ..H2Lines: H2Stage, H2MaterialField, material_cooling!
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, D_OVER_H,
                        get_photo_table, unpack_species_softmax, species_densities,
-                       equilibrium_constants, primordial_rhs, hd_cooling
-using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source
+                       equilibrium_constants, primordial_rhs, hd_emission
+using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source, _vef_extinction
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, _tdc_par, tdc_dmix, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange

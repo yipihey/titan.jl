@@ -1221,6 +1221,20 @@ end
 const _H2Sources = @NamedTuple{hm::Float64,ion::Float64,neutral::Float64,
                                electron::Float64,lw::Float64,hd::Float64}
 
+# Only molecular rates assigned to the group have the form j(1 − E/Eeq).
+# Carry their volume emission [erg cm⁻³ s⁻¹] and absorption [cm⁻¹] to
+# the angular solver. A signed atomic net rate cannot serve as j.
+@inline function _molecular_ir(T, sp, ne, E, b, analytic_h2, inc_D)
+    j2 = analytic_h2 ? h2_emission_analytic(T, sp.nH, sp.nH2, sp.nHe, sp.nHp, ne) : zero(T)
+    jd = inc_D ? hd_emission(T, sp.nH, sp.nHD) : zero(T)
+    Eeq = A_RAD * T^4 * b
+    balance = ir_balance(typeof(T), E, Eeq)
+    j = j2 + jd
+    α = pval(Eeq) > 0 ? j / (C_LIGHT * Eeq) : zero(j)
+    # Preserve the energy equation's order of operations.
+    return j2 * balance + jd * balance, (j, α)
+end
+
 function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                              E_k::AbstractVector{S}, x_k::AbstractVector{S},
                              X_k::S, Y_k::S, N_H2_k::S,
@@ -1301,10 +1315,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
     E_ir = lrad ? E_col[pt.g_ir] : zero(S); b_ir = b_g[pt.g_ir]
     # Explicit transfer has its own escape channel in the thermal row.
     # HD and atomic emission still exchange with the multigroup field.
-    Λ_ir = analytic_h2 ? h2_cooling_analytic(T_k, sp.nH, sp.nH2, sp.nHe, sp.nHp, ne_tot, E_ir, b_ir) : zero(S)
-    if inc_D
-        Λ_ir += hd_cooling(T_k, sp.nH, sp.nH2, sp.nHD, E_ir, b_ir)
-    end
+    Λ_ir, mol = _molecular_ir(T_k, sp, ne_tot, E_ir, b_ir, analytic_h2, inc_D)
     Λ_out = zeros(S, ng_eff)
     Λ_out[pt.g_ir] += Λ_ir
     cr_t = rhs.cr_trip
@@ -1317,7 +1328,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                     cr_t.H.Λ_rec + cr_t.He1.Λ_rec + cr_t.He2.Λ_rec
     end
     return (dx_out, Λ_out, sp.nH, χ_col, κP_c, κE_c, em_c, sigS_c,
-            Float64(pval(sp.nH_tot)), Float64(pval(ne_tot)), Float64(pval(rhs.nHm)))
+            Float64(pval(sp.nH_tot)), Float64(pval(ne_tot)), Float64(pval(rhs.nHm)), mol)
 end
 
 @inline _lift_const_if_f64(::Type{S}, cr) where {S} = (cr.H.E_exc isa Float64) ? _lift_const(S, cr) : cr
@@ -1340,20 +1351,20 @@ function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_any(Dsub, NcH_k, lanes), _proj_any(Dsub, NcHe1_k, lanes), _proj_any(Dsub, NcHe2_k, lanes),
         cr_sub, Y_sub, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2
     )
-    dx_s, Λ_s, nH_s, χ_s, κP_s, κE_s, em_s, sigS_s, nHt_f, ne_f, nHm_f = res
+    dx_s, Λ_s, nH_s, χ_s, κP_s, κE_s, em_s, sigS_s, nHt_f, ne_f, nHm_f, mol = res
     return (_scat_any(T, dx_s, inv_map), _scat_any(T, Λ_s, inv_map), _scat_dual(T, nH_s, inv_map),
             use_mg_opac ? _scat_any(T, χ_s, inv_map) : Vector{T}(undef, 0),
             use_mg_opac ? _scat_any(T, κP_s, inv_map) : Vector{T}(undef, 0),
             use_mg_opac ? _scat_any(T, κE_s, inv_map) : Vector{T}(undef, 0),
             use_mg_opac ? _scat_any(T, em_s, inv_map) : Vector{T}(undef, 0),
             use_mg_opac ? _scat_any(T, sigS_s, inv_map) : Vector{T}(undef, 0),
-            nHt_f, ne_f, nHm_f)
+            nHt_f, ne_f, nHm_f, _scat_any(T, mol, inv_map))
 end
 
 @noinline function _eval_chem_rad_block!(dx_dt::Matrix{T}, Λ_line::Matrix{T}, nH_z::Vector{T},
                                          N_H2_col::Vector{T},
                                          chi_m::Matrix{T}, kap_P::Matrix{T}, kap_E::Matrix{T},
-                                         emiss::Matrix{T}, sig_s_m::Matrix{T},
+                                         emiss::Matrix{T}, sig_s_m::Matrix{T}, mol_ir::Vector{NTuple{2,T}},
                                          X_z::Vector{T}, Y_z::Vector{T},
                                          rθ::Vector{T}, dθ::Vector{T}, Tθ::Vector{T},
                                          Eθ::Matrix{T}, xθ::Matrix{T},
@@ -1417,7 +1428,7 @@ end
                 _key_push!(ckey, NcH_k); _key_push!(ckey, NcHe1_k); _key_push!(ckey, NcHe2_k)
                 hit = (ent !== nothing && ent.chem_owner === cfg && ent.chem_key == ckey && ent.chem_val !== nothing)
                 cval = if hit
-                    ent.chem_val::Tuple{Vector{Float64},Vector{Float64},Float64,Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Float64,Float64,Float64}
+                    ent.chem_val::Tuple{Vector{Float64},Vector{Float64},Float64,Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Float64,Float64,Float64,NTuple{2,Float64}}
                 else
                     ckey_saved = ent === nothing ? ckey : copy(ckey)
                     cr_f = cr_k === nothing ? nothing : (cr_k.H.E_exc isa Float64 ? cr_k : _strip_dual(cr_k))
@@ -1432,12 +1443,13 @@ end
                         NcHe2_k === nothing ? nothing : Float64(pval(NcHe2_k)),
                         cr_f, Yf, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2
                     )
-                    if ent !== nothing && all(isfinite, cv[1]) && all(isfinite, cv[2]) && (!use_mg_opac || all(isfinite, cv[4]))
+                    if ent !== nothing && all(isfinite, cv[1]) && all(isfinite, cv[2]) && all(isfinite, last(cv)) && (!use_mg_opac || all(isfinite, cv[4]))
                         ent.chem_key = ckey_saved; ent.chem_owner = cfg; ent.chem_val = cv
                     end
                     cv
                 end
-                dx_f, Λ_f, nH_f, χ_f, κP_f, κE_f, em_f, sigS_f, nHt_f, ne_f, nHm_f = cval
+                dx_f, Λ_f, nH_f, χ_f, κP_f, κE_f, em_f, sigS_f, nHt_f, ne_f, nHm_f, mol = cval
+                mol_ir[k] = mol
                 @inbounds for s in 1:ns; dx_dt[s, k] = convert(T, dx_f[s]); end
                 @inbounds for g in 1:ng_eff; Λ_line[g, k] = convert(T, Λ_f[g]); end
                 nH_z[k] = convert(T, nH_f)
@@ -1462,18 +1474,20 @@ end
                 rem_mask = mask
                 sub1 = _peel_submask(rem_mask, 18)
                 rem_mask ⊻= sub1
-                dxa, Λa, nHa, χa, κPa, κEa, ema, sigSa, nHt_a, ne_a, nHm_a = _eval_chem_rad_zone_sub(
+                dxa, Λa, nHa, χa, κPa, κEa, ema, sigSa, nHt_a, ne_a, nHm_a, mola = _eval_chem_rad_zone_sub(
                     T, Val(18), sub1, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                     NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
                 while rem_mask != UInt64(0)
                     sub = _peel_submask(rem_mask, 18)
                     rem_mask ⊻= sub
-                    dxb, Λb, nHb, χb, κPb, κEb, emb, sigSb, _, _, _ = _eval_chem_rad_zone_sub(
+                    dxb, Λb, nHb, χb, κPb, κEb, emb, sigSb, _, _, _, molb = _eval_chem_rad_zone_sub(
                         T, Val(18), sub, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                         NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
                     dxa   = _merge_any_sub(dxa,   dxb,   sub)
                     Λa    = _merge_any_sub(Λa,    Λb,    sub)
                     nHa   = _merge_dual_sub(nHa,  nHb,   sub)
+                    mola = (_merge_dual_sub(mola[1], molb[1], sub),
+                            _merge_dual_sub(mola[2], molb[2], sub))
                     if use_mg_opac
                         χa    = _merge_any_sub(χa,    χb,    sub)
                         κPa   = _merge_any_sub(κPa,   κPb,   sub)
@@ -1482,7 +1496,7 @@ end
                         sigSa = _merge_any_sub(sigSa, sigSb, sub)
                     end
                 end
-                res = (dxa, Λa, nHa, χa, κPa, κEa, ema, sigSa, nHt_a, ne_a, nHm_a)
+                res = (dxa, Λa, nHa, χa, κPa, κEa, ema, sigSa, nHt_a, ne_a, nHm_a, mola)
             end
         else
             res = _eval_chem_rad_zone(T, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
@@ -1490,7 +1504,8 @@ end
                                       sources === nothing ? nothing : view(sources,k),
                                       background === nothing ? nothing : (view(background[1],:,k),view(background[2],:,k)))
         end
-        dx_o, Λ_o, nH_o, χ_o, κP_o, κE_o, em_o, sigS_o, nHt_f, ne_f, nHm_f = res
+        dx_o, Λ_o, nH_o, χ_o, κP_o, κE_o, em_o, sigS_o, nHt_f, ne_f, nHm_f, mol = res
+        mol_ir[k] = mol
         @inbounds for s in 1:ns; dx_dt[s, k] = dx_o[s]; end
         @inbounds for g in 1:ng_eff; Λ_line[g, k] = Λ_o[g]; end
         nH_z[k] = nH_o
@@ -1515,7 +1530,7 @@ end
         end
         _sink!(diag_out, :nHm, nHm_s); _sink!(diag_out, :nH_tot, nHt_s); _sink!(diag_out, :ne, ne_s)
     end
-    return nothing
+    return pt.g_ir
 end
 
 """Precompute immutable primal `eos_lte_nuc` equilibrium & IFT LU per zone at `δ = 0` for `assemble_band!` / `gmres_solve!`."""
@@ -1582,7 +1597,7 @@ struct _ResidWS{T,CR}
     qf_av::Vector{T}; r3z::Vector{T}; av_heat::Vector{T}
     dmdt::Vector{T}; e_face::Vector{T}; dm_z::Vector{T}; u_z::Vector{T}
     Fθ::Matrix{T}; chi_m::Matrix{T}; kap_P::Matrix{T}; kap_E::Matrix{T}
-    emiss::Matrix{T}; sig_s_m::Matrix{T}
+    emiss::Matrix{T}; sig_s_m::Matrix{T}; mol_ir::Vector{NTuple{2,T}}
     kcond::Vector{T}; X_z::Vector{T}; Y_z::Vector{T}
     f_edd::Matrix{T}; h_edd::Matrix{T}; avchi::Matrix{T}; chi_mom::Matrix{T}; g_out::Vector{T}
     dx_dt::Matrix{T}; Λ_line::Matrix{T}; nH_z::Vector{T}
@@ -1619,7 +1634,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nz),
-        Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nz),
+        Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nz), Vector{NTuple{2,T}}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nb), Vector{T}(undef, ng),
         Matrix{T}(undef, ns, nz), Matrix{T}(undef, max(ng, 1), nz), Vector{T}(undef, nz),

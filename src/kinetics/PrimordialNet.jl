@@ -44,7 +44,7 @@ using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, V_H2_UNIT, DEFAULT_HSPAR, H
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ForwardDiff
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
-using ..H2Levels: h2_kdiss_analytic
+using ..H2Levels: h2_kdiss_analytic, ir_balance
 using ..ModelAtom: CRTripletThermo, solve_cr_triplet, voronov_ion, VORONOV97_H, VORONOV97_HE1, VORONOV97_HE2
 
 # Primordial cosmic abundances (Cooke et al. 2018; BBN)
@@ -1212,15 +1212,18 @@ Gusdorf & Flower 2007 `hd_low` for HD–H collisions) with LTE radiation balance
 """
 function hd_cooling(T, nH, nH2, nHD, E_ir, b_ir)
     S = promote_type(typeof(T), typeof(nHD), typeof(E_ir), Float64)
+    return hd_emission(T, nH, nHD) * ir_balance(S, E_ir, A_RAD * T^4 * b_ir)
+end
+
+function hd_emission(T, nH, nHD)
+    S = promote_type(typeof(T), typeof(nHD), Float64)
     pval(nHD) <= 0.0 && return zero(S)
     l  = hd_lte(T)
     lo = nH * hd_low(T)
     denom = l + lo
     pval(denom) <= 0.0 && return zero(S)
     w_hd = (l * lo) / denom
-    E_eq = A_RAD * T^4 * b_ir
-    net  = pval(E_eq) > 0.0 ? (one(S) - E_ir / E_eq) : one(S)
-    return nHD * w_hd * net
+    return nHD * w_hd
 end
 
 """

@@ -1,3 +1,19 @@
+# Only the angular closure needs the extra coefficients. Do not modify
+# continuum opacities (also used by force, convection and H₂ transport)
+# or emissivity (the energy rows already contain the net line rate).
+@inline function _angular_coefficients(ρ, T, E, χ, κ, η, σ, mol)
+    depth = ρ * χ
+    if mol !== nothing
+        # A molecular term must not hide a rejected continuum trial.
+        _vef_extinction(κ, σ, ρ, T)
+        j, α = mol
+        depth += α
+        η += j / ρ
+        κ += α / ρ
+    end
+    return depth, vef_source(η, κ, σ, E, ρ, T)
+end
+
 # The formal sweep returns H / J_total. Use the total energy of the
 # upwind cell. Subtracting the isotropic bath again reverses an inward
 # flux when the material is cooler than the bath. At H=0 a static
@@ -518,13 +534,15 @@ end
     nH_z     = rws.nH_z
     fill!(Λ_line, zero(T))
     fill!(nH_z, zero(T))
-    if lchem
-        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, X_z, Y_z,
+    g_ir = if lchem
+        _eval_chem_rad_block!(dx_dt, Λ_line, nH_z, N_H2_col, chi_m, kap_P, kap_E, emiss, sig_s_m, rws.mol_ir, X_z, Y_z,
                               rθ, dθ, Tθ, Eθ, xθ, cfg, ng, ns, lrad;
                               Yθ = has_nuc ? Yθ : nothing,
                               analytic_h2 = old.lines === nothing && !(st.nh2lev > 0 && cfg.microphysics.include_h2_ali), freeze_nonlocal, cr_trips_in = reuse_cr ? rws.cr_trips : nothing,
                               N_col_H = N_col_H_θ_vec, N_col_He1 = N_col_He1_θ_vec, N_col_He2 = N_col_He2_θ_vec,
                               lcache, diag_out)
+    else
+        0
     end
 
     if diag_out !== nothing && st.nh2lev > 0 && cfg.microphysics.include_h2_ali
@@ -632,10 +650,10 @@ end
             chi_vf_m = Matrix{Float64}(undef, nz, ng)
             sf_gf_m  = Matrix{Float64}(undef, nz, ng)
             @inbounds for g in 1:ng, k in 1:nz
-                χk = value(chi_m[g, k])
-                chi_vf_m[k, g] = value(dθ[k]) * χk
-                sig_s = value(sig_s_m[g, k])
-                sf_gf_m[k, g] = vef_source(value(emiss[g, k]), value(kap_P[g, k]), sig_s, value(Eθ[g, k]), value(dθ[k]), value(Tθ[k]))
+                mol = g == g_ir ? map(value, rws.mol_ir[k]) : nothing
+                chi_vf_m[k, g], sf_gf_m[k, g] = _angular_coefficients(
+                    value(dθ[k]), value(Tθ[k]), value(Eθ[g, k]), value(chi_m[g, k]),
+                    value(kap_P[g, k]), value(emiss[g, k]), value(sig_s_m[g, k]), mol)
             end
             vkey = (r_f, chi_vf_m, sf_gf_m, copy(E_cmb), copy(E_in_rad),
                     bc.rad_inner == :reflect, bc.rad_outer == :reflect, sph)
@@ -680,9 +698,10 @@ end
                 I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
                 I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
                 @inbounds for k in 1:nz
-                    chi_vol[k] = dθ[k] * chi_m[g, k]
-                    sig_s = sig_s_m[g, k]
-                    sf_g[k] = vef_source(emiss[g, k], kap_P[g, k], sig_s, Eθ[g, k], dθ[k], Tθ[k])
+                    mol = g == g_ir ? rws.mol_ir[k] : nothing
+                    chi_vol[k], sf_g[k] = _angular_coefficients(
+                        dθ[k], Tθ[k], Eθ[g, k], chi_m[g, k], kap_P[g, k],
+                        emiss[g, k], sig_s_m[g, k], mol)
                 end
                 res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
                                          I_in = T(I_in_f), I_out = T(I_out_f),

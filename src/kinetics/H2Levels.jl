@@ -408,6 +408,15 @@ LTE H₂ ro-vibrational cooling rate with exact LTE radiation balance `(1 - E_ir
 """
 function h2_cooling_analytic(T, nH, nH2, nHe, nHp, ne, E_ir, b_ir)
     S = promote_type(typeof(T), typeof(nH2), typeof(E_ir), Float64)
+    return h2_emission_analytic(T, nH, nH2, nHe, nHp, ne) * ir_balance(S, E_ir, A_RAD * T^4 * b_ir)
+end
+
+# A group with zero Planck weight supplies no inverse process in the
+# analytic molecular laws. Both laws use the same radiation temperature.
+@inline ir_balance(::Type{S}, E, Eeq) where {S} = pval(Eeq) > 0 ? one(S) - E/Eeq : one(S)
+
+function h2_emission_analytic(T, nH, nH2, nHe, nHp, ne)
+    S = promote_type(typeof(T), typeof(nH2), Float64)
     pval(nH2) <= 0.0 && return zero(S)
     L_H, L_H2, L_He, L_Hp, L_e = ga08_h2_cool_low(T)
     Λ_low = nH * L_H + nH2 * L_H2 + nHe * L_He + nHp * L_Hp + ne * L_e
@@ -415,9 +424,7 @@ function h2_cooling_analytic(T, nH, nH2, nHe, nHp, ne, E_ir, b_ir)
     denom = Λ_lte + Λ_low
     pval(denom) <= 0.0 && return zero(S)
     Λ_mol = (Λ_lte * Λ_low) / denom
-    E_eq  = A_RAD * T^4 * b_ir
-    net   = pval(E_eq) > 0.0 ? (one(S) - E_ir / E_eq) : one(S)
-    return nH2 * Λ_mol * net
+    return nH2 * Λ_mol
 end
 
 """

@@ -290,6 +290,13 @@ end
 @inline _potekhin_v_cont(n_eff::Float64, Z::Int) =
     (4.0 * π / 3.0) * (((n_eff * n_eff) * 5.29177210903e-9 / Z)^3)
 
+@inline function _vef_extinction(κP, σS, ρ, T)
+    den = κP + σS
+    pval(den) > 0.0 || throw(EOSConvergenceError(Float64(pval(ρ)), Float64(pval(T)), Float64(pval(den)),
+                                                 "vef_source: kappa_P + sigma_S <= 0"))
+    return den
+end
+
 """
     vef_source(emiss, κ_P, σ_S, E, ρ, T) -> S [erg s⁻¹ cm⁻² sr⁻¹]
 
@@ -300,9 +307,7 @@ and `J = cE/4π`.  Exactly `B_g` in an LTE bath (`η/4π = κ_P B_g`, `J = B_g`)
 driver rejects the step).  The energy and flux equations are not affected.
 """
 @inline function vef_source(emiss, κP, σS, E, ρ, T)
-    den = κP + σS
-    pval(den) > 0.0 || throw(EOSConvergenceError(Float64(pval(ρ)), Float64(pval(T)), Float64(pval(den)),
-                                                 "vef_source: kappa_P + sigma_S <= 0"))
+    den = _vef_extinction(κP, σS, ρ, T)
     return (emiss + σS * C_LIGHT * E) / (4.0 * π * den)
 end
 

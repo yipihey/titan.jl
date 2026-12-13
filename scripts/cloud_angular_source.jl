@@ -33,7 +33,10 @@ function probe_angular(tables,root,prefix,step)
         atom[k] = trip.H.Λ_bb_g[1]+trip.He1.Λ_bb_g[1]+trip.He2.Λ_bb_g[1]
         atom[k]+hd(st.E[1,k])==w.Λ_line[1,k] || error("Unidentified line term")
         emit[k] = hd(0.)
-        absorb[k] = emit[k]/(C_LIGHT*A_RAD*T^4*b)
+        absorb[k] = emit[k]/(C_LIGHT*(A_RAD*T^4*b))
+        if hasproperty(w,:mol_ir)
+            w.mol_ir[k] == (emit[k],absorb[k]) || error("Expected HD alone in molecular group exchange")
+        end
     end
     rho,E = st.rho,st.E[1,:]
     # Hold the level of scattered radiation fixed. Linearize the
@@ -70,7 +73,7 @@ function probe_angular(tables,root,prefix,step)
         all(>(0),chi) && all(>(0),S) || error("Nonpositive angular coefficients")
         f,h = zeros(n),zeros(n+1)
         g = bezier_eddfac!(f,h,st.r,chi,S;I_out=I)
-        if mode===:original
+        if mode === (hasproperty(w,:mol_ir) ? :hd : :original)
             f==w.f_edd[1,:] && h==w.h_edd[1,:] && g.g_out==w.g_out[1] ||
                 error("Did not reproduce solver moments")
         end
