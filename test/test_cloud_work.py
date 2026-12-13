@@ -86,6 +86,11 @@ class Flux(unittest.TestCase):
         self.assertEqual(len(extended),84)
         self.assertEqual(rows,extended[:78])
         self.assertEqual(extended[-1]["escaped_erg"],2.794841486655939e44)
+        after = list(budgets([*run,run[-1]/"late",run[-1]/"resumed"]))
+        self.assertEqual(after[:84],extended)
+        self.assertEqual(len(after),86)
+        for row,saved in zip(after[84:],records(run[-1]/"resumed/lines.csv"),strict=True):
+            self.assertEqual({k:str(v) for k,v in row.items()},saved)
         with self.assertRaisesRegex(ValueError,"step"):
             list(budgets(run[::-1]))
 

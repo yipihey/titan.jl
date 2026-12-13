@@ -49,6 +49,65 @@ PATH="$out/bin:$PATH" "$SOLVER/bin/titan" resume "$CHILD" --h2-tables "$TABLES" 
   --every 1 --snap 1 --steps 192 --wall 3600 --until 7.642091454769531e12
 ```
 
+## Three-body chemistry at the centre
+
+In the [central rate history](continued/resumed/central.csv) the
+neutral channel first exceeds the H⁻ channel at accepted step 79.
+It includes three-body formation with neutral colliders minus reverse
+dissociation. These instantaneous rates exclude transport. The
+crossing lies between saved states. A reaction becoming the largest
+source does not mean that the gas is already molecular.
+
+| Step | Age (yr) | H nuclei (cm⁻³) | H⁻ channel | Neutral channel | Neutral / net |
+|---:|---:|---:|---:|---:|---:|
+| 78 | 220,560 | 3.493e7 | 5.126e−9 | 4.706e−9 | 47.79% |
+| 79 | 222,949 | 4.057e7 | 6.671e−9 | 7.184e−9 | 51.78% |
+| 86 | 230,654 | 7.503e7 | 1.981e−8 | 4.102e−8 | 67.36% |
+
+The two channel columns give molecules cm⁻³ s⁻¹. With the nuclear
+abundances, the central hydrogen nuclei density is ρ(Yₚ + 2Yᴅ)/m_H.
+The explorer's log₁₀(ρ/m_H) crosses 8 at step 86. That is a different
+quantity. Only 0.2953% of the central hydrogen nuclei are in H₂.
+At this step the [volume integral](continued/resumed/integrated.csv)
+gives 4.805e42 molecules/s from the neutral channel out of 2.679e43
+molecules/s net across the cloud (17.94%). The ratio of the accepted
+step to the instantaneous chemical timescale for H₂ is at most
+0.00311 over the 200 shells at this endpoint.
+
+The local forward sum computed independently from the checkpoint
+agrees with the exported net neutral rate to 2.9e−8 relative here.
+The forward comparison using the alternative rate already implemented
+in [the offline diagnostic](../../../../scripts/cloud_chemistry.py)
+gives 3.088e−9 molecules cm⁻³ s⁻¹, about 13 times smaller. This
+is a rate sensitivity at the same gas state. No rates were changed in
+the simulation. The inferred crossing time is model dependent.
+
+The [first two steps after the restart](continued/resumed/solver.csv)
+both required Newton retries, with 2,196 and 1,438 GMRES iterations.
+At step 86 the [core record](continued/resumed/core.csv) gives
+564.084 K and 1.6742e−16 g/cm³. The first and third temperatures
+differ from the second by −6.23e−11 and +1.81e−11 K respectively.
+The largest share of positive cooling is 5.88% in shell 138.
+
+Rebuild these tables using the [parent and child](#reproduce-the-wave-history)
+through step 86, counting the shared state once. The step 84 archive
+does not include this extension. To check hashes use the original files.
+
+```sh
+set -eu
+record=docs/verification/continuum/angular/continued
+out=$(mktemp -d)
+python3 -B scripts/cloud_prefix.py "$CHILD" 86 "$out/check" --parent "$PARENT" --extend
+cat "$record/prefix.sha256" "$record/late/prefix.sha256" "$record/resumed/prefix.sha256" \
+  | cmp - "$out/check/prefix.sha256"
+python3 -B scripts/cloud_chemistry.py "$PARENT" 1 27 > "$out/central.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 86 > "$out/child.csv"
+tail -n +2 "$out/child.csv" >> "$out/central.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 86 --zone integrated > "$out/integrated.csv"
+cmp "$out/central.csv" "$record/resumed/central.csv"
+cmp "$out/integrated.csv" "$record/resumed/integrated.csv"
+```
+
 ## Refining the interval with the largest relative imbalance
 
 For an independent time resolution check, restart at step 72 for each
