@@ -35,3 +35,44 @@ using Titan.Constants: M_SUN, PC_CM, A_RAD
         end
     end
 end
+
+@testset "Integrated red density" begin
+    A = Titan.ABN02
+    raw = A.load_abn02_csv()
+    mc = M_SUN*10.0^(-1.04340)
+    anchors = A._red_anchors(raw)
+    @test anchors == (2.34273,2.96513,3.52458,3.84614)
+    @test_throws ArgumentError A.production(:z19;red_density=true,cloud_msun=2e4)
+    @test_throws ArgumentError A.production(:eulerian;red_density=true)
+    @test_throws ArgumentError A.production(:eulerian;red_density=true,cloud_msun=7159)
+    @test_throws ArgumentError A.production(:abn02;red_density=true)
+    @test_throws ArgumentError A.production(:eulerian;cloud_msun=5000,red_density=true)
+    @test_throws ArgumentError A.production(:eulerian;cloud_msun=10.0^4.63247,red_density=true)
+    @test A._red_shell(1.,2.,1.,-3log(2.)) ≈ 4π*log(2.)
+    @test A._red_shell(1.,2.,1.,0.) ≈ 4π*7/3
+    model = A._red_density(raw,66.83226895531028,mc)
+    @test all(>(0),model.powers) && all(>(0),model.rho)
+    @test all(<=(0),diff(model.rho))
+    @test all(>(0),diff(model.mass))
+    for x in anchors
+        r = PC_CM*10.0^A._lininterp(reverse(raw["M_r"])...,x)
+        @test A._red_mass(model,r)/M_SUN ≈ 10.0^x rtol=64eps()
+    end
+    base = A.production(:eulerian;nz=200,cloud_msun=2e4).st
+    for nz in (200,399,797)
+        st,cfg,bc = A.production(:eulerian;nz,cloud_msun=2e4,red_density=true)
+        @test st.m[1] == st.r[1] == st.u[1] == 0
+        @test st.r[end] == base.r[end]
+        @test st.m[end]/M_SUN ≈ 2e4 rtol=32eps()
+        @test bc.rho_outer ≈ last(model.rho) rtol=64eps()
+        @test st.rho[1] == base.rho[1]
+        @test all(<(0),st.u[2:end])
+        @test all(>(0),diff(st.m))
+        # Allow subtraction of neighboring cumulative masses on the
+        # constant-density intervals. The amplification is M_outer/ΔM.
+        for k in 2:nz
+            amp = st.m[k+1]/(st.m[k+1]-st.m[k])
+            @test st.rho[k]-st.rho[k-1] <= 32eps(st.rho[k-1])*amp
+        end
+    end
+end

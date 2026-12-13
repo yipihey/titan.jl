@@ -4,6 +4,7 @@ using ..MeshMotion: zone_volume
 import ..ModelAtom
 using ..H2Levels: H2Tables
 include("CloudSupport.jl")
+include("RedDensity.jl")
 
 const GEV_TO_G = 1.7826619216279e-24  # 1 GeV/c² in grams
 
@@ -105,12 +106,14 @@ inner edge of the logarithmic grid into equal widths. With `spacing=:sinh`
 the first face after zero is at `inner_radius` and the grid grades
 continuously towards logarithmic spacing. Specify either an outer radius
 (default 22.55 pc) or a total gas mass in solar units. The latter inverts
-panel B. Panels C–E can end earlier and then hold their last values.
+panel B. With `red_density=true` the red inflow integrates panel A
+between mass landmarks instead of differencing panel B. Panels C–E can end earlier and then hold their last values.
 """
 function build_abn02_state(;
     nz::Int = 48,
     R_out_pc::Union{Nothing,Real} = nothing,
     cloud_msun::Union{Nothing,Real} = nothing,
+    red_density::Bool = false,
     grade_a::Float64 = 10.5,
     config_path::AbstractString = joinpath(@__DIR__, "..", "..", "configs", "popiii_default.toml"),
     epoch::Symbol = :red,
@@ -134,6 +137,8 @@ function build_abn02_state(;
     dterr_rtol::Float64 = 0.05,
 )
     epoch in (:red,:z19) || throw(ArgumentError("Unknown ABN02 epoch $epoch"))
+    red_density && !(epoch === :red && inner_radius !== nothing && cloud_msun !== nothing) &&
+        throw(ArgumentError("Red density requires a red inflow with explicit cloud_msun"))
     nz >= 2 || throw(ArgumentError("ABN02 needs at least two zones"))
     1 <= core_cells < nz || throw(ArgumentError("Need at least one core and one outer shell"))
     inner_radius === nothing && core_cells != 1 &&
@@ -269,12 +274,17 @@ function build_abn02_state(;
     end
     all(>(0),diff(st.r)) || throw(ArgumentError("Unresolved radial shell"))
 
-    # Exact enclosed mass profile M_enc(r) (strictly monotonically increasing)
+    fit_density = red_density ? _red_density(curves,R_out_pc,M_rp) : nothing
+    if red_density
+        @info "Red density fit" log_slope_factors=fit_density.powers
+    end
     st.m[1] = 0.0
     @inbounds for j in 2:(nz + 1)
         rj = st.r[j]
         if rj <= r_p
             st.m[j] = (4.0 * π / 3.0) * ρ_core * rj^3
+        elseif red_density
+            st.m[j] = _red_mass(fit_density,rj)
         else
             st.m[j] = 10.0^_lininterp(M_lr, M_lM, log10(rj / PC_CM)) * M_SUN
         end
@@ -366,7 +376,9 @@ function build_abn02_state(;
         # The fixed reservoir is sampled at the boundary, not in the final
         # cell. With log-linear M(r), dM/dr = (d log M/d log r) M/r.
         # At a tabulated radius use the slope approaching from inside.
-        ρ_out = if R_out <= r_p
+        ρ_out = if red_density
+            last(fit_density.rho)
+        elseif R_out <= r_p
             ρ_core
         else
             i = searchsortedfirst(10.0 .^ M_lr,R_out_pc)
@@ -394,7 +406,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, cloud_msun=nothing, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -407,7 +419,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

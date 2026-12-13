@@ -14,7 +14,7 @@ from pathlib import Path
 import sys
 import tomllib
 
-from abn02_density import PC_CM, M_SUN, samples, shell_particles, source_profile
+from abn02_density import PC_CM, M_SUN, particles_in_shell, samples, shell_particles, source_profile
 from compare_cloud_forces import G, check_gravity, halo_mass, snapshot
 from compare_cloud_states import shell_volume
 
@@ -81,6 +81,49 @@ def support_join(root,mass):
     return i
 
 
+def red_envelope(density,m,pc):
+    """Reintegrate the plotted number density using the four red extrema.
+
+    Use the original panel D/E abscissas independently of the Julia
+    extremum finder. Integrate in cgs with a separately solved power
+    on each interval, retaining all original density knots.
+    """
+    start = density[1][0]
+    radius = 10**start*PC_CM
+    profile = [(radius,10**interpolate(m,start)*M_SUN/shell_volume(0,radius))]
+    radii = [(y,x) for x,y in m]
+    for target in (2.34273,2.96513,3.52458,3.84614,interpolate(m,math.log10(pc))):
+        end = interpolate(radii,target)
+        if not start<end<=density[-1][0]:
+            raise ValueError("Red fit outside landmark range")
+        knots = [(x,y) for x,y in density if start<x<end]+[(end,interpolate(density,end))]
+        base = interpolate(density,start)
+        def trial(power):
+            return profile+[(10**x*PC_CM,profile[-1][1]*10**((y-base)*power)) for x,y in knots]
+        def mass(power):
+            rows = trial(power)
+            return particles_in_shell(0,rows[-1][0],rows)/M_SUN
+        lo,hi = 0.,1.
+        if mass(lo)<=10**target:
+            raise ValueError("No decreasing density at red landmark")
+        while mass(hi)>10**target:
+            hi *= 2
+            if not math.isfinite(hi):
+                raise ValueError("No red mass bracket")
+        while math.nextafter(lo,hi)<hi:
+            mid = (lo+hi)/2
+            if mass(mid)>10**target:
+                lo = mid
+            else:
+                hi = mid
+        verify("mass landmark",mass(hi),10**target)
+        profile = trial(hi)
+        start = end
+    verify("outer radius",profile[-1][0],pc*PC_CM)
+    profile[-1] = (pc*PC_CM,profile[-1][1])
+    return profile
+
+
 def audit(root,later=()):
     args = json.loads((root/"provenance.json").read_text())["args"]
     red = args[:2]==["run","eulerian"]
@@ -102,6 +145,7 @@ def audit(root,later=()):
         rc,mc = 10**lr,10**interpolate(m,lr)
     else:
         rc,mc = (10**z for z in m[0])
+    fit = red_envelope(density,m,s["r"][-1]/PC_CM) if red and "--red-density" in args else None
     def sample(curve,logmass):
         return interpolate(curve,min(logmass,curve[-1][0]))
     rv = rc*(10**v[0][0]/mc)**(1/3)
@@ -130,6 +174,8 @@ def audit(root,later=()):
     for i,r in enumerate(s["r"][1:],1):
         pc = r/PC_CM
         gas = mc*(pc/rc)**3 if pc<=rc else 10**interpolate(m,math.log10(pc))
+        if fit and pc>rc:
+            gas = particles_in_shell(0,r,fit)/M_SUN
         if i<join:
             gas = math.fsum(snap.mass[:i])/M_SUN
         u = 1e5*(speed_at_join*pc/rv if pc<=rv else sample(v,math.log10(gas)))
@@ -159,7 +205,9 @@ def audit(root,later=()):
         prev = gas
     verify("outer velocity",bc["u_outer"],u,speed)
     verify("outer temperature",bc["T_outer"],10**sample(t,math.log10(gas)))
-    if pc<=rc:
+    if fit:
+        rho = fit[-1][1]
+    elif pc<=rc:
         rho = mc*M_SUN/shell_volume(0.,rc*PC_CM)
     else:
         i = bisect_left([10**a for a,b in m],pc)

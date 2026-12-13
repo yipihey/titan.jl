@@ -352,7 +352,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=22) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=23) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -361,6 +361,8 @@ function main(args)
     support_msun = length(args)>=20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
     cia = length(args)>=21 && parse(Bool,args[21])
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
+    red_density = length(args)>=23 && parse(Bool,args[23])
+    red_density && !(action=="run" && source=="eulerian") && error("Red density requires fresh eulerian data")
     cloud_msun === nothing || (action=="run" && source in ("eulerian","z19")) ||
         error("Cloud mass requires fresh eulerian or z19 initial data")
     cia && (action!="run" || isempty(path)) && error("Use CIA with verified H₂ inputs on fresh clouds")
@@ -380,7 +382,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,support_msun,include_convection=!no_convection,
             h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

@@ -29,6 +29,13 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_red_density_is_a_red_inflow_choice(self):
+        for problem,opts in (("z19",["--cloud-msun","20000"]),("abn02",[]),("eulerian",[])):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--red-density",*opts]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"red-density"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_extent_is_positive_and_for_fresh_clouds(self):
         for problem,m in (("eulerian","0"),("z19","nan"),("eulerian","inf"),("abn02","20000")):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--cloud-msun",m]
