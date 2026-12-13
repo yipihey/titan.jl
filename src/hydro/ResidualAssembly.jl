@@ -4,6 +4,17 @@
 # interface transports no energy even if its cell energies differ.
 @inline _thin_flux_over_c(h, left, right) = h * (value(h) >= 0 ? left : right)
 
+# The mass-weighted pressure cancels the neighbouring cell's contribution
+# to u·χF/c in the diffusion limit. Where the flux equation instead uses
+# H/J, that cancellation is absent. Transport pressure work from the
+# donating side there, using the same optical-depth weight as the flux row.
+# Work uses gas velocity u, while the separate energy advection uses u−u_grid.
+@inline function _work_pressure(left, right, ml, mr, u, tie)
+    donor = value(u) >= 0 ? left : right
+    centred = (mr*left + ml*right)/(ml+mr)
+    (1-tie)*centred + tie*donor
+end
+
 # g is the mean direction cosine of the *outgoing* hemisphere.
 # Incoming isotropic radiation carries energy E_bg/2 and flux -c E_bg/4.
 # Write g*(E - E_bg/2) - E_bg/4 as deviations from an isotropic bath
@@ -981,7 +992,7 @@ end
     if lrad
         Eg_row  = rws.row_z
         E_adv_f = rws.row_f1
-        qs_f    = rws.row_f2
+        work_f  = rws.row_f2
         for g in 1:ng
             ie = idx_E(L, g)
             iF = idx_F(L, g)
@@ -994,10 +1005,6 @@ end
             @inbounds for k in 1:nz
                 Eg_row[k] = Eθ[g, k]
             end
-            @inbounds for j in 2:nz
-                qs_f[j] = vefq(f_edd[g, j - 1], f_edd[g, j], rθ[j - 1], rθ[j], rθ[j + 1], sph)
-            end
-
             E_adv_f[1] = zero(T)
             @inbounds for j in 2:nz
                 if cfg.mesh.mode == :lagrangian
@@ -1009,28 +1016,41 @@ end
             end
             E_adv_f[nb] = bc.outer_kind == :inflow ? Aθ[nb] * ur[nb] * (value(ur[nb]) < 0.0 ? T(E_cmb[g]) : Eθ[g, nz]) : zero(T)
 
-            # Compatible interior interface radiation pressure fE_face[j] conjugate to R_mom_rad's
-            # A_j * (qs * f_j E_j - f_{j-1} E_{j-1} / qs) + M_j * avchi_j * F_j / c:
-            # eliminates parasitic neighbor-zone E_{j±1} leakage in wk = div(A u fE) + u·(χ F / c)
-            # across graded spherical radiation shocks (making diffusion-limit P_rad dV/dt strictly
-            # zone-local and positivity-preserving) while telescoping identically in EnergyLedger.
+            # One power per face, with opposite signs in adjacent shells.
+            work_f[1] = Aθ[1] * uθ[1] * (f_edd[g,1] * Eθ[g,1])
+            work_f[nb] = Aθ[nb] * uθ[nb] * (f_edd[g,nz] * Eθ[g,nz])
+            @inbounds for j in 2:nz
+                off = (j - 1) * neqn
+                Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
+                Mj_o = 0.5 * (old.dm[j - 1] + old.dm[j])
+                Mj_θ = 0.5 * (dmθ[j - 1] + dmθ[j])
+                rho_f_n = 0.5 * (dn[j - 1] + dn[j])
+                rho_f_o = 0.5 * (old.rho[j - 1] + old.rho[j])
+
+                qs = vefq(f_edd[g,j-1], f_edd[g,j], rθ[j-1], rθ[j], rθ[j+1], sph)
+                left = f_edd[g,j-1] * Eθ[g,j-1] / qs
+                right = qs * f_edd[g,j] * Eθ[g,j]
+                R_mom_rad = ((Mj_n * Fn[g, j] / rho_f_n) - (Mj_o * old.F[g, j] / rho_f_o)) / (C_LIGHT * C_LIGHT * dt) +
+                            Aθ[j] * (right - left) +
+                            Mj_θ * avchi[g, j] * Fθ[g, j] / C_LIGHT
+
+                tau_pair = 0.5 * (dθ[j - 1] * chi_m[g, j - 1] * (rθ[j] - rθ[j - 1]) +
+                                  dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
+                wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
+                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], uθ[j], wt)
+                work_f[j] = Aθ[j] * uθ[j] * pressure
+                if value(wt) > 0.0
+                    target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
+                    R_tie = Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
+                    R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
+                else
+                    R[off + iF] = R_mom_rad
+                end
+            end
+
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
-                fE_lo = if k == 1
-                    f_edd[g, 1] * Eθ[g, 1]
-                else
-                    (dmθ[k] * (f_edd[g, k - 1] * Eθ[g, k - 1] / qs_f[k]) +
-                     dmθ[k - 1] * (qs_f[k] * f_edd[g, k] * Eθ[g, k])) / (dmθ[k - 1] + dmθ[k])
-                end
-                fE_hi = if k == nz
-                    f_edd[g, nz] * Eθ[g, nz]
-                else
-                    kp = k + 1
-                    (dmθ[kp] * (f_edd[g, k] * Eθ[g, k] / qs_f[kp]) +
-                     dmθ[k] * (qs_f[kp] * f_edd[g, kp] * Eθ[g, kp])) / (dmθ[k] + dmθ[kp])
-                end
-
-                wk = Aθ[k + 1] * uθ[k + 1] * fE_hi - Aθ[k] * uθ[k] * fE_lo
+                wk = work_f[k+1] - work_f[k]
                 if k > 1
                     wk += 0.5 * dmθ[k] * uθ[k] * chi_mom[g, k] * Fθ[g, k] / C_LIGHT
                 end
@@ -1060,31 +1080,6 @@ end
                 R[iF] = Fn[g, 1] - F_in_rad[g]
             else
                 R[iF] = Fn[g, 1] + 0.5 * C_LIGHT * (En[g, 1] - E_in_rad[g])
-            end
-
-            @inbounds for j in 2:nz
-                off = (j - 1) * neqn
-                Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
-                Mj_o = 0.5 * (old.dm[j - 1] + old.dm[j])
-                Mj_θ = 0.5 * (dmθ[j - 1] + dmθ[j])
-                rho_f_n = 0.5 * (dn[j - 1] + dn[j])
-                rho_f_o = 0.5 * (old.rho[j - 1] + old.rho[j])
-
-                qs = qs_f[j]
-                R_mom_rad = ((Mj_n * Fn[g, j] / rho_f_n) - (Mj_o * old.F[g, j] / rho_f_o)) / (C_LIGHT * C_LIGHT * dt) +
-                            Aθ[j] * (qs * f_edd[g, j] * Eθ[g, j] - f_edd[g, j - 1] * Eθ[g, j - 1] / qs) +
-                            Mj_θ * avchi[g, j] * Fθ[g, j] / C_LIGHT
-
-                tau_pair = 0.5 * (dθ[j - 1] * chi_m[g, j - 1] * (rθ[j] - rθ[j - 1]) +
-                                  dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
-                wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
-                if value(wt) > 0.0
-                    target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
-                    R_tie = Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
-                    R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
-                else
-                    R[off + iF] = R_mom_rad
-                end
             end
 
             off_b = (nb - 1) * neqn
