@@ -1,0 +1,2 @@
+Step 366, proposal 0.00018145077135470734, stage 5.314570047826404e-5, theta 1.0: EOSConvergenceError: vef_source: kappa_P + sigma_S <= 0: equilibrium solve failed at ρ=2.355234957806865e-16, T=19.474568640557802 (rnorm=-1.8071496571008376e-6)
+Reproduced accepted step 365 and rolled back failed retry 9.072538567735367e-5

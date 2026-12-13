@@ -151,8 +151,10 @@ was below the configured minimum of 1e−4 s. The failed branch in
 Trbdf2 halves the duration before reporting it. It therefore reports
 a proposal, not an accepted increment. The [accepted steps](cloud/solver.csv)
 include 11 advances with repeated rounded times. This failure differs
-from a clock that cannot advance. The failure status alone cannot
-identify which internal trial equation first failed.
+from a clock that cannot advance. The [exact replay from checkpoint 364](cloud/retry.md) shows that
+the final attempted endpoint encountered a nonpositive angular
+source denominator in the cold second shell. The physical state
+rolled back to step 365.
 
 Following the [central heating analysis](../../../../h2/exchange/cia/centre/README.md),
 the [final endpoint rates](cloud/centre.csv) cover steps 334–365.

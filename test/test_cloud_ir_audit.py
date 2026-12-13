@@ -79,6 +79,26 @@ class IRHistory(unittest.TestCase):
             self.assertLess(float(row["absorb"]),0)
             self.assertGreater(float(row["absorb"])+float(row["scatter"]),0)
 
+    def test_failed_retry_trace(self):
+        root = RAYS/"cloud"
+        stages = read(root/"retry.csv")
+        status = tomllib.loads((root/"status.toml").read_text())
+        end = status["step"]
+        dt = status["dt_s"]
+        # Only returned stages are in the CSV. The final endpoint threw.
+        self.assertEqual([(int(r["step"]),float(r["proposal"]),float(r["theta"]),
+                           int(r["converged"])) for r in stages],
+                         [(end,2*dt,0.5,1),(end,2*dt,1,0),(end,2*dt,1,0),
+                          (end,dt,0.5,1),(end,dt,1,1),(end+1,dt,0.5,0),
+                          (end+1,dt/2,0.5,1)])
+        self.assertEqual([float(stages[4][f"T{i}_K"]) for i in range(1,4)],
+                         [float(r["T_K"]) for r in read(root/"centre.csv")[-3:]])
+        text = (root/"retry.txt").read_text()
+        self.assertIn("vef_source: kappa_P + sigma_S <= 0",text)
+        self.assertIn("T="+stages[-1]["T2_K"],text)
+        self.assertEqual(float(text.split()[-1]),status["attempt_dt_s"])
+        self.assertEqual(dt/4,status["attempt_dt_s"])
+
     def test_pressure_sensitivity_coverage(self):
         rows = read(RAYS/"red-audit.csv")
         available = [r for r in rows if r["trial_drive"]]
