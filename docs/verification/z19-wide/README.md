@@ -355,6 +355,59 @@ python3 -B scripts/cloud_chemistry.py "$RUN" 73 90 --zone integrated | cmp - "$r
 python3 -B scripts/cloud_acoustics.py "$RUN" 73 90 | cmp - "$record/origin/acoustics.csv"
 ```
 
+The [boundary trial](origin/trial78.txt) starts with the original
+step 77 checkpoint. The trial removes the 8.45e−37 cm/s drift at
+step 78. Every other field of the simulated state matches exactly,
+including all velocities at positive radius, molecular populations,
+radiation history and controller state. Both solves used 20 Newton
+iterations and 217 GMRES iterations. This tests one interval only.
+The trial wrote no checkpoint. Use the analysis project at
+`e84d25f3` for this check, with the original numerical environment.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
+  scripts/cloud_origin_trial.jl "$TABLES" "$RUN" "$check/data/prefix.sha256" 78 \
+  | cmp - "$record/origin/trial78.txt"
+```
+
+## Through 4.352 Myr
+
+The [original trajectory](collapse/core.csv) reaches step 104 at
+4,352,018 yr. Central T is 612.72 K and the hydrogen nuclei density
+is 1.651e9 cm⁻³. Shell 64 carries 10.32% of the positive H₂ cooling.
+The [central molecular fraction](collapse/central.csv) is 2.92% by
+hydrogen nuclei. Net neutral three-body formation accounts for
+99.75% of central and 88.95% of [integrated](collapse/integrated.csv)
+net formation. This is still a collapsing cloud.
+
+The [14 additional steps](collapse/cost.csv) advance 6,625 yr in
+879 s with 16,221 linear iterations. Five steps with retries account
+for 509 s. At [step 103](collapse/solver.csv) the solver takes 120 s
+and 2,416 GMRES iterations to advance 131 yr. A simultaneous process
+sample on 13 December at 14:48:10 PST recorded 5,822,880 KiB RSS for
+the calculation, 6,269,440 KiB for the boundary replay, 6,304,384 KiB
+for the Eulerian check and 6,423,184 KiB for the refinement worker.
+These single samples include the Julia runtime and shared pages.
+They cannot determine peak memory or live solver storage. The
+Run 56 directory occupied 39 MiB at step 104.
+
+Rebuild with the previous shell variables. The original trajectory
+retains all 27 recorded nonzero origin velocities through this step.
+
+```sh
+python3 -B scripts/cloud_prefix.py "$RUN" 104 "$check/later" --extend
+cat "$check/data/prefix.sha256" "$record/collapse/prefix.sha256" | cmp - "$check/later/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$check/later" 0 23 24 90 104 | cmp - "$record/collapse/cost.csv"
+python3 -B scripts/red_reversal.py "$RUN" 104 --core --z19 --report-origin > "$check/later/core.csv"
+python3 -B scripts/cloud_line_budget.py "$check/later" > "$check/later/lines.csv"
+for file in solver lines core
+do
+  awk -F, 'NR==1 || $1+0>=91' "$check/later/$file.csv" | cmp - "$record/collapse/$file.csv"
+done
+python3 -B scripts/cloud_chemistry.py "$RUN" 91 104 | cmp - "$record/collapse/central.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 91 104 --zone integrated | cmp - "$record/collapse/integrated.csv"
+```
+
 ## Reproduction
 
 Use solver `6bb989bcb042146bcce9dcf988691628e89d4d52`, Julia 1.12.6,

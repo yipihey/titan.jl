@@ -1,0 +1,2 @@
+(step = 78, dt_used = 7.547106298627244e11, niters = 20, gmres = 217, old_origin = 8.448022576392991e-37, new_origin = 0.0, first_face = -0.00025834901113300717, central_K = 168.87639548411497)
+All other fields and velocities agree exactly
