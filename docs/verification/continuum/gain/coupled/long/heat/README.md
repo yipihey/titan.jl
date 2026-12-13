@@ -106,3 +106,7 @@ The Julia replay checks the saved level populations and the exported
 temperature, radiation temperature, density, mass, H₂ abundance and
 loss, mean convective luminosity, superadiabaticity, turbulent velocity
 and mixing diffusivity. No evolved state is modified.
+
+The [stage-resolved comparison](refine/README.md) found inward
+transport at both stages of every refined step. Treat the apparent
+outward flux at step 253 as unresolved in the original calculation.
