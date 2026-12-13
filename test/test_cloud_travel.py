@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_travel import transport
+from cloud_parcel_pressure import pressure_share, startup
 
 
 class Travel(unittest.TestCase):
@@ -33,6 +34,24 @@ class Travel(unittest.TestCase):
                 writer.writeheader()
                 writer.writerows(rows)
         return list(transport(self.root, 3))
+
+    def test_parcel_pressure(self):
+        # Doubling T adds 15 times the initial radiation pressure.
+        self.assertEqual(pressure_share(3, 15, 2, 2), 1)
+        self.assertEqual(pressure_share(3, 4, 1, 1e-20), 1e-20)
+        self.assertLess(pressure_share(3, 4, 1, -0.5), 0)
+        with self.assertRaises(ValueError):
+            pressure_share(3, 4, 1, -1)
+
+    def test_startup(self):
+        self.evaluate()
+        first, middle, last = startup(self.root, 3)
+        self.assertEqual(first["built_K"], 0)
+        self.assertEqual(middle["built_K"], 0.75/8)
+        self.assertEqual(last["built_K"], 2*0.75)
+        self.assertEqual(last["built_outer"], ((1.5**4)-1)/8)
+        # Integrate endpoint powers for the same ramp. No saturation.
+        self.assertAlmostEqual(last["built_erg"], (4*2*4)*(4*0.75/8+12*1.5)*math.pi)
 
     def test_ramp(self):
         first, middle, last = self.evaluate()

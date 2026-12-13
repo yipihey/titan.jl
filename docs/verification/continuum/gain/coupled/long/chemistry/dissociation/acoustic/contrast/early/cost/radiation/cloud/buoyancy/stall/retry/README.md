@@ -80,6 +80,15 @@ The leading window spans 424 clock ticks, the largest multiple of
 eight ticks shorter than the accepted duration. Inspect actual step
 counts and durations before interpreting convergence.
 
+The four-interval test [accepted seven steps](partial.csv), then
+[stopped](incomplete.csv) before attempting Newton. Of 42 clock ticks
+remaining, the proposal took 38, leaving 30.5176 µs. The configured
+minimum is 100 µs. Two 21-tick advances would each fit the minimum
+and the current proposal. The old controller guarded only a single
+remaining tick. There is no four-interval endpoint and the eight-way
+test never began. This is a separate scheduling failure. Avoiding it
+would leave the conservation errors below to be explained.
+
 ## Mass and energy over a common clock window
 
 The first two completed [levels](resolution.csv) of the subdivision
@@ -127,6 +136,43 @@ python3 -B scripts/refinement_mass.py "$RUN" "$SERIES/reference" \
     --trial-reference "$PROBE/cap-1.h5"
 python3 -B scripts/refinement_mass.py "$RUN" "$SERIES" \
     --trial-reference "$PROBE/cap-1.h5" --window-s=0.00323486328125
+```
+
+## Where did the missing mass go?
+
+The [instrumented replay](matched.csv) reproduces the saved
+one-interval endpoint exactly, including its 8.377e37 erg imbalance.
+For each [accepted iterate](steps.csv), sum the signed continuity
+residuals multiplied by the **stage** duration. The first two
+Newton updates leave −1.570e19 g. A Cauchy fallback then changes
+the density of shell 83 by +5.278e−8 and shell 84 by −2.090e−8
+relative to the starting state. The mass residual becomes −7.3224e25 g.
+Its largest local magnitude is 3.8804e26 g in shell 84.
+
+The fallback lowers the largest scaled residual from 3.714e−7 to
+3.187e−7, below the [rescue criterion](exits.csv) of 5e−7.
+The mass row alone reaches 5.278e−8. The second stage solves
+against a history that already contains this error. Its final
+continuity residual sums to only −6.696e18 g. The second-stage
+density changes in the trace are relative to that extrapolated
+history.
+
+For γ = 2 − √2, combine these two residual sums as
+R₁/[γ(2−γ)] + R₂. This gives −8.83891574e25 g, within 1.31e18 g
+of the independently integrated change minus the supplied mass
+(less than 0.001 of the storage scale). Thus the mass error comes
+from accepting the first-stage fallback. The endpoint error estimate
+of 0.581 cannot detect it. A smaller residual relative to total
+shell mass can still overwhelm the physically exchanged mass. This
+does not establish the origin of every energy error.
+
+Run this after the one-interval subdivision above. The script checks
+the solver source digest before inserting observers in memory. It
+checks the input digests again and requires the entire saved state to
+match before writing the final record.
+
+```sh
+trial_julia scripts/cloud_mass_stage.jl "$TABLES" "$RUN" "$SERIES/bins-1.h5" "$TRACE"
 ```
 
 ## Independent reflecting-box failure

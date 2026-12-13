@@ -48,7 +48,12 @@ the development of the temperature split.
    from the first recorded step. The integrated speed through 931 yr
    corresponds to only 6.55e−7 of the half mixing length used in the
    contrast. This is a measure at a fixed face. The model has no
-   resolved trajectory of an individual eddy.
+   resolved trajectory of an individual eddy. A [finite pressure
+   test][budget] finds that warming the inner shell by the initial
+   contrast requires 115% of its gas pressure under the parcel's
+   equilibrium radiation assumption. Accumulating the contrast over
+   the measured travel instead keeps both shells below one millionth
+   through step 33. This is a sensitivity test on fixed histories.
 3. **Chemical response.** Substituting gas thermodynamics alone can
    produce a negative in-phase heat capacity at the very slow
    turnover frequency. [Finite-duration forcing][finite] on the same
@@ -98,6 +103,7 @@ comparisons. None of these trajectories is a verified stellar endpoint.
 [initial]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/README.md
 [fit]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/README.md
 [fresh]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/README.md
+[budget]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/evolution/README.md#can-that-warm-parcel-exist-at-fixed-pressure
 [wave]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/wave/README.md
 [finite]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/finite/README.md
 [hm]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/drivers/detachment/README.md
