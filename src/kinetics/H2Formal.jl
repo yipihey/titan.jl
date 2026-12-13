@@ -100,6 +100,49 @@ end
     power,absorption
 end
 
+# For a fixed transition α and continuum depth c are constant across
+# velocity bins. The Gaussian is nonnegative, so the signed total depth
+# lies between c and α*maxpath+c, including gain and cancellation.
+# Test both endpoints with the same product ordering as the bin loop.
+@inline _unit_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
+    maxpath isa Float64 && abs(c) <= _UNIT_ROUNDING &&
+    abs(α*maxpath+c) <= _UNIT_ROUNDING
+
+@inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
+                        ::Val{diagnostics},::Val{unit}) where {diagnostics,unit}
+    J = L = beta = Je = 0.0
+    @inbounds for b in lo:hi
+        ϕ = profile[b]
+        Δv = weights[b]
+        a = α*(ϕ*ds)
+        j = η*(ϕ*ds)
+        e,q,w = unit ? (1.0,1.0,0.5) : _weights(a+c)
+        incident = I[b,i]
+        I[b,i] = incident*e + (j+S)*q
+        external = incident*q + S*w
+        avg = external + j*w
+        wt = Δv*ϕ
+        J += wt*avg
+        if a > 0
+            L += wt*(a*w)
+            beta += wt*(q+c*w)
+            Je += wt*external
+        else
+            # No positive local opacity to split off. Use ordinary
+            # Lambda iteration for this part of the profile.
+            beta += wt
+            Je += wt*avg
+        end
+        if diagnostics
+            Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
+            D[b,i] = Dout
+            power += Δv*Dout
+            absorption += Δv*Davg
+        end
+    end
+    J,L,beta,Je,power,absorption
+end
+
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool)
@@ -130,14 +173,19 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
         # velocity grid. Find it once for the entire transition table.
         nb = length(grid.v)
         lo,hi = nb+1,nb
+        peak = 0.0
         for b in eachindex(grid.v)
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
             profile[b] = abs(x) < 6 ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
             if profile[b] != 0
+                if !diagnostics
+                    peak = max(peak,profile[b])
+                end
                 lo = min(lo,b)
                 hi = b
             end
         end
+        maxpath = peak*ds
         for (i,tr) in enumerate(model.transitions)
             α,η = coeff.α[i,k],coeff.η[i,k]
             if χc isa SpectralContinuum
@@ -148,36 +196,14 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
                 S = emission*coeff.B[i,k]
             end
             base = Ic[i]
-            J = L = beta = Je = absorption = power = 0.0
+            absorption = power = 0.0
             power,absorption = _wings!(I,D,i,1:lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
-            for b in lo:hi
-                ϕ = profile[b]
-                Δv = grid.weights[b]
-                a = α*(ϕ*ds)
-                j = η*(ϕ*ds)
-                e,q,w = _weights(a+c)
-                incident = I[b,i]
-                I[b,i] = incident*e + (j+S)*q
-                external = incident*q + S*w
-                avg = external + j*w
-                wt = Δv*ϕ
-                J += wt*avg
-                if a > 0
-                    L += wt*(a*w)
-                    beta += wt*(q+c*w)
-                    Je += wt*external
-                else
-                    # No positive local opacity to split off. Use ordinary
-                    # Lambda iteration for this part of the profile.
-                    beta += wt
-                    Je += wt*avg
-                end
-                if diagnostics
-                    Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
-                    D[b,i] = Dout
-                    power += Δv*Dout
-                    absorption += Δv*Davg
-                end
+            if !diagnostics && _unit_profile(α,c,maxpath)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true))
+            else
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false))
             end
             power,absorption = _wings!(I,D,i,hi+1:nb,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.Jbar[i,k] += fraction*J

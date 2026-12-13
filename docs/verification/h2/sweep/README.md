@@ -102,3 +102,6 @@ cmp "$OUT/fields.csv" docs/verification/h2/sweep/fields.csv
 Timing varies with system load. The comparison checks reproducibility
 against the existing discretization. It cannot establish the physical
 accuracy of the discretization or the speed of a full collapse.
+
+The [profile comparison](profile/README.md) tests the next change on
+three cloud states with collision-induced continuum absorption.

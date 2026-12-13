@@ -36,6 +36,31 @@ end
     end
 end
 
+@testset "Only shorten an entire profile with unit transmission" begin
+    h = H2Lines._UNIT_ROUNDING
+    unit = H2Lines._unit_profile
+    @test unit(-2h,h,1.)  # both signed endpoints are on the limit
+    @test !unit(-2h,nextfloat(h),1.) # centre cancels, wings exceed it
+    @test !unit(nextfloat(h),0.,1.)
+    @test !unit(-nextfloat(h),0.,1.)
+    @test !unit(0.,0.,Inf)
+    # Use the ordinary bin loop as a bitwise control. Compare both
+    # intensity and all four angular moments, including gain, underflow,
+    # spontaneous emission and nonzero continuum.
+    profile = [nextfloat(0.),0.01,0.125,0.5,0.25,0.15]
+    weights = [0.25,0.5,0.5,0.5,0.5,0.25]
+    for c in (-h,-h/2,0.,h/2,h), α in (-2h,-h,0.,nextfloat(0.),h,2h)
+        unit(α,c,2maximum(profile)) || continue
+        function result(shortcut)
+            I = reshape([0.,1.,3.,0.5,5.,7.],:,1)
+            moments = H2Lines._bins!(I,nothing,1,1,6,profile,weights,2.,α,0.3,c,
+                0.2,1.,1.,0.5,1.,0.,0.,Val(false),shortcut)
+            (I,moments)
+        end
+        @test isequal(result(Val(false)),result(Val(true)))
+    end
+end
+
 @testset "Excess intensity and path mean through absorbing and amplifying lines" begin
     setprecision(BigFloat,384) do
         for c in (-1.,-1/16,-1e-12,-1e-30,0.,1e-30,1e-12,1/128,1/64,prevfloat(1/16),1/16,nextfloat(1/16),0.5,1.,32.),
