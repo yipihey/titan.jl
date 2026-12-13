@@ -112,6 +112,16 @@ and free-surface radius rows instead impose momentum balance.
     return cfg.mesh.mode == :eulerian && (j == 1 || !cfg.hydro.hydrostatic)
 end
 
+# Velocity constraints are independent of grid motion, e.g. flow through
+# an Eulerian face. A free surface solves the momentum equation instead.
+@inline inner_velocity(cfg::TitanConfig, bc::BoundarySpec) =
+    (cfg.mesh.regular_centre || bc.inner_kind == :wall) ? 0.0 : bc.u_inner
+
+@inline function outer_velocity(bc::BoundarySpec)
+    bc.outer_kind in (:free, :constant_p) && return nothing
+    return bc.outer_kind == :inflow ? bc.u_outer : 0.0
+end
+
 """Equation index layout within each block `b ∈ 1 .. nz + 1`."""
 struct EqLayout
     neqn::Int

@@ -894,13 +894,7 @@ end
     forces = diag_out === nothing ? nothing : (
         gravity=fill(NaN,nz), pressure=fill(NaN,nz), radiation=fill(NaN,nz),
         viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz))
-    @inbounds begin
-        if bc.inner_kind == :wall || cfg.mesh.regular_centre
-            R[L.iu] = un[1]
-        else
-            R[L.iu] = un[1] - bc.u_inner
-        end
-    end
+    @inbounds R[L.iu] = un[1] - inner_velocity(cfg, bc)
     @inbounds for j in 2:nz
         off  = (j - 1) * neqn
         Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
@@ -962,11 +956,10 @@ end
     forces === nothing || (diag_out[:momentum] = forces)
     @inbounds begin
         off_b = (nb - 1) * neqn
-        if bc.outer_kind == :wall
-            R[off_b + L.iu] = un[nb]
-        elseif bc.outer_kind == :inflow
-            R[off_b + L.iu] = un[nb] - bc.u_outer
-        elseif bc.outer_kind in (:free, :constant_p)
+        prescribed_u = outer_velocity(bc)
+        if prescribed_u !== nothing
+            R[off_b + L.iu] = un[nb] - prescribed_u
+        else
             Mb_n = 0.5 * dmn[nz]
             Mb_o = 0.5 * old.dm[nz]
             Mb_θ = 0.5 * dmθ[nz]
@@ -995,8 +988,6 @@ end
             else
                 R[off_b + L.iu] = w_b
             end
-        else
-            R[off_b + L.iu] = un[nb]
         end
     end
 
