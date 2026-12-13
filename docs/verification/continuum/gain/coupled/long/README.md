@@ -278,3 +278,11 @@ The stored histories and digest manifest cover 331 checkpoints.
 The public explorer matched the same six scalar checks across 334
 frames through 333 and all 16,566,400 profile bytes. Steps 332 and
 336 include browser test pauses. Exclude them from timing.
+
+The [pressure and energy checks](chemistry/dissociation/acoustic/README.md)
+trace fast heating of a tiny expanding region to inward convective
+transport. We verified histories and checkpoint digests through 350.
+Steps 341–350 advanced 844.55 simulated seconds in 285.28 solver
+seconds using 1,236 GMRES iterations, four Newton rejections and
+three error rejections. The explorer matched all six scalar checks
+and 17,657,600 profile bytes through step 355.

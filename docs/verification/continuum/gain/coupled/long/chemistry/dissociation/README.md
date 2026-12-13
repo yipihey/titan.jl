@@ -164,9 +164,30 @@ cooling with magnitude 5.60e−7 times the H₂ line loss. Neither
 the hot central cell nor the shorter timesteps establish protostar
 formation.
 
+## Heating faster than the pressure response
+
+The [energy and momentum analysis](acoustic/README.md) covers steps
+310–350. At 350 the central temperature reaches 7,101 K as the
+density falls. A large inward convective flux heats this shell.
+At step 346 the net molecular rate turns positive as the H⁻
+channel overtakes neutral dissociation. At 350 the [central
+molecular fraction](central.csv) is still just 2.346e−7, compared
+with 0.04586 in the [densest shell](peak.csv).
+
+The [reverse-rate check](reverse.csv) now isolates excitation of
+neutral atomic hydrogen. We use the same 50 states as HI_DATA in
+the dilute limit, with weights 4n² and excitation energies
+13.59843449 (1 − 1/n²) eV. Holding the EOS H₂ levels fixed,
+multiply the ground-state reverse rate by (Z_H / 4)² for the
+two H atoms. At step 350 this reduces the absolute discrepancy
+relative to forward plus reverse from 2.014e−5 to 1.56e−8.
+The maximum with excitation over steps 281–350 is 4.34e−8.
+The columns for the ground-state comparison are retained. These
+diagnostics leave the solver and its table choices unchanged.
+
 ## Reproduction
 
-Use the [pilot](../../README.md), solver 601792e, analysis 247a84d and
+Use the [pilot](../../README.md), solver 601792e, analysis a409c9e and
 Python 3.11+ with h5dump. LINES and PART must be fresh directories.
 Use the [pinned tables](../../../../../../h2/tables.toml). Compare the
 digest for each optical depth record with [the manifest](../../prefix.sha256).
@@ -174,13 +195,13 @@ digest for each optical depth record with [the manifest](../../prefix.sha256).
 ```sh
 python3 -B test/test_cloud_chemistry.py
 python3 -B test/test_cloud_dissociation.py
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 > central.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 --zone peak > peak.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 --zone integrated > integrated.csv
-python3 -B scripts/cloud_centre.py "$RUN" 310 330 > centre.csv
-python3 -B scripts/cloud_heat.py "$RUN" 281 330 > heat.csv
-python3 -B scripts/force_window.py "$RUN" 281 330 --shells 55 60 65 > forces.csv
-julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 330
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 350 --zone integrated > integrated.csv
+python3 -B scripts/cloud_centre.py "$RUN" 310 350 > centre.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 350 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 350 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 350
 julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
 python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
 ```
