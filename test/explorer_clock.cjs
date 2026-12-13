@@ -120,6 +120,18 @@ async function verify(browser,touch) {
     return [a,b,c,d,test(rows),test([])];
   });
   assert.deepEqual(sparse,[[-5,0],[NaN,0],[NaN,0],[NaN,NaN],[-6,-1,0],[NaN,-1,0]]);
+  const split = await page.evaluate(()=>{
+    const t=1e14, dt=1/1024;
+    const frames=[0,1,2].map(step=>({s:{step,time_s:t,time_lo_s:step*dt,dt_s:dt,gmres:4}}));
+    const rows=parsePerf("step,t_s,dt_s,time_lo_s\n1,"+t+","+dt+","+dt+"\n2,"+t+","+dt+","+2*dt+"\n",frames);
+    recentOffsets(frames,rows);
+    const span=()=>intervalCost(rows,frames[0].s,frames[2].s);
+    const good=span();
+    rows[0].time_lo_s=0;
+    return [frames.map(f=>f.s.recent_s),good.duration_s,good.clock_increment_s,good.gmres,
+      rows[0].clock_minus_dt_s,span(),sameClock(frames[1].s,frames[2].s)];
+  });
+  assert.deepEqual(split,[[-2/1024,-1/1024,0],2/1024,2/1024,8,0,null,false]);
   assert.deepEqual(errors,[]);
   console.log(touch?"touch":"desktop","history verified",csv.length,"frames, last 27 steps",span);
   await page.close();

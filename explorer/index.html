@@ -672,8 +672,8 @@ function acousticSample(previous, s, f) {
   const sound = positiveRatio(R_SUN_CM * 10**f.logr_o[0],gasSoundSpeed(f,0));
   const ratio = s.step>0 ? positiveRatio(s.dt_s,sound) : NaN;
   const start = previous?.s;
-  const same = start && start.step+1 === s.step && start.time_s < s.time_s &&
-    start.time_s+s.dt_s === s.time_s && previous.f.logr_o[0] === f.logr_o[0];
+  const same = start && start.step+1 === s.step && validAdvance(start,s,s.dt_s) &&
+    previous.f.logr_o[0] === f.logr_o[0];
   const heating = same && start.T_c>0 && s.T_c>0 && ratio>0 ?
     Math.log1p((s.T_c-start.T_c)/start.T_c)/ratio : NaN;
   return {centre_sound_s:sound, centre_dt_over_sound:ratio,
@@ -688,7 +688,8 @@ const SLAB = {
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
-  time_s: ["Elapsed simulation time (s)", false], newton: ["Newton iterations", false],
+  time_s: ["Elapsed simulation time (s)", false], time_lo_s: ["Residual added to rounded simulation time (s)", false],
+  newton: ["Newton iterations", false],
   gmres: ["GMRES iterations including retries", false], error_estimate: ["Raw controller value (mode dependent)", false],
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
@@ -884,7 +885,7 @@ async function loadRun(e, retry=true) {
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
-      ? (s.time_s - first.time_s) / 31557600 : s.t_yr - first.t_yr;
+      ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
     const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
     let perf = [];
     if (e.perf !== false) {
@@ -920,6 +921,34 @@ async function loadRun(e, retry=true) {
       { frames: [], desc: {}, fin: new Set(), scalars: [], ranges: {}, perf: [], err:error };
   }
 }
+// A perf record calls the rounded epoch t_s. A frame calls it time_s.
+// Subtract epochs before applying residuals so a short span stays visible.
+function epoch(o) { return o?.time_s ?? o?.t_s; }
+function residual(o) { return "time_lo_s" in o ? o.time_lo_s : 0; }
+function clockDifference(a,b) {
+  return (epoch(a)-epoch(b)) + (residual(a)-residual(b));
+}
+function sameClock(a,b) {
+  return finite(epoch(a)) && epoch(a) === epoch(b) && finite(residual(a)) && residual(a) === residual(b);
+}
+function clockLabel(s) {
+  const lo = residual(s);
+  return s.time_s + " s" + (lo ? (lo > 0 ? " + " : " − ") + Math.abs(lo) + " s" : "");
+}
+function timeSum(a,b) {
+  const sum = a+b, v = sum-a;
+  return [sum,(a-(sum-v))+(b-v)];
+}
+function validAdvance(a,b,dt) {
+  const t = epoch(a), end = epoch(b);
+  if (!finite(t) || !finite(end) || !(dt>0 && finite(dt))) return false;
+  if (!("time_lo_s" in a || "time_lo_s" in b)) return t < end && t+dt === end;
+  const lo = a.time_lo_s, tail = b.time_lo_s;
+  if (!finite(lo) || !finite(tail) || t+lo !== t || end+tail !== end || !(clockDifference(b,a)>0)) return false;
+  const [hi,err] = timeSum(t,dt), [next,rem] = timeSum(hi,err+lo);
+  const [left,e] = timeSum(end,-t);
+  return next === end && (tail === rem || (tail === 0 && left+(e-lo) === dt));
+}
 function parsePerf(txt, frames = []) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
   lines.pop(); // Ignore a trailing row still being appended.
@@ -932,10 +961,10 @@ function parsePerf(txt, frames = []) {
   let prev;
   for (const o of rows) {
     const s = saved.get(o.step);
-    o.gmres = finite(o.t_s) && s?.time_s === o.t_s && Number.isSafeInteger(s.gmres)
+    o.gmres = sameClock(s,o) && Number.isSafeInteger(s.gmres)
       && s.gmres >= 0 ? s.gmres : NaN;
-    const before = prev?.step === o.step-1 ? prev.t_s : saved.get(o.step-1)?.time_s;
-    o.clock_increment_s = finite(before) && finite(o.t_s) ? o.t_s-before : NaN;
+    const before = prev?.step === o.step-1 ? prev : saved.get(o.step-1);
+    o.clock_increment_s = finite(epoch(before)) && finite(o.t_s) ? clockDifference(o,before) : NaN;
     o.clock_minus_dt_s = finite(o.dt_s) && o.dt_s > 0 ? o.clock_increment_s-o.dt_s : NaN;
     prev = o;
   }
@@ -965,15 +994,15 @@ function recentOffsets(frames,perf) {
   const end = frames.at(-1)?.s;
   if (!Number.isSafeInteger(end?.step) || !finite(end.time_s)) return;
   const elapsed = elapsedTime();
-  let time = end.time_s;
+  let time = end;
   for (let k = end.step; k >= frames[0].s.step; k--) {
     const s = saved.get(k), row = ledger.get(k);
-    if ((!s && !row) || (s && s.time_s !== time) || (row && row.t_s !== time)) break;
+    if ((!s && !row) || (s && !sameClock(s,time)) || (row && !sameClock(row,time))) break;
     if (s) s.recent_s = elapsed.seconds ? -elapsed.seconds : 0;
     const dt = row ? row.dt_s : s.dt_s;
     if (!finite(dt) || dt <= 0 || (s && finite(s.dt_s) && s.dt_s !== dt)) break;
-    const before = ledger.get(k-1)?.t_s ?? saved.get(k-1)?.time_s;
-    if (!(before < time && before + dt === time)) break;
+    const before = ledger.get(k-1) ?? saved.get(k-1);
+    if (!validAdvance(before,time,dt)) break;
     elapsed.add(dt);
     time = before;
   }
@@ -1122,8 +1151,9 @@ function match(key, s) {
   const mode = $("mtch").value;
   if (mode === "time_s" || mode === "step") {
     // Rounded years cannot distinguish all steps near the clock limit.
-    const fr = finite(s[mode]) && RUNS[key].frames.find(f => f.s[mode] === s[mode]);
-    return {k:key, fr, label:mode === "step" ? "exact step" : "exact elapsed time " + s.time_s + " s"};
+    const fr = finite(s[mode]) && RUNS[key].frames.find(f =>
+      mode === "step" ? f.s.step === s.step : sameClock(f.s,s));
+    return {k:key, fr, label:mode === "step" ? "exact step" : "exact elapsed time " + clockLabel(s)};
   }
   const coord = q => {
     if (mode === "time") return finite(q.time_s) ? q.time_s : q.t_yr * 31557600;
@@ -1132,7 +1162,8 @@ function match(key, s) {
   const target = coord(s);
   let fr = null, delta = Infinity, lo = Infinity, hi = -Infinity;
   for (const candidate of RUNS[key].frames) {
-    const d = coord(candidate.s) - target;
+    const d = mode === "time" && finite(s.time_s) && finite(candidate.s.time_s)
+      ? clockDifference(candidate.s,s) : coord(candidate.s) - target;
     if (!finite(d)) continue;
     lo = Math.min(lo,d); hi = Math.max(hi,d);
     // Ties retain the first saved frame. Never extrapolate an interpolated state.
@@ -1567,20 +1598,20 @@ function intervalCost(rows, a, b) {
   if (start+n > rows.length || !finite(a.time_s)) return null;
   const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
   const elapsed = elapsedTime();
-  let time = a.time_s, wall = 0, gmres = 0, newton = 0, error = 0;
+  let time = a, wall = 0, gmres = 0, newton = 0, error = 0;
   for (let i=0; i<n; i++) {
     const o = rows[start+i];
-    if (o.step !== a.step+1+i || !(o.dt_s > 0 && finite(o.t_s) && time < o.t_s && time+o.dt_s === o.t_s)) return null;
+    if (o.step !== a.step+1+i || !validAdvance(time,o,o.dt_s)) return null;
     elapsed.add(o.dt_s);
-    time = o.t_s;
+    time = o;
     wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
     gmres += count(o.gmres);
     newton += count(o.rej_newton);
     error += count(o.rej_err);
   }
-  if (time !== b.time_s || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
+  if (!sameClock(time,b) || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
-    clock_increment_s:b.time_s-a.time_s, wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
+    clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error};
 }
 function drawInterval(R) {
@@ -1752,7 +1783,7 @@ function probe() {
   $("definition").textContent = R.desc[k];
   const e = R.source;
   $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
-    finite(fr.s.time_s) ? fr.s.time_s + " s" : fr.s.t_yr + " yr",
+    finite(fr.s.time_s) ? clockLabel(fr.s) : fr.s.t_yr + " yr",
     R.meta.parcel_replay ? "Parcel replay of " + R.meta.parcel_replay.source + " · contrast SHA-256 " + R.meta.parcel_replay.contrast_sha256 : "",
     e.commit ? "commit " + e.commit : "commit unknown",
     e.source_id ? "source SHA-256 " + e.source_id : "",
@@ -1801,6 +1832,7 @@ $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];
   if (!R?.perf.length) return;
   const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"];
+  if ("time_lo_s" in R.perf[0]) keys.push("time_lo_s");
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });
