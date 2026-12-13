@@ -60,6 +60,7 @@ input[type=number]::placeholder { color: var(--faint) }
 .card .hd h3 { font-size: 12.5px; font-weight: 600; margin: 0 }
 .card .hd .val { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
   margin-top: 4px; height: 2lh; overflow: auto; overflow-wrap: anywhere }
+#coolingPeak { margin-top: 5px; min-height: 44px; width: 100%; white-space: pre-line; font-size: 12px }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 @media (max-width: 600px) { #nuv { height: 4lh } }
@@ -172,6 +173,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <details class="stopped"><summary id="stoppedsum">Stopped runs</summary><div class="tablewrap"><table id="stoptab"></table></div></details>
   </section>
 
+  <p id="runReview" class="specwarn" hidden></p>
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
     <div class="ctl"><label for="ovr">Overlay</label>
@@ -1325,6 +1327,19 @@ function buildProfiles() {
     c.classList.toggle("pair", P.c.length === 2);
     c.classList.toggle("multi", P.c.length > 2);
     c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<div class="plot"><canvas id="pc${k}"></canvas><div class="guide" id="guide${k}" hidden></div></div>`;
+    if (P.c[0][0] === "h2_cooling_share") {
+      const peak = document.createElement("button");
+      peak.type = "button";
+      peak.id = "coolingPeak";
+      peak.addEventListener("click", () => {
+        const zone = RUNS[ST.run]?.frames[ST.i]?.s.cooling_zone;
+        if (!Number.isInteger(zone)) return;
+        $("zone").value = zone;
+        $("field").value = "h2_cooling_share";
+        selectZone();
+      });
+      c.querySelector("h3").after(peak);
+    }
     box.appendChild(c);
     const cv = c.querySelector("canvas");
     const coordinate = e => {
@@ -1366,6 +1381,11 @@ function drawProfiles() {
     return;
   }
   const xk = $("xax").value, fr = R.frames[ST.i];
+  const peak = $("coolingPeak"), {cooling_zone:zone, cooling_share:share} = fr.s;
+  peak.disabled = !Number.isInteger(zone) || !finite(share);
+  const identity = ST.run + " · step " + fr.s.step;
+  peak.textContent = identity + (R.source.review ? " · ⚠ See review" : "") + "\n" + (peak.disabled ? "Peak unavailable" :
+    "Inspect peak zone " + zone + " (" + (100*share).toFixed(2) + "%)");
   const auto = frameAutoX(ST.run, xk, fr);
   if (xk === "logm") [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { if (ST.xlim[xk][j] === null && auto && finite(auto[j])) $(id).placeholder = auto[j].toFixed(2) });
   const xl = xwin(xk, auto), zoom = xl !== auto;
@@ -2080,6 +2100,9 @@ $("radCSV").addEventListener("click",()=>{
 });
 function drawAll() {
   const R = RUNS[ST.run];
+  const review = R?.source?.review;
+  $("runReview").hidden = !review;
+  $("runReview").textContent = review ? ST.run + " · " + review : "";
   safe(drawContinuumBudget);
   safe(drawTracerBudget);
   safe(drawHeatReplay);

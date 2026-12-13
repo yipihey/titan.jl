@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
+# Reviews belong to a documented run, independent of menu order or directory name.
+REVIEWS = json.loads(Path(__file__).with_name("reviews.json").read_text())
 LEDGERS = {"solver.csv": ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error"),
            "conservation.csv": ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance")}
 
@@ -252,6 +254,9 @@ class Run:
                 entry["clock_stop"] = stop
             raw = (self.root / "provenance.json").read_bytes()
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
+            if review := REVIEWS.get(entry["provenance_id"]):
+                entry["review"] = review
+                entry["label"] = "⚠ " + entry["label"] + " · " + review
             for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
                 if item:
                     entry[kind+"_replay_id"] = item["sha256"]

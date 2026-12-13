@@ -61,6 +61,14 @@ function cubeBound(r) {
       assert.equal(h.cooling_zone,ref[peak].zone);
       assert.equal(h.cooling_share,profile[peak].h2_cooling_share);
       assert.equal(h.cooling_power,profile[peak].h2_shell_power);
+      const label=await page.textContent("#coolingPeak");
+      assert(label.startsWith(await page.inputValue("#run") + " · step " + step));
+      assert(label.includes("zone " + h.cooling_zone + " (" + (100*h.cooling_share).toFixed(2) + "%)"));
+      await page.tap("#coolingPeak",{timeout:3000});
+      assert.equal(+(await page.inputValue("#zone")),h.cooling_zone);
+      assert.equal(await page.inputValue("#field"),"h2_cooling_share");
+      assert.equal(await page.textContent("#sample"),h.cooling_share.toPrecision(9));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     assert(await page.evaluate(()=>{
       const invalid = [

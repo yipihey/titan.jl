@@ -57,6 +57,17 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_review_follows_provenance_independently_of_status(self):
+        original = self.entry()
+        with patch.dict(viewer["REVIEWS"], {original["provenance_id"]: "Review text"}):
+            reviewed = self.entry()
+            self.assertEqual(reviewed["review"], "Review text")
+            self.assertIn("Review text", reviewed["label"])
+            self.assertEqual(reviewed["status"], original["status"])
+            with (self.run_dir / "provenance.json").open("a") as stream:
+                stream.write(" ")
+            self.assertNotIn("review", self.entry())
+
     def test_clock_stop(self):
         record = self.run_dir/"status.toml"
         failure = ('state = "failed"\nstep = 2\nfailure_mode = "time_resolution"\n'

@@ -145,3 +145,18 @@ for f in energy faces response check; do cmp "$OUT/$f.csv" "$HERE/$f.csv"; done
 python3 -B test/check_cloud_shell.py --profiles "$RUN" 1 20 50 54 62 66 > "$OUT/profiles.csv"
 node test/explorer_cooling.cjs "$URL" "$OUT/profiles.csv"
 ```
+
+## Identifying this replay on a phone
+
+The explorer marks this failed experiment in its menu and above the
+controls using the SHA-256 of provenance.json in [the saved index](stall/prefix.sha256).
+The review is separate from the recorded process exit reason. Moving
+the run in the list preserves the review. A different run with the
+same solver revision does not inherit it.
+
+On the H₂ cooling fraction chart, the button gives the current run, step
+and peak across all shells in the primary profile, including shells outside
+the zoom. Tap it to select that shell in the probe. A selected shell stays
+at that index as time changes. The peak is recomputed for each profile.
+At step 512 the positive cooling fraction in zone 1 is 3.35e−32 and
+zone 84 accounts for 99.86%. These are simultaneous measurements.
