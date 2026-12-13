@@ -1,5 +1,8 @@
 # The first-law correction changes the outer cloud early
 
+The [continuation through step 283](cost/README.md) measures the
+later central heating, pressure and solver cost.
+
 At the last common time before the time controllers diverge, the
 [largest temperature difference](states.csv) is in shell 83. Its outer
 face lies at 1.08524e18 cm. The trial has 6.92 times the outward
