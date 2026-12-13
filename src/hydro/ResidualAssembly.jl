@@ -4,18 +4,19 @@
 # interface transports no energy even if its cell energies differ.
 @inline _thin_flux_over_c(h, left, right) = h * (value(h) >= 0 ? left : right)
 
-# The mass-weighted pressure cancels the neighbouring cell's contribution
-# to u·χF/c in the diffusion limit. Where the flux equation instead uses
-# H/J, that cancellation is absent. Transport pressure work from the
-# donating side there, using the same optical-depth weight as the flux row.
-# Work uses gas velocity u, while the separate energy advection uses u−u_grid.
-@inline function _donor_pressure(fl, fr, qs, u, energy)
-    value(u) >= 0 ? fl*energy/qs : qs*fr*energy
+# Energy is already reconstructed at the face. Interpolate the angular
+# factor there. Applying the sphericality factor a second time to a
+# streaming field would shift an inverse-square profile by half a cell.
+# Linear interpolation keeps f between the two moment ratios.
+@inline function _thin_work_pressure(fl, fr, rl, r, rr, energy)
+    energy * (fl + (fr-fl) * ((r-rl)/(rr-rl)))
 end
 
-@inline function _work_pressure(left, right, ml, mr, donor, tie)
+# The centred work pairs with the pressure gradient in the diffusion
+# equation. Transition to the face value with the flux constraint.
+@inline function _work_pressure(left, right, ml, mr, thin, tie)
     centred = (mr*left + ml*right)/(ml+mr)
-    (1-tie)*centred + tie*donor
+    (1-tie)*centred + tie*thin
 end
 
 # The usual van Leer reconstruction is bounded on a uniform grid.
@@ -1053,8 +1054,8 @@ end
                     Ea = same ? Ew : _radiation_face_energy(Eg_row, rθ, rcθ, ur[j], j, nz)
                     E_adv_f[j] = Aθ[j] * ur[j] * Ea
                 end
-                donor = _donor_pressure(f_edd[g,j-1], f_edd[g,j], qs, uθ[j], Ew)
-                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], donor, wt)
+                thin = _thin_work_pressure(f_edd[g,j-1], f_edd[g,j], rcθ[j-1], rθ[j], rcθ[j], Ew)
+                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], thin, wt)
                 work_f[j] = Aθ[j] * uθ[j] * pressure
                 if value(wt) > 0.0
                     target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])

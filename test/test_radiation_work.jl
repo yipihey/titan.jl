@@ -62,22 +62,36 @@ end
 end
 
 using ForwardDiff
-using Titan.Residuals: _work_pressure, _donor_pressure, _radiation_face_energy
-@testset "One-sided radiation work and tangent" begin
-    # Unequal masses 1,3. The centred pressure is (3*2+6)/4 = 3.
-    for u in (-2.,0.,2.), t in (0.,0.5,1.)
-        donor = u < 0 ? 6. : 2.
-        p = (1-t)*3+t*donor
-        function work(x)
-            pd = _donor_pressure(x[1],x[2],1.,x[3],1.)
-            x[3]*_work_pressure(x[1],x[2],1.,3.,pd,x[4])
-        end
-        x = [2.,6.,u,t]
-        @test work(x) == u*p
-        # u=0 uses the outward derivative.
-        # Here t is the weight itself, independent of its optical-depth ramp.
-        @test ForwardDiff.gradient(work,x) ==
-             [u*((1-t)*0.75+t*(u>=0)), u*((1-t)*0.25+t*(u<0)), p, u*(donor-3)]
+using Titan.Residuals: _work_pressure, _thin_work_pressure, _radiation_face_energy
+@testset "Pressure at a shared face and tangent" begin
+    # Angular samples at radii 1,5. The face at 2 has weights 3/4,1/4.
+    # The independent energy argument has already been reconstructed.
+    function pressure(x)
+        thin = _thin_work_pressure(x[1],x[2],1.,2.,5.,x[3])
+        _work_pressure(2.,6.,1.,3.,thin,x[4])
+    end
+    for t in (0.,0.5,1.)
+        x = [0.25,0.75,8.,t]
+        @test pressure(x) == 3.
+        @test ForwardDiff.gradient(pressure,x) == [6t,2t,0.375t,0.]
+        x[3] = 4.
+        @test pressure(x) == (1-t)*3+t*1.5
+        @test ForwardDiff.gradient(pressure,x) == [3t,t,0.375t,-1.5]
+    end
+    # Rescaling the radial coordinate must not change the angular factor.
+    @test ForwardDiff.derivative(a->_thin_work_pressure(0.25,0.75,a,2a,5a,8.),1.) == 0
+end
+
+include("../scripts/streaming_work.jl")
+@testset "Streaming pressure in both flow directions" begin
+    for source in (0.,0.5), u in (-1.,1.)
+        coarse = streaming_work(128,u,source)
+        fine = streaming_work(256,u,source)
+        @test fine.pressure ≈ fine.prediction rtol=2eps()
+        # A second-order discretization reduces error by four. Require
+        # at least three to distinguish first order on these finite grids.
+        @test 3abs(fine.error) < abs(coarse.error)
+        @test 0 < fine.pressure <= fine.face
     end
 end
 
@@ -93,7 +107,5 @@ end
         @test face(rc) == r[j]
         @test face(fill(2.,3)) == 2.
     end
-    @test _donor_pressure(0.3,0.4,2.,1.,10.) == 1.5
-    @test _donor_pressure(0.3,0.4,2.,-1.,10.) == 8.
 end
 end
