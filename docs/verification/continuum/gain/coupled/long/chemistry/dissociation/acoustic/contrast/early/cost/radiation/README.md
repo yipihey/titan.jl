@@ -164,3 +164,32 @@ for k, _, t, dt, old, s, f in fixed_steps(Path(sys.argv[1]), 357, 367):
     print(k, e, total, e/max(e, 1e-10*max(total, 1e-30)))
 PY
 ```
+
+## Replay the accepted equations
+
+Use the saved solver project and a new REPLAY directory. The Julia
+script verifies the input hashes and reproduces the complete checkpoint
+for each requested step, including the controller and H₂ populations.
+It recomputes the continuum residual before Newton scaling. The only
+equation receiving the held spectral H₂ loss is the gas energy row.
+The diagnostic uses the same preparation pass as the spectral solver,
+with analytic H₂ cooling disabled in both cases.
+
+```sh
+set -e
+python3 -B -m unittest test/test_cloud_radiation.py
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
+  scripts/replay_cloud_radiation.jl "$TABLES" "$TRIAL" "$HERE/../../adiabat/prefix.sha256" \
+  "$REPLAY" 357 358 359 367
+python3 -B test/check_cloud_radiation.py "$TRIAL" "$REPLAY/radiation.csv" > "$REPLAY/balance.csv"
+```
+
+For each group, the storage term uses the signed extrapolated energy
+history in the second stage. Its sign is unconstrained even though the
+physical energies are nonnegative. The raw residual is the sum of
+storage and outward loss per unit face area. Integrate it with
+TR-BDF2 weights 1/√2 and 1 − 1/√2. A positive integrated residual
+means more energy remains than the recorded losses imply. The
+accounting error measures only consistency of this reduction. The
+last mask records a workspace bit on return, repeated on both rows.
+It does not trace the nonlinear iterations.
