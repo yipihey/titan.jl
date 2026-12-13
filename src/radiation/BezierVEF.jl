@@ -4,8 +4,8 @@ for Variable Eddington Factors (f_edd = K/J, h_edd = H/J, boundary factors g_in,
 
 Implements de la Cruz Rodríguez & Piskunov (2013, ApJ 764, 33) DELO-Bézier with
 Fritsch-Butland harmonic slopes, 15th-order Taylor coefficients for small optical depth,
-and domain-safe `_sqrtdom` ray geometry. Because Float64 and ForwardDiff.Dual execute
-the exact same function on the residual's own opacities, there is zero closure mismatch.
+and domain-safe `_sqrtdom` ray geometry. Values and ForwardDiff derivatives use
+the same ray geometry and angular integration.
 """
 module BezierVEF
 
@@ -203,6 +203,12 @@ function _mirror_incident(depth, layers, sl, cl, sr, inner_reflect, I_in)
     return _qd(outward + transmission * inward, -expm1(-2 * tau))
 end
 
+# Integral of μ I(μ) over [lo,hi] for linearly interpolated intensity.
+# A linear dipole is the first-order response of a transparent uniform
+# sphere. Applying the trapezoid rule to μ I biases the first face even
+# as the number of radial shells increases.
+@inline _linear_flux(hi,lo,a,b) = (hi-lo)/6 * ((2hi+lo)*a + (hi+2lo)*b)
+
 @inline function _ray_depth(rp, p, chi_R, j, l, nc)
     rl, rl1 = rp[l], rp[l + 1]
     xjl = j == nc + l ? zero(rl) : _sqrtdom(rl * rl - p[j] * p[j])
@@ -399,8 +405,10 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         Ip[j] = inner_reflect ? Im[j] : (I_in - I_out)
     end
 
-    # Helper for trapezoidal angular quadrature on mu[1..nj] (descending from 1 to 0)
-    @inline function _sph_moments(Ip_v, Im_v, mu_col, nj::Int)
+    # Integrate the same piecewise-linear intensity against 1, μ and μ².
+    # Only centres need K and only interfaces need H. The angular rule
+    # must preserve isotropy for an arbitrary excess over the bath.
+    @inline function _sph_moments(Ip_v, Im_v, mu_col, nj::Int, centre::Bool)
         J_acc = zero(T); H_acc = zero(T); K_acc = zero(T)
         if nj <= 1
             # Single ray at r = 0 (isotropic)
@@ -412,18 +420,14 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             dm = m1 - m2
             s1 = 0.5 * (Ip_v[j] + Im_v[j])
             s2 = 0.5 * (Ip_v[j + 1] + Im_v[j + 1])
-            d1 = 0.5 * (Ip_v[j] - Im_v[j])
-            d2 = 0.5 * (Ip_v[j + 1] - Im_v[j + 1])
             J_acc += 0.5 * (s1 + s2) * dm
-            H_acc += 0.5 * (m1 * d1 + m2 * d2) * dm
-            if outer_reflect
-                # No isotropic background was split off. Integrate μ²
-                # times the linearly interpolated intensity exactly so
-                # even the coarsest tangent grid gives K/J = 1/3 in LTE.
+            if centre
                 K_acc += dm/12 * ((3*m1^2 + 2*m1*m2 + m2^2)*s1 +
                                   (m1^2 + 2*m1*m2 + 3*m2^2)*s2)
             else
-                K_acc += 0.5 * (m1 * m1 * s1 + m2 * m2 * s2) * dm
+                d1 = 0.5 * (Ip_v[j] - Im_v[j])
+                d2 = 0.5 * (Ip_v[j + 1] - Im_v[j + 1])
+                H_acc += _linear_flux(m1,m2,d1,d2)
             end
         end
         return (J_acc, H_acc, K_acc)
@@ -431,7 +435,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
 
     # Moments at inner boundary (node 1)
     @inbounds begin
-        J1, H1, _ = _sph_moments(Ip, view(Im_node, :, 1), view(xmu, :, 1), nc + 1)
+        J1, H1, _ = _sph_moments(Ip, view(Im_node, :, 1), view(xmu, :, 1), nc + 1, false)
         Jt1 = J1 + I_out
         h_edd[1] = abs(value(Jt1)) > 1e-300 ? _qd(H1, Jt1) : zero(T)
     end
@@ -445,7 +449,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         # Newly tangent ray at node l + 1 enters outward sweep with inward value (symmetry)
         Ip[nj + 1] = Im_node[nj + 1, l + 1]
 
-        J_l, H_l, K_l = _sph_moments(Ip, view(Im_node, :, l + 1), view(xmu, :, l + 1), nj + 1)
+        J_l, H_l, K_l = _sph_moments(Ip, view(Im_node, :, l + 1), view(xmu, :, l + 1), nj + 1, iseven(l + 1))
         Jt = J_l + I_out
         if iseven(l + 1)
             # Zone centre of zone k = (l + 1) ÷ 2
@@ -465,7 +469,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         m1 = xmu[j, nl + 1]; m2 = xmu[j + 1, nl + 1]
         dm = m1 - m2
         s0_out += 0.5 * (Ip[j] + Ip[j + 1]) * dm
-        s1_out += 0.5 * (m1 * Ip[j] + m2 * Ip[j + 1]) * dm
+        s1_out += _linear_flux(m1,m2,Ip[j],Ip[j + 1])
     end
     s0_out_t = s0_out + I_out
     s1_out_t = s1_out + 0.5 * I_out
@@ -478,7 +482,7 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             m1 = xmu[j, 1]; m2 = xmu[j + 1, 1]
             dm = m1 - m2
             s0_in += 0.5 * (Im_node[j, 1] + Im_node[j + 1, 1]) * dm
-            s1_in += 0.5 * (m1 * Im_node[j, 1] + m2 * Im_node[j + 1, 1]) * dm
+            s1_in += _linear_flux(m1,m2,Im_node[j, 1],Im_node[j + 1, 1])
         end
         s0_in_t = s0_in + I_out
         s1_in_t = s1_in + 0.5 * I_out
