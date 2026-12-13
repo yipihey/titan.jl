@@ -12,7 +12,8 @@ class CloudCost(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.record = Path(tmp.name)
-        (self.record/"prefix.sha256").write_text("a"*64 + "  ck/ck_000000003.h5\n")
+        self.manifest = self.record/"prefix.sha256"
+        self.manifest.write_text("".join("a"*64 + f"  ck/ck_{k:09d}.h5\n" for k in range(4)))
         (self.record/"diagnostics.csv").write_text(
             "step,time_s,dt_s\n0,0,1\n1,9007199254740992,9007199254740992\n"
             "2,9007199254740994,1.5\n3,9007199254740996,2\n4,")
@@ -29,6 +30,20 @@ class CloudCost(unittest.TestCase):
             clock_increment_s=4, min_dt_s=1.5, max_dt_s=2, wall_s=7, simulated_s_per_wall_s=0.5,
             retried_steps=1, wall_s_on_retried_steps=6, accepted_newton=8, gmres=44,
             rejected_newton=1, rejected_error=2, h2_transfers=10, h2_reuses=3))
+
+    def test_continuation_excludes_parent_work(self):
+        expected = list(intervals(self.record,[1,2,3]))
+        pins = self.manifest.read_text().splitlines(keepends=True)
+        self.manifest.write_text("".join(pins[1:]))
+        for path in (self.solver,self.record/"diagnostics.csv"):
+            header,_,*rest = path.read_text().splitlines(keepends=True)
+            path.write_text(header+"".join(rest))
+        self.assertEqual(list(intervals(self.record,[1,2,3])),expected)
+        with self.assertRaisesRegex(ValueError,"First recorded"):
+            list(intervals(self.record,[0,3]))
+        self.manifest.write_text(pins[1]+pins[3])
+        with self.assertRaisesRegex(ValueError,"consecutive"):
+            list(intervals(self.record,[1,3]))
 
     def test_bounds(self):
         for edges in ([], [1], [-1, 2], [1, 1], [1, 3, 2], [0, 4]):

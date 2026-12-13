@@ -186,6 +186,41 @@ python3 -B scripts/cloud_chemistry.py "$Z19" 1 23 --zone integrated > "$out/inte
 node test/explorer_formation.cjs "$Z19_URL" "$out/central.csv" "$out/integrated.csv"
 ```
 
+## Timing the continuation
+
+Use absolute step numbers with the [cost script](../../../../scripts/cloud_cost.py).
+Its first profile is the shared checkpoint, step 27 for this child.
+The [intervals](continued/cost/cost.csv) sum the accepted durations,
+check both components of each clock and exclude the work of the parent.
+Times include compilation and every attempt made to reach the accepted
+endpoint. Resumption at step 84 required a fresh Julia process.
+
+| Accepted steps | Simulated years | Driver seconds | GMRES iterations | H₂ transfers | Steps with retries |
+|---|---:|---:|---:|---:|---:|
+| 28–78 | 215,130 | 2,599 | 10,292 | 187 | 3 |
+| 79–84 | 9,557 | 757 | 5,117 | 30 | 2 |
+| 85–96 | 1,668 | 2,108 | 13,128 | 55 | 5 |
+
+The five steps with retries in the last interval used 1,671 s.
+This includes the successful attempts. The [step 96 status](continued/cost/status96.toml)
+reports 13.69 GB allocated during that step and 6.61 GB peak process
+resident memory since resumption. Allocation is cumulative and includes
+reused memory. A physical endpoint cannot be inferred from slow progress.
+
+Rebuild from the parent and child in a fresh output directory. The
+combined digest record verifies the first 70 child checkpoints. The
+cost comparison applies to the original timings only.
+
+```sh
+set -eu
+record=docs/verification/continuum/angular/continued
+out=$(mktemp -d)
+python3 -B scripts/cloud_prefix.py "$CHILD" 96 "$out/check" --parent "$PARENT" --extend
+cat "$record/prefix.sha256" "$record/late/prefix.sha256" "$record/resumed/prefix.sha256" \
+  "$record/formation/prefix.sha256" "$record/cost/prefix.sha256" | cmp - "$out/check/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$out/check" 27 78 84 96 | cmp - "$record/cost/cost.csv"
+```
+
 ## Refining the interval with the largest relative imbalance
 
 For an independent time resolution check, restart at step 72 for each

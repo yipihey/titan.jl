@@ -175,13 +175,27 @@ def collect(run, stop, *, input_files=INPUTS, start=0):
     return out
 
 
-def recorded_stop(out, minimum):
-    """Verify the entire retained record even as a live trial grows."""
+def recorded_span(out, minimum):
+    """Read contiguous absolute checkpoint numbers, including a possible branch point."""
     lines = (out/"prefix.sha256").read_text().splitlines()
-    last = re.fullmatch(r"[0-9a-f]{64}  ck/ck_([0-9]{9,})\.h5",lines[-1]) if lines else None
-    if not last or not 1 <= minimum <= int(last[1]):
+    pattern = re.compile(r"[0-9a-f]{64}  ck/ck_([0-9]{9,})\.h5")
+    first = last = None
+    for line in lines:
+        match = pattern.fullmatch(line)
+        if first is None and not match and "  ck/" not in line:
+            continue
+        if not match or (last is not None and int(match[1])!=last+1):
+            raise ValueError("Expected consecutive checkpoint digests")
+        last = int(match[1])
+        if first is None:
+            first = last
+    if last is None or not 1 <= minimum <= last:
         raise ValueError(f"Expected a recorded checkpoint at or beyond step {minimum}")
-    return int(last[1])
+    return first,last
+
+
+def recorded_stop(out, minimum):
+    return recorded_span(out,minimum)[1]
 
 
 def publish(out, files, extend):

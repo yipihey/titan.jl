@@ -3,6 +3,8 @@
 Each pair of consecutive step numbers defines one (start, end] interval.
 The record can grow beyond the last requested step. Recheck the record with
 cloud_prefix.py --at-least against the original run before publication.
+For an exact continuation use --parent when checking the record and
+absolute step numbers here. The branch checkpoint has no solver cost.
 """
 import argparse
 import csv
@@ -10,7 +12,7 @@ import math
 from pathlib import Path
 import sys
 
-from cloud_prefix import history, recorded_stop, valid_advance
+from cloud_prefix import history, recorded_span, valid_advance
 
 COUNTS = ("newton", "gmres", "rejected_newton", "rejected_error", "h2_transfers", "h2_reuses")
 
@@ -19,20 +21,22 @@ def intervals(record, edges):
     if len(edges) < 2 or edges[0] < 0 or any(a >= b for a, b in zip(edges, edges[1:])):
         raise ValueError("Select increasing nonnegative profile steps")
     stop = edges[-1]
-    recorded_stop(record, stop)
-    _, solver = history(record/"solver.csv", ((i, None) for i in range(1, stop+1)))
-    _, profiles = history(record/"diagnostics.csv", ((i, None) for i in range(stop+1)))
+    origin,_ = recorded_span(record, stop)
+    if edges[0] < origin:
+        raise ValueError(f"First recorded step is {origin}")
+    _, solver = history(record/"solver.csv", ((i, None) for i in range(origin+1, stop+1)))
+    _, profiles = history(record/"diagnostics.csv", ((i, None) for i in range(origin,stop+1)))
     precise = "time_lo_s" in profiles[0]
     if precise != ("time_lo_s" in solver[0]):
         raise ValueError("Inconsistent solver and profile clocks")
     def clock(row):
         return float(row["time_s"]), float(row.get("time_lo_s",0))
     for start, end in zip(edges, edges[1:]):
-        initial = time = clock(profiles[start])
+        initial = time = clock(profiles[start-origin])
         durations, times, retried = [], [], []
         totals = dict.fromkeys(COUNTS, 0)
         for i in range(start+1, end+1):
-            row, profile = solver[i-1], profiles[i]
+            row, profile = solver[i-origin-1], profiles[i-origin]
             dt, wall = (float(row[k]) for k in ("dt_s", "wall_s"))
             t = clock(row)
             advance = valid_advance(time,t,dt) if precise else (time < t and time[0]+dt == t[0])
