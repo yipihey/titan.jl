@@ -621,3 +621,50 @@ It is absent for zero loss or nonpositive driving. Its difference
 from the saved velocity is a sensitivity measure in cm/s. The
 velocity equation includes advection, diffusion and drag and need
 not settle at that root.
+
+### Check the central sound crossing, momentum and gas energy
+
+Use a fixed Eulerian spherical cloud with regular centre, coupled H₂,
+a checkpoint and explorer output at every step. FIRST must be at
+least one. Use a fresh OUT and the solver project that produced the
+run. The following example compares six shells including the centre.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_energy.jl "$RUN" "$OUT" "$FIRST" "$LAST" 6
+python3 -B scripts/cloud_acoustics.py "$RUN" "$FIRST" "$LAST" > "$OUT/acoustics.csv"
+python3 -B test/check_cloud_energy.py "$RUN" "$OUT" > "$OUT/comparison.csv"
+```
+
+The acoustic calculation uses the first shell radius and gas sound
+speed. Dividing the magnitude of the mean of the two checkpoint
+velocities by the stored Mach number recovers this speed, with
+Float32 rounding. A zero stored Mach number leaves the estimate
+blank. The Julia replay also reports the EOS sound speed directly.
+The free-fall reference assumes uniform, pressureless gas at the
+central density. It excludes the halo. Temperature and density
+rates are changes of natural logarithms over one accepted step.
+The mean momentum rate divides the change in face momentum by the
+step duration and final dual mass. The individual force columns
+are endpoint accelerations in cm s⁻², positive outwards. The
+pressure difference is inner minus outer, including gas and
+turbulent pressure, in dyn cm⁻².
+
+In energy.csv the rates from conv through total are instantaneous
+changes of specific internal energy in erg g⁻¹ s⁻¹. Heating is
+positive. The script evaluates the same gas residual that prepares
+the H₂ transfer. It reads the actual coupled line loss from the
+matching saved frame at Float32 precision. This avoids repeating
+the transfer and cannot verify its populations independently.
+Combined matter and radiation rows are excluded by a hard check.
+The total includes all terms and corrects for changing shell mass.
+The other column contains the remainder after the named terms,
+including compatible energy corrections and nuclear and neutrino
+terms. It cannot measure a conservation error. Use conservation.csv
+for that purpose.
+
+The checker uses the gas and turbulent pressures to reconstruct the
+first interior pressure force. It also compares the summed convective
+power to the outer flux and reports the mean change in central specific
+energy between successive endpoints. Strongly time-dependent sources
+can make the endpoint rate and the interval mean quite different.

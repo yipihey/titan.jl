@@ -1,0 +1,108 @@
+"""Compare gas evolution, acoustic crossing and first-face momentum in a regular cloud.
+
+python3 -B scripts/cloud_acoustics.py RUN FIRST LAST > acoustics.csv
+One row per accepted step, including the change from the preceding checkpoint.
+"""
+import csv
+import math
+from pathlib import Path
+import struct
+import sys
+
+from cloud_prefix import clock
+from compare_cloud_states import checkpoint_config, read, shell_volume
+from force_window import frames_for_steps, G, TERMS
+
+
+def dual_mass(s):
+    r, rho = s["r"], s["rho"]
+    return math.fsum(rho[k]*shell_volume(r[k],r[k+1]) for k in (0,1))/2
+
+
+def log_rate(dt, before, after):
+    """Signed mean logarithmic rate, zero for unchanged positive values."""
+    if not (before>0 and after>0 and dt>0):
+        raise ValueError("Expected positive values and elapsed time")
+    return math.log1p((after-before)/before)/dt
+
+
+def measure(f, prev, s, dt):
+    if prev["r"]!=s["r"] or len(s["rho"])<2 or s["r"][0]!=0:
+        raise ValueError("Expected fixed grid with regular central boundary")
+    r, v = s["r"][1], s["u"][1]
+    rho, T = s["rho"][0], s["T"][0]
+    mass = dual_mass(s)
+    if mass<=0 or dt<=0:
+        raise ValueError("Nonpositive mass or step")
+    # cv_mach uses the mean of the two stored velocities. Even a
+    # constrained central velocity can have a finite Newton residual.
+    u_avg = (s["u"][0]+v)/2
+    mach = f["cv_mach"][0]
+    if not 0<=mach<math.inf:
+        raise ValueError("Invalid central Mach number")
+    for key,val in (("u",u_avg/1e5),("logT",math.log10(T)),("logrho",math.log10(rho))):
+        if struct.pack("<f",val)!=struct.pack("<f",f[key][0]):
+            raise ValueError("Checkpoint mismatch in "+key)
+    if not u_avg and mach:
+        raise ValueError("Nonzero Mach number at rest")
+    cs = abs(u_avg)/mach if mach else None
+    crossing = r/cs if cs else None
+    freefall = math.sqrt(3*math.pi/(32*G*rho))
+    dT = log_rate(dt,prev["T"][0],T)
+    drho = log_rate(dt,prev["rho"][0],rho)
+    # In a fixed volume the mass carrying face momentum can change.
+    # Compare a step mean against the endpoint, not an integrated closure.
+    dp = mass*v-dual_mass(prev)*prev["u"][1]
+    terms = {k:f["mom_"+k][0] for k in TERMS}
+    gap = math.fsum(terms[k] for k in TERMS[:-1])-terms["net"]
+    # Each signed component and the pre-summed total were rounded to
+    # Float32 independently. Include half a subnormal spacing per value.
+    bound = math.fsum(2**-24*abs(v)+2**-150 for v in terms.values())/(1-2**-24)
+    if abs(gap)>bound:
+        raise ValueError("Inconsistent saved force components")
+    # Count the connected region of strictly outward faces. Use its
+    # outermost sample instead of interpolating a stagnation point.
+    n = next((k for k,u in enumerate(s["u"][1:]) if u<=0),len(s["rho"]))
+    result = dict(rho=rho,T_K=T,u_origin_cm_s=s["u"][0],u_face_cm_s=v,cs_cm_s=cs,
+        outward_faces=n,outer_cm=s["r"][n] if n else None,
+        t_sound_s=crossing,t_ff_s=freefall,dt_over_sound=dt/crossing if crossing else None,
+        dt_over_ff=dt/freefall,dlnT_s=dT,dlnrho_s=drho,
+        dlnT_per_crossing=dT*crossing if crossing else None,
+        dlnrho_per_crossing=drho*crossing if crossing else None,
+        delta_pressure=terms["pressure"]*mass/(4*math.pi*r*r),
+        mean_momentum_rate_per_g=dp/(dt*mass),**terms,
+        conv_erg_g_s=f["cv_heat"][0],line_loss_erg_g_s=f["h2_line_net"][0]/rho)
+    if not all(x is None or math.isfinite(x) for x in result.values()):
+        raise ValueError("Nonfinite acoustic measurement")
+    return result
+
+
+def history(root,first,last):
+    if not 1<=first<=last:
+        raise ValueError("Expected a positive step interval")
+    def load(k):
+        path = root/"ck"/f"ck_{k:09d}.h5"
+        step,time,dt = clock(path)
+        cfg,t,s = read(path)
+        if step!=k or time!=t:
+            raise ValueError("Mismatched checkpoint")
+        return cfg,time,dt,s
+    cfg,t,_,prev = load(first-1)
+    mesh = checkpoint_config(cfg)["mesh"]
+    if not (mesh["mode"]=="eulerian" and mesh["geometry"]=="spherical" and mesh["regular_centre"]):
+        raise ValueError("Expected regular spherical Eulerian grid")
+    for f,row in frames_for_steps(root,first,last):
+        k = int(row["step"])
+        saved,stop,dt,s = load(k)
+        if (cfg!=saved or dt!=float(row["dt_s"]) or t+dt!=stop or
+                stop!=float(row["t_s"]) or not t<stop):
+            raise ValueError("Inconsistent checkpoint or step clock")
+        yield dict(step=k,time_s=stop,dt_s=dt,**measure(f,prev,s,dt))
+        t,prev = stop,s
+
+
+if __name__=="__main__":
+    rows = list(history(Path(sys.argv[1]),int(sys.argv[2]),int(sys.argv[3])))
+    writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
