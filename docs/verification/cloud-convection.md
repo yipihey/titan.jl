@@ -75,6 +75,10 @@ the development of the temperature split.
 
 ## Numerical controls
 
+In the [fitted cloud at 4.345 Myr](continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/collapse/molecules/README.md), local chemistry
+dominates the molecular increase. The central convective heat at
+steps 105–147 is less than one millionth of net H₂ line cooling.
+
 The [fitted cloud through 4.337 Myr][collapse] and the [step 99
 refinement][refine] test the central heating separately. At [nearly
 equal peak density][dense] the original and smooth grids have central

@@ -1,5 +1,8 @@
 # Pressure initialization through the first dense core
 
+The [continuation through step 147](molecules/) follows three-body H₂
+formation and compares local reaction rates with the whole cloud.
+
 The [later density comparison](dense/) extends the test to three
 states with peak density near 2.25e−15 g cm⁻³.
 
