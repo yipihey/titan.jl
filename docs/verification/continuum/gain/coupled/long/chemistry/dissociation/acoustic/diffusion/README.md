@@ -60,6 +60,11 @@ overshoot and grid convergence needs a coupled test. The new identity
 applies to a spatial derivative. A finite update of w² also depends on
 the time integrator.
 
+The [finite-step tests](time/README.md) separate the effects of
+diffusion, drag and time integration. The original drag row converged
+at first order. The midpoint trial also exposed sensitivity to steps
+longer than the local relaxation time.
+
 ## How much does the first interior speed change?
 
 The table gives the instantaneous contribution to dw/dt in cm/s²
