@@ -23,7 +23,7 @@ async function verifyData(page) {
   const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
   const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
   const keys = JSON.parse("["+columns+"]").slice(3);
-  assert.deepEqual(keys,[...names,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres"]);
+  assert.deepEqual(keys,[...names,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -34,12 +34,18 @@ async function verifyData(page) {
     });
     const rho = +raw[names.indexOf("rho_c")], dt = +raw[names.indexOf("dt_s")];
     const rate = Math.sqrt(32*G*rho/(3*Math.PI));
-    assert(Math.abs(Number(row.at(-4))*rate-1)<8*Number.EPSILON);
-    assert(Math.abs(Number(row.at(-3))/(dt*rate)-1)<8*Number.EPSILON);
+    const get = key => row[keys.indexOf(key)];
+    assert(Math.abs(Number(get("t_ff_s"))*rate-1)<8*Number.EPSILON);
+    assert(Math.abs(Number(get("dt_over_t_ff"))/(dt*rate)-1)<8*Number.EPSILON);
     const wall = +raw[names.indexOf("wall_s")], step = +raw[names.indexOf("step")];
-    assert.equal(row.at(-2),wall>0 ? String(dt/wall) : "");
+    assert.equal(get("dt_over_wall"),wall>0 ? String(dt/wall) : "");
     const gmres = times.get(step)===+raw[names.indexOf("t_s")] ? counts.get(step) : NaN;
-    assert.equal(row.at(-1),Number.isFinite(gmres) ? String(gmres) : "");
+    assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
+    const prev = i && records[i-1].split(",");
+    const before = prev && +prev[names.indexOf("step")]===step-1 ? +prev[names.indexOf("t_s")] : times.get(step-1);
+    const clock = +raw[names.indexOf("t_s")] - before;
+    assert.equal(get("clock_increment_s"), Number.isFinite(clock) ? String(clock) : "");
+    assert.equal(get("clock_minus_dt_s"), Number.isFinite(clock) && dt>0 ? String(clock-dt) : "");
   }
   console.log("Verified",csv.length,"accepted steps, time ratios, GMRES and raw fields");
 }
@@ -69,7 +75,7 @@ async function verifyRefresh(page) {
 async function verifyInteraction(page,touch) {
   const stats = await page.evaluate(touch=>{
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
-    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres"].includes(k)).join(",")];
+    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"].includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
       if (j===1201) Object.assign(row,{wall_s:0,mode:"be_fallback",err_est:0});

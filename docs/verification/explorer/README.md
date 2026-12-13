@@ -423,3 +423,45 @@ Q=docs/verification/continuum/gain/coupled/long/chemistry/dissociation
 node test/explorer_h2_tracks.cjs "$RUN_URL" "$Q/central.csv" "$Q/peak.csv" "$Q/face/convection.csv"
 node test/explorer_hover.cjs "$RUN_URL"
 ```
+
+## Resolving short intervals at late times
+
+Choose **Track → recent time (s)** and set **Last frames** to the
+number of saved profiles to show. The initial 12 is a display choice.
+Each curve ends at its own zero. The primary run defines the visible
+span, including for photosphere and nuclear plots. Use absolute time
+for comparisons at the same age. Live refresh moves the origin to the
+newest saved frame. An incomplete step after it cannot shift the axis.
+
+The history export includes recent_s, a signed offset from the latest
+saved frame. It sums accepted durations backward with compensated
+summation, using the step ledger to span sparse snapshots. A saved
+duration alone suffices when consecutive frames are available. The
+calculation requires the previous timestamp plus the accepted duration
+to round to the next timestamp, a strictly increasing clock and agreement
+where both sources record a value. Missing or inconsistent intervals
+end the trace. Older offsets are blank.
+
+The step export keeps dt_s and adds clock_increment_s (the difference
+of consecutive timestamps) and clock_minus_dt_s (that difference
+minus dt_s). Use dt_s for accepted rates. The [377-step
+pilot](../continuum/gain/coupled/long/chemistry/dissociation/acoustic/README.md#numerical-stop)
+has 6.97404546 s of integrated time between steps 350 and 377. The
+absolute timestamps differ by 6.921875 s. The last step used
+0.00890367419 s and advanced the absolute clock by 0.015625 s.
+Plotting the final two absolute times can make the nominal tick
+spacing smaller than the smallest representable increment. The
+tick generator now constructs a bounded number of positions directly.
+
+Set URL to the selected pilot and RUN to its managed directory. Run
+with Node, Playwright and Chrome. The browser tests checked all 378
+history offsets and all 377 step records at desktop and touch widths.
+They also checked sparse intervals, inconsistent clocks, refresh,
+click-to-seek and exports. The hover check measured zero layout shift
+across 58 charts at widths 375, 760, 1064 and 1300 pixels.
+
+```sh
+node test/explorer_clock.cjs "$URL" "$RUN"
+node test/explorer_steps.cjs "$URL" "$RUN"
+node test/explorer_hover.cjs "$URL"
+```

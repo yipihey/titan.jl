@@ -1,0 +1,83 @@
+// node test/explorer_clock.cjs URL MANAGED_RUN
+// Use the fully sampled step-377 pilot for the sub-tick test.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require("playwright");
+const [url,root] = process.argv.slice(2);
+const [, ...data] = fs.readFileSync(path.join(root,"solver.csv"),"utf8").trim().split("\n");
+const steps = data.map(row=>row.split(",").slice(0,3).map(Number));
+const last = steps.at(-1);
+assert.equal(last[0],377);
+const clock = last[1]-steps.at(-2)[1];
+assert.equal(clock,0.015625);
+assert(last[2]<clock);
+async function verify(browser,touch) {
+  const page = await browser.newPage({viewport:{width:touch?375:1280,height:812},isMobile:touch,hasTouch:touch});
+  const errors=[];
+  page.on("pageerror",e=>errors.push(String(e)));
+  await page.goto(url);
+  await page.waitForFunction(()=>window.__ready);
+  await page.selectOption("#ty","T_c");
+  await page.selectOption("#tx","recent_s");
+  const read = () => page.evaluate(()=>{
+    const {RUNS,ST}=window.__ex, R=RUNS[ST.run], track=document.getElementById("track");
+    return {xs:track._map.xs.filter(Number.isFinite),step:R.frames[ST.i].s.step,
+      top:track.getBoundingClientRect().top+scrollY, overflow:document.documentElement.scrollWidth>innerWidth};
+  });
+  assert.equal((await read()).xs.length,12);
+  await page.fill("#recentCount","2");
+  const first = await read();
+  assert.equal(first.overflow,false);
+  assert.deepEqual(first.xs,[-last[2],0]);
+  const position=await page.locator("#track").evaluate(c=>({x:c._map.A.X(c._map.xs.at(-2)),y:55}));
+  const track=page.locator("#track");
+  if (touch) await track.tap({position}); else await track.click({position});
+  assert.equal((await read()).step,376);
+  assert.match(await page.textContent("#trv"),/step 376/);
+  assert(Math.abs((await read()).top-first.top)<1);
+  await page.selectOption("#ty","time_s");
+  assert.deepEqual((await read()).xs,first.xs);
+  await page.selectOption("#ty","T_c");
+  await page.fill("#recentCount","28");
+  const span=steps.slice(-27).reduce((sum,row)=>sum+row[2],0);
+  assert(Math.abs((await read()).xs[0]+span)<8*Number.EPSILON*span);
+  await page.evaluate(async()=>{
+    const {RUNS,ST,refresh}=window.__ex;
+    RUNS[ST.run].v="force-refresh";
+    await refresh();
+  });
+  assert.equal((await read()).xs.length,28);
+  const [file] = await Promise.all([page.waitForEvent("download"),page.click("#trackCSV")]);
+  const [columns,...csv]=fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
+  const j=JSON.parse("["+columns+"]").indexOf("recent_s");
+  assert(j>=0);
+  assert.equal(csv.length,steps.length+1);
+  let dt=0;
+  for(let i=steps.length;i>=0;i--) {
+    const value=csv[i].split(",")[j];
+    assert.notEqual(value,"");
+    // Ordinary reverse sum may accumulate one rounding per addition.
+    assert(Math.abs(Number(value)+dt)<=steps.length*Number.EPSILON*dt);
+    if(i) dt+=steps[i-1][2];
+  }
+  const sparse = await page.evaluate(()=>{
+    const mk=(step,time_s,dt_s)=>({s:{step,time_s,dt_s}});
+    const frames=[mk(10,100,1),mk(12,105,2)];
+    const rows=[{step:11,t_s:103,dt_s:3},{step:12,t_s:105,dt_s:2},{step:13,t_s:106,dt_s:1}];
+    function test(v) {recentOffsets(frames,v);return frames.map(f=>f.s.recent_s)}
+    const a=test(rows), b=test(rows.slice(1)), c=test([{...rows[0],dt_s:2},rows[1]]);
+    const d=test([rows[0],{...rows[1],t_s:106}]);
+    frames.push(mk(13,106,1));
+    return [a,b,c,d,test(rows),test([])];
+  });
+  assert.deepEqual(sparse,[[-5,0],[NaN,0],[NaN,0],[NaN,NaN],[-6,-1,0],[NaN,-1,0]]);
+  assert.deepEqual(errors,[]);
+  console.log(touch?"touch":"desktop","history verified",csv.length,"frames, last 27 steps",span);
+  await page.close();
+}
+(async()=>{
+  const browser=await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  try {await verify(browser,false);await verify(browser,true);}
+  finally {await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

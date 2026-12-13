@@ -240,8 +240,10 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="key">
         <div class="ctl"><label for="ty">Quantity</label><select id="ty"></select></div>
         <div class="ctl"><label for="tx">against</label><select id="tx">
-          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="M_star">Mach 0.1 core mass</option></select></div>
+          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="recent_s">recent time (s)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="M_star">Mach 0.1 core mass</option></select></div>
+        <div class="ctl" id="recentControl" hidden><label for="recentCount">Last frames</label><input type="number" min="2" step="1" value="12" id="recentCount" inputmode="numeric"></div>
       </div></div>
+    <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre.</p>
     <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
@@ -265,7 +267,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="chips" id="perfchips" aria-live="polite"></div>
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Time step Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Accepted Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
@@ -274,6 +276,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
     <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
   </section>
@@ -592,7 +595,8 @@ async function loadRun(e) {
       if (r.ok) perf = parsePerf(await r.text(), frames);
       else if (e.perf) throw Error("step history unavailable");
     }
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples], ranges: {}, perf, v, source:e };
+    recentOffsets(frames,perf);
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -608,12 +612,42 @@ function parsePerf(txt, frames = []) {
   if (rows.some((o,i)=>i && o.step <= rows[i-1].step)) throw Error("Unordered step history");
   // Sparse snapshots carry the solver ledger. Never borrow a neighbour's cost.
   const saved = new Map(frames.map(({s})=>[s.step,s]));
+  let prev;
   for (const o of rows) {
     const s = saved.get(o.step);
     o.gmres = finite(o.t_s) && s?.time_s === o.t_s && Number.isSafeInteger(s.gmres)
       && s.gmres >= 0 ? s.gmres : NaN;
+    const before = prev?.step === o.step-1 ? prev.t_s : saved.get(o.step-1)?.time_s;
+    o.clock_increment_s = finite(before) && finite(o.t_s) ? o.t_s-before : NaN;
+    o.clock_minus_dt_s = finite(o.dt_s) && o.dt_s > 0 ? o.clock_increment_s-o.dt_s : NaN;
+    prev = o;
   }
   return rows;
+}
+
+// Accumulate from the last saved frame, even if the live step ledger
+// already extends beyond it. Never subtract large ages to infer a duration.
+function recentOffsets(frames,perf) {
+  const saved = new Map(frames.map(({s}) => [s.step,s]));
+  const ledger = new Map(perf.map(o => [o.step,o]));
+  for (const {s} of frames) s.recent_s = NaN;
+  const end = frames.at(-1)?.s;
+  if (!Number.isSafeInteger(end?.step) || !finite(end.time_s)) return;
+  let sum = 0, correction = 0, time = end.time_s;
+  for (let k = end.step; k >= frames[0].s.step; k--) {
+    const s = saved.get(k), row = ledger.get(k);
+    if ((!s && !row) || (s && s.time_s !== time) || (row && row.t_s !== time)) break;
+    if (s) s.recent_s = sum ? -sum : 0;
+    const dt = row ? row.dt_s : s.dt_s;
+    if (!finite(dt) || dt <= 0 || (s && finite(s.dt_s) && s.dt_s !== dt)) break;
+    const before = ledger.get(k-1)?.t_s ?? saved.get(k-1)?.time_s;
+    if (!(before < time && before + dt === time)) break;
+    // Compensate summation error across many snapshots of different lengths.
+    const term = dt - correction, next = sum + term;
+    correction = (next - sum) - term;
+    sum = next;
+    time = before;
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -625,7 +659,15 @@ function niceTicks(lo, hi, n) {
   const span = hi - lo; if (!(span > 0)) return [lo];
   const raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
   const st = (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * mag, t = [];
-  for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9 * st; v += st) t.push(Math.abs(v) < st * 1e-9 ? 0 : v);
+  // A tick can be smaller than one representable increment at large ages.
+  // The nice step is at least half the requested spacing. Bound the count
+  // by that ratio and discard duplicates from rounding at either end.
+  const start = Math.ceil(lo / st) * st;
+  for (let i = 0; i <= 2*n; i++) {
+    const v = start + i*st;
+    if (v > hi + 1e-9*st) break;
+    if (finite(v) && v >= lo && (!t.length || v > t.at(-1))) t.push(Math.abs(v) < st * 1e-9 ? 0 : v);
+  }
   return t;
 }
 function fmt(v) {
@@ -985,8 +1027,13 @@ function chips() {
 // ---------------------------------------------------------------------------------------------------------------------
 // Track, photospheres of the groups, burning: scalars against one x axis (the Track selector)
 // ---------------------------------------------------------------------------------------------------------------------
-function trackX(fr) { const xk = $("tx").value, s = fr.s; return xk === "M_star" ? (s.M_star > 0 ? Math.log10(s.M_star) : NaN) : s[xk] }
+function trackX(fr) {
+  const xk = $("tx").value, s = fr.s;
+  if (xk === "recent_s" && s.recent_s < ST.recentStart) return NaN;
+  return xk === "M_star" ? (s.M_star > 0 ? Math.log10(s.M_star) : NaN) : s[xk];
+}
 function xOpts() { const xk = $("tx").value;
+  if (xk === "recent_s") return {xlabel:"seconds relative to last frame"};
   return { xlabel: xk === "t" ? "years since the run's first frame" : xk === "t_yr" ? "time (yr)" : xk === "step" ? "step" : xk === "logn_c" ? "log₁₀(ρ_c/m_H) in cm⁻³" : "Mach 0.1 core mass (M☉)", xfmt: xk === "M_star" ? v => fmt(10 ** v) : null } }
 const lgp = v => v > 0 ? Math.log10(v) : NaN;
 // History abscissae can reverse during collapse. Keep the first closest
@@ -1024,10 +1071,10 @@ function scalarChart(cv, ser, opt) {
   const { g, w, h } = setup(cv), R = RUNS[ST.run], xs = R.frames.map(trackX);
   const Y = ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return opt.log ? (opt.abs ? (v > 0 ? Math.log10(v) : NaN) : lgp(v)) : v }));
   const Yn = opt.abs ? ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return v < 0 ? Math.log10(-v) : NaN })) : [];
-  const fx = xs.filter(finite), fy = Y.flat().concat(Yn.flat()).filter(finite);
+  const fx = xs.filter(finite), fy = [...Y,...Yn].flatMap(row => row.filter((v,i) => finite(xs[i]) && finite(v)));
   cv._map = null;
   if (!fx.length || !fy.length) { note(g, opt.none || "No values of this quantity yet."); return null }
-  let xl = mm(xs); if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1];
+  let xl = $("tx").value === "recent_s" ? [ST.recentStart,0] : mm(xs); if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1];
   let yl = mm(fy);
   const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog: opt.log }, xOpts()));
@@ -1036,10 +1083,10 @@ function scalarChart(cv, ser, opt) {
   frameLine(g, A, h, xs[ST.i]); g.restore();
   return { A, xs };
 }
-const xdesc = (q, xk) => xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
+const xdesc = (q, xk) => xk === "recent_s" ? fmt(q.recent_s) + " s" : xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
 
 function fillTrackSel() {
-  const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => k !== "nz" && k !== "t_yr" && k !== "step") : [];
+  const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => !["nz","t_yr","step","recent_s"].includes(k)) : [];
   const sig = keys.join(",") + "|" + (R ? R.frames.length > 0 : 0); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
   sel.innerHTML = keys.map(k => `<option value="${esc(k)}">${esc((SLAB[k] || [k])[0])}</option>`).join("");
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
@@ -1047,6 +1094,24 @@ function fillTrackSel() {
 const rateNote = $("chemNote").textContent;
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
+  $("recentControl").hidden = $("recentNote").hidden = xk !== "recent_s";
+  if (xk === "recent_s") {
+    const input = $("recentCount"), frames = RUNS[ST.run].frames;
+    const count = input.valueAsNumber;
+    ST.recentStart = 0;
+    if (Number.isSafeInteger(count) && count >= 2) {
+      for (let i = frames.length-1; i >= Math.max(0,frames.length-count); i--) {
+        if (!finite(frames[i].s.recent_s)) break;
+        ST.recentStart = frames[i].s.recent_s;
+      }
+    }
+    if (!(ST.recentStart < 0)) {
+      $("trh").textContent = (SLAB[yk] || [yk])[0];
+      note(g, !Number.isSafeInteger(count) || count < 2 ? "Enter at least two frames." : "No verified recent interval.");
+      historyMap(cv,null);
+      return;
+    }
+  }
   const siteTrack = Object.hasOwn(siteTracks, yk);
   $("chemNote").hidden = !siteTrack;
   if (siteTrack) $("chemNote").textContent = siteTracks[yk].note || rateNote;
@@ -1060,7 +1125,7 @@ function drawTrack() {
   const xs = [], ys = []; series.forEach(S => S.pts.forEach(([x, y]) => { if (finite(x) && finite(y)) { xs.push(x); ys.push(y) } }));
   $("trh").textContent = (SLAB[yk] || [yk])[0];
   if (!xs.length) { note(g, "No finite values of this quantity yet."); historyMap(cv, null); return }
-  let xl = mm(xs), yl = mm(ys);
+  let xl = xk === "recent_s" ? [ST.recentStart,0] : mm(xs), yl = mm(ys);
   if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1]; const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
@@ -1127,7 +1192,7 @@ function perfCursor(o) {
     $("costStep").value = o?.step ?? "";
     $("costStep").setCustomValidity("");
   }
-  const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s",fmt(o.newton_iters),
+  const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
     fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–"] : [];
   perfCharts.forEach((cv,i)=>{
@@ -1286,7 +1351,7 @@ function downloadCSV(R,header,rows,suffix) {
 $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];
   if (!R?.perf.length) return;
-  const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres"];
+  const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"];
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });
@@ -1384,6 +1449,7 @@ $("xax").addEventListener("change", () => { syncX(); drawAll() });
   const t = e.target.value.trim(), v = t === "" ? null : Number(t); ST.xlim[$("xax").value][j] = v !== null && finite(v) ? v : null; drawProfiles() }));
 $("xauto").addEventListener("click", () => { ST.xlim[$("xax").value] = [null, null]; syncX(); drawProfiles() });
 $("ty").addEventListener("change", drawTrack); $("tx").addEventListener("change", () => { drawTrack(); drawPhot(); drawNuc() });
+$("recentCount").addEventListener("input", () => { drawTrack(); drawPhot(); drawNuc() });
 $("frame").addEventListener("input", e => seek(+e.target.value));
 $("prev").addEventListener("click", () => seek(ST.i - 1)); $("next").addEventListener("click", () => seek(ST.i + 1));
 $("play").addEventListener("click", () => {
