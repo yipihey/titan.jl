@@ -1,14 +1,46 @@
 # Julia project must point to the solver that made the managed run.
 # Run a single coupled step from disk, then subdivide its physical interval.
+# --convection also reconstructs heat transport at both TR-BDF2 quadrature
+# points. These are evaluations of accepted states outside the timed solve.
 include("experiment.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
-using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode
+using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, _line_snapshot,
+                    combine_bdf2_old, GAMMA, B_BDF, C2
+using Titan.Residuals: build_old_stage
+using Titan.MeshMotion: face_area
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 using Printf: @sprintf
 
-function refine_cloud_step(tables,dir,out,step,bins)
+# Only the convection block is needed. It depends on the stage gas and
+# radiation state but not on the line source in the energy row. Reuse the
+# solver's pre-transfer diagnostic pass without refreshing any line cache.
+function convection_stage(st,old,cfg,bc,L,dt,θ)
+    sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
+    j = 2  # first interior face, with zero flux at the regular centre
+    w = θ*st.w[j] + (1-θ)*old.w[j]
+    r = θ*st.r[j] + (1-θ)*old.r[j]
+    flux = sink[:F_conv][j]
+    loss = sink[:a_if][j] == 0 ? missing : 2*sink[:U_if][j]*w/sink[:a_if][j]
+    (;sup=sink[:sup_if][j],loss,w,flux,heating=-face_area(r,true)*flux)
+end
+
+function convection_budget(before,stage,after,cfg,bc,L,dt)
+    old_n = build_old_stage(before,cfg)
+    old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
+    old_s === nothing && error("Cannot reconstruct an accepted BDF2 stage")
+    tr = convection_stage(stage,old_n,cfg,bc,L,GAMMA*dt,0.5)
+    endpt = convection_stage(after,old_s,cfg,bc,L,C2*dt,1.0)
+    # BDF2 extrapolates the first stage increment by (1+B_BDF).
+    heat = dt*(GAMMA*(1+B_BDF)*tr.heating + C2*endpt.heating)
+    isfinite(heat) || error("Nonfinite convective heat")
+    (;tr_sup=tr.sup,tr_loss=tr.loss,tr_w=tr.w,tr_flux=tr.flux,tr_power=tr.heating,
+      end_sup=endpt.sup,end_loss=endpt.loss,end_w=endpt.w,end_flux=endpt.flux,
+      end_power=endpt.heating,convective_heat_erg=heat)
+end
+
+function refine_cloud_step(tables,dir,out,step,bins;convection=false)
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
     0 < step <= latest.step || error("Step not published")
@@ -19,6 +51,10 @@ function refine_cloud_step(tables,dir,out,step,bins)
     a == cfg == b && initial.step == step-1 && expected.step == step &&
         initial.time < expected.time && initial.r == expected.r || error("Invalid reference interval")
     L = Experiment.check_layout(initial,cfg)
+    if convection
+        cfg.convection.enabled && L.iw > 0 && initial.nz > 1 && cfg.mesh.regular_centre &&
+            initial.r[1] == expected.r[1] == 0 || error("Expected a regular convective cloud")
+    end
     mkdir(out)
     previous = nothing
     for n in bins
@@ -43,6 +79,11 @@ function refine_cloud_step(tables,dir,out,step,bins)
                     error("Cannot compare this interval using TR-BDF2 only: $info")
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+                if convection
+                    budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used)
+                    Experiment.append_row(joinpath(out,"convection.csv"),
+                        (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used,budget...))
+                end
                 escape += res.h2.escaped_erg
                 imbalance += ledger.imbalance
                 Experiment.append_row(joinpath(out,"substeps.csv"),
@@ -69,6 +110,8 @@ function refine_cloud_step(tables,dir,out,step,bins)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...]")
-    refine_cloud_step(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]))
+    convection = !isempty(ARGS) && last(ARGS) == "--convection"
+    convection && pop!(ARGS)
+    length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection]")
+    refine_cloud_step(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]);convection)
 end

@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_heat import L_SUN, M_SUN, powers
+from check_cloud_convection import check_step
 
 
 class CloudHeat(unittest.TestCase):
@@ -36,6 +37,20 @@ class CloudHeat(unittest.TestCase):
         self.assertAlmostEqual(full["conv_out_erg_s"],14*self.v)
         self.assertAlmostEqual(full["conv_gap_erg_s"],0.)
         self.assertIsNone(full["conv_over_h2"])
+
+    def test_signed_convection_integral(self):
+        # Unit radius and a linearly increasing inward power. The interval
+        # mean is zero even though its endpoint power is positive.
+        weight = 1/math.sqrt(2)
+        def row(a,b):
+            return dict(from_s=1.,time_s=3.,dt_used=2.,
+                        tr_flux=-a,end_flux=-b,tr_power=4*math.pi*a,end_power=4*math.pi*b,
+                        convective_heat_erg=2*(weight*(4*math.pi*a)+(1-weight)*(4*math.pi*b)))
+        values = row(1-math.sqrt(2),1.)
+        self.assertAlmostEqual(check_step(values,1.),0.)
+        self.assertEqual(check_step(row(1.,1.),1.),8*math.pi)
+        for key in ("time_s","end_power","tr_flux","convective_heat_erg"):
+            self.assertRaises(ValueError,check_step,{**values,key:123.},1.)
 
     def test_inconsistent_profile(self):
         self.assertRaises(ValueError,powers,self.frame,self.state,3)

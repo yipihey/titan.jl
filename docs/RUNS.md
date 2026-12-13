@@ -457,3 +457,35 @@ matching configuration and initial total enclosed mass. Check the input
 tables and boundaries separately for grid comparisons. Both tools reduce
 endpoint energies from checkpoints. Radial H₂ gas losses come from the
 Float32 explorer profiles. Escaped line energy comes from the stage ledger.
+
+### Check convective heat over a coupled cloud step
+
+A flux sampled at the end of a step can have the opposite sign from
+the mean flux during that step. For a fixed spherical grid, use
+`--convection` to measure the energy entering the first shell through
+its outer face. Use the original solver checkout, runtime and tables.
+The example uses step 253 of the spectral pilot and its existing
+[endpoint replay](verification/continuum/gain/coupled/long/heat/README.md).
+OUT must be a new directory.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/refine_cloud_step.jl "$TABLES" "$REFERENCE" "$OUT" 253 1 2 4 8 --convection
+python3 -B test/check_cloud_convection.py "$OUT" \
+  docs/verification/continuum/gain/coupled/long/heat/inner.csv > "$OUT/transport.csv"
+```
+
+The single interval must reproduce the saved state and controller
+exactly. Each refinement starts at the same initial checkpoint. Bins
+set target times and can include multiple accepted steps. Check the
+actual durations in substeps.csv. A change of integrator ends this
+diagnostic. The original run and its checkpoints stay untouched.
+
+In convection.csv, tr and end refer to the first stage midpoint and
+the full step endpoint. Flux is positive outward in erg cm⁻² s⁻¹.
+Power is positive for heating in erg s⁻¹. The heat integral in erg
+uses both stages of each accepted TR-BDF2 step. The independent
+check integrates the linear interpolant through the two powers and
+compares the original endpoint with the saved first-face replay. A
+positive integral represents a gain from convection alone. Other gas
+energy terms, including turbulent exchange, are separate.
