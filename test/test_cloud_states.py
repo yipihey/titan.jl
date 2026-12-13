@@ -1,12 +1,36 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compare_cloud_states import differences
+from compare_cloud_states import compare, differences
 
 
 class CloudStates(unittest.TestCase):
+    def test_time_refinement_is_explicit_and_only_changes_tolerance(self):
+        def snapshot(tol, time=1., grid=2., gravity="true", iterations=40):
+            text = f'''   "[hydro]
+           compatible_gravity_work = {gravity}
+           [solver]
+           gmres_max_iter = {iterations}
+           dterr_rtol = {tol}
+           "'''
+            return text, time, {"r": [0., grid]}
+
+        def run(trial, refine=True):
+            with patch("compare_cloud_states.read", side_effect=[snapshot(.005), trial]):
+                return list(compare("a", "b", refine_time=refine))
+
+        self.assertEqual(run(snapshot(.00125))[0]["changed"], 0)
+        with self.assertRaises(ValueError):
+            run(snapshot(.00125), refine=False)
+        for case in (snapshot(.005), snapshot(.01), snapshot(0), snapshot("nan"),
+                     snapshot(.00125, time=2.), snapshot(.00125, grid=3.),
+                     snapshot(.00125, gravity="false"), snapshot(.00125, iterations=42)):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                run(case)
+
     def test_signed_flux_and_tied_maximum(self):
         d = differences(1., "F_3", [10., -1., 1.], [9., 2., -2.])
         self.assertEqual(d["max_abs_index"], 2)

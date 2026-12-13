@@ -10,7 +10,7 @@ import struct
 import sys
 import tomllib
 
-from compare_cloud_states import read
+from compare_cloud_states import check_time_refinement, read
 from force_window import TERMS, saved_frames
 
 R_SUN = 6.957e10  # cm, src/Constants.jl
@@ -58,10 +58,9 @@ def compare(base, first, trial, second):
     if time != end:
         raise ValueError(f"Unequal elapsed times {time} and {end}")
     if cfg != other:
-        r = cfg["solver"].pop("dterr_rtol")
-        s = other["solver"].pop("dterr_rtol")
-        if cfg != other or not 0 < s < r or initial != start:
-            raise ValueError("Time refinement requires the same initial state and other controls")
+        check_time_refinement(cfg, other)
+        if initial != start:
+            raise ValueError("Time refinement requires the same initial state")
     indices = shared_faces(initial["r"], start["r"])
     for key in ("m", "u"):
         if initial[key] != [start[key][j] for j in indices]:

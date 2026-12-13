@@ -1,19 +1,22 @@
 """Compare equal-time fixed-grid cloud checkpoints using h5dump, independent of Julia.
 
-Usage: compare_cloud_states.py REFERENCE TRIAL > differences.csv
+Usage: compare_cloud_states.py [--refine-time] REFERENCE TRIAL > differences.csv
 The two checkpoints must share initial and boundary data (check run provenance).
+With --refine-time only solver.dterr_rtol may change and must decrease.
 The first largest absolute change is reported with both signed values and a
 one-based index. For individual E_g and F_g fields this denotes the shell
 and face respectively. For aggregate matrices it is the flat h5dump position.
 Identical fields have no change location. relative_sup is normalized by the
 reference peak and is undefined when that peak is zero.
 """
+import argparse
 import csv
 import math
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 
 from force_window import frames_for_steps
 
@@ -58,11 +61,38 @@ def checkpoint_frames(root, first, last):
         yield frame, step, state
 
 
-def compare(ref, trial):
+def check_time_refinement(base, trial):
+    """Require a stricter time error control with every other setting fixed."""
+    def split(config):
+        solver = config["solver"].copy()
+        tol = solver.pop("dterr_rtol")
+        if type(tol) not in (int, float) or not math.isfinite(tol):
+            raise ValueError("Invalid time tolerance")
+        return tol, dict(config, solver=solver)
+
+    r, a = split(base)
+    s, b = split(trial)
+    if not 0 < s < r or a != b:
+        raise ValueError("Only solver.dterr_rtol may change and it must decrease")
+
+
+def checkpoint_config(block):
+    # h5dump encloses the multiline attribute in one pair of double quotes.
+    raw = block.strip()
+    if not raw.startswith('"') or not raw.endswith('"'):
+        raise ValueError("Expected a quoted configuration")
+    return tomllib.loads(raw[1:-1])
+
+
+def compare(ref, trial, *, refine_time=False):
     cfg, time, a = read(ref)
     other, stop, b = read(trial)
-    if cfg != other or time != stop or not math.isfinite(time) or a["r"] != b["r"]:
-        raise ValueError("Different configuration, elapsed time or grid")
+    if refine_time:
+        check_time_refinement(checkpoint_config(cfg), checkpoint_config(other))
+    elif cfg != other:
+        raise ValueError("Different configuration")
+    if time != stop or not math.isfinite(time) or a["r"] != b["r"]:
+        raise ValueError("Different elapsed time or grid")
     if a.keys() != b.keys():
         raise ValueError("Different group or species counts")
     for name in a:
@@ -87,8 +117,13 @@ def differences(time, name, x, y):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refine-time", action="store_true")
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("trial", type=Path)
+    args = parser.parse_args()
     writer = None
-    for row in compare(*map(Path,sys.argv[1:])):
+    for row in compare(args.reference, args.trial, refine_time=args.refine_time):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()
