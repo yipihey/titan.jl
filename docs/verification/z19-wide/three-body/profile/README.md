@@ -34,6 +34,45 @@ was retried. Focus on why the line search repeatedly selects this
 direction before changing transfer fidelity or linear tolerances.
 The trace alone does not establish a cause or a safe early exit.
 
+## Which rows reject the Newton direction?
+
+The [trial trace](trials.csv) reproduces both checkpoints exactly
+and the three original trace tables byte for byte. For each trial
+step length α it records the weighted residual norm split between
+equations included in the linear solve and those omitted by its
+active set. Their quadrature sum reproduces the full line-search
+norm to 5.56e−15 relative over all 435 Newton trials. A finite
+value in a masked row still counts in the nonlinear convergence
+test. Retaining that test is important.
+
+In solve 6 all 25 iterations used all 12 damping attempts. In
+**298 of 300 trials**, the omitted equations alone exceeded the
+line-search target. In 201 trials the included equations alone
+would have met it. The largest component of the discrepancy
+R(trial) − (1−α) R(start), using the fixed line-search weights,
+was always in a masked radiation energy equation. Row 10 is group
+3 (11.2–13.589935 eV, the Lyman–Werner band). The first iteration
+points to shell 12, the remaining 24 to shell 3. The gas energy
+equation was the largest residual **before** the trials.
+
+For example, the first full step moves the signed scaled value of
+that shell 12 equation from +2.28e−18 to −0.002195. At α = 1/2048,
+the masked norm is 1.07e−6 and the remaining norm is 4.015e−6.
+Together they exceed the 4.0167e−6 target. These are normalized
+solver quantities. They do not directly measure gas heating or
+the energy in the UV field. The difference from ideal contraction
+can include nonlinearities and mapped step constraints as well as
+linear error.
+
+The [offline experiment](../../../../../scripts/cloud_masked_rows.jl)
+keeps the masked variable corrections at zero, retaining all rows
+in the GMRES minimization only when the active set grows. It leaves
+the first linear solve, nonlinear thresholds and evolution equations
+alone. The projected linear problem can be inconsistent. Compare
+rejections, iterations and achieved time before interpreting its
+output. Only compare fields when both clock components agree.
+This diagnostic cannot supply a continuation checkpoint.
+
 Use one Julia thread and the original solver and input hashes
 from the [parent record](../../README.md). Use fresh output
 directories. Timing and sampling counts vary between invocations.
@@ -43,4 +82,10 @@ julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" 
   scripts/profile_cloud_steps.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/profile" 102 104 2.840184e14
 julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
   scripts/cloud_newton_trace.jl --published-pair "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/trace" 102 2.840184e14
+for name in iterations cauchy linear trials
+do
+  cmp "$check/trace/$name.csv" "$record/three-body/profile/$name.csv"
+done
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
+  scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/masked" 102 2.840184e14
 ```

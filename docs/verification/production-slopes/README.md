@@ -14,6 +14,11 @@ passed 261 checks, the complementarity solve passed 27, and the time
 order test passed 57. The separate solver suite passed 12,316 checks.
 The production failures remain open on this revision as well.
 
+The fixed-origin trial `ec6e51d6` also passed the 12,316 solver
+checks and 396 of 399 production checks. The same D1 assertions
+failed. Neither thresholds nor the finite difference sequence
+changed in this trial.
+
 ## Cloud
 
 The [summary](summary.csv) uses every node including both boundaries,
