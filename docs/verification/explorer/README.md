@@ -385,3 +385,13 @@ wall time from performance comparisons.
 node test/explorer_h2_tracks.cjs "$RUN_URL" central.csv peak.csv
 node test/explorer_hover.cjs "$RUN_URL"
 ```
+
+## Hover during live updates
+
+The cost cursor keeps the pointer position while replacing the dataset.
+The browser test reloads the same completed run with the cursor still
+over a cost chart and checks that the readout stays put until pointer
+exit. When a synthetic history grows from steps 100–2500 to 100–4900,
+the same midpoint selects 2500 instead of 1300. The test verified no
+vertical displacement in either case. The entire GMRES card disappears
+when the run lacks matching counts.

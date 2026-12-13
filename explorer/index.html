@@ -555,7 +555,6 @@ async function loadRun(e) {
       if (r.ok) perf = parsePerf(await r.text(), frames);
       else if (e.perf) throw Error("step history unavailable");
     }
-    if (key === ST.run) ST.pfcur = null;
     RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...chemistry], ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
@@ -1151,8 +1150,9 @@ function drawPerf() {
   panel(perfCharts[6], "pv7", P.map(o => o.mode === "trbdf2" ? o.err_est : NaN), true,
     { c: "--c3", ref:0, dots:true, none:"No positive TR-BDF2 estimates." });
   const gmres = perfCharts[7];
-  gmres.parentElement.hidden = !P.some(o=>finite(o.gmres));
-  if (gmres.parentElement.hidden) gmres._A = null;
+  const hasCounts = P.some(o=>finite(o.gmres));
+  gmres.closest(".card").hidden = !hasCounts;
+  if (!hasCounts) gmres._A = null;
   else panel(gmres, "pv8", P.map(o=>o.gmres), false, { c:"--c3", zero:true, dots:true });
   for (const cv of perfCharts) {
     const A = cv._A;
@@ -1174,7 +1174,11 @@ function updateStepGuides(R) {
   }
   const requested = ST.costStep ?? step;
   const shown = R.perf[nearestStep(R.perf,requested)];
-  perfCursor(ST.pfcur ?? (shown?.step === requested ? shown : null));
+  // A live append or restart can change both the horizontal scale and
+  // the records. Resolve the pointer again against the new chart.
+  const hover = ST.pfcur;
+  if (hover) hover.row = costAt(hover.cv, hover.clientX);
+  perfCursor(hover?.row ?? (shown?.step === requested ? shown : null));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1396,25 +1400,26 @@ function addPlotGuides(cv, keys) {
     cv[key] = guide;
   }
 }
+function costAt(cv, clientX) {
+  const A = cv._A, P = RUNS[ST.run]?.perf;
+  if (!A || !P?.length) return null;
+  const px = clientX - cv.getBoundingClientRect().left;
+  return P[nearestStep(P,(px - A.X(0))/(A.X(1) - A.X(0)))];
+}
 for (const cv of perfCharts) {
   addPlotGuides(cv, ["_frame","_guide"]);
-  function atPointer(e) {
-    const A = cv._A, P = RUNS[ST.run]?.perf;
-    if (!A || !P?.length) return null;
-    const px = e.clientX - cv.getBoundingClientRect().left;
-    return P[nearestStep(P,(px - A.X(0))/(A.X(1) - A.X(0)))];
-  }
   cv.addEventListener("pointermove",e=>{
     if (e.pointerType !== "mouse") return;
-    const o = atPointer(e);
-    if (o !== ST.pfcur) { ST.pfcur = o; perfCursor(o); }
+    const row = costAt(cv,e.clientX);
+    if (row !== ST.pfcur?.row) perfCursor(row);
+    ST.pfcur = {cv,clientX:e.clientX,row};
   });
   cv.addEventListener("pointerleave",()=>{
     ST.pfcur = null;
     const R = RUNS[ST.run];
     if (R?.frames.length) updateStepGuides(R);
   });
-  cv.addEventListener("click",e=>selectCost(atPointer(e)));
+  cv.addEventListener("click",e=>selectCost(costAt(cv,e.clientX)));
 }
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(drawAll, 120) });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);

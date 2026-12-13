@@ -44,6 +44,28 @@ async function verifyData(page) {
   console.log("Verified",csv.length,"accepted steps, time ratios, GMRES and raw fields");
 }
 
+async function verifyRefresh(page) {
+  const stats = await page.evaluate(async()=>{
+    const {RUNS,ST,refresh} = window.__ex;
+    const cv = document.getElementById("pf2"), box = cv.getBoundingClientRect();
+    const x = box.left + .4*box.width;
+    cv.dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse",clientX:x}));
+    const read = ()=>document.getElementById("pv2").textContent;
+    const before = read(), old = RUNS[ST.run];
+    // Force a full reload of the same completed run, with no pointer event.
+    old.v = "reload";
+    await refresh();
+    const after = read(), shift = cv.getBoundingClientRect().top-box.top;
+    const replaced = old !== RUNS[ST.run] && !RUNS[ST.run].err;
+    cv.dispatchEvent(new PointerEvent("pointerleave"));
+    return {before,after,replaced,shift,restored:read()};
+  });
+  assert(stats.replaced);
+  assert.notEqual(stats.before,stats.restored);
+  assert.equal(stats.after,stats.before);
+  assert.equal(stats.shift,0);
+}
+
 async function verifyInteraction(page,touch) {
   const stats = await page.evaluate(touch=>{
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
@@ -60,7 +82,7 @@ async function verifyInteraction(page,touch) {
     const text = rows.join("\n")+"\n", time_s = R.perf[0].t_s;
     R.perf = parsePerf(text);
     drawAll();
-    const hidden = !document.getElementById("pf8").offsetWidth;
+    const hidden = !document.getElementById("pf8").closest(".card").offsetWidth;
     R.perf = parsePerf(text, [
       {s:{step:1300,time_s,gmres:100005}},
       {s:{step:1301,time_s:time_s*2,gmres:8}},
@@ -81,13 +103,24 @@ async function verifyInteraction(page,touch) {
     const result = {hidden,readout,picked,redraws,pixelError:cv._A.X(picked)-cv._A.X(1300),
       shift:cv.getBoundingClientRect().top-box.top,
       offset:cv._guide.getBoundingClientRect().left-box.left-cv._A.X(picked)};
+    if (!touch) {
+      // Same cursor on a longer axis must point into the new history.
+      R.perf = [...R.perf,{...R.perf.at(-1),step:4900,rej_newton:0}];
+      drawAll();
+      result.appended = read("pv4");
+      result.appendShift = cv.getBoundingClientRect().top-box.top;
+    }
     cv.dispatchEvent(new PointerEvent("pointerleave"));
     return result;
   },touch);
   // Touch click coordinates may be rounded to a whole CSS pixel. Several
   // steps occupy a pixel, so check the exact probe as well as the tap.
   assert(Math.abs(stats.pixelError)<=1);
-  if (!touch) assert.equal(stats.picked,1300);
+  if (!touch) {
+    assert.equal(stats.picked,1300);
+    assert.match(stats.appended,/^step 2500 · Newton 0/);
+    assert.equal(stats.appendShift,0);
+  }
   assert(stats.readout.startsWith("step "+stats.picked+" · Newton "+(stats.picked===1300?"7":"0")));
   await page.locator("#costStep").fill("1300");
   await page.locator("#costStep").press("Tab");
@@ -127,6 +160,7 @@ async function verifyInteraction(page,touch) {
       await page.goto(url);
       await page.waitForFunction(()=>window.__ready);
       await verifyData(page);
+      if (!touch) await verifyRefresh(page);
       await verifyInteraction(page,touch);
       assert.deepEqual(errors,[]);
       await page.close();
