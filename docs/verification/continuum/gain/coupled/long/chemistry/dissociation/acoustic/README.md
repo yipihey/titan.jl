@@ -252,3 +252,28 @@ cmp "$HERE/trial.csv" "$OUT/trial.csv"
 cut -d, -f1,2,20,22 "$HERE/pressure.csv" | tail -n +2 > "$OUT/predicted.csv"
 cut -d, -f1,2,4,9 "$OUT/trial.csv" | tail -n +2 | cmp - "$OUT/predicted.csv"
 ```
+
+### Coupled comparison protocol
+
+Use a fresh run directory on solver a2b2b48 with the original tables,
+Julia 1.12.6 at -O2 with compiled modules set to existing, and one
+thread including BLAS. Use the [pilot](../../../README.md) at 601792e
+as the reference. The time target is the timestamp at step 330. The
+other experiment with the same target varies α_t. Keep its results
+separate. Set RUN to the pilot directory, TRIAL to this experiment
+and REPORT to a fresh output directory.
+
+```sh
+bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 136853835481474.06 --wall 14400 --out "$TRIAL"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
+  scripts/compare_clouds.jl --reference-step=330 "$REPORT" "$RUN" "$TRIAL"
+```
+
+Check all initial fields before interpretation. The Planck correction
+also affects radiation outside convection. If initial group fluxes
+or populations differ, quantify them separately. A difference in
+the coupled trajectory cannot be attributed exclusively to eddy
+opacity without controlling for the Planck correction. If the run
+stops short, preserve the partial result and report the reason.
