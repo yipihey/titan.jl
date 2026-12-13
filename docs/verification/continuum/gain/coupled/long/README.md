@@ -263,3 +263,11 @@ A later Funnel check through 311 matched the same six scalar quantities
 and all 15,475,200 profile bytes. The central chemical change time is
 now much shorter than the step. The integrated test at 291 does not
 establish time accuracy at this later stage.
+
+The [step 310 refinement](chemistry/dissociation/refine/README.md)
+found a 1.61% change in final central H₂ fraction from one step
+to four. The [next ten steps](chemistry/dissociation/README.md#central-heating-and-timestep-loss)
+extend the verified record to 321 checkpoints. Rapid central heating
+and shorter steps warrant a separate test of the convection model.
+The Funnel replay through step 322 matched all six scalar checks
+and 16,020,800 profile bytes across 323 frames.

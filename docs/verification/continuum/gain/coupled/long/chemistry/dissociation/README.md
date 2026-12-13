@@ -106,6 +106,44 @@ the normalized pressure, advection and net moments were +0.8740,
 −0.1761 and −0.3021. This region still has substantial inward
 acceleration. Its outer face now encloses 11.19 solar masses.
 
+## Central heating and timestep loss
+
+The [matched-time study at 310](refine/README.md) measures the
+cancellation using both accepted stages. In steps 311–320 the
+central ratio of timestep to chemical time peaked at 751 at step
+313, then fell to 40 at 320 as the steps shortened. At 320 the
+[central abundance](central.csv) was 1.9364e−5. In contrast,
+[shell 40](peak.csv) was still forming H₂, with x = 0.045834.
+
+| Interval | Simulated years | Solver seconds | GMRES iterations | Newton retries | Error retries |
+|---|---:|---:|---:|---:|---:|
+| 301–310 | 289.663 | 460.37 | 5,282 | 0 | 0 |
+| 311–316 | 93.132 | 438.66 | 4,740 | 1 | 1 |
+| 317–320 | 3.327 | 448.28 | 5,074 | 4 | 0 |
+
+The [solver](../../solver.csv) halved the accepted duration on
+each of steps 318–320 after a Newton retry. Over steps 317–320,
+[central convective heating](centre.csv) rose from 210 to 1,064
+erg g⁻¹ s⁻¹ while net local line cooling fell from 1.46 to 0.785
+in the same units. Central density fell while temperature rose.
+The radiation temperature inferred from the group energies was
+94.3 K at 320, compared with 3,377.5 K in the gas. The [earlier
+parcel study](../../../../../freefall/heating/README.md#frozen-parcel-response-and-velocity-balance)
+identified a sensitivity to using equilibrium radiation terms in
+the convective response. The current endpoints motivate a check
+of that response and nonlinear residuals at both stages. They
+cannot identify the cause of the retries.
+
+At 320 the [first shell](heat.csv) contained 3.56e−20 solar masses.
+Its instantaneous convective heating was 1,355 times its line loss.
+Inside the half-density region of 66 shells, the net convective
+contribution was only 1.10e−6 of the line loss. On the [fixed
+65-shell region](forces.csv), pressure contributed +0.8671 and
+advection −0.1764 in units of the gravity magnitude. The net moment
+was −0.3092. The [systemic depth](depths.csv) of line 23 was
+0.21609 and the maximum absolute bound was 0.63986. The cloud
+still had no identified protostar.
+
 ## Reproduction
 
 Use the [pilot](../../README.md), solver 601792e, analysis 247a84d and
@@ -116,12 +154,13 @@ digest for each optical depth record with [the manifest](../../prefix.sha256).
 ```sh
 python3 -B test/test_cloud_chemistry.py
 python3 -B test/test_cloud_dissociation.py
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 > central.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 --zone peak > peak.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 --zone integrated > integrated.csv
-python3 -B scripts/cloud_heat.py "$RUN" 281 310 > heat.csv
-python3 -B scripts/force_window.py "$RUN" 281 310 --shells 55 60 65 > forces.csv
-julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 310
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 --zone integrated > integrated.csv
+python3 -B scripts/cloud_centre.py "$RUN" 310 320 > centre.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 320 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 320 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 320
 julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
 python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
 ```
