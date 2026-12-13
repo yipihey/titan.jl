@@ -58,7 +58,8 @@ this range. A later onset remains possible. The fitted cloud crosses
 1e−16 in one step lasting 1.123 free-fall times at that density, using
 √(3π/(32 Gρ)). The curvature controller accepts an estimated error
 of 1.173 under its 1.2 acceptance rule. This does not certify adequate
-time resolution.
+time resolution. The [step 99 refinement](refinement/) tests this
+interval with up to twelve accepted substeps.
 
 ## Integrated record
 
