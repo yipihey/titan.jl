@@ -4,9 +4,14 @@ The central radiation pressure of an isotropic field is E/3. For an
 externally illuminated cloud, Titan used to preserve this relation
 only for the incident background, which it integrates separately.
 Even an isotropic excess gave a pressure error near the origin. A
-second problem affects the infrared source. HD cooling contributes
-to the radiation energy equation but is absent from the continuum
-angular sweep used to set the flux and pressure factors.
+second problem affected the infrared source. HD cooling contributed
+to the radiation energy equation but was absent from the angular
+sweep used to set the flux and pressure factors.
+
+The original static comparison below isolates these effects. The
+[subsequent coupled control](coupled.md) tests the molecular source
+and quadrature together. An independent [source turn-on test](turnon.md)
+isolates an error in the timing of the radiation response.
 
 ## A grid error that persists under refinement
 
@@ -93,8 +98,10 @@ conditions in both versions.
   atoms in general.
 
 None of the probes inserts the separate H₂ transfer power in group 1.
-Only the angular quadrature has changed in the solver. All source
-variations are read-only diagnostics. No saved state is patched.
+The static comparison used 61d97be4 with only the quadrature change.
+From d344865d onward the solver uses the HD variant for this state.
+The probe verifies the matching choice against the actual solver.
+The energy variant remains diagnostic only. No saved state is patched.
 
 For an independent check of the flux near the origin, integrate a
 uniform net group source Q per volume within the first sphere.
