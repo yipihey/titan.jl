@@ -8,7 +8,7 @@ are experiments with 100 radial shells and six continuum groups.
 
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
-| [Cell donor](donor/step20.csv) | 2596df8 | 266 | 1.92e−12 | 1.52e−12 |
+| [Cell donor](donor/step20.csv) | 2596df8 | 284 | 1.92e−12 | 1.52e−12 |
 | [Reconstructed energy](face/step20.csv) | af78d1e | 57 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
@@ -39,8 +39,10 @@ Eleven of the thirteen steps from 210 through 222 had retries. Together
 these thirteen steps required 401 s and 2,845 GMRES iterations.
 Steps 226–235 had no retries and required 75.5 s and 239 GMRES
 iterations. The two intervals cover different physical durations.
-No controller or physics settings changed. The trial continues past
-this record.
+No controller or physics settings changed. The trial reached the requested time at
+step 266 and resumed from
+that checkpoint. The retained history includes the first 18 steps
+of continuation. See the [cost near 2,000 K](../../../../../../../../../../../../controller/step272).
 
 The explorer computes signed changes per shell from consecutive saved
 logarithms. It reports the fastest changing shell only when its minimum
@@ -91,6 +93,15 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
   --until 136853835481474.06 --wall 14400 --out "$RUN"
 ```
 
+For the donor trial the target was reached after 266 steps. Use
+the same solver, tables and runtime for continuation. The retained
+history only covers the start of this continuation.
+
+```sh
+bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 \
+  --steps 128 --wall 10800
+```
+
 From the analysis checkout set DONOR and FACE to the respective
 original directories. Hash verification checks the archived files.
 Independent launches produce new provenance and timings. For those,
@@ -99,7 +110,7 @@ compare physical arrays and histories separately. Use a fresh OUT.
 ```sh
 set -e
 mkdir "$OUT"
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 266 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 284 "$HERE/donor"
 python3 -B scripts/cloud_prefix.py --at-least "$FACE" 57 "$HERE/face"
 for name in donor face
 do

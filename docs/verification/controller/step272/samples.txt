@@ -1,0 +1,5 @@
+Inclusive samples for GMRES product
+   641         0 @Titan/…ion/LinearResponse.jl  463 lresp_dJ
+   830         0 @Titan/…hydro/ZoneResponse.jl  410 _zone_conv_thermo_lresp_core
+  1275         0 @Titan/…olver/NewtonKrylov.jl  125 jv_ad!
+Total snapshots: 1475. Utilization: 100% across all threads and tasks. Use the `groupby` kwarg to break down by thread and/or task.
