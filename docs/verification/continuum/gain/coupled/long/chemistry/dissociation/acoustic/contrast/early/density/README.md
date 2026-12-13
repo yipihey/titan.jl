@@ -91,6 +91,8 @@ The explorer shows 2.17 at this step because its reference density
 is the saved endpoint peak. The CSV uses the same target density for
 all runs. The endpoints cannot resolve a crossing and reversal inside a step.
 There is no interpolation of temperature, chemistry or forces.
+The [step 202 replay](refine/README.md) tests this long step with
+two, four and eight subdivisions of the same time interval.
 
 Pressure and net use signed acceleration moments weighted by face radius
 and dual gas mass through shell 65, normalized by the inward gravity
