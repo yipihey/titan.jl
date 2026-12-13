@@ -4,6 +4,8 @@
 # points and, for dynamic runs, momentum at the chosen face (default 1).
 # Use --target-step only when the archived step landed on a requested
 # output time. Its original proposal can exceed the remaining interval.
+# --window-s=SECONDS first reproduces the whole archived step in reference/,
+# then compares refinements over just its leading SECONDS in the main output.
 # The diagnostic calls
 # are outside the timed solve. --shells includes --convection and records
 # each shell's convective heat from flux differences at the same stages.
@@ -97,7 +99,7 @@ function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false,momentum_
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
-                           momentum_face=1,target_step=false)
+                           momentum_face=1,target_step=false,window_s=nothing)
     convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
@@ -116,6 +118,14 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             initial.r[1] == expected.r[1] == 0 || error("Expected a fixed spherical convective cloud")
     end
     mkdir(out)
+    stop = expected.time
+    if window_s !== nothing
+        stop = initial.time + window_s
+        initial.time < stop < expected.time || error("Window must end strictly inside the step")
+        refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
+                          convection,shells,momentum_face,target_step)
+        hashes == Experiment.digest.(paths) || error("Reference files changed")
+    end
     previous = nothing
     for n in bins
         st,stage = copy(initial),copy(initial)
@@ -124,11 +134,11 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         check_h2_mode(st,cfg,lines)
         escape = imbalance = 0.0
         for i in 1:n
-            target = i == n ? expected.time : initial.time + (expected.time-initial.time)*(i/n)
+            target = i == n ? stop : initial.time + (stop-initial.time)*(i/n)
             st.time < target || error("Unresolvable output time")
             while st.time < target
                 before,gm = copy(st),nk.gmres_total
-                cap = n==1 && !target_step ? Inf :
+                cap = n==1 && !target_step && window_s === nothing ? Inf :
                     Experiment.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min)
                 elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
                 res = elapsed.value
@@ -169,10 +179,13 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             end
         end
         hashes == Experiment.digest.(paths) || error("Reference files changed")
-        st.time == expected.time && st.r == expected.r || error("Unmatched endpoint")
-        n==1 && !(st.step == step && isequal(st,expected)) && error("Original step did not reproduce from disk")
+        st.time == stop && st.r == expected.r || error("Unmatched endpoint")
+        if n==1
+            st.step == step || error("Single interval required multiple accepted steps")
+            window_s === nothing && !isequal(st,expected) && error("Original step did not reproduce from disk")
+        end
         save_checkpoint(joinpath(out,"bins-$n.h5"),st,cfg)
-        base = previous === nothing ? expected : previous.st
+        base = previous === nothing ? (window_s === nothing ? expected : st) : previous.st
         rel(x,y) = maximum(abs,(x .- y)./y)
         row = (;step,bins=n,accepted=st.step-initial.step,time_s=st.time,
                rho=st.rho[1],T=st.T[1],xH2=st.x_chem[I_H2,1],escaped_erg=escape,
@@ -189,11 +202,13 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     shells = "--shells" in ARGS
     target_step = "--target-step" in ARGS
+    windows = filter(arg -> startswith(arg,"--window-s="),ARGS)
+    window_s = isempty(windows) ? nothing : parse(Float64,split(only(windows),'=';limit=2)[2])
     faces = filter(arg -> startswith(arg,"--momentum-face="),ARGS)
     momentum_face = isempty(faces) ? 1 : parse(Int,split(only(faces),'=';limit=2)[2])
     convection = "--convection" in ARGS || !isempty(faces)
-    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces),ARGS)
-    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N]")
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows),ARGS)
+    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
     refine_cloud_step(Experiment.H2Inputs.load(args[1]),args[2],args[3],parse(Int,args[4]),
-                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step)
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s)
 end

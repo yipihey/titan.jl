@@ -94,8 +94,9 @@ The first face moves inward and slows down only on step 2. Smoothing
 the grid leaves this transient in place. The first step spans about
 134 central sound crossings, using the endpoint sound speed inferred
 from the exported Mach number. The samples cannot resolve oscillations
-on that scale. A shorter-step comparison is needed, along with the
-[pressure resolution check](../). Neither this startup interval nor
+on that scale. The [shorter-step comparison](crossing/) reveals
+nonconverged central accelerations. See the [pressure resolution
+check](../). Neither this startup interval nor
 the spacing alone explains the later central heating.
 
 ## Inspecting the grid

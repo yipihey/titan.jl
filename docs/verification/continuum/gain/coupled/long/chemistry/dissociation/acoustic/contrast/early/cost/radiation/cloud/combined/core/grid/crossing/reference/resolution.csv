@@ -1,0 +1,2 @@
+step,bins,accepted,time_s,rho,T,xH2,escaped_erg,imbalance_erg,delta_rho_max,delta_T_max,delta_xH2_max,delta_escape_erg
+1,1,1,2.0e6,3.553520282317116e-21,174.8235758420106,0.0009978121290161763,1.062403006501034e39,-3.294825420963651e36,0.0,0.0,0.0,missing

@@ -1,7 +1,8 @@
 """Check physical intervals and controller counts in refine_cloud_step.jl output.
 
-python3 -B scripts/refinement_cost.py RUN REFINEMENT_DIR > cost.csv
+python3 -B scripts/refinement_cost.py [--window-s SECONDS] RUN REFINEMENT_DIR > cost.csv
 """
+import argparse
 import csv
 import json
 import math
@@ -82,7 +83,16 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
     return splits
 
 
-def cost(root, out):
+def interval_end(start, archived, window_s):
+    if window_s is None:
+        return archived
+    stop = start + window_s
+    if not start < stop < archived:
+        raise ValueError("Window must end strictly inside the step")
+    return stop
+
+
+def cost(root, out, *, window_s=None):
     with (out/"resolution.csv").open() as f:
         results = list(csv.DictReader(f))
     with (out/"substeps.csv").open() as f:
@@ -96,6 +106,11 @@ def cost(root, out):
     b, end, _ = clock(original)
     if (a,b)!=(k-1,k) or not start < end or results[0]["bins"]!="1":
         raise ValueError("Invalid reference interval")
+    end = interval_end(start,end,window_s)
+    if window_s is not None:
+        reference, = cost(root,out/"reference")
+        if reference["step"] != k:
+            raise ValueError("Window belongs to a different step")
     prev = counts(prior)
     detail = {"proposal_s","next_s","cap_s","rejected_error","rejected_newton"}
     if detail.intersection(steps[0]) and not detail.issubset(steps[0]):
@@ -110,7 +125,7 @@ def cost(root, out):
         accepted, rn, re = (x-y for x,y in zip(counts(trial),prev))
         if (n<=last or min(rn,re)<0 or accepted!=int(row["accepted"]) or accepted<n or
                 int(row["step"])!=k or float(row["time_s"])!=end or
-                (n==1 and (accepted!=1 or counts(trial)!=counts(original)))):
+                (n==1 and (accepted!=1 or (window_s is None and counts(trial)!=counts(original))))):
             raise ValueError("Inconsistent step counts or endpoint")
         sub = steps[offset:offset+accepted]
         if any(int(s["step"])!=k or int(s["bins"])!=n for s in sub):
@@ -121,7 +136,12 @@ def cost(root, out):
         extra = {}
         if detail.issubset(steps[0]):
             final = float(attributes(trial,"/meta/dt_next")[0])
-            reference = requested_target(root,end) if n == 1 and math.isfinite(float(sub[0]["cap_s"])) else None
+            reference = None
+            if n == 1:
+                if window_s is not None:
+                    reference = end
+                elif math.isfinite(float(sub[0]["cap_s"])):
+                    reference = requested_target(root,end)
             extra["last_tick_splits"] = check_proposals(sub,initial,final,(rn,re),limits,
                                                        reference_target=reference)
         yield dict(step=k,bins=n,accepted=accepted,rejected_newton=rn,rejected_error=re,
@@ -136,7 +156,12 @@ def cost(root, out):
 
 
 if __name__ == "__main__":
-    data = list(cost(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--window-s",type=float)
+    parser.add_argument("root",type=Path)
+    parser.add_argument("out",type=Path)
+    args = parser.parse_args()
+    data = list(cost(args.root,args.out,window_s=args.window_s))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

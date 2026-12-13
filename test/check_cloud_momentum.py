@@ -2,10 +2,11 @@
 
 python3 -B test/check_cloud_momentum.py RUN REPLAY_DIR [REPLAY_DIR ...]
 python3 -B test/check_cloud_momentum.py --velocity RUN VELOCITY_CSV
-python3 -B test/check_cloud_momentum.py --intervals RUN REPLAY_DIR
+python3 -B test/check_cloud_momentum.py --intervals [--window-s SECONDS] RUN REPLAY_DIR
 One row per accepted TR-BDF2 substep. All accelerations in the summary
 use the final dual mass, including both terms in the quadrature.
 """
+import argparse
 import csv
 from itertools import groupby
 import math
@@ -17,9 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_acoustics import dual_mass
 from cloud_prefix import clock
 from compare_cloud_forces import snapshot
-from compare_cloud_states import read
+from compare_cloud_states import checkpoint_config, read
 from force_window import TERMS
-from refinement_cost import cost
+from refinement_cost import cost, interval_end
 
 GAMMA = 2 - math.sqrt(2)
 B = (1-GAMMA)**2 / (GAMMA*(2-GAMMA))
@@ -99,7 +100,7 @@ def check_velocity(root, path):
     return len(rows)
 
 
-def check(root, directory, *, states=False):
+def check(root, directory, *, states=False, window_s=None):
     steps, points = (records(directory/name) for name in ("substeps.csv", "momentum.csv"))
     if not steps or len(points) != 2*len(steps) or steps[0]["bins"] != "1":
         raise ValueError("Expected a complete replay starting at one interval")
@@ -110,6 +111,13 @@ def check(root, directory, *, states=False):
     face = int(points[0].get("face",1))
     if not 1 <= face < len(before.mass) or any(int(p.get("face",1))!=face for p in points):
         raise ValueError("Expected the same interior face throughout")
+    stop = interval_end(before.time,after.time,window_s)
+    if window_s is not None:
+        reference, = check(root,directory/"reference")
+        if int(reference["step"]) != k or reference.get("face",1) != face:
+            raise ValueError("Reference replay differs in step or face")
+        if read(directory/"reference"/"bins-1.h5") != read(root/"ck"/f"ck_{k:09d}.h5"):
+            raise ValueError("Reference replay differs from saved fields")
     keys = ("step","bins","bin","from_s","time_s","dt_used")
     bins = 0
     for i, step in enumerate(steps):
@@ -122,17 +130,17 @@ def check(root, directory, *, states=False):
                    for row in (a,b))
         n = int(step["bins"])
         if n != bins:
-            if n <= bins or (bins and time != after.time):
+            if n <= bins or (bins and time != stop):
                 raise ValueError("Incomplete interval")
             bins, time = n, before.time
             state = dual_mass(before.state,face), before.state["u"][face]
         dt = float(step["dt_used"])
         if (state != (tr["old_g"], tr["old_u"]) or float(step["from_s"]) != time or
-                not time < time+dt <= after.time or time+dt != float(step["time_s"])):
+                not time < time+dt <= stop or time+dt != float(step["time_s"])):
             raise ValueError("Discontinuous clock or face state")
         time += dt
         state = end["new_g"], end["new_u"]
-        if i == 0:
+        if i == 0 and window_s is None:
             if (clock(root/"ck"/f"ck_{k:09d}.h5") != (k, time, dt) or
                     state != (dual_mass(after.state,face), after.state["u"][face])):
                 raise ValueError("Different reference checkpoint")
@@ -146,7 +154,7 @@ def check(root, directory, *, states=False):
         if face != 1:
             result["face"] = face
         yield result
-    if time != after.time:
+    if time != stop:
         raise ValueError("Incomplete final interval")
 
 
@@ -176,14 +184,18 @@ def interval_balance(rows):
                 accounting_error=math.fsum((force,-residual,mass_term,-change)))
 
 
-def intervals(root,directory):
-    groups = groupby(check(root,directory,states=True),lambda r:int(r["bins"]))
-    for (n,items),totals in zip(groups,cost(root,directory),strict=True):
+def intervals(root,directory,*,window_s=None):
+    groups = groupby(check(root,directory,states=True,window_s=window_s),lambda r:int(r["bins"]))
+    for (n,items),totals in zip(groups,cost(root,directory,window_s=window_s),strict=True):
         rows = list(items)
         face = rows[0].get("face",1)
         if n!=totals["bins"] or len(rows)!=totals["accepted"]:
             raise ValueError("Inconsistent controller and momentum history")
-        _,time,state = read(directory/f"bins-{n}.h5")
+        cfg,time,state = read(directory/f"bins-{n}.h5")
+        if window_s is not None:
+            before = snapshot(root,totals["step"]-1)
+            if checkpoint_config(cfg) != before.config or state["r"] != before.state["r"]:
+                raise ValueError("Refined configuration or grid changed")
         last = rows[-1]
         if (time!=float(last["time_s"]) or last["new_g"]!=dual_mass(state,face) or
                 last["new_u"]!=state["u"][face]):
@@ -197,7 +209,12 @@ if __name__ == "__main__":
         print("Verified velocity endpoints",check_velocity(*map(Path,sys.argv[2:])))
         sys.exit(0)
     if sys.argv[1:2]==["--intervals"]:
-        rows = list(intervals(*map(Path,sys.argv[2:])))
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--window-s",type=float)
+        parser.add_argument("root",type=Path)
+        parser.add_argument("directory",type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        rows = list(intervals(args.root,args.directory,window_s=args.window_s))
     else:
         root, directory, *more = map(Path, sys.argv[1:])
         rows = [r for d in (directory,*more) for r in check(root,d)]

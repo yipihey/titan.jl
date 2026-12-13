@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
-from refinement_cost import check_proposals, interval, requested_target
+from refinement_cost import check_proposals, interval, interval_end, requested_target
 
 
 class CloudPrefix(unittest.TestCase):
@@ -109,6 +109,21 @@ class CloudPrefix(unittest.TestCase):
         (self.run/"solver.csv").write_text("step,time_s,dt_s,mode\n1,1.0000000000000002,1,trbdf2\n")
         with self.assertRaisesRegex(ValueError, "solver clock"):
             prefix.collect(self.run, 1)
+
+    def test_short_window(self):
+        self.assertEqual(interval_end(10.,14.,None),14.)
+        self.assertEqual(interval_end(10.,14.,2.),12.)
+        for dt in (-1.,0.,1e-18,4.,5.,float("nan"),float("inf")):
+            with self.subTest(dt=dt), self.assertRaises(ValueError):
+                interval_end(10.,14.,dt)
+        row = dict(bins=1,from_s=10.,target_s=12.,cap_s=2.,proposal_s=4.,
+                   dt_used=2.,next_s=3.,rejected_newton=0,rejected_error=0)
+        limits = dict(dt_min=.001,dt_max=10.)
+        self.assertEqual(check_proposals([row],4.,3.,(0,0),limits,reference_target=12.),0)
+        with self.assertRaises(ValueError):
+            check_proposals([row],4.,3.,(0,0),limits)
+        with self.assertRaises(ValueError):
+            check_proposals([row],4.,3.,(0,0),limits,reference_target=13.)
 
     def test_extra_steps_must_hit_each_target(self):
         def step(i,t,u,target):
