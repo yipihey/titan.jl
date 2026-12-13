@@ -21,6 +21,12 @@ the H₂ populations and abundance arrays are unchanged. During these
 
 The relative imbalance per step is only 5.08e−19. Normalization to
 the bulk energy hides complete loss of the expected incremental change.
+The explorer history includes the signed step imbalance divided by
+|ΔE| + |outward work| + |net sources|. This fraction is +1 throughout
+steps 137–512. It is undefined when all three terms vanish. Inspect
+the absolute terms and the checkpoints as well. A large fraction alone
+can reflect subtraction roundoff when the exchanges are small.
+
 This is distinct from a stationary solution with balanced fluxes.
 The archived solver records two nonlinear iterations, zero Newton or
 error retries and the same 0.10388311122595836 s proposal every time.
@@ -51,4 +57,9 @@ python3 -B scripts/cloud_prefix.py --extend "$RUN" 512 "$OUT"
 cmp "$HERE/prefix.sha256" "$OUT/prefix.sha256"
 python3 -B test/check_cloud_stall.py
 python3 -B scripts/cloud_stall.py "$RUN" 512 | cmp - "$HERE/intervals.csv"
+node test/explorer_step_energy.cjs "$VIEW" "$RUN/conservation.csv"
 ```
+
+VIEW selects Run 36 in the explorer. The Playwright test verifies
+the 375-pixel mobile layout and all 512 history ratios against the
+conservation ledger, including the missing value at initialization.

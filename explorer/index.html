@@ -273,6 +273,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p>At a fixed interior face, mom_net is the instantaneous rate of change of momentum divided by the mass M assigned to that face. M is half the sum of the two adjacent shell masses. The velocity rate is mom_net − (u/M) dM/dt. Inflow can change M enough to reverse the sign. The profiles give endpoint values, while a step average also depends on intermediate stages.</p>
       <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
+      <p>The step imbalance fraction uses the signed imbalance divided by |ΔE| + |outward work| + |net sources|. Missing terms or a zero denominator leave a gap. A magnitude near one means little cancellation at the scale of this step. Check the absolute energies and checkpoints before inferring a stalled solution.</p>
       <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
       <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The momentum plots show rates at each zone’s outer face at the saved instant. The net rate includes momentum carried across the face. It can differ from the rate of velocity change when mass moves between zones. It can even have the opposite sign from the average momentum change over the step. Testing the numerical balance requires both solver stages for TR-BDF2.</p>
     </details>
@@ -730,6 +731,11 @@ function acousticSample(previous, s, f) {
   return {centre_sound_s:sound, centre_dt_over_sound:ratio,
     centre_dlnT_per_crossing:finite(heating) ? heating : NaN};
 }
+function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
+  if (![dE_tot,flux_work,src_net,imbalance].every(finite)) return NaN;
+  const scale = Math.abs(dE_tot) + Math.abs(flux_work) + Math.abs(src_net);
+  return finite(scale) && scale > 0 ? imbalance/scale : NaN;
+}
 const SLAB = {
   ...acousticLabels,
   ...couplingTracks,
@@ -745,6 +751,7 @@ const SLAB = {
   rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
+  step_imbalance_fraction: ["Step imbalance / (|ΔE| + |work| + |sources|)", false],
   cumulative_imbalance_erg: ["Cumulative signed energy imbalance (erg)", false],
   cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
@@ -952,6 +959,11 @@ async function loadRun(e, retry=true) {
       frames.push({ f, s, n: fr.n });
     }
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
+    if (!meta.scalars.includes("step_imbalance_fraction") &&
+        ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
+      for (const {s} of frames) s.step_imbalance_fraction = stepImbalance(s);
+      if (frames.some(({s})=>finite(s.step_imbalance_fraction))) derived.push("step_imbalance_fraction");
+    }
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
