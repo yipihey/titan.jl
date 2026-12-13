@@ -239,3 +239,14 @@ The target is the high part of the last Run 49 clock. Its low part
 was +0.000247955322265625 s. Check the actual two-part times before
 asserting equality. Reaching this time would test the delayed
 temperature split. It would not establish a complete collapse.
+
+To follow the wave without resetting the clock or the initial plateau mass,
+set LAST to an absolute step number with a complete frame and checkpoint
+in the continuation. This command checks parent hashes and solver inputs.
+It also runs h5diff on both HDF5 states at the join, including the angular
+data and controller. The shared checkpoint is counted once.
+
+```sh
+python3 -B scripts/red_reversal.py "$RUN" "$LAST" --settling \
+  --continuation "$work/red-time-late" > "$work/continued.csv"
+```

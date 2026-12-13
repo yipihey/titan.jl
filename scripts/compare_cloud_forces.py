@@ -46,7 +46,7 @@ class Snapshot(NamedTuple):
     time_lo: float = 0.
 
 
-def snapshot(root, step):
+def snapshot(root, step, *, initial_root=None):
     config = tomllib.loads((root / "config.toml").read_text())
     mesh = config["mesh"]
     if mesh["mode"] != "eulerian" or mesh["geometry"] != "spherical" or not mesh["regular_centre"]:
@@ -55,7 +55,9 @@ def snapshot(root, step):
     # Skip the optional dataset only for a declared analytic run. Compare
     # the complete on-disk configuration with both checkpoints below.
     populations = micro.get("include_h2_ali") is not False or bool(micro.get("h2_tables_sha256"))
-    cfg, t0, initial = read(root / "ck/ck_000000000.h5",include_h2=populations)
+    # For a verified continuation use the original cloud for the grid test.
+    origin = root if initial_root is None else initial_root
+    cfg, t0, initial = read(origin / "ck/ck_000000000.h5",include_h2=populations)
     current, (time,lo), state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations,precise=True)
     if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")

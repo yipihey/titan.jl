@@ -1,5 +1,8 @@
 """Check the recorded 20,000 solar mass red startup sensitivities."""
 import csv
+import json
+import tempfile
+from unittest.mock import patch
 import math
 from pathlib import Path
 import sys
@@ -7,7 +10,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
-from red_reversal import common_clocks, timeline, wave, M_SUN
+from red_reversal import continuation_step, file_digest, common_clocks, timeline, wave, M_SUN
 from red_stress import gradient
 from red_wave_speed import crest, speeds
 
@@ -20,6 +23,40 @@ def rows(name):
 
 
 class RedInitial(unittest.TestCase):
+    def test_continuation_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            child = base/"child"
+            ck = "ck_000000027.h5"
+            for d in (base,child,child/"parent"):
+                (d/"ck").mkdir(parents=True)
+                (d/"ck"/ck).write_bytes(b"state")
+                for f in ("config.toml","boundary.toml","changes.patch","Manifest.toml"):
+                    (d/f).write_bytes(b"same")
+            parent = dict(git="solver",files={"input":"hash"})
+            (base/"provenance.json").write_text(json.dumps(parent))
+            meta = dict(**parent,args=["branch"],parent_provenance_sha256=file_digest(base/"provenance.json"),
+                        parent=dict(step=27,file=ck,sha256=file_digest(base/"ck"/ck)))
+            (child/"provenance.json").write_text(json.dumps(meta))
+            with patch("red_reversal.subprocess.run") as diff:
+                diff.return_value.returncode = 0
+                self.assertEqual(continuation_step(base,child),27)
+                diff.assert_called_once_with(["h5diff","-q",base/"ck"/ck,child/"ck"/ck])
+                diff.return_value.returncode = 1
+                with self.assertRaisesRegex(ValueError,"differs"):
+                    continuation_step(base,child)
+                diff.return_value.returncode = 0
+                for name in ("config.toml","parent/ck/"+ck):
+                    path = child/name
+                    saved = path.read_bytes()
+                    path.write_bytes(b"changed")
+                    with self.assertRaises(ValueError):
+                        continuation_step(base,child)
+                    path.write_bytes(saved)
+                (base/"provenance.json").write_text(json.dumps(dict(parent,git="different")))
+                with self.assertRaisesRegex(ValueError,"parent or solver"):
+                    continuation_step(base,child)
+
     def test_inward_pattern(self):
         snap = SimpleNamespace(state={"r":[0.,1.,2.,3.],"u":[0.,2.,1.,-1.],
                                       "rho":[1.]*3,"T":[1.]*3},
