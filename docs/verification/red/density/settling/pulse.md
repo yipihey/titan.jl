@@ -111,3 +111,6 @@ run_julia scripts/cloud_ir_pulse.jl | cmp - "$p/pulse.csv"
 run_julia -e 'include("scripts/cloud_ir_pulse.jl");decay_report()' | cmp - "$p/decay.csv"
 run_julia scripts/cloud_ir_momentum.jl | cmp - "$p/momentum.csv"
 ```
+
+See the [time-dependent angular comparison](rays/README.md) for pulse
+refinement and offline sweeps through the two saved cloud histories.
