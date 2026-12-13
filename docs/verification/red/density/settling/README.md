@@ -133,3 +133,32 @@ python3 -B test/check_cloud_enthalpy.py "$FIT" "$out/contrast.csv" 76 2 | cmp - 
 python3 -B scripts/red_stress.py "$FIT" "$p/faces.csv" 2 | cmp - "$p/stress.csv"
 python3 -B test/test_red_profiles.py
 ```
+
+[Independent spherical transport](infrared.md) checks the evolved
+infrared energy and radial pressure against a stationary ray solution.
+
+## Subsequent temperature maximum
+
+At nine [additional checkpoints](extension.sha256) through 240,207 yr,
+the temperature separation rises, then declines. The largest sampled
+T₃ − T₂ is 1.033 K at step 80. At step 85 it is 0.0728 K and T₁ − T₂
+is −0.0762 K. Every noncentral face is still inward in all nine samples.
+The shell 2 infrared energy density at step 85 is 3.69 × 10⁻⁶ erg/cm³,
+55.34 times the **incident bath**. This last ratio uses the fixed bath
+from the earlier ray evaluation. No new stationary solution is assumed.
+The recovery in temperature does not settle the transport issue.
+
+```sh
+(cd "$FIT" && shasum -a 256 -c "$OLDPWD/$p/extension.sha256")
+python3 -B - "$FIT" <<'PY'
+import sys
+sys.path.insert(0,"scripts")
+from pathlib import Path
+from compare_cloud_forces import snapshot
+for k in range(77,86):
+    snap = snapshot(Path(sys.argv[1]),k)
+    state = snap.state
+    a,b,c = state["T"][:3]
+    print(k,snap.time/31557600,c-b,a-b,state["E_1"][1],max(state["u"][1:]))
+PY
+```

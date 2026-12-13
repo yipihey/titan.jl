@@ -5,7 +5,8 @@ using Titan.Constants: A_RAD, C_LIGHT
 using Titan.MeshMotion: zone_volume
 using Titan.MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 
-function bath_state(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0, edges=Float64[])
+function bath_state(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0, edges=Float64[],
+                    tie_hi=RadiationConfig().flux_tie_hi)
     radius = 1e18
     density = 1e-20
     temp = 54.5
@@ -13,7 +14,7 @@ function bath_state(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0, edges=F
     cfg = TitanConfig(
         mesh=MeshConfig(geometry=:spherical,mode=:eulerian,regular_centre=true),
         hydro=HydroConfig(gravity=:none),
-        radiation=RadiationConfig(enabled=true,ngroups=ng,edges_ev=edges,t_cmb=temp),
+        radiation=RadiationConfig(enabled=true,ngroups=ng,edges_ev=edges,t_cmb=temp,flux_tie_hi=tie_hi),
         microphysics=MicrophysicsConfig(eos=:ideal,opacity=:constant,
             kappa_const=τ/(density*radius),kinetics=:none,include_deuterium=false,
             include_h2_ali=false,include_nucnet=false,include_neutrinos=false),
@@ -40,8 +41,9 @@ function bath_state(n,τ,v,comoving; source_ratio=1.0, energy_ratio=1.0, edges=F
     (;st,cfg,bc,E,radius)
 end
 
-function radiation_rows(n,τ,v,comoving; kwargs...)
+function radiation_rows(n,τ,v,comoving; initialize! = identity, kwargs...)
     (;st,cfg,bc,E,radius) = bath_state(n,τ,v,comoving; kwargs...)
+    initialize!(st)
     L = EqLayout(cfg)
     δ = zeros(L.neqn*(n+1))
     R = similar(δ)
