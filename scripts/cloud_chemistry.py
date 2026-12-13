@@ -12,8 +12,7 @@ import struct
 import sys
 import tomllib
 
-from compare_cloud_states import read
-from force_window import frames_for_steps
+from compare_cloud_states import checkpoint_frames
 
 M_H = 1.6735575e-24  # g, Titan.Constants
 M_HE = 6.646477e-24
@@ -81,12 +80,7 @@ def history(root, first, last, zone):
     if not (cfg["kinetics"] == "primordial_coupled" and cfg["include_nucnet"]
             and cfg["include_deuterium"]):
         raise ValueError("Expected the primordial, nuclear and deuterium networks")
-    config = None
-    for frame, step in frames_for_steps(root, first, last):
-        saved, clock, state = read(root/"ck"/f"ck_{int(step['step']):09d}.h5")
-        if clock != float(step["t_s"]) or config is not None and saved != config:
-            raise ValueError("Mismatched clock or configuration")
-        config = saved
+    for frame, step, state in checkpoint_frames(root, first, last):
         profile = frame["logrho"]
         k = profile.index(max(profile)) if zone == "peak" else int(zone)-1
         if len(profile) != len(state["rho"]) or not 0 <= k < len(profile):
