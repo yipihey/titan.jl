@@ -175,6 +175,17 @@ A numerical stop carries no implication for stellar death.
   relative to that timescale. It excludes pressure and halo gravity.
   Missing data and the initial frame leave a blank. The step chart
   uses central density and includes accepted steps between profiles.
+- **Jeans length / shell width** in Structure compares the wavelength
+  λⱼ = cₛ √(π / Gρ) with each radial width Δr. This is the neutral mode
+  of the uniform gas dispersion relation ω² = cₛ² k² − 4πGρ at k = 2π/λⱼ.
+  It omits halo, turbulent and nonlocal radiation forces. Use it to locate
+  regions for mesh refinement. It cannot establish accuracy of shocks,
+  ionization fronts or cooling layers. The first width assumes an inner
+  boundary at zero. Profile CSV gives `jeans_cm` and `jeans_over_dr`.
+  Track provides both quantities at the centre and the density peak.
+  The minimum ratio and first zone attaining it require a valid ratio
+  everywhere. Zero Mach, zero speed or unresolved width leaves gaps.
+  See the [checkpoint comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/first/README.md#resolution-across-the-mesh).
 - **Centre · acoustic time** in Track uses the first outer radius
   divided by the endpoint sound speed. This is a crossing time for
   the innermost shell on a grid that begins at the origin. The browser

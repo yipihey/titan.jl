@@ -45,3 +45,55 @@ directory changes timing fields and provenance. Compare physical
 fields separately. The scheduled continuation after reaching the
 common time uses the same project and line tables, 128 additional
 steps, a 10800 s wall budget and a checkpoint and profile every step.
+
+## Resolution across the mesh
+
+The [record](prefix.sha256) now includes the first 115 steps and
+initial state. The two clocks first differ at step 21. All later
+values below refer to individual snapshots. The solver revisions
+and step numbers identify the snapshots without implying equal
+elapsed times. The first-law sequence stops here at step 357 to avoid
+the [failed radiation balances](../README.md).
+
+| Solver and step | Peak zone | λⱼ / Δr at peak | Zone of minimum | Minimum |
+|---|---:|---:|---:|---:|
+| Donor 2596df8, 20 | 78 | 232.12 | 90 | 29.41 |
+| Donor 2596df8, 96 | 78 | 220.01 | 90 | 28.62 |
+| First law 341bbab, 202 | 1 | 1.3373e8 | 79 | 19.65 |
+| First law 341bbab, 239 | 42 | 4,676 | 70 | 17.60 |
+| First law 341bbab, 357 | 40 | 2,768 | 67 | 17.79 |
+| Lower diffusion 601792e, 389 | 1 | 4.6895e6 | 63 | 17.80 |
+
+Use the first maximum of checkpoint density in this table. Float32
+log densities can tie in the viewer. At step 389 the local Jeans
+wavelength spans millions of central widths but only about 18 local
+widths in shell 63. The shell widths change across a wavelength on
+this logarithmic grid. These ratios measure the local spacing only.
+The smallest value identifies one place to examine during refinement.
+
+The independent reduction uses full precision checkpoint densities,
+radii and velocities. Multiply the local gas free-fall time by
+√(32/3) and the sound speed. The viewer instead evaluates the
+wavelength directly from Float32 log density, mean velocity and Mach
+number. Both paths require the same exported Mach number and infer
+the speed at the endpoint. The check is independent of the browser
+arithmetic but shares the solver's sound speed model.
+
+Use the saved TRIAL, ORIGINAL and the lower diffusion run LOW,
+with each displayed under its original run number. The phone-layout
+check compares the two exported columns for every zone, checks
+the extrema in History CSV and exercises missing data. It bounds
+errors using the half-spacing of each input to Float32 rounding,
+propagated through the width difference, plus 32 machine epsilons
+for the arithmetic. Across 2,000 values the largest absolute
+fractional difference was 7.48e−6 or less.
+
+```sh
+set -e
+python3 -B scripts/cloud_resolution.py "$TRIAL" 20 202 239 281 357 > "$OUT/adiabat.csv"
+python3 -B scripts/cloud_resolution.py "$LOW" 20 261 389 > "$OUT/diffusion.csv"
+python3 -B scripts/cloud_resolution.py "$ORIGINAL" 20 96 > "$OUT/current.csv"
+node test/explorer_resolution.cjs "${URL}?run=run30" "$OUT/adiabat.csv"
+node test/explorer_resolution.cjs "${URL}?run=run27" "$OUT/diffusion.csv"
+node test/explorer_resolution.cjs "${URL}?run=run32" "$OUT/current.csv"
+```

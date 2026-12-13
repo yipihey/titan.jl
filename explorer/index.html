@@ -355,6 +355,7 @@ const PANELS = [
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
+  { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
   { s: "struct", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
     log: true, fix: [-12, 0.3], leg: true },
   { s: "struct", t: "C, N and O (mass fraction)", c: [["logXC", "C", false, true, "--c5"], ["logXN", "N", false, true, "--c6"], ["logXO", "O", false, true, "--c7"]],
@@ -448,7 +449,29 @@ function chemistryStep(s, n, x, rate) {
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
   return finite(ratio) ? ratio : NaN;
 }
+const G_CGS = 6.67430e-8, R_SUN_CM = 6.957e10;
+const jeansNote = "Local Jeans length λⱼ = cₛ √(π/Gρ) in cm. Uniform gas reference using the EOS sound speed inferred from mean velocity and Mach number. Omits the halo and turbulent support. Zero velocity or Mach leaves a gap.";
+const meshNote = "λⱼ / Δr uses the local radial width. The first width assumes a grid starting at zero. This ratio alone cannot establish convergence. " + jeansNote;
+function gasSoundSpeed(f,i) {
+  const u = Math.abs(f.u[i])*1e5, mach = f.cv_mach[i];
+  return positiveRatio(u,mach);
+}
+function jeansProfile(f) {
+  const length = Float64Array.from(f.logrho,(logrho,i)=>{
+    const rho = 10 ** logrho;
+    const value = gasSoundSpeed(f,i) * Math.sqrt(Math.PI/(G_CGS*rho));
+    return finite(value) && value>0 ? value : NaN;
+  });
+  const resolution = Float64Array.from(length,(value,i)=>{
+    const outer = 10 ** f.logr_o[i], inner = i ? 10 ** f.logr_o[i-1] : 0;
+    if (i && !(inner>0)) return NaN;
+    return positiveRatio(value,R_SUN_CM*(outer-inner));
+  });
+  return {jeans_cm:length,jeans_over_dr:resolution};
+}
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
+  siteTracks[site+"_jeans_cm"] = {label:[label+" · Jeans length (cm)",true],fields:["jeans_cm"],note:jeansNote};
+  siteTracks[site+"_jeans_over_dr"] = {label:[label+" · Jeans length / shell width",true],fields:["jeans_over_dr"],note:meshNote};
   siteTracks[site+"_parcel_deficit"] = {label:[label+" · parcel density deficit",false],
     fields:["parcel_deficit"], note:"At the zone’s outer face, −Δρ/ρ = drive − loss is the linear response at constant pressure. A large magnitude challenges that approximation. Check the speed and heat flux for active transport."};
   siteTracks[site+"_parcel_flux"] = {label:[label+" · outer face heat flux (erg cm⁻² s⁻¹)",false],
@@ -470,6 +493,19 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["h2_rate_neutral","h2_rate_hm"]};
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
     fields:["h2_rate_neutral","h2_rate_net"]};
+}
+for (const [key,label] of [["min_jeans_over_dr","Minimum Jeans length / shell width"],
+                           ["min_jeans_zone","Zone at minimum Jeans length / shell width"]]) {
+  siteTracks[key] = {label:[label,key==="min_jeans_over_dr"], fields:["jeans_over_dr"],
+    note:"First minimum across the entire mesh. Missing samples anywhere leave a gap. " + meshNote};
+}
+function minimumZone(values) {
+  let index = 0;
+  for (let i=0; i<values.length; ++i) {
+    if (!finite(values[i])) return NaN;
+    if (values[i]<values[index]) index = i;
+  }
+  return index;
 }
 function profileAt(f, fields, i) {
   const [key,den] = fields, value = f[key]?.[i];
@@ -510,10 +546,8 @@ const acousticLabels = {
 };
 const acousticNote = "Acoustic time is the first outer radius divided by the local sound speed, inferred from the saved mean velocity and Mach number. It measures a shell crossing only for a grid starting at zero radius. Zero velocity or Mach leaves a gap.";
 function acousticSample(previous, s, f) {
-  const u = Math.abs(f.u[0])*1e5, mach = f.cv_mach[0], r = 6.957e10 * 10**f.logr_o[0];
-  const time = u>0 && mach>0 ? r*mach/u : NaN;
-  const sound = finite(time) && time>0 ? time : NaN;
-  const ratio = s.step>0 ? durationRatio(s.dt_s,sound) : NaN;
+  const sound = positiveRatio(R_SUN_CM * 10**f.logr_o[0],gasSoundSpeed(f,0));
+  const ratio = s.step>0 ? positiveRatio(s.dt_s,sound) : NaN;
   const start = previous?.s;
   const same = start && start.step+1 === s.step && start.time_s < s.time_s &&
     start.time_s+s.dt_s === s.time_s && previous.f.logr_o[0] === f.logr_o[0];
@@ -565,7 +599,7 @@ function densityPeak(f, s) {
   const peak_rho = value("logrho");
   return {
     peak_zone: i+1, peak_rho,
-    peak_dt_over_t_ff: s?.step > 0 ? durationRatio(s.dt_s, freeFallSeconds(peak_rho)) : NaN,
+    peak_dt_over_t_ff: s?.step > 0 ? positiveRatio(s.dt_s, freeFallSeconds(peak_rho)) : NaN,
     centre_over_peak_rho: 10 ** (rho[0]-rho[i]),
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
@@ -616,8 +650,12 @@ async function loadRun(e) {
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT")) &&
       (k !== "peak_dt_over_t_ff" || meta.scalars.includes("dt_s"))) : [];
-    const acoustics = desc.cv_mach?.startsWith("|u|/c_s of the zone") &&
-      desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]") &&
+    const hasSound = desc.cv_mach?.startsWith("|u|/c_s of the zone") &&
+      desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]");
+    const deriveJeans = hasSound && desc.logrho?.includes("[g cm^-3]") &&
+      !("jeans_cm" in desc || "jeans_over_dr" in desc);
+    if (deriveJeans) Object.assign(desc,{jeans_cm:jeansNote,jeans_over_dr:meshNote});
+    const acoustics = hasSound &&
       ["step","dt_s","time_s","T_c"].every(k=>meta.scalars.includes(k)) &&
       Object.keys(acousticLabels).every(k=>!meta.scalars.includes(k));
     const deriveRadiation = !("lte_energy_ratio" in desc) && "logT" in desc && "logTrad" in desc;
@@ -653,6 +691,7 @@ async function loadRun(e) {
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
+      if (deriveJeans) Object.assign(f,jeansProfile(f));
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
@@ -668,9 +707,10 @@ async function loadRun(e) {
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
+      const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
-        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : 0;
-        s[k] = profileAt(f, siteTracks[k].fields, zone);
+        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : k.startsWith("min_") ? minimum : 0;
+        s[k] = k === "min_jeans_zone" ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
@@ -1319,15 +1359,15 @@ function drawNuc() {
 // One record per completed step. Keep the raw series separate from saved
 // profiles, which may be sparse. The gas reference time uses G in cgs.
 function freeFallSeconds(rho) {
-  const G = 6.67430e-8; // Constants.G_NEWTON
-  return finite(rho) && rho > 0 ? Math.sqrt(3*Math.PI/(32*G*rho)) : NaN;
+  return finite(rho) && rho > 0 ? Math.sqrt(3*Math.PI/(32*G_CGS*rho)) : NaN;
 }
-function durationRatio(dt, seconds) {
-  return finite(seconds) && seconds > 0 && finite(dt) && dt > 0 ? dt/seconds : NaN;
+function positiveRatio(x, y) {
+  const ratio = x/y;
+  return x > 0 && y > 0 && finite(ratio) && ratio > 0 ? ratio : NaN;
 }
 function stepScales(o) {
   const t = freeFallSeconds(o.rho_c);
-  return {...o, t_ff_s:t, dt_over_t_ff:durationRatio(o.dt_s,t), dt_over_wall:durationRatio(o.dt_s,o.wall_s)};
+  return {...o, t_ff_s:t, dt_over_t_ff:positiveRatio(o.dt_s,t), dt_over_wall:positiveRatio(o.dt_s,o.wall_s)};
 }
 const perfCharts = Array.from({length:8},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
@@ -1362,7 +1402,7 @@ function intervalCost(rows, a, b) {
   }
   if (time !== b.time_s || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
-    clock_increment_s:b.time_s-a.time_s, wall_s:wall, simulated_s_per_wall_s:durationRatio(elapsed.seconds,wall),
+    clock_increment_s:b.time_s-a.time_s, wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error};
 }
 function drawInterval(R) {
