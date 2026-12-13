@@ -406,6 +406,11 @@ the local terms only. In the simulation, transport and changes in
 the background also affect w. A nearly constant speed during this
 short interval does not by itself demonstrate a failed velocity solve.
 
+The [spatial diffusion audit](diffusion/README.md) found a separate
+inconsistency between the turbulent speed and energy equations.
+It measures how much diffusion contributes to the speed derivative
+on these same states and tests an alternative discretization.
+
 Run `bin/titan test smoke` for the two-zone benchmark in
 test/test_tdc_mixing.jl. It checks the steady velocity and heat
 flux, then substitutes independently computed backward Euler roots
