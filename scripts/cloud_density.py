@@ -27,25 +27,25 @@ def stored_log(rho):
     return struct.unpack("<f", struct.pack("<f", math.log10(rho)))[0]
 
 
-def crossings(frames, targets, exact):
-    """Scan in time order. Float32 log density can exclude, never confirm."""
+def crossings(frames, targets, exact, *, field="logrho", select=max):
+    """Bracket first crossings. Float32 logs exclude candidates, checkpoints confirm."""
     if not targets or any(not 0 < x < math.inf for x in targets) or any(
             a >= b for a, b in zip(targets, targets[1:])):
         raise ValueError("Expected positive, finite, increasing targets")
     previous = -math.inf
     index = 0
     for expected, (step, time, fields) in enumerate(frames):
-        profile = fields["logrho"]
+        profile = fields[field]
         if (step != expected or not previous < time < math.inf
                 or not profile or not all(map(math.isfinite, profile))):
             raise ValueError("Expected complete ordered profiles from step zero")
         previous = time
-        if max(profile) < stored_log(targets[index]):
+        if select(profile) < stored_log(targets[index]):
             continue
-        peak = exact(step)
-        while peak >= targets[index]:
+        value = exact(step)
+        while value >= targets[index]:
             if step == 0 or exact(step-1) >= targets[index]:
-                raise ValueError("No lower bracket for density crossing")
+                raise ValueError(f"No lower bracket for {field} crossing")
             yield targets[index], step
             index += 1
             if index == len(targets):
@@ -58,7 +58,7 @@ def bracket_duration(root, step, start, stop):
     k, time, dt = clock(root / "ck" / f"ck_{step:09d}.h5")
     if (k != step or not start < stop < math.inf or time != stop
             or not 0 < dt < math.inf or start + dt != stop):
-        raise ValueError(f"Inconsistent density crossing clock at step {step}")
+        raise ValueError(f"Inconsistent crossing clock at step {step}")
     return dt
 
 

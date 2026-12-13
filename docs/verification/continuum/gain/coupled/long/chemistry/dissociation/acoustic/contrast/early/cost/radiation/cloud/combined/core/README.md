@@ -141,6 +141,45 @@ and 2.77% of gravity respectively. Earlier errors in the pressure
 components and the accumulated trajectories remain unbounded by this
 last-operation test.
 
+## Central heating after the common time
+
+Both continuations transport heat inward across the first face while
+the central shell is already hotter than its neighbour. Compare the
+first saved central temperature crossings on the [control](heat-base.csv)
+and [refined mesh](heat-fine.csv). Each pair brackets the same temperature
+threshold at **different physical times**. A 1000 K sampling interval
+separates the rapid changes for inspection. It imposes no constraint
+on the solver. Neither run has identified a protostar in this interval.
+
+| Threshold (K) | Grid | Step | Centre / next shell (K) | Convective heating (erg/s) | H₂ loss (erg/s) | F / (w U) |
+|---:|---|---:|---:|---:|---:|---:|
+| 3000 | Control | 269 | 3043 / 2353 | 1.92e15 | 2.77e14 | −0.00298 |
+| 3000 | Refined | 259 | 3077 / 2127 | 6.57e12 | 2.27e12 | −0.000619 |
+| 4000 | Control | 282 | 4082 / 2648 | 3.83e19 | 2.97e12 | −61.1 |
+| 4000 | Refined | 272 | 4048 / 2327 | 5.86e16 | 5.99e10 | −5.35 |
+| 5000 | Control | 289 | 5104 / 2762 | 3.85e21 | 6.64e11 | −6371 |
+| 5000 | Refined | 280 | 5054 / 2511 | 1.70e19 | 1.66e10 | −1556 |
+
+F is the outward convective enthalpy flux, w the turbulent speed
+and U the mean of ρ k_B T / m_H in the two cells. The ratio compares
+the enthalpy density implied by F/w with a gas thermal scale. U is
+neither the full material enthalpy density nor a limit on convection.
+The first face lies at 2.0871e9 cm in the control and 5.21775e8 cm
+on the refined grid. At the original radius, face four of the
+refined grid, the 5000 K reading gives −31.1 and total heating of
+7.12e18 erg/s. Refining the centre changes both the rate and its
+spatial distribution. The very large implied contrasts on both grids
+motivate testing the assumptions behind the convection model.
+
+The script checks the two estimates of face luminosity against
+their export rounding bounds. The table uses integrated shell
+heating and line loss from the saved snapshot. In the CSV,
+`exchange_erg_s` sums the snapshot turbulent energy exchange with
+gas inside the selected radius. It excludes the time increment.
+None of these terms alone closes the energy equation. The recorded
+values are instantaneous. The maximum temperatures sampled here
+are set by the lengths of the two archived histories.
+
 ## Reproduction
 
 Use the [cloud environment](../../) and the [parent checks](../)
@@ -152,6 +191,14 @@ two-step Eulerian run passed. Use the same tables as the control.
 bin/titan run z19 --nz 103 --core-cells 4 --rtol 0.005 \
   --compatible-gravity-work --h2-tables "$TABLES" --every 1 --snap 1 \
   --steps 512 --until 136853835481474.06 --wall 14400 --out "$FINE"
+```
+
+After the common time, run the following from the corresponding
+original solver checkout for each RUN. The archived comparison
+uses only the first 300 and 280 accepted steps respectively.
+
+```sh
+bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 --steps 128 --wall 10800
 ```
 
 From the analysis checkout, set BASE to Run 34, FINE to Run 35,
@@ -178,7 +225,12 @@ do
     --nested --report "$OUT/pair$n"
   diff -r "$HERE/pair$n" "$OUT/pair$n"
 done
-python3 -B scripts/cloud_prefix.py --at-least "$FINE" 242 "$HERE/history"
+python3 -B scripts/cloud_prefix.py --at-least "$BASE" 300 "$HERE/../history"
+python3 -B scripts/cloud_prefix.py --at-least "$FINE" 280 "$HERE/history"
+python3 -B scripts/cloud_enthalpy.py "$BASE" 0 300 1 --temperature 3000 4000 5000 6000 7000 > "$OUT/heat-base.csv"
+python3 -B scripts/cloud_enthalpy.py "$FINE" 0 280 4 --temperature 3000 4000 5000 > "$OUT/heat-fine.csv"
+cmp "$HERE/heat-base.csv" "$OUT/heat-base.csv"
+cmp "$HERE/heat-fine.csv" "$OUT/heat-fine.csv"
 ```
 
 For the pressure check, use the clean 27876c9 solver as SOLVER for both
