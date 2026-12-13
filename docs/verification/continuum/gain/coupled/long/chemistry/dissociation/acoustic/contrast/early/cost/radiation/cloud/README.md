@@ -9,7 +9,7 @@ are experiments with 100 radial shells and six continuum groups.
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
 | [Cell donor](donor/step20.csv) | 2596df8 | 345 | 1.92e−12 | 1.52e−12 |
-| [Reconstructed energy](face/step20.csv) | af78d1e | 253 | 4.90e−12 | 4.17e−12 |
+| [Reconstructed energy](face/step20.csv) | af78d1e | 277 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
 13297026920.318604 s, the same initial fields, boundary conditions,
@@ -23,6 +23,23 @@ spread persists when the peak densities are similar.
 The [coupled transport experiment](combined/) retains the reconstructed
 radiation pressure and changes the discretization of convection. It
 starts independently from the same initial checkpoint data.
+
+## Heating also occurs with reconstructed radiation work
+
+Between accepted endpoints 265 and 277 of Run 33, the central gas
+warms from 3,111 to 3,886 K as the first interior face accelerates
+outward from 0.040 to 144 cm/s. The [convective heating per gram](face/heating/acoustics.csv)
+rises from 46.6 to 134,623 erg g⁻¹ s⁻¹. The H₂ line loss falls
+from 2.01 to 0.0761 in the same units. The [inward convective flux](face/heating/enthalpy.csv)
+grows by a factor of 2,340 while the turbulent speed decreases
+from 19.33 to 18.68 cm/s. These are instantaneous rates.
+
+The final step in this sample lasts 148,239 s, or 46.8 central
+sound crossings. The [solver history](face/solver.csv) records a
+Newton retry on every step from 272 through 277. Reconstruction
+of the radiation work alone has not eliminated the heating pattern.
+The public Explorer matched all 13,788,800 bytes of the first 278
+profiles.
 
 ## Transient in the donor trial
 
@@ -104,7 +121,7 @@ The donor and reconstructed energy trials reached the target after
 266 and 235 steps respectively. Use
 the same solver, tables and runtime for continuation. The donor
 continuation exits with a time resolution error. The reconstructed
-history includes the first 18 more steps.
+history includes 42 further steps.
 
 ```sh
 bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 \
@@ -120,7 +137,11 @@ compare physical arrays and histories separately. Use a fresh OUT.
 set -e
 mkdir "$OUT"
 python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 345 "$HERE/donor"
-python3 -B scripts/cloud_prefix.py --at-least "$FACE" 253 "$HERE/face"
+python3 -B scripts/cloud_prefix.py --at-least "$FACE" 277 "$HERE/face"
+python3 -B scripts/cloud_acoustics.py "$FACE" 265 277 > "$OUT/acoustics.csv"
+python3 -B scripts/cloud_enthalpy.py "$FACE" 265 277 1 > "$OUT/enthalpy.csv"
+cmp "$HERE/face/heating/acoustics.csv" "$OUT/acoustics.csv"
+cmp "$HERE/face/heating/enthalpy.csv" "$OUT/enthalpy.csv"
 for name in donor face
 do
   case "$name" in donor) run="$DONOR" ;; face) run="$FACE" ;; esac
