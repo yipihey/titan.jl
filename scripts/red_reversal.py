@@ -1,12 +1,14 @@
 """Locate the first positive radial velocities and follow the red plateau.
 
-python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT FIT_STEP | --wave]
+python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --wave]
 
 With --wave, track outward-moving shell mass and net mass changes
 inside a fixed plateau radius. No minimum speed is imposed.
 With --match, compare complete, verified histories at all common
 two-component clocks, including the requested endpoint. A change in
-the outer inflow density is part of the reconstruction.
+the outer inflow density is part of the reconstruction. With --refine,
+require the same initial gas and boundary, allowing only lower solver
+time tolerance in the second run.
 """
 import argparse
 import csv
@@ -18,6 +20,7 @@ import sys
 import tomllib
 from abn02_density import PC_CM, M_SUN, samples, source_profile
 from compare_cloud_forces import snapshot
+from compare_cloud_states import check_control
 from cloud_prefix import collect
 from red_profile import cooling_peak
 
@@ -105,28 +108,41 @@ def common_clocks(a,b):
     return sorted(a.keys() & b.keys())
 
 
-def matched(base,last,fit,end):
+def matched(base,last,fit,end,*,refine=False):
     paths = [source_profile(root,red=True) for root in (base,fit)]
     if paths[0].read_bytes()!=paths[1].read_bytes():
         raise ValueError("Different red source data")
     radius = 10**samples(paths[0],"n_r")[1][0]*PC_CM
-    outer = []
-    for root,expect in ((base,False),(fit,True)):
-        args = json.loads((root/"provenance.json").read_text())["args"]
-        if ("--red-density" in args)!=expect:
-            raise ValueError("Expected panel B control then integrated red density")
+    outer, revisions = [], []
+    for root,expect in ((base,refine),(fit,True)):
+        meta = json.loads((root/"provenance.json").read_text())
+        if refine:
+            revisions.append((meta["git"],(root/"changes.patch").read_bytes(),
+                              (root/"Manifest.toml").read_bytes()))
+        if ("--red-density" in meta["args"])!=expect:
+            raise ValueError("Unexpected initial density prescription")
         bc = tomllib.loads((root/"boundary.toml").read_text())
-        del bc["rho_outer"]
+        if not refine:
+            del bc["rho_outer"]
         outer.append(bc)
     if outer[0]!=outer[1]:
         raise ValueError("Unexpected boundary change")
+    if refine and revisions[0]!=revisions[1]:
+        raise ValueError("Different solver source or dependencies")
     a,b = timeline(collect(base,last)),timeline(collect(fit,end))
     for key in common_clocks(a,b):
         reference = snapshot(base,a[key][0])
         trial = snapshot(fit,b[key][0])
-        if reference.config!=trial.config or reference.state["r"]!=trial.state["r"]:
-            raise ValueError("Changed configuration or grid")
-        for label,snap,(step,escape,error) in (("mass",reference,a[key]),("density",trial,b[key])):
+        if reference.state["r"]!=trial.state["r"]:
+            raise ValueError("Changed grid")
+        if refine:
+            check_control(reference.config,trial.config)
+            if key==(0.,0.) and reference.state!=trial.state:
+                raise ValueError("Different initial states")
+        elif reference.config!=trial.config:
+            raise ValueError("Changed configuration")
+        labels = ("baseline","refined") if refine else ("mass","density")
+        for label,snap,(step,escape,error) in zip(labels,(reference,trial),(a[key],b[key]),strict=True):
             if snap.time!=key[0]:
                 raise ValueError("Checkpoint clock mismatch")
             yield dict(profile=label,**measure(step,snap,radius),time_lo_s=key[1],
@@ -140,9 +156,11 @@ if __name__=="__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--wave",action="store_true")
     mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
+    mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
     args = parser.parse_args()
-    rows = list(matched(args.root,args.last,Path(args.match[0]),int(args.match[1]))
-                if args.match else history(args.root,args.last,with_wave=args.wave))
+    pair = args.match or args.refine
+    rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),refine=bool(args.refine))
+                if pair else history(args.root,args.last,with_wave=args.wave))
     out = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)

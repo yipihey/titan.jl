@@ -166,3 +166,6 @@ and `?run=run49&view=abn02-density`. In any catalogue select
 **ABN02 density and mass**. The circles use the nominal 1.22 hydrogen
 masses per particle only for display. Squares are enclosed mass in M☉
 on the right axis. These source points are restricted to step zero.
+
+The [time refinement](time/README.md) compares equal clocks for the
+integrated red profile through the first acoustic crossing.

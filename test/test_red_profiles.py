@@ -52,6 +52,34 @@ class RedInitial(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"complete clock"):
             common_clocks(a,ledger([(0,1),(1,5)]))
 
+    def test_timestep_pairs(self):
+        data = ROOT/"density/time"
+        with (data/"paired.csv").open() as f:
+            pairs = list(csv.DictReader(f))
+        self.assertEqual(len(pairs),48)
+        for name in ("baseline","refined"):
+            with (data/(name+"-wave.csv")).open() as f:
+                wave_rows = list(csv.DictReader(f))
+            with ((data/"fit" if name=="refined" else data.parent/"matched/fit")/"solver.csv").open() as f:
+                solver = list(csv.DictReader(f))
+            for row in pairs:
+                if row["profile"]!=name:
+                    continue
+                i = int(row["step"])
+                for k in row.keys() & wave_rows[i].keys():
+                    self.assertEqual(row[k],wave_rows[i][k])
+                if i:
+                    self.assertEqual(float(row["time_lo_s"]),float(solver[i-1]["time_lo_s"]))
+            self.assertEqual(int(pairs[-1 if name=="refined" else -2]["step"]),len(solver))
+        for i,(a,b) in enumerate(zip(pairs[::2],pairs[1::2],strict=True)):
+            self.assertEqual((a["profile"],b["profile"]),("baseline","refined"))
+            for key in ("time_s","time_lo_s"):
+                self.assertEqual(a[key],b[key])
+            # The first 22 accepted intervals have identical durations.
+            if i<=22:
+                self.assertEqual({k:v for k,v in a.items() if k!="profile"},
+                                 {k:v for k,v in b.items() if k!="profile"})
+
     def test_integrated_density(self):
         knots = rows("density/knots.csv")
         forces = rows("density/forces.csv")
