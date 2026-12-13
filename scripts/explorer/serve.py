@@ -39,6 +39,29 @@ def clock_stop(status):
     return dict(time_s=t,attempt_dt_s=dt,spacing_s=math.ulp(t))
 
 
+def retry_stop(root,status):
+    """The generic :failed return stores the next proposed half step."""
+    if status.get("state")!="failed" or status.get("failure_mode")!="failed":
+        return None
+    config,latest = root/"config.toml",root/"latest.toml"
+    if config.is_symlink() or latest.is_symlink():
+        return None
+    try:
+        raw = config.read_bytes()
+        checkpoint = tomllib.loads(latest.read_text())
+        if (checkpoint["config"]!=hashlib.sha256(raw).hexdigest() or
+                checkpoint["step"]!=status.get("step") or
+                checkpoint["file"]!=status.get("checkpoint")):
+            return None
+        minimum = tomllib.loads(raw.decode())["solver"]["dt_min"]
+    except (OSError,ValueError,KeyError,TypeError):
+        return None
+    retry = status.get("attempt_dt_s")
+    if all(type(v) in (int,float) for v in (retry,minimum)) and 0<retry<minimum<math.inf:
+        return dict(proposed_s=retry,minimum_s=minimum)
+    return None
+
+
 STAGES = ("midpoint", "endpoint")
 LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
 RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
@@ -339,6 +362,8 @@ class Run:
             stop = clock_stop(status)
             if stop:
                 entry["clock_stop"] = stop
+            if retry := retry_stop(self.root,status):
+                entry["retry_stop"] = retry
             raw = (self.root / "provenance.json").read_bytes()
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
             if review := REVIEWS.get(entry["provenance_id"]):

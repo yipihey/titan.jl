@@ -69,6 +69,26 @@ class Explorer(unittest.TestCase):
                 stream.write(" ")
             self.assertNotIn("review", self.entry())
 
+    def test_retry_below_minimum_is_a_proposal(self):
+        config = self.run_dir/"config.toml"
+        config.write_text("[solver]\ndt_min=0.0001\n")
+        sha = hashlib.sha256(config.read_bytes()).hexdigest()
+        checkpoint = self.run_dir/"latest.toml"
+        checkpoint.write_text(f'step=2\nfile="ck_000000002.h5"\nconfig="{sha}"\n')
+        record = self.run_dir/"status.toml"
+        failure = ('state="failed"\nfailure_mode="failed"\nstep=2\n'
+                   'checkpoint="ck_000000002.h5"\nattempt_dt_s=0.00009\n')
+        record.write_text(failure)
+        self.assertEqual(self.entry()["retry_stop"],dict(proposed_s=.00009,minimum_s=.0001))
+        self.assertNotIn("clock_stop",self.entry())
+        for a,b in (("step=2","step=3"),("0.00009","0.0001"),("0.00009","+inf"),
+                    ("0.00009","0"),("failed","running"),("000002","000003")):
+            record.write_text(failure.replace(a,b))
+            self.assertNotIn("retry_stop",self.entry())
+        record.write_text(failure)
+        config.write_text("[solver]\ndt_min=0.001\n")
+        self.assertNotIn("retry_stop",self.entry())
+
     def test_clock_stop(self):
         record = self.run_dir/"status.toml"
         failure = ('state = "failed"\nstep = 2\nfailure_mode = "time_resolution"\n'

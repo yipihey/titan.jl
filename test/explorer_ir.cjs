@@ -11,7 +11,7 @@ const track = "ir_replay_evolved_over_replay";
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on("pageerror",e=>errors.push(String(e)));
-    for (const [run,end,ratio] of [[red,88,52.76229508620351],[cloud,255,25.907520127726183]]) {
+    for (const [run,end,ratio] of [[red,88,52.76229508620351],[cloud,365,62.78005520768843]]) {
       const view = new URL(url);
       view.searchParams.set("run",run);
       view.searchParams.set("view","ir-replay");
@@ -21,6 +21,11 @@ const track = "ir_replay_evolved_over_replay";
       assert.equal(await page.inputValue("#ty"),track);
       assert.equal(await page.inputValue("#tx"),"step");
       assert.equal(await page.inputValue("#frame"),String(end));
+      if (run===cloud) {
+        assert(await page.isVisible("#clockStop"));
+        assert.match(await page.textContent("#clockStop"),/after step 365.*0\.000090725.*0\.0001 s/);
+        assert.match(await page.textContent("#runReview"),/148% denser/);
+      }
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.selectOption("#ty","ir_replay_hd_over_bath");
       await page.tap("#irCompare");

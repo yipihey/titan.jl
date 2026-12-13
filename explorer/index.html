@@ -1994,10 +1994,13 @@ function updateStepGuides(R) {
 // ---------------------------------------------------------------------------------------------------------------------
 function showWarnings() {
   const selected = MAN.runs.find(r=>r.name===ST.run);
-  const stop = selected?.clock_stop, note = $("clockStop");
-  note.hidden = !stop;
+  const stop = selected?.clock_stop, retry = selected?.retry_stop, note = $("clockStop");
+  note.hidden = !stop && !retry;
   const after = Number.isSafeInteger(selected?.log_step) ? " after step " + selected.log_step : "";
-  note.textContent = stop ?
+  note.textContent = retry ?
+    "Numerical stop" + after + ". The next proposed timestep of " + retry.proposed_s.toPrecision(5) +
+    " s fell below the configured minimum of " + retry.minimum_s +
+    " s. The last profile is the last accepted state." : stop ?
     "Numerical stop" + after + ". At " + stop.time_s +
     " s, adding the attempted " + stop.attempt_dt_s + " s left the clock unchanged. " +
     "The next representable time is " + stop.spacing_s + " s later. The rejected attempt is excluded from the history." : "";
