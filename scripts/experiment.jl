@@ -105,6 +105,7 @@ end
 
 include("references.jl")
 include("h2_inputs.jl")
+include("cia_inputs.jl")
 include("milestones.jl")
 
 function with_tolerance(cfg,rtol)
@@ -241,7 +242,8 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     status = Dict{String,Any}("pid"=>getpid(), "nz"=>st.nz,
         "convection_enabled"=>cfg.convection.enabled,
         "h2_cooling"=>(lines !== nothing ? "coupled" : cfg.microphysics.kinetics == :primordial_coupled ? "analytic" : "off"),
-        "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>(lines !== nothing))
+        "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>(lines !== nothing),
+        "h2_cia"=>!isempty(cfg.microphysics.cia_tables_sha256))
     function report(reason)
         if lines !== nothing
             status["h2_transfers_this_process"] = lines.transfers
@@ -350,13 +352,15 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    length(args) in (12,15,16,17,18,19,20) || error("Unexpected experiment inputs")
+    length(args) in (12,15,16,17,18,19,20,21) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
     spacing = length(args) >= 18 ? Symbol(args[18]) : :log
     no_convection = length(args) >= 19 && parse(Bool,args[19])
-    support_msun = length(args)==20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
+    support_msun = length(args)>=20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
+    cia = length(args)>=21 && parse(Bool,args[21])
+    cia && (action!="run" || isempty(path)) && error("Use CIA with verified H₂ inputs on fresh clouds")
     support_msun === nothing || (action=="run" && source=="z19") ||
         error("Only a fresh z19 cloud can request an initial pressure fit")
     if no_convection
@@ -378,13 +382,17 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion)
+    if !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) || cia
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
+        cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
         isempty(diffusion) || (d["convection"]["alpha_t"] = parse(Float64,diffusion))
         parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
+    end
+    if !isempty(prob.cfg.microphysics.cia_tables_sha256)
+        CIAInputs.register(path,prob.cfg,tables)
     end
     if action == "run" && lines !== nothing
         initialize_h2!(prob.st,prob.cfg,prob.bc,lines)

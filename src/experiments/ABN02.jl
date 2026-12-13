@@ -168,6 +168,7 @@ function build_abn02_state(;
             include_deuterium = base_cfg.microphysics.include_deuterium,
             include_h2_ali    = ali,
             h2_tables_sha256  = sha,
+            cia_tables_sha256 = base_cfg.microphysics.cia_tables_sha256,
             include_nucnet    = include_nucnet,
             include_neutrinos = include_neutrinos,
         ),

@@ -1228,7 +1228,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                              cfg::TitanConfig, inc_D::Bool,
                              ng::Int, ns::Int, ng_eff::Int, lrad::Bool, use_mg_opac::Bool,
                              edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool=true,
-                             h2_sources=nothing) where {S<:Real}
+                             h2_sources=nothing, line_background=nothing) where {S<:Real}
     b_g    = Vector{S}(undef, ng_eff)
     E_col  = Vector{S}(undef, ng_eff)
     χ_col  = Vector{S}(undef, ng_eff)
@@ -1296,7 +1296,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                                  N_H2_col = N_H2_k,
                                  lnK_Hm1 = rhs.lnK_Hm1,
                                  cr_trip = rhs.cr_trip,
-                                 sig_s_out = sigS_c)
+                                 sig_s_out = sigS_c, line_background)
     end
     E_ir = lrad ? E_col[pt.g_ir] : zero(S); b_ir = b_g[pt.g_ir]
     # Explicit transfer has its own escape channel in the thermal row.
@@ -1375,7 +1375,9 @@ end
     nHt_s = diag_out === nothing ? nothing : zeros(Float64, nz)
     ne_s  = diag_out === nothing ? nothing : zeros(Float64, nz)
     inc_D = cfg.microphysics.include_deuterium && ns >= 6
-    ot = get_opacity_table(max(ng, 1), cfg.radiation.edges_ev)
+    ot = get_opacity_table(max(ng, 1), cfg.radiation.edges_ev, cfg.microphysics.cia_tables_sha256)
+    background = sources !== nothing && ot.cia !== nothing ?
+        (Matrix{Float64}(undef,ng,nz),Matrix{Float64}(undef,ng,nz)) : nothing
     pt = ot.pt
     use_mg_opac = lrad && (cfg.microphysics.opacity == :multigroup_primordial)
     ng_eff = max(ng, 1)
@@ -1485,7 +1487,8 @@ end
         else
             res = _eval_chem_rad_zone(T, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                                       NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2,
-                                      sources === nothing ? nothing : view(sources,k))
+                                      sources === nothing ? nothing : view(sources,k),
+                                      background === nothing ? nothing : (view(background[1],:,k),view(background[2],:,k)))
         end
         dx_o, Λ_o, nH_o, χ_o, κP_o, κE_o, em_o, sigS_o, nHt_f, ne_f, nHm_f = res
         @inbounds for s in 1:ns; dx_dt[s, k] = dx_o[s]; end
@@ -1505,6 +1508,9 @@ end
     if diag_out !== nothing
         if sources !== nothing
             diag_out[:h2_sources] = sources
+            if background !== nothing
+                diag_out[:h2_background_kap],diag_out[:h2_background_emiss] = background
+            end
             _sink!(diag_out,:dxH2_dt,view(dx_dt,I_H2,:))
         end
         _sink!(diag_out, :nHm, nHm_s); _sink!(diag_out, :nH_tot, nHt_s); _sink!(diag_out, :ne, ne_s)

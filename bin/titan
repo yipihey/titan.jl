@@ -128,6 +128,8 @@ def provenance():
         ROOT / "Manifest.toml",
         ROOT / "scripts/experiment.jl",
         ROOT / "scripts/h2_inputs.jl",
+        ROOT / "scripts/cia_inputs.jl",
+        ROOT / "docs/verification/h2/cia/tables.toml",
         ROOT / "docs/verification/h2/tables.toml",
         ROOT / "scripts/references.jl",
         ROOT / "scripts/milestones.jl",
@@ -144,6 +146,8 @@ def provenance():
         "src",
         "scripts/experiment.jl",
         "scripts/h2_inputs.jl",
+        "scripts/cia_inputs.jl",
+        "docs/verification/h2/cia/tables.toml",
         "docs/verification/h2/tables.toml",
         "scripts/references.jl",
         "scripts/milestones.jl",
@@ -209,11 +213,24 @@ def launch(a):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
         raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
+    cia = getattr(a, "cia", False)
+    cia_manifest = ROOT / "docs/verification/h2/cia/tables.toml"
+    if resume or branch:
+        pinned_cia = read(a.source / "config.toml")["microphysics"].get("cia_tables_sha256")
+        if pinned_cia and pinned_cia != sha(cia_manifest):
+            raise ValueError("Checkpoint requires a different CIA table manifest")
+        cia = bool(pinned_cia)
+    if cia and not a.h2_tables:
+        raise ValueError("Collision-induced absorption requires --h2-tables")
     if a.h2_tables:
         tables = a.h2_tables.resolve()
         for path, expected in read(ROOT / "docs/verification/h2/tables.toml").items():
             if sha(tables / path) != expected:
                 raise ValueError(f"Changed H₂ input {path}")
+        if cia:
+            for path, expected in read(cia_manifest).items():
+                if sha(tables / path) != expected:
+                    raise ValueError(f"Changed CIA input {path}")
     if resume or branch:
         has_tables = bool(read(a.source / "config.toml")["microphysics"].get("h2_tables_sha256"))
         if has_tables != bool(a.h2_tables):
@@ -289,6 +306,7 @@ def launch(a):
                 a.spacing,
                 str(a.no_convection).lower(),
                 a.support_msun if a.support_msun is not None else "",
+                str(getattr(a, "cia", False)).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -360,6 +378,8 @@ def main():
         cmd = commands.add_parser(name)
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False, no_convection=False)
+        if name == "run":
+            cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
         if name != "replay":
             cmd.add_argument("--h2-tables", type=Path, help="Verified v1 data for experimental coupled H₂ transfer")
         if name == "replay":

@@ -56,6 +56,7 @@ Base.@kwdef struct MicrophysicsConfig
     include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
     include_h2_ali::Bool   = false         # legacy when no levels and no input identifier
     h2_tables_sha256::String = ""           # SHA-256 of verified line and collision file manifest
+    cia_tables_sha256::String = ""          # empty preserves historical clouds without binary continuum
     include_nucnet::Bool   = true          # CF88 + WFHZ78/Timmes nuclear burning through ⁵⁶Ni + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
     metal_eos_mode::Symbol = :exact        # :exact (stack IFT + table warm-start) or :spline (fast 3D Hermite table)
@@ -125,6 +126,13 @@ function validate_config(cfg::TitanConfig)
     cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
     cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
     cfg.microphysics.metal_eos_mode in (:exact, :spline) || error("Invalid microphysics.metal_eos_mode: $(cfg.microphysics.metal_eos_mode)")
+    if !isempty(cfg.microphysics.cia_tables_sha256)
+        m = cfg.microphysics
+        cfg.radiation.enabled && m.opacity === :multigroup_primordial &&
+            m.kinetics === :primordial_coupled && !isempty(m.h2_tables_sha256) &&
+            occursin(r"^[a-f0-9]{64}$",m.cia_tables_sha256) ||
+            throw(ArgumentError("CIA requires coupled H₂, primordial multigroup opacity and a verified table manifest"))
+    end
     if !isempty(cfg.microphysics.h2_tables_sha256)
         cfg.microphysics.include_h2_ali && occursin(r"^[a-f0-9]{64}$",cfg.microphysics.h2_tables_sha256) ||
             throw(ArgumentError("Expected H₂ ALI and a SHA-256 table manifest"))

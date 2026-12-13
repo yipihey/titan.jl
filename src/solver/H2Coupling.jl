@@ -2,7 +2,8 @@ using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT
 using ..H2Levels: H2Tables
 using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
 using ..H2Lines: SpectralContinuum
-using ..MultigroupOpacity: _b_group_scaled_bs
+using ..MultigroupOpacity: _b_group_scaled_bs, get_opacity_table
+import ..CollisionInduced as CIA
 using ..PrimordialNet: get_photo_table
 using ..Residuals: _line_colliders, compute_scales, residual!
 
@@ -19,7 +20,7 @@ end
 # the fixed tables and fixed solver controls. Own the arrays across calls.
 const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
     ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
-    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64}
+    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64,cia_sha::String}
 
 struct _LastTransfer
     inputs::_RadiationInputs
@@ -95,8 +96,10 @@ function _transfer_inputs(sink,cfg,bc)
     r[1] = u[1] = 0.0
     gas = [_line_colliders(cfg,ρ[k],view(x,:,k),view(Y,:,k)) for k in eachindex(ρ)]
     n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
-    (;r,u,ρ,T,n,κ=copy(sink[:kap_P]),emiss=copy(sink[:emiss]),
-      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb)
+    cia_sha = cfg.microphysics.cia_tables_sha256
+    keys = isempty(cia_sha) ? (:kap_P,:emiss) : (:h2_background_kap,:h2_background_emiss)
+    (;r,u,ρ,T,n,κ=copy(sink[keys[1]]),emiss=copy(sink[keys[2]]),
+      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb,cia_sha)
 end
 
 # Use the net extinction of the band containing the line. Distribute
@@ -120,6 +123,20 @@ function _line_continuum(x,transitions)
                     exp(-H_PLANCK*(ν-ν0)/(K_BOLTZ*T))/(-expm1(-H_PLANCK*ν/(K_BOLTZ*T)))
                 χ[i,k] = x.ρ[k]*x.κ[g,k]
                 jν[i,k] = x.ρ[k]*x.emiss[g,k]*(scaled_B/norm)
+            end
+        end
+    end
+    if !isempty(get(x,:cia_sha,""))
+        cia = get_opacity_table(pt.ng,x.edges,x.cia_sha).cia
+        cia.transitions == getproperty.(transitions,:ν) || error("CIA line frequencies changed")
+        nH,nH2,nHe = x.n
+        for (k,T) in enumerate(x.T)
+            b = CIA.brackets(cia.spectrum,T)
+            for (i,ν) in enumerate(cia.transitions)
+                α = CIA.absorption(cia.spectrum,cia.first_line+i-1,b,nH2[k],nHe[k],nH[k])
+                χ[i,k] += α
+                y = H_PLANCK*ν/(K_BOLTZ*T)
+                jν[i,k] += α*(2H_PLANCK*ν^3/C_LIGHT^2)*exp(-y)/(-expm1(-y))
             end
         end
     end

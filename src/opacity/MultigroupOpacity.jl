@@ -32,7 +32,8 @@ using ..HighTOpacity: thermal_factor, degen_factor, FF_B, FF_P
 using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma_hyd_bf,
                     sigma_he1_bf, gaunt_ff, gaunt_ff_table, gaunt_ff_eval,
                     sigma_ray_H_low, sigma_ray_He, sigma_ray_H2,
-                    KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, cia_coeffs, h2_lw_shield
+                    KOKUBO_EPS0, KOKUBO_EPS1, kokubo_lw_table, h2_lw_shield
+import ..CollisionInduced as CIA
 using ..ModelAtom: CR_SUMMARY_MAXG, CRTripletSummary, solve_cr_triplet, solve_cr_triplet_summary
 using ..FreeEnergyEOS: EOSConvergenceError
 using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
@@ -85,6 +86,7 @@ struct GroupOpacityTable
     dis_h::Vector{Vector{DissolvedEntry}}   # per-group H I HHL94 dissolved-level entries
     dis_he2::Vector{Vector{DissolvedEntry}} # per-group He II HHL94 dissolved-level entries
     lw_sub::Vector{Union{Nothing,LWSubgrid}}
+    cia::Union{Nothing,CIA.Projection}
 end
 
 function _build_lw_subgrid(pt::GroupPhotoTable)
@@ -129,7 +131,7 @@ function _build_lw_subgrid(pt::GroupPhotoTable)
     return sub
 end
 
-function build_opacity_table(ng::Int, edges_ev::Vector{Float64})
+function build_opacity_table(ng::Int, edges_ev::Vector{Float64};cia=nothing)
     pt   = get_photo_table(ng, edges_ev)
     N    = length(pt.ν_nodes)
     σ_h_bf   = zeros(Float64, _NLEV_BF, N)
@@ -196,18 +198,37 @@ function build_opacity_table(ng::Int, edges_ev::Vector{Float64})
 
     lw_sub = _build_lw_subgrid(pt)
     return GroupOpacityTable(pt, σ_h_bf, σ_he1_1, σ_he1_2, σ_he2_bf,
-                             σ_ray_h, σ_ray_he, σ_ray_h2, dis_h, dis_he2, lw_sub)
+                             σ_ray_h, σ_ray_he, σ_ray_h2, dis_h, dis_he2, lw_sub, cia)
 end
 
 const _OPAC_LOCK  = ReentrantLock()
 const _OPAC_CACHE = Dict{Tuple{Int,Vector{Float64}},GroupOpacityTable}()
+const _CIA_CACHE = Dict{Tuple{Int,Vector{Float64},String},GroupOpacityTable}()
+
+# Resolve the verified inputs once, before any residual, including at
+# restart. Never substitute the historical table for missing data.
+function register_cia!(load,pt,transitions,sha)
+    isempty(sha) && throw(ArgumentError("Missing CIA manifest identity"))
+    cia = CIA.project(load,pt,transitions)
+    table = build_opacity_table(pt.ng,pt.edges_ev;cia)
+    lock(_OPAC_LOCK) do
+        get!(_CIA_CACHE,(pt.ng,copy(pt.edges_ev),sha),table)
+    end
+end
 const _DEFAULT_MG6_OPAC_VEC = collect(DEFAULT_MG6_EDGES_EV)
 const _DEFAULT_OPAC_MG6  = build_opacity_table(6, _DEFAULT_MG6_OPAC_VEC)
 const _DEFAULT_OPAC_GREY = build_opacity_table(1, Float64[])
 @inline default_opac_mg6()  = _DEFAULT_OPAC_MG6
 @inline default_opac_grey() = _DEFAULT_OPAC_GREY
 
-function get_opacity_table(ng::Int, edges_ev::Vector{Float64})
+function get_opacity_table(ng::Int, edges_ev::Vector{Float64}, cia_sha::String="")
+    if !isempty(cia_sha)
+        return lock(_OPAC_LOCK) do
+            get(_CIA_CACHE,(ng,edges_ev,cia_sha)) do
+                throw(ArgumentError("No verified collision-induced absorption tables for this grid and manifest"))
+            end
+        end
+    end
     if ng == 6 && edges_ev == _DEFAULT_MG6_OPAC_VEC
         return _DEFAULT_OPAC_MG6
     elseif ng == 1 && isempty(edges_ev)
@@ -327,13 +348,15 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                                   N_H2_col = zero(ρ),
                                   lnK_Hm1 = nothing,
                                   par::HSPar = DEFAULT_HSPAR,
-                                  cr_trip = nothing,
+                                  cr_trip = nothing, line_background = nothing,
                                   sig_s_out::Union{Nothing,AbstractVector{T}} = nothing) where {T<:Real}
     pt = ot.pt
     ng = pt.ng
     kT = K_BOLTZ * Tgas
     inv_rho = one(T) / ρ
     Btot4pi = 4.0 * SIGMA_SB * Tgas^4
+    cia = ot.cia
+    binary = cia === nothing ? nothing : CIA.brackets(cia.spectrum,Tgas)
 
     # In each band the photon shape is Planckian at the gas temperature.
     # Its normalization is set by the evolved band energy.
@@ -442,9 +465,9 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             dw = pt.w_dν[q]
             x_t  = (H_PLANCK * ν) / kT
             stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
-            # 1. H₂ CIA absorption [cm⁻¹]
-            k22, k2he, k2h = cia_coeffs(ν, Tgas)
-            α_cia = nH2 * (nH2 * k22 + nHe * k2he + nH * k2h)
+            # CIA here enters only the harmonic total extinction. The
+            # thermal averages use a separate, resolved frequency grid.
+            α_cia = cia === nothing ? zero(T) : CIA.absorption(cia.spectrum,q,binary,nH2,nHe,nH)
 
             # 2. H⁻ free–free (thermal) vs H⁻ bound–free (non-LTE absorption + exact Milne emission)
             α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
@@ -515,11 +538,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             # H⁻ bound–free absorption (α_hm_bf) is non-LTE and emits via exact Milne radiative
             # attachment (cHm_rec * ...), NEVER via thermal LTE nHm * 4π B_ν(T)!
             # All H I, He I, He II bound–free absorption/stimulated/recombination come from the unified CR atom.
-            α_cont_th  = α_cia + α_hm_ff + α_ff + α_dis_st
+            α_cont_th  = α_hm_ff + α_ff + α_dis_st
             α_cont_abs = α_cont_th + α_hm_bf
             α_th    = α_cont_th
             α_abs_P = α_cont_abs
-            α_abs_R = α_cont_abs + α_bf_exc + α_bf1_abs
+            α_abs_R = α_cont_abs + α_bf_exc + α_bf1_abs + α_cia
 
             # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh [+ H(1s) if non-LW])
             α_scat_smooth = ne_pos * SIGMA_T * f_kn_deg + nHe * ot.σ_ray_he[q] + nH2 * ot.σ_ray_h2[q]
@@ -589,6 +612,19 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         κP_g += κ_bf_cr
         κE_g += κ_bf_cr
         em_g  = κTh_g * b_g[g] * Btot4pi + em_hm_g + em_bf_cr
+
+        # A line sees the monochromatic CIA coefficient, so retain the
+        # other sources separately before adding the thermal mean.
+        if line_background !== nothing
+            line_background[1][g] = κP_g
+            line_background[2][g] = em_g
+        end
+        if cia !== nothing && !isempty(cia.groups[g])
+            κcia = CIA.mean(cia,pt,g,Tgas,binary,nH2,nHe,nH)*inv_rho
+            κP_g += κcia
+            κE_g += κcia
+            em_g += κcia * b_g[g] * Btot4pi
+        end
 
         chi_R[g] = χR_g
         kap_P[g] = κP_g
