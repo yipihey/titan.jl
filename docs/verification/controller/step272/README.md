@@ -72,3 +72,42 @@ Jacobian derivative. The counts overlap. The sampled call to
 path cannot address that call. Both paths need to retain the effect
 of every input on the thermodynamic response, including the nuclear
 abundance directions when present.
+
+## Response allocations on this checkpoint
+
+I repeated the frozen test above with the same input, manifest,
+Julia flags and random direction. The [shared derivative](shared.txt)
+at 12fa668 carries all the nuclear input directions through the same
+Jacobian lift as the fixed-composition path. It passed the 160 checks
+in `test/test_lresp_exact_second_order.jl` but increased allocations.
+The [single-pass assembly](packed.txt) at 7b58d87 builds the output
+vectors and matrix in one typed loop. It avoids referencing a
+reassigned derivative array from comprehensions.
+
+| Solver revision | Full product (bytes) | GMRES product (bytes) | GMRES product (ms) |
+|---|---:|---:|---:|
+| 2596df8 | 2,199,920 | 1,778,720 | 53.605 |
+| 12fa668 | 2,551,920 | 1,980,240 | 58.417 |
+| 7b58d87 | 1,935,920 | 1,640,720 | 54.383 |
+
+The latest variant allocates 7.76% less per GMRES product than the
+original. Band assembly allocations rose from 11,133,856 to
+11,242,656 bytes. The Newton workspace stayed at 20,758,239 bytes.
+Peak resident memory including compilation rose from 5.95 to 6.10 GB
+in these individual processes. Each variant passed the exact full versus GMRES comparison
+within its own process. This does not compare the vectors between
+revisions. The timings show no clear speed improvement. These are
+cumulative temporary allocations per call, with no implication for
+the peak resident memory of a complete run. Revision 12fa668 was
+suspended during parts of the profiling job to share a CPU slot.
+Use its byte counts for comparison.
+
+To repeat, set SOLVER to a clean checkout of each revision, use the
+same frozen directory and the profiling command above. The first
+twelve lines of output give the reported operator measurements.
+Run the derivative checks from each experimental checkout with
+
+```sh
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project=. \
+  test/test_lresp_exact_second_order.jl
+```
