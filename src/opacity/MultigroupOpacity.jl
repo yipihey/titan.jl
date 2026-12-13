@@ -335,7 +335,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     inv_rho = one(T) / ρ
     Btot4pi = 4.0 * SIGMA_SB * Tgas^4
 
-    # Spectral temperature T_spec derived from multigroup radiation field itself (equals Tgas in LTE!)
+    # In each band the photon shape is Planckian at the gas temperature.
+    # Its normalization is set by the evolved band energy.
     T_spec = radiation_spectral_T(Tgas, E_g, b_g, pt)
 
     # Shared FreeEnergyEOS Potekhin unbounding & Boltzmann weights (or exact solved CR populations!)

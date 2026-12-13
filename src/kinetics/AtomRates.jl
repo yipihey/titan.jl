@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------------------
-# Quintic-Hermite `ln(T)` spline table (`T ∈ [30 K, 10⁸ K]`, `192` intervals) + thread-local `_TBlock`.
+# Quintic-Hermite spline table in ln(T) + thread-local `_TBlock`.
 # Pre-exponential downward/spontaneous/stimulated integrals are `C²`-interpolated in `u = ln(T)` while
 # reverse/upward/photoionization counterparts are reconstructed via exact Milne/Boltzmann identities,
 # preserving `< 10⁻¹⁴` LTE detailed balance and eliminating the 66 MiB `_SHARDED_TCACHE` + heap `_TBlock`s.

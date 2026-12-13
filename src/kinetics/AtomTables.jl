@@ -17,7 +17,12 @@ const _GL8_W = (
     0.05061426814518813, 0.11119051722668724, 0.15685332293894364, 0.18134189168918100,
     0.18134189168918100, 0.15685332293894364, 0.11119051722668724, 0.05061426814518813,
 )
-const _BF_OFFSET_EV = (0.0, 0.02, 0.25, 3.0, 35.0, 400.0, 3000.0)
+# Four-point Gauss panels above each threshold and group edge. The
+# first width is about kT at 1 K. Tripling the offset resolves both
+# exp(-ΔE/kT) and its slope as the thermal width crosses panel edges.
+# The last split (4305 eV) precedes the 5000 eV end of the outer band.
+# See scripts/atomic_panels.jl for the rate and derivative comparisons.
+const _BF_OFFSET_EV = ntuple(i -> 1.e-4 * 3.0^(i-1), 17)
 
 struct CRLine
     l::Int
@@ -200,7 +205,8 @@ function _parse_level_nl(a::AtomModel, i::Int)
 end
 
 function _build_bf_panels_for_level(σ_fn::Function, χ_erg::Float64, ng::Int,
-                                    lo_ev::Vector{Float64}, hi_ev::Vector{Float64})
+                                    lo_ev::Vector{Float64}, hi_ev::Vector{Float64},
+                                    offsets=_BF_OFFSET_EV)
     panels = CRBFPanel[]
     χ_ev = χ_erg / EV_ERG
     for g in 1:ng
@@ -213,7 +219,7 @@ function _build_bf_panels_for_level(σ_fn::Function, χ_erg::Float64, ng::Int,
         span <= 0.0 && continue
 
         pts = Float64[E_a]
-        for off in _BF_OFFSET_EV
+        for off in offsets
             (off > 0.0 && off < span * (1.0 - 1e-9)) && push!(pts, E_a + off)
         end
         push!(pts, E_b)

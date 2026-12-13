@@ -64,6 +64,9 @@ the development of the temperature split.
    [cold-shell energy balance][binding], most of the later atomic
    radiation loss tracks the decrease in H ionization energy.
    The temperature drop continues to track convective heat loss.
+   [Hydrogen rate tests](cold-hydrogen/README.md) show that the
+   magnitude of this later radiation loss is highly sensitive to
+   the assumed infrared spectrum, even at fixed radiation energy.
 
 ## Tests for a proposed modification
 

@@ -87,6 +87,7 @@ end
 include("test_rates.jl")
 include("test_hminus_pair.jl")
 include("test_cr_atom.jl")
+include("test_cold_capture.jl")
 include("test_section3_hygiene.jl")
 include("test_section4_5_gates.jl")
 include("test_benchmarks_100z.jl")

@@ -4,6 +4,10 @@ The [ABN02 convection investigation](cloud-convection.md) separates
 the initial density inversion, parcel response, cold chemistry and a
 solver stall. It links the measured histories and reproduction tests.
 
+The [low-temperature hydrogen tests](cold-hydrogen/README.md) quantify
+threshold integration error and sensitivity to the unresolved spectrum
+in the first radiation group.
+
 The [z = 19 spectral cloud](continuum/gain/coupled/long/README.md)
 records the inputs, accepted checkpoints and force diagnostics for
 the current collapse study. Its time and step limits are computational
