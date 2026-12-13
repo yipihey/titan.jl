@@ -41,6 +41,36 @@ are retained. Neither a frequency change alone nor the restored
 chemistry resolves the [transport failure](../../). This result
 does not establish a lower density cutoff or a replacement model.
 
+## How far could convection travel?
+
+The [speed integral](travel.csv) starts at saved step 1. Integrating
+the face speed w by trapezoids gives 5.33e11 cm by step 33, only
+6.55e−7 of the half mixing length ℓ/2 used in the temperature
+contrast. Both runs start with w = 0. Even holding the first recorded
+speed through the omitted first 2e6 s would add only 4946 cm.
+The face speed is a turbulent velocity scale. This integral compares
+scales at one fixed radius and cannot track a material parcel.
+
+The implemented flux is ρ w Δh with Δh = c_P T θ. Here θ is the
+fractional parcel temperature contrast including losses. Dividing
+out ρ w isolates the heat assigned per transported gram. At step 33
+Δh is 5.813e15 erg g⁻¹. A translational enthalpy scale for the gas,
+(5/2) times mean gas pressure divided by mean density, is 2.434e10
+erg g⁻¹. This comparison excludes radiation, internal excitation and
+binding. It is a diagnostic scale, not an energy ceiling.
+
+At step 1 the ratio is already 1.69e5 in [both runs](../../../travel.csv).
+The linear density deficit is already 1.217. Turbulent speed builds
+slowly while the thermodynamic contrast uses the full mixing length
+immediately. A future model needs to justify **both** the radiation
+carried with a parcel and how the contrast develops from rest. A
+density threshold would leave these two questions unanswered.
+
+Mass and heat columns integrate 4πr²ρw and the actual convective power
+by the same trapezoids. They estimate a transport scale and endpoint
+quadrature only. They do not measure net advected mass or replace
+the integrator's stage weights in an energy audit.
+
 ## Reproduce
 
 From the analysis checkout set RUN36 and RUN41 to the run roots,
@@ -53,6 +83,9 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" 
   scripts/cloud_shell.jl "$RUN41" "$HERE/history/prefix.sha256" "$OUT" 1 33 84
 python3 -B scripts/cloud_chemistry.py "$RUN41" 1 33 --zone 83 > "$OUT/donor.csv"
 python3 -B test/check_cloud_shell.py "$RUN41" "$OUT" 1 33 84 > "$OUT/check.csv"
+python3 -B test/check_cloud_travel.py
+python3 -B scripts/cloud_travel.py "$OUT" 83 | cmp - "$HERE/travel.csv"
+python3 -B scripts/cloud_travel.py "$HERE/../../.." 83 | cmp - "$HERE/../../../travel.csv"
 for n in 0 1 10 19; do
   ck=$(printf 'ck/ck_%09d.h5' "$n")
   python3 -B scripts/compare_cloud_states.py "$RUN36/$ck" "$RUN41/$ck" > "$OUT/shared${n#0}.csv"
