@@ -10,7 +10,7 @@ import math
 from pathlib import Path
 import sys
 
-from cloud_prefix import history, recorded_stop
+from cloud_prefix import history, recorded_stop, valid_advance
 
 COUNTS = ("newton", "gmres", "rejected_newton", "rejected_error", "h2_transfers", "h2_reuses")
 
@@ -22,14 +22,21 @@ def intervals(record, edges):
     recorded_stop(record, stop)
     _, solver = history(record/"solver.csv", ((i, None) for i in range(1, stop+1)))
     _, profiles = history(record/"diagnostics.csv", ((i, None) for i in range(stop+1)))
+    precise = "time_lo_s" in profiles[0]
+    if precise != ("time_lo_s" in solver[0]):
+        raise ValueError("Inconsistent solver and profile clocks")
+    def clock(row):
+        return float(row["time_s"]), float(row.get("time_lo_s",0))
     for start, end in zip(edges, edges[1:]):
-        initial = time = float(profiles[start]["time_s"])
+        initial = time = clock(profiles[start])
         durations, times, retried = [], [], []
         totals = dict.fromkeys(COUNTS, 0)
         for i in range(start+1, end+1):
             row, profile = solver[i-1], profiles[i]
-            dt, t, wall = (float(row[k]) for k in ("dt_s", "time_s", "wall_s"))
-            if not (time < t < math.inf and time+dt == t and t == float(profile["time_s"])
+            dt, wall = (float(row[k]) for k in ("dt_s", "wall_s"))
+            t = clock(row)
+            advance = valid_advance(time,t,dt) if precise else (time < t and time[0]+dt == t[0])
+            if not (advance and math.isfinite(t[0]) and t == clock(profile) and 0 < dt < math.inf
                     and dt == float(profile["dt_s"]) and 0 < wall < math.inf):
                 raise ValueError(f"Inconsistent clock or timing at step {i}")
             time = t
@@ -45,7 +52,8 @@ def intervals(record, edges):
         # At late epochs a single accepted dt can be smaller than a clock tick.
         duration, wall = math.fsum(durations), math.fsum(times)
         yield dict(from_step=start, to_step=end, accepted=end-start, duration_s=duration,
-                   clock_increment_s=time-initial, min_dt_s=min(durations), max_dt_s=max(durations),
+                   clock_increment_s=math.fsum((*time,-initial[0],-initial[1])),
+                   min_dt_s=min(durations), max_dt_s=max(durations),
                    wall_s=wall, simulated_s_per_wall_s=duration/wall, retried_steps=len(retried),
                    wall_s_on_retried_steps=math.fsum(retried), accepted_newton=totals.pop("newton"),
                    **totals)

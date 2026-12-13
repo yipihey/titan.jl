@@ -32,10 +32,9 @@ end
     return hi,tail
 end
 
-# Two rounded half steps can leave exactly one clock tick before an
-# output time. Taking that last tick resets the controller to a step of
-# order eps(t). Split the remaining interval instead, only when both
-# pieces fit above dt_min. Never increase a proposal or any hard cap.
+# Avoid leaving either an infeasible final interval below dt_min or an
+# epoch-sized rounding remainder that collapses the next proposal.
+# Bisect the remaining duration only if both halves fit the limits.
 function target_cap(t,target,proposal,dt_min,limit=Inf; lo=0.0)
     left = remaining_time(t,lo,target)
     cap = min(left,limit)

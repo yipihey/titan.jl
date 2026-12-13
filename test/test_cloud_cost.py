@@ -35,6 +35,25 @@ class CloudCost(unittest.TestCase):
             with self.subTest(edges=edges), self.assertRaises(ValueError):
                 list(intervals(self.record, edges))
 
+    def test_same_epoch_and_compensated_carry(self):
+        header = self.solver.read_text().splitlines()[0] + ",time_lo_s\n"
+        unit = ",1,2,2,0,0,3,0,"
+        t = 1.e14
+        # The first advance stays in the same Float64 bin. The second
+        # crosses the midpoint with a negative remaining correction.
+        self.solver.write_text(header +
+            f"1,{t},0.00390625{unit}0.00390625\n"
+            f"2,{t+0.015625},0.0078125{unit}-0.00390625\n")
+        (self.record/"diagnostics.csv").write_text(
+            "step,time_s,dt_s,time_lo_s\n" +
+            f"0,{t},1,0\n1,{t},0.00390625,0.00390625\n"
+            f"2,{t+0.015625},0.0078125,-0.00390625\n")
+        for row in intervals(self.record,[0,1,2]):
+            self.assertEqual(row["duration_s"],row["clock_increment_s"])
+        self.solver.write_text(self.solver.read_text().replace(",-0.00390625",",0"))
+        with self.assertRaises(ValueError):
+            list(intervals(self.record,[0,2]))
+
     def test_inconsistent_history(self):
         original = self.solver.read_text()
         for bad in ("1.25,6,5", "1,6,5", "1.5,nan,5", "1.5,0,5", "1.5,6,-1"):

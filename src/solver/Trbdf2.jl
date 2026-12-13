@@ -214,16 +214,20 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
     dt = min(max(st.dt_next, cfg.solver.dt_min), cfg.solver.dt_max, dt_cap, dt_phys0)
-    if isfinite(target)
-        dt = min(dt,target_cap(st.time,target,dt,cfg.solver.dt_min;lo=st.time_lo))
-    end
-    dt >= cfg.solver.dt_min && isfinite(dt) ||
-        return (ok=false, dt_used=dt, mode=:infeasible_dt, niters=0, err_est=Inf)
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
 
     for _ in 1:cfg.solver.max_retries
+        # An error retry can change a proposed landing on target into
+        # a step leaving less than dt_min. Recheck the shortened proposal.
+        if isfinite(target)
+            dt = min(dt,target_cap(st_n.time,target,dt,cfg.solver.dt_min;lo=st_n.time_lo))
+        end
+        if !(dt >= cfg.solver.dt_min && isfinite(dt))
+            _flush_rejects!(st,nrej_newton,nrej_err)
+            return (ok=false, dt_used=dt, mode=:infeasible_dt, niters=0, err_est=Inf)
+        end
         # Propose a new clock on every retry, but only commit on acceptance.
         clock = step_clock(st_n.time,st_n.time_lo,dt,target)
         if !(all(isfinite,clock) && (st_n.time,st_n.time_lo) < clock)

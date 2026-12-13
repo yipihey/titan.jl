@@ -3,6 +3,25 @@ using Test, Titan, HDF5
 using Titan.State: clock_after, step_clock, remaining_time, before_target, target_cap
 using Titan.IO: save_checkpoint, load_checkpoint
 
+@testset "Avoid a final interval below the solver minimum" begin
+    # Run 36, fourth requested bin of the step 137 retry experiment.
+    t, target = 4.324827962819013e10, 4.324827962819045e10
+    proposal, dt_min = 0.0002911376953125, 1e-4
+    @test target-(t+proposal) == 4eps(t) < dt_min
+    for low in (0., eps(t)/4, -eps(t)/4)
+        dt = target_cap(t,target,proposal,dt_min;lo=low)
+        @test dt_min <= dt <= proposal
+        hi,tail = step_clock(t,low,dt,target)
+        last = remaining_time(hi,tail,target)
+        @test dt_min <= last <= proposal
+        @test step_clock(hi,tail,last,target) == (target,0.)
+        @test BigFloat(t)+low+dt+last == BigFloat(target)
+    end
+    # Neither physical nor user limits may be increased to avoid a gap.
+    @test target_cap(t,target,proposal,dt_min,dt_min) == dt_min
+    @test target_cap(t,t+4eps(t),proposal,dt_min) == 4eps(t)
+end
+
 @testset "Short physical steps at late epochs" begin
     epoch = 136920778007622.75
     dt = 0.0076209822803399475  # first unrepresentable Run 33 retry
