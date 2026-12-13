@@ -5,15 +5,19 @@ using Titan.BezierVEF: bezier_eddfac!
 using Titan.Residuals: _thin_flux_over_c
 
 function sphere_reference(r,τ,S,bg,bins)
-    J = H = 0.0
-    for i in 1:bins
-        μ = (2i-1)/bins-1
-        chord = sqrt(1-r^2+(r*μ)^2)+r*μ
-        I = bg - (S-bg)*expm1(-τ*chord)
-        J += I
-        H += μ*I
+    # Integrate over paired directions using two Gauss nodes per
+    # interval and pairwise sums. Remove the background analytically.
+    # This resolves changes smaller than the midpoint rule error.
+    function ray(i)
+        μ = (i-0.5+(isodd(i) ? 1 : -1)*(0.5-1/sqrt(3)))/bins
+        x = r*μ
+        half = sqrt(1-r^2+x^2)
+        near,far = -expm1(-τ*(half-x)),-expm1(-τ*(half+x))
+        ((near+far)/2,μ*(far-near)/2)
     end
-    J/bins,H/bins
+    iseven(bins) || error("Need two samples per interval")
+    samples = ray.(1:bins)
+    bg+(S-bg)*sum(first,samples)/bins,(S-bg)*sum(last,samples)/bins
 end
 
 @testset "Total radiation energy in the thin flux row" begin
@@ -59,8 +63,8 @@ include("../scripts/background_balance.jl")
         (;R,L,st,E) = radiation_rows(n,0.01,0.0,false;source_ratio=S,energy_ratio=J)
         computed_H = -R[(j-1)*L.neqn+idx_F(L,1)]/(4π*st.r[j]^2*E)
         @test sign(computed_H) == sign(H)
-        # At n=128 the independent tangent-ray test gives 0.116% error.
-        # Account for that quadrature error separately from closure assembly.
+        # Keep the assembled-row allowance independent of improvements
+        # in the tangent-ray quadrature above.
         @test computed_H ≈ H rtol=0.002
     end
 end

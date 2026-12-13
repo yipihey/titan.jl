@@ -50,8 +50,24 @@ end
     z = moments(r .+ 1, fill(0.25,3), fill(2.,3); spherical=true, inner_reflect=false, I_in=8.)
     mu = [sqrt(1-(j/4)^2) for j in 0:4]
     back = [2 + 6exp(-0.5*(sqrt(3+m^2)-m)) for m in mu]
-    integral(x) = sum((x[1:end-1] + x[2:end]) .* (-diff(mu))) / 2
-    @test isapprox(z.g_in, integral(mu .* back)/integral(back); atol=64eps())
+    # Integrate each linearly reconstructed interval by Simpson's
+    # rule, exact here because μ times intensity is quadratic.
+    function integral(power)
+        sum(1:length(mu)-1) do j
+            a,b = mu[j],mu[j+1]
+            u,v = back[j],back[j+1]
+            (a-b)/6 * (a^power*u + 4*((a+b)/2)^power*(u+v)/2 + b^power*v)
+        end
+    end
+    @test isapprox(z.g_in, integral(1)/integral(0); atol=64eps())
+    # Check against the continuous reflected field too. Halving bins
+    # must improve its hemispheric mean without retuning the discrete test.
+    exact(m) = 2 + 6exp(-0.5*(sqrt(3+m^2)-m))
+    nodes = ((1:65536) .- 0.5)./65536
+    ref = sum(m->m*exact(m),nodes)/sum(exact,nodes)
+    errors = [abs(moments(r .+ 1, fill(0.25,3), fill(2.,3); spherical=true,
+                          inner_reflect=false, I_in=8., ncor=n).g_in-ref) for n in (4,8,16,32)]
+    @test all(diff(errors) .< 0)
     @test abs(last(z.h)) <= 64eps()
 end
 
