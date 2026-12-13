@@ -174,6 +174,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   </section>
 
   <p id="runReview" class="specwarn" hidden></p>
+  <button type="button" id="irCompare" hidden>Compare shell 2 infrared energy</button>
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
     <div class="ctl"><label for="ovr">Overlay</label>
@@ -695,6 +696,18 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const irTrack = "ir_replay_evolved_over_replay";
+const irNote = "Shell 2, group 1. Offline time-dependent rays through saved gas states, including the response of HD cooling. The gas does not respond to the replay. The angular calculation neglects motion and holds other rates fixed at each endpoint. Gaps mark unavailable steps.";
+for (const [name,title,log,detail] of [
+  ["evolved_over_replay","Solver / replay",true,"Ratio of infrared energy densities. One indicates agreement."],
+  ["excess_over_bath","Replay excess / background",false,"Replay minus the incident bath, divided by the bath energy density."],
+  ["hd_over_bath","HD contribution / background",false,"Contribution to the replay excess from HD with the same total extinction."],
+  ["both_delta","Refinement ΔE / background",false,"Two substeps and two subdivisions per shell minus the base replay, divided by the bath."],
+  ["fixed_delta","Fixed line source ΔE / background",false,"Replay with the original net line source minus the HD-responsive replay, divided by the bath."]
+]) {
+  couplingTracks["ir_replay_"+name] = ["IR · shell 2 · "+title,log];
+  couplingNotes["ir_replay_"+name] = detail+" "+irNote;
+}
 const tracerNote = "Central H₂ fraction x = 2 n(H₂) / n_H. Contributions are signed changes over one accepted step, with dilution removed from advection. Closure is Δx minus the three contributions.";
 for (const [name,title,note] of [
   ["initial_g","Initial shell mass (g)"], ["final_g","Final shell mass (g)"],
@@ -826,6 +839,8 @@ async function loadRun(e, retry=true) {
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
     const meta = await (await runFile(key + "/frames.json", v)).json();
+    if (e.ir_replay_id !== meta.ir_replay_id ||
+        (!!e.ir_replay_id !== meta.scalars.includes(irTrack))) throw Error("Different IR replay");
     if (e.tracer_replay_id && e.tracer_replay_id !== meta.tracer_replay_id)
       throw Error("Different central H₂ replay");
     const heat = e.heat_replay_id ? meta.heat_replay : null;
@@ -1019,7 +1034,7 @@ async function loadRun(e, retry=true) {
     if (retry && err.status === 409 && e.provenance_id) {
       try {
         const next = (await getManifest()).runs.find(r => r.name === key);
-        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id"];
+        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id"];
         if (!onTrack(key) || RUNS[key] !== prev) return;
         if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
           Object.assign(e, next);
@@ -2032,6 +2047,10 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  if (!profile && R.source.ir_replay_id) {
+    header.push("ir_replay_id");
+    rows.forEach((row,i) => row.push(finite(R.frames[i].s[irTrack]) ? "sha256_"+R.source.ir_replay_id : null));
+  }
   if (!profile && R.source.tracer_replay_id) {
     header.push("central_h2_replay_id");
     rows.forEach((row,i) => row.push(finite(R.frames[i].s.tracer_delta_x) ? "sha256_"+R.source.tracer_replay_id : null));
@@ -2084,6 +2103,19 @@ $("trackZone").addEventListener("click", () => {
   drawTrack();
   $("sec_track").scrollIntoView();
 });
+function irComparison() {
+  const R = RUNS[ST.run];
+  if (!R?.source?.ir_replay_id) return;
+  const last = R.frames.findLastIndex(f=>finite(f.s[irTrack]));
+  if (last<0) return;
+  if (ST.playing) $("play").click();
+  if (!finite(R.frames[ST.i].s[irTrack])) seek(last);
+  $("ty").value = irTrack;
+  $("tx").value = "step";
+  drawTrack(); drawPhot(); drawNuc();
+  $("sec_track").scrollIntoView();
+}
+$("irCompare").addEventListener("click",irComparison);
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
@@ -2235,6 +2267,9 @@ function drawAll() {
       $("abnNext").title = "External Figure 2 CSV SHA-256 "+ref.next.sha256;
     }
   }
+  const lastIR = R?.source?.ir_replay_id && R.frames.findLast(f=>finite(f.s[irTrack]));
+  $("irCompare").hidden = !lastIR;
+  if (lastIR) $("irCompare").textContent = "Compare shell 2 IR through step "+lastIR.s.step;
   const review = R?.source?.review;
   $("runReview").hidden = !review;
   $("runReview").textContent = review ? ST.run + " · " + review : "";
@@ -2421,6 +2456,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next") figureView(false,true);
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
+  if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

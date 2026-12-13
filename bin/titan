@@ -352,6 +352,9 @@ def main():
     explore.add_argument("--radiation-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach checked central radiation stages to a selected managed run")
+    explore.add_argument("--ir-replay", nargs=3, type=Path, action="append", default=[],
+                         metavar=("RUN", "PREFIX", "AUDIT"),
+                         help="Attach shell 2 IR history checked against the selected checkpoints")
     explore.add_argument("--tracer-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach central H₂ stages checked against the selected run's checkpoints")
@@ -476,7 +479,7 @@ def main():
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
             viewer["serve"](a.paths, a.port, info, funnel=a.funnel, replays=a.radiation_replay,
-                            heat_replays=a.heat_replay, tracer_replays=a.tracer_replay)
+                            heat_replays=a.heat_replay, tracer_replays=a.tracer_replay, ir_replays=a.ir_replay)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

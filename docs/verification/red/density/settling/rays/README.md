@@ -163,3 +163,24 @@ replay_ir red "$FIT" "$p/fit" 88 --red
 replay_ir z19 "$CLOUD" "$early" 255
 python3 -B -m unittest discover -s test -p 'test_cloud_ir_audit.py'
 ```
+
+## Explorer
+
+Attach a verified comparison explicitly. The server checks the run
+inputs and checkpoint hashes before serving the replay. It checks the
+clock including its low component and the accepted timestep for every
+joined sample. Solver frames remain unchanged on disk. A later live
+frame has no replay value. The exported history includes the comparison
+CSV digest only for the covered interval.
+
+```sh
+bin/titan explore "$FIT" "$CLOUD" \
+  --ir-replay "$FIT" "$p/fit/prefix.sha256" "$p/red-audit.csv" \
+  --ir-replay "$CLOUD" "$early/prefix.sha256" "$p/z19-audit.csv"
+```
+
+Use **Compare shell 2 IR** or append `?run=run1&view=ir-replay` to the
+base URL for this two-run example. The history selector also gives
+the excess, HD component and sensitivity to refinement and frozen line
+rates. With Playwright and Chrome, check both runs at phone width with
+`node test/explorer_ir.cjs "$BASE_URL" run1 run2`.

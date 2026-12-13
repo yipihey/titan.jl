@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 from itertools import groupby
 import json
+import io
 import math
 import sys
 import secrets
@@ -252,12 +253,47 @@ def figure_profiles(path, X, epoch, digest):
     return dict(epoch=epoch,sha256=digest,X=X,curves=curves,radius=radius)
 
 
+IR_FIELDS = ("evolved_over_replay","excess_over_bath","hd_over_bath",
+             "both_delta","fixed_delta")
+
+
+def ir_history(root,manifest,path):
+    from cloud_prefix import pinned_provenance
+    pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    raw = path.read_bytes()
+    rows = []
+    for step,row in enumerate(csv.DictReader(io.StringIO(raw.decode())),1):
+        if int(row["step"])!=step or row["prefix_sha256"]!=pin:
+            raise ValueError("Different IR prefix or step sequence")
+        values = [finite(row[name]) for name in IR_FIELDS]
+        if None in values or values[0]<=0 or values[1]<=-1:
+            raise ValueError("Invalid IR comparison")
+        clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
+        if not all(map(math.isfinite,clock)) or clock[2]<=0:
+            raise ValueError("Invalid replay clock")
+        rows.append((step,clock,values))
+    if not rows:
+        raise ValueError("Empty IR replay")
+    provenance = pinned_provenance(root,manifest,range(len(rows)+1))
+    return dict(rows=rows,provenance=provenance,sha256=hashlib.sha256(raw).hexdigest())
+
+
+def join_ir(meta,replay):
+    frames = extend_frames(meta,["ir_replay_"+key for key in IR_FIELDS])
+    indices = [meta["scalars"].index(k) for k in ("time_s","time_lo_s","dt_s")]
+    for step,clock,values in replay["rows"]:
+        if step not in frames or tuple(frames[step]["s"][k] for k in indices)!=clock:
+            raise ValueError("IR replay and frame clocks differ")
+        frames[step]["s"][-len(IR_FIELDS):] = values
+    meta["ir_replay_id"] = replay["sha256"]
+
+
 class Run:
     def __init__(self, path, index, info):
         self.root = path.resolve(strict=True)
         self.name = f"run{index}"
         self.info = info
-        self.replay = self.heat = self.tracer = None
+        self.replay = self.heat = self.tracer = self.ir = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -276,7 +312,7 @@ class Run:
         if not binary_only:
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
-            for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
+            for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
                 if entry:
                     stats.append((kind+"_replay",entry["sha256"]))
         for path in self.files.values():
@@ -308,7 +344,7 @@ class Run:
             if review := REVIEWS.get(entry["provenance_id"]):
                 entry["review"] = review
                 entry["label"] = "⚠ " + entry["label"] + " · " + review
-            for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):
+            for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
                 if item:
                     entry[kind+"_replay_id"] = item["sha256"]
             source = json.loads(raw)
@@ -363,6 +399,7 @@ class Run:
             meta.pop("radiation_replay",None)
             meta.pop("heat_replay",None)
             meta.pop("tracer_replay_id",None)
+            meta.pop("ir_replay_id",None)
             modes = {}
             for filename, names in LEDGERS.items():
                 if self.files[filename].is_file():
@@ -378,6 +415,10 @@ class Run:
                 if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
                     raise ValueError("Central H₂ replay provenance differs")
                 join_tracer(meta,central,modes,self.tracer)
+            if self.ir:
+                if tracer.file_digest(self.root/"provenance.json")!=self.ir["provenance"]:
+                    raise ValueError("IR replay provenance differs")
+                join_ir(meta,self.ir)
             if self.replay:
                 self.join_replay(meta, modes)
             if self.heat:
@@ -409,7 +450,7 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=(), tracer_replays=()):
+def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
@@ -417,7 +458,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             raise ValueError("Each replay requires one distinct selected managed run")
         return matches[0]
 
-    if replays or heat_replays or tracer_replays:
+    if replays or heat_replays or tracer_replays or ir_replays:
         import runpy
         scripts = PAGE.parents[1]/"scripts"
         if replays:
@@ -442,8 +483,13 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             if run.tracer:
                 raise ValueError("Expected a single central H₂ interval per run")
             run.tracer = tracer.replay(run.root,manifest,path)
+        for root,manifest,path in ir_replays:
+            run = selected(root)
+            if run.ir:
+                raise ValueError("Expected one IR replay per run")
+            run.ir = ir_history(run.root,manifest,path)
         for run in runs:
-            if run.replay or run.heat or run.tracer:
+            if run.replay or run.heat or run.tracer or run.ir:
                 run.files["provenance.json"] = run.root/"provenance.json"
                 run.read("frames.json",run.version())
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
@@ -505,11 +551,11 @@ def funnel_host():
     return host + ":10000"
 
 
-def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=(), tracer_replays=()):
+def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
     with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays,
-                heat_replays=heat_replays, tracer_replays=tracer_replays) as http:
+                heat_replays=heat_replays, tracer_replays=tracer_replays, ir_replays=ir_replays) as http:
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:

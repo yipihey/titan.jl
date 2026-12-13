@@ -1,6 +1,7 @@
 """Read-only explorer snapshot checks. Run with python3 -B test/test_explorer_server.py."""
 from io import BytesIO
 import json
+import hashlib
 import os
 import runpy
 import signal
@@ -79,6 +80,40 @@ class Explorer(unittest.TestCase):
                           ("failed","running"),("time_resolution","newton")):
             record.write_text(failure.replace(prior,new))
             self.assertNotIn("clock_stop",self.entry())
+
+    def test_ir_prefix_and_exact_clocks(self):
+        from cloud_prefix import INPUTS
+        root = self.run_dir
+        pin, audit = root/"prefix.sha256", root/"audit.csv"
+        names = [*INPUTS, "ck/ck_000000000.h5", "ck/ck_000000001.h5"]
+        (root/"ck").mkdir()
+        for name in names:
+            (root/name).touch()
+        pin.write_text("".join(hashlib.sha256((root/name).read_bytes()).hexdigest()+
+                               "  "+name+"\n" for name in names))
+        digest = hashlib.sha256(pin.read_bytes()).hexdigest()
+        header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(viewer["IR_FIELDS"])+"\n"
+        row = digest+",1,1,-1e-19,1,2,0,0,0,0\n"
+        def load(text):
+            audit.write_text(header+text)
+            return viewer["ir_history"](root,pin,audit)
+        replay = load(row)
+        def joined(lo):
+            meta = dict(scalars=["step","time_s","time_lo_s","dt_s"],
+                        frames=[dict(s=[k,k,lo,1]) for k in range(3)])
+            viewer["join_ir"](meta,replay)
+            return meta
+        result = joined(-1e-19)
+        self.assertEqual(result["ir_replay_id"],hashlib.sha256(audit.read_bytes()).hexdigest())
+        self.assertEqual([r["s"][4] for r in result["frames"]],[None,2,None])
+        with self.assertRaisesRegex(ValueError,"clocks"):
+            joined(0)
+        for bad in ("",row+row,row.replace(digest,"x"),row.replace(",2,",",nan,")):
+            with self.assertRaises(ValueError):
+                load(bad)
+        (root/names[-1]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError,"pinned"):
+            load(row)
 
     def test_radiation_replay_binding(self):
         run = viewer["Run"](self.run_dir, 1, info)
