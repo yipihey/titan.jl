@@ -1,9 +1,11 @@
 """Locate the first positive radial velocities and follow the red plateau.
 
-python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --wave]
+python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --wave | --settling]
 
 With --wave, track outward-moving shell mass and net mass changes
 inside a fixed plateau radius. No minimum speed is imposed.
+With --settling, include the low clock, H₂ cooling concentration and
+local centre-to-neighbour contrasts alongside the wave diagnostics.
 With --match, compare complete, verified histories at all common
 two-component clocks, including the requested endpoint. A change in
 the outer inflow density is part of the reconstruction. With --refine,
@@ -49,13 +51,25 @@ def wave(snap,k):
                 edge_u_km_s=u[k]/1e5)
 
 
-def history(root,last,*,with_wave=False):
+def contrasts(snap):
+    """Signed centre excess, normalized by shell two at the same time."""
+    state = snap.state
+    result = {}
+    for key in ("rho","T","x_chem_2"):
+        a,b = state[key][:2]
+        if not (0<a<math.inf and 0<b<math.inf):
+            raise ValueError(f"Invalid {key} in central red gas")
+        result[key+"_excess"] = (a-b)/b
+    return result
+
+
+def history(root,last,*,with_wave=False,settling=False):
     # The second vertex is the outer edge of the flat part of panel A.
     radius = 10**samples(source_profile(root,red=True),"n_r")[1][0]*PC_CM
     for step in range(last+1):
         snap = snapshot(root,step)
         row = measure(step,snap,radius)
-        if with_wave:
+        if with_wave or settling:
             if step==0:
                 grid = snap.state["r"]
                 k = max(i for i,r in enumerate(grid) if r<=radius)
@@ -65,6 +79,8 @@ def history(root,last,*,with_wave=False):
             if step==0:
                 initial = stats["plateau_msun"]
             row.update(stats,edge_pc=grid[k]/PC_CM,net_gain_msun=stats["plateau_msun"]-initial)
+        if settling:
+            row.update(time_lo_s=snap.time_lo,**contrasts(snap),**cooling_peak(snap))
         yield row
 
 
@@ -154,13 +170,14 @@ if __name__=="__main__":
     parser.add_argument("root",type=Path)
     parser.add_argument("last",type=int)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--settling",action="store_true")
     mode.add_argument("--wave",action="store_true")
     mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
     mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
     args = parser.parse_args()
     pair = args.match or args.refine
     rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),refine=bool(args.refine))
-                if pair else history(args.root,args.last,with_wave=args.wave))
+                if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling))
     out = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)
