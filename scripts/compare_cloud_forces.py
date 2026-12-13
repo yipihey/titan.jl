@@ -2,7 +2,8 @@
 
 python3 -B scripts/compare_cloud_forces.py BASE STEP TRIAL STEP > forces.csv
 Use --regions for force moments or --powers for convective and H₂
-powers integrated through shared radii.
+powers integrated through shared radii. Use --vary-diffusion to compare
+only convection.alpha_t on the same grid and initial state.
 Requires h5dump and Python 3.11+. No temporal or spatial interpolation.
 """
 import argparse
@@ -18,7 +19,7 @@ from typing import NamedTuple
 from abn02_density import shell_particles
 from cloud_heat import powers
 from cloud_width import binding_drop
-from compare_cloud_states import checkpoint_config, check_time_refinement, read, shell_volume
+from compare_cloud_states import checkpoint_config, check_control, read, shell_volume
 from force_window import G, TERMS, moment_ratios, saved_frames
 
 R_SUN = 6.957e10  # cm, src/Constants.jl
@@ -81,16 +82,16 @@ def snapshot(root, step):
     return Snapshot(config, initial, time, frame, mass, state)
 
 
-def matched(base, first, trial, second):
+def matched(base, first, trial, second, *, vary_diffusion=False):
     if (base / "boundary.toml").read_bytes() != (trial / "boundary.toml").read_bytes():
         raise ValueError("Unequal boundary data")
     x, y = snapshot(base, first), snapshot(trial, second)
     if x.time != y.time:
         raise ValueError(f"Unequal elapsed times {x.time} and {y.time}")
-    if x.config != y.config:
-        check_time_refinement(x.config, y.config)
+    if vary_diffusion or x.config != y.config:
+        check_control(x.config, y.config, diffusion=vary_diffusion)
         if x.initial != y.initial:
-            raise ValueError("Time refinement requires the same initial state")
+            raise ValueError("Changing one control requires the same initial state")
     indices = shared_faces(x.initial["r"], y.initial["r"])
     for key in ("m", "u"):
         if x.initial[key] != [y.initial[key][j] for j in indices]:
@@ -98,8 +99,8 @@ def matched(base, first, trial, second):
     return x, y, indices
 
 
-def compare(base, first, trial, second):
-    ref, alt, indices = matched(base, first, trial, second)
+def compare(base, first, trial, second, *, vary_diffusion=False):
+    ref, alt, indices = matched(base, first, trial, second, vary_diffusion=vary_diffusion)
     initial,time,a,mass = ref.initial, ref.time, ref.frame, ref.mass
     b,trial_mass = alt.frame, alt.mass
     # Face i (zero-based) is the outer face of shell i (one-based).
@@ -189,8 +190,8 @@ def through_radius(snap, n):
                 mean_minus_surface_dyn_cm2=contrast, **ratios)
 
 
-def regions(base, first, trial, second, *, heat=False):
-    x,y,indices = matched(base,first,trial,second)
+def regions(base, first, trial, second, *, heat=False, vary_diffusion=False):
+    x,y,indices = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
     halo = tomllib.loads((base/"boundary.toml").read_text()).get("ext_halo")
     for snap in (x,y):
         check_gravity(snap,halo)
@@ -220,13 +221,17 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--regions",action="store_true")
     mode.add_argument("--powers",action="store_true")
+    parser.add_argument("--vary-diffusion",action="store_true")
     parser.add_argument("base",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("trial",type=Path)
     parser.add_argument("second",type=int)
     args = parser.parse_args()
     inputs = args.base,args.first,args.trial,args.second
-    rows = list(regions(*inputs,heat=args.powers) if args.regions or args.powers else compare(*inputs))
+    if args.regions or args.powers:
+        rows = list(regions(*inputs,heat=args.powers,vary_diffusion=args.vary_diffusion))
+    else:
+        rows = list(compare(*inputs,vary_diffusion=args.vary_diffusion))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

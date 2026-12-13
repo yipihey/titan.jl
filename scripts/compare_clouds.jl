@@ -1,5 +1,5 @@
 # Matched physical-time audit of alternative solvers on the same gas cloud.
-# julia --project=. scripts/compare_clouds.jl [--reference-step=N] [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time | --vary-diffusion] NEW_DIR REFERENCE EXPERIMENT [...]
+# julia --project=. scripts/compare_clouds.jl [--reference-step=N | --at-time=SECONDS] [--vary-reservoir] [--vary-initial=F,h2_pops,rho | --refine-time | --vary-diffusion] NEW_DIR REFERENCE EXPERIMENT [...]
 include("h2_interval.jl")
 using Titan.Constants: A_RAD
 
@@ -59,10 +59,10 @@ function same_controls(a,b,variation)
     error("Unknown control variation")
 end
 
-function matched_clouds(out,dirs;through=nothing,vary=Symbol[],variation=nothing,vary_reservoir=false)
+function matched_clouds(out,dirs;through=nothing,at_time=nothing,vary=Symbol[],variation=nothing,vary_reservoir=false)
     length(dirs) >= 2 || error("Supply a reference and at least one comparison")
     variation !== nothing && (!isempty(vary) || vary_reservoir) && error("Change only one control at a time")
-    snapshots = [cloud_snapshot(dir,i == 1 ? through : nothing) for (i,dir) in enumerate(dirs)]
+    snapshots = cloud_snapshots(dirs,through,at_time)
     runs = profiles.(dirs,snapshots)
     ref = first(runs)
     reference_bc = read(joinpath(first(dirs),"boundary.toml"))
@@ -126,13 +126,14 @@ function matched_clouds(out,dirs;through=nothing,vary=Symbol[],variation=nothing
 end
 function cloud_cli(args)
     vary_reservoir = false
-    through = nothing
+    through,at_time = nothing,nothing
     variation = nothing
     vary = Symbol[]
     while !isempty(args) && startswith(first(args),"--")
         flag = popfirst!(args)
-        if startswith(flag,"--reference-step=") && isnothing(through)
-            through = reference_step(flag)
+        if startswith(flag,"--reference-step=") || startswith(flag,"--at-time=")
+            isnothing(through) && isnothing(at_time) || error("Choose only one epoch option")
+            through,at_time = epoch_selection(flag)
         elseif flag == "--vary-reservoir" && !vary_reservoir
             vary_reservoir = true
         elseif startswith(flag,"--vary-initial=") && isempty(vary)
@@ -144,7 +145,7 @@ function cloud_cli(args)
         end
     end
     length(args) >= 3 || error("Supply NEW_DIR REFERENCE EXPERIMENT [...]")
-    matched_clouds(first(args),args[2:end];through,vary,variation,vary_reservoir)
+    matched_clouds(first(args),args[2:end];through,at_time,vary,variation,vary_reservoir)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)

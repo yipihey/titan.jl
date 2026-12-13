@@ -8,6 +8,14 @@ include("../scripts/initial_bath.jl")
         @test_throws ErrorException reference_step("--reference-step="*arg)
     end
     @test_throws ErrorException cloud_cli(["--reference-step=3","--reference-step=4","out","a","b"])
+    @test epoch_selection("--at-time=1e1") == (nothing,10.)
+    for arg in ("0","-1","one","NaN","Inf","")
+        @test_throws ErrorException epoch_selection("--at-time="*arg)
+    end
+    for flags in (["--at-time=10","--reference-step=2"],["--at-time=10","--at-time=11"])
+        @test_throws ErrorException cloud_cli([flags...,"out","a","b"])
+        @test_throws ErrorException audit([flags...,"out","a","b"])
+    end
     mktempdir() do dir
         prob = Titan.ABN02.production(:z19;nz=12)
         Experiment.initialize(dir,prob)
@@ -27,6 +35,16 @@ include("../scripts/initial_bath.jl")
         write(ledger,"step,time_s\n1,10\n2")
         @test only(rows(ledger,1))["time_s"] == "10"
         @test_throws ErrorException rows(ledger)
+        write(ledger,"step,time_s\n1,10\n2,20\n3")
+        @test cloud_snapshot(dir;at_time=10.).st.time == 10.
+        @test cloud_snapshot(dir;at_time=20.).prefix
+        @test_throws ErrorException cloud_snapshot(dir;at_time=nextfloat(10.))
+        @test_throws ErrorException cloud_snapshot(dir,1;at_time=10.)
+        write(ledger,"step,time_s\n1,10\n2,10\n")
+        @test_throws ErrorException cloud_snapshot(dir;at_time=10.)
+        write(ledger,"step,time_s\n1,11\n2,20\n")
+        @test_throws ErrorException cloud_snapshot(dir;at_time=11.)
+        @test read(joinpath(dir,"latest.toml")) == latest
         cp(joinpath(dir,"ck","ck_000000000.h5"),joinpath(dir,"ck","ck_000000001.h5");force=true)
         @test_throws ErrorException cloud_snapshot(dir,1)
     end

@@ -473,6 +473,20 @@ julia --project=. scripts/h2_interval.jl --reference-step=93 \
   runs/grid-93 "$REFERENCE" "$FINER"
 ```
 
+When both runs have advanced, use `--at-time=SECONDS` in place of
+`--reference-step=N` with either script. Copy the exact `time_s` from
+the solver history. Each run must have exactly one committed step at
+that Float64 time. The scripts reject missing and ambiguous epochs and
+never interpolate. The steps may differ between runs.
+
+For a [diffusion comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/matched/README.md),
+`--vary-diffusion` permits only a change of the nonnegative, finite
+coefficient `convection.alpha_t`. Use this option with `compare_clouds.jl`,
+`compare_cloud_states.py`, `compare_cloud_forces.py` and
+`compare_line_profiles.py`. The last script checks the integrated H₂
+luminosity at each face and exports signed shell powers and chemistry.
+It requires the same grid, initial state, boundary and elapsed time.
+
 The time comparison checks for the same initial state, grid and boundary
 and a tighter time tolerance. The grid comparison integrates piecewise
 constant fields over the union of the shell edges for adjacent runs with

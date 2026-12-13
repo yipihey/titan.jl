@@ -1,10 +1,11 @@
+import math
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compare_cloud_states import compare, differences
+from compare_cloud_states import check_control, compare, differences
 
 
 class CloudStates(unittest.TestCase):
@@ -30,6 +31,21 @@ class CloudStates(unittest.TestCase):
                      snapshot(.00125, gravity="false"), snapshot(.00125, iterations=42)):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 run(case)
+
+    def test_diffusion_only(self):
+        def config(alpha,mlt=1.5,tol=.005):
+            return {"convection":{"alpha_t":alpha,"alpha_mlt":mlt},
+                    "solver":{"dterr_rtol":tol}}
+        ref = config(1.)
+        for x in (0.,.01,2.):
+            check_control(ref,config(x),diffusion=True)
+        for other in [config(1.),config(-1.),config(True),config(math.inf),
+                      config(math.nan),config(.01,mlt=2.),config(.01,tol=.0025)]:
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                check_control(ref,other,diffusion=True)
+        self.assertEqual(ref,config(1.))
+        with self.assertRaises(ValueError):
+            check_control(ref,config(.01))
 
     def test_signed_flux_and_tied_maximum(self):
         d = differences(1., "F_3", [10., -1., 1.], [9., 2., -2.])

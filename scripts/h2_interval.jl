@@ -1,5 +1,5 @@
 # Independent endpoint reduction for the fixed-grid Eulerian cloud.
-# Usage: julia --project=. scripts/h2_interval.jl [--reference-step=N] NEW_DIR RUN [RUN ...]
+# Usage: julia --project=. scripts/h2_interval.jl [--reference-step=N | --at-time=SECONDS] NEW_DIR RUN [RUN ...]
 using Titan
 using Printf: @sprintf
 using Titan.Constants: G_NEWTON
@@ -9,20 +9,45 @@ include("experiment.jl")
 
 # Pin the state once for the ledger and explorer. Only an explicit prefix
 # may ignore later checkpoints or rows from a concurrent writer.
-function cloud_snapshot(dir,through=nothing)
+function cloud_snapshot(dir,through=nothing;at_time=nothing)
     latest = Experiment.restore(dir)
+    if !isnothing(at_time)
+        isnothing(through) || error("Choose either a reference step or a common time")
+        # Only inspect committed steps, even if an append is in progress.
+        # Match the Float64 clock exactly, as in the target-time driver.
+        ledger = rows(joinpath(dir,"solver.csv"),latest.st.step)
+        matches = findall(r -> parse(Float64,r["time_s"]) == at_time,ledger)
+        length(matches)==1 || error("Expected one published step at $at_time s in $dir")
+        through = only(matches)
+        parse(Int,ledger[through]["step"]) == through || error("Inconsistent step index in $dir")
+    end
     isnothing(through) && return (;latest...,prefix=false)
     0 < through <= latest.st.step || error("Reference step outside published history")
     st,cfg = load_checkpoint(joinpath(dir,"ck",@sprintf("ck_%09d.h5",through)))
     st.step == through && cfg == latest.cfg && st.r == latest.st.r ||
         error("Reference checkpoint or grid differs")
+    isnothing(at_time) || st.time == at_time || error("Checkpoint and requested time differ in $dir")
     (;st,cfg,bc=latest.bc,prefix=true)
+end
+
+# A step selector applies only to the reference. An elapsed time is
+# shared by all runs, which may have taken different numbers of steps.
+function cloud_snapshots(dirs,through,at_time)
+    [cloud_snapshot(dir,i == 1 ? through : nothing;at_time) for (i,dir) in enumerate(dirs)]
 end
 
 function reference_step(flag)
     step = tryparse(Int,chopprefix(flag,"--reference-step="))
     !isnothing(step) && step > 0 || error("Expected --reference-step=N for positive integer N")
     step
+end
+
+function epoch_selection(flag)
+    startswith(flag,"--reference-step=") && return (reference_step(flag),nothing)
+    startswith(flag,"--at-time=") || error("Unknown epoch option $flag")
+    t = tryparse(Float64,chopprefix(flag,"--at-time="))
+    !isnothing(t) && 0 < t < Inf || error("Expected --at-time=SECONDS for positive finite seconds")
+    (nothing,t)
 end
 
 function rows(path,count=nothing)
@@ -160,12 +185,15 @@ function distances(coarse,fine)
 end
 
 function audit(args)
-    through = startswith(first(args),"--reference-step=") ? reference_step(popfirst!(args)) : nothing
+    through,at_time = !isempty(args) && startswith(first(args),"--") ?
+        epoch_selection(popfirst!(args)) : (nothing,nothing)
+    any(a -> startswith(a,"--"),args) && error("Expected at most one epoch option")
     length(args) >= 2 || error("Supply NEW_DIR RUN [RUN ...]")
+    dirs = args[2:end]
+    snapshots = cloud_snapshots(dirs,through,at_time)
     out = mkdir(first(args))
     previous = nothing
-    for (i,dir) in enumerate(args[2:end])
-        snapshot = cloud_snapshot(dir,i == 1 ? through : nothing)
+    for (dir,snapshot) in zip(dirs,snapshots)
         current = profiles(dir,snapshot)
         interval(dir,out,snapshot)
         if previous !== nothing && previous.cfg == current.cfg

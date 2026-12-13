@@ -1,0 +1,59 @@
+"""Run with python3 -B test/test_line_profiles.py."""
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from compare_cloud_forces import Snapshot, matched
+from compare_line_profiles import endpoint, L_SUN, shell_volume
+
+
+class LineProfiles(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.diag = self.root/"diagnostics.csv"
+        self.header = "step,time_s,dt_s,h2_escape\n"
+        self.diag.write_text(self.header+"1,10,10,0\n")
+        (self.root/"boundary.toml").write_text("")
+        # Equal source and sink cancel completely at the surface.
+        self.frame = dict(h2_div=[1/shell_volume(0,1),-1/shell_volume(1,2)],
+                          h2_L=[1/L_SUN,0],h2_line_net=[2,-1])
+        self.snap = Snapshot(dict(convection=dict(alpha_t=1.)),dict(r=[0.,1.,2.]),
+                             10.,self.frame,[1.,2.],dict(r=[0.,1.,2.]))
+
+    def read(self):
+        fields = dict(channel_error=0.,rho=1.,T_K=100.,xH2=.1,
+                      neutral=1.,hm=2.,net=3.,dt_over_chem=.1)
+        with (patch("compare_line_profiles.measure",return_value=fields),
+              patch("compare_line_profiles.checkpoint_clock",return_value=(1,10.,10.))):
+            return list(endpoint(self.root,1,self.snap))
+
+    def test_emission_and_absorption(self):
+        first,last = self.read()
+        self.assertAlmostEqual(first["line_erg_s"],1.)
+        self.assertAlmostEqual(last["line_erg_s"],-1.)
+        self.assertEqual(first["gas_loss_erg_s"],2*shell_volume(0,1))
+        self.frame["h2_L"][0] *= 2
+        with self.assertRaisesRegex(ValueError,"shell 1"):
+            self.read()
+
+    def test_clock_and_surface(self):
+        for row in ("2,10,10,0","1,10,9,0","1,11,10,0","1,10,0,0","1,10,10,2","1,10,10,nan"):
+            self.diag.write_text(self.header+row+"\n")
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.read()
+
+    def test_initial_state_and_time(self):
+        other = self.snap._replace(config=dict(convection=dict(alpha_t=.01)))
+        for bad in (other._replace(time=10.1),other._replace(initial=dict(r=[0.,1.5,2.])),self.snap):
+            with patch("compare_cloud_forces.snapshot",side_effect=[self.snap,bad]):
+                with self.assertRaises(ValueError):
+                    matched(self.root,1,self.root,1,vary_diffusion=True)
+
+
+if __name__=="__main__":
+    unittest.main()

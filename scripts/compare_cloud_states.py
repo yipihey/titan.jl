@@ -1,8 +1,9 @@
 """Compare equal-time fixed-grid cloud checkpoints using h5dump, independent of Julia.
 
-Usage: compare_cloud_states.py [--refine-time] REFERENCE TRIAL > differences.csv
+Usage: compare_cloud_states.py [--refine-time | --vary-diffusion] REFERENCE TRIAL > differences.csv
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
+With --vary-diffusion only convection.alpha_t may change.
 The first largest absolute change is reported with both signed values and a
 one-based index. For individual E_g and F_g fields this denotes the shell
 and face respectively. For aggregate matrices it is the flat h5dump position.
@@ -70,19 +71,22 @@ def checkpoint_frames(root, first, last):
         yield frame, step, state
 
 
-def check_time_refinement(base, trial):
-    """Require a stricter time error control with every other setting fixed."""
+def check_control(base, trial, *, diffusion=False):
+    """Allow exactly one declared, finite change. Preserve the input dictionaries."""
+    group,name = ("convection","alpha_t") if diffusion else ("solver","dterr_rtol")
     def split(config):
-        solver = config["solver"].copy()
-        tol = solver.pop("dterr_rtol")
-        if type(tol) not in (int, float) or not math.isfinite(tol):
-            raise ValueError("Invalid time tolerance")
-        return tol, dict(config, solver=solver)
+        controls = config[group].copy()
+        value = controls.pop(name)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f"Invalid {group}.{name}")
+        return value, dict(config, **{group:controls})
 
     r, a = split(base)
     s, b = split(trial)
-    if not 0 < s < r or a != b:
-        raise ValueError("Only solver.dterr_rtol may change and it must decrease")
+    valid = (min(r,s) >= 0 and r != s) if diffusion else 0 < s < r
+    if not valid or a != b:
+        requirement = "differ and be nonnegative" if diffusion else "decrease and remain positive"
+        raise ValueError(f"Only {group}.{name} may change and it must {requirement}")
 
 
 def checkpoint_config(block):
@@ -93,11 +97,13 @@ def checkpoint_config(block):
     return tomllib.loads(raw[1:-1])
 
 
-def compare(ref, trial, *, refine_time=False):
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False):
     cfg, time, a = read(ref)
     other, stop, b = read(trial)
-    if refine_time:
-        check_time_refinement(checkpoint_config(cfg), checkpoint_config(other))
+    if refine_time and vary_diffusion:
+        raise ValueError("Select only one control")
+    if refine_time or vary_diffusion:
+        check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion)
     elif cfg != other:
         raise ValueError("Different configuration")
     if time != stop or not math.isfinite(time) or a["r"] != b["r"]:
@@ -127,12 +133,14 @@ def differences(time, name, x, y):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refine-time", action="store_true")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--refine-time", action="store_true")
+    control.add_argument("--vary-diffusion", action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)
     args = parser.parse_args()
     writer = None
-    for row in compare(args.reference, args.trial, refine_time=args.refine_time):
+    for row in compare(args.reference, args.trial, refine_time=args.refine_time,vary_diffusion=args.vary_diffusion):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

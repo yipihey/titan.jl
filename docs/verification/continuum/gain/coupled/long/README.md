@@ -336,3 +336,9 @@ bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
   --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
   --until 136853835481474.06 --alpha-t 0.01 --wall 14400 --out "$TRIAL"
 ```
+
+The trial reached the [common time at step 261](chemistry/dissociation/acoustic/contrast/matched/README.md).
+At this epoch its central gas is 719 K and the pilot centre is 3,959 K.
+The escaped H₂ energy differs by 0.22% over the evolution and the
+instantaneous luminosity differs by 13.36%. The linked analysis resolves
+where these changes occur and how they compare to gravity and pressure.
