@@ -64,7 +64,10 @@ validate the response to a genuine unstable gradient.
 ## Numerical controls
 
 The [fitted cloud through 4.337 Myr][collapse] and the [step 99
-refinement][refine] test the central heating separately. The
+refinement][refine] test the central heating separately. At [nearly
+equal peak density][dense] the original and smooth grids have central
+temperature excesses of 575 and 464 K, versus 0.009 K with the fit.
+The
 [Run 36 stall][stall] occurs later in that failed experiment's step
 sequence, after the outer split is established. In explorer history,
 select **Step imbalance / (|ΔE| + |work| + |sources|)** and inspect
@@ -80,3 +83,4 @@ comparisons. None of these trajectories is a verified stellar endpoint.
 [collapse]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/collapse/README.md
 [refine]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/collapse/refinement/README.md
 [stall]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/stall/README.md
+[dense]: continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/buoyancy/initial/pressure/supported/collapse/dense/README.md

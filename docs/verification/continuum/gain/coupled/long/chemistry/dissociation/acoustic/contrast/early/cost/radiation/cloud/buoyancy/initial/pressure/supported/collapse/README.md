@@ -1,5 +1,8 @@
 # Pressure initialization through the first dense core
 
+The [later density comparison](dense/) extends the test to three
+states with peak density near 2.25e−15 g cm⁻³.
+
 [Run 39](../reference/) resumed at step 23 and reached the requested
 time 136853835481474.06 s (4.336636 Myr) at step 105. All 106 checkpoint
 digests and the corresponding histories have been checked. This is an
