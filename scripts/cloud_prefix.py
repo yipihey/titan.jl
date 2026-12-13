@@ -63,6 +63,12 @@ def collect(run, stop):
     out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(stop+1)))
     stages = ((i,label) for i,row in enumerate(solver,1) for label in STAGES[row["mode"]])
     out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
+    radiation = run/"radiation_budget.csv"
+    if radiation.is_file():
+        out[radiation.name], budgets = history(radiation, ((i,None) for i in steps))
+        for row,accepted in zip(budgets,solver,strict=True):
+            if float(row["dt_s"]) != float(accepted["dt_s"]):
+                raise ValueError(f"Inconsistent radiation duration at step {row['step']}")
     hashes = []
 
     def record(name):
@@ -103,6 +109,8 @@ def recorded_stop(out, minimum):
 def publish(out, files, extend):
     # Compare *all* retained bytes before replacing any file. Never allow
     # an older request, a changed input or another run to rewrite a prefix.
+    if (out/"radiation_budget.csv").exists() and "radiation_budget.csv" not in files:
+        raise ValueError("Missing retained radiation budget")
     for name, data in files.items():
         path = out/name
         old = path.read_bytes() if path.exists() or not extend else b""

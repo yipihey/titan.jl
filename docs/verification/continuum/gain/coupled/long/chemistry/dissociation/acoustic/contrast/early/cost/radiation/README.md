@@ -26,6 +26,9 @@ trial step is taken here. The trial reverses the sign on 41 of the
 loss improves as the timestep shrinks. At 340 the relative difference
 is 0.0101%.
 
+The [restart and local balance checks](accepted/) show how this loss
+affects the accepted equations at steps 357–359.
+
 ## What changes in 2596df8
 
 At an interior face let L and R be the left and right radiation

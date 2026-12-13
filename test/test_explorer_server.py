@@ -111,6 +111,64 @@ class Explorer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Solver clock"):
             check["verify"](self.url, "run1", root)
 
+    def test_continuum_steps(self):
+        root = self.run_dir
+        path = root/"radiation_budget.csv"
+        header = "step,dt_s,centre_group1_erg,signed_erg,absolute_erg,shell,group,relative,gross_erg,energy_erg\n"
+        row = "1,10,-1,2,4,1,1,0.5,3,6\n"
+        self.publish(1)
+        index = self.export/"frames.json"
+        meta = json.loads(index.read_text())
+        meta["fields"][1][0] = "logE_1"
+        meta["scalars"].append("dt_s")
+        for frame in meta["frames"]:
+            frame["s"].append(10)
+        index.write_text(json.dumps(meta))
+        (root/"diagnostics.csv").write_text("step,t_yr,dt_s,time_s\n0,0,10,0\n1,0.1,10,10\n")
+        (root/"solver.csv").write_text(
+            "step,time_s,dt_s,mode,newton,gmres,error_estimate,rejected_newton,rejected_error\n"
+            "1,10,10,trbdf2,3,4,0.1,0,0\n")
+        (root/"conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "1,10,-5,4,1,0.1,2,3\n")
+        def sample():
+            data = json.loads(self.get("data/run1/frames.json?v="+self.entry()["version"]))
+            return dict(zip(data["scalars"],data["frames"][-1]["s"],strict=True))
+        path.write_text(header+row.rstrip())
+        v = self.entry()["version"]
+        self.assertIsNone(sample()["radiation_relative"])
+        path.write_text(header+row)
+        self.assertNotEqual(self.entry()["version"],v)
+        self.assertEqual(sample()["radiation_relative"],.5)
+        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["verify"]
+        self.assertEqual(verify(self.url,"run1",root)["frames"],2)
+        # The same Julia output is readable without a supervisor. It
+        # carries no source identity. An explicit export remains isolated.
+        (root/"provenance.json").unlink()
+        for name in ("latest.toml","boundary.toml","config.toml"):
+            (root/name).touch()
+        raw = viewer["Run"](root,2,info)
+        self.assertFalse(raw.managed)
+        self.assertIn("provenance unavailable",raw.describe()["label"])
+        self.assertNotIn("provenance_id",raw.describe())
+        self.assertIn("radiation_relative",json.loads(raw.read("frames.json",raw.version()))["scalars"])
+        bare = viewer["Run"](self.export,3,info)
+        self.assertNotIn("radiation_relative",json.loads(bare.read("frames.json",bare.version()))["scalars"])
+        (root/"provenance.json").write_text(json.dumps(dict(
+            git="a"*40,args=["replay","bounce"],files={"Project.toml":"abc"})))
+        path.write_text(header+row.replace("0.5,3,6","Inf,3,0"))
+        r = sample()
+        self.assertIsNone(r["radiation_relative"])
+        self.assertEqual(r["radiation_energy_erg"],0.)
+        path.write_text(header+"1,10,0,0,0,missing,missing,missing,missing,missing\n")
+        self.assertIsNone(sample()["radiation_shell"])
+        for bad in (row+row,row.replace("10","11"),row.replace("0.5","0.6"),
+                    row.replace("1,1,0.5","1,2,0.5"),row.replace("1,1,0.5","2,1,0.5")):
+            path.write_text(header+bad)
+            with self.assertRaises(HTTPError) as conflict:
+                sample()
+            self.assertEqual(conflict.exception.code,409)
+
     def test_stage_energy_quadrature(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["check_stage_energy"]
         stats = dict(mode="be_fallback",dt_s="2",step="3")

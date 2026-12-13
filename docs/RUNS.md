@@ -299,6 +299,17 @@ use the current checkout. Keep them separate from the original run.
 The explicit `--legacy-abn02` option assumes the old graded-grid boundary
 for historical production directories lacking boundary metadata.
 
+### Accepted continuum diagnostics in the explorer
+
+When a spectral run includes `radiation_budget.csv`, use the continuum
+panel and time histories to locate the largest local equation error,
+inspect its numerator and denominator, and export the signed centre
+and mesh terms. The explorer joins rows by step and checks the
+accepted duration against the frame. Earlier runs and initial states
+without these diagnostics have no values. Direct Julia outputs lack
+the supervisor's source record. Keep their original run and inputs
+for reproducibility. See the [restart comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/accepted/).
+
 ### Central radiation balance from selected steps
 
 For a fully sampled, fixed spherical cloud with the coupled H₂ solver,

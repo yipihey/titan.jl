@@ -35,6 +35,19 @@ class CloudPrefix(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_optional_continuum_budget(self):
+        path = self.run/"radiation_budget.csv"
+        path.write_text("step,dt_s\n1,1.0\n2,1.0\n3,")
+        files = prefix.collect(self.run,2)
+        self.assertEqual(files[path.name],b"step,dt_s\n1,1.0\n2,1.0\n")
+        prefix.publish(self.out,files,True)
+        path.write_text("step,dt_s\n1,1.0\n2,1.1\n")
+        with self.assertRaisesRegex(ValueError,"radiation duration"):
+            prefix.collect(self.run,2)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError,"retained radiation"):
+            prefix.publish(self.out,prefix.collect(self.run,2),True)
+
     def test_recovery_and_incomplete_tail(self):
         first = prefix.collect(self.run, 1)
         prefix.publish(self.out, first, True)

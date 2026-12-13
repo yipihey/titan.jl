@@ -197,6 +197,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
+  <section id="continuumBudget" hidden>
+    <h2>Continuum radiation errors</h2>
+    <div class="chips" id="continuumValues"></div>
+    <p class="note" id="continuumNote"></p>
+  </section>
   <section id="radAudit" hidden>
     <div class="bar">
       <h2>Central radiation balance</h2>
@@ -522,6 +527,20 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross error sums magnitudes across groups and stages before cancellation. The largest local ratio divides each zone’s gross error by its final radiation energy. The group shown contributes most in that zone.";
+for (const [name,title,log] of [
+  ["centre_group1_erg","Centre · group 1 signed error (erg)",false],
+  ["signed_erg","Signed error across the mesh (erg)",false],
+  ["absolute_erg","Gross error across the mesh (erg)",true],
+  ["shell","Zone of largest local ratio",false],
+  ["group","Leading group in that zone",false],
+  ["relative","Largest local error / energy",true],
+  ["gross_erg","Gross error in that zone (erg)",true],
+  ["energy_erg","Radiation energy in that zone (erg)",true]
+]) {
+  couplingTracks["radiation_"+name] = ["Radiation · "+title,log];
+  couplingNotes["radiation_"+name] = continuumNote;
+}
 for (const [stage, label, where] of [
   ["midpoint","TR","The trapezoidal stage samples the midpoint of the first substep."],
   ["endpoint","Endpoint","The final stage samples the end of the step, including for backward Euler."]
@@ -1632,6 +1651,24 @@ $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
 function seek(i) { ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
+function drawContinuumBudget() {
+  const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
+  const show = run?.scalars.includes("radiation_absolute_erg");
+  $("continuumBudget").hidden = !show;
+  if (!show) return;
+  const available = finite(s?.radiation_absolute_erg);
+  const zeroEnergy = s?.radiation_energy_erg===0 && s.radiation_gross_erg>0;
+  $("continuumNote").textContent = available ? continuumNote : "No accepted radiation budget for this frame.";
+  $("continuumValues").innerHTML = costChips([
+    ["Largest local ratio",zeroEnergy ? "∞ · zero energy" : fmt(s?.radiation_relative)],
+    ["Zone / group",[s?.radiation_shell,s?.radiation_group].map(x=>finite(x)?String(x):"–").join(" / ")],
+    ["Local gross (erg)",fmt(s?.radiation_gross_erg)],
+    ["Local energy (erg)",fmt(s?.radiation_energy_erg)],
+    ["Centre · group 1 (erg)",fmt(s?.radiation_centre_group1_erg)],
+    ["Mesh signed (erg)",fmt(s?.radiation_signed_erg)],
+    ["Mesh gross (erg)",fmt(s?.radiation_absolute_erg)]
+  ]);
+}
 function drawRadiationAudit() {
   const R = RUNS[ST.run], audit = R?.replay;
   $("radAudit").hidden = !audit;
@@ -1675,6 +1712,7 @@ $("radCSV").addEventListener("click",()=>{
 });
 function drawAll() {
   const R = RUNS[ST.run];
+  safe(drawContinuumBudget);
   safe(drawRadiationAudit);
   for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;

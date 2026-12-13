@@ -1,7 +1,8 @@
-"""Check a managed coupled cloud served by Titan against the original local files.
+"""Check a coupled cloud served by Titan against the original local files.
 
 python3 -B scripts/explorer/verify.py URL run27 RUN
-Requires a run starting at zero with diagnostics and profiles at every step.
+Requires diagnostics and profiles at the initial checkpoint and every subsequent step.
+Direct Julia output has no source provenance. Its provenance_id is null.
 No run data is uploaded. The URL is the explorer root, including any mount path.
 """
 import argparse
@@ -19,6 +20,8 @@ SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_erro
 ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
           "h2_escaped_erg", "h2_held_erg")
 TOTALS = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
+RADIATION = ("centre_group1_erg","signed_erg","absolute_erg",
+             "shell","group","relative","gross_erg","energy_erg")
 
 
 def number(text):
@@ -52,27 +55,35 @@ def check_index(root, meta, entry):
     local = json.loads((root / "export/frames.json").read_bytes())
     names = local["scalars"]
     frames = meta["frames"]
-    if not frames or len(frames) != entry["frames"] or entry["step"] != len(frames)-1:
-        raise ValueError("Expected every frame from step zero")
-    if len(local["frames"]) < len(frames) or meta["fields"] != local["fields"]:
+    if not frames or len(local["frames"]) < len(frames) or meta["fields"] != local["fields"]:
         raise ValueError("Index or field definitions differ")
+    origin = local["frames"][0]["s"][names.index("step")]
+    if (origin != int(origin) or origin < 0 or len(frames) != entry["frames"] or
+            entry["step"] != origin+len(frames)-1):
+        raise ValueError("Expected every frame from the initial checkpoint")
     offset = 0
     drift = escaped = Fraction(0)
     stages = root / "h2_stages.csv"
+    radiation = root / "radiation_budget.csv"
     with ((root / "diagnostics.csv").open() as diag,
           (root / "solver.csv").open() as solver,
           (root / "conservation.csv").open() as energy,
-          (stages.open() if stages.exists() else nullcontext()) as source):
+          (stages.open() if stages.exists() else nullcontext()) as source,
+          (radiation.open() if radiation.exists() else nullcontext()) as continuum):
         diagnostics, iterations, balances = map(csv.DictReader, (diag, solver, energy))
         counters = ("h2_transfers","h2_reuses") if "h2_transfers" in iterations.fieldnames else ()
         fields = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
         lines = csv.DictReader(source) if source else None
         extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
         columns = list(SOLVER + counters + ENERGY + TOTALS) + extra
+        records = csv.DictReader(continuum) if continuum else None
+        if records:
+            columns.extend("radiation_"+k for k in RADIATION)
         if meta["scalars"] != names + columns:
             raise ValueError("Unexpected diagnostic columns")
-        for step, frame in enumerate(frames):
-            source = local["frames"][step]
+        for i, frame in enumerate(frames):
+            step = int(origin) + i
+            source = local["frames"][i]
             if (source["off"] != offset or frame["off"] != offset
                     or frame["n"] != source["n"] or frame["n"] <= 0):
                 raise ValueError(f"Invalid profile layout at step {step}")
@@ -81,7 +92,7 @@ def check_index(root, meta, entry):
             expected = [number(row[k]) for k in names]
             if expected != source["s"]:
                 raise ValueError(f"Local diagnostics and index differ at step {step}")
-            if step:
+            if i:
                 stats, budget = record(iterations, step), record(balances, step)
                 for key in ("time_s", "dt_s"):
                     if float(stats[key]) != float(row[key]):
@@ -103,6 +114,11 @@ def check_index(root, meta, entry):
                         parts[stage] = part
                         expected.extend(number(part[k]) for k in fields)
                     check_stage_energy(stats, budget, parts)
+                if records:
+                    r = record(records,step)
+                    if float(r["dt_s"]) != float(stats["dt_s"]):
+                        raise ValueError(f"Radiation duration differs at step {step}")
+                    expected.extend(number(r[k]) if r[k]!="missing" else None for k in RADIATION)
             else:
                 expected.extend([None] * len(columns))
             for key, actual, value in zip(meta["scalars"], frame["s"], expected, strict=True):
@@ -127,8 +143,9 @@ def verify(url, name, root):
     base = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/data/"
     with urlopen(base + "runs.json", timeout=30) as response:
         entry, = [r for r in json.load(response)["runs"] if r["name"] == name]
-    digest = hashlib.sha256((root / "provenance.json").read_bytes()).hexdigest()
-    if entry["provenance_id"] != digest:
+    source = root / "provenance.json"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None
+    if entry.get("provenance_id") != digest or (digest is None and not entry.get("julia_output")):
         raise ValueError("Different run provenance")
 
     def fetch(key):

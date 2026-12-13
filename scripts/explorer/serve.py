@@ -25,6 +25,8 @@ def finite(value):
 
 STAGES = ("midpoint", "endpoint")
 LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
+RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
+                    "shell","group","relative","gross_erg","energy_erg")
 
 
 def extend_frames(meta, columns):
@@ -59,6 +61,46 @@ def join_stages(meta, path, modes):
             if stages == expected:
                 values = [finite(row[k]) for row in records for k in LINE_FIELDS]
                 frames[step]["s"][-len(values):] = values
+
+
+def join_radiation(meta, path, modes):
+    """Join raw continuum errors only to the solver step that emitted them."""
+    columns = ["radiation_"+name for name in RADIATION_FIELDS]
+    frames = extend_frames(meta, columns)
+    fields = {name for name,_ in meta["fields"]}
+    dt = meta["scalars"].index("dt_s")
+    previous = -1
+    with path.open() as stream:
+        for row in csv.DictReader(line for line in stream if line.endswith("\n")):
+            k = int(row["step"])
+            if k <= previous:
+                raise ValueError("unordered continuum budgets")
+            previous = k
+            if k not in frames or k not in modes:
+                continue
+            frame = frames[k]
+            duration = float(row["dt_s"])
+            if not 0 < duration < math.inf or duration != frame["s"][dt]:
+                raise ValueError("continuum budget and frame durations differ")
+            values = [finite(row[key]) for key in RADIATION_FIELDS[:3]]
+            if None in values or values[2] < 0:
+                raise ValueError("invalid integrated radiation residual")
+            if all(row[key]=="missing" for key in RADIATION_FIELDS[3:]):
+                if values[2] != 0:
+                    raise ValueError("missing location of nonzero radiation residual")
+                values.extend([None]*5)
+            else:
+                shell, group = int(row["shell"]), int(row["group"])
+                gross, energy = float(row["gross_erg"]), float(row["energy_erg"])
+                relative = float(row["relative"])
+                if not (1 <= shell <= frame["n"] and group >= 1 and f"logE_{group}" in fields and
+                        0 <= gross <= values[2] and 0 <= energy < math.inf and
+                        (energy > 0 or gross > 0) and
+                        relative == (gross/energy if energy else math.inf)):
+                    raise ValueError("inconsistent continuum budget")
+                # JSON has no infinity. Keep the location and both operands.
+                values.extend([shell,group,finite(relative),gross,energy])
+            frame["s"][-len(columns):] = values
 
 
 def join_steps(meta, path, names):
@@ -124,12 +166,16 @@ class Run:
         self.info = info
         self.replay = None
         self.managed = (self.root / "provenance.json").is_file()
-        export = self.root / "export" if self.managed else self.root
+        # Direct Experiment.run outputs can start at an archived checkpoint.
+        # Keep missing source identity visible. A bare export stays isolated.
+        self.julia_output = not self.managed and not (self.root/"frames.json").exists() and all(
+            (self.root/name).is_file() for name in ("latest.toml","config.toml","boundary.toml","solver.csv"))
+        export = self.root / "export" if self.managed or self.julia_output else self.root
         if export.is_symlink() or not (self.managed or (export / "frames.json").is_file()):
             raise ValueError(f"Expected a managed run or frame directory at {path}")
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
-        if self.managed:
-            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv")})
+        if self.managed or self.julia_output:
+            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv")})
 
     def version(self, binary_only=False):
         # Includes the inode to detect atomic replacement, even at equal size.
@@ -153,6 +199,9 @@ class Run:
                      version=self.version(), binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
+        if self.julia_output:
+            entry["julia_output"] = True
+            entry["label"] += " · Julia output · source provenance unavailable"
         if self.managed:
             raw = (self.root / "provenance.json").read_bytes()
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
@@ -185,7 +234,7 @@ class Run:
         if version != self.version():
             raise ValueError("changed before read")
         data = self.files[key].read_bytes()
-        if key == "frames.json" and self.managed:
+        if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("radiation_replay",None)
             modes = {}
@@ -195,6 +244,9 @@ class Run:
             stages = self.files["h2_stages.csv"]
             if stages.is_file():
                 join_stages(meta, stages, modes)
+            radiation = self.files["radiation_budget.csv"]
+            if radiation.is_file():
+                join_radiation(meta, radiation, modes)
             if self.replay:
                 self.join_replay(meta, modes)
             data = json.dumps(meta, allow_nan=False).encode()
