@@ -106,3 +106,61 @@ module TestWork; include("test/test_radiation_work.jl"); end
 module TestThin; include("test/test_thin_flux.jl"); end
 module TestBath; include("test/test_background_transform.jl"); end')
 ```
+
+## The last 27 accepted steps
+
+The run [stopped at its step budget](status367.toml) at 4778.61 K
+and 1.90314e−15 g cm⁻³ in the first cell. This is a numerical
+experiment in early cloud collapse. It has no established stellar
+endpoint. The 368 checkpoints have [pinned hashes](../../adiabat/prefix.sha256).
+
+| Step | Accepted Δt (s) | Central E₁ (erg cm⁻³) | Measured loss | Old endpoint loss | Trial endpoint loss |
+|---:|---:|---:|---:|---:|---:|
+| 357 | 0.010108 | 1.069e−13 | 0.00694415 | 0.00694416 | −0.00107909 |
+| 358 | 0.012129 | 3.022e−29 | 0.00612994 | 0.00694419 | −0.00107909 |
+| 359 | 0.007956 | 3.022e−29 | 0 | 0.00694420 | −0.00107910 |
+| 367 | 0.163127 | 3.022e−29 | 0 | 0.00694520 | −0.00107927 |
+
+Losses use the same sign and area convention as above. On all 27
+additional states the [old endpoint loss](late-base.csv) is positive
+and the [trial loss](late-trial.csv) negative. The independent
+reconstruction agrees within one spacing of the flux scale. At 358
+the final E₁ is 1.72714e−18 of the six-group energy. Evaluating the
+existing Newton row weight E₁ / max(E₁, 1e−10 ΣE) on this state gives
+1.72714e−8, down from unity at 357. This is a diagnostic of the final
+state. The nonlinear iterations and their masks cannot be inferred
+from it. E₁ remains bitwise unchanged at steps 359–367. Gas
+temperature rises by 0.06053 K. The endpoint rates alone cannot
+establish the time-integrated energy balance.
+
+Steps 341–367 cover 3.429964693 s in 387.61 solver seconds. At this
+epoch the absolute clock spacing is 0.015625 s. Step 359 advanced
+0.007956205 s but rounded up to one spacing. For steps 359–367 the
+solver durations sum to 0.478242489 s and the stored ages differ by
+0.484375 s. Use the accepted durations for physical rates. The
+explorer's recent-time axis and pinned interval duration both use
+these durations. The interval export also gives the clock difference.
+
+Repeat the commands above with the prefix through 367 and replace
+the loop and final Python comparison with the following commands.
+
+```sh
+for policy in base trial
+do
+  project="$ADIABAT"
+  if [ "$policy" = trial ]; then project="$WORK"; fi
+  julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$project" \
+    "$WORK/scripts/cloud_radiation_work.jl" "$TRIAL" 341 367 "$OUT/late-$policy.csv"
+  cmp "$HERE/late-$policy.csv" "$OUT/late-$policy.csv"
+done
+python3 -B test/check_radiation_work.py "$TRIAL" "$OUT/late-base.csv" "$OUT/late-trial.csv"
+PYTHONPATH=scripts python3 -B - "$TRIAL" <<'PY'
+import math, sys
+from pathlib import Path
+from cloud_acoustics import fixed_steps
+for k, _, t, dt, old, s, f in fixed_steps(Path(sys.argv[1]), 357, 367):
+    total = math.fsum(v[0] for key,v in s.items() if key.startswith("E_"))
+    e = s["E_1"][0]
+    print(k, e, total, e/max(e, 1e-10*max(total, 1e-30)))
+PY
+```
