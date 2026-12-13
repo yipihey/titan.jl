@@ -23,6 +23,13 @@ scale using the central gas. We impose no flux bound.
 
 ## Pressure and momentum
 
+The [spherical grid benchmark](geometry/README.md) measures the
+different widths in the pressure and buoyancy gradients. It also
+checks the v1 gravity weights against a uniform sphere and the
+derivative of the shell binding energy. The [halo precision
+test](geometry/jump/README.md) bounds the corresponding numerical
+heating error of the original nodal work term on saved states.
+
 At 350 the inner three faces move outward through 3.405e9 cm.
 The first moves at 5.18% of the central gas sound speed. Gas plus
 turbulent pressure falls from 6.0653e−4 to 3.0086e−4 dyn cm⁻²
