@@ -18,6 +18,21 @@ class CloudStates(unittest.TestCase):
         meta["time_lo"]=str(2**-60)
         self.assertEqual(checkpoint_time('"titan-v2.1"',meta),(1.,2**-60))
 
+    def test_transient_ir_only(self):
+        def snap(control="", temp=54.5):
+            cfg = f'"[radiation]\nt_cmb = {temp}\n{control}"'
+            return cfg, (0.,0.), {"r":[0.,1.]}
+
+        def run(trial):
+            with patch("compare_cloud_states.read", side_effect=[snap(),trial]):
+                return list(compare("a","b",transient_ir=True))
+
+        enabled = "transient_ir = true"
+        self.assertEqual(run(snap(enabled))[0]["changed"],0)
+        for bad in (snap(),snap("transient_ir = false"),snap("transient_ir = 1"),snap(enabled,100)):
+            with self.assertRaises(ValueError):
+                run(bad)
+
     def test_convection_only(self):
         def snap(enabled, alpha=1, w=0.):
             cfg = f'"[convection]\nenabled = {enabled}\nalpha_t = {alpha}"'

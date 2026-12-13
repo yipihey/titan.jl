@@ -67,7 +67,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     n = st.nz; nb = n + 1; ng = st.ngroups
     sph = is_spherical(cfg.mesh)
     empty!(sink)
-    old = build_old_stage(st, cfg)
+    old = build_old_stage(st, cfg; ir_snapshot=true)
     if lines !== nothing
         check_h2_mode(st,cfg,lines)
         snapshot = _line_snapshot(st,old,cfg,bc,L,dt,1.0,nothing)

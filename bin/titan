@@ -206,6 +206,8 @@ def launch(a):
         raise ValueError("--alpha-t must be finite and nonnegative")
     if a.no_convection and (source != "z19" or a.alpha_t is not None):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
+    if a.transient_ir and (a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")):
+        raise ValueError("--transient-ir requires a fresh fixed eulerian or z19 cloud")
     if a.red_density and (a.command != "run" or source != "eulerian" or a.cloud_msun is None):
         raise ValueError("--red-density requires a fresh eulerian cloud and explicit --cloud-msun (e.g. 20000)")
     if a.cloud_msun is not None and (source not in ("z19", "eulerian") or
@@ -314,6 +316,7 @@ def launch(a):
                 str(getattr(a, "cia", False)).lower(),
                 a.cloud_msun if a.cloud_msun is not None else "",
                 str(a.red_density).lower(),
+                str(a.transient_ir).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -386,7 +389,7 @@ def main():
     migrate.add_argument("destination", type=Path)
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
-        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False)
+        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False, no_convection=False)
         if name == "run":
             cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
@@ -397,6 +400,8 @@ def main():
         elif name == "run":
             cmd.add_argument("problem", choices=PROBLEMS)
             cmd.add_argument("--nz", type=int)
+            cmd.add_argument("--transient-ir", action="store_true",
+                             help="Experimental time-dependent group 1 transfer in an illuminated fixed sphere")
             cmd.add_argument("--red-density", action="store_true",
                              help="Experimental red inflow from panel A integrated between the panel B mass landmarks")
             cmd.add_argument("--cloud-msun", type=float,

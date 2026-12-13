@@ -114,6 +114,7 @@ function build_abn02_state(;
     R_out_pc::Union{Nothing,Real} = nothing,
     cloud_msun::Union{Nothing,Real} = nothing,
     red_density::Bool = false,
+    transient_ir::Bool = false,
     grade_a::Float64 = 10.5,
     config_path::AbstractString = joinpath(@__DIR__, "..", "..", "configs", "popiii_default.toml"),
     epoch::Symbol = :red,
@@ -147,6 +148,13 @@ function build_abn02_state(;
     spacing === :sinh && (inner_radius === nothing || core_cells != 1) &&
         throw(ArgumentError("Sinh spacing needs an inner radius and a single first shell"))
     base_cfg = load_config(config_path)
+    if transient_ir
+        d = config_to_dict(base_cfg)
+        d["mesh"]["mode"] = String(mesh_mode)
+        d["mesh"]["regular_centre"] = true
+        d["radiation"]["transient_ir"] = true
+        base_cfg = config_from_dict(d)
+    end
     ali = include_h2_ali || base_cfg.microphysics.include_h2_ali || h2_tables !== nothing
     sha = h2_tables === nothing ? "" : h2_tables.source_sha256
     ali && isempty(sha) && throw(ArgumentError("H₂ transfer requires verified line and collision tables"))
@@ -305,6 +313,10 @@ function build_abn02_state(;
     ng = cfg.radiation.ngroups
     b_cmb = zeros(Float64, ng)
     planck_group_fracs!(b_cmb, T_cmb, ng, cfg.radiation.edges_ev)
+    if cfg.radiation.transient_ir
+        inner_radius !== nothing && A_RAD*T_cmb^4*b_cmb[1]>=1e-35 ||
+            throw(ArgumentError("Transient IR starts from the unmodified incident bath on the fixed cloud"))
+    end
     cr_H_ic, _, _ = ModelAtom.get_cr_atoms(0, Float64[])
 
     @inbounds for k in 1:nz
@@ -406,7 +418,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -419,7 +431,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, red_density, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

@@ -8,13 +8,15 @@ module IO
 
 using HDF5
 using ..Config: TitanConfig, config_to_toml, config_from_toml, validate_config
-using ..State: SimState, StepControllerState
+using ..State: SimState, StepControllerState, ir_shape
 
 const CHECKPOINT_FORMAT_VERSION = "titan-v2.1"
 
 """Write a self-describing HDF5 checkpoint containing primary state, controller, and TOML config."""
 function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig)
     validate_config(cfg)
+    size(state.ir_history)==ir_shape(state.nz,cfg) && all(isfinite,state.ir_history) ||
+        error("Invalid angular history")
     mkpath(dirname(abspath(path)))
     tmp = path * ".tmp"
     h5open(tmp, "w") do f
@@ -52,6 +54,10 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
         end
         if state.nh2lev > 0
             g_st["h2_pops"] = state.h2_pops
+        end
+
+        if cfg.radiation.transient_ir
+            g_st["ir_history"] = state.ir_history
         end
 
         g_ctrl = create_group(f, "controller")
@@ -110,6 +116,11 @@ function load_checkpoint(path::AbstractString)
         Y_nuc   = nnuc     > 0 ? Matrix{Float64}(read(g_st["Y_nuc"]))   : zeros(Float64, 0, nz)
         h2_pops = nh2lev   > 0 ? Matrix{Float64}(read(g_st["h2_pops"])) : zeros(Float64, 0, nz)
 
+        haskey(g_st,"ir_history")==cfg.radiation.transient_ir ||
+            error("Angular history and configuration disagree")
+        ir = cfg.radiation.transient_ir ? Matrix{Float64}(read(g_st["ir_history"])) : zeros(0,0)
+        size(ir)==ir_shape(nz,cfg) && all(isfinite,ir) || error("Invalid angular history")
+
         g_ctrl = f["controller"]
         ctrl = StepControllerState(
             Float64(read_attribute(g_ctrl, "dt_prev")),
@@ -124,7 +135,7 @@ function load_checkpoint(path::AbstractString)
             nz, ngroups, nspecies, nnuc, nh2lev,
             step, time, time_lo, dt, dt_next,
             r, m, u, F, w, rho, T, E, x_chem, Y_nuc, h2_pops,
-            ctrl,
+            ir, ctrl,
         )
         return (st, cfg)
     end

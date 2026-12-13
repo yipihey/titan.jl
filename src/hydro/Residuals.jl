@@ -30,6 +30,7 @@ using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
 using ..Gravity: add_gravity_work!, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
+import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
                        electron_conduction_flux, inv_kappa_cond
 using ..FermiDirac: pval, electron_pe_derivs
@@ -802,11 +803,12 @@ struct OldStageData
     x_chem::Matrix{Float64}        # old coupled chemical species fractions (ns × nz)
     Y_nuc::Matrix{Float64}         # old coupled nuclear abundances (nnuc × nz)
     kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
+    ir::Union{Nothing,TimeRays.Stage}
     lines::Union{Nothing,H2Stage}  # held radiation, transient and stage-local
 end
 
 # Historical stage constructors carry conserved history only.
-OldStageData(history::Vararg{Any,17}) = OldStageData(history...,nothing)
+OldStageData(history::Vararg{Any,17}) = OldStageData(history...,nothing,nothing)
 
 """
     accum_lyman_cols!(N_col_H, N_col_He1, N_col_He2, N_out_H, N_out_He1, N_out_He2,
@@ -904,6 +906,7 @@ function state_lyman_cols(st::SimState, cfg::TitanConfig)
 end
 
 function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} = zeros(Float64, st.nz),
+                         ir_snapshot::Bool = false,
                          h2_field::Union{Nothing,H2MaterialField} = nothing)
     nz  = st.nz
     ng  = st.ngroups
@@ -944,7 +947,9 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
-        copy(kstar), h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
+        copy(kstar), cfg.radiation.transient_ir ?
+            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot) : nothing,
+        h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )
 end
 

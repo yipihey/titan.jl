@@ -95,6 +95,7 @@ function check_layout(st,cfg)
     n >= 2 && (L.ng,L.ns,L.ny) == (st.ngroups,st.nspecies,st.nnuc) &&
         size(st.E)==(L.ng,n) && size(st.F)==(L.ng,n+1) &&
         size(st.x_chem)==(L.ns,n) && size(st.Y_nuc)==(L.ny,n) &&
+        size(st.ir_history)==Titan.State.ir_shape(n,cfg) &&
         size(st.h2_pops)==(st.nh2lev,n) &&
         all(v->length(v)==n+1,(st.r,st.u,st.w,st.m)) &&
         length(st.rho)==length(st.T)==n || error("Incompatible state layout")
@@ -352,7 +353,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=23) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=24) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -361,6 +362,8 @@ function main(args)
     support_msun = length(args)>=20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
     cia = length(args)>=21 && parse(Bool,args[21])
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
+    transient_ir = length(args)>=24 && parse(Bool,args[24])
+    transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
     red_density = length(args)>=23 && parse(Bool,args[23])
     red_density && !(action=="run" && source=="eulerian") && error("Red density requires fresh eulerian data")
     cloud_msun === nothing || (action=="run" && source in ("eulerian","z19")) ||
@@ -382,7 +385,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,support_msun,include_convection=!no_convection,
             h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

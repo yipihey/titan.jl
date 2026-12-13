@@ -10,9 +10,10 @@ module Trbdf2
 
 using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
-using ..State: SimState, target_cap, step_clock
+using ..State: SimState, target_cap, step_clock, ir_shape
+import ..TimeRays
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
-using ..MultigroupRad: planck_group_fracs!
+using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
@@ -197,6 +198,23 @@ const TRBDF2_ACCEPT_LIMIT = 1.2
     st.dt = dt
 end
 
+# Angular deviations are defined relative to one immutable incident bath.
+# A fresh cloud must have the same isotropic initial condition in both
+# representations. Do not synthesize angular data from a later moment.
+function _check_ir(st,cfg,bc)
+    size(st.ir_history)==ir_shape(st.nz,cfg) || throw(DimensionMismatch("IR history"))
+    cfg.radiation.transient_ir || return
+    t = cfg.radiation.t_cmb
+    (bc.T_rad_outer<0 || bc.T_rad_outer==t) || throw(ArgumentError("Inconsistent IR bath"))
+    st.step==0 || return
+    n,edges = st.ngroups,cfg.radiation.edges_ev
+    bath = A_RAD*t^4*planck_group_fracs!(zeros(n),t,n,edges)[1]
+    dipole = (4/3)*A_RAD*t^4*planck_dB_group_fracs!(zeros(n),t,n,edges)[1]
+    iszero(st.ir_history) && all(==(bath),view(st.E,1,:)) &&
+        all(j->st.F[1,j]==-st.u[j]*dipole,eachindex(st.u)) ||
+        throw(ArgumentError("Transient IR requires an initially isotropic lab-frame bath"))
+end
+
 """Advance one step, retrying failed stages. A failed result leaves the physical
 state untouched. Rejection counters include all attempted steps. A hard cap
 or physical bound below dt_min cannot be satisfied by rounding dt upward."""
@@ -209,6 +227,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
     check_h2_mode(st, cfg, lines)
+    _check_ir(st,cfg,bc)
     st_n = copy(st)
     st_g = copy(st)
     nk.next_limiter = :backward_euler

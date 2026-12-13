@@ -183,7 +183,27 @@ function _line_balance(sink,ws,dt,iteration)
     H2Balance(sum(held),last(ws.luminosity),relative,thermal,iteration)
 end
 
-_solve_stage!(::Nothing,args...;kwargs...) = newton_solve!(args...;kwargs...)
+function _accept_ir!(st,old,sink,θ)
+    old.ir === nothing && return true
+    # A midpoint extrapolation can undershoot. Reject the stage through
+    # the usual rollback path if TOTAL intensity becomes negative. This
+    # check does not apply to the fictitious BDF2 history.
+    h = TimeRays.endpoint!(st.ir_history,old.ir,sink[:ir_trial],θ)
+    for d in 1:2, i in axes(h,1)
+        I = (sink[:ir_bath]+h[i,d])+h[i,d+2]
+        0<=I<Inf || return false
+    end
+    true
+end
+
+function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,kwargs...)
+    result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
+    if result.converged && old.ir !== nothing
+        sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+        _accept_ir!(st,old,sink,θ) || return (;result...,converged=false)
+    end
+    result
+end
 
 function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
                        u_grid_prescribed=nothing,allow_cross_stage_reuse=false,kwargs...)
@@ -204,6 +224,7 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         field = _transfer!(lines,sink,cfg,bc)
         balance = _line_balance(sink,lines.ws,dt,iteration)
         if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
+            _accept_ir!(st,old,sink,θ) || return (;status...,converged=false)
             if θ == 1
                 lines.endpoint = balance
                 lines.endpoint_rows = sink[:residual]

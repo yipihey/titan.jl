@@ -1,3 +1,64 @@
+# Radiation force work in the energy row, shared with the formal solver.
+@inline function _force_work(wk,k,nz,dm,u,χ,F,g,bc)
+    if k > 1
+        wk += 0.5 * dm[k] * u[k] * χ[g,k] * F[g,k] / C_LIGHT
+    end
+    if k < nz || bc.outer_kind in (:free, :constant_p)
+        wk += 0.5 * dm[k] * u[k+1] * χ[g,k+1] * F[g,k+1] / C_LIGHT
+    end
+    wk
+end
+
+# The moment equation evolves lab-frame energy. The new formal sweep
+# must return lab-frame face power, including transport of the background.
+# All other terms in the zeroth moment already have volume sources.
+function _ir_coefficients!(χ,emit,w,bc,bath,molecular)
+    n = length(χ)
+    for k in 1:n
+        ρ,E = w.dθ[k],w.Eθ[1,k]
+        σ = w.sig_s_m[1,k]
+        α = molecular ? w.mol_ir[k][2] : zero(E)
+        χ[k] = ρ*(w.kap_E[1,k]+σ)+α
+        # Use the exact same signed group loss. The αE term puts back
+        # absorption before attenuating rays. Scattering cancels in LTE.
+        work = _force_work(zero(E),k,n,w.dmθ,w.uθ,w.chi_mom,w.Fθ,1,bc)
+        emit[k] = ρ*(w.emiss[1,k]/C_LIGHT-w.kap_E[1,k]*bath) +
+            (w.Λ_line[1,k]-work/w.dVθ[k])/C_LIGHT + (ρ*σ+α)*(E-bath)
+    end
+end
+
+# Freeze only for the band preconditioner. Newton products differentiate
+# the full formal sweep through every shell, without changing old history.
+function _ir_sweep!(w,stage,bc,bath,dt,θ,molecular,freeze,sink)
+    n = length(w.dθ)
+    grid = stage.grid.disk
+    old = TimeRays.field(grid,stage.old)
+    if stage.snapshot
+        TimeRays.moments!(old,grid)
+        TimeRays.factors!(view(w.f_edd,1,:),stage.grid,old,bath)
+        return nothing
+    end
+    χ,emit = similar(w.dθ),similar(w.dθ)
+    _ir_coefficients!(χ,emit,w,bc,bath,molecular)
+    return freeze ? _ir_advance!(w,stage,old,bath,dt,θ,value.(χ),value.(emit),nothing) :
+                     _ir_advance!(w,stage,old,bath,dt,θ,χ,emit,sink)
+end
+
+function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink) where S
+    trial = similar(stage.old,S)
+    grid = stage.grid.disk
+    out = TimeRays.field(grid,trial)
+    TimeRays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)
+    TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)
+    if sink !== nothing
+        sink[:ir_trial] = trial
+        sink[:ir_bath] = bath
+        sink[:ir_excess] = out.energy
+        sink[:ir_power_c] = out.power_c
+    end
+    out.power_c
+end
+
 # Only the angular closure needs the extra coefficients. Do not modify
 # continuum opacities (also used by force, convection and H₂ transport)
 # or emissivity (the energy rows already contain the net line rate).
@@ -726,6 +787,12 @@ end
         end
     end
 
+    ir_power = if old.ir !== nothing
+        bc.rad_inner == :reflect && bc.rad_outer == :cmb && E_cmb[1]>0 &&
+            u_grid_prescribed === nothing || throw(ArgumentError("Transient IR needs a fixed sphere and incident bath"))
+        _ir_sweep!(rws,old.ir,bc,E_cmb[1],dt,θ,g_ir==1,freeze_nonlocal,diag_out)
+    end
+
     if lrad
         _sink!(diag_out, :chi_m, chi_m); _sink!(diag_out, :kap_P, kap_P); _sink!(diag_out, :kap_E, kap_E)
         _sink!(diag_out, :sig_s, sig_s_m); _sink!(diag_out, :f_edd, f_edd); _sink!(diag_out, :h_edd, h_edd)
@@ -1073,7 +1140,11 @@ end
                 thin = _thin_work_pressure(f_edd[g,j-1], f_edd[g,j], rcθ[j-1], rθ[j], rcθ[j], Ew)
                 pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], thin, wt)
                 work_f[j] = Aθ[j] * uθ[j] * pressure
-                if value(wt) > 0.0
+                if g==1 && ir_power !== nothing
+                    # Use exactly the flux that enters the energy divergence.
+                    lab = Aθ[j]*(Fθ[g,j]+uθ[j]*edge)+E_adv_f[j]+work_f[j]
+                    R[off+iF] = lab/C_LIGHT-ir_power[j]
+                elseif value(wt) > 0.0
                     target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
                     R_tie = Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
@@ -1085,12 +1156,7 @@ end
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
                 wk = work_f[k+1] - work_f[k]
-                if k > 1
-                    wk += 0.5 * dmθ[k] * uθ[k] * chi_mom[g, k] * Fθ[g, k] / C_LIGHT
-                end
-                if k < nz || bc.outer_kind in (:free, :constant_p)
-                    wk += 0.5 * dmθ[k] * uθ[k + 1] * chi_mom[g, k + 1] * Fθ[g, k + 1] / C_LIGHT
-                end
+                wk = _force_work(wk,k,nz,dmθ,uθ,chi_mom,Fθ,g,bc)
 
                 xch_g = (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
                         Λ_line[g, k] * dVθ[k]
@@ -1117,7 +1183,10 @@ end
             end
 
             off_b = (nb - 1) * neqn
-            if bc.rad_outer == :reflect
+            if g==1 && ir_power !== nothing
+                lab = Aθ[nb]*(Fθ[g,nb]+uθ[nb]*edge)+E_adv_f[nb]+work_f[nb]
+                R[off_b+iF] = (lab-C_LIGHT*ir_power[nb])/Aθ[nb]
+            elseif bc.rad_outer == :reflect
                 R[off_b + iF] = Fn[g, nb]
             elseif bc.rad_outer == :marshak
                 R[off_b + iF] = Fn[g, nb] - 0.5 * C_LIGHT * (En[g, nz] - E_cmb[g])

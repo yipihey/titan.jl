@@ -12,7 +12,8 @@ function gas_endpoint(st,cfg,bc,L,nshells)
         st.r[1]==0 && cfg.convection.enabled && cfg.radiation.enabled && st.nh2lev>0 &&
         cfg.microphysics.include_h2_ali && !cfg.hydro.hydrostatic && 1<=nshells<st.nz ||
         error("Expected regular, fixed, coupled cloud with interior shells")
-    old = build_old_stage(st,cfg)
+    old = hasproperty(cfg.radiation,:transient_ir) && cfg.radiation.transient_ir ?
+          build_old_stage(st,cfg;ir_snapshot=true) : build_old_stage(st,cfg)
     sc = compute_scales(st,cfg)
     any(sc.rad_therm[1:nshells]) && error("Combined radiation and gas rows cannot be interpreted as gas alone")
     sink = Dict{Symbol,Any}()

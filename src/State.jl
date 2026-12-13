@@ -82,9 +82,13 @@ mutable struct SimState
     x_chem::Matrix{Float64}        # coupled chemical species abundances (nspecies × nz)
     Y_nuc::Matrix{Float64}         # nuclear molar abundances Y_i = X_i / A_i (nnuc × nz)
     h2_pops::Matrix{Float64}       # optional H₂ ALI warm-start level populations (nh2lev × nz)
+    # Half-chord means relative to the group 1 incident bath.
+    ir_history::Matrix{Float64}
     # Step controller state
     ctrl::StepControllerState
 end
+
+ir_shape(nz,cfg) = cfg.radiation.transient_ir ? (nz*(nz+1)÷2,4) : (0,0)
 
 const NNUC_COUPLED = Composition.NS
 
@@ -119,7 +123,7 @@ function SimState(nz::Int, cfg::TitanConfig;
         zeros(Float64, ng, nz),
         zeros(Float64, ns, nz),
         Y_nuc,
-        zeros(Float64, nh2lev, nz),
+        zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)),
         StepControllerState(),
     )
 end
@@ -130,7 +134,7 @@ function Base.copy(s::SimState)
         s.step, s.time, s.time_lo, s.dt, s.dt_next,
         copy(s.r), copy(s.m), copy(s.u), copy(s.F), copy(s.w),
         copy(s.rho), copy(s.T), copy(s.E), copy(s.x_chem), copy(s.Y_nuc), copy(s.h2_pops),
-        copy(s.ctrl),
+        copy(s.ir_history), copy(s.ctrl),
     )
 end
 
@@ -154,6 +158,7 @@ function Base.copyto!(dst::SimState, src::SimState)
     copyto!(dst.x_chem, src.x_chem)
     copyto!(dst.Y_nuc, src.Y_nuc)
     copyto!(dst.h2_pops, src.h2_pops)
+    copyto!(dst.ir_history, src.ir_history)
     copyto!(dst.ctrl, src.ctrl)
     return dst
 end
@@ -168,7 +173,7 @@ function Base.isequal(a::SimState, b::SimState)
            isequal(a.rho, b.rho) && isequal(a.T, b.T) &&
            isequal(a.E, b.E) && isequal(a.x_chem, b.x_chem) &&
            isequal(a.Y_nuc, b.Y_nuc) && isequal(a.h2_pops, b.h2_pops) &&
-           isequal(a.ctrl, b.ctrl)
+           isequal(a.ir_history,b.ir_history) && isequal(a.ctrl, b.ctrl)
 end
 
 """

@@ -5,6 +5,7 @@ The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
+With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
 Only positive faces and shells outside the sphere are compared in that mode.
@@ -145,13 +146,21 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False):
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False, transient_ir=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection))>1:
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
+    elif transient_ir:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if (base["radiation"].get("transient_ir",False) is not False
+                or control["radiation"].get("transient_ir") is not True):
+            raise ValueError("Expected a stationary reference and a transient IR trial")
+        base["radiation"]["transient_ir"] = True
+        if base != control:
+            raise ValueError("Other inputs changed with transient IR")
     elif no_convection:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
@@ -191,6 +200,7 @@ if __name__ == "__main__":
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
+    control.add_argument("--transient-ir", action="store_true")
     control.add_argument("--momentum", action="store_true")
     control.add_argument("--split-core", action="store_true")
     control.add_argument("--no-convection", action="store_true")
@@ -200,7 +210,7 @@ if __name__ == "__main__":
     writer = None
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
-                       no_convection=args.no_convection):
+                       no_convection=args.no_convection,transient_ir=args.transient_ir):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()
