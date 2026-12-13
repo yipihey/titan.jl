@@ -6,9 +6,13 @@ using Titan.NewtonKrylov: _at_floor
 include(joinpath(@__DIR__,"..","scripts","refine.jl"))
 
 include("inflow_ledger.jl")
+include("test_ledger_precision.jl")
 include("fixed_faces.jl")
 include("test_rosseland_tail.jl")
 include("test_tdc_mixing.jl")
+include("test_parcel_adiabat.jl")
+include("test_tdc_diffusion.jl")
+include("test_radiation_work.jl")
 
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin
