@@ -389,3 +389,32 @@ cmp "$BALANCE/energy.csv" "$HERE/energy.csv"
 cmp "$BALANCE/balance.csv" "$HERE/balance.csv"
 python3 -B test/check_eddy_balance.py "$HERE"
 ```
+
+### Velocity adjustment time
+
+For fixed background coefficients and no transport, let v denote
+the positive equilibrium speed. The velocity equation factors as
+
+    ℓ dw/dt = −(w − v)(w + v + B).
+
+The ratio (w − v)/(w + v + B) therefore decays exponentially with
+time constant ℓ/(2v + B). At the first face of step 377 this time
+constant is 1.629e10 s. The instantaneous local speed-change time
+w/|local_acc| is 1.547e8 s because w is far above v. Both exceed
+the 6.974 s integrated over the last 27 steps. These times describe
+the local terms only. In the simulation, transport and changes in
+the background also affect w. A nearly constant speed during this
+short interval does not by itself demonstrate a failed velocity solve.
+
+Run `bin/titan test smoke` for the two-zone benchmark in
+test/test_tdc_mixing.jl. It checks the steady velocity and heat
+flux, then substitutes independently computed backward Euler roots
+into the discrete velocity equation. It compares one step and two
+half steps against the exact trajectory over one relaxation time.
+It tests growth from rest and decay from twice the equilibrium speed
+at optical depths 0, 10⁻⁹, 1 and 10⁹. The error allowance of 32
+machine epsilons accounts for the rounded products, sums, square
+roots and divisions in the two independent calculations. The flux
+and velocity residuals use the gross driving flux and the positive
+side of the implicit equation as scales. This avoids a relative test
+against a difference that vanishes at equilibrium.

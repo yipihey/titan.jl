@@ -11,6 +11,20 @@ In accordance with the project standard (§0.4: *no invented fits; every rate, c
 | **Resonant Lyman-α momentum transfer / radiation pressure** (`LyaPressure.jl`, `cfg.radiation.lya_pressure`) | `lya_doppler_width`, `lya_sigma0_av`, exact Weideman (1994) Voigt `voigt_H`, and exact derived Irons (1979, JQSRT 22, 1, Eq. 6) Voigt single-flight escape probability `voigt_escape_prob` / `lya_escape_prob` are provided; the previous ad-hoc `M_F` / `f_band = 0.15` momentum multiplier has been removed. | Accurate resonant Lyα momentum deposition requires multi-frequency Fokker–Planck or Monte Carlo radiative transfer (e.g., Smith et al. 2017, MNRAS 464, 2963). | Implement frequency-resolved Lyα Fokker–Planck transport coupled to the momentum equation. |
 | **3D / isotropic H₂ Lyman–Werner column density** (`Residuals.jl`, `PrimordialNet.jl`) | `N_H2_col` is accumulated radially outward (`Σ_{m ≥ k} n_H2[m] Δr[m]`), a radial approximation to attenuation in an external field, using Wolcott-Green, Haiman & Bryan (2011) `f_sh(N_H2, T)` applied once in `PrimordialNet` with the actual LW group width `Δν_lw`. | 1D spherical geometry does not compute multi-ray/6-ray directional columns for internal LW sources. | Add angular tangent-ray LW column integration if modeling internal UV sources embedded in molecular clouds. |
 
+## Unresolved convection during primordial collapse
+
+The z = 19 pilot stopped before protostar formation while the first
+shell was rapidly gaining heat from cooler gas. The time-dependent
+convection model uses the same radiative loss expression for
+buoyancy and heat flux. Its equivalence to the steady mixing-length
+flux assumes local velocity equilibrium. At the last accepted step
+the innermost turbulent speed was 223 times its local equilibrium
+value. The [saved-state comparison](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/README.md#what-the-steady-convection-test-can-establish)
+shows how the sign depends on the treatment of parcel losses in this
+regime. The applicability of equilibrium radiation in the heat capacity
+also needs validation. Keep this limitation visible when interpreting
+the collapse and comparing numerical refinements.
+
 ## Lyman-line escape in the collisional–radiative atoms (`ModelAtom.solve_atom_qss` / `solve_cr_triplet`)
 
 Every resonance line (`1s → np`, H I and He II; the He I resonance lines) receives the derived slab-averaged
