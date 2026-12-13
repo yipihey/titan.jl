@@ -255,7 +255,9 @@ and failed three derivative checks. The initial-cloud group 1 energy
 error was 1.58e−6 (limit 1e−6), and group 4 flux error was 1.14e−4
 (limit 1e−4). The ionization-front temperature test gave best and
 adjacent-pair errors 6.29e−9 and 1.41e−8 (limits 2e−9 and 1e−8).
-Keep the original limits. These failures remain open.
+Keep the original limits. These failures remain open. A separate
+[derivative audit](../../production-slopes/README.md) isolates the
+pressure work and angular flux contributions on the same probes.
 
 ## Replay with angular pressure work
 
