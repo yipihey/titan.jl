@@ -143,6 +143,15 @@ angular changes gives 6.63e−15. Run 49 reaches about 1.80e−14 either
 way. This tests the replay accounting. It does not repair the original
 coupled calculation.
 
+## What cools a convective parcel?
+
+The [thin heat exchange check](heat.md) separates transport extinction
+from the local temperature response of the gas radiation terms. At
+step 88 in shell 2 of the red start, the fixed gas pressure response
+is 2.33% of the thin eddy estimate. In the z = 19 start the ratio
+can exceed unity or even change sign. A pure scattering test isolates
+one inconsistency shared with v1.
+
 ## Final numerical stop in Run 46
 
 The [status](cloud/status.toml) and [last checkpoint digest](cloud/latest.toml)
