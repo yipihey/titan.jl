@@ -17,7 +17,7 @@ import sys
 import tomllib
 
 from cloud_heat import powers
-from cloud_prefix import clock
+from cloud_prefix import clock, valid_advance
 from compare_cloud_forces import gravity_mismatches, snapshot, through_radius
 from compare_cloud_states import check_control
 from force_window import G, saved_frames
@@ -32,11 +32,14 @@ def crossings(frames, targets, exact, *, field="logrho", select=max):
     if not targets or any(not 0 < x < math.inf for x in targets) or any(
             a >= b for a, b in zip(targets, targets[1:])):
         raise ValueError("Expected positive, finite, increasing targets")
-    previous = -math.inf
+    previous = (-math.inf,0.)
     index = 0
     for expected, (step, time, fields) in enumerate(frames):
         profile = fields[field]
-        if (step != expected or not previous < time < math.inf
+        if not isinstance(time,tuple):
+            time = (time,0.)
+        if (step != expected or not previous < time or not all(map(math.isfinite,time))
+                or time[0]+time[1]!=time[0]
                 or not profile or not all(map(math.isfinite, profile))):
             raise ValueError("Expected complete ordered profiles from step zero")
         previous = time
@@ -53,11 +56,12 @@ def crossings(frames, targets, exact, *, field="logrho", select=max):
     raise ValueError(f"No crossing recorded for {targets[index]}")
 
 
-def bracket_duration(root, step, start, stop):
+def bracket_duration(root, step, start, stop, start_lo=0., stop_lo=0.):
     """Use the accepted dt at the upper bracket even below one absolute clock tick."""
     k, time, dt = clock(root / "ck" / f"ck_{step:09d}.h5")
-    if (k != step or not start < stop < math.inf or time != stop
-            or not 0 < dt < math.inf or start + dt != stop):
+    advance = (valid_advance((start,start_lo),(stop,stop_lo),dt) if start_lo or stop_lo
+               else start < stop and start+dt == stop)
+    if k != step or not advance or time != stop or not math.isfinite(stop) or not 0 < dt < math.inf:
         raise ValueError(f"Inconsistent crossing clock at step {step}")
     return dt
 
@@ -108,6 +112,7 @@ def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=N
     halo = tomllib.loads(boundary.decode()).get("ext_halo")
     reference = snapshot(first, 0)
     rows = []
+    times = []
     varied = False
     for index,root in enumerate(roots):
         if (root/"boundary.toml").read_bytes() != boundary:
@@ -137,22 +142,28 @@ def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=N
                 raise ValueError("Step not published")
             for i in range(start, end+1):
                 snap = get(i)
-                if steps is not None and rows and snap.time != rows[0]["time_s"]:
+                time = snap.time,snap.time_lo
+                if steps is not None and times and time != times[0]:
                     raise ValueError("Unequal elapsed times")
-                if window is not None and rows and not snap.time > rows[-1]["time_s"]:
+                if window is not None and times and not time > times[-1]:
                     raise ValueError("Non-increasing checkpoint clock")
+                times.append(time)
                 rows.append(dict(run=root.name, **sample(i,snap,shell,halo)))
             continue
-        frames = saved_frames(root, 0, stop)
+        frames = saved_frames(root, 0, stop, precise=True)
         for target, step in crossings(frames, targets, lambda i: max(get(i).state["rho"])):
             before, after = get(step-1), get(step)
-            dt = bracket_duration(root,step,before.time,after.time)
+            dt = bracket_duration(root,step,before.time,after.time,before.time_lo,after.time_lo)
             tff = math.sqrt(3*math.pi/(32*G*target))
             for i, snap in ((step-1, before), (step, after)):
+                times.append((snap.time,snap.time_lo))
                 rows.append(dict(run=root.name, target_g_cm3=target, dt_s=dt,
                                  dt_over_tff=dt/tff, **sample(i, snap, shell, halo)))
     if vary_diffusion and not varied:
         raise ValueError("Expected at least one change in convection.alpha_t")
+    if any(lo for _,lo in times):
+        for row,(_,lo) in zip(rows,times,strict=True):
+            row["time_lo_s"] = lo
     return rows
 
 

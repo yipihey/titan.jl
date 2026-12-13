@@ -73,11 +73,11 @@ def samples(root, first, last, face, temperature=None):
     def get(step):
         return snapshot(root,step)
 
-    frames = saved_frames(root,first,last)
+    frames = saved_frames(root,first,last,precise=True)
     for target,step in crossings(frames,temperature,lambda i:get(i).state["T"][0],
                                  field="logT",select=lambda v:v[0]):
         before,now = get(step-1),get(step)
-        dt = bracket_duration(root,step,before.time,now.time)
+        dt = bracket_duration(root,step,before.time,now.time,before.time_lo,now.time_lo)
         t = now.state["T"]
         for k in sorted({1,face}):
             h = measure(now,k)

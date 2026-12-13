@@ -61,8 +61,8 @@ def snapshot(root, step, *, initial_root=None):
     current, (time,lo), state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations,precise=True)
     if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")
-    (_, frame_time, frame), = saved_frames(root, step, step)
-    if not math.isfinite(time) or time != frame_time:
+    (_, frame_time, frame), = saved_frames(root, step, step, precise=True)
+    if not math.isfinite(time) or (time,lo) != frame_time:
         raise ValueError("Checkpoint and frame differ in time")
     if len(frame["logr_o"]) != len(state["rho"]):
         raise ValueError("Different profile and checkpoint dimensions")

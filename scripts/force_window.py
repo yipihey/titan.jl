@@ -69,13 +69,15 @@ def measure(fields, step, fraction=None, *, shells=None):
                 **ratios)
 
 
-def saved_frames(path, start, stop):
-    """Read full published frames, including the initial profile without a step row."""
+def saved_frames(path, start, stop, *, precise=False):
+    """Read full frames. With precise=True return the (high, low) time pair."""
     if start < 0 or start > stop:
         raise ValueError("Expected an inclusive interval of snapshots")
     root = path/"export"
     meta = json.loads((root/"frames.json").read_bytes())
     idx = meta["scalars"].index("step")
+    hi = meta["scalars"].index("time_s")
+    lo = meta["scalars"].index("time_lo_s") if "time_lo_s" in meta["scalars"] else None
     frames = {f["s"][idx]: f for f in meta["frames"]}
     if len(frames) != len(meta["frames"]):
         raise ValueError("Repeated frame")
@@ -85,7 +87,9 @@ def saved_frames(path, start, stop):
             data.seek(f["off"])
             record = struct.Struct("<%df" % f["n"])
             fields = {name:record.unpack(data.read(record.size)) for name, _ in meta["fields"]}
-            t = f["s"][meta["scalars"].index("time_s")]
+            t = f["s"][hi]
+            if precise:
+                t = (t,f["s"][lo] if lo is not None else 0.)
             yield i, t, fields
 
 

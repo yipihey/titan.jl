@@ -17,6 +17,15 @@ def scan(values, targets):
 
 
 class DensityCrossings(unittest.TestCase):
+    def test_same_high_part_still_advances(self):
+        t,dt = 1.e14,2.**-10
+        frames = [(0,(t,0.),{"logrho":[0.]}),(1,(t,dt),{"logrho":[1.]})]
+        self.assertEqual(list(crossings(frames,[2],lambda i:10**i)),[(2,1)])
+        with patch("cloud_density.clock",return_value=(1,t,dt)):
+            self.assertEqual(bracket_duration(Path("run"),1,t,t,0.,dt),dt)
+            with self.assertRaises(ValueError):
+                bracket_duration(Path("run"),1,t,t,0.,2*dt)
+
     def test_centre_ignores_hotter_exterior_and_rounded_equality(self):
         values = [2000., math.nextafter(3000.,0.), 4100.]
         self.assertEqual(stored_log(values[1]),stored_log(3000.))
@@ -64,7 +73,7 @@ class DensityCrossings(unittest.TestCase):
                     return compare(roots,None,1,False,refine_time=True,steps=steps)
             valid = snap(1.,0.005)
             self.assertEqual([r["step"] for r in run(valid)],[4,7])
-            for bad in (snap(math.nextafter(1.,0.),0.005), snap(1.,0.01),
+            for bad in (snap(math.nextafter(1.,0.),0.005), valid._replace(time_lo=2.**-56), snap(1.,0.01),
                         valid._replace(initial={"r":[0.,2.]})):
                 with self.assertRaises(ValueError):
                     run(bad)
