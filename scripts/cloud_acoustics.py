@@ -4,6 +4,7 @@ python3 -B scripts/cloud_acoustics.py RUN FIRST LAST > acoustics.csv
 One row per accepted step, including the change from the preceding checkpoint.
 With --peak-change, sample the largest absolute log density change each step.
 The selected shell may change. This does not identify a material trajectory.
+With --central-flow, compare u/r at the first two positive radii.
 """
 import argparse
 import csv
@@ -111,6 +112,32 @@ def measure(f, prev, s, dt):
     return result
 
 
+def central_flow(f, prev, s, dt):
+    """For locally homologous collapse both signed u/r values agree."""
+    r1, r2 = s["r"][1:3]
+    if not 0 < r1 < r2:
+        raise ValueError("Expected increasing central radii")
+    a = measure(f, prev, s, dt)
+    u1, u2 = s["u"][1:3]
+    q1, q2 = u1/r1, u2/r2
+    scale = max(abs(q1), abs(q2))
+    # Exclude the constrained central velocity. A speed change or a
+    # transition to rest does not by itself reverse a face's direction.
+    flips = sum((x < 0 < y or y < 0 < x)
+                for x,y in zip(prev["u"][1:], s["u"][1:], strict=True))
+    row = dict(r1_cm=r1, r2_cm=r2, u1_cm_s=u1, u2_cm_s=u2,
+               du1_cm_s=u1-prev["u"][1], q1_per_s=q1, q2_per_s=q2,
+               relative_gap=abs(q1-q2)/scale if scale else None,
+               reversing_faces=flips,
+               T1_K=a["T_K"], T2_K=s["T"][1], dT1_K=a["T_K"]-prev["T"][0],
+               rho1=a["rho"], rho2=s["rho"][1],
+               dt_over_sound=a["dt_over_sound"], pressure=a["pressure"],
+               gravity=a["gravity"], net=a["net"], conv_erg_g_s=a["conv_erg_g_s"])
+    if not all(v is None or math.isfinite(v) for v in row.values()):
+        raise ValueError("Nonfinite central flow")
+    return row
+
+
 def fixed_steps(root,first,last):
     if not 1<=first<=last:
         raise ValueError("Expected a positive step interval")
@@ -144,12 +171,15 @@ def history(root,first,last,*,sample=measure):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--peak-change",action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--peak-change", dest="sample", action="store_const", const=peak_change)
+    modes.add_argument("--central-flow", dest="sample", action="store_const", const=central_flow)
+    parser.set_defaults(sample=measure)
     parser.add_argument("root",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("last",type=int)
     args = parser.parse_args()
-    rows = list(history(args.root,args.first,args.last,sample=peak_change if args.peak_change else measure))
+    rows = list(history(args.root,args.first,args.last,sample=args.sample))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

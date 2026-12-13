@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_acoustics import measure, log_rate, peak_change
+from cloud_acoustics import measure, log_rate, peak_change, central_flow
 from force_window import TERMS
 from cloud_impulse import increments, sample, velocity_budget
 from check_cloud_energy import compare, shell_volume
@@ -19,6 +19,26 @@ class CloudAcoustics(unittest.TestCase):
         self.f = dict(u=[2.e-5],logT=[1.],logrho=[0.],cv_mach=[.5],
                       cv_heat=[3.],h2_line_net=[2.])
         self.f.update({"mom_"+key:[v] for key,v in zip(TERMS,(-1,3,0,0,-1,1),strict=True)})
+
+    def test_central_flow(self):
+        def sample(u1, u2):
+            s = dict(self.s, u=[0.,u1,u2])
+            f = dict(self.f, u=[u1/2e5], cv_mach=[abs(u1)/8])
+            return central_flow(f,self.old,s,1)
+
+        row = sample(-4.,-8.)
+        self.assertEqual(row["q1_per_s"], -2.)
+        self.assertEqual(row["relative_gap"], 0.)
+        self.assertEqual(row["du1_cm_s"], -6.)
+        self.assertEqual(row["reversing_faces"], 1)
+        self.assertEqual(sample(-4.,4.)["reversing_faces"], 2)
+        self.assertEqual(sample(0.,0.)["reversing_faces"], 0)
+        self.assertEqual(sample(-4.,4.)["relative_gap"], 1.5)
+        self.assertEqual(sample(0.,4.)["relative_gap"], 1.)
+        self.assertIsNone(sample(0.,0.)["relative_gap"])
+        self.s["r"][2] = self.s["r"][1]
+        with self.assertRaisesRegex(ValueError, "increasing central radii"):
+            sample(0.,0.)
 
     def test_peak_density_change(self):
         # Equal absolute log changes use the first shell.

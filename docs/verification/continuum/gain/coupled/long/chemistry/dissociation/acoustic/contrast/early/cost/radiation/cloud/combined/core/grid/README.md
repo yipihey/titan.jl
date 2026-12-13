@@ -56,6 +56,48 @@ The managed continuation test compared an uninterrupted run and a
 restart after step one. The states, histories and binary profiles
 matched for both kinds of spacing.
 
+## Measuring the startup transient
+
+Run 37 uses solver `8e853c37aa19cb5e4773d545780da1e048663e62`
+and starts from the z = 19 input with coupled H₂ transfer. The
+manifest, configuration and boundary files match Run 34 byte for byte.
+The [record](smooth/) includes the initial checkpoint digest. Compare
+the [logarithmic](start-log.csv) and [smooth](start-sinh.csv) runs
+at identical accepted times and step durations. Only the first sphere
+is effectively the same near the centre. Changing the spacing also
+redistributes shells throughout the envelope.
+
+For locally homologous flow, q = u/r is constant. The relative gap
+is |q₁ − q₂| divided by the larger absolute value at the first two
+positive radii. Leave it undefined when both vanish. This measures
+departure from linearity over different radial intervals. It is
+not an error estimate. A reversal counts a strict sign change in
+velocity between checkpoints at any positive radius. The signed
+first-face increment includes the change from the initial state.
+Temperatures are in K, densities in g/cm³ and momentum terms in
+cm/s². The latter are instantaneous profile values at the first
+positive radius. The velocities come from the full checkpoints.
+
+Through step 20 at 13297026920.318604 s the accepted times and step
+durations match exactly. The central temperature decreases at each
+output on both meshes. Its largest absolute difference is 4.57e−10 K.
+The largest relative density difference there is 3.27e−12.
+
+| First 20 accepted steps | Log | Smooth |
+|---|---:|---:|
+| First-face slowdown on step 2 relative to step 1 | 0.02084% | 0.04780% |
+| Largest relative gap in q | 3.353e−5 | 2.876e−4 |
+| Relative gap in q at step 20 | 1.494e−7 | 1.355e−7 |
+| Velocity sign reversals between consecutive outputs | 0 | 0 |
+
+The first face moves inward and slows down only on step 2. Smoothing
+the grid leaves this transient in place. The first step spans about
+134 central sound crossings, using the endpoint sound speed inferred
+from the exported Mach number. The samples cannot resolve oscillations
+on that scale. A shorter-step comparison is needed, along with the
+[pressure resolution check](../). Neither this startup interval nor
+the spacing alone explains the later central heating.
+
 ## Inspecting the grid
 
 The Explorer structure plots and profile CSV include `dr_cm` and
@@ -94,10 +136,18 @@ The cloud uses Julia 1.12.6 with `-O2` and one thread. NEW must be
 a fresh run directory. Compare the two times and radii explicitly
 when sampling the new state, since interior faces generally differ.
 
-Run the following from the analysis checkout. Use the URL for the
-corresponding run in the Explorer and a working Playwright install.
+Run the following from the analysis checkout. Set GRID to this
+directory, BASE and NEW to the archived Runs 34 and 37, and BASE_URL
+to the control in the Explorer. The hash check requires the original
+run files, including their provenance. Use a working Playwright install.
 
 ```sh
+python3 -B scripts/cloud_prefix.py --at-least "$NEW" 20 "$GRID/smooth"
+python3 -B scripts/cloud_acoustics.py --central-flow "$BASE" 1 20 > "$OUT/start-log.csv"
+python3 -B scripts/cloud_acoustics.py --central-flow "$NEW" 1 20 > "$OUT/start-sinh.csv"
+for file in start-log.csv start-sinh.csv; do
+    cmp "$OUT/$file" "$GRID/$file"
+done
 python3 -B scripts/cloud_resolution.py "$BASE" 1 242 320 > "$OUT/resolution.csv"
 node test/explorer_resolution.cjs "$BASE_URL" "$OUT/resolution.csv"
 ```
