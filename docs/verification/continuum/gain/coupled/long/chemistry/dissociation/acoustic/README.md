@@ -534,6 +534,11 @@ separate coupled run starting at z = 19 can establish whether
 correcting the early evolution changes the outcome. Keep this
 trial separate from the opacity and diffusion comparisons.
 
+The [coupled comparison](contrast/early/matched/README.md) at the
+pilot step 330 clock finds central temperatures of 1,006 K in the
+trial and 3,959 K in the pilot. Their peak densities differ by a
+factor of 5.82 at that time.
+
 ### Reproducing the parcel audit
 
 Use analysis 779f416, the pilot RUN, SOLVER at 601792e and ADIABAT
