@@ -58,7 +58,7 @@ class LineProfiles(unittest.TestCase):
 
     def test_initial_state_and_time(self):
         other = self.snap._replace(config=dict(convection=dict(alpha_t=.01)))
-        for bad in (other._replace(time=10.1),other._replace(initial=dict(r=[0.,1.5,2.])),self.snap):
+        for bad in (other._replace(time=10.1),other._replace(time_lo=2**-60),other._replace(initial=dict(r=[0.,1.5,2.])),self.snap):
             with patch("compare_cloud_forces.snapshot",side_effect=[self.snap,bad]):
                 with self.assertRaises(ValueError):
                     matched(self.root,1,self.root,1,vary_diffusion=True)

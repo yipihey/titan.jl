@@ -42,6 +42,7 @@ class Snapshot(NamedTuple):
     frame: dict
     mass: list
     state: dict
+    time_lo: float = 0.
 
 
 def snapshot(root, step):
@@ -54,7 +55,7 @@ def snapshot(root, step):
     # the complete on-disk configuration with both checkpoints below.
     populations = micro.get("include_h2_ali") is not False or bool(micro.get("h2_tables_sha256"))
     cfg, t0, initial = read(root / "ck/ck_000000000.h5",include_h2=populations)
-    current, time, state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations)
+    current, (time,lo), state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations,precise=True)
     if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")
     (_, frame_time, frame), = saved_frames(root, step, step)
@@ -79,15 +80,15 @@ def snapshot(root, step):
         state["rho"],state["r"][:-1],state["r"][1:],strict=True)]
     if not all(0 < x < math.inf for x in mass):
         raise ValueError("Nonpositive or nonfinite shell mass")
-    return Snapshot(config, initial, time, frame, mass, state)
+    return Snapshot(config, initial, time, frame, mass, state, lo)
 
 
 def matched(base, first, trial, second, *, vary_diffusion=False):
     if (base / "boundary.toml").read_bytes() != (trial / "boundary.toml").read_bytes():
         raise ValueError("Unequal boundary data")
     x, y = snapshot(base, first), snapshot(trial, second)
-    if x.time != y.time:
-        raise ValueError(f"Unequal elapsed times {x.time} and {y.time}")
+    if (x.time,x.time_lo) != (y.time,y.time_lo):
+        raise ValueError(f"Unequal elapsed times {(x.time,x.time_lo)} and {(y.time,y.time_lo)}")
     if vary_diffusion or x.config != y.config:
         check_control(x.config, y.config, diffusion=vary_diffusion)
         if x.initial != y.initial:

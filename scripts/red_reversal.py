@@ -143,7 +143,7 @@ def matched(base,last,fit,end,*,refine=False):
             raise ValueError("Changed configuration")
         labels = ("baseline","refined") if refine else ("mass","density")
         for label,snap,(step,escape,error) in zip(labels,(reference,trial),(a[key],b[key]),strict=True):
-            if snap.time!=key[0]:
+            if (snap.time,snap.time_lo)!=key:
                 raise ValueError("Checkpoint clock mismatch")
             yield dict(profile=label,**measure(step,snap,radius),time_lo_s=key[1],
                        **cooling_peak(snap),escaped_erg=escape,imbalance_erg=error)

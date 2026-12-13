@@ -5,14 +5,23 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compare_cloud_states import check_control, compare, differences
+from compare_cloud_states import check_control, compare, differences, checkpoint_time
 
 
 class CloudStates(unittest.TestCase):
+    def test_checkpoint_time(self):
+        meta = dict(time="1")
+        self.assertEqual(checkpoint_time('"titan-v2.0"',meta),(1.,0.))
+        for x in (meta,dict(time="1",time_lo="1"),dict(time="1",time_lo="nan")):
+            with self.assertRaises(ValueError):
+                checkpoint_time('"titan-v2.1"',x)
+        meta["time_lo"]=str(2**-60)
+        self.assertEqual(checkpoint_time('"titan-v2.1"',meta),(1.,2**-60))
+
     def test_convection_only(self):
         def snap(enabled, alpha=1, w=0.):
             cfg = f'"[convection]\nenabled = {enabled}\nalpha_t = {alpha}"'
-            return cfg, 0., {"r":[0.,1.], "w":[0.,w]}
+            return cfg, (0.,0.), {"r":[0.,1.], "w":[0.,w]}
 
         def run(trial):
             with patch("compare_cloud_states.read", side_effect=[snap("true"),trial]):
@@ -24,14 +33,14 @@ class CloudStates(unittest.TestCase):
                 run(bad)
 
     def test_time_refinement_is_explicit_and_only_changes_tolerance(self):
-        def snapshot(tol, time=1., grid=2., gravity="true", iterations=40):
+        def snapshot(tol, time=1., lo=0., grid=2., gravity="true", iterations=40):
             text = f'''   "[hydro]
            compatible_gravity_work = {gravity}
            [solver]
            gmres_max_iter = {iterations}
            dterr_rtol = {tol}
            "'''
-            return text, time, {"r": [0., grid]}
+            return text, (time,lo), {"r": [0., grid]}
 
         def run(trial, refine=True):
             with patch("compare_cloud_states.read", side_effect=[snapshot(.005), trial]):
@@ -41,7 +50,7 @@ class CloudStates(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(snapshot(.00125), refine=False)
         for case in (snapshot(.005), snapshot(.01), snapshot(0), snapshot("nan"),
-                     snapshot(.00125, time=2.), snapshot(.00125, grid=3.),
+                     snapshot(.00125, time=2.), snapshot(.00125,lo=2**-60), snapshot(.00125, grid=3.),
                      snapshot(.00125, gravity="false"), snapshot(.00125, iterations=42)):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 run(case)

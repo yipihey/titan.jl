@@ -27,24 +27,40 @@ from force_window import frames_for_steps
 FIELDS = ("r", "m", "rho", "T", "u", "w", "E", "F", "x_chem", "Y_nuc", "h2_pops")
 
 
-def read(path, *, include_h2=True):
+def checkpoint_time(version,meta):
+    t = float(meta["time"])
+    if version=='"titan-v2.0"':
+        lo = 0.
+    elif version=='"titan-v2.1"' and "time_lo" in meta:
+        lo = float(meta["time_lo"])
+    else:
+        raise ValueError("Unknown checkpoint format or missing low clock")
+    if not math.isfinite(t) or not math.isfinite(lo) or t+lo!=t:
+        raise ValueError("Invalid checkpoint clock")
+    return t,lo
+
+
+def read(path, *, include_h2=True, precise=False):
     """Require populations unless the caller identifies an analytic run."""
     fields = FIELDS if include_h2 else tuple(k for k in FIELDS if k != "h2_pops")
-    args = ["h5dump", "-y", "-m", "%.17g", "-a", "/config_toml", "-a", "/meta/time"]
+    args = ["h5dump", "-y", "-m", "%.17g", "-a", "/config_toml", "-a", "/format_version", "-g", "/meta"]
     for name in fields:
         args.extend(("-d", "/state/"+name))
     dump = subprocess.check_output([*args, path], text=True)
     # h5dump prints round-trip decimal doubles without array indices (-y).
-    keys = re.findall(r'^(?:ATTRIBUTE|DATASET) "([^"]+)"', dump, re.M)
+    keys = re.findall(r'^ *(?:ATTRIBUTE|DATASET) "([^"]+)"', dump, re.M)
     shapes = re.findall(r"^   DATASPACE  SIMPLE \{ \( ([0-9, ]+) \)", dump, re.M)
-    if keys != ["config_toml","time",*("/state/"+k for k in fields)] or len(shapes)!=len(fields):
+    if (keys[:2]!=["config_toml","format_version"] or len(shapes)!=len(fields)
+            or keys[-len(fields):]!=["/state/"+k for k in fields]):
         raise ValueError("Unexpected field order or shape")
     sections = re.findall(r"DATA \{\n(.*?)\n\s*\}", dump, re.S)
-    if len(sections) != len(fields)+2:
+    if len(sections)!=len(keys) or len(set(keys))!=len(keys):
         raise ValueError("Unexpected checkpoint format")
-    config, time = sections[:2]
+    config,version = sections[:2]
+    meta = dict(zip(keys[2:-len(fields)],sections[2:-len(fields)],strict=True))
+    clock = checkpoint_time(version.strip(),meta)
     data = {}
-    for name, shape, block in zip(fields, shapes, sections[2:]):
+    for name, shape, block in zip(fields, shapes, sections[-len(fields):],strict=True):
         dims = tuple(map(int,shape.split(",")))
         values = list(map(float, block.split(",")))
         if len(values)!=math.prod(dims) or not values or not all(map(math.isfinite,values)):
@@ -53,7 +69,7 @@ def read(path, *, include_h2=True):
         if name in ("E", "F", "x_chem", "Y_nuc"):
             for col in range(dims[1]):
                 data[f"{name}_{col+1}"] = values[col::dims[1]]
-    return config, float(time), data
+    return config, clock if precise else clock[0], data
 
 
 def shell_volume(a, b):
@@ -118,8 +134,8 @@ def outer_fields(a,b):
 
 
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=False, no_convection=False):
-    cfg, time, a = read(ref)
-    other, stop, b = read(trial)
+    cfg, clock, a = read(ref,precise=True)
+    other, stop, b = read(trial,precise=True)
     if sum((refine_time,vary_diffusion,split_core,no_convection))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion:
@@ -133,7 +149,7 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=F
             raise ValueError("Changed other controls or retained turbulent velocity")
     elif cfg != other:
         raise ValueError("Different configuration")
-    if time != stop or not math.isfinite(time) or (not split_core and a["r"] != b["r"]):
+    if clock != stop or (not split_core and a["r"] != b["r"]):
         raise ValueError("Different elapsed time or grid")
     if a.keys() != b.keys():
         raise ValueError("Different group or species counts")
@@ -141,7 +157,7 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=F
     for name,x,y in pairs:
         if len(x) != len(y):
             raise ValueError("Different shapes for "+name)
-        yield differences(time, name, x, y)
+        yield differences(clock[0], name, x, y)
 
 
 def differences(time, name, x, y):
