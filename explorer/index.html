@@ -214,7 +214,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
       <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
-      <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The net momentum term includes transport and tracks momentum change per unit mass, which can differ from velocity change when mass crosses a face.</p>
+      <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The momentum plots show rates at each zone’s outer face at the saved instant. The net rate includes momentum carried across the face. It can differ from the rate of velocity change when mass moves between zones. It can even have the opposite sign from the average momentum change over the step. Testing the numerical balance requires both solver stages for TR-BDF2.</p>
     </details>
   </section>
 
@@ -318,11 +318,11 @@ const NGMAX = GC.length;
 // ---------------------------------------------------------------------------------------------------------------------
 const grp = (base, label, o) => Object.assign({ grp: base, c: Array.from({ length: NGMAX }, (_, g) => [base + "_" + (g + 1), "g" + (g + 1), false, !!(o && o.isl), GC[g]]), t: label, leg: !!(o && (o.abs || o.ref !== undefined)) }, o);
 const PANELS = [
-  { s: "struct", t: "Momentum per mass at outer faces (cm s⁻²)", face: true, cur: true, leg: true, ref: 0,
+  { s: "struct", t: "Instantaneous momentum rate per mass (cm s⁻²)", face: true, cur: true, leg: true, ref: 0,
     c: [["mom_pressure", "pressure", false, false, "--run-a"], ["mom_gravity", "gravity", false, false, "--run-b"],
         ["mom_radiation", "radiation", false, false, "--c3"], ["mom_advection", "advection", false, false, "--c4"],
         ["mom_viscosity", "viscosity", false, false, "--c5"], ["mom_net", "net", false, false, "--c6"]] },
-  { s: "struct", t: "Relative momentum imbalance |net| / |gravity|", face: true, cur: true, log: true,
+  { s: "struct", t: "Instantaneous |net| / |gravity|", face: true, cur: true, log: true,
     c: [["relative_momentum"]], none: "No nonzero ratios here. Probe a face for zeros or missing data." },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
@@ -666,7 +666,7 @@ async function loadRun(e) {
       // Preserve cancellation in the solver's instantaneous momentum row.
       // Re-summing the individually rounded forces can swamp this signal.
       if (f.mom_net && f.mom_gravity) {
-        desc.relative_momentum = "Derived from stored outer-face |mom_net / mom_gravity| including transport. Zero gravity is undefined. Log axis omits zeros.";
+        desc.relative_momentum = "Instantaneous outer-face |mom_net / mom_gravity| includes transport. A large value can reflect physical acceleration or very weak gravity. This ratio cannot measure solver error. Zero gravity is undefined. The log axis omits zeros.";
         f.relative_momentum = Float64Array.from(f.mom_net, (net,j) => {
           const g = f.mom_gravity[j];
           return finite(net) && finite(g) && g !== 0 ? Math.abs(net/g) : NaN;
