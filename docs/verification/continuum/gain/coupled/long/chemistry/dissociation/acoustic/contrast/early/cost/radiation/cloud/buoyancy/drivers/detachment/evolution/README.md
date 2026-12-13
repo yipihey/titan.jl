@@ -104,6 +104,53 @@ crossing the face or identify a comparable flux in the transported
 radiation field. The [independent local transport probes](../../wave/)
 test the equilibrium assumption on Run 36.
 
+## Can that warm parcel exist at fixed pressure?
+
+Test the positive temperature fluctuation D = T_face θ used in the
+enthalpy flux. Apply that same increment to each shell separately,
+because the face coefficient averages derivatives evaluated at two
+different states. For the parcel's equilibrium radiation assumption,
+the required fraction of that shell's gas pressure is
+
+    q = (E_eq / 3P_gas) [(1 + D/T_shell)^4 − 1].
+
+Here E_eq is the equilibrium radiation energy density at T_shell.
+Even allowing the gas pressure to vanish, q > 1 precludes that warm
+fluctuation at fixed total pressure. This necessary condition uses
+no chemical derivatives. It tests each local expansion point in the
+closure. It does not imply negative gas pressures in the evolved
+shells, which have a separate transported radiation field.
+
+At step 1, D = 0.00051466 K gives q = **1.151** inside and **0.776**
+outside. At steps 1–19 the inner shell fails this test. At steps
+21–33 the outer one fails. See the [paired-rate table](pressure-budget.csv)
+and [original-rate comparison](../../../pressure-budget.csv). These
+are tests of the warm perturbation on both sides, without assuming
+that a descending parcel is hotter than its environment.
+
+### Isolate the assumed travel distance
+
+Keep the recorded velocity, local gradients, losses, heat capacities
+and gas history. Start at zero contrast at step 1. Integrate the
+signed contrast per unit distance D/(ℓ/2) times w over time, using
+trapezoids. This gives the column built_K. Replacing only D by this
+integral in 4πr²ρ w c_P D gives the second heat integral. No cap,
+reset, saturation or extra thermal relaxation is applied.
+
+| Run 41 at step 33 | Full distance | Accumulated distance |
+|---|---:|---:|
+| Temperature contrast (K) | 4.1604e−4 | 3.7594e−10 |
+| Outer pressure fraction q | 1.0401 | 9.3981e−7 |
+| Outward heat since step 1 (erg) | 9.6653e43 | 3.7397e37 |
+
+Neither local pressure fraction exceeds 9.40e−7 in the distance
+integral through step 33. This isolates startup sensitivity on a
+fixed face. A different heat flux would change the entire history.
+These integrals are endpoint estimates, not a simulation with
+feedback or a proposed evolution law. The test leaves unresolved
+the validity of the radiation response and of pressure balance
+during rapid motion.
+
 ## Later donor temperatures
 
 At step 44 (964.55 yr) the [donor](donor44.csv) has cooled to 2.47 K
@@ -131,6 +178,8 @@ python3 -B scripts/cloud_chemistry.py "$RUN41" 34 44 --zone 83 | cmp - "$HERE/do
 python3 -B scripts/cloud_chemistry.py "$RUN41" 34 44 --zone 84 | cmp - "$HERE/receiver44.csv"
 python3 -B test/check_cloud_shell.py "$RUN41" "$OUT" 1 33 84 > "$OUT/check.csv"
 python3 -B test/test_cloud_travel.py
+python3 -B scripts/cloud_parcel_pressure.py "$OUT" 83 | cmp - "$HERE/pressure-budget.csv"
+python3 -B scripts/cloud_parcel_pressure.py "$HERE/../../.." 83 | cmp - "$HERE/../../../pressure-budget.csv"
 python3 -B scripts/cloud_travel.py "$OUT" 83 | cmp - "$HERE/travel.csv"
 python3 -B scripts/cloud_travel.py "$HERE/../../.." 83 | cmp - "$HERE/../../../travel.csv"
 for n in 0 1 10 19; do
