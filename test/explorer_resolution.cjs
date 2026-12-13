@@ -1,17 +1,8 @@
 // node test/explorer_resolution.cjs EXPLORER_URL cloud_resolution.csv [candidate.html]
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const {chromium} = require("playwright");
 const [url, file, candidate] = process.argv.slice(2);
-function read(path) {
-  const [head,...data] = fs.readFileSync(path,"utf8").trim().split(/\r?\n/);
-  const names = head.replaceAll('"',"").split(",");
-  return data.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[names[i],v===""?NaN:Number(v)])));
-}
-async function download(page,id) {
-  const [d] = await Promise.all([page.waitForEvent("download"),page.click(id)]);
-  return read(await d.path());
-}
+const {read,download} = require("./explorer_numeric_csv.cjs");
 (async()=>{
   const reference = read(file);
   const browser = await chromium.launch({headless:true,args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});

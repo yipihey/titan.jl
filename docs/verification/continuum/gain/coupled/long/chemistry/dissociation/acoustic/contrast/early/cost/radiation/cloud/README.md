@@ -1,0 +1,95 @@
+# Continuous tests of radiation pressure work
+
+Two independent z = 19 clouds change how pressure work is evaluated
+in optically thin radiation groups. Neither trial uses the later
+[angular interpolation](../spatial/streaming/). Both retain the
+same convection model and original energy ledger as 341bbab. They
+are experiments with 100 radial shells and six continuum groups.
+
+| Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
+|---|---|---:|---:|---:|
+| [Cell donor](donor/step20.csv) | 2596df8 | 235 | 1.92e−12 | 1.52e−12 |
+| [Reconstructed energy](face/step20.csv) | af78d1e | 20 | 4.90e−12 | 4.17e−12 |
+
+Both comparisons use the [first-law run](../../../adiabat/) at
+13297026920.318604 s, the same initial fields, boundary conditions,
+tables, configuration, grid and Julia manifest. Differences are relative
+to the original value in each shell. This close early agreement says
+little about the later collapse.
+
+## Transient in the donor trial
+
+The [shell with the largest absolute log density change](changes.csv)
+moves from shell 36 at step 209 to shell 1 at 224. At step 222 it is
+shell 4. There Δln ρ is +0.01704 and Δln T is −0.01601. The accepted
+step spans 608,181 local sound crossing times, while the mean gas speed
+times the duration spans 0.0125 shell widths. These two ratios use the
+endpoint speeds. The peak change can switch from one pattern to another.
+Its location alone cannot identify a wave, a moving parcel, or the
+component that caused a step rejection.
+
+The [step history](donor/solver.csv) and [cost](cost.csv) show the
+duration falling from 1.28e12 s at step 209 to 2.24e9 s at 223.
+Eleven of the thirteen steps from 210 through 222 had retries. Together
+these thirteen steps required 401 s and 2,845 GMRES iterations.
+Steps 226–235 had no retries and required 75.5 s and 239 GMRES
+iterations. The two intervals cover different physical durations.
+No controller or physics settings changed. The trial continues past
+this record.
+
+The explorer computes signed changes per shell from consecutive saved
+logarithms. It reports the fastest changing shell only when its minimum
+possible absolute log density change exceeds every other shell's maximum,
+assuming independent rounding of the two Float32 logarithms. Each
+operand has an error bound of 2⁻²⁴ times its stored magnitude plus
+half a subnormal spacing. Both phone and desktop reproduced all 17
+unambiguous locations and their changes within the rounding bounds.
+For 11 steps only the higher precision checkpoints discriminate the
+locations. The CSV above uses those checkpoints throughout.
+
+## Reproduction
+
+Use Julia 1.12.6 with the installed manifest, one thread, one BLAS
+worker, Python 3.12 and h5dump. Set TABLES to the original H₂ data,
+BASE to the original 341bbab run and HERE to this directory. For
+each row run the following from its own clean solver checkout with
+the corresponding fresh RUN directory. The solver runs used -O2
+and --compiled-modules=existing. The supervisor's JULIA executable
+can be selected by placing a wrapper named julia first in PATH.
+
+```sh
+export JULIA_NUM_THREADS=1 JULIA_NUM_GC_THREADS=1 JULIA_IMAGE_THREADS=1
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
+bin/titan run z19 --nz 100 --rtol 0.005 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 512 \
+  --until 136853835481474.06 --wall 14400 --out "$RUN"
+```
+
+From the analysis checkout set DONOR and FACE to the respective
+original directories. Hash verification checks the archived files.
+Independent launches produce new provenance and timings. For those,
+compare physical arrays and histories separately. Use a fresh OUT.
+
+```sh
+set -e
+mkdir "$OUT"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 235 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$FACE" 20 "$HERE/face"
+for name in donor face
+do
+  case "$name" in donor) run="$DONOR" ;; face) run="$FACE" ;; esac
+  for file in Manifest.toml config.toml boundary.toml
+  do
+    cmp "$BASE/$file" "$run/$file"
+  done
+  python3 -B scripts/compare_line_profiles.py "$BASE" 20 "$run" 20 > "$OUT/$name-lines.csv"
+  python3 -B scripts/compare_cloud_states.py "$BASE/ck/ck_000000020.h5" \
+    "$run/ck/ck_000000020.h5" > "$OUT/$name.csv"
+  cmp "$HERE/$name/step20.csv" "$OUT/$name.csv"
+done
+python3 -B scripts/cloud_acoustics.py --peak-change "$DONOR" 208 235 > "$OUT/changes.csv"
+python3 -B scripts/cloud_cost.py "$HERE/donor" 208 209 222 225 235 > "$OUT/cost.csv"
+cmp "$HERE/changes.csv" "$OUT/changes.csv"
+cmp "$HERE/cost.csv" "$OUT/cost.csv"
+node test/explorer_changes.cjs "$DONOR_URL" "$HERE/changes.csv"
+```

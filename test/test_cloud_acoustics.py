@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_acoustics import measure, log_rate
+from cloud_acoustics import measure, log_rate, peak_change
 from force_window import TERMS
 from cloud_impulse import increments, sample, velocity_budget
 from check_cloud_energy import compare, shell_volume
@@ -19,6 +19,26 @@ class CloudAcoustics(unittest.TestCase):
         self.f = dict(u=[2.e-5],logT=[1.],logrho=[0.],cv_mach=[.5],
                       cv_heat=[3.],h2_line_net=[2.])
         self.f.update({"mom_"+key:[v] for key,v in zip(TERMS,(-1,3,0,0,-1,1),strict=True)})
+
+    def test_peak_density_change(self):
+        # Equal absolute log changes use the first shell.
+        self.old["rho"][1] = 0.5
+        self.assertEqual(peak_change(self.f,self.old,self.s,3)["shell"],1)
+        self.old["rho"][1] = 0.25
+        for key,value in dict(u=1.5e-5,logT=math.log10(5),logrho=0.,cv_mach=.25,
+                              cv_heat=-7.,h2_line_net=8.).items():
+            self.f[key].append(value)
+        row = peak_change(self.f,self.old,self.s,3)
+        self.assertEqual(row["shell"],2)
+        self.assertAlmostEqual(row["dlnrho"],math.log(4))
+        self.assertEqual(row["dlnT"],0)
+        self.assertEqual(row["dt_over_sound"],9.)
+        self.assertEqual(row["dt_over_flow"],2.25)
+        self.assertEqual(row["conv_erg_g_s"],-7.)
+        self.assertEqual(row["line_loss_erg_g_s"],8.)
+        self.f["u"][1] = 0.
+        with self.assertRaisesRegex(ValueError,"Checkpoint mismatch"):
+            peak_change(self.f,self.old,self.s,3)
 
     def test_impulse_and_changing_mass(self):
         # Over two seconds a linear force from 2 to 6 adds 8 to momentum.

@@ -29,6 +29,9 @@ is 0.0101%.
 The [restart and local balance checks](accepted/) show how this loss
 affects the accepted equations at steps 357–359.
 
+The [continuous tests](cloud/) compare fresh z = 19 runs and follow
+a transient during collapse.
+
 ## What changes in 2596df8
 
 At an interior face let L and R be the left and right radiation

@@ -434,9 +434,37 @@ const convNote = "Net convective heating per gram at the snapshot. Positive valu
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
 const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
-function molecularChange(previous, s, f) {
-  const same = previous && previous.s.step+1 === s.step && previous.n === f.xH2.length &&
+function consecutiveGrid(previous,s,f) {
+  return previous && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
     f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
+}
+const changeNote = "Signed Δln ρ and Δln T compare the same zone in consecutive steps with unchanged saved radii. Positive values mean compression or warming. Float32 rounding can hide small changes.";
+const fastestNote = "Largest |Δln ρ| this step. The zone can change between steps. A gap means the profiles are incomplete or Float32 rounding prevents a unique location. " + changeNote;
+for (const [key,label] of [["zone","zone"],["dlnrho","Δln ρ"],["dlnT","Δln T"]]) {
+  siteTracks["fastest_"+key] = {label:["Largest density change · "+label,false],
+    fields:[key==="zone"?"dlnrho":key],note:fastestNote};
+}
+function logChanges(previous,s,f) {
+  const same = consecutiveGrid(previous,s,f);
+  for (const [key,field] of [["logrho","dlnrho"],["logT","dlnT"]]) {
+    f[field] = Float64Array.from(f[key],(x,i)=>{
+      const old = same ? previous.f[key][i] : NaN;
+      return finite(x) && finite(old) ? (x-old)*Math.LN10 : NaN;
+    });
+  }
+  if (!same || !f.dlnrho.every(finite)) return NaN;
+  // Bound both rounded log10 operands by half a Float32 spacing.
+  // Only report an extremum whose lower bound beats all rivals.
+  const delta = i=>Math.abs(f.logrho[i]-previous.f.logrho[i]);
+  const error = i=>(Math.abs(f.logrho[i])+Math.abs(previous.f.logrho[i]))*2**-24 + 2**-149;
+  let best = 0, rival = 0;
+  for (let i=1;i<f.logrho.length;i++) if (delta(i)>delta(best)) best = i;
+  const lower = delta(best)-error(best);
+  for (let i=0;i<f.logrho.length;i++) if (i!==best) rival = Math.max(rival,delta(i)+error(i));
+  return lower > rival ? best : NaN;
+}
+function molecularChange(previous, s, f) {
+  const same = consecutiveGrid(previous,s,f);
   const result = new Float64Array(f.xH2.length);
   if (!same) return result.fill(NaN);
   for (let i=0; i<result.length; i++) {
@@ -664,6 +692,9 @@ async function loadRun(e) {
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
+    const deriveLogs = ["logrho","logT","logr_o"].every(k=>names.includes(k)) &&
+      !("dlnrho" in desc || "dlnT" in desc);
+    if (deriveLogs) Object.assign(desc,{dlnrho:"Δln ρ per step. "+changeNote,dlnT:"Δln T per step. "+changeNote});
     const deriveChange = !("h2_step_change" in desc) && "xH2" in desc && "logr_o" in desc;
     if (deriveChange) desc.h2_step_change = hChangeNote;
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
@@ -682,6 +713,7 @@ async function loadRun(e) {
     if (deriveRadiation) desc.lte_energy_ratio = radiationNote;
     if (deriveLineHeat) desc.line_heating = lineNote;
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.startsWith("fastest_") || deriveLogs) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
     const frames = [];
     let offset = 0, last = -1;
@@ -709,6 +741,7 @@ async function loadRun(e) {
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
+      const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveJeans) Object.assign(f,jeansProfile(f));
       if (deriveRadiation) {
@@ -728,8 +761,9 @@ async function loadRun(e) {
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
-        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : k.startsWith("min_") ? minimum : 0;
-        s[k] = k === "min_jeans_zone" ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
+        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 :
+          k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
+        s[k] = k === "min_jeans_zone" || k === "fastest_zone" ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],

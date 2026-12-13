@@ -874,6 +874,13 @@ python3 -B scripts/cloud_acoustics.py "$RUN" "$FIRST" "$LAST" > "$OUT/acoustics.
 python3 -B test/check_cloud_energy.py "$RUN" "$OUT" > "$OUT/comparison.csv"
 ```
 
+Add `--peak-change` to the acoustic command to select the shell with
+the largest absolute Δln ρ at each step. This uses checkpoint values.
+The explorer offers signed Δln ρ and Δln T profiles for consecutive
+steps with identical saved radii. Its “Largest density change” histories
+leave the zone and both changes blank when rounding prevents a unique
+selection. See the [comparison with checkpoints](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/).
+
 The acoustic calculation uses the first shell radius and gas sound
 speed. Dividing the magnitude of the mean of the two checkpoint
 velocities by the stored Mach number recovers this speed, with
