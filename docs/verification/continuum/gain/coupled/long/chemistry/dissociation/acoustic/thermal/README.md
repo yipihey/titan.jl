@@ -46,6 +46,15 @@ region. At 348 the gas rate changes from −1.699e−5 to −2.738e−7 s⁻¹.
 The extra shells can introduce slower modes. This check says nothing
 about convergence under spatial refinement.
 
+Extending the [twelve-shell window](pilot/early/thermal.csv) back
+to step 338 moves the first positive gas rate in this window to
+step 340. At that step the rate is +2.27e−7 s⁻¹ in twelve shells
+and −1.02e−6 s⁻¹ in six. By 342 the rates are +8.12e−6 and
++8.10e−6 s⁻¹. Both are negative by step 344. All first-face
+derivatives agree exactly between the two regions at both
+perturbation sizes. The [comparison](comparison.txt) shows why
+the first weak positive gas rate is a poor marker of onset.
+
 Halving h over the 68 six-shell samples changes pair_rate by at most
 0.00223% and gas_rate by at most 0.0157%, using the larger magnitude
 as denominator. The unperturbed first-face fluxes all match the
@@ -77,6 +86,40 @@ poles in the conversion from pressure to density on a controlled
 temperature scan. It tests a correction against an independent
 simultaneous solve of the parcel perturbations. The strong inward
 flux persists on the last pilot snapshot.
+
+### First-law parcel response
+
+The [first-law replay](parcel/six/thermal.csv) on 341bbab changes
+the sign of 27 of 68 first-face fluxes. All 68 match the
+[independent replay](../adiabat_trial.csv) exactly. At step 341
+the six-shell gas rate is now −1.82e−7 s⁻¹. It is positive on
+steps 342 and 343 and negative again at 344. The first face
+still changes from damping to amplification between 348 and 349.
+At 350 the gas rate is +0.002858 s⁻¹ in both the six-shell and
+[twelve-shell](parcel/twelve/thermal.csv) calculations. Across
+the six-shell samples, halving h changes the pair rate by at most
+0.00143% and the gas rate by at most 0.0110%. See the
+[perturbation and region checks](checks.txt).
+
+The five-step overlap with the pressure experiment isolates the
+contribution from carrying the complex response through division.
+These are the largest real parts of gas eigenvalues in s⁻¹ on
+identical pilot states with six perturbed temperatures.
+
+| Step | Pilot | First law | First law and complex division |
+|---:|---:|---:|---:|
+| 371 | 0.08451 | 0.09535 | 0.09563 |
+| 372 | 0.37187 | 0.71196 | 0.79274 |
+| 373 | 14.479 | 9.766 | 8.764 |
+| 374 | 0.34924 | 0.31222 | 0.31069 |
+| 375 | 0.04009 | 0.03844 | 0.03840 |
+
+At 373 the first-law correction reduces this rate by 32.6%.
+Complex division reduces it by a further 10.3% relative to the
+first-law value. At 372 both changes increase the rate. The
+[pressure scan](phase/README.md) explains why the sensitivity
+depends on the state. The remaining local maximum at 373
+requires a separate explanation.
 
 ### Interface opacity
 
@@ -141,7 +184,8 @@ coupled cloud's stability or physical lifetime.
 
 ## Reproduction
 
-Use analysis d71c0a6, Julia 1.12.6 and Python 3.11+. Set RUN to
+Use the scripts and checks alongside this report, Julia 1.12.6
+and Python 3.11+. Set RUN to
 the pilot directory, HERE to this directory and OUT to a fresh
 path. Set PILOT, OPACITY and PARCEL to instantiated solver trees
 601792e, a2b2b48 and 341bbab respectively. All three read the same
@@ -168,5 +212,12 @@ for name in pilot opacity parcel; do
   ' "$RUN" "$manifest" "$OUT/$name"
 done
 cmp "$OUT/pilot/baseline/energy.csv" "$HERE/../energy.csv"
-python3 -B test/check_cloud_thermal.py "$HERE/.." "$OUT"
+python3 -B test/check_cloud_thermal.py "$HERE/.." "$OUT" > "$OUT/checks.txt"
+cmp "$OUT/checks.txt" "$HERE/checks.txt"
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$PILOT" \
+  scripts/cloud_thermal.jl "$RUN" "$manifest" "$OUT/pilot/early" 338 344 12
+cmp "$OUT/pilot/early/thermal.csv" "$HERE/pilot/early/thermal.csv"
+cp -R "$HERE/phase" "$OUT/phase"
+python3 -B test/check_cloud_thermal.py --compare "$OUT" > "$OUT/comparison.txt"
+cmp "$OUT/comparison.txt" "$HERE/comparison.txt"
 ```

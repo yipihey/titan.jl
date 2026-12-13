@@ -90,8 +90,8 @@ The [six-shell response](peak.csv) of the revised operator still
 has a local maximum at step 373. The gas rates at steps 372, 373
 and 374 are 0.793, 8.764 and 0.311 s⁻¹ respectively. Halving the
 temperature increment changes the middle value by less than 0.001%.
-These rates include the first-law correction and cannot be used
-to isolate the effect of projection by comparison with 601792e alone.
+The [matched first-law replay](../README.md#first-law-parcel-response)
+gives 9.766 s⁻¹ at step 373 before changing the projection.
 
 ## Numerical checks
 
