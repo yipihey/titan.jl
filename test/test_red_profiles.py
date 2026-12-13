@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
 from cloud_prefix import continuation_step, file_digest
-from red_reversal import blue_motion, common_clocks, timeline, wave, M_SUN, inner_three
+from red_reversal import blue_motion, common_clocks, timeline, wave, M_SUN, inner_three, matched
 from cloud_heat import L_SUN
 from red_stress import gradient
 from red_wave_speed import crest, speeds
@@ -223,6 +223,43 @@ class RedInitial(unittest.TestCase):
         self.assertEqual(b[1e17,2.],(2,6.,-6.))
         with self.assertRaisesRegex(ValueError,"complete clock"):
             common_clocks(a,ledger([(0,1),(1,5)]))
+
+    def test_solver_pair_requires_identical_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a,b = Path(tmp)/"control", Path(tmp)/"trial"
+            for root in (a,b):
+                root.mkdir()
+                (root/"provenance.json").write_text(json.dumps({"args":["--red-density"],"git":root.name}))
+                (root/"Manifest.toml").write_text("version = 1")
+                (root/"boundary.toml").write_text("rho_outer = 2")
+            source = a/"provenance.json"
+            def start():
+                return SimpleNamespace(config={},state={"r":[0,1],"u":[0,-1]},time=0.,time_lo=0.)
+            left,right = start(),start()
+            ledger = {"solver.csv":b"step,time_s,time_lo_s\n",
+                      "conservation.csv":b"step,h2_escaped_erg,imbalance\n"}
+            def compare():
+                with patch("red_reversal.source_profile",return_value=source), \
+                     patch("red_reversal.samples",return_value=[(0,0),(0,0)]), \
+                     patch("red_reversal.collect",return_value=ledger), \
+                     patch("red_reversal.snapshot",side_effect=[left,right]), \
+                     patch("red_reversal.measure",return_value={}), \
+                     patch("red_reversal.cooling_peak",return_value={}):
+                    return [r["profile"] for r in matched(a,0,b,0,vary="solver")]
+            self.assertEqual(compare(),["control","trial"])
+            right.state["u"][1] = 0.
+            with self.assertRaisesRegex(ValueError,"initial states"):
+                compare()
+            right = start()
+            right.config["changed"] = True
+            with self.assertRaisesRegex(ValueError,"configuration"):
+                compare()
+            (b/"Manifest.toml").write_text("version = 2")
+            with self.assertRaisesRegex(ValueError,"dependencies"):
+                compare()
+            (b/"boundary.toml").write_text("rho_outer = 1")
+            with self.assertRaisesRegex(ValueError,"boundary"):
+                compare()
 
     def test_timestep_pairs(self):
         data = ROOT/"density/time"

@@ -1,6 +1,6 @@
 """Locate the first positive radial velocities and follow the red plateau.
 
-python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --wave | --settling]
+python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --solver TRIAL STEP | --wave | --settling]
 
 With --continuation DIR, follow a verified exact branch after its parent
 checkpoint. LAST_STEP is the absolute step number. Requires h5diff.
@@ -21,6 +21,8 @@ two-component clocks, including the requested endpoint. A change in
 the outer inflow density is part of the reconstruction. With --refine,
 require the same initial gas and boundary, allowing only lower solver
 time tolerance in the second run.
+With --solver, compare integrated-density runs with the same configuration,
+dependencies, boundary and initial fields, allowing different solver sources.
 """
 import argparse
 import csv
@@ -188,40 +190,43 @@ def common_clocks(a,b):
     return sorted(a.keys() & b.keys())
 
 
-def matched(base,last,fit,end,*,refine=False):
+def matched(base,last,fit,end,*,vary="density"):
+    labels = {"density":("mass","density"), "tolerance":("baseline","refined"),
+              "solver":("control","trial")}[vary]
     paths = [source_profile(root,red=True) for root in (base,fit)]
     if paths[0].read_bytes()!=paths[1].read_bytes():
         raise ValueError("Different red source data")
     radius = 10**samples(paths[0],"n_r")[1][0]*PC_CM
     outer, revisions = [], []
-    for root,expect in ((base,refine),(fit,True)):
+    for root,expect in ((base,vary!="density"),(fit,True)):
         meta = json.loads((root/"provenance.json").read_text())
-        if refine:
+        if vary=="tolerance":
             revisions.append((meta["git"],(root/"changes.patch").read_bytes(),
                               (root/"Manifest.toml").read_bytes()))
         if ("--red-density" in meta["args"])!=expect:
             raise ValueError("Unexpected initial density prescription")
         bc = tomllib.loads((root/"boundary.toml").read_text())
-        if not refine:
+        if vary=="density":
             del bc["rho_outer"]
         outer.append(bc)
     if outer[0]!=outer[1]:
         raise ValueError("Unexpected boundary change")
-    if refine and revisions[0]!=revisions[1]:
+    if vary=="tolerance" and revisions[0]!=revisions[1]:
         raise ValueError("Different solver source or dependencies")
+    if vary=="solver" and (base/"Manifest.toml").read_bytes()!=(fit/"Manifest.toml").read_bytes():
+        raise ValueError("Different dependencies")
     a,b = timeline(collect(base,last)),timeline(collect(fit,end))
     for key in common_clocks(a,b):
         reference = snapshot(base,a[key][0])
         trial = snapshot(fit,b[key][0])
         if reference.state["r"]!=trial.state["r"]:
             raise ValueError("Changed grid")
-        if refine:
+        if vary=="tolerance":
             check_control(reference.config,trial.config)
-            if key==(0.,0.) and reference.state!=trial.state:
-                raise ValueError("Different initial states")
         elif reference.config!=trial.config:
             raise ValueError("Changed configuration")
-        labels = ("baseline","refined") if refine else ("mass","density")
+        if vary!="density" and key==(0.,0.) and reference.state!=trial.state:
+            raise ValueError("Different initial states")
         for label,snap,(step,escape,error) in zip(labels,(reference,trial),(a[key],b[key]),strict=True):
             if (snap.time,snap.time_lo)!=key:
                 raise ValueError("Checkpoint clock mismatch")
@@ -239,18 +244,20 @@ if __name__=="__main__":
     mode.add_argument("--wave",action="store_true")
     mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
     mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
+    mode.add_argument("--solver",nargs=2,metavar=("TRIAL","TRIAL_STEP"))
     parser.add_argument("--continuation",type=Path)
     parser.add_argument("--z19",action="store_true")
     parser.add_argument("--report-origin",action="store_true")
     args = parser.parse_args()
     if args.report_origin and not args.z19:
         parser.error("--report-origin requires --z19")
-    if args.continuation and (args.match or args.refine):
+    pair = args.match or args.refine or args.solver
+    if args.continuation and pair:
         parser.error("Use a continuation with the single history diagnostics")
-    pair = args.match or args.refine
     if pair and args.z19:
         parser.error("Matching only supports red profiles")
-    rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),refine=bool(args.refine))
+    vary = "solver" if args.solver else "tolerance" if args.refine else "density"
+    rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),vary=vary)
                 if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling,
                                      core=args.core,continuation=args.continuation,z19=args.z19,
                                      report_origin=args.report_origin))
