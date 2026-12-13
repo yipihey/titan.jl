@@ -36,6 +36,14 @@ Use `z19` for the [first output of ABN02](verification/z19.md).
 The historical `eulerian` and `abn02` recipes start with the red gas
 profile nine Myr later. All three use the static z = 19 halo.
 
+For the [red dotted infall and outer temperature decline](verification/red/README.md),
+use `bin/titan run eulerian --cloud-msun 20000 --nz 200 --rtol 0.005`
+with the line tables and other flags in the linked recipe. The mass
+option selects the radius from panel B (66.83 pc for this example).
+Without it the red inflow ends at 22.55 pc. Beyond the measured range of
+each of temperature, velocity and H₂ fraction, Titan holds that field's
+last value. Read the individual mass limits before extending the domain.
+
 Each starts with 100 zones, six radiation groups,
 coupled primordial kinetics, nuclear reactions, neutrinos and convection.
 The recipe overrides the defaults in configs/popiii_default.toml. Read the

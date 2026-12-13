@@ -96,10 +96,10 @@ def source_profile(root, *, red=False):
     return path
 
 
-def mesh_audit(root):
+def mesh_audit(root, *, red=False):
     from compare_cloud_forces import snapshot
     from compare_cloud_states import shell_volume
-    path = source_profile(root)
+    path = source_profile(root,red=red)
     snap = snapshot(root,0)
     state = snap.state
     profile = [(10**x*PC_CM,10**y) for x,y in samples(path,"n_r")]
@@ -123,9 +123,12 @@ def mesh_audit(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mesh",type=Path,help="Compare shell means on the initial mesh of a z19 run")
+    parser.add_argument("--mesh",type=Path,help="Compare shell means on the initial mesh of an ABN02 run")
+    parser.add_argument("--red",action="store_true",help="Use the red dotted gas profile with --mesh")
     args = parser.parse_args()
-    rows = list(mesh_audit(args.mesh) if args.mesh else
+    if args.red and not args.mesh:
+        parser.error("--red requires --mesh")
+    rows = list(mesh_audit(args.mesh,red=args.red) if args.mesh else
                 audit(Path(__file__).resolve().parents[1]/"data/abn02_z19_fig2.csv"))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()

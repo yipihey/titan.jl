@@ -2,8 +2,7 @@
 using Titan
 using Titan.Constants: PC_CM, M_SUN
 using Titan.Residuals: build_old_stage
-using Titan.PrimordialNet: I_H2
-using Titan.ABN02: _lininterp, load_abn02_csv
+using Titan.ABN02: _lininterp, load_abn02_csv, _sample_gas!
 
 # Weighted decreasing isotonic regression. For fixed K=P/rho the weight
 # V/K makes each merged block conserve mass. A flat block gives zero
@@ -50,10 +49,14 @@ function refit(rho,V,pressure)
     error("Pressure projection did not converge")
 end
 
-function survey(io,root,file)
+function survey(io,root,file;red=false)
     st,cfg = load_checkpoint(joinpath(root,"ck","ck_000000000.h5"))
     st.step==0 && iszero(st.time) && iszero(st.r[1]) && all(iszero,st.w) || error("Expected initial cloud")
-    profile = load_abn02_csv(joinpath(root,"source","data","abn02_z19_fig2.csv"))
+    name = red ? "abn02_red_fig2.csv" : "abn02_z19_fig2.csv"
+    profile = load_abn02_csv(joinpath(root,"source","data",name))
+    # For the red sensitivity keep the original plateau mass. Hold
+    # ionization fixed by shell to isolate the pressure redistribution.
+    plateau = red ? 10.0^_lininterp(profile["M_r"]...,profile["n_r"][1][2]) : 0.0
     old = build_old_stage(st,cfg)
     p,V = old.p_gas,old.dV
     q = pool_pressure(p,old.dm ./ p)
@@ -72,9 +75,7 @@ function survey(io,root,file)
         if remap
             s.m[2:end] .= cumsum(V .* rho)
             for k in 1:s.nz
-                logm = log10((s.m[k]+s.m[k+1])/(2*M_SUN))
-                s.T[k] = 10.0^_lininterp(profile["T_M"]...,logm)
-                s.x_chem[I_H2,k] = 10.0^_lininterp(profile["fH2_M"]...,logm)/cfg.microphysics.x_primordial
+                _sample_gas!(s,k,profile,cfg.microphysics.x_primordial,plateau)
             end
         end
         build_old_stage(s,cfg).p_gas
@@ -82,18 +83,26 @@ function survey(io,root,file)
     fixed = pressure(trial,false)
     remap = pressure(trial,true)
     panel = pressure(a,true)
+    # A constant multiplier leaves panel A slopes unchanged. Remap T
+    # and H₂ in enclosed mass before checking whether pressure still falls.
+    scaled = a .* (sum(old.dm)/sum(V .* a))
+    normalized = red ? pressure(scaled,true) : nothing
     fit,actual,iters = refit(st.rho,V,r->pressure(r,true))
     # Return per-shell mass differences so no diagnostic subtracts two
     # cumulative sums containing the same large exterior mass.
-    println(io,"shell,r_pc,dm_msun,delta_msun,rho,trial_rho,p,p_target,p_fixed,p_remap,p_panel_a,fit_delta_msun,fit_rho,p_fit,iters")
+    println(io,"shell,r_pc,dm_msun,delta_msun,rho,trial_rho,p,p_target,p_fixed,p_remap,p_panel_a,fit_delta_msun,fit_rho,p_fit,iters",red ? ",rho_normalized,p_normalized" : "")
     for i in 1:st.nz
         println(io,join((i,st.r[i+1]/PC_CM,old.dm[i]/M_SUN,(trial[i]-st.rho[i])*V[i]/M_SUN,
                       st.rho[i],trial[i],p[i],q[i],fixed[i],remap[i],panel[i],
-                      (fit[i]-st.rho[i])*V[i]/M_SUN,fit[i],actual[i],iters),','))
+                      (fit[i]-st.rho[i])*V[i]/M_SUN,fit[i],actual[i],iters),','),red ? string(',',scaled[i],',',normalized[i]) : "")
     end
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
+    if length(ARGS)==3 && ARGS[1]=="--red"
+        survey(stdout,ARGS[2],ARGS[3];red=true)
+        exit()
+    end
     length(ARGS)==5 || error("Expected LOG_RUN LOG_PROFILE SMOOTH_RUN SMOOTH_PROFILE NEW_OUT")
     mkdir(ARGS[5])
     for i in (1,3)
