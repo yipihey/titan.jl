@@ -1,0 +1,20 @@
+donor 10 endpoints
+max relative opacity gap 6.072562949964215e-16
+formal halving 1 max fractional change and step (1.0144382162022298e-05, 304)
+formal halving 2 max fractional change and step (2.5361244408772202e-06, 304)
+continuum halving 1 max fractional change and step (9.078083909617424e-06, 304)
+continuum halving 2 max fractional change and step (2.2695341621741594e-06, 304)
+line halving 1 max fractional change and step (3.1270448321829564e-06, 309)
+line halving 2 max fractional change and step (7.817636095114111e-07, 309)
+pressure_ratio halving 1 max fractional change and step (1.0144382407228628e-05, 304)
+pressure_ratio halving 2 max fractional change and step (2.5361264022776235e-06, 304)
+face 12 endpoints
+max relative opacity gap 4.706877736809537e-16
+formal halving 1 max fractional change and step (1.573915870066218e-05, 277)
+formal halving 2 max fractional change and step (3.934753117382065e-06, 277)
+continuum halving 1 max fractional change and step (1.048742336341166e-05, 277)
+continuum halving 2 max fractional change and step (2.621876384488119e-06, 277)
+line halving 1 max fractional change and step (3.283109962242648e-06, 285)
+line halving 2 max fractional change and step (8.207789099973777e-07, 285)
+pressure_ratio halving 1 max fractional change and step (1.573915913367312e-05, 277)
+pressure_ratio halving 2 max fractional change and step (3.934750519777631e-06, 277)

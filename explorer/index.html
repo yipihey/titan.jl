@@ -366,7 +366,7 @@ const COLS = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7", "--c
 const RUNCOL = Object.create(null);          // a run keeps its colour whichever run is selected
 const col = k => tok(RUNCOL[k] || "--c7");
 let MAN = null, CHECKED = null;
-const GC = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6"];      // groups 1..6, fixed
+const GC = COLS;
 const NGMAX = GC.length;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -411,7 +411,7 @@ const PANELS = [
   // multigroup
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
-    c: Array.from({ length: NGMAX }, (_, g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, GC[g]]).concat([["logT", "gas T", 3, true, "--fg"]]), need: ["logTrad_1", "logTrad_2", "logTrad_3", "logTrad_4", "logTrad_5", "logTrad_6"] },
+    c: GC.map((c,g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, c]).concat([["logT", "gas T", 3, true, "--fg"]]), need: GC.map((_,g) => "logTrad_" + (g+1)) },
   grp("f", "Eddington factor f_g = P_g / E_g", { s: "mg", ref: 1 / 3, fix: [0.3, 1.02] }),
   grp("logkap", "Total extinction χ_g (cm² g⁻¹)", { s: "mg", log: true, isl: true }),
   grp("logkapP", "Planck absorption κ_P,g (cm² g⁻¹)", { s: "mg", log: true, isl: true }),
@@ -1183,13 +1183,22 @@ function syncX() {
   [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { const v = ST.xlim[xk][j]; $(id).value = v === null ? "" : v; $(id).placeholder = auto && finite(auto[j]) ? auto[j].toFixed(2) : "" });
 }
 
-// description strings of the file, generalised over the groups for the six-series panels
-function gen(d) { return d.replace(/group 1 \((\w+)\)/, "group g").replace(/(_|,)1(?![0-9])/g, "$1g").replace(/ 1 /, " g ") }
+// The legend carries the energy ranges. The panel describes the quantity once.
+function gen(d) { return d.replace(/group 1 \([^)]+\)/, "group g").replace(/(_|,)1(?![0-9])/g, "$1g").replace(/ 1 /, " g ") }
 function panelDesc(R, P) {
   const seen = []; let gdone = false; for (const e of P.c) { const d = R.desc[e[0]]; if (!d || !R.fin.has(e[0])) continue; if (P.grp && /_\d$/.test(e[0])) { if (gdone) continue; gdone = true } const x = P.grp && /_\d$/.test(e[0]) ? gen(d) : d; if (!seen.includes(x)) seen.push(x) }
   return seen;
 }
-function groupNames(R) { const o = {}; for (let g = 1; g <= NGMAX; g++) { const m = /group \d+ \((\w+)\)/.exec(R.desc["L_" + g] || ""); o[g] = m ? m[1] : "" } return o }
+function groupNames(R) {
+  return Object.fromEntries(GC.map((_,i) => {
+    const m = /group \d+ \(([^)]+)\)/.exec(R.desc["L_"+(i+1)] || "");
+    return [i+1,m ? esc(m[1]) : ""];
+  }));
+}
+function sameBands(A,B) {
+  const names = R => Object.keys(R.desc).filter(k => /^logE_\d+$/.test(k)).sort().map(k => R.desc[k]);
+  return JSON.stringify(names(A)) === JSON.stringify(names(B));
+}
 
 const touchProfiles = matchMedia("(pointer: coarse)");
 function buildProfiles() {
@@ -1221,7 +1230,7 @@ function buildProfiles() {
 function legendHTML(R, P, multi, ca) {
   const gn = groupNames(R), items = [];
   P.c.forEach(([key, lab, dash, , ct]) => { if (!entPresent(R, [key])) return;
-    const g = P.grp && /_(\d)$/.exec(key); if (g) return;      // the six groups are in the legend of the section
+    const g = P.grp && /_(\d)$/.exec(key); if (g) return;
     const l = lab, c = ct ? tok(ct) : ca;
     items.push(`<span><i class="sw${dash === true || dash === 3 ? " dash" : dash === 2 ? " dot" : ""}" style="background:${c};color:${c}"></i>${l}</span>`) });
   if (P.abs) items.push(`<span><i class="sw dot" style="color:${tok("--muted")}"></i>negative values (|v|)</span>`);
@@ -1245,6 +1254,7 @@ function drawProfiles() {
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
   const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
+  const bands = ofrs.filter(o => sameBands(R,RUNS[o.k]));
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
@@ -1252,7 +1262,8 @@ function drawProfiles() {
     if (P.leg) $("pl" + k).innerHTML = legendHTML(R, P, multi, ca);
     const cv = $("pc" + k), { g, w, h } = setup(cv), ents = P.c.filter(e => entPresent(R, e));
     let yl = rg.y[k], lo = Infinity, hi = -Infinity, any = false;
-    const frs = [fr, ...ofrs.map(o => o.fr)];
+    const overlays = P.grp ? bands : ofrs;
+    const frs = [fr, ...overlays.map(o => o.fr)];
     for (const F of frs) for (const e of ents) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(F, P, e, neg); if (!a) continue;
       for (let j = 0; j < a.length; j++) { const v = a[j]; if (finite(v) && inx(F, j, P.face ? xk+"_o" : xk) && !(v < P.floor)) { any = true; if (v < lo) lo = v; if (v > hi) hi = v } } }
     cv._profile = null;
@@ -1287,7 +1298,7 @@ function drawProfiles() {
         }
       }
     } });
-    for (const o of ofrs) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
+    for (const o of overlays) draw(o.fr, e => e[4] && !multi ? tok(e[4]) : col(o.k), true, 1.4);
     draw(fr, e => e[4] ? tok(e[4]) : ca, undefined, 1.8);
     if (y2) sks.forEach((sk, j) => { const xo = fr.f[xk + "_o"], yo = fr.f[sk + "_o"]; if (!xo || !yo) return; line(g, Array.from(xo), Array.from(yo), A.X, A.Y2, tok("--muted"), j ? 2 : null, 1.3) });
     g.restore();
@@ -1295,6 +1306,7 @@ function drawProfiles() {
   updateProfileCursor();
   for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
+  if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy bands differ.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: ${$("mtch").value === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`).join("") +
