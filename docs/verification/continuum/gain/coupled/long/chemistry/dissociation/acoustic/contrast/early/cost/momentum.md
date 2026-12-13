@@ -222,3 +222,60 @@ last trial residual with weights from the returned state. These can
 represent different iterates, particularly when a line search fails.
 Compare each maximum with the returned norm before assigning a limiting
 equation. The comparison never changes a solver decision.
+
+## Which equation limits the last iteration?
+
+The [recorded maxima](momentum/merit.csv) identify shell 1, species
+2 (H₂) at the returned trial in all three solves. The 1e−6 case
+starts the last iteration with radiation group 2 at 1.29215e−7.
+That row drops to 8.50388e−8 and the H₂ equation stays at
+9.67008e−8. Both tighter solves have the H₂ row at the same maximum
+to nine significant digits, at both the beginning and the trial
+of the final iteration. This row is unmasked. The tighter solves
+take many Cauchy steps. The rescue path can require a residual
+below half the nominal tolerance, so a norm below 1e−7 alone
+does not establish convergence at 1e−7.
+
+For the accepted stage we can reconstruct this equation directly
+from the [full replay](momentum/convection.csv). The conserved
+quantity is gas mass times the fraction of hydrogen nuclei in
+molecules. Its derivative is −45.3900 g/s. Advection, mixing and
+chemistry supply −2.44713, +6,964.40511 and −7,007.35331 g/s.
+The residual is +0.00534465 g/s, 0.0118% of the derivative. This is
+a tracer budget in gas mass units. With the TR-BDF2 quadrature weight
+the first-stage residual contributes 6,294.10186 g of the measured
+6,294.10187 g [step discrepancy](momentum/transport.csv). This
+identifies the equation left out of balance. It does not establish
+the cause of the stagnation or the accuracy of the chemical rates.
+
+The extended probe reproduced the original iteration counts, norms
+and isolated momentum table byte for byte. Run after the probe above
+using the original fixed volume to infer the first-stage mass.
+
+```sh
+cmp "$HERE/momentum/solves.csv" "$PROBE/solves.csv"
+cmp "$HERE/momentum/isolated.csv" "$PROBE/momentum.csv"
+cmp "$HERE/momentum/merit.csv" "$PROBE/merit.csv"
+python3 -B - "$HERE/momentum" <<'PY'
+import csv, math, sys
+from pathlib import Path
+def rows(name):
+    with (Path(sys.argv[1]) / (name+".csv")).open() as f:
+        return list(csv.DictReader(f))
+r = {key:float(value) for key,value in rows("convection")[0].items()}
+assert r["step"] == 281
+m = r["initial_g"]
+ms = m*(r["stage_rho"]/r["initial_rho"])
+h = (2-math.sqrt(2))*r["dt_used"]
+rate = (ms*r["stage_x"]-m*r["initial_x"])/h
+R = rate-r["tr_in_g_s"]*r["tr_face_x"]-r["tr_mix_g_s"]-r["tr_chem_g_s"]
+for tol in ("1.0e-6","1.0e-7","1.0e-8"):
+    peak = max((q for q in rows("merit") if q["tol"]==tol and q["point"]=="trial"),
+               key=lambda q:float(q["normalized"]))
+    assert (peak["block"],peak["field"],peak["masked"]) == ("1","chem_2","false")
+    assert peak["normalized"] == peak["trueres"]
+    if tol=="1.0e-6":
+        assert R == float(peak["residual"])
+print(rate,R,R*r["dt_used"]/math.sqrt(2),rows("transport")[0]["tracer_gap_g"])
+PY
+```
