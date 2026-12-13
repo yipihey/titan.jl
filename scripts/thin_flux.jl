@@ -9,7 +9,7 @@ using Titan.MeshMotion: face_area, is_spherical
 using Titan.MultigroupRad: flux_tie_weight, planck_dB_group_fracs!
 include("experiment.jl")
 
-function thin_faces(st, cfg, bc)
+function thin_snapshot(st, cfg, bc)
     rad = cfg.radiation
     is_spherical(cfg.mesh) && cfg.mesh.regular_centre && rad.enabled && bc.rad_outer == :cmb ||
         error("Expected a regular spherical cloud with a CMB boundary")
@@ -32,6 +32,12 @@ function thin_faces(st, cfg, bc)
         planck_dB_group_fracs!(dipole,T,L.ng,rad.edges_ev)
         dipole .*= (4/3)*A_RAD*T^4
     end
+    (;L, R, h, χ, T, dipole)
+end
+
+function thin_faces(st, cfg, bc)
+    rad = cfg.radiation
+    (;L, R, h, χ, dipole) = thin_snapshot(st,cfg,bc)
     rows = NamedTuple[]
     for g in 1:L.ng
         optical(k) = st.rho[k]*χ[g,k]*(st.r[k+1]-st.r[k])
