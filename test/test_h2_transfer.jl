@@ -146,6 +146,28 @@ end
         coeff.B .= 2.0
         coeff.α .= 1.0
         coeff.η .= 3.0
+        # The grid spans both continuum wings and the local profile,
+        # including samples exactly six widths from line centre.
+        # The incident intensity at a given frequency is independent
+        # of the other bins. Splitting the sweep must preserve each bit.
+        function traverse(v,I,D,c,diagnostics)
+            sample_grid = (;v,widths=[1.0],weights=ones(length(v)))
+            probe = H2ALIWorkspace(1,m_sub)
+            H2Lines._leg!(probe,ray,sample_grid,coeff,[c],[1.0],m_sub,zeros(length(v)),
+                          I,D,ones(2),1,diagnostics)
+            I,D
+        end
+        v = [-8.,-6.,-5.,0.,3.,6.,7.,9.]
+        for c in (0.,1e-30,0.7), diagnostics in (false,true)
+            intensity = reshape(collect(1.:16.),8,2)
+            excess = intensity .- 1.
+            swept,carried = traverse(v,copy(intensity),copy(excess),c,diagnostics)
+            for i in eachindex(v)
+                a,b = traverse([v[i]],intensity[i:i,:],excess[i:i,:],c,diagnostics)
+                @test isequal(swept[i:i,:],a)
+                @test isequal(carried[i:i,:],b)
+            end
+        end
         for c in (0.0,1e-12,0.7,100.0)
             work = H2ALIWorkspace(1,m_sub)
             I,D = [4.0 1.0],[3.0 0.0]

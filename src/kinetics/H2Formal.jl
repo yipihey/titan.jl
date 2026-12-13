@@ -80,9 +80,41 @@ struct SpectralContinuum
     jν::Matrix{Float64}
 end
 
+# Outside this shell's profile the continuum still acts on the incident
+# line excess. Keep the original order of the two diagnostic sums.
+@inline function _wings!(I,D,i,bins,weights,c,S,ec,qc,power,absorption,diagnostics)
+    if c != 0 || S != 0
+        @inbounds for b in bins
+            I[b,i] = I[b,i]*ec + S*qc
+            if diagnostics
+                absorption += weights[b]*(qc*D[b,i])
+                D[b,i] *= ec
+                power += weights[b]*D[b,i]
+            end
+        end
+    elseif diagnostics
+        @inbounds for b in bins
+            power += weights[b]*D[b,i]
+        end
+    end
+    power,absorption
+end
+
+# The ALI iterations and the final luminosity sweep have different inner
+# loops. Specialize on this choice once per ray leg.
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool)
+    # Construct literal tags at the call sites. Passing Val(diagnostics)
+    # here boxes the ray and grid arguments for dynamic dispatch.
+    if diagnostics
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true))
+    else
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false))
+    end
+end
+
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics)
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics}) where diagnostics
     n = ws.nz
     inward = leg == -1
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
@@ -94,9 +126,17 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
             emission = coeff.emission_chi === nothing ? c : coeff.emission_chi[k]*ds
         end
         # One profile for all transitions, including their Doppler shifts.
+        # The shifted Gaussian has contiguous support on the sorted
+        # velocity grid. Find it once for the entire transition table.
+        nb = length(grid.v)
+        lo,hi = nb+1,nb
         for b in eachindex(grid.v)
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
             profile[b] = abs(x) < 6 ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
+            if profile[b] != 0
+                lo = min(lo,b)
+                hi = b
+            end
         end
         for (i,tr) in enumerate(model.transitions)
             α,η = coeff.α[i,k],coeff.η[i,k]
@@ -109,22 +149,10 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
             end
             base = Ic[i]
             J = L = beta = Je = absorption = power = 0.0
-            for b in eachindex(grid.v)
+            power,absorption = _wings!(I,D,i,1:lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
+            for b in lo:hi
                 ϕ = profile[b]
                 Δv = grid.weights[b]
-                # Outside this shell's profile only the continuum acts.
-                # Attenuate incoming excess from other shells even here.
-                if ϕ == 0
-                    if c != 0 || S != 0
-                        I[b,i] = I[b,i]*ec + S*qc
-                        if diagnostics
-                            absorption += Δv*(qc*D[b,i])
-                            D[b,i] *= ec
-                        end
-                    end
-                    diagnostics && (power += Δv*D[b,i])
-                    continue
-                end
                 a = α*(ϕ*ds)
                 j = η*(ϕ*ds)
                 e,q,w = _weights(a+c)
@@ -151,6 +179,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics
                     absorption += Δv*Davg
                 end
             end
+            power,absorption = _wings!(I,D,i,hi+1:nb,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.Jbar[i,k] += fraction*J
             ws.Lstar[i,k] += fraction*L
             ws.β_eff[i,k] += fraction*beta

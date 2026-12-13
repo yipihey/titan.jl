@@ -9,6 +9,8 @@ The [implicit response study](material/README.md) checks derivatives,
 thermal coupling and gravity work on an experimental stage. The
 [evolution check](evolution/README.md) records coupled steps and a
 restart comparison on the initial Eulerian cloud.
+The [paired sweep comparison](sweep/) checks all nine radiation and
+population arrays while timing the coupled cloud's line solver.
 
 The archived v1 H2Lines and H2Levels files match the historical checkout byte
 for byte. They use 63 states with v ≤ 2 and J ≤ 20, 231 ExoMol transitions,
@@ -35,8 +37,10 @@ development revisions. They do not establish a continuous evolution.
 
 ## Which energy is being measured?
 
-ABN02 in v2 still evaluates analytic H₂ cooling in ZoneResponse and exchanges
-energy with the IR group. HD and atomic lines have their own contributions.
+The historical v2 runs in this comparison evaluated analytic H₂ cooling
+in ZoneResponse and exchanged energy with the IR group. Current coupled
+ABN02 runs replace that analytic contribution with level-resolved transfer.
+HD and atomic lines have their own contributions.
 The analytic column below is only the H₂ exchange with the stored IR field.
 It includes electron collisions. The independent line calculations use the
 same shell temperatures, velocities and abundances, a CMB boundary, no
