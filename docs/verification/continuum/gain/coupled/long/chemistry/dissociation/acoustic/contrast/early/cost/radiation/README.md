@@ -245,3 +245,7 @@ checked 368 frames and 18,252,800 bytes against the source.
 python3 -B scripts/explorer/verify.py "$URL" run30 "$TRIAL"
 node test/explorer_radiation.cjs "${URL}?run=run30" "$HERE/balance.csv" "$HERE/radiation.csv"
 ```
+
+The [fresh z = 19 trial](first/README.md) retains the first-order
+pressure choice in 2596df8. The [spatial refinement](spatial/README.md)
+compares it to a separate bounded reconstruction in af78d1e.
