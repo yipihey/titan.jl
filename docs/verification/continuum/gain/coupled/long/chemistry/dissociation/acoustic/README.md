@@ -121,3 +121,74 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" 
 python3 -B scripts/cloud_acoustics.py "$RUN" 310 377 > "$OUT/acoustics.csv"
 python3 -B test/check_cloud_energy.py "$RUN" "$OUT" > "$OUT/comparison.csv"
 ```
+
+## Which face inputs control the sign?
+
+The [pressure and opacity comparison](pressure.csv) evaluates 408
+faces at their original saved states. The comparisons vary two inputs
+independently. The first is the pressure in the buoyancy gradient
+and scale height. The second is the opacity in the eddy loss term.
+Keep gas and radiation states, chemistry, parcel thermodynamic
+derivatives, turbulent velocities and the v2 length prescription
+fixed throughout. All numbers below are first-face convective heat
+fluxes in erg cm⁻² s⁻¹, positive outward.
+
+| Step | Original | Evolved pressure only | Flux-row opacity only | Harmonic opacity only | Evolved pressure and harmonic opacity |
+|---:|---:|---:|---:|---:|---:|
+| 310 | −0.00003989 | −10.20 | +0.9292 | +0.8448 | −9.351 |
+| 324 | −0.01430 | −42.23 | +12.83 | +14.57 | −27.65 |
+| 338 | −10.51 | −171.3 | +63.63 | +70.59 | −90.25 |
+| 350 | −8,217 | −10,010 | −573.0 | +1,145 | −647.9 |
+| 377 | −599,515 | −618,924 | −54,136 | +23,973 | +4,564 |
+
+Pressure columns in dyn cm⁻² separate gas, equilibrium radiation
+at the gas temperature (eq) and the sum of each evolved group energy
+density times its Eddington factor (rad). Add gas to one radiation
+term. At step 324 equilibrium radiation alone contributes 0.43064,
+compared with 1.607e−7 from the evolved field and 4.214e−4 from gas.
+Using the evolved pressure reduces the driving term from 0.0008812
+to 0.0002306. It barely affects the loss term at fixed velocity.
+Changing the pressure alone strengthens the inward flux.
+
+The three opacities in cm² g⁻¹ are constructed as follows.
+
+* **Zone** averages the two zone Rosseland means, each using its
+  own temperature. This is the pilot calculation.
+* **Face** uses the actual interface extinctions from the v2 radiation
+  flux equations. Combine their reciprocals with normalized group
+  weights proportional to the Planck temperature derivative evaluated
+  at the mean temperature of the two zones.
+* **Harmonic** applies the same weighting to the equal-weight harmonic
+  mean of the two zone extinctions in each group. This recovers the
+  default interface averaging order of v1. The zone extinction inputs
+  themselves are still from v2.
+
+We checked that the electron conduction resistance was infinite in
+both zones for each pair. In the pilot the first face carried energy
+inward on all 68 snapshots. With only the face substitution, it first
+carried energy inward at step 348 and did so on 30 snapshots. With
+only the harmonic substitution, it carried energy outward throughout.
+Replacing pressure as well gave inward flux on 61 snapshots in that
+last case. Choosing an averaging rule for the sign it gives here
+would confound transport with the chosen trajectory. A coupled
+comparison and refinement are essential.
+
+The historical sources at 6e912d8 are julia/TitanResidFast.jl
+(_tdc! and mg_kappa_eddy), julia/MGRad.jl and the SLABFLUX default
+in julia/popiii_run_body.jl. The v1 mixing length, buoyancy
+normalization and response frequency also differ. None of these
+columns represents a complete v1 simulation.
+
+### Reproduction at fixed state
+
+Use the same RUN, solver and environment as above with analysis
+e3be472. Choose a fresh PROBE directory. The original flux and
+superadiabaticity must match the residual exactly before writing a
+comparison. The energy file matched the original byte for byte.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_pressure.jl "$RUN" "$PROBE" 310 377 6
+cmp "$PROBE/energy.csv" "$HERE/energy.csv"
+cmp "$PROBE/pressure.csv" "$HERE/pressure.csv"
+```
