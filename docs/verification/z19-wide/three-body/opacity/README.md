@@ -46,6 +46,34 @@ share the populations, input data and Gaussian profile assumption.
 This checks the normalization and mapping of levels to lines.
 The step number and both clock components identify each sample.
 
+## Does the line quadrature resolve this transition?
+
+At steps 143 and 146 freeze the gas, retain the spectral continuum
+and solve for the line populations again. At the production settings,
+one equal-area annulus per shell and at least two frequency samples
+per narrowest Doppler width, both saved population arrays reproduced
+exactly with Julia 1.12.6 at -O2. The first attempt at -O0 failed
+this check at 143, so the comparison uses only the original settings.
+Each [transfer solution](refinement.csv) took three iterations at
+the original population tolerance of 1e−12.
+
+| Change from production to 4 annuli and 8 samples per width | Step 143 | Step 146 |
+|---|---:|---:|
+| Escaping power | −0.01472% | −0.04145% |
+| Sum of absolute changes in shell losses / sum of absolute production losses | 0.01472% | 0.04146% |
+| Largest fractional change in a shell loss | 0.06338% | 0.14044% |
+| Escaping power change from the intermediate 2 annuli and 4 samples | −0.00342% | −0.00973% |
+
+The [largest fractional changes](profile.csv) occur in shell 55 in
+both comparisons. Every shell has positive net loss here. Doubling
+only frequency sampling changes total escaping power by less than
+5e−15 relative. Angular sampling accounts for most of the difference.
+The largest normalized sum of absolute discrepancies between loss
+and luminosity differences is 3.88e−13 across all ten solves. This
+tests transport conservation separately from quadrature accuracy.
+The comparison covers only these frozen states. Repeat as optical
+depths rise before considering a change to the production grid.
+
 ## Gas and energy
 
 At step 146, [24.36% of the central hydrogen nuclei](central.csv)
@@ -73,6 +101,11 @@ cat "$check/through-135/prefix.sha256" "$b/prefix.sha256" | cmp - "$d/prefix.sha
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
   scripts/line_depths.jl "$TABLES" "$s" "$RUN" 0 146
 python3 -B test/test_check_line_depths.py
+q="$check/quadrature146"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/line_refinement.jl "$TABLES" "$RUN" "$d/prefix.sha256" "$q" 143 146
+cmp "$q/refinement.csv" "$b/refinement.csv"
+cmp "$q/profile.csv" "$b/profile.csv"
 python3 -B scripts/check_line_depths.py "$TABLES" "$RUN" "$d" "$s" | cmp - "$b/check.csv"
 awk -F, 'NR==1||($1>=143&&($2==23||$2==146||$2==139||$2==34))' "$s/lines.csv" | cmp - "$b/transitions.csv"
 python3 -B scripts/cloud_chemistry.py "$RUN" 136 146 --zone binding | cmp - "$b/binding.csv"
