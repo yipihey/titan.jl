@@ -158,3 +158,36 @@ do
 done
 (cd "$OUT" && shasum -a 256 281/bins-1.h5 282/bins-1.h5 283/bins-1.h5) > "$OUT/bins.sha256"
 ```
+
+## Isolate nonlinear convergence
+
+The first stage is an Eulerian solve from the initial state at
+γ times the accepted duration. Test it directly, without rerunning
+earlier rejected proposals. Start at the original nonlinear tolerance
+and tighten by two successive decades to test sensitivity. Keep the
+H₂ coupling criterion, physics, mesh and timestep fixed. These are
+local diagnostics. The standalone solve does not advance the cloud.
+
+```sh
+set -e
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
+  scripts/cloud_midpoint.jl "$TABLES" "$TRIAL" "$HERE/../adiabat/prefix.sha256" \
+  "$PROBE" 281 1e-7 1e-8
+python3 -B - "$HERE/momentum/momentum.csv" "$PROBE/momentum.csv" <<'PY'
+import csv, sys
+ref,trial = (next(csv.DictReader(open(p))) for p in sys.argv[1:])
+assert ref["point"] == "midpoint" and trial["tol"] == "1.0e-6"
+assert ref["step"] == trial["step"] == "281"
+for key in list(ref)[list(ref).index("old_g"):]:
+    assert ref[key] == trial[key], key
+PY
+```
+
+HERE contains this file and PROBE must be a new directory. Only use
+the isolated solve to interpret the original after this comparison
+passes. The saved row scale is the maximum from the last Jacobian
+assembly. Reuse can make its evaluation state differ from the final
+iterate. The normalized value divides the absolute residual in dyn
+by this scale. The velocity row carries unit weight. The returned
+nonlinear norm covers all rows. Failed trials appear in solves.csv
+only.
