@@ -194,6 +194,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
   </div>
 
+  <p id="clockStop" class="note" hidden></p>
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
@@ -1659,6 +1660,13 @@ function updateStepGuides(R) {
 // Controls, run list, refresh
 // ---------------------------------------------------------------------------------------------------------------------
 function showWarnings() {
+  const selected = MAN.runs.find(r=>r.name===ST.run);
+  const stop = selected?.clock_stop, note = $("clockStop");
+  note.hidden = !stop;
+  note.textContent = stop ?
+    "Numerical stop after step " + selected.log_step + ". At " + stop.time_s +
+    " s, adding the attempted " + stop.attempt_dt_s + " s left the clock unchanged. " +
+    "The next representable time is " + stop.spacing_s + " s later. The rejected attempt is excluded from the history." : "";
   const warnings = MAN.runs.map(({name}) => {
     const r = RUNS[name];
     if (!r?.err) return "";

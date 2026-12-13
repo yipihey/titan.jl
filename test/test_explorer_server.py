@@ -57,6 +57,18 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_clock_stop(self):
+        record = self.run_dir/"status.toml"
+        failure = ('state = "failed"\nstep = 2\nfailure_mode = "time_resolution"\n'
+                   'time_s = 1.3691189485241373e14\nattempt_dt_s = 0.007\nattempt_error = +inf\n')
+        record.write_text(failure)
+        self.assertEqual(self.entry()["clock_stop"],dict(time_s=1.3691189485241373e14,
+                         attempt_dt_s=.007,spacing_s=.015625))
+        for prior,new in (("0.007","0.008"),("0.007","+inf"),("0.007","-1"),
+                          ("failed","running"),("time_resolution","newton")):
+            record.write_text(failure.replace(prior,new))
+            self.assertNotIn("clock_stop",self.entry())
+
     def test_radiation_replay_binding(self):
         run = viewer["Run"](self.run_dir, 1, info)
         original = run.describe()

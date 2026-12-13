@@ -25,6 +25,16 @@ def finite(value):
     return number if math.isfinite(number) else None
 
 
+def clock_stop(status):
+    """Expose only finite clock data from a confirmed no-progress addition."""
+    if status.get("state")!="failed" or status.get("failure_mode")!="time_resolution":
+        return None
+    t,dt = status.get("time_s"),status.get("attempt_dt_s")
+    if not all(type(v) in (int,float) and 0<v<math.inf for v in (t,dt)) or t+dt!=t:
+        return None
+    return dict(time_s=t,attempt_dt_s=dt,spacing_s=math.ulp(t))
+
+
 STAGES = ("midpoint", "endpoint")
 LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
 RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
@@ -235,6 +245,9 @@ class Run:
             entry["julia_output"] = True
             entry["label"] += " · Julia output · source provenance unavailable"
         if self.managed:
+            stop = clock_stop(status)
+            if stop:
+                entry["clock_stop"] = stop
             raw = (self.root / "provenance.json").read_bytes()
             entry["provenance_id"] = hashlib.sha256(raw).hexdigest()
             for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer)):

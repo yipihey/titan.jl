@@ -398,6 +398,11 @@ The prefix identifies the input states. The separate Julia test checks
 the full replayed states against those inputs. Keep its solver version
 and test results with the stage file.
 
+On a numerical clock stop, the viewer reports the last accepted step,
+the rejected duration and the spacing of the simulation clock. When
+the accepted durations are close to that spacing, use their sum for
+the physical interval. The rejected attempt contributes no elapsed time.
+
 The live viewer reads versioned files. If a managed run advances during
 a download, the viewer requests one fresh snapshot after checking the
 run and replay identities. A second conflict leaves the previous
