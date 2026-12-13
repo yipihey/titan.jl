@@ -16,7 +16,51 @@ are at most 8.75e−5 K in temperature and 6.28e−5 m/s in face
 speed. Run 54 then shortens its next step to land on an earlier
 target. It also predates the fixed-origin update. The 21.25 m/s
 peak across 54–55 cannot isolate the effect of the reconstruction.
-Use a separate control with identical inputs and target for that.
+
+## Same endpoint and starting state
+
+The new [control](control.csv) and [bounded trial](bounded.csv)
+began with identical configuration, boundary and dependency files.
+All [48 exported checkpoint fields](start.csv) in the comparison
+match at initialization, including molecular populations. The
+[28 shared clocks](shared.csv) are the first 27 states including
+initialization, followed by the exact 15,000 yr endpoint. Each
+calculation took 35 accepted steps. The control agrees with the
+Run 54 comparison above field by field at step 26.
+
+| Quantity | Control | Bounded |
+|---|---:|---:|
+| First sampled outward peak (m/s) | 6.413 | 6.413 |
+| Central temperature range (K) | 14.751 | 14.680 |
+| Peak sampled outward face speed (m/s) | 19.885 | 18.185 |
+| Age at that peak (yr) | 14,190.7 | 14,100.3 |
+| Outward peak at 15,000 yr (m/s) | 8.031 | 9.341 |
+| Central temperature at 15,000 yr (K) | 256.186 | 256.573 |
+| GMRES iterations including retries | 664 | 684 |
+| H₂ transfers | 109 | 117 |
+| Time error retries | 1 | 3 |
+| Step wall time including compilation (s) | 977 | 1,017 |
+
+The [control](control/solver.csv) and [trial](bounded/solver.csv)
+first take different durations at step 27. At step 29 the times
+differ by 1.03 days and the central temperatures by 3.45e−6 K.
+The time error estimates are 0.4276607 and 0.4276613. Yet the
+control uses 20 Newton iterations against 11 in the trial. The
+[controller](../../../../../src/solver/Trbdf2.jl) uses the most
+expensive stage and fallback history to limit growth. The control
+increases its timestep by a factor 1.05 and the trial by 1.362.
+The next samples are 393 yr apart.
+
+At the [common endpoint](end.csv) the maximum local fractional
+density difference is 0.222%, the maximum absolute temperature
+difference is 0.387 K and the largest face speed difference is
+1.31 m/s. Cumulative H₂ escape differs by 1.82e−9 relative.
+The smaller sampled peak reverses order at the common endpoint.
+These histories combine reconstruction and adaptive time sampling.
+They give no clear evidence that bounding faces suppresses the
+wave or reduces cost. Keep this change experimental. The
+[separate spatial study](../../density/space/wave/README.md)
+shows a larger sensitivity to grid spacing in the first pulse.
 
 The [solver history](bounded/solver.csv) records 684 GMRES iterations,
 117 transfers, three time error retries and no Newton retries.
@@ -51,7 +95,15 @@ file hashes and timings. A repeat run has its own provenance.
 d=docs/verification/red/startup/paired
 python3 -B scripts/cloud_prefix.py "$BOUNDED" 35 "$d/bounded"
 python3 -B scripts/red_reversal.py "$BOUNDED" 35 --core | cmp - "$d/bounded.csv"
-python3 -B "$d/../compare.py" "$d/bounded.csv"
+python3 -B scripts/cloud_prefix.py "$CONTROL" 35 "$d/control"
+python3 -B scripts/red_reversal.py "$CONTROL" 35 --core | cmp - "$d/control.csv"
+python3 -B scripts/red_reversal.py "$CONTROL" 35 --solver "$BOUNDED" 35 | cmp - "$d/shared.csv"
+python3 -B "$d/../compare.py" "$d/control.csv" "$d/bounded.csv"
+for spec in 0:start 26:run54-26 35:end
+do
+  file=$(printf 'ck/ck_%09d.h5' "${spec%:*}")
+  python3 -B scripts/compare_cloud_states.py "$CONTROL/$file" "$BOUNDED/$file" | cmp - "$d/${spec#*:}.csv"
+done
 python3 -B scripts/compare_cloud_states.py "$RUN54/ck/ck_000000026.h5" \
   "$BOUNDED/ck/ck_000000026.h5" | cmp - "$d/run54-26.csv"
 ```

@@ -92,8 +92,11 @@ before proposing a change to the coupled model.
 
 ## Face reconstruction trial
 
-The [coupled red trial](paired/README.md) follows the bounded
-reconstruction through 15,000 yr with all H₂ lines active.
+The [coupled red pair](paired/README.md) compares the two face
+rules through exactly 15,000 yr with all H₂ lines active. The
+central temperature spans 14.75 K in the control and 14.68 K
+in the bounded trial. The first outward pulse is nearly identical
+through the last shared sample at 4,801 yr.
 
 The useful earlier change in 2cc0e3e bounds extrapolation on a
 stretched grid. Its harmonic formula uses distances from the donor
