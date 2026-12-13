@@ -15,6 +15,7 @@ include("test_buoyancy_pressure.jl")
 include("test_parcel_adiabat.jl")
 include("test_tdc_diffusion.jl")
 include("test_radiation_work.jl")
+include("test_outer_reflection.jl")
 
 @testset "Science workflow" begin
     @testset "Turbulent diffusion" begin

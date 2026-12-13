@@ -75,6 +75,8 @@ end
 @inline function _bzyp(sf, dtau, k::Int)
     hm = 0.5 * (dtau[k - 1] + dtau[k])
     hp = 0.5 * (dtau[k] + dtau[k + 1])
+    # Coincident optical nodes have no resolved slope.
+    (iszero(value(hm)) || iszero(value(hp))) && return zero(hm)
     dm = (sf[k] - sf[k - 1]) / hm
     dp = (sf[k + 1] - sf[k]) / hp
     ((value(dm) > 0.0 && value(dp) > 0.0) || (value(dm) < 0.0 && value(dp) < 0.0)) || return zero(dm)
@@ -104,7 +106,8 @@ function bezier_layers!(sl::AbstractVector{T}, cl::AbstractVector{T}, sr::Abstra
         end
         lo, up = value(Si) <= value(Sj) ? (Si, Sj) : (Sj, Si)
         c = value(c) < value(lo) ? lo : (value(c) > value(up) ? up : c)
-        t = dtau[i] / (dtau[i] + dtau[i + 1])
+        # Neither half-layer contributes when both are transparent.
+        t = iszero(value(hi)) ? zero(hi) : dtau[i] / (dtau[i] + dtau[i + 1])
         u = 1.0 - t
         Bt = u * u * Si + 2.0 * t * u * c + t * t * Sj
         Q  = u * Si + t * c
@@ -120,19 +123,6 @@ function bezier_layers!(sl::AbstractVector{T}, cl::AbstractVector{T}, sr::Abstra
     return nothing
 end
 
-"""
-Compute Eddington factors `f_edd[1:nz] = K/J`, interface flux factors `h_edd[1:nz+1] = H/J`,
-and boundary factors `(g_in, g_out)` for a single radiation group using monotone quadratic
-Bézier formal solution. Generic over `T <: Real` (`Float64` or `ForwardDiff.Dual`).
-
-Arguments:
-- `r[1:nz+1]`: interface radii [cm]
-- `chi_R[1:nz]`: total extinction coefficient [cm⁻¹] (already `ρ * χ_R_mass`)
-- `sf[1:nz]`: zone-centre total source function `S = (emiss/(4π) + σ_s c E/(4π)) / chi_R`
-- `I_in`, `I_out`: isotropic incoming intensities at inner/outer boundary
-- `inner_reflect`: if `true`, reflecting inner boundary (`I⁺(μ) = I⁻(μ)`, e.g. spherical centre or planar wall)
-- `spherical`: `false` for planar (`μ = 0`), `true` for spherical (`μ = 2`)
-"""
 struct _BezierWS{T}
     dtau::Vector{T}
     sf::Vector{T}
@@ -190,17 +180,56 @@ function _bezier_ws(::Type{T}, nz::Int, ncor::Int) where {T}
     return ws::_BezierWS{T}
 end
 
+# Along a ray from its innermost point to the wall, integrate the
+# sources delivered to each end with zero incident intensity. For a
+# reflecting inner end, the unknown incident intensity at the outer
+# wall satisfies I = outward + transmission*(inward + transmission*I).
+function _mirror_incident(depth, layers, sl, cl, sr, inner_reflect, I_in)
+    outward = inward = tau = zero(I_in)
+    transmission = one(I_in)
+    @inbounds for l in layers
+        d = depth(l)
+        ex, al, be, ga = bzcoef(d)
+        outward = ex * outward + al * sr[l] + be * sl[l] + ga * cl[l]
+        inward += transmission * (al * sl[l] + be * sr[l] + ga * cl[l])
+        transmission *= ex
+        tau += d
+    end
+    inner_reflect || return outward + transmission * I_in
+    # An entirely transparent closed ray has no prescribed intensity.
+    # Take the unforced homogeneous solution. expm1 resolves thin paths
+    # even when transmission rounds to one.
+    iszero(value(tau)) && return zero(I_in)
+    return _qd(outward + transmission * inward, -expm1(-2 * tau))
+end
+
+@inline function _ray_depth(rp, p, chi_R, j, l, nc)
+    rl, rl1 = rp[l], rp[l + 1]
+    xjl = j == nc + l ? zero(rl) : _sqrtdom(rl * rl - p[j] * p[j])
+    xjl1 = _sqrtdom(rl1 * rl1 - p[j] * p[j])
+    return chi_R[(l + 1) >> 1] * (xjl1 - xjl), xjl
+end
+
+"""
+Compute centre K/J, interface H/J and hemisphere flux factors for one
+radiation group. Supply interface radii (cm), volume extinction (cm⁻¹)
+and zone source functions. Each reflecting wall returns the intensity
+at the same |μ| and ignores its external intensity. Otherwise `I_in`
+and `I_out` specify isotropic incidence. Set `spherical=false` for a slab.
+"""
 function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
                         r::AbstractVector{T}, chi_R::AbstractVector{T}, sf_in::AbstractVector{T};
                         I_in::T = zero(T), I_out::T = zero(T),
-                        inner_reflect::Bool = true, spherical::Bool = true,
+                        inner_reflect::Bool = true, outer_reflect::Bool = false,
+                        spherical::Bool = true,
                         ncor::Int = 4) where {T<:Real}
     nz = length(chi_R)
     nl = 2 * nz
     ws = _bezier_ws(T, nz, max(ncor, 0))
     dtau = ws.dtau; sf = ws.sf; sl = ws.sl; cl = ws.cl; sr = ws.sr
 
-    # Background split over isotropic outer incident intensity I_out
+    # A reflecting wall has angle-dependent incidence and no external bath.
+    outer_reflect && (I_out = zero(T))
     @inbounds for k in 1:nz
         dtau[k] = chi_R[k] * (r[k + 1] - r[k])
         sf[k]   = sf_in[k] - I_out
@@ -216,9 +245,10 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
 
         # Inward sweep from outer boundary (index nz+1) to inner boundary (index 1)
         @inbounds for a in 1:nang
-            Im[a] = zero(T) # excess over I_out
             w = 0.5 * GL8_W[a]
             mu = GL8_MU[a]
+            Im[a] = outer_reflect ? _mirror_incident(
+                l -> 0.5 * dtau[(l + 1) >> 1] / mu, 1:nl, sl, cl, sr, inner_reflect, I_in) : zero(T)
             J_i[nz + 1] += w * Im[a]
             H_i[nz + 1] -= w * mu * Im[a]
         end
@@ -334,20 +364,28 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
         ro = rp[nl + 1]
         for j in 1:nray
             xmu[j, nl + 1] = j == nray ? zero(T) : _sqrtdom(one(T) - (p[j] / ro)^2)
-            Im_node[j, nl + 1] = zero(T)
+            if outer_reflect
+                # A tangent ray turns back at its impact parameter. The
+                # grazing limit at the wall is the local source for a
+                # nonzero surface extinction.
+                if j == nray
+                    Im[j] = iszero(value(chi_R[nz])) ? zero(T) : sf[nz]
+                else
+                    Im[j] = _mirror_incident(
+                        l -> first(_ray_depth(rp, p, chi_R, j, l, nc)),
+                        max(1, j - nc):nl, sl, cl, sr, inner_reflect || j > nc + 1, I_in)
+                end
+            end
+            Im_node[j, nl + 1] = Im[j]
         end
     end
 
     # Inward sweep: l = nl down to 1
     @inbounds for l in nl:-1:1
-        k = (l + 1) >> 1
         nj = nc + l # rays reaching node rp[l] (ray nj is tangent at rp[l], mu = 0)
         rl = rp[l]
-        rl1 = rp[l + 1]
         for j in 1:nj
-            xjl  = j == nj ? zero(T) : _sqrtdom(rl * rl - p[j] * p[j])
-            xjl1 = _sqrtdom(rl1 * rl1 - p[j] * p[j])
-            dtjl = chi_R[k] * (xjl1 - xjl)
+            dtjl, xjl = _ray_depth(rp, p, chi_R, j, l, nc)
             ex, al, be, ga = bzcoef(dtjl)
             exb[j, l] = ex; alb[j, l] = al; beb[j, l] = be; gab[j, l] = ga
             Im[j] = ex * Im[j] + al * sl[l] + be * sr[l] + ga * cl[l]
@@ -378,7 +416,15 @@ function bezier_eddfac!(f_edd::AbstractVector{T}, h_edd::AbstractVector{T},
             d2 = 0.5 * (Ip_v[j + 1] - Im_v[j + 1])
             J_acc += 0.5 * (s1 + s2) * dm
             H_acc += 0.5 * (m1 * d1 + m2 * d2) * dm
-            K_acc += 0.5 * (m1 * m1 * s1 + m2 * m2 * s2) * dm
+            if outer_reflect
+                # No isotropic background was split off. Integrate μ²
+                # times the linearly interpolated intensity exactly so
+                # even the coarsest tangent grid gives K/J = 1/3 in LTE.
+                K_acc += dm/12 * ((3*m1^2 + 2*m1*m2 + m2^2)*s1 +
+                                  (m1^2 + 2*m1*m2 + 3*m2^2)*s2)
+            else
+                K_acc += 0.5 * (m1 * m1 * s1 + m2 * m2 * s2) * dm
+            end
         end
         return (J_acc, H_acc, K_acc)
     end

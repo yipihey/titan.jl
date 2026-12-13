@@ -637,7 +637,8 @@ end
                 sig_s = value(sig_s_m[g, k])
                 sf_gf_m[k, g] = vef_source(value(emiss[g, k]), value(kap_P[g, k]), sig_s, value(Eθ[g, k]), value(dθ[k]), value(Tθ[k]))
             end
-            vkey = (r_f, chi_vf_m, sf_gf_m, copy(E_cmb), copy(E_in_rad), bc.rad_inner == :reflect, sph)
+            vkey = (r_f, chi_vf_m, sf_gf_m, copy(E_cmb), copy(E_in_rad),
+                    bc.rad_inner == :reflect, bc.rad_outer == :reflect, sph)
             f_ef, h_ef, g_of = if lcache !== nothing && lcache.vef_key !== nothing &&
                                   (lcache.vef_key::typeof(vkey)) == vkey && lcache.vef_val !== nothing
                 lcache.vef_val::Tuple{Matrix{Float64},Matrix{Float64},Vector{Float64}}
@@ -653,6 +654,7 @@ end
                     res_vef = bezier_eddfac!(f_colf, h_colf, r_f, view(chi_vf_m, :, g), view(sf_gf_m, :, g);
                                              I_in = I_in_f, I_out = I_out_f,
                                              inner_reflect = (bc.rad_inner == :reflect),
+                                             outer_reflect = (bc.rad_outer == :reflect),
                                              spherical = sph)
                     g_new[g] = res_vef.g_out
                     @inbounds for k in 1:nz; f_new[g, k] = f_colf[k]; end
@@ -685,6 +687,7 @@ end
                 res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
                                          I_in = T(I_in_f), I_out = T(I_out_f),
                                          inner_reflect = (bc.rad_inner == :reflect),
+                                         outer_reflect = (bc.rad_outer == :reflect),
                                          spherical = sph)
                 g_out[g] = res_vef.g_out
                 @inbounds for k in 1:nz; f_edd[g, k] = f_col[k]; end
