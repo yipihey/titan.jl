@@ -281,7 +281,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <section id="sec_h2" hidden>
     <div class="sechead"><h2 id="h2heading">H₂ line transfer</h2></div>
-    <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Gas loss includes continuum heating from line absorption. <span id="h2continuum"></span> Transfer uses CMB illumination without a stellar line source. Values shown are at the saved time. The step energy budget uses both integration stages for TR-BDF2.</p>
+    <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Explicit transfer replaces analytic H₂ cooling in the infrared group. Gas loss already subtracts energy returned by continuum absorption. Count escaping line power once alongside the continuum luminosity. <span id="h2continuum"></span> Transfer uses CMB illumination without a stellar line source. Profiles show the saved time. TR-BDF2 step energies use both stages.</p>
     <p class="note" id="h2fixed">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
     <p id="h2range" class="specwarn" hidden></p>
     <div class="grid" id="profiles_h2"></div>
@@ -434,6 +434,7 @@ const PANELS = [
   { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
   { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
   { s: "cv", t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
   { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
@@ -443,7 +444,7 @@ const PANELS = [
   { s: "cv", t: "Adiabatic exponent Γ₁ (TDC block)", c: [["cv_gam1", "Γ₁", false, false, "--run-a"]], ref: 5 / 3, refs: [[4 / 3, "--c4", "4/3"]], leg: true, cur: true },
   { s: "cv", t: "δ = −∂ln ρ / ∂ln T at constant P (TDC block)", c: [["cv_delta", "δ", false, false, "--run-a"]], cur: true },
   { s: "h2", t: "H₂ exchange (erg cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
-    c: [["h2_line_net", "lines", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
+    c: [["h2_line_net", "gas loss", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
   { s: "h2", t: "Net H₂ gas loss per shell (erg s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -605,7 +606,11 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_parcel_deficit"] = {label:[label+" · parcel density deficit",false],
     fields:["parcel_deficit"], note:"At the zone’s outer face, −Δρ/ρ = drive − loss is the linear response at constant pressure. A large magnitude challenges that approximation. Check the speed and heat flux for active transport."};
   siteTracks[site+"_parcel_flux"] = {label:[label+" · outer face heat flux (erg cm⁻² s⁻¹)",false],
-    fields:["parcel_flux"], note:"Replayed convection at the zone’s outer face. Positive heat flux points outwards. A stationary face carries no heat."};
+    fields:["parcel_flux"], note:"Convection at the zone’s outer face. Positive heat flux points outwards. A stationary face carries no heat."};
+  siteTracks[site+"_parcel_renewal"] = {label:[label+" · parcel crossing rate (s⁻¹)",true],
+    fields:["parcel_renewal"], note:"At the outer face, 2w/ℓ is the inverse time to cross half a mixing length at the current turbulent speed. Zero speed gives zero rate."};
+  siteTracks[site+"_parcel_radiative"] = {label:[label+" · parcel radiative rate (s⁻¹)",true],
+    fields:["parcel_radiative"], note:"At the outer face, 4Ua/ℓ is the relaxation rate inferred from the steady mixing-length relation. Compare with the crossing rate. This is a diagnostic of the convection model."};
   siteTracks[site+"_cv_heat"] = {label:[label+" · convective heating (erg g⁻¹ s⁻¹)",false],
     fields:["cv_heat"], note:convNote};
   siteTracks[site+"_line_heating"] = {label:[label+" · H₂ line heating (erg g⁻¹ s⁻¹)",false],

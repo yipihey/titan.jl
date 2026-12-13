@@ -43,5 +43,5 @@ function face_response(ws,k,a,b,cfg,halo,par;ambient=nothing)
     v,U = tdc_ay(ell,g,δ,hp,cp,rho,kap,T)
     w = ws.wθ[j]
     flux = tdc_flux(w,v,U,sup,ell,rho,cp,T,hp,par)
-    (;sup,loss=2U*w/v,flux,local_acc=tdc_local(w,v,U,sup,ell,par))
+    (;sup,loss=2U*w/v,flux,local_acc=tdc_local(w,v,U,sup,ell,par),ell,a=v,U,g,delta=δ,cp)
 end

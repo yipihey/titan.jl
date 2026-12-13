@@ -6,6 +6,10 @@ velocity and transport questions separate. The tests below change
 neither production physics nor the initial state of an existing run.
 A replacement closure is a research decision.
 
+The [offline parcel histories](parcel-history/README.md) compare the
+instantaneous contrast with the time available to develop it in the
+collapsing cloud and in a separate heated stellar benchmark.
+
 ## What triggers the failure?
 
 The [initialization audit][initial] confirms self-gravity plus a static

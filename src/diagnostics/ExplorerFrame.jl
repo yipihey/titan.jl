@@ -15,6 +15,7 @@ module ExplorerFrame
 using Printf
 using ..Constants: C_LIGHT, G_NEWTON, SIGMA_SB, A_RAD, M_SUN, R_SUN, L_SUN, YR_S, M_H
 using ..Config: TitanConfig
+using ..TDC: parcel_terms
 using ..State: SimState
 using ..Trbdf2: H2Coupling, check_h2_mode, _line_snapshot, _transfer!, _with_lines
 using ..MeshMotion: is_spherical, face_area
@@ -257,7 +258,40 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         scale = sum(abs,ws.Λ_net .* volume)
         adds!("h2_closure",scale > 0 ? sum(abs,loss .* volume .- diff(ws.luminosity))/scale : NaN)
     end
+    ltdc && _add_parcel_fields!(add!, st.w, cfg.convection.alpha_mlt, sink)
     return ExplorerFrameData(F, sn, sv)
+end
+
+function _add_parcel_fields!(add!, speed, alpha, sink)
+    # Align with the momentum columns and the independent checkpoint
+    # replay. Zone k owns face k+1. No parcel crosses the surface.
+    n = length(speed)-1
+    labels = (
+        theta="Linear parcel temperature excess ΔT/T at the outer face including eddy losses.",
+        deficit="Linear density deficit −Δρ/ρ at the outer face. Positive means lighter. Values near unity challenge the linear approximation.",
+        drive="Driving contribution to the outer face density deficit before radiative loss.",
+        loss="Radiative loss subtracted from the outer face density deficit.",
+        speed="Turbulent speed at the outer face [cm/s].",
+        flux="Convective heat flux at the outer face [erg cm⁻² s⁻¹], positive outwards.",
+        buoyancy="Local buoyancy acceleration at the outer face [cm s⁻²] before drag and transport.",
+        renewal="Outer face crossing rate 2w/ℓ [s⁻¹] for the half mixing length.",
+        radiative="Outer face radiative relaxation rate 4Ua/ℓ [s⁻¹] from the steady mixing-length relation.")
+    columns = map(_ -> fill(NaN,n),labels)
+    for k in 1:n-1
+        j = k+1
+        columns.speed[k] = speed[j]
+        columns.flux[k] = sink[:F_conv][j]
+        iszero(sink[:has_g][j]) && continue
+        δ = (sink[:delta][k]+sink[:delta][j])/2
+        terms = parcel_terms(speed[j],sink[:a_if][j],sink[:U_if][j],
+                             sink[:sup_if][j],sink[:ell_if][j],δ,alpha)
+        for name in keys(terms)
+            columns[name][k] = terms[name]
+        end
+    end
+    for name in keys(labels)
+        add!("parcel_"*String(name),labels[name],columns[name])
+    end
 end
 
 function _add_convective_heat!(add!, conv_power, dm)

@@ -103,11 +103,28 @@ end
     return a, U
 end
 
+@inline _loss(w,a,U) = 2.0 * U * w / a
+@inline _contrast(w,a,U,sup) = sup - _loss(w,a,U)
+
 @inline tdc_local(w, a, U, sup, ℓ, par::TDCPar) =
-    (par.A_s * a * a * (sup - 2.0 * U * w / a) - par.A_d * w * w) / ℓ
+    (par.A_s * a * a * _contrast(w,a,U,sup) - par.A_d * w * w) / ℓ
 
 @inline tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar) =
-    par.A_c * ρ * c_P * T * w * (ℓ / (2.0 * H_P)) * (sup - 2.0 * U * w / a)
+    par.A_c * ρ * c_P * T * w * (ℓ / (2.0 * H_P)) * _contrast(w,a,U,sup)
+
+"""Separate the two terms in the linear contrast on an active interior face.
+
+Compute the difference before reducing precision. Near the centre the
+individual terms can be orders of magnitude larger than their difference.
+The buoyancy term excludes nonlinear drag and transport (unit A_s).
+"""
+@inline function parcel_terms(w,a,U,sup,ℓ,δ,alpha_mlt)
+    net = _contrast(w,a,U,sup)
+    half = alpha_mlt/2
+    theta = half*net
+    (;theta,deficit=δ*theta,drive=δ*half*sup,loss=δ*half*_loss(w,a,U),
+      buoyancy=a*a*net/ℓ,renewal=2w/ℓ,radiative=4U*a/ℓ)
+end
 
 @inline tdc_pturb(w1, w2, ρ, par::TDCPar) = par.α_p * ρ * 0.5 * (w1 * w1 + w2 * w2)
 

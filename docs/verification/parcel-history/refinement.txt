@@ -1,0 +1,16 @@
+outer 32 max changes / peak 2.588e-12 5.405e-14 2.243e-12 3.505e-12
+outer 128 max changes / peak 5.08e-13 3.537e-13 5.08e-13 2.197e-13
+stellar 32 max changes / peak 9.612e-08 1.226e-07 9.612e-08 4.442e-08
+stellar 128 max changes / peak 6.007e-09 7.664e-09 6.007e-09 2.776e-09
+base-original 512 max changes / peak 3.634e-05 7.029e-05 1.1e-07 7.181e-06
+base-original 2048 max changes / peak 2.312e-06 4.508e-06 6.875e-09 4.514e-07
+base-pressure 512 max changes / peak 3.773e-05 6.881e-05 1.279e-07 7.152e-06
+base-pressure 2048 max changes / peak 2.401e-06 4.413e-06 7.992e-09 4.497e-07
+base-frozen 512 max changes / peak 5.551e-05 5.551e-05 1.824e-05 1.158e-05
+base-frozen 2048 max changes / peak 3.564e-06 3.564e-06 1.171e-06 7.395e-07
+fine-original 512 max changes / peak 2.496e-05 5.059e-06 1.451e-07 2.675e-05
+fine-original 2048 max changes / peak 1.578e-06 3.199e-07 9.068e-09 1.686e-06
+fine-pressure 512 max changes / peak 2.437e-05 5.528e-06 1.479e-07 2.631e-05
+fine-pressure 2048 max changes / peak 1.541e-06 3.496e-07 9.243e-09 1.658e-06
+fine-frozen 512 max changes / peak 3.952e-05 3.952e-05 5.216e-05 1.233e-05
+fine-frozen 2048 max changes / peak 2.53e-06 2.53e-06 3.339e-06 7.843e-07

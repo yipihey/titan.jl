@@ -151,9 +151,13 @@ def publish(path,run,start,stop,output,manifest,reference):
                     f"the {side} shell’s gas pressure for the warm contrast ΔT = T_face θ. "
                     "Above 1 the parcel cannot balance pressure. Negative contrasts are omitted. "
                     "Check speed for active transport. This tests an assumption, not the evolved field.")
-    added = [["parcel_"+k,d] for k,d in columns.items()]
-    if set(k for k,_ in added).intersection(k for k,_ in fields):
-        raise ValueError("Duplicate parcel fields")
+    # Recent native exports already carry the original face terms.
+    # Verify them against the separate replay before adding any new
+    # columns (e.g. the warm-parcel pressure test).
+    native = {k[7:]:i for i,(k,_) in enumerate(fields) if k.startswith("parcel_")}
+    if native and (not FIELDS.keys() <= native.keys() or "parcel_replay" in meta):
+        raise ValueError("Incomplete native parcel fields or duplicate replay")
+    added = [["parcel_"+k,d] for k,d in columns.items() if k not in native]
     fields.extend(added)
     for filename, names in LEDGERS.items():
         join_steps(meta,run/filename,names)
@@ -177,7 +181,14 @@ def publish(path,run,start,stop,output,manifest,reference):
                 f["off"] = dest.tell()
                 dest.write(block)
                 for k in columns:
-                    dest.write(struct.pack(f"<{n}f",*(r[k] for r in group),math.nan))
+                    values = struct.pack(f"<{n}f",*(r[k] for r in group),math.nan)
+                    if k not in native:
+                        dest.write(values)
+                    else:
+                        offset = 4*n*native[k]
+                        if block[offset:offset+4*(n-1)] != values[:-4] or not math.isnan(
+                                struct.unpack_from("<f",block,offset+4*(n-1))[0]):
+                            raise ValueError(f"Native {k} differs from the replay")
         # Keep solver history for the accepted-duration clock in the viewer.
         with (source/"perf.csv").open() as src, (stage/"perf.csv").open("x") as dst:
             dst.write(src.readline())

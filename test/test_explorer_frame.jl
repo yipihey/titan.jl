@@ -321,6 +321,24 @@ end
         @test F["cv_Q"] == sink[:Q_gas]
         @test occursin("positive into gas",only(d for (k,d,_) in fd.fields if k=="cv_Q"))
         @test maximum(F["cv_w"]) > 0 && maximum(F["L_conv"]) > 0
+        for key in ("theta","drive","loss","deficit","buoyancy","speed","flux","renewal","radiative")
+            @test isnan(F["parcel_"*key][end])
+        end
+        @test F["parcel_flux"][1:end-1] == sink[:F_conv][2:end-1]
+        @test F["parcel_speed"][1:end-1] == st.w[2:end-1]
+        for k in 1:st.nz-1
+            j = k+1
+            ell = sink[:ell_if][j]
+            w = st.w[j]
+            a,U = sink[:a_if][j],sink[:U_if][j]
+            pair(v) = (v[k]+v[j])/2
+            theta = F["parcel_theta"][k]
+            @test F["parcel_deficit"][k] == pair(sink[:delta])*theta
+            @test F["parcel_renewal"][k]*ell ≈ 2w
+            @test F["parcel_radiative"][k]*ell ≈ 4U*a
+            @test F["parcel_buoyancy"][k] ≈ a^2*(sink[:sup_if][j]-2U*w/a)/ell
+            @test F["parcel_flux"][k] ≈ pair(st.rho)*w*pair(sink[:cp])*pair(st.T)*theta
+        end
         @test maximum(abs.(sum(F["L_$g"] for g in 1:cfg.radiation.ngroups) .- F["L"])) <= 1e-12 * maximum(abs.(F["L"]))
     end
 
