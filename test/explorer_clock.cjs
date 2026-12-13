@@ -61,6 +61,42 @@ async function verify(browser,touch) {
     assert(Math.abs(Number(value)+dt)<=steps.length*Number.EPSILON*dt);
     if(i) dt+=steps[i-1][2];
   }
+  // At this epoch the solver dt is smaller than the clock increment.
+  // Pin first in forward and then in reverse chronological order.
+  await page.evaluate(()=>window.__ex.seek(376));
+  await page.click("#pin");
+  assert(!await page.isVisible("#intervalPanel"));
+  await page.evaluate(()=>window.__ex.seek(377));
+  assert(await page.isVisible("#intervalPanel"));
+  const [one] = await Promise.all([page.waitForEvent("download"),page.click("#intervalCSV")]);
+  function summary(file) {
+    const [head,row] = fs.readFileSync(file,"utf8").trim().split("\r\n");
+    const values = row.split(",");
+    return Object.fromEntries(JSON.parse("["+head+"]").map((k,i)=>[k,values[i]]));
+  }
+  const single = summary(await one.path());
+  assert.equal(+single.duration_s,last[2]);
+  assert.equal(+single.clock_increment_s,clock);
+  assert.equal(+single.accepted,1);
+  await page.click("#pin");
+  await page.click("#pin");
+  await page.evaluate(()=>window.__ex.seek(350));
+  const [multiple] = await Promise.all([page.waitForEvent("download"),page.click("#intervalCSV")]);
+  const range = summary(await multiple.path());
+  assert.equal(+range.from_step,350);
+  assert.equal(+range.to_step,377);
+  assert(Math.abs(+range.duration_s-span) < 8*Number.EPSILON*span);
+  const total = i => data.slice(-27).reduce((a,line)=>a+Number(line.split(",")[i]),0);
+  assert.equal(+range.gmres,total(6));
+  assert.equal(+range.rejected_newton,total(8));
+  assert.equal(+range.rejected_error,total(9));
+  const wall = fs.readFileSync(path.join(root,"export/perf.csv"),"utf8").trim().split("\n")
+    .slice(-27).reduce((a,line)=>a+Number(line.split(",")[3]),0);
+  assert.equal(+range.wall_s,wall);
+  assert.equal(+range.simulated_s_per_wall_s,+range.duration_s/wall);
+  assert.equal((await read()).overflow,false);
+  await page.click("#pin");
+  assert(!await page.isVisible("#intervalPanel"));
   const sparse = await page.evaluate(()=>{
     const mk=(step,time_s,dt_s)=>({s:{step,time_s,dt_s}});
     const frames=[mk(10,100,1),mk(12,105,2)];
@@ -68,6 +104,11 @@ async function verify(browser,touch) {
     function test(v) {recentOffsets(frames,v);return frames.map(f=>f.s.recent_s)}
     const a=test(rows), b=test(rows.slice(1)), c=test([{...rows[0],dt_s:2},rows[1]]);
     const d=test([rows[0],{...rows[1],t_s:106}]);
+    const span=history=>intervalCost(history,frames[0].s,frames[1].s);
+    const partial=span(rows);
+    if (!(partial.duration_s===5 && Number.isNaN(partial.gmres) && Number.isNaN(partial.wall_s) &&
+          !span(rows.slice(1)) && !span([{...rows[0],dt_s:2},rows[1]]) &&
+          !span([rows[0],{...rows[1],dt_s:3,t_s:106}]))) throw Error("Incomplete interval accepted");
     frames.push(mk(13,106,1));
     return [a,b,c,d,test(rows),test([])];
   });

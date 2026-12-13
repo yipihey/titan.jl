@@ -269,6 +269,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div><label>Inspect step <input type="number" id="costStep" step="1" inputmode="numeric"></label><button id="stepsCSV" disabled>Step CSV</button></div>
     <div class="chips" id="perfchips" aria-live="polite"></div>
+    <div id="intervalPanel" hidden>
+      <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
+      <div class="chips" id="intervalChips"></div>
+      <p class="note">The interval begins after the earlier profile and includes the later step. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
+    </div>
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Accepted Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
@@ -279,7 +284,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>GMRES iterations across all attempts</h3><div class="val" id="pv8"></div></div><canvas id="pf8"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
@@ -690,6 +695,20 @@ function parsePerf(txt, frames = []) {
   return rows;
 }
 
+// Use accepted durations for both timelines and interval measurements.
+// Compensate rounding when combining very different step lengths.
+function elapsedTime() {
+  let sum = 0, correction = 0;
+  return {
+    get seconds() { return sum; },
+    add(dt) {
+      const term = dt - correction, next = sum + term;
+      correction = (next - sum) - term;
+      sum = next;
+    }
+  };
+}
+
 // Accumulate from the last saved frame, even if the live step ledger
 // already extends beyond it. Never subtract large ages to infer a duration.
 function recentOffsets(frames,perf) {
@@ -698,19 +717,17 @@ function recentOffsets(frames,perf) {
   for (const {s} of frames) s.recent_s = NaN;
   const end = frames.at(-1)?.s;
   if (!Number.isSafeInteger(end?.step) || !finite(end.time_s)) return;
-  let sum = 0, correction = 0, time = end.time_s;
+  const elapsed = elapsedTime();
+  let time = end.time_s;
   for (let k = end.step; k >= frames[0].s.step; k--) {
     const s = saved.get(k), row = ledger.get(k);
     if ((!s && !row) || (s && s.time_s !== time) || (row && row.t_s !== time)) break;
-    if (s) s.recent_s = sum ? -sum : 0;
+    if (s) s.recent_s = elapsed.seconds ? -elapsed.seconds : 0;
     const dt = row ? row.dt_s : s.dt_s;
     if (!finite(dt) || dt <= 0 || (s && finite(s.dt_s) && s.dt_s !== dt)) break;
     const before = ledger.get(k-1)?.t_s ?? saved.get(k-1)?.time_s;
     if (!(before < time && before + dt === time)) break;
-    // Compensate summation error across many snapshots of different lengths.
-    const term = dt - correction, next = sum + term;
-    correction = (next - sum) - term;
-    sum = next;
+    elapsed.add(dt);
     time = before;
   }
 }
@@ -1274,6 +1291,48 @@ function nearestStep(rows, step) {
   }
   return lo && (lo === rows.length || step-rows[lo-1].step <= rows[lo].step-step) ? lo-1 : lo;
 }
+// Include unsampled steps between two saved profiles. A missing count
+// invalidates that total alone. A gap in the time history invalidates the span.
+function intervalCost(rows, a, b) {
+  if (!a || !b || a.step === b.step) return null;
+  if (a.step > b.step) [a,b] = [b,a];
+  const start = nearestStep(rows, a.step+1), n = b.step-a.step;
+  if (start+n > rows.length || !finite(a.time_s)) return null;
+  const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
+  const elapsed = elapsedTime();
+  let time = a.time_s, wall = 0, gmres = 0, newton = 0, error = 0;
+  for (let i=0; i<n; i++) {
+    const o = rows[start+i];
+    if (o.step !== a.step+1+i || !(o.dt_s > 0 && finite(o.t_s) && time < o.t_s && time+o.dt_s === o.t_s)) return null;
+    elapsed.add(o.dt_s);
+    time = o.t_s;
+    wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
+    gmres += count(o.gmres);
+    newton += count(o.rej_newton);
+    error += count(o.rej_err);
+  }
+  if (time !== b.time_s || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
+  return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
+    clock_increment_s:b.time_s-a.time_s, wall_s:wall, simulated_s_per_wall_s:durationRatio(elapsed.seconds,wall),
+    gmres, rejected_newton:newton, rejected_error:error};
+}
+function drawInterval(R) {
+  const panel = $("intervalPanel"), current = R.frames[ST.i].s;
+  panel.hidden = ST.pin == null || ST.pin === current.step;
+  if (panel.hidden) return;
+  const pinned = R.frames.find(f=>f.s.step === ST.pin);
+  const span = intervalCost(R.perf,pinned?.s,current);
+  $("intervalCSV").disabled = !span;
+  panel._span = span;
+  $("intervalTitle").textContent = span ? "Steps " + (span.from_step+1) + "–" + span.to_step :
+    "Interval unavailable · incomplete or inconsistent step history";
+  const integer = v => finite(v) ? String(v) : "–";
+  $("intervalChips").innerHTML = span ? costChips([
+    ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
+    ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
+    ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)]
+  ]) : "";
+}
 function controllerReadout(o) {
   // Three significant digits can round an overshoot back to the target.
   if (o.mode === "trbdf2") return finite(o.err_est) ? String(o.err_est) : "–";
@@ -1297,11 +1356,15 @@ function perfCursor(o) {
     if (!guide.hidden) guide.style.left = A.X(o.step)+"px";
   });
 }
+function costChips(values) {
+  return values.map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
+}
 function drawPerf() {
   const R = RUNS[ST.run], P = R.perf;
   // The chart data stay fixed during playback. Only move the two guides.
   const layout = [perfCharts[0].clientWidth,devicePixelRatio,tok("--fg"),tok("--bg")].join("/");
   $("sec_perf").hidden = !P.length;
+  if (P.length) drawInterval(R);
   if (P.length && drawPerf.rows === P && drawPerf.layout === layout) return updateStepGuides(R);
   drawPerf.rows = P;
   drawPerf.layout = layout;
@@ -1313,9 +1376,9 @@ function drawPerf() {
   const xs = P.map(o => o.step), xl = P.length > 1 ? [xs[0], xs.at(-1)] : [xs[0] - 1, xs[0] + 1];
   const wall = P.map(o => o.wall_s).filter(x => x > 0), tot = wall.reduce((a, b) => a + b, 0), nrej = P.filter(o => o.rej_newton + o.rej_err > 0).length;
   const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
-  $("perfchips").innerHTML = [["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
+  $("perfchips").innerHTML = costChips([["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
     ["last 100 steps median", fmt(pct(P.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
-    ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]].map(([l, v]) => `<div class="chip"><span>${l}</span><b>${v}</b></div>`).join("");
+    ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]]);
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {
     const { g, w, h } = setup(cv), fy = ys.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
@@ -1449,6 +1512,12 @@ function downloadCSV(R,header,rows,suffix) {
   a.download = ST.run + suffix + ".csv";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+$("intervalCSV").addEventListener("click",()=>{
+  const span = $("intervalPanel")._span;
+  if (!span || $("intervalPanel").hidden) return;
+  downloadCSV(RUNS[ST.run],["run","source_sha256","provenance_sha256",...Object.keys(span)],
+              [Object.values(span)],"-interval-"+span.from_step+"-"+span.to_step);
+});
 $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];
   if (!R?.perf.length) return;

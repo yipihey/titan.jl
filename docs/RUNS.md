@@ -138,6 +138,14 @@ A numerical stop carries no implication for stellar death.
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
   frame in a different physical phase.
+- Pin a profile and select another in the same run. **Run cost and
+  time resolution** reports work after the earlier step through the
+  later one, including steps between sparse profiles. **Interval CSV**
+  includes both the sum of accepted step durations and the difference
+  in stored clocks. Step timings have four significant digits in
+  perf.csv and include retries. Compilation can dominate the first
+  step after a restart. Missing iteration counts leave a blank total.
+  Missing steps or incompatible clocks disable the interval export.
 - Choose a zone and field in the probe and press **Track zone**. The plot
   keeps that zone number even if you move the probe. Press the button
   again to replace the selection. While this track is selected, History
