@@ -53,3 +53,41 @@ python3 -B scripts/compare_cloud_forces.py "$TIGHT" 0 "$FINE" 0 | cmp - "$p/nest
 python3 -B scripts/compare_cloud_forces.py --regions "$TIGHT" 0 "$FINE" 0 | cmp - "$p/regions.csv"
 python3 -B scripts/compare_cloud_forces.py --powers "$TIGHT" 0 "$FINE" 0 | cmp - "$p/thermal.csv"
 ```
+
+## Early response at identical elapsed time
+
+At step 21 both grids have clock 19947540380.477905 s plus a zero
+low component, or 632.099 yr. The next steps have different clocks.
+The tables below retain the first sphere, the last complete plateau
+sphere and the next shared exterior boundary.
+
+| At the last complete plateau face | Run 50 | Run 51 |
+|---|---:|---:|
+| [Velocity](reg21.csv) (cm/s) | −2371.43 | −2350.41 |
+| [Pressure acceleration](force21.csv) (cm/s²) | +4.0254 × 10⁻⁸ | +5.3581 × 10⁻⁸ |
+| Gravity (cm/s²) | −1.4902 × 10⁻⁸ | −1.4903 × 10⁻⁸ |
+| Net acceleration (cm/s²) | +2.5318 × 10⁻⁸ | +3.9237 × 10⁻⁸ |
+| Enclosed gas mass (M☉) | 0.0859012 | 0.0859086 |
+| [H₂ loss inside](thermal21.csv) (erg/s) | 3.35743 × 10²⁹ | 3.35841 × 10²⁹ |
+
+The central temperatures differ by 0.0000234 K. Enclosed H₂ cooling
+differs by 0.029% and edge speed by 0.89%. The pressure acceleration at
+the transition is now 33%
+higher on the finer grid. The early agreement of integrated quantities
+does not establish convergence of the local pressure gradient.
+
+```sh
+set -eu
+p="$PWD/docs/verification/red/density/space"
+(cd "$FINE" && shasum -a 256 -c "$p/early.sha256")
+(cd "$TIGHT" && grep 'ck_000000021.h5' "$p/../time/fit/prefix.sha256" | shasum -a 256 -c -)
+compare_red_faces() {
+  dest=$1
+  shift
+  python3 -B scripts/compare_cloud_forces.py "$@" "$TIGHT" 21 "$FINE" 21 |
+    awk -F, 'NR==1 || $4==1 || $4==130 || $4==131' | cmp - "$p/$dest"
+}
+compare_red_faces force21.csv
+compare_red_faces reg21.csv --regions
+compare_red_faces thermal21.csv --powers
+```
