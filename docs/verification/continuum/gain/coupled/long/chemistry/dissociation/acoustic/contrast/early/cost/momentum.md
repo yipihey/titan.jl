@@ -191,3 +191,34 @@ iterate. The normalized value divides the absolute residual in dyn
 by this scale. The velocity row carries unit weight. The returned
 nonlinear norm covers all rows. Failed trials appear in solves.csv
 only.
+
+### Fixed-duration result at 281
+
+At the original tolerance, all 11 original first-face measurements
+match the [isolated solve](momentum/isolated.csv) exactly, including
+the signed residual. The Jacobian scale is 1.64121e16 dyn. The raw
+momentum residual has magnitude 5.01464e5 dyn. After normalization it
+is 3.05546e−11. The returned norm over all rows is 9.67008e−8,
+over 3,000 times larger. The face that showed a 1.25% momentum
+discrepancy did not set that norm.
+
+| Newton tolerance | Converged | Iterations | Cauchy steps | GMRES iterations | Returned norm |
+|---:|:---:|---:|---:|---:|---:|
+| 1e−6 | yes | 3 | 1 | 76 | 9.670083764e−8 |
+| 1e−7 | no | 25 | 23 | 831 | 9.670083765e−8 |
+| 1e−8 | no | 25 | 23 | 831 | 9.670083765e−8 |
+
+Both [tighter solves](momentum/solves.csv) exhausted the same
+iteration budget with a final dimensionless correction of 2.50e−16.
+Neither produced an accepted stage. Their identical iteration counts
+and residuals give no estimate of the error in a converged tighter
+solution. Tightening the global tolerance alone fails this fixed-time
+test. Keep the original settings for the control.
+
+The diagnostic also records the largest scaled row for each equation
+in merit.csv. The initial column group uses the last Newton iteration's
+starting residual and cached merit factors. The trial group uses the
+last trial residual with weights from the returned state. These can
+represent different iterates, particularly when a line search fails.
+Compare each maximum with the returned norm before assigning a limiting
+equation. The comparison never changes a solver decision.

@@ -5,6 +5,42 @@ include("refine_cloud_step.jl")
 include("verified_cloud.jl")
 using Titan.Trbdf2: _solve_stage!
 
+# The final nonlinear norm can come from the current iterate or a
+# line-search trial. Keep those records distinct, including the gap
+# to the returned norm. No change to the nonlinear solve is required.
+function inspect_merit(out,k,tol,st,nk,L,result)
+    nk.have_saved_band && isfinite(result.trueres) || return
+    labels = ["radius","mass","momentum","density","thermal"]
+    for g in 1:L.ng
+        append!(labels,("E_$g","F_$g"))
+    end
+    append!(labels,["chem_$i" for i in 1:L.ns])
+    append!(labels,["nuc_$i" for i in 1:L.ny])
+    L.iw > 0 && push!(labels,"convection")
+    length(labels) == L.neqn || error("Unsupported ordering")
+    # ωm stores weight/scale. Multiplying by R0 can round differently
+    # from the solver's (R0/scale)*weight. The trial uses the final
+    # weights and the same trace weight as this solver's stage call.
+    scale = nk.row_mer_saved
+    weight = Titan.NewtonKrylov._row_weights(st,L,1e-8)
+    start = abs.(nk.R0 .* nk.ωm)
+    trial = map(eachindex(scale)) do i
+        a = abs(nk.R_try[i])
+        (scale[i]>0 ? a/scale[i] : a)*weight[i]
+    end
+    for (point,values,raw) in ((:initial,start,nk.R0),(:trial,trial,nk.R_try))
+        all(isfinite,values) || continue
+        for eq in eachindex(labels)
+            indices = eq:L.neqn:nk.n
+            i = indices[argmax(view(values,indices))]
+            record = (;step=k,tol,point,eq,field=labels[eq],block=cld(i,L.neqn),
+                      residual=raw[i],scale=scale[i],normalized=values[i],
+                      masked=nk.floor_mask[i],result.trueres)
+            Experiment.append_row(joinpath(out,"merit.csv"),record)
+        end
+    end
+end
+
 function midpoint_probe(tables,root,manifest,out,k,tolerances)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     1 <= k <= latest.step && cfg.mesh.mode == :eulerian && cfg.mesh.regular_centre &&
@@ -40,6 +76,7 @@ function midpoint_probe(tables,root,manifest,out,k,tolerances)
         Experiment.append_row(joinpath(out,"solves.csv"),info)
         println(info)
         flush(stdout)
+        inspect_merit(out,k,tol,st,nk,L,result)
         result.converged || continue
         m = convection_stage(st,old,trial,bc,L,dt,0.5).momentum
         # The second face is block two. Its velocity row has unit merit
