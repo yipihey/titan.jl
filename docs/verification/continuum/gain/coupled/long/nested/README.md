@@ -107,3 +107,12 @@ For the December 12 power interruption at 16:02 PST exclude the
 199-shell intervals 77–79, the tighter time run at 136 and the
 100-shell pilot at 263 from timing comparisons. The last verified
 checkpoints at suspension were 78, 135 and 262 respectively.
+
+## Force balance through a common radius
+
+The [integrated comparison](regions/README.md) separates the
+force inside each sphere from the contribution of the final face.
+At 0.16877 pc the sign of the initial pressure moment depends on
+whether the next shell crosses the edge of the constant-density
+core. At step 28 the gas at that radius moves outward on the
+coarser grid and inward on the finer grid.
