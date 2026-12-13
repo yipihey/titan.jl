@@ -3,6 +3,9 @@ module Experiment
 using Titan
 using Titan.Residuals, Titan.NewtonKrylov, Titan.Trbdf2, Titan.EnergyLedger
 using Titan.ExplorerFrame, Titan.Gravity, Titan.StellarDiagnostics
+using Titan.MeshMotion: zone_volume
+using Titan.Residuals: idx_E
+using Titan.Trbdf2: GAMMA, B_BDF, C2
 using Printf, TOML, SHA
 using LinearAlgebra: BLAS
 
@@ -137,6 +140,58 @@ function append_row(path, row)
     end
 end
 
+"""Unscaled continuum equation errors in a successful coupled H₂ step.
+
+Integrate signed power residuals with the physical quadrature. Also sum
+their magnitudes before cancellation and find the shell where this sum
+is largest relative to all radiation present there at the endpoint.
+The refresh already evaluated these equations. No new solve is needed.
+"""
+function radiation_budget(st,L,lines,res)
+    res.ok && res.mode in (:trbdf2,:be,:be_fallback) || error("Expected an accepted step")
+    tr = res.mode === :trbdf2
+    n = (st.nz+1)*L.neqn
+    en, mid = lines.endpoint_rows, lines.midpoint_rows
+    L.ng > 0 && length(en)==n && (!tr || length(mid)==n) || error("Missing stage rows")
+    dt = res.dt_used
+    h1 = dt*GAMMA*(1+B_BDF)
+    h2 = tr ? dt*C2 : dt
+    centre = signed = absolute = 0.0
+    peak = nothing
+    for k in 1:st.nz
+        # Spectral coupling requires spherical geometry. Storage in the
+        # residual uses the new volume, including on moving meshes.
+        volume = zone_volume(st.r[k],st.r[k+1],true)
+        energy = volume*sum(view(st.E,:,k))
+        gross = largest = 0.0
+        group = 1
+        for g in 1:L.ng
+            i = (k-1)*L.neqn + idx_E(L,g)
+            a = tr ? h1*mid[i] : 0.0
+            b = h2*en[i]
+            k==1 && g==1 && (centre = a+b)
+            signed += a+b
+            size_erg = abs(a)+abs(b)
+            gross += size_erg
+            if size_erg > largest
+                largest, group = size_erg, g
+            end
+        end
+        isfinite(gross) && 0 <= energy < Inf || error("Invalid radiation budget at shell $k")
+        absolute += gross
+        # Empty shells with no residual have no measurable ratio.
+        iszero(energy) && iszero(gross) && continue
+        relative = gross/energy
+        if isnothing(peak) || relative > peak.relative
+            peak = (;shell=k,group,relative,gross_erg=gross,energy_erg=energy)
+        end
+    end
+    if isnothing(peak)
+        peak = (;shell=missing,group=missing,relative=missing,gross_erg=missing,energy_erg=missing)
+    end
+    (;step=st.step,dt_s=dt,centre_group1_erg=centre,signed_erg=signed,absolute_erg=absolute,peak...)
+end
+
 function observe(dir,st,cfg,bc,L,rec,lines)
     # A single residual evaluation feeds both the CSV and binary frames.
     frame = explorer_frame(st,cfg;bc,L,lines,sink=rec.sink)
@@ -161,7 +216,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     L = check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     ck = checkpoint(dir,st,cfg)
-    for name in ("solver","diagnostics","conservation","h2_stages")
+    for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget")
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
     # A crash may leave frames and milestone records ahead of the durable step.
@@ -252,6 +307,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         append_perf!(rec,st.step,st.time,res.dt_used,elapsed,res.mode,res.niters,res.err_est,rn,re,st.rho[1],st.T[1])
         h2 = get(res,:h2,nothing)
         if h2 !== nothing
+            append_row(joinpath(dir,"radiation_budget.csv"),radiation_budget(st,L,lines,res))
             for (label,b) in ((:midpoint,h2.midpoint),(:endpoint,h2.endpoint))
                 b === nothing && continue
                 append_row(joinpath(dir,"h2_stages.csv"),(;step=st.step,stage=label,b.solves,
