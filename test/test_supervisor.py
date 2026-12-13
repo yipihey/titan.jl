@@ -36,6 +36,14 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_smooth_grid_requires_one_central_shell(self):
+        for problem,n in (("abn02",1),("z19",4)):
+            argv = ["titan","run",problem,"--out",str(self.root/"unused"),
+                    "--spacing","sinh","--core-cells",str(n)]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"spacing"):
+                cli.main()
+        self.assertFalse((self.root/"unused").exists())
+
     def test_coupled_inputs_ignore_only_generated_tables(self):
         data = self.root / "data"
         data.mkdir()

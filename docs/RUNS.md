@@ -95,9 +95,49 @@ and evolved radiation energy. Check the [weak radiation groups](verification/con
 separately from total energy. No cloud trajectory in these checks
 establishes protostar formation.
 
-Use --nz, --inner-rsun (log grid only), --mesh or --rtol on a new run.
+Use --nz, --inner-rsun (inflow recipes), --mesh or --rtol on a new run.
 
-For the z19 and eulerian grids, `--core-cells` sets the number of
+### Regular centre and shell spacing
+
+Both inflow recipes begin at r = 0. The first shell contains the full
+sphere up to the first positive face. To preserve this radius and grade
+the widths smoothly across the cloud, add `--spacing sinh` to a fresh
+`z19` or `eulerian` run. Use `--core-cells 1` (the default) with this
+option. The choice is independent of grid motion. Use Eulerian motion
+for fixed radii. Existing checkpoints keep their stored faces.
+
+With n shells, first radius h and outer radius R, the faces are
+
+    r_i = h sinh(i b) / sinh(b),   i = 0,…,n.
+
+The ratio R/h fixes b uniquely for h below R/n. At equality the
+grid is uniform. Larger h is inconsistent with nondecreasing widths.
+The mapping extends as an odd function through the origin. Widths
+are proportional to cosh((i − 1/2)b) and their successive ratios
+approach exp(b). No join radius or additional slope parameter is needed.
+For n = 100, h = 0.03 solar radii and R = 22.55 pc the first widths
+have ratio 1.0554 and the outer ratio approaches 1.2647. The conventional
+log grid has ratios 0.2773 then 1.2773. Changing spacing redistributes
+interior faces, so compare integrated quantities at common radii and
+times. The enclosed mass profile and inflow prescription are unchanged.
+
+Inspect every checkpoint from zero through LAST with the following
+command. Use a run saved at every step and a fresh destination.
+
+```sh
+julia --project=. scripts/cloud_grid.jl "$RUN" "$LAST" "$OUT"
+```
+
+`grid.csv` records every shell width and ratio to the preceding width.
+`origin.csv` records the central face, mass and velocity and compares
+stored enclosed masses to independently integrated densities. Signed
+relative differences use the integrated mass as denominator. The
+check requires a fixed spherical grid with zero inner mass in the
+configuration. It reports even very small nonzero solved boundary values.
+
+### Reproducing the logarithmic controls
+
+With `--spacing log` (the compatibility default), `--core-cells` sets the number of
 equal radial shells from the origin to `--inner-rsun`. They count
 toward `--nz`. The default is one. To refine the central sphere
 alone, keep `--nz` minus `--core-cells` fixed. For instance, compare

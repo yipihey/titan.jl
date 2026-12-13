@@ -52,12 +52,47 @@ end
     return ys[i] + t * (ys[i + 1] - ys[i])
 end
 
+# r_i = h sinh(i b) / sinh(b) is odd about the origin. Widths are
+# proportional to cosh((i-1/2)b), so they increase smoothly from the
+# centre. The endpoint ratio increases from n to infinity. For b > 0
+# it exceeds exp((n-1)b), which gives the upper bracket below.
+function _sinh_faces!(r, h, R)
+    n = length(r)-1
+    n >= 2 && 0 < h <= R/n && isfinite(R) ||
+        throw(ArgumentError("Need a positive first radius no larger than the mean width"))
+    r[1],r[2],r[end] = 0.0,h,R
+    if h == R/n
+        for i in 2:n-1
+            r[i+1] = i*h
+        end
+        return r
+    end
+    ratio = R/h
+    isfinite(ratio) || throw(ArgumentError("Unrepresentable radial extent"))
+    lo,hi = 0.0,log(ratio)/(n-1)
+    # Stop at adjacent representable parameters, without a physical cutoff.
+    while nextfloat(lo) < hi
+        mid = (lo+hi)/2
+        if sinh(n*mid)/sinh(mid) < ratio
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    for i in 2:n-1
+        r[i+1] = h*(sinh(i*hi)/sinh(hi))
+    end
+    r
+end
+
 """
 Build an ABN02 `SimState`, `TitanConfig`, and `BoundarySpec` (with static `z = 19`
 `ExternalHalo`) from Figure 2. Use `epoch=:z19` for the first output, or `:red` (historical
 default) for gas nine Myr later in the same static halo. For a logarithmic
 grid, `core_cells` of the `nz` shells divide the radius from zero to the
-inner edge of the logarithmic grid into equal widths.
+inner edge of the logarithmic grid into equal widths. With `spacing=:sinh`
+the first face after zero is at `inner_radius` and the grid grades
+continuously towards logarithmic spacing.
 """
 function build_abn02_state(;
     nz::Int = 48,
@@ -68,6 +103,7 @@ function build_abn02_state(;
     csv_path::AbstractString = _figure(epoch),
     inner_radius::Union{Nothing,Float64} = nothing,
     core_cells::Int = 1,
+    spacing::Symbol = :log,
     solver::Union{Nothing,SolverConfig} = nothing,
     mesh_mode::Symbol = :lagrangian,
     include_dm::Bool = true,
@@ -87,6 +123,9 @@ function build_abn02_state(;
     1 <= core_cells < nz || throw(ArgumentError("Need at least one core and one outer shell"))
     inner_radius === nothing && core_cells != 1 &&
         throw(ArgumentError("Core subdivision requires a logarithmic grid"))
+    spacing in (:log,:sinh) || throw(ArgumentError("Unknown cloud spacing"))
+    spacing === :sinh && (inner_radius === nothing || core_cells != 1) &&
+        throw(ArgumentError("Sinh spacing needs an inner radius and a single first shell"))
     base_cfg = load_config(config_path)
     ali = include_h2_ali || base_cfg.microphysics.include_h2_ali || h2_tables !== nothing
     sha = h2_tables === nothing ? "" : h2_tables.source_sha256
@@ -178,16 +217,19 @@ function build_abn02_state(;
     r_v = epoch === :z19 ? r_p * cbrt(10.0^first(v_lM) * M_SUN / M_rp) : r_p
     v_v = epoch === :z19 ? first(v_kms) : _lininterp(v_lM,v_kms,log10(M_rp / M_SUN))
 
-    # Smooth C∞ graded spherical mesh from r = 0 to R_out_pc
+    # Every recipe integrates the sphere from r = 0 to R_out_pc.
     R_out = R_out_pc * PC_CM
-    ea_m1 = exp(grade_a) - 1.0
     st = SimState(nz, cfg; nh2lev=ali ? length(h2_tables.model.levels) : 0)
+    st.r[1] = 0.0
     if inner_radius === nothing
         grade_a > 0 || throw(ArgumentError("grade_a must be positive"))
-        @inbounds for j in 1:(nz + 1)
+        ea_m1 = exp(grade_a) - 1.0
+        @inbounds for j in 2:(nz + 1)
             s = (j - 1) / nz
-            st.r[j] = (j == 1) ? 0.0 : (R_out * (exp(grade_a * s) - 1.0) / ea_m1)
+            st.r[j] = R_out * (exp(grade_a * s) - 1.0) / ea_m1
         end
+    elseif spacing === :sinh
+        _sinh_faces!(st.r,inner_radius,R_out)
     else
         0 < inner_radius < R_out || throw(ArgumentError("invalid inner radius"))
         # Keep each outer face bit-identical when splitting just the first
@@ -202,6 +244,7 @@ function build_abn02_state(;
         end
         st.r[end] = R_out
     end
+    all(>(0),diff(st.r)) || throw(ArgumentError("Unresolved radial shell"))
 
     # Exact enclosed mass profile M_enc(r) (strictly monotonically increasing)
     st.m[1] = 0.0
@@ -315,7 +358,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, h2_tables=nothing)
+                    core_cells=1, spacing=:log, h2_tables=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -328,7 +371,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, include_dm=true, include_convection=true,
+    build_abn02_state(; nz, epoch, mesh_mode, solver, h2_tables, core_cells, spacing, include_dm=true, include_convection=true,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

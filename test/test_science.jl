@@ -176,6 +176,41 @@ include("test_radiation_work.jl")
         @test log10(bc.T_outer) ≈ 2.93670+(logmass-3.67134)*(2.96832-2.93670)/(3.76232-3.67134)
         tiny = Titan.ABN02.build_abn02_state(;epoch=:z19,inner_radius=R_SUN,R_out_pc=0.1)
         @test tiny.bc.rho_outer == tiny.st.rho[1]
+        @testset "Smooth radial spacing from the origin" begin
+            faces = Titan.ABN02._sinh_faces!
+            @test faces(zeros(5),2.,8.) == [0.,2.,4.,6.,8.]
+            @test_throws ArgumentError faces(zeros(5),2.1,8.)
+            @test_throws ArgumentError faces(zeros(5),0.,8.)
+            @test_throws ArgumentError Titan.ABN02.production(:z19;spacing=:sinh,core_cells=2)
+            @test_throws ArgumentError Titan.ABN02.production(:abn02;spacing=:sinh)
+            @test_throws ArgumentError Titan.ABN02.production(:z19;spacing=:unknown)
+            for n in (100,200,400)
+                f = Titan.ABN02.production(:z19;nz=n,spacing=:sinh)
+                a = f.st
+                @test f.cfg == cfg
+                @test Experiment.boundary_dict(f.bc) == Experiment.boundary_dict(bc)
+                @test a.r[1] == a.m[1] == a.u[1] == 0
+                @test a.r[2] == 0.03*R_SUN
+                @test a.r[end] == st.r[end]
+                @test a.m[end] == st.m[end]
+                @test all(>(0),diff(a.m))
+                widths = diff(a.r)
+                @test all(>(0),diff(widths))
+                ratios = widths[2:end]./widths[1:end-1]
+                # A single sinh profile has a constant three-point recurrence.
+                # The outer endpoint is set explicitly, so allow accumulated
+                # argument rounding (order n eps) at that final point.
+                c = a.r[3]/a.r[2]
+                @test all(i -> isapprox(a.r[i+1]+a.r[i-1],c*a.r[i];rtol=n*eps()),2:n)
+                @test first(ratios) < last(ratios)
+                @test a.u[2]/a.r[2] ≈ a.u[3]/a.r[3]
+                @test a.rho[1] == st.rho[1]
+                @test all(1:n) do k
+                    dm = a.rho[k]*zone_volume(a.r[k],a.r[k+1],true)
+                    abs(a.m[k+1]-a.m[k]-dm) <= 16eps()*a.m[k+1]
+                end
+            end
+        end
         knot = Titan.ABN02.build_abn02_state(;epoch=:z19,inner_radius=R_SUN,R_out_pc=10.0^1.36697)
         @test knot.bc.rho_outer ≈ slope*knot.st.m[end]/(4π*knot.st.r[end]^3) rtol=8eps()
         for n in (100,200,400)

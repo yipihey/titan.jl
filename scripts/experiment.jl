@@ -340,11 +340,12 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    length(args) in (12,15,16,17) || error("Unexpected experiment inputs")
+    length(args) in (12,15,16,17,18) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
-    core_cells = length(args) == 17 ? parse(Int,args[17]) : 1
-    action == "run" || core_cells == 1 || error("Core subdivision requires a fresh grid")
+    core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
+    spacing = length(args) >= 18 ? Symbol(args[18]) : :log
+    action == "run" || (core_cells == 1 && spacing === :log) || error("Spacing changes require a fresh grid")
     tables = isempty(path) ? nothing : H2Inputs.load(path)
     tol = parse(Float64,rtol)
     prob = if action == "resume"
@@ -354,7 +355,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,h2_tables=tables,rtol=tol>0 ? tol : nothing,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)

@@ -3,12 +3,14 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
-@testset "Exact managed continuation" begin
+@testset "Exact managed continuation ($spacing)" for spacing in ("log","sinh")
     mktempdir() do tmp
         function start(name,n)
             dir = joinpath(tmp,name)
             mkpath(dir)
-            Experiment.main(["run",dir,"eulerian","12","0.02","default","0.03",string(n),"1e6","1","1","1e15"])
+            args = ["run",dir,"eulerian","12","0.02","default","0.03",string(n),"1e6","1","1","1e15"]
+            spacing == "sinh" && append!(args,["","","false","","1",spacing])
+            Experiment.main(args)
             dir
         end
         cont = start("continuous",2)
@@ -21,7 +23,8 @@ using .Experiment
         @test_throws ErrorException Experiment.check_runtime(meta)
         @test_throws ErrorException Experiment.check_runtime(Dict())
         # Fixed Eulerian faces must survive both stages and a fresh workspace.
-        grid = Titan.ABN02.production(:eulerian;nz=12).st.r
+        grid = Titan.ABN02.production(:eulerian;nz=12,spacing=Symbol(spacing)).st.r
+        @test iszero(first(grid))
         @test isequal(Experiment.restore(split_dir).st.r,grid)
         @test isequal(Experiment.restore(cont).st.r,grid)
         before=read(joinpath(split_dir,"ck","ck_000000001.h5"))

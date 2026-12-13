@@ -190,6 +190,8 @@ def launch(a):
         raise ValueError("--inner-rsun and --core-cells require the eulerian or z19 recipe")
     if not 1 <= a.core_cells < a.nz:
         raise ValueError("--core-cells must be positive and smaller than --nz")
+    if a.spacing == "sinh" and (a.problem == "abn02" or a.core_cells != 1):
+        raise ValueError("--spacing sinh requires eulerian or z19 with --core-cells 1")
     if min(a.steps, a.snap) < 0 or a.every < 1 or a.nz < 2:
         raise ValueError("Invalid step count, cadence or grid")
     if (resume or branch) and not (a.source / "latest.toml").is_file():
@@ -279,6 +281,7 @@ def launch(a):
                 str(a.compatible_gravity_work).lower(),
                 a.alpha_t if a.alpha_t is not None else "",
                 a.core_cells,
+                a.spacing,
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -342,7 +345,7 @@ def main():
     migrate.add_argument("destination", type=Path)
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
-        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, mesh="default", rtol=None)
+        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False)
         if name != "replay":
             cmd.add_argument("--h2-tables", type=Path, help="Verified v1 data for experimental coupled H₂ transfer")
@@ -355,7 +358,9 @@ def main():
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")
-            cmd.add_argument("--inner-rsun", type=float, help="Radius where logarithmic spacing starts, in solar radii")
+            cmd.add_argument("--inner-rsun", type=float, help="First positive radius in solar radii before optional core subdivision")
+            cmd.add_argument("--spacing", choices=["log","sinh"],
+                             help="Cloud faces from zero with a logarithmic exterior (default) or smooth sinh grading")
             cmd.add_argument("--core-cells", type=int,
                              help="Number of equal radial shells inside --inner-rsun, included in --nz (default 1)")
             cmd.add_argument("--mesh", choices=["lagrangian", "adaptive", "eulerian"])
