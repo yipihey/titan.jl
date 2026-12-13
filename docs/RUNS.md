@@ -228,6 +228,13 @@ A numerical stop carries no implication for stellar death.
   reflect the staggered grid. Inspect the absolute flux and the energy
   density together. Logarithmic profiles omit zero flux. The ratio is
   unavailable on the outer boundary.
+- In **Equilibrium / evolved radiation**, compare the energy and
+  radial pressure ratios. The second divides aT⁴/3 at the gas temperature
+  by the sum of group energies times their Eddington factors. Select
+  `radial_stress` for that sum in dyn/cm² or `lte_pressure_ratio` for
+  the ratio. A missing group energy or factor leaves a gap. Neither
+  curve includes gas pressure. Use the run revision to determine the
+  actual buoyancy calculation. See the [pressure replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/cost/radiation/cloud/donor/buoyancy/).
 - Positive cv_heat denotes gas heating by the difference of convective
   powers across a shell, divided by shell mass. It is computed before
   conversion to solar luminosities and Float32 storage. The H₂ curve

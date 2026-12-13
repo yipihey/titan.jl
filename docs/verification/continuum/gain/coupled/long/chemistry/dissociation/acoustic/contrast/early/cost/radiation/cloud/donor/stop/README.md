@@ -44,6 +44,9 @@ Rounding the final pressure subtraction cannot account for the large
 outward force. This test cannot exclude accumulated errors from the
 early underresolved gradients or errors in the input states.
 
+The [buoyancy test](../buoyancy/) compares simulated and equilibrium
+radiation pressures on the same six snapshots.
+
 The [reconstructed radiation trial](face.csv) brackets the
 [donor stop](donor.csv) between steps 252 and 253. Step 253 is
 632,158 seconds later and has a central temperature of 2,401 K.

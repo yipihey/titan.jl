@@ -430,7 +430,7 @@ const PANELS = [
   { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
-  { s: "cv", t: "Equilibrium / evolved radiation energy", c: [["lte_energy_ratio","aT⁴ / ΣE"]], log: true, ref: 1, leg: true, cur: true },
+  { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
   { s: "cv", t: "Mach number |u| / c_s", c: [["cv_mach", "|u|/c_s", false, false, "--run-a"]], ref: 0.5, cur: true },
@@ -466,6 +466,29 @@ const peakLabels = {
 // Sample profiles at two sites for history plots and CSV export.
 const siteTracks = {};
 const radiationNote = "Equilibrium radiation energy at the gas temperature divided by the evolved group sum, derived as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
+const pressureNote = "Radial radiation pressure ratio (aT_gas⁴/3) / Σ f_g E_g. Derived from saved group energies and Eddington factors. Excludes gas and turbulent pressure. Missing groups leave a gap. This comparison does not identify the pressure used by a particular solver.";
+const A_RAD = 4 * 5.670374419e-5 / 2.99792458e10; // Titan.Constants, cgs
+function stressGroups(desc) {
+  const groups = new Set();
+  for (const name of Object.keys(desc)) {
+    const match = /^(?:logE|logTrad|f|L)_(\d+)$/.exec(name);
+    if (match) groups.add(Number(match[1]));
+  }
+  for (let g=1; g<=groups.size; g++) {
+    if (!desc["logE_"+g]?.includes("[erg cm^-3]") ||
+        !desc["f_"+g]?.includes("P_"+g+"/E_"+g)) return 0;
+  }
+  return groups.size;
+}
+function radialStress(f,n,i) {
+  let pressure=0;
+  for (let g=1; g<=n; g++) {
+    const factor=f["f_"+g][i], energy=10**f["logE_"+g][i];
+    if (!(factor>=0 && factor<=1 && energy>0 && finite(energy))) return NaN;
+    pressure += factor*energy;
+  }
+  return finite(pressure) ? pressure : NaN;
+}
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
 const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
@@ -552,6 +575,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["line_heating"], note:lineNote};
   siteTracks[site+"_lte_energy_ratio"] = {label:[label+" · equilibrium / evolved radiation energy",true],
     fields:["lte_energy_ratio"], note:radiationNote};
+  siteTracks[site+"_lte_pressure_ratio"] = {label:[label+" · equilibrium / evolved radiation pressure",true],
+    fields:["lte_pressure_ratio"], note:pressureNote};
   siteTracks[site+"_nH_tot"] = {label:[label+" · H nuclei density (cm⁻³)",true],
     fields:["nH_tot"], note:hDensityNote};
   siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
@@ -768,6 +793,12 @@ async function loadRun(e, retry=true) {
     const deriveRadiation = !("lte_energy_ratio" in desc) && "logT" in desc && "logTrad" in desc;
     const deriveLineHeat = !("line_heating" in desc) && "h2_line_net" in desc && "logrho" in desc;
     if (deriveRadiation) desc.lte_energy_ratio = radiationNote;
+    const nStress = desc.logT?.includes("[K]") && !("lte_pressure_ratio" in desc || "radial_stress" in desc)
+      ? stressGroups(desc) : 0;
+    if (nStress) {
+      desc.radial_stress = "Radial radiation pressure Σ f_g E_g [dyn cm⁻²] from the saved radiation groups.";
+      desc.lte_pressure_ratio = pressureNote;
+    }
     if (deriveLineHeat) desc.line_heating = lineNote;
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
@@ -806,6 +837,11 @@ async function loadRun(e, retry=true) {
           const ratio = 10 ** (4*(t-f.logTrad[j]));
           return finite(ratio) && ratio > 0 ? ratio : NaN;
         });
+      }
+      if (nStress) {
+        f.radial_stress = Float64Array.from(f.logT,(_,i)=>radialStress(f,nStress,i));
+        f.lte_pressure_ratio = Float64Array.from(f.logT,(t,i)=>
+          positiveRatio(A_RAD * 10**(4*t)/3, f.radial_stress[i]));
       }
       if (deriveLineHeat) {
         f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>{
