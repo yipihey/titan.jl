@@ -39,6 +39,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
     exits = joinpath(out,"exits.csv")
     observe_exits(exits)
     # The enclosing top-level conditional still sees the original method.
-    Base.invokelatest(refine_cloud_step,Experiment.H2Inputs.load(tables),run,out,parse(Int,step),[1])
+    Base.invokelatest(refine_cloud_step,replay_tables(tables,run),run,out,parse(Int,step),[1])
     isfile(exits) && countlines(exits) >= 3 || error("Missing TR-BDF2 exits")
 end

@@ -13,19 +13,25 @@ import cloud_exchange as audit
 class RecordedExchange(unittest.TestCase):
     def test_saved_endpoints(self):
         data = Path(__file__).resolve().parents[1] / "docs/verification/h2/exchange"
-        states = audit.rows(data / "reference/diagnostics.csv")
-        replay = audit.rows(data / "exchange.csv")
-        count = 0
-        for state, row in zip(states,replay,strict=True):
-            self.assertEqual(float(state["step"]), count)
-            self.assertEqual(int(row["step"]), count)
-            for key, column in (("time_s","time_s"),("T1_K","T_c"),("escaped_erg_s","h2_escape")):
-                self.assertEqual(float(row[key]), float(state[column]))
-            self.assertEqual(float(row["max_population_change"]), 0.)
-            self.assertNotEqual(float(row["analytic_control_erg_s"]), 0.)
-            self.assertTrue(all(math.isfinite(float(x)) for x in row.values()))
-            count += 1
-        self.assertEqual(count, 222)
+        for ref,report,steps in (
+            (data/"reference",data/"exchange.csv",list(range(222))),
+            (data/"cia/z19",data/"cia/z19.csv",[0,230,255]),
+            (data/"../../red/density/matched/fit",data/"cia/red.csv",[0,25,26,27]),
+        ):
+            states = list(audit.rows(ref/"diagnostics.csv"))
+            history = list(audit.energy_history(ref))
+            self.assertEqual(len(history),steps[-1])
+            for i,t,energy in history:
+                self.assertEqual(float(states[i]["time_s"]),t)
+            for i,row in zip(steps,audit.rows(report),strict=True):
+                state = states[i]
+                self.assertEqual(float(state["step"]),i)
+                self.assertEqual(int(row["step"]),i)
+                for key,column in (("time_s","time_s"),("T1_K","T_c"),("escaped_erg_s","h2_escape")):
+                    self.assertEqual(float(row[key]),float(state[column]))
+                self.assertEqual(float(row["max_population_change"]),0.)
+                self.assertNotEqual(float(row["analytic_control_erg_s"]),0.)
+                self.assertTrue(all(math.isfinite(float(x)) for x in row.values()))
 
 
 class CloudExchange(unittest.TestCase):

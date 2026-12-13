@@ -26,6 +26,8 @@ def verify(root, replay, boundary):
         if original["mode"] != "trbdf2" or any(
                 row[k] != original[k] for k in ("time_s","dt_s","newton","gmres")):
             raise ValueError(f"Time or nonlinear work differs at {label}")
+        if row.get("time_lo_s") != original.get("time_lo_s"):
+            raise ValueError(f"Low time component differs at {label}")
         # Starting cold can replace a cache hit with another transfer.
         calls = sum(int(row[k]) for k in ("transfers","reuses"))
         if calls != int(original["h2_transfers"])+int(original["h2_reuses"]):

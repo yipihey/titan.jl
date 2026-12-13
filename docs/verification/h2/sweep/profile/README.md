@@ -34,8 +34,13 @@ less benefit.
 
 An earlier trial using z19-spectral-hydrogen-edge step 227 failed the
 archived population check in the reference solver. That run used an
-older physics revision. The cause of the mismatch remains unresolved.
-It is excluded from these measurements.
+older physics revision. Replaying step 227 with its
+original solver at 349cdf1a34370a21b34b27fe2aac8e9f7bf16b93
+reproduced all 6,300 populations exactly. The cross-version change
+has yet to be isolated and is excluded from these measurements.
+Use scripts/check_cloud_populations.jl with the original project and
+arguments TABLES RUN PREFIX 227 to repeat this check. Generate PREFIX
+using scripts/cloud_prefix.py with step 227 and --extend.
 
 ## Reproduce
 

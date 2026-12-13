@@ -7,6 +7,7 @@ using Titan.Residuals: build_old_stage, compute_scales, idx_E, residual!, _resid
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, combine_bdf2_old, GAMMA, C2
 using Printf: @sprintf
 include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
+include("replay_tables.jl")
 include("verified_cloud.jl")
 
 function radiation_rows(st,old,cfg,bc,L,dt,θ)
@@ -89,5 +90,5 @@ if abspath(PROGRAM_FILE) == @__FILE__
     trial = !isempty(ARGS) && first(ARGS) == "--trial"
     trial && popfirst!(ARGS)
     length(ARGS)>=5 || error("Expected [--trial] TABLES RUN PREFIX NEW_DIR STEP [...]")
-    replay_radiation(Experiment.H2Inputs.load(ARGS[1]),ARGS[2:4]...,parse.(Int,ARGS[5:end]);trial)
+    replay_radiation(replay_tables(ARGS[1],ARGS[2]),ARGS[2:4]...,parse.(Int,ARGS[5:end]);trial)
 end

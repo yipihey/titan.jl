@@ -6,6 +6,9 @@ state, supplying the explicit H₂ field changes only the thermal residual.
 Every radiation energy and flux row stays identical. This checks the
 implemented split. It does not establish spectral accuracy at high opacity.
 
+The [CIA follow-up](cia/README.md) checks the same split on the red
+start and the z = 19 start with collision-induced continuum absorption.
+
 ## What was evolved
 
 The [initial pressure fit][fit] changed the mass distribution within

@@ -13,6 +13,7 @@
 # are outside the timed solve. --shells includes --convection and records
 # each shell's convective heat from flux differences at the same stages.
 include("experiment.jl")
+include("replay_tables.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, _line_snapshot,
@@ -221,6 +222,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
     trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
     args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows || arg in trials),ARGS)
     length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
-    refine_cloud_step(Experiment.H2Inputs.load(args[1]),args[2],args[3],parse(Int,args[4]),
+    refine_cloud_step(replay_tables(args[1],args[2]),args[2],args[3],parse(Int,args[4]),
                       parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference)
 end

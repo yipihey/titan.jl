@@ -1,6 +1,7 @@
 # Observe the retry solver in a fresh process. Require exact reproduction
 # of the archived one-bin endpoint before using the iteration history.
 include("experiment.jl")
+include("replay_tables.jl")
 using Titan
 using Titan.Trbdf2: advance_step!, H2Coupling
 using Titan.NewtonKrylov: NKWorkspace
@@ -78,5 +79,5 @@ if abspath(PROGRAM_FILE)==@__FILE__
     tables,run,target,out = ARGS
     mkdir(out)
     observe(abspath(out))
-    Base.invokelatest(trial,Experiment.H2Inputs.load(tables),run,target,out)
+    Base.invokelatest(trial,replay_tables(tables,run),run,target,out)
 end

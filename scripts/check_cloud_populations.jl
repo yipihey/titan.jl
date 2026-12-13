@@ -4,6 +4,7 @@ using Titan
 using Titan.Trbdf2: H2Coupling, check_h2_mode, _line_snapshot, _transfer!, build_old_stage
 using Printf: @sprintf
 include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
+include("replay_tables.jl")
 include("verified_cloud.jl")
 
 function population_errors(saved,replayed)
@@ -34,5 +35,5 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS)>=4 || error("Expected TABLES RUN PREFIX STEP [...]")
-    check_populations(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse.(Int,ARGS[4:end]))
+    check_populations(replay_tables(ARGS[1],ARGS[2]),ARGS[2],ARGS[3],parse.(Int,ARGS[4:end]))
 end

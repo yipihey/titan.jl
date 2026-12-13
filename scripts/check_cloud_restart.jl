@@ -7,6 +7,7 @@ using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode
 using Titan.ExplorerFrame: explorer_frame
 using Printf: @sprintf
 include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
+include("replay_tables.jl")
 include("verified_cloud.jl")
 
 function check_cloud_restart(tables,root,manifest,step,out)
@@ -66,5 +67,5 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS)==5 || error("Expected TABLES RUN PREFIX STEP NEW_DIR")
-    check_cloud_restart(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5])
+    check_cloud_restart(replay_tables(ARGS[1],ARGS[2]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5])
 end

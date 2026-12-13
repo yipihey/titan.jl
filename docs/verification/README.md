@@ -1,5 +1,10 @@
 # Science workflow verification
 
+The [red dotted profile](red/README.md) and [startup comparison](red/density/matched/README.md)
+follow an independent ABN02 start nine Myr after the z = 19 output.
+The [coupled energy audit](h2/exchange/cia/README.md) verifies the
+line and continuum split in both clouds with collision-induced absorption.
+
 The [cloud H₂ energy audit](h2/exchange/README.md) checks the six radiation
 groups, line heating and escape, and convection in the fitted z = 19 cloud.
 

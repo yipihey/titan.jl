@@ -1,17 +1,24 @@
 # julia --project=SOLVER scripts/h2_exchange.jl TABLE_ROOT RUN PREFIX_SHA256 LAST_STEP NEW_DIR
+# LAST_STEP covers 0 through LAST_STEP. A comma-separated list selects only those steps.
 # Fixed-state residual comparisons. Never advance or overwrite the simulation.
 using Titan
 using Titan.Constants: H_PLANCK, EV_ERG
-using Titan.Residuals: build_old_stage, idx_E
+using Titan.Residuals: build_old_stage, idx_E, _resid_ws
 using Titan.Trbdf2: H2Coupling, check_h2_mode, _line_snapshot, _transfer!, _with_lines
-include("experiment.jl")
+include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
+include("replay_tables.jl")
 include("verified_cloud.jl")
 
-# Positive control for the analytic IR source. Only used for one residual.
-function analytic_control(cfg)
+# Analytic cooling requires the legacy continuum. For CIA inputs, use
+# two additional residuals on that same legacy continuum to isolate the
+# positive control. Never infer an IR source by differencing opacities.
+function legacy_control(cfg;analytic=false)
     d = Titan.Config.config_to_dict(cfg)
-    d["microphysics"]["include_h2_ali"] = false
-    d["microphysics"]["h2_tables_sha256"] = ""
+    hasproperty(cfg.microphysics,:cia_tables_sha256) && (d["microphysics"]["cia_tables_sha256"] = "")
+    if analytic
+        d["microphysics"]["include_h2_ali"] = false
+        d["microphysics"]["h2_tables_sha256"] = ""
+    end
     Titan.Config.config_from_dict(d)
 end
 
@@ -20,12 +27,20 @@ function exchange(st,cfg,bc,lines,groups)
     old = build_old_stage(st,cfg)
     L = EqLayout(cfg)
     snapshot(h,c=cfg) = _line_snapshot(st,h,c,bc,L,st.dt_next,1.,nothing)
+    # Λ_line holds the explicit group sources (HD and atomic lines).
+    # The residual reuses its workspace, so capture each value immediately.
+    sources() = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc).Λ_line
     base = snapshot(old)
+    group_lines = copy(sources())
     field = _transfer!(lines,base,cfg,bc)
     full = snapshot(_with_lines(old,field,st.nz))
-    control = snapshot(old,analytic_control(cfg))
+    isequal(group_lines,sources()) || error("ALI changed group line sources")
+    legacy = uses_cia(cfg) ? snapshot(old,legacy_control(cfg)) : base
+    isequal(group_lines,sources()) || error("CIA changed group line sources")
+    control = snapshot(old,legacy_control(cfg;analytic=true))
+    any(!iszero,sources() .- group_lines) || error("Inactive analytic positive control")
     for key in (:kap_P,:kap_E,:emiss,:chi_m)
-        isequal(base[key],full[key]) && isequal(base[key],control[key]) ||
+        isequal(base[key],full[key]) && isequal(legacy[key],control[key]) ||
             error("Continuum $key changed at step $(st.step)")
     end
     # Compare ALL rows, including both radiation moments and boundaries.
@@ -39,7 +54,7 @@ function exchange(st,cfg,bc,lines,groups)
     result[gas] .= 0
     all(iszero,result) || error("Nonthermal residual change at step $(st.step) index $(findfirst(!iszero,result))")
     ir = idx_E(L,1):L.neqn:st.nz*L.neqn
-    delta = base[:residual] .- control[:residual]
+    delta = legacy[:residual] .- control[:residual]
     analytic = sum(delta[ir])
     delta[ir] .= 0
     delta[gas] .= 0
@@ -69,11 +84,12 @@ function exchange(st,cfg,bc,lines,groups)
 end
 
 function audit(tables,root,manifest,last_step,out)
-    steps = 0:parse(Int,last_step)
+    steps = occursin(',',last_step) ? parse.(Int,split(last_step,',')) : (0:parse(Int,last_step))
+    all(>=(0),steps) || error("Expected nonnegative steps")
     verify_cloud_inputs(root,manifest,steps)
     cfg = Titan.load_config(joinpath(root,"config.toml"))
     bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
-    data = Experiment.H2Inputs.load(tables)
+    data = replay_tables(tables,cfg)
     groups = [1+searchsortedlast(cfg.radiation.edges_ev,H_PLANCK*tr.ν/EV_ERG)
               for tr in data.model.transitions]
     mkdir(out)

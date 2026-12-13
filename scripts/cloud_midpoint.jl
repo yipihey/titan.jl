@@ -94,5 +94,5 @@ end
 
 if abspath(PROGRAM_FILE)==@__FILE__
     length(ARGS)>=5 || error("Expected TABLES RUN PREFIX NEW_DIR STEP [TIGHTER_TOL ...]")
-    midpoint_probe(Experiment.H2Inputs.load(ARGS[1]),ARGS[2:4]...,parse(Int,ARGS[5]),parse.(Float64,ARGS[6:end]))
+    midpoint_probe(replay_tables(ARGS[1],ARGS[2]),ARGS[2:4]...,parse(Int,ARGS[5]),parse.(Float64,ARGS[6:end]))
 end

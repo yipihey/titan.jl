@@ -1,6 +1,7 @@
 # Replay a stationary accepted cloud step from disk with progressively
 # smaller hard caps. The run is read-only and each probe has fresh caches.
 include("experiment.jl")
+include("replay_tables.jl")
 using Titan, Test
 using Titan.Trbdf2: advance_step!, H2Coupling
 using Titan.NewtonKrylov: NKWorkspace
@@ -48,5 +49,5 @@ end
 
 if abspath(PROGRAM_FILE)==@__FILE__
     length(ARGS)>=5 || error("Expected TABLES RUN NEW_OUT STEP DIVISORS...")
-    probes(Experiment.H2Inputs.load(ARGS[1]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]))
+    probes(replay_tables(ARGS[1],ARGS[2]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),parse.(Int,ARGS[5:end]))
 end

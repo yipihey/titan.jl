@@ -22,16 +22,17 @@ def stage_energy(dt, mid, end):
     return dt * (w * mid + (1-w) * end)
 
 
-def monitor(run, ref, contrast):
-    solver = list(rows(ref / "solver.csv"))
+def energy_history(ref):
+    solver = rows(ref / "solver.csv")
     stages = rows(ref / "h2_stages.csv")
     ledger = rows(ref / "conservation.csv")
-    faces = rows(contrast)
-    for (step, t, f), advance, budget in zip(saved_frames(run, 1, len(solver)), solver, ledger, strict=True):
-        mid, end = next(stages), next(stages)
+    for step,(advance,budget) in enumerate(zip(solver,ledger,strict=True),1):
+        mid, end = next(stages,None), next(stages,None)
+        if mid is None or end is None:
+            raise ValueError(f"Missing H₂ stage at step {step}")
         if (advance["mode"], mid["stage"], end["stage"]) != ("trbdf2", "midpoint", "endpoint"):
             raise ValueError("Expected two ordered TR-BDF2 stages")
-        if any(int(r["step"]) != step for r in (advance, budget, mid, end)) or t != float(advance["time_s"]):
+        if any(int(r["step"]) != step for r in (advance, budget, mid, end)):
             raise ValueError("Inconsistent step or time")
         dt = float(advance["dt_s"])
         energy = {}
@@ -40,10 +41,23 @@ def monitor(run, ref, contrast):
             recorded = float(budget["h2_"+key+"_erg"])
             # As in refinement_heat.py, allow rounding in both weights,
             # products and sums. Use gross contributions if signs differ.
+            if not all(map(math.isfinite,(dt,a,b,recorded))) or dt<=0:
+                raise ValueError(f"Invalid stage data at {step}")
             if abs(recorded-stage_energy(dt,a,b)) > 8*math.ulp(stage_energy(dt,abs(a),abs(b))):
                 raise ValueError(f"Stage energy mismatch at {step}")
             energy[key+"_erg"] = recorded
 
+        yield step,float(advance["time_s"]),energy
+    if next(stages,None) is not None:
+        raise ValueError("Extra stages")
+
+
+def monitor(run, ref, contrast):
+    history = list(energy_history(ref))
+    faces = rows(contrast)
+    for (step,t,f),(i,time,energy) in zip(saved_frames(run,1,len(history)),history,strict=True):
+        if (step,t)!=(i,time):
+            raise ValueError("Inconsistent step or time")
         active = 0
         negative = 0
         min_w = negative_power = 0.
@@ -85,8 +99,8 @@ def monitor(run, ref, contrast):
         if not all(map(math.isfinite,values.values())):
             raise ValueError("Nonfinite diagnostic")
         yield values
-    if any(next(records,None) is not None for records in (stages,faces)):
-        raise ValueError("Extra stages or faces")
+    if next(faces,None) is not None:
+        raise ValueError("Extra faces")
 
 
 if __name__ == "__main__":
