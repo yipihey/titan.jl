@@ -2,7 +2,10 @@
 
 This input sensitivity check does not change the gas profiles used by Titan.
 """
+import argparse
 import csv
+import hashlib
+import json
 import math
 from pathlib import Path
 import sys
@@ -27,14 +30,14 @@ def shell_particles(r0, r1, n0, n1, *, stop=None):
     return 4*math.pi*n0*r0**3*integral
 
 
-def audit(path):
+def samples(path,name):
     with path.open() as f:
-        samples = list(csv.DictReader(line for line in f if not line.startswith("#")))
+        rows = csv.DictReader(line for line in f if not line.startswith("#"))
+        return sorted((float(r["x"]),float(r["y"])) for r in rows if r["curve"]==name)
 
-    def curve(name):
-        return sorted((float(r["x"]), float(r["y"])) for r in samples if r["curve"] == name)
 
-    density, mass = curve("n_r"), curve("M_r")
+def audit(path):
+    density, mass = samples(path,"n_r"), samples(path,"M_r")
     # Extend the innermost plotted density to zero radius. Include every
     # density knot in the integral, even if the mass curve lacks that knot.
     r0, n0 = (10**x for x in density[0])
@@ -64,8 +67,60 @@ def audit(path):
         left = right
 
 
+def particles_in_shell(lo,hi,profile):
+    """Integrate panel A between arbitrary faces, splitting at every knot."""
+    if not 0 <= lo < hi <= profile[-1][0]:
+        raise ValueError("Shell outside density profile")
+    first,n = profile[0]
+    pieces = []
+    if lo < first:
+        a = min(hi,first)
+        pieces.append(4*math.pi/3*n*(a-lo)*(a*a+a*lo+lo*lo))
+    for (r0,n0),(r1,n1) in zip(profile,profile[1:]):
+        a,b = max(lo,r0),min(hi,r1)
+        if a < b:
+            slope = math.log(n1/n0)/math.log(r1/r0)
+            pieces.append(shell_particles(a,b,n0*(a/r0)**slope,n0*(b/r0)**slope))
+    return math.fsum(pieces)
+
+
+def mesh_audit(root):
+    from compare_cloud_forces import snapshot
+    from compare_cloud_states import shell_volume
+    source = "data/abn02_z19_fig2.csv"
+    path = root/"source"/source
+    provenance = json.loads((root/"provenance.json").read_text())
+    if provenance["args"][:2] != ["run","z19"]:
+        raise ValueError("Expected a fresh z19 run")
+    if hashlib.sha256(path.read_bytes()).hexdigest()!=provenance["files"][source]:
+        raise ValueError("Changed ABN02 data")
+    snap = snapshot(root,0)
+    state = snap.state
+    profile = [(10**x*PC_CM,10**y) for x,y in samples(path,"n_r")]
+    if state["r"][0]!=0 or not all(a[0]<b[0] for a,b in zip(profile,profile[1:])):
+        raise ValueError("Expected regular centre and increasing sample radii")
+    mass = []
+    previous = None
+    for k,rho in enumerate(state["rho"]):
+        a,b = state["r"][k:k+2]
+        particles = particles_in_shell(a,b,profile)
+        mass.append(particles*PARTICLE_G)
+        density = mass[-1]/shell_volume(a,b)
+        yield dict(shell=k+1,inner_pc=a/PC_CM,outer_pc=b/PC_CM,
+                   initial_rho=rho,panel_a_rho=density,
+                   initial_over_previous=rho/state["rho"][k-1] if k else None,
+                   panel_a_over_previous=density/previous if previous is not None else None,
+                   initial_enclosed_solar=state["m"][k+1]/M_SUN,
+                   panel_a_enclosed_solar=math.fsum(mass)/M_SUN)
+        previous = density
+
+
 if __name__ == "__main__":
-    rows = list(audit(Path(__file__).resolve().parents[1]/"data/abn02_z19_fig2.csv"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mesh",type=Path,help="Compare shell means on the initial mesh of a z19 run")
+    args = parser.parse_args()
+    rows = list(mesh_audit(args.mesh) if args.mesh else
+                audit(Path(__file__).resolve().parents[1]/"data/abn02_z19_fig2.csv"))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

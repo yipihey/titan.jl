@@ -36,6 +36,26 @@ face removes that power from shell 83. At this endpoint the actual
 58399.5 erg/g/s. The H₂ term opposes the heating. Its rapid increase
 alone gives no evidence of a line-solver failure.
 
+## A density inversion in the initial data
+
+The [initial shell averages](initial.csv) put 49.46% denser gas
+outside face 83 than inside it. This feature is present before the
+first solver step. The z = 19 initialization uses differences of
+enclosed masses interpolated from panel B of ABN02 Figure 2.
+Between 0.371 and 0.455 pc that curve rises faster than r³.
+The [smooth grid](smooth.csv) also has a rise, 28.77% from shell
+82 to 83. Smoothing radial widths alone preserves the input feature.
+
+Integrating the number density in panel A on the same two meshes
+instead gives decreases of 7.86% and 6.56% across those interfaces.
+Each integral splits at all density knots, using power laws between
+them and a constant density to the origin. The ratios are independent
+of the particle mass. Using the nominal conversion 1.22 m_H gives
+5140.79 solar masses at 22.55 pc on both grids, compared with 5658.45
+from panel B. Keep these alternatives distinct. The two reconstructions
+also differ in the core normalization, outer mass and gravitational
+potential. Only panel B was evolved here.
+
 ## Why the result fails a physical check
 
 At every accepted endpoint examined here the implied linear fractional
@@ -107,6 +127,7 @@ both face powers against the adjacent exported shell values.
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 JULIA_NUM_THREADS=1
 python3 -B scripts/cloud_prefix.py --at-least "$RUN" 69 "$HERE/history"
+python3 -B scripts/abn02_density.py --mesh "$RUN" | cmp - "$HERE/initial.csv"
 julia --compiled-modules=existing --startup-file=no -O0 -t1 --project="$SOLVER" test/check_cloud_shell.jl
 julia --compiled-modules=existing --startup-file=no -O0 -t1 --project="$SOLVER" \
   scripts/cloud_shell.jl "$RUN" "$HERE/history/prefix.sha256" "$OUT" 1 69 84
