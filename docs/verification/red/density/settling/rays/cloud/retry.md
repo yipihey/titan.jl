@@ -31,8 +31,39 @@ raises at this same temperature and density 2.355234957806865e−16 g/cm³.
 In MultigroupOpacity.vef_source the denominator κ_P + σ_S is
 −1.8071496571008376e−6 cm²/g. The exception prints this signed value
 in the field called rnorm. It is not a norm of the nonlinear residual.
-No stage result is returned for that evaluation. The frequency group
-is absent from the exception. It cannot be assigned by this trace.
+No stage result is returned for that evaluation.
+
+## Identify the rejected group
+
+The [six group coefficients](opacity.csv) come from the residual
+workspace at the exception, before any further evaluation or rollback.
+Match the density and temperature to **one** zone and the denominator
+to **one** group by exact Float64 equality. The match is **group 1,
+infrared below 0.7551 eV**. Only that group has a nonpositive source
+denominator. The seven recorded stage outcomes and exception text
+reproduce byte for byte with this inspection.
+
+| Group 1 term | cm²/g |
+|---|---:|
+| Hydrogen bound-free, net | −1.27954018e−4 |
+| Helium bound-free, net, both stages | −3.68336e−18 |
+| Other Planck terms by subtraction | +8.74559242e−5 |
+| Total κ_P | −4.04980937e−5 |
+| Scattering σ_S | +3.86909440e−5 |
+| Source denominator | −1.80714966e−6 |
+| Group transport opacity | +5.53921193e−5 |
+
+In src/kinetics/AtomSolve.jl the bound-free rate sums level absorption
+minus stimulated recombination. The opacity evaluator adds the three
+atomic net rates divided by density. The negative hydrogen term
+outweighs the positive remainder and scattering together. This
+identifies the immediate failure in the angular source, separate
+from the cause of the steep temperature split. The sign of a group
+average cannot establish amplification at any individual H₂ frequency.
+The Rosseland transport mean stays positive and cannot substitute for
+the source denominator. The other column includes roundoff from
+subtraction and should not be used to identify a tiny individual
+process.
 
 This state differs from the last accepted profile, where T₂ is
 20.38762460090701 K. There is also a distinction between the
@@ -66,5 +97,6 @@ julia --startup-file=no --compiled-modules=existing -O2 -t1 \
   --project="$CLOUD_SOLVER" scripts/cloud_failed_retry.jl "$TABLES" \
   "$CLOUD" "$p/prefix.sha256" "$out/retry" >"$out/report" 2>"$out/exception"
 cmp "$out/retry/stages.csv" "$p/retry.csv"
+cmp "$out/retry/opacity.csv" "$p/opacity.csv"
 cat "$out/exception" "$out/report" | cmp - "$p/retry.txt"
 ```

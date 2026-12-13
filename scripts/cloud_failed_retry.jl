@@ -7,12 +7,35 @@ include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
 include("replay_tables.jl")
 include("verified_cloud.jl")
 
+# The exception has no group index. Read the workspace before another
+# residual can reuse it. Require an unambiguous, bitwise match to the
+# rejected zone and denominator, including its sign.
+function trace_gain(path,e,w)
+    k = only(findall(i -> w.dθ[i]==e.ρ && w.Tθ[i]==e.T,eachindex(w.dθ)))
+    den = w.kap_P[:,k] .+ w.sig_s_m[:,k]
+    g = only(findall(==(e.rnorm),den))
+    den[g]<=0 && all(isfinite,den) || error("Expected a rejected VEF source")
+    trip = w.cr_trips[k]
+    for i in eachindex(den)
+        h,he1,he2 = (a.α_bf_net_g[i]/e.ρ for a in (trip.H,trip.He1,trip.He2))
+        row = (;zone=k,group=i,rejected=Int(i==g),rho=e.ρ,T=e.T,
+               kP=w.kap_P[i,k],kE=w.kap_E[i,k],scatter=w.sig_s_m[i,k],
+               denominator=den[i],ross=w.chi_m[i,k],h,he1,he2,other=w.kap_P[i,k]-(h+he1+he2))
+        all(isfinite,values(row)) || error("Nonfinite opacity in rejected zone")
+        Experiment.append_row(path,row)
+    end
+end
+
 function record_stage(path,step,proposal,lines,st,old,nk,cfg,bc,L,dt,theta;kwargs...)
     start = lines.transfers
     result = try
         Titan.Trbdf2._solve_stage!(lines,st,old,nk,cfg,bc,L,dt,theta;kwargs...)
     catch e
         println(stderr,"Step $step, proposal $proposal, stage $dt, theta $theta: ",sprint(showerror,e))
+        if e isa Titan.FreeEnergyEOS.EOSConvergenceError && e.site=="vef_source: kappa_P + sigma_S <= 0"
+            w = Titan.Residuals._resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+            trace_gain(joinpath(dirname(path),"opacity.csv"),e,w)
+        end
         rethrow()
     end
     row = (;step,proposal,stage_s=dt,theta,converged=Int(result.converged),
