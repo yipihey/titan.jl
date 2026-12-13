@@ -7,10 +7,21 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
 from cloud_heat import L_SUN
+from cloud_boundary_work import compare_budget
 from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_pressure_work_only(self):
+        old = dict(step=1,dE_tot=-9.,flux_work=10.,src_net=1.,imbalance=0.,
+                   h2_held_erg=1.,h2_escaped_erg=1.)
+        new = dict(old,flux_work=8.,imbalance=-2.)
+        prediction = dict(step=1,delta_all_erg=-2.)
+        self.assertEqual(compare_budget(old,new,prediction)["gap_in_flux_ulps"],0.)
+        for key in ("step","dE_tot","src_net","h2_held_erg","h2_escaped_erg","imbalance"):
+            with self.assertRaises(ValueError):
+                compare_budget(old,{**new,key:3.},prediction)
+
     def setUp(self):
         # Negligible outer-boundary flux, outward power 4 at the shared face.
         self.snap = SimpleNamespace(time=1.,

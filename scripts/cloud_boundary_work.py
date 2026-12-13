@@ -3,7 +3,10 @@
 Usage: cloud_boundary_work.py VERIFIED_PREFIX EXACT_REPLAY [EXACT_REPLAY ...]
 Each replay directory contains work.csv from replay_cloud_radiation.jl.
 Report only the pressure change in the ledger, holding the solution fixed.
+Use --ledger to compare one replay's corrected conservation.csv with
+the prediction from the individual groups and the archived budget.
 """
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -49,10 +52,39 @@ def audit(prefix, directories):
                        adjusted_erg=base+delta,delta_over_escaped=delta/escape if escape else None)
 
 
+def compare_budget(old,new,projection):
+    if int(old["step"])!=projection["step"] or int(new["step"])!=projection["step"]:
+        raise ValueError("Unmatched replay step")
+    for key in ("dE_tot","src_net","h2_escaped_erg","h2_held_erg"):
+        if float(old[key])!=float(new[key]):
+            raise ValueError("Changed "+key)
+    for row in (old,new):
+        if not all(math.isfinite(float(v)) for v in row.values()):
+            raise ValueError("Nonfinite energy budget")
+        if float(row["dE_tot"])+float(row["flux_work"])-float(row["src_net"])!=float(row["imbalance"]):
+            raise ValueError("Inconsistent imbalance")
+    before,after = float(old["flux_work"]),float(new["flux_work"])
+    # The diagnostic adds pressure inside each stage. The independent
+    # projection integrates only the differences in group pressure.
+    gap = math.fsum([after,-before,-projection["delta_all_erg"]])
+    return dict(**projection,reported_erg=float(new["imbalance"]),
+                work_change_erg=after-before,work_gap_erg=gap,
+                gap_in_flux_ulps=gap/math.ulp(before))
+
+
 if __name__=="__main__":
-    if len(sys.argv)<3:
-        raise SystemExit(__doc__)
-    rows = list(audit(Path(sys.argv[1]),map(Path,sys.argv[2:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("prefix",type=Path)
+    parser.add_argument("replays",nargs="+",type=Path)
+    parser.add_argument("--ledger",action="store_true")
+    args = parser.parse_args()
+    rows = list(audit(args.prefix,args.replays))
+    if not rows or (args.ledger and len(args.replays)!=1):
+        parser.error("Need replay rows and exactly one replay in ledger mode")
+    if args.ledger:
+        old = list(records(args.prefix/"conservation.csv"))
+        corrected = records(args.replays[0]/"conservation.csv")
+        rows = [compare_budget(old[p["step"]-1],r,p) for r,p in zip(corrected,rows,strict=True)]
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

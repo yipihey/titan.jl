@@ -77,7 +77,8 @@ def inner_three(snap):
     transfer = enthalpy(snap,2)
     return dict(second_K=b,third_minus_second_K=c-b,ir_second_erg_cm3=y,
                 ir_first_minus_second_rel=(x-y)/y,ir_third_minus_second_rel=(z-y)/y,
-                conv_23_erg_s=transfer["power_erg_s"],conv_23_error_erg_s=transfer["error_erg_s"])
+                conv_23_erg_s=transfer["power_erg_s"],conv_23_error_erg_s=transfer["error_erg_s"],
+                conv_23_sign_resolved=int(abs(transfer["power_erg_s"])>transfer["error_erg_s"]))
 
 
 def history(root,last,*,with_wave=False,settling=False,core=False,continuation=None):

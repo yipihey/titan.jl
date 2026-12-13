@@ -36,6 +36,9 @@ class RedInitial(unittest.TestCase):
         self.assertEqual(row["ir_first_minus_second_rel"],0.5)
         self.assertEqual(row["ir_third_minus_second_rel"],-0.25)
         self.assertAlmostEqual(row["conv_23_erg_s"],4.)
+        self.assertEqual(row["conv_23_sign_resolved"],1)
+        snap.frame.update(L_conv=[0.]*3,cv_heat=[0.]*3)
+        self.assertEqual(inner_three(snap)["conv_23_sign_resolved"],0)
         snap.state["E_1"][1] = 0.
         with self.assertRaisesRegex(ValueError,"IR density"):
             inner_three(snap)
