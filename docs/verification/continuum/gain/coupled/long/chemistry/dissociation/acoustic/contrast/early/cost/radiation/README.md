@@ -249,3 +249,35 @@ node test/explorer_radiation.cjs "${URL}?run=run30" "$HERE/balance.csv" "$HERE/r
 The [fresh z = 19 trial](first/README.md) retains the first-order
 pressure choice in 2596df8. The [spatial refinement](spatial/README.md)
 compares it to a separate bounded reconstruction in af78d1e.
+
+## Independent single-step pressure tests
+
+Use this procedure to test the original duration with either donor
+(2596df8) or reconstructed face pressure (af78d1e). Steps 300 and
+340 sample the growth in pressure work and 357 and 358 bracket the
+first identified failure. The last starting state is 357. Each
+experiment reads its own original starting checkpoint. A failed
+endpoint cannot become the next starting state through this procedure.
+
+Set PROJECT to the candidate checkout and use a fresh ADVANCE
+directory for each version. Keep the original numerical runtime
+and line tables. With --trial the recorded accepted duration caps the
+solver proposal. A shorter accepted step fails the comparison. Use
+the recorded duration directly since the absolute clock spacing
+reaches 0.015625 s and the duration of step 358 is only 0.012129 s.
+The outputs are experimental and must stay separate from the managed run.
+
+```sh
+set -e
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$PROJECT" \
+  scripts/replay_cloud_radiation.jl --trial "$TABLES" "$TRIAL" "$HERE/../../adiabat/prefix.sha256" \
+  "$ADVANCE" 300 340 357 358
+python3 -B scripts/cloud_radiation.py --trial "$TRIAL" "$ADVANCE/trial.csv" > "$ADVANCE/balance.csv"
+```
+
+The reduction checks both the original and trial endpoint clocks,
+configuration, grid and the saved central energy in each trial group.
+The original replay path still requires exact state equality and rejects
+records carrying the independent trial flag. These tests measure the
+local response to a discretization change on a fixed input. Only a
+fresh integration can test the resulting trajectory.

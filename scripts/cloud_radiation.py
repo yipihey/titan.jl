@@ -1,8 +1,10 @@
 """Validate and integrate raw central radiation residuals from accepted stages.
 
 python3 -B scripts/cloud_radiation.py RUN radiation.csv > balance.csv
+Use --trial RUN DIR/trial.csv only for independent advances from original inputs.
 Storage, loss and residual are in erg cm^-2 s^-1. Positive loss drains the shell.
 """
+import argparse
 import csv
 import hashlib
 from itertools import groupby
@@ -12,7 +14,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cloud_acoustics import fixed_steps
-from compare_cloud_states import shell_volume
+from cloud_prefix import clock
+from compare_cloud_states import read, shell_volume
 
 GAMMA = 2-math.sqrt(2)
 B = (1-GAMMA)**2/(GAMMA*(2-GAMMA))
@@ -50,7 +53,17 @@ def balance(tr, end, before, after, dt, area, volume):
                 residual_erg=residual*area*dt,accounting_error=gap)
 
 
-def check(root, path, *, details=False):
+def trial_endpoint(root, directory, step, time, dt, grid):
+    path = directory / f"trial_{step:09d}.h5"
+    config, t, state = read(path)
+    reference, _, _ = read(root/"ck"/f"ck_{step:09d}.h5")
+    if (clock(path) != (step,time,dt) or t != time or config != reference
+            or state["r"] != grid):
+        raise ValueError("Unmatched trial endpoint")
+    return state
+
+
+def check(root, path, *, details=False, trial=False):
     prior = 0
     with path.open() as file:
         for k,block in groupby(csv.DictReader(file),lambda r:int(r["step"])):
@@ -58,6 +71,8 @@ def check(root, path, *, details=False):
                 raise ValueError("Steps must increase")
             prior = k
             [(step,_,time,dt,a,b,_)] = fixed_steps(root,k,k)
+            if trial:
+                b = trial_endpoint(root,path.parent,step,time,dt,a["r"])
             radius = b["r"][1]
             area,volume = 4*math.pi*radius*radius,shell_volume(0,radius)
             ng = sum(key.startswith("E_") for key in b)
@@ -72,6 +87,8 @@ def check(root, path, *, details=False):
                 if mask not in ("true","false"):
                     raise ValueError("Invalid last mask")
                 for row,point in ((tr,"midpoint"),(end,"endpoint")):
+                    if row.pop("independent_trial",None) != ("true" if trial else None):
+                        raise ValueError("Trial and replay records cannot be interchanged")
                     if row.pop("point")!=point or row.pop("last_mask")!=mask:
                         raise ValueError("Inconsistent stage identifier")
                     row.update((name,float(v)) for name,v in row.items())
@@ -80,6 +97,8 @@ def check(root, path, *, details=False):
                 result = balance(tr,end,before,after,dt,area,volume)
                 summary = dict(step=step,group=g,dt_s=dt,initial_E=before,stage_E=tr["E"],
                                final_E=after,last_mask=mask,**result)
+                if trial:
+                    summary["independent_trial"] = "true"
                 if details:
                     if tr["err_est"] != end["err_est"]:
                         raise ValueError("Different error estimates in one step")
@@ -119,7 +138,12 @@ def replay(root, manifest, path):
 
 
 if __name__ == "__main__":
-    rows = list(check(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--trial",action="store_true")
+    parser.add_argument("run",type=Path)
+    parser.add_argument("stages",type=Path)
+    args = parser.parse_args()
+    rows = list(check(args.run,args.stages,trial=args.trial))
     writer = csv.DictWriter(sys.stdout,fieldnames=list(rows[0]),lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

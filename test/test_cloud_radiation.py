@@ -2,9 +2,11 @@ import math
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_radiation import replay, B, C, GAMMA, balance
+from cloud_radiation import replay, B, C, GAMMA, balance, check, trial_endpoint
 
 
 def stage(energy, old, fraction, residual):
@@ -39,10 +41,29 @@ class RadiationBudget(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 balance(tr,dict(end,**{name:value}),1.,0.,1.,1.,1.)
 
+    def test_independent_advance_requires_matched_checkpoint(self):
+        root = Path("original")
+        state = dict(r=[0.,1.], E_1=[2.])
+        def load(end, clock):
+            with patch("cloud_radiation.read",side_effect=[end,("cfg",5.,state)]), \
+                 patch("cloud_radiation.clock",return_value=clock):
+                return trial_endpoint(root, Path("trial"), 2, 5., 1., state["r"])
+        valid = ("cfg",5.,state)
+        self.assertIs(load(valid,(2,5.,1.)), state)
+        for bad in (("other",5.,state),("cfg",4.,state),("cfg",5.,dict(r=[0.,2.]))):
+            with self.assertRaisesRegex(ValueError,"endpoint"):
+                load(bad,(2,5.,1.))
+        with self.assertRaisesRegex(ValueError,"endpoint"):
+            load(valid,(2,5.,math.nextafter(1.,0.)))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"trial.csv"
+            path.write_text("step,last_mask,independent_trial\n2,false,true\n2,false,true\n")
+            with patch("cloud_radiation.fixed_steps",return_value=[(2,4.,5.,1.,state,state,None)]):
+                with self.assertRaisesRegex(ValueError,"interchanged"):
+                    list(check(root,path))
+
     def test_pinned_checkpoint_pair(self):
         import hashlib
-        import tempfile
-        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root/"ck").mkdir()

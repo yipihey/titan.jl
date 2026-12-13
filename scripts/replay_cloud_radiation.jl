@@ -30,7 +30,7 @@ function radiation_rows(st,old,cfg,bc,L,dt,θ)
     end
 end
 
-function replay_radiation(tables,root,manifest,out,steps)
+function replay_radiation(tables,root,manifest,out,steps;trial=false)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.mesh.mode == :eulerian && cfg.mesh.geometry == :spherical &&
         cfg.mesh.regular_centre && latest.r[1] == 0 && cfg.radiation.enabled &&
@@ -51,9 +51,18 @@ function replay_radiation(tables,root,manifest,out,steps)
         nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
         lines = H2Coupling(tables,st.nz)
         check_h2_mode(st,cfg,lines)
-        res = advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage)
-        res.ok && res.mode == :trbdf2 && isequal(st,expected) && res.dt_used == st.dt ||
-            error("Step $k did not reproduce exactly")
+        # Experimental endpoints are independent advances. Use the actual
+        # accepted duration, which can be smaller than one clock spacing.
+        cap = trial ? expected.dt : Inf
+        res = advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
+        res.ok && res.mode == :trbdf2 && res.dt_used == st.dt == expected.dt &&
+            st.step == k && st.time == expected.time && st.r == before.r ||
+            error("Unmatched step $k at duration $(res.dt_used), mode $(res.mode)")
+        if trial
+            save_checkpoint(joinpath(out,@sprintf("trial_%09d.h5",k)),st,cfg)
+        else
+            isequal(st,expected) || error("Step $k did not reproduce exactly")
+        end
         old_n = build_old_stage(before,cfg)
         old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
         isnothing(old_s) && error("Missing BDF history at step $k")
@@ -65,7 +74,11 @@ function replay_radiation(tables,root,manifest,out,steps)
             last_mask = nk.floor_mask[idx_E(L,row.group)]
             info = (;step=k,time_s=st.time,dt_s=st.dt,point,initial_E=before.E[row.group,1],
                     last_mask,res.err_est,row...)
-            Experiment.append_row(joinpath(out,"radiation.csv"),info)
+            if trial
+                Experiment.append_row(joinpath(out,"trial.csv"),(;independent_trial=true,info...))
+            else
+                Experiment.append_row(joinpath(out,"radiation.csv"),info)
+            end
         end
         println((;step=k,midpoint=tr[1].residual,endpoint=en[1].residual))
         flush(stdout)
@@ -73,6 +86,8 @@ function replay_radiation(tables,root,manifest,out,steps)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    length(ARGS)>=5 || error("Expected TABLES RUN PREFIX NEW_DIR STEP [...]")
-    replay_radiation(Experiment.H2Inputs.load(ARGS[1]),ARGS[2:4]...,parse.(Int,ARGS[5:end]))
+    trial = !isempty(ARGS) && first(ARGS) == "--trial"
+    trial && popfirst!(ARGS)
+    length(ARGS)>=5 || error("Expected [--trial] TABLES RUN PREFIX NEW_DIR STEP [...]")
+    replay_radiation(Experiment.H2Inputs.load(ARGS[1]),ARGS[2:4]...,parse.(Int,ARGS[5:end]);trial)
 end
