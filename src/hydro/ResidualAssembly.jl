@@ -9,10 +9,24 @@
 # H/J, that cancellation is absent. Transport pressure work from the
 # donating side there, using the same optical-depth weight as the flux row.
 # Work uses gas velocity u, while the separate energy advection uses u−u_grid.
-@inline function _work_pressure(left, right, ml, mr, u, tie)
-    donor = value(u) >= 0 ? left : right
+@inline function _donor_pressure(fl, fr, qs, u, energy)
+    value(u) >= 0 ? fl*energy/qs : qs*fr*energy
+end
+
+@inline function _work_pressure(left, right, ml, mr, donor, tie)
     centred = (mr*left + ml*right)/(ml+mr)
     (1-tie)*centred + tie*donor
+end
+
+# The usual van Leer reconstruction is bounded on a uniform grid.
+# On a wider donor cell the distance to the face can exceed half the
+# centre spacing. Restrict the extrapolation to the interval between
+# neighbouring cell averages, so a positive donor cannot export
+# negative energy. This adds no energy floor.
+@inline function _radiation_face_energy(E, r, rc, speed, j, nz)
+    face = vanleer_face(E, r, rc, speed, j, nz)
+    lo, hi = minmax(E[j-1], E[j])
+    value(face) < value(lo) ? lo : value(face) > value(hi) ? hi : face
 end
 
 # g is the mean direction cosine of the *outgoing* hemisphere.
@@ -1006,14 +1020,6 @@ end
                 Eg_row[k] = Eθ[g, k]
             end
             E_adv_f[1] = zero(T)
-            @inbounds for j in 2:nz
-                if cfg.mesh.mode == :lagrangian
-                    E_adv_f[j] = zero(T)
-                else
-                    Ef = vanleer_face(Eg_row, rθ, rcθ, ur[j], j, nz)
-                    E_adv_f[j] = Aθ[j] * ur[j] * Ef
-                end
-            end
             E_adv_f[nb] = bc.outer_kind == :inflow ? Aθ[nb] * ur[nb] * (value(ur[nb]) < 0.0 ? T(E_cmb[g]) : Eθ[g, nz]) : zero(T)
 
             # One power per face, with opposite signs in adjacent shells.
@@ -1037,7 +1043,18 @@ end
                 tau_pair = 0.5 * (dθ[j - 1] * chi_m[g, j - 1] * (rθ[j] - rθ[j - 1]) +
                                   dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
                 wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
-                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], uθ[j], wt)
+                # A moving mesh can give advection and pressure work
+                # different donors. Reuse the face state when they agree.
+                Ew = _radiation_face_energy(Eg_row, rθ, rcθ, uθ[j], j, nz)
+                if cfg.mesh.mode == :lagrangian
+                    E_adv_f[j] = zero(T)
+                else
+                    same = (value(ur[j]) >= 0) == (value(uθ[j]) >= 0)
+                    Ea = same ? Ew : _radiation_face_energy(Eg_row, rθ, rcθ, ur[j], j, nz)
+                    E_adv_f[j] = Aθ[j] * ur[j] * Ea
+                end
+                donor = _donor_pressure(f_edd[g,j-1], f_edd[g,j], qs, uθ[j], Ew)
+                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], donor, wt)
                 work_f[j] = Aθ[j] * uθ[j] * pressure
                 if value(wt) > 0.0
                     target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
