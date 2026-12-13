@@ -137,7 +137,17 @@ class Explorer(unittest.TestCase):
             load(row.rstrip()+",1\n")
         header = header.rstrip()+",excess_gap\n"
         replay = load(row.rstrip()+",1,1\n")
-        self.assertEqual(joined(-1e-19)["frames"][1]["s"][-2:],[1.,1.])
+        signed = joined(-1e-19)
+        self.assertEqual(signed["frames"][1]["s"][-2:],[1.,1.])
+        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["ir_values"]
+        entry = dict(ir_replay_id=signed["ir_replay_id"],step=2)
+        fields, data = verify(root,signed,entry,(pin,audit))
+        self.assertEqual(fields,signed["scalars"][4:])
+        self.assertEqual(data[1],((1.,-1e-19,1.),signed["frames"][1]["s"][4:]))
+        with self.assertRaisesRegex(ValueError,"identity"):
+            verify(root,signed,entry,None)
+        with self.assertRaisesRegex(ValueError,"outside"):
+            verify(root,signed,dict(entry,step=0),(pin,audit))
         with self.assertRaises(ValueError):
             load(row.rstrip()+",1,nan\n")
         header = legacy_header
