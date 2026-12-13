@@ -7,7 +7,7 @@ using Titan.Residuals: build_old_stage, compute_scales, residual!, _resid_ws
 using Titan.MeshMotion: face_area
 using Printf: @sprintf
 
-function gas_rates(st,cfg,bc,frame,nshells)
+function gas_rates(st,cfg,bc,frame,nshells; observe=nothing)
     L = Experiment.check_layout(st,cfg)
     cfg.mesh.geometry===:spherical && cfg.mesh.mode===:eulerian && cfg.mesh.regular_centre &&
         st.r[1]==0 && cfg.convection.enabled && cfg.radiation.enabled && st.nh2lev>0 &&
@@ -34,6 +34,7 @@ function gas_rates(st,cfg,bc,frame,nshells)
                     ("mom_pressure",sink[:momentum][:pressure]),("mom_net",sink[:momentum][:net]))
         isequal(Float32.(v),frame[key]) || error("Frame mismatch at step $(st.step) in $key")
     end
+    observe === nothing || observe(st,cfg,bc,w)
     map(1:nshells) do k
         m = old.dm[k]
         off = (k-1)*L.neqn
@@ -61,7 +62,7 @@ function gas_rates(st,cfg,bc,frame,nshells)
     end
 end
 
-function energy_history(root,out,first,last,nshells)
+function energy_history(root,out,first,last,nshells; observe=nothing)
     latest,cfg,bc = Experiment.restore(root)
     1<=first<=last<=latest.step || error("Unpublished step interval")
     dir = joinpath(root,"export")
@@ -82,7 +83,7 @@ function energy_history(root,out,first,last,nshells)
                 seek(io,f.off+(j-1)*f.n*sizeof(Float32))
                 frame[key] = read!(io,Vector{Float32}(undef,f.n))
             end
-            for row in gas_rates(st,cfg,bc,frame,nshells)
+            for row in gas_rates(st,cfg,bc,frame,nshells; observe)
                 Experiment.append_row(joinpath(out,"energy.csv"),row)
             end
         end
