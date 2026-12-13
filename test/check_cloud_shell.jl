@@ -20,6 +20,8 @@ include("../scripts/cloud_shell.jl")
         for omega in (0.,1.,2.)
             b = isobaric_response(d,omega;radiation)
             @test b.delta == a.delta
+            @test only(b.amplitude) ≈ T/(1+omega^2)
+            @test only(b.species_cp) ≈ -10/(1+omega^2)
             @test b.cp ≈ a.cp-10/(1+omega^2) atol=4eps(max(abs(a.cp),10.))
         end
     end

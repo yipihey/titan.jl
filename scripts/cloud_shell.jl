@@ -26,12 +26,14 @@ function isobaric_response(d,omega; radiation)
     rhs[2] = T
     x = A \ rhs
     # dh = de - P dlnρ / ρ including equilibrium radiation when requested.
-    dh = sum(BigFloat(d.du[j])*x[j] for j in 3:n)
+    species = [BigFloat(d.du[j])*x[j] for j in 3:n]
+    dh = sum(species)
     dh += (BigFloat(d.du[1])*rho-(p+4E/3)/rho)*x[1]
     dh += (BigFloat(d.du[2])*T+4E/rho)*x[2]
     scale = abs.(A)*abs.(x) + abs.(rhs)
     err = maximum(map((r,b)->iszero(b) ? abs(r) : abs(r)/b,A*x-rhs,scale))
-    (;cp=Float64(real(dh)/T),delta=Float64(-real(x[1])),backward=Float64(err))
+    (;cp=Float64(real(dh)/T),delta=Float64(-real(x[1])),backward=Float64(err),
+      species_cp=Float64.(real.(species)./T),amplitude=Float64.(real.(x[3:end])))
 end
 
 function inspect_shell(root,manifest,out,first,last,k)

@@ -11,6 +11,9 @@ or used to initialize another calculation.
 
 ## Which shells are exchanging energy?
 
+The [flux decomposition and feedback probes](drivers/) separate the
+ambient pressure, radiation enthalpy and chemical response.
+
 Number shells from one. The first positive radius bounds shell one.
 Face 83 at 1.08524e18 cm separates shells 83 and 84. Convective power
 flows outward through this face. Face 84 carries zero convective power
