@@ -235,6 +235,40 @@ julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" 
 cmp "$check/exchange.csv" "$record/ir/exchange.csv"
 ```
 
+### Probing fractionation in the explorer
+
+Append `?run=run56&view=hd` to the explorer base URL for this run
+ordering. The history opens on the central HD fractionation factor
+`xHD / xH2`. Here xHD is the fraction of all D nuclei in HD and xH2
+is the fraction of all H nuclei in H₂. The factor rises from
+0.0100 initially to 49.31 at step 69 and declines to 1.109 at
+step 90. This dimensionless factor is distinct from the ratio of
+the two cooling rates. Use the history selector to inspect the raw
+D fraction in HD or to follow the zone of maximum density. The
+radial plot and profile CSV give the factor in every shell. Missing
+HD data and zero H₂ leave a gap. The log plot omits zero values.
+
+The 375 × 812 browser check compared 1,000 shell samples in Run 56
+and 1,200 in Run 55 against the verified checkpoints, including
+both parts of each time. Maximum relative errors in the ratio
+were 9.92e−8 and 9.27e−8 respectively, within rounding of the two
+input fractions to Float32. The peak is the first maximum at
+stored log-density precision. Run 55 step 39 exercises a peak in
+zone 117, away from the centre.
+
+For replay set BASE to the served root including the trailing slash.
+Adjust the run names if serving the archives in a different order.
+Use the step 104 pin below and the [step 112 red pin](../continuum/angular/continued.md#second-wall-time-stop)
+as RED_PIN. The test uses Playwright and Chromium.
+
+```sh
+python3 -B test/check_cloud_hd.py "$RUN" "$check/later/prefix.sha256" \
+  0 23 35 36 68 69 72 74 90 104 > "$check/z19.csv"
+python3 -B test/check_cloud_hd.py "$CHILD" "$RED_PIN" 27 39 59 78 93 112 > "$check/red.csv"
+node test/explorer_hd.cjs "${BASE}?run=run56&view=hd" "$check/z19.csv"
+node test/explorer_hd.cjs "${BASE}?run=run55&view=hd" "$check/red.csv"
+```
+
 ## Timestep checks on the remapping wave and density crossing
 
 Each check starts at its own preceding checkpoint. One unsplit
