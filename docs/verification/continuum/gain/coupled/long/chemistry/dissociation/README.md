@@ -81,6 +81,31 @@ advanced 523.60 years across steps 291–300 in 599.44 solver seconds,
 using 6,490 GMRES iterations, three Newton rejections and no error
 rejections. This cost cannot be extrapolated to later phases.
 
+## Faster central dissociation
+
+The files include a second interval covering steps 301–310. The
+statistics above use steps 281–300 only. At 310 the central temperature
+was 2,804.23 K and the molecular fraction had dropped to 0.00070673.
+The density maximum was in shell 40, at 725.59 K with molecular
+fraction 0.040220. The four innermost shells had net destruction
+of 5.838e27 molecules s⁻¹, against net production of 1.555e45
+molecules s⁻¹ in the rest of the cloud.
+
+The ratio of step duration to the chemical time reached 285.70
+at the centre but only 0.03769 in shell 40. The central ratio uses
+the reaction-only endpoint rate. It measures neither the timescale
+of the coupled problem nor the change in the saved molecular
+fraction. In fact the central abundance fell by 37.6% from 309
+to 310. Resolving this cancellation requires checking both stages
+against smaller steps, as in the [earlier transport
+experiment](../transport/refine/README.md).
+
+The systemic depth of line 23 reached 0.17948. The upper bound for
+any individual line was 0.53121 at step 310. For the inner 65 shells
+the normalized pressure, advection and net moments were +0.8740,
+−0.1761 and −0.3021. This region still has substantial inward
+acceleration. Its outer face now encloses 11.19 solar masses.
+
 ## Reproduction
 
 Use the [pilot](../../README.md), solver 601792e, analysis 247a84d and
@@ -91,12 +116,12 @@ digest for each optical depth record with [the manifest](../../prefix.sha256).
 ```sh
 python3 -B test/test_cloud_chemistry.py
 python3 -B test/test_cloud_dissociation.py
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 > central.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 --zone peak > peak.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 --zone integrated > integrated.csv
-python3 -B scripts/cloud_heat.py "$RUN" 281 300 > heat.csv
-python3 -B scripts/force_window.py "$RUN" 281 300 --shells 55 60 65 > forces.csv
-julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 300
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 310 --zone integrated > integrated.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 310 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 310 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 310
 julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
 python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
 ```

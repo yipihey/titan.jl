@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 300. The exact comparison with
+The histories and hashes extend to 310. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -201,16 +201,16 @@ over Funnel matched the run clocks, central scalar histories, flags
 and cumulative energy ratios. The 12,251,200 profile bytes matched
 the local export exactly.
 
-## Checkpoint record through step 300
+## Checkpoint record through step 310
 
 The [history checker](../../../../../RUNS.md) reproduced the record
 through 246 before extension. It then matched the checkpoint clocks
-against the solver and diagnostic records through 300. The hashes for
+against the solver and diagnostic records through 310. The hashes for
 247–249 also match the separate [trace](lw/trace/README.md). From the
 repository root, with RUN set to this managed run, verify with
 
 ```sh
-python3 -B scripts/cloud_prefix.py "$RUN" 300 docs/verification/continuum/gain/coupled/long
+python3 -B scripts/cloud_prefix.py "$RUN" 310 docs/verification/continuum/gain/coupled/long
 ```
 
 Steps 247–258 advanced 8,220 years in 982 solver seconds. Of their
@@ -256,3 +256,10 @@ The history checker verified all 301 checkpoints through this step.
 The live viewer supplied matching time, temperature, central log density,
 step duration, protostar flag and cumulative imbalance ratio across all
 301 frames. Its 14,929,600 profile bytes matched the local export.
+
+The [additional ten steps](chemistry/dissociation/README.md#faster-central-dissociation)
+extend the verified checkpoint and history record through 310.
+A later Funnel check through 311 matched the same six scalar quantities
+and all 15,475,200 profile bytes. The central chemical change time is
+now much shorter than the step. The integrated test at 291 does not
+establish time accuracy at this later stage.
