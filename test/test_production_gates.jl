@@ -418,7 +418,7 @@ end
             @info "(i) exact FB corner rows masked: $(length(corner)) of $(st.nz - 1) w rows"
             @test length(corner) > 0   # the count is reported above (61 of 99 here); it depends on the accepted-step path, so it is not pinned
             c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0;
-                            eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6))
+                            eps_list = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5, 3e-6, 1e-6))
             @test all(isfinite, c5.Jv)
             unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if (j - 1) * L.neqn + L.iw ∉ corner]
             @info "(i) unmasked w rows (fd5): max best=$(maximum(c5.best[unmasked_w])) max pair=$(maximum(c5.pair[unmasked_w])) ($(length(unmasked_w)) rows)"

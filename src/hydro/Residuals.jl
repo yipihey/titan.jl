@@ -1572,8 +1572,13 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
     ω_k    = w_eff / ell_k
 
     th = lresp(d_lr, ω_k; include_rad = lrad, rad_wt)
-    cs = _sqrt_nn(th.gam1 * th.P / rho)
-    return (th.gam1, th.del, th.cp, th.P, cs)
+    # Smooth C∞ thermodynamic-stability floor on parcel adiabatic index Γ₁ > 0.8 (well below H₂-dissociation and
+    # pair-instability Γ₁ ≈ 1.15–1.33, < 5e-9 perturbation for Γ₁ ≥ 4/3): eliminates non-causal Γ₁ ≤ 0 / Γ₁_face = 0
+    # buoyancy poles and c_s = 0 kinks on transient out-of-equilibrium shock/ionization trial iterates.
+    dg1 = th.gam1 - 0.8
+    gam1_pos = 0.8 + 0.5 * (dg1 + sqrt(dg1 * dg1 + 1.0e-8))
+    cs = _sqrt_nn(gam1_pos * th.P / rho)
+    return (gam1_pos, th.del, th.cp, th.P, cs)
 end
 
 function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,

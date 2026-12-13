@@ -990,14 +990,15 @@ function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWork
         dm_dt = max(old.dm[k], 1.0e-30) / dt
         lifted_x = false
         for s in 1:L.ns
-            if st.x_chem[s, k] <= 1.0e-18
+            if st.x_chem[s, k] <= 1.0e-16
                 ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) && continue
                 ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12) && continue
                 r_x = nk.R0[off + L.ix0 + s]
                 if r_x < 0.0
                     dx = (-r_x) / dm_dt
-                    if dx > 1.0e-16
-                        st.x_chem[s, k] = clamp(dx, 1.0e-15, 1.0e-12)
+                    if dx > max(1.0e-16, 100.0 * st.x_chem[s, k])
+                        x_lo = (s == I_HEP && L.ns >= I_HEPP) ? max(1.0e-15, 10.0 * min(st.x_chem[I_HEPP, k], 1.0e-11)) : 1.0e-15
+                        st.x_chem[s, k] = clamp(dx, x_lo, 1.0e-10)
                         lifted = true
                         lifted_x = true
                     end
@@ -1068,11 +1069,15 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             xs = st.x_chem[s, k]
             s_pair = isodd(s) ? (s + 1) : (s - 1)
             at_ceil = (s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+            dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
+                         ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             if (xs <= q_thr && d < 0.0) ||
                (at_ceil && d > 0.0) ||
                (has_ext &&
                 ((nk.R0[idx] > 0.0 && d < -2.0 && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0))) ||
-                 ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && abs(d) > 50.0)) &&
+                 (xs < 0.5 && w_row[idx] <= 1.0e-8 && d < -50.0) ||
+                 (xs > 0.99 && w_row[idx] < 1.0 && d > 50.0) ||
+                 (dead_trace && w_row[idx] < 1.0 && abs(d) > 50.0)) &&
                 w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
                 fmask[idx] = true; added = true
             end
@@ -1205,11 +1210,15 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 xs = st.x_chem[s, k]
                 s_pair = isodd(s) ? (s + 1) : (s - 1)
                 at_ceil = (c_thr > 0.0 && s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+                dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
+                             ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    (at_ceil && (d_pos || gd >= 0.0)) ||
                    (has_ext &&
                     ((nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0)))) ||
-                     ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && (d_bad || abs(gd) > 50.0))) &&
+                     (xs < 0.5 && w_row[idx] <= 1.0e-8 && (d_neg || gd < -50.0)) ||
+                     (xs > 0.99 && w_row[idx] < 1.0 && (d_pos || gd > 50.0)) ||
+                     (dead_trace && w_row[idx] < 1.0 && (d_bad || abs(gd) > 50.0))) &&
                     w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
