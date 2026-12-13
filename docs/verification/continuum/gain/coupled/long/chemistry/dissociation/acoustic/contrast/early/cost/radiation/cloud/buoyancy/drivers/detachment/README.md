@@ -1,5 +1,8 @@
 # Why the cold donor shell becomes molecular
 
+The [fresh evolution with restored rates](evolution/) isolates the
+convective temperature split from the subsequent H⁻ failure.
+
 At the end of the [first 69 Run 36 steps](../../history/) the donor
 shell is at 23.06 K. Of 960 H nuclei per cm³, 77.2% are in H₂. The
 recorded net local H₂ production rate is 5.4245e−5 molecules cm⁻³ s⁻¹.
