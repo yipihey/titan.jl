@@ -1091,6 +1091,7 @@ end
         Eg_row  = rws.row_z
         E_adv_f = rws.row_f1
         work_f  = rws.row_f2
+        pressure_erg_s = zero(T)
         for g in 1:ng
             ie = idx_E(L, g)
             iF = idx_F(L, g)
@@ -1109,6 +1110,9 @@ end
             # One power per face, with opposite signs in adjacent shells.
             work_f[1] = Aθ[1] * uθ[1] * (f_edd[g,1] * Eθ[g,1])
             work_f[nb] = Aθ[nb] * uθ[nb] * (f_edd[g,nz] * Eθ[g,nz])
+            if diag_out !== nothing
+                pressure_erg_s += work_f[nb] - work_f[1]
+            end
             @inbounds for j in 2:nz
                 off = (j - 1) * neqn
                 Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
@@ -1193,6 +1197,9 @@ end
             else
                 R[off_b + iF] = Fn[g, nb] + un[nb]*bath_dipole[g] - C_LIGHT * _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
             end
+        end
+        if diag_out !== nothing
+            diag_out[:rad_pressure_erg_s] = pressure_erg_s
         end
     end
 

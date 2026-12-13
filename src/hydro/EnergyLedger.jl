@@ -15,8 +15,8 @@ using ..Gravity: outer_specific_energy, ExternalHalo, halo_potential, halo_mass,
 using ..TDC: tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
-using ..Trbdf2: GAMMA, C2, B_BDF, _cb
-using ..Residuals: EqLayout, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
+using ..Trbdf2: GAMMA, C2, B_BDF, _cb, combine_bdf2_old, _line_snapshot
+using ..Residuals: EqLayout, build_old_stage, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
 
 struct EnergySnapshot
     E_int::Float64
@@ -128,11 +128,26 @@ function _incoming_energy(old,st,cfg,bc,initial)
     eval_eos(bc.rho_outer,bc.T_outer,cfg;x_chem=x,Y_nuc=Y,lte_tab=_lte_tab_for(cfg,st))[2]
 end
 
+# Work through moving faces depends on the angular distribution at that
+# stage. The coupled line refresh already evaluated the complete residual.
+# For a standalone ledger, reconstruct the same stage, including the BDF
+# history required by transient radiation. Never use the last Newton scratch.
+function _radiation_pressure_work(before,after,cfg,bc,dt,θ,initial,stage)
+    if stage !== nothing
+        return stage.rad_pressure_erg_s
+    end
+    old = initial === nothing ? build_old_stage(before,cfg) :
+          combine_bdf2_old(initial,before,cfg;bc)
+    old === nothing && throw(ArgumentError("Cannot reconstruct radiation stage history"))
+    sink = _line_snapshot(after,old,cfg,bc,EqLayout(cfg),dt,θ,nothing)
+    sink[:rad_pressure_erg_s]
+end
+
 """Compute single-stage boundary mechanical/radiative work and volumetric sources `(flux_work, src_net)`
 matching the `θ`-centred `Residuals.residual!` discretization over duration `dt` (including the exact
 `:tov_1pn` post-Newtonian gravitational work excess when `cfg.hydro.gravity == :tov_1pn`)."""
 function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanConfig,
-                                 bc::BoundarySpec, dt::Float64, θ::Float64; initial=nothing)
+                                 bc::BoundarySpec, dt::Float64, θ::Float64; initial=nothing,stage=nothing)
     nz  = st_new.nz
     ng  = st_new.ngroups
     sph = is_spherical(cfg.mesh)
@@ -216,12 +231,11 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
 
     P_rad = 0.0
     if cfg.radiation.enabled && ng > 0
-        Er1 = 0.0; Erb = 0.0
+        Erb = 0.0
         for g in 1:ng
             F1 = θ * st_new.F[g, 1]      + (1.0 - θ) * st_old.F[g, 1]
             Fb = θ * st_new.F[g, nz + 1] + (1.0 - θ) * st_old.F[g, nz + 1]
             P_rad += Ab * Fb - A1 * F1
-            Er1 += θ * st_new.E[g, 1]  + (1.0 - θ) * st_old.E[g, 1]
             Erb += θ * st_new.E[g, nz] + (1.0 - θ) * st_old.E[g, nz]
         end
         # Sum the upwind E_adv_f[nb] in ResidualAssembly across groups.
@@ -233,8 +247,9 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
             E_upwind = vrel < 0 ? A_RAD * max(Tbg, 0.0)^4 : Erb
             P_rad += Ab * vrel * E_upwind
         end
-        # Moving-boundary radiation pressure work matching Residuals.jl wk = A_{k+1} u_{k+1} f E - A_k u_k f E
-        P_rad += Ab * ub * (Erb / 3.0) - A1 * u1 * (Er1 / 3.0)
+        if !iszero(Ab*ub) || !iszero(A1*u1)
+            P_rad += _radiation_pressure_work(st_old,st_new,cfg,bc,dt,θ,initial,stage)
+        end
     end
 
     # Integrated volumetric nuclear heating minus neutrino cooling
@@ -332,10 +347,15 @@ end
 
 # The line field carries energy separately from the multigroup fluxes.
 # A coupled state alone cannot recover the time-integrated boundary work.
-function _line_work(st,cfg,h2)
+function _line_work(st,cfg,h2;trbdf2=false)
     if cfg.microphysics.include_h2_ali && st.nh2lev > 0
         h2 !== nothing && isfinite(h2.escaped_erg) ||
             throw(ArgumentError("Supply the H₂ boundary budget from the accepted step"))
+        (h2.midpoint !== nothing)==trbdf2 ||
+            throw(ArgumentError("Line budget belongs to a different integrator"))
+        isfinite(h2.endpoint.rad_pressure_erg_s) &&
+            (!trbdf2 || isfinite(h2.midpoint.rad_pressure_erg_s)) ||
+            throw(ArgumentError("Nonfinite radiation pressure work"))
         return h2.escaped_erg
     end
     h2 === nothing || throw(ArgumentError("Unexpected H₂ boundary budget"))
@@ -349,8 +369,10 @@ Check total energy conservation over a single step of duration `dt` from `st_old
 function check_step_energy(st_old::SimState, st_new::SimState, cfg::TitanConfig,
                            bc::BoundarySpec, dt::Float64, θ::Float64; h2=nothing)
     dE, stored = _energy_change(st_old,st_new,cfg,bc.ext_halo)
-    fs = _stage_flux_and_sources(st_old, st_new, cfg, bc, dt, θ)
-    flux_work = fs.flux_work + _line_work(st_new,cfg,h2)
+    lines = _line_work(st_new,cfg,h2)
+    fs = _stage_flux_and_sources(st_old, st_new, cfg, bc, dt, θ;
+                                 stage=h2 === nothing ? nothing : h2.endpoint)
+    flux_work = fs.flux_work + lines
     imb = dE + flux_work - fs.src_net
     scale = max(stored, abs(flux_work), abs(fs.src_net), 1e-30)
     return LedgerReport(dE, flux_work, fs.src_net, imb, abs(imb) / scale)
@@ -369,10 +391,13 @@ function check_trbdf2_energy(st_n::SimState, st_g::SimState, st_1::SimState,
                              cfg::TitanConfig, bc::BoundarySpec, dt::Float64; h2=nothing)
     γ,B,c2 = GAMMA,B_BDF,C2
     dE, stored = _energy_change(st_n,st_1,cfg,bc.ext_halo)
-    fs1 = _stage_flux_and_sources(st_n, st_g, cfg, bc, γ * dt, 0.5)
-    fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0; initial=st_n)
+    lines = _line_work(st_1,cfg,h2;trbdf2=true)
+    fs1 = _stage_flux_and_sources(st_n, st_g, cfg, bc, γ * dt, 0.5;
+                                  stage=h2 === nothing ? nothing : h2.midpoint)
+    fs2 = _stage_flux_and_sources(st_g, st_1, cfg, bc, c2 * dt, 1.0; initial=st_n,
+                                  stage=h2 === nothing ? nothing : h2.endpoint)
     w1  = 1.0 + B
-    flux_work = w1 * fs1.flux_work + fs2.flux_work + _line_work(st_1,cfg,h2)
+    flux_work = w1 * fs1.flux_work + fs2.flux_work + lines
     src_net   = w1 * fs1.src_net   + fs2.src_net
     imb = dE + flux_work - src_net
     scale = max(stored, abs(flux_work), abs(src_net), 1e-30)
