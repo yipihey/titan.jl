@@ -153,3 +153,31 @@ density proxy, timestep and protostar flag for all 263 frames through
 262, along with the accumulated energy imbalance per escaped line energy
 for all noninitial frames. All 13,044,800 profile bytes matched the
 original export.
+
+The [reusable explorer check](../../../../../../../../../../RUNS.md#verify-a-live-or-saved-cloud-in-the-explorer)
+subsequently verified all original scalars, solver statistics, budget
+terms, cumulative ratios and profiles for 378 pilot frames, 265 trial
+frames and 285 frames of the face-opacity experiment. The public
+endpoint also passed this check for all 265 trial frames.
+
+## Test sensitivity to timestep selection
+
+Repeat the trial from the original cloud with half the controller's
+relative error scale, leaving α_t = 0.01 and the final time fixed.
+This changes the tolerance, without forcing a factor of two in the
+accepted durations. Use a new TIGHT and a new CHECK. The larger
+step and wall budgets allow the tighter controller more attempts.
+Run the first command from the same solver checkout, then use the
+analysis checkout for the second.
+
+```sh
+bin/titan run z19 --nz 100 --rtol 0.0025 --compatible-gravity-work \
+  --h2-tables "$TABLES" --every 1 --snap 1 --steps 768 \
+  --until 136853835481474.06 --alpha-t 0.01 --wall 21600 --out "$TIGHT"
+julia --project="$SOLVER" --startup-file=no scripts/compare_clouds.jl \
+  --at-time=136853835481474.06 --refine-time "$CHECK" "$TRIAL" "$TIGHT"
+```
+
+Compare both central and peak-density conditions, force moments, H₂
+luminosity by shell and integrated line energy. A run that fails to
+reach the target supplies no equal-time error estimate.

@@ -262,6 +262,28 @@ follows the same zone number across frames, even on a moving mesh.
 See [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel)
 for supported ports and account prerequisites.
 
+### Verify a live or saved cloud in the explorer
+
+Use a managed coupled H₂ run that starts at step zero and records
+every step with `--every 1 --snap 1`. Set URL to the local or public
+explorer address including its mount path, and RUN to the original
+local directory. Select the run number from this viewer session.
+
+```sh
+python3 -B scripts/explorer/verify.py "$URL" run1 "$RUN"
+```
+
+The check reads the versioned index and profiles and uploads no local
+files. It verifies the provenance digest, labels and units of each field,
+all diagnostic scalars, solver statistics, energy terms and the layout
+and bytes of every profile. It recomputes cumulative imbalance and
+absolute escaped energy as exact rational sums of the CSV decimals
+before comparing the displayed numbers. It streams profile bytes in
+chunks of at most 1 MiB. An HTTP 409 means the selected version changed
+or is unavailable. Retry with the current index after publication.
+Sparse recordings, branch starts and standalone exports have different
+history coverage and are outside the scope of this check.
+
 ## Continuation and recovery
 
 Each run owns an exclusive .writer file. A directory must be new for run,

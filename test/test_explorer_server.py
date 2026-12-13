@@ -1,4 +1,5 @@
 """Read-only explorer snapshot checks. Run with python3 -B test/test_explorer_server.py."""
+from io import BytesIO
 import json
 import os
 import runpy
@@ -55,6 +56,34 @@ class Explorer(unittest.TestCase):
 
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
+
+    def test_full_cloud_audit(self):
+        check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))
+        root = self.run_dir
+        self.publish(1)
+        (root / "diagnostics.csv").write_text(
+            "step,t_yr,time_s,dt_s\n0,0,0,1\n1,0.1,10,10\n2,0.")
+        (root / "solver.csv").write_text(
+            "step,time_s,dt_s,newton,gmres,error_estimate,rejected_newton,rejected_error\n"
+            "1,10,10,3,4,0.1,0,0\n")
+        (root / "conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "1,10,-5,4,1,0.1,2,3\n")
+        result = check["verify"](self.url+"?run=run1", "run1", root)
+        self.assertEqual((result["frames"], result["profile_bytes"]), (2, 16))
+        entry = self.entry()
+        meta = json.loads(self.get("data/run1/frames.json?v=" + entry["version"]))
+        meta["frames"][-1]["s"][-1] = 0.4
+        with self.assertRaisesRegex(ValueError, "imbalance_per_h2 differs at step 1"):
+            check["check_index"](root, meta, entry)
+        binary = (self.export / "frames.f32").read_bytes()
+        for bad in (binary[:-1], binary+b"x", b"x"+binary[1:]):
+            with self.subTest(length=len(bad)), self.assertRaises(ValueError):
+                check["check_profiles"](root, BytesIO(bad), len(binary))
+        (root / "diagnostics.csv").write_text(
+            "step,t_yr,time_s,dt_s\n0,0,0,1\n1,0.1,11,10\n")
+        with self.assertRaisesRegex(ValueError, "Solver clock"):
+            check["verify"](self.url, "run1", root)
 
     def test_gas_epoch_comes_from_the_initial_recipe(self):
         path = self.run_dir / "provenance.json"
