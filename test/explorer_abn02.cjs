@@ -1,4 +1,4 @@
-// node test/explorer_abn02.cjs URL_OF_RED_RUN [optional screenshot directory]
+// node test/explorer_abn02.cjs URL_OF_RED_RUN [screenshot directory or ""] [optional z19 run ID]
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const [url, dir] = process.argv.slice(2);
@@ -43,7 +43,7 @@ const [url, dir] = process.argv.slice(2);
     await page.tap("#abnRadius");
     assert.equal(await page.inputValue("#xax"),"logr");
     assert.match(await page.textContent("#abnPoints"),/Figure 2A.*1.22.*Figure 2B/);
-    const radial = await page.evaluate(()=>{
+    const countRadial = ()=>page.evaluate(()=>{
       const {drawAll} = window.__ex;
       const ctx=CanvasRenderingContext2D.prototype, arc=ctx.arc, rect=ctx.strokeRect;
       let density=0,mass=0;
@@ -58,7 +58,7 @@ const [url, dir] = process.argv.slice(2);
       try { drawAll(); } finally {ctx.arc=arc;ctx.strokeRect=rect;}
       return {density,mass,fits:document.documentElement.scrollWidth<=innerWidth};
     });
-    assert.deepEqual(radial,{density:49,mass:52,fits:true});
+    assert.deepEqual(await countRadial(),{density:49,mass:52,fits:true});
     if (dir) await page.locator("#pcard3").screenshot({path:dir+"/"+key+"-density.png"});
     await page.selectOption("#xax","zone");
     assert(await page.isHidden("#abnPoints"));
@@ -66,6 +66,33 @@ const [url, dir] = process.argv.slice(2);
     assert(await page.isVisible("#abnPoints"));
     await page.evaluate(()=>window.__ex.refresh());
     assert.equal(await page.inputValue("#frame"),"0");
+    if (await page.isVisible("#abnNext")) {
+      view.searchParams.set("view","abn02-next");
+      await page.goto(view.href);
+      await page.waitForFunction(()=>window.__ready);
+      const step = await page.inputValue("#frame");
+      assert.equal(step,await page.getAttribute("#frame","max"));
+      assert.match(await page.textContent("#abnPoints"),/third dashed.*300,000 yr.*No extrapolation/);
+      await page.evaluate(()=>window.__ex.seek(0));
+      assert.match(await page.textContent("#abnPoints"),/300,000 yr earlier/);
+      await page.tap("#abnNext");
+      assert.match(await page.textContent("#abnPoints"),/red dotted/);
+      await page.tap("#abnRadius");
+      await page.tap("#abnNext");
+      assert.deepEqual(await countRadial(),{density:57,mass:62,fits:true});
+      await page.evaluate(()=>window.__ex.refresh());
+      assert.equal(await page.getAttribute("#abnNext","aria-pressed"),"true");
+      await page.tap("#abnInitial");
+      assert.equal(await page.getAttribute("#abnNext","aria-pressed"),"false");
+      if (process.argv[4]) {
+        view.searchParams.set("run",process.argv[4]);
+        view.searchParams.set("view","abn02-next-density");
+        await page.goto(view.href);
+        await page.waitForFunction(()=>window.__ready);
+        assert.match(await page.textContent("#abnPoints"),/red dotted.*9,000,000 yr.*Figure 2A/);
+        assert.deepEqual(await countRadial(),{density:49,mass:52,fits:true});
+      }
+    } else if (process.argv[4]) throw Error("Expected a next output");
     assert.deepEqual(errors,[]);
     console.log(key,values);
   } finally {await browser.close();}

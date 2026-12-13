@@ -362,6 +362,10 @@ class Explorer(unittest.TestCase):
         ref=reference()
         self.assertEqual(ref["epoch"],"red")
         self.assertEqual(ref["sha256"],meta["files"][table])
+        later = ref["next"]
+        self.assertEqual((later["epoch"],later["nominal_yr"]),("third",300000))
+        self.assertEqual(later["curves"]["u"][-2:],[[4.29374,-1.64663],[4.29374,-1.69868]])
+        self.assertEqual(len(later["radius"]["logrho"]),57)
         self.assertNotIn("red_density",self.entry())
         meta["args"].append("--red-density")
         ref=reference()
@@ -378,6 +382,13 @@ class Explorer(unittest.TestCase):
         self.assertEqual(min(v,key=lambda pt:pt[1]),[3.52458,-1.78858])
         self.assertEqual(max(ref["curves"]["logT"],key=lambda pt:pt[1]),[3.84614,3.04851])
         self.assertAlmostEqual(10**ref["curves"]["xH2"][0][1],10**-2.8536/0.75)
+        blue = "data/abn02_z19_fig2.csv"
+        meta["files"][blue] = hashlib.sha256((ROOT/blue).read_bytes()).hexdigest()
+        meta["args"] = ["run","z19"]
+        later = reference()["next"]
+        self.assertEqual((later["epoch"],later["nominal_yr"]),("red",9000000))
+        self.assertEqual(later["curves"],ref["curves"])
+        meta["args"] = ["run","eulerian"]
         meta["files"][table]="b"*64
         self.assertIsNone(reference())
 

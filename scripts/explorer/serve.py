@@ -216,6 +216,22 @@ def initial_profiles(source):
         if files.get(name)!=hashlib.sha256((PAGE.parents[1]/name).read_bytes()).hexdigest():
             return None
     X = tomllib.loads((PAGE.parents[1]/config).read_text())["microphysics"]["x_primordial"]
+    start = figure_profiles(PAGE.parents[1]/table, X, epoch, files[table])
+    # External comparison only. Never infer a start epoch from a run label.
+    if epoch=="red":
+        later = "third", 300000, "docs/verification/red/third/third.csv", (
+            "9367bf50d968bb8741f56210b2f9b3ca586f7eba1c5f6cf0a74ec16faa971c51")
+    else:
+        later = "red", 9000000, "data/abn02_red_fig2.csv", (
+            "ec6e9e712fcbee199fa3b3a9bbec1b2683af1126ee5564de7a9310d9c669ccfa")
+    name, years, file, digest = later
+    path = PAGE.parents[1]/file
+    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()==digest:
+        start["next"] = dict(figure_profiles(path,X,name,digest),nominal_yr=years)
+    return start
+
+
+def figure_profiles(path, X, epoch, digest):
     series = {"vr_M":"u","T_M":"logT","fH2_M":"xH2"}
     curves = {key:[] for key in series.values()}
     # Fig. 2A is number density. Compare a nominal neutral gas mass
@@ -223,7 +239,7 @@ def initial_profiles(source):
     radius = {"logrho":[], "logm":[]}
     log_pc_solar = math.log10(3.08567758149e18/6.957e10)
     log_particle_g = math.log10(1.22*1.6735575e-24)
-    with (PAGE.parents[1]/table).open() as f:
+    with path.open() as f:
         for row in csv.DictReader(line for line in f if not line.startswith("#")):
             if row["curve"] in ("n_r","M_r"):
                 key = "logrho" if row["curve"]=="n_r" else "logm"
@@ -233,7 +249,7 @@ def initial_profiles(source):
             if key:
                 y = float(row["y"])
                 curves[key].append([float(row["x"]), y-math.log10(X) if key=="xH2" else y])
-    return dict(epoch=epoch,sha256=files[table],X=X,curves=curves,radius=radius)
+    return dict(epoch=epoch,sha256=digest,X=X,curves=curves,radius=radius)
 
 
 class Run:

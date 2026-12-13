@@ -199,6 +199,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div id="abnPanel" hidden>
     <button id="abnInitial" type="button">ABN02 initial profile</button>
     <button id="abnRadius" type="button">ABN02 density and mass</button>
+    <button id="abnNext" type="button" aria-pressed="false" hidden>Compare next ABN02 output</button>
     <span id="abnSource"></span>
   </div>
   <p id="clockStop" class="note" hidden></p>
@@ -1397,14 +1398,17 @@ function legendHTML(R, P, multi, ca) {
 
 // Reference points use the actual abscissa of Figure 2C–E, never
 // a radius read from a later solution. Leave all unmeasured tails blank.
-function initialView(radial=false) {
-  const R = RUNS[ST.run], ref = R?.meta?.abn02;
+function figureView(radial=false, later=false) {
+  const R = RUNS[ST.run], initial = R?.meta?.abn02;
+  const ref = later ? initial?.next : initial;
   if (!ref || R.frames[0]?.s.step !== 0) return;
   const axis = radial ? "logr" : "logm";
   const samples = radial ? ref.radius?.logm : Object.values(ref.curves).flat();
   if (!samples?.length) return;
   const positions = samples.map(p=>p[0]);
-  const edge = R.frames[0].f[axis+"_o"].at(-1);
+  const index = later ? ST.i : 0;
+  const f = R.frames[index].f;
+  const edge = f[axis+"_o"].at(-1);
   $("xax").value = axis;
   // Leave room for the endpoint markers at phone widths.
   const lo = Math.min(...positions), hi = Math.max(edge,...positions), pad = 0.02*(hi-lo);
@@ -1412,7 +1416,6 @@ function initialView(radial=false) {
   ST.cursor = null;
   // Start the linked probes at the hottest visible gas shell, even
   // when the small central shells lie below the first Figure 2 sample.
-  const f = R.frames[0].f;
   let hottest = -1;
   for (let i=0;i<f.logT.length;++i) {
     if (f[axis][i]>=ST.xlim[axis][0] && finite(f.logT[i]) &&
@@ -1423,13 +1426,19 @@ function initialView(radial=false) {
     const i = f.logr_o.findIndex(r=>r>=start);
     if (i>=0) { $("zone").value = i+1; $("field").value = "logrho"; }
   } else if (hottest>=0) { $("zone").value = hottest+1; $("field").value = "logT"; }
-  ST.keepInitial = true;
+  ST.abnNext = later;
+  ST.keepInitial = !later;
   if (ST.playing) $("play").click();
-  seek(0); syncX();
+  seek(index); syncX();
   $("sec_struct").scrollIntoView();
 }
-$("abnInitial").addEventListener("click",()=>initialView());
-$("abnRadius").addEventListener("click",()=>initialView(true));
+$("abnInitial").addEventListener("click",()=>figureView());
+$("abnRadius").addEventListener("click",()=>figureView(true));
+
+$("abnNext").addEventListener("click",()=>{
+  if (ST.abnNext) { ST.abnNext = false; drawAll(); }
+  else figureView($("xax").value==="logr",true);
+});
 
 function drawProfiles() {
   const R = RUNS[ST.run];
@@ -1440,22 +1449,35 @@ function drawProfiles() {
     return;
   }
   const xk = $("xax").value, fr = R.frames[ST.i];
-  const ref = xk==="logm" && fr.s.step===0 ? R.meta.abn02 : null;
-  const radial = xk==="logr" && fr.s.step===0 ? R.meta.abn02?.radius : null;
+  const later = ST.abnNext && R.meta.abn02?.next;
+  const figure = later || (fr.s.step===0 ? R.meta.abn02 : null);
+  const ref = xk==="logm" ? figure : null;
+  const radial = xk==="logr" ? figure?.radius : null;
+  const epoch = figure?.epoch==="third" ? "third dashed" :
+    figure?.epoch==="red" ? "red dotted, +9 Myr" : "blue solid, z = 19";
+  let caption = ST.run+" · step "+fr.s.step+" · ";
+  if (later) {
+    const delta = fr.s.t-later.nominal_yr;
+    const years = n=>n.toLocaleString("en-US",{maximumFractionDigits:1});
+    caption += "External comparison with "+epoch+" at ≈"+years(later.nominal_yr)+
+      " yr after start. Titan at "+years(fr.s.t)+" yr ("+
+      (years(Math.abs(delta))==="0" ? "same nominal time to 0.1 yr" :
+       years(Math.abs(delta))+" yr "+(delta<0?"earlier":"later"))+"). ";
+  }
   const pointNote = $("abnPoints");
   pointNote.hidden = !ref && !radial;
   if (radial) {
-    pointNote.textContent = ST.run+" · step 0 · On the density plot, circles mark ABN02 Figure 2A "+
+    pointNote.textContent = caption+"On the density plot, circles mark ABN02 Figure 2A "+
       "using 1.22 hydrogen masses per particle (neutral gas estimate). Squares mark enclosed gas mass "+
       "from Figure 2B on the right axis. Titan shows shell densities and outer-face masses.";
   }
   if (ref) {
-    const epoch = ref.epoch==="red" ? "red dotted, +9 Myr" : "blue solid, z = 19";
     const stops = [["xH2","H₂"],["logT","T"],["u","velocity"]].map(([key,name])=>
       name+" "+Math.round(10**ref.curves[key].at(-1)[0]).toLocaleString("en-US"));
-    pointNote.textContent = ST.run+" · step 0 · Circles mark ABN02 Figure 2 ("+epoch+
-      "). Lines show Titan. Velocities average adjacent faces. The H₂ mass fraction is divided by X = "+ref.X+
-      ". Last plotted gas masses in M☉ are "+stops.join(", ")+". Outside these outer limits Titan holds each endpoint.";
+    pointNote.textContent = caption+"Circles mark ABN02 Figure 2"+(later ? "" : " ("+epoch+")")+
+      ". Lines show Titan. Velocities average adjacent faces. The H₂ mass fraction is divided by X = "+ref.X+
+      ". Last plotted gas masses in M☉ are "+stops.join(", ")+
+      (later ? ". No extrapolation of reference points." : ". Outside these outer limits Titan holds each endpoint.");
   }
   const peak = $("coolingPeak"), {cooling_zone:zone, cooling_share:share} = fr.s;
   peak.disabled = !Number.isInteger(zone) || !finite(share);
@@ -2204,7 +2226,14 @@ function drawAll() {
     $("abnSource").textContent = ST.run+" · "+R.source.gas_epoch+" · "+mass+" M☉ of gas";
     $("abnRadius").hidden = !ref.radius?.logm?.length;
     if (R.source.red_density) $("abnSource").textContent += " · integrated red density";
-    $("abnSource").title = "Figure 2 CSV SHA-256 "+ref.sha256;
+    $("abnSource").title = "Initial Figure 2 CSV SHA-256 "+ref.sha256;
+    $("abnNext").hidden = !ref.next;
+    if (ref.next) {
+      $("abnNext").setAttribute("aria-pressed",String(!!ST.abnNext));
+      $("abnNext").textContent = ST.abnNext ? "Hide next ABN02 output" :
+        "Compare ABN02 at +"+ref.next.nominal_yr.toLocaleString("en-US")+" yr";
+      $("abnNext").title = "External Figure 2 CSV SHA-256 "+ref.next.sha256;
+    }
   }
   const review = R?.source?.review;
   $("runReview").hidden = !review;
@@ -2222,7 +2251,7 @@ function drawAll() {
   safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
 async function selectRun() {
-  if (ST.run !== $("run").value) { ST.keepInitial=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
+  if (ST.run !== $("run").value) { ST.keepInitial=false; ST.abnNext=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
   if (!RUNS[ST.run]?.frames.length) {
@@ -2387,8 +2416,10 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
   if (requested===ST.run && !$("abnPanel").hidden) {
-    if (QS.get("view")==="abn02") initialView();
-    if (QS.get("view")==="abn02-density") initialView(true);
+    if (QS.get("view")==="abn02") figureView();
+    if (QS.get("view")==="abn02-density") figureView(true);
+    if (QS.get("view")==="abn02-next") figureView(false,true);
+    if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
