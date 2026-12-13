@@ -1,5 +1,8 @@
 # Recovering the v1 H₂ calculation
 
+The [Run 39 energy audit](exchange/README.md) follows line and continuum
+energy through the coupled equations and the accepted step budgets.
+
 The v2 native column below records the earlier solver identified by inputs.toml.
 The [conservative sweep and its refinement study](conservative/README.md)
 supersede that column and add an independent boundary luminosity.

@@ -1,5 +1,8 @@
 # Science workflow verification
 
+The [cloud H₂ energy audit](h2/exchange/README.md) checks the six radiation
+groups, line heating and escape, and convection in the fitted z = 19 cloud.
+
 The [ABN02 convection investigation](cloud-convection.md) separates
 the initial density inversion, parcel response, cold chemistry and a
 solver stall. It links the measured histories and reproduction tests.
