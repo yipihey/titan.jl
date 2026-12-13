@@ -55,6 +55,22 @@ class CloudStates(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 run(case)
 
+    def test_radiation_momentum_only(self):
+        def config(hi,lo=.1,tol=.005):
+            return {"radiation":{"flux_tie_hi":hi,"flux_tie_lo":lo},
+                    "solver":{"dterr_rtol":tol}}
+        ref = config(1.)
+        check_control(ref,config(0.),momentum=True)
+        for other in (config(1.),config(-1.),config(False),config(math.nan),
+                      config(0.,lo=0.),config(0.,tol=.0025)):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                check_control(ref,other,momentum=True)
+        with self.assertRaises(ValueError):
+            check_control(config(0.),ref,momentum=True)
+        with self.assertRaises(ValueError):
+            check_control(ref,config(0.),diffusion=True,momentum=True)
+        self.assertEqual(ref,config(1.))
+
     def test_diffusion_only(self):
         def config(alpha,mlt=1.5,tol=.005):
             return {"convection":{"alpha_t":alpha,"alpha_mlt":mlt},

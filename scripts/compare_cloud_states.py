@@ -1,9 +1,10 @@
 """Compare equal-time fixed-grid cloud checkpoints using h5dump, independent of Julia.
 
-Usage: compare_cloud_states.py [--refine-time | --vary-diffusion] REFERENCE TRIAL > differences.csv
+Usage: compare_cloud_states.py [--refine-time | --vary-diffusion | --momentum] REFERENCE TRIAL > differences.csv
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
+With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
 Only positive faces and shells outside the sphere are compared in that mode.
@@ -90,9 +91,16 @@ def checkpoint_frames(root, first, last):
         yield frame, step, state
 
 
-def check_control(base, trial, *, diffusion=False):
+def check_control(base, trial, *, diffusion=False, momentum=False):
     """Allow exactly one declared, finite change. Preserve the input dictionaries."""
-    group,name = ("convection","alpha_t") if diffusion else ("solver","dterr_rtol")
+    if diffusion and momentum:
+        raise ValueError("Select only one control")
+    if momentum:
+        group,name = "radiation","flux_tie_hi"
+    elif diffusion:
+        group,name = "convection","alpha_t"
+    else:
+        group,name = "solver","dterr_rtol"
     def split(config):
         controls = config[group].copy()
         value = controls.pop(name)
@@ -102,9 +110,13 @@ def check_control(base, trial, *, diffusion=False):
 
     r, a = split(base)
     s, b = split(trial)
-    valid = (min(r,s) >= 0 and r != s) if diffusion else 0 < s < r
+    if momentum:
+        valid,requirement = r>0 and s==0,"change from positive to zero"
+    elif diffusion:
+        valid,requirement = min(r,s)>=0 and r!=s,"differ and be nonnegative"
+    else:
+        valid,requirement = 0<s<r,"decrease and remain positive"
     if not valid or a != b:
-        requirement = "differ and be nonnegative" if diffusion else "decrease and remain positive"
         raise ValueError(f"Only {group}.{name} may change and it must {requirement}")
 
 
@@ -133,13 +145,13 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False, split_core=False, no_convection=False):
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,split_core,no_convection))>1:
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection))>1:
         raise ValueError("Select only one control")
-    if refine_time or vary_diffusion:
-        check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion)
+    if refine_time or vary_diffusion or momentum:
+        check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
     elif no_convection:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
@@ -179,6 +191,7 @@ if __name__ == "__main__":
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
+    control.add_argument("--momentum", action="store_true")
     control.add_argument("--split-core", action="store_true")
     control.add_argument("--no-convection", action="store_true")
     parser.add_argument("reference", type=Path)
@@ -186,7 +199,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     writer = None
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
-                       vary_diffusion=args.vary_diffusion,split_core=args.split_core,
+                       vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
                        no_convection=args.no_convection):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")

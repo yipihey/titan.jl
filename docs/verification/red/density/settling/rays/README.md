@@ -185,6 +185,9 @@ extinction case. Negative total extinction remains outside this
 method's tested regime. These are continuum group coefficients,
 distinct from the H₂ line solver's monochromatic inputs.
 
+The [coupled red control](momentum.md) tests the existing momentum row
+with the same initial state, boundary and gas physics as Run 49.
+
 ## Transparent pulse check
 
 Use the [characteristic solution](../pulse.md) at radial midpoints

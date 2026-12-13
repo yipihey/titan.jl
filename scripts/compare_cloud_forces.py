@@ -4,6 +4,7 @@ python3 -B scripts/compare_cloud_forces.py BASE STEP TRIAL STEP > forces.csv
 Use --regions for force moments or --powers for convective and H₂
 powers integrated through shared radii. Use --vary-diffusion to compare
 only convection.alpha_t on the same grid and initial state.
+Use --momentum to compare a positive flux_tie_hi with zero.
 Requires h5dump and Python 3.11+. No temporal or spatial interpolation.
 """
 import argparse
@@ -83,14 +84,14 @@ def snapshot(root, step):
     return Snapshot(config, initial, time, frame, mass, state, lo)
 
 
-def matched(base, first, trial, second, *, vary_diffusion=False):
+def matched(base, first, trial, second, *, vary_diffusion=False, momentum=False):
     if (base / "boundary.toml").read_bytes() != (trial / "boundary.toml").read_bytes():
         raise ValueError("Unequal boundary data")
     x, y = snapshot(base, first), snapshot(trial, second)
     if (x.time,x.time_lo) != (y.time,y.time_lo):
         raise ValueError(f"Unequal elapsed times {(x.time,x.time_lo)} and {(y.time,y.time_lo)}")
-    if vary_diffusion or x.config != y.config:
-        check_control(x.config, y.config, diffusion=vary_diffusion)
+    if vary_diffusion or momentum or x.config != y.config:
+        check_control(x.config, y.config, diffusion=vary_diffusion, momentum=momentum)
         if x.initial != y.initial:
             raise ValueError("Changing one control requires the same initial state")
     indices = shared_faces(x.initial["r"], y.initial["r"])
@@ -100,8 +101,8 @@ def matched(base, first, trial, second, *, vary_diffusion=False):
     return x, y, indices
 
 
-def compare(base, first, trial, second, *, vary_diffusion=False):
-    pair = matched(base, first, trial, second, vary_diffusion=vary_diffusion)
+def compare(base, first, trial, second, *, vary_diffusion=False, momentum=False):
+    pair = matched(base, first, trial, second, vary_diffusion=vary_diffusion, momentum=momentum)
     yield from face_rows(pair,first,second)
 
 
@@ -202,8 +203,8 @@ def through_radius(snap, n):
                 mean_minus_surface_dyn_cm2=contrast, **ratios)
 
 
-def regions(base, first, trial, second, *, heat=False, vary_diffusion=False):
-    pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion)
+def regions(base, first, trial, second, *, heat=False, vary_diffusion=False, momentum=False):
+    pair = matched(base,first,trial,second,vary_diffusion=vary_diffusion, momentum=momentum)
     verify_gravity(base,pair)
     yield from region_rows(pair,first,second,heat=heat)
 
@@ -243,7 +244,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--regions",action="store_true")
     mode.add_argument("--powers",action="store_true")
-    parser.add_argument("--vary-diffusion",action="store_true")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument("--vary-diffusion",action="store_true")
+    control.add_argument("--momentum",action="store_true")
     parser.add_argument("base",type=Path)
     parser.add_argument("first",type=int)
     parser.add_argument("trial",type=Path)
@@ -251,9 +254,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     inputs = args.base,args.first,args.trial,args.second
     if args.regions or args.powers:
-        rows = list(regions(*inputs,heat=args.powers,vary_diffusion=args.vary_diffusion))
+        rows = list(regions(*inputs,heat=args.powers,vary_diffusion=args.vary_diffusion,momentum=args.momentum))
     else:
-        rows = list(compare(*inputs,vary_diffusion=args.vary_diffusion))
+        rows = list(compare(*inputs,vary_diffusion=args.vary_diffusion,momentum=args.momentum))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
