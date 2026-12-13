@@ -360,6 +360,9 @@ const PANELS = [
   { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
   { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
+  { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
+  { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Equilibrium / evolved radiation energy", c: [["lte_energy_ratio","aT⁴ / ΣE"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
@@ -409,6 +412,10 @@ function chemistryStep(s, n, x, rate) {
   return finite(ratio) ? ratio : NaN;
 }
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
+  siteTracks[site+"_parcel_deficit"] = {label:[label+" · parcel density deficit",false],
+    fields:["parcel_deficit"], note:"At the zone’s outer face, −Δρ/ρ = drive − loss is the linear response at constant pressure. A large magnitude challenges that approximation. Check the speed and heat flux for active transport."};
+  siteTracks[site+"_parcel_flux"] = {label:[label+" · outer face heat flux (erg cm⁻² s⁻¹)",false],
+    fields:["parcel_flux"], note:"Replayed convection at the zone’s outer face. Positive heat flux points outwards. A stationary face carries no heat."};
   siteTracks[site+"_cv_heat"] = {label:[label+" · convective heating (erg g⁻¹ s⁻¹)",false],
     fields:["cv_heat"], note:convNote};
   siteTracks[site+"_line_heating"] = {label:[label+" · H₂ line heating (erg g⁻¹ s⁻¹)",false],
@@ -602,7 +609,12 @@ async function loadRun(e) {
       else if (e.perf) throw Error("step history unavailable");
     }
     recentOffsets(frames,perf);
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source:e };
+    let source = e;
+    if (meta.parcel_replay) {
+      const p = meta.parcel_replay;
+      source = {...e, commit:p.solver, source_id:p.source_id, provenance_id:p.original_sha256};
+    }
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -1339,6 +1351,7 @@ function probe() {
   const e = R.source;
   $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
     finite(fr.s.time_s) ? fr.s.time_s + " s" : fr.s.t_yr + " yr",
+    R.meta.parcel_replay ? "Parcel replay of " + R.meta.parcel_replay.source + " · contrast SHA-256 " + R.meta.parcel_replay.contrast_sha256 : "",
     e.commit ? "commit " + e.commit : "commit unknown",
     e.source_id ? "source SHA-256 " + e.source_id : "",
     e.provenance_id ? "provenance SHA-256 " + e.provenance_id : "",

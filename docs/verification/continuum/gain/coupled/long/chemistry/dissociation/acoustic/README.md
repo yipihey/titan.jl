@@ -21,6 +21,11 @@ cannot predict a finite change over an entire crossing. The last
 column compares the outward convective heat flux to a dimensional
 scale using the central gas. We impose no flux bound.
 
+The [parcel contrast replay](contrast/README.md) finds that step 343
+also marks the onset of a large first-order density deficit in magnitude
+at the first face with positive turbulent speed. It includes the
+separate driving and loss contributions and two live-run comparisons.
+
 ## Pressure and momentum
 
 The [spherical grid benchmark](geometry/README.md) measures the

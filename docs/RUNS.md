@@ -665,6 +665,19 @@ from the saved velocity is a sensitivity measure in cm/s. The
 velocity equation includes advection, diffusion and drag and need
 not settle at that root.
 
+### Examine turbulent heat transport at a shell boundary
+
+The [parcel replay](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/README.md)
+reconstructs a coupled cloud from checked checkpoints. Its separate
+export adds temperature contrast, density deficit, driving, loss,
+buoyancy, speed and convective flux at each shell's outer face.
+Open **Convection and conduction** and compare the net deficit with
+the two contributions. Dotted lines are negative. Probe the speed
+and signed flux in the same zone or track them over recent seconds.
+The final surface has no neighbouring shell, so the parcel fields
+there are missing. The replay preserves the solver history and the
+original radial fields. It does not advance the calculation.
+
 ### Check the central sound crossing, momentum and gas energy
 
 Use a fixed Eulerian spherical cloud with regular centre, coupled H₂,
