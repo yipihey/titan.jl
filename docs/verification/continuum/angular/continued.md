@@ -63,8 +63,9 @@ source does not mean that the gas is already molecular.
 | 78 | 220,560 | 3.493e7 | 5.126e−9 | 4.706e−9 | 47.79% |
 | 79 | 222,949 | 4.057e7 | 6.671e−9 | 7.184e−9 | 51.78% |
 | 86 | 230,654 | 7.503e7 | 1.981e−8 | 4.102e−8 | 67.36% |
+| 90 | 231,070 | 7.821e7 | 2.133e−8 | 4.615e−8 | 68.32% |
 
-The two channel columns give molecules cm⁻³ s⁻¹. With the nuclear
+The two channel columns give molecules cm⁻³ s⁻¹. At step 86, with the nuclear
 abundances, the central hydrogen nuclei density is ρ(Yₚ + 2Yᴅ)/m_H.
 The explorer's log₁₀(ρ/m_H) crosses 8 at step 86. That is a different
 quantity. Only 0.2953% of the central hydrogen nuclei are in H₂.
@@ -89,21 +90,29 @@ At step 86 the [core record](continued/resumed/core.csv) gives
 differ from the second by −6.23e−11 and +1.81e−11 K respectively.
 The largest share of positive cooling is 5.88% in shell 138.
 
+Step 87 required another retry. Steps 88 through 90 had none. At
+step 90 the temperature reached 567.772 K and density reached
+1.7451e−16 g/cm³. The two central differences remained below
+2e−11 K in magnitude. The largest cooling share was 5.90%. Neutral
+reactions accounted for 18.65% of net production over the cloud.
+All 64 Run 55 explorer frames through this point matched the solver
+exports. The age is elapsed time from the red start.
+
 Rebuild these tables using the [parent and child](#reproduce-the-wave-history)
-through step 86, counting the shared state once. The step 84 archive
+through step 90, counting the shared state once. The step 84 archive
 does not include this extension. To check hashes use the original files.
 
 ```sh
 set -eu
 record=docs/verification/continuum/angular/continued
 out=$(mktemp -d)
-python3 -B scripts/cloud_prefix.py "$CHILD" 86 "$out/check" --parent "$PARENT" --extend
+python3 -B scripts/cloud_prefix.py "$CHILD" 90 "$out/check" --parent "$PARENT" --extend
 cat "$record/prefix.sha256" "$record/late/prefix.sha256" "$record/resumed/prefix.sha256" \
   | cmp - "$out/check/prefix.sha256"
 python3 -B scripts/cloud_chemistry.py "$PARENT" 1 27 > "$out/central.csv"
-python3 -B scripts/cloud_chemistry.py "$CHILD" 28 86 > "$out/child.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 90 > "$out/child.csv"
 tail -n +2 "$out/child.csv" >> "$out/central.csv"
-python3 -B scripts/cloud_chemistry.py "$CHILD" 28 86 --zone integrated > "$out/integrated.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 28 90 --zone integrated > "$out/integrated.csv"
 cmp "$out/central.csv" "$record/resumed/central.csv"
 cmp "$out/integrated.csv" "$record/resumed/integrated.csv"
 ```

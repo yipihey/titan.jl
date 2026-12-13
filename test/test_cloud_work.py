@@ -88,11 +88,22 @@ class Flux(unittest.TestCase):
         self.assertEqual(extended[-1]["escaped_erg"],2.794841486655939e44)
         after = list(budgets([*run,run[-1]/"late",run[-1]/"resumed"]))
         self.assertEqual(after[:84],extended)
-        self.assertEqual(len(after),86)
+        self.assertEqual(len(after),90)
         for row,saved in zip(after[84:],records(run[-1]/"resumed/lines.csv"),strict=True):
             self.assertEqual({k:str(v) for k,v in row.items()},saved)
         with self.assertRaisesRegex(ValueError,"step"):
             list(budgets(run[::-1]))
+
+    def test_neutral_channel_crossing_and_domain_integral(self):
+        root = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular/continued/resumed"
+        core = list(records(root/"central.csv"))
+        self.assertEqual([int(r["step"]) for r in core],list(range(1,91)))
+        self.assertEqual([int(r["step"]) for r in core if float(r["neutral"])>float(r["hm"])],
+                         list(range(79,91)))
+        for local,total in zip(core[27:],records(root/"integrated.csv"),strict=True):
+            self.assertEqual((local["step"],local["time_s"]),(total["step"],total["time_s"]))
+        self.assertAlmostEqual(float(core[-1]["neutral"])/float(core[-1]["net"]),.6832,places=4)
+        self.assertAlmostEqual(float(total["neutral_s"])/float(total["net_s"]),.1865,places=4)
 
     def test_signed_stage_power(self):
         end = {"stage":"endpoint","power":-2.}
