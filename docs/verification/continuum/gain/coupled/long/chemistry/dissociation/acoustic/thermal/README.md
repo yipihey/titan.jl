@@ -72,6 +72,26 @@ values. These samples warrant checking the complex response before
 interpreting the spike. They do not establish a singularity or
 physical instability. There is no speed or flux cap in this probe.
 
+The [pressure-forced calculation](phase/README.md) identifies two
+poles in the conversion from pressure to density on a controlled
+temperature scan. It tests a correction against an independent
+simultaneous solve of the parcel perturbations. The strong inward
+flux persists on the last pilot snapshot.
+
+### Interface opacity
+
+With the [interface opacity trial](../README.md#experimental-solver-replay)
+at a2b2b48, the [six-shell replay](opacity/six/thermal.csv) first
+gives inward flux at step 348. At 350 it gives −573.02 erg cm⁻² s⁻¹
+and the pair response is still damping at −0.02254 s⁻¹. The pair
+rate is positive on steps 371–375 and negative again at 376. The
+gas rate first becomes positive at 372 and peaks at 13.680 s⁻¹
+at 373. Halving the temperature increment changes this peak by
+0.00237% or less. The [twelve-shell check](opacity/twelve/thermal.csv)
+also gives damping at 350, with a much slower gas rate than in
+six shells. These are the same pilot states, independent of the
+new simulation with the opacity change.
+
 ## What the rates measure
 
 Let Eᵢ denote the gas internal energy of shell i in erg, L the
