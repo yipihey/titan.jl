@@ -418,6 +418,7 @@ const PANELS = [
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
   { s: "struct", t: "H⁻ density / free electron density", c: [["hm_over_e", "n(H⁻)/nₑ"]], log: true, ref: 1, cur: true },
+  { s: "struct", t: "HD fractionation", c: [["hd_fractionation", "xHD / xH₂"]], log: true, ref: 1, cur: true },
   { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
   { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
@@ -570,6 +571,10 @@ const hmNote = "n(H⁻)/nₑ compares the algebraic H⁻ abundance with the free
 function hMinusRatio(n,logX,logNe) {
   return finite(logX) && finite(logNe) ? positiveRatio(n*10**logX,10**logNe) : NaN;
 }
+const hdNote = "xHD counts the fraction of deuterium nuclei in HD. xH₂ counts the fraction of hydrogen nuclei in H₂. Their ratio xHD / xH₂ is dimensionless. Above one, a larger fraction of D is in HD than H is in H₂. The ratio alone cannot identify the dominant coolant. Missing fractions or zero H₂ leave gaps. Log plots omit zeros.";
+function hdFractionation(hd,h2) {
+  return finite(hd) && finite(h2) && hd>=0 && hd<=1 && h2>0 && h2<=1 ? hd/h2 : NaN;
+}
 function chemistryStep(s, n, x, rate) {
   if (!(s.step > 0 && s.dt_s > 0 && n > 0 && x > 0) || !finite(n) || !finite(x)) return NaN;
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
@@ -683,6 +688,9 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
     fields:["h2_step_change"], note:hChangeNote};
   siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
+  siteTracks[site+"_xHD"] = {label:[label+" · D fraction in HD",false],fields:["xHD"],note:hdNote};
+  siteTracks[site+"_hd_fractionation"] = {label:[label+" · HD fractionation",true],
+    fields:["hd_fractionation"],note:hdNote};
   siteTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
     fields:["h2_rate_neutral","h2_rate_hm"]};
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
@@ -927,6 +935,10 @@ async function loadRun(e, retry=true) {
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
       desc.logxHm?.includes("n(H-)/n_H,tot") && desc.logne?.includes("n_e [cm^-3]");
     if (deriveHm) desc.hm_over_e = hmNote;
+    const hdKnown = desc.xHD === "x(HD) per D nucleus";
+    const deriveHD = hdKnown && desc.xH2 === "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot" &&
+      !("hd_fractionation" in desc);
+    if (deriveHD) desc.hd_fractionation = hdNote;
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
@@ -968,6 +980,7 @@ async function loadRun(e, retry=true) {
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.endsWith("_xHD") || hdKnown) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
@@ -997,6 +1010,7 @@ async function loadRun(e, retry=true) {
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveHm) f.hm_over_e = Float64Array.from(f.nH_tot,(n,i)=>
         hMinusRatio(n,f.logxHm[i],f.logne[i]));
+      if (deriveHD) f.hd_fractionation = Float64Array.from(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
@@ -1085,7 +1099,9 @@ async function loadRun(e, retry=true) {
     }
     if (!onTrack(key) || RUNS[key] !== prev) return;
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
-    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...samples,"recent_s"], ranges: {}, perf, v, source };
+    const available = samples.filter(k => !k.endsWith("_xHD") && !k.endsWith("_hd_fractionation") ||
+      frames.some(fr => finite(fr.s[k])));
+    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
     // A new step can land between requests. Restart the whole read once,
     // only for an identified run whose inputs and attached replays still match.
@@ -2553,6 +2569,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
+  if (requested===ST.run && QS.get("view")==="hd" &&
+      RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
