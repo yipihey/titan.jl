@@ -8,6 +8,10 @@ multiplies the **total** radiation energy when setting the thin flux.
 This concerns the interior flux tie. The outer boundary condition uses
 a separate outgoing hemisphere ratio.
 
+The [spherical integration and source audit](angular/README.md)
+revisits the angular quadrature. The numbers in the original test
+below predate the correction.
+
 ## Static sphere
 
 For constant source S and incident intensity 1 in a unit sphere, the
