@@ -253,6 +253,34 @@ cut -d, -f1,2,20,22 "$HERE/pressure.csv" | tail -n +2 > "$OUT/predicted.csv"
 cut -d, -f1,2,4,9 "$OUT/trial.csv" | tail -n +2 | cmp - "$OUT/predicted.csv"
 ```
 
+### Solver checks before the coupled comparison
+
+Revision a2b2b48 passed the checks below with Julia 1.12.6, one Julia
+and BLAS thread, `--compiled-modules=existing` and `-O0`. These are
+the same settings for the Julia executable used by bin/titan. Set
+CHECK to a fresh output directory.
+
+```sh
+for suite in smoke integration workflow solver production; do
+  bin/titan test "$suite" || exit 1
+done
+bin/titan run eulerian --out "$CHECK" --nz 12 --steps 2
+bin/titan status "$CHECK"
+```
+
+| Suite | Checks passed |
+|---|---:|
+| Smoke including photon and electron diffusion | 298 |
+| Explorer integration including signed H₂ chemistry | 778 |
+| Workflow including exact continuation | 31 |
+| Solver | 12,309 |
+| Production | 184 |
+
+The radiative relaxation test gave observed orders of 2.067 and
+2.098. The 12-shell run stopped at its step budget with t = 5.0e6 s,
+central T = 252.9183074768929 K and a step-2 checkpoint. These checks
+do not measure the accuracy of convective heat transport in the pilot.
+
 ### Coupled comparison protocol
 
 Use a fresh run directory on solver a2b2b48 with the original tables,
@@ -277,3 +305,87 @@ or populations differ, quantify them separately. A difference in
 the coupled trajectory cannot be attributed exclusively to eddy
 opacity without controlling for the Planck correction. If the run
 stops short, preserve the partial result and report the reason.
+
+## What the steady convection test can establish
+
+At the first interior face of the pilot at step 377, the solver used
+20.227 cm/s for turbulent transport. Its local steady solution was
+0.09083 cm/s. Holding the state and speed fixed, two expressions
+that agree at the steady solution give opposite signs for the heat
+flux. [All 408 comparisons](balance.csv) use the original pilot
+opacities. The face-opacity trial above uses a different opacity.
+
+| Step | w / local w | Solver flux | Flux from efficiency at w | Steady flux | Eddy loss time (s) |
+|---|---:|---:|---:|---:|---:|
+| 310 | 692.6 | −0.00003989 | +13.746 | +0.01982 | 3.346e13 |
+| 324 | 619.0 | −0.01430 | +57.187 | +0.09224 | 2.666e13 |
+| 350 | 368.7 | −8,217 | +2,383 | +6.386 | 2.336e12 |
+| 377 | 222.7 | −599,515 | +27,160 | +109.39 | 1.492e11 |
+
+Fluxes are in erg cm⁻² s⁻¹, positive outward. The middle flux uses
+the **transported** speed in both convective efficiency and heat
+transport. The steady flux uses the **local** speed in both. The
+earlier efficiency_flux column in trial.csv uses a local efficiency
+with a transported speed. None of the diagnostic alternatives feeds
+back into the calculation.
+
+### Derivation and independent check
+
+See v1 at 6e912d8, docs/POPIII_CONVECTION.md sections D2 and M7.2
+and julia/tdc_tests/t11_henyey.jl. We used equations A1–A4 of
+[Ludwig, Freytag & Steffen (1999)](https://adsabs.harvard.edu/pdf/1999A%26A...346..111L#page=12)
+with Titan's parameters f₁ = 1/8, f₂ = 1/2, f₃ = 24 and f₄ = 3.
+The numerical constants here follow Titan's y = 1/3. The solar
+atmosphere calibration in the paper cannot validate the ABN02 cloud.
+
+Let S be the saved superadiabaticity, a the mixing-length velocity
+scale, B = 2Ua, C = ρ cₚ T α/2 and ℓ = α H. For the pilot coefficients,
+
+    F_solver = C w (S − B w / a²)
+    F_at_speed = C w S w/(w + B)
+    local_acc = [a² S − B w − w²] / ℓ
+    F_solver − F_at_speed = C w ℓ local_acc B / [a² (w + B)]
+
+Here local_acc includes buoyancy and drag. Transport and the time
+derivative can balance a nonzero local_acc. A positive local steady
+root satisfies w² + B w = a² S, which makes the two fluxes identical.
+V1 checked this steady limit. Its time-dependent equation explicitly
+uses the first contrast in both the flux and the buoyancy source.
+Replacing only the flux would break that connection.
+
+In A1 the efficiency parameter Γ is w/B. The column efficiency is
+Γ/(1+Γ). The effective loss time ℓ/(2B) divided by the half-length
+travel time ℓ/(2w) is Γ. At step 377 the first face has Γ = 1,927,
+a travel time of 7.739e7 s and an efficiency of 0.99948. This loss
+time is inferred from **parcel** heat capacity and opacity. It is
+distinct from the gas cooling time and from the damping time ℓ/B
+of the linear term in the velocity equation. The [large equilibrium
+radiation contribution](../face/README.md#physical-limitation)
+limits interpretation of the inferred heat capacity.
+
+On all 383 samples with S > 0 the solver flux was negative and the
+efficiency expression gave positive flux. The remaining 25 samples
+have no positive steady root. The sign difference occurs on all
+68 sampled first faces. These are correlated endpoints from six
+interior faces over steps 310–377. The comparison exposes sensitivity
+to the use of a steady relation away from equilibrium. It does not
+establish a replacement time-dependent closure or justify a sign cap.
+
+### Reproduction
+
+Use analysis b724c8c, solver 601792e and the pilot as above. Use a
+fresh BALANCE directory. The script checks the input and checkpoint
+digests and matches the saved energy, force and velocity diagnostics.
+The independent decimal calculation evaluates A1 directly, brackets
+each positive steady root between zero and the lossless velocity and
+checks A3 and the acceleration identity. The largest error scaled by
+the corresponding gross terms or positive reference was 7.51e−16
+or less. This checks the algebra given Titan's thermodynamic inputs.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_eddy_balance.jl "$RUN" "$HERE/../../../prefix.sha256" "$BALANCE" 310 377 6
+cmp "$BALANCE/energy.csv" "$HERE/energy.csv"
+cmp "$BALANCE/balance.csv" "$HERE/balance.csv"
+python3 -B test/check_eddy_balance.py "$HERE"
+```
