@@ -107,6 +107,43 @@ module TestThin; include("test/test_thin_flux.jl"); end
 module TestBath; include("test/test_background_transform.jl"); end')
 ```
 
+## Confirmed failure of the central infrared energy equation
+
+**Exclude the continuation from step 358 from physical interpretation.**
+All four selected complete steps reproduced their saved states exactly.
+The [two-stage equations](radiation.csv) and [integrated residuals](balance.csv)
+show a loss that exceeds the available infrared energy. Each group
+uses the same central shell volume, 3.80819e28 cm³.
+
+| Step | Last mask for group 1 | Integrated residual (erg) | Residual / group loss | Residual / all central radiation at end |
+|---|---|---:|---:|---:|
+| 357 | off | −0.77 | −2.01e−16 | −1.15e−18 |
+| 358 | on | +5.41e14 | 0.1173 | 0.000811 |
+| 359 | on | +3.02e15 | 1 | 0.00454 |
+| 367 | on | +6.20e16 | 1 | 0.0931 |
+
+The midpoint at 358 still balances. Its endpoint requires an outward
+loss of 0.00694419 erg cm⁻² s⁻¹ but exhausting the extrapolated
+energy supplies only 0.00416422. At 359 and 367 the stored energy is
+1.15 erg in this group throughout both stages. Neither stage provides
+any of the loss. The other five groups have mean residual magnitudes
+below 3.83e−16 erg cm⁻² s⁻¹ across these checks. The independent
+accounting error across all 24 integrated rows is below 1.26e−16 in
+the same units.
+
+At step 367 the [global energy statistic](status367.toml) is 3.34e−19.
+It compares a different budget on a much larger scale. The infrared
+residual alone equals 9.31% of the radiation energy present across all
+six groups in shell one. This is a local defect in one accepted step.
+It cannot be used to estimate a cumulative deficit over untested steps.
+
+The returned active set contains the group 1 energy row for all three
+failed balances. The pressure change in 2596df8 removes the excessive
+outward loss on these fixed states. A new time evolution and a check
+of the actual stage equations are needed before accepting that change.
+The active-set rule and the physical accuracy of the thin-limit
+transport are separate questions.
+
 ## The last 27 accepted steps
 
 The run [stopped at its step budget](status367.toml) at 4778.61 K
