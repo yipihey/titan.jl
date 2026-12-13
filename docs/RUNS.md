@@ -135,8 +135,9 @@ A numerical stop carries no implication for stellar death.
 - Pin a profile and scrub to compare times. Across runs the default requires
   the same step. For different timesteps choose nearest time. Nearest matches
   report the signed offset, take the first frame on ties and do no
-  interpolation. A large offset or repeated central density can put the
-  selected frame in a different physical phase.
+  interpolation. A warning marks a target outside the comparison run’s
+  saved range. A large offset or repeated density can put the selected
+  frame in a different physical phase.
 - Choose a zone and field in the probe and press **Track zone**. The plot
   keeps that zone number even if you move the probe. Press the button
   again to replace the selection. While this track is selected, History
@@ -151,6 +152,21 @@ A numerical stop carries no implication for stellar death.
   leaves the peak undefined for that frame. Radius and enclosed mass
   refer to the zone centre. A switch between maxima can look like motion
   even on a fixed grid.
+- Choose **log₁₀ peak density** as the Track horizontal axis or match
+  profiles by **nearest log₁₀ peak density**. In both cases the coordinate
+  is log₁₀ of the largest gas mass density in g cm⁻³. The readout gives
+  the density itself. The offset in dex is log₁₀ of the peak density
+  ratio (overlay / selected). Reversals can make the nearest
+  frame a later crossing. For [first crossings with exact checkpoint
+  brackets](verification/continuum/gain/coupled/long/chemistry/dissociation/acoustic/contrast/early/density/README.md),
+  use scripts/cloud_density.py.
+- **Density peak · Δt / free-fall time** in Track and
+  `peak_dt_over_t_ff` in History CSV use the accepted step duration and
+  the endpoint peak gas density. The reference time √(3π / (32 G ρ))
+  is for a uniform pressureless sphere. The ratio measures sampling
+  relative to that timescale. It excludes pressure and halo gravity.
+  Missing data and the initial frame leave a blank. The step chart
+  uses central density and includes accepted steps between profiles.
 - Under Structure, compare H nuclei density with Step / H₂ chemical
   time. Track and History CSV give both at the centre and the density
   peak. Profile CSV includes nH_tot and dt_over_chem by shell.

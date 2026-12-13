@@ -71,6 +71,9 @@ const rows = file => {
       const peak = Math.max(...rho), zone = rho.indexOf(peak);
       assert.deepEqual(peakKeys.map(k=>s[k]),[zone+1,10**peak,10**(rho[0]-peak),
         10**val("logr",zone),10**val("logm",zone),10**val("logT",zone)]);
+      const dt = diagnostic[i].dt_s;
+      const tff = Math.sqrt(3*Math.PI/(32*6.67430e-8*10**peak));
+      assert.equal(s.peak_dt_over_t_ff, s.step>0 && dt>0 ? dt/tff : NaN);
       for (let z=0;z<n;z++) {
         assert.equal(f.line_heating[z],-val("h2_line_net",z)/10**val("logrho",z));
         assert.equal(f.lte_energy_ratio[z],10**(4*(val("logT",z)-val("logTrad",z))));
@@ -93,6 +96,8 @@ const rows = file => {
       await page.selectOption("#ty",key);
       assert.equal(await page.isVisible("#peakNote"),peakKeys.includes(key));
     }
+    await page.selectOption("#ty","peak_dt_over_t_ff");
+    assert(await page.isVisible("#peakClockNote"));
     assert.equal(await page.evaluate(()=>densityPeak({logrho:[2,2,1]}).peak_zone),1);
     assert.equal(await page.evaluate(()=>densityPeak({logrho:[0,NaN,1]})),null);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
@@ -102,6 +107,8 @@ const rows = file => {
     assert.equal(records.length,data.length);
     records.forEach((row,j)=>{
       const values = row.split(",");
+      const ratio = data[j].s.peak_dt_over_t_ff;
+      assert.equal(values[names.indexOf("peak_dt_over_t_ff")],Number.isFinite(ratio) ? String(ratio) : "");
       for (const key of peakKeys) assert.equal(Number(values[names.indexOf(key)]),data[j].s[key]);
     });
     assert.deepEqual(errors,[]);

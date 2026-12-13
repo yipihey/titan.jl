@@ -177,7 +177,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="ctl"><label for="ovr">Overlay</label>
       <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -196,6 +196,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
+  <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
   <section id="probe" hidden>
     <div class="bar">
       <h2>Probe</h2>
@@ -241,13 +242,14 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="key">
         <div class="ctl"><label for="ty">Quantity</label><select id="ty"></select></div>
         <div class="ctl"><label for="tx">against</label><select id="tx">
-          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="recent_s">recent time (s)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="M_star">Mach 0.1 core mass</option></select></div>
+          <option value="t_yr">time (yr)</option><option value="t">time since the first frame (yr)</option><option value="recent_s">recent time (s)</option><option value="step">step</option><option value="logn_c">log₁₀(ρ_c/m_H)</option><option value="peak_rho">log₁₀ peak density</option><option value="M_star">Mach 0.1 core mass</option></select></div>
         <div class="ctl" id="recentControl" hidden><label for="recentCount">Last frames</label><input type="number" min="2" step="1" value="12" id="recentCount" inputmode="numeric"></div>
       </div></div>
     <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="zoneNote" hidden></p>
-    <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre.</p>
+    <p class="note" id="peakClockNote" hidden>Δt is the accepted step ending at this frame. The free-fall time √(3π / (32 G ρ)) uses the highest gas density at that endpoint. This uniform sphere reference ignores pressure and the halo. The ratio measures time sampling and gives no error bound.</p>
+    <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre. When peak density reverses or repeats, the track follows time order and a tap selects the first closest frame.</p>
     <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
     <p class="note">Click a track to jump to the nearest frame of the selected run. The vertical line marks the frame shown above. The x axis chosen here is shared by the burning and photosphere charts below.</p>
   </section>
@@ -390,6 +392,7 @@ const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], [
 const peakLabels = {
   peak_zone: ["Density peak · zone", false],
   peak_rho: ["Peak density (g cm⁻³)", true],
+  peak_dt_over_t_ff: ["Density peak · Δt / free-fall time", true],
   centre_over_peak_rho: ["Central / peak density", false],
   peak_r_solar: ["Density peak · radius (R☉)", true],
   peak_m_solar: ["Density peak · enclosed mass (M☉)", true],
@@ -495,7 +498,7 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 async function getJSON(p, v) { const r = await fetch(url(p, v), { cache: "no-store" }); if (!r.ok) throw new Error(p + ": HTTP " + r.status); return r.json() }
 // Use the same cell-centred samples as scripts/cloud_centre.py. A gap
 // anywhere in a density profile makes the position of its maximum unknown.
-function densityPeak(f) {
+function densityPeak(f, s) {
   const rho = f.logrho;
   let i = 0;
   for (let j=0; j<rho.length; j++) {
@@ -503,8 +506,10 @@ function densityPeak(f) {
     if (rho[j] > rho[i]) i = j;
   }
   const value = key => finite(f[key]?.[i]) ? 10 ** f[key][i] : NaN;
+  const peak_rho = value("logrho");
   return {
-    peak_zone: i+1, peak_rho: value("logrho"),
+    peak_zone: i+1, peak_rho,
+    peak_dt_over_t_ff: s?.step > 0 ? durationRatio(s.dt_s, freeFallSeconds(peak_rho)) : NaN,
     centre_over_peak_rho: 10 ** (rho[0]-rho[i]),
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
@@ -548,7 +553,8 @@ async function loadRun(e) {
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
-      !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT"))) : [];
+      !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT")) &&
+      (k !== "peak_dt_over_t_ff" || meta.scalars.includes("dt_s"))) : [];
     const deriveRadiation = !("lte_energy_ratio" in desc) && "logT" in desc && "logTrad" in desc;
     const deriveLineHeat = !("line_heating" in desc) && "h2_line_net" in desc && "logrho" in desc;
     if (deriveRadiation) desc.lte_energy_ratio = radiationNote;
@@ -593,7 +599,7 @@ async function loadRun(e) {
           return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
         });
       }
-      const peak = f.logrho ? densityPeak(f) : null;
+      const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       for (const k of samples) {
         const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : 0;
@@ -827,23 +833,30 @@ function rangesFor(key, xk, win) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Frame matching between runs: by step, time, core mass or central density
+// Frame matching between runs: by step, time, core mass, central or peak density
 // ---------------------------------------------------------------------------------------------------------------------
 const RUNNAMES = () => MAN ? MAN.runs.map(r => r.name) : Object.keys(RUNS);
 const onTrack = key => key === ST.run || (CMP.size ? CMP.has(key) : $("ovr").value === key);
 function match(key, s) {
   const mode = $("mtch").value;
-  const coord = q => mode === "time" ? (finite(q.time_s) ? q.time_s : q.t_yr * 31557600) : q[mode];
-  let fr = null, delta = Infinity;
+  const coord = q => {
+    if (mode === "time") return finite(q.time_s) ? q.time_s : q.t_yr * 31557600;
+    return mode === "peak_rho" ? lgp(q.peak_rho) : q[mode];
+  };
+  const target = coord(s);
+  let fr = null, delta = Infinity, lo = Infinity, hi = -Infinity;
   for (const candidate of RUNS[key].frames) {
-    const d = coord(candidate.s) - coord(s);
+    const d = coord(candidate.s) - target;
+    if (!finite(d)) continue;
+    lo = Math.min(lo,d); hi = Math.max(hi,d);
     // Ties retain the first saved frame. Never extrapolate an interpolated state.
     if (Math.abs(d) < Math.abs(delta) && (mode !== "step" || d === 0)) {
       fr = candidate; delta = d;
     }
   }
-  const unit = {time:"s", logn_c:"dex", M_star:"M☉", step:"steps"}[mode];
-  return {k:key, fr, label:mode === "step" ? "exact step" : "offset " + fmt(delta) + " " + unit};
+  const unit = {time:"s", logn_c:"dex", peak_rho:"dex", M_star:"M☉"}[mode];
+  const outside = lo > 0 || hi < 0 ? " · outside saved range" : "";
+  return {k:key, fr, label:mode === "step" ? "exact step" : "offset " + fmt(delta) + " " + unit + outside};
 }
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
@@ -934,6 +947,7 @@ function legendHTML(R, P, multi, ca) {
 function drawProfiles() {
   const R = RUNS[ST.run];
   if (!R || !R.frames.length) {
+    $("matchPeakNote").hidden = true;
     $("key").innerHTML = `<span>${esc(ST.run || "")}: ${R && R.err ? "frames could not be loaded (" + esc(R.err) + ")" : R ? "no frames published for this run yet" : "loading…"}</span>`;
     for (const cv of document.querySelectorAll(".prof canvas")) { const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height) }
     return;
@@ -995,6 +1009,7 @@ function drawProfiles() {
   updateProfileCursor();
   for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
+  $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
     `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
@@ -1072,9 +1087,10 @@ function chips() {
 function trackX(fr) {
   const xk = $("tx").value, s = fr.s;
   if (xk === "recent_s" && s.recent_s < ST.recentStart) return NaN;
-  return xk === "M_star" ? (s.M_star > 0 ? Math.log10(s.M_star) : NaN) : s[xk];
+  return xk === "M_star" || xk === "peak_rho" ? lgp(s[xk]) : s[xk];
 }
 function xOpts() { const xk = $("tx").value;
+  if (xk === "peak_rho") return {xlabel:"log₁₀ peak density (g cm⁻³)"};
   if (xk === "recent_s") return {xlabel:"seconds relative to last frame"};
   return { xlabel: xk === "t" ? "years since the run's first frame" : xk === "t_yr" ? "time (yr)" : xk === "step" ? "step" : xk === "logn_c" ? "log₁₀(ρ_c/m_H) in cm⁻³" : "Mach 0.1 core mass (M☉)", xfmt: xk === "M_star" ? v => fmt(10 ** v) : null } }
 const lgp = v => v > 0 ? Math.log10(v) : NaN;
@@ -1125,7 +1141,7 @@ function scalarChart(cv, ser, opt) {
   frameLine(g, A, h, xs[ST.i]); g.restore();
   return { A, xs };
 }
-const xdesc = (q, xk) => xk === "recent_s" ? fmt(q.recent_s) + " s" : xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : "M* " + fmt(q.M_star) + " M☉";
+const xdesc = (q, xk) => xk === "recent_s" ? fmt(q.recent_s) + " s" : xk === "t" ? "t " + fmt(q.t) + " yr" : xk === "t_yr" ? "t " + fmt(q.t_yr) + " yr" : xk === "step" ? "step " + q.step : xk === "logn_c" ? "log₁₀(ρ_c/m_H) " + fmt(q.logn_c) : xk === "peak_rho" ? "ρ peak " + fmt(q.peak_rho) + " g cm⁻³" : "M* " + fmt(q.M_star) + " M☉";
 
 // Keep the chosen index independent of the probe, which can move when
 // replaying an earlier frame with fewer zones. Sample only on demand.
@@ -1153,7 +1169,8 @@ function drawTrack() {
   const coupling = Object.hasOwn(couplingNotes, yk);
   $("chemNote").hidden = !siteTrack && !coupling;
   if (coupling || siteTrack) $("chemNote").textContent = coupling ? couplingNotes[yk] : siteTracks[yk].note || rateNote;
-  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
+  $("peakClockNote").hidden = yk !== "peak_dt_over_t_ff";
+  $("peakNote").hidden = xk !== "peak_rho" && !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
   $("recentControl").hidden = $("recentNote").hidden = xk !== "recent_s";
   if (xk === "recent_s") {
     const input = $("recentCount"), frames = RUNS[ST.run].frames;
@@ -1218,11 +1235,16 @@ function drawNuc() {
 // ---------------------------------------------------------------------------------------------------------------------
 // One record per completed step. Keep the raw series separate from saved
 // profiles, which may be sparse. The gas reference time uses G in cgs.
-function stepScales(o) {
+function freeFallSeconds(rho) {
   const G = 6.67430e-8; // Constants.G_NEWTON
-  const t = finite(o.rho_c) && o.rho_c > 0 ? Math.sqrt(3*Math.PI/(32*G*o.rho_c)) : NaN;
-  const ratio = seconds => finite(seconds) && seconds > 0 && finite(o.dt_s) && o.dt_s > 0 ? o.dt_s/seconds : NaN;
-  return {...o, t_ff_s:t, dt_over_t_ff:ratio(t), dt_over_wall:ratio(o.wall_s)};
+  return finite(rho) && rho > 0 ? Math.sqrt(3*Math.PI/(32*G*rho)) : NaN;
+}
+function durationRatio(dt, seconds) {
+  return finite(seconds) && seconds > 0 && finite(dt) && dt > 0 ? dt/seconds : NaN;
+}
+function stepScales(o) {
+  const t = freeFallSeconds(o.rho_c);
+  return {...o, t_ff_s:t, dt_over_t_ff:durationRatio(o.dt_s,t), dt_over_wall:durationRatio(o.dt_s,o.wall_s)};
 }
 const perfCharts = Array.from({length:8},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
