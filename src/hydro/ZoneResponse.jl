@@ -958,6 +958,18 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig,
     end
 end
 
+# The radial radiation stress and energy that enter gravity. Buoyancy
+# uses this same stress in its background pressure (v1 TitanResidFast
+# _tdc!, generalized to a separate Eddington factor per group).
+@inline function _radiation_moments(f, E, k)
+    P = U = zero(eltype(E))
+    @inbounds for g in axes(E,1)
+        P += f[g,k]*E[g,k]
+        U += E[g,k]
+    end
+    return P, U
+end
+
 @inline function _tdc_face_geom_sup(r_j, drc, m_j, d_lo, d_hi, P_lo, P_hi, e_lo, e_hi,
                                     g1_lo, g1_hi, dl_lo, dl_hi,
                                     ext_halo::Union{Nothing,ExternalHalo}, cfg::TitanConfig, sph::Bool)
@@ -973,7 +985,9 @@ end
     end
     HP_raw = P_j / (rho_j * g_raw)
     HP_j   = sph ? (HP_raw * r_j / (HP_raw + r_j)) : HP_raw
-    ΔlnP    = _log_nn(P_hi / P_lo)
+    # Two negative trial pressures could otherwise give a positive ratio.
+    # Return a nonfinite residual for the line search, without a floor.
+    ΔlnP    = pval(P_lo) > 0 && pval(P_hi) > 0 ? log(P_hi / P_lo) : P_j * NaN
     Δlnρ    = _log_nn(d_hi / d_lo)
     ΔlnP_hs = drc / HP_j
     sup_j, _ = blob_sup(ΔlnP, Δlnρ, gam1_j, del_j, ΔlnP_hs)
@@ -1004,6 +1018,7 @@ end
                                     dmn::Vector{T}, dm_old::Vector{Float64}, dmθ::Vector{T}, dmdt::Vector{T},
                                     wn::Vector{T}, wθ::Vector{T}, w_old::Vector{Float64}, Ptθ::Vector{T},
                                     chi_m::Matrix{T}, kcond::Vector{T}, lcond::Bool,
+                                    pθ::Vector{T}, f_edd::Matrix{T},
                                     Eθ::Matrix{T}, xθ::Matrix{T}, Yθ::Matrix{T},
                                     N_H2_col::Vector{T},
                                     st::SimState, cfg::TitanConfig,
@@ -1027,7 +1042,7 @@ end
     gam1_z = rws === nothing ? Vector{T}(undef, nz) : rws.gam1_z
     del_z  = rws === nothing ? Vector{T}(undef, nz) : rws.del_z
     cp_z   = rws === nothing ? Vector{T}(undef, nz) : rws.cp_z
-    Ptot_z = rws === nothing ? Vector{T}(undef, nz) : rws.Ptot_z
+    Pambient_z = rws === nothing ? Vector{T}(undef, nz) : rws.Pambient_z
     cs_z   = rws === nothing ? Vector{T}(undef, nz) : rws.cs_z
     kap_z  = rws === nothing ? Vector{T}(undef, nz) : rws.kap_z
 
@@ -1051,7 +1066,7 @@ end
             else
                 lresp_mode
             end
-            g1k, dk, cpk, Pk, csk = _zone_conv_thermo_lresp(
+            g1k, dk, cpk, _, csk = _zone_conv_thermo_lresp(
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
@@ -1059,12 +1074,16 @@ end
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
-            g1k, dk, cpk, Pk, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k)
+            g1k, dk, cpk, _, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k)
         end
         gam1_z[k] = g1k
         del_z[k]  = dk
         cp_z[k]   = cpk
-        Ptot_z[k] = Pk
+        # The parcel response still includes equilibrium radiation in
+        # its heat capacity, derivatives and turnover frequency. The
+        # ambient gradient uses the actual stage pressures, excluding
+        # the turbulent stress that is evolved by this block.
+        Pambient_z[k] = lrad ? pθ[k] + first(_radiation_moments(f_edd, Eθ, k)) : pθ[k]
         cs_z[k]   = csk
         if lrad
             if ng == 1
@@ -1107,7 +1126,7 @@ end
 
         has_gj, rho_j, _, g_raw, HP_j, del_j, sup_j = _tdc_face_geom_sup(
             rθ[j], rcθ[j] - rcθ[j - 1], mθ[j], dθ[j - 1], dθ[j],
-            Ptot_z[j - 1], Ptot_z[j], eθ[j - 1], eθ[j],
+            Pambient_z[j - 1], Pambient_z[j], eθ[j - 1], eθ[j],
             gam1_z[j - 1], gam1_z[j], del_z[j - 1], del_z[j], ext_halo, cfg, sph)
         if !has_gj
             # Zero gravity: convection cannot drive buoyancy; R_tdc[j] = wn[j], D_if[j] = 0
@@ -1563,7 +1582,7 @@ struct _ResidWS{T,CR}
     dx_dt::Matrix{T}; Λ_line::Matrix{T}; nH_z::Vector{T}
     Ydot_z::Matrix{T}; eps_n_z::Vector{T}
     F_conv::Vector{T}; Q_gas::Vector{T}; R_tdc::Vector{T}; D_if::Vector{T}; C_mix::Vector{T}; F_cond::Vector{T}
-    gam1_z::Vector{T}; del_z::Vector{T}; cp_z::Vector{T}; Ptot_z::Vector{T}; cs_z::Vector{T}; kap_z::Vector{T}
+    gam1_z::Vector{T}; del_z::Vector{T}; cp_z::Vector{T}; Pambient_z::Vector{T}; cs_z::Vector{T}; kap_z::Vector{T}
     ell_z::Vector{T}; dVdt_tdc::Vector{T}
     a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; F_tdc::Vector{T}
     has_g_tdc::Vector{Bool}

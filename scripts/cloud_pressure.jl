@@ -57,7 +57,7 @@ function pressure_probe(st,cfg,bc,w,k)
     evolved(κ) = face(a.gas+a.rad,b.gas+b.rad,κ)
     eq,field = original(kap),evolved(kap)
     flux_mean,harm = eddy_means(w,k,temp,cfg)
-    eq.F == w.F_conv[j] && eq.sup == w.sup_if[j] ||
+    field.F == w.F_conv[j] && field.sup == w.sup_if[j] ||
         error("Baseline differs from the saved operator at step $(st.step), face $j")
     row = (;step=st.step,zone=k,gas_lo=a.gas,gas_hi=b.gas,eq_lo=a.eq,eq_hi=b.eq,
            rad_lo=a.rad,rad_hi=b.rad,H_eq=eq.H,H_field=field.H,

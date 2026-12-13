@@ -721,7 +721,7 @@ end
         _eval_tdc_block!(F_conv, Q_gas, R_tdc, D_if,
                          rθ, rcθ, Azθ, Aθ, mθ, uθ, dθ, Tθ, eθ,
                          dmn, old.dm, dmθ, dmdt, wn, wθ, old.w, Ptθ,
-                         chi_m, kcond, lcond, Eθ, xθ, Yθ, N_H2_col,
+                         chi_m, kcond, lcond, pθ, f_edd, Eθ, xθ, Yθ, N_H2_col,
                          st, cfg, lte_tab, tdc_par, dt, ng, ns, lnuc ? ny : 0,
                          sph, lrad, lchem, has_nuc, bc.ext_halo;
                          nuc_pre_θ = nuc_pre_θ, lcache = lcache, freeze_nonlocal, lresp_mode,
@@ -822,14 +822,8 @@ end
         P_tot = 0.5 * (pθ[j - 1] + Ptθ[j - 1] + pθ[j] + Ptθ[j])
         e_tot = 0.5 * (eθ[j - 1] + eθ[j])
         if lrad
-            P_rad_m = zero(T); P_rad_p = zero(T)
-            E_rad_m = zero(T); E_rad_p = zero(T)
-            for g in 1:ng
-                P_rad_m += f_edd[g, j - 1] * Eθ[g, j - 1]
-                P_rad_p += f_edd[g, j]     * Eθ[g, j]
-                E_rad_m += Eθ[g, j - 1]
-                E_rad_p += Eθ[g, j]
-            end
+            P_rad_m, E_rad_m = _radiation_moments(f_edd, Eθ, j-1)
+            P_rad_p, E_rad_p = _radiation_moments(f_edd, Eθ, j)
             P_tot += 0.5 * (P_rad_m + P_rad_p)
             e_tot += 0.5 * (E_rad_m / dθ[j - 1] + E_rad_p / dθ[j])
         end
