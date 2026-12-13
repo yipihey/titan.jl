@@ -1,5 +1,8 @@
 # Red dotted ABN02 cloud and the outer infall
 
+The [startup comparison](startup/README.md) measures the central
+temperature range and fastest outward flow in six red trajectories.
+
 [Figure 2 of Abel, Bryan and Norman](https://arxiv.org/pdf/astro-ph/0112088#page=4)
 identifies the red dotted curve with circles as the second output,
 nine million years after z = 19. Time zero below is that second output.
