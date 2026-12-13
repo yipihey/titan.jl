@@ -60,6 +60,36 @@ The commit targets trace-ion Newton updates at shocks, adds a parcel
 here ties any of these to the startup wave. None is required for
 the transport trial.
 
+## The parcel floor may influence accepted states
+
+The [exported parcel index](parcel.csv) provides evidence that the
+compact clean calculation included a change like the one committed
+in 54c5d2d. All 100 shells initially report Γ₁ = 0.8000000715 to
+Float32 precision. Both earlier compact runs start with a range
+of about 0.041–0.224. These earlier values come from separate runs.
+They cannot be substituted for the missing raw response of the
+clean calculation.
+
+The smooth function in 54c5d2d maps a raw value of 0.8 to 0.80005.
+It increases monotonically. If this function was used, a stored
+value below that crossover implies a raw index below 0.8. The
+[reader](parcel.py) rounds the crossover to the storage precision
+and flags equality as ambiguous. Counts below the crossover in
+the clean frames at steps 0, 10, 20, 30 and 40 are 100, 100, 77,
+69 and 69 of 100. There are no ambiguous samples. The field feeds
+both the sound speed and the buoyancy denominator. A floor this
+active in saved states warrants testing beyond shock trial iterates.
+
+The earlier change in 2cc0e3e weights parcel radiation pressure and
+energy derivatives by τ²/(1+τ²) using the Rosseland optical depth
+across a gas pressure scale height limited by radius. Our runs 54–55
+retain the full thermal radiation response. Their 8,200 samples
+span 1.33333–1.42287. This difference in closure prevents causal
+attribution to the floor. Neither calculation establishes the
+correct heat capacity of a dilute parcel. Compare the unmodified
+response and radiative exchange times in [offline parcel tests](../../parcel-history/README.md)
+before proposing a change to the coupled model.
+
 ## Face reconstruction trial
 
 The useful earlier change in 2cc0e3e bounds extrapolation on a
@@ -97,6 +127,13 @@ The raw prefix SHA-256 values in table order are
 7d93539455c4ae3d299d6fb80c1e1aace35716f17db9ddd5dea88593c959bdfc
 85b1f8b618de32e89825382705fcb23e955b6268f47cb05879533767eb87a608
 11bd0afcc169e1e511647b62b4ee8c70ac2b931f53175058afe8cd8821719bf1
+```
+
+For the parcel table use the directory containing the three compact
+explorer exports and the two red run directories.
+
+```sh
+python3 -B parcel.py "$COMPACT_EXPORTS" "$PARENT/export" "$CHILD/export" | cmp - parcel.csv
 ```
 
 The compact clean step-zero checkpoint and inspected driver have
