@@ -138,8 +138,8 @@ def halo_mass(halo, radius):
     return math.fsum(pieces)
 
 
-def check_gravity(snap, halo):
-    """Check all unconstrained faces against gas plus halo gravity."""
+def gravity_mismatches(snap, halo, *, saved_mass):
+    """Yield interior faces where predicted gravity differs after Float32 rounding."""
     if snap.config["hydro"]["gravity"] != "newtonian":
         raise ValueError("This gravity check requires Newtonian gravity")
     hydro = snap.config["hydro"]
@@ -150,10 +150,10 @@ def check_gravity(snap, halo):
         raise ValueError("Shell gravity requires compatible work")
     radii = snap.state["r"]
     for i, r in enumerate(radii[1:-1], 1):
-        gas = math.fsum(snap.mass[:i])
+        gas = snap.state["m"][i] if saved_mass else math.fsum(snap.mass[:i])
         if weight == "shell":
             # Independent v1 pressure drop divided by the momentum
-            # row's dual mass per area. Reconstruct enclosed gas mass.
+            # row's dual mass per area.
             rho = snap.state["rho"]
             drop = binding_drop(radii[i-1],r,radii[i+1],rho[i-1],rho[i],gas)
             dual = (snap.mass[i-1]+snap.mass[i])/2
@@ -161,7 +161,13 @@ def check_gravity(snap, halo):
         else:
             g = -G*(gas+halo_mass(halo,r))/(r*r)
         if struct.pack("<f",g) != struct.pack("<f",snap.frame["mom_gravity"][i-1]):
-            raise ValueError(f"Gravity mismatch at shell {i}")
+            yield i
+
+
+def check_gravity(snap, halo):
+    """Check all unconstrained faces against density-integrated gas plus halo gravity."""
+    for i in gravity_mismatches(snap, halo, saved_mass=False):
+        raise ValueError(f"Gravity mismatch at shell {i}")
 
 
 def through_radius(snap, n):

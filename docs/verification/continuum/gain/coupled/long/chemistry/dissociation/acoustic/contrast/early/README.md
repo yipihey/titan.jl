@@ -99,7 +99,7 @@ do
   cmp "$RUN/$f" "$TRIAL/$f"
 done
 h5diff -q "$RUN/ck/ck_000000000.h5" "$TRIAL/ck/ck_000000000.h5" /state
-python3 -B scripts/cloud_prefix.py "$TRIAL" 240 "$HERE/adiabat"
+python3 -B scripts/cloud_prefix.py "$TRIAL" 248 "$HERE/adiabat"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
   scripts/cloud_contrast.jl "$RUN" "$HERE/../../../../../prefix.sha256" "$OUT/pilot" 1 20
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$ADIABAT" \

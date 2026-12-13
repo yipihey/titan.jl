@@ -127,6 +127,10 @@ At the later [exact common time](matched/README.md), the two diffusion
 choices still give very different central temperatures. The bulk of the
 H₂ luminosity difference comes from shells 61–80.
 
+The [density comparison](early/density/README.md) brackets the first
+peak-density crossings in all four runs. It separates differences in
+collapse timing from differences that persist at similar peak densities.
+
 Both comparison prefixes retain solver, energy, H₂ stage and
 diagnostic histories with checkpoint hashes. The [opacity prefix](eddy348/prefix.sha256)
 has 349 checkpoints and the [diffusion prefix](alpha273/prefix.sha256)

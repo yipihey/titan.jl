@@ -28,7 +28,9 @@ They omit compression, continuum radiation, chemistry and mass transport.
 A ratio near one cannot establish thermal equilibrium. [Shell profiles](lines.csv)
 show that the density maximum is away from the centre in both cases.
 The peaks differ by a factor of 5.82, so these calculations have also
-reached different stages of contraction.
+reached different stages of contraction. At the [first crossings of
+the same peak density](../density/README.md) the temperature difference
+is much smaller. A discrepancy remains even at similar peak densities.
 
 At the first interior face [pressure acceleration](forces.csv) is
 +1.380e−3 versus +1.790e−12 cm s⁻². Gravity there is −9.260e−13
@@ -58,7 +60,7 @@ remains possible after further steps.
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 240 "$HERE/../adiabat"
+python3 -B scripts/cloud_prefix.py "$TRIAL" 248 "$HERE/../adiabat"
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$ADIABAT" \
   scripts/compare_clouds.jl --at-time=136853835481474.06 "$OUT" "$RUN" "$TRIAL"
 python3 -B scripts/compare_cloud_states.py "$RUN/ck/ck_000000330.h5" \
