@@ -70,7 +70,55 @@ error was 1.58e−6 (limit 1e−6), and group 4 flux error was 1.14e−4
 adjacent-pair errors 6.29e−9 and 1.41e−8 (limits 2e−9 and 1e−8).
 Keep the original limits. These failures remain open.
 
-## Reproduce
+## Replay with angular pressure work
+
+Solver 2d6d39ff uses the same outward pressure power as the radiation
+equations, summed over groups, outer face minus inner face. The area at
+the origin vanishes. With H₂ transfer the accepted balance already visits
+the residual at each stage and now carries this scalar too. Without the
+line balance, a moving boundary needs an extra residual evaluation per
+stage to recover the angular closure. A stationary boundary does no
+pressure work. This correction changes reporting only.
+
+Steps 1, 3, 26 and 27 of Run 54 each reproduced the entire accepted
+state exactly. The reconstructed pressure powers agree exactly with
+both accepted stages. Central radiation rows and per-group projections
+match the archived files byte for byte. Changes in stored energy, source
+integrals and held and escaped H₂ energy match the original ledger.
+The [new ledger](continued/corrected.csv) is separate from the run.
+At step 27 the imbalance goes from −1.568e38 to −1.897e38 erg.
+
+The [rounding check](continued/pressure.csv) compares two estimates.
+Integrating the pressure differences group by group predicts −3.294797e37
+erg at step 27. Subtracting the two reported works gives −3.294678e37
+erg. Each stage sums pressure powers near −2.04e39 erg/s before
+cancellation against the outer radiation flux. At steps 1 and 3 the
+correction is too small to affect this sum. At step 26 the discrepancy
+reaches 6,302 spacings of the much smaller net work. Repeating the actual
+order of both pressure sums before differencing predicts all four
+changes within 0.64 spacings of net work. This measures rounding in the
+diagnostic. It does not bound the underlying solution error.
+
+For this check set PRESSURE to a clean checkout of
+2d6d39ffdedc48251cac880140915b44064a535e with the Run 54 manifest.
+Use the same single-thread environment, TABLES and PARENT as for the
+original replay. Use the analysis checkout for the Python comparison.
+
+```sh
+set -eu
+base=docs/verification/continuum/angular
+out=$(mktemp -d)
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$PRESSURE" \
+  "$PRESSURE/scripts/replay_cloud_radiation.jl" --until 1.7134386404043484e11 \
+  "$TABLES" "$PARENT" "$base/transient/prefix.sha256" "$out/check" 1 3 26 27
+cmp "$out/check/radiation.csv" "$base/transient/radiation.csv"
+cmp "$out/check/work.csv" "$base/transient/work.csv"
+cmp "$out/check/conservation.csv" "$base/continued/corrected.csv"
+python3 -B scripts/cloud_boundary_work.py --ledger "$base/transient" "$out/check" > "$out/check.csv"
+cmp "$out/check.csv" "$base/continued/pressure.csv"
+```
+
+## Reproduce the wave history
 
 Use the [run instructions](transient.md#reproduce-the-comparison)
 and the original archives to verify file hashes. Set PARENT to Run 54,

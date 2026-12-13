@@ -50,12 +50,14 @@ convergence. The legacy explorer history retains the recorded budget.
 Use the [first free-fall trial](../freefall/README.md) before its resume,
 with Julia 1.12.6 and the same single-thread environment. Set ORIGINAL to
 a checkout of a120310, T to the verified table directory and D to a
-working directory with the original z19-freefall-100 run. Execute from
-the candidate checkout. The project selects the old solver. A separate
-module in the script loads just the candidate ledger by path.
+working directory with the original z19-freefall-100 run. Set CANDIDATE
+to the historical candidate at f6b9ff721226f165b82585a0b4bacb729a9255c5.
+Run these commands from the analysis checkout. The project selects the
+old solver. The script loads the candidate ledger by path. Later angular
+pressure accounting requires stage information absent from the old solver.
 
 ```sh
-julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" scripts/inflow_audit.jl "$T" "$D/face-replay" "$D/z19-freefall-100" 35239384443425.62 42 58 73 86
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" "$CANDIDATE/scripts/inflow_audit.jl" "$T" "$D/face-replay" "$D/z19-freefall-100" 35239384443425.62 42 58 73 86
 ```
 
 ## Complete interval through 1.11667 Myr
@@ -93,6 +95,6 @@ complete original histories before computing either sum.
 history="$PWD/docs/verification/continuum/freefall/first"
 frozen="$D/first-dynamical/frozen/z19-freefall-100"
 (cd "$frozen" && shasum -a 256 -c "$history/z19-freefall-100.sha256")
-julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" scripts/inflow_audit.jl "$T" "$D/face-all" "$frozen" 35239384443425.62 {1..86}
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$ORIGINAL" "$CANDIDATE/scripts/inflow_audit.jl" "$T" "$D/face-all" "$frozen" 35239384443425.62 {1..86}
 python3 -B scripts/inflow_interval.py "$D/face-all/replay.csv" "$history"
 ```

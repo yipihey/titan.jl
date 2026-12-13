@@ -7,16 +7,25 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
 from cloud_heat import L_SUN
-from cloud_boundary_work import compare_budget
+from cloud_boundary_work import compare_budget, stage_precision
 from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_pressure_spacing_precedes_flux_cancellation(self):
+        big = 2.**60
+        data = [dict(point="endpoint",weight=1.,dt_s=2.,Au=-1.,E=3*big,stage_erg_s=-big),
+                dict(point="endpoint",weight=1.,dt_s=2.,Au=-1.,E=3.,stage_erg_s=-2.)]
+        self.assertEqual(stage_precision(data),dict(stage_change_erg=0.,pressure_spacing_erg=512.))
+        data[1]["Au"] = 1.
+        with self.assertRaisesRegex(ValueError,"geometry"):
+            stage_precision(data)
+
     def test_pressure_work_only(self):
         old = dict(step=1,dE_tot=-9.,flux_work=10.,src_net=1.,imbalance=0.,
                    h2_held_erg=1.,h2_escaped_erg=1.)
         new = dict(old,flux_work=8.,imbalance=-2.)
-        prediction = dict(step=1,delta_all_erg=-2.)
+        prediction = dict(step=1,delta_all_erg=-2.,stage_change_erg=-2.)
         self.assertEqual(compare_budget(old,new,prediction)["gap_in_flux_ulps"],0.)
         for key in ("step","dE_tot","src_net","h2_held_erg","h2_escaped_erg","imbalance"):
             with self.assertRaises(ValueError):

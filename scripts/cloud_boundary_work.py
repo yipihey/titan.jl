@@ -19,7 +19,28 @@ def records(path):
         yield from csv.DictReader(source)
 
 
-def audit(prefix, directories):
+def stage_precision(rows):
+    """Compare the two actual Float64 pressure sums before near cancellation."""
+    changes,spacings = [],[]
+    for _,stage in groupby(rows,lambda r:r["point"]):
+        group = list(stage)
+        first = group[0]
+        factor = float(first["weight"])*float(first["dt_s"])
+        area_speed = float(first["Au"])
+        energy = power = 0.
+        for r in group:
+            if any(r[k]!=first[k] for k in ("weight","dt_s","Au")):
+                raise ValueError("Inconsistent stage geometry or duration")
+            # Explicit left folds match Julia. Python sum can compensate.
+            energy += float(r["E"])
+            power += float(r["stage_erg_s"])
+        legacy = area_speed*(energy/3.)
+        changes.append(factor*(power-legacy))
+        spacings.append(abs(factor)*math.ulp(power))
+    return dict(stage_change_erg=math.fsum(changes),pressure_spacing_erg=math.fsum(spacings))
+
+
+def audit(prefix, directories, *, ledger=False):
     accepted = list(records(prefix/"solver.csv"))
     energies = list(records(prefix/"conservation.csv"))
     previous = 0
@@ -49,7 +70,8 @@ def audit(prefix, directories):
             escape = float(budget["h2_escaped_erg"])
             yield dict(step=step,time_s=state["time_s"],time_lo_s=state["time_lo_s"],
                        imbalance_erg=base,delta_IR_erg=ir,delta_all_erg=delta,
-                       adjusted_erg=base+delta,delta_over_escaped=delta/escape if escape else None)
+                       adjusted_erg=base+delta,delta_over_escaped=delta/escape if escape else None,
+                       **(stage_precision(rows) if ledger else {}))
 
 
 def compare_budget(old,new,projection):
@@ -67,9 +89,10 @@ def compare_budget(old,new,projection):
     # The diagnostic adds pressure inside each stage. The independent
     # projection integrates only the differences in group pressure.
     gap = math.fsum([after,-before,-projection["delta_all_erg"]])
+    stage_gap = math.fsum([after,-before,-projection["stage_change_erg"]])
     return dict(**projection,reported_erg=float(new["imbalance"]),
                 work_change_erg=after-before,work_gap_erg=gap,
-                gap_in_flux_ulps=gap/math.ulp(before))
+                gap_in_flux_ulps=gap/math.ulp(before),stage_gap_in_flux_ulps=stage_gap/math.ulp(before))
 
 
 if __name__=="__main__":
@@ -78,7 +101,7 @@ if __name__=="__main__":
     parser.add_argument("replays",nargs="+",type=Path)
     parser.add_argument("--ledger",action="store_true")
     args = parser.parse_args()
-    rows = list(audit(args.prefix,args.replays))
+    rows = list(audit(args.prefix,args.replays,ledger=args.ledger))
     if not rows or (args.ledger and len(args.replays)!=1):
         parser.error("Need replay rows and exactly one replay in ledger mode")
     if args.ledger:
