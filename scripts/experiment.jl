@@ -396,9 +396,7 @@ function main(args)
         parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
     end
-    if !isempty(prob.cfg.microphysics.cia_tables_sha256)
-        CIAInputs.register(path,prob.cfg,tables)
-    end
+    CIAInputs.prepare(path,prob.cfg,tables)
     if action == "run" && lines !== nothing
         initialize_h2!(prob.st,prob.cfg,prob.bc,lines)
     end

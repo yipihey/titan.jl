@@ -1,6 +1,6 @@
 """Check an offline cloud replay against saved frames and Float64 checkpoints.
 
-Usage: python3 test/check_cloud_replay.py RUN REPLAY
+Usage: python3 test/check_cloud_replay.py RUN REPLAY [STEP ...]
 Requires a regular spherical centre, convection, one frame and checkpoint per
 accepted step, and the initial frame. Uses h5dump independently of Julia.
 """
@@ -20,7 +20,7 @@ def half_ulp32(x):
     return 2.**(max(-149, math.frexp(x)[1]-24)-1) if x else 2.**-150
 
 
-def check(run, replay):
+def check(run, replay, steps=None):
     src = run / "export"
     original, new = [json.loads((p / "frames.json").read_bytes()) for p in (src, replay)]
     count = len(original["fields"])
@@ -29,9 +29,14 @@ def check(run, replay):
     assert 0 < len(new["frames"]) <= len(original["frames"])
     keys = [key for key, _ in new["fields"]]
     assert len(keys) == len(set(keys))
+    if steps is None:
+        steps = range(len(new["frames"]))
+    else:
+        assert len(steps)==len(new["frames"]) and list(steps)==sorted(set(steps))
+        assert 0<=steps[0] and steps[-1]<len(original["frames"])
     checked = 0
     with (src / "frames.f32").open("rb") as old, (replay / "frames.f32").open("rb") as frames:
-        for step, frame in enumerate(new["frames"]):
+        for step, frame in zip(steps,new["frames"],strict=True):
             prev = original["frames"][step]
             scal = dict(zip(new["scalars"], frame["s"]))
             n = frame["n"]
@@ -72,4 +77,4 @@ def check(run, replay):
 
 
 if __name__ == "__main__":
-    check(*map(Path, sys.argv[1:]))
+    check(Path(sys.argv[1]),Path(sys.argv[2]),list(map(int,sys.argv[3:])) or None)

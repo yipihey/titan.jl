@@ -8,6 +8,14 @@ using Titan.MultigroupOpacity: register_cia!
 const TABLES = joinpath(@__DIR__, "..", "docs", "verification", "h2", "cia", "tables.toml")
 digest() = bytes2hex(open(SHA.sha256,TABLES))
 
+# The table registry is process-local. Every independent replay needs
+# the same continuum setup as evolution, before the first opacity lookup.
+function prepare(root,cfg,tables)
+    isempty(cfg.microphysics.cia_tables_sha256) && return
+    isnothing(root) && error("CIA requires the checkpoint's verified table root")
+    register(root,cfg,tables)
+end
+
 function register(root,cfg,tables)
     m = cfg.microphysics
     m.cia_tables_sha256 == digest() || error("CIA manifest differs from configuration")

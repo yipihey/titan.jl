@@ -45,13 +45,15 @@ end
 # The saved endpoint must be reproduced with this solver and line table.
 # A different continuum prescription can have the same table digest.
 function profile_stage(st,cfg,bc,L,dt,θ,root)
-    old = build_old_stage(st,cfg)
     if st.nh2lev == 0
         isnothing(root) || error("Unexpected H₂ tables for a state without level populations")
-        return old
+        return build_old_stage(st,cfg)
     end
     isnothing(root) && error("Coupled profile requires --h2-tables=ROOT and the matching solver")
-    lines = Trbdf2.H2Coupling(Experiment.H2Inputs.load(root),st.nz)
+    tables = Experiment.H2Inputs.load(root)
+    Experiment.CIAInputs.prepare(root,cfg,tables)
+    old = build_old_stage(st,cfg)
+    lines = Trbdf2.H2Coupling(tables,st.nz)
     Trbdf2.check_h2_mode(st,cfg,lines)
     snapshot(weight) = Trbdf2._line_snapshot(st,old,cfg,bc,L,dt,weight,nothing)
     Trbdf2._transfer!(lines,snapshot(1.0),cfg,bc)

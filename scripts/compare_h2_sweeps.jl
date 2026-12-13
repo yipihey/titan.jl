@@ -11,11 +11,12 @@ module Reference
 using Titan: Constants, MeshMotion, H2Levels, FermiDirac
 end
 
-function inputs(root,k,tables)
+function inputs(root,k,tables,table_root)
     path = joinpath(root,"ck","ck_"*lpad(string(k),9,'0')*".h5")
     st,cfg = load_checkpoint(path)
     st.step == k && cfg.microphysics.include_h2_ali &&
         cfg.microphysics.h2_tables_sha256 == tables.source_sha256 || error("Invalid input")
+    Experiment.CIAInputs.prepare(table_root,cfg,tables)
     bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
     sink = _line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),st.dt_next,1.,nothing)
     x = _transfer_inputs(sink,cfg,bc)
@@ -39,8 +40,8 @@ end
 const FIELDS = (:pops,:Jbar,:Lstar,:β_eff,:J_eff,:Λ_net,:Λ_coll,:Λ_cont,:luminosity)
 bits(a) = reinterpret(UInt64,vec(a))
 
-function compare_runs(out,root,k,tables,reps)
-    input = inputs(root,k,tables)
+function compare_runs(out,root,k,tables,reps,table_root)
+    input = inputs(root,k,tables,table_root)
     a,b = (runner(code,tables,input) for code in (Reference.H2Lines,Titan.H2Lines))
     for i in 0:reps
         # Warm both implementations before sampling, alternating the order
@@ -90,7 +91,7 @@ function main(args)
     tables = Experiment.H2Inputs.load(root)
     mkdir(out)
     for i in 5:2:length(args)
-        compare_runs(out,args[i],parse(Int,args[i+1]),tables,reps)
+        compare_runs(out,args[i],parse(Int,args[i+1]),tables,reps,root)
     end
 end
 

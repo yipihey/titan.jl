@@ -110,6 +110,16 @@ julia --project=. scripts/export_checkpoints.jl runs/line-test runs/line-replay 
 bin/titan explore runs/line-test
 ```
 
+For sparse replay, append `--steps 0,2,4` to the export command. This
+requires the selected checkpoints to exist and to have been published.
+They are written in step order. Omit the option to rebuild all available
+frames. If the originating configuration uses collision-induced
+absorption, export verifies and loads those tables from the same
+root before evaluating the saved populations. Compare a sparse replay
+of a run saved at every step with
+`python3 -B test/check_cloud_replay.py RUN REPLAY 0 2 4`.
+The final arguments are the exact step numbers in replay order.
+
 This example also enables the separate experimental fixed-grid
 [gravity work correction](verification/gravity/README.md). A new run
 can set `--h2-tol` to control the allowed relative change of the line
