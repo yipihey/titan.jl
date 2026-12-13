@@ -6,6 +6,9 @@
 # output time. Its original proposal can exceed the remaining interval.
 # --window-s=SECONDS first reproduces the whole archived step in reference/,
 # then compares refinements over just its leading SECONDS in the main output.
+# --trial-reference=PATH uses a separate trial endpoint when testing a
+# solver change. The run still supplies the initial state. Reproducing the
+# trial exactly is required before interpreting any refined steps.
 # The diagnostic calls
 # are outside the timed solve. --shells includes --convection and records
 # each shell's convective heat from flux differences at the same stages.
@@ -99,13 +102,16 @@ function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false,momentum_
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
-                           momentum_face=1,target_step=false,window_s=nothing)
+                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing)
     convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
     0 < step <= latest.step || error("Step not published")
     1 <= momentum_face < latest.nz || error("Expected an interior face")
     paths = [joinpath(dir,"ck",@sprintf("ck_%09d.h5",i)) for i in (step-1,step)]
+    if trial_reference !== nothing
+        paths[2] = trial_reference
+    end
     hashes = Experiment.digest.(paths)
     initial,a = load_checkpoint(paths[1])
     expected,b = load_checkpoint(paths[2])
@@ -118,12 +124,16 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             initial.r[1] == expected.r[1] == 0 || error("Expected a fixed spherical convective cloud")
     end
     mkdir(out)
+    if trial_reference !== nothing
+        Experiment.append_row(joinpath(out,"trial.csv"),
+            (;step,initial_sha256=hashes[1],trial_sha256=hashes[2]))
+    end
     stop = expected.time
     if window_s !== nothing
         stop = initial.time + window_s
         initial.time < stop < expected.time || error("Window must end strictly inside the step")
         refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
-                          convection,shells,momentum_face,target_step)
+                          convection,shells,momentum_face,target_step,trial_reference)
         hashes == Experiment.digest.(paths) || error("Reference files changed")
     end
     previous = nothing
@@ -207,8 +217,10 @@ if abspath(PROGRAM_FILE) == @__FILE__
     faces = filter(arg -> startswith(arg,"--momentum-face="),ARGS)
     momentum_face = isempty(faces) ? 1 : parse(Int,split(only(faces),'=';limit=2)[2])
     convection = "--convection" in ARGS || !isempty(faces)
-    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows),ARGS)
+    trials = filter(arg -> startswith(arg,"--trial-reference="),ARGS)
+    trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows || arg in trials),ARGS)
     length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
     refine_cloud_step(Experiment.H2Inputs.load(args[1]),args[2],args[3],parse(Int,args[4]),
-                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s)
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference)
 end
