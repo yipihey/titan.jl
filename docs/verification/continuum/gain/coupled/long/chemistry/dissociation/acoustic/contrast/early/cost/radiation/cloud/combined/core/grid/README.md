@@ -101,6 +101,9 @@ the spacing alone explains the later central heating.
 
 ## Inspecting the grid
 
+The [terminal audit](smooth/) extends Run 37 to its precision stop
+and measures the inward heat at the first face.
+
 The Explorer structure plots and profile CSV include `dr_cm` and
 `width_ratio`. These values use the published Float32 logarithms
 of the outer radii and assume a regular centre. The first ratio is
