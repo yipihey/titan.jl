@@ -1,0 +1,102 @@
+# Central dissociation and cloud-wide H₂ formation
+
+At step 300, 4.336250 Myr, net H₂ destruction in the two innermost
+shells amounted to 1.2733e27 molecules s⁻¹. The rest of the cloud
+formed 9.9718e44 molecules s⁻¹. The two regions differ by almost
+18 orders of magnitude. The [central shell](central.csv) alone
+contains 3.424e−20 solar masses. No protostar had been identified.
+
+| Step 300 | Centre | [Density peak](peak.csv), shell 41 |
+|---|---:|---:|
+| Temperature (K) | 2,282.80 | 714.44 |
+| H nuclei (cm⁻³) | 8.012e8 | 2.574e9 |
+| H nuclei bound in molecules, fraction | 0.017413 | 0.028718 |
+| Net H₂ chemistry (molecules cm⁻³ s⁻¹) | −0.033201 | +0.001216 |
+| Step / instantaneous chemical time | 4.351 | 0.0301 |
+
+The central molecular fraction peaked within this sample at 0.022348
+at step 295. Net destruction had already begun at step 290. See the
+[transport decomposition](../transport/README.md) for the difference
+between reaction rates and changes in the shell abundance. In the
+[volume sums](integrated.csv) the connected central loss region first
+included the second shell at step 296. Its outer radius at step 300
+was 2.666e9 cm. Two shells do not resolve a dissociation front.
+
+The reaction-only timescale at step 300 is about 6.66 years in the
+first shell, compared with a 28.97-year step. The instantaneous rate
+cannot be extrapolated over the step. Nonlinear kinetics and competing
+transport make this a priority for an integrated refinement check.
+The largest discrepancy between the sum of six signed channels and the
+net rate was 1.066e−7 of the sum of absolute channel rates across
+2,000 samples. Neutral three-body reactions including their reverse
+contributed 93.97% of the total net formation at step 300.
+
+## Independent reverse-rate check
+
+Use ground-state neutral atoms with statistical weight four, including
+nuclear spin. For a dilute ideal gas the ratio of squared atomic
+number density to molecular density in equilibrium is
+
+    K(T) = (π m_H kT / h²)^(3/2) × 16 / Z_H₂(T) × exp(−D₀ / kT).
+
+The translational factor uses reduced mass m_H / 2. We retain Titan's
+D₀ of 4.478007 eV. Given the [forward rate](../README.md) at fixed
+composition, the reverse rate is forward times K n(H₂) / n(H)². We
+recover n(H) from the H collider term k_H n(H)³. This checks the
+detailed balance factor independently of the kinetics implementation.
+It assumes ground-state H, neglects nonideal corrections and shares
+the forward rate inputs. It does not validate the absolute forward
+rate or the high-density limit.
+
+The [first calculation](reverse.csv) sums the [258 EOS levels](dunham.csv)
+using their stored energies and degeneracies. Over steps 281–300 its
+signed neutral rate differed from the exported value by at most
+3.74e−8 of forward plus reverse. The second uses all 302 levels in
+the pinned RACPPK states file, with the same energy zero. Both predict
+a sign change between steps 289 and 290. At step 300 the reverse rate
+increases from 0.033213 to 0.033369 molecules cm⁻³ s⁻¹ using the full
+table, a 0.471% shift. The reverse_ratio column is the EOS-based reverse
+rate divided by the table-based rate. These checks keep the gas fixed.
+
+The [dilute partition function comparison](partition.csv) finds
+Z_EOS / Z_full of 1.02080 at 4,000 K and 1.04785 at 6,000 K. The
+previous documentation gave the opposite ordering. The two level
+lists have different excitation energies as well as different lengths.
+The comparison uses all bound levels for thermodynamics. The [line
+calculation](../../../../../../h2/README.md) still evolves its selected
+63 states. The pilot did not switch tables.
+
+## Radiation, forces and cost
+
+Over 20 checkpoints and 231 transitions the [largest absolute bound](depths.csv)
+for an individual line was 0.33015. Line 23 had systemic depth 0.11163
+on a diameter at step 300. The [whole-grid net line loss](heat.csv)
+was 8.0800e34 erg s⁻¹. Check optical depths again as the cloud contracts.
+
+At step 300 the [pressure moment](forces.csv) over the inner 65 shells
+was +0.8911 in units of the magnitude of the gravity moment. Advection
+contributed −0.1726 and the net was −0.2816, with outward positive.
+That fixed region enclosed 9.93 solar masses. The [solver](../../solver.csv)
+advanced 523.60 years across steps 291–300 in 599.44 solver seconds,
+using 6,490 GMRES iterations, three Newton rejections and no error
+rejections. This cost cannot be extrapolated to later phases.
+
+## Reproduction
+
+Use the [pilot](../../README.md), solver 601792e, analysis 247a84d and
+Python 3.11+ with h5dump. LINES and PART must be fresh directories.
+Use the [pinned tables](../../../../../../h2/tables.toml). Compare the
+digest for each optical depth record with [the manifest](../../prefix.sha256).
+
+```sh
+python3 -B test/test_cloud_chemistry.py
+python3 -B test/test_cloud_dissociation.py
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 300 --zone integrated > integrated.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 300 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 300 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 300
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
+python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
+```

@@ -106,7 +106,7 @@ can hide cancellation. It uses the recorded ledger, without an
 independent endpoint energy calculation.
 
 Reproduce with the run above and the analysis scripts at 3c95f09.
-The histories and hashes extend to 292. The exact comparison with
+The histories and hashes extend to 300. The exact comparison with
 the shorter run still ends at 57.
 
 ```sh
@@ -201,16 +201,16 @@ over Funnel matched the run clocks, central scalar histories, flags
 and cumulative energy ratios. The 12,251,200 profile bytes matched
 the local export exactly.
 
-## Checkpoint record through step 292
+## Checkpoint record through step 300
 
 The [history checker](../../../../../RUNS.md) reproduced the record
 through 246 before extension. It then matched the checkpoint clocks
-against the solver and diagnostic records through 292. The hashes for
+against the solver and diagnostic records through 300. The hashes for
 247–249 also match the separate [trace](lw/trace/README.md). From the
 repository root, with RUN set to this managed run, verify with
 
 ```sh
-python3 -B scripts/cloud_prefix.py "$RUN" 292 docs/verification/continuum/gain/coupled/long
+python3 -B scripts/cloud_prefix.py "$RUN" 300 docs/verification/continuum/gain/coupled/long
 ```
 
 Steps 247–258 advanced 8,220 years in 982 solver seconds. Of their
@@ -247,3 +247,12 @@ destroying H₂. Step 290 includes a seven-second pause for browser
 tests. At step 292, 4.335986 Myr, the centre was at 1,964.5 K. The
 solver used 1,282 GMRES iterations and one Newton retry for this
 step. The cloud had no identified protostar.
+
+At step 300, 4.336250 Myr, the two innermost shells were destroying
+molecules while the cloud as a whole continued forming H₂. The
+[volume and detailed balance checks](chemistry/dissociation/README.md)
+compare the instantaneous rates with independent calculations.
+The history checker verified all 301 checkpoints through this step.
+The live viewer supplied matching time, temperature, central log density,
+step duration, protostar flag and cumulative imbalance ratio across all
+301 frames. Its 14,929,600 profile bytes matched the local export.
