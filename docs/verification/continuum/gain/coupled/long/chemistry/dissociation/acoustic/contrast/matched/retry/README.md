@@ -41,6 +41,27 @@ was 3.73e−8 or less. Small chemical contributions do not validate
 the radiation field, especially for later stellar UV feedback.
 The timing of a discrepancy alone does not implicate a restart.
 
+## Restart at the requested output time
+
+The [controlled replay](restart.csv) restores 260 and applies the
+original time cap to reach 261. It checks the entire accepted state
+against the published output before and after building its explorer
+frame. The solver then takes step 262 twice, once retaining the
+nonlinear and spectral transfer workspaces, once from the checkpoint
+with newly allocated workspaces. Each controller selects its own
+duration without a target cap. Both states match the published
+checkpoint exactly, including the step controller, H₂ populations,
+group energies and fluxes. Both return identical stage results.
+
+For step 262 both paths used 18 Newton and 351 GMRES iterations
+and reported 1.3423772137722958e44 erg escaping in H₂ lines.
+Retaining the workspace saved one of six spectral transfers. Starting
+fresh computed all six. Comparing to the archived solver and energy
+histories also verifies the approach from 260. The test excludes
+a restart-induced change to the observed flux discrepancy at 262.
+It cannot establish accuracy of the weak radiation group or isolate
+the effect of the shortened step to reach the output time.
+
 ## Where the work goes
 
 The diagnostic solver bd1c006 [replayed](trace/summary.csv) both
@@ -115,7 +136,7 @@ The following counts overlap. Each measures GMRES iterations.
 
 Set RUN to the original managed α_t = 0.01 trial and PILOT to the α_t = 1
 run. Use instantiated solver checkouts SOLVER at 601792e and TRACE at
-bd1c006, the original line tables, Python 3.12 and Julia 1.12.6.
+bd1c006, the original line tables as TABLES, Python 3.12 and Julia 1.12.6.
 Use a fresh OUT and this directory as HERE. Execute from the analysis
 checkout with single-threaded numerical libraries. Timings in the raw
 replay include compilation, diagnostic output and deliberate pauses.
@@ -127,6 +148,10 @@ mkdir "$OUT"
 export JULIA_NUM_THREADS=1 JULIA_CPU_THREADS=1 OPENBLAS_NUM_THREADS=1
 export VECLIB_MAXIMUM_THREADS=1 JULIA_IMAGE_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1
 python3 -B scripts/cloud_prefix.py "$RUN" 273 "$HERE/../../alpha273"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/check_cloud_restart.jl "$TABLES" "$RUN" "$HERE/../../alpha273/prefix.sha256" 261 "$OUT/replay"
+python3 -B test/check_cloud_restart.py "$HERE/../../alpha273" "$OUT/replay/restart.csv" 261
+cmp "$HERE/restart.csv" "$OUT/replay/restart.csv"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
   scripts/thin_flux.jl "$RUN" "$OUT/thin" "$RUN"/ck/ck_000000{250..273}.h5
 python3 -B scripts/lw_budget.py "$RUN" "$OUT/thin/summary.csv" > "$OUT/lw.csv"
