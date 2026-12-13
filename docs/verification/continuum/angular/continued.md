@@ -38,6 +38,17 @@ the stopped run by SHA-256. The [archive digest](continued/late/archive.sha256)
 identifies the exact pre-resume copy. Extract it to a separate directory
 to reproduce step 84. Its top-level directory is `red-time-late`.
 
+Run 55 resumed in place from step 84. To repeat that operation, use
+a writable **copy** of the extracted run for CHILD, the
+[original environment and solver](transient.md#reproduce-the-comparison)
+and the Julia wrapper in `$out/bin`. Keep the archive unchanged. The
+wall limit applies to this invocation and can end at a different step.
+
+```sh
+PATH="$out/bin:$PATH" "$SOLVER/bin/titan" resume "$CHILD" --h2-tables "$TABLES" \
+  --every 1 --snap 1 --steps 192 --wall 3600 --until 7.642091454769531e12
+```
+
 ## Refining the interval with the largest relative imbalance
 
 For an independent time resolution check, restart at step 72 for each
