@@ -21,8 +21,7 @@ function adiabatic_response(x; radiation=true)
     (;gam1=γ,nad,cp)
 end
 
-function audit(root,manifest,out,first,last,n)
-    verify_cloud_inputs(root,manifest,first,last)
+function audit(root,manifest,out,first,last,n;trial=false)
     function observe(st,cfg,bc,ws)
         ng,ns = size(st.E,1),size(st.x_chem,1)
         cfg.convection.fb_eps == 0 && ng > 0 && ns > 0 && bc.ext_halo !== nothing ||
@@ -45,10 +44,22 @@ function audit(root,manifest,out,first,last,n)
             Experiment.append_row(joinpath(out,"adiabat.csv"),row)
         end
     end
-    energy_history(root,out,first,last,n;observe)
+    if trial
+        trial_replay(root,manifest,out,first,last,n) do st,cfg,bc,L,sink
+            ws = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+            ws.F_conv == sink[:F_conv] && ws.dθ == st.rho && ws.Tθ == st.T && ws.wθ == st.w ||
+                error("Trial workspace differs from checkpoint")
+            observe(st,cfg,bc,ws)
+        end
+    else
+        verify_cloud_inputs(root,manifest,first,last)
+        energy_history(root,out,first,last,n;observe)
+    end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected RUN MANIFEST NEW_OUT FIRST LAST SHELL_COUNT")
-    audit(ARGS[1:3]...,parse.(Int,ARGS[4:end])...)
+    trial = !isempty(ARGS) && first(ARGS)=="--trial"
+    trial && popfirst!(ARGS)
+    length(ARGS)==6 || error("Expected [--trial] RUN MANIFEST NEW_OUT FIRST LAST SHELL_COUNT")
+    audit(ARGS[1:3]...,parse.(Int,ARGS[4:end])...;trial)
 end
