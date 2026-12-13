@@ -15,6 +15,10 @@ as a replacement for the time-dependent equations.
 
 ## Reconstructing the flux
 
+The [local radiation response](wave/) tests the equilibrium thermal
+derivative using the actual group source slopes and two transport
+calculations at the same 69 checkpoints.
+
 Use the solver's face values. Let A = Δlnρ − ΔlnP/Γ₁ (outer minus inner),
 d the distance between shell centres, δ the expansion coefficient,
 ℓ the mixing length, w the turbulent speed, κ the eddy opacity,
