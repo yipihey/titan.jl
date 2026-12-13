@@ -1,4 +1,5 @@
 """Run with python3 -B test/test_cloud_work.py."""
+from fractions import Fraction
 from pathlib import Path
 import sys
 import unittest
@@ -13,6 +14,45 @@ from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_refinement_covers_exact_archived_interval(self):
+        root = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular/continued"
+        solver = {int(r["step"]):r for r in records(root/"solver.csv")}
+        lines = next(r for r in records(root/"lines.csv") if r["step"] == "73")
+        totals = list(records(root/"refine/resolution.csv"))
+        parts = list(records(root/"refine/substeps.csv"))
+        self.assertEqual([int(r["bins"]) for r in totals], [1,2,4])
+        self.assertEqual(len(parts), 7)
+
+        def clock(row, name="time"):
+            # Preserve both binary64 components, including the alternating
+            # low part at odd quarter steps.
+            return Fraction(float(row[name+"_s"])) + Fraction(float(row[name+"_lo_s"]))
+
+        start = clock(solver[72])
+        duration = Fraction(float(solver[73]["dt_s"]))
+        self.assertEqual(start + duration, clock(solver[73]))
+        for total in totals:
+            n = int(total["bins"])
+            self.assertEqual(int(total["accepted"]), n)
+            self.assertEqual(clock(total), clock(solver[73]))
+            rows = [r for r in parts if int(r["bins"]) == n]
+            self.assertEqual(len(rows), n)
+            escaped = imbalance = 0.
+            for i,row in enumerate(rows,1):
+                self.assertEqual((row["step"],int(row["bin"]),row["mode"]), ("73",i,"trbdf2"))
+                self.assertEqual(clock(row,"from"), start + (i-1)*duration/n)
+                self.assertEqual(Fraction(float(row["dt_used"])), duration/n)
+                self.assertEqual(clock(row,"target"), start + i*duration/n)
+                self.assertEqual(clock(row), clock(row,"target"))
+                escaped += float(row["escaped_erg"])
+                imbalance += float(row["imbalance"])
+            self.assertEqual(escaped, float(total["escaped_erg"]))
+            self.assertEqual(imbalance, float(total["imbalance_erg"]))
+            for key in ("T","rho"):
+                self.assertEqual(total[key], rows[-1][key])
+        for key in ("escaped_erg","imbalance_erg"):
+            self.assertEqual(float(totals[0][key]), float(lines[key]))
+
     def test_pressure_on_absolute_branch_steps(self):
         p = Path(__file__).resolve().parents[1]/"docs/verification/continuum/angular/continued"
         old = {int(r["step"]):r for r in records(p/"conservation.csv")}

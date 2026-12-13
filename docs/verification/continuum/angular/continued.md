@@ -32,6 +32,59 @@ the local run through the phone link. Frame 1 is the parent checkpoint.
 Use the checkpoint-based temperature differences in this report for
 sub-Float32 changes.
 
+Before requesting a resume with the same solver, we checked the parent
+and all continuation checkpoints, then compared each archived file to
+the stopped run by SHA-256. The [archive digest](continued/late/archive.sha256)
+identifies the exact pre-resume copy. Extract it to a separate directory
+to reproduce step 84. Its top-level directory is `red-time-late`.
+
+## Refining the interval with the largest relative imbalance
+
+For an independent time resolution check, restart at step 72 for each
+row and advance 345,723,940,769.56445 s. The [seven substeps](continued/refine/substeps.csv)
+were accepted without retries. All three endpoints match both parts
+of the original time. Replaying the full step reproduced the saved
+state exactly including angular and controller history. The refined
+states are separate experiments and never enter the continuation.
+
+| Equal steps | Central T (K) | Escaped H₂ energy (erg) | Signed imbalance (erg) | Imbalance / escaped |
+|---:|---:|---:|---:|---:|
+| 1 | 422.68526 | 2.129929e45 | +3.26312e42 | 0.15320% |
+| 2 | 422.94296 | 2.127145e45 | +7.94719e41 | 0.03736% |
+| 4 | 423.05174 | 2.126451e45 | +1.95002e41 | 0.00917% |
+
+The [interval energy imbalance](continued/refine/resolution.csv) falls
+by factors of 4.11 and 4.08, consistent with second-order convergence
+on this interval with the original pressure ledger. Escaped energy
+decreases by 0.131% and 0.0327%. Central temperature differences
+shrink more slowly, from 0.258 to 0.109 K. The maximum fractional
+density change falls from 2.13e−4 to 1.64e−4, but the maximum absolute
+change grows from [2.21e−21 g/cm³ in shell 140](continued/refine/fields-2.csv)
+to [5.27e−21 g/cm³ in shell 1](continued/refine/fields-4.csv). These
+tests do not establish convergence of the full trajectory or spatial
+resolution of the remapping wave.
+
+Use the verification checkout for the scripts, Julia 1.12.6 with the
+Run 55 manifest, and set SOLVER to the checkout of
+`0757d84eff4e53f2986aaeebe3f0e2b902129bc6`. CHILD points to the
+extracted run and TABLES to the same H₂ tables as in the
+[original calculation](transient.md#reproduce-the-comparison).
+Timings and allocations in the substep record depend on compilation.
+
+```sh
+set -eu
+out=$(mktemp -d)
+record=docs/verification/continuum/angular/continued
+julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
+  scripts/refine_cloud_step.jl "$TABLES" "$CHILD" "$out/ref73" 73 1 2 4
+cmp "$out/ref73/resolution.csv" "$record/refine/resolution.csv"
+for n in 2 4; do
+  python3 -B scripts/compare_cloud_states.py "$out/ref73/bins-$((n/2)).h5" \
+    "$out/ref73/bins-$n.h5" > "$out/fields-$n.csv"
+  cmp "$out/fields-$n.csv" "$record/refine/fields-$n.csv"
+done
+```
+
 ## Past the earlier temperature split
 
 The new trajectory brackets Run 49 step 76 in both age and central
