@@ -61,3 +61,7 @@ julia --compiled-modules=existing --startup-file=no -t1 -O0 --project="$SOLVER" 
 awk -F, 'NR==1 || $2==1' "$REPLAY/convection.csv" > first.csv
 python3 -B scripts/cloud_central_h2.py "$RUN" first.csv > terms.csv
 ```
+
+The [integrated step 291 budget](refine/README.md) verifies that
+mixing outweighs central chemical destruction over this interval
+in the original step and two independent subdivisions.

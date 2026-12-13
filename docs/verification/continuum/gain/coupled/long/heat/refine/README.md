@@ -52,3 +52,7 @@ python3 -B test/check_cloud_convection.py "$OUT" \
   docs/verification/continuum/gain/coupled/long/heat/inner.csv > "$OUT/transport.csv"
 (cd "$OUT" && shasum -a 256 bins-*.h5) > "$OUT/bins.sha256"
 ```
+
+The [controller audit](cost.csv) with analysis 82b158a found zero
+rejections at all four subdivisions. See the [run guide](../../../../../../../RUNS.md)
+for the command and timing caveats.
