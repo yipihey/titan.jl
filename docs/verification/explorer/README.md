@@ -545,3 +545,25 @@ columns against source histories on 378 pilot frames locally and
 349 face-opacity frames through Funnel. In the pilot, the maximum
 hover shift was zero pixels across 58 charts on all three radial
 axes at 375, 760, 1064 and 1300 pixels.
+
+## Neutral three-body binding power
+
+Use a URL ending in a slash for the site serving Run 56. Regenerate
+the [reference table](../z19-wide/three-body/release/README.md)
+from the pinned checkpoints and frame export.
+
+```sh
+node test/explorer_binding.cjs "${URL}?run=run56&view=binding" \
+  docs/verification/z19-wide/three-body/release/binding.csv
+node test/explorer_hover.cjs "${URL}?run=run56"
+```
+
+Through Funnel at 375 pixels wide, the central ratios in the history
+CSV matched the reference at steps 1–135. For binding power and line
+loss per gram the largest relative error was 2.193e−6, within the
+change allowed by rounding log density to Float32. The ratio cancels
+density before division. Both calculations use the same exported
+molecular rates. The test also checked all 300 radial samples at
+steps 1, 75 and 135, including selection of the density peak.
+All 74 charts showed zero vertical displacement on hover at widths
+375, 760, 1064 and 1300 for the radius, mass and shell axes.

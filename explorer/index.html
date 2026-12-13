@@ -472,6 +472,10 @@ const PANELS = [
     c: [["h2_shell_power", "cooling positive"]] },
   { s: "h2", t: "Fraction of H₂ cooling by shell", cur: true,
     c: [["h2_cooling_share", "positive losses only"]] },
+  { s: "h2", t: "H₂ binding power (erg g⁻¹ s⁻¹)", cur: true, ref: 0,
+    c: [["h2_binding", "neutral three-body"]] },
+  { s: "h2", t: "H₂ binding power / line cooling", cur: true, ref: 1,
+    c: [["binding_over_lines", "ratio"]] },
   { s: "h2", t: "Ortho fraction", cur: true, c: [["h2_ortho"]] },
   { s: "struct", t: "H₂ formation and destruction (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
     c: [["h2_rate_net", "total", false, false, "--run-a"], ["h2_rate_neutral", "3-body", false, false, "--run-b"],
@@ -522,6 +526,17 @@ function radialStress(f,n,i) {
   return finite(pressure) ? pressure : NaN;
 }
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. The equation of state already includes this energy. Total heating also depends on other processes.";
+const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
+const D0_H2 = 4.478007 * 1.602176634e-12; // Titan.Constants, erg per molecule
+function specificPower(power, logrho) {
+  const rho = 10 ** logrho, value = power/rho;
+  return finite(rho) && rho > 0 && finite(value) ? value : NaN;
+}
+function bindingRatio(rate, loss) {
+  const ratio = rate * D0_H2 / loss;
+  return finite(loss) && loss > 0 && finite(ratio) ? ratio : NaN;
+}
 const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
@@ -679,6 +694,10 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["cv_heat"], note:convNote};
   siteTracks[site+"_line_heating"] = {label:[label+" · H₂ line heating (erg g⁻¹ s⁻¹)",false],
     fields:["line_heating"], note:lineNote};
+  siteTracks[site+"_h2_binding"] = {label:[label+" · H₂ binding power (erg g⁻¹ s⁻¹)",false],
+    fields:["h2_binding"],note:bindingNote};
+  siteTracks[site+"_binding_over_lines"] = {label:[label+" · H₂ binding power / line cooling",false],
+    fields:["binding_over_lines"],note:bindingRatioNote};
   siteTracks[site+"_lte_energy_ratio"] = {label:[label+" · equilibrium / evolved radiation energy",true],
     fields:["lte_energy_ratio"], note:radiationNote};
   siteTracks[site+"_lte_pressure_ratio"] = {label:[label+" · equilibrium / evolved radiation pressure",true],
@@ -975,6 +994,12 @@ async function loadRun(e, retry=true) {
       desc.lte_pressure_ratio = pressureNote;
     }
     if (deriveLineHeat) desc.line_heating = lineNote;
+    const neutral = desc.h2_rate_neutral?.includes("[molecules cm⁻³ s⁻¹]");
+    const deriveBinding = neutral && desc.logrho?.includes("[g cm^-3]") && !("h2_binding" in desc);
+    const deriveRatio = neutral && desc.h2_line_net?.includes("after continuum return [erg cm⁻³ s⁻¹]") &&
+      !("binding_over_lines" in desc);
+    if (deriveBinding) desc.h2_binding = bindingNote;
+    if (deriveRatio) desc.binding_over_lines = bindingRatioNote;
     const deriveCooling = desc.logr_o?.includes("[R_sun]") && "h2_line_net" in desc &&
       !("h2_shell_power" in desc || "h2_cooling_share" in desc);
     if (deriveCooling) Object.assign(desc,{h2_shell_power:shellPowerNote,h2_cooling_share:coolingShareNote});
@@ -1034,12 +1059,9 @@ async function loadRun(e, retry=true) {
         f.lte_pressure_ratio = Float64Array.from(f.logT,(t,i)=>
           positiveRatio(A_RAD * 10**(4*t)/3, f.radial_stress[i]));
       }
-      if (deriveLineHeat) {
-        f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>{
-          const rho = 10 ** f.logrho[j];
-          return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
-        });
-      }
+      if (deriveLineHeat) f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
+      if (deriveBinding) f.h2_binding = Float64Array.from(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
+      if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
       if (cloud) Object.assign(s,cloudChemistry(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
@@ -1101,7 +1123,7 @@ async function loadRun(e, retry=true) {
     }
     if (!onTrack(key) || RUNS[key] !== prev) return;
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
-    const available = samples.filter(k => !k.endsWith("_xHD") && !k.endsWith("_hd_fractionation") ||
+    const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
     RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
@@ -2598,6 +2620,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
   if (requested===ST.run && QS.get("view")==="hd" &&
       RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
+  if (requested===ST.run && QS.get("view")==="binding" &&
+      RUNS[ST.run]?.scalars.includes("centre_binding_over_lines")) openStepTrack("centre_binding_over_lines");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

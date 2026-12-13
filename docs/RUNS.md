@@ -263,6 +263,13 @@ A numerical stop carries no implication for stellar death.
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
   frame in a different physical phase.
+- Use `?run=run56&view=binding` to compare the instantaneous power
+  from net neutral three-body H₂ formation with H₂ line cooling.
+  The radial profiles and time histories report signed binding power
+  and its ratio to positive gas loss after continuum return. A gap
+  indicates unavailable data or, for the ratio, nonpositive line loss.
+  The equation of state already includes the binding energy. A ratio
+  above one cannot by itself establish that the gas heats up.
 - Open **Accepted steps and run cost** with `?run=run55&view=steps`
   or scroll down. The central temperature and density plots use
   every accepted step, even between sparse profiles. Clicking a
