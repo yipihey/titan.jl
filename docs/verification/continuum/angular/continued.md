@@ -207,6 +207,15 @@ reports 13.69 GB allocated during that step and 6.61 GB peak process
 resident memory since resumption. Allocation is cumulative and includes
 reused memory. A physical endpoint cannot be inferred from slow progress.
 
+At step 96 (231,784 yr), the [inner temperatures](continued/cost/core.csv)
+are 574.35 K with T₁ − T₂ = 2.58e−11 K and T₃ − T₂ = 7.05e−12 K.
+Every noncentral face still moves inward. Shell 138 carries 5.926% of
+positive H₂ cooling. The [energy imbalance](continued/cost/lines.csv)
+is −1.10e−5 times the escaped line energy for this step. At central
+nH = 8.423e7 cm⁻³ the neutral three-body channel supplies 70.00% of
+[central](continued/cost/central.csv) and 19.98% of
+[cloud](continued/cost/integrated.csv) net H₂ production.
+
 Rebuild from the parent and child in a fresh output directory. The
 combined digest record verifies the first 70 child checkpoints. The
 cost comparison applies to the original timings only.
@@ -219,6 +228,14 @@ python3 -B scripts/cloud_prefix.py "$CHILD" 96 "$out/check" --parent "$PARENT" -
 cat "$record/prefix.sha256" "$record/late/prefix.sha256" "$record/resumed/prefix.sha256" \
   "$record/formation/prefix.sha256" "$record/cost/prefix.sha256" | cmp - "$out/check/prefix.sha256"
 python3 -B scripts/cloud_cost.py "$out/check" 27 78 84 96 | cmp - "$record/cost/cost.csv"
+python3 -B scripts/red_reversal.py "$PARENT" 96 --core --continuation "$CHILD" > "$out/check/core.csv"
+python3 -B scripts/cloud_line_budget.py "$record/../transient" "$out/check" > "$out/check/lines.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 94 96 > "$out/check/central.csv"
+python3 -B scripts/cloud_chemistry.py "$CHILD" 94 96 --zone integrated > "$out/check/integrated.csv"
+for file in core lines central integrated
+do
+  awk -F, 'NR==1 || $1+0>=94' "$out/check/$file.csv" | cmp - "$record/cost/$file.csv"
+done
 ```
 
 ## Refining the interval with the largest relative imbalance
