@@ -177,7 +177,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="ctl"><label for="ovr">Overlay</label>
       <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="step">exact step</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time_s">exact elapsed time</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -1084,6 +1084,11 @@ const RUNNAMES = () => MAN ? MAN.runs.map(r => r.name) : Object.keys(RUNS);
 const onTrack = key => key === ST.run || (CMP.size ? CMP.has(key) : $("ovr").value === key);
 function match(key, s) {
   const mode = $("mtch").value;
+  if (mode === "time_s" || mode === "step") {
+    // Rounded years cannot distinguish all steps near the clock limit.
+    const fr = finite(s[mode]) && RUNS[key].frames.find(f => f.s[mode] === s[mode]);
+    return {k:key, fr, label:mode === "step" ? "exact step" : "exact elapsed time " + s.time_s + " s"};
+  }
   const coord = q => {
     if (mode === "time") return finite(q.time_s) ? q.time_s : q.t_yr * 31557600;
     return mode === "peak_rho" ? lgp(q.peak_rho) : q[mode];
@@ -1095,13 +1100,13 @@ function match(key, s) {
     if (!finite(d)) continue;
     lo = Math.min(lo,d); hi = Math.max(hi,d);
     // Ties retain the first saved frame. Never extrapolate an interpolated state.
-    if (Math.abs(d) < Math.abs(delta) && (mode !== "step" || d === 0)) {
+    if (Math.abs(d) < Math.abs(delta)) {
       fr = candidate; delta = d;
     }
   }
   const unit = {time:"s", logn_c:"dex", peak_rho:"dex", M_star:"M☉"}[mode];
   const outside = lo > 0 || hi < 0 ? " · outside saved range" : "";
-  return {k:key, fr, label:mode === "step" ? "exact step" : "offset " + fmt(delta) + " " + unit + outside};
+  return {k:key, fr, label:"offset " + fmt(delta) + " " + unit + outside};
 }
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
@@ -1256,7 +1261,7 @@ function drawProfiles() {
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
-    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: no frame at this stage</span>`).join("") +
+    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: ${$("mtch").value === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`).join("") +
     `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
 }
 
@@ -1663,8 +1668,9 @@ function showWarnings() {
   const selected = MAN.runs.find(r=>r.name===ST.run);
   const stop = selected?.clock_stop, note = $("clockStop");
   note.hidden = !stop;
+  const after = Number.isSafeInteger(selected?.log_step) ? " after step " + selected.log_step : "";
   note.textContent = stop ?
-    "Numerical stop after step " + selected.log_step + ". At " + stop.time_s +
+    "Numerical stop" + after + ". At " + stop.time_s +
     " s, adding the attempted " + stop.attempt_dt_s + " s left the clock unchanged. " +
     "The next representable time is " + stop.spacing_s + " s later. The rejected attempt is excluded from the history." : "";
   const warnings = MAN.runs.map(({name}) => {

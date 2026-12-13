@@ -133,7 +133,11 @@ A numerical stop carries no implication for stellar death.
   backward holds a frame for inspection. A version change during reads
   triggers a warning and preserves the last complete view for retry.
 - Pin a profile and scrub to compare times. Across runs the default requires
-  the same step. For different timesteps choose nearest time. Nearest matches
+  the same step. Choose **exact elapsed time** for convergence tests.
+  It requires identical saved seconds, even if step numbers differ.
+  Missing seconds or a one-tick difference suppress the overlay. Check
+  that the starting epochs agree before interpreting the comparison.
+  Choose **nearest time** to allow different times. Nearest matches
   report the signed offset, take the first frame on ties and do no
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
