@@ -16,7 +16,7 @@ Physical sources and validity ranges:
   - `H(1s) + γ ⇌ H⁻ + e⁻`: John (1988, A&A 193, 189) Milne pair (the same thermal-average attachment rate is used for every `ng`, including `ng = 0`).
   - `H⁻ + H → H₂ + e⁻`: Kreckel et al. (2010, Science 329, 69, `1–10⁵ K`).
   - `H⁻ + H⁺ → 2 H`: Croft, Dickinson & Gadea (1999) / GA08 k5 (`10–10⁵ K`).
-  - `H⁻ + e⁻ → H + 2 e⁻`: Abel et al. (1997, k14; Janev et al. 1987, `10³–10⁸ K`).
+  - `H⁻ + e⁻ → H + 2 e⁻`: Abel et al. (1997, k14; Janev et al. 1987), v1 continuation below 3000 K.
   - `H⁻ + H⁺ → H₂⁺ + e⁻`: Poulaert et al. (1978) / GA08 k16 (`10–10⁵ K`).
 - H₂⁺ channel:
   - `H + H⁺ → H₂⁺ + γ`: Stancil, Babb & Dalgarno (1993) / GA08 k3 (`1–32000 K`).
@@ -578,14 +578,37 @@ end
 
 const _AAZN_K14_C = (-18.01849334, 2.3608522, -0.28274430, 1.62331664e-2, -3.36501203e-2,
                       1.17832978e-2, -1.65619470e-3, 1.06827520e-4, -2.63128581e-6)
+@inline _ln_k14_fit(T) = _lnpoly(log(min(T, 1.0e8) / _KEV_AAZN), _AAZN_K14_C)
+
+# v1 ChemRates and ChemNet.reverse_k anchor the exothermic direction
+# at 3000 and 6000 K. For dilute ground-state H, K_Hm ∝ T^(3/2) exp(-χ/kT).
+# A power law for the inverse is therefore equivalent to one for k14 exp(χ/kT).
+# Continue this latter quantity, keeping the actual v2 EOS in the inverse.
+const _K14_JOIN = 3000.0
+_ln_k14_anchor(T) = _ln_k14_fit(T) + CHI_HM_ERG / (K_BOLTZ * T)
+const _K14_LOG = _ln_k14_anchor(_K14_JOIN)
+const _K14_POWER = (_ln_k14_anchor(2 * _K14_JOIN) - _K14_LOG) / log(2.0)
+@inline _ln_k14_scaled(T) = _K14_LOG + _K14_POWER * log(T / _K14_JOIN)
+@inline _k14_cold(T, scaled) = exp(scaled - CHI_HM_ERG / (K_BOLTZ * T))
+
 """
 H⁻ + e⁻ → H + 2 e⁻ [cm³ s⁻¹] (Abel et al. 1997, New Astron. 2, 181, k14; Janev et al. 1987).
-- Published fit range: `500 K ≤ T ≤ 10⁸ K` (smoothly decays as `exp(-109) ≈ 5×10⁻⁴⁸` at 100 K with no hard cutoff).
+Below 3000 K use the v1 two-point extrapolation with the detachment threshold restored.
 """
 @inline function k_hm_edetach(T)
-    Tc = min(T, 1.0e8)
-    p  = _lnpoly(log(Tc / _KEV_AAZN), _AAZN_K14_C)
-    return pval(p) > -700.0 ? exp(p) : zero(p)
+    pval(T) >= _K14_JOIN && return exp(_ln_k14_fit(T))
+    return _k14_cold(T, _ln_k14_scaled(T))
+end
+
+@inline function _hm_electron_pair(T, eqk, nH, ne)
+    if pval(T) >= _K14_JOIN
+        k = k_hm_edetach(T)
+        return k, k * _scx(-eqk.lnK_Hm, nH, ne, ne)
+    end
+    # Cancel the threshold analytically even when the forward rate
+    # underflows. The reverse source still has a finite derivative.
+    scaled = _ln_k14_scaled(T)
+    return _k14_cold(T, scaled), _scx(scaled - eqk.lnK_Hm_noexp, nH, ne, ne)
 end
 
 """
@@ -971,7 +994,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     Γ_hm_eff   = Γ_hm
     k_ad   = k_hm_assoc(T)
     k_mn   = k_hm_mutneut(T)
-    k_ed   = k_hm_edetach(T)
+    k_ed, R_edr = _hm_electron_pair(T, eqk, nH, ne)
     k_h2p  = k_hm_hp_h2p(T)
     # reverse rates k_rev = k_fwd exp(Δ lnK) are applied to density products through `_scx` (see there)
     k_h2p_rev = k_h2p * _exp_safe(eqk.lnK_H2p - eqk.lnK_Hm)
@@ -1001,7 +1024,6 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     a12 = -k_h2p_rev * ne
     R_da   = k_ad * _scx(eqk.lnK_H2 - eqk.lnK_Hm, nH2, ne)                 # k_da nH2 ne
     R_mnr  = k_mn * _scx(eqk.lnK_H - eqk.lnK_Hm, nH, nH)                   # k_mn_rev nH²
-    R_edr  = pval(k_ed) > 0.0 ? k_ed * _scx(-eqk.lnK_Hm, nH, ne, ne) : zero(S)   # k_ed_rev nH ne²
     R_att  = _scx(-eqk.lnK_Hm1_noexp, acc_att * nH1_eff, ne)               # k_att nH1 ne
     b1  = R_att + R_edr + R_da + R_mnr + (include_D ? k56 * k56_revden : zero(S))
     a21 = -k_h2p * nHp
