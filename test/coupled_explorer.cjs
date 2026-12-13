@@ -36,7 +36,7 @@ const rows = file => {
     const peakKeys = ["peak_zone","peak_rho","centre_over_peak_rho","peak_r_solar","peak_m_solar","peak_T_K"];
     const origin=data[0].s.step;
     while (budget[index]?.step<=origin) index++;
-    let previous=origin;
+    let previous=origin, prior;
     for (const [i,{s,f}] of data.entries()) {
       assert.equal(s.step,diagnostic[i].step);
       assert.equal(s.h2_escape,diagnostic[i].h2_escape);
@@ -74,10 +74,17 @@ const rows = file => {
       const dt = diagnostic[i].dt_s;
       const tff = Math.sqrt(3*Math.PI/(32*6.67430e-8*10**peak));
       assert.equal(s.peak_dt_over_t_ff, s.step>0 && dt>0 ? dt/tff : NaN);
+      const current = Array.from({length:n},(_,j)=>val("xH2",j));
       for (let z=0;z<n;z++) {
+        const start = prior?.[z];
+        const change = start>0 ? (current[z]-start)/start : NaN;
+        assert.equal(f.h2_step_change[z],change);
+        if (z===0) assert.equal(s.centre_h2_step_change,change);
+        if (z===zone) assert.equal(s.peak_h2_step_change,change);
         assert.equal(f.line_heating[z],-val("h2_line_net",z)/10**val("logrho",z));
         assert.equal(f.lte_energy_ratio[z],10**(4*(val("logT",z)-val("logTrad",z))));
       }
+      prior = current;
       for (const k of ["h2_L","h2_ortho","h2_div","h2_absorbed","h2_line_net"]) {
         const j = meta.fields.findIndex(([name])=>k===name);
         assert(j>=0);
@@ -96,6 +103,16 @@ const rows = file => {
       await page.selectOption("#ty",key);
       assert.equal(await page.isVisible("#peakNote"),peakKeys.includes(key));
     }
+    assert(await page.evaluate(()=>{
+      const f={xH2:[0,1,.5,NaN],logr_o:[1,2,3,4]};
+      const a={f:{...f,xH2:[.5,0,.25,1]},n:4,s:{step:3}};
+      const change=molecularChange(a,{step:4},f);
+      return change[0]===-1 && Number.isNaN(change[1]) && change[2]===1 && Number.isNaN(change[3]) &&
+        molecularChange(a,{step:5},f).every(Number.isNaN) &&
+        molecularChange(a,{step:4},{...f,logr_o:[1,2,3,5]}).every(Number.isNaN);
+    }));
+    await page.selectOption("#ty","centre_h2_step_change");
+    assert.match(await page.textContent("#chemNote"),/chemistry and transport/);
     await page.selectOption("#ty","peak_dt_over_t_ff");
     assert(await page.isVisible("#peakClockNote"));
     assert.equal(await page.evaluate(()=>densityPeak({logrho:[2,2,1]}).peak_zone),1);
@@ -107,6 +124,10 @@ const rows = file => {
     assert.equal(records.length,data.length);
     records.forEach((row,j)=>{
       const values = row.split(",");
+      for(const key of ["centre_h2_step_change","peak_h2_step_change"]) {
+        const x = data[j].s[key];
+        assert.equal(values[names.indexOf(key)],Number.isFinite(x)?String(x):"");
+      }
       const ratio = data[j].s.peak_dt_over_t_ff;
       assert.equal(values[names.indexOf("peak_dt_over_t_ff")],Number.isFinite(ratio) ? String(ratio) : "");
       for (const key of peakKeys) assert.equal(Number(values[names.indexOf(key)]),data[j].s[key]);

@@ -178,6 +178,14 @@ A numerical stop carries no implication for stellar death.
   chemistry over a step. It excludes transport and cannot establish
   timestep accuracy. A zero net rate gives zero. The ratio is absent
   at step zero and wherever the abundance is zero or unavailable.
+- **H₂ fraction change per step** is (x_end − x_start) / x_start. It
+  measures the signed abundance change from all processes together.
+  At the density peak the comparison uses the current peak zone at
+  both times. The probe and Profile CSV expose `h2_step_change`.
+  History CSV uses the prefixes `centre_` and `peak_`. A missing prior
+  step, a changed grid of stored outer radii or a zero starting fraction
+  leaves a blank. Small changes can disappear in Float32 output.
+  The same fixed shell can contain different gas over time.
 - Hover or tap a profile to read linked values without moving the plots.
   The radiation face profiles compare |F|/c on the outer face of a shell
   with the larger of the two adjacent cell energies, separately by group.
@@ -218,6 +226,12 @@ python3 -B scripts/cloud_prefix.py "$RUN" 246 "$RECORD"
 ```
 
 Use a higher committed step with `--extend` to grow the same record.
+For analyses that need an earlier checkpoint, add `--at-least` to
+the verification command. This requires coverage through the specified
+step and still checks all later data in the archived record.
+The default requires an exact match to the requested length.
+
+Extending the record compares it with the managed run.
 This checks the checkpoint step, elapsed seconds and Δt against the
 histories, checks stage order for each integrator and compares all
 previously recorded bytes before writing. It skips later steps being

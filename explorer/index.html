@@ -405,6 +405,18 @@ const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, der
 const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
+const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
+function molecularChange(previous, s, f) {
+  const same = previous && previous.s.step+1 === s.step && previous.n === f.xH2.length &&
+    f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
+  const result = new Float64Array(f.xH2.length);
+  if (!same) return result.fill(NaN);
+  for (let i=0; i<result.length; i++) {
+    const x = f.xH2[i], start = previous.f.xH2[i];
+    result[i] = finite(x) && x>=0 && finite(start) && start>0 ? (x-start)/start : NaN;
+  }
+  return result;
+}
 function hydrogenDensity(logrho, logH, logD) {
   const n = 10 ** logrho * (10 ** logH + 10 ** logD) / 1.6735575e-24; // Titan.Constants.M_H (g)
   return n > 0 && finite(n) && finite(logrho) && finite(logH) && finite(logD) ? n : NaN;
@@ -429,6 +441,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["nH_tot"], note:hDensityNote};
   siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
     fields:["dt_over_chem"], note:hStepNote};
+  siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
+    fields:["h2_step_change"], note:hChangeNote};
   siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
   siteTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
     fields:["h2_rate_neutral","h2_rate_hm"]};
@@ -552,6 +566,8 @@ async function loadRun(e) {
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
+    const deriveChange = !("h2_step_change" in desc) && "xH2" in desc && "logr_o" in desc;
+    if (deriveChange) desc.h2_step_change = hChangeNote;
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT")) &&
       (k !== "peak_dt_over_t_ff" || meta.scalars.includes("dt_s"))) : [];
@@ -587,6 +603,7 @@ async function loadRun(e) {
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
+      if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
