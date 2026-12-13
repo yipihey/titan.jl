@@ -103,6 +103,24 @@ The [solver history](control/solver.csv) totals 1,277 s across the first
 These are shared-machine wall times. Timing is excluded from accuracy
 comparisons.
 
+## First matched response
+
+The [control](control-impulse.csv) and [integrated density](fit-impulse.csv)
+checkpoints share a first step of 2,000,000 s. At face 130 both start
+at −2,827.36 cm/s. In Run 47 this is the first face to reverse later.
+The pressure contribution to the velocity increment falls from +1.5443
+to +0.06991 cm/s. Gravity contributes −0.02964 cm/s in both.
+The observed change falls from +1.5142 to +0.03976 cm/s, a factor
+of 38.1. At face 132 the pressure contribution changes from −1.5399
+to +0.05453 cm/s. All three measured velocities are still negative.
+
+The impulse estimate trapezoidally integrates the two endpoint forces,
+divides by the final dual mass and accounts separately for changes in
+that mass. The largest discrepancy from the actual velocity increment
+is 2.39 × 10⁻⁸ cm/s over the six samples. This localizes the immediate
+change to pressure. Whether the early velocity reversal returns requires
+a longer comparison at matched times.
+
 ## Reproduce the comparison
 
 The baseline is the [Run 47 recipe](../README.md) through at least
@@ -135,6 +153,8 @@ python3 -B scripts/cloud_prefix.py "$BASE" 40 "$here/control"
 python3 -B scripts/red_reversal.py "$BASE" 40 | cmp - "$here/control/reversal.csv"
 python3 -B scripts/cloud_acoustics.py "$BASE" 1 40 --central-flow | cmp - "$here/centre.csv"
 python3 -B scripts/abn02_initial.py "$FIT" | cmp - "$here/forces.csv"
+python3 -B scripts/cloud_impulse.py "$BASE" 1 1 130 131 132 | cmp - "$here/control-impulse.csv"
+python3 -B scripts/cloud_impulse.py "$FIT" 1 1 130 131 132 | cmp - "$here/fit-impulse.csv"
 python3 -B scripts/red_landmarks.py "$FIT" | cmp - "$here/knots.csv"
 julia --startup-file=no --project=. --compiled-modules=existing -O0 -t1 scripts/red_grid.jl | cmp - "$here/refinement.csv"
 python3 -B test/test_red_profiles.py

@@ -36,6 +36,19 @@ class RedInitial(unittest.TestCase):
             self.assertAlmostEqual(float(trial["total_msun"]),float(original["total_msun"]))
             self.assertLess(abs(float(trial["min_pressure_over_g"])),abs(float(original["min_pressure_over_g"])))
 
+    def test_matched_initial_impulse(self):
+        base,fit = [rows("density/"+name+"-impulse.csv") for name in ("control","fit")]
+        for a,b in zip(base,fit,strict=True):
+            for key in ("radius_cm","start_s","end_s","shell"):
+                self.assertEqual(a[key],b[key])
+            for r in (a,b):
+                self.assertEqual(r["du_cm_s"],r["u_cm_s"]-r["u0_cm_s"])
+                self.assertAlmostEqual(r["du_cm_s"]-r["mass_term"]-r["net"],r["residual_cm_s"])
+        self.assertEqual(base[0]["u0_cm_s"],fit[0]["u0_cm_s"])
+        self.assertLess(fit[0]["du_cm_s"],base[0]["du_cm_s"])
+        self.assertLess(base[-1]["pressure"],0)
+        self.assertGreater(fit[-1]["pressure"],0)
+
     def test_initial_reversal_precedes_central_rebound(self):
         track = rows("density/control/reversal.csv")
         flow = rows("density/centre.csv")
