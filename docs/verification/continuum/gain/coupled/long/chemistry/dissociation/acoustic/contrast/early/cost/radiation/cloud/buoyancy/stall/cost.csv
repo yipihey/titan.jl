@@ -1,0 +1,2 @@
+step,bins,accepted,rejected_newton,rejected_error,gmres,min_dt_s,max_dt_s,wall_s,allocated_bytes,last_tick_splits
+137,1,1,0,0,12,0.10388311122595836,0.10388311122595836,369.388285208,30430810512,0

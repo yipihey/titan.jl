@@ -31,15 +31,37 @@ This is distinct from a stationary solution with balanced fluxes.
 The archived solver records two nonlinear iterations, zero Newton or
 error retries and the same 0.10388311122595836 s proposal every time.
 
-In solver 5f07fbd, for two iterations split over two successful
-TR-BDF2 stages, zero estimated error, no retries and the controller
-as limiter, the unchanged proposal is consistent with the Cauchy
-fallback. Its growth rule requires a strictly positive small error.
-NewtonKrylov.jl can also declare convergence after failed backtracking
-if the current residual meets its scaled tolerance. The ledger does
-not distinguish that exit from a rounded correction. A stage replay
-is needed before changing either criterion. This is not evidence for
-increasing the timestep by force.
+## Why step 137 was accepted
+
+An isolated [stage replay](exits.csv) starting from checkpoint 136
+reproduced the entire checkpoint 137 at zero tolerance, including the
+next proposal. Both stages exhausted Newton backtracking and attempted
+one Cauchy fallback. Neither accepted a correction. On iteration one
+the no-descent branch in NewtonKrylov.jl declared convergence because
+the weighted maximum residual was below max(0.5 tol, 1e−10), with
+tol = 1e−6 here. The convection admissibility check also passed.
+
+| Stage | Weighted maximum | Acceptance bound | Block | Row |
+|---|---:|---:|---:|---:|
+| TR | 1.63295e−7 | 5e−7 | 84 | 12 |
+| BDF2 | 8.16473e−8 | 5e−7 | 84 | 12 |
+
+In both cases row 12 is radiation energy group 4 in shell 84
+(13.58994 to 24.58739 eV). Its raw residual was −1.03940e32 erg/s.
+Weight was 0.308801 and row scales were 1.96557e38 and 3.93115e38
+erg/s. This identifies the largest scaled row, without identifying
+which row prevented descent or attributing the global imbalance to
+group 4.
+
+The [completed step](substeps.csv) has no change and zero estimated
+error. In Trbdf2.jl, after a Cauchy attempt, both routes to growth
+require strictly positive small error. The zero-error branch chooses
+the maximum factor, here one. The next step repeats the same problem.
+Simply tightening the tolerance can push the solver to smaller steps
+where the time derivative contributes a larger row scale. A correction
+needs to distinguish equilibrium from unresolved net exchange and
+to test cumulative evolution against a resolved reference. This probe
+does not change solver acceptance.
 
 ## Reproduce
 
@@ -58,6 +80,21 @@ cmp "$HERE/prefix.sha256" "$OUT/prefix.sha256"
 python3 -B test/test_cloud_stall.py
 python3 -B scripts/cloud_stall.py "$RUN" 512 | cmp - "$HERE/intervals.csv"
 node test/explorer_step_energy.cjs "$VIEW" "$RUN/conservation.csv"
+```
+
+Use a fresh Julia 1.12.6 process with SOLVER set to 5f07fbd, the
+original H₂ TABLES and a new directory name PROBE. The script checks
+the exact Newton source digest, then adds two observations in memory
+only. The [cost](cost.csv) includes compilation.
+
+```sh
+set -e
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 JULIA_NUM_GC_THREADS=1
+julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$SOLVER" \
+  scripts/cloud_stall_stage.jl "$TABLES" "$RUN" "$PROBE" 137
+h5diff -q "$RUN/ck/ck_000000137.h5" "$PROBE/bins-1.h5"
+cmp "$HERE/exits.csv" "$PROBE/exits.csv"
+python3 -B scripts/refinement_cost.py "$RUN" "$PROBE"
 ```
 
 VIEW selects Run 36 in the explorer. The Playwright test verifies
