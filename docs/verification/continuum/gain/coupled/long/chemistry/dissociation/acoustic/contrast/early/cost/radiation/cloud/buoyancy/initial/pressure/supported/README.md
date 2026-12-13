@@ -1,5 +1,8 @@
 # A controlled pressure fit with convection active
 
+[Follow the fitted cloud to 4.337 Myr](collapse/) for a comparison
+at the same physical time and at six peak density thresholds.
+
 [Run 39](reference/) at 26e42dd950227ea71ab4be0c5ca77845ae255df8 uses the
 original equilibrium radiation contribution to the ambient pressure for
 buoyancy. [Run 40](evolved/) at 118d81a3e89cc260a61a5c2d1f17312fdc0249aa
@@ -109,8 +112,9 @@ model for unresolved stresses. Retain the original profiles as controls.
 Use Julia 1.12.6, the recorded manifests and the original line tables.
 Run once per solver revision above from a clean checkout with a fresh
 output path. Julia on PATH used `--compiled-modules=existing -O2 -t1`.
-The [reference](reference/) and [evolved](evolved/) records each cover
-steps 0–23, including their checkpoint hashes.
+The [reference](reference/) and [evolved](evolved/) records cover
+steps 0–23 with checkpoint hashes. The reference also includes the
+later [continuation](collapse/).
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 JULIA_NUM_THREADS=1
@@ -127,7 +131,7 @@ fields and times independently of file hashes.
 
 ```sh
 set -e
-python3 -B scripts/cloud_prefix.py "$RUN39" 23 "$HERE/reference"
+python3 -B scripts/cloud_prefix.py --at-least "$RUN39" 23 "$HERE/reference"
 python3 -B scripts/cloud_prefix.py "$RUN40" 23 "$HERE/evolved"
 python3 -B scripts/abn02_initial.py "$RUN39" 1 20 | cmp - "$HERE/initial.csv"
 python3 -B scripts/abn02_initial.py "$RUN40" 1 23 | cmp - "$HERE/initial.csv"
