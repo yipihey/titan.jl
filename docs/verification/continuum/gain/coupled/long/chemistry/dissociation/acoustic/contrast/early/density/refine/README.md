@@ -51,6 +51,14 @@ of the original step. The refinement therefore gives little evidence
 about heat transport in the later active centre. The results alone
 do not justify a new free-fall timestep limit.
 
+The [integrated tracer budget](transport.csv) weights both stages of
+each step. With eight subdivisions, central x rises by 2.93720e−5.
+Chemistry contributes 2.63608e−5, inflow contributes 3.01122e−6,
+and turbulent mixing vanishes. The unresolved difference in x is
+5.47e−17. All subdivisions give positive contributions from both
+chemistry and advection. These integrals use the saved initial
+abundance as the common reference for advective dilution.
+
 The two, four and eight step [solver calls](substeps.csv) took 20.0,
 33.2 and 63.9 seconds in total per trial. The original accepted step
 used 16.52 seconds in the [ongoing history](../../adiabat/solver.csv).
@@ -71,6 +79,7 @@ python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 202 "$HERE/../../adiabat"
 (cd "$ADIABAT" && julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
   scripts/refine_cloud_step.jl "$TABLES" "$TRIAL" "$OUT" 202 1 2 4 8 --convection)
 python3 -B scripts/refinement_cost.py "$TRIAL" "$OUT" > "$OUT/cost.csv"
+python3 -B test/check_cloud_convection.py "$OUT" --run "$TRIAL" > "$OUT/transport.csv"
 python3 -B scripts/cloud_curvature.py "$TRIAL" "$OUT" > "$OUT/curvature.csv"
 python3 -B scripts/compare_cloud_states.py "$OUT/bins-1.h5" "$OUT/bins-8.h5" > "$OUT/fields.csv"
 python3 -B scripts/compare_cloud_states.py "$OUT/bins-4.h5" "$OUT/bins-8.h5" > "$OUT/last.csv"

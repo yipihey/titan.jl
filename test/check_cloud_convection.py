@@ -1,11 +1,20 @@
 """Validate a fixed-grid --convection refinement against the saved first-face replay.
 
 python3 -B test/check_cloud_convection.py REFINE_DIR REPLAY_CSV > transport.csv
+python3 -B test/check_cloud_convection.py REFINE_DIR --run RUN > transport.csv
+The second form compares the original step to its checkpoint and profile.
 """
+import argparse
 import csv
 import math
 from pathlib import Path
+import struct
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
+from cloud_chemistry import measure
+from cloud_central_h2 import profile_terms
+from compare_cloud_forces import snapshot
 
 
 def read(path):
@@ -74,25 +83,53 @@ def check_step(row, radius):
     return heat
 
 
-def verify(directory, reference):
+def replay_endpoint(reference, step, row):
+    original, = (r for r in read(reference) if r["step"] == step and r["zone"] == "1")
+    radius = float(original["r_outer_cm"])
+    for field, saved in (("end_flux","F_conv"),("end_w","w"),("end_loss","loss"),("end_sup","sup")):
+        if float(row[field]) != float(original[saved]):
+            raise ValueError(f"Endpoint replay mismatch in {field}")
+    if "initial_g" in row:
+        m = float(original["dm_g"])
+        if (float(row["final_g"]) != m or
+                float(row["end_mix_g_s"]) != -float(original["h2_tracer_g_s"]) or
+                float(row["end_chem_g_s"]) != m*float(original["chemical_dxH2_s"])):
+            raise ValueError("Endpoint tracer replay mismatch")
+    return radius, float(original["time_s"])
+
+
+def profile_endpoint(root, step, row):
+    snap = snapshot(root, int(step))
+    m, state, frame = snap.mass[0], snap.state, snap.frame
+    if not snap.config["convection"]["enabled"]:
+        raise ValueError("Expected active convection")
+    local = measure(frame,dict(step=step,t_s=snap.time,dt_s=row["dt_used"]),state,0)
+    rates = profile_terms(state,frame["cv_Dmix"][0],local["net"],local["nH_tot"])
+    for name, value in (("end_w",state["w"][1]),("final_g",m),("final_x",rates["xH2"])):
+        if float(row[name]) != value:
+            raise ValueError(f"Different checkpoint {name}")
+    for field, value in (("cv_sup",float(row["end_sup"])/2),
+                         ("cv_heat",float(row["end_power"])/m)):
+        rounded, = struct.unpack("<f",struct.pack("<f",value))
+        if frame[field][0] != rounded:
+            raise ValueError(f"Different profile {field}")
+    mix = float(row["end_mix_g_s"])/m
+    chem = float(row["end_chem_g_s"])/m
+    if not (abs(mix-rates["mixing_s"])+abs(chem-rates["chemistry_s"]) <= rates["profile_error_s"]):
+        raise ValueError("Endpoint tracer rates differ from profile")
+    return state["r"][1], snap.time
+
+
+def verify(directory, reference, *, run=False):
     results = read(directory/"resolution.csv")
     substeps = read(directory/"substeps.csv")
     rows = read(directory/"convection.csv")
     step = results[0]["step"]
-    original, = (r for r in read(reference) if r["step"] == step and r["zone"] == "1")
-    radius = float(original["r_outer_cm"])
+    endpoint = profile_endpoint if run else replay_endpoint
+    radius, stop = endpoint(reference,step,rows[0])
     if not 0 < radius < math.inf or results[0]["bins"] != "1" or results[0]["accepted"] != "1":
         raise ValueError("Expected a physical radius and a single baseline step")
-    for field, saved in (("end_flux","F_conv"),("end_w","w"),("end_loss","loss"),("end_sup","sup")):
-        if float(rows[0][field]) != float(original[saved]):
-            raise ValueError(f"Endpoint replay mismatch in {field}")
     tracer = "initial_g" in rows[0]  # Heat-only replays predate the tracer data.
-    if tracer:
-        m = float(original["dm_g"])
-        if (float(rows[0]["final_g"]) != m or
-                float(rows[0]["end_mix_g_s"]) != -float(original["h2_tracer_g_s"]) or
-                float(rows[0]["end_chem_g_s"]) != m*float(original["chemical_dxH2_s"])):
-            raise ValueError("Endpoint tracer replay mismatch")
     for a,b in zip(rows,substeps,strict=True):
         if any(a[k] != b[k] for k in ("step","bins","bin","from_s","time_s","dt_used")):
             raise ValueError("Different transport and solver histories")
@@ -101,7 +138,7 @@ def verify(directory, reference):
     for result in results:
         n = int(result["bins"])
         if (n <= previous or int(result["accepted"]) < n or result["step"] != step
-                or result["time_s"] != original["time_s"]):
+                or float(result["time_s"]) != stop):
             raise ValueError("Unmatched reference interval")
         previous = n
         t = start
@@ -113,7 +150,7 @@ def verify(directory, reference):
                 raise ValueError("Missing or reordered step")
             energies.append(check_step(row,radius))
             t = float(row["time_s"])
-        if t != float(original["time_s"]):
+        if t != stop:
             raise ValueError("Incomplete interval")
         extra = {}
         if tracer:
@@ -130,7 +167,13 @@ def verify(directory, reference):
 
 
 if __name__ == "__main__":
-    data = list(verify(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory",type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("replay",nargs="?",type=Path)
+    source.add_argument("--run",type=Path)
+    args = parser.parse_args()
+    data = list(verify(args.directory,args.run or args.replay,run=args.run is not None))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

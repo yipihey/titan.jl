@@ -61,7 +61,9 @@ temperatures and regional pressure moments are close.
 | Pressure / inward gravity | 0.859 | 0.861 | 0.859 |
 | Net / inward gravity | −0.300 | −0.296 | −0.298 |
 
-The two central power ratios at trial steps 260 and 261 are 1.093
+The [central H₂ rates](sources/README.md) separate chemistry, mixing
+and gas motion at the saved endpoints. The two central power ratios
+at trial steps 260 and 261 are 1.093
 and 1.117. At the pilot target the ratio is 2.15 million. Both
 stronger heating and weaker H₂ emission contribute. The central
 molecular fraction in the trial already falls by 36% across the
