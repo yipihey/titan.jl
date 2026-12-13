@@ -159,6 +159,10 @@ on the solver. Neither run has identified a protostar in this interval.
 | 4000 | Refined | 272 | 4048 / 2327 | 5.86e16 | 5.99e10 | −5.35 |
 | 5000 | Control | 289 | 5104 / 2762 | 3.85e21 | 6.64e11 | −6371 |
 | 5000 | Refined | 280 | 5054 / 2511 | 1.70e19 | 1.66e10 | −1556 |
+| 6000 | Control | 293 | 6174 / 2385 | 7.59e22 | 6.63e11 | −123008 |
+| 6000 | Refined | 285 | 6076 / 2486 | 4.98e20 | 1.77e10 | −42236 |
+| 7000 | Control | 298 | 7171 / 1905 | 5.80e23 | 8.69e11 | −929613 |
+| 7000 | Refined | 288 | 7019 / 2430 | 3.75e21 | 2.03e10 | −296851 |
 
 F is the outward convective enthalpy flux, w the turbulent speed
 and U the mean of ρ k_B T / m_H in the two cells. The ratio compares
@@ -177,8 +181,30 @@ heating and line loss from the saved snapshot. In the CSV,
 `exchange_erg_s` sums the snapshot turbulent energy exchange with
 gas inside the selected radius. It excludes the time increment.
 None of these terms alone closes the energy equation. The recorded
-values are instantaneous. The maximum temperatures sampled here
-are set by the lengths of the two archived histories.
+values are instantaneous. The common threshold series ends at 7000 K.
+
+## Checking the parcel response
+
+The [control](contrast-base.csv) and [refined](contrast-fine.csv)
+tables pair the first-face Explorer measurements with full precision
+replay from step 242. Across all interior faces, 5841 control and
+4998 refined powers agreed within their export rounding bounds.
+The largest errors were 0.4872 and 0.4575 times the bound. For
+2797 and 2232 of those samples respectively the turbulent speed
+was nonpositive or the exported power was indistinguishable from zero.
+Those samples have no resolved F/w.
+
+The [linearized density deficit](../../../../../../) D equals
+δ θ, where θ is the fractional temperature perturbation of the
+parcel and δ is the thermal expansion coefficient at constant pressure.
+This is a different dimensionless quantity from F/(w U). At the first
+face, D first falls below −1 in this window at step 290 on the
+control and 286 on the refined grid. By the 7000 K crossings it
+is −26.67 and −3.47 respectively. In both cases the linear correction
+exceeds the reference density in magnitude even though |θ| remains
+below 0.002. The parcel expansion is outside its small perturbation
+regime. Agreement between the two implementations of the power
+diagnostic cannot validate the physical approximation.
 
 ## Reproduction
 
@@ -195,7 +221,7 @@ bin/titan run z19 --nz 103 --core-cells 4 --rtol 0.005 \
 
 After the common time, run the following from the corresponding
 original solver checkout for each RUN. The archived comparison
-uses only the first 300 and 280 accepted steps respectively.
+uses only the first 300 and 290 accepted steps respectively.
 
 ```sh
 bin/titan resume "$RUN" --h2-tables "$TABLES" --every 1 --snap 1 --steps 128 --wall 10800
@@ -226,9 +252,9 @@ do
   diff -r "$HERE/pair$n" "$OUT/pair$n"
 done
 python3 -B scripts/cloud_prefix.py --at-least "$BASE" 300 "$HERE/../history"
-python3 -B scripts/cloud_prefix.py --at-least "$FINE" 280 "$HERE/history"
+python3 -B scripts/cloud_prefix.py --at-least "$FINE" 290 "$HERE/history"
 python3 -B scripts/cloud_enthalpy.py "$BASE" 0 300 1 --temperature 3000 4000 5000 6000 7000 > "$OUT/heat-base.csv"
-python3 -B scripts/cloud_enthalpy.py "$FINE" 0 280 4 --temperature 3000 4000 5000 > "$OUT/heat-fine.csv"
+python3 -B scripts/cloud_enthalpy.py "$FINE" 0 290 4 --temperature 3000 4000 5000 6000 7000 > "$OUT/heat-fine.csv"
 cmp "$HERE/heat-base.csv" "$OUT/heat-base.csv"
 cmp "$HERE/heat-fine.csv" "$OUT/heat-fine.csv"
 ```
@@ -268,5 +294,30 @@ do
   if [ "$side" = fine ]; then run="$FINE"; fi
   cmp "$HERE/velocity-$side.csv" "$OUT/speed-$side/velocity.csv"
   python3 -B test/check_cloud_momentum.py --velocity "$run" "$OUT/speed-$side/velocity.csv"
+done
+```
+
+To check every interior face against the original convection model,
+replay the saved endpoints under the same solver and compare each
+face power with its Explorer reconstruction. Store the first face
+for the parcel comparison.
+
+```sh
+for side in base fine
+do
+  run="$BASE"
+  manifest="$HERE/../history/prefix.sha256"
+  last=300
+  if [ "$side" = fine ]; then
+    run="$FINE"
+    manifest="$HERE/history/prefix.sha256"
+    last=290
+  fi
+  dest="$OUT/contrast-$side"
+  julia --compiled-modules=existing -O0 -t1 --startup-file=no --project="$SOLVER" \
+    scripts/cloud_contrast.jl "$run" "$manifest" "$dest" 242 "$last"
+  python3 -B test/check_cloud_enthalpy.py "$run" "$dest/contrast.csv" "$last" 1 \
+    --first 242 > "$dest/verified.csv"
+  cmp "$HERE/contrast-$side.csv" "$dest/verified.csv"
 done
 ```
