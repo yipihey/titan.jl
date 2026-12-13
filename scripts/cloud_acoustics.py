@@ -13,7 +13,7 @@ from pathlib import Path
 import struct
 import sys
 
-from cloud_prefix import clock
+from cloud_prefix import clock, valid_advance
 from compare_cloud_states import checkpoint_config, read, shell_volume
 from force_window import frames_for_steps, G, TERMS
 
@@ -141,27 +141,30 @@ def central_flow(f, prev, s, dt):
 def fixed_steps(root,first,last):
     if not 1<=first<=last:
         raise ValueError("Expected a positive step interval")
+    with (root/"export/perf.csv").open() as perf:
+        precise = "time_lo_s" in next(csv.reader(perf))
     def load(k):
         path = root/"ck"/f"ck_{k:09d}.h5"
-        step,time,dt = clock(path)
+        step,time,dt,lo = clock(path,precise=True) if precise else (*clock(path),0.)
         cfg,t,s = read(path)
-        if step!=k or time!=t:
+        if step!=k or time!=t or not math.isfinite(t) or time+lo!=time:
             raise ValueError("Mismatched checkpoint")
-        return cfg,time,dt,s
-    cfg,t,_,prev = load(first-1)
+        return cfg,time,lo,dt,s
+    cfg,t,lo,_,prev = load(first-1)
     mesh = checkpoint_config(cfg)["mesh"]
     if not (mesh["mode"]=="eulerian" and mesh["geometry"]=="spherical" and mesh["regular_centre"]):
         raise ValueError("Expected regular spherical Eulerian grid")
     for f,row in frames_for_steps(root,first,last):
         k = int(row["step"])
-        saved,stop,dt,s = load(k)
-        if (cfg!=saved or dt!=float(row["dt_s"]) or t+dt!=stop or
-                stop!=float(row["t_s"]) or not t<stop):
+        saved,stop,tail,dt,s = load(k)
+        advance = valid_advance((t,lo),(stop,tail),dt) if precise else t<stop==t+dt
+        if (cfg!=saved or not 0<dt<math.inf or dt!=float(row["dt_s"]) or
+                stop!=float(row["t_s"]) or tail!=float(row.get("time_lo_s",0)) or not advance):
             raise ValueError("Inconsistent checkpoint or step clock")
         if s["r"] != prev["r"]:
             raise ValueError("Unexpected grid change")
         yield k,t,stop,dt,prev,s,f
-        t,prev = stop,s
+        t,lo,prev = stop,tail,s
 
 
 def history(root,first,last,*,sample=measure):

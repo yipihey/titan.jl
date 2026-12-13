@@ -2,9 +2,12 @@ import math
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+import contextlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_acoustics import measure, log_rate, peak_change, central_flow
+from cloud_acoustics import fixed_steps, measure, log_rate, peak_change, central_flow
 from force_window import TERMS
 from cloud_impulse import increments, sample, velocity_budget
 from check_cloud_energy import compare, shell_volume
@@ -19,6 +22,34 @@ class CloudAcoustics(unittest.TestCase):
         self.f = dict(u=[2.e-5],logT=[1.],logrho=[0.],cv_mach=[.5],
                       cv_heat=[3.],h2_line_net=[2.])
         self.f.update({"mom_"+key:[v] for key,v in zip(TERMS,(-1,3,0,0,-1,1),strict=True)})
+
+    def test_fixed_grid_clock(self):
+        mesh = dict(mode="eulerian",geometry="spherical",regular_centre=True)
+        # One second is below the floating point spacing at this epoch.
+        epoch = float(2**54)
+        with TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            root = Path(tmp)
+            (root/"export").mkdir()
+            perf = root/"export/perf.csv"
+            def run(start,end,precise=True,tail=1.):
+                perf.write_text("step,t_s,dt_s"+(",time_lo_s" if precise else "")+"\n")
+                row = dict(step=1,t_s=end,dt_s=1.)
+                if precise:
+                    row["time_lo_s"] = tail
+                read.side_effect = [(1,start,self.old),(1,end,self.s)]
+                clock.side_effect = [(0,start,1.,0.),(1,end,1.,1.)] if precise else [(0,start,1.),(1,end,1.)]
+                frames.return_value = [({},row)]
+                return list(fixed_steps(root,1,1))
+            def mock(name):
+                return stack.enter_context(patch("cloud_acoustics."+name))
+            clock,read,frames = map(mock,("clock","read","frames_for_steps"))
+            mock("checkpoint_config").return_value = dict(mesh=mesh)
+            self.assertEqual(run(epoch,epoch)[0][3],1.)
+            with self.assertRaises(ValueError):
+                run(epoch,epoch,tail=0.)
+            with self.assertRaises(ValueError):
+                run(epoch,epoch,precise=False)
+            self.assertEqual(run(0.,1.,precise=False)[0][2],1.)
 
     def test_central_flow(self):
         def sample(u1, u2):
