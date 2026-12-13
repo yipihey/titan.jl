@@ -198,25 +198,23 @@ function lresp_derivs(d, ω; include_rad::Bool = true)
 end
 
 function _thermo(d, ω; include_rad::Bool = true)
-    # Compute gas-only dynamic derivatives first so radiation terms cancel ANALYTICALLY
-    # (e_rad,ρ - P_rad/ρ² + T P_rad,T/ρ² === (-1 - 1/3 + 4/3) a T⁴/ρ² === 0 identically!)
-    # preserving full 16-digit precision even when P_rad / P_gas > 10¹⁰!
-    Pρ, PT_g, eρ_g, eT_g = lresp_derivs(d, ω; include_rad = false)
-    ρ, T  = d.ρ, d.T
-    P_rad = include_rad ? A_RAD * T^4 / 3.0 : zero(T)
-    P     = d.p + P_rad
-    PT    = PT_g + (include_rad ? (4.0 / 3.0) * A_RAD * T^3 : zero(T))
-    eT    = eT_g + (include_rad ? 4.0 * A_RAD * T^3 / ρ : zero(T))
+    Pρ, PT, eρ, eT = lresp_derivs(d, ω; include_rad)
+    ρ, T = d.ρ, d.T
+    P = include_rad ? d.p + A_RAD * T^4 / 3.0 : d.p
 
-    inv_r2 = one(ρ) / (ρ * ρ)
-    PT_Pρ  = PT / Pρ
-    Δ_gas  = eρ_g - d.p * inv_r2 + T * PT_g * inv_r2  # identically 0 in LTE; O(cV_gas) out of equilibrium!
-    cV_eff = eT - Δ_gas * PT_Pρ
-    cP     = cV_eff + (T * inv_r2) * PT * PT_Pρ
-    δ      = (T / ρ) * PT_Pρ
-    α      = P / (ρ * Pρ)
-    nad    = P * δ / (T * ρ * cP)
-    Γ      = (ρ * Pρ / P) * (cP / cV_eff)
+    # Along a closed parcel adiabat, eT dT = (P/ρ² - eρ) dρ.
+    # The equilibrium identity P/ρ² - eρ = T PT/ρ² need not hold
+    # for the complex chemical response. Keep the derivatives coupled
+    # through the first law until the final in-phase projection.
+    Q = P / (ρ * ρ) - eρ
+    PT_Pρ = PT / Pρ
+    cP = eT + Q * PT_Pρ
+    δ = (T / ρ) * PT_Pρ
+    α = P / (ρ * Pρ)
+    nad = (P / T) * ((Q / Pρ) / cP)
+    # Equivalent to ρ/P * (Pρ + PT Q/eT). Avoid subtracting the
+    # large, nearly equal α and δ ∇ad in radiation-dominated gas.
+    Γ = (ρ * Pρ / P) * (cP / eT)
     return (; gam1 = Γ.re, del = δ.re, cp = cP.re, nad = nad.re, alpha = α.re, P = P)
 end
 
