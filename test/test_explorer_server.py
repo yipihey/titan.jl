@@ -83,6 +83,25 @@ class Explorer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"distinct selected"):
             server([self.run_dir],0,info,replays=[(self.export,Path("bad"),Path("bad"))])
 
+    def test_initial_snapshot_without_step_ledgers(self):
+        verify = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["verify"]
+        root = self.run_dir
+        (root / "conservation.csv").unlink()
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n")
+        index = self.export / "frames.json"
+        meta = json.loads(index.read_text())
+        meta["frames"].pop()
+        index.write_text(json.dumps(meta))
+        (self.export / "frames.f32").write_bytes(struct.pack("<ff",1,2))
+        self.assertEqual(verify(self.url, "run1", root)["profile_bytes"], 8)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,1\n")
+        with self.assertRaisesRegex(ValueError, "Local diagnostics"):
+            verify(self.url, "run1", root)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n1,0.1\n")
+        self.publish(1)
+        with self.assertRaises(FileNotFoundError):
+            verify(self.url, "run1", root)
+
     def test_full_cloud_audit(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))
         root = self.run_dir

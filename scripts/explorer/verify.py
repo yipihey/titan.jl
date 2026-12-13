@@ -65,17 +65,22 @@ def check_index(root, meta, entry):
     drift = escaped = Fraction(0)
     stages = root / "h2_stages.csv"
     radiation = root / "radiation_budget.csv"
+    solver, energy = root / "solver.csv", root / "conservation.csv"
+    # Before the first accepted step, Julia publishes the initial snapshot
+    # without any step ledgers. A partial ledger set is never this case.
+    initial_only = len(frames) == 1 and not any(
+        path.exists() for path in (solver, energy, stages, radiation))
     with ((root / "diagnostics.csv").open() as diag,
-          (root / "solver.csv").open() as solver,
-          (root / "conservation.csv").open() as energy,
+          (nullcontext(()) if initial_only else solver.open()) as stats_file,
+          (nullcontext(()) if initial_only else energy.open()) as energy_file,
           (stages.open() if stages.exists() else nullcontext()) as source,
           (radiation.open() if radiation.exists() else nullcontext()) as continuum):
-        diagnostics, iterations, balances = map(csv.DictReader, (diag, solver, energy))
-        counters = ("h2_transfers","h2_reuses") if "h2_transfers" in iterations.fieldnames else ()
+        diagnostics, iterations, balances = map(csv.DictReader, (diag, stats_file, energy_file))
+        counters = ("h2_transfers","h2_reuses") if "h2_transfers" in (iterations.fieldnames or ()) else ()
         fields = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
         lines = csv.DictReader(source) if source else None
         extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
-        columns = list(SOLVER + counters + ENERGY + TOTALS) + extra
+        columns = [] if initial_only else list(SOLVER + counters + ENERGY + TOTALS) + extra
         records = csv.DictReader(continuum) if continuum else None
         if records:
             columns.extend("radiation_"+k for k in RADIATION)
