@@ -61,6 +61,34 @@ seconds for 8.25 simulated years. Eleven required retries. The final
 duration was 23,828 s. This rapid heating needs a separate test of
 convective transport. No protostar was identified.
 
+## Heating faster than sound can cross the shell
+
+The [first interior face](enthalpy.csv) transports heat inward
+throughout steps 288–312. The magnitude of flux divided by turbulent
+speed rises from 0.605 to 1.369 times the adjacent mean ρ k T / m_H
+between steps 297 and 298. By step 312 the ratio is 35,331. This
+comparison uses a local gas energy scale to diagnose the implied
+enthalpy contrast. It imposes no constraint on the flux.
+
+| Central quantities | Step 308 | Step 312 |
+|---|---:|---:|
+| Temperature (K) | 4,833 | 5,702 |
+| Step duration (s) | 2,345 | 75.55 |
+| Sound crossing (s) | 2,840 | 2,614 |
+| Δln T per crossing | 0.0645 | 1.370 |
+| Pressure acceleration (cm s⁻²) | +7.29 | +73.74 |
+| Gravity (cm s⁻²) | −8.37e−13 | −8.04e−13 |
+| Outward convective flux (erg cm⁻² s⁻¹) | −25.88 | −405.65 |
+
+At 312 the gas moves outward at 0.373 km/s at this face. The
+[momentum terms](acoustics.csv) sum to +62.81 cm s⁻² at the endpoint.
+The measured momentum increment per unit time and final dual mass
+gives +52.56 cm s⁻² over the step. The central shell is far from
+hydrostatic balance. The [earlier face-opacity trial](../../../../../opacity/)
+also showed increasing inward heat transport in an expanding centre.
+The change to radiation pressure work did not prevent this behavior.
+Its physical origin and convergence are unresolved.
+
 ## Reproduce
 
 Use [the donor inputs and environment](../) and a clean solver checkout
@@ -71,7 +99,7 @@ record in the restart case.
 
 ```sh
 set -e
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 304 "$HERE/../donor"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 312 "$HERE/../donor"
 julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$HB" \
   "$HB/test/check_radiation_budget.jl" "$TABLES" "$DONOR" \
   "$HERE/../donor/prefix.sha256" "$OUT" 289 290
@@ -81,8 +109,10 @@ cmp "$stages" "$HERE/central_h2.csv"
 python3 -B scripts/central_h2_budget.py "$DONOR" "$stages" > "$OUT/balance.csv"
 python3 -B scripts/cloud_central_h2.py "$DONOR" --profiles 288 304 > "$OUT/rates.csv"
 python3 -B scripts/cloud_centre.py "$DONOR" 288 304 > "$OUT/centre.csv"
-python3 -B scripts/cloud_cost.py "$HERE/../donor" 288 290 304 > "$OUT/cost.csv"
-for name in balance rates centre cost
+python3 -B scripts/cloud_enthalpy.py "$DONOR" 288 312 1 > "$OUT/enthalpy.csv"
+python3 -B scripts/cloud_acoustics.py "$DONOR" 288 312 > "$OUT/acoustics.csv"
+python3 -B scripts/cloud_cost.py "$HERE/../donor" 288 290 304 308 312 > "$OUT/cost.csv"
+for name in balance rates centre cost enthalpy acoustics
 do
   cmp "$OUT/$name.csv" "$HERE/$name.csv"
 done
@@ -102,4 +132,5 @@ URL is the server root and NAME is the run identifier.
 ```sh
 python3 -B scripts/explorer/verify.py "$URL" "$NAME" "$DONOR" --tracer "$stages"
 node test/explorer_tracer.cjs "${URL}?run=$NAME" "$HERE/balance.csv" "$stages"
+node test/explorer_acoustics.cjs "${URL}?run=$NAME" "$HERE/acoustics.csv"
 ```

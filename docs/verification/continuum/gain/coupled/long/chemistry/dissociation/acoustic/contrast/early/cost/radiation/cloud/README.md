@@ -8,7 +8,7 @@ are experiments with 100 radial shells and six continuum groups.
 
 | Trial | Solver | Retained steps | Max fractional change in density at step 20 | Max fractional change in temperature |
 |---|---|---:|---:|---:|
-| [Cell donor](donor/step20.csv) | 2596df8 | 304 | 1.92e−12 | 1.52e−12 |
+| [Cell donor](donor/step20.csv) | 2596df8 | 312 | 1.92e−12 | 1.52e−12 |
 | [Reconstructed energy](face/step20.csv) | af78d1e | 235 | 4.90e−12 | 4.17e−12 |
 
 Both comparisons use the [first-law run](../../../adiabat/) at
@@ -43,7 +43,7 @@ Steps 226–235 had no retries and required 75.5 s and 239 GMRES
 iterations. The two intervals cover different physical durations.
 No controller or physics settings changed. The trial reached the requested time at
 step 266 and resumed from
-that checkpoint. The retained history includes the first 38 steps
+that checkpoint. The retained history includes the first 46 steps
 of continuation. See the [cost near 2,000 K](../../../../../../../../../../../../controller/step272)
 and the [central flow reversal and H₂ balance](reversal/).
 
@@ -114,7 +114,7 @@ compare physical arrays and histories separately. Use a fresh OUT.
 ```sh
 set -e
 mkdir "$OUT"
-python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 304 "$HERE/donor"
+python3 -B scripts/cloud_prefix.py --at-least "$DONOR" 312 "$HERE/donor"
 python3 -B scripts/cloud_prefix.py --at-least "$FACE" 235 "$HERE/face"
 for name in donor face
 do
