@@ -35,6 +35,12 @@ prior to step 98 or resolve the physical status of the outer flux.
 
 ## Cost and verification
 
+The [mass balance](mass.csv) compares prescribed inflow over the
+sum of the solver durations with the change in total shell mass
+computed by differencing densities before summing. The largest
+absolute discrepancy is 3.95e25 g for eight bins, 2.37e−8 of the
+inflow. This nonmonotonic mass error warrants separate checking.
+
 The [costs](cost.csv) include the cold compilation in the first
 level. Four bins required 341 GMRES iterations and 57.3 s. Eight
 bins required 2,593 iterations and 250.4 s, including 1,906 iterations
@@ -59,6 +65,7 @@ julia --compiled-modules=existing -O2 -t1 --startup-file=no --project="$SOLVER" 
 h5diff -q "$RUN/ck/ck_000000099.h5" "$OUT/bins-1.h5"
 python3 -B scripts/refinement_heat.py "$RUN" "$OUT" > "$OUT/transport.csv"
 python3 -B scripts/refinement_cost.py "$RUN" "$OUT" > "$OUT/cost.csv"
+python3 -B scripts/refinement_mass.py "$RUN" "$OUT" | cmp - "$HERE/mass.csv"
 for f in resolution convection momentum shells transport
 do
   cmp "$HERE/$f.csv" "$OUT/$f.csv"

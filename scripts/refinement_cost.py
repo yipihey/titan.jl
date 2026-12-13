@@ -1,16 +1,17 @@
 """Check physical intervals and controller counts in refine_cloud_step.jl output.
 
-python3 -B scripts/refinement_cost.py [--window-s SECONDS] RUN REFINEMENT_DIR > cost.csv
+python3 -B scripts/refinement_cost.py [--window-s SECONDS] [--trial-reference PATH] RUN REFINEMENT_DIR > cost.csv
 """
 import argparse
 import csv
 import json
 import math
 from pathlib import Path
+import subprocess
 import sys
 import tomllib
 
-from cloud_prefix import attributes, clock
+from cloud_prefix import attributes, clock, file_digest
 
 
 def counts(path):
@@ -92,7 +93,7 @@ def interval_end(start, archived, window_s):
     return stop
 
 
-def cost(root, out, *, window_s=None):
+def cost(root, out, *, window_s=None, trial_reference=None):
     with (out/"resolution.csv").open() as f:
         results = list(csv.DictReader(f))
     with (out/"substeps.csv").open() as f:
@@ -102,13 +103,26 @@ def cost(root, out, *, window_s=None):
     k = int(results[0]["step"])
     prior = root/"ck"/f"ck_{k-1:09d}.h5"
     original = root/"ck"/f"ck_{k:09d}.h5"
+    # Never compare a solver experiment to an archived endpoint implicitly.
+    manifest = out/"trial.csv"
+    if manifest.exists() != (trial_reference is not None):
+        raise ValueError("Trial replay requires its explicit trial reference and manifest")
+    if trial_reference is not None:
+        original = trial_reference
+        with manifest.open() as stream:
+            record, = csv.DictReader(stream)
+        if record != dict(step=str(k), initial_sha256=file_digest(prior),
+                          trial_sha256=file_digest(original)):
+            raise ValueError("Mismatched trial replay input")
+        if window_s is None:
+            subprocess.run(["h5diff","-q",original,out/"bins-1.h5"],check=True)
     a, start, _ = clock(prior)
     b, end, _ = clock(original)
     if (a,b)!=(k-1,k) or not start < end or results[0]["bins"]!="1":
         raise ValueError("Invalid reference interval")
     end = interval_end(start,end,window_s)
     if window_s is not None:
-        reference, = cost(root,out/"reference")
+        reference, = cost(root,out/"reference",trial_reference=trial_reference)
         if reference["step"] != k:
             raise ValueError("Window belongs to a different step")
     prev = counts(prior)
@@ -158,10 +172,11 @@ def cost(root, out, *, window_s=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window-s",type=float)
+    parser.add_argument("--trial-reference",type=Path)
     parser.add_argument("root",type=Path)
     parser.add_argument("out",type=Path)
     args = parser.parse_args()
-    data = list(cost(args.root,args.out,window_s=args.window_s))
+    data = list(cost(args.root,args.out,window_s=args.window_s,trial_reference=args.trial_reference))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

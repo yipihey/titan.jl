@@ -80,6 +80,55 @@ The leading window spans 424 clock ticks, the largest multiple of
 eight ticks shorter than the accepted duration. Inspect actual step
 counts and durations before interpreting convergence.
 
+## Mass and energy over a common clock window
+
+The first two completed [levels](resolution.csv) of the subdivision
+test fail to resolve the net energy change. Compare the [cost](cost.csv),
+[accepted advances](substeps.csv), [input digests](trial.csv) and
+[integrated ledger](mass.csv). Each starts at checkpoint 136. One
+requested interval was accepted in one step. Two requested intervals
+took four accepted steps, including a Newton retry.
+
+| Quantity | One interval | Two intervals |
+|---|---:|---:|
+| Equation time (s) | 0.00323486328125 | 0.00323638916015625 |
+| Clock increment (s) | 0.00323486328125 | 0.00323486328125 |
+| Prescribed mass inflow (g) | 2.2860e19 | 2.2871e19 |
+| Change from shell densities (g) | −8.8389e25 | 0 |
+| Outward work (erg) | 1.4895e33 | 1.4902e33 |
+| Energy imbalance (erg) | +8.3770e37 | −1.5090e36 |
+
+The starting window is only 0.354% shorter than the [original
+retry](full-mass.csv). This small change produces a large loss of
+mass. The four-step result still has an absolute net imbalance about
+1,013 times its outward work. Agreement of the final clock values
+also hides a 0.0472% difference between the summed durations. These
+results invalidate the trial as a recovery of the physical evolution.
+
+For a fixed grid the mass check sums Δρ times spherical volume, taking
+differences before summation. The origin has zero mass flux. Use the
+prescribed inflow 4πR²ρ_in |u_in| times the duration actually used by
+the equations. The spacing column sums one density spacing per cell
+times volume using the larger of the two endpoint spacings. This
+is a storage scale, not a bound on discretization or solver error.
+It is 1.88e21 g here. An unchanged density profile cannot resolve
+the supplied mass. The one-step loss is 47,109 times this scale.
+The [step 99 control](../../initial/pressure/supported/collapse/refinement/mass.csv)
+uses the same check on the fitted trajectory.
+
+To reproduce the two rows use 1 and 2 as the bin counts in the
+subdivision command above. Additional levels append rows. The audit
+requires the exact trial file used to generate each series. It checks
+digests, HDF5 equality of the reference replay, the timestep sequence,
+all shell boundaries and the signed energy components.
+
+```sh
+python3 -B scripts/refinement_mass.py "$RUN" "$SERIES/reference" \
+    --trial-reference "$PROBE/cap-1.h5"
+python3 -B scripts/refinement_mass.py "$RUN" "$SERIES" \
+    --trial-reference "$PROBE/cap-1.h5" --window-s=0.00323486328125
+```
+
 ## Independent reflecting-box failure
 
 The three-cell test in `scripts/cloud_mirror.jl` uses uniform gas and
@@ -94,4 +143,5 @@ solve receives the external intensity and only an inner reflection
 flag. It lacks the outer reflection enforced by the flux equation.
 A single cell isolates thermal exchange because it has no interior
 fluxes. Run 36 specifies an outer CMB bath. The mirror failure is
-independent of that run's stall and remains open.
+independent of that run's stall. The [wall correction](../../../../../../../../../../../../../../../outer-reflection.md)
+passes the original three-cell test on a separate solver branch.
