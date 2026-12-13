@@ -580,3 +580,23 @@ attempts. The one-bin replay has no target cap. The checker follows
 the proposals from checkpoint to checkpoint, checks the caps and
 reports how often the scheduler split a one-tick remainder. Older
 records can recover total rejection counts but lack proposal history.
+
+For a new fixed-grid replay with --convection, inspect the central
+contributions to the TR-BDF2 timestep estimate.
+
+```sh
+python3 -B scripts/cloud_curvature.py "$REFERENCE" "$OUT" > "$OUT/curvature.csv"
+```
+
+The script checks the proposal history, central state continuity and
+trial endpoints. It reads dterr_rtol from the starting checkpoint.
+The three e terms for density, temperature and H₂ use the difference
+between successive slopes of the logarithm over a unit step. The
+H₂ term uses log(x + 0.05), as in ErrorControl.jl. The additional
+e_log_xH2 uses log(x) and is blank if any sample is zero. This
+comparison changes no state or acceptance decision. It can differ
+in either direction from the shifted measure. The saved err_est
+also includes other variables and shells. None of these indicators
+measure the actual error against a refined trajectory. The check
+requires a central column below 1 g cm⁻² so the solver uses full
+weight for these variables.

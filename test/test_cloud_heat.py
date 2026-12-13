@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_heat import L_SUN, M_SUN, powers
+from cloud_curvature import GAMMA, curvature, indicators
 from check_cloud_convection import check_step, tracer_balance
 
 
@@ -73,6 +74,23 @@ class CloudHeat(unittest.TestCase):
         self.assertEqual(bad["mass_gap_g"],1)
         self.assertEqual(bad["tracer_gap_g"],.4375)
         self.assertEqual(bad["closure_x"],.1875/5)
+
+    def test_curvature(self):
+        # Log-linear evolution has equal slopes. For log y = t² the
+        # slopes on [0,γ] and [γ,1] differ by one.
+        tol = 0.005
+        self.assertAlmostEqual(curvature((1,math.exp(GAMMA),math.e),tol),0)
+        self.assertAlmostEqual(curvature((1,math.exp(GAMMA**2),math.e),tol),
+                               (1-GAMMA)/(3*tol))
+        row = dict(initial_x=0,stage_x=0,final_x=.01,initial_rho=1,stage_rho=1,
+                   final_rho=1,initial_T=5,stage_T=5,final_T=5)
+        def measure(values, radius=.25):
+            return indicators(values,(1,5,0),radius,tol)
+        self.assertIsNone(measure(row)["e_log_xH2"])
+        self.assertAlmostEqual(measure(row)["e_xH2"],math.log(1.2)/(3*tol))
+        self.assertRaises(ValueError,measure,row,1)
+        for key,value in (("initial_T",4),("stage_x",-.01),("stage_rho",math.nan)):
+            self.assertRaises(ValueError,measure,dict(row,**{key:value}))
 
     def test_inconsistent_profile(self):
         self.assertRaises(ValueError,powers,self.frame,self.state,3)
