@@ -395,3 +395,31 @@ exit. When a synthetic history grows from steps 100–2500 to 100–4900,
 the same midpoint selects 2500 instead of 1300. The test verified no
 vertical displacement in either case. The entire GMRES card disappears
 when the run lacks matching counts.
+
+## Heating at the centre and the density maximum
+
+Select the step number on the history axis to separate short steps
+late in a collapse. At either site the history selector and CSV now
+include convective heating, H₂ line heating and the ratio of equilibrium
+radiation energy at the gas temperature to the evolved group sum.
+Both heating rates are signed, in erg g⁻¹ s⁻¹, positive into the gas.
+The first uses the divergence of the convective enthalpy flux. The
+second equals minus the line loss per volume divided by density.
+The ratio uses the fourth power of the gas to radiation temperature
+ratio. A value of one alone cannot establish a thermal spectrum.
+These instantaneous measurements do not sum to a gas energy budget.
+
+The mobile browser test compared 500 chemistry measurements at
+steps 281–330 and 60 thermal measurements at the [ten replayed
+states](../continuum/gain/coupled/long/chemistry/dissociation/face/README.md).
+The thermal comparisons applied the profile's Float32 storage rounding
+before arithmetic. All 560 values matched. The hover test measured
+zero layout displacement for 58 charts on three profile axes at
+375, 760, 1064 and 1300 pixels. These tests used the local server
+behind Funnel. The public page matched the tested HTML byte for byte.
+
+```sh
+Q=docs/verification/continuum/gain/coupled/long/chemistry/dissociation
+node test/explorer_h2_tracks.cjs "$RUN_URL" "$Q/central.csv" "$Q/peak.csv" "$Q/face/convection.csv"
+node test/explorer_hover.cjs "$RUN_URL"
+```

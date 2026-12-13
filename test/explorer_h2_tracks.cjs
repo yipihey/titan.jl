@@ -1,4 +1,4 @@
-// node test/explorer_h2_tracks.cjs URL central.csv peak.csv
+// node test/explorer_h2_tracks.cjs URL central.csv peak.csv [convection.csv]
 // Compare against two histories from scripts/cloud_chemistry.py.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -11,7 +11,7 @@ function rows(path) {
 }
 
 (async()=>{
-  const [url,central,peak] = process.argv.slice(2);
+  const [url,central,peak,convection] = process.argv.slice(2);
   const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
   try {
     const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
@@ -58,9 +58,38 @@ function rows(path) {
       }
     }
     assert(count>0);
+    if (convection) {
+      const snapshots = rows(convection);
+      const steps = new Set(snapshots.map(v=>v.step));
+      assert(steps.size>0);
+      for (const site of ["centre","peak"]) {
+        for (const field of ["cv_heat","line_heating","lte_energy_ratio"]) {
+          const key = site+"_"+field, col = names.indexOf(key);
+          assert(col>=0,key);
+          await page.selectOption("#ty",key);
+          assert(await page.isVisible("#chemNote"));
+          assert.equal(await page.isVisible("#peakNote"),site==="peak");
+          for (const step of steps) {
+            const row = values.get(step);
+            const zone = site==="centre" ? 1 : Number(row[names.indexOf("peak_zone")]);
+            const ref = snapshots.find(v=>v.step===step && v.zone===zone);
+            assert(ref,key+" step "+step);
+            assert.notEqual(row[col],"");
+            // Apply the same Float32 storage rounding to the independent
+            // endpoint replay before exponentiating or changing units.
+            const log = v=>Math.fround(Math.log10(v));
+            const expected = field==="cv_heat" ? Math.fround(ref.conv_erg_g_s) :
+              field==="line_heating" ? -Math.fround(ref.h2_loss_erg_g_s*ref.rho)/10**log(ref.rho) :
+              10**(4*(log(ref.T_K)-log(ref.Trad_K)));
+            assert.equal(Number(row[col]),expected,key+" step "+step);
+            count++;
+          }
+        }
+      }
+    }
     assert(await page.evaluate(()=>{
       const f = {h2_rate_neutral:[-1,1,1],h2_rate_hm:[2,-2,0],h2_rate_net:[-2,0,-0.5]};
-      const at = (den,i)=>chemistryAt(f,["h2_rate_neutral","h2_rate_"+den],i);
+      const at = (den,i)=>profileAt(f,["h2_rate_neutral","h2_rate_"+den],i);
       return [0,1,2].every(i=>Number.isNaN(at("hm",i))) && at("net",0)===0.5 &&
              Number.isNaN(at("net",1)) && at("net",2)===-2 && Number.isNaN(at("net",NaN));
     }));
@@ -75,6 +104,6 @@ function rows(path) {
     assert(!await page.isVisible("#chemNote"));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
     assert.deepEqual(errors,[]);
-    console.log(count,"recorded H₂ history values matched");
+    console.log(count,"recorded profile history values matched");
   } finally { await browser.close() }
 })().catch(e=>{console.error(e);process.exitCode=1});

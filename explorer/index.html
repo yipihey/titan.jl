@@ -387,8 +387,11 @@ const peakLabels = {
   peak_m_solar: ["Density peak · enclosed mass (M☉)", true],
   peak_T_K: ["Density peak · gas temperature (K)", true]
 };
-// Keep the three-body production crossover distinct from the abundance.
-const chemTracks = {};
+// Sample profiles at two sites for history plots and CSV export.
+const siteTracks = {};
+const radiationNote = "Equilibrium radiation energy at the gas temperature divided by the evolved group sum, derived as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
+const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
 function hydrogenDensity(logrho, logH, logD) {
@@ -401,17 +404,23 @@ function chemistryStep(s, n, x, rate) {
   return finite(ratio) ? ratio : NaN;
 }
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
-  chemTracks[site+"_nH_tot"] = {label:[label+" · H nuclei density (cm⁻³)",true],
+  siteTracks[site+"_cv_heat"] = {label:[label+" · convective heating (erg g⁻¹ s⁻¹)",false],
+    fields:["cv_heat"], note:convNote};
+  siteTracks[site+"_line_heating"] = {label:[label+" · H₂ line heating (erg g⁻¹ s⁻¹)",false],
+    fields:["line_heating"], note:lineNote};
+  siteTracks[site+"_lte_energy_ratio"] = {label:[label+" · equilibrium / evolved radiation energy",true],
+    fields:["lte_energy_ratio"], note:radiationNote};
+  siteTracks[site+"_nH_tot"] = {label:[label+" · H nuclei density (cm⁻³)",true],
     fields:["nH_tot"], note:hDensityNote};
-  chemTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
+  siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
     fields:["dt_over_chem"], note:hStepNote};
-  chemTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
-  chemTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
+  siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
+  siteTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
     fields:["h2_rate_neutral","h2_rate_hm"]};
-  chemTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
+  siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
     fields:["h2_rate_neutral","h2_rate_net"]};
 }
-function chemistryAt(f, fields, i) {
+function profileAt(f, fields, i) {
   const [key,den] = fields, value = f[key]?.[i];
   if (!finite(value)) return NaN;
   if (!den) return value;
@@ -422,7 +431,7 @@ function chemistryAt(f, fields, i) {
 }
 const SLAB = {
   ...peakLabels,
-  ...Object.fromEntries(Object.entries(chemTracks).map(([k,v])=>[k,v.label])),
+  ...Object.fromEntries(Object.entries(siteTracks).map(([k,v])=>[k,v.label])),
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -500,8 +509,12 @@ async function loadRun(e) {
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
     const derived = names.includes("logrho") ? Object.keys(peakLabels).filter(k =>
       !meta.scalars.includes(k) && (k !== "peak_T_K" || names.includes("logT"))) : [];
-    const chemistry = Object.keys(chemTracks).filter(k => !meta.scalars.includes(k) &&
-      (!k.startsWith("peak_") || names.includes("logrho")) && chemTracks[k].fields.every(field => field in desc));
+    const deriveRadiation = !("lte_energy_ratio" in desc) && "logT" in desc && "logTrad" in desc;
+    const deriveLineHeat = !("line_heating" in desc) && "h2_line_net" in desc && "logrho" in desc;
+    if (deriveRadiation) desc.lte_energy_ratio = radiationNote;
+    if (deriveLineHeat) desc.line_heating = lineNote;
+    const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
+      (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
     const frames = [];
     let offset = 0, last = -1;
     const stepIndex = meta.scalars.indexOf("step");
@@ -528,25 +541,23 @@ async function loadRun(e) {
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
-      const peak = f.logrho ? densityPeak(f) : null;
-      for (const k of derived) s[k] = peak?.[k] ?? NaN;
-      for (const k of chemistry) {
-        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : 0;
-        s[k] = chemistryAt(f, chemTracks[k].fields, zone);
-      }
-      if (f.logT && f.logTrad && !f.lte_energy_ratio) {
-        desc.lte_energy_ratio = "Derived from stored temperatures as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
+      if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
           return finite(ratio) && ratio > 0 ? ratio : NaN;
         });
       }
-      if (f.h2_line_net && f.logrho && !f.line_heating) {
-        desc.line_heating = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+      if (deriveLineHeat) {
         f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>{
           const rho = 10 ** f.logrho[j];
           return finite(loss) && finite(rho) && rho > 0 ? -loss/rho : NaN;
         });
+      }
+      const peak = f.logrho ? densityPeak(f) : null;
+      for (const k of derived) s[k] = peak?.[k] ?? NaN;
+      for (const k of samples) {
+        const zone = k.startsWith("peak_") ? peak?.peak_zone-1 : 0;
+        s[k] = profileAt(f, siteTracks[k].fields, zone);
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
@@ -581,7 +592,7 @@ async function loadRun(e) {
       if (r.ok) perf = parsePerf(await r.text(), frames);
       else if (e.perf) throw Error("step history unavailable");
     }
-    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...chemistry], ranges: {}, perf, v, source:e };
+    RUNS[key] = { frames, buf, meta, desc, fin, scalars: [...meta.scalars,...derived,...samples], ranges: {}, perf, v, source:e };
   } catch (err) {
     const error = String(err.message || err);
     RUNS[key] = prev && prev.frames.length ? {...prev, err:error} :
@@ -1036,10 +1047,10 @@ function fillTrackSel() {
 const rateNote = $("chemNote").textContent;
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
-  const chemical = Object.hasOwn(chemTracks, yk);
-  $("chemNote").hidden = !chemical;
-  if (chemical) $("chemNote").textContent = chemTracks[yk].note || rateNote;
-  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (chemical && yk.startsWith("peak_")));
+  const siteTrack = Object.hasOwn(siteTracks, yk);
+  $("chemNote").hidden = !siteTrack;
+  if (siteTrack) $("chemNote").textContent = siteTracks[yk].note || rateNote;
+  $("peakNote").hidden = !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {
