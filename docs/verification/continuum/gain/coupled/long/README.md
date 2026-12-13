@@ -271,3 +271,10 @@ extend the verified record to 321 checkpoints. Rapid central heating
 and shorter steps warrant a separate test of the convection model.
 The Funnel replay through step 322 matched all six scalar checks
 and 16,020,800 profile bytes across 323 frames.
+
+The [heating analysis through 330](chemistry/dissociation/README.md#rapid-heating-of-the-innermost-shell)
+includes a [first-face flux reconstruction](chemistry/dissociation/face/README.md).
+The stored histories and digest manifest cover 331 checkpoints.
+The public explorer matched the same six scalar checks across 334
+frames through 333 and all 16,566,400 profile bytes. Steps 332 and
+336 include browser test pauses. Exclude them from timing.

@@ -144,6 +144,26 @@ was −0.3092. The [systemic depth](depths.csv) of line 23 was
 0.21609 and the maximum absolute bound was 0.63986. The cloud
 still had no identified protostar.
 
+## Rapid heating of the innermost shell
+
+Steps 321–330 advanced 0.45724 years in 513.09 solver seconds,
+with 4,536 GMRES iterations, five Newton retries and three error
+retries. The [central heating](centre.csv) from convection rose
+from 1,064 erg g⁻¹ s⁻¹ at 320 to 203,813 at 330. Net local H₂
+line cooling fell from 0.7853 to 0.0947 in the same units.
+The [first interior face](face/README.md) has a nearly cancelling
+convective flux. Its velocity is strongly influenced by transport.
+
+The central temperature rose by 581.9 K as central density fell by
+14.6%. Shell 40 remained the density peak and warmed by only 0.026 K.
+The [pressure moment](forces.csv) over 65 shells changed from
+0.867114 to 0.867079 relative to gravity. At 330 the first shell
+contained 3.04e−20 solar masses. Over the 66 shells inside the
+half-density contour, the [net convective term](heat.csv) was
+cooling with magnitude 5.60e−7 times the H₂ line loss. Neither
+the hot central cell nor the shorter timesteps establish protostar
+formation.
+
 ## Reproduction
 
 Use the [pilot](../../README.md), solver 601792e, analysis 247a84d and
@@ -154,13 +174,13 @@ digest for each optical depth record with [the manifest](../../prefix.sha256).
 ```sh
 python3 -B test/test_cloud_chemistry.py
 python3 -B test/test_cloud_dissociation.py
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 > central.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 --zone peak > peak.csv
-python3 -B scripts/cloud_chemistry.py "$RUN" 281 320 --zone integrated > integrated.csv
-python3 -B scripts/cloud_centre.py "$RUN" 310 320 > centre.csv
-python3 -B scripts/cloud_heat.py "$RUN" 281 320 > heat.csv
-python3 -B scripts/force_window.py "$RUN" 281 320 --shells 55 60 65 > forces.csv
-julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 320
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 > central.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 --zone peak > peak.csv
+python3 -B scripts/cloud_chemistry.py "$RUN" 281 330 --zone integrated > integrated.csv
+python3 -B scripts/cloud_centre.py "$RUN" 310 330 > centre.csv
+python3 -B scripts/cloud_heat.py "$RUN" 281 330 > heat.csv
+python3 -B scripts/force_window.py "$RUN" 281 330 --shells 55 60 65 > forces.csv
+julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/line_depths.jl "$TABLES" "$LINES" "$RUN" 281 330
 julia --startup-file=no -O0 -t1 --project="$SOLVER" scripts/h2_partition.jl "$TABLES" "$PART"
 python3 -B scripts/cloud_dissociation.py "$TABLES" "$PART/dunham.csv" central.csv > reverse.csv
 ```
