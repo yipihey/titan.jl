@@ -97,3 +97,7 @@ cmp "$out/red/exchange.csv" "$here/red.csv"
 cmp "$out/z19/exchange.csv" "$here/z19.csv"
 python3 -B -m unittest discover -s test -p 'test_cloud_exchange.py'
 ```
+
+The [continued z = 19 experiment](centre/README.md) develops strong
+inward convective heating. The central density response reaches order
+unity by step 333. Treat this trajectory as a diagnostic.
