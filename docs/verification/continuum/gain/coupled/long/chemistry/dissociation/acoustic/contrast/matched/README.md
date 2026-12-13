@@ -102,7 +102,7 @@ h5dump. Use one Julia and BLAS thread per process. The archived
 ```sh
 set -e
 python3 -B scripts/cloud_prefix.py "$RUN" 377 "$HERE/../../../../.."
-python3 -B scripts/cloud_prefix.py "$TRIAL" 273 "$HERE/../alpha273"
+python3 -B scripts/cloud_prefix.py --at-least "$TRIAL" 273 "$HERE/../alpha273"
 julia --project="$SOLVER" --startup-file=no scripts/compare_clouds.jl \
   --at-time=136853835481474.06 --vary-diffusion "$OUT" "$RUN" "$TRIAL"
 python3 -B scripts/compare_cloud_states.py --vary-diffusion \
@@ -129,7 +129,7 @@ Independent runs can differ in elapsed computer time and file digests.
 
 After recording the target in an external directory, continue the
 trial from the same clean solver 601792e and unchanged line tables.
-Run the following once on the target run before verifying the extended history through step 273.
+Run the following once on the target run before verifying the extended history through step 389.
 
 ```sh
 bin/titan resume "$TRIAL" --h2-tables "$TABLES" --every 1 --snap 1 \
@@ -228,3 +228,6 @@ python3 -B scripts/compare_cloud_states.py --refine-time \
 python3 -B scripts/compare_cloud_forces.py "$TRIAL" 29 "$TIGHT" 29
 python3 -B scripts/compare_line_profiles.py "$TRIAL" 29 "$TIGHT" 29
 ```
+
+The [continued trial](late/README.md) covers the entire extension
+through step 389 with a force and mass check at each accepted step.

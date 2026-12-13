@@ -52,6 +52,23 @@ class DensityCrossings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run(valid,steps)
 
+    def test_window_includes_endpoints_and_requires_ordered_clocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"boundary.toml").write_text("")
+            (root/"latest.toml").write_text("step = 8")
+            def run(window, times=(0.,1.,2.,3.)):
+                snaps = [Snapshot({},{},t,{},[],{}) for t in times]
+                with patch("cloud_density.snapshot",side_effect=snaps), \
+                     patch("cloud_density.sample",side_effect=lambda i,s,*args:dict(step=i,time_s=s.time)):
+                    return compare([root],None,1,False,window=window)
+            self.assertEqual([r["step"] for r in run((6,8))],[6,7,8])
+            for bounds in ((-1,4),(7,6),(7,9)):
+                with self.assertRaises(ValueError):
+                    run(bounds)
+            with self.assertRaisesRegex(ValueError,"clock"):
+                run((6,8),(0.,1.,2.,2.))
+
     def test_moving_peak_reversal_and_multiple_targets(self):
         values = [(1, .5), (.8, 3), (1.5, .9), (4, 1)]
         self.assertEqual(scan(values, [2, 3, 4]), [(2, 1), (3, 1), (4, 3)])

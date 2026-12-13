@@ -147,7 +147,7 @@ set -e
 mkdir "$OUT"
 export JULIA_NUM_THREADS=1 JULIA_CPU_THREADS=1 OPENBLAS_NUM_THREADS=1
 export VECLIB_MAXIMUM_THREADS=1 JULIA_IMAGE_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1
-python3 -B scripts/cloud_prefix.py "$RUN" 273 "$HERE/../../alpha273"
+python3 -B scripts/cloud_prefix.py --at-least "$RUN" 273 "$HERE/../../alpha273"
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
   scripts/check_cloud_restart.jl "$TABLES" "$RUN" "$HERE/../../alpha273/prefix.sha256" 261 "$OUT/replay"
 python3 -B test/check_cloud_restart.py "$HERE/../../alpha273" "$OUT/replay/restart.csv" 261

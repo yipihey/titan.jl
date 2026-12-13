@@ -2,7 +2,8 @@
 
 python3 -B scripts/cloud_density.py RUN [TRIAL ...] --shell 65 --density 1e-16 1e-15
 Supply strictly increasing targets in g cm^-3, or use --steps with one
-saved step per run at exactly the same time. Requires h5dump. Use
+saved step per run at exactly the same time. For one run, --window
+FIRST LAST audits every step including both endpoints. Requires h5dump. Use
 --vary-diffusion to change only convection.alpha_t or --refine-time
 to decrease solver.dterr_rtol alone.
 """
@@ -84,11 +85,14 @@ def sample(step, snap, shell, halo):
                 **audit_gravity(snap, halo))
 
 
-def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=None):
+def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=None, window=None):
     if steps is not None and (len(steps)!=len(roots) or any(i<0 for i in steps)):
         raise ValueError("Select one nonnegative step per run")
-    if (targets is None)==(steps is None) or (vary_diffusion and refine_time):
+    if sum(x is not None for x in (targets,steps,window)) != 1 or (vary_diffusion and refine_time):
         raise ValueError("Choose one comparison and at most one control")
+    if window is not None and (len(roots)!=1 or refine_time or vary_diffusion
+                               or not 0 <= window[0] <= window[1]):
+        raise ValueError("Expected an ordered window on one run")
     first = roots[0]
     boundary = (first/"boundary.toml").read_bytes()
     halo = tomllib.loads(boundary.decode()).get("ext_halo")
@@ -110,14 +114,17 @@ def compare(roots, targets, shell, vary_diffusion, *, refine_time=False, steps=N
             return snap
 
         stop = tomllib.loads((root/"latest.toml").read_text())["step"]
-        if steps is not None:
-            i = steps[index]
-            if i > stop:
+        if window is not None or steps is not None:
+            start, end = window if window is not None else (steps[index],)*2
+            if end > stop:
                 raise ValueError("Step not published")
-            snap = get(i)
-            if rows and snap.time != rows[0]["time_s"]:
-                raise ValueError("Unequal elapsed times")
-            rows.append(dict(run=root.name, **sample(i,snap,shell,halo)))
+            for i in range(start, end+1):
+                snap = get(i)
+                if steps is not None and rows and snap.time != rows[0]["time_s"]:
+                    raise ValueError("Unequal elapsed times")
+                if window is not None and rows and not snap.time > rows[-1]["time_s"]:
+                    raise ValueError("Non-increasing checkpoint clock")
+                rows.append(dict(run=root.name, **sample(i,snap,shell,halo)))
             continue
         frames = saved_frames(root, 0, stop)
         for target, step in crossings(frames, targets, lambda i: max(get(i).state["rho"])):
@@ -136,13 +143,14 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--density", type=float, nargs="+")
     mode.add_argument("--steps", type=int, nargs="+")
+    mode.add_argument("--window", type=int, nargs=2, metavar=("FIRST","LAST"))
     parser.add_argument("--shell", type=int, required=True)
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--refine-time", action="store_true")
     args = parser.parse_args()
     rows = compare(args.runs, args.density, args.shell, args.vary_diffusion,
-                   refine_time=args.refine_time,steps=args.steps)
+                   refine_time=args.refine_time,steps=args.steps,window=args.window)
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
