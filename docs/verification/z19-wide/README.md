@@ -427,6 +427,15 @@ julia --startup-file=no --compiled-modules=existing -O2 -t1 --project=. \
   | cmp - "$record/origin/trial78.txt"
 ```
 
+The [fixed-origin replay of step 74](ref74/fixed-centre.csv) uses
+ec6e51d6 with the same subdivisions and face 75 as above. Repeat
+the refinement commands with that solver in a fresh directory.
+Compare the resulting bins files against their original counterparts
+with `scripts/compare_cloud_states.py`. The only reported changes
+are the first velocity for two and eight subdivisions, from
+−3.5911e−111 and −2.6588e−310 cm/s to exact zero. Both resolution
+and momentum audit tables reproduce byte for byte.
+
 ## Through 4.352 Myr
 
 The [original trajectory](collapse/core.csv) reaches step 104 at
@@ -448,6 +457,17 @@ These single samples include the Julia runtime and shared pages.
 They cannot determine peak memory or live solver storage. The
 Run 56 directory occupied 39 MiB at step 104.
 
+The [following ten steps](three-body/cost.csv) add 671 yr in 657 s.
+At step 114 the [central gas](three-body/central.csv) reaches
+644.01 K and 2.580e9 hydrogen nuclei per cm³, with 4.358% of those
+nuclei in H₂. Neutral three-body reactions account for 99.83% of
+central and 93.40% of [volume-integrated](three-body/integrated.csv)
+net H₂ formation. Across these ten outputs, the two innermost
+temperature differences stay below 1.42e−9 K in magnitude. The
+largest single positive cooling share is 10.32%.
+See the [step profiles](three-body/profile/README.md) for the cost
+of retrying the earlier step 103.
+
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through this step.
 
@@ -457,6 +477,17 @@ cat "$check/data/prefix.sha256" "$record/collapse/prefix.sha256" | cmp - "$check
 python3 -B scripts/cloud_cost.py "$check/later" 0 23 24 90 104 | cmp - "$record/collapse/cost.csv"
 python3 -B scripts/red_reversal.py "$RUN" 104 --core --z19 --report-origin > "$check/later/core.csv"
 python3 -B scripts/cloud_line_budget.py "$check/later" > "$check/later/lines.csv"
+python3 -B scripts/cloud_prefix.py "$RUN" 114 "$check/next" --extend
+cat "$check/later/prefix.sha256" "$record/three-body/prefix.sha256" | cmp - "$check/next/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$check/next" 0 23 24 90 104 114 | cmp - "$record/three-body/cost.csv"
+python3 -B scripts/red_reversal.py "$RUN" 114 --core --z19 --report-origin > "$check/next/core.csv"
+python3 -B scripts/cloud_line_budget.py "$check/next" > "$check/next/lines.csv"
+for file in solver lines core
+do
+  awk -F, 'NR==1 || $1+0>=105' "$check/next/$file.csv" | cmp - "$record/three-body/$file.csv"
+done
+python3 -B scripts/cloud_chemistry.py "$RUN" 105 114 | cmp - "$record/three-body/central.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 105 114 --zone integrated | cmp - "$record/three-body/integrated.csv"
 for file in solver lines core
 do
   awk -F, 'NR==1 || $1+0>=91' "$check/later/$file.csv" | cmp - "$record/collapse/$file.csv"
