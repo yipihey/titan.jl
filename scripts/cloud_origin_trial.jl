@@ -11,12 +11,9 @@ function origin_trial(tables,root,pin,step)
     verify_cloud_inputs(root,pin,step-1,step)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.mesh.regular_centre && step <= latest.step || error("Need a published regular centre")
-    function archived(k)
-        s,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",k)))
-        c == cfg && s.step == k && iszero(s.r[1]) || error("Incompatible input")
-        s
-    end
-    st,ref = archived(step-1),archived(step)
+    st = archived_cloud_state(root,cfg,step-1)
+    ref = archived_cloud_state(root,cfg,step)
+    iszero(st.r[1]) && iszero(ref.r[1]) || error("Expected a regular origin")
     iszero(st.u[1]) && isfinite(ref.u[1]) && !iszero(ref.u[1]) ||
         error("Expected the onset of a nonzero velocity")
     L = Experiment.check_layout(st,cfg)

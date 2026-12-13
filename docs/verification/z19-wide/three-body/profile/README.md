@@ -73,6 +73,15 @@ rejections, iterations and achieved time before interpreting its
 output. Only compare fields when both clock components agree.
 This diagnostic cannot supply a continuation checkpoint.
 
+The first attempt at recording the trial used a nested reader that
+reassigned the trial state while reading the reference. Discard
+its endpoint comparison and ledger. Reference loading now has
+independent scope. Require the trial step, its duration and the
+full clock to agree before using its ledger. The optional final
+argument selects the reference step without changing the proposed
+duration. The full proposed step from 102 ends at the saved clock
+of 104, after two equal half-steps in the original calculation.
+
 Use one Julia thread and the original solver and input hashes
 from the [parent record](../../README.md). Use fresh output
 directories. Timing and sampling counts vary between invocations.
@@ -86,6 +95,8 @@ for name in iterations cauchy linear trials
 do
   cmp "$check/trace/$name.csv" "$record/three-body/profile/$name.csv"
 done
+julia --startup-file=no --compiled-modules=existing -t1 -O0 --project="$SOLVER" \
+  test/check_cloud_archive.jl "$RUN" "$check/later/prefix.sha256"
 julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
-  scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/masked" 102 2.840184e14
+  scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/masked" 102 2.840184e14 104
 ```

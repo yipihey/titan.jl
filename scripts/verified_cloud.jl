@@ -1,5 +1,13 @@
 using Printf: @sprintf
 
+# Keep reference loading outside stepping functions. A nested Julia
+# function assigning to a caller's local state can overwrite the trial.
+function archived_cloud_state(root,cfg,k)
+    saved,c = Titan.load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",k)))
+    c==cfg && saved.step==k || error("Unexpected cloud checkpoint at $k")
+    saved
+end
+
 # Verify the pinned input interval before evaluating any saved state.
 verify_cloud_inputs(root,manifest,first,last) = verify_cloud_inputs(root,manifest,first:last)
 function verify_cloud_inputs(root,manifest,steps)
@@ -29,8 +37,8 @@ function trial_replay(observe,root,manifest,out,steps,n)
     verify_cloud_inputs(root,manifest,steps)
     mkdir(out)
     for step in steps
-        s,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",step)))
-        c == cfg && s.step == step && s.r == latest.r || error("Incompatible checkpoint")
+        s = archived_cloud_state(root,cfg,step)
+        s.r == latest.r || error("Incompatible checkpoint grid")
         sink = Titan.Trbdf2._line_snapshot(s,Titan.Residuals.build_old_stage(s,cfg),cfg,bc,L,s.dt_next,1.,nothing)
         observe(s,cfg,bc,L,sink)
     end

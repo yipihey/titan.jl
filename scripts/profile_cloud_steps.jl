@@ -16,12 +16,7 @@ function profiles(tables,root,manifest,out,first,last,target)
     verify_cloud_inputs(root,manifest,first-1,last)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     last <= latest.step || error("Unpublished interval")
-    function saved(k)
-        st,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",k)))
-        st.step == k && c == cfg || error("Inconsistent saved input")
-        st
-    end
-    st = saved(first-1)
+    st = archived_cloud_state(root,cfg,first-1)
     L = Experiment.check_layout(st,cfg)
     nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(tables,root),st.nz)
@@ -42,7 +37,7 @@ function profiles(tables,root,manifest,out,first,last,target)
         end
         peak = Sys.maxrss()
         res = m.value
-        res.ok && isequal(st,saved(k)) || error("Replay diverged at step $k")
+        res.ok && isequal(st,archived_cloud_state(root,cfg,k)) || error("Replay diverged at step $k")
         row = (;step=k,warmup=k==first,dt_s=res.dt_used,newton=res.niters,
                gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,reuses=lines.reuses-re,
                rejected_newton=st.ctrl.n_reject_newton-rn,rejected_error=st.ctrl.n_reject_err-rt,

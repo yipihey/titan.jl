@@ -140,12 +140,7 @@ function trace_step(tables,root,manifest,out,anchor,target,pair)
     pinned_end = pair ? anchor+1 : anchor
     verify_cloud_inputs(root,manifest,anchor-1,pinned_end)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    function restore(k)
-        s,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",k)))
-        c==cfg && s.step==k || error("Checkpoint or configuration mismatch")
-        s
-    end
-    st = restore(anchor-1)
+    st = archived_cloud_state(root,cfg,anchor-1)
     L = Experiment.check_layout(st,cfg)
     nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(tables,root),st.nz)
@@ -165,7 +160,7 @@ function trace_step(tables,root,manifest,out,anchor,target,pair)
         end
         committed = TOML.parsefile(joinpath(root,"latest.toml"))["step"]
         if committed>=k
-            isequal(st,restore(k)) || error("Replay differs at step $k")
+            isequal(st,archived_cloud_state(root,cfg,k)) || error("Replay differs at step $k")
             println("Exactly reproduced step $k")
         else
             k>pinned_end || error("Missing pinned checkpoint")

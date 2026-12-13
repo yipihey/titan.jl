@@ -20,15 +20,11 @@ function install_trial(root)
     observe_newton(root,false,true;experiment=true)
 end
 
-function compare_step(tables,root,pin,out,anchor,target)
-    verify_cloud_inputs(root,pin,anchor-1,anchor+1)
+function compare_step(tables,root,pin,out,anchor,target,last)
+    last > anchor || error("Need an endpoint after the reproduced step")
+    verify_cloud_inputs(root,pin,anchor-1,last)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    function archived(k)
-        st,c = load_checkpoint(joinpath(root,@sprintf("ck/ck_%09d.h5",k)))
-        c==cfg && st.step==k || error("Unexpected archive")
-        st
-    end
-    st = archived(anchor-1)
+    st = archived_cloud_state(root,cfg,anchor-1)
     L = Experiment.check_layout(st,cfg)
     nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(tables,root),st.nz)
@@ -39,27 +35,34 @@ function compare_step(tables,root,pin,out,anchor,target)
         gm,tr = nk.gmres_total,lines.transfers
         res = advance_step!(st,nk,cfg,bc,L;lines,target,st_g_out=stage)
         res.ok && res.mode == :trbdf2 || error("No TR-BDF2 endpoint at $k")
-        ref = archived(k)
+        ref = archived_cloud_state(root,cfg,k == anchor ? k : last)
+        st !== ref && st.step==k && st.dt==res.dt_used || error("Lost trial endpoint")
+        Titan.State.clock_after(before.time,before.time_lo,res.dt_used)==(st.time,st.time_lo) ||
+            error("Trial clock does not match duration")
         same = isequal(st,ref)
         k == anchor && !same && error("Preceding step failed exact reproduction")
         budget = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
         matched = st.time == ref.time && st.time_lo == ref.time_lo
         diff(x,y) = matched ? maximum(abs.(x.-y)) : missing
         row = (;step=k,trial=include_masked_rows[],same,matched,dt=res.dt_used,
-            ref_dt=ref.dt,gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,
+            time_s=st.time,time_lo_s=st.time_lo,ref_step=ref.step,ref_last_dt=ref.dt,
+            gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,
             rejections=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
             res.niters,res.err_est,budget.imbalance,h2_escaped_erg=res.h2.escaped_erg,
             centre_K=st.T[1],rho=st.rho[1],max_dT=diff(st.T,ref.T),
-            max_drho=diff(st.rho,ref.rho),max_dx=diff(st.x_chem,ref.x_chem))
+            max_drho=diff(st.rho,ref.rho),max_dx=diff(st.x_chem,ref.x_chem),
+            max_du=diff(st.u,ref.u),max_pop=diff(st.h2_pops,ref.h2_pops))
         Experiment.append_row(joinpath(out,"comparison.csv"),row)
         println(row)
         flush(stdout)
     end
-    verify_cloud_inputs(root,pin,anchor-1,anchor+1)
+    verify_cloud_inputs(root,pin,anchor-1,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected TABLES RUN PIN FRESH_OUTPUT ANCHOR TARGET_S")
+    length(ARGS) in (6,7) || error("Expected TABLES RUN PIN FRESH_OUTPUT ANCHOR TARGET_S [COMPARE_STEP]")
     install_trial(ARGS[2])
-    Base.invokelatest(compare_step,ARGS[1:4]...,parse(Int,ARGS[5]),parse(Float64,ARGS[6]))
+    anchor = parse(Int,ARGS[5])
+    last = length(ARGS)==7 ? parse(Int,ARGS[7]) : anchor+1
+    Base.invokelatest(compare_step,ARGS[1:4]...,anchor,parse(Float64,ARGS[6]),last)
 end
