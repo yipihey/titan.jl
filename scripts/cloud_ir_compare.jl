@@ -5,10 +5,22 @@ using Titan.Constants: A_RAD
 using Titan.MultigroupRad: planck_group_fracs!
 import Titan.TimeRays as Rays
 
+function incident_bath(st,cfg)
+    A_RAD*cfg.radiation.t_cmb^4*planck_group_fracs!(
+        zeros(st.ngroups),cfg.radiation.t_cmb,st.ngroups,cfg.radiation.edges_ev)[1]
+end
+
+function minimum_intensities(out,step,state,st,cfg,h)
+    grid = Rays.disk(st.r)
+    bath = incident_bath(st,cfg)
+    min_mean = bath+minimum(Rays.moments!(Rays.field(grid,h),grid))
+    min_intensity = minimum((bath+h[i,j])+h[i,j+2] for i in axes(h,1),j in 1:2)
+    Experiment.append_row(joinpath(out,"intensities.csv"),(;step,state,min_mean,min_intensity))
+end
+
 function gap(st,cfg)
     grid = Rays.disk(st.r)
-    bath = A_RAD*cfg.radiation.t_cmb^4*planck_group_fracs!(
-        zeros(st.ngroups),cfg.radiation.t_cmb,st.ngroups,cfg.radiation.edges_ev)[1]
+    bath = incident_bath(st,cfg)
     excess = Rays.moments!(Rays.field(grid,st.ir_history),grid)
     err = (st.E[1,:] .- bath) .- excess
     peak,zone = findmax(abs,err./st.E[1,:])
@@ -37,6 +49,10 @@ function compare_trial(lit,root,pin,trial,out,steps)
         if st.step==ref.step
             stage,c = load_checkpoint(joinpath(dir,"tr-stage-only.h5"))
             c==cfg && stage.r==st.r && st.dt==ref.dt || error("Unmatched stage")
+            # Both terms include the same bath. Interpolate the saved
+            # departures at the physical midpoint, never the BDF history.
+            minimum_intensities(out,step,:midpoint,st,cfg,(before.ir_history+stage.ir_history)/2)
+            minimum_intensities(out,step,:tr_end,st,cfg,stage.ir_history)
             old_n = build_old_stage(before,cfg)
             old_s = combine_bdf2_old(before,stage,cfg;bc,old_n)
             for (point,s,old,part,θ) in ((:tr,stage,old_n,GAMMA,0.5),(:bdf,st,old_s,C2,1.))
@@ -46,6 +62,7 @@ function compare_trial(lit,root,pin,trial,out,steps)
                 end
             end
         end
+        minimum_intensities(out,step,:end,st,cfg,st.ir_history)
         for (model,state) in ((:initial,before),(:control,ref),(:trial,st))
             s = Titan.StellarDiagnostics.surfaces(state,cfg)
             old = build_old_stage(state,cfg;ir_snapshot=true)
