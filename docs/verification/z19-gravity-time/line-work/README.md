@@ -132,6 +132,64 @@ do
 done
 ```
 
+## Continuous comparison over 62.517 years
+
+The predictor was applied continuously across steps 266–274 using
+the process-local experiment on `f9eb08e3`. The trial started at 264
+and reproduced checkpoint 265 exactly with the original iteration.
+After that it used only the final reference clock as a stopping target.
+Each of its [accepted steps](window/sequence.csv) matched both parts
+of the [original clock](window/solver.csv). Both paths used TR-BDF2
+with no retries. All totals below exclude the warmup at 265.
+
+| Measure | Run 60 | Predictor |
+|---|---:|---:|
+| Gas solves | 293 | 193 |
+| Newton iterations | 934 | 705 |
+| GMRES iterations | 33,563 | 24,937 |
+| Transfer computations | 302 | 202 |
+| Cache hits | 9 | 9 |
+| Elapsed seconds in the solver | 1,717.13 | 1,260.47 |
+| H₂ escape (erg) | 2.36121872 × 10⁴⁵ | 2.36121890 × 10⁴⁵ |
+| Signed imbalance (erg) | −4.838 × 10³⁷ | +1.675 × 10³⁸ |
+| Sum of absolute imbalances divided by escape | 2.049 × 10⁻⁸ | 7.689 × 10⁻⁸ |
+
+The [stage audit](window/line-work.csv) reconciles every Newton
+iteration and transfer with the [iteration trace](window/iterations.csv).
+139 solves used predicted coefficients. Both acceptance conditions
+passed on fresh fields at every stage. The [costs](window/cost.csv)
+include the trial logging and 0.122 s of compilation after warmup.
+Peak process RSS reached 6.51 GB during warmup. The measured 26.6%
+elapsed time reduction compares separate executions on the same machine.
+
+Across [all nine matched profiles](window/matched.csv), the largest
+temperature difference was 0.001033 K, the largest fractional density
+difference was 1.096 × 10⁻⁶ and the largest chemical abundance change
+was 3.33 × 10⁻⁸ in H₂. All three maxima occurred in shell 2 at step
+274. The largest velocity difference was 0.0447 cm/s at face index 47.
+The [final angular IR difference](window/directions.csv) reached
+8.58 × 10⁻⁶ of the bath energy density on an outgoing ray.
+
+The [absolute energy imbalance](window/summary.csv) rose by a factor
+of 3.75. Most of it tracks the difference between the escaping energy
+and the line loss held in the gas solves. The sum of absolute continuum
+equation residuals changed by only 0.20%. Agreement at these clocks
+establishes a local cost benefit. The larger imbalance and accumulated
+density difference warrant testing at tighter coupling tolerance and
+over other physical regimes before changing the default.
+
+Repeat from the verification checkout using the variables below.
+
+```bash
+python3 -B scripts/cloud_prefix.py "$Z" 274 "$OUT/through274" --extend
+cmp "$OUT/through274/prefix.sha256" "$p/window/prefix.sha256"
+"${j[@]}" scripts/cloud_line_window.jl "$TABLES" "$Z" \
+  "$OUT/through274/prefix.sha256" "$OUT/secant274" 265 274
+python3 -B scripts/compare_projection_window.py "$Z" "$OUT/through274" \
+  "$OUT/secant274" 265 274 "$OUT/verify274"
+h5diff -q "$OUT/secant274/trial-266.h5" "$OUT/line268/trial-266.h5"
+```
+
 ## Halving the physical step
 
 Starting at checkpoint 265 with the original coupling, two

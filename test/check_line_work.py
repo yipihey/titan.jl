@@ -1,5 +1,6 @@
 """Recompute the work decomposition and check the actual paired stage histories."""
 from pathlib import Path
+import math
 import sys
 import unittest
 from unittest.mock import patch
@@ -60,6 +61,35 @@ class LineWork(unittest.TestCase):
             self.assertEqual(int(case["predictions"]),n)
             self.assertEqual(n>0,case["trial"]=="true")
         self.assertFalse(counts)
+
+    def test_independent_window(self):
+        path = data/"window"
+        base = list(work(path,266,274))
+        trial = list(window(path,1e-6,predict=True))
+        self.assertEqual(formatted(trial),list(records(path/"line-work.csv")))
+        self.assertEqual([r["step"] for r in trial],list(range(265,275)))
+        self.assertEqual(sum(r["predictions"] for r in trial),139)
+        control,secant = records(path/"summary.csv")
+        for totals,rows in ((control,base),(secant,trial[1:])):
+            self.assertEqual(sum(int(r["gmres"]) for r in rows),int(totals["gmres"]))
+            self.assertEqual(sum(r["gas_solves"]+2 for r in rows),
+                             int(totals["transfers"])+int(totals["reuses"]))
+        self.assertEqual(sum(r["newton"] for r in base),934)
+        self.assertEqual(sum(r["newton"] for r in trial[1:]),705)
+        self.assertTrue(all(not r["extra_calls"] for r in trial+base))
+        replay = list(records(path/"sequence.csv"))[1:]
+        for a,b in zip(records(path/"solver.csv"),replay,strict=True):
+            for key in ("step","mode","time_s","time_lo_s","dt_s","rejected_newton","rejected_error"):
+                self.assertEqual(a[key],b[key])
+        self.assertEqual(control["duration_s"],secant["duration_s"])
+        self.assertEqual(math.fsum(abs(float(r["imbalance"])) for r in replay),
+                         float(secant["absolute_erg"]))
+        self.assertEqual(math.fsum(float(r["escaped_erg"]) for r in replay),
+                         float(secant["escaped_erg"]))
+        peaks = [r for r in records(path/"matched.csv") if r["field"]=="T"]
+        self.assertEqual([r["time_lo_s"] for r in peaks],[r["time_lo_s"] for r in replay])
+        self.assertEqual([float(r["time_s"]) for r in peaks],[float(r["time_s"]) for r in replay])
+        self.assertEqual(max(float(r["max_abs"]) for r in peaks),0.0010331199484880926)
 
     def test_split(self):
         half = data/"half"
