@@ -731,49 +731,41 @@ end
     return one(δ) / (one(δ) + u + 0.5 * r * r)
 end
 
+# The stored coordinates a and b have unit total with their implicit
+# complement. Re-adding all three rounded fractions can move an unchanged
+# composition by an ulp. Sum the changes about one instead. If the total
+# would shrink by more than half, use the positive sum to avoid cancellation
+# near zero. Also retain the positive sum when any trace guard is active.
+@inline function _simplex_pair(a, b, da, db)
+    floor = 1e-300
+    neutral = 1.0 - a - b
+    w0 = max(neutral, floor)
+    wa = max(a, floor) * _posmap(da)
+    wb = max(b, floor) * _posmap(db)
+    change = (wa - a) + (wb - b)
+    total = if min(a,b,neutral) >= floor && pval(change) >= -0.5
+        one(change) + change
+    else
+        w0 + wa + wb
+    end
+    scale = one(total) / total
+    return w0 * scale, wa * scale, wb * scale
+end
+
 """
-Unpack coupled species `(x_Hp, x_H2, x_Hep, x_Hepp[, x_Dp, x_HD])` from base state `x0`
-and dimensionless Newton corrections `δx` using positive-by-construction simplex coordinates!
-Guarantees strict positivity and exact element conservation `x_H + x_Hp + x_H2 ≡ 1`,
-`x_He + x_Hep + x_Hepp ≡ 1` (and `x_D + x_Dp + x_HD ≡ 1` when deuterium is active).
+Decode the positive H, He and optional D fractions from the coupled Newton
+coordinates. For an interior base state a zero correction is the identity.
+The neutral component is implicit in the state. All three weights in each
+element share a normalization, with the usual floating point roundoff.
 """
 @inline function unpack_species_softmax(x0::AbstractVector{Float64}, δx,
                                         include_D::Bool)
-    S = promote_type(eltype(δx), Float64)
-    # Hydrogen simplex: (H, H+, H2)
-    xHp0 = x0[I_HP]
-    xH20 = x0[I_H2]
-    xH0  = max(1.0 - xHp0 - xH20, 1e-300)
-    wHp  = max(xHp0, 1e-300) * _posmap(δx[I_HP])
-    wH2  = max(xH20, 1e-300) * _posmap(δx[I_H2])
-    invH = one(S) / (xH0 + wHp + wH2)
-    xHp  = wHp * invH
-    xH2  = wH2 * invH
-    xH   = xH0 * invH
-
-    # Helium simplex: (He, He+, He++)
-    xHep0  = x0[I_HEP]
-    xHepp0 = x0[I_HEPP]
-    xHe0   = max(1.0 - xHep0 - xHepp0, 1e-300)
-    wHep   = max(xHep0,  1e-300) * _posmap(δx[I_HEP])
-    wHepp  = max(xHepp0, 1e-300) * _posmap(δx[I_HEPP])
-    invHe  = one(S) / (xHe0 + wHep + wHepp)
-    xHep   = wHep  * invHe
-    xHepp  = wHepp * invHe
-    xHe    = xHe0  * invHe
-
+    xH,xHp,xH2 = _simplex_pair(x0[I_HP],x0[I_H2],δx[I_HP],δx[I_H2])
+    xHe,xHep,xHepp = _simplex_pair(x0[I_HEP],x0[I_HEPP],δx[I_HEP],δx[I_HEPP])
     if include_D && length(x0) >= 6
-        xDp0 = x0[I_DP]
-        xHD0 = x0[I_HD]
-        xD0  = max(1.0 - xDp0 - xHD0, 1e-300)
-        wDp  = max(xDp0, 1e-300) * _posmap(δx[I_DP])
-        wHD  = max(xHD0, 1e-300) * _posmap(δx[I_HD])
-        invD = one(S) / (xD0 + wDp + wHD)
-        xDp  = wDp * invD
-        xHD  = wHD * invD
-        xD   = xD0 * invD
+        xD,xDp,xHD = _simplex_pair(x0[I_DP],x0[I_HD],δx[I_DP],δx[I_HD])
     else
-        xDp = zero(S); xHD = zero(S); xD = zero(S)
+        xD = xDp = xHD = zero(xH)
     end
     return (; xH, xHp, xH2, xHe, xHep, xHepp, xD, xDp, xHD)
 end

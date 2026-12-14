@@ -28,7 +28,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_M
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
-using ..Gravity: add_gravity_work!, grav_accel, ExternalHalo, halo_mass
+using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
@@ -55,7 +55,7 @@ using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, D_OVER_H,
 using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_source, _vef_extinction
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, _tdc_par, tdc_dmix, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
-             tdc_pturb, tdc_F!, tdc_exchange, tdc_gas_exchange
+             tdc_pturb, tdc_F!, tdc_gas_exchange!
 using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
 import ..LinearResponse: lresp_aux
 
@@ -871,7 +871,7 @@ struct OldStageData
     E::Matrix{Float64}
     x_chem::Matrix{Float64}        # old coupled chemical species fractions (ns × nz)
     Y_nuc::Matrix{Float64}         # old coupled nuclear abundances (nnuc × nz)
-    kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
+    kstar::Vector{Float64}         # BDF2 kinetic, turbulent and self-gravity history correction [erg]
     gas::Vector{GasStorage}        # conserved products before stage rounding
     ir::Union{Nothing,TimeRays.Stage}
     lines::Union{Nothing,H2Stage}  # held radiation, transient and stage-local

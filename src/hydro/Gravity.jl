@@ -149,6 +149,15 @@ end
     return h === nothing ? self : self + halo_potential(h,r)
 end
 
+# Quadratic part of the fixed-grid binding energy on a state increment.
+# Each shell contributes half its mass to each adjacent node. The
+# origin has no self term and a static halo contributes only linearly.
+@inline function binding_quadratic(k,r,m,reference,delta_mass)
+    left = k == 1 ? zero(delta_mass) : (m[k]-reference[k])/r[k]
+    right = (m[k+1]-reference[k+1])/r[k+1]
+    -(G_NEWTON/2)*delta_mass*(left+right)
+end
+
 # Difference of adjacent cell derivatives of U. The nonlocal sums
 # telescope. The central node has no self term, even if r[1] has drifted.
 @inline function potential_jump(r,m,j,M,h)

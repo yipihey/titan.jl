@@ -3,6 +3,8 @@ using Test, Titan, ForwardDiff
 using Titan.Constants: G_NEWTON
 using Titan.MeshMotion: zone_volume
 using Titan.Gravity: potential_jump, outer_specific_energy, halo_potential, halo_mass, add_gravity_work!
+using Titan.Gravity: binding_quadratic
+using Titan.Trbdf2: B_BDF
 
 # Differentiate the entire discrete potential independently of the local stencil.
 function binding(dm,r,h)
@@ -20,6 +22,29 @@ end
         dm = [zone_volume(r[k],r[k+1],true)/(1+k/n) for k in 1:n]
         m = [0.0;cumsum(dm)]
         grad = ForwardDiff.gradient(x->binding(x,r,h),dm)
+        # Compare the shell operator with the derivative of the entire
+        # discrete binding energy. Include changes of the exterior mass.
+        g = dm .* [1+0.08*sin(k) for k in 1:n]
+        b = dm .* [1-0.05*cos(k) for k in 1:n]
+        function quadratic(x,y)
+            mx,my = [0.;cumsum(x)],[0.;cumsum(y)]
+            sum(binding_quadratic(k,r,mx,my,x[k]-y[k]) for k in 1:n)
+        end
+        bind(x) = binding(x,r,h)
+        slope(x,dx) = sum(ForwardDiff.gradient(bind,x).*dx)
+        # Allow one rounding of each nodal term per evaluation of
+        # binding energy and of both gradients, including the halo.
+        bound = 8*(n+1)*eps(maximum(abs,bind.((dm,g,b))))
+        for θ in (0.,0.5,0.8,1.)
+            linear = slope(dm .+ θ.*(b.-dm),b.-dm)
+            @test abs(bind(b)-bind(dm)-linear-(1-2θ)*quadratic(b,dm)) <= bound
+        end
+        B = B_BDF
+        star = g .+ B.*(g.-dm)
+        expected = bind(b)-((1+B)*bind(g)-B*bind(dm))
+        correction = B*(1+B)*quadratic(g,dm)-quadratic(b,star)
+        @test abs(expected-slope(b,b.-star)-correction) <= bound
+        @test abs(correction) > bound
         exact = diff(grad)
         jumps = [potential_jump(r,m,j,(dm[j-1]+dm[j])/2,h) for j in 2:n]
         @test jumps ≈ exact rtol=1e-12

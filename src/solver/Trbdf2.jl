@@ -13,6 +13,7 @@ using ..Config: TitanConfig
 using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage
 import ..TimeRays
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
+using ..Gravity: binding_quadratic
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
@@ -234,6 +235,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        trace_x_weight::Float64 = 1e-8,
                        underflow_guard::Float64 = 1e-250,
                        st_g_out::Union{Nothing,SimState} = nothing,
+                       midpoint_log = nothing,
                        lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
     check_h2_mode(st, cfg, lines)
@@ -246,6 +248,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
+    radiation_retry = false
 
     for _ in 1:cfg.solver.max_retries
         # An error retry can change a proposed landing on target into
@@ -279,6 +282,29 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                      u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
 
                 if res1.converged
+                    if hasproperty(res1,:midpoint)
+                        peak = res1.midpoint
+                        limit = cfg.solver.dterr_rtol
+                        retry = !(peak.fraction <= limit)
+                        midpoint_log === nothing || push!(midpoint_log,
+                            (;dt_s=dt,tr_dt=GAMMA*dt,peak...,limit,retry))
+                        if retry
+                            # Only the scratch state st_g has advanced. This
+                            # is an accuracy rejection, never a BE trigger.
+                            nrej_err += 1
+                            radiation_retry = true
+                            if dt == cfg.solver.dt_min || !isfinite(peak.fraction)
+                                _flush_rejects!(st,nrej_newton,nrej_err)
+                                mode = isfinite(peak.fraction) ? :radiation_floor : :nonfinite_error
+                                return (ok=false,dt_used=dt,mode,niters=res1.niters,
+                                        err_est=peak.fraction/limit)
+                            end
+                            # No known error order at a positivity crossing.
+                            # Bisect and avoid immediate regrowth on success.
+                            dt = max(dt/2,cfg.solver.dt_min)
+                            continue
+                        end
+                    end
                     copyto!(st, st_g)
                     _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
@@ -313,7 +339,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 has_cauchy = (res1.ncauchy + st2_cauchy) > 0
                                 under_res  = (0.0 < err < 0.15)
                                 low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
-                                fac_max = if nrej_newton > 0
+                                fac_max = if nrej_newton > 0 || radiation_retry
                                     1.0
                                 elseif has_cauchy
                                     (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
@@ -343,7 +369,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 thermal = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
                                 dt_phys_next = min(compression, convection, thermal)
                                 nk.next_limiter = if dt * fac <= dt_phys_next
-                                    nrej_newton > 0 ? :newton_retry : :controller
+                                    radiation_retry ? :radiation_retry : nrej_newton > 0 ? :newton_retry : :controller
                                 elseif compression == dt_phys_next
                                     :compression
                                 elseif convection == dt_phys_next
