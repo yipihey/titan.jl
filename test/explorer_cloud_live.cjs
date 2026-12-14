@@ -6,8 +6,8 @@ const fs=require("node:fs");
 const path=require("node:path");
 const [url,root]=process.argv.slice(2);
 const id=new URL(url).searchParams.get("run");
-const digest=require("node:crypto").createHash("sha256")
-  .update(fs.readFileSync(path.join(root,"provenance.json"))).digest("hex");
+const hash=data=>require("node:crypto").createHash("sha256").update(data).digest("hex");
+const digest=hash(fs.readFileSync(path.join(root,"provenance.json")));
 
 (async()=>{
   const browser=await chromium.launch({headless:true,args:["--disable-gpu","--renderer-process-limit=1",
@@ -16,24 +16,45 @@ const digest=require("node:crypto").createHash("sha256")
     const p=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
     const errors=[];
     p.on("pageerror",e=>errors.push(String(e)));
+    const profiles=new Map();
+    p.on("response",response=>{
+      const file=new URL(response.url());
+      if (response.ok() && file.pathname.endsWith("/"+id+"/frames.f32"))
+        profiles.set(file.searchParams.get("v"),response.headers());
+    });
     await p.goto(url);
     await p.waitForFunction(()=>window.__ready);
-    let last=-1;
+    let last=-1, previousBytes=0;
     for (let i=0;i<3;i++) {
       if (i) await p.waitForFunction(prev=>{
         const {ST,RUNS}=window.__ex;
         return RUNS[ST.run].frames[ST.i].s.step>prev;
       },last,{timeout:600000,polling:1000});
-      const frame=await p.evaluate(()=>{
+      const frame=await p.evaluate(async()=>{
         const {ST,RUNS}=window.__ex,R=RUNS[ST.run];
         const {step,T_c,dt_s}=R.frames[ST.i].s;
+        const digest=await crypto.subtle.digest("SHA-256",R.buf);
         return {id:ST.run,provenance:R.source.provenance_id,step,T_c,dt_s,
+                version:R.v,bytes:R.buf.byteLength,
+                sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join(""),
                 index:ST.i,count:R.frames.length,fields:R.meta.fields.length};
       });
       assert.equal(frame.id,id);
       assert.equal(frame.provenance,digest);
       assert.equal(frame.index,frame.count-1);
       assert.equal(frame.fields,133);
+      // The writer may have advanced again. Only the observed prefix is fixed.
+      const bytes=fs.readFileSync(path.join(root,"export","frames.f32")).subarray(0,frame.bytes);
+      assert.equal(bytes.length,frame.bytes);
+      assert.equal(hash(bytes),frame.sha256);
+      const headers=profiles.get(frame.version);
+      assert.equal(headers["x-titan-layout"],"byteplanes-v1");
+      assert.equal(headers["content-encoding"],"gzip");
+      frame.reused=Number(headers["x-titan-offset"]);
+      frame.transferred=Number(headers["content-length"]);
+      assert.equal(frame.reused,previousBytes);
+      assert(frame.transferred>0);
+      previousBytes=frame.bytes;
       const data=fs.readFileSync(path.join(root,"diagnostics.csv"),"utf8").trim().split("\n");
       const keys=data.shift().split(",");
       const row=data.map(r=>r.split(",")).find(r=>Number(r[keys.indexOf("step")])===frame.step);

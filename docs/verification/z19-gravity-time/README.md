@@ -82,3 +82,57 @@ python3 -B test/check_cloud_startup.py --run run60 "$old" "$d" | cmp - "$d/paire
 
 Use the resume command once after the first target. Its wall, step
 and time limits are computational controls. None defines stellar death.
+
+## Live restart from step 23
+
+The [mobile browser](../../../test/explorer_cloud_live.cjs) reopened
+the verified state during compilation and followed two updates on the
+public route. It compared the SHA-256 of the entire decoded profile
+buffer at each observation with the local solver export through that
+frame. The [measurements](continuation/live.jsonl) include every shell
+and all 133 stored fields. Reuse counts refer to raw bytes. Transfer
+counts cover only the compressed binary response body.
+
+| Step | Frames | Decoded bytes | Reused bytes | Transferred bytes |
+|---:|---:|---:|---:|---:|
+| 23 | 24 | 1,276,800 | 0 | 308,339 |
+| 26 | 27 | 1,436,400 | 1,276,800 | 52,579 |
+| 33 | 34 | 1,808,800 | 1,436,400 | 122,280 |
+
+The [independent public check](continuation/public.json) subsequently
+verified 36 frames through step 35, including 1,915,200 profile bytes,
+diagnostics, H₂ stage energies and continuum budgets. A rerun on a
+live calculation will encounter different versions and frame counts.
+
+Through step 33, all original checkpoint digests and history rows
+were retained. The [ten resumed durations](continuation/paired.csv)
+match Run 57 through 73,142.84 yr. The maximum [temperature change
+between runs](continuation/end.csv) is 8.64e−5 K at shell 81. Over
+these ten steps the sum of absolute energy imbalances fell from
+5.64e37 to 5.51e36 erg. Absolute radiation residuals fell from
+8.65e36 to 7.76e36 erg. The [first resumed solve](continuation/cost.csv)
+took 327.84 s including compilation. The next nine took 37.91 s total.
+A comparison of different solver revisions cannot isolate restart error.
+
+Use a fresh OUT directory. Set URL to the viewer root with the final
+slash. The last two commands require live access. The browser test
+also needs a growing run with a snapshot after each step.
+
+```sh
+d=docs/verification/z19-gravity-time
+b=docs/verification/z19-density
+python3 -B scripts/cloud_prefix.py "$Z" 33 "$OUT" --extend
+python3 -B scripts/red_reversal.py "$Z" 33 --core --z19 > "$OUT/core.csv"
+python3 -B scripts/cloud_line_budget.py "$OUT" > "$OUT/lines.csv"
+for f in solver diagnostics conservation radiation_budget radiation_midpoints h2_stages lines core
+do
+  (cat "$d/startup/$f.csv"; tail -n +2 "$d/continuation/$f.csv") | cmp - "$OUT/$f.csv"
+done
+cat "$d/startup/prefix.sha256" "$d/continuation/prefix.sha256" | cmp - "$OUT/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$OUT" 23 24 33 | cmp - "$d/continuation/cost.csv"
+python3 -B test/check_cloud_startup.py --run run60 "$b/startup" "$d/startup" "$b/continuation" "$d/continuation" | cmp - "$d/continuation/paired.csv"
+file=ck/ck_000000033.h5
+python3 -B scripts/compare_cloud_states.py "$RUN/$file" "$Z/$file" | cmp - "$d/continuation/end.csv"
+python3 -B scripts/explorer/verify.py "$URL" run60 "$Z"
+node test/explorer_cloud_live.cjs "${URL}?run=run60" "$Z"
+```

@@ -175,3 +175,9 @@ are checked separately by the append test above.
 ```sh
 node test/explorer_transfer.cjs --reopen "$SAVED" "$SAVED" "$SAVED" "$RUN/export/frames.f32"
 ```
+
+A [packed Run 57 check](packed-repeat.jsonl) in the local two-run
+viewer took 5.362 s on first load and 0.910 s on reopening. The
+[Run 60 live test](../../z19-gravity-time/README.md#live-restart-from-step-23)
+measured partial transfers through the public route after a solver
+restart and checked the decoded buffers against the growing export.
