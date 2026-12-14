@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_dissociation import KB, EV, H_LEVELS, partition, dissociation_constant, predict
+from cloud_dissociation import KB, EV, H_LEVELS, partition, dissociation_constant, neutral_mode, predict
 from cloud_chemistry import forward
 
 
@@ -43,6 +43,37 @@ class Dissociation(unittest.TestCase):
         self.assertAlmostEqual(r["reverse_eos"]/r["forward"],1.)
         self.assertAlmostEqual(r["net_full"]/r["forward"],.5)
         self.assertAlmostEqual(r["eos_error_over_gross"],0.)
+
+    def test_relaxation_slope(self):
+        # Perturb molecule number at fixed total nuclei. Use the full rate
+        # expression so omitting the H₂ collider derivative is detectable.
+        T,H,M,He = 1745.,3e12,4.6e13,7e12
+        for K in (1e8,H*H/M,1e12):
+            def rate(delta):
+                atom = H-2*delta
+                parts = forward(T,atom,M+delta,He)
+                gross = sum(parts["forward_"+k] for k in ("H","H2","He"))
+                return gross*(1-K*(M+delta)/atom**2)
+            slope,eq = neutral_mode(T,H,M,He,K)
+            # Centred difference of a cubic, with its h² error eliminated.
+            def difference(h):
+                return (rate(h)-rate(-h))/(2*h)
+            h = H/128
+            self.assertTrue(math.isclose(slope,(4*difference(h/2)-difference(h))/3,rel_tol=2e-12))
+            self.assertTrue(math.isclose((H+2*(M-eq))**2,K*eq,rel_tol=2e-12))
+        with self.assertRaises(ValueError):
+            neutral_mode(T,H,M,-1.,1e8)
+
+    def test_endpoint_timescale(self):
+        T,H,M,He = 1520.,1.2e11,6.5e12,1e12
+        sample = dict(step=280,zone=1,T_K=T,nH_tot=H+2*M,xH2=2*M/(H+2*M),neutral=0.,
+                      **forward(T,H,M,He))
+        levels = [(0.,38.)]
+        row = predict(sample,levels,levels,dt=5e7)
+        self.assertTrue(math.isclose(row["dt_over_relaxation"],5e7/row["relaxation_s"]))
+        self.assertEqual(row["net_eos"]>0,row["xH2_eq"]>row["xH2"])
+        with self.assertRaises(ValueError):
+            predict(sample,levels,levels,dt=0.)
 
 
 if __name__ == "__main__":

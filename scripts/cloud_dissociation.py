@@ -4,7 +4,9 @@ python3 -B scripts/cloud_dissociation.py TABLE_ROOT DUNHAM.csv CHEMISTRY.csv
 Use one location from cloud_chemistry.py. Keep the same forward rate and
 neglect nonideal corrections. Compare both H₂ level lists at fixed ground-state
 H, then isolate the effect of H excitation with the original H₂ levels.
+Add --solver SOLVER.csv for the local response at each accepted duration.
 """
+import argparse
 import csv
 import hashlib
 import math
@@ -51,7 +53,26 @@ def dissociation_constant(T, Z):
     return (math.pi*M_H*KB*T / PLANCK**2)**1.5 * 16/Z * math.exp(-D0/(KB*T))
 
 
-def predict(sample, eos, full):
+def neutral_mode(T,H,H2,He,K):
+    """Local derivative of d[H₂]/dt with respect to [H₂] in s⁻¹.
+
+    Freeze T, He, other species and the total [H]+2[H₂]. K=[H]²/[H₂]
+    at ideal chemical equilibrium. This is one channel of the rate
+    Jacobian, with no thermal, transport or other species response.
+    """
+    if not (0<K<math.inf and H+2*H2>0 and all(0<=n<math.inf for n in (H,H2,He))):
+        raise ValueError("Expected finite, nonnegative densities and a positive neutral inventory and K")
+    k = forward(T,1.,0.,1.)
+    c = k["forward_H"]*(H+H2/8)+k["forward_He"]*He
+    # d[H]/d[H₂] = -2. The collider concentration changes too.
+    slope = -15/8*k["forward_H"]*(H*H-K*H2) - c*(4*H+K)
+    # Solve 2[H]² + K[H] - K([H]+2[H₂]) = 0 at the same inventory.
+    total = H+2*H2
+    atom_eq = 2*total/(1+math.sqrt(1+8*total/K))
+    return slope,atom_eq**2/K
+
+
+def predict(sample, eos, full, *, dt=None):
     T = float(sample["T_K"])
     # Recover the atomic density from the independent H-collider column,
     # which is k_H(T) n(H)^3. This retains the same deuterium convention.
@@ -69,23 +90,58 @@ def predict(sample, eos, full):
     # Keep the earlier ground-state predictions available as controls.
     Z_H = partition(T,H_LEVELS)
     rev_excited = rev_a*(Z_H/4)**2
-    return dict(step=sample["step"],zone=sample["zone"],T_K=T,Z_eos=a,Z_full=b,
+    row = dict(step=sample["step"],zone=sample["zone"],T_K=T,Z_eos=a,Z_full=b,
                 forward=gross,reverse_eos=rev_a,reverse_full=rev_b,
                 net_eos=gross-rev_a,net_full=gross-rev_b,recorded=observed,
                 eos_error_over_gross=(gross-rev_a-observed)/(gross+rev_a),
                 reverse_ratio=b/a,Z_H=Z_H,reverse_excited_H=rev_excited,
                 excited_error_over_gross=(gross-rev_excited-observed)/(gross+rev_excited))
+    if dt is not None:
+        if not 0<dt<math.inf:
+            raise ValueError("Invalid step duration")
+        He = float(sample["forward_He"])/forward(T,H,0.,1.)["forward_He"]
+        K = dissociation_constant(T,a)*(Z_H/4)**2
+        slope,eq = neutral_mode(T,H,H2,He,K)
+        row.update(dt_s=dt,xH2=float(sample["xH2"]),xH2_eq=2*eq/float(sample["nH_tot"]),
+                   dR_dH2_s=slope,relaxation_s=-1/slope if slope<0 else None,
+                   dt_over_relaxation=-dt*slope if slope<0 else None)
+    return row
 
 
-if __name__ == "__main__":
-    root, source, history = map(Path,sys.argv[1:])
-    full = read_states(root)
+def read_eos(source):
     with source.open() as f:
         eos = [(float(r["energy_erg"]),float(r["g"])) for r in csv.DictReader(f)]
     if len(eos)!=258 or eos[0]!=(0.,1.) or not all(0<=e<math.inf and 0<g<math.inf for e,g in eos):
         raise ValueError("Expected Titan's 258 Dunham levels")
+    return eos
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("root","source","history"):
+        parser.add_argument(name,type=Path)
+    parser.add_argument("--solver",type=Path,help="Match solver.csv and include local neutral relaxation")
+    args = parser.parse_args()
+    root,source,history = args.root,args.source,args.history
+    full = read_states(root)
+    eos = read_eos(source)
+    steps = {}
+    if args.solver:
+        with args.solver.open() as f:
+            for r in csv.DictReader(f):
+                if r["step"] in steps:
+                    raise ValueError("Duplicate solver step")
+                steps[r["step"]] = r
+    rows = []
     with history.open() as f:
-        rows = [predict(row,eos,full) for row in csv.DictReader(f)]
+        for row in csv.DictReader(f):
+            dt = None
+            if args.solver:
+                stat = steps[row["step"]]
+                if float(stat["time_s"])!=float(row["time_s"]):
+                    raise ValueError("Mismatched solver clock")
+                dt = float(stat["dt_s"])
+            rows.append(predict(row,eos,full,dt=dt))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
