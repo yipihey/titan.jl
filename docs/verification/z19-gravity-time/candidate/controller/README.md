@@ -77,8 +77,48 @@ predict retries along the changed trajectory.
 The two windows were chosen for known failures. Both benefit from
 avoiding a large increase after a costly low-error step. They provide
 no evidence for raising the cap at 266 or for shrinking all steps
-with many H₂ refreshes. Test longer intervals including successful
-growth before adopting a rule. Keep the original settings in Run 60.
+with many H₂ refreshes.
+
+### Repeating the growth rule
+
+Both [trials](series/work.csv) reproduced step 136 exactly from 135.
+After this warmup the solver advanced to the original two-part clock
+at 143, a duration of 7,164,629,972.659474 s. Each step used its own
+stage counts and error. On a step with no retries, error between zero
+and 0.15 and at least 16 Newton iterations in one stage, limit the
+*next* growth factor. The [hold trial](series/hold-decisions.csv) caps
+it at one. The [shrink trial](series/shrink-decisions.csv) uses 0.90
+after a Cauchy step, otherwise 15 divided by the larger stage count
+bounded to [0.85, 0.95]. This isolates one part of 5c940226. All
+other limits, physics and acceptance tests remain active.
+
+| Path | Steps | Newton retries | GMRES | H₂ transfers | Largest drop | Reversals | Total log variation |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Original | 7 | 2 | 9,556 | 44 | 70% | 2 | 2.233 |
+| [Hold](series/hold-sequence.csv) | 18 | 3 | 20,296 | 99 | 50% | 2 | 1.751 |
+| [Shrink](series/shrink-sequence.csv) | 10 | 1 | 9,017 | 54 | 55% | 4 | 1.824 |
+
+The last three columns start with the accepted Δt at 136 and end
+before the first proposal shortened to hit the target. Reversals count
+direction changes across nonzero increments. Variation sums absolute
+log ratios of successive durations. Work includes the landing and all
+retries. Shrink needed one short landing step. Hold failed once on
+the capped proposal and took two steps to land. Even excluding both
+of these, hold used 17,708 GMRES iterations. The hold trial exceeded
+the original budget of twice the reference step count. A [cold
+restart](series/restart.csv) from trial step 149 reproduced 150
+exactly, then continued. Its work includes one extra transfer to
+initialize the field. Timings include compilation on restart.
+
+Maximum [profile differences](series/profiles.csv) from the original
+were 0.0213 K and 2.93 × 10⁻⁶ in H₂ abundance or less. The summed
+absolute energy imbalance divided by H₂ escape fell from 19.68 parts
+per million to 3.41 with hold and 8.77 with shrink. The reference
+also has time discretization error. Neither measurement establishes
+absolute accuracy. Shrink reduced GMRES work by 5.6% while increasing
+transfers by 22.7% and doubling reversals. Keep the original controller.
+To address the peak at 266, prioritize reducing [repeated gas
+solves](../../line-work/README.md) and keep the line closure tests.
 
 ### Physical limits
 
@@ -217,6 +257,26 @@ do
   cmp "$OUT/checked/$k.csv" "$p/windows/$k.csv"
 done
 cmp "$OUT/checked/work.csv" "$p/windows/work.csv"
+d="$OUT/through357"
+series() {
+  "${j[@]}" scripts/cloud_growth_series.jl "$TABLES" "$Z" "$d/prefix.sha256" "$1" 136 143 "${@:2}"
+}
+series "$OUT/shrink" shrink
+series "$OUT/pause" hold --pause
+series "$OUT/hold" hold "$OUT/pause"
+h5diff -q "$OUT/pause/trial-150.h5" "$OUT/hold/trial-150.h5"
+python3 -B test/check_growth_window.py --series "$Z" "$d" "$OUT/hold" "$OUT/shrink" "$OUT/series"
+for f in work profiles
+do
+  cmp "$OUT/series/$f.csv" "$p/series/$f.csv"
+done
+for arm in hold shrink
+do
+  for f in decisions sequence radiation
+  do
+    cmp "$OUT/$arm/$f.csv" "$p/series/$arm-$f.csv"
+  done
+done
 python3 -B test/test_cloud_step_limits.py
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G" \
   scripts/cloud_density_cap.jl "$TABLES" "$Z" "$d/prefix.sha256" "$OUT/cap" 330 335
