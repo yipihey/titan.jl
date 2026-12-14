@@ -8,6 +8,8 @@ explorer catalog. Face numbers name the shell on the inside.
 
 The [cold shell at step 93](cold/README.md) subsequently reaches
 5.14 K one zone inward while H₂ heats the gas.
+The [coupled perturbation test](response/README.md) measures whether
+a small heat exchange between shells grows over steps 64 and 69.
 
 ## What is measured
 
