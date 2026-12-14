@@ -4,6 +4,37 @@ include("../scripts/background_balance.jl")
 import Titan.TimeRays as Rays
 using Titan.Trbdf2: GAMMA, B_BDF, C2
 
+@testset "Positive TR endpoint feasibility" begin
+    (;st,cfg) = bath_state(4,0.1,0.,true;edges=[0.01,0.02,0.03],transient_ir=true)
+    L = EqLayout(cfg)
+    st.r .= 0:4
+    st.E .= 1
+    dt = 2.
+    rows = zeros(L.neqn*(st.nz+1))
+    dm = fill(2.,st.nz)
+    cs = fill(3.,st.nz)
+    kap = fill(4/C_LIGHT,size(st.E))
+    measure() = Titan.Trbdf2._midpoint_defect(st,L,dt,rows,dm,cs,kap)
+    row(k,g) = (k-1)*L.neqn + idx_E(L,g)
+    rows[row(1,1)] = 1000. # separate angular equation
+    rows[row(1,2)] = 1. # positive but removable by reducing E
+    @test measure().fraction == 0
+    # At E=0, two groups overshoot the available power by 6 and 3.
+    # The deficit in another group cannot compensate either excess.
+    storage = zone_volume(1.,2.,true)/dt
+    rows[row(2,2)] = storage + 4 + 6
+    rows[row(2,3)] = storage + 4 + 3
+    rows[row(2,4)] = -100
+    rows[row(1,2)] = zone_volume(0.,1.,true)/dt + 4 + 8
+    peak = measure()
+    @test (peak.shell,peak.group) == (2,2)
+    @test peak.erg ≈ dt*(1+B_BDF)*9
+    @test peak.acoustic == 18
+    @test peak.fraction ≈ (1+B_BDF)
+    rows[row(3,2)] = NaN
+    @test measure().fraction == Inf
+end
+
 @testset "IR changes below one energy spacing" begin
     (;st,cfg,bc,E,radius) = bath_state(8,0.1,0.,true;transient_ir=true)
     L = EqLayout(cfg)

@@ -31,7 +31,10 @@ using .Experiment
         open(joinpath(split_dir,"solver.csv"),"a") do io
             println(io,"9999,stale")
         end
+        checks = joinpath(split_dir,"radiation_midpoints.csv")
+        write(checks,"step,check\n1,1\n1,2\n2,1\n")
         Experiment.main(["resume",split_dir,"-","100","-1","default","0.03","1","1e6","1","1","1e15"])
+        @test readlines(checks) == ["step,check","1,1","1,2"]
         first_row = split(readlines(joinpath(split_dir,"conservation.csv"))[2],',')
         @test abs(parse(Float64, last(first_row))) < 1e-11
         @test before == read(joinpath(split_dir,"ck","ck_000000001.h5"))

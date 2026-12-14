@@ -227,7 +227,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     L = check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     ck = checkpoint(dir,st,cfg)
-    for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget")
+    for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget","radiation_midpoints")
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
     # A crash may leave frames and milestone records ahead of the durable step.
@@ -287,8 +287,13 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         if lines !== nothing
             transfers,reuses = lines.transfers,lines.reuses
         end
-        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage)
+        midpoint_log = NamedTuple[]
+        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage,midpoint_log)
         res = timing.value
+        for (i,check) in enumerate(midpoint_log)
+            append_row(joinpath(dir,"radiation_midpoints.csv"),(;step=prev.step+1,check=i,check...))
+        end
+        status["rejected_radiation"] = count(c->c.retry,midpoint_log)
         elapsed = timing.time
         status["step_allocated_bytes"] = timing.bytes
         status["step_gc_s"] = timing.gctime

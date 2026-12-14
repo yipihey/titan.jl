@@ -669,6 +669,7 @@ resuming. Avoid sharing writable runs across hosts.
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
 | radiation_budget.csv | Coupled spectral runs only. Raw continuum radiation equation errors for each accepted step, in erg and relative to local radiation energy. |
+| radiation_midpoints.csv | Multigroup transient IR trials. Peak local energy defect for each converged, angularly admissible TR proposal, including retries. |
 | diagnostics.csv, export/ | Frame scalars, Explorer index, profiles and timings |
 | milestones/ | First sampled states meeting named criteria in the lineage |
 
@@ -1178,8 +1179,7 @@ when storage plus outward loss exceeds the supply. Only the accepted
 stages enter radiation_budget.csv. An endpoint alone has weight one
 for backward Euler, including fallback. TR-BDF2 uses 1/√2 and
 1 − 1/√2. Multiply the weighted rows by the accepted step duration
-before summing. Corrections to the state and step acceptance are
-unchanged.
+before summing. This ledger describes accepted steps only.
 
 - `centre_group1_erg` is the signed sum in the first shell and group.
 - `signed_erg` sums signed contributions over the full mesh.
@@ -1194,6 +1194,42 @@ unchanged.
 
 Inspect this local measure alongside the global energy budget. Neither
 tests the physical closure or provides a discretization error estimate.
+
+### Experimental midpoint check on a fixed illuminated sphere
+
+With transient IR and multiple groups, the TR-BDF2 solver also checks
+the unweighted energy rows for groups 2 and higher before BDF2. Group
+1 has separate angular history and endpoint positivity checks. Hold
+the converged fluxes, opacity, emission, advection and work fixed. For
+row R in erg/s, decreasing the endpoint energy density E to zero leaves
+
+    R₀ = R − (V / tr_dt + Δm c κ_E / 2) E
+
+Here V is the shell volume and Δm is the stage mass. If R₀ is positive,
+no nonnegative E can close that frozen row. Sum positive R₀ within each
+shell and multiply by tr_dt × (1 + B_BDF), the TR weight in the full
+step budget. Divide by the same local Δm cₛ² used in the H₂ thermal
+check. A fraction above the requested relative timestep accuracy
+(`dterr_rtol`) rejects the proposal. This is a separate local budget,
+without the embedded estimator's allowance for controller overshoot.
+It cannot detect every radiation error. Transport and material
+coefficients can change when the coupled system is solved again.
+
+The response near a positivity boundary has no assumed power law.
+Bisect the timestep and cap growth on the first acceptance after a
+retry. This counts toward `rejected_error` and never by itself
+triggers backward Euler fallback. At the minimum timestep the solver
+returns `radiation_floor` without advancing. Nonfinite defects fail.
+
+In `radiation_midpoints.csv`, `step` is the attempted step and
+`check` orders its evaluated midpoints. `dt_s` and `tr_dt` are
+the proposed full and TR durations in seconds. `shell` maximizes
+`fraction`, the ratio of `erg` to `acoustic`, both in erg.
+`group` gives its largest contributor, zero for no excess. Indices
+start at one. `limit` and `retry` describe this check alone.
+The step can still fail later. Resume discards rows beyond the durable
+step. The per-step status count `rejected_radiation` includes only
+these accuracy rejections.
 The step output costs one row. The in-memory pair of residual vectors
 is transient and never needed for restart.
 

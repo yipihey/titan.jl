@@ -5,7 +5,7 @@ using ..H2Lines: SpectralContinuum
 using ..MultigroupOpacity: _b_group_scaled_bs, get_opacity_table
 import ..CollisionInduced as CIA
 using ..PrimordialNet: get_photo_table
-using ..Residuals: _line_colliders, compute_scales, residual!
+using ..Residuals: _line_colliders, compute_scales, residual!, idx_E
 
 """Power in erg/s and line closure defects from the converged stage snapshot."""
 struct H2Balance
@@ -199,11 +199,54 @@ function _accept_ir!(st,old,sink,θ)
     true
 end
 
+# For a fixed sphere, freeze transport, opacity, emission and work at the
+# converged TR stage. The remaining energy row increases linearly with
+# endpoint E. A positive residual at E=0 cannot be removed by any positive
+# E alone. Count these powers without inter-group cancellation. Group 1
+# has its own angular endpoint test and compensated storage.
+function _midpoint_defect(st,L,dt,rows,dm,cs,kap)
+    peak = nothing
+    for k in 1:st.nz
+        acoustic = dm[k]*cs[k]^2
+        volume = zone_volume(st.r[k],st.r[k+1],true)
+        power = largest = 0.0
+        group = 0
+        for g in 2:L.ng
+            slope = volume/dt + 0.5*dm[k]*(C_LIGHT*kap[g,k])
+            excess = rows[(k-1)*L.neqn+idx_E(L,g)] - slope*st.E[g,k]
+            if !(0 < acoustic < Inf && slope > 0 && isfinite(excess))
+                return (;shell=k,group=g,erg=Inf,acoustic,fraction=Inf)
+            end
+            power += max(0.0,excess)
+            if excess > largest
+                largest,group = excess,g
+            end
+        end
+        # Same quadrature as the step energy budget and the same local
+        # energy scale as the thermal H₂ convergence test.
+        erg = dt*(1+B_BDF)*power
+        fraction = erg/acoustic
+        if isnothing(peak) || fraction > peak.fraction
+            peak = (;shell=k,group,erg,acoustic,fraction)
+        end
+    end
+    peak
+end
+
+function _finish_ir!(result,st,old,sink,L,dt,θ)
+    _accept_ir!(st,old,sink,θ) || return (;result...,converged=false)
+    if old.ir !== nothing && θ == 0.5 && L.ng > 1
+        midpoint = _midpoint_defect(st,L,dt,sink[:residual],sink[:dm],sink[:cs],sink[:kap_E])
+        return (;result...,midpoint)
+    end
+    result
+end
+
 function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,kwargs...)
     result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
     if result.converged && old.ir !== nothing
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
-        _accept_ir!(st,old,sink,θ) || return (;result...,converged=false)
+        return _finish_ir!(result,st,old,sink,L,dt,θ)
     end
     result
 end
@@ -227,7 +270,8 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         field = _transfer!(lines,sink,cfg,bc)
         balance = _line_balance(sink,lines.ws,dt,iteration)
         if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
-            _accept_ir!(st,old,sink,θ) || return (;status...,converged=false)
+            status = _finish_ir!(status,st,old,sink,L,dt,θ)
+            status.converged || return status
             if θ == 1
                 lines.endpoint = balance
                 lines.endpoint_rows = sink[:residual]
