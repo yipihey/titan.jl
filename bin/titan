@@ -350,6 +350,9 @@ def main():
     commands.add_parser("validate").add_argument("config", type=Path)
     commands.add_parser("test").add_argument("tier", choices=TIERS)
     commands.add_parser("status").add_argument("directory", type=Path)
+    pack = commands.add_parser("pack-explorer", help="Create a lossless compressed explorer snapshot")
+    pack.add_argument("source", type=Path)
+    pack.add_argument("destination", type=Path)
     explore = commands.add_parser("explore", help="Inspect managed runs or saved exports on loopback")
     explore.add_argument("paths", type=Path, nargs="+")
     explore.add_argument("--radiation-replay", nargs=3, type=Path, action="append", default=[],
@@ -480,6 +483,10 @@ def main():
                 Path(str(dst) + ".json"),
                 {"operation": "tensor-av", "parent": sha(src), "result": sha(dst)},
             )
+        case "pack-explorer":
+            import runpy
+            viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
+            viewer["profiles"].pack(viewer["Run"](a.source,1,info),a.destination)
         case "explore":
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))

@@ -1071,11 +1071,40 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // ---------------------------------------------------------------------------------------------------------------------
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
-async function runFile(path, version, optional=false) {
-  const r = await fetch(url(path, version), {cache:"no-store"});
+async function runFile(path, version, optional=false, headers={}) {
+  const r = await fetch(url(path, version), {cache:"no-store",headers});
   if (!r.ok && (!optional || r.status === 409))
     throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
   return r;
+}
+async function profileBuffer(e, v, prev) {
+  if (e.binary_version && prev?.source?.binary_version === e.binary_version && prev.buf)
+    return prev.buf;
+  const headers = {}, layout = "byteplanes-v1";
+  if (e.profile_layout === layout) {
+    headers["X-Titan-Layout"] = layout;
+    // Only a digest of the exact bytes displayed can authorize an append.
+    // Truncation or replacement on restart falls back to a full response.
+    if (prev?.buf && globalThis.crypto?.subtle && prev.source?.provenance_id === e.provenance_id) {
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",prev.buf));
+      headers["X-Titan-Prefix"] = prev.buf.byteLength + ":" +
+        Array.from(digest, b => b.toString(16).padStart(2,"0")).join("");
+    }
+  }
+  const response = await runFile(e.name + "/frames.f32", v, false, headers);
+  const encoding = response.headers.get("X-Titan-Layout");
+  if (!encoding) return response.arrayBuffer();
+  const offset = Number(response.headers.get("X-Titan-Offset") ?? NaN);
+  const src = new Uint8Array(await response.arrayBuffer());
+  if (encoding !== layout || src.length%4 || !Number.isSafeInteger(offset) ||
+      (offset !== 0 && (!headers["X-Titan-Prefix"] || offset !== prev.buf.byteLength)))
+    throw Error("inconsistent profile encoding or prefix");
+  const n = src.length/4, out = new Uint8Array(offset + src.length);
+  if (offset) out.set(new Uint8Array(prev.buf));
+  for (let i=0, j=offset; i<n; i++, j+=4) {
+    out[j]=src[i]; out[j+1]=src[i+n]; out[j+2]=src[i+2*n]; out[j+3]=src[i+3*n];
+  }
+  return out.buffer;
 }
 // Use the same cell-centred samples as scripts/cloud_centre.py. A gap
 // anywhere in a density profile makes the position of its maximum unknown.
@@ -1103,7 +1132,11 @@ async function loadRun(e, retry=true) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const meta = await (await runFile(key + "/frames.json", v)).json();
+    const [meta, buf, perfText] = await Promise.all([
+      runFile(key + "/frames.json", v).then(r => r.json()),
+      profileBuffer(e, v, prev),
+      e.perf === false ? null : runFile(key + "/perf.csv", v, !e.perf).then(r => r.ok ? r.text() : null)
+    ]);
     const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
     const rays = meta.scalars.includes(irTrack);
     if (e.ir_replay_id !== meta.ir_replay_id || (coolingCount && (rays || coolingCount!==coolingTracks.length)) ||
@@ -1116,8 +1149,6 @@ async function loadRun(e, retry=true) {
     const replay = e.radiation_replay_id ? meta.radiation_replay : null;
     if (e.radiation_replay_id && (replay?.sha256 !== e.radiation_replay_id ||
         replay.provenance !== e.provenance_id || !replay.rows?.length)) throw Error("Different radiation replay");
-    let buf = e.binary_version && prev?.source?.binary_version === e.binary_version ? prev.buf : null;
-    if (!buf) buf = await (await runFile(key + "/frames.f32", v)).arrayBuffer();
     if (!e.gas_epoch || !e.provenance_id) delete meta.abn02;
     const names = meta.fields.map(f => f[0]), nf = names.length, desc = Object.fromEntries(meta.fields);
     // Older files also use the short label. Only infer the averaging convention
@@ -1336,11 +1367,7 @@ async function loadRun(e, retry=true) {
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
     const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
-    let perf = [];
-    if (e.perf !== false) {
-      const r = await runFile(key + "/perf.csv", v, !e.perf);
-      if (r.ok) perf = parsePerf(await r.text(), frames);
-    }
+    const perf = perfText === null ? [] : parsePerf(perfText,frames);
     recentOffsets(frames,perf);
     let source = e;
     if (meta.parcel_replay) {

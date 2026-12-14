@@ -1,5 +1,6 @@
 """Read-only loopback adapter for explicitly selected Titan runs."""
 import csv
+import gzip
 from decimal import Decimal
 import hashlib
 from itertools import groupby
@@ -11,13 +12,15 @@ import secrets
 import subprocess
 import time
 import tomllib
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import BoundedSemaphore
 from pathlib import Path
 from urllib.parse import urlsplit
 
 PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
+import explorer_profiles as profiles
 # Reviews belong to a documented run, independent of menu order or directory name.
 REVIEWS = json.loads(Path(__file__).with_name("reviews.json").read_text())
 LEDGERS = {"solver.csv": ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error"),
@@ -368,8 +371,16 @@ class Run:
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed or self.julia_output:
             self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv","central_h2.csv")})
+        self.snapshot = None
+        if export == self.root and (export / profiles.INDEX).exists():
+            self.files["frames.f32"] = export / profiles.BINARY
+            self.files[profiles.INDEX] = export / profiles.INDEX
+            self.snapshot = profiles.inspect_snapshot(export)
+            self.frozen_version = self.version()
 
     def regular_sphere(self):
+        if self.snapshot is not None:
+            return self.snapshot.get("regular_sphere",False)
         if not (self.managed or self.julia_output):
             return False
         mesh = checkpoint_config(self.root)[1].get("mesh")
@@ -386,8 +397,8 @@ class Run:
             for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
                 if entry:
                     stats.append((kind+"_replay",entry["sha256"]))
-        for path in self.files.values():
-            if binary_only and path.name != "frames.f32":
+        for key,path in self.files.items():
+            if binary_only and key != "frames.f32":
                 continue
             if path.is_symlink():
                 raise ValueError("unexpected link")
@@ -401,10 +412,16 @@ class Run:
         state = status.get("state", "saved")
         sphere = self.regular_sphere()
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
+                     profile_layout=profiles.LAYOUT,
                      regular_sphere=sphere, version=self.version(sphere=sphere),
                      binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
+        if self.snapshot is not None:
+            if entry["version"] != self.frozen_version:
+                raise ValueError("Changed packed snapshot")
+            entry.update(self.snapshot)
+            entry["label"] += " · packed snapshot"
         if self.julia_output:
             entry["julia_output"] = True
             entry["label"] += " · Julia output · source provenance unavailable"
@@ -463,17 +480,19 @@ class Run:
                          data_time=index.stat().st_mtime)
         return entry
 
-    def read(self, key, version):
-        if version != self.version():
+    def read(self, key, version, *, encoded=False):
+        if version != self.version() or (self.snapshot is not None and version != self.frozen_version):
             raise ValueError("changed before read")
         data = self.files[key].read_bytes()
+        if self.snapshot is not None and key == "frames.f32" and not encoded:
+            data = profiles.interleave(gzip.decompress(data))
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("abn02",None)
             if self.managed:
-                profiles = initial_profiles(json.loads((self.root/"provenance.json").read_bytes()))
-                if profiles:
-                    meta["abn02"] = profiles
+                initial = initial_profiles(json.loads((self.root/"provenance.json").read_bytes()))
+                if initial:
+                    meta["abn02"] = initial
             meta.pop("radiation_replay",None)
             meta.pop("heat_replay",None)
             meta.pop("tracer_replay_id",None)
@@ -573,7 +592,32 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 
+    # A slow download must not stall the catalog or other browsers. Bound
+    # outstanding connections and perform only one large compression at once.
+    class Viewer(ThreadingHTTPServer):
+        slots = BoundedSemaphore(8)
+        compressor = BoundedSemaphore(1)
+
+        def process_request(self, request, client_address):
+            if not self.slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.slots.release()
+
     class Handler(BaseHTTPRequestHandler):
+        # Allow slow links to make progress, but retire abandoned clients.
+        timeout = 90
+
         def do_GET(self):
             request = urlsplit(self.path)
             host = self.headers.get("Host")
@@ -583,6 +627,9 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             path = request.path
             if prefix and path.startswith(prefix + "/"):
                 path = path[len(prefix):]
+            compress = profiles.gzip_ok(self.headers.get("Accept-Encoding",""))
+            layout = None
+            encoded = False
             try:
                 if path == "/":
                     data = PAGE.read_bytes()
@@ -593,14 +640,32 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                     mime = "application/json"
                 elif path in routes:
                     run,key = routes[path]
-                    data = run.read(key, request.query.removeprefix("v="))
+                    if key == "frames.f32" and self.headers.get("X-Titan-Layout") == profiles.LAYOUT:
+                        layout = profiles.LAYOUT
+                        encoded = compress and run.snapshot is not None
+                    data = run.read(key, request.query.removeprefix("v="), encoded=encoded)
+                    if layout:
+                        start = 0
+                        if not encoded:
+                            start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""))
+                            data = profiles.planes(data[start:])
                     mime = {"frames.json":"application/json", "frames.f32":"application/octet-stream",
                             "perf.csv":"text/csv"}[key]
                 else:
                     return self.send_error(404)
             except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):
                 return self.send_error(409, "Run changed or data unavailable. Refresh to retry.")
+            if compress and not encoded and len(data) >= 1024:
+                with self.server.compressor:
+                    data = gzip.compress(data,compresslevel=6,mtime=0)
+                encoded = True
             self.send_response(200)
+            self.send_header("Vary","Accept-Encoding, X-Titan-Layout, X-Titan-Prefix")
+            if encoded:
+                self.send_header("Content-Encoding","gzip")
+            if layout:
+                self.send_header("X-Titan-Layout",layout)
+                self.send_header("X-Titan-Offset",str(start))
             self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
             self.send_header("Cache-Control","no-store")
@@ -609,9 +674,12 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
             self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.wfile.write(data)
+            except ConnectionError:
+                pass  # Browser cancelled an in-flight download.
 
-    return HTTPServer(("127.0.0.1",port),Handler)
+    return Viewer(("127.0.0.1",port),Handler)
 
 
 def funnel_host():

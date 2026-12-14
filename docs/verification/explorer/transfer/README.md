@@ -1,0 +1,86 @@
+# Explorer transfer and storage
+
+Run 57 has 329 frames, 100 zones and 133 stored profile fields.
+The raw Float32 stream is 17,502,800 bytes. The packed profile is
+5,469,043 bytes. The complete managed export directory occupies
+17,963,006 bytes of file contents. The separate packed viewer copy
+occupies 5,965,796 bytes including joined metadata, a manifest and
+performance data. It omits the redundant track CSV. Explorer history
+CSV export still works from the index. No original files are removed.
+
+## Cold loads
+
+[Browser observations](mobile.jsonl) in order, one cold load each,
+375 × 812 CSS pixels in headless Chromium, 10 Mbit/s download and
+upload, 50 ms configured latency. Timing runs from navigation to
+the ready signal and includes derived diagnostics. Transfer counts
+are encoded response bodies, excluding headers. Real device latency,
+CPU speed and network capacity can differ.
+
+| Target | Bytes | Seconds |
+|---|---:|---:|
+| Previous server and client at bfa5000a, loopback | 18,268,867 | 15.573 |
+| Compressed live adapter, loopback | 5,717,381 | 5.475 |
+| Packed snapshot, loopback | 5,699,943 | 5.364 |
+| Compressed live adapter, public Funnel | 5,717,380 | 5.495 |
+
+The first two tests used the same 59 entries and attached replays.
+The third used a two-run catalog and the built-in managed histories.
+The fourth used the same 59 entries as the first two. All four
+decoded streams matched SHA-256
+`5adc89bc91dcbedc42b9f831e82e2f49c8008c03affd9840e5954a99f447d405`.
+The Funnel test used the public route from the host.
+
+## Format and live behavior
+
+The [codec](../../../../scripts/explorer_profiles.py) writes the first
+byte of every four-byte word, then the second, third and fourth
+planes, followed by gzip compression. It never converts numbers.
+Signed zeros, very small values, NaN payloads and exponents retain
+their original bits. The server verifies the stored file digests,
+shape and decoded profile digest when opening a frozen snapshot.
+
+An updated browser requests `X-Titan-Layout: byteplanes-v1` only
+when the manifest advertises that layout. Old callers get ordinary
+interleaved bytes. HTTP gzip requires client support. On refresh
+`X-Titan-Prefix` offers the previous length and digest. The server
+checks the prefix before shuffling just the suffix. The response
+offset must be zero or the exact offered length. All requests still
+use the run version, including when performance history and metadata
+load concurrently. Requests keep the no-store policy.
+
+The [restart test](../../../../test/explorer_append.cjs) publishes
+the first 328 Run 57 frames in a scratch directory. An unchanged
+refresh reads no profiles. Appending frame 329 reuses 17,449,600
+bytes and sends 31,852 compressed profile bytes. A one-bit change
+at the same file size and then a rollback to 328 frames both cause
+complete transfers. The browser checks the decoded SHA-256 at
+each step. This tests publication using real saved bytes, without
+advancing the solver.
+
+An earlier stuck client blocked the only server thread inside a socket
+write. The server now permits eight pending connections, enough for
+two simultaneous three-file loads plus two catalogs. A single
+compressor bounds CPU cost. An idle socket times out after 90 s,
+three polling intervals. This is an I/O timeout on a blocked operation,
+not a duration limit for a progressing download.
+
+## Repeat
+
+Use the verification checkout and [run guide](../../../RUNS.md).
+Set `RUN` to Run 57 and `PACK` to a fresh directory. The browser tests
+need Playwright and Chromium. Start the viewer separately and put
+its printed URL, including the final slash, in `URL`. The transfer
+test accepts multiple URLs followed by their common reference file.
+
+```sh
+bin/titan pack-explorer "$RUN" "$PACK"
+bin/titan explore "$RUN" "$PACK"
+```
+
+```sh
+python3 -B test/test_explorer_server.py
+node test/explorer_append.cjs "$RUN/export"
+node test/explorer_transfer.cjs "${URL}?run=run1" "${URL}?run=run2" "$RUN/export/frames.f32"
+node test/explorer_conflict.cjs "${URL}?run=run1"
+```

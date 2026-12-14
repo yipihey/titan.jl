@@ -241,7 +241,25 @@ budget and wall hours, and accepts managed resumes only.
 ```sh
 bin/titan explore runs/cloud
 bin/titan explore runs/cloud runs/branch runs/previous/export
+bin/titan pack-explorer runs/cloud runs/cloud-view
+bin/titan explore runs/cloud-view
 ```
+
+The last two commands make and open a frozen, losslessly compressed
+snapshot. Choose a new directory outside the run. Use the managed
+directory as input to include its joined histories and provenance.
+A bare export has only its own metadata. External replay attachments
+belong to a viewer session and require the original run. The packed
+copy contains no restart state. Keep the original for continuation.
+Packing a live run requires a stable published version during the read.
+If it changes, retry after publication.
+
+Compression for live and ordinary saved runs is automatic. The browser
+retains the active profile data in memory and offers a SHA-256 digest
+when refreshing. If the server confirms the old bytes are an exact
+prefix, only new profile bytes travel. Index and performance histories
+still refresh in full. A changed prefix causes a full profile transfer.
+See the [transfer measurements and format](verification/explorer/transfer/README.md).
 
 Open the printed loopback URL. Ctrl-C stops the viewer independently
 of the solver. No publication, file copying or Internet access is required.

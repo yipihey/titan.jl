@@ -1,5 +1,7 @@
 """Read-only explorer snapshot checks. Run with python3 -B test/test_explorer_server.py."""
 from io import BytesIO
+import gzip
+import socket
 import json
 import hashlib
 import os
@@ -57,6 +59,72 @@ class Explorer(unittest.TestCase):
 
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
+
+    def test_lossless_planes_and_live_prefix(self):
+        codec = viewer["profiles"]
+        path = self.export/"frames.f32"
+        old = path.read_bytes()
+        # Signed zero, a noncanonical NaN, subnormal and infinity.
+        tail = struct.pack("<4I",0x80000000,0x7fc00001,1,0x7f800000)*300
+        path.write_bytes(old+tail)
+        entry = self.entry()
+        url = self.url+"data/run1/frames.f32?v="+entry["version"]
+        headers = {"X-Titan-Layout":entry["profile_layout"],"Accept-Encoding":"gzip"}
+        def fetch(prefix, expected, start, compressed=True):
+            headers["X-Titan-Prefix"] = prefix
+            with urlopen(Request(url,headers=headers),timeout=3) as r:
+                self.assertEqual(r.headers["X-Titan-Offset"],str(start))
+                self.assertEqual(r.headers["X-Titan-Layout"],codec.LAYOUT)
+                self.assertEqual(r.headers["Content-Encoding"],"gzip" if compressed else None)
+                data = gzip.decompress(r.read()) if compressed else r.read()
+                self.assertEqual(codec.interleave(data),expected)
+        prefix = f"{len(old)}:{hashlib.sha256(old).hexdigest()}"
+        fetch(prefix,tail,len(old))
+        for bad in ("", "1:0", prefix+"f", "0"*100+prefix, "16:"+"0"*64):
+            fetch(bad,old+tail,0)
+        headers["Accept-Encoding"] = "*;q=1, gzip;q=0"
+        fetch(prefix,tail,len(old),False)
+        self.assertEqual(self.get(url[len(self.url):]),old+tail)
+        path.write_bytes(tail+old)
+        with self.assertRaises(HTTPError) as stale:
+            fetch(prefix,tail,len(old))
+        self.assertEqual(stale.exception.code,409)
+        url = self.url+"data/run1/frames.f32?v="+self.entry()["version"]
+        fetch(prefix,tail+old,0,False)
+
+    def test_snapshot_preserves_joined_metadata_and_rejects_changes(self):
+        codec = viewer["profiles"]
+        run = viewer["Run"](self.run_dir,1,info)
+        original = run.describe()
+        meta = run.read("frames.json",original["version"])
+        raw = run.read("frames.f32",original["version"])
+        with self.assertRaises(ValueError):
+            codec.pack(run,self.export/"frozen")
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d)/"saved"
+            codec.pack(run,dest)
+            with self.assertRaises(FileExistsError):
+                codec.pack(run,dest)
+            self.assertFalse((dest/"frames.f32").exists())
+            saved = viewer["Run"](dest,2,info)
+            e = saved.describe()
+            self.assertEqual(e["status"],"saved")
+            self.assertEqual(e["provenance_id"],original["provenance_id"])
+            self.assertEqual(saved.read("frames.json",e["version"]),meta)
+            self.assertEqual(saved.read("frames.f32",e["version"]),raw)
+            self.publish(3)
+            self.assertEqual(saved.read("frames.f32",e["version"]),raw)
+            (dest/codec.BINARY).write_bytes(b"bad")
+            with self.assertRaises(ValueError):
+                saved.read("frames.f32",e["version"])
+            with self.assertRaises(ValueError):
+                viewer["Run"](dest,2,info)
+
+    def test_idle_connection_does_not_block_catalog(self):
+        port = int(self.url.split(":")[-1].rstrip("/"))
+        with socket.create_connection(("127.0.0.1",port),timeout=3) as client:
+            client.sendall(b"GET / HTTP/1.0\r\n")
+            self.assertEqual(self.entry()["frames"],2)
 
     def test_shell_geometry_requires_checkpoint_input(self):
         config,latest = self.run_dir/"config.toml",self.run_dir/"latest.toml"
