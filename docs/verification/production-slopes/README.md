@@ -11,6 +11,9 @@ The [later test on a405154d](branches/README.md) follows the
 selected limiter branches and measures the response to rounding
 the chemical composition. It resolves the cloud discrepancy along
 each selected branch. The ordinary production assertions remain open.
+The [ionization front tests](tangents/README.md) identify a cubic
+finite difference error from the positive weights and check the
+temperature derivative in four directions.
 
 The full suite on `6bb989bc`, used for the [wide z = 19 calculation](../z19-wide/README.md),
 also passed 396 of 399 production checks. D1 failed at lines 442,
