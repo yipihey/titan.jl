@@ -485,6 +485,9 @@ central molecular fraction crosses 50% of hydrogen nuclei.
 By step 154, 23 H₂ lines have diameter depths exceeding one.
 The [step 156 replay](three-body/cost156/README.md) measures
 the cost of 30 line transfers and 4,232 GMRES iterations.
+By [step 161](three-body/thick/README.md) the central fraction
+reaches 88.70%. Increasing angular and frequency resolution at
+fixed gas state lowers escaping power by 0.312%.
 
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through step 114.
