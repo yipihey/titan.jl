@@ -652,15 +652,28 @@ const destructionLabels = {
   destruction_zones:["Central net H₂ destruction · shell count",false]
 };
 const destructionNote = "From the centre, count consecutive shells where net H₂ chemistry destroys molecules, excluding transport. Zero means no central destruction. Gas mass and radius use the last such shell’s outer face, without interpolation. The enclosed mass includes all gas species. Detached layers are excluded. Float32 log coordinates limit precision. Incomplete profiles leave gaps.";
-function destructionCore(f) {
-  const rates = f.h2_rate_net;
-  const missing = {destruction_zones:NaN,destruction_radius:NaN,destruction_mass:NaN};
-  if (!rates.length || !rates.every(finite)) return missing;
-  const stop = rates.findIndex(x=>x>=0), n = stop<0 ? rates.length : stop;
+const molecularLabels = {
+  molecular_mass:["Molecular core · enclosed gas (M☉)",false],
+  molecular_radius:["Molecular core · radius (cm)",false],
+  molecular_zones:["Molecular core · shell count",false]
+};
+const molecularNote = "Count consecutive shells from the centre with at least half the hydrogen nuclei bound in H₂. Mass includes all gas inside the last qualifying outer face. Detached layers are excluded. Zero means the centre falls below half. Shell spacing and Float32 rounding of fractions and log coordinates limit precision. Incomplete profiles leave gaps.";
+function centralExtent(f, key, values, outside) {
+  const result = (n,r,m)=>({[key+"_zones"]:n,[key+"_radius"]:r,[key+"_mass"]:m});
+  if (!values?.length || !values.every(finite) || f.logr_o?.length!==values.length ||
+      f.logm_o?.length!==values.length) return result(NaN,NaN,NaN);
+  const stop = values.findIndex(outside), n = stop<0 ? values.length : stop;
   const r = n ? R_SUN_CM*10**f.logr_o[n-1] : 0;
   const m = n ? 10**f.logm_o[n-1] : 0;
-  if (n && !(r>0 && m>0 && finite(r) && finite(m))) return missing;
-  return {destruction_zones:n,destruction_radius:r,destruction_mass:m};
+  if (n && !(r>0 && m>0 && finite(r) && finite(m))) return result(NaN,NaN,NaN);
+  return result(n,r,m);
+}
+function destructionCore(f) {
+  return centralExtent(f,"destruction",f.h2_rate_net,x=>x>=0);
+}
+function molecularCore(f) {
+  const x = f.xH2;
+  return centralExtent(f,"molecular",x?.every(v=>v>=0 && v<=1) ? x : null,v=>v<0.5);
 }
 const cloudLabels = {
   cloud_neutral_s:["Cloud · net neutral three-body rate (molecules s⁻¹)",false],
@@ -913,6 +926,7 @@ const SLAB = {
   ...Object.fromEntries(Object.entries(siteTracks).map(([k,v])=>[k,v.label])),
   ...cloudLabels,
   ...destructionLabels,
+  ...molecularLabels,
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -1064,6 +1078,9 @@ async function loadRun(e, retry=true) {
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
     const destruction = cloud && desc.logm_o?.includes("[M_sun]") &&
       Object.keys(destructionLabels).every(k=>!meta.scalars.includes(k));
+    const molecular = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
+      desc.logm_o?.includes("[M_sun]") && desc.xH2?.includes("Fraction of H nuclei bound in H₂") &&
+      Object.keys(molecularLabels).every(k=>!meta.scalars.includes(k));
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
       (!k.endsWith("_xHD") || hdKnown) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
@@ -1124,6 +1141,7 @@ async function loadRun(e, retry=true) {
       const cooling = deriveCooling ? lineCooling(f) : NaN;
       if (cloud) Object.assign(s,cloudChemistry(f));
       if (destruction) Object.assign(s,destructionCore(f));
+      if (molecular) Object.assign(s,molecularCore(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
@@ -1163,6 +1181,7 @@ async function loadRun(e, retry=true) {
     }
     if (cloud) derived.push(...Object.keys(cloudLabels));
     if (destruction) derived.push(...Object.keys(destructionLabels));
+    if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
     if (!meta.scalars.includes("step_imbalance_fraction") &&
         ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
@@ -1926,7 +1945,9 @@ function drawTrack() {
   $("trv").classList.toggle("formation",formation || cooling);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
   const destruction = Object.hasOwn(destructionLabels,yk);
-  $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction;
+  const molecular = Object.hasOwn(molecularLabels,yk);
+  $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction && !molecular;
+  if (molecular) $("chemNote").textContent = molecularNote;
   if (destruction) $("chemNote").textContent = destructionNote;
   if (formation || cloud) $("chemNote").textContent = cloudNote;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
@@ -2628,8 +2649,19 @@ for (const id of ["track","phr","phl","nuc"]) {
   const position = e => e.clientX - cv.getBoundingClientRect().left;
   cv.addEventListener("pointermove", e => historyCursor(cv, position(e)));
   cv.addEventListener("pointerleave", () => historyCursor(cv, null));
+  // A click can round clientX down to a whole CSS pixel. On dense
+  // histories that can select a different step than the pointer showed.
+  // Keep click semantics (including cancelled touch scrolls), but use
+  // the matching release coordinate while it still has subpixel precision.
+  let release = null;
+  cv.addEventListener("pointerdown", () => { release = null });
+  cv.addEventListener("pointerup", e => {
+    if (e.isPrimary && e.button === 0) release = e;
+  });
   cv.addEventListener("click", e => {
-    const i = nearestHistoryFrame(cv._map, position(e));
+    const point = release && e.detail && Math.floor(release.clientX) === e.clientX ? release : e;
+    release = null;
+    const i = nearestHistoryFrame(cv._map, position(point));
     if (i >= 0) seek(i);
   });
 }
@@ -2713,6 +2745,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="dissociation" &&
       RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
+  if (requested===ST.run && QS.get("view")==="molecular" &&
+      RUNS[ST.run]?.scalars.includes("molecular_mass")) openStepTrack("molecular_mass");
   if (requested===ST.run && QS.get("view")==="wave" &&
       RUNS[ST.run]?.scalars.includes("max_shell_u")) openStepTrack("max_shell_u");
   if (requested===ST.run && QS.get("view")==="hd" &&

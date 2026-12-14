@@ -1,8 +1,8 @@
-// node test/explorer_hd_loss.cjs BASE_URL RUN_ID spectrum.csv
+// node test/explorer_hd_loss.cjs BASE_URL RUN_ID spectrum.csv [candidate.html]
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const [base,run,file]=process.argv.slice(2);
+const [base,run,file,candidate]=process.argv.slice(2);
 const url=new URL(base);
 url.searchParams.set("run",run);
 url.searchParams.set("view","cooling");
@@ -22,6 +22,7 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
     p.setDefaultTimeout(15000);
     const errors=[];
     p.on("pageerror",e=>errors.push(String(e)));
+    if (candidate) await p.route(url.href,r=>r.fulfill({path:candidate,contentType:"text/html"}));
     await p.goto(url.href);
     await p.waitForFunction(()=>window.__ready);
     assert.equal(await p.inputValue("#run"),run);
@@ -44,6 +45,24 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
       }
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    // Pick a fractional location where an integer click would select
+    // the preceding step. Retain this test as the live step count grows.
+    const probe=await plot.evaluate(cv=>{
+      const left=cv.getBoundingClientRect().left;
+      for (let pixel=Math.ceil(left); pixel<left+cv.clientWidth-1; pixel++) {
+        const a=nearestHistoryFrame(cv._map,pixel-left);
+        const b=nearestHistoryFrame(cv._map,pixel+0.75-left);
+        if (a!==b && b>0) return {x:pixel+0.75,i:b};
+      }
+    });
+    assert(probe);
+    await p.mouse.move(probe.x,rect.y+40);
+    assert.match(await p.textContent("#trv"),new RegExp("^step "+probe.i+" ·"));
+    await p.mouse.click(probe.x,rect.y+40);
+    assert.equal(await p.inputValue("#frame"),String(probe.i));
+    await p.evaluate(()=>window.__ex.seek(0));
+    await p.touchscreen.tap(probe.x,rect.y+40);
+    assert.equal(await p.inputValue("#frame"),String(probe.i));
     for (const key of keys) {
       await p.selectOption("#ty","ir_replay_"+key);
       assert.match(await p.textContent("#chemNote"),/Shell 1/);
