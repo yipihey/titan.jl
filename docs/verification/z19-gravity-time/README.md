@@ -34,6 +34,8 @@ on the formal solver grid. Fixed gas replays check the cooling response
 to angular and frequency refinement through step 220.
 The [next 30 steps](trapping/README.md) bring five transitions above
 unity on the systemic diameter and extend the mobile replay to 250.
+The [workspace measurements](storage/README.md) separate the size of
+the state and solver arrays from process memory.
 
 ## First 1,370.415 years
 
