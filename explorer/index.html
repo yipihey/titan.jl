@@ -425,6 +425,10 @@ const PANELS = [
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
   { s: "struct", t: "Signed radial Mach number", c: [["radial_mach", "u / cₛ"]], ref: 0, cur: true },
+  { s: "struct", t: "Density and temperature across each face", face: true, cur: true, log: true, abs: true, leg: true,
+    c: [["face_dlnrho", "Δln ρ", false, false, "--run-a"], ["face_dlnT", "Δln T", false, false, "--run-b"],
+        ["face_dlnrhoT", "Δln(ρT)", false, false, "--c3"]],
+    none: "Equal stored shell values give zero contrast. The outer boundary has no neighbor." },
   { s: "struct", t: "Radiative luminosity |L| (L☉)", c: [["L"]], log: true, abs: true },
   { s: "struct", t: "Species: ionised, molecular and H⁻ fractions", c: [["xHp", "H⁺/H", false, false, "--run-a"], ["xH2", "2n(H₂)/n_H,tot", false, false, "--run-b"], ["logxHm", "H⁻/H", false, true, "--c3"],
       ["xHep", "He⁺/He", false, false, "--c4"], ["xHepp", "He⁺⁺/He", false, false, "--c5"], ["xDp", "D⁺/D", false, false, "--c6"], ["xHD", "HD/D", false, false, "--c7"]],
@@ -666,6 +670,17 @@ function chemistryStep(s, n, x, rate) {
   return finite(ratio) ? ratio : NaN;
 }
 const G_CGS = 6.67430e-8, R_SUN_CM = 6.957e10;
+const contrastNote = "Δln is the natural log of inner over outer at each interior face. Positive means larger inside. Float32 profiles can hide small differences.";
+const contrastNotes = {
+  face_dlnrho: contrastNote,
+  face_dlnT: contrastNote,
+  face_dlnrhoT: "Δln(ρT) equals the ideal gas pressure contrast only for constant mean particle mass. See mom_pressure for the gas and turbulent pressure acceleration."
+};
+function faceContrasts(f) {
+  const jumps = a => Float64Array.from(a,(x,i)=>finite(x) && finite(a[i+1]) ? Math.LN10*(x-a[i+1]) : NaN);
+  const face_dlnrho = jumps(f.logrho), face_dlnT = jumps(f.logT);
+  return {face_dlnrho,face_dlnT,face_dlnrhoT:Float64Array.from(face_dlnrho,(x,i)=>x+face_dlnT[i])};
+}
 const machNote = "Mean face velocity divided by the local EOS sound speed. The sign comes from the saved velocity, the magnitude from the saved Mach number. Positive is outward. Missing or inconsistent data leave a gap.";
 function signedMach(u,mach) {
   if (!finite(u) || !finite(mach) || mach<0 || (u===0 && mach!==0)) return NaN;
@@ -1152,6 +1167,9 @@ async function loadRun(e, retry=true) {
       desc.logr_o?.includes("[R_sun]") && desc.u?.includes("[km/s]");
     const deriveMach = hasSound && !("radial_mach" in desc);
     if (deriveMach) desc.radial_mach = machNote;
+    const deriveContrasts = desc.logrho?.includes("[g cm^-3]") && desc.logT?.includes("[K]") &&
+      !!desc.logr_o && Object.keys(contrastNotes).every(k=>!(k in desc));
+    if (deriveContrasts) Object.assign(desc,contrastNotes);
     const deriveJeans = hasSound && desc.logrho?.includes("[g cm^-3]") &&
       !("jeans_cm" in desc || "jeans_over_dr" in desc);
     if (deriveJeans) Object.assign(desc,{jeans_cm:jeansNote,jeans_over_dr:meshNote});
@@ -1238,6 +1256,7 @@ async function loadRun(e, retry=true) {
         f.width_ratio = Float64Array.from(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
       }
       if (deriveMach) f.radial_mach = Float64Array.from(f.cv_mach,(m,i)=>signedMach(f.u[i],m));
+      if (deriveContrasts) Object.assign(f,faceContrasts(f));
       if (deriveJeans) Object.assign(f,jeansProfile(f,deriveWidths ? f.dr_cm : undefined));
       if (deriveRadiation) {
         f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
@@ -2927,6 +2946,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
+  if (requested===ST.run && QS.get("view")==="contrasts") openFace("struct","face_dlnrhoT");
   if (requested===ST.run && QS.get("view")==="dissociation" &&
       RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
   if (requested===ST.run && QS.get("view")==="molecular" &&
