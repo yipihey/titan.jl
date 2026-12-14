@@ -717,6 +717,12 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
     fields:["h2_rate_neutral","h2_rate_net"]};
 }
+const shellVelocity = "Mean of inner and outer face velocities [km/s], positive outward. Momentum terms use the outer face.";
+for (const [key,label] of [["max_shell_u","Maximum signed shell velocity (km/s)"],
+                           ["max_shell_u_zone","Zone at maximum signed shell velocity"]]) {
+  siteTracks[key] = {label:[label,false], fields:["u"],
+    note:"First maximum over all shells in each saved profile. Negative means every shell mean is inward. An incomplete profile leaves a gap. Averaging and time between snapshots can hide peaks. " + shellVelocity};
+}
 for (const [key,label] of [["max_radial_mach","Maximum signed radial Mach number"],
                            ["max_radial_mach_zone","Zone at maximum signed radial Mach number"]]) {
   siteTracks[key] = {label:[label,false], fields:["radial_mach"],
@@ -937,7 +943,7 @@ async function loadRun(e, retry=true) {
     // Older files also use the short label. Only infer the averaging convention
     // for the schema that records the momentum terms on shell boundaries.
     if (desc.u === "u [km/s]" && desc.mom_pressure?.includes("at zone outer face"))
-      desc.u = "Mean of inner and outer face velocities [km/s], positive outward. Momentum terms use the outer face.";
+      desc.u = shellVelocity;
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
     // One Float32 significand per rate, with a separate binary exponent
     // so cold molecular gas can retain nonzero values below 10⁻⁴⁵.
@@ -1010,6 +1016,7 @@ async function loadRun(e, retry=true) {
       (!k.endsWith("_xHD") || hdKnown) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
+      (!k.startsWith("max_shell_u") || desc.u === shellVelocity) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
     const frames = [];
     let offset = 0, last = -1;
@@ -1068,11 +1075,13 @@ async function loadRun(e, retry=true) {
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
       const maxMach = f.radial_mach ? extremeZone(f.radial_mach,true) : NaN;
+      const maxVelocity = desc.u === shellVelocity ? extremeZone(f.u,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
       for (const k of samples) {
         const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
           k.startsWith("max_radial_mach") ? maxMach :
+          k.startsWith("max_shell_u") ? maxVelocity :
           k.startsWith("max_hm_") ? maxHm : k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
         s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
       }
@@ -2618,6 +2627,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
+  if (requested===ST.run && QS.get("view")==="wave" &&
+      RUNS[ST.run]?.scalars.includes("max_shell_u")) openStepTrack("max_shell_u");
   if (requested===ST.run && QS.get("view")==="hd" &&
       RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
   if (requested===ST.run && QS.get("view")==="binding" &&

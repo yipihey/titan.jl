@@ -264,6 +264,26 @@ and a 1300-pixel desktop the linked guide moved without redrawing the
 cost canvases. The hover test measured zero layout shift for all 48
 charts at 375, 760, 1064 and 1300 pixels, on all three profile axes.
 
+For the velocity history use `?run=run49&view=wave`. The maximum is
+the first largest signed **shell mean** in each saved profile. The
+zone is available in the history selector and Track CSV. Incomplete
+profiles give gaps. The option requires recorded velocities in km/s
+and the known averaging convention. Averaging can hide a reversal
+at a single face. Every shell can have a negative mean while one
+face is moving outward.
+
+The [checkpoint comparison](../../../scripts/cloud_velocity.py)
+reconstructs the Float32 means from the original face speeds and
+also finds the maximum over noncentral faces. Both the maximum mean
+and the index in the exported history agreed at all 89 Run 49 frames.
+In the first 15,000 Julian years the largest shell mean was 19.178 m/s
+and the largest face speed was 19.361 m/s, both at step 38.
+
+```sh
+python3 -B scripts/cloud_velocity.py "$RUN49" 0 88 > velocity.csv
+node test/explorer_wave.cjs "${URL}?run=run49&view=wave" "" velocity.csv
+```
+
 The [red startup comparison](../red/startup/README.md) illustrates
 how a wave can peak between archived profiles. Use `view=steps` to
 inspect central temperature and gas density at every accepted step.
