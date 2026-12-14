@@ -410,6 +410,8 @@ const PANELS = [
         ["mom_viscosity", "viscosity", false, false, "--c5"], ["mom_net", "net", false, false, "--c6"]] },
   { s: "struct", t: "Instantaneous |net| / |gravity|", face: true, cur: true, log: true,
     c: [["relative_momentum"]], none: "No nonzero ratios here. Probe a face for zeros or missing data." },
+  { s: "struct", t: "Static force imbalance / |gravity|", face: true, cur: true, ref: 0,
+    c: [["static_imbalance", "outward positive"]] },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
@@ -807,6 +809,43 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
+couplingNotes.centre_h2_sum_ratio = "Central sum of the six rounded H₂ channels divided by the separately saved total. One means agreement. Negative means the sign reversed after rounding. Near cancellation use the saved total. Zero total or missing terms leave a gap. This checks the export precision only.";
+function channelRatio(f,j) {
+  const net = f.h2_rate_net[j];
+  if (!finite(net) || net===0) return NaN;
+  let sum=0, tail=0;
+  for (const k of h2Channels) {
+    const x = f[k][j];
+    if (!finite(x)) return NaN;
+    const [next,rem] = timeSum(sum,x);
+    sum = next;
+    tail += rem;
+  }
+  const ratio = (sum+tail)/net;
+  return finite(ratio) ? ratio : NaN;
+}
+const staticNote = "Pressure (including turbulent pressure) + radiation + gravity at the outer face, divided by |gravity|. Positive is outward. Excludes advection and viscosity. Weak gravity can inflate the ratio. Near cancellation the stored Float32 forces limit accuracy.";
+couplingNotes.core_imbalance = couplingNotes.core_imbalance_face =
+  "Largest absolute static imbalance among consecutive Mach 0.1 core faces, with the innermost face shown for ties. Empty cores, missing forces or zero gravity leave gaps. " + staticNote;
+function coreBalance(f, s) {
+  f.static_imbalance = Float64Array.from(f.mom_gravity, (g,j) => {
+    const p = f.mom_pressure[j], r = f.mom_radiation[j];
+    return finite(g) && g !== 0 && finite(p) && finite(r) ? (p+g+r)/Math.abs(g) : NaN;
+  });
+  s.core_imbalance = s.core_imbalance_face = NaN;
+  // Solver face index 1 is the origin. Profile sample 0 is face 2.
+  const n = s.j_hydrostatic - 1;
+  if (!Number.isInteger(n) || n < 1 || n >= f.static_imbalance.length) return;
+  let peak = -1, face;
+  for (let j=0; j<n; j++) {
+    const a = Math.abs(f.static_imbalance[j]);
+    if (!finite(a)) return;
+    if (a > peak) { peak = a; face = j+1; }
+  }
+  s.core_imbalance = peak;
+  s.core_imbalance_face = face;
+}
 const coreNote = "The Mach 0.1 core extends from the origin through consecutive interior faces with |u| below 0.1 times the inner shell sound speed. Slow flow alone cannot establish hydrostatic balance. Check pressure, radiation and gravity together.";
 const shockNote = "Titan flags a candidate accretion shock using inward sonic flow and a velocity jump near the slow core. The jump can span several shells. Check the force and velocity profiles and compare finer grids before inferring a physical shock.";
 const surfaceNote = "The surface is usually one face inside the candidate shock. A dense core can also trigger the criterion without a detected shock. A change of face can change the enclosed mass abruptly.";
@@ -942,6 +981,9 @@ const SLAB = {
   cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
+  core_imbalance: ["Mach 0.1 core · peak |static imbalance| / |gravity|", true],
+  core_imbalance_face: ["Mach 0.1 core · outer face with peak imbalance", false],
+  centre_h2_sum_ratio: ["Central H₂ · rounded channel sum / total", false],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Estimated inflow outside surface (M☉ yr⁻¹)", false],
   has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Candidate shock radius (R☉)", true], M_enclosed_shock: ["Mass inside candidate shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log₁₀(ρ_c/m_H) in cm⁻³", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
@@ -1021,6 +1063,8 @@ async function loadRun(e, retry=true) {
       desc[k] = desc["frac_"+k].replace(/^Binary fraction of /,"");
       delete desc["frac_"+k]; delete desc["exp2_"+k];
     }
+    const checkRates = rateKeys.length===h2Channels.length+1 && rateKeys.includes("h2_rate_net") &&
+      h2Channels.every(k=>rateKeys.includes(k));
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
@@ -1109,6 +1153,7 @@ async function loadRun(e, retry=true) {
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
       if (deriveH) f.nH_tot = Float64Array.from(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveHm) f.hm_over_e = Float64Array.from(f.nH_tot,(n,i)=>
@@ -1167,6 +1212,10 @@ async function loadRun(e, retry=true) {
           return finite(a) && finite(g) && g !== 0 ? a/Math.abs(g) : NaN;
         });
       }
+      if (f.mom_pressure && f.mom_gravity && f.mom_radiation) {
+        desc.static_imbalance = staticNote;
+        coreBalance(f,s);
+      }
       // Preserve cancellation in the solver's instantaneous momentum row.
       // Re-summing the individually rounded forces can swamp this signal.
       if (f.mom_net && f.mom_gravity) {
@@ -1180,6 +1229,8 @@ async function loadRun(e, retry=true) {
       frames.push({ f, s, n: fr.n });
     }
     if (cloud) derived.push(...Object.keys(cloudLabels));
+    if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face");
+    if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));

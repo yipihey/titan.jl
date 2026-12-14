@@ -195,6 +195,26 @@ The legacy CSV keys `M_star` and `R_star` still refer to this velocity
 criterion. See [the surface definitions](../../../src/diagnostics/StellarDiagnostics.jl)
 for the additional density, chemical and shock tests.
 
+Open `?run=run57&view=surface` to inspect the first sampled crossing.
+The structure panel and profile CSV include `static_imbalance`, the
+signed sum of pressure (including turbulence), gravity and radiation
+divided by the magnitude of gravity at each shell's outer face.
+Positive means outward. The history and CSV give the largest absolute
+value in the Mach 0.1 core as `core_imbalance` and the first shell
+whose outer face attains it as `core_imbalance_face`. An empty core,
+zero gravity or an unavailable term in that core leaves a gap.
+Compare with the individual terms when gravity is small. Float32
+rounding can dominate the sum of nearly cancelling forces. The
+momentum rate also includes viscosity and advection, and the velocity
+derivative at fixed radius additionally depends on the changing mass.
+
+The history `centre_h2_sum_ratio` compares the sum of the six rounded
+central channels with the independently exported net formation rate.
+A negative ratio means they disagree on the sign. Use the stored net
+when reading the simulation. [Run 57](../z19-density/surface/README.md)
+shows that checking the precision of the original rate calculation
+is a separate question.
+
 ## Signed transport and linked cursor
 
 The [moving background trial](../continuum/README.md) includes inward

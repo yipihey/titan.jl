@@ -1,9 +1,9 @@
-// node test/explorer_surface.cjs RUN56_URL surface.csv
+// node test/explorer_surface.cjs RUN_URL surface.csv [rounding-check.csv]
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {chromium} = require("playwright");
 const {read,download} = require("./explorer_numeric_csv.cjs");
-const [url,reference] = process.argv.slice(2);
+const [url,reference,rounding] = process.argv.slice(2);
 (async()=>{
   const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
   try {
@@ -14,6 +14,17 @@ const [url,reference] = process.argv.slice(2);
     target.searchParams.set("view","surface");
     await page.goto(target.href);
     await page.waitForFunction(()=>window.__ready);
+    const synthetic = await page.evaluate(()=>{
+      const sample = (j,g=-1,p=1) => {
+        const f = {mom_gravity:[-1,g,-1],mom_pressure:[1,p,100],mom_radiation:[1,1,1]};
+        const s = {j_hydrostatic:j};
+        coreBalance(f,s);
+        return [s.core_imbalance,s.core_imbalance_face];
+      };
+      return [sample(1),sample(2),sample(3),sample(3,0),sample(3,-1,NaN),sample(4)];
+    });
+    const gap = [NaN,NaN];
+    assert.deepEqual(synthetic,[gap,[1,1],[1,1],gap,gap,gap]);
     assert.equal(await page.inputValue("#ty"),"has_protostar");
     assert.equal(await page.inputValue("#tx"),"step");
     const rows = read(reference);
@@ -23,6 +34,7 @@ const [url,reference] = process.argv.slice(2);
     assert((await page.textContent("#chips")).includes(first.M_hydrostatic.toExponential(2)+" M☉"));
     for (const [key,pattern] of [["has_protostar",/sampled diagnostic/],
         ["M_hydrostatic",/hydrostatic balance/],["M_surface",/change of face/],
+        ["core_imbalance",/Float32/],["core_imbalance_face",/innermost face/],
         ["R_accretion_shock",/finer grids/],["Mdot_surface",/two faces outside/]]) {
       await page.selectOption("#ty",key,{timeout:5000});
       assert(await page.isVisible("#chemNote"));
@@ -30,6 +42,13 @@ const [url,reference] = process.argv.slice(2);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     const history = new Map((await download(page,"#trackCSV")).map(r=>[r.step,r]));
+    if (rounding) {
+      await page.selectOption("#ty","centre_h2_sum_ratio",{timeout:5000});
+      assert.match(await page.textContent("#chemNote"),/sign reversed/);
+      for (const r of read(rounding)) {
+        assert.equal(history.get(r.step).centre_h2_sum_ratio,r.ratio,"channel sum at "+r.step);
+      }
+    }
     for (const r of rows) {
       const h = history.get(r.step);
       for (const k of ["time_s","time_lo_s","M_hydrostatic","R_hydrostatic",
@@ -39,11 +58,33 @@ const [url,reference] = process.argv.slice(2);
       assert.equal(h.j_surface,r.edge+1);
     }
     const faces = read(path.join(path.dirname(reference),"faces.csv"));
-    const forces = await page.evaluate(steps=>RUNS[ST.run].frames.filter(f=>steps.includes(f.s.step))
-      .flatMap(f=>Array.from({length:24},(_,k)=>[f.s.step,k+1,f.f.mom_radiation[k],
-        f.f.mom_gravity[k],f.f.mom_pressure[k],f.f.mom_net[k]])),rows.map(r=>r.step));
-    assert.deepEqual(forces,faces.map(r=>[r.step,r.face,...[r.radiation,r.gravity,r.pressure,
-      r.momentum_per_mass].map(Math.fround)]));
+    for (const r of rows) {
+      const h = history.get(r.step);
+      const core = faces.filter(f=>f.step===r.step && f.face<=r.core);
+      assert.equal(core.length,r.core);
+      if (!core.length) {
+        assert(Number.isNaN(h.core_imbalance) && Number.isNaN(h.core_imbalance_face));
+        continue;
+      }
+      const values = core.map(f=>{
+        const [p,g,a] = [f.pressure,f.gravity,f.radiation].map(Math.fround);
+        return Math.abs((p+g+a)/g);
+      });
+      const peak = Math.max(...values);
+      assert.equal(h.core_imbalance,peak);
+      assert.equal(h.core_imbalance_face,core[values.indexOf(peak)].face);
+      // Independent check from unrounded solver terms.
+      assert.equal(Math.max(...core.map(f=>Math.abs((f.pressure+f.gravity+f.radiation)/f.gravity))),r.max_force_rel);
+    }
+    const n = faces.filter(f=>f.step===rows[0].step).length;
+    const forces = await page.evaluate(({steps,n})=>RUNS[ST.run].frames.filter(f=>steps.includes(f.s.step))
+      .flatMap(f=>Array.from({length:n},(_,k)=>[f.s.step,k+1,f.f.mom_radiation[k],
+        f.f.mom_gravity[k],f.f.mom_pressure[k],f.f.mom_net[k],f.f.static_imbalance[k]])),
+        {n,steps:rows.map(r=>r.step)});
+    assert.deepEqual(forces,faces.map(r=>{
+      const [a,g,p,m] = [r.radiation,r.gravity,r.pressure,r.momentum_per_mass].map(Math.fround);
+      return [r.step,r.face,a,g,p,m,(p+g+a)/Math.abs(g)];
+    }));
     assert.deepEqual(errors,[]);
     console.log({checks:rows.length,first:first.step,frames:history.size});
   } finally { await browser.close(); }

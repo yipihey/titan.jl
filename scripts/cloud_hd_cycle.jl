@@ -18,7 +18,26 @@ function neutral_stationary(pool,e,f,a,b)
     (;hd=pool*((e+a)/total),current=pool*(e*b-f*a)/total,tau=inv(total))
 end
 
-function central_cycle(st,cfg,bc,L)
+# Isolate arithmetic in the neutral H₂ pair, holding the Float64
+# equilibrium constant, log form, and all other channels fixed.
+function neutral_rounding(row, m, logK)
+    (;step,nH,nH2,h2_net,h2_three) = row
+    K = exp(logK)
+    floatmin(Float64) <= K < Inf || error("Direct product needs a normal coefficient")
+    direct = m*(nH*nH-K*nH2)
+    # Compensate the rounded forward product in the fused difference.
+    square = nH*nH
+    fused = m*(fma(-K,nH2,square)+fma(nH,nH,-square))
+    setprecision(BigFloat,256) do
+        exact = BigFloat(m)*(BigFloat(nH)^2-exp(BigFloat(logK))*BigFloat(nH2))
+        delta(x) = Float64(BigFloat(x)-exact)
+        (;step,m,logK,reference=Float64(exact),h2_net,original_error=delta(h2_three),
+          direct_error=delta(direct),fused_error=delta(fused),
+          net_corrected=Float64(BigFloat(h2_net)-BigFloat(h2_three)+exact))
+    end
+end
+
+function central_cycle(st,cfg,bc,L; rounding=nothing)
     cfg.microphysics.include_deuterium || error("Need an active deuterium network")
     (;w) = gas_endpoint(st,cfg,bc,L,1)
     T = st.T[1]
@@ -65,23 +84,26 @@ function central_cycle(st,cfg,bc,L)
            rev_hd=rev.hd,rev_current=rev.current,fwd_hd=fwd.hd,fwd_current=fwd.current,
            assoc_hd=assoc.hd,assoc_current=assoc.current)
     all(isfinite,values(row)) || error("Nonfinite cycle")
+    isnothing(rounding) || Experiment.append_row(rounding,neutral_rounding(row,m,eq.lnK_H2))
     row
 end
 
-function inspect_cycle(tables,root,pin,out,first,last)
+function inspect_cycle(tables,root,pin,out,first,last; audit=false)
     verify_cloud_inputs(root,pin,first,last)
     ref,cfg,bc = Experiment.restore(root)
     replay_tables(tables,cfg)
     L = Experiment.check_layout(ref,cfg)
     mkdir(out)
+    rounding = audit ? joinpath(out,"rounding.csv") : nothing
     for k in first:last
         st = archived_cloud_state(root,cfg,k)
-        Experiment.append_row(joinpath(out,"cycle.csv"),central_cycle(st,cfg,bc,L))
+        Experiment.append_row(joinpath(out,"cycle.csv"),central_cycle(st,cfg,bc,L;rounding))
     end
     verify_cloud_inputs(root,pin,first,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected TABLES RUN PIN NEW_OUT FIRST LAST")
-    inspect_cycle(ARGS[1:4]...,parse.(Int,ARGS[5:6])...)
+    audit = length(ARGS)==7 && last(ARGS)=="--rounding"
+    length(ARGS)==6 || audit || error("Expected TABLES RUN PIN NEW_OUT FIRST LAST [--rounding]")
+    inspect_cycle(ARGS[1:4]...,parse.(Int,ARGS[5:6])...;audit)
 end

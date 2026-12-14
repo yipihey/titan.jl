@@ -66,6 +66,11 @@ The [neutral pool calculation](pool/README.md) allows H₂ and HD
 to respond together. At step 215 two ways to restore rate balance
 give quite different HD abundances.
 
+The [first candidate protostar](surface/README.md) appears at step
+237. It survives two local timestep refinements. The same audit
+finds a sign ambiguity in the instantaneous chemical rate at step
+239 due to floating-point cancellation.
+
 The [step 156 time refinement](ref156/README.md) compares gas
 motion, tracer transport and escaping H₂ energy over the same
 physical interval with one, three and four accepted steps.
