@@ -117,6 +117,43 @@ at 244 it predicts two. The original solver records zero in both.
 This experiment isolates rounding at stage endpoints. It does not
 simulate nonlinear iterations or products with the volume.
 
+## Why the other two cells did not move
+
+The [iteration trace](updates.csv) contains all 12 Newton updates per
+shell for shells 95 and 96 at steps 240 and 244. Both full endpoint
+states reproduced exactly. Each stage had two line iterations. The
+Newton counter restarts at one on each solve. Raw is the linearized
+relative step in units E/ulp(E), mapped is the positivity coordinate
+after damping in the same units, and actual is the change in E divided
+by ulp(E). Scale and weight convert the unscaled energy residual in
+erg/s to the solver's dimensionless merit component.
+
+* At 240 in shell 96 the TR linearized update is +0.551 spacings.
+  The inverse positivity map first forms 1 + δ. For this E, half a
+  spacing at unity corresponds to 0.560 spacings at E. The sum rounds
+  to one and the mapped update vanishes. All six TR updates and all
+  six smaller BDF updates leave E unchanged.
+* At 244 in shell 95 the TR linearized update starts at +0.792
+  spacings. E increases by one spacing. The rounded product E V
+  increases by 1.778 times V ulp(E). The next proposal is −0.986
+  spacings. The six accepted TR changes alternate +1 and −1. The
+  BDF proposals of +0.396 spacings map to zero. At both shells these
+  updates are unmasked and undamped. The scaled residuals on these
+  rows are already near machine precision.
+
+The [trace driver](../../../../../scripts/cloud_trace_newton.jl)
+checks a digest of the original Newton source and inserts a read-only
+observer in the ordinary accepted line search in a standalone Julia
+process. The [independent check](../../../../../test/check_newton_updates.py)
+requires the full iteration counts and reconstructs the actual changes.
+The driver does not edit solver files. The two cases motivate keeping
+small increments through the variable transformation, differencing
+before volume weighting on a fixed grid, and carrying the low part
+through stage history. Tightening the global tolerance cannot make
+an unrepresentable update survive.
+
+## Extension through the archive
+
 The [endpoint test](ray-storage.csv) covers every accepted step from
 229 through 365. For each shell subtract V ΔE₁ from the integrated
 angular change. Columns delta and gross give the sum and sum of
@@ -156,6 +193,10 @@ do
 done
 python3 -B scripts/cloud_ledger_balance.py "$tmp/energy" "$s" | cmp - "$l/balance.csv"
 python3 -B scripts/cloud_frozen_storage.py "$tmp/energy" | cmp - "$l/frozen.csv"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER" \
+  scripts/cloud_trace_newton.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$tmp/trace"
+cmp "$tmp/trace/updates.csv" "$l/updates.csv"
+python3 -B test/check_newton_updates.py "$l"
 python3 -B scripts/cloud_prefix.py "$RUN" 365 "$tmp/all" --extend
 cat "$p/prefix.sha256" "$s/stop/prefix.sha256" | cmp - "$tmp/all/prefix.sha256"
 run_audit scripts/cloud_ray_storage.jl "$RUN" "$tmp/all/prefix.sha256" \
