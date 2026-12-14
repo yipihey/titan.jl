@@ -1,20 +1,23 @@
-"""Audit the fixed-background cycle against the Run 56 chemistry export."""
+"""Audit the fixed-background cycle against a matching chemistry export."""
+import argparse
 import csv
 import math
 from pathlib import Path
 import struct
-import sys
 
 
 def f32(value):
     return struct.unpack("f",struct.pack("f",value))[0]
 
 
-def check(cycle,central):
+def check(cycle,central,first=170,last=None):
     with cycle.open() as f, central.open() as g:
         pairs = list(zip(csv.DictReader(f),csv.DictReader(g),strict=True))
-    assert len(pairs)>=31  # at least the original interval 170 through 200
-    for k,(entry,sample) in enumerate(pairs,170):
+    if last is None:
+        assert len(pairs)>=31  # original interval 170 through at least 200
+    else:
+        assert last>=first and len(pairs)==last-first+1
+    for k,(entry,sample) in enumerate(pairs,first):
         assert int(entry["step"])==int(sample["step"])==k
         r = {key:float(v) for key,v in entry.items()}
         assert r["time_s"]==float(sample["time_s"]) and r["T"]==float(sample["T_K"])
@@ -42,4 +45,11 @@ def check(cycle,central):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
-    check(*map(Path,sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cycle",type=Path)
+    parser.add_argument("central",type=Path)
+    parser.add_argument("interval",nargs="*",type=int,metavar="STEP")
+    args = parser.parse_args()
+    if len(args.interval) not in (0,2):
+        parser.error("Specify both FIRST and LAST step or neither")
+    check(args.cycle,args.central,*args.interval)
