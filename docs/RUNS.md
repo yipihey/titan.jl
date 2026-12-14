@@ -259,6 +259,8 @@ retains the active profile data in memory and offers a SHA-256 digest
 when refreshing. If the server confirms the old bytes are an exact
 prefix, only new profile bytes travel. Index and performance histories
 still refresh in full. A changed prefix causes a full profile transfer.
+The browser reuses derived profiles only through the unchanged part of
+the history. A scalar correction invalidates that frame and its successors.
 See the [transfer measurements and format](verification/explorer/transfer/README.md).
 
 Open the printed loopback URL. Ctrl-C stops the viewer independently

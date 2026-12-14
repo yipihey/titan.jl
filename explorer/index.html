@@ -1079,7 +1079,7 @@ async function runFile(path, version, optional=false, headers={}) {
 }
 async function profileBuffer(e, v, prev) {
   if (e.binary_version && prev?.source?.binary_version === e.binary_version && prev.buf)
-    return prev.buf;
+    return {buf:prev.buf, prefix:prev.buf.byteLength};
   const headers = {}, layout = "byteplanes-v1";
   if (e.profile_layout === layout) {
     headers["X-Titan-Layout"] = layout;
@@ -1093,7 +1093,7 @@ async function profileBuffer(e, v, prev) {
   }
   const response = await runFile(e.name + "/frames.f32", v, false, headers);
   const encoding = response.headers.get("X-Titan-Layout");
-  if (!encoding) return response.arrayBuffer();
+  if (!encoding) return {buf:await response.arrayBuffer(),prefix:0};
   const offset = Number(response.headers.get("X-Titan-Offset") ?? NaN);
   const src = new Uint8Array(await response.arrayBuffer());
   if (encoding !== layout || src.length%4 || !Number.isSafeInteger(offset) ||
@@ -1104,7 +1104,34 @@ async function profileBuffer(e, v, prev) {
   for (let i=0, j=offset; i<n; i++, j+=4) {
     out[j]=src[i]; out[j+1]=src[i+n]; out[j+2]=src[i+2*n]; out[j+3]=src[i+3*n];
   }
-  return out.buffer;
+  return {buf:out.buffer,prefix:offset};
+}
+// Reuse only a contiguous prefix. A scalar correction can affect later
+// differences even when the entire binary file is unchanged.
+function matchingHistory(prev,e,meta,prefix) {
+  if (!prefix || !prev?.meta || prev.source.regular_sphere !== e.regular_sphere ||
+      prev.source.provenance_id !== e.provenance_id ||
+      JSON.stringify(prev.meta.fields) !== JSON.stringify(meta.fields) ||
+      JSON.stringify(prev.meta.scalars) !== JSON.stringify(meta.scalars)) return 0;
+  let i=0;
+  for (const fr of meta.frames) {
+    const old=prev.meta.frames[i];
+    if (!old || fr.n !== old.n || fr.off !== old.off ||
+        fr.off + 4*fr.n*meta.fields.length > prefix ||
+        fr.s.length !== old.s.length || !fr.s.every((x,j)=>Object.is(x,old.s[j]))) break;
+    i++;
+  }
+  return i;
+}
+function reuseFrame(frame,oldBuf,buf) {
+  // Rebind stored quantities so successive appends can release old buffers.
+  // Derived arrays are read-only. Timeline scalars are updated on each load.
+  const f=Object.create(null);
+  for (const k in frame.f) {
+    const a=frame.f[k];
+    f[k]=a.buffer===oldBuf ? new Float32Array(buf,a.byteOffset,a.length) : a;
+  }
+  return {f,s:Object.assign(Object.create(null),frame.s),n:frame.n};
 }
 // Use the same cell-centred samples as scripts/cloud_centre.py. A gap
 // anywhere in a density profile makes the position of its maximum unknown.
@@ -1132,7 +1159,7 @@ async function loadRun(e, retry=true) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const [meta, buf, perfText] = await Promise.all([
+    const [meta, {buf,prefix}, perfText] = await Promise.all([
       runFile(key + "/frames.json", v).then(r => r.json()),
       profileBuffer(e, v, prev),
       e.perf === false ? null : runFile(key + "/perf.csv", v, !e.perf).then(r => r.ok ? r.text() : null)
@@ -1257,6 +1284,7 @@ async function loadRun(e, retry=true) {
     if (!nf || !names.includes("logr") || !names.includes("logm") ||
         new Set(names).size !== nf || new Set(meta.scalars).size !== meta.scalars.length ||
         meta.frames.length !== e.frames) throw Error("inconsistent schema or frame count");
+    const reusable=matchingHistory(prev,e,meta,prefix);
     for (const fr of meta.frames) {
       const step = fr.s[stepIndex];
       if (fr.off !== offset || !Number.isSafeInteger(fr.n) || fr.n <= 0 ||
@@ -1265,6 +1293,11 @@ async function loadRun(e, retry=true) {
       last = step;
       offset += 4 * fr.n * nf;
       if (offset > buf.byteLength) throw Error("incomplete binary frame");
+      // Evaluate the first frame to register all derived field descriptions.
+      if (frames.length && frames.length < reusable) {
+        frames.push(reuseFrame(prev.frames[frames.length],prev.buf,buf));
+        continue;
+      }
       const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
       for (const k of rateKeys) {

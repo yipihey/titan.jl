@@ -18,8 +18,8 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),"titan-refresh-"));
   let server;
   try {
-    function publish(count,bytes) {
-      const index = JSON.stringify({...meta,frames:meta.frames.slice(0,count)});
+    function publish(count,bytes,frames=meta.frames.slice(0,count)) {
+      const index = JSON.stringify({...meta,frames});
       for (const [file,data] of [["frames.f32",bytes],["frames.json",index]]) {
         const target = path.join(scratch,file);
         fs.writeFileSync(target+".tmp",data);
@@ -50,21 +50,79 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       assert.equal(+headers["x-titan-offset"],start);
       console.log(count,"frames",start,"reused bytes",headers["content-length"],"transferred bytes");
     }
-    await page.goto(line.toString().trim());
+    const url=line.toString().trim();
+    // Compare every profile (including derived ones), scalar, label and
+    // availability flag against an independent full load of the same files.
+    const fingerprint = p=>p.evaluate(async()=>{
+      const {ST,RUNS}=window.__ex, r=RUNS[ST.run];
+      if (r.err) throw Error(r.err);
+      const names=Object.keys(r.frames[0].f).sort();
+      const scalars=Object.keys(r.frames[0].s).sort();
+      const count=r.frames.reduce((sum,{n})=>sum+n*names.length+scalars.length,0);
+      const numbers=new Float64Array(count);
+      let j=0;
+      for (const {f,s} of r.frames) {
+        for (const key of names) {numbers.set(f[key],j);j+=f[key].length}
+        for (const key of scalars) numbers[j++]=s[key];
+      }
+      if (j!==count) throw Error("Profile shape changed");
+      const digest=await crypto.subtle.digest("SHA-256",numbers);
+      return [names,scalars,r.desc,r.scalars,[...r.fin],Array.from(new Uint8Array(digest))];
+    });
+    async function compareCold() {
+      const fresh=await browser.newPage();
+      try {
+        await fresh.goto(url);
+        await fresh.waitForFunction(()=>window.__ready);
+        const a=await fingerprint(page), b=await fingerprint(fresh);
+        assert.deepEqual(a,b);
+      } finally {await fresh.close()}
+    }
+    await page.goto(url);
     await page.waitForFunction(()=>window.__ready);
     await verify(n-1,prefix,0);
     const refresh=()=>page.evaluate(()=>window.__ex.refresh());
     await refresh();
     assert.equal(downloads.length,0);
     publish(n,raw);
-    await refresh();
+    const ms=await page.evaluate(async()=>{
+      const {ST,RUNS,refresh}=window.__ex, old=RUNS[ST.run];
+      const t=performance.now();
+      await refresh();
+      const elapsed=Math.round(performance.now()-t), updated=RUNS[ST.run];
+      if (updated.frames[1].f.zone!==old.frames[1].f.zone) throw Error("Recomputed unchanged frame");
+      for (const {f} of updated.frames) {
+        if (f.logr.buffer!==updated.buf || Object.values(f).some(a=>a.buffer===old.buf))
+          throw Error("Retained an obsolete profile buffer");
+      }
+      return elapsed;
+    });
+    console.log("append to redraw",ms,"ms");
     await verify(n,raw,prefix.length);
+    await compareCold();
+    // Same profile bytes, revised scalar history. The changed step and
+    // its successors must be recalculated, including neighbouring differences.
+    const revised=structuredClone(meta.frames);
+    const dt=meta.scalars.indexOf("dt_s");
+    assert(dt>=0 && revised[n-2].s[dt]>0);
+    revised[n-2].s[dt]*=2;
+    publish(n,raw,revised);
+    await page.evaluate(async()=>{
+      const {ST,RUNS,refresh}=window.__ex, old=RUNS[ST.run];
+      await refresh();
+      const updated=RUNS[ST.run];
+      for (const i of [-2,-1]) if (updated.frames.at(i).f.zone===old.frames.at(i).f.zone)
+        throw Error("Retained stale diagnostics after scalar correction");
+    });
+    await verify(n,raw,raw.length);
+    await compareCold();
     // A same-size replacement with one changed bit must invalidate the prefix.
     const changed=Buffer.from(raw);
     changed[0]^=1;
     publish(n,changed);
     await refresh();
     await verify(n,changed,0);
+    await compareCold();
     publish(n-1,prefix);
     await refresh();
     await verify(n-1,prefix,0);

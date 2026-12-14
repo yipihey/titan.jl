@@ -58,6 +58,22 @@ complete transfers. The browser checks the decoded SHA-256 at
 each step. This tests publication using real saved bytes, without
 advancing the solver.
 
+The browser also reuses derived profiles for the matching part of
+the history. It checks the field definitions, scalar names, geometry,
+provenance, frame offsets, zone counts and scalar values. Reuse stops
+at the first change since later frames can depend on their predecessors.
+The first frame registers derived field descriptions on every load.
+The browser rebuilds views into the new buffer and recomputes timeline
+offsets relative to the latest frame.
+
+The same test compares all displayed profile arrays and scalars, field
+descriptions and availability with a fresh browser load after an append,
+a change to the penultimate timestep with identical binary bytes, and
+a one-bit replacement. It checks that the append reused the earlier
+zone array and that no profile retained the previous raw buffer. For
+the corrected timestep it verifies that both affected frames were
+recomputed even though the server sent zero profile bytes.
+
 An earlier stuck client blocked the only server thread inside a socket
 write. The server now permits eight pending connections, enough for
 two simultaneous three-file loads plus two catalogs. A single
