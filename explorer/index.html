@@ -210,7 +210,16 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="key" id="key"></div>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
   <section id="continuumBudget" hidden>
-    <h2>Continuum radiation errors</h2>
+    <div class="bar">
+      <h2>Continuum radiation residuals</h2>
+      <div class="ctl"><label for="continuumJump">Jump to</label>
+        <select id="continuumJump">
+          <option value="">Saved peak…</option>
+          <option value="relative">Largest local ratio</option>
+          <option value="absolute_erg">Largest mesh gross residual</option>
+        </select>
+      </div>
+    </div>
     <div class="chips" id="continuumValues"></div>
     <p class="note" id="continuumNote"></p>
   </section>
@@ -904,15 +913,15 @@ for (const [name,title,note] of [
   couplingTracks["tracer_"+name] = ["Central H₂ · "+title,false];
   couplingNotes["tracer_"+name] = [tracerNote,note].filter(Boolean).join(" ");
 }
-const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross error sums magnitudes across groups and stages before cancellation. The largest local ratio divides each zone’s gross error by its final radiation energy. The group shown contributes most in that zone.";
+const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross sums magnitudes across groups and stages before cancellation. The local ratio divides a zone’s gross residual by its final stored radiation energy. The group shown contributes most in the peak zone. Gas and radiation residuals can cancel in the total energy balance. The ratio does not measure temperature error.";
 for (const [name,title,log] of [
-  ["centre_group1_erg","Centre · group 1 signed error (erg)",false],
-  ["signed_erg","Signed error across the mesh (erg)",false],
-  ["absolute_erg","Gross error across the mesh (erg)",true],
+  ["centre_group1_erg","Centre · group 1 signed residual (erg)",false],
+  ["signed_erg","Signed residual across the mesh (erg)",false],
+  ["absolute_erg","Gross residual across the mesh (erg)",true],
   ["shell","Zone of largest local ratio",false],
   ["group","Leading group in that zone",false],
-  ["relative","Largest local error / energy",true],
-  ["gross_erg","Gross error in that zone (erg)",true],
+  ["relative","Largest local residual / energy",true],
+  ["gross_erg","Gross residual in that zone (erg)",true],
   ["energy_erg","Radiation energy in that zone (erg)",true]
 ]) {
   couplingTracks["radiation_"+name] = ["Radiation · "+title,log];
@@ -2455,13 +2464,34 @@ $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
 function seek(i) { if (i>0) ST.keepInitial=false; ST.costStep = null; const R = RUNS[ST.run]; if (!R || !R.frames.length) return; ST.i = Math.max(0, Math.min(R.frames.length - 1, i)); $("frame").value = ST.i; drawAll() }
+function zeroRadiationEnergy(s) {
+  return s?.radiation_energy_erg===0 && s.radiation_gross_erg>0;
+}
+function continuumPeak(frames, field) {
+  let best = -1, high = -Infinity;
+  for (const [i,{s}] of frames.entries()) {
+    const value = s["radiation_"+field];
+    if (field==="relative" && zeroRadiationEnergy(s)) return i;
+    if (finite(value) && value>high) { best=i; high=value; }
+  }
+  return best;
+}
+$("continuumJump").addEventListener("change",event=>{
+  const menu = event.target;
+  if (!menu.value) return;
+  const i = continuumPeak(RUNS[ST.run].frames,menu.value);
+  menu.value = "";
+  if (ST.playing) $("play").click();
+  if (i>=0) seek(i);
+  else $("continuumNote").textContent = "No saved value for this quantity.";
+});
 function drawContinuumBudget() {
   const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
   const show = run?.scalars.includes("radiation_absolute_erg");
   $("continuumBudget").hidden = !show;
   if (!show) return;
   const available = finite(s?.radiation_absolute_erg);
-  const zeroEnergy = s?.radiation_energy_erg===0 && s.radiation_gross_erg>0;
+  const zeroEnergy = zeroRadiationEnergy(s);
   $("continuumNote").textContent = available ? continuumNote : "No accepted radiation budget for this frame.";
   $("continuumValues").innerHTML = costChips([
     ["Largest local ratio",zeroEnergy ? "∞ · zero energy" : fmt(s?.radiation_relative)],
@@ -2805,6 +2835,12 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
   if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
+  if (requested===ST.run && QS.get("view")==="continuum" &&
+      RUNS[ST.run]?.scalars.includes("radiation_relative")) {
+    const peak = continuumPeak(RUNS[ST.run].frames,"relative");
+    if (peak>=0) seek(peak);
+    openStepTrack("radiation_relative");
+  }
   if (requested===ST.run && QS.get("view")==="cooling" && RUNS[ST.run]?.scalars.includes(hdLoss)) irComparison();
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();

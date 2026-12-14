@@ -10,15 +10,37 @@ function csv(path) {
   return rows.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[keys[i],v])));
 }
 const records = csv(file);
+function peakStep(key) {
+  const value = r=>r[key]==="Inf" ? Infinity : Number(r[key]);
+  return records.reduce((a,b)=>value(b)>value(a) ? b : a).step;
+}
 async function check(browser, mobile) {
   const page = await browser.newPage({viewport:{width:mobile?375:1280,height:812},isMobile:mobile,hasTouch:mobile});
   const errors = [];
   page.on("pageerror",e=>errors.push(String(e)));
-  await page.goto(url);
+  const link = new URL(url);
+  link.searchParams.set("view","continuum");
+  await page.goto(link.href);
   await page.waitForFunction(()=>window.__ready);
+  assert.equal(await page.inputValue("#frame"),peakStep("relative"));
+  assert.equal(await page.inputValue("#ty"),"radiation_relative");
+  assert.equal(await page.inputValue("#tx"),"step");
   await page.evaluate(()=>window.__ex.seek(0));
   assert(await page.isVisible("#continuumBudget"));
   assert.match(await page.textContent("#continuumNote"),/No accepted/);
+  for (const key of ["relative","absolute_erg"]) {
+    await page.selectOption("#continuumJump",key);
+    assert.equal(await page.inputValue("#frame"),peakStep(key));
+    assert.equal(await page.inputValue("#continuumJump"),"");
+    assert.match(await page.textContent("#continuumNote"),/can cancel/);
+  }
+  assert.deepEqual(await page.evaluate(()=>{
+    const frames = [null,3,3,null].map(radiation_relative=>({s:{radiation_relative}}));
+    const results = [continuumPeak(frames,"relative"),continuumPeak(frames,"absolute_erg")];
+    Object.assign(frames[3].s,{radiation_energy_erg:0,radiation_gross_erg:1});
+    return [...results,continuumPeak(frames,"relative")];
+  }),[1,-1,3]);
+  await page.evaluate(()=>window.__ex.seek(0));
   for (const name of ["radiation_relative","radiation_group","radiation_centre_group1_erg"]) {
     await page.selectOption("#ty",name,{timeout:3000});
     assert.match(await page.textContent("#chemNote"),/unweighted energy residuals/);
