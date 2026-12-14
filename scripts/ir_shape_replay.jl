@@ -1,14 +1,14 @@
 # Process-local method for a numerical sensitivity experiment. Never
 # install in a managed run. No trial state is written for restart.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
-include("ir_history_shape.jl")
+include("ir_history_fit.jl")
 
 for (file,digest) in (("hydro/ResidualAssembly.jl","499800c2252ba1e4192ac3282a4a3f8f52e59f83213261e307b2fc275f763a2f"),
                       ("radiation/TimeRays.jl","c90dea676e5752504f6278e2ceeaef4291350a3a89161bbe528a236dc2fe19ee"))
     Experiment.digest(joinpath(pkgdir(Titan),"src",file))==digest || error("Unknown $file")
 end
 
-const use_shape = Ref(false)
+const sweep_kind = Ref(:constant)
 const calls = Ref(0)
 # Narrow dispatch to transient stages. Both residual and derivative
 # evaluations use the same algorithm. Leave angular redistribution,
@@ -18,7 +18,9 @@ function Titan.Residuals._ir_advance!(w,stage::Rays.Stage,old,bath,dt,θ,χ::Vec
     grid = stage.grid.disk
     out = Rays.field(grid,trial)
     calls[] += 1
-    if use_shape[]
+    if sweep_kind[]==:fit
+        fit_sweep!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.,bath)
+    elseif sweep_kind[]==:shape
         shaped_sweep!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.,bath)
     else
         Rays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)
@@ -33,7 +35,7 @@ function Titan.Residuals._ir_advance!(w,stage::Rays.Stage,old,bath,dt,θ,χ::Vec
     out.power_c
 end
 
-function replay(lit,root,pin,out,step)
+function replay(lit,root,pin,out,step,methods)
     verify_cloud_inputs(root,pin,[0,step-1,step])
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     tables = replay_tables(lit,cfg)
@@ -46,8 +48,8 @@ function replay(lit,root,pin,out,step)
     L = Experiment.check_layout(start,cfg)
     g = Rays.disk(start.r)
     mkdir(out)
-    for n in (1,2,4), method in (:constant,:shape)
-        use_shape[] = method==:shape
+    for n in (1,2,4), method in methods
+        sweep_kind[] = method
         st,stage = copy(start),copy(start)
         nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
         lines = H2Coupling(tables,st.nz)
@@ -63,7 +65,7 @@ function replay(lit,root,pin,out,step)
             r.ok && r.mode==:trbdf2 && _clock(st)==goal && r.dt_used==ref.dt/n &&
                 calls[]>0 && st.r==start.r && st.ctrl.n_reject_newton==prev.ctrl.n_reject_newton &&
                 st.ctrl.n_reject_err==prev.ctrl.n_reject_err || error("Unmatched trial $label")
-            n==1 && !use_shape[] && !isequal(st,ref) && error("Reference state changed")
+            n==1 && method==:constant && !isequal(st,ref) && error("Reference state changed")
             for b in (r.h2.midpoint,r.h2.endpoint)
                 max(b.relative,b.thermal)<=cfg.solver.h2_coupling_tol || error("Unclosed H₂ transfer")
             end
@@ -94,4 +96,7 @@ function replay(lit,root,pin,out,step)
         verify_cloud_inputs(root,pin,[0,step-1,step])
     end
 end
-replay(ARGS[1:4]...,parse(Int,ARGS[5]))
+methods_to_run = length(ARGS)==5 ? [:constant,:shape,:fit] : Symbol.(ARGS[6:end])
+allunique(methods_to_run) && all(in((:constant,:shape,:fit)),methods_to_run) ||
+    error("Unknown or repeated comparison method")
+replay(ARGS[1:4]...,parse(Int,ARGS[5]),methods_to_run)
