@@ -8,6 +8,27 @@ occupies 5,965,796 bytes including joined metadata, a manifest and
 performance data. It omits the redundant track CSV. Explorer history
 CSV export still works from the index. No original files are removed.
 
+## Catalog check
+
+The [59-run sample](streams.csv) contains 8,434 frames. The profile
+streams total 463,134,432 bytes before compression and 153,939,676
+bytes on the wire, a 66.8% reduction. Every stream was smaller.
+Run 58 went from 11,327,876 to 3,205,271 bytes. These counts cover
+the profile response bodies only. The catalog includes overlapping
+replays and original runs. The totals describe transfer volume for
+one complete read of each entry, not unique simulation storage.
+
+The [catalog check](../../../../test/check_explorer_transport.py)
+requests the original and packed profiles at the same version from
+the local server. It decompresses each response, checks all four
+byte planes against the interleaved original and records its SHA-256.
+Run against the loopback URL including its trailing slash. Comparisons
+against the saved table require the same catalog and frame counts.
+
+```sh
+python3 -B test/check_explorer_transport.py "$URL" > streams.csv
+```
+
 ## Cold loads
 
 [Browser observations](mobile.jsonl) in order, one cold load each,
