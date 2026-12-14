@@ -11,6 +11,9 @@ H₂ lines cool the gas at all five saved times.
 
 In the top panel the segments only connect accepted samples.
 Run 57 has just two accepted samples in the plotted interval.
+The [matched-clock test](matched/README.md) reproduces the second
+sample at both resolutions. Subdividing each final interval in two
+leaves a central difference of 16.24 K at 447,762.706 yr.
 In the lower panel each color is the change of natural log density
 divided by elapsed time in kyr. The time widths are proportional
 to the actual step durations. The plot omits the innermost region

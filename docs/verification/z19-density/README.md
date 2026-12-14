@@ -17,6 +17,9 @@ shells outside the central sphere and the same physical pressure-fit
 boundary. Its 35 saved clocks match the 100-shell reference through
 109,662 yr. The integrated escaping H₂ energy differs by 0.252%
 and the central temperature by 0.97 K.
+During the [later pulse](nested199/pulse/README.md) a separate
+[clock-matched replay](nested199/pulse/matched/README.md) gives
+a 16.24 K difference even with the final intervals halved.
 
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K
