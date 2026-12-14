@@ -1,0 +1,21 @@
+using Test
+include("../scripts/refine_cloud_step.jl")
+
+@testset "Split only unresolved free refinement targets" begin
+    start = (1.374158494203107e14,0.005987662822008133)
+    goal = (1.374158830897316e14,0.0005992650985717773)
+    rounded = 3.3669420885236606e7
+    @test Titan.State.clock_after(start...,rounded) == (goal[1],goal[2]+2.0^-28)
+    @test refinement_cap(start,goal,Inf,1e-4,false) == rounded
+    @test refinement_cap(start,goal,rounded/3,1e-4,true) == rounded
+    @test_throws ErrorException refinement_cap(start,goal,Inf,rounded,true)
+    # A half-ulp error can land on either side of the intended clock.
+    for target in (goal,(goal[1],goal[2]+2.0^-27))
+        first = refinement_cap(start,target,Inf,1e-4,true)
+        @test first == rounded/2
+        mid = Titan.State.clock_after(start...,first)
+        @test start < mid < target
+        last = refinement_cap(mid,target,Inf,1e-4,true)
+        @test Titan.State.clock_after(mid...,last) == target
+    end
+end

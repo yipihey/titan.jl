@@ -106,6 +106,20 @@ end
 
 _clock(s) = (s.time,hasproperty(s,:time_lo) ? s.time_lo : 0.)
 
+# A difference of two two-part clocks need not be one representable
+# duration. Halve an inexact final cap instead of crossing the target or
+# asking the solver to take a rounding-sized step. Recompute after each
+# acceptance, including any controller retry. Never alter an accepted clock.
+function refinement_cap(start,goal,proposal,dt_min,free)
+    d,e = Titan.State.time_sum(goal[1],-start[1])
+    left = d + (e + (goal[2]-start[2]))
+    if free && proposal >= left && Titan.State.clock_after(start...,left) != goal
+        left/2 >= dt_min || error("Two-part target cannot be split above dt_min")
+        return left/2
+    end
+    left
+end
+
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing)
     convection = convection || shells || momentum_face != 1
@@ -171,8 +185,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                 cap = if n==1 && free
                     Inf
                 elseif precise
-                    d,e = Titan.State.time_sum(target,-st.time)
-                    d + (e + (tail-st.time_lo))
+                    refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,free)
                 else
                     Experiment.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min)
                 end

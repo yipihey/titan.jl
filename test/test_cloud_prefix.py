@@ -186,6 +186,28 @@ class CloudPrefix(unittest.TestCase):
             with self.subTest(k=k), self.assertRaises(ValueError):
                 interval([steps[0],dict(steps[1],**{k:v}),steps[2]],10,14,2)
 
+    def test_free_refinement_needs_two_representable_steps(self):
+        # Step 160 last quarter. One rounded subtraction overshoots by
+        # 2^-28 seconds even though the leading clock words match.
+        start = (1.374158494203107e14,0.005987662822008133)
+        goal = (1.374158830897316e14,0.0005992650985717773)
+        dt = 3.3669420885236606e7
+        self.assertEqual(prefix.clock_after(start,dt),(goal[0],goal[1]+2.**-28))
+        def row(start,cap):
+            end = prefix.clock_after(start,cap)
+            return dict(bins=4,from_s=start[0],from_lo_s=start[1],target_s=goal[0],
+                        time_s=end[0],time_lo_s=end[1],
+                        target_lo_s=goal[1],proposal_s=dt,cap_s=cap,dt_used=cap,
+                        next_s=dt,rejected_newton=0,rejected_error=0)
+        mid = prefix.clock_after(start,dt/2)
+        end_dt = 1.68347104426183e7
+        self.assertEqual(prefix.clock_after(mid,end_dt),goal)
+        rows = [row(start,dt/2),row(mid,end_dt)]
+        args = (dt,dt,(0,0),dict(dt_min=1e-4,dt_max=dt))
+        self.assertEqual(check_proposals(rows,*args,free=True),1)
+        self.assertRaises(ValueError,check_proposals,[row(start,dt)],*args,free=True)
+        self.assertRaises(ValueError,check_proposals,rows,*args)
+
     def test_refinement_resolves_subtick_duration(self):
         t = 1.e14
         dt = 2.**-9

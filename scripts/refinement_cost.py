@@ -79,7 +79,7 @@ def requested_target(root, end):
     return end
 
 
-def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None):
+def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None,free=False):
     """Check the controller chain, including the last-tick split in target_cap."""
     proposal = initial
     rn = re = splits = 0
@@ -96,6 +96,12 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
                 expected = math.inf
             elif reference_target != target:
                 raise ValueError("Reference step has the wrong target")
+        elif precise and free and proposal >= expected:
+            if clock_after(stamp(row,"from"),expected) != stamp(row,"target"):
+                expected /= 2
+                if expected < limits["dt_min"]:
+                    raise ValueError("Two-part target cannot be split above dt_min")
+                splits += 1
         endpoint = start + min(proposal,expected)
         midpoint = start + (target-start)/2
         if (not precise and math.isfinite(expected) and start < endpoint < target and
@@ -206,7 +212,7 @@ def cost(root, out, *, window_s=None, trial_reference=None):
                 elif math.isfinite(float(sub[0]["cap_s"])):
                     reference = requested_target(root,end)
             extra["last_tick_splits"] = check_proposals(sub,initial,final,(rn,re),limits,
-                                                       reference_target=reference)
+                                                       reference_target=reference,free=free_dt is not None)
         yield dict(step=k,bins=n,accepted=accepted,rejected_newton=rn,rejected_error=re,
                    gmres=sum(int(s["gmres"]) for s in sub),
                    min_dt_s=min(float(s["dt_used"]) for s in sub),
