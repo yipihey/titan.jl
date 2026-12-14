@@ -47,6 +47,10 @@ evidence here that one of the two histories is converged.
 
 ## Longer comparison
 
+The [first 14 targets](longer/README.md) already show substantial
+divergence before 291,000 yr, followed by a rapid compression in
+the separate fine replay.
+
 The [schedule](targets.csv) starts at the last common saved time,
 step 34 in both histories. Subdivide each Run 57 interval through
 step 41 into four equal durations. The 28 mandatory times are shared.

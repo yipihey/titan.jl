@@ -26,7 +26,36 @@ function window_goals(root,cfg,start,stop,bins)
     goals
 end
 
-function window(lit,root,pin,out,start,stop,bins;clock_from=nothing)
+# Read only clocks and durations from the other replay. Require a complete
+# prefix ending at a shared target, including every intervening substep.
+function accepted_clocks(path,initial,goals,through)
+    1 <= through <= length(goals) || error("Unknown target")
+    times = typeof(_clock(initial))[]
+    prev = _clock(initial)
+    i = 1
+    open(path) do io
+        header = split(readline(io),',')
+        header[1:5] == ["step","goal","time_s","time_lo_s","dt_s"] || error("Unknown sequence")
+        for line in eachline(io)
+            data = split(line,',')
+            step,goal = parse.(Int,data[1:2])
+            t,lo,dt = parse.(Float64,data[3:5])
+            step == initial.step+length(times)+1 && i==goal &&
+                prev < (t,lo) <= goals[i] && Titan.State.clock_after(prev...,dt)==(t,lo) ||
+                error("Invalid clock at step $step")
+            prev = (t,lo)
+            push!(times,prev)
+            if prev==goals[i]
+                i += 1
+                i > through && break
+            end
+        end
+    end
+    i == through+1 || error("Incomplete sequence")
+    times
+end
+
+function window(lit,root,pin,out,start,stop,bins;clock_from=nothing,follow=nothing)
     0 <= start < stop && bins in (0,1,2,4) || error("Use 0 for trial or 1, 2, 4 bins")
     shared = !isnothing(clock_from)
     shared && bins < 2 && error("Shared clocks require two or four subdivisions")
@@ -43,6 +72,10 @@ function window(lit,root,pin,out,start,stop,bins;clock_from=nothing)
             error("Clock source has a different starting time")
     end
     goals = window_goals(source,cfg,s,stop,bins)
+    if !isnothing(follow)
+        shared || error("Accepted clocks require a shared schedule")
+        goals = accepted_clocks(follow[1],s,goals,parse(Int,follow[2]))
+    end
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
@@ -94,11 +127,13 @@ function window(lit,root,pin,out,start,stop,bins;clock_from=nothing)
     shared && verify_cloud_inputs(root,pin,start,start)
 end
 
-if length(ARGS)==10 && ARGS[8]=="--clock-from"
-    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10])
+if length(ARGS) in (10,13) && ARGS[8]=="--clock-from"
+    length(ARGS)==10 || ARGS[11]=="--follow" || error("Expected --follow SEQUENCE THROUGH_GOAL")
+    follow = length(ARGS)==10 ? nothing : ARGS[12:13]
+    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10],follow)
 elseif length(ARGS)==7
     install_trial(monitor_only=parse(Int,ARGS[7])!=0)
     Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 else
-    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN]")
+    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL]]")
 end

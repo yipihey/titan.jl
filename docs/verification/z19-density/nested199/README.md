@@ -93,6 +93,10 @@ The [later compression and rebound](pulse/README.md) reach the
 centre around 460,000 yr. The two innermost temperatures track one
 another, while the velocity reverses across many shells. This wave
 is poorly sampled in time in the 100-shell reference.
+In a [separate replay with shorter intervals](pulse/matched/longer/README.md)
+the fine solution shows a pronounced earlier compression near
+295,000 yr. At [face 139](pulse/enthalpy/README.md) the original
+trajectory develops a separate problem with the dilute-gas response.
 
 ## Reproduction
 

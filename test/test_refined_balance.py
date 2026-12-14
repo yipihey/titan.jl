@@ -21,6 +21,12 @@ class RefinedBalance(unittest.TestCase):
     def test_signed_heating_and_cooling(self):
         check_terms(self.t,self.cells)
 
+    def test_nested_grid_requires_all_199_shells(self):
+        extra = [dict(self.cells[-1],k=k) for k in range(101,200)]
+        check_terms(self.t,self.cells+extra,nz=199)
+        with self.assertRaisesRegex(ValueError,"Unmatched shells"):
+            check_terms(self.t,self.cells+extra[:-1],nz=199)
+
     def test_outer_spacing_and_cancellation(self):
         row = dict(k=99,tr_gas=-7.,bdf_gas=7.,tr_spacing=4.,bdf_spacing=2.,
                    same_T=0,same_rho=1,change=4.,storage=5.,store_gap=-1.,
