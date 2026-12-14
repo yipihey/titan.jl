@@ -19,6 +19,8 @@ The whole cloud still produces 1.80 × 10⁴⁷ molecules/s net. The
 of −2.251 × 10⁻¹⁰ s⁻¹ to the central fraction. Advection after removing
 dilution contributes +5.57 × 10⁻¹⁹ s⁻¹ and mixing is negligible.
 The [stellar diagnostic](diagnostics.csv) still identifies no protostar.
+The [next twelve steps](edge/README.md) show why a reversal of a
+single channel cannot identify the end of dissociation.
 
 At step 284 the magnitude of the central [neutral dissociation energy
 sink](binding.csv) first exceeds local H₂ line cooling in these samples.
