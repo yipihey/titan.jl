@@ -1,6 +1,6 @@
 # Compare retaining the nonlinear and transfer workspaces with a fresh
 # restart at a published output time. The original run stays read-only.
-# Usage: julia --project=SOLVER scripts/check_cloud_restart.jl TABLES RUN PREFIX STEP NEW_DIR
+# Usage: julia --project=SOLVER scripts/check_cloud_restart.jl TABLES RUN PREFIX STEP NEW_DIR [TRIAL [--secant]]
 using Titan
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode
@@ -10,7 +10,7 @@ include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
 include("replay_tables.jl")
 include("verified_cloud.jl")
 
-function check_cloud_restart(tables,root,manifest,step,out;trial=nothing)
+function check_cloud_restart(tables,root,manifest,step,out;trial=nothing,secant=false)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     1 <= step < latest.step || error("Need published neighbours on both sides of the restart")
     verify_cloud_inputs(root,manifest,step-1,step+1)
@@ -20,6 +20,13 @@ function check_cloud_restart(tables,root,manifest,step,out;trial=nothing)
         s
     end
     initial,boundary,expected = read_state.(step-1:step+1)
+    if secant
+        trial !== nothing && cfg.solver.h2_iteration === :picard ||
+            error("Expected a separate secant checkpoint and a Picard reference")
+        d = Titan.Config.config_to_dict(cfg)
+        d["solver"]["h2_iteration"] = "secant"
+        cfg = Titan.Config.config_from_dict(d)
+    end
     function read_trial()
         state,settings = load_checkpoint(trial)
         settings==cfg && state.step==step && state.r==latest.r ||
@@ -94,7 +101,8 @@ function check_cloud_restart(tables,root,manifest,step,out;trial=nothing)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS) in (5,6) || error("Expected TABLES RUN PREFIX STEP NEW_DIR [FREE_TRIAL_CHECKPOINT]")
+    secant = length(ARGS)==7 && ARGS[7]=="--secant"
+    length(ARGS) in (5,6) || secant || error("Expected TABLES RUN PREFIX STEP NEW_DIR [FREE_TRIAL_CHECKPOINT [--secant]]")
     check_cloud_restart(replay_tables(ARGS[1],ARGS[2]),ARGS[2],ARGS[3],parse(Int,ARGS[4]),ARGS[5];
-                        trial=length(ARGS)==6 ? ARGS[6] : nothing)
+                        trial=length(ARGS)>=6 ? ARGS[6] : nothing,secant)
 end

@@ -1,4 +1,6 @@
-# Offline fixed-point experiment on pinned Run 56 checkpoints only.
+# Offline fixed-point experiment on pinned checkpoints. New revisions
+# support a typed iteration control. Only the original Run 56 revision
+# needs the archived process-local hook.
 # Usage: julia --project=SOLVER scripts/cloud_line_iteration.jl TABLES RUN PIN NEW_DIR STEP...
 using Titan
 using Titan.Trbdf2: H2Coupling, advance_step!
@@ -83,10 +85,20 @@ function install_line_trial(root)
     Base.include_string(Titan.Trbdf2,body,file)
 end
 
+const native_iteration = hasfield(Titan.SolverConfig,:h2_iteration)
+
 function replay_lines(tables,root,pin,out,steps)
     checks = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,checks)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
+    candidate = if native_iteration
+        cfg.solver.h2_iteration === :picard || error("Expected an unaccelerated control")
+        d = Titan.Config.config_to_dict(cfg)
+        d["solver"]["h2_iteration"] = "secant"
+        Titan.Config.config_from_dict(d)
+    else
+        cfg
+    end
     rates = replay_tables(tables,root)
     steps_file[] = joinpath(mkdir(out),"iterations.csv")
     for k in steps
@@ -98,13 +110,14 @@ function replay_lines(tables,root,pin,out,steps)
             nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
             lines = H2Coupling(rates,st.nz)
             accelerate[] = trial
-            elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=ref.dt,st_g_out=stage)
+            settings = trial ? candidate : cfg
+            elapsed = @timed advance_step!(st,nk,settings,bc,L;lines,dt_cap=ref.dt,st_g_out=stage)
             res = elapsed.value
             res.ok && res.mode==:trbdf2 && st.step==k || error("No TR-BDF2 endpoint")
             matched = (st.time,st.time_lo)==(ref.time,ref.time_lo)
             exact = isequal(st,ref)
             trial || exact || error("Baseline replay diverged")
-            b = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+            b = check_trbdf2_energy(before,stage,st,settings,bc,res.dt_used;h2=res.h2)
             delta(a,b) = matched ? maximum(abs.(a.-b)) : missing
             row = (;step=k,trial,matched,exact,time_s=st.time,time_lo_s=st.time_lo,
                 dt=res.dt_used,gmres=nk.gmres_total,transfers=lines.transfers,
@@ -115,6 +128,18 @@ function replay_lines(tables,root,pin,out,steps)
                 max_drho=delta(st.rho,ref.rho),max_dx=delta(st.x_chem,ref.x_chem),
                 max_du=delta(st.u,ref.u),max_pop=delta(st.h2_pops,ref.h2_pops),
                 wall_s=elapsed.time,compile_s=elapsed.compile_time,bytes=elapsed.bytes)
+            if native_iteration
+                for (name,stage_balance) in ((:midpoint,res.h2.midpoint),(:endpoint,res.h2.endpoint))
+                    e = stage_balance
+                    max(e.relative,e.thermal) <= settings.solver.h2_coupling_tol ||
+                        error("Unclosed line field at step $k, $name")
+                    Experiment.append_row(joinpath(out,"closure.csv"),
+                        (;step=k,trial,stage=name,e.solves,e.held,e.escaped,e.relative,e.thermal))
+                end
+                trial || lines.predictions == 0 || error("Control used prediction")
+                row = (;row...,predictions=lines.predictions)
+                trial && save_checkpoint(joinpath(out,"trial-$k.h5"),st,settings)
+            end
             Experiment.append_row(joinpath(out,"comparison.csv"),row)
             println(row)
             flush(stdout)
@@ -125,6 +150,6 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS)>=5 || error("Expected TABLES RUN PIN NEW_DIR STEP [...]")
-    install_line_trial(ARGS[2])
+    native_iteration || install_line_trial(ARGS[2])
     Base.invokelatest(replay_lines,ARGS[1:4]...,parse.(Int,ARGS[5:end]))
 end
