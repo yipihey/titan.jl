@@ -32,6 +32,8 @@ TR-BDF2 through step 193 and checks the mobile energy measurements.
 The [first thick H₂ line](thick/README.md) crosses unity at step 216
 on the formal solver grid. Fixed gas replays check the cooling response
 to angular and frequency refinement through step 220.
+The [next 30 steps](trapping/README.md) bring five transitions above
+unity on the systemic diameter and extend the mobile replay to 250.
 
 ## First 1,370.415 years
 
