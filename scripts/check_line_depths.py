@@ -1,10 +1,12 @@
 """Independently recover systemic H₂ line depths and spontaneous powers.
 
-python3 -B scripts/check_line_depths.py TABLES RUN PREFIX_DIR LINE_DIR
+python3 -B scripts/check_line_depths.py TABLES RUN PREFIX_DIR LINE_DIR [--chords]
+With --chords also bound each transition on all rays and frequency offsets.
 The prefix must start at step zero. Use a primordial fixed spherical run
 with Titan's 63 levels. Read the original ExoMol A coefficients and the
 saved populations, independently of Titan's Einstein B coefficients.
 """
+import argparse
 import csv
 import itertools
 import math
@@ -13,6 +15,7 @@ import sys
 import tomllib
 
 from compare_cloud_states import read, shell_volume
+from cloud_columns import envelope
 from cloud_prefix import file_digest, recorded_span
 
 H = 6.62607015e-27
@@ -51,7 +54,7 @@ def coefficients(state):
     n = len(state["rho"])
     if not n or r[0]!=0 or len(r)!=n+1 or len(v)!=len(r) or len(pops)!=63*n or min(pops)<0:
         raise ValueError("Invalid sphere or populations")
-    depth, number = [], []
+    depth, number, peak = [], [], []
     for k in range(n):
         p,d = state["Y_nuc_1"][k],state["Y_nuc_2"][k]
         mol = state["rho"][k]*(p+2*d)*state["x_chem_2"][k]/(2*M_H)
@@ -62,12 +65,18 @@ def coefficients(state):
         profile = math.exp(-(speed/width)**2)/(math.sqrt(math.pi)*width)
         depth.append(2*(r[k+1]-r[k])*mol*profile/(8*math.pi))
         number.append(mol*shell_volume(r[k],r[k+1]))
-    return pops,depth,number
+        peak.append(mol/(8*math.pi**1.5*width))
+    return pops,depth,number,peak
 
 
-def check_lines(state, model, rows, step):
-    pops,depth,number = coefficients(state)
+def check_lines(state, model, rows, step, *, chords=False):
+    pops,depth,number,peak_opacity = coefficients(state)
     taus,powers = [],[]
+    bounds,static,tangents = [],[],[]
+    if chords:
+        radii = state["r"]
+        widths = [b-a for a,b in zip(radii,radii[1:])]
+        lengths = [math.sqrt((b-a)*(b+a)) for a,b in zip(radii,radii[1:])]
     for i,(transition,row) in enumerate(zip(model,rows,strict=True),1):
         u,l,A,wave,g,quantum = transition
         if ((int(row["step"]),int(row["line"]))!=(step,i) or
@@ -80,6 +89,14 @@ def check_lines(state, model, rows, step):
             raise ValueError("Invalid line")
         taus.append((tau,float(row["tau_systemic"])))
         powers.append((power,float(row["spontaneous_erg_s"])))
+        if chords:
+            alpha = [A*wave**3*q*(g*pl-pu) for q,pl,pu in zip(peak_opacity,lower,upper,strict=True)]
+            diameter = 2*math.fsum(a*d for a,d in zip(alpha,widths,strict=True))
+            tangent = 2*math.fsum(abs(a)*d for a,d in zip(alpha,lengths,strict=True))
+            static.append((diameter,float(row["tau_static"])))
+            tangents.append((tangent,float(row["abs_bound"])))
+            # Each bound applies independently to every ray of this line.
+            bounds.append(min(envelope(radii,alpha),tangent))
     def error(pairs):
         if not all(math.isfinite(y) for _,y in pairs):
             raise ValueError("Invalid reference line")
@@ -91,11 +108,18 @@ def check_lines(state, model, rows, step):
         return max(abs(x-y) for x,y in pairs)/scale
     peak = max(range(len(taus)),key=lambda i:abs(taus[i][0]))
     total = math.fsum(a for a,_ in powers)
-    return dict(line=peak+1,tau=taus[peak][0],above_one=sum(a>=1 for a,_ in taus),
-                spontaneous_erg_s=total,tau_error=error(taus),power_error=error(powers))
+    result = dict(line=peak+1,tau=taus[peak][0],above_one=sum(a>=1 for a,_ in taus),
+                  spontaneous_erg_s=total,tau_error=error(taus),power_error=error(powers))
+    if chords:
+        strongest = max(range(len(bounds)),key=bounds.__getitem__)
+        result.update(bound_line=strongest+1,abs_bound=bounds[strongest],
+                      possible_thick=sum(x>=1 for x in bounds),
+                      tangent_bound=max(x for x,_ in tangents),
+                      static_error=error(static),tangent_error=error(tangents))
+    return result
 
 
-def audit(tables,run,pin,out):
+def audit(tables,run,pin,out,*,chords=False):
     start,stop = recorded_span(pin,1)
     if start!=0:
         raise ValueError("Need the initial checkpoint")
@@ -112,16 +136,18 @@ def audit(tables,run,pin,out):
             _,clock,state = read(run/key,precise=True)
             if clock!=(float(row["time_s"]),float(row["time_lo_s"])):
                 raise ValueError("Inconsistent time")
-            data = check_lines(state,model,itertools.islice(lines,len(model)),step)
+            data = check_lines(state,model,itertools.islice(lines,len(model)),step,chords=chords)
             yield dict(step=step,time_s=clock[0],time_lo_s=clock[1],**data,escape_erg_s=float(row["h2_escape"]))
         if next(lines,None) is not None:
             raise ValueError("Unexpected additional lines")
 
 
 if __name__=="__main__":
-    if len(sys.argv)!=5:
-        raise SystemExit(__doc__)
-    for row in audit(*map(Path,sys.argv[1:])):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("tables","run","pin","out"):
+        parser.add_argument(name,type=Path)
+    parser.add_argument("--chords",action="store_true")
+    for row in audit(**vars(parser.parse_args())):
         if row["step"]==0:
             writer = csv.DictWriter(sys.stdout,fieldnames=row,lineterminator="\n")
             writer.writeheader()

@@ -13,6 +13,7 @@ import sys
 import tomllib
 
 from cloud_chemistry import M_H
+from cloud_columns import envelope
 from cloud_hd_levels import downward, limits, populations, solve, tables, transitions
 from cloud_hd_spectrum import C_LIGHT, H, K, ladder, titan_emission
 from cloud_prefix import clock, pinned_provenance, valid_advance
@@ -64,26 +65,6 @@ def opacity(line,j,p,T,nHD):
     wavelength = C_LIGHT*H/(K*gap)
     b = math.sqrt(2*K*T/(M_H+M_D))
     return A*wavelength**3*nHD*(g/(2*j-1)*p[j-1]-p[j])/(8*math.pi**1.5*b)
-
-
-def envelope(radii,alpha):
-    """Bound |tau| at any frequency and impact parameter in a spherical grid.
-
-    Replace each absolute line-centre opacity by the largest from that
-    radius outwards. The resulting nonincreasing profile has its largest
-    column along the central diameter. Bulk velocity shifts only reduce
-    the local opacity relative to its peak.
-    """
-    if len(radii)!=len(alpha)+1 or radii[0]!=0:
-        raise ValueError("Expected shells from zero radius")
-    peak = 0.
-    terms = []
-    for i in reversed(range(len(alpha))):
-        if not radii[i]<radii[i+1] or not math.isfinite(alpha[i]):
-            raise ValueError("Invalid shell")
-        peak = max(peak,abs(alpha[i]))
-        terms.append(peak*(radii[i+1]-radii[i]))
-    return 2*math.fsum(terms)
 
 
 def gas(s,k):

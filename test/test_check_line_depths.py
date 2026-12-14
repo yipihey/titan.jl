@@ -19,7 +19,12 @@ class LineDepths(unittest.TestCase):
         model = [(1,0,A,1,3,(0,2,0,0))]
         reference = dict(step=0,line=1,vu=0,Ju=2,vl=0,Jl=0,
                          tau_systemic=depth,spontaneous_erg_s=H*C*upper*A*4*math.pi/3)
-        result = check_lines(state,model,[reference],0)
+        static = 3*lower-upper
+        reference.update(tau_static=static,abs_bound=abs(static))
+        result = check_lines(state,model,[reference],0,chords=True)
+        self.assertAlmostEqual(result["abs_bound"],abs(static))
+        self.assertAlmostEqual(result["static_error"],0.)
+        self.assertAlmostEqual(result["tangent_error"],0.)
         self.assertAlmostEqual(result["tau"],depth)
         self.assertAlmostEqual(result["tau_error"],0.)
         self.assertAlmostEqual(result["power_error"],0.)
@@ -31,6 +36,21 @@ class LineDepths(unittest.TestCase):
         self.sample(.75,.25,0,0)
         self.sample(1,0,0,-1)
         self.sample(0,1,0,3)
+
+
+    def test_chords(self):
+        from cloud_columns import envelope
+        # A uniform sphere with an inverted inner shell can cancel on
+        # the diameter. The absolute column must still include both.
+        self.assertEqual(envelope([0,1,2],[-1,1]),4)
+        for a in ([1,1],[0,1],[3,1],[-2,1]):
+            for i in range(21):
+                b = i/10
+                inner = math.sqrt(max(1-b*b,0))
+                outer = math.sqrt(4-b*b)-inner
+                self.assertLessEqual(2*(inner*abs(a[0])+outer*abs(a[1])),envelope([0,1,2],a))
+        with self.assertRaises(ValueError):
+            envelope([0,1,1],[1,1])
 
 
 if __name__=="__main__":
