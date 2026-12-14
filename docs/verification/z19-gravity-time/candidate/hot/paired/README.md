@@ -49,6 +49,32 @@ numbers. A reduction in gross radiation residual alone cannot certify
 the trajectory. In particular, at 419 the signed sum improves much
 less, from +3.16 × 10³⁹ to +2.71 × 10³⁹ erg.
 
+## Requiring each correction to preserve the current norm
+
+The [guarded replay](guarded/work.csv) additionally requires that the
+largest fractional change and the recomputed weighted residual norm
+each stay within the pre-correction norm of that Newton solve. This
+tests whether tightening the local acceptance rule can protect the
+other equations. Eleven of sixteen batches passed.
+
+| Step | Kept | Gross ratio | Scaled norm, trial | GMRES, control → trial |
+|---:|---:|---:|---:|---:|
+| [332](guarded/332.csv) | 4/4 | 0.0713 | 1.98 × 10⁻¹² | 82 → 75 |
+| [357](guarded/357.csv) | 3/4 | 0.1897 | 2.19 × 10⁻¹¹ | 49 → 51 |
+| [419](guarded/419.csv) | 1/4 | 0.6682 | 4.06 × 10⁻¹³ | 66 → 66 |
+| [420](guarded/420.csv) | 3/4 | 0.2128 | 4.29 × 10⁻¹³ | 68 → 67 |
+
+The local test cannot constrain a later solve on the changed
+trajectory. At 420 the final norm exceeds the control by 64% even
+though each accepted change preserved or lowered its own norm.
+The [maximum temperature difference](guarded/profiles.csv) stays
+below 2.64 × 10⁻¹¹ K. At 419 the signed residual fell from
+3.16 × 10³⁹ to 8.10 × 10³⁸ erg, but the gross residual still
+amounts to 91% of H₂ escape. The central H₂ tracer contribution
+remains near −232. Keep this correction offline. The evidence
+supports investigating the conditioning of the coupled equations
+before adding an extra residual evaluation to every Newton solve.
+
 ## Reproduce
 
 Use the [same solver and input prefix](../README.md) and new folders.
@@ -71,5 +97,17 @@ done
 for k in 332 357 419 420
 do
   cmp "$t/trial/$k/corrections.csv" "$p/$k.csv"
+done
+t="$OUT/guarded"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G" \
+  scripts/cloud_radiation_trace.jl "$TABLES" "$Z" "$d/prefix.sha256" "$t" 1 419 357 420 332 --guarded
+python3 -B test/check_group_trial.py "$Z" "$d" "$t" "$OUT/checked-guard" 332 357 419 420 --guarded
+for f in work profiles
+do
+  cmp "$OUT/checked-guard/$f.csv" "$p/guarded/$f.csv"
+done
+for k in 332 357 419 420
+do
+  cmp "$t/trial/$k/corrections.csv" "$p/guarded/$k.csv"
 done
 ```
