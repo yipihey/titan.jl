@@ -150,11 +150,8 @@ def measure(s,lines,data,bath,edge):
                 **{f"tau_{j}_bound":v for j,v in enumerate(bounds,1)})
 
 
-def history(root,pin,cat,wheel,last):
-    if last<1:
-        raise ValueError("Need at least one accepted step")
-    steps = range(last+1)
-    pinned_provenance(root,pin,steps)
+def evaluator(root,cat,wheel):
+    """Load the line data and radiation boundary once for a fixed cloud."""
     lines = ladder(cat)[:9]
     data,_ = tables(wheel)
     bc = tomllib.loads((root/"boundary.toml").read_text())
@@ -164,6 +161,15 @@ def history(root,pin,cat,wheel,last):
     edge = setup["radiation"]["edges_ev"][0]
     if bc["rad_outer"]!="cmb" or bc["T_rad_outer"]<=0:
         raise ValueError("Expected a prescribed CMB bath")
+    return lambda s: measure(s,lines,data,bc["T_rad_outer"],edge)
+
+
+def history(root,pin,cat,wheel,last):
+    if last<1:
+        raise ValueError("Need at least one accepted step")
+    steps = range(last+1)
+    pinned_provenance(root,pin,steps)
+    evaluate = evaluator(root,cat,wheel)
     previous = grid = config = None
     for step in steps:
         f = root/"ck"/f"ck_{step:09d}.h5"
@@ -176,7 +182,7 @@ def history(root,pin,cat,wheel,last):
             raise ValueError("Different clock, controls or geometry")
         previous = epoch
         yield dict(step=step,time_s=t,time_lo_s=lo,dt_s=dt if step else None,
-                   **measure(s,lines,data,bc["T_rad_outer"],edge))
+                   **evaluate(s))
     pinned_provenance(root,pin,steps)
 
 

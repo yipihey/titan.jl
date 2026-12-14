@@ -2,6 +2,9 @@
 # trial is capped only at the final clock. Never use these files in RUN.
 # Use --native for the project's solver without installing the offline
 # monitor or rejection trial. Bins 0 compares free histories at one clock.
+# --native-series repeats the interval with fresh state and workspaces
+# for each subdivision, sharing Julia compilation only. Start with 1
+# so every archived state has to reproduce before refining the time grid.
 # With --clock-from CLOCK_RUN CLOCK_PIN, use the unmodified solver.
 # Only the output clocks come from the reference, never physical state.
 # --through-step ends a shared replay after the requested accepted step,
@@ -141,11 +144,20 @@ if length(ARGS) in (10,12,13) && ARGS[8]=="--clock-from"
     follow = length(ARGS)==13 ? ARGS[12:13] : nothing
     through = length(ARGS)==12 ? parse(Int,ARGS[12]) : nothing
     window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10],follow,through)
+elseif length(ARGS)>=9 && ARGS[end]=="--native-series"
+    counts = parse.(Int,ARGS[7:end-1])
+    first(counts)==1 && all(n -> n in (1,2,4),counts) && all(>(0),diff(counts)) ||
+        error("Start with one interval, then increase to two or four")
+    start,stop = parse.(Int,ARGS[5:6])
+    mkdir(ARGS[4])
+    for n in counts
+        window(ARGS[1:3]...,joinpath(ARGS[4],"bins-$n"),start,stop,n)
+    end
 elseif length(ARGS)==8 && ARGS[8]=="--native"
     window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 elseif length(ARGS)==7
     install_trial(monitor_only=parse(Int,ARGS[7])!=0)
     Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 else
-    error("Expected TABLES RUN PIN OUT START STOP BINS [--native | --clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL | --through-step STEP]]")
+    error("Expected TABLES RUN PIN OUT START STOP BINS [--native | MORE_BINS... --native-series | --clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL | --through-step STEP]]")
 end
