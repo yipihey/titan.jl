@@ -43,6 +43,51 @@ total energy imbalance. The latter is 7.52e−5 of the escaping H₂ energy.
 The [radiation budget](radiation_budget.csv) and [diagnostics](diagnostics.csv)
 are separate records from the same steps.
 
+## Predicting the held line field
+
+The separate solver 5d4b1b2d on science-line-secant starts from
+900a318f. It offers a typed `solver.h2_iteration` control on fresh
+coupled clouds. Run 57 retains its original solver. For each pair,
+load the preceding Run 57 checkpoint twice with empty workspaces,
+cap the trial duration at the archived step and compare both clock
+components. Each control recovers the entire original state exactly.
+All four steps use TR-BDF2 without retries.
+
+| Step | Method | Gas solves TR + BDF | Transfers | Newton | GMRES | Elapsed (s) |
+|---:|---|---:|---:|---:|---:|---:|
+| 156 | Picard | 5 + 5 | 12 | 75 | 2445 | 466.9 |
+| 156 | Secant | 5 + 5 | 12 | 73 | 2380 | 104.2 |
+| 170 | Picard | 15 + 16 | 33 | 92 | 3452 | 177.2 |
+| 170 | Secant | 9 + 9 | 20 | 60 | 2167 | 110.7 |
+
+The first timing includes 359.7 s of compilation. Only the step 170
+pair had zero reported compilation in both solves. Here elapsed time
+fell 37.5% and cumulative allocations fell from 6.93 to 4.39 GB.
+These numbers measure one step and do not give peak resident memory.
+The continuous run saved one sweep by reusing the previous endpoint.
+
+The [prediction rule](../../z19-wide/three-body/iteration/README.md)
+uses a least-squares combination of the latest two signed shell
+energy defects. It modifies only the material field held during an
+intermediate gas solve. The typed implementation reserves one final
+gas solve with the fresh, unmixed field and another formal sweep.
+Both [stage tests](closure.csv) must still meet 1e−6. Formal transfer
+retains its 1e−12 population tolerance and the original sampling.
+The predictors number four at 156 and twelve at 170. The default
+Picard controls make zero predictions.
+
+| Step | Largest ΔT magnitude (K) | Largest abundance change | Relative change in escaping H₂ energy | Imbalance, Picard → secant (erg) |
+|---:|---:|---:|---:|---:|
+| 156 | 9.29e−5 | 3.13e−9 | +1.54e−8 | 1.26810e41 → 1.26826e41 |
+| 170 | 3.05e−4 | 5.80e−9 | +9.89e−8 | 2.18204e40 → 2.18893e40 |
+
+The [state comparison](comparison.csv) measures absolute changes
+across all shells and chemistry entries. The escape difference at 156
+is much smaller than in the [time refinement](../ref156/README.md).
+The signed energy discrepancy increases slightly in both trials.
+Two individual steps cannot establish long-term accuracy or justify
+making secant the default.
+
 ## Reproduction
 
 Use the [Run 57 environment](../README.md), the original RUN and a fresh OUT.
@@ -93,4 +138,18 @@ for row in csv.DictReader(open(sys.argv[2])):
         print(row["step"], i, a, b, (b-a)/a, abs(bits(a)-bits(b)), sep=",")
 PY
 python3 -B scripts/cloud_prefix.py "$RUN" 171 "$p"
+```
+
+For the paired trial set SOLVER to 5d4b1b2d and TABLES to the original
+line data. Use Julia 1.12.6. Exclude time and allocation counters
+when comparing the repeated measurement.
+
+```bash
+export JULIA_NUM_THREADS=1 JULIA_NUM_GC_THREADS=1 OPENBLAS_NUM_THREADS=1
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
+j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVER")
+"${j[@]}" scripts/cloud_line_iteration.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$OUT/stages" 156 170
+cmp "$OUT/stages/closure.csv" "$f/closure.csv"
+cut -d, -f1-24,28 "$OUT/stages/comparison.csv" > "$OUT/states.csv"
+cut -d, -f1-24,28 "$f/comparison.csv" | cmp - "$OUT/states.csv"
 ```
