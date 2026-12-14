@@ -15,7 +15,9 @@ const {chromium} = require("playwright");
     page.on("pageerror",e=>errors.push(String(e)));
     await page.goto(url);
     await page.waitForFunction(()=>window.__ready);
-    const fields = ["centre_sound_s","centre_dt_over_sound","centre_dlnT_per_crossing"];
+    const fields = ["centre_sound_s","centre_dt_over_sound","centre_dlnT_per_crossing","centre_line_step"];
+    if (new URL(url).searchParams.get("view")==="line-step")
+      assert.equal(await page.inputValue("#ty"),"centre_line_step");
     for (const name of fields) {
       await page.selectOption("#ty",name,{timeout:3000});
       assert.match(await page.textContent("#chemNote"),/sound speed/);
@@ -46,6 +48,14 @@ const {chromium} = require("playwright");
         assert(Math.abs(Number(values[i])-x)<=Math.abs(x)*tolerance,fields[i]+" step "+step);
         count++;
       }
+      // The loss and Mach number are shared Float32 samples. Density
+      // is reconstructed from a rounded log and velocity enters twice.
+      const logRho = Math.log10(get("rho"));
+      const bound = 10**(Math.abs(logRho)*2**-24)/(1-2**-24)**2 - 1 + 16*Number.EPSILON;
+      const loss = get("line_loss_erg_g_s")*get("dt_s")/get("cs_cm_s")**2;
+      assert.notEqual(values[3],"");
+      assert(Math.abs(Number(values[3])-loss)<=Math.abs(loss)*bound,"central line loss step "+step);
+      count++;
     }
     assert(count>0);
     assert(await page.evaluate(()=>{
@@ -54,6 +64,10 @@ const {chromium} = require("playwright");
       const value=(q=p,z=s,h=f)=>acousticSample(q,z,h);
       const gap=r=>Number.isNaN(r.centre_dlnT_per_crossing);
       return value().centre_dlnT_per_crossing<0 &&
+        Number.isNaN(value().centre_line_step) &&
+        Number.isNaN(acousticSample(p,{...s,step:0},f,-1).centre_line_step) &&
+        acousticSample(p,s,f,1).centre_line_step<0 &&
+        acousticSample(p,s,f,0).centre_line_step===0 &&
         gap(value(null)) && gap(value(p,{...s,step:3})) && gap(value(p,{...s,dt_s:1})) &&
         gap(value(p,s,{...f,logr_o:[-2]})) &&
         ["u","cv_mach"].every(k=>Object.values(value(p,s,{...f,[k]:[0]})).every(Number.isNaN));

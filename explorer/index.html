@@ -1112,20 +1112,23 @@ for (const [stage, label, where] of [
   add("thermal", "largest thermal mismatch", true, comparison + "Maximum absolute difference times the stage time coefficient divided by shell mass and sound speed squared.");
 }
 const acousticLabels = {
+  centre_line_step: ["Centre · H₂ line loss × Δt / cₛ²",false],
   centre_sound_s: ["Centre · acoustic time (s)",true],
   centre_dt_over_sound: ["Centre · step / acoustic time",true],
   centre_dlnT_per_crossing: ["Centre · Δln T per acoustic time",false]
 };
 const acousticNote = "Acoustic time is the first outer radius divided by the local sound speed, inferred from the saved mean velocity and Mach number. It measures a shell crossing only for a grid starting at zero radius. Zero velocity or Mach leaves a gap.";
-function acousticSample(previous, s, f) {
-  const sound = positiveRatio(R_SUN_CM * 10**f.logr_o[0],gasSoundSpeed(f,0));
+function acousticSample(previous, s, f, lineHeat) {
+  const cs = gasSoundSpeed(f,0);
+  const sound = positiveRatio(R_SUN_CM * 10**f.logr_o[0],cs);
+  const loss = s.step>0 && s.dt_s>0 ? -lineHeat*s.dt_s/(cs*cs) : NaN;
   const ratio = s.step>0 ? positiveRatio(s.dt_s,sound) : NaN;
   const start = previous?.s;
   const same = start && start.step+1 === s.step && validAdvance(start,s,s.dt_s) &&
     previous.f.logr_o[0] === f.logr_o[0];
   const heating = same && start.T_c>0 && s.T_c>0 && ratio>0 ?
     Math.log1p((s.T_c-start.T_c)/start.T_c)/ratio : NaN;
-  return {centre_sound_s:sound, centre_dt_over_sound:ratio,
+  return {centre_line_step:finite(loss) ? loss : NaN, centre_sound_s:sound, centre_dt_over_sound:ratio,
     centre_dlnT_per_crossing:finite(heating) ? heating : NaN};
 }
 function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
@@ -1496,7 +1499,7 @@ async function loadRun(e, retry=true) {
       if (molecular) Object.assign(s,molecularCore(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
-      if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
+      if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f,deriveLineHeat ? f.line_heating[0] : NaN));
       const maxMach = f.radial_mach ? extremeZone(f.radial_mach,true) : NaN;
       const maxVelocity = desc.u === shellVelocity ? extremeZone(f.u,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
@@ -2384,6 +2387,8 @@ function drawTrack() {
   if (formation || cloud) $("chemNote").textContent = cloudNote;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
     " The signed change in ln T between consecutive profiles is divided by Δt / acoustic time at the endpoint. Requires the same saved outer radius. This is a step average." : "");
+  if (yk === "centre_line_step") $("chemNote").textContent =
+    "Central H₂ gas loss per gram at the endpoint times the accepted timestep, divided by sound speed squared. Positive values cool the gas. This estimates how much line cooling can affect a step. The solver tests changes between successive fields at each stage. Zero velocity or Mach leaves a gap.";
   if (coupling || siteTrack) $("chemNote").textContent = coupling ? couplingNotes[yk] : siteTracks[yk].note || rateNote;
   $("peakClockNote").hidden = yk !== "peak_dt_over_t_ff";
   $("peakNote").hidden = xk !== "peak_rho" && !(Object.hasOwn(peakLabels, yk) || (siteTrack && yk.startsWith("peak_")));
@@ -3315,6 +3320,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
       RUNS[ST.run]?.scalars.includes("centre_binding_over_lines")) openStepTrack("centre_binding_over_lines");
   if (requested===ST.run && QS.get("view")==="h2-net" &&
       RUNS[ST.run]?.scalars.includes("centre_h2_net_fraction")) openStepTrack("centre_h2_net_fraction");
+  if (requested===ST.run && QS.get("view")==="line-step" &&
+      RUNS[ST.run]?.scalars.includes("centre_line_step")) openStepTrack("centre_line_step");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
