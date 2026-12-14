@@ -44,6 +44,8 @@ leg, including both compensated tails. The [angular moment
 check](angular.csv) compares each field to its own stored energy.
 See the [independent stopping checks](../exits/README.md) for a reason
 that the energy discrepancy deserves investigation before adoption.
+An [extra material check](repeats/README.md) detected the gas residual
+but repeated solves then exhausted the iteration budget twice.
 
 ## Reproduce
 

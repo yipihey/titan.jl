@@ -5,7 +5,7 @@ import unittest
 
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
-from compare_projection_window import searches, records, summary
+from compare_projection_window import searches, records, summary, material
 
 
 class ProjectionTest(unittest.TestCase):
@@ -45,6 +45,45 @@ class ProjectionTest(unittest.TestCase):
         for k in ("dE_tot","absolute_erg","held_erg","wall_s","imbalance"):
             with self.subTest(key=k),self.assertRaises(ValueError):
                 summary("invalid",[self.steps[0]|{k:"nan"}])
+
+    def test_material(self):
+        step = dict(step=2,goal=2,mode="be",dt_s=2,rejected_newton=0,rejected_error=0)
+        first = dict(step=2,solve=3,theta=1,dt=2,relative=0,thermal=0,ratio=2e-5,
+                     limit=1e-6,repeat_solve="true",gas_erg=-4.)
+        final = first | dict(solve=4,ratio=1e-6,repeat_solve="false",gas_erg=-1.)
+        def check(*rows):
+            return list(material([step],rows,1e-6))
+        self.assertEqual(check(first,final),[dict(step=2,repeats=1,discarded_stages=0,
+                                                gas_erg=-1.,peak_ratio=1e-6)])
+        for rows in ([first], [first|dict(repeat_solve="false")], [first,final|dict(dt=4)],
+                     [first,final|dict(solve=3)], [final|dict(thermal=1e-4)]):
+            with self.assertRaises(ValueError):
+                check(*rows)
+
+    def test_repeated_material_failures(self):
+        p = repo/"docs/verification/z19-gravity-time/recovery/projection/repeats"
+        attempts = list(searches(records(p/"search.csv"),176,177))
+        self.assertEqual([{k:str(v) for k,v in row.items()} for row in attempts],
+                         list(records(p/"attempts.csv")))
+        rejected = {a["solve"] for a in attempts if not a["passed"]}
+        data = list(records(p/"material.csv"))
+        self.assertEqual(len(data),50)
+        step = list(records(p/"sequence.csv"))[-1]
+        checked, = material([step],data+list(records(p/"accepted.csv")),1e-6)
+        self.assertEqual(checked["repeats"],48)
+        self.assertEqual(checked["discarded_stages"],2)
+        self.assertLessEqual(checked["peak_ratio"],1e-6)
+        for i in (0,25):
+            midpoint = data[i]
+            self.assertEqual((float(midpoint["theta"]),midpoint["repeat_solve"]),(.5,"false"))
+            endpoints = data[i+1:i+25]
+            self.assertEqual([int(r["iteration"]) for r in endpoints],list(range(2,26)))
+            self.assertEqual(len({r["gas_erg"] for r in endpoints}),1)
+            for r in endpoints:
+                self.assertIn(int(r["solve"]),rejected)
+                self.assertEqual(r["repeat_solve"],"true")
+                self.assertLessEqual(max(float(r["thermal"]),float(r["relative"])),float(r["limit"]))
+                self.assertGreater(float(r["ratio"]),float(r["limit"]))
 
 
 if __name__=="__main__":

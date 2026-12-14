@@ -1,10 +1,11 @@
-# Controlled offline experiment on the Run 60 step 151 proposal.
-# Never write a restart. Use the same solver, original settings, guards
-# and controller for both methods. Only the rescue direction can differ.
+# Controlled offline experiments on Run 60. Never resume the live run
+# from a trial. --window changes only the rescue direction. --gas-window
+# also checks the held gas residual before accepting a converged field.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_krylov_projection.jl")
 include("cloud_refinement.jl")
 include("cloud_window_steps.jl")
+include("cloud_gas_rows.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
@@ -111,11 +112,33 @@ function projected_window(lit,root,pin,out,start,stop)
     verify_cloud_inputs(root,pin,start-1,stop)
 end
 
-window_trial = length(ARGS)==7 && ARGS[5]=="--window"
-length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or --window START STOP")
+function check_material(st,sink,L,cfg,dt,theta,iteration,balance)
+    gas = stage_gas(st,sink,L,cfg,dt)
+    isfinite(gas.ratio) || error("Invalid material defect")
+    limit = cfg.solver.h2_coupling_tol
+    # Keep the control identical. Reuse the existing outer iteration
+    # and budget when the transfer closed but the gas equation did not.
+    repeat_solve = try_project[] && gas.ratio>limit
+    Experiment.append_row(joinpath(dirname(tracefile[]),"material.csv"),
+        (;step=st.step+1,solve=solve_number[],dt,theta,iteration,balance.relative,
+          balance.thermal,gas...,limit,repeat_solve))
+    !repeat_solve
+end
+
+function install_material_check(root)
+    file,body = stage_source(root)
+    test = "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
+    count(test,body)==1 || error("Unexpected stage acceptance")
+    check = " && Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance)"
+    Base.include_string(Titan.Trbdf2,replace(body,test=>test*check),file)
+end
+
+window_trial = length(ARGS)==7 && ARGS[5] in ("--window","--gas-window")
+length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or [--window|--gas-window] START STOP")
 BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
 install_probe(ARGS[2];rescue)
 if window_trial
+    ARGS[5]=="--gas-window" && install_material_check(ARGS[2])
     Base.invokelatest(projected_window,ARGS[1:4]...,parse.(Int,ARGS[6:7])...)
 else
     Base.invokelatest(experiment,ARGS[1:4]...,parse(Float64,ARGS[5]))

@@ -10,12 +10,14 @@ from itertools import groupby
 import math
 from pathlib import Path
 import sys
+import tomllib
 
 from cloud_boundary_work import records
 from cloud_line_budget import budgets
 from cloud_prefix import pinned_provenance
 from cloud_projection_compare import check_search, key
 from cloud_ray_balance import balance, history, ray_grid
+from cloud_retry_cost import C2, GAMMA, flag
 from compare_cloud_states import compare, read
 from compare_cloud_window import samples
 
@@ -40,6 +42,49 @@ def searches(rows,start,end):
         yield dict(step=step,solve=solve,iteration=iteration,trials=len(trial),passed=passed,
                    initial=float(final["merit0"]),predicted=float(final["predicted"]),
                    minimum=min(float(r["merit"]) for r in trial))
+
+
+def material(sequence,decisions,limit):
+    """Check the optional gas test after each otherwise closed H₂ refresh."""
+    last_solve = 0
+    history_weight = 1+(1-GAMMA)**2/(GAMMA*(2-GAMMA))
+    for step,(n,group) in zip(sequence,groupby(decisions,lambda r:int(r["step"])),strict=True):
+        if int(step["step"])!=n:
+            raise ValueError("Different material and accepted steps")
+        active = int(step["goal"])==2
+        done = []
+        repeats = 0
+        repeat = False
+        for r in group:
+            solve = int(r["solve"])
+            ratio = float(r["ratio"])
+            if not (solve>last_solve and 0<=ratio<math.inf and float(r["limit"])==limit
+                    and all(0<=float(r[k])<=limit for k in ("relative","thermal"))
+                    and math.isfinite(float(r["gas_erg"]))):
+                raise ValueError("Invalid material balance")
+            last_solve = solve
+            repeat = active and ratio>limit
+            if repeat!=flag(r,"repeat_solve"):
+                raise ValueError("Wrong material decision")
+            repeats += repeat
+            if not repeat:
+                done.append(r)
+        if repeat:
+            raise ValueError("Missing accepted solve after gas check")
+        # A discarded attempt can have a successful midpoint. The final
+        # attempt supplies the last complete set of stages for this step.
+        stages = ((.5,GAMMA,history_weight),(1.,C2,1.)) if step["mode"]=="trbdf2" else ((1.,1.,1.),)
+        accepted = done[-len(stages):]
+        if len(done)!=len(stages) and not (int(step["rejected_newton"]) or int(step["rejected_error"])):
+            raise ValueError("Unexpected discarded stages")
+        gas = []
+        for r,(theta,scale,weight) in zip(accepted,stages,strict=True):
+            if (float(r["theta"]),float(r["dt"]))!=(theta,scale*float(step["dt_s"])):
+                raise ValueError("Incorrect material stage")
+            gas.append(weight*float(r["gas_erg"]))
+        if active:
+            yield dict(step=n,repeats=repeats,discarded_stages=len(done)-len(stages),
+                       gas_erg=math.fsum(gas),peak_ratio=max(float(r["ratio"]) for r in accepted))
 
 
 def summary(name, steps):
@@ -115,7 +160,15 @@ def audit(root,prefix,trial,start,stop,out):
     fields = list(compare(ref,end))
     search = trial/"search.csv"
     attempts = list(searches(records(search),start,int(log[-1]["step"]))) if search.exists() else []
+    if (trial/"material.csv").exists():
+        limit = tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
+        checks = list(material(records(trial/"sequence.csv"),records(trial/"material.csv"),limit))
+        results[1]["path"] = "projected_gas"
+    else:
+        checks = []
     out.mkdir()
+    if checks:
+        save(out/"checked.csv",checks)
     if attempts:
         save(out/"attempts.csv",attempts)
     save(out/"samples.csv",log)
