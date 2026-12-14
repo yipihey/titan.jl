@@ -13,6 +13,7 @@ using ..Config: TitanConfig
 using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage
 import ..TimeRays
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
+using ..Gravity: binding_quadratic
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS

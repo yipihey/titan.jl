@@ -28,7 +28,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_M
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
-using ..Gravity: add_gravity_work!, grav_accel, ExternalHalo, halo_mass
+using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
@@ -871,7 +871,7 @@ struct OldStageData
     E::Matrix{Float64}
     x_chem::Matrix{Float64}        # old coupled chemical species fractions (ns × nz)
     Y_nuc::Matrix{Float64}         # old coupled nuclear abundances (nnuc × nz)
-    kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
+    kstar::Vector{Float64}         # BDF2 kinetic, turbulent and self-gravity history correction [erg]
     gas::Vector{GasStorage}        # conserved products before stage rounding
     ir::Union{Nothing,TimeRays.Stage}
     lines::Union{Nothing,H2Stage}  # held radiation, transient and stage-local

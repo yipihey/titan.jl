@@ -38,11 +38,48 @@ sides. The interior stencil remains local and participates in automatic
 differentiation. At the outer edge the ledger carries F[n+1] q[n] as
 a boundary flux. There is no interior correction on the inflow face.
 
-At fixed radii U is quadratic in cell masses, so midpoint quadrature
-integrates this derivative exactly for a single centered step. TR-BDF2
-uses different stage weights. A finite time integration defect can remain.
+At fixed radii U is quadratic in cell masses. The original tests below
+used the spatial correction alone. Their midpoint quadrature integrates
+the derivative exactly for a single centered step. Their BDF2 and
+backward Euler stages can retain a time integration defect.
 The correction does not guarantee entropy stability or fully resolved
 temperature and abundance profiles near a shock.
+
+## Discrete time increment
+
+The experimental compatible work option now includes the binding
+energy increment in the implicit gas equation. At fixed radii write
+Q for the quadratic part of U. Each shell contributes its two half
+weights, exactly as in the energy ledger. For a state increment d,
+
+```text
+Q[k](d) = −(G/2) dD[k] (dm[k]/r[k] + dm[k+1]/r[k+1])
+```
+
+Here D is shell mass and m is enclosed mass at a face. Omit the
+central self term. The static halo is linear in the gas masses. It
+contributes to the force and flux work but has no quadratic increment.
+
+For a stage from x to y, the work evaluated with the gradient at
+x + θ(y−x) falls short of U(y)−U(x) by (1−2θ)Q(y−x), a signed
+quantity. Add this amount divided by stage duration to the thermal
+residual in each shell. It vanishes for the centered stage.
+
+For BDF2 the old state is the extrapolation x = (1+B)s − B a of
+the TR endpoint s and the start a. Its binding energy differs from
+the extrapolated binding energy by B(1+B)Q(s−a). Include this in
+the same per-shell history vector as the kinetic correction. Together
+the two terms give B Q(y−a) − (1+B) Q(y−s). For a smooth solution the
+second-order terms cancel since B = (1+B)(1−γ)². The correction thus
+preserves second-order consistency. No energy is redistributed after
+acceptance. Errors in mass conservation, enclosed mass constraints
+and the other residuals can still appear in the total energy ledger.
+
+The independent potential test differentiates the entire discrete
+binding energy on a nonuniform grid with and without a static halo.
+The coupled tests cover the nonzero-increment Jacobian and closed
+spheres in compression, expansion and equilibrium for both time
+integrators. Run them with `bin/titan test gravity`.
 
 ## Reproduction
 

@@ -2,7 +2,7 @@
 Build the combined BDF2 "old" state `y* = y_γ + B (y_γ - y_n)` on conserved quantities
 (mass, gas internal energy, radiation energy, momentum, coupled chemical species `x_chem`,
 coupled nuclear species `Y_nuc`, TDC turbulent velocity) plus the exact `kstar`
-kinetic-energy compatibility term.
+energy compatibility term for motion, turbulence and fixed-grid self-gravity.
 
 The stage-2 solve uses θ = 1, so `Residuals.residual!` reads the old stage ONLY through
 the products it differences in time, each of which is LINEAR in a conserved quantity:
@@ -137,6 +137,16 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
     end
 
     kstar = zeros(Float64, nz)
+    if cfg.hydro.compatible_gravity_work
+        # Q(y*) - [(1+B)Q(yγ) - B Q(yn)] = B(1+B)Q(yγ-yn).
+        # Difference densities first to avoid subtracting binding energies
+        # of nearly identical shells. Radii are fixed in this mode.
+        for k in 1:nz
+            dm = (st_g.rho[k]-st_n.rho[k])*dV_n[k]
+            q = binding_quadratic(k,st_n.r,st_g.m,st_n.m,dm)
+            kstar[k] = B_BDF*(1+B_BDF)*q
+        end
+    end
     for j in 2:nz
         Mn = 0.5 * (dm_n[j - 1] + dm_n[j])
         Mg = 0.5 * (dm_g[j - 1] + dm_g[j])

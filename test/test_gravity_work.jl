@@ -129,6 +129,32 @@ end
             @test s.m[end] ≈ b.m[end] rtol=1e-12
         end
     end
+    @testset "Time-centred binding work in a closed sphere" begin
+        for velocity in (-1e5,0.,1e5), backward in (false,true)
+            s,cfg = model(true)
+            s.u .= velocity .* sinpi.(s.r./last(s.r))
+            a = copy(s)
+            L,bc = EqLayout(cfg),BoundarySpec()
+            nk = NKWorkspace(L.neqn,s.nz+1)
+            dt = 10.
+            if backward
+                result = newton_solve!(s,build_old_stage(a,cfg),nk,cfg,bc,L,dt,1.)
+                @test result.converged
+                report = check_step_energy(a,s,cfg,bc,dt,1.)
+            else
+                stage = copy(a)
+                s.dt_next = dt
+                result = advance_step!(s,nk,cfg,bc,L;st_g_out=stage)
+                @test result.ok && result.mode == :trbdf2 && result.dt_used == dt
+                report = check_trbdf2_energy(a,stage,s,cfg,bc,s.dt)
+            end
+            @info "Binding work" velocity backward report.rel_imbalance
+            # Same normalized energy criterion as the midpoint compression test.
+            @test report.rel_imbalance < 1e-11
+            @test isequal(a.r,s.r)
+            @test s.m[end] ≈ a.m[end] rtol=1e-12
+        end
+    end
     @testset "Coupled gravity Jacobian" begin
         s,cfg = model(true)
         s.u[2:end-1] .= -1e5 .* sinpi.(s.r[2:end-1]./s.r[end])
@@ -140,6 +166,13 @@ end
         @info "gravity Jacobian" c
         @test c.max_rel_err < 1e-6
         @test c.ad_repeat_err == 0.0
+        # A nonzero mass increment exercises both factors of Q in AD.
+        s.rho .*= 1.001
+        s.m .*= 1.001
+        d = nkcheck(s,old,cfg,BoundarySpec(),10.0,1.;
+            fixed_dofs=[L.ir,L.iu,s.nz*L.neqn+L.ir,s.nz*L.neqn+L.iu])
+        @test d.max_rel_err < 1e-6
+        @test d.ad_repeat_err == 0.0
     end
     @testset "Weak gravity spherical shock" begin
         check_noh(HydroConfig(compatible_gravity_work=true))
