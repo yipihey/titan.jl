@@ -13,7 +13,6 @@ import sys
 from cloud_boundary_work import records
 from cloud_prefix import STAGES
 from cloud_retry_cost import GAMMA, C2
-from compare_projection_window import save
 
 
 def work(prefix,first,last):
@@ -147,6 +146,7 @@ def trace(pairs,history,limit):
 
 if __name__=="__main__":
     import tomllib
+    from compare_projection_window import save
     if sys.argv[1] in ("--window","--split"):
         import csv
         directory,config = map(Path,sys.argv[2:])

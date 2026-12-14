@@ -270,17 +270,25 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
     if intermediate is not None:
         half_log = samples(root,pin,intermediate,start,stop,0,refine=(refine[0],2))
         successive = list(successive_states(shared,intermediate,half_log,trial))
+    # A line iteration replay has a trace in place of a projection search.
+    # Identify the path only when its accepted stages reconcile with the
+    # step ledger and the predictor is enabled after the control.
+    stages = []
+    if (trial/"iterations.csv").exists():
+        from cloud_line_work import window
+        if checks or attempts or refine:
+            raise ValueError("Ambiguous solver trial")
+        limit = tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
+        stages = list(window(trial,limit,predict=True))
+        if len(stages)!=len(runs)+1:
+            raise ValueError("Missing H₂ iteration work")
+        results[1]["path"] = "secant"
+        phases[1]["path"] = "secant"
     out.mkdir()
-    if successive:
-        save(out/"successive.csv",successive)
-    if shared:
-        save(out/"shared.csv",shared)
-    if refits:
-        save(out/"refits.csv",refits)
-    if checks:
-        save(out/"checked.csv",checks)
-    if attempts:
-        save(out/"attempts.csv",attempts)
+    for name,rows in (("successive",successive),("shared",shared),("refits",refits),
+                      ("checked",checks),("attempts",attempts),("line-work",stages)):
+        if rows:
+            save(out/(name+".csv"),rows)
     save(out/"samples.csv",log)
     save(out/"fields.csv",fields)
     save(out/"angular.csv",phases[:2])
