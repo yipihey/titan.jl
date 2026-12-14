@@ -817,6 +817,30 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
     return st
 end
 
+# A massive shell can change by much less than its binding energy.
+# Form the same products as the total-energy ledger, then round only
+# the differences in the continuity and internal-energy equations.
+const _Wide = Base.TwicePrecision{Float64}
+struct GasStorage
+    mass::_Wide
+    internal::_Wide
+end
+@inline function GasStorage(rho::Float64,V::Float64,e::Float64)
+    m = _Wide(rho)*V
+    GasStorage(m,m*e)
+end
+
+# ForwardDiff differentiates the ordinary product. Replace just its
+# primal value so that the differentiated and scalar residuals agree.
+@inline _storage_delta(x::Float64,delta::_Wide) = Float64(delta)
+@inline _storage_delta(x::ForwardDiff.Dual,delta::_Wide) = (x-value(x))+Float64(delta)
+@inline function _mass_storage(rho,V,old::GasStorage)
+    _storage_delta(rho*V,_Wide(value(rho))*value(V)-old.mass)
+end
+@inline function _internal_storage(rho,V,e,old::GasStorage)
+    _storage_delta(rho*V*e,_Wide(value(rho))*value(V)*value(e)-old.internal)
+end
+
 """Old-state conserved quantities passed into `residual!` (supports both BE/θ and TR-BDF2 BDF2 stage)."""
 struct OldStageData
     r::Vector{Float64}
@@ -836,12 +860,17 @@ struct OldStageData
     x_chem::Matrix{Float64}        # old coupled chemical species fractions (ns × nz)
     Y_nuc::Matrix{Float64}         # old coupled nuclear abundances (nnuc × nz)
     kstar::Vector{Float64}         # TR-BDF2 BDF2 kinetic-energy compatibility correction [erg]
+    gas::Vector{GasStorage}        # conserved products before stage rounding
     ir::Union{Nothing,TimeRays.Stage}
     lines::Union{Nothing,H2Stage}  # held radiation, transient and stage-local
 end
 
 # Historical stage constructors carry conserved history only.
-OldStageData(history::Vararg{Any,17}) = OldStageData(history...,nothing,nothing)
+function OldStageData(history::Vararg{Any,17})
+    dm,e = history[6],history[7]
+    gas = [GasStorage(_Wide(dm[k]),_Wide(dm[k])*e[k]) for k in eachindex(dm)]
+    OldStageData(history...,gas,nothing,nothing)
+end
 
 """
     accum_lyman_cols!(N_col_H, N_col_He1, N_col_He2, N_out_H, N_out_He1, N_out_He2,
@@ -980,7 +1009,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
-        copy(kstar), cfg.radiation.transient_ir ?
+        copy(kstar), GasStorage.(st.rho,dV,e_int), cfg.radiation.transient_ir ?
             TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.ir_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )

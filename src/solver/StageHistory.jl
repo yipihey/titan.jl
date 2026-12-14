@@ -62,6 +62,7 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
     NcHe1g_v = has_lym_g ? NcHe1g_raw::Vector{Float64} : Float64[]
     NcHe2g_v = has_lym_g ? NcHe2g_raw::Vector{Float64} : Float64[]
     e_s = Vector{Float64}(undef, nz)
+    gas = Vector{GasStorage}(undef, nz)
     p_s = Vector{Float64}(undef, nz)
     T_s = Vector{Float64}(undef, nz)
     titan_pfor(nz) do k
@@ -86,6 +87,10 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
                                  N_col_H   = has_lym_g ? NcHg_v[k]   : nothing,
                                  N_col_He1 = has_lym_g ? NcHe1g_v[k] : nothing,
                                  N_col_He2 = has_lym_g ? NcHe2g_v[k] : nothing)
+        # Extrapolate both conserved products before dividing by the
+        # pseudo-mass. Keep the original primitive history for other rows.
+        gas_n = old_n === nothing ? GasStorage(st_n.rho[k],dV_n[k],en_k) : old_n.gas[k]
+        gas[k] = _cb(GasStorage(st_g.rho[k],dV_g[k],eg_k),gas_n)
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)
@@ -219,5 +224,5 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
         TimeRays.Stage(TimeRays.geometry(st_n.r),history,false,tail)
     end
     return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, p_s, P_turb_s, E_vol_s, F_s,
-                        rho_s, T_s, E_s, x_s, Y_s, kstar, ir, nothing)
+                        rho_s, T_s, E_s, x_s, Y_s, kstar, gas, ir, nothing)
 end

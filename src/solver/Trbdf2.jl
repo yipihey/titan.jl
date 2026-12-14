@@ -18,6 +18,7 @@ using ..TDC: _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
 using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols
+using ..Residuals: GasStorage
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 using ..FreeEnergyEOS: EOSConvergenceError
 
@@ -29,6 +30,10 @@ const C2    = (1.0 - GAMMA) / (2.0 - GAMMA)
 const W_ERR = (1.0 - GAMMA) / 3.0
 
 @inline _cb(y_gam::Float64, y_n::Float64) = y_gam + B_BDF * (y_gam - y_n)
+@inline function _cb(g::GasStorage,n::GasStorage)
+    GasStorage(g.mass+(g.mass-n.mass)*B_BDF,
+               g.internal+(g.internal-n.internal)*B_BDF)
+end
 
 include("StageHistory.jl")
 include("ErrorControl.jl")

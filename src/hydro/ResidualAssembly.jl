@@ -902,7 +902,7 @@ end
     # 6c. CONTINUITY EQUATION (ID) for k = 1..nz (and identity at nb)
     @inbounds for k in 1:nz
         off = (k - 1) * neqn
-        R[off + L.id] = (dmn[k] - old.dm[k]) / dt + dmdt[k + 1] - dmdt[k]
+        R[off + L.id] = _mass_storage(dn[k],dVn[k],old.gas[k]) / dt + dmdt[k + 1] - dmdt[k]
     end
     R[(nb - 1) * neqn + L.id] = δ[(nb - 1) * neqn + L.id]
 
@@ -1084,7 +1084,7 @@ end
         cond_div = lcond ? (Aθ[k + 1] * F_cond[k + 1] - Aθ[k] * F_cond[k]) : zero(T)
         turb_xch = ltdc ? Q_gas[k] : zero(T)
 
-        R[off + L.it] = (mn_k * en[k] - mo_k * old.e_int[k]) / dt +
+        R[off + L.it] = _internal_storage(dn[k],dVn[k],en[k],old.gas[k]) / dt +
                         (dmdt[k + 1] * e_face[k + 1] - dmdt[k] * e_face[k]) +
                         pθ[k] * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) + av_heat[k] +
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
