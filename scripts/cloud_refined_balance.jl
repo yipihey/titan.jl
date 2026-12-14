@@ -1,5 +1,6 @@
 # Reconstruct both stages of each accepted step of a --save-substeps
-# refinement. Check the endpoints against a separate clean run.
+# refinement. Compare to an independent archive when supplied. A dash
+# checks the stage dumps against the replay's own published endpoints.
 include("cloud_ledger_rows.jl")
 using Titan.EnergyLedger: _Wide
 using Titan.Constants: CHI_H_ERG, M_H
@@ -108,9 +109,12 @@ function refined_balance(lit,root,pin,archive,replay,out,steps)
     end
     for step in steps
         folder = joinpath(replay,string(step))
-        ref = joinpath(archive,string(step))
-        read(joinpath(folder,"resolution.csv"))==read(joinpath(ref,"resolution.csv")) ||
-            error("Resolution records changed")
+        ref = archive=="-" ? folder : joinpath(archive,string(step))
+        if archive!="-"
+            samefile(folder,ref) && error("Use - for single-run validation")
+            read(joinpath(folder,"resolution.csv"))==read(joinpath(ref,"resolution.csv")) ||
+                error("Resolution records changed")
+        end
         start = archived_cloud_state(root,cfg,step-1)
         energy = numeric_table(joinpath(folder,"stage-energy.csv"))
         thermal = numeric_table(joinpath(folder,"thermal.csv"))
