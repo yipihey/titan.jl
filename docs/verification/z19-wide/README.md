@@ -488,6 +488,13 @@ the cost of 30 line transfers and 4,232 GMRES iterations.
 By [step 161](three-body/thick/README.md) the central fraction
 reaches 88.70%. Increasing angular and frequency resolution at
 fixed gas state lowers escaping power by 0.312%.
+The [parcel comparison](three-body/parcels/README.md) tests the
+chemical and radiation response in the envelope, including the
+Γ₁ floor from 54c5d2d. The [deepest line](three-body/trapping/README.md)
+changes at step 163. Central chemistry first turns toward net
+[H₂ destruction](three-body/destruction/README.md) between steps
+173 and 174 in this molecular phase. The [solver experiment](three-body/iteration/README.md)
+uses separate one-step replays.
 
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through step 114.

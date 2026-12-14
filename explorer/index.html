@@ -640,6 +640,22 @@ function lineCooling(f) {
   f.h2_cooling_share = Float64Array.from(power,x=>valid ? Math.max(0,x)/total : NaN);
   return valid ? peak : NaN;
 }
+const destructionLabels = {
+  destruction_mass:["Central net H₂ destruction · enclosed gas (M☉)",false],
+  destruction_radius:["Central net H₂ destruction · radius (cm)",false],
+  destruction_zones:["Central net H₂ destruction · shell count",false]
+};
+const destructionNote = "From the centre, count consecutive shells where net H₂ chemistry destroys molecules, excluding transport. Zero means no central destruction. Gas mass and radius use the last such shell’s outer face, without interpolation. The enclosed mass includes all gas species. Detached layers are excluded. Float32 log coordinates limit precision. Incomplete profiles leave gaps.";
+function destructionCore(f) {
+  const rates = f.h2_rate_net;
+  const missing = {destruction_zones:NaN,destruction_radius:NaN,destruction_mass:NaN};
+  if (!rates.length || !rates.every(finite)) return missing;
+  const stop = rates.findIndex(x=>x>=0), n = stop<0 ? rates.length : stop;
+  const r = n ? R_SUN_CM*10**f.logr_o[n-1] : 0;
+  const m = n ? 10**f.logm_o[n-1] : 0;
+  if (n && !(r>0 && m>0 && finite(r) && finite(m))) return missing;
+  return {destruction_zones:n,destruction_radius:r,destruction_mass:m};
+}
 const cloudLabels = {
   cloud_neutral_s:["Cloud · net neutral three-body rate (molecules s⁻¹)",false],
   cloud_hm_s:["Cloud · net H⁻ channel (molecules s⁻¹)",false],
@@ -867,6 +883,7 @@ const SLAB = {
   ...peakLabels,
   ...Object.fromEntries(Object.entries(siteTracks).map(([k,v])=>[k,v.label])),
   ...cloudLabels,
+  ...destructionLabels,
   h2_escape: ["Escaping H₂ line power (erg/s)", false],
   h2_escaped_erg: ["H₂ energy escaping during step (erg)", false],
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
@@ -1012,6 +1029,8 @@ async function loadRun(e, retry=true) {
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
+    const destruction = cloud && desc.logm_o?.includes("[M_sun]") &&
+      Object.keys(destructionLabels).every(k=>!meta.scalars.includes(k));
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
       (!k.endsWith("_xHD") || hdKnown) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
@@ -1071,6 +1090,7 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
       if (cloud) Object.assign(s,cloudChemistry(f));
+      if (destruction) Object.assign(s,destructionCore(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
       if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f));
@@ -1109,6 +1129,7 @@ async function loadRun(e, retry=true) {
       frames.push({ f, s, n: fr.n });
     }
     if (cloud) derived.push(...Object.keys(cloudLabels));
+    if (destruction) derived.push(...Object.keys(destructionLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
     if (!meta.scalars.includes("step_imbalance_fraction") &&
         ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
@@ -1868,7 +1889,9 @@ function drawTrack() {
   $("formationInfo").hidden = !formation;
   $("trv").classList.toggle("formation",formation);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
-  $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud;
+  const destruction = Object.hasOwn(destructionLabels,yk);
+  $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction;
+  if (destruction) $("chemNote").textContent = destructionNote;
   if (formation || cloud) $("chemNote").textContent = cloudNote;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
     " The signed change in ln T between consecutive profiles is divided by Δt / acoustic time at the endpoint. Requires the same saved outer radius. This is a step average." : "");
@@ -2627,6 +2650,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
+  if (requested===ST.run && QS.get("view")==="dissociation" &&
+      RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
   if (requested===ST.run && QS.get("view")==="wave" &&
       RUNS[ST.run]?.scalars.includes("max_shell_u")) openStepTrack("max_shell_u");
   if (requested===ST.run && QS.get("view")==="hd" &&

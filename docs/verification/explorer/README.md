@@ -578,6 +578,22 @@ columns against source histories on 378 pilot frames locally and
 hover shift was zero pixels across 58 charts on all three radial
 axes at 375, 760, 1064 and 1300 pixels.
 
+## Net H₂ destruction at the centre
+
+Use `?run=run56&view=dissociation`. The Track menu gives shell count,
+outer radius in cm and enclosed gas mass in solar units. Starting from
+the centre, include consecutive negative net chemical rates. Stop at
+the first zero or positive rate. Exclude detached regions and transport.
+A missing rate leaves a gap. Radius and mass use the outer face of
+the last included shell at the precision of the exported log coordinates.
+No crossing between shells is inferred.
+
+The [six-step validation](../z19-wide/three-body/destruction/README.md)
+checked the fields against full-precision chemistry and cumulative
+shell masses through step 175. The browser test also covers disconnected
+negative regions, a zero at the centre, complete destruction across
+the mesh and missing values.
+
 ## Neutral three-body binding power
 
 Use a URL ending in a slash for the site serving Run 56. Regenerate
