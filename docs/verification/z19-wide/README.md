@@ -1,6 +1,9 @@
 # Wide z = 19 control with time-dependent infrared transport
 
 Run 56 starts from the blue curves in [ABN02 Figure 2](../z19.md).
+Treat this trajectory as a diagnostic. The [neutral HD cycle](three-body/hd-cycle/README.md)
+does not satisfy detailed balance. Its influence on the collapse
+time and composition has yet to be measured in a coupled calculation.
 There is no state transfer to or from the [red experiment](../continuum/angular/continued.md).
 The red curve samples a later cloud with inward gas velocities. Here
 the initial outward flow is in the source data. In particular, the
@@ -495,6 +498,10 @@ changes at step 163. Central chemistry first turns toward net
 [H₂ destruction](three-body/destruction/README.md) between steps
 173 and 174 in this molecular phase. The [solver experiment](three-body/iteration/README.md)
 uses separate one-step replays.
+By [step 186](three-body/dissociation/README.md) central dissociation
+absorbs more energy than the H₂ lines remove. At [step 191](three-body/hd-cycle/README.md)
+three-body H₂ production resumes at the centre while the total
+chemical change in H₂ is still negative.
 
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through step 114.
