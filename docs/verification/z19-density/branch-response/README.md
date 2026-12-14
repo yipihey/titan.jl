@@ -55,6 +55,9 @@ the numerator on both sides of shell 114 and at face 138. This
 does not establish which stress a displaced parcel experiences.
 In particular the radiative force in the momentum equation and
 the radiation response to displacement are separate questions.
+The [uniform stress and momentum checks](stress/README.md) quantify
+both effects in the same four histories. A spatially constant
+pressure offset alone can reverse the sign in a transparent gas.
 The independent check recovers the flux signs from the two
 pressures and densities for all 19,020 positive-speed samples.
 

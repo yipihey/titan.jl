@@ -9,6 +9,11 @@ A replacement closure is a research decision.
 The [offline parcel histories](parcel-history/README.md) compare the
 instantaneous contrast with the time available to develop it in the
 collapsing cloud and in a separate heated stellar benchmark.
+The [pressure normalization test](z19-density/branch-response/stress/README.md)
+shows that a uniform radiation stress can reverse the sign of
+buoyancy even as the shell spacing tends to zero. It compares the
+actual pressure and radiation forces to the acceleration scales
+implied by the recorded parcel deficit.
 
 ## What triggers the failure?
 

@@ -11,8 +11,7 @@ check_project() {
 }
 check_project "$FIX" 2ac3f0ee657227d3ec0dd5ed79012cb0ff04bd5f
 check_project "$RED_SOLVER" 0757d84eff4e53f2986aaeebe3f0e2b902129bc6
-git cat-file -e 54c5d2dade4db21df02f5634d135235cf67123a9^{commit}
-export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 JULIA_NUM_THREADS=1
 j=(julia --startup-file=no --compiled-modules=existing -O2 -t1)
 d=docs/verification/z19-density
 ref="$d/branch-response"
@@ -23,8 +22,19 @@ finepin="$d/ir-response/fine/prefix.sha256"
 mkdir "$OUT"
 cat "$d"/{startup,continuation,crossing,origin,fallback,thermo,molecular,iteration,opaque,sequence,destruction,hd-cycle,pool,surface,surface/later}/prefix.sha256 > "$OUT/57.sha256"
 cat "$redpin" "${redpin%/*}"/{late,resumed,formation,cost,stop112}/prefix.sha256 > "$OUT/55.sha256"
-for test in cloud_finite branch_capacity
-do
+case ${1:-response} in
+  response)
+    git cat-file -e 54c5d2dade4db21df02f5634d135235cf67123a9^{commit}
+    driver="$ref/collect.jl"
+    tests=(cloud_finite branch_capacity)
+    ;;
+  stress)
+    driver="$ref/stress/collect.jl"
+    tests=(stress_limits)
+    ;;
+  *) echo "Expected response or stress" >&2; exit 1 ;;
+esac
+for test in "${tests[@]}"; do
   "${j[@]}" --project="$FIX" "test/test_$test.jl"
 done
 
@@ -32,8 +42,23 @@ for case_name in red z19
 do
   solver=$FIX
   if [[ $case_name == red ]]; then solver=$RED_SOLVER; fi
-  "${j[@]}" --project="$solver" "$ref/collect.jl" "$case_name"
+  "${j[@]}" --project="$solver" "$driver" "$case_name"
 done
+if [[ ${1:-response} == stress ]]; then
+  check_stress() {
+    local label=$1
+    shift
+    python3 -B test/check_cloud_stress.py "$OUT/$label" "$OUT/$label/checked" "$@"
+    for file in selected summary; do
+      cmp "$OUT/$label/checked/$file.csv" "$ref/stress/$label/$file.csv"
+    done
+  }
+  check_stress red 117,119 "$RED"
+  check_stress fine 137,138,139 "$FINE"
+  check_stress short 113,114
+  check_stress dense 1,8,16,32 "$RUN"
+  exit 0
+fi
 check_study() {
   local label=$1 root=$2 pin=$3 faces=$4
   shift 4
