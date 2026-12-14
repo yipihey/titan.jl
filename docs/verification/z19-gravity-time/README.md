@@ -46,6 +46,10 @@ It tests a radiation predictor on identical initial checkpoints and
 then over nine consecutive steps through 274.
 The [dissociation audit](dissociation/README.md) follows the reversal
 of the central H₂ rate and compares chemical timescales through 288.
+The [first candidate protostar](candidate/README.md) appears at step
+332. The surface audit through 341 checks persistence, pressure support
+and the effect of moving the selected face. The accompanying chemistry
+replay quantifies cancellation in the solver and the explorer output.
 
 ## First 1,370.415 years
 
