@@ -6,9 +6,36 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from production_slopes import worst
+from derivative_probes import checked, flagged, FRONT
 
 
 class Slopes(unittest.TestCase):
+    def test_limiter_separation(self):
+        path = Path(__file__).resolve().parents[1]/"docs/verification/production-slopes/branches"
+        with (path/"cloud.csv").open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len(rows),24)
+        for phase in (0.,1.5707963267948966):
+            for eq in (6,9,13):
+                probe = {r["metric"]:r for r in rows if float(r["phase"])==phase and int(r["eq"])==eq}
+                self.assertGreater(float(probe["raw"]["best"]),1e-6)
+                active,other = ("work","bezier") if eq==6 else ("bezier","work")
+                self.assertGreater(float(probe[other]["best"]),1e-6)
+                for method in (active,"both"):
+                    self.assertLess(float(probe[method]["best"]),1.e-6)
+                    self.assertLess(float(probe[method]["pair"]),1.e-5)
+
+    def test_front_reduction(self):
+        row = {h:{"metric":1e-5} for h in FRONT}
+        row[FRONT[0]]["metric"] = 0.
+        self.assertTrue(flagged(row,"metric"))
+        row[FRONT[1]]["metric"] = -1.e-7
+        self.assertFalse(flagged(row,"metric"))
+        with self.assertRaises(ValueError):
+            checked(iter([dict(node=1,raw="nan")]),dict(node=1))
+        with self.assertRaises(ValueError):
+            checked(iter([dict(node=1)]),dict(node=2))
+
     def test_recorded_directions_and_components(self):
         table = Path(__file__).resolve().parents[1]/"docs/verification/production-slopes/summary.csv"
         with table.open() as stream:

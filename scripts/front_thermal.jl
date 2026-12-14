@@ -138,4 +138,4 @@ function audit(dir)
     end
 end
 
-audit(only(ARGS))
+abspath(PROGRAM_FILE) == (@__FILE__) && audit(only(ARGS))

@@ -7,6 +7,11 @@ from solver `6bb989bcb042146bcce9dcf988691628e89d4d52`. The checks use
 analytic H₂ cooling on a 100-zone test cloud after two steps and an
 independent prescribed ionization front. Neither is the live simulation.
 
+The [later test on a405154d](branches/README.md) follows the
+selected limiter branches and measures the response to rounding
+the chemical composition. It resolves the cloud discrepancy along
+each selected branch. The ordinary production assertions remain open.
+
 The full suite on `6bb989bc`, used for the [wide z = 19 calculation](../z19-wide/README.md),
 also passed 396 of 399 production checks. D1 failed at lines 442,
 472 and 532 of `test/test_production_gates.jl`. The two restart cases
