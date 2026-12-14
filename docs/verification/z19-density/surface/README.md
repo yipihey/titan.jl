@@ -13,6 +13,8 @@ reconstructs its slow region, sonic jump, chemical criterion and
 density fallback from the replayed face data. All 19 consecutive
 positive samples through step 255 have a candidate sonic jump. They
 [span](episodes.csv) 249,272 s. This measures sampled persistence.
+The [subsequent history](later/README.md) extends the check through
+the wall limit at 328.
 
 | Step | Central T (K) | H fraction in H₂ | Core face | Surface face | Surface mass (M☉) | Peak static error in core |
 |---:|---:|---:|---:|---:|---:|---:|

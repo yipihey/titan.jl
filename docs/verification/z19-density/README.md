@@ -5,6 +5,11 @@ This is a fresh solution from step 0 with solver `900a318f` on
 The calculation continues from its own step 23 checkpoint. It has no
 state from the red cloud or any of the solver replays.
 
+**Current endpoint** — The [verified checkpoint at step 328](surface/later/README.md)
+ends the wall budget. The protostar criterion stays on for 92 samples.
+The individual radiation equations still have large residuals.
+This is a diagnostic result and does not establish stellar evolution.
+
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K
 colder than the red curve. Steps 71 and 72 also have a nonzero

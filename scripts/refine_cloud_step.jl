@@ -4,6 +4,8 @@
 # Require equality of both clock components even for the refined endpoints.
 # --allow-be includes the controller's backward Euler steps. Only compare
 # endpoints and integrated budgets then. No TR stage exists for a BE step.
+# --radiation records the managed run's unscaled radiation energy
+# residuals on each accepted substep, using the actual solver rows.
 # --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
 # points and, for dynamic runs, momentum at the chosen face (default 1).
 # Use --target-step only when the archived step landed on a requested
@@ -135,7 +137,7 @@ end
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
                            sensitivity_limit=nothing,save_stage=false,observe=nothing,
-                           save_substeps=false,allow_be=false)
+                           save_substeps=false,allow_be=false,radiation=false)
     if save_stage
         bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
             error("Only save stages for a single reference interval")
@@ -238,6 +240,11 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     error("Failed, unsupported or out-of-interval step: $info")
                 end
                 ledger = refinement_energy(before,stage,st,cfg,bc,res)
+                if radiation
+                    budget = Experiment.radiation_budget(st,L,lines,res)
+                    Experiment.append_row(joinpath(out,"radiation.csv"),
+                        (;reference=step,bins=n,bin=i,budget...))
+                end
                 if save_substeps
                     # A bin can contain several accepted steps. The TR stage is
                     # scratch data with no accepted clock, never a restart.
@@ -319,6 +326,7 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     shells = "--shells" in ARGS
     allow_be = "--allow-be" in ARGS
+    radiation = "--radiation" in ARGS
     target_step = "--target-step" in ARGS
     windows = filter(arg -> startswith(arg,"--window-s="),ARGS)
     window_s = isempty(windows) ? nothing : parse(Float64,split(only(windows),'=';limit=2)[2])
@@ -327,8 +335,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
     convection = "--convection" in ARGS || !isempty(faces)
     trials = filter(arg -> startswith(arg,"--trial-reference="),ARGS)
     trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
-    args = filter(arg -> !(arg in ("--shells","--convection","--target-step","--allow-be") || arg in faces || arg in windows || arg in trials),ARGS)
-    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells|--allow-be] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step","--allow-be","--radiation") || arg in faces || arg in windows || arg in trials),ARGS)
+    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells|--allow-be] [--radiation] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
     refine_cloud_step(replay_tables(args[1],args[2]),args[2],args[3],parse(Int,args[4]),
-                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference,allow_be)
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference,allow_be,radiation)
 end
