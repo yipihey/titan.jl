@@ -156,6 +156,11 @@ Their endpoints cannot replace archived checkpoints. A production
 decision needs a continuous branch, independent time and space
 refinement and separate accounting of accuracy rejections.
 
+The [continuous comparison](window/README.md) now follows one retry
+trajectory and three controls from checkpoint 259 to the same time.
+It reproduces the retry after restart and finds a larger IR flux
+difference despite smaller central temperature and density differences.
+
 ## Reproduction
 
 Use the [parent instructions](../README.md) for Julia 1.12.6,

@@ -1,6 +1,5 @@
 # Offline only. Test rejection of a positive midpoint whose implied
 # non-IR group energy would be negative at frozen transport and opacity.
-abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_saved_stages.jl")
 using SHA: sha256
 using Titan.Residuals: idx_E
@@ -45,7 +44,7 @@ function feasible_midpoint(st,L,cfg,dt,sink)
     !retry
 end
 
-function install_trial()
+function install_trial(;monitor_only=false)
     path = joinpath(pkgdir(Titan),"src","solver","H2Coupling.jl")
     src = read(path,String)
     bytes2hex(sha256(src))=="e0b99754b387378e4a8915c595753f1d456a57d2351c1568aa217f6250effd2c" ||
@@ -55,7 +54,9 @@ function install_trial()
     count(marker,body)==1 || error("Unexpected stage code")
     # Reuse rollback and halving for this trial only. The solver counts
     # this as a Newton rejection. Record the real reason separately.
-    gate = "(θ != 0.5 || Main.feasible_midpoint(st,L,cfg,dt,sink)) && "
+    # In monitor mode attempts.csv still records the proposed decision.
+    gate = "(θ != 0.5 || Main.feasible_midpoint(st,L,cfg,dt,sink)" *
+           (monitor_only ? " || true" : "") * ") && "
     Base.include_string(Titan.Trbdf2,replace(body,marker=>gate*marker),"midpoint_trial")
 end
 
@@ -73,5 +74,7 @@ function run_trial(lit,root,pin,out,steps)
     verify_cloud_inputs(root,pin,inputs)
 end
 
-install_trial()
-Base.invokelatest(run_trial,ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    install_trial()
+    Base.invokelatest(run_trial,ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+end

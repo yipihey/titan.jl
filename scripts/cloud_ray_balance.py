@@ -63,19 +63,25 @@ def history(path,n):
     return [data[i:i+size] for i in range(0,len(data),size)]
 
 
-def balance(bath,shells,columns,E,lo,zone=None):
+def energy_pairs(bath,shells,columns,E,lo):
+    """Return minimum directional energy and (scalar, angular) shell means."""
     inward,outward,in_lo,out_lo = columns
     low = min(bath+h+t for h,t in zip(inward+outward,in_lo+out_lo,strict=True))
     if low<0:
         raise ValueError("Negative total directional energy")
-    gaps = []
+    pairs = []
     for shell,high,tail in zip(shells,E,lo,strict=True):
         stored = Decimal(high)+Decimal(tail)
         if not stored>0:
             raise ValueError("Nonpositive scalar IR energy")
         angular = bath+sum(w*(inward[i]+in_lo[i]+outward[i]+out_lo[i]) for i,w in shell)
-        gap = stored-angular
-        gaps.append((gap/bath,gap/stored))
+        pairs.append((stored,angular))
+    return low,pairs
+
+
+def balance(bath,shells,columns,E,lo,zone=None):
+    low,pairs = energy_pairs(bath,shells,columns,E,lo)
+    gaps = [((s-a)/bath,(s-a)/s) for s,a in pairs]
     i = max(range(len(gaps)),key=lambda k:abs(gaps[k][0]))
     j = max(range(len(gaps)),key=lambda k:abs(gaps[k][1]))
     result = dict(centre_gap_B=float(gaps[0][0]),peak_zone=i+1,peak_gap_B=float(gaps[i][0]),
@@ -89,6 +95,18 @@ def balance(bath,shells,columns,E,lo,zone=None):
     return result
 
 
+def ray_grid(path):
+    initial,t,s = read(path,precise=True)
+    cfg = checkpoint_config(initial)
+    radii = s["r"]
+    if not (cfg["radiation"]["transient_ir"] and cfg["radiation"]["outer_bc"]=="cmb"
+            and cfg["mesh"]["mode"]=="eulerian" and cfg["mesh"]["geometry"]=="spherical"
+            and len(set(s["E_1"]))==1 and not any(s["ir_lo"])
+            and not any(map(any,history(path,len(radii)-1))) and t==(0.,0.)):
+        raise ValueError("Expected fixed spherical grid initially at the CMB")
+    return initial,radii,Decimal(s["E_1"][0]),weights(radii)
+
+
 def audit(root,prefix,zone=None,refine=None,replay=None):
     first,last = recorded_span(prefix,1)
     if first:
@@ -100,16 +118,7 @@ def audit(root,prefix,zone=None,refine=None,replay=None):
     pinned_provenance(root,pin,steps)
     def checkpoint(k):
         return root/"ck"/f"ck_{k:09d}.h5"
-    initial,t,s = read(checkpoint(0),precise=True)
-    cfg = checkpoint_config(initial)
-    radii = s["r"]
-    if not (cfg["radiation"]["transient_ir"] and cfg["radiation"]["outer_bc"]=="cmb"
-            and cfg["mesh"]["mode"]=="eulerian" and cfg["mesh"]["geometry"]=="spherical"
-            and len(set(s["E_1"]))==1 and not any(s["ir_lo"])
-            and not any(map(any,history(checkpoint(0),len(radii)-1))) and t==(0.,0.)):
-        raise ValueError("Expected fixed spherical grid initially at the CMB")
-    bath = Decimal(s["E_1"][0])
-    shells = weights(radii)
+    initial,radii,bath,shells = ray_grid(checkpoint(0))
 
     def sample(path,step):
         config,clock,state = read(path,precise=True)

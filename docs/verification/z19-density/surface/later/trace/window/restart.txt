@@ -1,0 +1,8 @@
+Compared trial step 261
+Compared trial step 262
+Compared trial step 263
+Compared trial step 264
+Compared trial step 265
+Compared trial step 266
+Test Summary:                        | Pass  Total     Time
+Fresh workspace after midpoint retry |   12     12  9m19.9s
