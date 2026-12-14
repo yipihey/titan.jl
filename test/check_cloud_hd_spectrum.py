@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_hd_levels import BATH, compare, solve, tables
-from cloud_hd_spectrum import K, ladder, lte, records
+from cloud_hd_spectrum import K, ladder, lte, records, titan_emission
 
 
 def check(path,cat,wheel):
@@ -42,12 +42,7 @@ def check(path,cat,wheel):
     for row,result in zip(records(path),levels,strict=True):
         # Independent evaluation of PrimordialNet.jl in this temperature range.
         T,nH = float(row["T_K"]),float(row["nH_cm3"])
-        a,b = math.log10(T),math.log10(T/1000)
-        high = (-55.5725,56.649,-37.9102,12.698,-2.02424,.122393)
-        low = (-23.175780,1.5035261,.40871403,.17849311,-.077291388,.10031326)
-        hot = 10**sum(q*a**i for i,q in enumerate(high))
-        dilute = nH*10**sum(q*b**i for i,q in enumerate(low))
-        errors.append(abs(1/(1/hot+1/dilute)/float(row["titan_emit"])-1))
+        errors.append(abs(titan_emission(T,nH)/float(row["titan_emit"])-1))
         # Allow roundoff in the cancelling collision fluxes and polynomials.
         assert abs(result["energy_gap_per_net"])<1e-12
     assert max(errors)<1e-12

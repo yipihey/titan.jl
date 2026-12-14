@@ -78,7 +78,7 @@ def populations(rates):
     return [x/total for x in p]
 
 
-def solve(lines,coeff,T,nH,bath):
+def transitions(lines,coeff,T,nH,bath):
     if not (0<T<math.inf and 0<=nH<math.inf and 0<=bath<math.inf):
         raise ValueError("Invalid HD environment")
     levels = [0.]+[r[0] for r in lines]
@@ -100,10 +100,24 @@ def solve(lines,coeff,T,nH,bath):
         rates[i][j] += up
         rates[j][i] += down
         radiation.append((i,j,gap,up,down))
+    return rates,collisions,radiation
+
+
+def solve(lines,coeff,T,nH,bath):
+    rates,collisions,radiation = transitions(lines,coeff,T,nH,bath)
     p = populations(rates)
     def loss(pairs):
         return math.fsum(K*gap*(p[j]*down-p[i]*up) for i,j,gap,up,down in pairs)
     return p,loss(radiation),-loss(collisions)
+
+
+def limits(lines,coeff,T,nH):
+    # In vacuum each excitation out of the ground state radiates
+    # its full energy before the next collision in the dilute limit.
+    low = math.fsum(K*E*g*math.exp(-E/T)*coeff[j,0]
+                    for j,(E,g,_,_) in enumerate(lines,1))
+    _,high = lte(lines,T,0.)
+    return low, high, 1/(1/(nH*low)+1/high)
 
 
 def compare(path,cat,wheel):
@@ -124,12 +138,7 @@ def compare(path,cat,wheel):
         _,vacuum,_ = solve(lines,coeff,T,nH,0.)
         _,legacy,_ = solve(alternate,coeff,T,nH,BATH)
         _,short,_ = solve(lines[:-1],coeff,T,nH,BATH)
-        # In vacuum at low density each excitation out of the ground
-        # level radiates its full energy before the next collision.
-        low = math.fsum(K*E*g*math.exp(-E/T)*coeff[j,0]
-                        for j,(E,g,_,_) in enumerate(lines,1))
-        _,high = lte(lines,T,0.)
-        bridge = 1/(1/(nH*low)+1/high)
+        low, high, bridge = limits(lines,coeff,T,nH)
         yield dict(step=index,**{k:row[k] for k in ("time_s","time_lo_s","T_K","nH_cm3")},
                    p0=p[0],p1=p[1],p2=p[2],p9=p[9],vacuum=vacuum,net=net,kinetic=kinetic,
                    energy_gap_per_net=(net-kinetic)/net,omit_J9_per_net=(short-net)/net,

@@ -33,6 +33,18 @@ D = ((-42.57688, .92433, .54962, -.07676, .00275),
      (-.17334, -.00835, .0106, -.001482, .000061926))
 
 
+def titan_emission(T,nH):
+    """Independent evaluation of PrimordialNet.jl over the HD collision grid."""
+    if not (100 <= T <= 2000 and 0 < nH < math.inf):
+        raise ValueError("Expected HD-H conditions within comparison grid")
+    a,b = math.log10(T),math.log10(T/1000)
+    high = (-55.5725,56.649,-37.9102,12.698,-2.02424,.122393)
+    low = (-23.175780,1.5035261,.40871403,.17849311,-.077291388,.10031326)
+    hot = 10**sum(q*a**i for i,q in enumerate(high))
+    dilute = nH*10**sum(q*b**i for i,q in enumerate(low))
+    return 1/(1/hot+1/dilute)
+
+
 def lipovka(T, nH):
     if not (100 <= T <= 2e4 and 1 <= nH <= 1e8):
         return None
