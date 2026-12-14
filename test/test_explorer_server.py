@@ -283,7 +283,7 @@ class Explorer(unittest.TestCase):
         replay = load(row)
         def joined(lo):
             meta = dict(scalars=["step","time_s","time_lo_s","dt_s"],
-                        frames=[dict(s=[k,k,lo,1]) for k in range(3)])
+                        frames=[dict(n=2,s=[k,k,lo,1]) for k in range(3)])
             viewer["join_ir"](meta,replay)
             return meta
         result = joined(-1e-19)
@@ -336,6 +336,26 @@ class Explorer(unittest.TestCase):
                 viewer["ir_fields"]([*viewer["IR_COOLING"],extra])
         with self.assertRaises(ValueError):
             viewer["ir_fields"](viewer["IR_COOLING"][:-1])
+        names_hd = viewer["IR_HD"]
+        header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(names_hd)+"\n"
+        def hd_row(**override):
+            values = dict.fromkeys(names_hd,1.)
+            values.update(override)
+            return digest+",1,1,-1e-19,1,"+",".join(map(str,values.values()))+"\n"
+        replay = load(hd_row(centre_fit_erg_g_s=-1))
+        result = joined(-1e-19)
+        self.assertEqual(result["frames"][1]["s"][4+names_hd.index("centre_fit_erg_g_s")],-1)
+        self.assertEqual(result["frames"][2]["s"][4:],[None]*len(names_hd))
+        for bad in ({"tau_bound":2},{"upper_J":2},{"centre_relax_s":2},{"tau_9_bound":-1},
+                    {"centre_HD_cm3":-1},{"slow_shell":1.5},{"max_relax_s":float("nan")}):
+            with self.assertRaises(ValueError):
+                load(hd_row(**bad))
+        for names_bad in (names_hd[1:],names_hd+viewer["IR_COOLING"],names_hd+viewer["IR_FIELDS"]):
+            with self.assertRaises(ValueError):
+                viewer["ir_fields"](names_bad)
+        replay = load(hd_row(slow_shell=3))
+        with self.assertRaisesRegex(ValueError,"outside"):
+            joined(-1e-19)
         header = legacy_header
         (root/names[-1]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"pinned"):

@@ -1,11 +1,10 @@
-// node test/explorer_hd_loss.cjs BASE_URL RUN_ID spectrum.csv [candidate.html]
+// node test/explorer_hd_loss.cjs BASE_URL RUN_ID spectrum.csv|levels-replay.csv [candidate.html]
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const [base,run,file,candidate]=process.argv.slice(2);
 const url=new URL(base);
 url.searchParams.set("run",run);
-url.searchParams.set("view","cooling");
 const hash=require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 function rows(path) {
   const lines=fs.readFileSync(path,"utf8").trim().replaceAll('"','').split(/\r?\n/);
@@ -13,7 +12,11 @@ function rows(path) {
   return lines.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[header[i],v])));
 }
 const ref=rows(file);
-const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression_erg_g_s","gas_total_erg_g_s"];
+const levels="tau_bound" in ref[0];
+url.searchParams.set("view",levels?"hd-cooling":"cooling");
+const keys=levels ? Object.keys(ref[0]).filter(k=>!["prefix_sha256","step","time_s","time_lo_s","dt_s","centre_K","centre_rho"].includes(k))
+  : ["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression_erg_g_s","gas_total_erg_g_s"];
+assert.equal(keys.length,levels?25:5);
 (async()=>{
   const browser=await chromium.launch({headless:true,args:["--disable-gpu","--renderer-process-limit=1",
     "--js-flags=--single-threaded","--disable-background-networking"]});
@@ -26,9 +29,9 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
     await p.goto(url.href);
     await p.waitForFunction(()=>window.__ready);
     assert.equal(await p.inputValue("#run"),run);
-    assert.equal(await p.inputValue("#ty"),"@cooling");
+    assert.equal(await p.inputValue("#ty"),levels?"@hd":"@cooling");
     assert.equal(await p.inputValue("#frame"),String(ref.length));
-    assert.match(await p.textContent("#coolingRange"),new RegExp("step "+ref.length+"\\."));
+    assert.match(await p.textContent(levels?"#hdRange":"#coolingRange"),new RegExp("step "+ref.length+"\\."));
     const plot=p.locator("#track");
     await plot.scrollIntoViewIfNeeded();
     const rect=await plot.boundingBox();
@@ -37,7 +40,9 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
       await p.mouse.move(rect.x+x,rect.y+40);
       const label=await p.textContent("#trv");
       assert.match(label,new RegExp("^step "+step+" ·"));
-      assert.match(label,step>0 && step<=ref.length ? /HD .*H₂ .*work/ : /no cooling replay/);
+      assert.match(label,step>0 && step<=ref.length ?
+        (levels ? /Fit .*levels .*ratio/ : /HD .*H₂ .*work/) :
+        (levels ? /no HD comparison/ : /no cooling replay/));
       assert.equal((await plot.boundingBox()).y,rect.y);
       if (step===56) {
         await p.mouse.click(rect.x+x,rect.y+40);
@@ -63,9 +68,22 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
     await p.evaluate(()=>window.__ex.seek(0));
     await p.touchscreen.tap(probe.x,rect.y+40);
     assert.equal(await p.inputValue("#frame"),String(probe.i));
+    if (levels) {
+      for (const [key,a,b] of [
+        ["@hd","centre_fit_erg_g_s","centre_thin_erg_g_s"],
+        ["@hd-cloud","fit_erg_s","thin_erg_s"],
+        ["@hd-vacuum","centre_bridge_erg_g_s","centre_vacuum_erg_g_s"]
+      ]) {
+        await p.selectOption("#ty",key);
+        const ratio=Number(ref[56][a])/Number(ref[56][b]);
+        const label=await plot.evaluate((cv,r)=>[cv._map.label(window.__ex.RUNS[window.__ex.ST.run].frames[57].s),fmt(r)],ratio);
+        assert(label[0].endsWith("ratio "+label[1]),label[0]);
+        assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
+    }
     for (const key of keys) {
       await p.selectOption("#ty","ir_replay_"+key);
-      assert.match(await p.textContent("#chemNote"),/Shell 1/);
+      assert.match(await p.textContent("#chemNote"),levels?/Offline comparison/:/Shell 1/);
     }
     const download=p.waitForEvent("download");
     await p.tap("#trackCSV");
@@ -84,6 +102,6 @@ const keys=["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression
       }
     }
     assert.deepEqual(errors,[]);
-    console.log(run,ref.length*keys.length,"rates,",data.length,"frames, mobile hover, seek and CSV passed");
+    console.log(run,ref.length*keys.length,"values,",data.length,"frames, mobile hover, seek and CSV passed");
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

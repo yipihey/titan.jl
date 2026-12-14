@@ -297,11 +297,20 @@ IR_SIGNED = ("solver_excess","excess_gap")
 IR_STORAGE = ("angular_excess","storage_gap")
 IR_COOLING = ("HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s",
               "compression_erg_g_s","gas_total_erg_g_s")
+HD_RATES = ("thin","vacuum","bridge","fit_emit","fit")
+IR_HD = (tuple(f"centre_{k}_erg_g_s" for k in HD_RATES) +
+         tuple(f"{k}_erg_s" for k in HD_RATES) +
+         ("centre_HD_cm3","centre_relax_s","max_relax_s","slow_shell","tau_bound","upper_J") +
+         tuple(f"tau_{j}_bound" for j in range(1,10)))
 
 
 def ir_fields(names):
     if len(names)!=len(set(names)):
         raise ValueError("Duplicate IR columns")
+    if set(IR_HD).intersection(names):
+        if not set(IR_HD).issubset(names) or set(IR_COOLING+IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names):
+            raise ValueError("Incomplete or mixed HD level comparison")
+        return IR_HD
     if set(IR_COOLING).intersection(names):
         if not set(IR_COOLING).issubset(names) or set(IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names):
             raise ValueError("Incomplete or mixed central cooling replay")
@@ -330,7 +339,15 @@ def ir_history(root,manifest,path):
         values = [finite(row[name]) for name in fields]
         if None in values:
             raise ValueError("Nonfinite IR replay")
-        if fields!=IR_COOLING and (values[0]<=0 or values[1]<=-1 or
+        if fields==IR_HD:
+            hd = dict(zip(fields,values))
+            bounds = [hd[f"tau_{j}_bound"] for j in range(1,10)]
+            if (min(bounds)<0 or hd["tau_bound"]!=max(bounds) or
+                    hd["upper_J"]!=bounds.index(max(bounds))+1 or hd["centre_HD_cm3"]<0 or
+                    not 0<hd["centre_relax_s"]<=hd["max_relax_s"] or
+                    not hd["slow_shell"].is_integer() or hd["slow_shell"]<1):
+                raise ValueError("Invalid HD optical depth or relaxation bound")
+        elif fields!=IR_COOLING and (values[0]<=0 or values[1]<=-1 or
                 any(v < -1 for k,v in zip(fields,values) if k in ("solver_excess","angular_excess"))):
             raise ValueError("Invalid IR comparison")
         clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
@@ -350,6 +367,8 @@ def join_ir(meta,replay):
     for step,clock,values in replay["rows"]:
         if step not in frames or tuple(frames[step]["s"][k] for k in indices)!=clock:
             raise ValueError("IR replay and frame clocks differ")
+        if fields==IR_HD and values[fields.index("slow_shell")]>frames[step]["n"]:
+            raise ValueError("HD relaxation shell outside the grid")
         frames[step]["s"][-len(fields):] = values
     meta["ir_replay_id"] = replay["sha256"]
 

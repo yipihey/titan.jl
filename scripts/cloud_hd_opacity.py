@@ -1,9 +1,12 @@
 """Offline HD consistency check at pinned cloud checkpoints, independent of Titan's fits.
 
-Usage: cloud_hd_opacity.py RUN PREFIX c003501.cat frigus.whl LAST
+Usage: cloud_hd_opacity.py RUN PREFIX c003501.cat frigus.whl LAST [--explorer]
 All reported opacities are for individual lines with HD thermal broadening.
+The optional explorer replay includes the prefix digest and accepted steps only.
 """
+import argparse
 import csv
+import hashlib
 import math
 from pathlib import Path
 import sys
@@ -178,8 +181,18 @@ def history(root,pin,cat,wheel,last):
 
 
 if __name__=="__main__":
-    *files,last = sys.argv[1:]
-    rows = list(history(*map(Path,files),int(last)))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("run","pin","catalog","wheel"):
+        parser.add_argument(name,type=Path)
+    parser.add_argument("last",type=int)
+    parser.add_argument("--explorer",action="store_true")
+    args = parser.parse_args()
+    pin = hashlib.sha256(args.pin.read_bytes()).hexdigest()
+    rows = list(history(args.run,args.pin,args.catalog,args.wheel,args.last))
+    if pin!=hashlib.sha256(args.pin.read_bytes()).hexdigest():
+        raise ValueError("Changed checkpoint manifest")
+    if args.explorer:
+        rows = [dict(prefix_sha256=pin,**r) for r in rows[1:]]
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
