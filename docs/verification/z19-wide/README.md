@@ -1,9 +1,12 @@
 # Wide z = 19 control with time-dependent infrared transport
 
 Run 56 starts from the blue curves in [ABN02 Figure 2](../z19.md).
-Treat this trajectory as a diagnostic. The [neutral HD cycle](three-body/hd-cycle/README.md)
-does not satisfy detailed balance. Its influence on the collapse
-time and composition has yet to be measured in a coupled calculation.
+**Treat this trajectory as a diagnostic.** The [surface and force
+audit](surface/README.md) finds an infrared transport error in
+opaque gas near the first protostar flag. The [neutral HD cycle](three-body/hd-cycle/README.md)
+also fails detailed balance. [Three coupled intervals](three-body/hd-cycle/coupled/README.md)
+show small changes in temperature under one isolated rate change.
+The accumulated error in collapse time and composition is unknown.
 There is no state transfer to or from the [red experiment](../continuum/angular/continued.md).
 The red curve samples a later cloud with inward gas velocities. Here
 the initial outward flow is in the source data. In particular, the

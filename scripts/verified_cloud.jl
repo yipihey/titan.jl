@@ -28,7 +28,7 @@ end
 # without requiring an exact match to the original explorer heat profile.
 trial_replay(observe,root,manifest,out,first,last,n) =
     trial_replay(observe,root,manifest,out,first:last,n)
-function trial_replay(observe,root,manifest,out,steps,n)
+function trial_replay(observe,root,manifest,out,steps,n;ir_snapshot=false)
     latest,cfg,bc = Experiment.restore(root)
     L = Experiment.check_layout(latest,cfg)
     !isempty(steps) && all(i -> 1 <= i <= latest.step,steps) && 1 <= n < latest.nz && L.ng > 0 &&
@@ -39,7 +39,9 @@ function trial_replay(observe,root,manifest,out,steps,n)
     for step in steps
         s = archived_cloud_state(root,cfg,step)
         s.r == latest.r || error("Incompatible checkpoint grid")
-        sink = Titan.Trbdf2._line_snapshot(s,Titan.Residuals.build_old_stage(s,cfg),cfg,bc,L,s.dt_next,1.,nothing)
+        options = ir_snapshot ? (;ir_snapshot=true) : (;)
+        old = Titan.Residuals.build_old_stage(s,cfg;options...)
+        sink = Titan.Trbdf2._line_snapshot(s,old,cfg,bc,L,s.dt_next,1.,nothing)
         observe(s,cfg,bc,L,sink)
     end
 end

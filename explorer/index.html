@@ -788,6 +788,14 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const coreNote = "The Mach 0.1 core extends from the origin through consecutive interior faces with |u| below 0.1 times the inner shell sound speed. Slow flow alone cannot establish hydrostatic balance. Check pressure, radiation and gravity together.";
+const shockNote = "Titan flags a candidate accretion shock using inward sonic flow and a velocity jump near the slow core. The jump can span several shells. Check the force and velocity profiles and compare finer grids before inferring a physical shock.";
+const surfaceNote = "The surface is usually one face inside the candidate shock. A dense core can also trigger the criterion without a detected shock. A change of face can change the enclosed mass abruptly.";
+for (const key of ["M_star","R_star","M_hydrostatic","R_hydrostatic"]) couplingNotes[key] = coreNote;
+for (const key of ["M_surface","R_surface"]) couplingNotes[key] = surfaceNote;
+for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] = shockNote;
+couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. " + surfaceNote;
+couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
 const irTrack = "ir_replay_evolved_over_replay";
 const irNote = "Shell 2, group 1. Offline time-dependent rays through saved gas states, including the response of HD cooling. The gas does not respond to the replay. The angular calculation neglects motion and holds other rates fixed at each endpoint. Gaps mark unavailable steps.";
 for (const [name,title,log,detail] of [
@@ -899,8 +907,8 @@ const SLAB = {
   cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
-  R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Surface inflow rate (M☉ yr⁻¹)", false],
-  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Resolved shock radius (R☉)", true], M_enclosed_shock: ["Mass inside shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
+  R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Estimated inflow outside surface (M☉ yr⁻¹)", false],
+  has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Candidate shock radius (R☉)", true], M_enclosed_shock: ["Mass inside candidate shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log₁₀(ρ_c/m_H) in cm⁻³", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],
   L_conv_ph: ["Convective luminosity at the photosphere (L☉)", true],
@@ -961,6 +969,8 @@ async function loadRun(e, retry=true) {
     // for the schema that records the momentum terms on shell boundaries.
     if (desc.u === "u [km/s]" && desc.mom_pressure?.includes("at zone outer face"))
       desc.u = shellVelocity;
+    if (desc.Mdot === "Mdot = -4 pi r^2 rho u [M_sun/yr] (rho of the zone outside the interface)")
+      desc.Mdot = "Mean of inner and outer face estimates −4πr²ρu [M☉/yr]. Each uses the exterior shell density, repeating the last density at the boundary. Positive inward. The absolute value plot hides the sign. The surface history uses a separate estimator.";
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
     // One Float32 significand per rate, with a separate binary exponent
     // so cold molecular gas can retain nonzero values below 10⁻⁴⁵.
@@ -1753,7 +1763,7 @@ function chips() {
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
   if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
-  if (finite(s.M_star)) add("Mach 0.1 core mass", s.M_star.toFixed(3) + " M☉"); if (finite(s.R_star)) add("Core radius", fmt(s.R_star) + " R☉");
+  if (finite(s.M_star)) add("Mach 0.1 core mass", fmt(s.M_star) + " M☉"); if (finite(s.R_star)) add("Core radius", fmt(s.R_star) + " R☉");
   if (finite(s.r_ph)) { add("r_ph", fmt(s.r_ph) + " R☉"); add("T_eff", fmt(s.T_eff_lum) + " K"); add("L_ph", fmt(s.L_ph) + " L☉") }
   if (finite(s.L_nuc) && s.L_nuc > 0) add("L_nuc", fmt(s.L_nuc) + " L☉");
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");
@@ -2300,6 +2310,13 @@ function openStepTrack(key) {
   drawTrack(); drawPhot(); drawNuc();
   $("sec_track").scrollIntoView();
 }
+function openSurface() {
+  const R = RUNS[ST.run];
+  if (!R?.scalars.includes("has_protostar")) return;
+  const i = R.frames.findIndex(f => f.s.has_protostar === 1);
+  if (i >= 0) seek(i);
+  openStepTrack("has_protostar");
+}
 $("irCompare").addEventListener("click",irComparison);
 function formationComparison() {
   if (RUNS[ST.run]?.formation) openStepTrack("@formation");
@@ -2650,6 +2667,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
+  if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="dissociation" &&
       RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
   if (requested===ST.run && QS.get("view")==="wave" &&
