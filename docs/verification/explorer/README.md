@@ -284,6 +284,16 @@ and a 1300-pixel desktop the linked guide moved without redrawing the
 cost canvases. The hover test measured zero layout shift for all 48
 charts at 375, 760, 1064 and 1300 pixels, on all three profile axes.
 
+For a [local estimate of turbulent travel](../z19-density/branch-response/README.md)
+open `?run=run58&view=convection&step=93&zone=138&field=parcel_crossings`.
+The value integrates 2|w|/ℓ at a fixed outer face, starting at zero
+in the first saved frame of the selected run. A value of one means
+half a mixing length. A restarted child has its own time origin.
+Missing steps or changed stored radii leave gaps. Track the face over
+time or use the profile CSV for all faces. In a 375-pixel mobile
+viewport, the history agreed with the independent integration across
+107 frames in Run 58 and 86 frames in Run 55.
+
 For the velocity history use `?run=run49&view=wave`. The maximum is
 the first largest signed **shell mean** in each saved profile. The
 zone is available in the history selector and Track CSV. Incomplete

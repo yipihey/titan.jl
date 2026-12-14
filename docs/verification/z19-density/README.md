@@ -26,6 +26,9 @@ The [infrared response test](ir-response/README.md) compares the two
 cloud resolutions, a shorter replay and the red startup. Run 58 is
 interrupted at step 106 with a 0.374 K shell. Its solution fails the
 dilute convection check.
+The [comparison with 54c5d2d](branch-response/README.md) separates
+the buoyancy pressure, heat flux and time available for chemistry
+on those same histories. All tests use saved states.
 
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K

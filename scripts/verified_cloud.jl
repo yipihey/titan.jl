@@ -45,3 +45,34 @@ function trial_replay(observe,root,manifest,out,steps,n;ir_snapshot=false)
         observe(s,cfg,bc,L,sink)
     end
 end
+
+function pinned_snapshots(observe,tables,root,pin,steps;replay=nothing)
+    # The matched history branches at 34. Verify its parent and require
+    # the independently pinned trial file at every requested step.
+    replaying = !isnothing(replay)
+    checked = replaying ? [34] : steps
+    verify_cloud_inputs(root,pin,checked)
+    latest,cfg,bc = Experiment.restore(root)
+    if replaying
+        trial,manifest = replay
+        !isempty(steps) && issorted(steps) && allunique(steps) && first(steps)>only(checked) ||
+            error("Expected increasing trial steps after the branch")
+        hashes = Dict(file => sha for (sha,file) in split.(readlines(manifest)))
+    end
+    replay_tables(tables,cfg)
+    L = Experiment.check_layout(latest,cfg)
+    for step in steps
+        s = if !replaying
+            archived_cloud_state(root,cfg,step)
+        else
+            name = "trial-$step.h5"
+            path = joinpath(trial,name)
+            Experiment.digest(path)==hashes[name] || error("Different replay")
+            st,c = load_checkpoint(path)
+            c==cfg && st.step==step && st.r==latest.r || error("Different solver controls or grid")
+            st
+        end
+        observe(s,cfg,bc,L)
+    end
+    verify_cloud_inputs(root,pin,checked)
+end

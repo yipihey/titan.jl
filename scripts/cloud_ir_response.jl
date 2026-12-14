@@ -90,42 +90,17 @@ function ir_probe(s,cfg,bc,L,bath,out,zones)
 end
 
 function ir_history_probe(tables,root,pin,out,zones,steps;replay=nothing)
-    # The matched history branches at 34. Verify its parent and require
-    # the independently pinned trial file at every requested step.
-    replaying = !isnothing(replay)
-    checked = replaying ? [34] : steps
-    verify_cloud_inputs(root,pin,checked)
-    latest,cfg,bc = Experiment.restore(root)
-    !isempty(zones) && allunique(zones) && all(j -> 1<=j<=latest.nz,zones) ||
-        error("Expected distinct shell numbers on this mesh")
-    if replaying
-        trial,manifest = replay
-        !isempty(steps) && issorted(steps) && allunique(steps) && first(steps)>only(checked) ||
-            error("Expected increasing trial steps after the branch")
-        hashes = Dict(file => sha for (sha,file) in split.(readlines(manifest)))
-    end
-    replay_tables(tables,cfg)
-    L = Experiment.check_layout(latest,cfg)
-    edges = cfg.radiation.edges_ev
-    cfg.radiation.transient_ir && get_photo_table(L.ng,edges).g_ir==1 &&
-        bc.rad_inner===:reflect && bc.rad_outer===:cmb || error("Different IR setup")
-    Tb = bc.T_rad_outer>=0 ? bc.T_rad_outer : cfg.radiation.t_cmb
-    bath = A_RAD*Tb^4*planck_group_fracs!(zeros(L.ng),Tb,L.ng,edges)[1]
     mkdir(out)
-    for step in steps
-        s = if !replaying
-            archived_cloud_state(root,cfg,step)
-        else
-            name = "trial-$step.h5"
-            path = joinpath(trial,name)
-            Experiment.digest(path)==hashes[name] || error("Different replay")
-            st,c = load_checkpoint(path)
-            c==cfg && st.step==step && st.r==latest.r || error("Different solver controls or grid")
-            st
-        end
+    pinned_snapshots(tables,root,pin,steps;replay) do s,cfg,bc,L
+        !isempty(zones) && allunique(zones) && all(j -> 1<=j<=s.nz,zones) ||
+            error("Expected distinct shell numbers on this mesh")
+        edges = cfg.radiation.edges_ev
+        cfg.radiation.transient_ir && get_photo_table(L.ng,edges).g_ir==1 &&
+            bc.rad_inner===:reflect && bc.rad_outer===:cmb || error("Different IR setup")
+        Tb = bc.T_rad_outer>=0 ? bc.T_rad_outer : cfg.radiation.t_cmb
+        bath = A_RAD*Tb^4*planck_group_fracs!(zeros(L.ng),Tb,L.ng,edges)[1]
         ir_probe(s,cfg,bc,L,bath,out,zones)
     end
-    verify_cloud_inputs(root,pin,checked)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)

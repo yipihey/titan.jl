@@ -10,6 +10,10 @@ dense centre of Run 57, the two IR predictions agree to about
 Planck temperature derivative. This test cannot establish LTE in
 the other five groups.
 
+The [convection comparison](../branch-response/README.md) tests
+the optical-depth weight used by the other solver branch on
+these histories, including the effect on the pressure gradient.
+
 ![Positive IR responses in seven fixed states, with a logarithmic horizontal scale](compare.png)
 
 The figure compares separate experiments. Each pair of markers

@@ -101,6 +101,9 @@ here ties any of these to the startup wave. None is required for
 the transport trial.
 The [offline test of the Γ₁ floor](../../z19-wide/three-body/parcels/README.md)
 checks the actual and gas-only responses on later Run 56 checkpoints.
+The [four-history comparison](../../z19-density/branch-response/README.md)
+separates that floor from the earlier pressure and heat-flux changes
+on the red startup and in the original z = 19 cloud.
 
 ## Can the trace-ion initialization change affect the start?
 
