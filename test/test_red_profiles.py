@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from types import SimpleNamespace
 from cloud_prefix import continuation_step, file_digest
-from red_reversal import blue_motion, common_clocks, timeline, wave, M_SUN, inner_three, matched
+from red_reversal import blue_motion, common_clocks, timeline, wave, M_SUN, inner_three, matched, check_sampling
 from cloud_heat import L_SUN
 from red_stress import gradient
 from red_wave_speed import crest, speeds
@@ -223,6 +223,29 @@ class RedInitial(unittest.TestCase):
         self.assertEqual(b[1e17,2.],(2,6.,-6.))
         with self.assertRaisesRegex(ValueError,"complete clock"):
             common_clocks(a,ledger([(0,1),(1,5)]))
+
+    def test_subset_keeps_other_panels_and_plateau(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roots = [Path(tmp)/k for k in ("original","trial")]
+            paths = [root/"fig.csv" for root in roots]
+            base = ["n_r,1,3","n_r,2,3","n_r,3,2","n_r,4,2","n_r,5,1"]
+            def write(i,points,speed=-1,code="same"):
+                roots[i].mkdir(exist_ok=True)
+                files = {"data/abn02_red_fig2.csv":str(i),"src/Titan.jl":code}
+                (roots[i]/"provenance.json").write_text(json.dumps({"files":files}))
+                paths[i].write_text("\n".join(["curve,x,y",*points,f"vr_M,2,{speed}"]))
+            write(0,base)
+            keep = [base[0],base[1],base[-1]]
+            write(1,keep)
+            check_sampling(roots,paths)
+            for points in (base,base[1:],base[:-1],keep+["n_r,3,2.1"],keep+[keep[-1]]):
+                write(1,points)
+                with self.assertRaisesRegex(ValueError,"subset"):
+                    check_sampling(roots,paths)
+            for kw in (dict(speed=-2),dict(code="changed")):
+                write(1,keep,**kw)
+                with self.assertRaisesRegex(ValueError,"outside panel A"):
+                    check_sampling(roots,paths)
 
     def test_solver_pair_requires_identical_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:

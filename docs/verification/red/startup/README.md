@@ -4,6 +4,11 @@ Each curve begins at the red dotted ABN02 output. Run 56 begins at
 the earlier blue output and already has outward motion at time zero.
 It would answer a different question.
 
+[The pressure analysis and Run 59](pressure/README.md) separate
+the density and temperature contributions to the reversal. They
+also test the sensitivity of the first wave to the sampling of the
+initial density curve and the choice of timestep.
+
 ![Central temperature and peak outward speed from individual accepted steps](waves.png)
 
 [Every accepted step](summary.csv) in the first 15,000 Julian years

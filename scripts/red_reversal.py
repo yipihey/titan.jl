@@ -1,6 +1,6 @@
 """Locate the first positive radial velocities and follow the red plateau.
 
-python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --solver TRIAL STEP | --wave | --settling]
+python3 -B scripts/red_reversal.py RUN LAST_STEP [--match FIT STEP | --refine TIGHT STEP | --solver TRIAL STEP | --sampling SUBSET STEP | --wave | --settling]
 
 With --continuation DIR, follow a verified exact branch after its parent
 checkpoint. LAST_STEP is the absolute step number. Requires h5diff.
@@ -23,6 +23,8 @@ require the same initial gas and boundary, allowing only lower solver
 time tolerance in the second run.
 With --solver, compare integrated-density runs with the same configuration,
 dependencies, boundary and initial fields, allowing different solver sources.
+With --sampling, allow omission of interior panel A vertices after the
+plateau, including the resulting change of the outer inflow density.
 """
 import argparse
 import csv
@@ -190,12 +192,32 @@ def common_clocks(a,b):
     return sorted(a.keys() & b.keys())
 
 
+def check_sampling(roots,paths):
+    """Only the sampling of the declining part of panel A may differ."""
+    def inputs(root,path):
+        files = json.loads((root/"provenance.json").read_bytes())["files"]
+        del files["data/abn02_red_fig2.csv"]
+        with path.open() as f:
+            other = [r for r in csv.reader(line for line in f if not line.startswith("#"))
+                     if r and r[0]!="n_r"]
+        return files,other,samples(path,"n_r")
+    (files,other,a),(sources,rest,b) = map(inputs,roots,paths)
+    if files!=sources or other!=rest:
+        raise ValueError("Changed input outside panel A")
+    if (len(b)<3 or a[:2]!=b[:2] or a[-1]!=b[-1] or
+            not set(b)<set(a) or any(p[0]>=q[0] for p,q in zip(b,b[1:]))):
+        raise ValueError("Expected a subset retaining the plateau and outer endpoint")
+
+
 def matched(base,last,fit,end,*,vary="density"):
     labels = {"density":("mass","density"), "tolerance":("baseline","refined"),
-              "solver":("control","trial")}[vary]
+              "solver":("control","trial"), "sampling":("original","subset")}[vary]
     paths = [source_profile(root,red=True) for root in (base,fit)]
-    if paths[0].read_bytes()!=paths[1].read_bytes():
+    if vary=="sampling":
+        check_sampling((base,fit),paths)
+    elif paths[0].read_bytes()!=paths[1].read_bytes():
         raise ValueError("Different red source data")
+    reconstruction = vary in ("density","sampling")
     radius = 10**samples(paths[0],"n_r")[1][0]*PC_CM
     outer, revisions = [], []
     for root,expect in ((base,vary!="density"),(fit,True)):
@@ -206,14 +228,14 @@ def matched(base,last,fit,end,*,vary="density"):
         if ("--red-density" in meta["args"])!=expect:
             raise ValueError("Unexpected initial density prescription")
         bc = tomllib.loads((root/"boundary.toml").read_text())
-        if vary=="density":
+        if reconstruction:
             del bc["rho_outer"]
         outer.append(bc)
     if outer[0]!=outer[1]:
         raise ValueError("Unexpected boundary change")
     if vary=="tolerance" and revisions[0]!=revisions[1]:
         raise ValueError("Different solver source or dependencies")
-    if vary=="solver" and (base/"Manifest.toml").read_bytes()!=(fit/"Manifest.toml").read_bytes():
+    if vary in ("solver","sampling") and (base/"Manifest.toml").read_bytes()!=(fit/"Manifest.toml").read_bytes():
         raise ValueError("Different dependencies")
     a,b = timeline(collect(base,last)),timeline(collect(fit,end))
     for key in common_clocks(a,b):
@@ -225,7 +247,7 @@ def matched(base,last,fit,end,*,vary="density"):
             check_control(reference.config,trial.config)
         elif reference.config!=trial.config:
             raise ValueError("Changed configuration")
-        if vary!="density" and key==(0.,0.) and reference.state!=trial.state:
+        if not reconstruction and key==(0.,0.) and reference.state!=trial.state:
             raise ValueError("Different initial states")
         for label,snap,(step,escape,error) in zip(labels,(reference,trial),(a[key],b[key]),strict=True):
             if (snap.time,snap.time_lo)!=key:
@@ -245,18 +267,20 @@ if __name__=="__main__":
     mode.add_argument("--match",nargs=2,metavar=("FIT","FIT_STEP"))
     mode.add_argument("--refine",nargs=2,metavar=("TIGHT","TIGHT_STEP"))
     mode.add_argument("--solver",nargs=2,metavar=("TRIAL","TRIAL_STEP"))
+    mode.add_argument("--sampling",nargs=2,metavar=("SUBSET","SUBSET_STEP"))
     parser.add_argument("--continuation",type=Path)
     parser.add_argument("--z19",action="store_true")
     parser.add_argument("--report-origin",action="store_true")
     args = parser.parse_args()
     if args.report_origin and not args.z19:
         parser.error("--report-origin requires --z19")
-    pair = args.match or args.refine or args.solver
+    comparisons = (("density",args.match),("tolerance",args.refine),
+                   ("solver",args.solver),("sampling",args.sampling))
+    vary,pair = next(((name,p) for name,p in comparisons if p), (None,None))
     if args.continuation and pair:
         parser.error("Use a continuation with the single history diagnostics")
     if pair and args.z19:
         parser.error("Matching only supports red profiles")
-    vary = "solver" if args.solver else "tolerance" if args.refine else "density"
     rows = list(matched(args.root,args.last,Path(pair[0]),int(pair[1]),vary=vary)
                 if pair else history(args.root,args.last,with_wave=args.wave,settling=args.settling,
                                      core=args.core,continuation=args.continuation,z19=args.z19,
