@@ -44,8 +44,8 @@ def check(root,prefix,trial,pairs,run):
     return result, list(compare(root/"ck"/f"ck_{stop:09d}.h5",path))
 
 
-def trajectory(root,trial,start,previous,original,warm=False):
-    path = root/"ck"/f"ck_{start:09d}.h5"
+def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targets=None):
+    path = root/"ck"/f"ck_{start:09d}.h5" if anchor is None else anchor
     config,t,state = read(path,precise=True)
     count = counts(path)
     proposal = float(attributes(path,"/meta/dt_next")[0])
@@ -55,10 +55,15 @@ def trajectory(root,trial,start,previous,original,warm=False):
     restart = rows(trial/"restart.csv") if (trial/"restart.csv").exists() else []
     if restart:
         assert warm and restart==[dict(step="150",exact="true")]
+    if targets is not None:
+        assert not warm and targets[-1]==stamp(original[-1],"time")
+        goal = 1
     for k,(r,rad,cost) in enumerate(zip(*tables,strict=True),start+1):
         assert all(int(record["step"])==k for record in (r,rad,cost))
-        second = warm and k>start+1 and not (restart and k>=150)
-        assert r["dt_s"]==rad["dt_s"] and int(r["goal"])==1+int(second)
+        if targets is None:
+            second = warm and k>start+1 and not (restart and k>=150)
+            goal = 1+int(second)
+        assert r["dt_s"]==rad["dt_s"] and int(r["goal"])==goal
         assert float(r["proposal_s"]) == proposal
         path = trial/f"trial-{k}.h5"
         proposal = float(attributes(path,"/meta/dt_next")[0])
@@ -67,6 +72,9 @@ def trajectory(root,trial,start,previous,original,warm=False):
         assert cfg==config and fields["r"]==state["r"]
         assert min(fields["T"])>0 and min(fields["rho"])>0 and min(fields["E"])>=0
         assert epoch == clock_after(t,float(r["dt_s"])) == stamp(r,"time") and epoch>t
+        if targets is not None:
+            assert epoch <= targets[goal-1]
+            goal += int(epoch==targets[goal-1])
         assert float(r["centre_xH2"])==fields["x_chem_2"][0]
         assert float(r["centre_K"])==fields["T"][0] and float(r["centre_rho"])==fields["rho"][0]
         new = counts(path)
@@ -75,6 +83,7 @@ def trajectory(root,trial,start,previous,original,warm=False):
         t,count = epoch,new
         steps.append(dict(r,absolute_erg=rad["absolute_erg"],wall_s=cost["wall_s"],mode="trbdf2"))
     assert t==stamp(original[-1],"time")
+    assert targets is None or goal==len(targets)+1
     return steps,path
 
 

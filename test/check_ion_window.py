@@ -1,0 +1,90 @@
+"""Compare continued native chemistry trials at each common Run 60 clock."""
+from pathlib import Path
+from itertools import groupby
+import sys
+
+from check_growth_window import trajectory
+from check_radiation_trace import rows,save
+from cloud_prefix import clock_after,pinned_provenance
+from compare_cloud_states import compare,read
+from compare_projection_window import reference_window,summary
+from refinement_cost import stamp
+
+
+def verify(run,trial,anchor,prev,original,parts):
+    start=int(prev["step"])
+    t=stamp(prev,"time")
+    targets=[]
+    for r in original:
+        for _ in range(parts):
+            t=clock_after(t,float(r["dt_s"])/parts)
+            targets.append(t)
+        assert t==stamp(r,"time")
+    log,_=trajectory(run,trial,start,prev,original,anchor=anchor,targets=targets)
+    endpoints={}
+    for r,h in zip(log,rows(trial/"ions.csv"),strict=True):
+        assert r["step"]==h["step"]
+        path=trial/f'trial-{r["step"]}.h5'
+        _,epoch,state=read(path,precise=True)
+        x,y=(state[k] for k in ("x_chem_3","x_chem_4"))
+        assert x[0]==float(h["Heplus"]) and y[0]==float(h["Hepp"])
+        assert all(min(a,b)>=0 and a+b<=1 for a,b in zip(x,y,strict=True))
+        i=int(r["goal"])
+        if i%parts==0 and epoch==targets[i-1]:
+            endpoints[start+i//parts]=path
+    assert list(endpoints)==[int(r["step"]) for r in original]
+    return log,endpoints
+
+
+def intervals(log,parts,start,trial):
+    """Expose short landings and the cost of regrowing the next step."""
+    for k,group in groupby(log,lambda r:start+1+(int(r["goal"])-1)//parts):
+        data=list(group)
+        last=data[-1]
+        shortest=min(data,key=lambda r:float(r["dt_s"]))
+        _,_,state=read(trial/f'trial-{last["step"]}.h5')
+        yield dict(reference_step=k,parts=parts,steps=len(data),last=last["step"],
+                   min_step=shortest["step"],min_dt_s=shortest["dt_s"],
+                   min_proposal_s=shortest["proposal_s"],min_cap_s=shortest["cap_s"],
+                   max_dt_s=max(float(r["dt_s"]) for r in data),
+                   accepted_newton=sum(int(r["accepted_newton"]) for r in data),
+                   T=last["centre_K"],rho=last["centre_rho"],H2=last["centre_xH2"],
+                   Heplus=state["x_chem_3"][0],Hepp=state["x_chem_4"][0],
+                   **{key:sum(int(r[key]) for r in data)
+                      for key in ("gmres","transfers","rejected_newton","rejected_error")})
+
+
+def check(root,prefix,native,start,stop,out,trials):
+    pinned_provenance(root,prefix/"prefix.sha256",range(start,stop+1))
+    anchor=native/f"trial-{start}.h5"
+    prev=rows(native/"sequence.csv")[-1]
+    assert start==int(prev["step"])
+    assert stamp(prev,"time")==stamp(rows(prefix/"solver.csv")[start-1],"time")
+    original=reference_window(prefix,start,stop)
+    work=[]
+    profiles=[]
+    history=[]
+    previous=None
+    for parts,path in zip([1,2,4][:len(trials)],trials,strict=True):
+        log,endpoints=verify(root,path,anchor,prev,original,parts)
+        history.extend(intervals(log,parts,start,path))
+        result=summary(str(parts),log)
+        del result["wall_s"]
+        work.append(result)
+        if previous is not None:
+            assert work[0]["duration_s"]==result["duration_s"]
+            for k,end in endpoints.items():
+                profiles.extend(dict(reference_step=k,parts=parts,**r)
+                                for r in compare(previous[k],end))
+        previous=endpoints
+    out.mkdir()
+    save(out/"work.csv",work)
+    save(out/"intervals.csv",history)
+    if profiles:
+        save(out/"profiles.csv",profiles)
+
+
+if __name__=="__main__":
+    if not __debug__ or not 8<=len(sys.argv)<=10:
+        raise RuntimeError("Expected RUN PREFIX NATIVE START STOP OUT FULL [HALF [QUARTER]] with assertions")
+    check(*map(Path,sys.argv[1:4]),*map(int,sys.argv[4:6]),Path(sys.argv[6]),list(map(Path,sys.argv[7:])))

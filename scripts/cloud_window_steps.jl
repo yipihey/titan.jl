@@ -4,7 +4,7 @@ using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 
 function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
-                        through=nothing,allow_be=false,observe=nothing,initial_cap=Inf)
+                        through=nothing,allow_be=false,observe=nothing,initial_cap=Inf,balanced=false)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
@@ -16,7 +16,7 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
         while _clock(s) < goal
             prev = copy(s)
             gm,tr,re = nk.gmres_total,lines.transfers,lines.reuses
-            cap = control ? Inf : refinement_cap(_clock(s),goal,s.dt_next,cfg.solver.dt_min,true)
+            cap = control ? Inf : refinement_cap(_clock(s),goal,s.dt_next,cfg.solver.dt_min,true;balanced)
             if s.step == start && initial_cap != Inf
                 !control && 0 < initial_cap < min(cap,s.dt_next) || error("Invalid first proposal cap")
                 cap = initial_cap

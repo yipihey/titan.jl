@@ -68,6 +68,9 @@ and directional derivative measurements match the parent `a52939eb`
 after removing elapsed times and the printed random seed. The
 production tolerances are unchanged.
 
+The [time sampling study](../schedule/README.md) continues from the
+verified native state at the time of 335.
+
 ## Reproduce
 
 Continue with the [same environment](../README.md) and a fresh
