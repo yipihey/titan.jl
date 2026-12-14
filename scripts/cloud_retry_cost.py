@@ -1,4 +1,4 @@
-"""Attribute a pinned TR-BDF2 replay's solver work to individual stage attempts.
+"""Attribute a pinned replay's solver work to individual stage attempts.
 
 Use only on two-step pairs successfully completed by cloud_retry_trace.jl.
 The first step starts with a cold line cache. The following step has the
@@ -14,7 +14,7 @@ import sys
 import tomllib
 
 from cloud_boundary_work import records
-from cloud_prefix import history, pinned_provenance
+from cloud_prefix import STAGES, history, pinned_provenance
 
 GAMMA = 2 - math.sqrt(2)
 C2 = (1-GAMMA)/(2-GAMMA)
@@ -35,13 +35,35 @@ def stage_groups(folder):
     return groups
 
 
+def schedule(ref):
+    """Reconstruct simple halvings. The third TR failure can share its dt with BE."""
+    retries = int(ref["rejected_newton"])
+    mode = ref["mode"]
+    if (int(ref["rejected_error"]) or not 0<=retries<=2 or mode not in STAGES
+            or (mode=="be_fallback" and retries!=2)):
+        raise ValueError("Expected simple Newton halvings or first BE fallback")
+    tr = (("midpoint",0.5,GAMMA),("endpoint",1.,C2))
+    be = (("be_endpoint",1.,1.),)
+    for attempt in range(1,retries+2):
+        final = attempt==retries+1
+        dt = math.ldexp(float(ref["dt_s"]),retries+1-attempt)
+        if mode=="be_fallback" and final:
+            # Both solves start from the same old state. The discarded
+            # TR attempt did not increment the halving counter again.
+            yield attempt,dt,False,tr
+            yield attempt,dt,True,be
+        else:
+            yield attempt,dt,final,be if mode=="be" else tr
+
+
 def audit(root,pin,folder,anchor):
     steps = range(anchor,anchor+2)
     pinned_provenance(root,pin,range(anchor-1,anchor+2))
     settings = tomllib.loads((root/"config.toml").read_text())["solver"]
     _,cost = history(root/"solver.csv",((i,None) for i in range(1,anchor+2)))
-    _,lines = history(root/"h2_stages.csv",((i,k) for i in range(1,anchor+2)
-                                           for k in ("midpoint","endpoint")))
+    _,lines = history(root/"h2_stages.csv",((i,k) for i,r in enumerate(cost,1)
+                                           for k in STAGES[r["mode"]]))
+    lines = {(int(r["step"]),r["stage"]):r for r in lines}
     groups = stage_groups(folder)
     linear = deque(records(folder/"linear.csv"))
     closures = deque(records(folder/"closure.csv"))
@@ -50,14 +72,9 @@ def audit(root,pin,folder,anchor):
     results = []
     for step in steps:
         ref = cost[step-1]
-        retries = int(ref["rejected_newton"])
-        if ref["mode"]!="trbdf2" or int(ref["rejected_error"]) or retries>2:
-            raise ValueError("Expected a TR-BDF2 pair with only simple halvings")
         rows = []
-        for attempt in range(1,retries+2):
-            accepted = attempt==retries+1
-            dt = math.ldexp(float(ref["dt_s"]),retries+1-attempt)
-            for j,(stage,theta,factor) in enumerate((("midpoint",0.5,GAMMA),("endpoint",1.,C2))):
+        for attempt,dt,accepted,stages in schedule(ref):
+            for stage,theta,factor in stages:
                 group = groups.popleft()
                 info = dict(step=step,attempt=attempt,accepted=accepted,dt_s=dt,stage=stage,
                             first=int(group[0]["solve"]),last=int(group[-1]["solve"]))
@@ -106,7 +123,7 @@ def audit(root,pin,folder,anchor):
                         raise ValueError("Wrong closure decision")
                 success = flag(group[-1],"converged")
                 if accepted:
-                    end = lines[2*(step-1)+j]
+                    end = lines[step,stage.removeprefix("be_")]
                     if (int(end["solves"])!=len(group) or
                             any(float(end[k])!=float(c[k]) for k in ("relative","thermal"))):
                         raise ValueError("Different accepted H2 field")

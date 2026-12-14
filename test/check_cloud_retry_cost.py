@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_retry_cost import audit, failure_rows
+from cloud_retry_cost import audit, failure_rows, schedule
 
 
 class RetryTest(unittest.TestCase):
@@ -36,8 +36,14 @@ class RetryTest(unittest.TestCase):
 
     def test_measured_retry(self):
         rows = self.check()
-        self.assertEqual([r["stage"] for r in rows if r["accepted"]],
-                         ["midpoint","endpoint"]*2)
+        if anchor==174:
+            self.assertEqual([r["stage"] for r in rows if r["accepted"]],["be_endpoint"]*2)
+            failed = [r for r in rows if not r["success"]]
+            self.assertEqual([r["attempt"] for r in failed],[1,2,3])
+            self.assertEqual(failed[-1]["dt_s"],rows[-2]["dt_s"])
+        else:
+            self.assertEqual([r["stage"] for r in rows if r["accepted"]],
+                             ["midpoint","endpoint"]*2)
         self.assertTrue(any(not r["success"] and not r["accepted"] and r["gmres"]>0 for r in rows))
         failures = list(failure_rows(self.folder,rows))
         self.assertEqual(len(failures),sum(not r["success"] for r in rows))
@@ -48,6 +54,14 @@ class RetryTest(unittest.TestCase):
         self.change("solves",-1,"stage_dt",0)
         with self.assertRaisesRegex(ValueError,"clock"):
             self.check()
+
+    def test_same_duration_fallback(self):
+        ref = dict(rejected_newton=2,rejected_error=0,mode="be_fallback",dt_s=2.)
+        self.assertEqual([(i,t,ok) for i,t,ok,_ in schedule(ref)],
+                         [(1,8.,False),(2,4.,False),(3,2.,False),(3,2.,True)])
+        for bad in (dict(rejected_newton=1),dict(rejected_newton=3),dict(rejected_error=1)):
+            with self.assertRaises(ValueError):
+                list(schedule(ref | bad))
 
     def test_wrong_closure(self):
         self.change("closure",-1,"relative",0.5)

@@ -7,6 +7,8 @@ estimates. The [cost](cost.csv) was 152.0 seconds for step 174,
 including rejected work, followed by 47.5 seconds for the next three.
 The [line budget](lines.csv) independently checks the endpoint
 weight against the saved H₂ stage powers.
+The [exact replay](attempts/README.md) separates the three failed
+midpoint solves from the two recorded timestep halvings.
 
 There were no outward moving faces away from the origin at steps
 168–177. The [central temperature](core.csv) stayed within 1.04e−8 K

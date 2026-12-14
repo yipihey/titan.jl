@@ -1,0 +1,5 @@
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 174, ok = true, mode = :be_fallback, dt_used = 8.181592915419705e7, niters = 13, err_est = 0.0, transfers = 3, reuse = 3, gmres = 3011)
+Exactly reproduced step 174
+(k = 175, ok = true, mode = :be, dt_used = 8.181592915419705e7, niters = 10, err_est = 0.004540645986661855, transfers = 5, reuse = 4, gmres = 3285)
+Exactly reproduced step 175
