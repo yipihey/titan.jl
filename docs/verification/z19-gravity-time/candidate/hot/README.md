@@ -1,5 +1,9 @@
 # Hot core and radiation accounting through step 421
 
+**Diagnostic trajectory only.** The [helium audit](helium/README.md)
+found that the solver held central He⁺ fixed from 319 through 516.
+Pressure, temperature and candidate stellar milestones need reevaluation.
+
 The [64 additional accepted steps](solver.csv) extend the original
 Run 60 trajectory from 357 to 421 by 308,218 seconds. All have a
 positive [candidate surface flag](diagnostics.csv). At 421 the central

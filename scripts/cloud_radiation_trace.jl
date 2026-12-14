@@ -4,11 +4,14 @@ abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_saved_stages.jl")
 using SHA: sha256
 using Titan.Residuals: idx_E, idx_x, _resid_ws
-using Titan.PrimordialNet: I_HD
+using Titan.PrimordialNet: I_HP, I_HEP, I_HEPP, I_DP, I_HD
 using Titan.Constants: C_LIGHT
 include("cloud_group_trial.jl")
 const guarded = last(ARGS)=="--guarded"
 const paired = guarded || last(ARGS)=="--paired"
+const trace_ions = last(ARGS)=="--ions"
+const species_names = (:Hp,:H2,:Hep,:Hepp,:Dp,:HD)
+const species_ids = trace_ions ? (I_HP,I_H2,I_HEP,I_HEPP,I_DP,I_HD) : (I_H2,I_HD)
 const apply_group_trial = Ref(false)
 
 const trace_factor = parse(Float64,ARGS[5])
@@ -45,14 +48,14 @@ function observe_stage(st,L,dt,theta,sink)
     stages[theta] = rows
     if L.ns >= I_HD
         molecules = NamedTuple[]
-        for k in 1:st.nz, s in (I_H2,I_HD)
+        for k in 1:st.nz, s in species_ids
             i = (k-1)*L.neqn + idx_x(L,s)
             w.dx_dt[I_H2,k]==sink[:dxH2_dt][k] || error("Stale chemical rates")
             newton = a.residual[i]
             reported = sink[:residual][i]
             scale = a.scale[i]
             weight = a.weight[i]
-            push!(molecules,(;shell=k,species=s==I_H2 ? :H2 : :HD,theta,dt,
+            push!(molecules,(;shell=k,species=species_names[s],theta,dt,
                 a.iteration,a.tol,a.cap,a.tr,a.reason,mask=a.mask[i],scale,weight,
                 newton,reported,merit=weight*abs(newton)/(scale>0 ? scale : 1.),
                 snapshot_merit=weight*abs(reported)/(scale>0 ? scale : 1.),
@@ -119,7 +122,7 @@ function replay(lit,root,pin,out,steps)
         b = load_checkpoint(joinpath(dir,"bins-1.h5"))[1]
         for (theta,part) in ((0.5,GAMMA),(1.,C2))
             stem = theta==1 ? "bdf" : "tr"
-            for (data,suffix,n) in ((stages,"",b.ngroups),(species_stages,"-species",2))
+            for (data,suffix,n) in ((stages,"",b.ngroups),(species_stages,"-species",length(species_ids)))
                 isempty(data) && data===species_stages && continue
                 rows = data[theta]
                 length(rows)==b.nz*n && rows[1].dt==part*b.dt || error("Unmatched stage")
@@ -137,4 +140,4 @@ end
 
 paired && trace_factor!=1 && error("Use unchanged tolerance with --paired")
 instrument()
-Base.invokelatest(replay,ARGS[1:4]...,parse.(Int,paired ? ARGS[6:end-1] : ARGS[6:end]))
+Base.invokelatest(replay,ARGS[1:4]...,parse.(Int,paired || trace_ions ? ARGS[6:end-1] : ARGS[6:end]))

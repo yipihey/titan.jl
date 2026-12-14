@@ -1,4 +1,5 @@
 {
+  "96294716f6b1ca3280093b68bca817fb3bed2ffe78892c70c2c62b76d45bc984": "Diagnostic run. Central He⁺ stayed fixed from step 319 through 516 despite strong ionization. Both helium equations were frozen at step 458. Treat hot core temperatures, pressure and stellar milestones as provisional.",
   "0fce479723623c4f87333b885b661904415b1e51718116f4a740efb09d42fbcf": "Run 59 tests red startup with four tied density samples omitted. Compare with Run 54 at equal time. The original panel A overlay is unavailable for this modified input.",
   "237c4286f877eeb5c504275c4334b8048eac47c19acf77a9a6cc32b21b705885": "Run 57 tests updated infrared transport and gas storage from the Run 56 initial state. Treat any protostar flag as provisional.",
   "b3faf396b52e563054c39f2213f77e13c9709495781b4eb06d787c34c737ffb5": "Run 56 has an opaque gas transport error. The protostar flag switches on and off and does not establish formation.",
