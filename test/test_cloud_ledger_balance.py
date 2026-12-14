@@ -31,6 +31,16 @@ class ShellBalance(unittest.TestCase):
         self.assertEqual(x["remainder"],0.)
         self.assertEqual(x["angular_delta"],2.)
         self.assertEqual(x["with_angular_storage"],-0.5)
+        self.assertEqual(x["angular_row_abs"],0.)
+        self.assertEqual(x["frozen_max_spacings"],0.75)
+        self.assertEqual(x["frozen_over_half"],1)
+
+    def test_angular_cancellation(self):
+        self.cells[0]["angular"] += 1.
+        self.cells[-6]["angular"] -= 1.
+        x = self.evaluate()
+        self.assertEqual(x["angular_row_gap"],0.)
+        self.assertEqual(x["angular_row_abs"],2.)
 
     def test_rejects_incomplete_or_inconsistent_data(self):
         self.r["signed_erg"] = 2.

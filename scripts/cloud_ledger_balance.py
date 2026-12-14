@@ -50,6 +50,12 @@ def account(p,cloud,c,r):
     peak = max(ir,key=lambda x:abs(x["tr"]+x["bdf"]))
     rad_store = p["drad"]-math.fsum(x["tr_storage"]+x["bdf_storage"] for x in cloud)
     angular_delta = math.fsum(x["angular"]-x["change"] for x in ir)
+    # With transport and exchange fixed at the solved stages, the
+    # required increment is the storage term minus the full residual.
+    def required(x):
+        return math.fsum((x["tr_storage"], x["bdf_storage"], -x["tr"], -x["bdf"]))
+    misses = [x["angular"]-required(x) for x in ir]
+    frozen_spacings = [abs(required(x))/x["spacing"] for x in frozen]
     gravity = math.fsum([p["dgrav"],p["gravity_boundary"],-p["gravity"]])
     components = dict(radiation=radiation,rad_store=rad_store,
                       gas=p["gas_row"]+c["h2_held_erg"],gas_store=p["dgas"]-p["gas_storage"],
@@ -62,7 +68,10 @@ def account(p,cloud,c,r):
                 frozen_ir=math.fsum(x["tr"]+x["bdf"] for x in frozen),
                 peak_ir_shell=int(peak["k"]),peak_ir=peak["tr"]+peak["bdf"],
                 spacing=peak["spacing"],angular_delta=angular_delta,
-                with_angular_storage=c["imbalance"]+angular_delta)
+                with_angular_storage=c["imbalance"]+angular_delta,
+                angular_row_gap=math.fsum(misses),angular_row_abs=math.fsum(map(abs,misses)),
+                frozen_max_spacings=max(frozen_spacings, default=0.),
+                frozen_over_half=sum(width>0.5 for width in frozen_spacings))
 
 
 def audit(folder,ref):

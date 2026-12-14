@@ -88,6 +88,22 @@ four steps the absolute partition remainder never exceeds 8.41e31
 erg and the held versus escaping line difference stays below 8.67e33
 erg. This last check only compares integrated line powers.
 
+For each IR shell also hold the stage fluxes and sources fixed.
+The required energy increment then equals the sum of the two
+integrated storage terms minus the two integrated residuals.
+Subtract this from the angular change. The signed sum is
+angular_row_gap and the sum of magnitudes is angular_row_abs.
+The latter stays below 7.63e32 erg in all four intervals, so the
+agreement extends to individual shells. This comparison uses the
+computed rates without readjusting the coupled gas state.
+
+Of 19 unchanged IR cells across the four intervals, five required
+more than half a spacing, including shell 95 at 244 with 1.352
+spacings. Rounding the final value once cannot explain all the
+missing energy. Intermediate arithmetic and nonlinear convergence
+also need checking. The counts use the local upward Float64 spacing
+at the final energy density.
+
 The [endpoint test](ray-storage.csv) covers every accepted step from
 229 through 365. For each shell subtract V ΔE₁ from the integrated
 angular change. Columns delta and gross give the sum and sum of
