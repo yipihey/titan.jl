@@ -63,9 +63,27 @@ ledger against a higher-precision sum, copying, format checks and
 continuation with a fresh nonlinear workspace. The legacy fixture
 deletes the remainder and marks the checkpoint as v2.1.
 
+In the [moving gas test](transition.csv), all 15 checkpoint
+continuations agreed exactly. The largest scalar versus angular
+storage difference over 45 endpoints was 1.24e−15 in bath units.
+The [reference setup](../ir-weighted/README.md#coupled-inflow-and-restart)
+uses the same five absorption depths and three meshes.
+
+Smoke, workflow and solver (12,316 checks) passed. The two-step
+Eulerian CLI trial reached its step budget and released the lock.
+Production passed 396 of 399 checks. The same three D1 derivative
+comparisons at lines 442, 472 and 532 failed as on the weighted
+solver. Their first 27 diagnostic lines matched after stripping
+timings. No tolerance or production test has changed. See the
+Run 56 verification checkout on `science-red-verification` under
+`docs/verification/z19-wide/surface/increments` for the paired
+cloud measurements.
+
 Use Julia 1.12.6 with the Run 56 environment and one numerical thread.
 
 ```sh
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. test/test_transient_ir.jl
 python3 -B -m unittest test/test_cloud_states.py
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project=. scripts/ir_transition.jl \
+  | cmp - docs/verification/ir-increments/transition.csv
 ```
