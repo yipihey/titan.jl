@@ -194,7 +194,7 @@ end
             Fn[g, j] = st.F[g, j] + sc.s_F[g, j] * δ[off + idx_F(L, g)]
         end
         if j <= nz
-            dn[j] = st.rho[j] * exp(δ[off + L.id])
+            dn[j] = _density_update(st.rho[j],δ[off + L.id])
             Tn[j] = st.T[j]   * exp(δ[off + L.it])
             for g in 1:ng
                 d = δ[off + idx_E(L,g)]

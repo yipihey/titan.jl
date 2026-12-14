@@ -706,6 +706,18 @@ end
 
 const SIMPLEX_COMP_MIN = 5.0e-16
 
+# exp(d) rounds to unity over an asymmetric interval around zero.
+# Within a factor of two, form the small correction before rounding
+# the density. Outside it use the direct product, in particular to
+# avoid cancellation when expm1(d) approaches -1 in rarefaction.
+@inline function _density_update(rho,d::Float64)
+    abs(d) <= log(2.) ? fma(rho,expm1(d),rho) : rho*exp(d)
+end
+@inline function _density_update(rho,d::ForwardDiff.Dual)
+    updated = _density_update(rho,value(d))
+    updated + updated*(d-value(d))
+end
+
 # Same positive map as posmap. Form the factor in two parts before
 # multiplication so a relative update smaller than eps(1)/2 survives.
 @inline function _ir_update(E,lo,d::Float64)
@@ -783,7 +795,7 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.w[j] += α * sc.s_w[j] * δ[off + L.iw]
         end
         if j <= nz
-            st.rho[j] *= exp(α * δ[off + L.id])
+            st.rho[j] = _density_update(st.rho[j],α * δ[off + L.id])
             st.T[j]   *= exp(α * δ[off + L.it])
             for g in 1:ng
                 d = α * δ[off + idx_E(L, g)]
