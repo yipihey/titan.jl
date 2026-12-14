@@ -12,6 +12,9 @@ origin velocity even though the radius stays exactly zero.
 The [boundary replay](boundary/README.md) recovers exactly zero on
 those steps. The [work comparison](origin/README.md) finds increased
 linear iterations by 4.345 Myr.
+The [inner mass trial](inner-mass/README.md) also keeps the
+prescribed mass exactly zero on steps 71–74 without moving any
+positive-radius mass relative to its paired control.
 
 The [HD cooling comparison](hd/README.md) reproduces all 70 states
 through step 69. Removing only HD radiation in a separate sensitivity
