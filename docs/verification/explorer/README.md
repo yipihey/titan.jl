@@ -296,6 +296,13 @@ The [100-shell live check](../z19-density/opaque/README.md) uses
 frames after the reference ends. All rows through the last reference
 step must still agree. Archived comparisons require equal lengths.
 
+When matching by step, density or core mass, the overlay legend
+includes the difference in elapsed time relative to the selected
+frame. The [mobile comparison](../z19-density/destruction/README.md#comparing-clocks)
+checks both signs against the original solver histories and verifies
+the residual clock at equal rounded epochs. Nearest time still
+reports its existing offset in seconds.
+
 ```sh
 check_velocity() {
   python3 -B scripts/cloud_velocity.py "$2" "$3" "$4" > "velocity$1.csv"

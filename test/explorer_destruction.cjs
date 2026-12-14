@@ -1,4 +1,4 @@
-// node test/explorer_destruction.cjs RUN56_URL convection.csv [candidate.html]
+// node test/explorer_destruction.cjs RUN_URL convection.csv [candidate.html]
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const {read,download} = require("./explorer_numeric_csv.cjs");
@@ -14,6 +14,8 @@ const [url,reference,candidate] = process.argv.slice(2);
     if (candidate) await page.route(target.href,r=>r.fulfill({path:candidate,contentType:"text/html"}));
     await page.goto(target.href);
     await page.waitForFunction(()=>window.__ready);
+    const run = target.searchParams.get("run");
+    if (run) assert.equal(await page.evaluate(()=>window.__ex.ST.run),run);
     assert.equal(await page.inputValue("#ty"),"destruction_mass");
     for (const key of ["mass","radius","zones"]) {
       await page.selectOption("#ty","destruction_"+key,{timeout:3000});
@@ -39,9 +41,12 @@ const [url,reference,candidate] = process.argv.slice(2);
       assert.equal(sample.destruction_radius,saved(radius/6.957e10)*6.957e10);
       checks++;
     }
-    assert(checks && history.get(173).destruction_zones===0);
-    assert.equal(history.get(174).destruction_zones,40);
-    assert.equal(history.get(175).destruction_zones,41);
+    assert(checks);
+    // Separate the two transitions. The same absolute step can be on
+    // opposite sides of the reversal in these two cloud calculations.
+    const transition = run==="run57" ? [[185,0],[186,41],[187,42],[192,44]] :
+      [[173,0],[174,40],[175,41]];
+    for (const [step,count] of transition) assert.equal(history.get(step).destruction_zones,count);
     assert(await page.evaluate(()=>{
       const count = (rates,mass=[0,1,2])=>destructionCore({h2_rate_net:rates,logm_o:mass,logr_o:[1,2,3]}).destruction_zones;
       return count([-1,0,-1])===1 && count([0,-1,-1])===0 && count([-1,-1,-1])===3 &&

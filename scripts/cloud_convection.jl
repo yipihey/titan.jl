@@ -49,7 +49,21 @@ function eddy_optical_depth(sink,rho,j)
     tau
 end
 
+# The explorer checks the *exact* H₂ populations. A different Julia
+# optimization level may change the last bit even on the same machine.
+function warn_replay_optimization(dir)
+    path = joinpath(dir,"latest.toml")
+    isfile(path) || return
+    record = Experiment.TOML.parsefile(path)
+    recorded = get(get(record,"runtime",Dict()),"opt_level",nothing)
+    current = Int(Base.JLOptions().opt_level)
+    if recorded !== nothing && recorded != current
+        @warn "Exact H₂ population checks may differ at -O$current. Replay this run with -O$recorded."
+    end
+end
+
 function inspect_cloud(root,out,dir,steps; observe=nothing)
+    warn_replay_optimization(dir)
     bc = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
     tables = replay_tables(root,dir)
     export_dir = joinpath(dir,"export")

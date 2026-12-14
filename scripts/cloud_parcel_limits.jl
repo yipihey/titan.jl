@@ -1,5 +1,6 @@
-# Frozen backgrounds only. Test the zero-speed chemical response and the
-# frozen-composition limit against the same ambient pressure difference.
+# Frozen backgrounds only. Compare the response at the saved turnover
+# frequency and the frozen-composition limit at the same ambient gradient.
+# The original zero-speed benchmark remains the default.
 include("cloud_energy.jl")
 include("verified_cloud.jl")
 include("replay_tables.jl")
@@ -12,16 +13,16 @@ function trial_response(x)
     merge(x,(;gam1=0.8 + 0.5*(d + sqrt(d*d + 1.0e-8))))
 end
 
-function parcel_limits(tables,root,pin,out,first,last)
+function parcel_limits(tables,root,pin,out,first,last; evolved=false)
     verify_cloud_inputs(root,pin,first,last)
     ref,cfg,bc = Experiment.restore(root)
     replay_tables(tables,cfg)
     L = Experiment.check_layout(ref,cfg)
-    cfg.convection.fb_eps == 0 && bc.ext_halo !== nothing || error("Expected Run 56 setup")
+    cfg.convection.fb_eps == 0 && bc.ext_halo !== nothing || error("Expected exact complementarity and a halo")
     mkdir(out)
     for step in first:last
         st = archived_cloud_state(root,cfg,step)
-        all(iszero,st.w) || error("This diagnostic concerns zero turbulent speed")
+        evolved || all(iszero,st.w) || error("Use --evolved to evaluate the saved nonzero turnover frequency")
         (;w) = gas_endpoint(st,cfg,bc,L,st.nz-1)
         hasproperty(w,:Pambient_z) || error("Need an independent ambient gradient")
         props = [parcel(w,k,cfg,bc.ext_halo,L.ng,L.ns) for k in 1:st.nz]
@@ -59,6 +60,7 @@ function parcel_limits(tables,root,pin,out,first,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected TABLES RUN PIN NEW_OUT FIRST LAST")
-    parcel_limits(ARGS[1:4]...,parse.(Int,ARGS[5:6])...)
+    evolved = length(ARGS)==7 && ARGS[7]=="--evolved"
+    length(ARGS)==6 || evolved || error("Expected TABLES RUN PIN NEW_OUT FIRST LAST [--evolved]")
+    parcel_limits(ARGS[1:4]...,parse.(Int,ARGS[5:6])...;evolved)
 end

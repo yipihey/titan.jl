@@ -1483,6 +1483,17 @@ function match(key, s) {
   const outside = lo > 0 || hi < 0 ? " · outside saved range" : "";
   return {k:key, fr, label:"offset " + fmt(delta) + " " + unit + outside};
 }
+// Equal step numbers, densities and masses can occur at different ages.
+// Use both words of each elapsed clock. Rounded years can hide a short interval.
+function elapsedOffset(overlay, selected) {
+  if (![epoch(overlay),epoch(selected),residual(overlay),residual(selected)].every(finite)) return "";
+  const seconds = clockDifference(overlay,selected);
+  if (!finite(seconds)) return "";
+  if (seconds===0) return " · same elapsed time";
+  const span = Math.abs(seconds);
+  return " · " + (span>=31557600 ? fmt(span/31557600)+" yr" : fmt(span)+" s") +
+    (seconds<0 ? " earlier" : " later");
+}
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
   if (ST.pin != null) list.push({k:ST.run,fr:RUNS[ST.run].frames.find(f => f.s.step === ST.pin),label:"pinned"});
@@ -1761,7 +1772,12 @@ function drawProfiles() {
   if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy bands differ.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
-    OV.map(o => o.fr ? `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})</span>` : `<span>${esc(o.k)}: ${$("mtch").value === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`).join("") +
+    OV.map(o => {
+      const mode = $("mtch").value;
+      if (!o.fr) return `<span>${esc(o.k)}: ${mode === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`;
+      const offset = o.k === ST.run || mode !== "time_s" && mode !== "time" ? elapsedOffset(o.fr.s,fr.s) : "";
+      return `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})${esc(offset)}</span>`;
+    }).join("") +
     `<span>Tap or click a profile to select a zone. The probe follows the zone number as the mesh changes.</span>`;
 }
 
