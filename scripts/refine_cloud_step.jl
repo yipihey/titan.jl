@@ -121,7 +121,17 @@ function refinement_cap(start,goal,proposal,dt_min,free)
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
-                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing)
+                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
+                           sensitivity_limit=nothing,save_stage=false)
+    if save_stage
+        bins == [1] && isnothing(window_s) && isnothing(sensitivity_limit) &&
+            isnothing(trial_reference) || error("Only save stages of an exact single-step replay")
+    end
+    sensitivity = sensitivity_limit !== nothing
+    if sensitivity
+        bins == [1] && !target_step && isnothing(window_s) && isnothing(trial_reference) &&
+            sensitivity_limit > 0 || error("Sensitivity runs require one free reference interval")
+    end
     convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
@@ -182,7 +192,10 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             _clock(st) < goal || error("Unresolvable output time")
             while _clock(st) < goal
                 before,gm = copy(st),nk.gmres_total
-                cap = if n==1 && free
+                if sensitivity && st.step-initial.step >= sensitivity_limit
+                    error("Sensitivity work limit reached before the reference clock")
+                end
+                cap = if n==1 && free && !sensitivity
                     Inf
                 elseif precise
                     refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,free)
@@ -235,10 +248,13 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         end
         hashes == Experiment.digest.(paths) || error("Reference files changed")
         _clock(st) == end_clock && st.r == expected.r || error("Unmatched endpoint")
-        if n==1
+        if n==1 && !sensitivity
             st.step == step || error("Single interval required multiple accepted steps")
             window_s === nothing && !isequal(st,expected) && error("Original step did not reproduce from disk")
         end
+        # Diagnostic only. The intermediate state has no accepted clock
+        # and must never be used to continue a calculation.
+        save_stage && save_checkpoint(joinpath(out,"tr-stage-only.h5"),stage,cfg)
         save_checkpoint(joinpath(out,"bins-$n.h5"),st,cfg)
         base = previous === nothing ? (window_s === nothing ? expected : st) : previous.st
         rel(x,y) = maximum(abs,(x .- y)./y)

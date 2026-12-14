@@ -5,6 +5,9 @@ different equilibrium ratios to the same combination of species.
 The difference matters when interpreting a small net H₂ source
 that results from cancellation. Its effect on the trajectory is
 unknown. No rate, state or solver tolerance changed in this test.
+The [coupled follow-up](coupled/README.md) compares three individual
+intervals, checks the free energy derivative and tests the thermal
+limit using independent molecular partition functions.
 
 ## Test of consistency
 
