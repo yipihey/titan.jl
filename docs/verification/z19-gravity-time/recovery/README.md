@@ -18,6 +18,8 @@ imbalance to the H₂ physics.
 
 [Exact replays](exits/README.md) trace both outliers to the final
 material solve after a line field update.
+The [projected rescue experiment](projection/README.md) compares the
+same interval with larger steps and checks endpoint profiles and rays.
 
 ## Mobile comparison
 

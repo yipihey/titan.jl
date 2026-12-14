@@ -18,6 +18,31 @@ def key(row):
     return tuple(int(row[k]) for k in ("step","solve","iteration"))
 
 
+def check_search(trial):
+    before = float(trial[0]["merit0"])
+    if not 0<before<math.inf:
+        raise ValueError("Invalid initial merit")
+    for i,r in enumerate(trial,1):
+        if (int(r["trial"])!=i or int(r["k"])!=int(trial[0]["k"])
+                or int(r["masked"])!=int(trial[0]["masked"])
+                or float(r["merit0"])!=before
+                or any(float(r[k])!=float(trial[0][k]) for k in ("dt","theta"))
+                or any(r[k]!=trial[0][k] for k in ("dmax","dexp","predicted"))):
+            raise ValueError("Changed trial or Krylov basis metadata")
+        alpha = min(1.,4/max(float(r["dexp"]),4.))*2**(1-i)
+        threshold = (1.-1e-4*alpha)*before
+        merit = float(r["merit"])
+        good = math.isfinite(merit) and merit<before and merit<=threshold
+        if (float(r["alpha"])!=alpha or float(r["threshold"])!=threshold or
+                flag(r,"passed")!=good or good and i!=len(trial)):
+            raise ValueError("Different damping test")
+    final = trial[-1]
+    passed = flag(final,"passed")
+    if len(trial)>12 or not passed and len(trial)!=12:
+        raise ValueError("Incomplete line search")
+    return final,passed
+
+
 def comparison(original,probe):
     linear = {key(r):r for r in records(original/"linear.csv")}
     iterations = {key(r):r for r in records(original/"iterations.csv")}
@@ -33,24 +58,11 @@ def comparison(original,probe):
         before = float(base[0]["before"])
         if not 0<before<math.inf or any(float(r["before"])!=before for r in base):
             raise ValueError("Inconsistent merit")
-        for i,r in enumerate(trial,1):
-            if (int(r["trial"])!=i or int(r["k"])!=int(last["iters"])
-                    or int(r["masked"])!=int(last["masked"])
-                    or float(r["merit0"])!=before
-                    or any(float(r[k])!=float(state[k]) for k in ("dt","theta"))
-                    or any(r[k]!=trial[0][k] for k in ("dmax","dexp","predicted"))):
-                raise ValueError("Changed trial or Krylov basis metadata")
-            alpha = min(1.,4/max(float(r["dexp"]),4.))*2**(1-i)
-            threshold = (1.-1e-4*alpha)*before
-            merit = float(r["merit"])
-            good = math.isfinite(merit) and merit<before and merit<=threshold
-            if (float(r["alpha"])!=alpha or float(r["threshold"])!=threshold or
-                    flag(r,"passed")!=good or good and i!=len(trial)):
-                raise ValueError("Different damping test")
-        final = trial[-1]
-        passed = flag(final,"passed")
-        if len(trial)>12 or not passed and len(trial)!=12:
-            raise ValueError("Incomplete line search")
+        if (int(trial[0]["k"])!=int(last["iters"]) or int(trial[0]["masked"])!=int(last["masked"])
+                or float(trial[0]["merit0"])!=before
+                or any(float(trial[0][k])!=float(state[k]) for k in ("dt","theta"))):
+            raise ValueError("Different initial state or Krylov basis")
+        final,passed = check_search(trial)
         took = flag(base[-1],"armijo") and float(base[-1]["after"])<before
         old = float(base[-1]["after"]) if took else before
         new = float(final["merit"]) if passed else before

@@ -1,0 +1,129 @@
+"""Audit matched time, cost, energy, profiles and angular IR in a projected trial.
+
+Usage: compare_projection_window.py RUN PREFIX TRIAL ANCHOR STOP NEW_OUTPUT
+First verify PREFIX against RUN with cloud_prefix.py. Trial includes an
+exact replay of ANCHOR for workspace initialization. Omit it from totals.
+"""
+import csv
+from decimal import localcontext
+from itertools import groupby
+import math
+from pathlib import Path
+import sys
+
+from cloud_boundary_work import records
+from cloud_line_budget import budgets
+from cloud_prefix import pinned_provenance
+from cloud_projection_compare import check_search, key
+from cloud_ray_balance import balance, history, ray_grid
+from compare_cloud_states import compare, read
+from compare_cloud_window import samples
+
+
+def save(path, rows):
+    data = list(rows)
+    with path.open("x",newline="") as f:
+        out = csv.DictWriter(f,fieldnames=data[0],lineterminator="\n")
+        out.writeheader()
+        out.writerows(data)
+
+
+def searches(rows,start,end):
+    previous = (start,0,0)
+    for site,group in groupby(rows,key):
+        step,solve,iteration = site
+        if not (start<step<=end and solve>0 and iteration>0 and site>previous):
+            raise ValueError("Misordered projection")
+        previous = site
+        trial = list(group)
+        final,passed = check_search(trial)
+        yield dict(step=step,solve=solve,iteration=iteration,trials=len(trial),passed=passed,
+                   initial=float(final["merit0"]),predicted=float(final["predicted"]),
+                   minimum=min(float(r["merit"]) for r in trial))
+
+
+def summary(name, steps):
+    def total(key):
+        return math.fsum(float(r[key]) for r in steps)
+    def magnitude(key):
+        return math.fsum(abs(float(r[key])) for r in steps)
+    line = []
+    for row in steps:
+        change,flux,src,error = (float(row[k]) for k in ("dE_tot","flux_work","src_net","imbalance"))
+        if change+flux-src != error or not math.isfinite(error):
+            raise ValueError("Mismatched energy budget")
+        if not (0<float(row["wall_s"])<math.inf and 0<=float(row["absolute_erg"])<math.inf):
+            raise ValueError("Invalid duration or radiation budget")
+        gap = float(row["escaped_erg"])-float(row["held_erg"])
+        if not math.isfinite(gap):
+            raise ValueError("Invalid H2 energy")
+        line.append(gap)
+    work = {key:sum(int(r[key]) for r in steps)
+            for key in ("gmres","transfers","reuses","rejected_newton","rejected_error")}
+    return dict(path=name,steps=len(steps),be=sum(r["mode"].startswith("be") for r in steps),
+                duration_s=total("dt_s"),wall_s=total("wall_s"),**work,
+                escaped_erg=total("escaped_erg"),escaped_minus_held_erg=math.fsum(line),
+                absolute_line_gap_erg=math.fsum(map(abs,line)),imbalance_erg=total("imbalance"),
+                absolute_erg=magnitude("imbalance"),continuum_abs_erg=total("absolute_erg"),
+                abs_per_escape=magnitude("imbalance")/magnitude("escaped_erg"))
+
+
+def angular(root,ref,trial):
+    # Include both compensated tails before comparing opposing rays.
+    with localcontext() as ctx:
+        ctx.prec = 80
+        initial,radii,bath,grid = ray_grid(root/"ck/ck_000000000.h5")
+        columns = []
+        for name,path in (("reference",ref),("projected",trial)):
+            cfg,_,s = read(path,precise=True)
+            if cfg!=initial or s["r"]!=radii:
+                raise ValueError("Different bath or angular grid")
+            c = history(path,len(grid))
+            columns.append(c)
+            yield dict(path=name,**balance(bath,grid,c,s["E_1"],s["ir_lo"]))
+        a,b = columns
+        for d in range(2):
+            gaps = [abs((u-v)+(x-y)) for u,v,x,y in zip(a[d],b[d],a[d+2],b[d+2],strict=True)]
+            j = gaps.index(max(gaps))
+            yield dict(path=("inward","outward")[d],ray_entry=j+1,
+                       abs_gap_erg_cm3=float(gaps[j]),abs_gap_over_bath=float(gaps[j]/bath))
+
+
+def audit(root,prefix,trial,start,stop,out):
+    pin = prefix/"prefix.sha256"
+    pinned_provenance(root,pin,[0])
+    log = list(samples(root,pin,trial,start,stop,0))
+    end = trial/f"trial-{log[-1]['step']}.h5"
+    ref = root/"ck"/f"ck_{stop:09d}.h5"
+    original = []
+    for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
+                               records(prefix/"radiation_budget.csv"),budgets([prefix]),strict=True):
+        if start<int(row["step"])<=stop:
+            original.append(dict(row,**{k:c[k] for k in ("dE_tot","flux_work","src_net","imbalance")},
+                transfers=row["h2_transfers"],reuses=row["h2_reuses"],
+                absolute_erg=rad["absolute_erg"],escaped_erg=lines["escaped_erg"],
+                held_erg=c["h2_held_erg"]))
+    if len(original)!=stop-start:
+        raise ValueError("Incomplete reference window")
+    runs = [dict(r,absolute_erg=rad["absolute_erg"],wall_s=cost["wall_s"])
+            for r,rad,cost in zip(*(records(trial/(k+".csv")) for k in ("sequence","radiation","cost")),
+                                  strict=True) if int(r["goal"])==2]
+    results = [summary("reference",original),summary("projected",runs)]
+    if results[0]["duration_s"]!=results[1]["duration_s"]:
+        raise ValueError("Unmatched total duration")
+    phases = list(angular(root,ref,end))
+    fields = list(compare(ref,end))
+    search = trial/"search.csv"
+    attempts = list(searches(records(search),start,int(log[-1]["step"]))) if search.exists() else []
+    out.mkdir()
+    if attempts:
+        save(out/"attempts.csv",attempts)
+    save(out/"samples.csv",log)
+    save(out/"fields.csv",fields)
+    save(out/"angular.csv",phases[:2])
+    save(out/"directions.csv",phases[2:])
+    save(out/"summary.csv",results)
+
+
+if __name__=="__main__":
+    audit(*map(Path,sys.argv[1:4]),*map(int,sys.argv[4:6]),Path(sys.argv[6]))
