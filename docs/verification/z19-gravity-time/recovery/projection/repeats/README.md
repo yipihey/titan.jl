@@ -11,7 +11,8 @@ The control step 173 still uses the original solver. Checkpoint datasets
 through trial step 176 matched the [projection alone](../README.md).
 The [failed solves](material.csv) cover the first two rejected attempts
 at projected step 177. The [accepted prefix](sequence.csv) reaches the
-subsequent successful retry. These are partial window results.
+subsequent successful retry. The [complete window](window/README.md)
+includes this prefix and the later attempts.
 
 | Proposal | Endpoint stage (s) | First gas defect | Last gas defect | Gas energy residual (erg) |
 |---|---:|---:|---:|---:|

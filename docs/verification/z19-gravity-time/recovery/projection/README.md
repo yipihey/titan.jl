@@ -1,5 +1,9 @@
 # A projected rescue over 69.55 simulated years
 
+The [gas acceptance comparison](repeats/window/README.md) follows
+the same interval. The [radiation search experiment](energy/README.md)
+compares proposed directions at unchanged Newton iterates.
+
 This scratch run starts at the step 172 checkpoint. It reproduces the
 entire state at 173 with ordinary rescue and then uses the [same
 projection](../../retries/stages/projection/README.md) whenever the
