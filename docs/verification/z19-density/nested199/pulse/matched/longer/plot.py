@@ -17,7 +17,7 @@ def label(x,y,text,size=15,anchor="start",color=INK,bold=False):
           f'fill="{color}" font-weight="{700 if bold else 400}">{escape(str(text))}</text>')
 
 
-def panel(left,top,width,height,xticks,yticks,title):
+def panel(left,top,width,height,xticks,yticks,title,*,xvalue=lambda row:row["time_s"]/31557600e3):
     def x(v):
         return left+width*(v-xticks[0])/(xticks[-1]-xticks[0])
     def y(v):
@@ -31,7 +31,7 @@ def panel(left,top,width,height,xticks,yticks,title):
         label(left-10,y(tick)+5,tick,14,"end")
 
     def plot(rows,key,color,factor=1):
-        points = [(x(r["time_s"]/31557600e3),y(r[key]*factor)) for r in rows]
+        points = [(x(xvalue(r)),y(r[key]*factor)) for r in rows]
         if any(not (left<=a<=left+width and top<=b<=top+height) for a,b in points):
             raise ValueError("Sample outside axes")
         pairs = " ".join(f"{a:.2f},{b:.2f}" for a,b in points)

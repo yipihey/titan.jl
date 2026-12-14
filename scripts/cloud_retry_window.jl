@@ -2,6 +2,8 @@
 # trial is capped only at the final clock. Never use these files in RUN.
 # With --clock-from CLOCK_RUN CLOCK_PIN, use the unmodified solver.
 # Only the output clocks come from the reference, never physical state.
+# --through-step ends a shared replay after the requested accepted step,
+# even inside a target interval. It never caps or modifies that step.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_stage_retry.jl")
 
@@ -55,9 +57,10 @@ function accepted_clocks(path,initial,goals,through)
     times
 end
 
-function window(lit,root,pin,out,start,stop,bins;clock_from=nothing,follow=nothing)
+function window(lit,root,pin,out,start,stop,bins;clock_from=nothing,follow=nothing,through=nothing)
     0 <= start < stop && bins in (0,1,2,4) || error("Use 0 for trial or 1, 2, 4 bins")
     shared = !isnothing(clock_from)
+    isnothing(through) || (shared && through>start) || error("Expected a later shared replay step")
     shared && bins < 2 && error("Shared clocks require two or four subdivisions")
     source,manifest = shared ? clock_from : (root,pin)
     verify_cloud_inputs(source,manifest,start,stop)
@@ -120,20 +123,25 @@ function window(lit,root,pin,out,start,stop,bins;clock_from=nothing,follow=nothi
                 compile_s=timing.compile_time,bytes=timing.bytes,peak_rss_bytes=Sys.maxrss()))
             println(record)
             flush(stdout)
+            s.step==through && break
         end
+        s.step==through && break
         _clock(s)==goal || error("Missed comparison clock")
     end
+    isnothing(through) || s.step==through || error("Clock schedule ended before step $through")
     verify_cloud_inputs(source,manifest,start,stop)
     shared && verify_cloud_inputs(root,pin,start,start)
 end
 
-if length(ARGS) in (10,13) && ARGS[8]=="--clock-from"
-    length(ARGS)==10 || ARGS[11]=="--follow" || error("Expected --follow SEQUENCE THROUGH_GOAL")
-    follow = length(ARGS)==10 ? nothing : ARGS[12:13]
-    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10],follow)
+if length(ARGS) in (10,12,13) && ARGS[8]=="--clock-from"
+    length(ARGS)==12 && ARGS[11]!="--through-step" && error("Expected --through-step STEP")
+    length(ARGS)==13 && ARGS[11]!="--follow" && error("Expected --follow SEQUENCE THROUGH_GOAL")
+    follow = length(ARGS)==13 ? ARGS[12:13] : nothing
+    through = length(ARGS)==12 ? parse(Int,ARGS[12]) : nothing
+    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10],follow,through)
 elseif length(ARGS)==7
     install_trial(monitor_only=parse(Int,ARGS[7])!=0)
     Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 else
-    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL]]")
+    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL | --through-step STEP]]")
 end

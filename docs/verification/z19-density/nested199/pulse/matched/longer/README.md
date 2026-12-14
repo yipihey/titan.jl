@@ -5,6 +5,9 @@ These are diagnostic continuations of two step 34 checkpoints at
 uses the later red dotted initial profile. No replay data are written
 into the managed runs. All times below count from initialization.
 
+The [continued fine replay](cold/README.md) develops a cold shell
+inside the 15th interval. The final completed step is 115.
+
 ![Central temperature on both grids and the later density rise on the fine grid](pulse.png)
 
 ## The first half of the schedule
