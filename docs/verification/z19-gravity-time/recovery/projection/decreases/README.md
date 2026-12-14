@@ -60,6 +60,26 @@ the bath in the stored ray units. The small temperature difference
 alone cannot establish accuracy. Timestep subdivision, checks at
 other stages of collapse and production tests remain necessary.
 
+## First shared times of the two-part refinement
+
+The first [midpoint](lw-midpoint.csv) happens to be the exact clock of
+native step 175 after two backward Euler steps. One half-step of the
+projected TR-BDF2 trial differs there by 93.47% of the reference
+Lyman–Werner energy peak. The maximum gap is in zone 1, at
+4.0972e−21 erg cm⁻³. The two paths use different integrators.
+For the [first full interval](lw-first.csv) compare the two projected
+paths alone. The corresponding difference between one step and two
+half steps is 0.481% of the one-step peak at that later clock.
+
+For Titan's forward dissociation term the shielding factor is at most
+one. Multiplying the larger midpoint energy by the unshielded band
+coefficient gives 2.4972e−17 s⁻¹ per molecule as an instantaneous
+upper bound. The two half-step path gives 1.6309e−18 s⁻¹ there.
+These numbers do not constrain the reverse reaction, changes at
+unobserved times or the error of other radiation groups. A large
+relative change in this low-energy group should be tracked even when
+the forward rate is tiny. These are partial refinement results.
+
 ## Reproduce
 
 Use the [parent interval](../README.md) and solver environment. Set
@@ -108,6 +128,8 @@ for name in search material restrictions decreases decreases.csv.rows radiation
 do
   cmp "$series/bins-1/$name.csv" "$p/$name.csv"
 done
+python3 -B scripts/lw_budget.py --pair "$Z/ck/ck_000000175.h5" "$series/bins-2/trial-174.h5" | cmp - "$p/lw-midpoint.csv"
+python3 -B scripts/lw_budget.py --pair "$trial/trial-174.h5" "$series/bins-2/trial-175.h5" | cmp - "$p/lw-first.csv"
 ```
 
 To isolate the gas acceptance decision, run `--native-retry 173 193`

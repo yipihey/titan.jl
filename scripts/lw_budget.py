@@ -2,6 +2,7 @@
 
 python3 -B scripts/lw_budget.py RUN THIN_DIR/summary.csv > lw.csv
 Use one contiguous interval from scripts/thin_flux.jl on the managed run.
+With --pair REFERENCE.h5 TRIAL.h5 compare two exact simultaneous states.
 """
 from bisect import bisect_left
 import csv
@@ -26,6 +27,30 @@ def band(edges):
     width = (edges[i]-edges[i-1])*1.602176634e-12/6.62607015e-27
     # PrimordialNet forward coefficient with shielding set to its upper bound 1.
     return i+1, 1.38e-12*2.99792458e10/(4*math.pi*1e-21*width)
+
+
+def paired_peaks(reference,trial):
+    """Bound forward rates at two snapshots, without a time integration."""
+    from compare_cloud_states import read, checkpoint_config
+    cfg,clock,a = read(reference,precise=True)
+    other,end,b = read(trial,precise=True)
+    if cfg!=other or clock!=end or a["r"]!=b["r"]:
+        raise ValueError("Different configuration, epoch or mesh")
+    rad = checkpoint_config(cfg)["radiation"]
+    group,factor = band(rad["edges_ev"])
+    if not rad["enabled"] or len(rad["edges_ev"])+1!=rad["ngroups"]:
+        raise ValueError("Inconsistent radiation groups")
+    x,y = a[f"E_{group}"],b[f"E_{group}"]
+    if len(x)!=len(y) or min(x)<0 or min(y)<0 or len(x)+1!=len(a["r"]):
+        raise ValueError("Invalid Lyman–Werner energy")
+    delta = [abs(u-v) for u,v in zip(x,y)]
+    def peak(values):
+        return values.index(max(values))+1
+    return dict(time_s=clock[0],time_lo_s=clock[1],group=group,
+                reference_zone=peak(x),trial_zone=peak(y),gap_zone=peak(delta),
+                reference_peak=max(x),trial_peak=max(y),max_abs=max(delta),
+                relative_sup=max(delta)/max(x) if max(x)>0 else None,
+                reference_bound_s_inv=factor*max(x),trial_bound_s_inv=factor*max(y))
 
 
 def contribution(frame, k):
@@ -72,7 +97,9 @@ def budgets(root, summary):
 
 if __name__ == "__main__":
     writer = None
-    for row in budgets(*map(Path,sys.argv[1:])):
+    rows = ([paired_peaks(*map(Path,sys.argv[2:]))] if sys.argv[1:2]==["--pair"]
+            else budgets(*map(Path,sys.argv[1:])))
+    for row in rows:
         if writer is None:
             writer = csv.DictWriter(sys.stdout,fieldnames=row,lineterminator="\n")
             writer.writeheader()
