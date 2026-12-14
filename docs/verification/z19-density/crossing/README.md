@@ -66,7 +66,7 @@ The largest absolute difference between temperatures in the first
 two shells on steps 35–72 is 2.72e−10 K or less. The original
 checkpoints are unchanged. The reporting option below retains
 both velocities. This solver branch predates integration of the
-separate velocity constraint fix.
+separate [velocity constraint fix](../boundary/README.md).
 
 ## Repeat
 

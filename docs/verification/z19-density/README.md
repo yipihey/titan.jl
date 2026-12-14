@@ -9,6 +9,9 @@ The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K
 colder than the red curve. Steps 71 and 72 also have a nonzero
 origin velocity even though the radius stays exactly zero.
+The [boundary replay](boundary/README.md) recovers exactly zero on
+those steps. The [work comparison](origin/README.md) finds increased
+linear iterations by 4.345 Myr.
 
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
