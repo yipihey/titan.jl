@@ -387,12 +387,15 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>Wall seconds per step</h3><div class="val" id="pv1"></div></div><canvas id="pf1"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Accepted Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
+      <div class="card perf" hidden><div class="hd"><h3>Gas solves in accepted H₂ stages</h3><div class="val" id="pv11"></div></div><canvas id="pf11"></canvas></div>
+      <div class="card perf" hidden><div class="hd"><h3>Newton iterations / recorded gas solve</h3><div class="val" id="pv12"></div></div><canvas id="pf12"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
       <div class="card perf"><div class="hd"><h3>TR-BDF2 curvature / tolerance</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
       <div class="card perf"><div class="hd"><h3>GMRES iterations across all attempts</h3><div class="val" id="pv8"></div></div><canvas id="pf8"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
+    <p class="note" id="solveNote" hidden>Each H₂ coupling iteration solves the gas equations, then updates the line transfer. The gas count adds the accepted TR and endpoint stages. Backward Euler has only an endpoint. Dividing the Newton total by that count helps separate repeated transfer updates from difficult gas solves. An internal endpoint retry can add Newton work without adding a recorded gas solve. Missing stage records leave gaps.</p>
     <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count timestep retries. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
@@ -1609,6 +1612,17 @@ function parsePerf(txt, frames = []) {
     o.gmres = sameClock(s,o) && Number.isSafeInteger(s.gmres)
       && s.gmres >= 0 ? s.gmres : NaN;
     const matched = sameClock(s,o) && finite(o.dt_s) && o.dt_s===s.dt_s;
+    // An endpoint Jacobian retry can add Newton work to the numerator
+    // without contributing a second accepted endpoint to the stage ledger.
+    const tr = o.mode==="trbdf2", be = o.mode==="be" || o.mode==="be_fallback";
+    const count = n=>Number.isSafeInteger(n) && n>0;
+    const complete = matched && count(s.h2_endpoint_solves) &&
+      (tr ? count(s.h2_midpoint_solves) : be && !finite(s.h2_midpoint_solves));
+    o.h2_midpoint_solves = complete && tr ? s.h2_midpoint_solves : NaN;
+    o.h2_endpoint_solves = complete ? s.h2_endpoint_solves : NaN;
+    o.h2_gas_solves = complete ? (tr ? o.h2_midpoint_solves : 0) + o.h2_endpoint_solves : NaN;
+    o.newton_per_h2_solve = complete && s.newton===o.newton_iters && count(o.newton_iters)
+      ? o.newton_iters/o.h2_gas_solves : NaN;
     for (const key of ["imbalance","h2_escaped_erg"])
       o[key] = matched && finite(s[key]) ? s[key] : NaN;
     const before = prev?.step === o.step-1 ? prev : saved.get(o.step-1);
@@ -2478,7 +2492,7 @@ function stepScales(o) {
   const t = freeFallSeconds(o.rho_c);
   return {...o, t_ff_s:t, dt_over_t_ff:positiveRatio(o.dt_s,t), dt_over_wall:positiveRatio(o.dt_s,o.wall_s)};
 }
-const perfCharts = Array.from({length:10},(_,i)=>$("pf"+(i+1)));
+const perfCharts = Array.from({length:12},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
 // Search the measured steps directly, including gaps and nonzero starts.
 function nearestStep(rows, step) {
@@ -2600,7 +2614,9 @@ function perfCursor(o) {
   const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",fmt(o.newton_iters),
     "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
     fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–",
-    finite(o.T_c) && o.T_c>0 ? o.T_c+" K" : "–",finite(o.rho_c) && o.rho_c>0 ? o.rho_c+" g cm⁻³" : "–"] : [];
+    finite(o.T_c) && o.T_c>0 ? o.T_c+" K" : "–",finite(o.rho_c) && o.rho_c>0 ? o.rho_c+" g cm⁻³" : "–",
+    finite(o.h2_gas_solves) ? o.h2_gas_solves+" · "+(finite(o.h2_midpoint_solves) ? "TR "+o.h2_midpoint_solves+" + " : "")+"end "+o.h2_endpoint_solves : "–",
+    fmt(o.newton_per_h2_solve)] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -2663,11 +2679,13 @@ function drawPerf() {
   panel(perfCharts[5], "pv6", P.map(o => o.dt_over_t_ff), true, { c: "--run-b" });
   panel(perfCharts[6], "pv7", P.map(o => o.mode === "trbdf2" ? o.err_est : NaN), true,
     { c: "--c3", ref:0, dots:true, none:"No positive TR-BDF2 estimates." });
-  const gmres = perfCharts[7];
-  const hasCounts = P.some(o=>finite(o.gmres));
-  gmres.closest(".card").hidden = !hasCounts;
-  if (!hasCounts) gmres._A = null;
-  else panel(gmres, "pv8", P.map(o=>o.gmres), false, { c:"--c3", zero:true, dots:true });
+  for (const [id,key] of [[8,"gmres"],[11,"h2_gas_solves"],[12,"newton_per_h2_solve"]]) {
+    const cv = perfCharts[id-1], available = P.some(o=>finite(o[key]));
+    cv.closest(".card").hidden = !available;
+    if (available) panel(cv,"pv"+id,P.map(o=>o[key]),false,{c:"--c3",zero:true,dots:true});
+    else cv._A = null;
+  }
+  $("solveNote").hidden = perfCharts[10].closest(".card").hidden;
   panel(perfCharts[8], "pv9", P.map(o=>o.T_c), true, { c:"--run-a", dots:true });
   panel(perfCharts[9], "pv10", P.map(o=>o.rho_c), true, { c:"--run-b", dots:true });
   for (const cv of perfCharts) {
@@ -2799,6 +2817,8 @@ $("stepsCSV").addEventListener("click",()=>{
   if (!R?.perf.length) return;
   const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"];
   if ("time_lo_s" in R.perf[0]) keys.push("time_lo_s");
+  if (R.perf.some(o=>finite(o.h2_gas_solves)))
+    keys.push("h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve");
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });

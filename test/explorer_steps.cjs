@@ -22,13 +22,24 @@ const counts = new Map(steps.map(line=>{
   return [get("step"),get("time_s")===times.get(get("step")) ? get("gmres") : NaN];
 }));
 
+const gas = new Map();
+const stages = path.join(dir,"h2_stages.csv");
+if (fs.existsSync(stages)) {
+  for (const line of fs.readFileSync(stages,"utf8").trim().split("\n").slice(1)) {
+    const [step,stage,solves] = line.split(",");
+    if (!gas.has(+step)) gas.set(+step,{});
+    gas.get(+step)[stage] = +solves;
+  }
+}
+const gasKeys = ["h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"];
 async function verifyData(page) {
   const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
   const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
   const keys = JSON.parse("["+columns+"]").slice(3);
   const rawKeys = names.filter(k=>k!=="time_lo_s");
   assert.deepEqual(keys,[...rawKeys,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s",
-    ...(names.includes("time_lo_s") ? ["time_lo_s"] : [])]);
+    ...(names.includes("time_lo_s") ? ["time_lo_s"] : []),
+    ...([...gas].some(([k,v])=>times.has(k) && v.endpoint) ? gasKeys : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -47,6 +58,12 @@ async function verifyData(page) {
     assert.equal(get("dt_over_wall"),wall>0 ? String(dt/wall) : "");
     const gmres = times.get(step)===+raw[names.indexOf("t_s")] && tails.get(step)===low(raw) ? counts.get(step) : NaN;
     assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
+    if (keys.includes(gasKeys[0])) {
+      const stages = Number.isFinite(gmres) && gas.get(step);
+      const total = stages?.endpoint + (stages?.midpoint || 0);
+      const expected = total ? [stages.midpoint ?? "",stages.endpoint,total,+raw[names.indexOf("newton_iters")]/total] : ["","","",""];
+      assert.deepEqual(gasKeys.map(get),expected.map(String));
+    }
     const prev = i && records[i-1].split(",");
     const consecutive = prev && +prev[names.indexOf("step")]===step-1;
     const before = consecutive ? +prev[names.indexOf("t_s")] : times.get(step-1);
@@ -54,7 +71,30 @@ async function verifyData(page) {
     assert.equal(get("clock_increment_s"), Number.isFinite(clock) ? String(clock) : "");
     assert.equal(get("clock_minus_dt_s"), Number.isFinite(clock) && dt>0 ? String(clock-dt) : "");
   }
-  console.log("Verified",csv.length,"accepted steps, time ratios, GMRES and raw fields");
+  if (keys.includes(gasKeys[0])) {
+    const k = [...gas.keys()].reverse().find(k=>times.has(k) && gas.get(k).midpoint);
+    if (k!==undefined) {
+      await page.locator("#costStep").fill(String(k));
+      await page.locator("#costStep").press("Tab");
+      const {midpoint:m,endpoint:e} = gas.get(k);
+      assert.equal(await page.textContent("#pv11"),"step "+k+" · "+(m+e)+" · TR "+m+" + end "+e);
+      assert(!((await page.textContent("#pv12")).includes("–")));
+    }
+  }
+  const ratios = await page.evaluate(()=>{
+    const row = "step,t_s,dt_s,mode,newton_iters,time_lo_s\n266,100,2,";
+    function read(mode,extra) {
+      const s = {step:266,time_s:100,time_lo_s:0.001,dt_s:2,newton:109,h2_endpoint_solves:17,...extra};
+      const [r] = parsePerf(row+mode+",109,0.001\n",[{s}]);
+      return [r.h2_gas_solves,r.newton_per_h2_solve].map(x=>Number.isFinite(x)?x:null);
+    }
+    return [read("trbdf2",{h2_midpoint_solves:17}),read("trbdf2",{}),read("be_fallback",{}),
+            read("be",{time_lo_s:0}),read("be",{dt_s:1}),read("be",{newton:108}),
+            read("be",{h2_endpoint_solves:0}),read("be",{h2_midpoint_solves:2})];
+  });
+  const gap = [null,null];
+  assert.deepEqual(ratios,[[34,109/34],gap,[17,109/17],gap,gap,[17,null],gap,gap]);
+  console.log("Verified",csv.length,"accepted steps, time ratios, GMRES, H₂ work and raw fields");
 }
 
 async function verifyCentralHistory(page) {
@@ -122,7 +162,7 @@ async function verifyRefresh(page) {
 async function verifyInteraction(page,touch) {
   const stats = await page.evaluate(touch=>{
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
-    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"].includes(k)).join(",")];
+    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s","h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"].includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19,T_c:j===1200?291.6164:252};
       if (j===1201) Object.assign(row,{wall_s:0,mode:"be_fallback",err_est:0});
