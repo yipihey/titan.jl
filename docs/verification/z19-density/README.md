@@ -37,6 +37,10 @@ view `?run=run57&view=molecular` follows its enclosed gas mass.
 By step 164 the depth along the central diameter reaches unity
 or higher in 22 lines at systemic velocity.
 
+The [step 156 time refinement](ref156/README.md) compares gas
+motion, tracer transport and escaping H₂ energy over the same
+physical interval with one, three and four accepted steps.
+
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
 insufficient to establish stable formation. The HD detailed balance
