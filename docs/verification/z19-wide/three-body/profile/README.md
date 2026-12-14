@@ -92,7 +92,7 @@ In [solve 6](masked/iterations.csv) the [first full Newton trial](masked/trials.
 reduced the norm from 4.016684e−6 to 4.011115e−6. The omitted
 rows contributed 3.53e−7 to the new norm. This solve finished
 in nine iterations and 306 GMRES iterations with no fallback.
-The first five solves had already taken a different path. Across
+Solve 5 already took a different path. Across
 the full trial, [18 of 68 linear solves](masked/linear.csv) still
 missed their requested targets.
 
@@ -113,6 +113,33 @@ and 2.24e−5 in chemical fractions. The reduced work came with
 an 11.76-fold increase in energy imbalance. This experiment changes
 the solver path and the accepted step duration together. It gives
 no timing estimate at fixed accuracy. Keep it offline.
+
+## Holding the accepted durations fixed
+
+Cap both proposals at the durations of archived steps 103 and 104,
+starting with the same reproduced step 102. The [original solver](masked/control.csv)
+matches the archived temperature, density, velocity, abundances
+and level populations exactly at both endpoints. The complete state
+comparison remains false. The cap avoids the original rejected
+proposal, so the rejection history differs. The [experimental solve](masked/trial.csv)
+also reaches both clocks with no retries.
+
+| Two equal steps | Original | Full residual in augmented solve |
+|---|---:|---:|
+| Newton iterations | 72 | 100 |
+| GMRES iterations | 2,004 | 2,923 |
+| H₂ transfers | 10 | 10 |
+| Energy imbalance (erg) | +7.0861e39 | +1.8924e40 |
+| Central T (K) | 612.71653 | 612.75495 |
+
+At fixed durations the experimental method requires 46% more
+GMRES iterations and has 2.67 times the energy imbalance. Its
+maximum absolute temperature difference is 0.03842 K, comparable
+to the difference observed with a full step. Changing the solver
+path contributes to that discrepancy even at the same time resolution.
+The apparent saving above includes avoiding a rejected proposal and
+accepting a longer step. Do not adopt this change as a general
+acceleration. The experiment leaves the live solver unchanged.
 
 Use one Julia thread and the original solver and input hashes
 from the [parent record](../../README.md). Use fresh output
@@ -139,4 +166,8 @@ done
 # Repeat both solver paths with each proposal capped at the original duration.
 julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$SOLVER" \
   scripts/cloud_masked_rows.jl "$TABLES" "$RUN" "$check/later/prefix.sha256" "$check/fixed" 102 2.840184e14 104 --fixed-pair
+for name in control trial
+do
+  cmp "$check/fixed/$name/comparison.csv" "$record/three-body/profile/masked/$name.csv"
+done
 ```
