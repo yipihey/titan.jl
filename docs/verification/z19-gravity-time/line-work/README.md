@@ -20,7 +20,9 @@ The product increased by a factor of 3.11. Linear iterations per
 Newton iteration rose from 28.94 to 36.72. The latter is close to the
 configured limit of 40 iterations per GMRES call. A Newton iteration
 can use multiple calls. These numbers alone do not count exhausted
-linear solves.
+linear solves. A [replay of every linear solve](krylov/README.md)
+found that 26 of the 28 calls reaching 40 iterations at step 266
+met their prescribed targets.
 
 The [decline after the peak](decline/README.md) includes a controlled
 timestep comparison at the same initial state and separate angular
