@@ -448,7 +448,7 @@ const PANELS = [
   { s: "struct", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
       ["logXS_Ca", "³²S–⁴⁰Ca", false, true, "--c4"], ["logXTi_Fe", "⁴⁴Ti–⁵⁴Fe", false, true, "--c5"], ["logXNi56", "⁵⁶Ni", false, true, "--c6"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No Ne–Ni nuclei above a mass fraction of 1e-30 in the range shown." },
-  { s: "struct", t: "Support against gravity at outer faces", face: true, log: true, abs: true, leg: true, ref: 1,
+  { s: "struct", t: "Pressure and radiation / |gravity|", face: true, log: true, abs: true, leg: true, ref: 1,
     c: [["pressure_support", "pressure", false, false, "--run-a"], ["radiation_support", "radiation", false, false, "--run-b"]],
     none: "No nonzero support ratios here. Probe individual faces for zeros or missing values." },
   // multigroup
@@ -471,6 +471,8 @@ const PANELS = [
   { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
   { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
   { s: "cv", face:true, t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
+  { s: "cv", face:true, t: "Linear parcel acceleration scales (cm s⁻²)", log:true, abs:true, leg:true, cur:true,
+    c: [["parcel_pressure_scale","D × pressure acceleration",false,false,"--run-a"], ["parcel_gravity_scale","D × |gravity|",false,false,"--run-b"]] },
   { s: "cv", face:true, t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", face:true, t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
   { s: "cv", face:true, t: "Turbulent travel (half mixing lengths)", c: [["parcel_crossings","since first frame"]], log:true, ref:1, leg:true, cur:true },
@@ -598,6 +600,18 @@ function turbulentTravel(previous,s,f) {
       s.dt_s*(Math.abs(previous.f.parcel_renewal[k])+Math.abs(rate))/2;
     return finite(value) ? value : NaN;
   });
+}
+const accelerationNote = "D is the recorded linear parcel density deficit. Positive acceleration points outward. This comparison assumes a common pressure gradient and equal other forces per mass. Large |D| invalidates the linear estimate. Values are derived from Float32 snapshots.";
+const accelerationNotes = {
+  parcel_pressure_scale: "D × gas plus turbulent pressure acceleration at the outer face [cm s⁻²]. " + accelerationNote,
+  parcel_gravity_scale: "D × |gravity| at the outer face [cm s⁻²], for comparison with hydrostatic support. The recorded TDC buoyancy source uses one quarter of this scale. " + accelerationNote
+};
+function parcelAccelerations(f) {
+  function product(a,absolute) {
+    return Float64Array.from(f.parcel_deficit,(d,i) =>
+      i+1<a.length && finite(d) && finite(a[i]) ? d*(absolute ? Math.abs(a[i]) : a[i]) : NaN);
+  }
+  return {parcel_pressure_scale:product(f.mom_pressure,false), parcel_gravity_scale:product(f.mom_gravity,true)};
 }
 const changeNote = "Signed Δln ρ and Δln T compare the same zone in consecutive steps with unchanged saved radii. Positive values mean compression or warming. Float32 rounding can hide small changes.";
 const fastestNote = "Largest |Δln ρ| this step. The zone can change between steps. A gap means the profiles are incomplete or Float32 rounding prevents a unique location. " + changeNote;
@@ -1160,6 +1174,10 @@ async function loadRun(e, retry=true) {
     const deriveTravel = !("parcel_crossings" in desc) && desc.parcel_renewal?.includes("2w/ℓ [s⁻¹]") &&
       !!desc.logr_o && ["step","time_s","dt_s"].every(k=>meta.scalars.includes(k));
     if (deriveTravel) desc.parcel_crossings = travelNote;
+    const deriveAccel = desc.parcel_deficit?.includes("Linear density deficit") &&
+      ["mom_gravity","mom_pressure"].every(k=>desc[k]?.includes("[cm s^-2] at zone outer face")) &&
+      Object.keys(accelerationNotes).every(k=>!(k in desc));
+    if (deriveAccel) Object.assign(desc,accelerationNotes);
     const neutral = desc.h2_rate_neutral?.includes("[molecules cm⁻³ s⁻¹]");
     const deriveBinding = neutral && desc.logrho?.includes("[g cm^-3]") && !("h2_binding" in desc);
     const deriveRatio = neutral && desc.h2_line_net?.includes("after continuum return [erg cm⁻³ s⁻¹]") &&
@@ -1235,6 +1253,7 @@ async function loadRun(e, retry=true) {
       if (deriveLineHeat) f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
       if (deriveParcels) Object.assign(f,parcelScales(f));
       if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
+      if (deriveAccel) Object.assign(f,parcelAccelerations(f));
       if (deriveBinding) f.h2_binding = Float64Array.from(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
       if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
@@ -2493,9 +2512,10 @@ function openStepTrack(key) {
   drawTrack(); drawPhot(); drawNuc();
   $("sec_track").scrollIntoView();
 }
-function openConvection() {
+function openFace(section, fallback) {
   const R = RUNS[ST.run], field = QS.get("field");
-  const key = field==="parcel_crossings" || Object.hasOwn(parcelNotes,field) ? field : "parcel_over_thermal";
+  const panel = key => PANELS.findIndex(p=>p.face && p.s===section && p.c.some(([name])=>name===key));
+  const key = panel(field)>=0 ? field : fallback;
   if (!R.fin.has(key)) return;
   const index = QS.has("step") ? R.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
   const zone = QS.has("zone") ? Number(QS.get("zone")) : 1;
@@ -2504,7 +2524,7 @@ function openConvection() {
   $("field").value = key;
   $("zone").value = zone;
   selectZone();
-  const k = PANELS.findIndex(P=>P.c[0][0]===key);
+  const k = panel(key);
   $("pcard"+k).scrollIntoView({block:"center"});
 }
 function openSurface() {
@@ -2905,7 +2925,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
-  if (requested===ST.run && QS.get("view")==="convection") openConvection();
+  if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
+  if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
   if (requested===ST.run && QS.get("view")==="dissociation" &&
       RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
   if (requested===ST.run && QS.get("view")==="molecular" &&

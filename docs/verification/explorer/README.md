@@ -196,6 +196,17 @@ criterion. See [the surface definitions](../../../src/diagnostics/StellarDiagnos
 for the additional density, chemical and shock tests.
 
 Open `?run=run57&view=surface` to inspect the first sampled crossing.
+For the signed contributions to support, open
+`?run=run58&view=forces&step=93&zone=138&field=radiation_support`.
+The [linear parcel acceleration comparison](../z19-density/branch-response/stress/README.md)
+is available at
+`?run=run55&view=convection&step=40&zone=119&field=parcel_pressure_scale`.
+It multiplies the recorded density deficit by the local pressure
+acceleration and by the magnitude of gravity separately. Opposite
+signs flag inward pressure acceleration. Large contrasts lie outside
+the linear limit. Both quantities are available in the zone track
+and profile CSV.
+
 The structure panel and profile CSV include `static_imbalance`, the
 signed sum of pressure (including turbulence), gravity and radiation
 divided by the magnitude of gravity at each shell's outer face.
