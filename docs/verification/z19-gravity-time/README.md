@@ -19,6 +19,8 @@ The [three-body heating record](three-body/README.md) extends the
 checks through step 110 and tracks the increasing cost of retries.
 The [HD comparison](hd/README.md) checks optical depths, relaxation
 times and the interpolation between density limits at those states.
+The [step 140 audit](retries/README.md) records the cost of Newton
+retries and compares the local chemistry and free-fall times.
 
 ## First 1,370.415 years
 
