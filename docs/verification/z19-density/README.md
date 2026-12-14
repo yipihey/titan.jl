@@ -11,6 +11,8 @@ The [stage audit](surface/later/trace/README.md) separates a
 positive midpoint constraint at 260 from stiff exchange at 312
 and 328. The individual radiation equations still have large residuals.
 This is a diagnostic result and does not establish stellar evolution.
+The [zero-update test](rounding/README.md) checks the original solver
+and a separate numerical correction on all 329 archived states.
 
 [Run 58](nested199/README.md) repeats the startup with twice as many
 shells outside the central sphere and the same physical pressure-fit

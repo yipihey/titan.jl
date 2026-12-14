@@ -44,6 +44,8 @@ signs across all 198 faces over steps 69–93. The pressure gradient,
 the thermodynamics of displaced gas and the response time of its
 chemistry must be considered together. No damping, temperature floor,
 flux cap or switch of physical model was applied to the run.
+Using the [archived v1 frequency and geometry](legacy/README.md)
+together still gives 1.93 erg g⁻¹ s⁻¹ of cooling at step 93.
 
 ## Reproduction
 

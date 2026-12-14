@@ -7,15 +7,14 @@ using Titan.Residuals: build_old_stage, compute_scales, residual!, _resid_ws
 using Titan.MeshMotion: face_area
 using Printf: @sprintf
 
-function gas_endpoint(st,cfg,bc,L,nshells)
+function cloud_snapshot(st,cfg,bc,L)
     cfg.mesh.geometry===:spherical && cfg.mesh.mode===:eulerian && cfg.mesh.regular_centre &&
         st.r[1]==0 && cfg.convection.enabled && cfg.radiation.enabled && st.nh2lev>0 &&
-        cfg.microphysics.include_h2_ali && !cfg.hydro.hydrostatic && 1<=nshells<st.nz ||
+        cfg.microphysics.include_h2_ali && !cfg.hydro.hydrostatic ||
         error("Expected regular, fixed, coupled cloud with interior shells")
     old = hasproperty(cfg.radiation,:transient_ir) && cfg.radiation.transient_ir ?
           build_old_stage(st,cfg;ir_snapshot=true) : build_old_stage(st,cfg)
     sc = compute_scales(st,cfg)
-    any(sc.rad_therm[1:nshells]) && error("Combined radiation and gas rows cannot be interpreted as gas alone")
     sink = Dict{Symbol,Any}()
     delta = zeros((st.nz+1)*L.neqn)
     R = similar(delta)
@@ -23,6 +22,13 @@ function gas_endpoint(st,cfg,bc,L,nshells)
     # configuration the line field adds just loss * volume to the gas row.
     residual!(R,delta,st,old,sc,cfg,bc,L,st.dt_next,1.;prepare_h2=true,diag_out=sink)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+    (;old,w,sink,R,sc)
+end
+
+function gas_endpoint(st,cfg,bc,L,nshells)
+    1<=nshells<st.nz || error("Expected interior shells")
+    (;old,w,sink,R,sc) = cloud_snapshot(st,cfg,bc,L)
+    any(sc.rad_therm[1:nshells]) && error("Combined radiation and gas rows cannot be interpreted as gas alone")
     w.dmn==old.dm && w.en==old.e_int && w.dmθ==sink[:dm] && w.F_conv==sink[:F_conv] &&
         w.dθ==st.rho && w.Tθ==st.T && w.wθ==st.w && !haskey(sink,:h2_loss) ||
         error("Nonzero time term or inconsistent residual snapshot")
