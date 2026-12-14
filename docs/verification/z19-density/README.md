@@ -62,6 +62,9 @@ reduces the discrepancy in the affected shell.
 is gaining H₂ overall while its central 44 shells are losing it.
 The [HD reaction cycle](hd-cycle/README.md) fails an equilibrium
 consistency check by a factor of 3.20 at step 201.
+The [neutral pool calculation](pool/README.md) allows H₂ and HD
+to respond together. At step 215 two ways to restore rate balance
+give quite different HD abundances.
 
 The [step 156 time refinement](ref156/README.md) compares gas
 motion, tracer transport and escaping H₂ energy over the same

@@ -7,7 +7,7 @@ using Titan.Residuals: vefq
 using Titan.PrimordialNet: I_H2
 using Titan.StellarDiagnostics: surfaces
 
-function surface_history(tables,root,pin,out,first,last,n)
+function surface_history(tables,root,pin,out,first,last,n; before=false)
     replay_tables(tables,root)
     found = false
     trial_replay(root,pin,out,first:last,n;ir_snapshot=true) do st,cfg,bc,L,sink
@@ -20,6 +20,7 @@ function surface_history(tables,root,pin,out,first,last,n)
         acc = edge>0 ? min(edge+2,st.nz-1) : 0
         maximum((core,acc,shock)) <= n || error("Radial window too small")
         if surf.has_protostar && !found
+            before && error("Unexpected protostar criterion at step $(st.step)")
             milestone,c = load_checkpoint(joinpath(root,"milestones","protostar_criterion.h5"))
             c==cfg && isequal(milestone,st) || error("Missing first crossing or changed milestone")
             found = true
@@ -70,10 +71,12 @@ function surface_history(tables,root,pin,out,first,last,n)
                max_force_rel=peak(ratio),max_acc_rel=peak(k->abs(rates[k].du_dt/rates[k].gravity)))
         Experiment.append_row(joinpath(out,"surface.csv"),row)
     end
-    found || error("No first crossing")
+    before || found || error("No first crossing")
     verify_cloud_inputs(root,pin,first,last)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    surface_history(ARGS[1:4]...,parse.(Int,ARGS[5:end])...)
+    before = length(ARGS)==8 && last(ARGS)=="--unflagged"
+    length(ARGS)==7 || before || error("Expected TABLES RUN PIN OUT FIRST LAST N [--unflagged]")
+    surface_history(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;before)
 end
