@@ -17,6 +17,12 @@ The [infrared reconstruction trials](surface/later/trace/window/angular/reconstr
 reduce the timestep dependence of the group 1 flux. The large
 group 5 midpoint residual persists.
 
+Two numerical trials start independently at checkpoint 259. The
+[midpoint check](surface/later/trace/window/midpoint/README.md)
+reduces the constrained group 5 error. The [gravity work experiment](surface/later/trace/window/midpoint/gravity/README.md)
+then tests a discrete binding energy correction. The archived
+solution predates both changes.
+
 [Run 58](nested199/README.md) repeats the startup with twice as many
 shells outside the central sphere and the same physical pressure-fit
 boundary. Its 35 saved clocks match the 100-shell reference through

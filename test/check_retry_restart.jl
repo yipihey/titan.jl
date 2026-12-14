@@ -3,7 +3,7 @@
 using Test
 include("../scripts/cloud_stage_retry.jl")
 
-function restart(lit,root,pin,trial,out,start,stop)
+function restart(lit,root,pin,trial,out,start,stop;native=false)
     verify_cloud_inputs(root,pin,start,stop)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     expected = archived_cloud_state(root,cfg,stop)
@@ -12,7 +12,8 @@ function restart(lit,root,pin,trial,out,start,stop)
     s,c = load_checkpoint(path(start+1))
     a = archived_cloud_state(root,cfg,start)
     @test s.step == start+1 && c == cfg && latest.step >= stop
-    @test s.ctrl.n_reject_newton == a.ctrl.n_reject_newton+1
+    @test s.ctrl.n_reject_newton == a.ctrl.n_reject_newton+Int(!native)
+    @test s.ctrl.n_reject_err == a.ctrl.n_reject_err+Int(native)
     @test _clock(a) < _clock(s) < target
     mkdir(out)
     attempt_file[] = joinpath(out,"attempts.csv")
@@ -32,7 +33,9 @@ function restart(lit,root,pin,trial,out,start,stop)
     @test _clock(s) == target
     # Compare remaining midpoint decisions and radiation rows, skipping
     # the header and the rejected and successful initial attempts.
-    for (name,skip) in (("attempts.csv",2),("radiation.csv",1))
+    # A native free run publishes the accepted continuum ledger only.
+    files = native ? (("radiation.csv",1),) : (("attempts.csv",2),("radiation.csv",1))
+    for (name,skip) in files
         before = readlines(joinpath(trial,name))
         after = readlines(joinpath(out,name))
         @test before[1] == after[1] && before[2+skip:end] == after[2:end]
@@ -40,7 +43,9 @@ function restart(lit,root,pin,trial,out,start,stop)
     verify_cloud_inputs(root,pin,start,stop)
 end
 
-install_trial()
+native = length(ARGS)==8 && last(ARGS)=="--native"
+native || length(ARGS)==7 || error("Expected TABLES RUN PIN TRIAL OUT START STOP [--native]")
+native || install_trial()
 @testset "Fresh workspace after midpoint retry" begin
-    Base.invokelatest(restart,ARGS[1:5]...,parse.(Int,ARGS[6:end])...)
+    Base.invokelatest(restart,ARGS[1:5]...,parse.(Int,ARGS[6:7])...;native)
 end

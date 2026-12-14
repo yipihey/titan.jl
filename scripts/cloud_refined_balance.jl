@@ -24,7 +24,7 @@ function resolved_gas(stage,k,power,duration)
     (;actual,held=actual-stage.gas[k])
 end
 
-function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal)
+function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal; binding_work=false)
     (;old,t,u,delta,temporal) = interval_terms(a,s,b,cfg,bc,L)
     dt1 = (1+B_BDF)*(GAMMA*b.dt)
     dt2 = C2*b.dt
@@ -80,6 +80,9 @@ function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal)
     gas_store = delta(:E_int)-(t.internal+u.internal)
     momentum = t.momentum+u.momentum
     gravity = (delta(:E_grav)+(t.boundary+u.boundary))-(t.gravity+u.gravity)
+    # The time-corrected solver includes this quadratic increment in
+    # the actual thermal rows. Count only the remaining gravity error.
+    binding_work && (gravity -= temporal)
     line = r.escaped_erg-r.held_erg
     dE = sum(delta,(:E_int,:E_kin,:E_rad,:E_grav,:E_turb))
     dE_abs = sum(key->abs(delta(key)),(:E_int,:E_kin,:E_rad,:E_grav,:E_turb))
@@ -93,6 +96,7 @@ function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal)
            mass_gap_g=Float64(mass_gap),reference_erg_g=reference)
     all(isfinite,values(row)) || error("Nonfinite energy component")
     Experiment.append_row(joinpath(out,"terms.csv"),row)
+    (;t,u,row)
 end
 
 function refined_balance(lit,root,pin,archive,replay,out,steps; levels=(1,2,4,8))
