@@ -1144,13 +1144,18 @@ end
                 thin = _thin_work_pressure(f_edd[g,j-1], f_edd[g,j], rcθ[j-1], rθ[j], rcθ[j], Ew)
                 pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], thin, wt)
                 work_f[j] = Aθ[j] * uθ[j] * pressure
-                if g==1 && ir_power !== nothing
-                    # Use exactly the flux that enters the energy divergence.
-                    lab = Aθ[j]*(Fθ[g,j]+uθ[j]*edge)+E_adv_f[j]+work_f[j]
-                    R[off+iF] = lab/C_LIGHT-ir_power[j]
-                elseif value(wt) > 0.0
-                    target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
-                    R_tie = Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
+                if value(wt) > 0.0
+                    # Both closures use the comoving first moment in opaque
+                    # gas. A constant-source sweep across opaque cells gives
+                    # an interface jump instead of the diffusion flux.
+                    R_tie = if g==1 && ir_power !== nothing
+                        # The thin transient constraint is on lab power.
+                        lab = Aθ[j]*(Fθ[g,j]+uθ[j]*edge)+E_adv_f[j]+work_f[j]
+                        lab/C_LIGHT-ir_power[j]
+                    else
+                        target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
+                        Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
+                    end
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
                     R[off + iF] = R_mom_rad
