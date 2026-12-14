@@ -1,5 +1,4 @@
-@inline function _posmap_inv_ge1(y::Float64)::Float64
-    d = y - 1.0
+@inline function _posmap_inv_increment(d::Float64)::Float64
     d <= 0.0 && return 0.0
     u = d > 0.5 ? max(d - 0.5 * (d / (1.0 + d))^2, 0.0) : d
     for _ in 1:3
@@ -12,7 +11,10 @@
     return u
 end
 
-@inline _posmap_inv(y::Float64)::Float64 = y >= 1.0 ? _posmap_inv_ge1(y) : -_posmap_inv_ge1(1.0 / y)
+@inline _posmap_inv(y::Float64)::Float64 = y >= 1.0 ? _posmap_inv_increment(y-1) : -_posmap_inv_increment(1/y-1)
+
+@inline _radiation_step(d,g,st) =
+    _linear_to_posmap_step(d; compensated=(g == 1 && !isempty(st.ir_lo)))
 
 """
 Map linearized relative step `δ_lin = Δq / q₀` on a `posmap`-parameterized unknown (`E_g`, `Y_nuc`)
@@ -21,9 +23,15 @@ to its `posmap` coordinate `δ` so that `q₀ * posmap(δ) == q₀ * (1 + δ_lin
 with a `C¹` strictly positive floor `ratio_min = 1e-4` (4 decades/step instead of `posmap(-1) = 0.471×`)
 for `δ_lin < -0.9`.
 """
-@inline function _linear_to_posmap_step(δ_lin::Float64; ratio_min::Float64 = 1.0e-4)::Float64
+@inline function _linear_to_posmap_step(δ_lin::Float64; ratio_min::Float64 = 1.0e-4,
+                                        compensated::Bool = false)::Float64
     δ_lin == 0.0 && return 0.0
     if δ_lin >= -0.9
+        # For a compensated state avoid rounding 1+d before recovering
+        # the increment. For a decrease, 1/(1+d)-1 = -d/(1+d).
+        if compensated
+            return δ_lin >= 0 ? _posmap_inv_increment(δ_lin) : -_posmap_inv_increment(-δ_lin/(1+δ_lin))
+        end
         return _posmap_inv(1.0 + δ_lin)
     else
         span = 0.1 - ratio_min

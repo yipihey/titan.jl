@@ -23,6 +23,7 @@ function angular_storage(root,manifest,last,parent...)
         rays = Rays.field(grid,st.ir_history)
         excess = Rays.moments!(rays,grid)
         stored = st.E[1,:] .- bath
+        hasproperty(st,:ir_lo) && (stored .+= st.ir_lo)
         gap = (stored .- excess) ./ bath
         peak,k = findmax(abs,gap)
         row = (;prefix_sha256,step,dt_s=st.dt,time_s=st.time,time_lo_s=st.time_lo,

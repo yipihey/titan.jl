@@ -10,7 +10,7 @@ module Trbdf2
 
 using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
-using ..State: SimState, target_cap, step_clock, ir_shape
+using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage
 import ..TimeRays
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
@@ -153,7 +153,11 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
             for g in 1:ng
                 e_l0 = max(b0[g] * Elte0_tot, 1.0e-250)
                 e_lp = max(bp[g] * Eltep_tot, 1.0e-250)
-                st_p.E[g, k] = max(st_0.E[g, k] * ((e_lp / e_l0) ^ w_lte), 1.0e-250)
+                trial = max(st_0.E[g, k] * ((e_lp / e_l0) ^ w_lte), 1.0e-250)
+                if g == 1 && !isempty(st_p.ir_lo)
+                    st_p.ir_lo[k] = trial == st_0.E[g,k] ? st_0.ir_lo[k] : 0.0
+                end
+                st_p.E[g,k] = trial
             end
         end
     end
@@ -202,6 +206,7 @@ end
 # A fresh cloud must have the same isotropic initial condition in both
 # representations. Do not synthesize angular data from a later moment.
 function _check_ir(st,cfg,bc)
+    check_ir_storage(st,cfg)
     size(st.ir_history)==ir_shape(st.nz,cfg) || throw(DimensionMismatch("IR history"))
     cfg.radiation.transient_ir || return
     t = cfg.radiation.t_cmb
@@ -210,7 +215,7 @@ function _check_ir(st,cfg,bc)
     n,edges = st.ngroups,cfg.radiation.edges_ev
     bath = A_RAD*t^4*planck_group_fracs!(zeros(n),t,n,edges)[1]
     dipole = (4/3)*A_RAD*t^4*planck_dB_group_fracs!(zeros(n),t,n,edges)[1]
-    iszero(st.ir_history) && all(==(bath),view(st.E,1,:)) &&
+    iszero(st.ir_history) && iszero(st.ir_lo) && all(==(bath),view(st.E,1,:)) &&
         all(j->st.F[1,j]==-st.u[j]*dipole,eachindex(st.u)) ||
         throw(ArgumentError("Transient IR requires an initially isotropic lab-frame bath"))
 end

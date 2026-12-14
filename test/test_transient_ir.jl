@@ -1,8 +1,62 @@
 module TransientIR
-using Test, ForwardDiff
+using Test, ForwardDiff, HDF5
 include("../scripts/background_balance.jl")
 import Titan.TimeRays as Rays
 using Titan.Trbdf2: GAMMA, B_BDF, C2
+
+@testset "IR changes below one energy spacing" begin
+    (;st,cfg,bc,E,radius) = bath_state(8,0.1,0.,true;transient_ir=true)
+    L = EqLayout(cfg)
+    dt = radius/C_LIGHT
+    sc = compute_scales(st,cfg;dt)
+    old = build_old_stage(st,cfg)
+    d = zeros(L.neqn*(st.nz+1))
+    k = 3
+    idx = (k-1)*L.neqn+idx_E(L,1)
+    W = Titan.Residuals._ir_storage
+    V = old.dV[k]
+    # Two observed TR proposals, smaller BDF proposals and decreases.
+    for width in (0.55098467,0.79173897,0.27549,0.39587,-0.25,-0.8,1/64)
+        s = copy(st)
+        raw = width*eps(E)/E
+        d[idx] = Titan.NewtonKrylov._radiation_step(raw,1,s)
+        apply_update!(s,d,sc,L)
+        change = (s.E[1,k]-E)+s.ir_lo[k]
+        @test change ≈ width*eps(E) rtol=4eps()
+        @test s.E[1,k]+s.ir_lo[k] == s.E[1,k]
+        @test W(s.E[1,k],s.ir_lo[k],V,old,k) ≈ change*V rtol=eps()
+        R = similar(d)
+        residual!(R,d,st,old,sc,cfg,bc,L,dt,1.)
+        trial = similar(d)
+        residual!(trial,zero(d),s,old,sc,cfg,bc,L,dt,1.)
+        @test R[idx] == trial[idx]
+        combined = Titan.Trbdf2.combine_bdf2_old(st,s,cfg;bc,old_n=old)
+        @test (combined.E[1,k]-E)+combined.ir.energy_lo[k] ≈ (1+B_BDF)*change rtol=4eps()
+    end
+    function storage(x)
+        hi,lo = Titan.Residuals._ir_update(E,0.,x)
+        W(hi,lo,V,old,k)
+    end
+    @test ForwardDiff.derivative(storage,0.) ≈ V*E rtol=2eps()
+    @test ForwardDiff.derivative(x->W(E,0.,x,old,k),V) == E
+    # Accumulate tiny increments, then compare the ledger against an
+    # independent volume-weighted sum at high precision.
+    s = copy(st)
+    d[idx] = eps(E)/(64E)
+    for _ in 1:80
+        apply_update!(s,d,sc,L)
+    end
+    @test s.E[1,k]==nextfloat(E)
+    @test s.ir_lo[k]/eps(E) ≈ 0.25 rtol=64eps()
+    delta = (BigFloat(s.E[1,k])+s.ir_lo[k]-E)*V
+    rad(a) = Titan.EnergyLedger._energy_components(a,cfg,nothing).E_rad
+    @test Float64(rad(s)-rad(st)) ≈ Float64(delta) rtol=eps()*sum(old.dV)/V
+    @test !isequal(s,st)
+    copyto!(s,st)
+    @test isequal(s,st)
+    @test iszero(s.ir_lo)
+    @test isempty(SimState(8,bath_state(8,.1,0.,true).cfg).ir_lo)
+end
 
 # Unit sphere with emission switched on, c = 1. Before t = 1 the
 # centre is shielded from boundary changes by light travel time.
@@ -17,7 +71,7 @@ function turnon_tr(n,steps)
     out = Rays.field(grid,trial)
     defect = 0.
     for _ in 1:steps
-        stage = Rays.Stage(geo,h,false)
+        stage = Rays.Stage(geo,h,false,zeros(n))
         Rays.advance!(out,Rays.field(grid,h),grid,χ,χ,GAMMA*dt/2,0.)
         rate = 1 .- out.energy .- diff(out.power_c)./grid.volume
         Rays.endpoint!(g,stage,trial,0.5)
@@ -27,7 +81,7 @@ function turnon_tr(n,steps)
         expected = dt .* ((1-C2).*rate .+ C2.*rate2)
         delta = out.energy .- Rays.moments!(Rays.field(grid,h),grid)
         defect = max(defect,maximum(abs,delta .- expected))
-        Rays.endpoint!(h,Rays.Stage(geo,s,false),trial,1.)
+        Rays.endpoint!(h,Rays.Stage(geo,s,false,zeros(n)),trial,1.)
     end
     abs(out.energy[1]+expm1(-0.25)),defect
 end
@@ -80,7 +134,7 @@ end
     grid = Rays.disk(st.r)
     function discrepancy(state)
         angular = Rays.moments!(Rays.field(grid,state.ir_history),grid)
-        maximum(abs, state.E[1,:] .- E .- angular)/E
+        maximum(abs, state.E[1,:] .- E .+ state.ir_lo .- angular)/E
     end
     @info "First step" discrepancy(st) st.dt
     @test discrepancy(st) < cfg.solver.newton_tol
@@ -88,12 +142,25 @@ end
         path = joinpath(dir,"cloud.h5")
         save_checkpoint(path,st,cfg)
         restored,cfg2 = load_checkpoint(path)
+        @test !iszero(st.ir_lo)
+        @test restored.ir_lo == st.ir_lo
         @test cfg2 == cfg
         @test isequal(st,restored)
         @test step!(st,nk).ok
         @test step!(restored,work()).ok
         @test isequal(st,restored)
         @test discrepancy(st) < cfg.solver.newton_tol
+        h5open(path,"r+") do f
+            delete_object(f["state"],"ir_lo")
+        end
+        @test_throws ErrorException load_checkpoint(path)
+        h5open(path,"r+") do f
+            attrs(f)["format_version"] = "titan-v2.1"
+        end
+        legacy,_ = load_checkpoint(path)
+        @test iszero(legacy.ir_lo)
+        legacy.ir_lo[1] = eps(legacy.E[1,1])
+        @test_throws ErrorException save_checkpoint(path,legacy,cfg)
     end
 end
 end

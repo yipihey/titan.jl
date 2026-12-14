@@ -805,7 +805,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     off = (k - 1) * L.neqn
                     for g in 1:L.ng
                         idx = off + L.iE0 + 2 * g - 1
-                        !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(nk.δ[idx]))
+                        !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(nk.δ[idx],g,st))
                     end
                     if has_ny_pm
                         for yi in 1:L.ny
@@ -959,7 +959,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                     off = (k - 1) * L.neqn
                                     for g in 1:L.ng
                                         idx = off + L.iE0 + 2 * g - 1
-                                        !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(nk.δ[idx]))
+                                        !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(nk.δ[idx],g,st))
                                     end
                                     if has_ny_pm
                                         for yi in 1:L.ny

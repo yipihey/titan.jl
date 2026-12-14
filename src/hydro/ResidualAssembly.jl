@@ -197,7 +197,12 @@ end
             dn[j] = st.rho[j] * exp(δ[off + L.id])
             Tn[j] = st.T[j]   * exp(δ[off + L.it])
             for g in 1:ng
-                En[g, j] = st.E[g, j] * posmap(δ[off + idx_E(L, g)])
+                d = δ[off + idx_E(L,g)]
+                if g == 1 && old.ir !== nothing
+                    En[g,j],rws.ir_lo[j] = _ir_update(st.E[g,j],st.ir_lo[j],d)
+                else
+                    En[g,j] = st.E[g,j] * posmap(d)
+                end
             end
             if lchem
                 sp = unpack_species_softmax(view(st.x_chem, :, j),
@@ -1184,7 +1189,10 @@ end
                         Λ_line[g, k] * dVθ[k]
 
                 edge_div = edge * (Aθ[k+1]*uθ[k+1] - Aθ[k]*uθ[k])
-                rad_tr_g = (En[g, k] * dVn[k] - old.E_vol[g, k]) / dt +
+                storage = g == 1 && old.ir !== nothing ?
+                    _ir_storage(En[g,k],rws.ir_lo[k],dVn[k],old,k) :
+                    En[g,k]*dVn[k] - old.E_vol[g,k]
+                rad_tr_g = storage / dt +
                            (Aθ[k + 1] * Fθ[g, k + 1] - Aθ[k] * Fθ[g, k]) +
                            (E_adv_f[k + 1] - E_adv_f[k]) +
                            wk + edge_div

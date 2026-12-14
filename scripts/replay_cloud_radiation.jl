@@ -34,7 +34,12 @@ function radiation_rows(st,old,cfg,bc,L,dt,θ;boundary=nothing)
     map(1:L.ng) do g
         E = st.E[g,1]
         old_erg = old.E_vol[g,1]
-        storage = (E*V-old_erg)/dt/A
+        change = if g == 1 && hasproperty(st,:ir_lo) && !isempty(st.ir_lo)
+            Titan.Residuals._ir_storage(E,st.ir_lo[1],V,old,1)
+        else
+            E*V-old_erg
+        end
+        storage = change/dt/A
         residual = R[idx_E(L,g)]/A
         row = (;group=g,stage_s=dt,area_cm2=A,volume_cm3=V,old_erg,E,storage,
                loss=residual-storage,residual)

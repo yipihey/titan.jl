@@ -259,6 +259,13 @@ struct Stage
     grid::Geometry
     old::Matrix{Float64}
     snapshot::Bool
+    energy_lo::Vector{Float64}
+end
+
+@inline function extrapolate(o,ol,s,sl,factor)
+    hi,lo = time_sum(s,-o)
+    y,err = time_sum(s,factor*hi)
+    time_sum(y,sl+err+factor*(lo+(sl-ol)))
 end
 
 # For the midpoint, Iθ − Iold = θ Δt L(Iθ). The formal solution is
@@ -269,9 +276,7 @@ function extrapolate!(dest,old,stage,factor)
     for d in 1:2, i in axes(dest,1)
         o,ol = old[i,d],old[i,d+2]
         s,sl = stage[i,d],stage[i,d+2]
-        hi,lo = time_sum(s,-o)
-        y,err = time_sum(s,factor*hi)
-        dest[i,d],dest[i,d+2] = time_sum(y,sl+err+factor*(lo+(sl-ol)))
+        dest[i,d],dest[i,d+2] = extrapolate(o,ol,s,sl,factor)
     end
     dest
 end

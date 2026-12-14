@@ -12,7 +12,9 @@ the products it differences in time, each of which is LINEAR in a conserved quan
 extrapolation and need not be a physical state (`w*<0`, `x*∉(0,1)`, `T*<0` are all legal),
 so NO positivity test is applied to it. The θ-blended fields `ρ, T, E, p, P_turb, w, u, r`
 enter the residual as `θ·new + (1−θ)·old` and the `(1−θ)=0` term drops out at θ = 1.
-The pseudo-state values of `T, E, p, P_turb` are therefore carried only for completeness.
+The transient IR group on a fixed mesh differences the two-part density
+before multiplying by volume. Its pseudo-state E and remainder carry
+the conserved history directly.
 
 The only rejections kept are those where a pseudo-state quantity is a DIVISOR or is fed to a
 nonlinear function at θ = 1: `dm*`, `dV*` and `ρ_f*` must be non-zero (radiation momentum row divides by
@@ -205,8 +207,16 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
 
     ir = if cfg.radiation.transient_ir
         st_n.r == st_g.r || throw(ArgumentError("Transient IR grid moved"))
+        # V is identical at all stages. Extrapolate density directly
+        # so the bath does not round away the BDF history increment.
+        tail = similar(st_n.ir_lo)
+        for k in 1:nz
+            E_s[1,k],tail[k] = TimeRays.extrapolate(st_n.E[1,k],st_n.ir_lo[k],
+                                                    st_g.E[1,k],st_g.ir_lo[k],B_BDF)
+            E_vol_s[1,k] = E_s[1,k]*dV_s[k]
+        end
         history = TimeRays.extrapolate!(similar(st_n.ir_history),st_n.ir_history,st_g.ir_history,B_BDF)
-        TimeRays.Stage(TimeRays.geometry(st_n.r),history,false)
+        TimeRays.Stage(TimeRays.geometry(st_n.r),history,false,tail)
     end
     return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, p_s, P_turb_s, E_vol_s, F_s,
                         rho_s, T_s, E_s, x_s, Y_s, kstar, ir, nothing)

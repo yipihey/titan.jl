@@ -42,6 +42,7 @@ function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWork
                         dE = (-r_e) / dv_dt
                         if dE > 1.0e-16 * escl
                             st.E[g, k] = clamp(dE, 1.0e-15 * escl, 1.0e-12 * escl)
+                            g == 1 && !isempty(st.ir_lo) && (st.ir_lo[k] = 0.0)
                             lifted = true
                         end
                     end

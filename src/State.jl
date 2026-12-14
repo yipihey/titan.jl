@@ -84,11 +84,23 @@ mutable struct SimState
     h2_pops::Matrix{Float64}       # optional H₂ ALI warm-start level populations (nh2lev × nz)
     # Half-chord means relative to the group 1 incident bath.
     ir_history::Matrix{Float64}
+    # Rounding remainder of the independently evolved group 1 energy
+    # density on a fixed transient IR grid. Empty in other modes.
+    ir_lo::Vector{Float64}
     # Step controller state
     ctrl::StepControllerState
 end
 
 ir_shape(nz,cfg) = cfg.radiation.transient_ir ? (nz*(nz+1)÷2,4) : (0,0)
+ir_size(nz,cfg) = cfg.radiation.transient_ir ? nz : 0
+
+function check_ir_storage(st,cfg)
+    length(st.ir_lo)==ir_size(st.nz,cfg) || throw(DimensionMismatch("IR energy remainder"))
+    for k in eachindex(st.ir_lo)
+        E,lo = st.E[1,k],st.ir_lo[k]
+        isfinite(E) && isfinite(lo) && E+lo==E || error("Invalid IR energy remainder in shell $k")
+    end
+end
 
 const NNUC_COUPLED = Composition.NS
 
@@ -123,7 +135,7 @@ function SimState(nz::Int, cfg::TitanConfig;
         zeros(Float64, ng, nz),
         zeros(Float64, ns, nz),
         Y_nuc,
-        zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)),
+        zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)), zeros(ir_size(nz,cfg)),
         StepControllerState(),
     )
 end
@@ -134,14 +146,15 @@ function Base.copy(s::SimState)
         s.step, s.time, s.time_lo, s.dt, s.dt_next,
         copy(s.r), copy(s.m), copy(s.u), copy(s.F), copy(s.w),
         copy(s.rho), copy(s.T), copy(s.E), copy(s.x_chem), copy(s.Y_nuc), copy(s.h2_pops),
-        copy(s.ir_history), copy(s.ctrl),
+        copy(s.ir_history), copy(s.ir_lo), copy(s.ctrl),
     )
 end
 
 function Base.copyto!(dst::SimState, src::SimState)
     dst.nz == src.nz && dst.ngroups == src.ngroups &&
         dst.nspecies == src.nspecies && dst.nnuc == src.nnuc &&
-        dst.nh2lev == src.nh2lev || error("SimState shape mismatch in copyto!")
+        dst.nh2lev == src.nh2lev && length(dst.ir_lo)==length(src.ir_lo) ||
+        error("SimState shape mismatch in copyto!")
     dst.step    = src.step
     dst.time    = src.time
     dst.time_lo = src.time_lo
@@ -159,6 +172,7 @@ function Base.copyto!(dst::SimState, src::SimState)
     copyto!(dst.Y_nuc, src.Y_nuc)
     copyto!(dst.h2_pops, src.h2_pops)
     copyto!(dst.ir_history, src.ir_history)
+    copyto!(dst.ir_lo, src.ir_lo)
     copyto!(dst.ctrl, src.ctrl)
     return dst
 end
@@ -173,7 +187,7 @@ function Base.isequal(a::SimState, b::SimState)
            isequal(a.rho, b.rho) && isequal(a.T, b.T) &&
            isequal(a.E, b.E) && isequal(a.x_chem, b.x_chem) &&
            isequal(a.Y_nuc, b.Y_nuc) && isequal(a.h2_pops, b.h2_pops) &&
-           isequal(a.ir_history,b.ir_history) && isequal(a.ctrl, b.ctrl)
+           isequal(a.ir_history,b.ir_history) && isequal(a.ir_lo,b.ir_lo) && isequal(a.ctrl, b.ctrl)
 end
 
 """

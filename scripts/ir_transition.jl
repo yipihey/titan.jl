@@ -37,7 +37,7 @@ function transition(n,tau)
         end
         audit = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used)
         mean = Rays.moments!(Rays.field(grid,st.ir_history),grid)
-        gap = @. (st.E[1,:]-E)-mean
+        gap = @. (st.E[1,:]-E)+st.ir_lo-mean
         peak,k = findmax(abs,gap)
         row = (;n,tau,tau_cell=tau/n,step,dt=st.dt,age=st.time,
                peak_gap=peak/E,zone=k,signal=maximum(abs,mean)/E,

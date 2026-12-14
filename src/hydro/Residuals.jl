@@ -706,6 +706,33 @@ end
 
 const SIMPLEX_COMP_MIN = 5.0e-16
 
+# Same positive map as posmap. Form the factor in two parts before
+# multiplication so a relative update smaller than eps(1)/2 survives.
+@inline function _ir_update(E,lo,d::Float64)
+    iszero(d) && return E,lo
+    W = Base.TwicePrecision{Float64}
+    u = abs(d)
+    r = u/(1+u)
+    factor = W(1.0) + u + (0.5*r*r)
+    z = d >= 0 ? W(E,lo)*factor : W(E,lo)/factor
+    z.hi,z.lo
+end
+
+# Differentiate the smooth map, not its rounding operations. The high
+# part carries the tangent and the low part holds the primal roundoff.
+@inline function _ir_update(E,lo,d::ForwardDiff.Dual)
+    hi,tail = _ir_update(E,lo,value(d))
+    v = E * posmap(d)
+    (v-value(v))+hi,tail
+end
+
+@inline function _ir_storage(E,lo,V,old,k)
+    change = (E-old.E[1,k]) + (lo-old.ir.energy_lo[k])
+    # Fixed grid at a solution. Keep the volume variation when
+    # differentiating with respect to an off-constraint trial radius.
+    change*old.dV[k] + E*(V-old.dV[k])
+end
+
 """Keep coupled 3-vertex simplex `(1 - a - b, a, b)` strictly inside IEEE-754 `Float64` mantissa resolution
 (`1 - a - b >= SIMPLEX_COMP_MIN ≈ 90 ULPs` when `ug > 0`) without perturbing a minor trace species (`<= 0.25`)."""
 @inline function _clamp_simplex_pair(xa::Float64, xb::Float64, ug::Float64)
@@ -759,7 +786,13 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.rho[j] *= exp(α * δ[off + L.id])
             st.T[j]   *= exp(α * δ[off + L.it])
             for g in 1:ng
-                Eg_new = st.E[g, j] * posmap(α * δ[off + idx_E(L, g)])
+                d = α * δ[off + idx_E(L, g)]
+                if g == 1 && !isempty(st.ir_lo)
+                    Eg_new,lo = _ir_update(st.E[g,j],st.ir_lo[j],d)
+                    st.ir_lo[j] = Eg_new < underflow_guard ? 0.0 : lo
+                else
+                    Eg_new = st.E[g, j] * posmap(d)
+                end
                 st.E[g, j] = max(Eg_new, underflow_guard)
             end
             if ns > 0
@@ -948,7 +981,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
         copy(kstar), cfg.radiation.transient_ir ?
-            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot) : nothing,
+            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.ir_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )
 end
