@@ -31,8 +31,10 @@ the time evolution is resolved.
 The [step 69 refinement](step69/README.md) compares one, two, four
 and eight advances through exactly the same interval.
 The [continuous replay from step 49](window/README.md) reaches every
-original clock and midpoint. At the final time the central density
-changes by −7.59% and the innermost measured temperature by +4.07 K.
+original clock, midpoint and quarter point on its finest path.
+At the final time the central density changes by −7.73% and the
+innermost measured temperature by +4.15 K. Adding quarter points
+to the midpoint replay changes that temperature by +0.082 K.
 
 At step 72 the neutral three-body channel supplies 75.43% of
 [central net H₂ formation](central.csv) and 0.231% of the
