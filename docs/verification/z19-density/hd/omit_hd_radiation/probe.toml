@@ -1,0 +1,7 @@
+density_g_cm3 = 1.8516069328435103e-18
+diagnostic_only = true
+kinetics_sha256 = "ec89d2ce032b537a55c57b0aa834c3dc4d82cd5241a73dd2ee7bffc2518322ed"
+model = "omit_hd_radiation"
+prefix_sha256 = "cd60a8bdb411df420fa0c7bee9bbcccd6c2b05b642cffd3f57fb19c2c77ea324"
+script_sha256 = "5b1e81e2b30c876a3d4c8ebb89b083c1faaf4d05b8fee4b585b484e7d46406cd"
+source_provenance = "237c4286f877eeb5c504275c4334b8048eac47c19acf77a9a6cc32b21b705885"

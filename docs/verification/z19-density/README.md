@@ -13,6 +13,13 @@ The [boundary replay](boundary/README.md) recovers exactly zero on
 those steps. The [work comparison](origin/README.md) finds increased
 linear iterations by 4.345 Myr.
 
+The [HD cooling comparison](hd/README.md) reproduces all 70 states
+through step 69. Removing only HD radiation in a separate sensitivity
+run changes the startup speeds very little but delays the red density
+crossing by about 1.7 Myr. The inner temperature then exceeds the red
+curve. Run 57 retains HD. Its central gas rates through step 70 can
+be inspected in the explorer with `?run=run57&view=cooling`.
+
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
 insufficient to establish stable formation. The HD detailed balance
