@@ -120,4 +120,28 @@ python3 -B test/test_explorer_server.py
 node test/explorer_append.cjs "$RUN/export"
 node test/explorer_transfer.cjs "${URL}?run=run1" "${URL}?run=run2" "$RUN/export/frames.f32"
 node test/explorer_conflict.cjs "${URL}?run=run1"
+node test/explorer_pair.cjs "$RUN" "$FINE"
 ```
+
+## Comparing two histories
+
+The browser starts the primary run and a comparison together. Each can
+request three files. A two-run limit leaves capacity in the eight-slot
+viewer for a catalog request and other traffic. Additional comparisons
+load sequentially. Refresh and selection share pending downloads for the
+same run and version. Different versions of one history load in order.
+
+The [paired test](../../../../test/explorer_pair.cjs) uses Run 57 as
+`RUN` and Run 58 as `FINE`. It delays both binary requests until a
+second selection and a refresh overlap. The primary request starts
+first. Each history downloads exactly once and the browser verifies
+both hashes against the original exports.
+
+In a separate timing check on loopback, the same two managed runs
+loaded with Run 58 selected, Run 57 overlaid and no attached replays.
+The mobile browser settings above gave 8.193 and 8.225 seconds with
+the sequential client at 532ca016, and 7.975 and 7.988 seconds with
+the concurrent client. The order was sequential, concurrent, concurrent,
+sequential. The two profile bodies still total 8,674,314 bytes.
+The small sample suggests a modest cold-load improvement at this
+bandwidth. The overlapping-request test checks duplicate work separately.

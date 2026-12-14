@@ -1703,11 +1703,37 @@ function overlayList(s) {
   if (ST.pin != null) list.push({k:ST.run,fr:RUNS[ST.run].frames.find(f => f.s.step === ST.pin),label:"pinned"});
   return list;
 }
-async function loadSelected(man) {
-  for (const r of man.runs) {
-    if (onTrack(r.name)) await loadRun(r);
-    else delete RUNS[r.name];
+// A run requests its index, profiles and timings together. Two runs use
+// at most six normal downloads, leaving room for catalog refreshes.
+// Selection and refresh share the same versioned request. Serialize
+// different versions of one run so a slow response cannot publish last.
+const loading = new Map();
+async function loadOne(entry) {
+  const key = entry.name;
+  while (onTrack(key)) {
+    const pending = loading.get(key);
+    if (pending) {
+      if (pending.entry === entry || (entry.version && pending.entry.version === entry.version))
+        return pending.done;
+      await pending.done;
+    } else if (loading.size >= 2) {
+      await Promise.race(Array.from(loading.values(), p=>p.done));
+    } else {
+      const done = loadRun(entry).finally(()=>loading.delete(key));
+      loading.set(key,{entry,done});
+      return done;
+    }
   }
+}
+async function loadTogether(entries) {
+  const active = entries.find(r => r.name === ST.run);
+  const primary = active && loadOne(active);
+  for (const entry of entries) if (entry !== active) await loadOne(entry);
+  await primary;
+}
+async function loadSelected(man) {
+  for (const key of Object.keys(RUNS)) if (!onTrack(key)) delete RUNS[key];
+  await loadTogether(man.runs.filter(r => onTrack(r.name)));
 }
 function saveCmp() { try { localStorage.setItem("cmpRuns2", JSON.stringify([...CMP])) } catch (e) {} }
 async function toggleCmp(k, on) {
@@ -2866,7 +2892,7 @@ async function refresh() {
     const todo = man.runs.filter(r => onTrack(r.name) && (!RUNS[r.name] || RUNS[r.name].err ||
       RUNS[r.name].v !== (r.version || r.mtime) || RUNS[r.name].frames.length !== r.frames));
     const atEnd = !ST.keepInitial && RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
-    for (const r of todo) await loadRun(r);
+    await loadTogether(todo);
     applyManifest(man);
     showWarnings();
     const R = RUNS[ST.run]; if (R?.frames.length && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
