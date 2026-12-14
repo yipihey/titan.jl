@@ -43,11 +43,11 @@ def check_search(trial):
     return final,passed
 
 
-def comparison(original,probe):
+def comparison(original,probe,filename="iterations.csv"):
     linear = {key(r):r for r in records(original/"linear.csv")}
     iterations = {key(r):r for r in records(original/"iterations.csv")}
     fallback = groupby(records(original/"cauchy.csv"),key)
-    alternate = groupby(records(probe/"iterations.csv"),key)
+    alternate = groupby(records(probe/filename),key)
     for (which,base),(other,trial) in zip(fallback,alternate,strict=True):
         if which!=other:
             raise ValueError("Unexpected fallback site")

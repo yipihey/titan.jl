@@ -1,6 +1,8 @@
 # Controlled offline experiments on Run 60. Never resume the live run
 # from a trial. --window changes only the rescue direction. --gas-window
 # also checks the held gas residual before accepting a converged field.
+# --decrease-window adds a second search for excessive radiation
+# decreases only after the ordinary projection has failed.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_krylov_projection.jl")
 include("cloud_refinement.jl")
@@ -9,13 +11,23 @@ include("cloud_gas_rows.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
+const check_decreases = length(ARGS)==7 && ARGS[5]=="--decrease-window"
+
+function search_projection(args...)
+    result = probe(args...)
+    if check_decreases && isnothing(result)
+        path = joinpath(dirname(tracefile[]),"decreases.csv")
+        return probe(args...;indices=:decreases,logfile=path,inspect=true)
+    end
+    result
+end
 
 # Evaluated inside newton_solve! in this Julia process only. The ordinary
 # Newton and active-set searches already failed. Keep did_cauchy=true
 # for the rescue convergence test, Jacobian rebuild and step controller.
 const rescue = """
 if Main.try_project[] && Main.last_column[]>0 && Main.basis_mask[]==nk.floor_mask
-    projection = Main.probe(st,old,nk,cfg,bc,L,sc_it,dt,θ,it,δ_zero,trace_x_weight,
+    projection = Main.search_projection(st,old,nk,cfg,bc,L,sc_it,dt,θ,it,δ_zero,trace_x_weight,
                             underflow_guard,u_grid_prescribed,tpre_it,row_mer,w_row,merit0)
     if projection !== nothing
         α = projection.alpha
@@ -133,12 +145,12 @@ function install_material_check(root)
     Base.include_string(Titan.Trbdf2,replace(body,test=>test*check),file)
 end
 
-window_trial = length(ARGS)==7 && ARGS[5] in ("--window","--gas-window")
-length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or [--window|--gas-window] START STOP")
+window_trial = length(ARGS)==7 && ARGS[5] in ("--window","--gas-window","--decrease-window")
+length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or [--window|--gas-window|--decrease-window] START STOP")
 BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
 install_probe(ARGS[2];rescue)
 if window_trial
-    ARGS[5]=="--gas-window" && install_material_check(ARGS[2])
+    ARGS[5]!="--window" && install_material_check(ARGS[2])
     Base.invokelatest(projected_window,ARGS[1:4]...,parse.(Int,ARGS[6:7])...)
 else
     Base.invokelatest(experiment,ARGS[1:4]...,parse(Float64,ARGS[5]))

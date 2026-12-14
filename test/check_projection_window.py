@@ -5,7 +5,7 @@ import unittest
 
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
-from compare_projection_window import searches, records, summary, material
+from compare_projection_window import searches, records, summary, material, restricted, key
 
 
 class ProjectionTest(unittest.TestCase):
@@ -28,6 +28,23 @@ class ProjectionTest(unittest.TestCase):
     def test_missing(self):
         with self.assertRaisesRegex(ValueError,"Incomplete line search"):
             list(searches(self.trials[:5],173,183))
+
+    def test_restrictions(self):
+        skipped = [dict(step=r["step"],solve=r["solve"],iteration=r["iteration"],
+                        rounds="0",selected="0") for r in self.attempts if r["passed"]=="False"]
+        def check(rows,retries=()):
+            return list(restricted(self.trials,rows,retries,173,183))
+        self.assertEqual(check(skipped),[])
+        first = skipped[0]
+        retry = [r for r in self.trials if key(r)==key(first)]
+        selected = [first|dict(rounds="1",selected="2"),*skipped[1:]]
+        refit, = check(selected,retry)
+        self.assertEqual((refit["selected"],refit["trials"]),(2,12))
+        for rows,trials in [(skipped[1:],()),(selected,()),(skipped,retry),
+                            ([first|dict(rounds="1"),*skipped[1:]],()),
+                            (selected,retry[:-1])]:
+            with self.assertRaises(ValueError):
+                check(rows,trials)
 
     def test_damping(self):
         for k,v in [("merit","inf"),("alpha","0"),("passed","false"),("step","173")]:

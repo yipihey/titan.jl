@@ -1,0 +1,20 @@
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 178, ok = true, mode = :trbdf2, dt_used = 2.012978666927576e8, niters = 35, err_est = 0.0012367342579597475, transfers = 6, reuse = 0, gmres = 1012)
+Exactly reproduced step 178
+(k = 179, ok = true, mode = :trbdf2, dt_used = 2.7175212003522277e8, niters = 23, err_est = 0.002298767190656522, transfers = 11, reuse = 1, gmres = 1745)
+Exactly reproduced step 179
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 175, ok = true, mode = :be, dt_used = 8.181592915419705e7, niters = 10, err_est = 0.004540645986661855, transfers = 3, reuse = 0, gmres = 274)
+Exactly reproduced step 175
+(k = 176, ok = true, mode = :be, dt_used = 1.1045150435816602e8, niters = 17, err_est = 0.006161420905349816, transfers = 5, reuse = 1, gmres = 812)
+Exactly reproduced step 176
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 150, ok = true, mode = :trbdf2, dt_used = 1.3082295018841267e9, niters = 31, err_est = 0.019119415670300715, transfers = 6, reuse = 0, gmres = 841)
+Exactly reproduced step 150
+(k = 151, ok = true, mode = :trbdf2, dt_used = 8.830549137717855e8, niters = 44, err_est = 0.009050422243354438, transfers = 15, reuse = 1, gmres = 3851)
+Exactly reproduced step 151
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 139, ok = true, mode = :trbdf2, dt_used = 1.8029770091135015e9, niters = 36, err_est = 0.023223140411113306, transfers = 6, reuse = 0, gmres = 1048)
+Exactly reproduced step 139
+(k = 140, ok = true, mode = :trbdf2, dt_used = 5.408931027340504e8, niters = 27, err_est = 0.002145303185632668, transfers = 20, reuse = 1, gmres = 4359)
+Exactly reproduced step 140

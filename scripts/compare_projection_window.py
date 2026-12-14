@@ -44,6 +44,28 @@ def searches(rows,start,end):
                    minimum=min(float(r["merit"]) for r in trial))
 
 
+def restricted(original,decisions,retries,start,end):
+    """One restriction decision per exhausted search. Only refits get retried."""
+    failed = (r for r in searches(original,start,end) if not r["passed"])
+    def selected():
+        for base,row in zip(failed,decisions,strict=True):
+            if key(base)!=key(row):
+                raise ValueError("Unmatched restriction")
+            if row["rounds"]==row["selected"]=="missing":
+                continue
+            rounds,count = int(row["rounds"]),int(row["selected"])
+            if rounds==count==0:
+                continue
+            if not 1<=rounds<=count:
+                raise ValueError("Invalid refit counts")
+            yield base,rounds,count
+
+    for (base,rounds,count),trial in zip(selected(),searches(retries,start,end),strict=True):
+        if key(base)!=key(trial) or base["initial"]!=trial["initial"]:
+            raise ValueError("Different initial iterate")
+        yield dict(trial,rounds=rounds,selected=count)
+
+
 def material(sequence,decisions,limit):
     """Check the optional gas test after each otherwise closed H₂ refresh."""
     last_solve = 0
@@ -159,14 +181,26 @@ def audit(root,prefix,trial,start,stop,out):
     phases = list(angular(root,ref,end))
     fields = list(compare(ref,end))
     search = trial/"search.csv"
-    attempts = list(searches(records(search),start,int(log[-1]["step"]))) if search.exists() else []
+    last = int(log[-1]["step"])
+    attempts = list(searches(records(search),start,last)) if search.exists() else []
     if (trial/"material.csv").exists():
         limit = tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
         checks = list(material(records(trial/"sequence.csv"),records(trial/"material.csv"),limit))
         results[1]["path"] = "projected_gas"
     else:
         checks = []
+    restrictions = trial/"restrictions.csv"
+    decreases = trial/"decreases.csv"
+    refits = []
+    if restrictions.exists() or decreases.exists():
+        if not checks:
+            raise ValueError("Missing material history for decrease trial")
+        refits = list(restricted(records(search),records(restrictions),
+                                 records(decreases) if decreases.exists() else (),start,last))
+        results[1]["path"] = "projected_decreases"
     out.mkdir()
+    if refits:
+        save(out/"refits.csv",refits)
     if checks:
         save(out/"checked.csv",checks)
     if attempts:

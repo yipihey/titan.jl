@@ -21,21 +21,73 @@ end
 # Same columns of Z as the final GMRES solve, including zero constrained
 # corrections. JZ still has all rows before orthogonalization. Minimize
 # ||W(R+JZ y)||₂ with the nonlinear merit weights on every equation.
-function least_squares(R,weights,JZ,Z)
+function projected_fit(R,weights,JZ,Z,indices=nothing)
     A = weights .* JZ
     b = -(weights .* R)
-    y = A \ b
-    return Z*y,norm(A*y-b)
+    if isnothing(indices)
+        y = A \ b
+    else
+        # A unit relative energy change has the cost of the entire
+        # initial residual. At a minimum, dotting the normal equations
+        # with y gives ||P*y||² = dot(A*y,b) - ||A*y||² ≤ ||b||²/4.
+        # The selected relative changes have norm at most one half.
+        # The linear prediction below excludes this auxiliary penalty.
+        P = norm(b) .* Z[indices,:]
+        y = [A; P] \ [b; zeros(length(indices))]
+    end
+    return Z*y,A*y-b
+end
+
+function least_squares(R,weights,JZ,Z)
+    direction,linear = projected_fit(R,weights,JZ,Z)
+    return direction,norm(linear)
+end
+
+function energy_rows(L,nz)
+    [(m-1)*L.neqn+Titan.Residuals.idx_E(L,g) for m in 1:nz for g in 1:L.ng]
+end
+
+# Restrict the cost to energies that would leave the exact inverse
+# branch of Titan's _linear_to_posmap_step. A large positive increase
+# from a tiny energy does not, by itself, require any penalty.
+function decreasing_fit(R,weights,JZ,Z,rows)
+    d,linear = projected_fit(R,weights,JZ,Z)
+    selected = Int[]
+    rounds = 0
+    while true
+        added = [i for i in rows if d[i]<-0.9]
+        isempty(added) && return (;d,linear,rounds,count=length(selected))
+        # In exact arithmetic the selected norm is at most one half.
+        # Failure can indicate an ill-conditioned least squares solve.
+        # Discard the direction rather than cycling or clipping entries.
+        any(in(selected),added) && return nothing
+        append!(selected,added)
+        rounds += 1
+        d,linear = projected_fit(R,weights,JZ,Z,selected)
+    end
 end
 
 function probe(st,old,nk,cfg,bc,L,sc_it,dt,theta,it,δ_zero,trace_x_weight,
-               underflow_guard,u_grid_prescribed,tpre_it,row_mer,w_row,merit0)
+               underflow_guard,u_grid_prescribed,tpre_it,row_mer,w_row,merit0;
+               indices=nothing,logfile=tracefile[],inspect=false)
     k = last_column[]
     k>0 && basis_mask[]==nk.floor_mask || error("No matching basis")
     Z = view(nk.Z,:,1:k)
     all(iszero,view(Z,nk.floor_mask,:)) || error("Nonzero constrained correction")
     weights = w_row ./ ifelse.(row_mer .> 0,row_mer,1.)
-    direction,predicted = least_squares(nk.R0,weights,view(products[],:,1:k),Z)
+    JZ = view(products[],:,1:k)
+    if indices===:decreases
+        fit = decreasing_fit(nk.R0,weights,JZ,Z,energy_rows(L,st.nz))
+        Experiment.append_row(joinpath(dirname(logfile),"restrictions.csv"),
+            (;step=st.step+1,solve=solve_number[],iteration=it,
+              rounds=isnothing(fit) ? missing : fit.rounds,
+              selected=isnothing(fit) ? missing : fit.count))
+        (isnothing(fit) || fit.count==0) && return nothing
+        direction,linear = fit.d,fit.linear
+    else
+        direction,linear = projected_fit(nk.R0,weights,JZ,Z,indices)
+    end
+    predicted = norm(linear)
     all(isfinite,direction) && isfinite(predicted) || error("Nonfinite projection")
     if !isassigned(scratch)
         scratch[] = NK.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -59,9 +111,22 @@ function probe(st,old,nk,cfg,bc,L,sc_it,dt,theta,it,δ_zero,trace_x_weight,
                                  underflow_guard,u_grid_prescribed,cache,row_mer,w_row)
         threshold = (1-1e-4*α)*merit0
         passed = isfinite(merit) && merit<merit0 && merit<=threshold
-        Experiment.append_row(tracefile[],(;step=st.step+1,solve=solve_number[],iteration=it,
+        Experiment.append_row(logfile,(;step=st.step+1,solve=solve_number[],iteration=it,
             dt,theta,k,masked=count(nk.floor_mask),merit0,predicted,dmax,dexp,
             trial=j,alpha=α,merit,threshold,passed))
+        if inspect && isfinite(merit)
+            measured = ws.R_try .* weights
+            gap = measured .- (α .* linear .+ (1-α) .* weights .* nk.R0)
+            peak = argmax(abs.(gap))
+            raw = argmax(abs.(direction))
+            gas = [(m-1)*L.neqn+L.it for m in 1:st.nz]
+            Experiment.append_row(logfile*".rows.csv",
+                (;step=st.step+1,solve=solve_number[],iteration=it,trial=j,
+                  node=cld(peak,L.neqn),row=mod1(peak,L.neqn),masked=nk.floor_mask[peak],
+                  discrepancy=gap[peak],value=measured[peak],raw_node=cld(raw,L.neqn),
+                  raw_row=mod1(raw,L.neqn),raw_change=direction[raw],
+                  gas_before=dt*sum(nk.R0[gas]),gas_after=dt*sum(ws.R_try[gas])))
+        end
         passed && return (;alpha=α,merit)
         α *= 0.5
     end
