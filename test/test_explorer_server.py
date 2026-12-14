@@ -289,6 +289,38 @@ class Explorer(unittest.TestCase):
         result = joined(-1e-19)
         self.assertEqual(result["ir_replay_id"],hashlib.sha256(audit.read_bytes()).hexdigest())
         self.assertEqual([r["s"][4] for r in result["frames"]],[None,2,None])
+        # Exercise the actual packing command and then reopen without the replay inputs.
+        index = self.export/"frames.json"
+        source = json.loads(index.read_bytes())
+        source["scalars"].extend(["time_s","time_lo_s","dt_s"])
+        source["frames"][0]["s"].extend([0,0,0])
+        source["frames"][1]["s"] = [1,0.1,1,-1e-19,1]
+        index.write_text(json.dumps(source))
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp)/"packed"
+            def pack(output):
+                return [sys.executable,"-B",ROOT/"bin/titan","pack-explorer",root,output,
+                        "--ir-replay",root,pin,audit]
+            subprocess.run(pack(dest),check=True,capture_output=True)
+            audit.unlink()
+            saved = viewer["Run"](dest,1,info)
+            entry = saved.describe()
+            frozen = json.loads(saved.read("frames.json",entry["version"]))
+            self.assertEqual(entry["ir_replay_id"],result["ir_replay_id"])
+            self.assertEqual(frozen["ir_replay_id"],entry["ir_replay_id"])
+            self.assertEqual(frozen["frames"][1]["s"][-5:],[2,0,0,0,0])
+            audit.write_text(header+row.replace("-1e-19","0"))
+            bad_dest = Path(temp)/"bad"
+            invalid = subprocess.run(pack(bad_dest),capture_output=True)
+            self.assertNotEqual(invalid.returncode,0)
+            self.assertIn(b"clocks differ",invalid.stderr)
+            self.assertFalse(bad_dest.exists())
+            manifest = dest/"snapshot.json"
+            changed = json.loads(manifest.read_bytes())
+            changed["source"]["ir_replay_id"] = "a"*64
+            manifest.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError,"replay identity"):
+                viewer["Run"](dest,1,info)
         with self.assertRaisesRegex(ValueError,"clocks"):
             joined(0)
         for bad in ("",row+row,row.replace(digest,"x"),row.replace(",2,",",nan,")):

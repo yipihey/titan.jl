@@ -225,3 +225,41 @@ version stay available through its independent verification reads.
 python3 -B test/test_explorer_server.py
 node test/explorer_cloud_live.cjs "${URL}?run=run60" "$Z"
 ```
+
+## Portable cooling histories
+
+The [Run 60 HD replay](../../z19-gravity-time/hd/README.md) covers
+steps 1–110. Packing that replay with the managed run preserved its
+identifier and all 2,750 measurements. The mobile test checked hover,
+seek, unavailable data and CSV after reopening the frozen directory
+alone. The verifier compared its 148 frames with the original run.
+The [snapshot manifest](hd-snapshot.json) identifies the frozen files.
+The complete snapshot takes 2,817,095 bytes, including metadata,
+performance history and the 2,527,107-byte profile. The original
+profile alone is 7,873,600 bytes. This copy cannot resume the solver.
+
+| HD view at the mobile settings above | Frames | Cold (s) | Reopen (s) | Profile bytes on reopen |
+|---|---:|---:|---:|---:|
+| [Live through Funnel](hd-reopen.jsonl) | 147 | 2.961 | 0.800 | 0 |
+| [Frozen on loopback](frozen-reopen.jsonl) | 148 | 2.865 | 0.775 | 0 |
+
+Each pair was measured once. The live run advanced between tests.
+For each pair the browser compared the decoded SHA-256 against that
+version's original binary stream. The replay test deliberately rejects
+a clock mismatch in the low word before creating the snapshot. A
+changed replay identifier in the manifest also fails on opening.
+
+Use the HD instructions above to prepare the pinned audit. Choose a
+new directory for PACK. With the original run at the same frame count,
+start the viewer and then run the checks in a second terminal.
+
+```sh
+bin/titan pack-explorer "$Z" "$PACK" --ir-replay "$Z" "$pin" "$OUT/replay.csv"
+bin/titan explore "$PACK"
+```
+
+```sh
+python3 -B scripts/explorer/verify.py "$URL" run1 "$Z" --ir-replay "$pin" "$OUT/replay.csv"
+node test/explorer_hd_loss.cjs "$URL" run1 "$OUT/replay.csv"
+node test/explorer_transfer.cjs --reopen "${URL}?run=run1&view=hd-cooling" "$Z/export/frames.f32"
+```

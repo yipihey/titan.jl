@@ -1,0 +1,20 @@
+{
+  "layout": "byteplanes-v1",
+  "source": {
+    "label": "z19-gravity-time \u00b7 run z19 \u00b7 gas at z = 19 \u00b7 20,000 M\u2609 initial gas \u00b7 fitted core \u00b7 experimental time-dependent IR \u00b7 H\u2082 coupled \u00b7 CIA",
+    "commit": "f9eb08e31ea454edcf9b5a154db5689fe619a5a4",
+    "source_id": "8949a278a0410f377895a8da352e37500eef7a66c510ad319a249b8d71489e52",
+    "provenance_id": "96294716f6b1ca3280093b68bca817fb3bed2ffe78892c70c2c62b76d45bc984",
+    "gas_epoch": "z = 19",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "ir_replay_id": "16a85e9095f7cefc6e2205d1884013587310653eecab5269366a1d45fa1d58fa"
+  },
+  "raw_sha256": "1f7ce2c5cfb0be2d262cb5b5a3e759873fc7fe0ae84dea33b7c0d57d65398b8b",
+  "files": {
+    "frames.json": "b05a1c6b70d7f091120ff2f5b25ecf89007ce85161b0a441791c21107eed4f60",
+    "frames.b4.gz": "914bc4595a4281b12e6a732d481b656f21fd8e7975a85dc891b26778ef952d6f",
+    "perf.csv": "3e2687a123c30f86ee9d331cb2e937748313b77ca51e3b38115464907613109c"
+  }
+}

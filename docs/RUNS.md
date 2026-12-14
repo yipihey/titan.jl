@@ -248,9 +248,20 @@ bin/titan explore runs/cloud-view
 The last two commands make and open a frozen, losslessly compressed
 snapshot. Choose a new directory outside the run. Use the managed
 directory as input to include its joined histories and provenance.
-A bare export has only its own metadata. External replay attachments
-belong to a viewer session and require the original run. The packed
-copy contains no restart state. Keep the original for continuation.
+A bare export has only its own metadata. To preserve a checked replay,
+pass the same `--ir-replay`, `--tracer-replay`, `--radiation-replay` or
+`--heat-replay` arguments used with `explore` when packing the managed
+run. Each replay must refer to that source. For example, with an HD audit
+and its checkpoint manifest, use
+
+```sh
+bin/titan pack-explorer "$Z" "$PACK" --ir-replay "$Z" "$PIN" "$AUDIT"
+bin/titan explore "$PACK"
+```
+
+The frozen copy includes the joined measurements and replay identifiers.
+Reopening it requires no external inputs. Keep the original checkpoints
+for continuation and the audit files to independently verify the replay.
 Packing a live run requires a stable published version during the read.
 If it changes, retry after publication.
 

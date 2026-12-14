@@ -350,23 +350,24 @@ def main():
     commands.add_parser("validate").add_argument("config", type=Path)
     commands.add_parser("test").add_argument("tier", choices=TIERS)
     commands.add_parser("status").add_argument("directory", type=Path)
-    pack = commands.add_parser("pack-explorer", help="Create a lossless compressed explorer snapshot")
-    pack.add_argument("source", type=Path)
-    pack.add_argument("destination", type=Path)
-    explore = commands.add_parser("explore", help="Inspect managed runs or saved exports on loopback")
-    explore.add_argument("paths", type=Path, nargs="+")
-    explore.add_argument("--radiation-replay", nargs=3, type=Path, action="append", default=[],
+    attachments = argparse.ArgumentParser(add_help=False)
+    attachments.add_argument("--radiation-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach checked central radiation stages to a selected managed run")
-    explore.add_argument("--ir-replay", nargs=3, type=Path, action="append", default=[],
+    attachments.add_argument("--ir-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "AUDIT"),
-                         help="Attach shell 2 IR history checked against the selected checkpoints")
-    explore.add_argument("--tracer-replay", nargs=3, type=Path, action="append", default=[],
+                         help="Attach IR or HD history checked against the selected checkpoints")
+    attachments.add_argument("--tracer-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach central H₂ stages checked against the selected run's checkpoints")
-    explore.add_argument("--heat-replay", nargs=3, type=Path, action="append", default=[],
+    attachments.add_argument("--heat-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "REPLAY"),
                          help="Attach a checked --shells refinement. Repeat for the same step to add resolutions.")
+    pack = commands.add_parser("pack-explorer", parents=[attachments], help="Create a lossless compressed explorer snapshot")
+    pack.add_argument("source", type=Path)
+    pack.add_argument("destination", type=Path)
+    explore = commands.add_parser("explore", parents=[attachments], help="Inspect managed runs or saved exports on loopback")
+    explore.add_argument("paths", type=Path, nargs="+")
     explore.add_argument("--funnel", action="store_true",
                          help="Publish the selected read-only data via public Tailscale HTTPS on port 10000")
     explore.add_argument("--port", type=int, choices=range(65536), metavar="PORT", default=0)
@@ -483,15 +484,16 @@ def main():
                 Path(str(dst) + ".json"),
                 {"operation": "tensor-av", "parent": sha(src), "result": sha(dst)},
             )
-        case "pack-explorer":
+        case "explore" | "pack-explorer":
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
-            viewer["profiles"].pack(viewer["Run"](a.source,1,info),a.destination)
-        case "explore":
-            import runpy
-            viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
-            viewer["serve"](a.paths, a.port, info, funnel=a.funnel, replays=a.radiation_replay,
-                            heat_replays=a.heat_replay, tracer_replays=a.tracer_replay, ir_replays=a.ir_replay)
+            attached = dict(replays=a.radiation_replay, heat_replays=a.heat_replay,
+                            tracer_replays=a.tracer_replay, ir_replays=a.ir_replay)
+            if a.command == "pack-explorer":
+                run, = viewer["prepare_runs"]([a.source], info, **attached)
+                viewer["profiles"].pack(run, a.destination)
+            else:
+                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, **attached)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

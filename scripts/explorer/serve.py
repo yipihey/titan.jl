@@ -569,7 +569,8 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
+def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
+    """Validate the same attachments before serving a run or freezing its joined history."""
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
@@ -611,6 +612,11 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             if run.replay or run.heat or run.tracer or run.ir:
                 run.files["provenance.json"] = run.root/"provenance.json"
                 run.read("frames.json",run.version())
+    return runs
+
+
+def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
+    runs = prepare_runs(paths, info, **attachments)
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 

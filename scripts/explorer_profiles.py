@@ -71,7 +71,8 @@ def frame_size(meta):
 # Only the public provenance and physical interpretation of a run travel
 # with the snapshot. Never reuse a worker status, filesystem path or version.
 PUBLIC = ("label","commit","source_id","provenance_id","gas_epoch","red_density",
-          "transient_ir","h2_cia","regular_sphere","julia_output","review","clock_stop","retry_stop")
+          "transient_ir","h2_cia","regular_sphere","julia_output","review","clock_stop","retry_stop",
+          "radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id")
 
 
 def pack(run, dest):
@@ -119,7 +120,12 @@ def inspect_snapshot(root):
         if file.is_symlink() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             raise ValueError("Changed packed explorer file")
     raw = interleave(gzip.decompress((root/BINARY).read_bytes()))
-    if (hashlib.sha256(raw).hexdigest() != doc["raw_sha256"] or
-            len(raw) != frame_size(json.loads((root/"frames.json").read_bytes()))):
+    meta = json.loads((root/"frames.json").read_bytes())
+    if hashlib.sha256(raw).hexdigest() != doc["raw_sha256"] or len(raw) != frame_size(meta):
         raise ValueError("Invalid profile digest or shape")
+    for kind in ("radiation","heat","ir","tracer"):
+        key = kind+"_replay_id"
+        recorded = meta.get(key) if kind in ("ir","tracer") else meta.get(kind+"_replay",{}).get("sha256")
+        if key in doc["source"] and doc["source"][key] != recorded:
+            raise ValueError("Snapshot replay identity differs from frame index")
     return {k:doc["source"][k] for k in PUBLIC if k in doc["source"]}
