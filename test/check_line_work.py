@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/"scripts"))
-from cloud_line_work import work, trace, records
+from cloud_line_work import work, trace, records, window
 
 data = root/"docs/verification/z19-gravity-time/line-work"
 
@@ -42,6 +42,9 @@ class LineWork(unittest.TestCase):
 
     def test_split(self):
         half = data/"half"
+        self.assertEqual([r["gas_solves"] for r in window(half,1e-6,predict=False)],[24,26])
+        with self.assertRaises(ValueError):
+            list(window(half,1e-6,predict=True))
         steps = list(records(half/"sequence.csv"))
         reference = next(records(data/"comparison.csv"))
         self.assertEqual(len(steps),2)

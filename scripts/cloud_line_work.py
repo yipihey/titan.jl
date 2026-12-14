@@ -2,6 +2,8 @@
 
 Usage: cloud_line_work.py PREFIX FIRST LAST OUT [PAIRS CONFIG]
 The optional PAIRS directory is produced by cloud_line_iteration.jl on Run 60.
+Use --window TRIAL CONFIG to check a continuous sequence from
+cloud_line_window.jl, or --split TRIAL CONFIG for cloud_line_split.jl.
 """
 from collections import defaultdict
 from pathlib import Path
@@ -10,6 +12,7 @@ import sys
 
 from cloud_boundary_work import records
 from cloud_prefix import STAGES
+from cloud_retry_cost import GAMMA, C2
 from compare_projection_window import save
 
 
@@ -43,6 +46,64 @@ def work(prefix,first,last):
         raise ValueError("Short solver history")
 
 
+def check_stage(group,limit):
+    mixed = False
+    for i,r in enumerate(group,1):
+        defect = float(r["thermal"])
+        ratio = ((float(r["fresh_erg_s"])-float(r["held_erg_s"]))*
+                 float(r["dt"])/float(r["mass_cs2"]))
+        if (int(r["iteration"])!=i or abs(ratio)!=defect or ratio!=float(r["signed"]) or
+                (r["mixed_input"]=="true")!=mixed or
+                (r["accept"]=="true")!=(i==len(group)) or
+                (max(defect,float(r["relative"]))<=limit and not mixed)!=(i==len(group))):
+            raise ValueError("Inconsistent acceptance or signed energy defect")
+        if any(r[name] not in ("true","false") for name in ("accept","mixed_input","mixed_next")):
+            raise ValueError("Malformed iteration flags")
+        mixed = r["mixed_next"]=="true"
+        if mixed and (r["trial"]=="false" or i in (1,len(group)) or not float(r["alpha"])):
+            raise ValueError("Unexpected predicted field")
+
+
+def window(folder,limit,*,predict):
+    """Locate the final accepted stages after any rejected attempts."""
+    groups = defaultdict(list)
+    for r in records(folder/"iterations.csv"):
+        stages = groups[int(r["step"])]
+        if int(r["iteration"])==1:
+            stages.append([])
+        if not stages:
+            raise ValueError("Missing first iteration")
+        stages[-1].append(r)
+    for row in records(folder/"sequence.csv"):
+        step = int(row["step"])
+        dt = float(row["dt_s"])
+        mode = row.get("mode","trbdf2")
+        active = "true" if predict and row["goal"]=="2" else "false"
+        stages = groups.pop(step)
+        names = STAGES[mode]
+        total = gmres = predictions = solves = 0
+        for name,stage in zip(names,stages[-len(names):],strict=True):
+            theta = 0.5 if name=="midpoint" else 1.
+            duration = dt*(GAMMA if theta==0.5 else C2 if mode=="trbdf2" else 1.)
+            check_stage(stage,limit)
+            for r in stage:
+                if float(r["dt"])!=duration or float(r["theta"])!=theta or r["trial"]!=active:
+                    raise ValueError("Inconsistent step, stage or predictor")
+                total += int(r["niters"])
+                gmres += int(r["gmres"])
+                predictions += r["mixed_input"]=="true"
+                solves += 1
+        extra_n = int(row["accepted_newton"])-total
+        extra_g = int(row["gmres"])-gmres
+        extra_calls = int(row["transfers"])+int(row["reuses"])-solves-len(names)
+        if min(extra_n,extra_g,extra_calls)<0 or (not extra_calls and (extra_n or extra_g)):
+            raise ValueError("Stage counts disagree with controller")
+        yield dict(step=step,gas_solves=solves,predictions=predictions,newton=total,
+                   gmres=gmres,extra_newton=extra_n,extra_gmres=extra_g,extra_calls=extra_calls)
+    if groups:
+        raise ValueError("Unused stages")
+
+
 def trace(pairs,history,limit):
     by_stage = defaultdict(list)
     for r in records(pairs/"iterations.csv"):
@@ -65,21 +126,8 @@ def trace(pairs,history,limit):
             group = by_stage.pop((k,trial,theta))
             if not group or len(group)!=int(case[stage]):
                 raise ValueError("Missing line iteration")
-            mixed = False
-            for i,r in enumerate(group,1):
-                defect = float(r["thermal"])
-                ratio = ((float(r["fresh_erg_s"])-float(r["held_erg_s"]))*
-                         float(r["dt"])/float(r["mass_cs2"]))
-                if (int(r["iteration"])!=i or abs(ratio)!=defect or ratio!=float(r["signed"]) or
-                        (r["mixed_input"]=="true")!=mixed or
-                        (r["accept"]=="true")!=(i==len(group)) or
-                        (max(defect,float(r["relative"]))<=limit and not mixed)!=(i==len(group))):
-                    raise ValueError("Inconsistent acceptance or signed energy defect")
-                if any(r[name] not in ("true","false") for name in ("accept","mixed_input","mixed_next")):
-                    raise ValueError("Malformed iteration flags")
-                mixed = r["mixed_next"]=="true"
-                if mixed and (trial=="false" or i in (1,len(group)) or not float(r["alpha"])):
-                    raise ValueError("Unexpected predicted field")
+            check_stage(group,limit)
+            r = group[-1]
             def total(key):
                 return sum(int(r[key]) for r in group)
             n,g = total("niters"),total("gmres")
@@ -99,6 +147,15 @@ def trace(pairs,history,limit):
 
 if __name__=="__main__":
     import tomllib
+    if sys.argv[1] in ("--window","--split"):
+        import csv
+        directory,config = map(Path,sys.argv[2:])
+        limit = tomllib.loads(config.read_text())["solver"]["h2_coupling_tol"]
+        rows = list(window(directory,limit,predict=sys.argv[1]=="--window"))
+        writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        sys.exit()
     prefix,first,last,out,*pair = sys.argv[1:]
     out = Path(out)
     history = {r["step"]:r for r in work(Path(prefix),int(first),int(last))}
