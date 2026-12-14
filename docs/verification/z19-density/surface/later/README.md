@@ -68,10 +68,33 @@ In the original interval the largest local ratio is 9288 in shell
 The ratio divides the sum over groups and stages by total final
 radiation energy in the shell. A rapidly exchanging medium can
 process much more than it stores. This ratio alone cannot distinguish
-loss of precision from inadequate nonlinear convergence. Before
-extending the physics interpretation, separate the emission and
-absorption products, their floating-point resolution and the solver
-row weights on the saved state, then compare with tighter solves.
+loss of precision from inadequate nonlinear convergence.
+
+### How much does one floating-point increment matter?
+
+The [fixed-state check](spacing.csv) recomputes the absorption
+coefficient κ_E at each endpoint. In the shell with the largest
+relative residual, take the group contributing the largest magnitude.
+The linear column gives c κ_E ulp(E) Δm C₂ Δt in erg. C₂ Δt is the
+duration multiplying the final TR-BDF2 residual. The up and down
+columns also include rounding of the individual absorption products.
+The check holds density, opacity, emission and every other variable
+fixed. It excludes the separate IR storage and angular update.
+
+At 312, the linear scale is 2.58e35 erg. It exceeds total endpoint
+radiation energy in shell 2 by a factor of 187, but amounts to only
+2.01% of the 1.286e37 erg gross residual over both stages and all
+groups there. Over 73 selected shell and group pairs the median
+fraction is 2.45% and the maximum 6.50%. At 260, the largest
+recorded local ratio occurs at shell 14 in group 5
+and the scale is only 1.25e−16 of that shell's gross residual.
+
+These are sensitivity scales. They cannot attribute the measured
+residual to arithmetic or bound the total error. A perturbation of
+one group in the saved state does not capture changes of opacity,
+emission, other groups, thermal coupling or solver weights. Check
+the original stage residuals and those weights before choosing a
+change to the solver or extending the physics interpretation.
 
 ## Where the time goes
 
@@ -149,6 +172,8 @@ r="$OUT/ref312"
 "${j[@]}" scripts/refine_cloud_step.jl "$TABLES" "$RUN" "$r" 312 1 2 4 --radiation
 h5diff -q "$RUN/ck/ck_000000312.h5" "$r/bins-1.h5"
 python3 -B test/check_refined_radiation.py "$r" "$p" | cmp - "$f/ref312/summary.csv"
+"${j[@]}" scripts/cloud_absorption_spacing.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$OUT/spacing.csv" 256 328
+python3 -B test/check_absorption_spacing.py "$OUT/spacing.csv" "$p" | cmp - "$f/spacing.csv"
 python3 -B scripts/cloud_prefix.py "$RUN" 328 "$p"
 node test/explorer_surface.cjs "${BASE}?run=run57" "$s/surface.csv" "$d/surface/check.csv"
 ```
