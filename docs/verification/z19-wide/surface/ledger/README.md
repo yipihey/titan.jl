@@ -104,6 +104,19 @@ missing energy. Intermediate arithmetic and nonlinear convergence
 also need checking. The counts use the local upward Float64 spacing
 at the final energy density.
 
+The [rounding experiment](frozen.csv) uses exact fractions of the
+recorded binary values, with the fluxes and sources held fixed.
+All 19 cells also had zero storage in each stage row. Let A and D
+be the negatives of the integrated TR and BDF residuals divided by
+volume. Compare rounding E + A + D once with rounding
+S = E + A/(1+B) and then S + B(S−E) + D. All reported changes
+are in local Float64 spacings. Separate rounding leaves 17 cells
+unchanged, including three of the five above half a spacing. For
+shell 96 at 240 it predicts a gain of one spacing and for shell 95
+at 244 it predicts two. The original solver records zero in both.
+This experiment isolates rounding at stage endpoints. It does not
+simulate nonlinear iterations or products with the volume.
+
 The [endpoint test](ray-storage.csv) covers every accepted step from
 229 through 365. For each shell subtract V ΔE₁ from the integrated
 angular change. Columns delta and gross give the sum and sum of
@@ -142,6 +155,7 @@ do
   cmp "$tmp/energy/$f.csv" "$l/$f.csv"
 done
 python3 -B scripts/cloud_ledger_balance.py "$tmp/energy" "$s" | cmp - "$l/balance.csv"
+python3 -B scripts/cloud_frozen_storage.py "$tmp/energy" | cmp - "$l/frozen.csv"
 python3 -B scripts/cloud_prefix.py "$RUN" 365 "$tmp/all" --extend
 cat "$p/prefix.sha256" "$s/stop/prefix.sha256" | cmp - "$tmp/all/prefix.sha256"
 run_audit scripts/cloud_ray_storage.jl "$RUN" "$tmp/all/prefix.sha256" \
