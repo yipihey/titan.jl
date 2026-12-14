@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
 import red_momentum
-from refinement_cost import check_proposals, interval, interval_end, requested_target
+from refinement_cost import check_proposals, check_reference, interval, interval_end, requested_target
 
 
 class CloudPrefix(unittest.TestCase):
@@ -176,11 +176,29 @@ class CloudPrefix(unittest.TestCase):
         self.assertFalse(prefix.valid_advance((t,dt),(t,dt),dt))
         self.assertTrue(prefix.valid_advance((t,-dt),(t,0.),dt))
 
+    def test_backward_euler_reference(self):
+        saved = dict(mode="be_fallback",newton=7,gmres=55,rejected_newton=2,rejected_error=0)
+        ledger = dict(dE_tot=-10.,flux_work=11.,src_net=1.,imbalance=0.,h2_escaped_erg=4.)
+        row = dict(saved,**ledger)
+        row["niters"] = row.pop("newton")
+        row["escaped_erg"] = row.pop("h2_escaped_erg")
+        check_reference(row,saved,ledger)
+        for key in row:
+            wrong = "trbdf2" if key=="mode" else row[key]+1
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_reference(dict(row,**{key:wrong}),saved,ledger)
+
     def test_extra_steps_must_hit_each_target(self):
         def step(i,t,u,target):
             return dict(bin=i,from_s=t,time_s=u,target_s=target,dt_used=u-t,mode="trbdf2")
         steps = [step(1,10,12,12),step(2,12,13,14),step(2,13,14,14)]
         interval(steps,10,14,2)
+        mixed = [dict(steps[0],mode="be_fallback"),dict(steps[1],mode="be"),steps[2]]
+        interval(mixed,10,14,2,allow_be=True)
+        with self.assertRaises(ValueError):
+            interval(mixed,10,14,2)
+        with self.assertRaises(ValueError):
+            interval([*mixed[:2],dict(steps[2],mode="unknown")],10,14,2,allow_be=True)
         self.assertRaises(ValueError,interval,steps[:2],10,14,2)
         for k,v in (("dt_used",2),("target_s",13),("mode","be"),("bin",1)):
             with self.subTest(k=k), self.assertRaises(ValueError):

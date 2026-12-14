@@ -1,6 +1,6 @@
 """Check physical intervals and controller counts in refine_cloud_step.jl output.
 
-python3 -B scripts/refinement_cost.py [--window-s SECONDS] [--trial-reference PATH] RUN REFINEMENT_DIR > cost.csv
+python3 -B scripts/refinement_cost.py [--allow-be] [--window-s SECONDS] [--trial-reference PATH] RUN REFINEMENT_DIR > cost.csv
 """
 import argparse
 import csv
@@ -42,7 +42,7 @@ def advanced(start,dt,*,precise,landing=None):
     return hi,lo
 
 
-def interval(rows, start, end, n, *, tails=None, free_dt=None):
+def interval(rows, start, end, n, *, tails=None, free_dt=None, allow_be=False):
     """A bin can require several accepted steps, but must land exactly on its target."""
     precise = tails is not None
     lo,tail = tails if precise else (0.,0.)
@@ -60,7 +60,7 @@ def interval(rows, start, end, n, *, tails=None, free_dt=None):
                             landing=target if free_dt is None else None)
         if (int(row["bin"])!=i or stamp(row,"from")!=t or stamp(row,"target")!=target
                 or expected!=stop or not t < stop <= target
-                or row["mode"]!="trbdf2"):
+                or not (row["mode"]=="trbdf2" or allow_be and row["mode"] in ("be","be_fallback"))):
             raise ValueError("Mismatched refinement target, clock or integrator")
         t = stop
         if t == target:
@@ -133,7 +133,22 @@ def interval_end(start, archived, window_s):
     return stop
 
 
-def cost(root, out, *, window_s=None, trial_reference=None):
+def check_reference(row, saved, ledger):
+    """Independently compare the single-bin solve with both published ledgers."""
+    if row["mode"]!=saved["mode"]:
+        raise ValueError("Different reference integrator")
+    for key,source in (("niters","newton"),("gmres","gmres"),
+                       ("rejected_newton","rejected_newton"),("rejected_error","rejected_error")):
+        if int(row[key])!=int(saved[source]):
+            raise ValueError("Different reference "+key)
+    for key in ("escaped_erg","imbalance","flux_work","src_net","dE_tot"):
+        value = float(row[key])
+        source = "h2_escaped_erg" if key=="escaped_erg" else key
+        if not math.isfinite(value) or value!=float(ledger[source]):
+            raise ValueError("Different reference "+key)
+
+
+def cost(root, out, *, window_s=None, trial_reference=None, allow_be=False):
     with (out/"resolution.csv").open() as f:
         results = list(csv.DictReader(f))
     with (out/"substeps.csv").open() as f:
@@ -173,7 +188,7 @@ def cost(root, out, *, window_s=None, trial_reference=None):
     free_dt = None
     if window_s is not None:
         tail = 0.
-        reference, = cost(root,out/"reference",trial_reference=trial_reference)
+        reference, = cost(root,out/"reference",trial_reference=trial_reference,allow_be=allow_be)
         if reference["step"] != k:
             raise ValueError("Window belongs to a different step")
     elif precise and float(steps[0]["cap_s"])==math.inf:
@@ -199,10 +214,20 @@ def cost(root, out, *, window_s=None, trial_reference=None):
         sub = steps[offset:offset+accepted]
         if any(int(s["step"])!=k or int(s["bins"])!=n for s in sub):
             raise ValueError("Wrong step or subdivision")
-        interval(sub,start,end,n,tails=(lo,tail) if precise else None,free_dt=free_dt)
+        interval(sub,start,end,n,tails=(lo,tail) if precise else None,free_dt=free_dt,allow_be=allow_be)
         if checkpoint(trial)!=(a+accepted,end,float(sub[-1]["dt_used"]),tail):
             raise ValueError("Inconsistent checkpoint clock")
         extra = {}
+        if allow_be:
+            for mode in ("trbdf2","be_fallback","be"):
+                extra[mode] = sum(s["mode"]==mode for s in sub)
+            if n==1 and trial_reference is None and window_s is None:
+                subprocess.run(["h5diff","-q",original,trial],check=True)
+                with (root/"solver.csv").open() as stream:
+                    saved = next(r for r in csv.DictReader(stream) if int(r["step"])==k)
+                with (root/"conservation.csv").open() as stream:
+                    ledger = next(r for r in csv.DictReader(stream) if int(r["step"])==k)
+                check_reference(sub[0],saved,ledger)
         if detail.issubset(steps[0]):
             final = float(attributes(trial,"/meta/dt_next")[0])
             reference = None
@@ -228,10 +253,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window-s",type=float)
     parser.add_argument("--trial-reference",type=Path)
+    parser.add_argument("--allow-be",action="store_true")
     parser.add_argument("root",type=Path)
     parser.add_argument("out",type=Path)
     args = parser.parse_args()
-    data = list(cost(args.root,args.out,window_s=args.window_s,trial_reference=args.trial_reference))
+    data = list(cost(**vars(args)))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

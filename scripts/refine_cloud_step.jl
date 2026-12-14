@@ -2,6 +2,8 @@
 # Run a single coupled step from disk, then subdivide its physical interval.
 # For a free step with a two-part clock use the actual accepted duration.
 # Require equality of both clock components even for the refined endpoints.
+# --allow-be includes the controller's backward Euler steps. Only compare
+# endpoints and integrated budgets then. No TR stage exists for a BE step.
 # --convection also reconstructs heat and H₂ transport at both TR-BDF2 quadrature
 # points and, for dynamic runs, momentum at the chosen face (default 1).
 # Use --target-step only when the archived step landed on a requested
@@ -120,10 +122,20 @@ function refinement_cap(start,goal,proposal,dt_min,free)
     left
 end
 
+function refinement_energy(before,stage,st,cfg,bc,res)
+    if res.mode == :trbdf2
+        return check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+    end
+    res.mode in (:be,:be_fallback) || error("Unknown integration mode")
+    isnothing(res.h2.midpoint) || error("Unexpected midpoint for backward Euler")
+    θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
+    Titan.EnergyLedger.check_step_energy(before,st,cfg,bc,res.dt_used,θ;h2=res.h2)
+end
+
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
                            sensitivity_limit=nothing,save_stage=false,observe=nothing,
-                           save_substeps=false)
+                           save_substeps=false,allow_be=false)
     if save_stage
         bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
             error("Only save stages for a single reference interval")
@@ -134,6 +146,9 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             sensitivity_limit > 0 || error("Sensitivity runs require one free reference interval")
     end
     convection = convection || shells || momentum_face != 1
+    if allow_be && (convection || save_stage || save_substeps || observe !== nothing)
+        error("TR stage diagnostics require exclusively TR-BDF2 intervals")
+    end
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
     0 < step <= latest.step || error("Step not published")
@@ -171,7 +186,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         end_clock = (stop,0.)
         initial.time < stop < expected.time || error("Window must end strictly inside the step")
         refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
-                          convection,shells,momentum_face,target_step,trial_reference)
+                          convection,shells,momentum_face,target_step,trial_reference,allow_be)
         hashes == Experiment.digest.(paths) || error("Reference files changed")
     end
     previous = nothing
@@ -217,11 +232,12 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                 if precise
                     info = (;info...,from_lo_s=before.time_lo,target_lo_s=tail,time_lo_s=st.time_lo)
                 end
-                if !(res.ok && res.mode==:trbdf2 && _clock(before) < _clock(st) <= goal)
+                supported = res.mode==:trbdf2 || (allow_be && res.mode in (:be,:be_fallback))
+                if !(res.ok && supported && _clock(before) < _clock(st) <= goal)
                     Experiment.append_row(joinpath(out,"incomplete.csv"),info)
-                    error("Cannot compare this interval using TR-BDF2 only: $info")
+                    error("Failed, unsupported or out-of-interval step: $info")
                 end
-                ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+                ledger = refinement_energy(before,stage,st,cfg,bc,res)
                 if save_substeps
                     # A bin can contain several accepted steps. The TR stage is
                     # scratch data with no accepted clock, never a restart.
@@ -302,6 +318,7 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     shells = "--shells" in ARGS
+    allow_be = "--allow-be" in ARGS
     target_step = "--target-step" in ARGS
     windows = filter(arg -> startswith(arg,"--window-s="),ARGS)
     window_s = isempty(windows) ? nothing : parse(Float64,split(only(windows),'=';limit=2)[2])
@@ -310,8 +327,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
     convection = "--convection" in ARGS || !isempty(faces)
     trials = filter(arg -> startswith(arg,"--trial-reference="),ARGS)
     trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
-    args = filter(arg -> !(arg in ("--shells","--convection","--target-step") || arg in faces || arg in windows || arg in trials),ARGS)
-    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step","--allow-be") || arg in faces || arg in windows || arg in trials),ARGS)
+    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells|--allow-be] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
     refine_cloud_step(replay_tables(args[1],args[2]),args[2],args[3],parse(Int,args[4]),
-                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference)
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference,allow_be)
 end

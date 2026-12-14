@@ -1,6 +1,15 @@
 using Test
 include("../scripts/refine_cloud_step.jl")
 
+@testset "A backward Euler step has no intermediate TR state" begin
+    for flags in ((;convection=true),(;shells=true),(;momentum_face=2),(;save_stage=true),
+                  (;save_substeps=true),(;observe=identity))
+        @test_throws "TR stage diagnostics" refine_cloud_step(nothing,"","",1,[1];allow_be=true,flags...)
+    end
+    stale = (;mode=:be_fallback,h2=(;midpoint=1.))
+    @test_throws "Unexpected midpoint" refinement_energy(nothing,nothing,nothing,nothing,nothing,stale)
+end
+
 @testset "Split only unresolved free refinement targets" begin
     start = (1.374158494203107e14,0.005987662822008133)
     goal = (1.374158830897316e14,0.0005992650985717773)
