@@ -65,6 +65,55 @@ The managed split and continuous runs also agree on the revised
 solver with both log and sinh spacing. These are short regression
 tests. They do not bound differences during later collapse.
 
+## Coupled Run 57 intervals
+
+Start each trial from the preceding original checkpoint. Require a
+single accepted step at the exact two-part reference clock. Both
+solvers use the same cap. In particular this bypasses the rejected
+proposal at 328. This compares two numerical maps, without chaining
+the resulting states. The original controls reproduce the archived
+fields and H₂ level populations exactly.
+
+| Step | Maximum relative ΔT | Relative change of escaped H₂ energy | Sum of absolute radiation residuals, original (erg) | Revised (erg) |
+|---|---:|---:|---:|---:|
+| 280 | 3.39e−14 | +8.70e−16 | 2.984e39 | 1.977e39 |
+| 321 | 5.24e−14 | −1.83e−15 | 3.828e40 | 3.294e40 |
+| 328 | 9.92e−14 | −7.28e−15 | 1.163e40 | 1.075e40 |
+
+The [field comparison](fields.csv) retains the maximum absolute
+difference per field and its location. The temperature column above
+uses the maximum fractional difference at any shell. The
+[interval ledger](intervals.csv) distinguishes whole-step imbalance
+from sums of signed and absolute radiation residuals. At step 280
+the signed radiation sum even changes sign. The decrease of the
+absolute sum on three examples cannot demonstrate convergence.
+The [unresolved radiation equations](../surface/later/trace/README.md)
+remain a limitation on scientific use.
+
+## Solver checks
+
+Smoke, the 61 workflow checks, 12,571 solver checks and 130 separate
+second-order response checks passed. Production passed 395 of 399
+checks, including both 50-step restart cases, complementarity and
+the radiative relaxation order test. Four D1 assertions failed.
+The [earlier derivative study](../../production-slopes/README.md)
+describes the distinct issues in the D1 fixture.
+
+| Test line | Original | Revised | Requirement |
+|---|---:|---:|---:|
+| 442 cloud E₁ | 1.5835e−6 | 1.5835e−6 | < 1e−6 |
+| 472 cloud F₄ | 1.10044e−4 | 1.10044e−4 | < 1e−4 |
+| 526 front rows needing the cancellation exception | 4 | 2 | 4 to 5 |
+| 532 front thermal derivative, convection off, best | 6.5130e−9 | 6.5130e−9 | < 2e−9 |
+
+Line 526 is the additional failure. With convection enabled, the
+original H⁺ row at node 14 and D⁺ row at node 20 no longer need the
+exception. H⁺ at 12 and velocity at 36 still do. Both test logs have
+zero nonfinite derivatives and zero unexplained rows in this check.
+The count alone cannot verify the derivatives. All gates and tolerances
+were retained. The extra finite difference spacing from `54c5d2d` is
+already included in the separate convective-speed check, which passes.
+
 ## Reproduce
 
 Use the [original Run 57 settings](../surface/later/README.md),
@@ -97,4 +146,35 @@ done
 python3 -B test/check_rounding_eulerian.py "$OUT/before" "$OUT/after" "$OUT/eulerian.csv"
 cmp "$OUT/eulerian.csv" docs/verification/z19-density/rounding/eulerian.csv
 "$FIX/bin/titan" test workflow
+for solver in "$BASE" "$FIX"
+do
+  label=original
+  if [[ $solver == "$FIX" ]]; then label=fixed; fi
+  julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$solver" -e '
+include("scripts/refine_cloud_step.jl");include("scripts/verified_cloud.jl")
+lit,root,pin,out = ARGS
+steps=[280,321,328]
+inputs=sort!(unique(vcat(steps.-1,steps)))
+verify_cloud_inputs(root,pin,inputs)
+tables=replay_tables(lit,root)
+mkdir(out)
+for k in steps
+    refine_cloud_step(tables,root,joinpath(out,string(k)),k,[1];sensitivity_limit=1,radiation=true)
+end
+verify_cloud_inputs(root,pin,inputs)
+' "$TABLES" "$RUN" "$PIN57" "$OUT/intervals-$label"
+done
+python3 -B test/check_rounding_intervals.py "$RUN" "$(dirname "$PIN57")" \
+  "$OUT/intervals-original" "$OUT/intervals-fixed" "$OUT/compare"
+for name in fields intervals
+do
+  cmp "$OUT/compare/$name.csv" "docs/verification/z19-density/rounding/$name.csv"
+done
+for tier in smoke solver
+do
+  "$FIX/bin/titan" test "$tier"
+done
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$FIX" \
+  "$FIX/test/test_lresp_exact_second_order.jl"
+"$FIX/bin/titan" test production
 ```
