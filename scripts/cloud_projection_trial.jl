@@ -3,6 +3,8 @@
 # and controller for both methods. Only the rescue direction can differ.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_krylov_projection.jl")
+include("cloud_refinement.jl")
+include("cloud_window_steps.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
@@ -90,7 +92,31 @@ function experiment(lit,root,pin,folder,target)
     end
 end
 
-length(ARGS)==5 || error("Expected TABLES RUN PIN OUTPUT TARGET_S")
+function projected_window(lit,root,pin,out,start,stop)
+    0 < start < stop || error("Expected an anchor and later endpoint")
+    verify_cloud_inputs(root,pin,start-1,stop)
+    latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
+    latest.step>=stop || error("Endpoint not published")
+    s = archived_cloud_state(root,cfg,start-1)
+    goals = [_clock(archived_cloud_state(root,cfg,k)) for k in (start,stop)]
+    mkdir(out)
+    tracefile[] = joinpath(out,"search.csv")
+    solve_number[] = 0
+    function begin_interval(i)
+        # Warm the workspace without altering the reference step.
+        try_project[] = i>1
+        return i==1
+    end
+    advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;allow_be=true)
+    verify_cloud_inputs(root,pin,start-1,stop)
+end
+
+window_trial = length(ARGS)==7 && ARGS[5]=="--window"
+length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or --window START STOP")
 BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
 install_probe(ARGS[2];rescue)
-Base.invokelatest(experiment,ARGS[1:4]...,parse(Float64,ARGS[5]))
+if window_trial
+    Base.invokelatest(projected_window,ARGS[1:4]...,parse.(Int,ARGS[6:7])...)
+else
+    Base.invokelatest(experiment,ARGS[1:4]...,parse(Float64,ARGS[5]))
+end

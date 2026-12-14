@@ -6,6 +6,8 @@ archived clocks. No interpolation in time or alteration of trial states.
 Use --prefix only if STOP is an earlier complete endpoint in a longer run.
 Use --hd CATALOG WHEEL to integrate the HD comparison at the accepted states
 and separately with only the original sample times on that same trajectory.
+For a projected window give its directory, anchor and stop, then a single
+0. The anchor is reproduced exactly and excluded from energy totals.
 """
 import argparse
 import csv
@@ -58,16 +60,38 @@ def hd_integral(evaluate,initial):
     return add
 
 
+def fallback_count(before, mode, retries, estimate):
+    if before:
+        if mode!="be":
+            raise ValueError("Expected BE continuation")
+        return before-1
+    if mode=="be_fallback" and retries>=2 and estimate==0.:
+        return 3
+    if mode!="trbdf2":
+        raise ValueError("Unexpected integration mode")
+    return 0
+
+
 def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None):
+    projected = bins==0
+    if projected:
+        if hd or prefix or not 0<start<stop:
+            raise ValueError("Expected one complete projected window")
+        start -= 1
     pinned_provenance(root,pin,range(start,stop+1))
-    trial = series/f"bins-{bins}"
+    trial = series if projected else series/f"bins-{bins}"
     base = snapshot(root,start)
     initial = root/"ck"/f"ck_{start:09d}.h5"
     config,here,original = read(initial,precise=True)
     prior = counts(initial)
     proposal = float(attributes(initial,"/meta/dt_next")[0])
     measured = vertices()
-    schedule = list(targets(root,start,stop,bins))
+    if projected:
+        reference = list(targets(root,start,stop,1))
+        schedule = [reference[0],reference[-1]]
+        left = int(attributes(initial,"/controller/be_fallback_left")[0])
+    else:
+        schedule = list(targets(root,start,stop,bins))
     if hd:
         evaluate = evaluator(root,*hd)
         accepted_rates = hd_integral(evaluate,original)
@@ -98,14 +122,23 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None):
         if accepted!=1:
             raise ValueError("Unexpected controller count")
         following = float(attributes(path,"/meta/dt_next")[0])
-        record = dict(r,bins=bins,from_s=here[0],from_lo_s=here[1],target_s=goal[0],
+        warmup = projected and j==0
+        record = dict(r,bins=1 if warmup else bins,from_s=here[0],from_lo_s=here[1],target_s=goal[0],
                       target_lo_s=goal[1],dt_used=dt)
         splits = check_proposals([record],proposal,following,(rn,re),base.config["solver"],free=True)
         prior,proposal = after,following
-        if bins==1:
+        if projected:
+            left = fallback_count(left,r["mode"],rn,float(r["err_est"]))
+            if left!=int(attributes(path,"/controller/be_fallback_left")[0]):
+                raise ValueError("Different BE counter")
+        if bins==1 or warmup:
             if step!=ref or epoch!=goal:
                 raise ValueError("Missing single-step control")
             subprocess.run(["h5diff","-q",root/"ck"/f"ck_{step:09d}.h5",path],check=True)
+        if warmup:
+            here = epoch
+            j += 1
+            continue
         grid = profiles(base._replace(state=s))
         def sample(name):
             result = interpolate(*grid[name],measured[name])
@@ -155,7 +188,7 @@ if __name__=="__main__":
     parser.add_argument("--prefix",action="store_true")
     parser.add_argument("--hd",nargs=2,type=Path,metavar=("CATALOG","WHEEL"))
     args = parser.parse_args()
-    if args.counts!=sorted(set(args.counts)) or args.counts[0]!=1:
+    if args.counts!=[0] and (args.counts!=sorted(set(args.counts)) or args.counts[0]!=1):
         raise ValueError("Start with the control, then increase subdivisions")
     rows = [r for n in args.counts for r in samples(args.root,args.pin,args.series,
                                                    args.start,args.stop,n,prefix=args.prefix,hd=args.hd)]

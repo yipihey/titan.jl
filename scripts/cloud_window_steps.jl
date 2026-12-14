@@ -1,0 +1,56 @@
+# Continuous offline trajectories. Each exact target must reproduce its
+# entire archived state. Other targets constrain only the two-part clock.
+using Titan.NewtonKrylov: NKWorkspace
+using Titan.PrimordialNet: I_H2
+
+function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;through=nothing,allow_be=false)
+    L = Experiment.check_layout(s,cfg)
+    nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
+    lines = H2Coupling(replay_tables(lit,root),s.nz)
+    stage = copy(s)
+    start = s.step
+    for (i,goal) in enumerate(goals)
+        control = begin_interval(i)
+        _clock(s) < goal || error("Non-increasing comparison clock")
+        while _clock(s) < goal
+            prev = copy(s)
+            gm,tr,re = nk.gmres_total,lines.transfers,lines.reuses
+            cap = control ? Inf : refinement_cap(_clock(s),goal,s.dt_next,cfg.solver.dt_min,true)
+            timing = @timed advance_step!(s,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
+            res = timing.value
+            res.ok && (res.mode==:trbdf2 || (allow_be && res.mode in (:be,:be_fallback))) && _clock(prev)<_clock(s)<=goal ||
+                error("Unusable step $(res.mode) after $(prev.step)")
+            control && !isequal(s,archived_cloud_state(root,cfg,start+i)) &&
+                error("Control diverged at $(s.step)")
+            (res.mode==:trbdf2) == !isnothing(res.h2.midpoint) || error("Inconsistent H2 stages")
+            for balance in (res.h2.midpoint,res.h2.endpoint)
+                isnothing(balance) && continue
+                max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol ||
+                    error("Unclosed line field")
+            end
+            budget = Experiment.radiation_budget(s,L,lines,res)
+            b = refinement_energy(prev,stage,s,cfg,bc,res)
+            save_checkpoint(joinpath(out,"trial-$(s.step).h5"),s,cfg)
+            Experiment.append_row(joinpath(out,"radiation.csv"),budget)
+            record = (;step=s.step,goal=i,time_s=s.time,time_lo_s=s.time_lo,
+                dt_s=s.dt,proposal_s=prev.dt_next,cap_s=cap,next_s=s.dt_next,
+                accepted_newton=res.niters,gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,
+                reuses=lines.reuses-re,rejected_newton=s.ctrl.n_reject_newton-prev.ctrl.n_reject_newton,
+                rejected_error=s.ctrl.n_reject_err-prev.ctrl.n_reject_err,res.err_est,
+                b.dE_tot,b.flux_work,b.src_net,b.imbalance,res.h2.escaped_erg,res.h2.held_erg,
+                centre_K=s.T[1],centre_rho=s.rho[1],centre_xH2=s.x_chem[I_H2,1])
+            if allow_be
+                record = (;record...,res.mode)
+            end
+            Experiment.append_row(joinpath(out,"sequence.csv"),record)
+            Experiment.append_row(joinpath(out,"cost.csv"),(;step=s.step,wall_s=timing.time,
+                compile_s=timing.compile_time,bytes=timing.bytes,peak_rss_bytes=Sys.maxrss()))
+            println(record)
+            flush(stdout)
+            s.step==through && break
+        end
+        s.step==through && break
+        _clock(s)==goal || error("Missed comparison clock")
+    end
+    isnothing(through) || s.step==through || error("Clock schedule ended before step $through")
+end

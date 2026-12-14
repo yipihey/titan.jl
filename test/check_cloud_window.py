@@ -11,9 +11,46 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from compare_cloud_window import hd_integral, samples
+from compare_cloud_window import fallback_count, hd_integral, samples
 
 class Window(unittest.TestCase):
+    def test_projected_anchor(self):
+        # Present two native steps as a synthetic matched window. The
+        # first must match exactly and be excluded from the energy sum.
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp)
+            source = trial/"bins-1"
+            for k in (start+1,start+2):
+                name = f"trial-{k}.h5"
+                shutil.copyfile(source/name,dest/name)
+            for name in ("cost.csv","radiation.csv"):
+                (dest/name).write_text("".join((source/name).read_text().splitlines(keepends=True)[:3]))
+            with (source/"sequence.csv").open() as f:
+                first,second = list(csv.DictReader(f))[:2]
+            first["mode"] = second["mode"] = "trbdf2"
+            second["cap_s"] = second["dt_s"]
+            def check():
+                with (dest/"sequence.csv").open("w") as f:
+                    writer = csv.DictWriter(f,fieldnames=first)
+                    writer.writeheader()
+                    writer.writerows((first,second))
+                return list(samples(root,pin,dest,start+1,start+2,0))
+            result, = check()
+            self.assertEqual(result["escaped_erg"],float(second["escaped_erg"]))
+            second["mode"] = "be"
+            with self.assertRaisesRegex(ValueError,"integration mode"):
+                check()
+
+    def test_fallback_sequence(self):
+        count = fallback_count(0,"be_fallback",2,0.)
+        self.assertEqual(count,3)
+        for remaining in (2,1,0):
+            with self.assertRaisesRegex(ValueError,"BE continuation"):
+                fallback_count(count,"trbdf2",0,1e-3)
+            count = fallback_count(count,"be",0,1e-3)
+            self.assertEqual(count,remaining)
+        self.assertEqual(fallback_count(count,"trbdf2",0,1e-3),0)
+
     def test_linear_power(self):
         power = lambda t: {"thin_erg_s":t, "fit_erg_s":4*t-1}
         integrate = hd_integral(power,0)
