@@ -475,6 +475,7 @@ const PANELS = [
   { s: "cv", face:true, t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
   { s: "cv", face:true, t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
   { s: "cv", face:true, t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Heat flow toward cooler gas (erg cm⁻² s⁻¹)", c: [["parcel_to_cooler","convective flux"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", face:true, t: "Convective enthalpy contrast / gas thermal scale", c: [["parcel_over_thermal","F / w relative to gas"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Gas temperature across the face (K)", c: [["parcel_dT_K","inner − outer"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
@@ -546,6 +547,7 @@ function radialStress(f,n,i) {
 }
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
 const parcelNotes = {
+  parcel_to_cooler: "Positive means convection carries heat toward cooler gas. Negative means toward hotter gas. Multiply the outward flux by the sign of the inner minus outer temperature. Equal Float32 log temperatures leave a gap. This comparison alone cannot establish instability.",
   parcel_over_thermal: "Convective heat flux divided by positive turbulent speed gives a signed enthalpy contrast in erg cm⁻³. Divide by the two-shell mean of ρ k_B T / m_H for scale. Unity is a reference, not a physical bound. Positive means outward. Missing or nonpositive speed leaves a gap.",
   parcel_dT_K: "Inner minus outer gas temperature at each interior face. Opposite signs here and in the heat flux indicate transport toward hotter gas. Small jumps may be lost in the stored Float32 log temperatures."
 };
@@ -558,7 +560,11 @@ function parcelScales(f) {
     return speed>0 && scale>0 && finite(speed) && finite(scale) && finite(ratio) ? ratio : NaN;
   });
   const parcel_dT_K = Float64Array.from(t,(v,k)=>finite(v-t[k+1]) ? v-t[k+1] : NaN);
-  return {parcel_over_thermal,parcel_dT_K};
+  const parcel_to_cooler = Float64Array.from(f.parcel_flux,(flux,k)=>{
+    const jump = parcel_dT_K[k];
+    return finite(flux) && finite(jump) && jump!==0 ? (jump>0 ? flux : -flux) : NaN;
+  });
+  return {parcel_over_thermal,parcel_dT_K,parcel_to_cooler};
 }
 const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. The equation of state already includes this energy. Total heating also depends on other processes.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
@@ -2470,7 +2476,8 @@ function openStepTrack(key) {
   $("sec_track").scrollIntoView();
 }
 function openConvection() {
-  const R = RUNS[ST.run], key = "parcel_over_thermal";
+  const R = RUNS[ST.run], field = QS.get("field");
+  const key = Object.hasOwn(parcelNotes,field) ? field : "parcel_over_thermal";
   if (!R.fin.has(key)) return;
   const index = QS.has("step") ? R.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
   const zone = QS.has("zone") ? Number(QS.get("zone")) : 1;
