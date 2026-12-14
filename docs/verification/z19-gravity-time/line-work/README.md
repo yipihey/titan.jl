@@ -118,6 +118,13 @@ at step 266 and 16 at step 268. The work, initial thermal mismatch
 and final peak shell agree with the independent iteration trace.
 These comparisons test the implementation at the original tolerances.
 
+An [independent restart](typed/restart.csv) reproduced the secant
+checkpoint at 266 from the original 265. A retained workspace and
+a new workspace loaded from disk then gave identical complete state
+and stage results at 267. The explorer produced identical values for
+all 133 radial fields and 48 scalars at the restart. The state
+datasets at 267 also matched the continuous predictor trial below.
+
 To repeat with S pointing to the solver checkout, use the inputs and
 environment in Reproduction below. Run the command from the verification
 checkout. Only the trial configuration gains the secant setting, so
@@ -130,6 +137,9 @@ for k in 266 268
 do
   h5diff -q "$OUT/line268/trial-$k.h5" "$OUT/native/trial-$k.h5" /state
 done
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$S" \
+  scripts/check_cloud_restart.jl "$TABLES" "$Z" "$pin" 266 "$OUT/restart" \
+  "$OUT/native/trial-266.h5" --secant
 ```
 
 ## Continuous comparison over 62.517 years
@@ -188,6 +198,7 @@ cmp "$OUT/through274/prefix.sha256" "$p/window/prefix.sha256"
 python3 -B scripts/compare_projection_window.py "$Z" "$OUT/through274" \
   "$OUT/secant274" 265 274 "$OUT/verify274"
 h5diff -q "$OUT/secant274/trial-266.h5" "$OUT/line268/trial-266.h5"
+h5diff -q "$OUT/restart/continued.h5" "$OUT/secant274/trial-267.h5" /state
 ```
 
 ## Halving the physical step

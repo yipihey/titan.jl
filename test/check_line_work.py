@@ -61,6 +61,14 @@ class LineWork(unittest.TestCase):
             self.assertEqual(int(case["predictions"]),n)
             self.assertEqual(n>0,case["trial"]=="true")
         self.assertFalse(counts)
+        restart = list(records(native/"restart.csv"))
+        self.assertEqual([r["label"] for r in restart],["approach","fresh"])
+        for proof,step in zip(restart,list(records(data/"window/sequence.csv"))[1:3],strict=True):
+            self.assertEqual(proof["exact"],"true")
+            for key in ("step","time_s","time_lo_s","dt_s","gmres","escaped_erg","held_erg"):
+                self.assertEqual(proof[key],step[key])
+            self.assertEqual(proof["newton"],step["accepted_newton"])
+            self.assertEqual(int(proof["transfers"]),int(step["transfers"])+int(step["reuses"]))
 
     def test_independent_window(self):
         path = data/"window"
