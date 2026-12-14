@@ -42,7 +42,10 @@ and molecular mass growth from motion of the chemical threshold.
 
 The [H₂ coupling analysis](line-work/README.md) separates the growth
 of gas solves per stage from Newton work per solve through step 268.
-It tests a radiation predictor on identical initial checkpoints.
+It tests a radiation predictor on identical initial checkpoints and
+then over nine consecutive steps through 274.
+The [dissociation audit](dissociation/README.md) follows the reversal
+of the central H₂ rate and compares chemical timescales through 288.
 
 ## First 1,370.415 years
 
