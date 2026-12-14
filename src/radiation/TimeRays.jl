@@ -293,35 +293,29 @@ function factors!(f,geo::Geometry,field,bath)
     f
 end
 
-# The angular sweep supplies only the traceless pressure. The scalar
-# equation supplies the isotropic part, including the incident bath.
-# Use the stage unknown so this dependence is inside the Newton product.
-function split_factors!(f,geo::Geometry,field,energy)
-    for k in eachindex(f)
-        pressure = pressure_integral(geo.disk,field,geo.weight,k)/geo.disk.volume[k]
-        f[k] = 1/3 + (pressure-field.energy[k]/3)/energy[k]
-    end
-    f
-end
-
-# Finite-volume angular equation with streaming split into its angular
-# average and a zero-average part. Replace only the former by the lab
-# luminosity used in the energy equation. In c-scaled units the implicit
-# half-chord operator on a constant increment is χ + 1/h. This updates
-# the trial history from the face powers, without reading the solved E.
-function split_streaming!(field::Field,g::Disk,chi,h,lab_c)
+# The implicit shell operator on the mean is χ + 1/h. Use the lab
+# luminosity from the conserved energy equation for its streaming
+# term. Distribute the corresponding change in proportion to total
+# intensity I/J, including the incident bath. This leaves K/J unchanged.
+# A nonpositive mean has no usable normalized angular distribution.
+# Report it to the stage rejection path without modifying the trial.
+function split_streaming!(field::Field,g::Disk,chi,h,lab_c,bath)
     n = length(g.volume)
     length(chi)==n && length(lab_c)==n+1 || throw(DimensionMismatch())
     shift = similar(field.energy)
     for k in 1:n
         Δ(j) = field.power_c[j]-lab_c[j]
         shift[k] = (Δ(k+1)-Δ(k))/g.volume[k]/(chi[k]+inv(h))
+        J = bath + field.energy[k]
+        0 < J < Inf && 0 < J+shift[k] < Inf || return nothing
     end
     idx = 0
     for j in 1:n, k in j:n
         idx += 1
         for (high,low) in ((field.inward,field.in_lo),(field.outward,field.out_lo))
-            high[idx],low[idx] = _store(high[idx],low[idx]+shift[k])
+            I = (bath+high[idx])+low[idx]
+            increment = shift[k]*(I/(bath+field.energy[k]))
+            high[idx],low[idx] = _store(high[idx],low[idx]+increment)
         end
     end
     field.energy .+= shift

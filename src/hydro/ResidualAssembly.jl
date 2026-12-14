@@ -49,7 +49,7 @@ function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink) where S
     grid = stage.grid.disk
     out = TimeRays.field(grid,trial)
     TimeRays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)
-    TimeRays.split_factors!(view(w.f_edd,1,:),stage.grid,out,view(w.Eθ,1,:))
+    TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)
     if sink !== nothing
         sink[:ir_trial] = trial
         sink[:ir_bath] = bath
@@ -60,7 +60,7 @@ function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink) where S
 end
 
 # Only the history and diagnostic output need explicit half-chord
-# means. Their isotropic shift cancels in the traceless pressure above.
+# means. Their common multiplicative factor cancels in K/J above.
 function _ir_history!(sink,stage,w,edge,adv,work,h)
     out = sink[:ir_sweep]
     lab = similar(out.power_c)
@@ -69,7 +69,7 @@ function _ir_history!(sink,stage,w,edge,adv,work,h)
     end
     sink[:ir_power_c] = copy(out.power_c)
     sink[:ir_excess] = copy(out.energy)
-    sink[:ir_shift] = TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab)
+    sink[:ir_shift] = TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab,sink[:ir_bath])
 end
 
 # Only the angular closure needs the extra coefficients. Do not modify

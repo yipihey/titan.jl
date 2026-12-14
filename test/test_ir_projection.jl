@@ -1,5 +1,5 @@
 module ProjectedInfrared
-using Test, ForwardDiff, LinearAlgebra
+using Test
 include("../scripts/ir_front.jl")
 
 @testset "Analytic references for a central source" begin
@@ -12,6 +12,15 @@ include("../scripts/ir_front.jl")
         before = [front_reference(tau,100.,rate,rate÷4,32) for rate in (4,8,16)]
         @test all(iszero,last.(before))
         @test all(diff(first.(before)) .< 0)
+    end
+    # The transfer kernel for uniform forcing integrated over distance
+    # gives the elapsed time. Its first distance moment equals t²/2
+    # for the second-order time integrator. The analytic coefficients
+    # use the solver's Float64 constants, checked to accumulated ulps.
+    for steps in (1,4,8,16)
+        c = tr_kernel(steps)
+        @test C2*sum(c) ≈ steps rtol=32eps()
+        @test C2^2*sum(k*c[k] for k in eachindex(c)) ≈ steps^2/2 rtol=32eps()
     end
 end
 
@@ -28,7 +37,7 @@ end
     projected = deepcopy(raw)
     # An independent flux, changed at two interior faces.
     power = raw.power_c + [0.,0.001,-0.002,0.,0.]
-    offset = Rays.split_streaming!(projected,grid,χ,h,power)
+    offset = Rays.split_streaming!(projected,grid,χ,h,power,bath)
     @test offset[1]<0 && offset[2]>0 && offset[3]<0 && iszero(offset[4])
     @test projected.power_c == power
     @test projected.energy ≈ raw.energy+offset
@@ -41,13 +50,28 @@ end
         @test abs(defect) <= 64eps()*grid.volume[k]*bath
         @test projected.energy[k] > -bath
     end
-    @test projected.inward - projected.outward ≈ raw.inward - raw.outward
-    @test Rays.factors!(zeros(4),geo,projected,bath) ≈
-        Rays.split_factors!(zeros(4),geo,raw,bath .+ recomputed)
-    # Pressure depends on the current moment even at fixed ray source.
-    f(x) = Rays.split_factors!(zeros(eltype(x),4),geo,raw,x)
-    E = bath .+ recomputed
-    @test ForwardDiff.jacobian(f,E) ≈ LinearAlgebra.Diagonal((1/3 .- f(E))./E)
+    @test Rays.factors!(zeros(4),geo,projected,bath) ≈ Rays.factors!(zeros(4),geo,raw,bath)
+    @test (bath .+ projected.inward)./(bath .+ projected.outward) ≈
+          (bath .+ raw.inward)./(bath .+ raw.outward)
+    # Do not clip an invalid flux or partially update the history.
+    bad = copy(power)
+    bad[end] = 1000.
+    invalid = deepcopy(raw)
+    @test isnothing(Rays.split_streaming!(invalid,grid,χ,h,bad,bath))
+    @test invalid.inward == raw.inward && invalid.outward == raw.outward
+    @test invalid.power_c == raw.power_c && invalid.energy == raw.energy
+    dark = Rays.isotropic(grid,fill(-bath,4))
+    @test isnothing(Rays.split_streaming!(dark,grid,χ,h,power,bath))
+end
+
+@testset "Directional positivity at a bright core edge" begin
+    # The additive split made some dark rays negative on these grids.
+    for n in (8,16,32,64), tau in (4.,16.), tie in (0.,1.)
+        row = sphere(n,tau;core=100.,tie_hi=tie)
+        @test row.min_I >= 0
+        @test row.gap <= 2n*eps()*100
+        @test max(row.energy_row,row.flux_row)<1e-10
+    end
 end
 
 @testset "Implicit sphere, resolved transfer and diffusion" begin

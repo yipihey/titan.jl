@@ -1,5 +1,9 @@
 # A common energy flux for time-dependent infrared transfer
 
+These results are pinned to `53d1a8d1`. Run the instructions below
+from that revision. The [weighted solver](../ir-weighted/README.md)
+uses a different angular redistribution in later experiments.
+
 Experimental continuation of [the momentum trial](../ir-momentum/README.md).
 No change to the opacity, input profile, boundary, timestep tolerances,
 rejection policy or non-transient equations. The trial addresses one

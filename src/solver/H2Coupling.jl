@@ -187,6 +187,7 @@ end
 
 function _accept_ir!(st,old,sink,θ)
     old.ir === nothing && return true
+    haskey(sink,:ir_shift) && sink[:ir_shift] === nothing && return false
     # A midpoint extrapolation can undershoot. Reject the stage through
     # the usual rollback path if TOTAL intensity becomes negative. This
     # check does not apply to the fictitious BDF2 history.

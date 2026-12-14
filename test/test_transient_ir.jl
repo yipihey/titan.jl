@@ -66,6 +66,10 @@ end
     sink = Dict(:ir_bath=>E,:ir_trial=>h)
     @test !Titan.Trbdf2._accept_ir!(copy(st),old,sink,0.5)
     @test Titan.Trbdf2._accept_ir!(copy(st),old,sink,1.)
+    # A nonpositive required shell mean must not fall through to
+    # accepting the unmodified (otherwise admissible) raw history.
+    invalid = Dict{Symbol,Any}(:ir_bath=>E,:ir_trial=>h,:ir_shift=>nothing)
+    @test !Titan.Trbdf2._accept_ir!(st,old,invalid,1.)
     @test iszero(old.ir.old) && iszero(st.ir_history)
     broken = copy(st)
     broken.E[1,1] *= 2
