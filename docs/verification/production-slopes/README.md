@@ -1,5 +1,19 @@
 # Localizing the production derivative discrepancies
 
+## Subsequent production suite
+
+On the Run 60 solver `f9eb08e3` the original production suite passed
+395 of 399 checks. The separate branch `science-production-tangents`
+at `cdef0fcac9591e0cc6558d5ec7654ac170cd3d06` records the test
+changes and results in `docs/verification/production-tangents`.
+All 518 revised checks passed. The [selected radiation branches](branches/README.md)
+and [thermal extrapolation](tangents/README.md) test local derivatives
+under explicit assumptions. The original finite differences across
+switches still exceed the earlier thresholds. The running calculation
+and the solver source are unchanged.
+
+## Historical measurements
+
 The [Run 55 production tests](../continuum/angular/continued.md)
 reported three failures. They remain open. This audit changes neither
 the equations nor the acceptance thresholds. It uses the D1 fixtures
