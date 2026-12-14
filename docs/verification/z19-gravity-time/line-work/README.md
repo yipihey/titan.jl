@@ -22,6 +22,10 @@ configured limit of 40 iterations per GMRES call. A Newton iteration
 can use multiple calls. These numbers alone do not count exhausted
 linear solves.
 
+The [decline after the peak](decline/README.md) includes a controlled
+timestep comparison at the same initial state and separate angular
+and frequency refinements up to line optical depth 912.
+
 At each listed step all transfer calls including cache hits equal
 the number of gas solves plus two initial fields. This check matters
 because failed attempts add GMRES work, and rebuilding the endpoint
