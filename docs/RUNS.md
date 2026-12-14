@@ -328,6 +328,13 @@ A numerical stop carries no implication for stellar death.
   indicates unavailable data or, for the ratio, nonpositive line loss.
   The equation of state already includes the binding energy. A ratio
   above one cannot by itself establish that the gas heats up.
+- Use `?run=run60&view=h2-net` to see when chemical channels oppose
+  one another. The signed fraction divides the separately saved net
+  H₂ rate by the sum of absolute channel rates. Each channel already
+  includes reverse reactions. A small fraction warns against attributing
+  net heating to the neutral three-body term alone. Separate Float32
+  rounding can give a magnitude slightly above unity. The same quantity
+  is available in Structure, at the density peak and in CSV exports.
 - Open **Accepted steps and run cost** with `?run=run55&view=steps`
   or scroll down. The central temperature and density plots use
   every accepted step, even between sparse profiles. Clicking a

@@ -531,6 +531,8 @@ const PANELS = [
   { s: "struct", t: "H₂ formation and destruction (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
     c: [["h2_rate_net", "total", false, false, "--run-a"], ["h2_rate_neutral", "3-body", false, false, "--run-b"],
         ["h2_rate_hm", "H⁻", false, false, "--c3"], ["h2_rate_ion", "H₂⁺", false, false, "--c6"]] },
+  { s: "struct", t: "Net H₂ rate / sum of absolute channel rates", cur: true, ref: 0,
+    c: [["h2_net_fraction","signed fraction"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
   { s: "struct", t: "H nuclei density (cm⁻³)", log: true, cur: true, c: [["nH_tot","H nuclei"]] },
   { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -597,7 +599,8 @@ function parcelScales(f) {
   });
   return {parcel_over_thermal,parcel_dT_K,parcel_to_cooler};
 }
-const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. The equation of state already includes this energy. Total heating also depends on other processes.";
+const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. HD exchange can offset most of this channel. The equation of state already includes binding energy. This term alone cannot determine total heating.";
+const netFractionNote = "The independently stored net H₂ rate divided by the sum of the absolute rates of six channels. Near zero, channels cancel. Positive means formation, negative means destruction. Each channel already includes its reverse reactions, so this cannot show cancellation within a channel. Missing rates or an all-zero denominator leave a gap.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
 const D0_H2 = 4.478007 * 1.602176634e-12; // Titan.Constants, erg per molecule
 function specificPower(power, logrho) {
@@ -610,7 +613,7 @@ function bindingRatio(rate, loss) {
 }
 const convNote = "Net convective heating per gram at the snapshot. Positive values mean more enthalpy enters the shell than leaves it. Turbulent energy exchange is separate.";
 const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from the stored log density and elemental mass fractions, including deuterium.";
-const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It does not measure integration error. The initial frame and zero H₂ abundance have no ratio.";
+const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. Fast formation and dissociation can cancel, giving a small value even when chemical relaxation is rapid. This ratio gives no integration error bound. The initial frame and zero H₂ abundance have no ratio.";
 const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
 function consecutiveGrid(previous,s,f) {
   return previous && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
@@ -842,6 +845,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["nH_tot"], note:hDensityNote};
   siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
     fields:["dt_over_chem"], note:hStepNote};
+  siteTracks[site+"_h2_net_fraction"] = {label:[label+" · net H₂ rate / sum of absolute channel rates",false],
+    fields:["h2_net_fraction"],note:netFractionNote};
   siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
     fields:["h2_step_change"], note:hChangeNote};
   siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
@@ -909,6 +914,12 @@ const couplingTracks = {
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
+function netFraction(f,j) {
+  let scale = 0;
+  for (const key of h2Channels) scale += Math.abs(f[key]?.[j]);
+  const net = f.h2_rate_net?.[j];
+  return finite(net) && finite(scale) && scale>0 ? net/scale : NaN;
+}
 couplingNotes.centre_h2_sum_ratio = "Central sum of the six rounded H₂ channels divided by the separately saved total. One means agreement. Negative means the sign reversed after rounding. Near cancellation use the saved total. Zero total or missing terms leave a gap. This checks the export precision only.";
 function channelRatio(f,j) {
   const net = f.h2_rate_net[j];
@@ -1335,6 +1346,8 @@ async function loadRun(e, retry=true) {
     }
     const checkRates = rateKeys.length===h2Channels.length+1 && rateKeys.includes("h2_rate_net") &&
       h2Channels.every(k=>rateKeys.includes(k));
+    const deriveFraction = checkRates && !("h2_net_fraction" in desc);
+    if (deriveFraction) desc.h2_net_fraction = netFractionNote;
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
@@ -1443,6 +1456,7 @@ async function loadRun(e, retry=true) {
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
+      if (deriveFraction) f.h2_net_fraction = mapZones(f.h2_rate_net,(_,j)=>netFraction(f,j));
       if (deriveH) f.nH_tot = mapZones(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveHm) f.hm_over_e = mapZones(f.nH_tot,(n,i)=>
@@ -3299,6 +3313,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
       RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
   if (requested===ST.run && QS.get("view")==="binding" &&
       RUNS[ST.run]?.scalars.includes("centre_binding_over_lines")) openStepTrack("centre_binding_over_lines");
+  if (requested===ST.run && QS.get("view")==="h2-net" &&
+      RUNS[ST.run]?.scalars.includes("centre_h2_net_fraction")) openStepTrack("centre_h2_net_fraction");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

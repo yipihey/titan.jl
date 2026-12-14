@@ -19,6 +19,10 @@ function rows(path) {
     page.on("pageerror",e=>errors.push(String(e)));
     await page.goto(url);
     await page.waitForFunction(()=>window.__ready);
+    if (new URL(url).searchParams.get("view")==="h2-net") {
+      assert.equal(await page.inputValue("#ty"),"centre_h2_net_fraction");
+      assert.match(await page.textContent("#chemNote"),/six channels/);
+    }
     const [download] = await Promise.all([page.waitForEvent("download"),page.click("#trackCSV")]);
     const [header,...records] = fs.readFileSync(await download.path(),"utf8").trim().split("\r\n");
     const names = JSON.parse("["+header+"]");
@@ -29,7 +33,7 @@ function rows(path) {
     let count = 0;
     for (const [site,path] of [["centre",central],["peak",peak]]) {
       const samples = rows(path);
-      for (const field of ["xH2","neutral_over_hm","neutral_over_net","nH_tot","dt_over_chem"]) {
+      for (const field of ["xH2","neutral_over_hm","neutral_over_net","nH_tot","dt_over_chem","h2_net_fraction"]) {
         const key = site+"_"+field;
         const col = names.indexOf(key);
         assert(col>=0,key);
@@ -49,7 +53,9 @@ function rows(path) {
             count++;
             continue;
           }
-          const expected = field==="xH2" ? Math.fround(s.xH2) :
+          const scale = [s.hm,s.ion,s.neutral,s.electron,s.lw,s.hd].reduce((sum,x)=>sum+Math.abs(x),0);
+          const expected = field==="h2_net_fraction" ? (scale>0 ? s.net/scale : NaN) :
+            field==="xH2" ? Math.fround(s.xH2) :
             field==="neutral_over_hm" ? (s.hm>0 && s.neutral>0 ? s.neutral/s.hm : NaN) :
             s.net!==0 ? s.neutral/s.net : NaN;
           assert.equal(row[col],Number.isFinite(expected)?String(expected):"",key+" step "+s.step);
@@ -98,6 +104,18 @@ function rows(path) {
       return at(1,8,0.5,-4)===4 && at(1,8,0.5,0)===0 &&
         [at(0,8,0.5,2), at(1,8,0,2), at(1,NaN,0.5,2),
          at(1,8,0.5,NaN), hydrogenDensity(-15,-1,NaN)].every(Number.isNaN);
+    }));
+    assert(await page.evaluate(()=>{
+      const f = Object.fromEntries(h2Channels.map(k=>[k,[0]]));
+      f.h2_rate_net = [0];
+      if (!Number.isNaN(netFraction(f,0))) return false;
+      f.h2_rate_hd[0] = -4;
+      f.h2_rate_neutral[0] = 4;
+      if (netFraction(f,0)!==0) return false;
+      f.h2_rate_net[0] = -1;
+      if (netFraction(f,0)!==-1/8) return false;
+      delete f.h2_rate_lw;
+      return Number.isNaN(netFraction(f,0));
     }));
     assert.equal(values.get(0)[names.indexOf("centre_dt_over_chem")],"");
     await page.selectOption("#ty","T_c");
