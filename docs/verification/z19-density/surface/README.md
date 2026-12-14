@@ -85,6 +85,8 @@ column also compensates the rounding of the forward square.
 This test holds every other rate fixed. It neither resolves the
 [conflicting equilibrium ratios](../hd-cycle/README.md) nor implies
 that the actual H₂ fraction increases between snapshots.
+The [direct-product trial](product/README.md) checks all 26 central
+states and repeats three complete intervals with the revised arithmetic.
 
 ## Reproduce
 

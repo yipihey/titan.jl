@@ -1,5 +1,5 @@
 # Independent one-interval probes, never a continuation of the managed run.
-# julia --project=SOLVER scripts/cloud_hd_replay.jl TABLES RUN PIN NEW_DIR control|association|reverse STEP...
+# julia --project=SOLVER scripts/cloud_hd_replay.jl TABLES RUN PIN NEW_DIR control|association|reverse|product STEP...
 include("refine_cloud_step.jl")
 include("verified_cloud.jl")
 

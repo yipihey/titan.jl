@@ -1,0 +1,4 @@
+kinetics_sha256 = "a0253d219338f3dcaab984f94c4ef81cdd41cced84d77edf7d0f149579c52044"
+model = "product"
+prefix_sha256 = "61744450801650200ce57c13fd4553b52953d7955c8f09aa8ff3c56d406caec7"
+steps = [239, 237, 255]

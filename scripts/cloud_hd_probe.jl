@@ -4,6 +4,13 @@
 function hd_probe(model)
     file = joinpath(pkgdir(Titan),"src","kinetics","PrimordialNet.jl")
     sha = Experiment.digest(file)
+    # The arithmetic trial loads a separate project with unchanged
+    # reaction coefficients. It needs no in-memory rate replacement.
+    if model == "product"
+        sha == "a0253d219338f3dcaab984f94c4ef81cdd41cced84d77edf7d0f149579c52044" ||
+            error("Expected the direct reverse-product trial")
+        return sha
+    end
     sha == "ec89d2ce032b537a55c57b0aa834c3dc4d82cd5241a73dd2ee7bffc2518322ed" ||
         error("Unexpected chemistry source")
     model == "control" && return sha
