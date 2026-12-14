@@ -88,6 +88,19 @@ The signed energy discrepancy increases slightly in both trials.
 Two individual steps cannot establish long-term accuracy or justify
 making secant the default.
 
+## Exact restart of the separate experiment
+
+A second process recovered the saved step 156 secant trial from
+Run 57 checkpoint 155 without the replay time cap. Starting at
+the trial endpoint, let the controller choose the next step with
+retained workspaces. Reload the trial file, allocate fresh workspaces
+and integrate independently. The two [continuations](restart.csv)
+give identical states and stage results at step 157. The two explorer
+evaluations at the restart boundary agree on all 133 radial fields
+and 48 scalars. The approach row compares against the trial file.
+The fresh row compares against the retained continuation. Neither
+row uses the original Picard solution as the expected result.
+
 ## Reproduction
 
 Use the [Run 57 environment](../README.md), the original RUN and a fresh OUT.
@@ -152,4 +165,6 @@ j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$SOLVE
 cmp "$OUT/stages/closure.csv" "$f/closure.csv"
 cut -d, -f1-24,28 "$OUT/stages/comparison.csv" > "$OUT/states.csv"
 cut -d, -f1-24,28 "$f/comparison.csv" | cmp - "$OUT/states.csv"
+"${j[@]}" scripts/check_cloud_restart.jl "$TABLES" "$RUN" "$p/prefix.sha256" 156 "$OUT/restart" "$OUT/stages/trial-156.h5" --secant
+cmp "$OUT/restart/restart.csv" "$f/restart.csv"
 ```
