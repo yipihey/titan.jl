@@ -39,6 +39,32 @@ and 40. At 30 and 40 the corresponding fastest outward faces were
 Explorer profiles average adjacent face velocities, a separate
 difference from cadence.
 
+### Does a single peak determine the comparison?
+
+The [time averages](average.csv) weight the largest outward speed
+at each accepted step by physical time. Use the first shared sample
+at 2,000,000 s through 15,000 yr. Interpolate that scalar linearly,
+including the fraction of the last interval up to the cutoff. The
+fastest face can change. This statistic describes neither the speed
+of a specific parcel nor a mass flux.
+
+| Red history | Mean (m/s) | Range using endpoint choices (m/s) |
+|---|---:|---:|
+| 47 | 95.83 | 85.85 to 105.77 |
+| 49 | 4.54 | 1.78 to 7.07 |
+| 54–55 | 4.44 | 1.68 to 7.11 |
+| Compact | 21.77 | 14.62 to 28.74 |
+| Compact 0.03 | 20.17 | 11.12 to 28.84 |
+| Compact clean | 27.04 | 16.38 to 37.67 |
+
+For each interval, including the last partial one, hold the smaller
+or larger of the two bracketing speeds throughout. The two resulting
+means show sensitivity to sampling. They cannot bound unsampled
+extrema. Even the smaller estimate for the compact clean run exceeds
+the larger estimates for both integrated-density runs. The compact
+run is quieter than 47 by either measure. These are different grids
+and different physics. A causal test needs matched inputs.
+
 The [velocity history](../../explorer/README.md) uses these same
 shell means. At the peak face step of each history the maximum mean
 is 271.89 m/s in Run 47 (step 51), 19.18 m/s in Run 49 (step 38)
@@ -176,7 +202,8 @@ julia --startup-file=no --compiled-modules=existing -t1 -O0 --project="$SOLVER" 
 cmp "$OUT/seeds.csv" "docs/verification/red/startup/seeds-$NAME.csv"
 ```
 
-Run `python3 -B compare.py | cmp - summary.csv` here. For 47, run
+Run `python3 -B compare.py | cmp - summary.csv` and
+`python3 -B compare.py --average | cmp - average.csv` here. For 47, run
 `python3 -B scripts/red_reversal.py "$RUN47" 84` at repository root.
 The first 41 rows agree with the earlier control. The other local
 histories are the archived [49](../density/settling/history.csv)
