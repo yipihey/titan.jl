@@ -618,6 +618,20 @@ at every saved frame. The two transfer counters, when available, include
 rejected attempts. A cache hit reuses an identical transfer input.
 Counts exclude profile generation. A cold restart can reduce cache hits.
 
+Each completed row of `h2_stages.csv` records work within that accepted
+stage. The `solves` column counts gas solves. The `newton` and `gmres`
+columns sum their nonlinear and linear iterations. The `predictions`
+column counts gas solves with a predicted field. The final solve always
+uses the unmodified transfer. The stage counters omit any earlier
+discarded stage, even an endpoint retried at the same timestep.
+Whole-step GMRES and transfer counts include discarded attempts.
+
+`first_thermal` is the dimensionless thermal mismatch at the first
+refresh after solving the gas. `thermal` records the last refresh.
+`thermal_zone` is the one-based shell index of the final maximum,
+choosing the first shell in a tie. These measurements use existing
+transfer and solver results and add no extra sweeps.
+
 Stage powers are in erg/s. Positive gas loss means cooling. Positive
 escape is outward. At each accepted stage the solver compares the shell
 powers used in the gas solve with the refreshed luminosity differences.

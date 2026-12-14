@@ -16,6 +16,12 @@ struct H2Balance
     solves::Int
     # Signed continuum pressure work. Report separately from H₂ escape.
     rad_pressure_erg_s::Float64
+    # Counts cover exactly this attempted stage, including all refreshes.
+    newton::Int
+    gmres::Int
+    predictions::Int
+    first_thermal::Float64
+    thermal_zone::Int
 end
 
 # Every argument of the formal sweep and material response other than
@@ -174,7 +180,7 @@ function initialize_h2!(st,cfg,bc,lines::H2Coupling)
     nothing
 end
 
-function _line_balance(sink,ws,dt,iteration)
+function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_thermal)
     held = sink[:h2_volume] .* sink[:h2_loss]
     fresh = diff(ws.luminosity)
     change = fresh .- held
@@ -183,8 +189,10 @@ function _line_balance(sink,ws,dt,iteration)
     scale = sum(abs,fresh)
     relative = scale > 0 ? sum(abs,change)/scale : all(iszero,change) ? 0.0 : Inf
     defect = dt .* change ./ (sink[:dm] .* sink[:cs].^2)
-    balance = H2Balance(sum(held),last(ws.luminosity),relative,maximum(abs,defect),
-                        iteration,sink[:rad_pressure_erg_s])
+    thermal,zone = findmax(abs,defect)
+    balance = H2Balance(sum(held),last(ws.luminosity),relative,thermal,
+                        iteration,sink[:rad_pressure_erg_s],newton,gmres,predictions,
+                        iteration==1 ? thermal : first_thermal,zone)
     balance, defect
 end
 
@@ -286,6 +294,8 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
     niters = ncauchy = 0
     previous = nothing
     predicted = false
+    gm_start, pred_start = nk.gmres_total, lines.predictions
+    first_thermal = nothing
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
@@ -298,7 +308,9 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         result.converged || return status
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         field = _transfer!(lines,sink,cfg,bc)
-        balance, defect = _line_balance(sink,lines.ws,dt,iteration)
+        balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
+            gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)
+        first_thermal = balance.first_thermal
         small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
         if small && !predicted
             status = _finish_ir!(status,st,old,sink,L,dt,θ)

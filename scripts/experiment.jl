@@ -331,7 +331,8 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             for (label,b) in ((:midpoint,h2.midpoint),(:endpoint,h2.endpoint))
                 b === nothing && continue
                 append_row(joinpath(dir,"h2_stages.csv"),(;step=st.step,stage=label,b.solves,
-                    held_erg_s=b.held,escaped_erg_s=b.escaped,b.relative,b.thermal))
+                    held_erg_s=b.held,escaped_erg_s=b.escaped,b.relative,b.thermal,
+                    b.newton,b.gmres,b.predictions,b.first_thermal,b.thermal_zone))
             end
         end
         ledger = res.mode == :trbdf2 ? check_trbdf2_energy(prev,stage,st,cfg,bc,res.dt_used;h2) :
