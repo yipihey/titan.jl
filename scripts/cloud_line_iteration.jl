@@ -1,6 +1,6 @@
 # Offline fixed-point experiment on pinned checkpoints. New revisions
-# support a typed iteration control. Only the original Run 56 revision
-# needs the archived process-local hook.
+# support a typed iteration control. The Run 56 and 60 revisions
+# need the archived process-local hook.
 # Usage: julia --project=SOLVER scripts/cloud_line_iteration.jl TABLES RUN PIN NEW_DIR STEP...
 using Titan
 using Titan.Trbdf2: H2Coupling, advance_step!
@@ -18,6 +18,7 @@ end
 LineHistory() = LineHistory(nothing,Float64[],false)
 const accelerate = Ref(false)
 const steps_file = Ref("")
+const run60_hook = Ref(false)
 
 # Estimate a scalar correction from the last two signed defects in
 # exactly the per-shell thermal units of the existing acceptance test.
@@ -44,7 +45,7 @@ function propose_field(f,p,a)
     H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
 end
 
-function line_update!(h,st,sink,ws,dt,θ,b,f,limit,result,gm)
+function line_update!(h,st,sink,ws,dt,θ,b,f,limit,result,gm,timing=nothing)
     r = dt .* (diff(ws.luminosity) .- sink[:h2_volume] .* sink[:h2_loss]) ./
         (sink[:dm] .* sink[:cs].^2)
     abspeak,zone = findmax(abs,r)
@@ -55,9 +56,16 @@ function line_update!(h,st,sink,ws,dt,θ,b,f,limit,result,gm)
     accept = small && !h.mixed
     a = accelerate[] && !small && h.previous!==nothing ? secant_weight(r,h.defect) : 0.
     next = iszero(a) ? f : propose_field(f,h.previous,a)
-    Experiment.append_row(steps_file[],(;step=st.step+1,trial=accelerate[],dt,theta=θ,
+    row = (;step=st.step+1,trial=accelerate[],dt,theta=θ,
         iteration=b.solves,result.niters,gmres=gm,b.relative,b.thermal,zone,
-        signed=r[zone],alpha=a,mixed_input=h.mixed,mixed_next=next!==f,accept))
+        signed=r[zone],alpha=a,mixed_input=h.mixed,mixed_next=next!==f,accept)
+    if timing!==nothing
+        row = (;row...,timing...,radius_cm=st.r[zone+1],temperature_K=st.T[zone],
+               mass_cs2=sink[:dm][zone]*sink[:cs][zone]^2,
+               held_erg_s=sink[:h2_volume][zone]*sink[:h2_loss][zone],
+               fresh_erg_s=diff(ws.luminosity)[zone])
+    end
+    Experiment.append_row(steps_file[],row)
     h.previous,h.defect,h.mixed = f,r,next!==f
     next,accept
 end
@@ -67,9 +75,11 @@ end
 function install_line_trial(root)
     path = "src/solver/H2Coupling.jl"
     file = joinpath(pkgdir(Titan),path)
-    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==
-        "1a3cc630dc9e9fc9b277ae4d0ae7f0bd5e418b156376ef5ec5e97e77be1846ff" ||
-        error("Expected Run 56 line solver")
+    digest = Experiment.digest(file)
+    run60_hook[] = digest=="0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b"
+    digest==Experiment.digest(joinpath(root,"source",path)) &&
+        (run60_hook[] || digest=="1a3cc630dc9e9fc9b277ae4d0ae7f0bd5e418b156376ef5ec5e97e77be1846ff") ||
+        error("Expected Run 56 or 60 line solver")
     src = read(file,String)
     start = first(findfirst("function _solve_stage!(lines::H2Coupling",src))
     stop = first(findfirst("_with_budget(::Nothing",src))
@@ -82,6 +92,13 @@ function install_line_trial(root)
         test=>"""field,accepted = Main.line_update!(history,st,sink,lines.ws,dt,θ,balance,field,
             cfg.solver.h2_coupling_tol,result,nk.gmres_total-gm_before)
         if accepted""")
+    if run60_hook[]
+        body = replace(body,
+            "result = newton_solve!"=>"solve_start = time_ns()\n        result = newton_solve!",
+            "niters += result.niters"=>"solve_s = (time_ns()-solve_start)*1e-9\n        niters += result.niters",
+            "field = _transfer!(lines,sink,cfg,bc)"=>"transfer_start = time_ns()\n        field = _transfer!(lines,sink,cfg,bc)\n        transfer_s = (time_ns()-transfer_start)*1e-9",
+            "nk.gmres_total-gm_before)"=>"nk.gmres_total-gm_before,(;solve_s,transfer_s))")
+    end
     Base.include_string(Titan.Trbdf2,body,file)
 end
 
@@ -128,7 +145,7 @@ function replay_lines(tables,root,pin,out,steps)
                 max_drho=delta(st.rho,ref.rho),max_dx=delta(st.x_chem,ref.x_chem),
                 max_du=delta(st.u,ref.u),max_pop=delta(st.h2_pops,ref.h2_pops),
                 wall_s=elapsed.time,compile_s=elapsed.compile_time,bytes=elapsed.bytes)
-            if native_iteration
+            if native_iteration || run60_hook[]
                 for (name,stage_balance) in ((:midpoint,res.h2.midpoint),(:endpoint,res.h2.endpoint))
                     e = stage_balance
                     max(e.relative,e.thermal) <= settings.solver.h2_coupling_tol ||
@@ -136,8 +153,10 @@ function replay_lines(tables,root,pin,out,steps)
                     Experiment.append_row(joinpath(out,"closure.csv"),
                         (;step=k,trial,stage=name,e.solves,e.held,e.escaped,e.relative,e.thermal))
                 end
-                trial || lines.predictions == 0 || error("Control used prediction")
-                row = (;row...,predictions=lines.predictions)
+                if native_iteration
+                    trial || lines.predictions == 0 || error("Control used prediction")
+                    row = (;row...,predictions=lines.predictions)
+                end
                 trial && save_checkpoint(joinpath(out,"trial-$k.h5"),st,settings)
             end
             Experiment.append_row(joinpath(out,"comparison.csv"),row)
