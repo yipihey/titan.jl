@@ -1,0 +1,122 @@
+# Decompose accepted energy increments. Reconstruct the TR quadrature
+# point from an exactly replayed stage. No new nonlinear solve.
+include("cloud_ir_stages.jl")
+using Titan.Residuals: compute_scales, idx_E
+using Titan.Gravity: potential_jump, outer_specific_energy
+using Titan.EnergyLedger: _energy_components
+using Titan.Constants: G_NEWTON
+using Titan.MeshMotion: zone_volume
+
+# At fixed radii the exact self energy is bilinear in the nodal
+# weights and enclosed masses. Evaluate its quadratic part on a change
+# of state. The fixed halo contributes only a linear term.
+function self_quadratic(a,b)
+    a.r==b.r && iszero(first(a.r)) || error("Expected fixed radii from zero")
+    result = 0.
+    for k in 1:a.nz
+        dm = (b.rho[k]-a.rho[k])*zone_volume(a.r[k],a.r[k+1],true)
+        ratio(j) = j==1 ? 0. : (b.m[j]-a.m[j])/a.r[j]
+        result -= (G_NEWTON/2)*dm*(ratio(k)+ratio(k+1))
+    end
+    result
+end
+
+# Difference high and low parts along the same ray before summing.
+# On the fixed mesh the bath is constant and cancels exactly.
+function ray_change(a,b)
+    grid = Titan.TimeRays.disk(a.r)
+    delta = zeros(a.nz)
+    idx = 0
+    for j in 1:a.nz, k in j:a.nz
+        idx += 1
+        diff(d) = b.ir_history[idx,d]-a.ir_history[idx,d]
+        delta[k] += grid.area[j]*grid.length[idx]*((diff(1)+diff(3))+(diff(2)+diff(4)))
+    end
+    delta
+end
+
+function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
+    sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
+    w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+    n = st.nz
+    w.En==st.E && w.rθ==st.r && w.ur==w.uθ || error("Need a fixed sphere")
+    # This snapshot has no held H2 loss. Include its signed time
+    # integral separately in the interval total. Continuum rows have
+    # no dependence on held line populations in this configuration.
+    !haskey(sink,:h2_loss) || error("Unexpected H2 field")
+    rows = sink[:residual]
+    therm = compute_scales(st,cfg;dt).rad_therm
+    continuum = zeros(L.ng,n)
+    stored = similar(continuum)
+    matter = momentum = gravity = internal = 0.
+    for k in 1:n
+        off = (k-1)*L.neqn
+        for g in 1:L.ng
+            continuum[g,k] = (weight*dt)*rows[off+idx_E(L,g)]
+            stored[g,k] = weight*(w.En[g,k]*w.dVn[k]-old.E_vol[g,k])
+        end
+        # Undo the thermalized row combination before summing the
+        # separate gas and radiation rows.
+        matter += weight*dt*rows[off+L.it] - (therm[k] ? sum(view(continuum,:,k)) : 0.)
+        internal += weight*(w.dmn[k]*w.en[k]-old.dm[k]*old.e_int[k])
+        if k>1
+            momentum += weight*dt*w.uθ[k]*rows[off+L.iu]
+            M = (w.dmθ[k]+w.dmθ[k-1])/2
+            gravity += weight*dt*w.dmdt[k]*potential_jump(st.r,w.mθ,k,M,bc.ext_halo)
+        end
+    end
+    specific = outer_specific_energy(st.r[n],st.r[n+1],w.mθ[n],w.mθ[n+1],w.dmθ[n],bc.ext_halo)
+    boundary = weight*dt*w.dmdt[n+1]*specific
+    (;continuum,stored,matter,momentum,gravity,internal,boundary)
+end
+
+function audit_ledger(lit,root,pin,stages,out,steps)
+    inputs = sort!(unique(vcat(steps.-1,steps)))
+    verify_cloud_inputs(root,pin,inputs)
+    last,cfg,bc = Experiment.restore(root)
+    cfg.hydro.compatible_gravity_work && cfg.mesh.mode==:eulerian &&
+        bc.outer_kind==:inflow && cfg.hydro.gravity==:newtonian || error("Expected Run 56 gravity")
+    L = Experiment.check_layout(last,cfg)
+    replay_tables(lit,cfg)
+    mkdir(out)
+    for step in steps
+        a = archived_cloud_state(root,cfg,step-1)
+        b = archived_cloud_state(root,cfg,step)
+        dir = joinpath(stages,string(step))
+        s,c = load_checkpoint(joinpath(dir,"tr-stage-only.h5"))
+        copied,d = load_checkpoint(joinpath(dir,"bins-1.h5"))
+        c==d==cfg && a.r==s.r==b.r && isequal(copied,b) || error("Not an exact replay")
+        old = build_old_stage(a,cfg)
+        mid = combine_bdf2_old(a,s,cfg;bc,old_n=old)
+        t = ledger_stage(s,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF)
+        u = ledger_stage(b,mid,cfg,bc,L,C2*b.dt,1.,1.)
+        start,stop = (_energy_components(state,cfg,bc.ext_halo) for state in (a,b))
+        delta(key) = Float64(getproperty(stop,key)-getproperty(start,key))
+        ray = ray_change(a,b)
+        # The first (midpoint) quadrature is exact for a quadratic.
+        # Expand the BDF history about b, where its powers are evaluated.
+        temporal = B_BDF*self_quadratic(a,b)-(1+B_BDF)*self_quadratic(s,b)
+        for k in 1:b.nz, g in 1:L.ng
+            V = old.dV[k]
+            E = b.E[g,k]
+            change = V*(E-a.E[g,k])
+            # The physical endpoint difference is measured before
+            # multiplying by the volume. Compare with storage in rows.
+            row = (;step,k,g,V,E,spacing=V*eps(E),change,angular=g==1 ? ray[k] : missing,
+                tr=t.continuum[g,k],bdf=u.continuum[g,k],
+                tr_storage=t.stored[g,k],bdf_storage=u.stored[g,k])
+            Experiment.append_row(joinpath(out,"cells.csv"),row)
+        end
+        total(k) = getproperty(t,k)+getproperty(u,k)
+        row = (;step,dt=b.dt,gas_row=total(:matter),momentum=total(:momentum),
+            gravity=total(:gravity),gravity_boundary=total(:boundary),temporal,
+            gas_storage=total(:internal),dgas=delta(:E_int),dgrav=delta(:E_grav),
+            dkin=delta(:E_kin),dturb=delta(:E_turb),drad=delta(:E_rad))
+        Experiment.append_row(joinpath(out,"parts.csv"),row)
+    end
+    verify_cloud_inputs(root,pin,inputs)
+end
+
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    audit_ledger(ARGS[1:5]...,parse.(Int,ARGS[6:end]))
+end
