@@ -1120,10 +1120,11 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // ---------------------------------------------------------------------------------------------------------------------
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
+const DELTA_LAYOUT = "frame-delta-v1";
 async function runFile(path, version, optional=false, headers={}) {
   // Full, versioned profiles may be revalidated on reopening the page.
   // Never cache a suffix, which only makes sense alongside its exact prefix.
-  const full = headers["X-Titan-Layout"] === "byteplanes-v1" && !headers["X-Titan-Prefix"];
+  const full = ["byteplanes-v1",DELTA_LAYOUT].includes(headers["X-Titan-Layout"]) && !headers["X-Titan-Prefix"];
   const r = await fetch(url(path, version), {cache:full ? "no-cache" : "no-store",headers});
   if (!r.ok && (!optional || r.status === 409))
     throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
@@ -1133,7 +1134,8 @@ async function runBytes(e, v, file, prev, optional=false) {
   const binary = file === "frames.f32";
   if (binary && e.binary_version && prev?.source?.binary_version === e.binary_version && prev.buf)
     return {buf:prev.buf, prefix:prev.buf.byteLength};
-  const headers = {}, layout = binary ? "byteplanes-v1" : "text-v1";
+  const headers = {}, layout = binary ?
+    (e.profile_layout === DELTA_LAYOUT ? DELTA_LAYOUT : "byteplanes-v1") : "text-v1";
   let prior;
   if ((binary ? e.profile_layout : e.text_layout) === layout) {
     headers["X-Titan-Layout"] = layout;
@@ -1162,6 +1164,22 @@ async function runBytes(e, v, file, prev, optional=false) {
   if (!binary) out.set(src,offset);
   else for (let i=0, j=offset; i<n; i++, j+=4) {
     out[j]=src[i]; out[j+1]=src[i+n]; out[j+2]=src[i+2*n]; out[j+3]=src[i+3*n];
+  }
+  if (encoding === DELTA_LAYOUT) {
+    const stride=Number(response.headers.get("X-Titan-Stride"));
+    if (!Number.isSafeInteger(stride) || stride<=0 || stride%4 || stride!==e.profile_stride)
+      throw Error("invalid frame stride for " + file);
+    // The suffix starts with a literal frame. Add each previous frame
+    // as little-endian bytes, discarding carry at the frame boundary.
+    for (let start=offset+stride; start<out.length; start+=stride) {
+      const end=Math.min(start+stride,out.length);
+      let carry=0;
+      for (let i=start; i<end; i++) {
+        const word=out[i]+out[i-stride]+carry;
+        out[i]=word;
+        carry=word>>>8;
+      }
+    }
   }
   return {buf:out.buffer,prefix:offset};
 }

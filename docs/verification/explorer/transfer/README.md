@@ -1,5 +1,57 @@
 # Explorer transfer and storage
 
+## Current format and mobile measurements
+
+The [60-run check](delta.csv) compared both encodings with the raw bytes
+of 8,619 profiles at matched versions. Across the catalog the original
+streams total 472,976,432 bytes. Byte planes and gzip use 157,090,412
+bytes. Adding frame differences uses 130,284,402 bytes, another 17.1%
+reduction. All 55 eligible entries shrank. Five entries used the
+previous encoding. The catalog includes overlapping runs.
+
+| Run 57, 329 frames | Profile bytes | Cold (s) | Reopen (s) |
+|---|---:|---:|---:|
+| [Previous server, local](before-after.jsonl) | 5,469,043 | 5.519 | 0.949 |
+| [New server, local](before-after.jsonl) | 4,544,596 | 4.758 | 0.956 |
+| [New server, public Funnel](delta-phone.jsonl) | 4,544,596 | 4.788 | 0.947 |
+| [New packed copy, local](delta-frozen.jsonl) | 4,544,596 | 4.648 | 0.909 |
+
+All four used the same browser code and mobile settings described
+below. The first two used the same 60-entry catalog. These are
+individual measurements from the host. The SHA-256 matched the raw
+profile every time. Reopens transferred zero profile bytes. The
+complete packed Run 57 copy takes 5,041,350 bytes including the
+index, performance data and manifest.
+
+In a separate [live check through Funnel](delta-live.jsonl), the
+browser followed Run 60 from step 185 to 187. It downloaded 24,595
+and 24,631 profile bytes on refresh, reusing 9,895,200 and 9,948,400
+bytes respectively. At all three steps the profile digest matched
+the writer, and temperature and timestep matched the solver history.
+The commands under live updates below also check both text files.
+
+For `frame-delta-v1`, treat each frame as a little-endian unsigned
+integer. Subtract its predecessor modulo 256 raised to the frame size
+in bytes, then shuffle byte planes and gzip. Borrow passes between
+words within each frame. The browser reverses this by adding bytes
+with carry. Each response starts with a literal frame, including a
+suffix after a verified prefix. A partial last frame uses its actual
+length. The stride comes from the frame index, appears in both the
+catalog and response, and participates in the cache validator. This
+preserves all Float32 bit patterns. No physical values are subtracted.
+
+Use the catalog command below to check both formats. For the browser
+comparison, serve the same runs with the previous server at `3ced00e6`
+and the current server, using the current page for both.
+
+```sh
+node test/explorer_transfer.cjs --reopen "${OLD}?run=run57" "${URL}?run=run57" "$RUN/export/frames.f32"
+node test/explorer_append.cjs "$RUN/export"
+python3 -B test/test_explorer_server.py
+```
+
+## Original byte-plane measurements
+
 Run 57 has 329 frames, 100 zones and 133 stored profile fields.
 The raw Float32 stream is 17,502,800 bytes. The packed profile is
 5,469,043 bytes. The complete managed export directory occupies

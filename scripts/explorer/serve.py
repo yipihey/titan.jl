@@ -394,7 +394,7 @@ class Run:
         if export == self.root and (export / profiles.INDEX).exists():
             self.files["frames.f32"] = export / profiles.BINARY
             self.files[profiles.INDEX] = export / profiles.INDEX
-            self.snapshot = profiles.inspect_snapshot(export)
+            self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
             self.frozen_version = self.version()
 
     def regular_sphere(self):
@@ -490,6 +490,9 @@ class Run:
         if index.is_file():
             meta = json.loads(index.read_text())
             if meta["frames"]:
+                stride = self.packed_stride if self.snapshot is not None else profiles.fixed_stride(meta)
+                if stride:
+                    entry.update(profile_layout=profiles.DELTA, profile_stride=stride)
                 last = meta["frames"][-1]
                 s = dict(zip(meta["scalars"],last["s"],strict=True))
                 entry.update(frames=len(meta["frames"]), step=s["step"], t_yr=s["t_yr"],
@@ -504,7 +507,8 @@ class Run:
             raise ValueError("changed before read")
         data = self.files[key].read_bytes()
         if self.snapshot is not None and key == "frames.f32" and not encoded:
-            data = profiles.interleave(gzip.decompress(data))
+            data = profiles.frame_delta(profiles.interleave(gzip.decompress(data)),
+                                        self.packed_stride,decode=True)
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("abn02",None)
@@ -660,6 +664,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
                 path = path[len(prefix):]
             compress = profiles.gzip_ok(self.headers.get("Accept-Encoding",""))
             layout = None
+            stride = 0
             etag = None
             unchanged = False
             encoded = False
@@ -673,10 +678,17 @@ def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
                     mime = "application/json"
                 elif path in routes:
                     run,key = routes[path]
-                    if key == "frames.f32" and self.headers.get("X-Titan-Layout") == profiles.LAYOUT:
-                        layout = profiles.LAYOUT
-                        encoded = compress and run.snapshot is not None
-                    data = run.read(key, request.query.removeprefix("v="), encoded=encoded)
+                    version = request.query.removeprefix("v=")
+                    requested = self.headers.get("X-Titan-Layout")
+                    if key == "frames.f32" and requested in (profiles.LAYOUT,profiles.DELTA):
+                        layout = requested
+                        if layout == profiles.DELTA:
+                            stride = (run.packed_stride if run.snapshot is not None else
+                                      profiles.fixed_stride(json.loads(run.read("frames.json",version))))
+                            if not stride:
+                                raise ValueError("No fixed frame stride")
+                        encoded = compress and run.snapshot is not None and run.packed_stride == stride
+                    data = run.read(key, version, encoded=encoded)
                     if layout:
                         start = 0
                         # Only revalidate complete profiles, after both version checks.
@@ -684,11 +696,11 @@ def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
                         # gzip file and a raw stream have distinct validator domains.
                         if "X-Titan-Prefix" not in self.headers:
                             kind = "packed" if encoded else "raw"
-                            etag = f'W/"{layout}-{kind}-{hashlib.sha256(data).hexdigest()}"'
+                            etag = f'W/"{layout}-{stride}-{kind}-{hashlib.sha256(data).hexdigest()}"'
                             unchanged = self.headers.get("If-None-Match") == etag
                         if not encoded and not unchanged:
                             start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""))
-                            data = profiles.planes(data[start:])
+                            data = profiles.planes(profiles.frame_delta(data[start:],stride))
                     elif key in ("frames.json","perf.csv") and self.headers.get("X-Titan-Layout") == profiles.TEXT_LAYOUT:
                         layout = profiles.TEXT_LAYOUT
                         start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=1)
@@ -716,6 +728,8 @@ def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
                 self.send_header("Content-Encoding","gzip")
             if layout:
                 self.send_header("X-Titan-Layout",layout)
+                if stride:
+                    self.send_header("X-Titan-Stride",str(stride))
                 self.send_header("X-Titan-Offset",str(start))
             self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))

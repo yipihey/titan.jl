@@ -52,7 +52,8 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       assert.deepEqual(result,[count,count-1,hash(bytes)]);
       assert.equal(downloads.length,1);
       const headers=downloads.pop();
-      assert.equal(headers["x-titan-layout"],"byteplanes-v1");
+      assert.equal(headers["x-titan-layout"],"frame-delta-v1");
+      assert.equal(+headers["x-titan-stride"],bytes.length/count);
       assert.equal(+headers["x-titan-offset"],start);
       for (const [responses,expected] of [[indexes,indexStart],[timings,perfStart]]) {
         if (responses===timings && !perf) continue;

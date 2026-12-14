@@ -265,7 +265,12 @@ for continuation and the audit files to independently verify the replay.
 Packing a live run requires a stable published version during the read.
 If it changes, retry after publication.
 
-Compression for live and ordinary saved runs is automatic. The browser
+Compression for live and ordinary saved runs is automatic. For histories
+with equal frame sizes, the viewer sends the first frame in each response
+and lossless differences for the rest. The same encoding applies to new
+packed copies. Existing byte-plane archives still open. A changing grid
+can use the original layout. See the [measurements](verification/explorer/transfer/README.md).
+The browser
 retains the active profiles, index and timing table in memory. On refresh
 it offers a SHA-256 digest for each available prefix. For each match
 the server sends just the remaining bytes. It checks the index after

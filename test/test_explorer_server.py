@@ -69,7 +69,7 @@ class Explorer(unittest.TestCase):
         path.write_bytes(old+tail)
         entry = self.entry()
         url = self.url+"data/run1/frames.f32?v="+entry["version"]
-        headers = {"X-Titan-Layout":entry["profile_layout"],"Accept-Encoding":"gzip"}
+        headers = {"X-Titan-Layout":codec.LAYOUT,"Accept-Encoding":"gzip"}
         def fetch(prefix, expected, start, compressed=True):
             headers["X-Titan-Prefix"] = prefix
             with urlopen(Request(url,headers=headers),timeout=3) as r:
@@ -91,6 +91,53 @@ class Explorer(unittest.TestCase):
         self.assertEqual(stale.exception.code,409)
         url = self.url+"data/run1/frames.f32?v="+self.entry()["version"]
         fetch(prefix,tail+old,0,False)
+
+    def test_frame_delta_borrow_partial_append_and_restart(self):
+        codec = viewer["profiles"]
+        path = self.export/"frames.f32"
+        old = path.read_bytes()
+        # Carry across a sample, wrap across the frame boundary, NaN,
+        # signed zero and a partially published last frame.
+        tail = struct.pack("<9I",0xffffffff,0xffffffff,0,0,1,0,0x7fc00001,0x80000000,0)
+        path.write_bytes(old+tail)
+        entry = self.entry()
+        self.assertEqual(entry["profile_layout"],codec.DELTA)
+        self.assertEqual(entry["profile_stride"],8)
+        url = self.url+"data/run1/frames.f32?v="+entry["version"]
+        for prior,offset in [(b"",0),(old,len(old)),(old[:4],4),(old[::-1],0)]:
+            headers = {"X-Titan-Layout":codec.DELTA}
+            if prior:
+                headers["X-Titan-Prefix"] = f"{len(prior)}:{hashlib.sha256(prior).hexdigest()}"
+            with urlopen(Request(url,headers=headers),timeout=3) as r:
+                self.assertEqual(int(r.headers["X-Titan-Offset"]),offset)
+                stride = int(r.headers["X-Titan-Stride"])
+                delta = codec.interleave(r.read())
+            self.assertEqual(stride,8)
+            self.assertEqual(delta[:8],(old+tail)[offset:offset+8])
+            self.assertEqual(prior[:offset]+codec.frame_delta(delta,stride,decode=True),old+tail)
+        self.assertEqual(codec.fixed_stride({"frames":[{"n":1},{"n":2}]}),0)
+
+    def test_packed_delta_and_legacy_copy(self):
+        codec = viewer["profiles"]
+        raw = (self.export/"frames.f32").read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder)/"saved"
+            codec.pack(viewer["Run"](self.run_dir,1,info),dest)
+            manifest = dest/codec.INDEX
+            doc = json.loads(manifest.read_text())
+            self.assertEqual(doc["layout"],codec.DELTA)
+            # Reproduce a legacy byte-plane archive and validate its digest.
+            packed = gzip.compress(codec.planes(raw),mtime=0)
+            (dest/codec.BINARY).write_bytes(packed)
+            doc["files"][codec.BINARY] = hashlib.sha256(packed).hexdigest()
+            manifest.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ValueError,"profile digest"):
+                viewer["Run"](dest,2,info)
+            doc["layout"] = codec.LAYOUT
+            manifest.write_text(json.dumps(doc))
+            run = viewer["Run"](dest,2,info)
+            self.assertEqual(run.describe()["profile_layout"],codec.LAYOUT)
+            self.assertEqual(run.read("frames.f32",run.version()),raw)
 
     def test_live_text_prefix_after_ledger_join(self):
         def read(key, prefix=b""):
@@ -139,7 +186,7 @@ class Explorer(unittest.TestCase):
         stamp = path.stat()
         entry = self.entry()
         url = self.url+"data/run1/frames.f32?v="+entry["version"]
-        headers = {"X-Titan-Layout":entry["profile_layout"]}
+        headers = {"X-Titan-Layout":viewer["profiles"].LAYOUT}
         def fetch():
             return urlopen(Request(url,headers=headers),timeout=3)
         with fetch() as r:

@@ -5,9 +5,44 @@ import json
 from pathlib import Path
 
 LAYOUT = "byteplanes-v1"
+DELTA = "frame-delta-v1"
 TEXT_LAYOUT = "text-v1"
 BINARY = "frames.b4.gz"
 INDEX = "snapshot.json"
+
+
+def fixed_stride(meta):
+    """Only predict across equal-sized frames. Changing grids retain v1."""
+    frames = meta["frames"]
+    if len(frames) < 2 or any(f["n"] != frames[0]["n"] for f in frames):
+        return 0
+    return 4 * len(meta["fields"]) * frames[0]["n"]
+
+
+def frame_delta(raw, stride, *, decode=False):
+    """Subtract the preceding frame as one little-endian integer modulo 256**stride.
+
+    Borrow propagates across words within a frame. Reset at every boundary.
+    The first frame of each response is literal, including on live appends.
+    """
+    if not stride or len(raw) <= stride:
+        return raw
+    if stride < 0 or stride % 4:
+        raise ValueError("Invalid frame stride")
+    data = memoryview(raw)
+    out = bytearray(len(raw))
+    previous = 0
+    mask = (1 << (8 * stride)) - 1
+    for pos in range(0, len(raw), stride):
+        block = data[pos:pos+stride]
+        current = int.from_bytes(block, "little")
+        # A writer can already have started an unpublished frame.
+        if len(block) < stride:
+            mask = (1 << (8 * len(block))) - 1
+        value = (current + previous if decode else current - previous) & mask
+        out[pos:pos+stride] = value.to_bytes(len(block), "little")
+        previous = value if decode else current
+    return out
 
 
 def planes(raw):
@@ -85,17 +120,20 @@ def pack(run, dest):
     entry = run.describe()
     v = entry["version"]
     meta = run.read("frames.json",v)
-    length = frame_size(json.loads(meta))
+    index = json.loads(meta)
+    length = frame_size(index)
+    stride = fixed_stride(index)
     raw = run.read("frames.f32",v)
     if len(raw) < length:
         raise ValueError("Truncated profile data")
     # A writer may already have appended the next unpublished frame.
-    output = {"frames.json":meta, BINARY:gzip.compress(planes(raw[:length]),compresslevel=6,mtime=0)}
+    payload = planes(frame_delta(raw[:length],stride))
+    output = {"frames.json":meta, BINARY:gzip.compress(payload,compresslevel=6,mtime=0)}
     if entry["perf"]:
         output["perf.csv"] = run.read("perf.csv",v)
     if run.version() != v:
         raise ValueError("Run changed while packing")
-    snapshot = dict(layout=LAYOUT, source={k:entry[k] for k in PUBLIC if k in entry},
+    snapshot = dict(layout=DELTA if stride else LAYOUT, source={k:entry[k] for k in PUBLIC if k in entry},
                     raw_sha256=hashlib.sha256(raw[:length]).hexdigest(),
                     files={k:hashlib.sha256(data).hexdigest() for k,data in output.items()})
     dest.mkdir()
@@ -111,7 +149,7 @@ def inspect_snapshot(root):
         raise ValueError("Unexpected snapshot link")
     doc = json.loads(path.read_bytes())
     required = {"frames.json",BINARY}
-    if (doc["layout"] != LAYOUT or set(doc["files"]) not in (required,required|{"perf.csv"})
+    if (doc["layout"] not in (LAYOUT,DELTA) or set(doc["files"]) not in (required,required|{"perf.csv"})
             or (root/"perf.csv").exists() != ("perf.csv" in doc["files"])
             or (root/"frames.f32").exists()):
         raise ValueError("Invalid packed explorer layout")
@@ -119,8 +157,11 @@ def inspect_snapshot(root):
         file = root / name
         if file.is_symlink() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             raise ValueError("Changed packed explorer file")
-    raw = interleave(gzip.decompress((root/BINARY).read_bytes()))
     meta = json.loads((root/"frames.json").read_bytes())
+    stride = fixed_stride(meta) if doc["layout"] == DELTA else 0
+    if doc["layout"] == DELTA and not stride:
+        raise ValueError("Delta layout requires equal frame sizes")
+    raw = frame_delta(interleave(gzip.decompress((root/BINARY).read_bytes())),stride,decode=True)
     if hashlib.sha256(raw).hexdigest() != doc["raw_sha256"] or len(raw) != frame_size(meta):
         raise ValueError("Invalid profile digest or shape")
     for kind in ("radiation","heat","ir","tracer"):
@@ -128,4 +169,4 @@ def inspect_snapshot(root):
         recorded = meta.get(key) if kind in ("ir","tracer") else meta.get(kind+"_replay",{}).get("sha256")
         if key in doc["source"] and doc["source"][key] != recorded:
             raise ValueError("Snapshot replay identity differs from frame index")
-    return {k:doc["source"][k] for k in PUBLIC if k in doc["source"]}
+    return {k:doc["source"][k] for k in PUBLIC if k in doc["source"]}, stride
