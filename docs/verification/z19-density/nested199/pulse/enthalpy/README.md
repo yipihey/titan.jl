@@ -6,6 +6,9 @@ transports heat **outward**. Inspect the saved solution with
 `?run=run58&view=convection&step=69&zone=139` in the original
 explorer catalog. Face numbers name the shell on the inside.
 
+The [cold shell at step 93](cold/README.md) subsequently reaches
+5.14 K one zone inward while H₂ heats the gas.
+
 ## What is measured
 
 The [endpoint table](response.csv) covers steps 50 through 83.
