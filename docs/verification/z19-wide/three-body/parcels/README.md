@@ -62,6 +62,38 @@ heat capacities remain nonpositive. Keep the floor out of the
 solver. This comparison probes only buoyancy at fixed state. It
 does not test a change to the sound speed or the step controller.
 
+## Does the negative response survive an independent solve?
+
+At step 164 the [frequency check](frequency.csv) takes the original
+Float64 source derivatives and solves (iωI − ∂S/∂x) X = ∂S/∂(ρ,T)
+with Julia's general complex matrix factorization at 256-bit
+precision. It differentiates enthalpy at constant gas pressure
+and computes Γ₁ from the pressure change along a closed adiabat.
+Both use the complex derivatives before projecting onto the real
+axis. Over all 100 zones at zero frequency, the maximum relative
+differences from the original solver are 3.89e−10 for cₚ and
+3.31e−10 for Γ₁. This tests the algebra from a shared Jacobian.
+It does not independently validate that Jacobian or the rates.
+
+For each species the reported contribution is the real part of
+its internal energy derivative times its abundance change per
+kelvin along constant pressure. The density derivative along that
+path includes all species. The remaining term includes pressure
+work and the direct temperature and density derivatives of energy.
+This is an accounting split within a coupled solution. Removing a
+reaction and resolving the network could give a different change.
+
+In every zone from 68 to 100 the explicit H₂ term exceeds the
+positive remainder in magnitude and gives a negative sum. At zone
+68 this term is −8.7054e8 erg g⁻¹ K⁻¹ and the sum is −7.1379e8.
+Evaluating the same response at ω = 1/t_ff, with gas-only
+t_ff = √(3π / 32Gρ), gives a term of +1.66e5 and a total of
++1.68e8 in the same units. Here t_ff = 3.327e11 s. At that
+frequency scale every zone has positive cₚ and Γ₁. This is a
+sensitivity check. The calculation uses its own turnover frequency,
+which is zero at these endpoints. A finite physical response time
+in this regime remains an open modeling question.
+
 ## Reproduce
 
 Use the [Run 56 environment](../../README.md) and the
@@ -85,6 +117,10 @@ julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" 
   scripts/cloud_parcel_limits.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$a" 160 164
 python3 -B test/check_parcel_limits.py "$a" "$check/parcel164" "$check/eddy164-cia" | cmp - "$b/positive.csv"
 cmp "$a/summary.csv" "$b/summary.csv"
+julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
+  scripts/cloud_parcel_frequency.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$check/freq164" 164
+cmp "$check/freq164/frequency.csv" "$b/frequency.csv"
+python3 -B test/check_parcel_frequency.py "$b/frequency.csv" "$a/limits.csv"
 python3 -B scripts/cloud_chemistry.py "$RUN" 162 164 | cmp - "$b/central.csv"
 python3 -B scripts/red_reversal.py "$RUN" 164 --core --z19 --report-origin |
   awk -F, 'NR==1||$1>=160' | cmp - "$b/core.csv"
