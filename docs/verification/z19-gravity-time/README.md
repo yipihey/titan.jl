@@ -10,6 +10,10 @@ and the radiation midpoint test. The short controlled replay isolates
 the gravity change. This calculation shares no evolved state with
 that replay or Run 57.
 
+The [red-density crossing](crossing/README.md) records the later
+comparison to the measured ABN02 profiles and the onset of central
+three-body formation. The trajectory remains experimental.
+
 ## First 1,370.415 years
 
 The initial checkpoints agree in every HDF5 dataset and attribute.
