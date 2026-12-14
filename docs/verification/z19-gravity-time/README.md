@@ -13,6 +13,8 @@ that replay or Run 57.
 The [red-density crossing](crossing/README.md) records the later
 comparison to the measured ABN02 profiles and the onset of central
 three-body formation. The trajectory remains experimental.
+The [gravity audit through step 92](origin/README.md) compares the
+first crossings of 10⁻¹⁵ g/cm³ and the cost of reaching similar ages.
 
 ## First 1,370.415 years
 
