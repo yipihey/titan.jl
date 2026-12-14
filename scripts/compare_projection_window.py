@@ -169,6 +169,21 @@ def angular(root,ref,trial):
                        abs_gap_erg_cm3=float(gaps[j]),abs_gap_over_bath=float(gaps[j]/bath))
 
 
+def matched_profiles(root,trial,original,steps):
+    """Compare only coincident clocks on two independently controlled paths."""
+    def epoch(row):
+        return float(row["time_s"]),float(row["time_lo_s"])
+    by_time = {epoch(r):int(r["step"]) for r in original}
+    if len(by_time)!=len(original):
+        raise ValueError("Duplicate reference clock")
+    for row in steps:
+        time = epoch(row)
+        if time in by_time:
+            k,j = by_time[time],int(row["step"])
+            for delta in compare(root/"ck"/f"ck_{k:09d}.h5",trial/f"trial-{j}.h5"):
+                yield dict(reference_step=k,trial_step=j,time_lo_s=time[1],**delta)
+
+
 def shared_states(coarse,trial,samples_by_time,parts):
     """Compare all state profiles at matching coarse clocks, including clock tails."""
     by_clock = {(r["time_s"],r["time_lo_s"]):r for r in samples_by_time}
@@ -273,7 +288,7 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
     # A line iteration replay has a trace in place of a projection search.
     # Identify the path only when its accepted stages reconcile with the
     # step ledger and the predictor is enabled after the control.
-    stages = []
+    stages,matched = [],[]
     if (trial/"iterations.csv").exists():
         from cloud_line_work import window
         if checks or attempts or refine:
@@ -282,11 +297,15 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
         stages = list(window(trial,limit,predict=True))
         if len(stages)!=len(runs)+1:
             raise ValueError("Missing H₂ iteration work")
+        matched = list(matched_profiles(root,trial,original,runs))
+        if not matched or matched[-1]["reference_step"]!=stop or matched[-1]["trial_step"]!=last:
+            raise ValueError("The final profiles must share both parts of the clock")
         results[1]["path"] = "secant"
         phases[1]["path"] = "secant"
     out.mkdir()
     for name,rows in (("successive",successive),("shared",shared),("refits",refits),
-                      ("checked",checks),("attempts",attempts),("line-work",stages)):
+                      ("checked",checks),("attempts",attempts),("line-work",stages),
+                      ("matched",matched)):
         if rows:
             save(out/(name+".csv"),rows)
     save(out/"samples.csv",log)

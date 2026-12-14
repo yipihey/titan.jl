@@ -7,6 +7,7 @@ from unittest.mock import patch
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
 from compare_projection_window import searches, records, summary, material, restricted, key, successive_states
+from compare_projection_window import matched_profiles
 from compare_cloud_window import trial_targets
 from cloud_energy_compare import observations
 
@@ -21,6 +22,16 @@ class ProjectionTest(unittest.TestCase):
         cls.steps = [dict(r,absolute_erg=rad["absolute_erg"],wall_s=cost["wall_s"])
                      for r,rad,cost in zip(*(records(p/f"{k}.csv") for k in ("sequence","radiation","cost")),
                                            strict=True) if r["goal"]=="2"]
+
+    def test_match_both_clock_parts(self):
+        ref = [dict(step="2",time_s="1e14",time_lo_s="0.001")]
+        steps = [dict(ref[0],time_lo_s="-0.001"),dict(ref[0],step="3")]
+        with patch("compare_projection_window.compare",return_value=[dict(field="T")]) as check:
+            rows = list(matched_profiles(repo,repo,ref,steps))
+            check.assert_called_once_with(repo/"ck/ck_000000002.h5",repo/"trial-3.h5")
+            self.assertEqual(rows,[dict(reference_step=2,trial_step=3,time_lo_s=0.001,field="T")])
+            with self.assertRaises(ValueError):
+                list(matched_profiles(repo,repo,ref+ref,steps))
 
     def test_searches(self):
         decisions = list(searches(self.trials,173,183))
