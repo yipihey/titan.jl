@@ -1190,8 +1190,7 @@ end
     @inbounds for j in 2:nz
         R_tdc[j] = has_g[j] ? fb_smooth(wn[j], F_tdc[j], eps_if[j]) : wn[j]
     end
-    Q_tdc, _ = tdc_exchange(wn, w_old, G_tdc, B_tdc, dt, tdc_par; Ptc = Ptθ, wθ)
-    Q_gas .= tdc_gas_exchange(Q_tdc)
+    tdc_gas_exchange!(Q_gas, wn, w_old, G_tdc, B_tdc, dt, tdc_par; Ptc = Ptθ, wθ)
     return nothing
 end
 

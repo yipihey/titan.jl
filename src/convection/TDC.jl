@@ -246,43 +246,77 @@ Realised exchange `Q_k` [erg s⁻¹] from gas internal energy into turbulent kin
 """
 function tdc_exchange(w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar;
                       cen::Float64 = 0.0, Ptc = nothing, wθ = w)
-    nz = G.nz; dm = G.dmdt
-    T  = promote_type(eltype(w), eltype(wo), eltype(G.mzn), eltype(G.dVdt))
-    Fe = zeros(T, nz)
-    Fd = zeros(T, nz)
-    Pt = zeros(T, nz)
-    @inbounds for j in 1:nz
-        Φ     = 0.5 * (dm[j] + dm[j + 1])
-        wb    = tdc_facew(Φ, wθ[j], wθ[j + 1], cen)
-        # Outward-positive turbulent energy flux Fe = +Φ wb²
-        Fe[j] = Φ * wb * wb
-        Fd[j] = -2 * wθ[j] * wθ[j+1] * _diffusion_factor(j, wθ, G, B, par)
-        Pt[j] = tdc_pturb(wθ[j], wθ[j + 1], B.rhoz[j], par)
-    end
-    Q    = zeros(T, nz + 1)
-    dedt = zeros(T, nz + 1)
-    pdv  = zeros(T, nz + 1)
-    Pc   = Ptc === nothing ? Pt : Ptc
-    @inbounds for k in 1:(nz + 1)
-        mn = 0.5 * ((k > 1 ? G.mzn[k - 1] : zero(eltype(G.mzn))) + (k <= nz ? G.mzn[k] : zero(eltype(G.mzn))))
-        mo = 0.5 * ((k > 1 ? G.mzo[k - 1] : zero(eltype(G.mzo))) + (k <= nz ? G.mzo[k] : zero(eltype(G.mzo))))
-        dedt[k] = (mn * w[k] * w[k] - mo * wo[k] * wo[k]) / dt
-        fhe = k <= nz ? (Fe[k] + Fd[k]) : zero(T)
-        fle = k > 1   ? (Fe[k - 1] + Fd[k - 1]) : zero(T)
-        pdv[k] = 0.5 * ((k > 1 ? Pc[k - 1] * G.dVdt[k - 1] : zero(T)) +
-                        (k <= nz ? Pc[k] * G.dVdt[k] : zero(T)))
-        Q[k] = dedt[k] + (fhe - fle) + pdv[k]
-    end
-    return Q, (Fe = Fe, Fd = Fd, Pt = Pt, dedt = dedt, pdv = pdv)
+    nz = G.nz
+    T = promote_type(eltype(w), eltype(wo), eltype(G.mzn), eltype(G.dVdt))
+    Q = Vector{T}(undef, nz + 1)
+    parts = (Fe=similar(Q,nz), Fd=similar(Q,nz), Pt=similar(Q,nz), dedt=similar(Q), pdv=similar(Q))
+    _exchange!(Q, parts, w, wo, G, B, dt, par, cen, Ptc, wθ)
+    return Q, parts
 end
 
-"""Distribute interface turbulent exchange `Q` to gas zones so `Σ_j gas_j = -Σ_k Q_k` identically."""
+# Each boundary dual volume belongs entirely to its one adjacent shell.
+@inline function _gas_pair(left, right, j, nz)
+    gas = -0.5 * (left + right)
+    j == 1 && (gas -= 0.5 * left)
+    j == nz && (gas -= 0.5 * right)
+    return gas
+end
+
+"""Distribute interface turbulent exchange `Q` to gas zones so `Σ_j gas_j = -Σ_k Q_k`."""
 function tdc_gas_exchange(Q)
     nz = length(Q) - 1
-    g = [-0.5 * (Q[j] + Q[j + 1]) for j in 1:nz]
-    g[1]  -= 0.5 * Q[1]
-    g[nz] -= 0.5 * Q[nz + 1]
-    return g
+    return [_gas_pair(Q[j], Q[j+1], j, nz) for j in 1:nz]
+end
+
+"""Fill the gas power [erg/s] in place. The destination must not alias the input arrays."""
+function tdc_gas_exchange!(gas, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar;
+                           cen::Float64 = 0.0, Ptc = nothing, wθ = w)
+    length(gas) == G.nz || throw(DimensionMismatch("Expected one turbulent power per gas shell"))
+    _exchange!(gas, nothing, w, wo, G, B, dt, par, cen, Ptc, wθ)
+    return gas
+end
+
+# Stream the shell-centred flux and pressure work through the dual volumes.
+# Diagnostic callers retain each interface power and its parts. The residual
+# only needs the current and previous powers to finish a gas shell.
+function _exchange!(out, parts, w, wo, G, B, dt, par, cen, Ptc, wθ)
+    nz = G.nz
+    T = eltype(out)
+    flux_lo = work_lo = previous = zero(T)
+    @inbounds for k in 1:nz+1
+        flux_hi = work_hi = zero(T)
+        if k <= nz
+            Φ = 0.5 * (G.dmdt[k] + G.dmdt[k+1])
+            wb = tdc_facew(Φ, wθ[k], wθ[k+1], cen)
+            adv = convert(T, Φ * wb * wb)
+            dif = convert(T, -2 * wθ[k] * wθ[k+1] * _diffusion_factor(k, wθ, G, B, par))
+            flux_hi = adv + dif
+            if Ptc === nothing || parts !== nothing
+                pt = convert(T, tdc_pturb(wθ[k], wθ[k+1], B.rhoz[k], par))
+            end
+            work_hi = (Ptc === nothing ? pt : Ptc[k]) * G.dVdt[k]
+            if parts !== nothing
+                parts.Fe[k] = adv
+                parts.Fd[k] = dif
+                parts.Pt[k] = pt
+            end
+        end
+        mn = 0.5 * ((k > 1 ? G.mzn[k-1] : zero(eltype(G.mzn))) + (k <= nz ? G.mzn[k] : zero(eltype(G.mzn))))
+        mo = 0.5 * ((k > 1 ? G.mzo[k-1] : zero(eltype(G.mzo))) + (k <= nz ? G.mzo[k] : zero(eltype(G.mzo))))
+        dedt = convert(T, (mn * w[k] * w[k] - mo * wo[k] * wo[k]) / dt)
+        pdv = convert(T, 0.5 * (work_lo + work_hi))
+        power = dedt + (flux_hi - flux_lo) + pdv
+        if parts !== nothing
+            out[k] = power
+            parts.dedt[k] = dedt
+            parts.pdv[k] = pdv
+        elseif k > 1
+            out[k-1] = _gas_pair(previous, power, k-1, nz)
+        end
+        previous = power
+        flux_lo, work_lo = flux_hi, work_hi
+    end
+    return nothing
 end
 
 """Verify telescoping turbulent energy budget to round-off."""
