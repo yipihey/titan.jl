@@ -1,5 +1,7 @@
 # Continuous offline trajectories from one pinned checkpoint. The free
 # trial is capped only at the final clock. Never use these files in RUN.
+# With --clock-from CLOCK_RUN CLOCK_PIN, use the unmodified solver.
+# Only the output clocks come from the reference, never physical state.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_stage_retry.jl")
 
@@ -24,19 +26,35 @@ function window_goals(root,cfg,start,stop,bins)
     goals
 end
 
-function window(lit,root,pin,out,start,stop,bins)
+function window(lit,root,pin,out,start,stop,bins;clock_from=nothing)
     0 <= start < stop && bins in (0,1,2,4) || error("Use 0 for trial or 1, 2, 4 bins")
-    verify_cloud_inputs(root,pin,start,stop)
+    shared = !isnothing(clock_from)
+    shared && bins < 2 && error("Shared clocks require two or four subdivisions")
+    source,manifest = shared ? clock_from : (root,pin)
+    verify_cloud_inputs(source,manifest,start,stop)
+    shared && verify_cloud_inputs(root,pin,start,start)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    stop <= latest.step || error("Unpublished endpoint")
+    (shared ? start : stop) <= latest.step || error("Unpublished endpoint")
     s = archived_cloud_state(root,cfg,start)
-    goals = window_goals(root,cfg,s,stop,bins)
+    if shared
+        read(joinpath(root,"boundary.toml"))==read(joinpath(source,"boundary.toml")) ||
+            error("Clock source has different boundary conditions")
+        _clock(archived_cloud_state(source,cfg,start)) == _clock(s) ||
+            error("Clock source has a different starting time")
+    end
+    goals = window_goals(source,cfg,s,stop,bins)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
     stage = copy(s)
     mkdir(out)
-    attempt_file[] = joinpath(out,"attempts.csv")
+    if shared
+        for (i,(t,lo)) in enumerate(goals)
+            Experiment.append_row(joinpath(out,"targets.csv"),(;goal=i,time_s=t,time_lo_s=lo))
+        end
+    else
+        attempt_file[] = joinpath(out,"attempts.csv")
+    end
     for (i,goal) in enumerate(goals)
         _clock(s) < goal || error("Non-increasing comparison clock")
         while _clock(s) < goal
@@ -72,9 +90,15 @@ function window(lit,root,pin,out,start,stop,bins)
         end
         _clock(s)==goal || error("Missed comparison clock")
     end
-    verify_cloud_inputs(root,pin,start,stop)
+    verify_cloud_inputs(source,manifest,start,stop)
+    shared && verify_cloud_inputs(root,pin,start,start)
 end
 
-length(ARGS)==7 || error("Expected TABLES RUN PIN OUT START STOP BINS")
-install_trial(monitor_only=parse(Int,ARGS[7])!=0)
-Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
+if length(ARGS)==10 && ARGS[8]=="--clock-from"
+    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10])
+elseif length(ARGS)==7
+    install_trial(monitor_only=parse(Int,ARGS[7])!=0)
+    Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
+else
+    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN]")
+end

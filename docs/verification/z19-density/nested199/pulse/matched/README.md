@@ -45,6 +45,16 @@ repeating a longer interval at common time resolution. In particular,
 the 100-shell solution may have missed a narrow pulse. There is no
 evidence here that one of the two histories is converged.
 
+## Longer comparison
+
+The [schedule](targets.csv) starts at the last common saved time,
+step 34 in both histories. Subdivide each Run 57 interval through
+step 41 into four equal durations. The 28 mandatory times are shared.
+The solver on either grid can take additional steps between them.
+This design tests sensitivity to earlier timesteps while preserving
+the different initial fits. It cannot isolate spatial truncation error
+by itself. The schedule is an input to a separate experiment.
+
 ## Reproduction
 
 Use the [pulse inputs](../README.md) and the Julia environment on
@@ -66,4 +76,12 @@ for name in summary shells
 do
   cmp "$u/paired/$name.csv" "$f/matched/$name.csv"
 done
+
+# Longer experiment. Use fresh paths and one Julia thread per job.
+v="$OUT/longer"
+mkdir "$v"
+"${j[@]}" scripts/cloud_retry_window.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$v/base" 34 41 4 \
+  --clock-from "$RUN" "$p/prefix.sha256"
+"${j[@]}" scripts/cloud_retry_window.jl "$TABLES" "$FINE" "$f/pin/prefix.sha256" "$v/fine" 34 41 4 \
+  --clock-from "$RUN" "$p/prefix.sha256"
 ```
