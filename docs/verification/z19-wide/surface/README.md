@@ -13,7 +13,9 @@ The [energy audit](ledger/README.md) separates a loss of precision
 in IR storage from a temporal error in gravity work. The
 [intensity-weighted experiment](weighted/README.md) tests a change
 to the angular streaming update on four individual intervals.
-Neither changes the archived solution.
+The [two-part energy experiment](increments/README.md) repeats
+them with compensated scalar storage. The archived solution is
+unchanged.
 
 ## Which mass changed?
 

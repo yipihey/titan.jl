@@ -23,6 +23,7 @@ function gap(st,cfg)
     bath = incident_bath(st,cfg)
     excess = Rays.moments!(Rays.field(grid,st.ir_history),grid)
     err = (st.E[1,:] .- bath) .- excess
+    hasproperty(st,:ir_lo) && (err .+= st.ir_lo)
     peak,zone = findmax(abs,err./st.E[1,:])
     weighted = sum(abs,grid.volume.*err)/sum(grid.volume.*st.E[1,:])
     (;peak,zone,weighted)

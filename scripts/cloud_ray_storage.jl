@@ -15,12 +15,12 @@ function ray_storage(root,pin,out,first,last)
         b = archived_cloud_state(root,cfg,step)
         initial.r==a.r==b.r || error("Grid changed")
         change = ray_change(a,b)
-        delta = change .- volume .* (view(b.E,1,:) .- view(a.E,1,:))
+        delta = change .- volume .* ir_change.(Ref(a),Ref(b),1:b.nz)
         peak = argmax(abs.(delta))
         # An independent difference to the initial state checks accumulation.
-        total = ray_change(initial,b) .- volume .* (view(b.E,1,:) .- view(initial.E,1,:))
+        total = ray_change(initial,b) .- volume .* ir_change.(Ref(initial),Ref(b),1:b.nz)
         row = (;step,dt=b.dt,delta=sum(delta),gross=sum(abs,delta),peak,peak_delta=delta[peak],
-               frozen=sum(change[k] for k in eachindex(change) if a.E[1,k]==b.E[1,k];init=0.),
+               frozen=sum(change[k] for k in eachindex(change) if ir_change(a,b,k)==0;init=0.),
                cumulative=sum(total),cumulative_gross=sum(abs,total))
         all(isfinite,values(row)) || error("Nonfinite energy")
         Experiment.append_row(out,row)
