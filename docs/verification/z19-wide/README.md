@@ -483,6 +483,8 @@ coefficients to roundoff.
 Between [steps 151 and 152](three-body/molecular/README.md) the
 central molecular fraction crosses 50% of hydrogen nuclei.
 By step 154, 23 H₂ lines have diameter depths exceeding one.
+The [step 156 replay](three-body/cost156/README.md) measures
+the cost of 30 line transfers and 4,232 GMRES iterations.
 
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through step 114.

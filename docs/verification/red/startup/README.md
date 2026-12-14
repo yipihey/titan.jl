@@ -60,6 +60,39 @@ The commit targets trace-ion Newton updates at shocks, adds a parcel
 here ties any of these to the startup wave. None is required for
 the transport trial.
 
+## Can the trace-ion initialization change affect the start?
+
+The [offline comparison](../../../../scripts/cloud_waking.jl)
+evaluates the first TR-BDF2 stage at each preceding checkpoint,
+using the actual accepted duration. On this fixed grid the initial
+predictor keeps the saved state. The snapshot includes transport
+and chemistry in the species residual R. The estimate of a fraction
+increase is −R divided by shell mass per stage time. The line
+transfer changes the gas energy equation separately.
+
+For all three prescriptions first exclude the same trace species
+in highly ionized or deuterium-depleted material. Count entries
+at or below 1e−16 among the remaining species (`tiny`). Compare
+the following triggers before any clipping of the initial guess.
+
+| Column | Revision | Maximum initial fraction x | Required estimated increase |
+|---|---|---:|---:|
+| narrow | Run 56 and red control | 1e−100 | > 1e−16 |
+| previous | 2cc0e3e | 1e−18 | > 1e−16 |
+| candidate | 54c5d2d | 1e−16 | > max(1e−16, 100x) |
+
+Across [35 red steps](seeds-red.csv), no species passed even the
+first size check. The [156 z = 19 steps](seeds-blue.csv) contain
+15,266 eligible shell-species samples, with a maximum positive
+estimated increase of 1.2144e−17 for He⁺ at shell 60 entering step 90.
+None of the three rules would have lifted a fraction in these samples.
+The value zero for zone and species denotes no positive estimate.
+These tests apply the predicates to our states. They do not replay
+the other agent's solver, rejected proposals, subsequent Newton
+iterates or the active-set logic that may freeze positive increments.
+Treat the sign of those increments as a separate ionization-front
+test before adopting a new masking policy.
+
 ## The parcel floor may influence accepted states
 
 The [exported parcel index](parcel.csv) provides evidence that the
@@ -118,6 +151,21 @@ checks use accepted states. Trial iterates and intermediate stages
 can differ.
 
 ## Reproduction
+
+For the trace-ion comparison use the [red control](paired/README.md)
+and the [Run 56 records](../../z19-wide/three-body/cost156/README.md).
+Run the following once per solver using its original manifest,
+input tables, complete checkpoint prefix and a fresh output directory.
+Use LAST=35 and NAME=red for the control. Use LAST=156 and NAME=blue
+for the earlier cloud.
+The -O2 repeat of this diagnostic reproduced both -O0 tables
+byte for byte.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -t1 -O0 --project="$SOLVER" \
+  scripts/cloud_waking.jl "$TABLES" "$RUN" "$PIN/prefix.sha256" "$OUT" "$LAST"
+cmp "$OUT/seeds.csv" "docs/verification/red/startup/seeds-$NAME.csv"
+```
 
 Run `python3 -B compare.py | cmp - summary.csv` here. For 47, run
 `python3 -B scripts/red_reversal.py "$RUN47" 84` at repository root.
