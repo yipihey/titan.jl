@@ -83,7 +83,8 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
     boundary = weight*dt*w.dmdt[n+1]*specific
     # Copy workspace arrays before a subsequent residual reuses them.
     (;continuum,stored,matter,momentum,gravity,internal,boundary,
-      gas,gas_storage,mass_row,therm,energy=copy(w.en),flux=copy(w.dmdt))
+      gas,gas_storage,mass_row,therm,energy=copy(w.en),flux=copy(w.dmdt),
+      mass=copy(sink[:dm]),cs=copy(sink[:cs]))
 end
 
 function interval_terms(a,s,b,cfg,bc,L)
@@ -118,6 +119,12 @@ function audit_ledger(lit,root,pin,stages,out,steps)
         copied,d = load_checkpoint(joinpath(dir,"bins-1.h5"))
         c==d==cfg && a.r==s.r==b.r && isequal(copied,b) || error("Not an exact replay")
         (;old,t,u,delta,ray,temporal) = interval_terms(a,s,b,cfg,bc,L)
+        # Same local energy scale as the H₂ coupling check, at the
+        # quadrature point of each stage. No held line field is needed.
+        for k in 1:b.nz
+            Experiment.append_row(joinpath(out,"acoustic.csv"),
+                (;step,k,tr_mass=t.mass[k],tr_cs=t.cs[k],bdf_mass=u.mass[k],bdf_cs=u.cs[k]))
+        end
         for k in 1:b.nz, g in 1:L.ng
             V = old.dV[k]
             E = b.E[g,k]

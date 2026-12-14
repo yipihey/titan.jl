@@ -1,4 +1,4 @@
-"""Account for signed Run 56 energy errors and test the IR storage hypothesis.
+"""Account for signed cloud energy errors and test the IR storage hypothesis.
 
 Arguments are the directory containing parts.csv and cells.csv, then
 the archived directory with conservation.csv and radiation_budget.csv.

@@ -7,7 +7,9 @@ state from the red cloud or any of the solver replays.
 
 **Current endpoint** — The [verified checkpoint at step 328](surface/later/README.md)
 ends the wall budget. The protostar criterion stays on for 92 samples.
-The individual radiation equations still have large residuals.
+The [stage audit](surface/later/trace/README.md) separates a
+positive midpoint constraint at 260 from stiff exchange at 312
+and 328. The individual radiation equations still have large residuals.
 This is a diagnostic result and does not establish stellar evolution.
 
 The [first red-density crossing](crossing/README.md) occurs between

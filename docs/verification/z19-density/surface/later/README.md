@@ -91,10 +91,14 @@ and the scale is only 1.25e−16 of that shell's gross residual.
 
 These are sensitivity scales. They cannot attribute the measured
 residual to arithmetic or bound the total error. A perturbation of
-one group in the saved state does not capture changes of opacity,
-emission, other groups, thermal coupling or solver weights. Check
-the original stage residuals and those weights before choosing a
-change to the solver or extending the physics interpretation.
+one group in the saved state excludes changes of opacity, emission,
+other groups, thermal coupling and solver weights.
+
+The [Newton stage audit](trace/README.md) finds exact agreement
+between the solver and reported continuum rows. At 260 a positive
+group cannot satisfy the midpoint equation at fixed transport and
+opacity. Two half steps reduce the absolute residual 79-fold.
+At 312 and 328 the corresponding local corrections are tiny.
 
 ## Where the time goes
 
