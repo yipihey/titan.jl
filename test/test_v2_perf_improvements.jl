@@ -867,6 +867,34 @@ using Titan.ExplorerFrame
         @test NewtonKrylov._lift_waking_floor_guesses!(st_fl, old_fl, nk_fl, L_s, 10.0, 1.0e-250)
         @test 1.0e-15 <= st_fl.x_chem[3, 3] <= 1.0e-12
 
+        @testset "Trace production can leave the active set" begin
+            # Use isolated unit rows to prescribe the predictor direction.
+            # At Run 60 step 458 both helium rows had positive production
+            # and tiny weights. Their Newton corrections were suppressed.
+            for s in 1:L_s.ns
+                st = copy(st_b)
+                st.x_chem[s,3] = 1.5743945140727157e-27
+                idx = 2 * L_s.neqn + Residuals.idx_x(L_s,s)
+                w = NewtonKrylov._row_weights(st,L_s,1e-8)
+                @test 0 < w[idx] < 1e-8
+                opts = (;old=old_fl, w_row=w, row_mer=ones(length(w)), tol=1e-6)
+                for direction in (1e6,-1e6)
+                    nk = NKWorkspace(L_s.neqn,st.nz+1)
+                    for k in 1:nk.nb, i in 1:nk.neqn
+                        nk.E[3][i,i,k] = 1.0
+                    end
+                    nk.R0[idx] = -direction
+                    @test Titan.BlockSolver.factorize!(nk.penta,nk.E)
+                    NewtonKrylov._apply_active_floor_projection!(nk,st,L_s,1e-250;opts...)
+                    @test nk.floor_mask[idx] == (direction < 0)
+                    fill!(nk.floor_mask,false)
+                    nk.δ[idx] = direction
+                    NewtonKrylov._augment_active_floor_mask!(nk,st,L_s,1e-250;opts...)
+                    @test nk.floor_mask[idx] == (direction < 0)
+                end
+            end
+        end
+
         # (j) Exact log(rc_p / rc_m) Auer sphericality factor vefq across stretched accretion shells:
         #     - Exact q_s = 1 at isotropic f = 1/3 for any shell aspect ratio
         #     - Exact inverse-square streaming q_s = rc_p / rc_m at f = 1 (eliminates e^{+41} blowup!)

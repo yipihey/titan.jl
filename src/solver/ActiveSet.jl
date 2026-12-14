@@ -103,6 +103,22 @@ end
         weight * abs(residual) <= cap * (scale > 0.0 ? scale : 1.0)
 end
 
+# A tiny fraction has a small Jacobian column in positive coordinates.
+# A large positive correction can therefore be the ordinary response to
+# net production. Suppressing it because the *old* fraction has little
+# weight can keep an ion neutral through a heating front. Leave finite
+# production steps to the nonlinear line search. The simplex and true
+# floor constraints are checked separately in both callers.
+@inline function _hold_weak_species(x, hp, d, residual, old_x, weight, scale, cap,
+                                    bad, outward)
+    isfinite(d) && d > 0.0 && residual < 0.0 && return false
+    draining = residual > 0.0 && (outward || d < -2.0) &&
+               (old_x <= 0.0 || (weight < 1.0 && (outward || d < -50.0)))
+    extreme = (x > 0.99 || hp > 0.99 || weight <= 1.0e-8) &&
+              weight < 1.0 && (bad || abs(d) > 50.0)
+    return (draining || extreme) && weight * abs(residual) <= cap * (scale > 0.0 ? scale : 1.0)
+end
+
 """
 Post-GMRES active-set check: if any unmasked positive-mapped unknown sitting on `<= 1.01 * underflow_guard`
 received a negative Krylov step `nk.δ[idx] < 0` (trying to step into the clamped `underflow_guard` wall),
@@ -143,10 +159,8 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             at_ceil = (s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
             if (xs <= q_thr && d < 0.0) ||
                (at_ceil && d > 0.0) ||
-               (has_ext &&
-                ((nk.R0[idx] > 0.0 && d < -2.0 && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && d < -50.0))) ||
-                 ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && abs(d) > 50.0)) &&
-                w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+               (has_ext && _hold_weak_species(xs, st.x_chem[I_HP, k], d, nk.R0[idx],
+                    old.x_chem[s, k], w_row[idx], row_mer[idx], res_cap, false, false))
                 fmask[idx] = true; added = true
             end
         end
@@ -270,10 +284,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 at_ceil = (c_thr > 0.0 && s_pair <= L.ns && xs >= st.x_chem[s_pair, k] && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    (at_ceil && (d_pos || gd >= 0.0)) ||
-                   (has_ext &&
-                    ((nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && (old.x_chem[s, k] <= 0.0 || (w_row[idx] < 1.0 && (d_neg || gd < -50.0)))) ||
-                     ((xs > 0.99 || st.x_chem[I_HP, k] > 0.99 || w_row[idx] <= 1.0e-8) && w_row[idx] < 1.0 && (d_bad || abs(gd) > 50.0))) &&
-                    w_row[idx] * abs(nk.R0[idx]) <= res_cap * (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0))
+                   (has_ext && _hold_weak_species(xs, st.x_chem[I_HP, k], gd, nk.R0[idx],
+                        old.x_chem[s, k], w_row[idx], row_mer[idx], res_cap, d_bad, d_neg))
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
