@@ -43,18 +43,24 @@ end
 
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
+    @test_throws ArgumentError Titan.Config.validate_config(TitanConfig(solver=SolverConfig(h2_iteration=:secant)))
     # Deliberately equal integrated energies with opposite local errors.
     sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.],:rad_pressure_erg_s=>-7.)
     ws = (;luminosity=[0.,2.,1.])
-    b = solver._line_balance(sink,ws,2.,1)
+    b, defect = solver._line_balance(sink,ws,2.,1)
+    @test defect == [-0.5,1/18]
     @test b.held == b.escaped == 1.0
     @test b.rad_pressure_erg_s == -7.0
     @test b.relative ≈ 2/3
     @test b.thermal == 0.5
     dark = (;luminosity=zeros(3))
-    @test isinf(solver._line_balance(sink,dark,2.,1).relative)
+    @test isinf(first(solver._line_balance(sink,dark,2.,1)).relative)
     fill!(sink[:h2_loss],0)
-    @test solver._line_balance(sink,dark,2.,1).relative == 0.0
+    @test first(solver._line_balance(sink,dark,2.,1)).relative == 0.0
+    @test solver._line_secant_weight([1.,-2.], [2.,-4.]) == 1.
+    @test solver._line_secant_weight([1.,-2.], [-2.,4.]) == -1/3
+    @test solver._line_secant_weight(defect,defect) == 0.
+    @test solver._line_secant_weight([Inf],[0.]) == 0.
 end
 
 @testset "Constant-source transport from vacuum to diffusion" begin

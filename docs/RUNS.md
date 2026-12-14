@@ -127,6 +127,22 @@ budget and the shell thermal error after refreshing transport. The
 default is 1e−6. See the [coupling check](verification/h2/evolution/README.md)
 for definitions and limitations.
 
+A fresh coupled cloud accepts `--h2-iteration secant` as an experiment.
+The default is `picard`, including for old checkpoints. Resume uses the
+saved method and requires the same tables. Both methods recompute line
+transport after each gas solve. The experiment uses successive signed
+shell energy errors to predict the next material coefficients. It skips
+invalid predictions and reserves a gas solve with unmodified transport
+coefficients before accepting either stage. Both convergence tests and
+the transfer quadrature are unchanged. A prediction can change Newton
+work, step selection and roundoff. Compare matched physical times.
+
+`status.toml` records `h2_iteration` and `h2_predictions_this_process`.
+The count includes attempted stages and resets at restart. A value of
+zero means no prediction was used. The method stores no history between
+stages. Run `julia --project=. test/test_h2_reuse.jl "$TABLES"` to test
+the coefficient checks and exact field reuse with the original data.
+
 Run `bin/titan test h2` without external tables. For an independent check with the v1 solver and data, see the
 [H₂ comparison and grid study](verification/h2/README.md). The
 [spin and transport check](verification/h2/iterated/README.md) explains

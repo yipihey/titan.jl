@@ -11,6 +11,29 @@ include("../scripts/h2_inputs.jl")
     sink = Trbdf2._line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),
                                  st.dt_next,1.0,nothing)
     baseline = lines.last
+    @testset "Secant material predictors preserve the formal field" begin
+        d = Titan.Config.config_to_dict(cfg)
+        @test pop!(d["solver"],"h2_iteration") == "picard"
+        @test Titan.Config.config_from_dict(d) == cfg
+        d["solver"]["h2_iteration"] = "secant"
+        trial = Titan.Config.config_from_dict(d)
+        @test trial.solver.h2_iteration == :secant
+        @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(trial)) == trial
+        d["solver"]["h2_iteration"] = "unknown"
+        @test_throws ArgumentError Titan.Config.config_from_dict(d)
+        field(b,j,r,a) = Titan.H2Lines.H2MaterialField(tables,fill(b,1,1),fill(j,1,1),[0.75],[r],[a])
+        f = field(0.5,2.,4.,-8.)
+        p = field(0.25,3.,2.,2.)
+        predict = Trbdf2._line_prediction
+        proposal = predict(f,p,1.)
+        @test proposal.β == fill(0.75,1,1) && proposal.J == fill(1.,1,1)
+        @test proposal.absorbed == [-20.]
+        @test f.absorbed == [-8.] && p.absorbed == [2.]
+        for a in (0.,NaN,Inf,-3.,3.)
+            @test predict(f,p,a) === f
+        end
+        @test predict(f,field(0.25,3.,2.,Inf),1.) === f
+    end
     @test Trbdf2._transfer!(lines,deepcopy(sink),cfg,bc) === baseline.field
     @test (lines.transfers,lines.reuses) == (1,1)
     @test lines.ws.pops == st.h2_pops

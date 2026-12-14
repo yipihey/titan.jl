@@ -218,6 +218,8 @@ def launch(a):
         raise ValueError("--support-msun requires a positive mass and a fresh Eulerian z19 cloud")
     if a.h2_tol is not None and (not a.h2_tables or not 0 < a.h2_tol < 1):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
+    if a.h2_iteration and not a.h2_tables:
+        raise ValueError("--h2-iteration requires --h2-tables")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
         raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
     cia = getattr(a, "cia", False)
@@ -317,6 +319,7 @@ def launch(a):
                 a.cloud_msun if a.cloud_msun is not None else "",
                 str(a.red_density).lower(),
                 str(a.transient_ir).lower(),
+                a.h2_iteration or "",
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -390,7 +393,7 @@ def main():
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False)
-        cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, compatible_gravity_work=False, no_convection=False)
+        cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         if name == "run":
             cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
         if name != "replay":
@@ -412,6 +415,8 @@ def main():
             cmd.add_argument("--no-convection", action="store_true",
                              help="Diagnostic z19 control without stellar convection for the entire run")
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
+            cmd.add_argument("--h2-iteration", choices=["picard", "secant"],
+                             help="Outer line iteration on fresh clouds (default picard, experimental secant)")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")
             cmd.add_argument("--inner-rsun", type=float, help="First positive radius in solar radii before optional core subdivision")

@@ -39,6 +39,7 @@ mutable struct H2Coupling
     last::Union{Nothing,_LastTransfer}
     transfers::Int
     reuses::Int
+    predictions::Int
     # Raw continuum rows from the converged refresh. The driver reads
     # these only for the stages of a successful step, before the next solve.
     midpoint_rows::Vector{Float64}
@@ -46,7 +47,7 @@ mutable struct H2Coupling
 end
 
 H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
-    nothing,nothing,nothing,0,0,Float64[],Float64[])
+    nothing,nothing,nothing,0,0,0,Float64[],Float64[])
 
 function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
     m = cfg.microphysics
@@ -176,13 +177,40 @@ end
 function _line_balance(sink,ws,dt,iteration)
     held = sink[:h2_volume] .* sink[:h2_loss]
     fresh = diff(ws.luminosity)
-    change = abs.(held .- fresh)
+    change = fresh .- held
     # Do not cancel heating against cooling. Require both convergence of
     # the line budget and small errors relative to each cell's thermal scale.
     scale = sum(abs,fresh)
-    relative = scale > 0 ? sum(change)/scale : all(iszero,change) ? 0.0 : Inf
-    thermal = maximum(dt .* change ./ (sink[:dm] .* sink[:cs].^2))
-    H2Balance(sum(held),last(ws.luminosity),relative,thermal,iteration,sink[:rad_pressure_erg_s])
+    relative = scale > 0 ? sum(abs,change)/scale : all(iszero,change) ? 0.0 : Inf
+    defect = dt .* change ./ (sink[:dm] .* sink[:cs].^2)
+    balance = H2Balance(sum(held),last(ws.luminosity),relative,maximum(abs,defect),
+                        iteration,sink[:rad_pressure_erg_s])
+    balance, defect
+end
+
+# Minimize ‖r + a (r - p)‖₂ for successive signed thermal defects.
+# An unresolved direction gives an ordinary unaccelerated iteration.
+function _line_secant_weight(r,p)
+    top = bottom = 0.0
+    for k in eachindex(r,p)
+        d = r[k]-p[k]
+        top += d*r[k]
+        bottom += d*d
+    end
+    iszero(bottom) || !isfinite(bottom) ? 0.0 : -top/bottom
+end
+
+# Only predict the held material coefficients. Continuum absorption in
+# material_cooling! is per mass. The latest ortho fraction is a starting
+# guess for the local solve. Never modify the formal sweep or its cache.
+function _line_prediction(f,p,a)
+    isfinite(a) && !iszero(a) || return f
+    mix(x,y) = x + a*(x-y)
+    β = mix.(f.β,p.β)
+    J = mix.(f.J,p.J)
+    absorbed = f.ρ .* mix.(f.absorbed ./ f.ρ,p.absorbed ./ p.ρ)
+    all(x->0<=x<Inf,β) && all(x->0<=x<Inf,J) && all(isfinite,absorbed) || return f
+    H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
 end
 
 function _accept_ir!(st,old,sink,θ)
@@ -213,6 +241,8 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
     field = _transfer!(lines,sink,cfg,bc)
     niters = ncauchy = 0
+    previous = nothing
+    predicted = false
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
@@ -225,8 +255,9 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         result.converged || return status
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         field = _transfer!(lines,sink,cfg,bc)
-        balance = _line_balance(sink,lines.ws,dt,iteration)
-        if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
+        balance, defect = _line_balance(sink,lines.ws,dt,iteration)
+        small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
+        if small && !predicted
             _accept_ir!(st,old,sink,θ) || return (;status...,converged=false)
             if θ == 1
                 lines.endpoint = balance
@@ -237,6 +268,19 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
                 lines.midpoint_rows = sink[:residual]
             end
             return status
+        end
+        # A predictor can never supply the accepted gas solve. Reserve
+        # a full iteration after it using the freshly transferred field.
+        predicted = false
+        if cfg.solver.h2_iteration === :secant
+            fresh = field
+            if !small && previous !== nothing && iteration+2 <= cfg.solver.newton_max_iter
+                weight = _line_secant_weight(defect,previous.defect)
+                field = _line_prediction(fresh,previous.field,weight)
+                predicted = field !== fresh
+                predicted && (lines.predictions += 1)
+            end
+            previous = (;field=fresh,defect)
         end
     end
     (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)

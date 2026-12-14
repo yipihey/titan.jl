@@ -249,6 +249,8 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         if lines !== nothing
             status["h2_transfers_this_process"] = lines.transfers
             status["h2_reuses_this_process"] = lines.reuses
+            status["h2_iteration"] = string(cfg.solver.h2_iteration)
+            status["h2_predictions_this_process"] = lines.predictions
         end
         merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"time_lo_s"=>st.time_lo,"dt_next_s"=>st.dt_next,
             "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))
@@ -353,7 +355,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=24) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=25) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -363,6 +365,8 @@ function main(args)
     cia = length(args)>=21 && parse(Bool,args[21])
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
     transient_ir = length(args)>=24 && parse(Bool,args[24])
+    iteration = length(args)>=25 ? args[25] : ""
+    isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
     red_density = length(args)>=23 && parse(Bool,args[23])
     red_density && !(action=="run" && source=="eulerian") && error("Red density requires fresh eulerian data")
@@ -390,11 +394,12 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) || cia
+    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
+        isempty(iteration) || (d["solver"]["h2_iteration"] = iteration)
         isempty(diffusion) || (d["convection"]["alpha_t"] = parse(Float64,diffusion))
         parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))

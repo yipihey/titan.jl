@@ -21,6 +21,14 @@ class Supervisor(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
 
+    def test_line_iteration_requires_coupled_transfer(self):
+        out = self.root / "unused"
+        argv = ["titan", "run", "eulerian", "--out", str(out), "--nz", "12",
+                "--h2-iteration", "secant"]
+        with patch.object(sys, "argv", argv), self.assertRaisesRegex(ValueError, "h2-tables"):
+            cli.main()
+        self.assertFalse(out.exists())
+
     def test_core_requires_a_fresh_log_grid(self):
         for problem,n in (("z19",0),("eulerian",12),("abn02",2)):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),
