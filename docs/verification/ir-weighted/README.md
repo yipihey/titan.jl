@@ -62,6 +62,55 @@ describes the independent path integral and physical arrival time.
 The incident energy, thermal emission, absorption, radial grid and
 elapsed time are fixed. This is a frozen gas test.
 
+## Propagation with TR-BDF2
+
+The [two-stage calculation](tr.csv) repeats this test with the
+implicit midpoint and BDF2 endpoint. Use units R = c = 1. For the
+linear transport operator L, constant source S, h = γ Δt/2 = c₂ Δt,
+Z = (1+hL)⁻¹ and a = 2(1+B), eliminating the intermediate states gives
+
+```
+I_next = [a Z² − (a−1) Z] I_old + h [Z + a Z²] S.
+```
+
+Starting from zero excess, iterate this polynomial in Z. For each
+power Zʲ multiplying h S, integrate exp(−x) xʲ⁻¹/(j−1)! along the
+illuminated paths, with x = distance/h and the material attenuation
+applied separately. This reference retains time discretization and
+eliminates the mesh. The physical reference instead integrates to
+the causal distance. The largest change between 16 and 32 quadrature
+nodes was 2.81e−11 in flux units of c times the bath energy density.
+
+At total depth 16, the first light from R/4 just reaches R/2 at
+t = 1/4. The physical excess flux is still zero. These values compare
+time integrators in the spatially continuous reference.
+
+| Steps per crossing | Backward Euler | TR-BDF2 |
+|---:|---:|---:|
+| 4 | 0.01571 | 0.008261 |
+| 8 | 0.01532 | 0.006111 |
+| 16 | 0.01372 | 0.003953 |
+
+Even the last TR-BDF2 result is 6.6% of the steady flux. The 256-shell
+solver gives 0.004044 at that instant. At t = 1 and the same timestep,
+the errors relative to the time-discrete reference are +10.10%, +2.50%
+and +0.60% for 64, 128 and 256 shells. Coarser meshes are nonmonotonic.
+All 280 outputs had positive intensities at the midpoint, extrapolated
+physical TR stage and endpoint. The minimum was 0.0856 bath units.
+The maximum midpoint or endpoint storage gap was 4.0e−13 bath units.
+Positivity and small storage gaps still allow an early radiation signal.
+
+## Coupled inflow and restart
+
+The [moving gas test](transition.csv) uses homologous inflow and an
+initial central excess in T⁴ on a fixed mesh. At each of five total
+depths (0.08, 4, 8, 64 and 512) and three resolutions (8, 16 and 32),
+advance three coupled steps. Restore the first checkpoint and repeat
+the second step with a fresh solver workspace. All 15 restarted
+states agreed exactly. Over the 45 endpoints the maximum scalar
+versus angular storage gap was 1.69e−15 bath units. This test
+does not establish flux accuracy in a collapsing cloud.
+
 ## Reproduce
 
 Use the Run 56 Julia 1.12.6 environment. Limit BLAS, Accelerate and
@@ -76,8 +125,12 @@ probe() {
 }
 probe scripts/ir_sphere.jl core > "$out/core.csv"
 probe scripts/ir_front.jl > "$out/front.csv"
+probe scripts/ir_tr_front.jl > "$out/tr.csv"
+probe scripts/ir_transition.jl > "$out/transition.csv"
 cmp "$out/core.csv" "$b/core.csv"
 cmp "$out/front.csv" "$b/front.csv"
+cmp "$out/tr.csv" "$b/tr.csv"
+cmp "$out/transition.csv" "$b/transition.csv"
 probe test/test_ir_projection.jl
 probe test/test_transient_ir.jl
 probe test/test_opaque_ir.jl
