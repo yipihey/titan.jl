@@ -6,6 +6,10 @@ using SHA: sha256
 using Titan.Residuals: idx_E, idx_x, _resid_ws
 using Titan.PrimordialNet: I_HD
 using Titan.Constants: C_LIGHT
+include("cloud_group_trial.jl")
+const guarded = last(ARGS)=="--guarded"
+const paired = guarded || last(ARGS)=="--paired"
+const apply_group_trial = Ref(false)
 
 const trace_factor = parse(Float64,ARGS[5])
 0 < trace_factor <= 1 || error("Only a control or tighter Newton solve")
@@ -71,10 +75,16 @@ function instrument()
     fallback = "return (converged = true, niters = it, dmax = min"
     normal = "return (converged = true, niters = it, dmax = (qs_conv"
     count(normal,src)==count(fallback,src)==1 || error("Changed convergence exits")
+    correction = paired ? """
+        if Main.apply_group_trial[] && step_conv && u_grid_prescribed===nothing
+            w_fin,tr_f,dmax_acc = Main.test_groups!(st,old,nk,cfg,bc,L,dt,θ,sc_it,
+                row_mer,w_fin,trace_x_weight,tol,tr_cap,tr_f,dmax_acc,it,Main.guarded)
+        end
+        """ : ""
     code = replace(src,
         "tol    = cfg.solver.newton_tol"=>"tol    = cfg.solver.newton_tol * Main.trace_factor",
         fallback=>hook*"nk.R0,row_mer,w_row,tol,max(0.5*tol,1.e-10),trueres,:fallback)\n"*fallback,
-        normal=>hook*"nk.R_try,row_mer,w_fin,tol,tr_cap,tr_f,step_conv ? :step : qs_conv ? :qs : :rescue)\n"*normal)
+        normal=>correction*hook*"nk.R_try,row_mer,w_fin,tol,tr_cap,tr_f,step_conv ? :step : qs_conv ? :qs : :rescue)\n"*normal)
     Base.include_string(Titan.NewtonKrylov,code,"trace_newton")
     src = if isdefined(Titan.Trbdf2,:_finish_ir!)
         body("H2Coupling.jl","0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b",236:243)
@@ -91,14 +101,21 @@ function replay(lit,root,pin,out,steps)
     verify_cloud_inputs(root,pin,inputs)
     tables = replay_tables(lit,root)
     mkdir(out)
-    for k in steps
+    for k in steps, arm in (paired ? ("control","trial") : ("",))
+        apply_group_trial[] = arm=="trial"
+        empty!(corrections)
         empty!(stages)
         empty!(species_stages)
-        dir = joinpath(out,string(k))
+        dir = joinpath(out,arm,string(k))
+        mkpath(dirname(dir))
         # The sensitivity uses a process-local tolerance. Never use
         # the resulting states as restart inputs.
-        limit = trace_factor==1 ? nothing : 1
-        refine_cloud_step(tables,root,dir,k,[1];save_stage=true,radiation=true,sensitivity_limit=limit)
+        limit = trace_factor==1 && !apply_group_trial[] ? nothing : 1
+        refine_cloud_step(tables,root,dir,k,[1];save_stage=true,radiation=true,sensitivity_limit=limit,
+                          stage_records=paired)
+        for row in corrections
+            Experiment.append_row(joinpath(dir,"corrections.csv"),row)
+        end
         b = load_checkpoint(joinpath(dir,"bins-1.h5"))[1]
         for (theta,part) in ((0.5,GAMMA),(1.,C2))
             stem = theta==1 ? "bdf" : "tr"
@@ -118,5 +135,6 @@ function replay(lit,root,pin,out,steps)
     verify_cloud_inputs(root,pin,inputs)
 end
 
+paired && trace_factor!=1 && error("Use unchanged tolerance with --paired")
 instrument()
-Base.invokelatest(replay,ARGS[1:4]...,parse.(Int,ARGS[6:end]))
+Base.invokelatest(replay,ARGS[1:4]...,parse.(Int,paired ? ARGS[6:end-1] : ARGS[6:end]))

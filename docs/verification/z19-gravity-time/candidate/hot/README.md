@@ -90,8 +90,9 @@ the original history and the other state variables, including fluxes.
 There is no new transfer solve and the second stage does not inherit
 the first stage's perturbation. This isolates the response of the
 energy rows. It cannot demonstrate that a coupled timestep improves.
-An in-solver trial should recompute **all** rows and line closure
-before accepting a correction. No perturbed state is written to disk.
+No perturbed state is written to disk. A [separate coupled
+trial](paired/README.md) recomputes all rows and checks line closure
+before accepting a stage.
 
 ## Reproduction
 

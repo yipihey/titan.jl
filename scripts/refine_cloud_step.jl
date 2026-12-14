@@ -114,7 +114,7 @@ include("cloud_refinement.jl")
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
                            sensitivity_limit=nothing,save_stage=false,observe=nothing,exact_window=false,
-                           save_substeps=false,allow_be=false,radiation=false)
+                           save_substeps=false,allow_be=false,radiation=false,stage_records=false)
     exact_window && (isnothing(window_s) || target_step) &&
         error("An exact window needs a duration and a free reference step")
     if save_stage
@@ -127,7 +127,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             sensitivity_limit > 0 || error("Sensitivity runs require one free reference interval")
     end
     convection = convection || shells || momentum_face != 1
-    if allow_be && (convection || save_stage || save_substeps || observe !== nothing)
+    if allow_be && (convection || save_stage || save_substeps || stage_records || observe !== nothing)
         error("TR stage diagnostics require exclusively TR-BDF2 intervals")
     end
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
@@ -227,13 +227,22 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     Experiment.append_row(joinpath(out,"radiation.csv"),
                         (;reference=step,bins=n,bin=i,budget...))
                 end
+                if stage_records
+                    for (part,line) in ((:tr,res.h2.midpoint),(:bdf,res.h2.endpoint))
+                        Experiment.append_row(joinpath(out,"line-closure.csv"),
+                            (;step,bins=n,bin=i,part,line.solves,line.relative,line.thermal,
+                              line.escaped,line.held,limit=cfg.solver.h2_coupling_tol))
+                    end
+                end
+                seq = st.step-initial.step
                 if save_substeps
                     # A bin can contain several accepted steps. The TR stage is
                     # scratch data with no accepted clock, never a restart.
-                    seq = st.step-initial.step
                     stem = joinpath(out,"bins-$n-step-$seq")
                     save_checkpoint(stem*"-tr-only.h5",stage,cfg)
                     save_checkpoint(stem*"-end.h5",st,cfg)
+                end
+                if save_substeps || stage_records
                     # Keep the actual thermal rows with their held line field.
                     # The stage populations cannot be recovered from an endpoint.
                     for k in 1:st.nz

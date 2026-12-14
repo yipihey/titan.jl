@@ -3,26 +3,12 @@
 # history after perturbing only the non-IR thermalized radiation energies.
 include("refine_cloud_step.jl")
 include("verified_cloud.jl")
-using Titan.Residuals: idx_E
-using Titan.Trbdf2: compute_scales
-using Titan.MeshMotion: zone_volume, is_spherical
-using Titan.Constants: C_LIGHT
+include("cloud_group_trial.jl")
 
 function group_response(st,old,cfg,bc,L,h,theta)
     before = _line_snapshot(st,old,cfg,bc,L,h,theta,nothing)
     thermal = compute_scales(st,cfg;dt=h).rad_therm
-    trial = copy(st)
-    for k in 1:st.nz
-        thermal[k] || continue
-        volume = zone_volume(st.r[k],st.r[k+1],true)
-        for g in 2:L.ng
-            i = (k-1)*L.neqn+idx_E(L,g)
-            slope = volume/h+theta*before[:dm][k]*(C_LIGHT*before[:kap_E][g,k])
-            slope > 0 && isfinite(slope) || error("Invalid slope")
-            root = st.E[g,k]-before[:residual][i]/slope
-            root >= 0 && (trial.E[g,k] = root)
-        end
-    end
+    trial = group_proposal(st,L,h,theta,before,thermal).trial
     after = _line_snapshot(trial,old,cfg,bc,L,h,theta,nothing)
     compute_scales(trial,cfg;dt=h).rad_therm == thermal || error("Thermal selection changed")
     all(isfinite,after[:residual]) || error("Nonfinite response")
