@@ -176,6 +176,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <p id="runReview" class="specwarn" hidden></p>
   <button type="button" id="irCompare" hidden>Compare shell 2 infrared energy</button>
+  <button type="button" id="depthCompare" hidden>H₂ optical depth</button>
   <button type="button" id="formationCompare" hidden>Compare H₂ formation in the centre and cloud</button>
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
@@ -342,6 +343,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
         <span><i class="sw" style="background:var(--run-b)"></i>H₂ loss</span>
         <span><i class="sw" style="background:var(--c3)"></i>Compression heating</span></div>
       <p class="note" id="coolingRange"></p>
+    </div>
+    <div id="depthInfo" hidden>
+      <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Central diameter</span>
+        <span><i class="sw" style="background:var(--run-b)"></i>All-ray upper bound</span></div>
+      <p id="depthRange" class="note"></p>
     </div>
     <div id="hdPairInfo" hidden>
       <div class="key"><span><i class="sw" style="background:var(--run-a)"></i><span id="hdLeft"></span></span>
@@ -945,6 +951,23 @@ for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] =
 couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. " + surfaceNote;
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
 const irTrack = "ir_replay_evolved_over_replay";
+const depthKey = "depth_replay_tau", depthBound = "depth_replay_abs_bound";
+const depthNote = "Each snapshot uses saved H₂ populations. The central curve gives signed τ at systemic velocity for the line with largest |τ| along the diameter. The upper bound covers every ray and frequency for any single line. A bound above one alone does not establish trapping. Neither includes continuum opacity or overlap. Gaps mark unverified steps.";
+const depthFields = [];
+for (const [name,label,log=false] of [
+  ["tau","Central diameter τ"],["abs_bound","Upper bound on |τ|",true],
+  ["above_one","Lines with diameter τ ≥ 1"],["possible_thick","Lines with bound ≥ 1"],
+  ["line","Diameter line index"],["bound_line","Line index at largest bound"],
+  ["wavelength_um","Diameter line wavelength (μm)"],["vu","Upper v"],["Ju","Upper J"],
+  ["vl","Lower v"],["Jl","Lower J"],["transitions","Number of transitions"],
+  ["spontaneous_erg_s","Spontaneous power (erg s⁻¹)",true],
+  ["escape_erg_s","Escaping luminosity (erg s⁻¹)"]
+]) {
+  const key = "depth_replay_"+name;
+  depthFields.push(key);
+  couplingTracks[key] = ["H₂ · "+label,log];
+  couplingNotes[key] = depthNote+" Quantum numbers and wavelength identify the diameter line. The two powers sum over all transitions.";
+}
 const hdLoss = "ir_replay_HD_erg_g_s", h2Loss = "ir_replay_H2_erg_g_s";
 const compression = "ir_replay_compression_erg_g_s";
 const hdTrack = "ir_replay_centre_fit_erg_g_s";
@@ -1093,6 +1116,7 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
 }
 const SLAB = {
   "@formation":["Three-body / net H₂ formation · selected run",false],
+  "@depth":["H₂ optical depth · selected run",false],
   ...acousticLabels,
   ...couplingTracks,
   ...peakLabels,
@@ -1264,6 +1288,9 @@ async function loadRun(e, retry=true) {
     }
     const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
     const hdCount = hdFields.filter(k=>meta.scalars.includes(k)).length;
+    if (e.depth_replay_id !== meta.depth_replay_id ||
+        depthFields.filter(k=>meta.scalars.includes(k)).length !== (e.depth_replay_id ? depthFields.length : 0))
+      throw Error("Different H₂ depth replay");
     const rays = meta.scalars.includes(irTrack);
     if (e.ir_replay_id !== meta.ir_replay_id || (coolingCount && coolingCount!==coolingTracks.length) ||
         (hdCount && hdCount!==hdFields.length) ||
@@ -1524,7 +1551,7 @@ async function loadRun(e, retry=true) {
     if (retry && err.status === 409 && e.provenance_id) {
       try {
         const next = (await getManifest()).runs.find(r => r.name === key);
-        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id"];
+        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id"];
         if (!onTrack(key) || RUNS[key] !== prev) return;
         if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
           Object.assign(e, next);
@@ -2255,10 +2282,12 @@ function scalarChart(cv, ser, opt) {
   cv._map = null;
   if (!fx.length || !fy.length) { note(g, opt.none || "No values of this quantity yet."); return null }
   let xl = $("tx").value === "recent_s" ? [ST.recentStart,0] : mm(xs); if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1];
+  if (finite(opt.reference)) fy.push(opt.reference);
   let yl = mm(fy);
   const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog: opt.log }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+  if (finite(opt.reference)) line(g,xl,[opt.reference,opt.reference],A.X,A.Y,tok("--muted"),4,1);
   ser.forEach((S, j) => { line(g, xs, Y[j], A.X, A.Y, S.c, S.dash, S.w || 1.8); if (opt.abs) line(g, xs, Yn[j], A.X, A.Y, S.c, 2, 1.6) });
   frameLine(g, A, h, xs[ST.i]); g.restore();
   return { A, xs };
@@ -2276,6 +2305,7 @@ function fillTrackSel() {
   const track = ST.zoneTrack;
   if (track && R?.desc[track.field] === track.definition) keys.unshift("@zone");
   if (R?.formation) keys.unshift("@formation");
+  if (R?.source?.depth_replay_id) keys.unshift("@depth");
   if (R?.scalars?.includes(hdLoss)) keys.unshift("@cooling");
   if (R?.scalars?.includes(hdTrack)) keys.unshift(...Object.keys(hdPairs));
   const sig = keys.join(",") + "|" + (track?.label || ""); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
@@ -2307,9 +2337,11 @@ function drawTrack() {
   $("formationInfo").hidden = !formation;
   const cooling = yk==="@cooling";
   const hdPair = Object.hasOwn(hdPairs,yk);
+  const depth = yk==="@depth";
+  $("depthInfo").hidden = !depth;
   $("hdPairInfo").hidden = !hdPair;
   $("coolingInfo").hidden = !cooling;
-  $("trv").classList.toggle("formation",formation || cooling || hdPair);
+  $("trv").classList.toggle("formation",formation || cooling || hdPair || depth);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
   const destruction = Object.hasOwn(destructionLabels,yk);
   const molecular = Object.hasOwn(molecularLabels,yk);
@@ -2340,6 +2372,19 @@ function drawTrack() {
     }
   }
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
+  if (depth) {
+    const frames = RUNS[ST.run].frames;
+    const last = frames.findLast(f=>finite(f.s[depthKey]));
+    const first = frames.find(f=>f.s.depth_replay_above_one>0);
+    $("depthRange").textContent = (last ? "Verified through step "+last.s.step+". " : "")+
+      (first ? "First sampled diameter with τ ≥ 1 at step "+first.s.step+". " : "No sampled diameter reached τ = 1. ")+depthNote;
+    const chart = scalarChart(cv,[{k:depthKey,c:tok("--run-a")},{k:depthBound,c:tok("--run-b")}],{reference:1});
+    historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q[depthKey]) ?
+      " · τ "+q[depthKey].toPrecision(6)+" · bound "+q[depthBound].toPrecision(6)+
+      " · "+q.depth_replay_wavelength_um.toPrecision(5)+" μm ("+q.depth_replay_vu+","+q.depth_replay_Ju+") → ("+
+      q.depth_replay_vl+","+q.depth_replay_Jl+")" : " · no H₂ depth replay at this step")});
+    return;
+  }
   if (hdPair) {
     const [,a,b] = hdPairs[yk], left = "ir_replay_"+a, right = "ir_replay_"+b;
     const vacuum = yk==="@hd-vacuum", label = vacuum ? "Limits" : "Fit";
@@ -2713,11 +2758,11 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
-  if (!profile && R.source.ir_replay_id) {
-    header.push("ir_replay_id");
-    const [key] = irView(R);
-    rows.forEach((row,i) => row.push(finite(R.frames[i].s[key]) ?
-      "sha256_"+R.source.ir_replay_id : null));
+  if (!profile) for (const id of ["ir_replay_id","depth_replay_id"]) {
+    if (!R.source[id]) continue;
+    header.push(id);
+    const key = id==="ir_replay_id" ? irView(R)[0] : depthKey;
+    rows.forEach((row,i) => row.push(finite(R.frames[i].s[key]) ? "sha256_"+R.source[id] : null));
   }
   if (!profile && R.source.tracer_replay_id) {
     header.push("central_h2_replay_id");
@@ -2771,10 +2816,10 @@ $("trackZone").addEventListener("click", () => {
   drawTrack();
   $("sec_track").scrollIntoView();
 });
-function irComparison() {
+function replayComparison(depth=false) {
   const R = RUNS[ST.run];
-  if (!R?.source?.ir_replay_id) return;
-  const [key,track] = irView(R);
+  if (!R?.source?.[depth ? "depth_replay_id" : "ir_replay_id"]) return;
+  const [key,track] = depth ? [depthKey,"@depth"] : irView(R);
   const last = R.frames.findLastIndex(f=>finite(f.s[key]));
   if (last<0) return;
   if (ST.playing) $("play").click();
@@ -2809,7 +2854,8 @@ function openSurface() {
   if (i >= 0) seek(i);
   openStepTrack("has_protostar");
 }
-$("irCompare").addEventListener("click",irComparison);
+$("irCompare").addEventListener("click",()=>replayComparison());
+$("depthCompare").addEventListener("click",()=>replayComparison(true));
 function formationComparison() {
   if (RUNS[ST.run]?.formation) openStepTrack("@formation");
 }
@@ -2989,6 +3035,9 @@ function drawAll() {
   const [irKey,,irLabel] = irView(R);
   const lastIR = R?.source?.ir_replay_id && R.frames.findLast(f=>finite(f.s[irKey]));
   $("irCompare").hidden = !lastIR;
+  const lastDepth = R?.source?.depth_replay_id && R.frames.findLast(f=>finite(f.s[depthKey]));
+  $("depthCompare").hidden = !lastDepth;
+  if (lastDepth) $("depthCompare").textContent = "H₂ optical depth through step "+lastDepth.s.step;
   $("formationCompare").hidden = !R?.formation;
   if (lastIR) $("irCompare").textContent = irLabel+" through step "+lastIR.s.step;
   const review = R?.source?.review;
@@ -3198,15 +3247,16 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next") figureView(false,true);
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
-  if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
+  if (requested===ST.run && QS.get("view")==="ir-replay") replayComparison();
+  if (requested===ST.run && QS.get("view")==="h2-depth") replayComparison(true);
   if (requested===ST.run && QS.get("view")==="continuum" &&
       RUNS[ST.run]?.scalars.includes("radiation_relative")) {
     const peak = continuumPeak(RUNS[ST.run].frames,"relative");
     if (peak>=0) seek(peak);
     openStepTrack("radiation_relative");
   }
-  if (requested===ST.run && QS.get("view")==="cooling" && RUNS[ST.run]?.scalars.includes(hdLoss)) irComparison();
-  if (requested===ST.run && QS.get("view")==="hd-cooling" && RUNS[ST.run]?.scalars.includes(hdTrack)) irComparison();
+  if (requested===ST.run && QS.get("view")==="cooling" && RUNS[ST.run]?.scalars.includes(hdLoss)) replayComparison();
+  if (requested===ST.run && QS.get("view")==="hd-cooling" && RUNS[ST.run]?.scalars.includes(hdTrack)) replayComparison();
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();

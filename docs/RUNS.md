@@ -249,7 +249,7 @@ The last two commands make and open a frozen, losslessly compressed
 snapshot. Choose a new directory outside the run. Use the managed
 directory as input to include its joined histories and provenance.
 A bare export has only its own metadata. To preserve a checked replay,
-pass the same `--ir-replay`, `--tracer-replay`, `--radiation-replay` or
+pass the same `--ir-replay`, `--depth-replay`, `--tracer-replay`, `--radiation-replay` or
 `--heat-replay` arguments used with `explore` when packing the managed
 run. Each replay must refer to that source. For example, with an HD audit
 and its checkpoint manifest, use
@@ -258,6 +258,16 @@ and its checkpoint manifest, use
 bin/titan pack-explorer "$Z" "$PACK" --ir-replay "$Z" "$PIN" "$AUDIT"
 bin/titan explore "$PACK"
 ```
+
+Add `--depth-replay RUN PREFIX AUDIT` to either command that reads
+the managed run. It can coexist with the HD or IR replay. Generate the
+audit from [verified H₂ optical depths](verification/z19-gravity-time/thick/README.md)
+using `check_line_depths.py --explorer`. Open the H₂ optical depth button
+or add `?run=run1&view=h2-depth` to the viewer URL for the first run.
+The history export includes the selected transition, its quantum numbers,
+the central optical depth and a separate upper bound over all rays.
+The comparison only covers the supplied checkpoints. Later frames have
+empty cells and no depth replay identifier.
 
 The frozen copy includes the joined measurements and replay identifiers.
 Reopening it requires no external inputs. Keep the original checkpoints

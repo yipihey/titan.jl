@@ -107,7 +107,7 @@ def frame_size(meta):
 # with the snapshot. Never reuse a worker status, filesystem path or version.
 PUBLIC = ("label","commit","source_id","provenance_id","gas_epoch","red_density",
           "transient_ir","h2_cia","regular_sphere","julia_output","review","clock_stop","retry_stop",
-          "radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id")
+          "radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id")
 
 
 def pack(run, dest):
@@ -164,9 +164,9 @@ def inspect_snapshot(root):
     raw = frame_delta(interleave(gzip.decompress((root/BINARY).read_bytes())),stride,decode=True)
     if hashlib.sha256(raw).hexdigest() != doc["raw_sha256"] or len(raw) != frame_size(meta):
         raise ValueError("Invalid profile digest or shape")
-    for kind in ("radiation","heat","ir","tracer"):
+    for kind in ("radiation","heat","ir","tracer","depth"):
         key = kind+"_replay_id"
-        recorded = meta.get(key) if kind in ("ir","tracer") else meta.get(kind+"_replay",{}).get("sha256")
+        recorded = meta.get(key) if kind in ("ir","tracer","depth") else meta.get(kind+"_replay",{}).get("sha256")
         if key in doc["source"] and doc["source"][key] != recorded:
             raise ValueError("Snapshot replay identity differs from frame index")
     return {k:doc["source"][k] for k in PUBLIC if k in doc["source"]}, stride

@@ -119,11 +119,13 @@ def check_lines(state, model, rows, step, *, chords=False):
     return result
 
 
-def audit(tables,run,pin,out,*,chords=False):
+def audit(tables,run,pin,out,*,chords=False,explorer=False):
     start,stop = recorded_span(pin,1)
     if start!=0:
         raise ValueError("Need the initial checkpoint")
-    hashes = {name:h for h,name in (line.split() for line in (pin/"prefix.sha256").read_text().splitlines())}
+    manifest = pin/"prefix.sha256"
+    digest = file_digest(manifest)
+    hashes = {name:h for h,name in (line.split() for line in manifest.read_text().splitlines())}
     model = list(transitions(tables))
     if not model:
         raise ValueError("No transitions")
@@ -136,7 +138,11 @@ def audit(tables,run,pin,out,*,chords=False):
             _,clock,state = read(run/key,precise=True)
             if clock!=(float(row["time_s"]),float(row["time_lo_s"])):
                 raise ValueError("Inconsistent time")
-            data = check_lines(state,model,itertools.islice(lines,len(model)),step,chords=chords)
+            data = check_lines(state,model,itertools.islice(lines,len(model)),step,chords=chords or explorer)
+            if explorer:
+                _,_,_,wave,_,(vu,ju,vl,jl) = model[data["line"]-1]
+                data.update(prefix_sha256=digest,dt_s=float(row["dt_s"]),transitions=len(model),
+                            wavelength_um=wave*1e4,vu=vu,Ju=ju,vl=vl,Jl=jl)
             yield dict(step=step,time_s=clock[0],time_lo_s=clock[1],**data,escape_erg_s=float(row["h2_escape"]))
         if next(lines,None) is not None:
             raise ValueError("Unexpected additional lines")
@@ -147,6 +153,7 @@ if __name__=="__main__":
     for name in ("tables","run","pin","out"):
         parser.add_argument(name,type=Path)
     parser.add_argument("--chords",action="store_true")
+    parser.add_argument("--explorer",action="store_true",help="Include chord bounds, line identity and checkpoint prefix")
     for row in audit(**vars(parser.parse_args())):
         if row["step"]==0:
             writer = csv.DictWriter(sys.stdout,fieldnames=row,lineterminator="\n")

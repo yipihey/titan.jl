@@ -326,20 +326,45 @@ def ir_fields(names):
     return fields
 
 
-def ir_history(root,manifest,path):
+DEPTH_FIELDS = ("line","tau","wavelength_um","vu","Ju","vl","Jl","above_one",
+                "bound_line","abs_bound","possible_thick","transitions","spontaneous_erg_s","escape_erg_s")
+
+
+def depth_fields(names):
+    if len(set(names))!=len(names) or not set(DEPTH_FIELDS).issubset(names):
+        raise ValueError("Missing or duplicate H₂ depth columns")
+    return DEPTH_FIELDS
+
+
+def check_depth(values):
+    d = dict(zip(DEPTH_FIELDS,values,strict=True))
+    integers = ("line","bound_line","vu","vl","Ju","Jl","above_one","possible_thick","transitions")
+    if (any(x<0 or not x.is_integer() for x in (d[k] for k in integers)) or
+            not 1<=d["line"]<=d["transitions"] or not 1<=d["bound_line"]<=d["transitions"] or
+            not d["above_one"]<=d["possible_thick"]<=d["transitions"] or
+            d["wavelength_um"]<=0 or d["spontaneous_erg_s"]<0 or
+            d["abs_bound"]<abs(d["tau"]) or (d["tau"]>=1 and not d["above_one"]) or
+            (d["above_one"] and abs(d["tau"])<1) or
+            (d["abs_bound"]>=1)!=bool(d["possible_thick"])):
+        raise ValueError("Inconsistent H₂ line depths")
+
+
+def scalar_history(root,manifest,path,*,depth=False):
     from cloud_prefix import pinned_provenance
     pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
     raw = path.read_bytes()
     rows = []
     reader = csv.DictReader(io.StringIO(raw.decode()))
-    fields = ir_fields(reader.fieldnames or ())
-    for step,row in enumerate(reader,1):
+    fields = (depth_fields if depth else ir_fields)(reader.fieldnames or ())
+    for step,row in enumerate(reader,0 if depth else 1):
         if int(row["step"])!=step or row["prefix_sha256"]!=pin:
-            raise ValueError("Different IR prefix or step sequence")
+            raise ValueError("Different replay prefix or step sequence")
         values = [finite(row[name]) for name in fields]
         if None in values:
-            raise ValueError("Nonfinite IR replay")
-        if fields==IR_HD:
+            raise ValueError("Nonfinite replay")
+        if depth:
+            check_depth(values)
+        elif fields==IR_HD:
             hd = dict(zip(fields,values))
             bounds = [hd[f"tau_{j}_bound"] for j in range(1,10)]
             if (min(bounds)<0 or hd["tau_bound"]!=max(bounds) or
@@ -355,22 +380,24 @@ def ir_history(root,manifest,path):
             raise ValueError("Invalid replay clock")
         rows.append((step,clock,values))
     if not rows:
-        raise ValueError("Empty IR replay")
-    provenance = pinned_provenance(root,manifest,range(len(rows)+1))
+        raise ValueError("Empty replay")
+    provenance = pinned_provenance(root,manifest,range(rows[-1][0]+1))
     return dict(rows=rows,fields=fields,provenance=provenance,sha256=hashlib.sha256(raw).hexdigest())
 
 
-def join_ir(meta,replay):
+def join_scalar_history(meta,replay,kind="ir"):
     fields = replay["fields"]
-    frames = extend_frames(meta,["ir_replay_"+key for key in fields])
+    frames = extend_frames(meta,[kind+"_replay_"+key for key in fields])
     indices = [meta["scalars"].index(k) for k in ("time_s","time_lo_s","dt_s")]
     for step,clock,values in replay["rows"]:
         if step not in frames or tuple(frames[step]["s"][k] for k in indices)!=clock:
-            raise ValueError("IR replay and frame clocks differ")
+            raise ValueError("Replay and frame clocks differ")
+        if fields==DEPTH_FIELDS and frames[step]["s"][meta["scalars"].index("h2_escape")]!=values[fields.index("escape_erg_s")]:
+            raise ValueError("H₂ escape luminosity differs from the frame")
         if fields==IR_HD and values[fields.index("slow_shell")]>frames[step]["n"]:
             raise ValueError("HD relaxation shell outside the grid")
         frames[step]["s"][-len(fields):] = values
-    meta["ir_replay_id"] = replay["sha256"]
+    meta[kind+"_replay_id"] = replay["sha256"]
 
 
 class Run:
@@ -378,7 +405,7 @@ class Run:
         self.root = path.resolve(strict=True)
         self.name = f"run{index}"
         self.info = info
-        self.replay = self.heat = self.tracer = self.ir = None
+        self.replay = self.heat = self.tracer = self.ir = self.depth = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -406,6 +433,10 @@ class Run:
         return (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
                 and mesh.get("regular_centre") is True)
 
+    def attachments(self):
+        return (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),
+                ("ir",self.ir),("depth",self.depth))
+
     def version(self, binary_only=False, sphere=None):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
@@ -413,7 +444,7 @@ class Run:
             stats.append(("regular_sphere",self.regular_sphere() if sphere is None else sphere))
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
-            for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
+            for kind,entry in self.attachments():
                 if entry:
                     stats.append((kind+"_replay",entry["sha256"]))
         for key,path in self.files.items():
@@ -455,7 +486,7 @@ class Run:
             if review := REVIEWS.get(entry["provenance_id"]):
                 entry["review"] = review
                 entry["label"] = "⚠ " + entry["label"] + " · " + review
-            for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
+            for kind,item in self.attachments():
                 if item:
                     entry[kind+"_replay_id"] = item["sha256"]
             source = json.loads(raw)
@@ -520,6 +551,7 @@ class Run:
             meta.pop("heat_replay",None)
             meta.pop("tracer_replay_id",None)
             meta.pop("ir_replay_id",None)
+            meta.pop("depth_replay_id",None)
             modes = {}
             for filename, names in LEDGERS.items():
                 if self.files[filename].is_file():
@@ -535,10 +567,11 @@ class Run:
                 if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
                     raise ValueError("Central H₂ replay provenance differs")
                 join_tracer(meta,central,modes,self.tracer)
-            if self.ir:
-                if tracer.file_digest(self.root/"provenance.json")!=self.ir["provenance"]:
-                    raise ValueError("IR replay provenance differs")
-                join_ir(meta,self.ir)
+            for kind,history in (("ir",self.ir),("depth",self.depth)):
+                if history:
+                    if tracer.file_digest(self.root/"provenance.json")!=history["provenance"]:
+                        raise ValueError(f"{kind} replay provenance differs")
+                    join_scalar_history(meta,history,kind)
             if self.replay:
                 self.join_replay(meta, modes)
             if self.heat:
@@ -573,7 +606,7 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
+def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
     """Validate the same attachments before serving a run or freezing its joined history."""
     runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
     def selected(root):
@@ -582,7 +615,7 @@ def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(),
             raise ValueError("Each replay requires one distinct selected managed run")
         return matches[0]
 
-    if replays or heat_replays or tracer_replays or ir_replays:
+    if replays or heat_replays or tracer_replays or ir_replays or depth_replays:
         import runpy
         scripts = PAGE.parents[1]/"scripts"
         if replays:
@@ -607,13 +640,14 @@ def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(),
             if run.tracer:
                 raise ValueError("Expected a single central H₂ interval per run")
             run.tracer = tracer.replay(run.root,manifest,path)
-        for root,manifest,path in ir_replays:
-            run = selected(root)
-            if run.ir:
-                raise ValueError("Expected one IR replay per run")
-            run.ir = ir_history(run.root,manifest,path)
+        for kind,attachments in (("ir",ir_replays),("depth",depth_replays)):
+            for root,manifest,path in attachments:
+                run = selected(root)
+                if getattr(run,kind):
+                    raise ValueError(f"Expected one {kind} replay per run")
+                setattr(run,kind,scalar_history(run.root,manifest,path,depth=kind=="depth"))
         for run in runs:
-            if run.replay or run.heat or run.tracer or run.ir:
+            if any(item for _,item in run.attachments()):
                 run.files["provenance.json"] = run.root/"provenance.json"
                 run.read("frames.json",run.version())
     return runs
@@ -761,11 +795,10 @@ def funnel_host():
     return host + ":10000"
 
 
-def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
+def serve(paths, port, info, *, funnel=False, **attachments):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
-    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays,
-                heat_replays=heat_replays, tracer_replays=tracer_replays, ir_replays=ir_replays) as http:
+    with server(paths, port, info, proxy_host=host, prefix=prefix, **attachments) as http:
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:

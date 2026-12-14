@@ -311,6 +311,39 @@ class Explorer(unittest.TestCase):
             record.write_text(failure.replace(prior,new))
             self.assertNotIn("clock_stop",self.entry())
 
+    def test_line_depth_replay(self):
+        from cloud_prefix import INPUTS
+        root = self.run_dir
+        pin, audit = root/"prefix.sha256",root/"depth.csv"
+        (root/"ck").mkdir()
+        names = [*INPUTS,"ck/ck_000000000.h5"]
+        for name in names:
+            (root/name).touch()
+        pin.write_text("".join(hashlib.sha256((root/name).read_bytes()).hexdigest()+
+                               "  "+name+"\n" for name in names))
+        fields = viewer["DEPTH_FIELDS"]
+        record = dict(prefix_sha256=hashlib.sha256(pin.read_bytes()).hexdigest(),
+                      step=0,time_s=0,time_lo_s=0,dt_s=2,line=23,tau=.99,wavelength_um=9.665,
+                      vu=0,Ju=5,vl=0,Jl=3,above_one=0,bound_line=23,abs_bound=1.02,
+                      possible_thick=1,transitions=231,spontaneous_erg_s=3,escape_erg_s=2)
+        def check(**changes):
+            data = record | changes
+            audit.write_text(",".join(data)+"\n"+",".join(map(str,data.values()))+"\n")
+            replay = viewer["scalar_history"](root,pin,audit,depth=True)
+            meta = dict(scalars=["step","time_s","time_lo_s","dt_s","h2_escape"],
+                        frames=[dict(n=1,s=[i,i,0,2,2]) for i in range(2)])
+            viewer["join_scalar_history"](meta,replay,"depth")
+            return meta
+        meta = check()
+        self.assertEqual(meta["frames"][0]["s"][5:],[record[k] for k in fields])
+        self.assertEqual(meta["frames"][1]["s"][5:],[None]*len(fields))
+        self.assertEqual(meta["depth_replay_id"],hashlib.sha256(audit.read_bytes()).hexdigest())
+        for k,v in [("tau",1.1),("abs_bound",.98),("above_one",1),("step",1),
+                    ("possible_thick",0),("transitions",22),("wavelength_um","nan"),
+                    ("Ju",3.5),("time_lo_s",1e-19),("prefix_sha256","a"*64),("escape_erg_s",1)]:
+            with self.subTest(field=k),self.assertRaises(ValueError):
+                check(**{k:v})
+
     def test_ir_prefix_and_exact_clocks(self):
         from cloud_prefix import INPUTS
         root = self.run_dir
@@ -326,12 +359,12 @@ class Explorer(unittest.TestCase):
         row = digest+",1,1,-1e-19,1,2,0,0,0,0\n"
         def load(text):
             audit.write_text(header+text)
-            return viewer["ir_history"](root,pin,audit)
+            return viewer["scalar_history"](root,pin,audit)
         replay = load(row)
         def joined(lo):
             meta = dict(scalars=["step","time_s","time_lo_s","dt_s"],
                         frames=[dict(n=2,s=[k,k,lo,1]) for k in range(3)])
-            viewer["join_ir"](meta,replay)
+            viewer["join_scalar_history"](meta,replay)
             return meta
         result = joined(-1e-19)
         self.assertEqual(result["ir_replay_id"],hashlib.sha256(audit.read_bytes()).hexdigest())
@@ -381,7 +414,7 @@ class Explorer(unittest.TestCase):
         replay = load(row.rstrip()+",1,1\n")
         signed = joined(-1e-19)
         self.assertEqual(signed["frames"][1]["s"][-2:],[1.,1.])
-        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["ir_values"]
+        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["replay_values"]
         entry = dict(ir_replay_id=signed["ir_replay_id"],step=2)
         fields, data = verify(root,signed,entry,(pin,audit))
         self.assertEqual(fields,signed["scalars"][4:])

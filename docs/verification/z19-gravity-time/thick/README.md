@@ -102,3 +102,46 @@ cmp "$OUT/rays/peaks.csv" "$p/peaks.csv"
 cmp "$OUT/refinement/refinement.csv" "$p/refinement.csv"
 cmp "$OUT/refinement/profile.csv" "$p/profile.csv"
 ```
+
+## Explorer replay
+
+Keep the generated spectrum and verified prefix above. The enriched
+CSV adds the identity of the line with largest absolute systemic
+depth, the number of lines, timestep and SHA-256 of the checkpoint
+manifest. The curve uses the signed systemic depth. The comparison
+curve shows the largest upper bound over all transitions. The peak
+lines of the two curves can differ. The plot does not interpolate
+an event time or include the separate annular quadrature refinement.
+
+```bash
+pin="$dir/prefix.sha256"
+depth="$dir/depth-replay.csv"
+python3 -B scripts/check_line_depths.py "$TABLES" "$Z" "$dir" "$OUT/depth" --explorer > "$depth"
+shasum -a 256 "$depth"
+bin/titan explore "$Z" --depth-replay "$Z" "$pin" "$depth"
+```
+
+The CSV for step 0 through 220 has digest
+`992fcfdc5025e071e2a21b854ad8403e824cb971f32562a1849378374db08fdf`.
+All original columns matched the chord audit. The [mobile
+test](../../../../test/explorer_depth.cjs) checked 3,094 values on
+243 frames via Funnel and 242 in a separate packed copy. This
+included the change of transition, the crossing bracket, hover and
+touch selection, the gap after 220 and the history export. Both
+viewers included the [HD replay](../hd/README.md), checked through
+step 110. The packed directory took 3,639,929 bytes including index,
+manifest and timing. The raw 12,874,400 profile bytes matched the
+writer prefix before and after lossless packing.
+
+To run the same checks, attach the HD comparison as well. Use a
+managed run that has advanced beyond 220 and an unused PACK path.
+URL points to the live root and PACKED to a separate viewer serving
+the packed directory. Adjust the run ID to match the catalog.
+
+```bash
+bin/titan pack-explorer "$Z" "$PACK" --depth-replay "$Z" "$pin" "$depth" --ir-replay "$Z" "$HD_PIN" "$HD_AUDIT"
+python3 -B scripts/explorer/verify.py "$URL" run60 "$Z" --depth-replay "$pin" "$depth" --ir-replay "$HD_PIN" "$HD_AUDIT"
+node test/explorer_depth.cjs "$URL" run60 "$depth"
+node test/explorer_depth.cjs "$PACKED" run1 "$depth"
+node test/explorer_hd_loss.cjs "$PACKED" run1 "$HD_AUDIT"
+```

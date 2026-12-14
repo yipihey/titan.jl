@@ -370,6 +370,9 @@ def main():
     attachments.add_argument("--ir-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "AUDIT"),
                          help="Attach IR or HD history checked against the selected checkpoints")
+    attachments.add_argument("--depth-replay", nargs=3, type=Path, action="append", default=[],
+                         metavar=("RUN", "PREFIX", "AUDIT"),
+                         help="Attach the H₂ spectrum checked with check_line_depths.py --explorer")
     attachments.add_argument("--tracer-replay", nargs=3, type=Path, action="append", default=[],
                          metavar=("RUN", "PREFIX", "STAGES"),
                          help="Attach central H₂ stages checked against the selected run's checkpoints")
@@ -501,7 +504,7 @@ def main():
             import runpy
             viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
             attached = dict(replays=a.radiation_replay, heat_replays=a.heat_replay,
-                            tracer_replays=a.tracer_replay, ir_replays=a.ir_replay)
+                            tracer_replays=a.tracer_replay, ir_replays=a.ir_replay, depth_replays=a.depth_replay)
             if a.command == "pack-explorer":
                 run, = viewer["prepare_runs"]([a.source], info, **attached)
                 viewer["profiles"].pack(run, a.destination)

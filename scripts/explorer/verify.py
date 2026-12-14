@@ -1,6 +1,6 @@
 """Check a coupled cloud served by Titan against the original local files.
 
-python3 -B scripts/explorer/verify.py URL run27 RUN [--ir-replay PREFIX AUDIT]
+python3 -B scripts/explorer/verify.py URL run27 RUN [--ir-replay PREFIX AUDIT] [--depth-replay PREFIX AUDIT]
 Requires diagnostics and profiles at the initial checkpoint and every subsequent step.
 Direct Julia output has no source provenance. Its provenance_id is null.
 No run data is uploaded. The URL is the explorer root, including any mount path.
@@ -55,35 +55,36 @@ def check_stage_energy(stats, budget, parts):
             raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
 
 
-def ir_values(root, meta, entry, ir_replay):
+def replay_values(root, meta, entry, replay, kind="ir"):
     from cloud_prefix import pinned_provenance
-    from explorer.serve import ir_fields
-    digest = tracer.file_digest(ir_replay[1]) if ir_replay else None
-    if meta.get("ir_replay_id") != digest or entry.get("ir_replay_id") != digest:
-        raise ValueError("IR replay identity differs")
-    if not ir_replay:
+    from explorer.serve import ir_fields, depth_fields
+    depth = kind=="depth"
+    digest = tracer.file_digest(replay[1]) if replay else None
+    if meta.get(kind+"_replay_id") != digest or entry.get(kind+"_replay_id") != digest:
+        raise ValueError("Scalar replay identity differs")
+    if not replay:
         return [], {}
-    manifest, audit = ir_replay
+    manifest, audit = replay
     pin = tracer.file_digest(manifest)
     rows = {}
     with audit.open() as source:
         reader = csv.DictReader(source)
-        fields = ir_fields(reader.fieldnames or [])
-        for step, row in enumerate(reader,1):
+        fields = (depth_fields if depth else ir_fields)(reader.fieldnames or [])
+        for step, row in enumerate(reader,0 if depth else 1):
             if int(row["step"]) != step or row["prefix_sha256"] != pin:
-                raise ValueError("IR replay prefix or step differs")
+                raise ValueError("Scalar replay prefix or step differs")
             clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
             values = [float(row[k]) for k in fields]
             if not all(map(math.isfinite,clock+tuple(values))):
-                raise ValueError("Nonfinite IR replay")
+                raise ValueError("Nonfinite scalar replay")
             rows[step] = (clock, values)
-    if not rows or len(rows)>entry["step"]:
-        raise ValueError("IR replay outside published frames")
-    pinned_provenance(root,manifest,range(len(rows)+1))
-    return ["ir_replay_"+key for key in fields], rows
+    if not rows or max(rows)>entry["step"]:
+        raise ValueError("Scalar replay outside published frames")
+    pinned_provenance(root,manifest,range(max(rows)+1))
+    return [kind+"_replay_"+key for key in fields], rows
 
 
-def check_index(root, meta, entry, tracer_path=None, ir_replay=None):
+def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_replay=None):
     local = json.loads((root / "export/frames.json").read_bytes())
     names = local["scalars"]
     frames = meta["frames"]
@@ -126,10 +127,11 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None):
             budgets = {r["step"]:r for r in tracer.verified(root,central)}
             if tracer_path and not all(origin < step <= entry["step"] for step in budgets):
                 raise ValueError("Central H₂ replay extends beyond published frames")
-        ir_names, comparisons = ir_values(root, meta, entry, ir_replay)
-        if comparisons and origin != 0:
-            raise ValueError("Expected IR history from step zero")
-        if meta["scalars"] != names + columns + ir_names:
+        histories = [replay_values(root,meta,entry,replay,kind)
+                     for kind,replay in (("ir",ir_replay),("depth",depth_replay))]
+        if any(rows for _,rows in histories) and origin != 0:
+            raise ValueError("Expected replay from step zero")
+        if meta["scalars"] != names + columns + [k for fields,_ in histories for k in fields]:
             raise ValueError("Unexpected diagnostic columns")
         for i, frame in enumerate(frames):
             step = int(origin) + i
@@ -177,13 +179,14 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None):
                     expected.extend(budgets.get(step,{}).get(k) for k in tracer.FIELDS)
             else:
                 expected.extend([None] * len(columns))
-            if step in comparisons:
-                clock, values = comparisons[step]
-                if clock != tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s")):
-                    raise ValueError(f"IR clock differs at step {step}")
-                expected.extend(values)
-            else:
-                expected.extend([None] * len(ir_names))
+            for replay_names,comparisons in histories:
+                if step in comparisons:
+                    clock, values = comparisons[step]
+                    if clock != tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s")):
+                        raise ValueError(f"Replay clock differs at step {step}")
+                    expected.extend(values)
+                else:
+                    expected.extend([None] * len(replay_names))
             for key, actual, value in zip(meta["scalars"], frame["s"], expected, strict=True):
                 if actual != value:
                     raise ValueError(f"Served {key} differs at step {step}")
@@ -202,7 +205,7 @@ def check_profiles(root, stream, size):
             raise ValueError("Profile bytes beyond published frames")
 
 
-def verify(url, name, root, tracer_path=None, ir_replay=None):
+def verify(url, name, root, tracer_path=None, ir_replay=None, depth_replay=None):
     base = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/data/"
     with urlopen(base + "runs.json", timeout=30) as response:
         entry, = [r for r in json.load(response)["runs"] if r["name"] == name]
@@ -215,7 +218,7 @@ def verify(url, name, root, tracer_path=None, ir_replay=None):
         return urlopen(f"{base}{name}/{key}?v={entry['version']}", timeout=30)
 
     with fetch("frames.json") as response:
-        size = check_index(root, json.load(response), entry, tracer_path, ir_replay)
+        size = check_index(root, json.load(response), entry, tracer_path, ir_replay, depth_replay)
     with fetch("frames.f32") as response:
         check_profiles(root, response, size)
     return dict(run=name, frames=entry["frames"], profile_bytes=size,
@@ -228,6 +231,7 @@ if __name__ == "__main__":
     parser.add_argument("name")
     parser.add_argument("root", type=Path)
     parser.add_argument("--ir-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
+    parser.add_argument("--depth-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
     parser.add_argument("--tracer", dest="tracer_path", type=Path,
                         help="Central H₂ stage file from a separate replay")
     print(json.dumps(verify(**vars(parser.parse_args())), indent=2))
