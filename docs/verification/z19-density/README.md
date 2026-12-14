@@ -20,6 +20,12 @@ crossing by about 1.7 Myr. The inner temperature then exceeds the red
 curve. Run 57 retains HD. Its central gas rates through step 70 can
 be inspected in the explorer with `?run=run57&view=cooling`.
 
+The [step 124 fallback and refinement](fallback/README.md) include
+the original gas, solver, force and energy history through step 144.
+The refined replays reduce escaping H₂ energy by 0.172% over the
+single step. Profiling steps 129 and 130 finds that Jacobian-vector
+products account for the largest share of the sampled work.
+
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
 insufficient to establish stable formation. The HD detailed balance
