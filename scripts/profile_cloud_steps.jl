@@ -1,6 +1,7 @@
 # Profile complete accepted cloud steps, including rejected proposals.
 # Use the run's archived solver in a fresh Julia process. The first step
-# warms the code and transient caches. Never write checkpoints or frames.
+# warms the code and transient caches. --trial benchmarks another revision
+# without sampling and saves each result in a new isolated directory.
 using Titan, Profile
 using Titan.Trbdf2: H2Coupling, advance_step!
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
@@ -11,7 +12,7 @@ function profile_step!(st,nk,cfg,bc,L,lines,target)
     advance_step!(st,nk,cfg,bc,L;lines,target)
 end
 
-function profiles(tables,root,manifest,out,first,last,target)
+function profiles(tables,root,manifest,out,first,last,target;trial=false)
     1 <= first < last || error("Need a warmup step and at least one timed step")
     verify_cloud_inputs(root,manifest,first-1,last)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -23,11 +24,12 @@ function profiles(tables,root,manifest,out,first,last,target)
     mkdir(out)
     # A single thread and multi-second timesteps permit sparse sampling.
     # Keep the sampling buffer bounded and clear it between steps.
-    Profile.init(n=4_000_000,delay=0.01)
+    trial || Profile.init(n=4_000_000,delay=0.01)
     for k in first:last
         gm,tr,re = nk.gmres_total,lines.transfers,lines.reuses
         rn,rt = st.ctrl.n_reject_newton,st.ctrl.n_reject_err
-        if k == first
+        dual = Titan.Residuals._ATOM_SOLVES_DUAL[]
+        if trial || k == first
             m = @timed profile_step!(st,nk,cfg,bc,L,lines,target)
         else
             Profile.clear()
@@ -37,7 +39,13 @@ function profiles(tables,root,manifest,out,first,last,target)
         end
         peak = Sys.maxrss()
         res = m.value
-        res.ok && isequal(st,archived_cloud_state(root,cfg,k)) || error("Replay diverged at step $k")
+        dual_calls = Titan.Residuals._ATOM_SOLVES_DUAL[] - dual
+        res.ok && st.step == k || error("Failed step $k")
+        if trial
+            save_checkpoint(joinpath(out,"trial-$k.h5"),st,cfg)
+        else
+            isequal(st,archived_cloud_state(root,cfg,k)) || error("Replay diverged at step $k")
+        end
         row = (;step=k,warmup=k==first,dt_s=res.dt_used,newton=res.niters,
                gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,reuses=lines.reuses-re,
                rejected_newton=st.ctrl.n_reject_newton-rn,rejected_error=st.ctrl.n_reject_err-rt,
@@ -45,10 +53,11 @@ function profiles(tables,root,manifest,out,first,last,target)
                peak_rss_bytes=peak,
                state_bytes=Base.summarysize(st),newton_bytes=Base.summarysize(nk),
                line_bytes=Base.summarysize(lines))
+        trial && (row = (;row..., dual_calls))
         Experiment.append_row(joinpath(out,"cost.csv"),row)
         println(row)
         flush(stdout)
-        k == first && continue
+        (trial || k == first) && continue
         for format in (:flat,:tree)
             open(joinpath(out,"$k-$format.txt"),"w") do io
                 Profile.print(IOContext(io,:displaysize=>(24,300));format,sortedby=:count,C=false)
@@ -59,6 +68,7 @@ function profiles(tables,root,manifest,out,first,last,target)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==7 || error("Expected TABLES RUN PIN OUT FIRST LAST TARGET_S")
-    profiles(ARGS[1:4]...,parse(Int,ARGS[5]),parse(Int,ARGS[6]),parse(Float64,ARGS[7]))
+    trial = length(ARGS)==8 && ARGS[end]=="--trial"
+    length(ARGS)==7 || trial || error("Expected TABLES RUN PIN OUT FIRST LAST TARGET_S [--trial]")
+    profiles(ARGS[1:4]...,parse(Int,ARGS[5]),parse(Int,ARGS[6]),parse(Float64,ARGS[7]);trial)
 end
