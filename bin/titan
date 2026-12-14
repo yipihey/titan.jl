@@ -65,15 +65,18 @@ def worker_state(supervisor, pid):
     return "paused" if stat.startswith(("T", "t")) else "running"
 
 
+def recorded_status(path):
+    return {
+        k: None if isinstance(v, float) and not math.isfinite(v) else v
+        for k, v in read(path).items()
+    }
+
+
 def info(directory):
     if not (directory / "provenance.json").is_file():
         raise ValueError("Unknown run directory")
     path = directory / "status.toml"
-    d = read(path) if path.exists() else {"state": "starting"}
-    d = {
-        k: None if isinstance(v, float) and not math.isfinite(v) else v
-        for k, v in d.items()
-    }
+    d = recorded_status(path) if path.exists() else {"state": "starting"}
     # Liveness comes from this writer, never from the previous status snapshot.
     d.pop("supervisor_alive", None)
     d.pop("owner", None)
@@ -175,6 +178,26 @@ def writer(directory):
         yield
     finally:
         lock.unlink()
+
+
+def write_summary(out, command):
+    """Publish a historical snapshot before another invocation can resume."""
+    result = recorded_status(out / "status.toml")
+    summary = [
+        f"# {out.name}",
+        "",
+        f"The `{command}` invocation ended at step {result['step']} with status {result['state']}.",
+        "",
+        "This snapshot stays fixed during a resume. For current progress, see "
+        "[status.toml](status.toml) or run `bin/titan status` with the run directory.",
+        "",
+        "| Quantity | Value |",
+        "|---|---|",
+    ]
+    summary.extend(f"| {k} | {v} |" for k, v in result.items())
+    tmp = out / "summary.tmp"
+    tmp.write_text("\n".join(summary) + "\n")
+    tmp.replace(out / "summary.md")
 
 
 def launch(a):
@@ -321,18 +344,8 @@ def launch(a):
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
             raise
-    result = info(out)
-    summary = [
-        f"# {out.name}",
-        "",
-        f"Stopped at step {result['step']} with status {result['state']}.",
-        "",
-        "| Quantity | Value |",
-        "|---|---|",
-    ]
-    summary.extend(f"| {k} | {v} |" for k, v in result.items())
-    (out / "summary.md").write_text("\n".join(summary) + "\n")
-    print(json.dumps(result, indent=2))
+        write_summary(out, a.command)
+    print(json.dumps(info(out), indent=2))
 
 
 def main():

@@ -92,6 +92,26 @@ class Supervisor(unittest.TestCase):
             self.fail("overlapping writer")
         self.assertFalse((self.root / ".writer").exists())
 
+    def test_summary_is_historical_during_resume(self):
+        (self.root / "provenance.json").write_text("{}")
+        status = self.root / "status.toml"
+        report = self.root / "summary.md"
+        status.write_text('step=23\nstate="target"\nr_ph=nan\n')
+        cli.write_summary(self.root, "run")
+        prior = report.read_text()
+        self.assertIn("step 23", prior)
+        self.assertIn("[status.toml]", prior)
+        self.assertIn("| r_ph | None |", prior)
+        with cli.writer(self.root):
+            status.write_text('step=151\nstate="running"\n')
+            self.assertEqual(cli.info(self.root)["step"],151)
+            self.assertEqual(report.read_text(),prior)
+            status.write_text('step=152\nstate="target"\n')
+            cli.write_summary(self.root, "resume")
+        self.assertIn("`resume` invocation ended at step 152", report.read_text())
+        self.assertNotIn("writer_lock", report.read_text())
+        self.assertFalse((self.root / "summary.tmp").exists())
+
     def test_branch_pins_read_only_parent(self):
         src = self.root / "src"
         child = self.root / "child"

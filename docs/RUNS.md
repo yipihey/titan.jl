@@ -741,7 +741,7 @@ resuming. Avoid sharing writable runs across hosts.
 | provenance.json, source/, Manifest.toml, changes.patch | Git revision, input hashes, local sources, Julia dependencies and tracked changes |
 | config.toml, boundary.toml | Resolved solver and physical parameters, complete external halo |
 | latest.toml, ck/ | Authoritative checkpoint pointer, worker runtime and HDF5 files |
-| status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
+| status.toml, summary.md, events.jsonl | Atomic status, snapshot at the end of the previous completed invocation, launch history |
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
 | radiation_budget.csv | Coupled spectral runs only. Raw continuum radiation equation errors for each accepted step, in erg and relative to local radiation energy. |
