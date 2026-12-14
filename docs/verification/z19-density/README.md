@@ -40,6 +40,10 @@ view `?run=run57&view=molecular` follows its enclosed gas mass.
 By step 164 the depth along the central diameter reaches unity
 or higher in 22 lines at systemic velocity.
 
+The [gravity and energy audit](iteration/README.md) checks 17,028
+interior face accelerations and follows the central molecular
+fraction to 85.66% at step 171.
+
 The [step 156 time refinement](ref156/README.md) compares gas
 motion, tracer transport and escaping H₂ energy over the same
 physical interval with one, three and four accepted steps.
