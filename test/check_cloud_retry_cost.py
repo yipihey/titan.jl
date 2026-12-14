@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_retry_cost import audit, failure_rows, schedule
+from cloud_retry_cost import audit, failure_rows, schedule, linear_summary
 
 
 class RetryTest(unittest.TestCase):
@@ -72,6 +72,24 @@ class RetryTest(unittest.TestCase):
         self.change("linear",-1,"gmres_total",-1)
         with self.assertRaisesRegex(ValueError,"linear"):
             self.check()
+
+    def test_cap_is_not_failure(self):
+        item = dict(iters="40",kind="initial",reuse="false",ok="true",
+                    relres="1e-5",target="1e-5",met="true")
+        result = linear_summary([item,item|dict(kind="augmented",met="false",relres="2e-5"),
+                                 item|dict(kind="fallback",reuse="true",iters="12")],40)
+        self.assertEqual(result,dict(initial=1,augmented=1,fallback=1,reused_band=1,
+                                     at_cap=2,met_at_cap=1,invalid=0,max_ratio=2.))
+
+    def test_invalid_linear_residual(self):
+        self.change("linear",0,"relres",-1)
+        with self.assertRaisesRegex(ValueError,"linear residual"):
+            self.check()
+
+    def test_linear_detail(self):
+        for r in audit(root,pin,self.folder,anchor,detail=True):
+            self.assertEqual(r["linear"],r["initial"]+r["augmented"]+r["fallback"])
+            self.assertLessEqual(r["at_cap"]-r["met_at_cap"],r["missed"])
 
     def test_nonfinite_closure(self):
         self.change("closure",0,"thermal","NaN")

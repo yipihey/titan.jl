@@ -56,7 +56,20 @@ def schedule(ref):
             yield attempt,dt,final,be if mode=="be" else tr
 
 
-def audit(root,pin,folder,anchor):
+def linear_summary(work,cap):
+    """A finite correction at the GMRES limit need not miss its target."""
+    kinds = Counter(w["kind"] for w in work)
+    if kinds.keys()-{"initial","augmented","fallback"}:
+        raise ValueError("Unknown GMRES call site")
+    at_cap = [w for w in work if int(w["iters"])==cap]
+    return dict(initial=kinds["initial"],augmented=kinds["augmented"],
+                fallback=kinds["fallback"],reused_band=sum(flag(w,"reuse") for w in work),
+                at_cap=len(at_cap),met_at_cap=sum(flag(w,"met") for w in at_cap),
+                invalid=sum(not flag(w,"ok") for w in work),
+                max_ratio=max((float(w["relres"])/float(w["target"]) for w in work),default=None))
+
+
+def audit(root,pin,folder,anchor,*,detail=False):
     steps = range(anchor,anchor+2)
     pinned_provenance(root,pin,range(anchor-1,anchor+2))
     settings = tomllib.loads((root/"config.toml").read_text())["solver"]
@@ -98,7 +111,11 @@ def audit(root,pin,folder,anchor):
                         n = int(w["iters"])
                         gm += n
                         total += n
-                        met = flag(w,"ok") and float(w["relres"])<=float(w["target"])
+                        relres,target = float(w["relres"]),float(w["target"])
+                        if not (0<target<math.inf and relres>=0 and
+                                (not flag(w,"ok") or math.isfinite(relres))):
+                            raise ValueError("Invalid linear residual or target")
+                        met = flag(w,"ok") and relres<=target
                         if (not 0<=n<=settings["gmres_max_iter"] or int(w["gmres_total"])!=total
                                 or met!=flag(w,"met") or int(w["step"])!=step
                                 or not 1<=int(w["iteration"])<=int(r["niters"])):
@@ -136,6 +153,8 @@ def audit(root,pin,folder,anchor):
                     reuses=sum(int(t["reuses"]) for t in sweeps),
                     material_s=math.fsum(float(r["elapsed"]) for r in group),
                     transfer_s=math.fsum(float(t["elapsed"]) for t in sweeps)))
+                if detail:
+                    rows[-1].update(linear_summary(work,settings["gmres_max_iter"]))
                 if not success:
                     break
             if accepted!=success:
@@ -203,12 +222,14 @@ if __name__=="__main__":
     for name in ("root","pin","folder"):
         p.add_argument(name,type=Path)
     p.add_argument("anchors",type=int,nargs="+")
-    p.add_argument("--failures",action="store_true",help="Compare trial norms for failed material solves")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--failures",action="store_true",help="Compare trial norms for failed material solves")
+    mode.add_argument("--linear",action="store_true",help="Show GMRES targets, band reuse and active set work")
     a = p.parse_args()
     rows = []
     for k in a.anchors:
         folder = a.folder/str(k)
-        stages = audit(a.root,a.pin,folder,k)
+        stages = audit(a.root,a.pin,folder,k,detail=a.linear)
         rows.extend(failure_rows(folder,stages) if a.failures else stages)
     if not rows:
         p.error("No matching attempts")
