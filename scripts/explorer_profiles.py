@@ -11,6 +11,16 @@ BINARY = "frames.b4.gz"
 INDEX = "snapshot.json"
 
 
+def line_fields(header):
+    """Older stage ledgers have closure measurements without solver counts."""
+    closure = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
+    work = ("newton","gmres","predictions","first_thermal","thermal_zone")
+    present = set(header or ()).intersection(work)
+    if present and len(present)!=len(work):
+        raise ValueError("Incomplete H₂ stage work columns")
+    return closure + work if present else closure
+
+
 def fixed_stride(meta):
     """Only predict across equal-sized frames. Changing grids retain v1."""
     frames = meta["frames"]

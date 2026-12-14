@@ -19,6 +19,7 @@ from urllib.request import urlopen
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import central_h2_budget as tracer
+from explorer_profiles import line_fields
 
 SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
 ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
@@ -114,8 +115,8 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_repla
           (radiation.open() if radiation.exists() else nullcontext()) as continuum):
         diagnostics, iterations, balances = map(csv.DictReader, (diag, stats_file, energy_file))
         counters = ("h2_transfers","h2_reuses") if "h2_transfers" in (iterations.fieldnames or ()) else ()
-        fields = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
         lines = csv.DictReader(source) if source else None
+        fields = line_fields(lines.fieldnames if lines else None)
         extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
         columns = [] if initial_only else list(SOLVER + counters + ENERGY + TOTALS) + extra
         records = csv.DictReader(continuum) if continuum else None

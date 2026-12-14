@@ -700,6 +700,15 @@ at every saved frame. The two transfer counters, when available, include
 rejected attempts. A cache hit reuses an identical transfer input.
 Counts exclude profile generation. A cold restart can reduce cache hits.
 
+Newer stage histories also give Newton and GMRES iterations, the number
+of solves with predicted coefficients, the thermal mismatch on the first
+refresh and the one-based shell with the largest final thermal mismatch.
+Track and History CSV show these only when recorded. Each count covers
+one accepted stage. Whole-step GMRES includes retries. A step can also
+repeat a stage with a rebuilt Jacobian. In those cases the recorded
+stage counts need not add up to the step totals. A predicted field
+always requires another gas solve using freshly transferred coefficients.
+
 Stage powers are in erg/s. Positive gas loss means cooling. Positive
 escape is outward. At each accepted stage the solver compares the shell
 powers used in the gas solve with the refreshed luminosity differences.

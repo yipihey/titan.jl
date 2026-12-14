@@ -150,8 +150,11 @@ function replay_lines(tables,root,pin,out,steps)
                     e = stage_balance
                     max(e.relative,e.thermal) <= settings.solver.h2_coupling_tol ||
                         error("Unclosed line field at step $k, $name")
-                    Experiment.append_row(joinpath(out,"closure.csv"),
-                        (;step=k,trial,stage=name,e.solves,e.held,e.escaped,e.relative,e.thermal))
+                    closure = (;step=k,trial,stage=name,e.solves,e.held,e.escaped,e.relative,e.thermal)
+                    if hasproperty(e,:thermal_zone)
+                        closure = (;closure...,e.newton,e.gmres,e.predictions,e.first_thermal,e.thermal_zone)
+                    end
+                    Experiment.append_row(joinpath(out,"closure.csv"),closure)
                 end
                 if native_iteration
                     trial || lines.predictions == 0 || error("Control used prediction")

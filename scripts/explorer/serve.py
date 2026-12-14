@@ -76,7 +76,6 @@ def retry_stop(root,status):
 
 
 STAGES = ("midpoint", "endpoint")
-LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
 RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
                     "shell","group","relative","gross_erg","energy_erg")
 
@@ -94,10 +93,10 @@ def extend_frames(meta, columns):
 
 def join_stages(meta, path, modes):
     """Only publish complete accepted stages that have matching solver rows."""
-    columns = [f"h2_{stage}_{k}" for stage in STAGES for k in LINE_FIELDS]
-    frames = extend_frames(meta, columns)
     with path.open() as file:
         rows = csv.DictReader(line for line in file if line.endswith("\n"))
+        fields = profiles.line_fields(rows.fieldnames)
+        frames = extend_frames(meta,[f"h2_{stage}_{k}" for stage in STAGES for k in fields])
         previous = -1
         for step, group in groupby(rows, key=lambda row: int(row["step"])):
             if step <= previous:
@@ -111,7 +110,16 @@ def join_stages(meta, path, modes):
             if stages != expected[:len(stages)]:
                 raise ValueError("unexpected H₂ stages")
             if stages == expected:
-                values = [finite(row[k]) for row in records for k in LINE_FIELDS]
+                for row in records:
+                    if None in row or any(row.get(k) is None for k in fields):
+                        raise ValueError("Malformed H₂ stage row")
+                    if "thermal_zone" in fields and not (
+                            1 <= int(row["thermal_zone"]) <= frames[step]["n"] and
+                            0 <= int(row["predictions"]) < int(row["solves"]) and
+                            int(row["newton"]) >= 0 and int(row["gmres"]) >= 0 and
+                            0 <= float(row["first_thermal"]) < math.inf):
+                        raise ValueError("Invalid H₂ stage work")
+                values = [finite(row[k]) for row in records for k in fields]
                 frames[step]["s"][-len(values):] = values
 
 

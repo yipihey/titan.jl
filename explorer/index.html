@@ -1092,6 +1092,11 @@ for (const [stage, label, where] of [
   add("held_erg_s", "gas loss (erg/s)", false, "Sum of shell losses in the final gas solve. " + power);
   add("escaped_erg_s", "escape (erg/s)", false, "Outer luminosity after refreshing the line transfer. " + power);
   add("solves", "coupling iterations", false, "Gas solves in the accepted stage only. Transfer counts cover retries as well.");
+  add("newton", "Newton iterations", false, "Sum across the gas solves in this accepted stage. Excludes discarded stages.");
+  add("gmres", "GMRES iterations", false, "Linear iterations in this accepted stage. Counts all linear solves within the stage.");
+  add("predictions", "secant predictions", false, "Number of gas solves using predicted line coefficients. The last solve must use an unmodified transfer field.");
+  add("first_thermal", "initial thermal mismatch", true, comparison + "First refresh after the gas solve, scaled by the stage duration and shell acoustic energy.");
+  add("thermal_zone", "final peak mismatch zone", false, "One-based shell index of the largest absolute thermal mismatch after the final transfer refresh. Ties use the first shell.");
   add("relative", "relative power mismatch", true, comparison + "Sum the absolute differences and divide by the sum of absolute refreshed powers.");
   add("thermal", "largest thermal mismatch", true, comparison + "Maximum absolute difference times the stage time coefficient divided by shell mass and sound speed squared.");
 }

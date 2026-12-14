@@ -685,6 +685,29 @@ class Explorer(unittest.TestCase):
         self.assertEqual(full["h2_midpoint_relative"],0.3)
         self.assertEqual(full["h2_endpoint_thermal"],0.6)
         self.assertEqual(full["h2_endpoint_solves"],3)
+        self.assertNotIn("h2_endpoint_predictions",full)
+        # New ledgers add work from accepted stages. Hide both stages
+        # while the endpoint row is still being published.
+        extra = ",newton,gmres,predictions,first_thermal,thermal_zone"
+        heading,first = head.splitlines()
+        prefix = heading+extra+"\n"+first+",3,4,0,0.3,1\n"+mid.rstrip()+",3,4,0,0.8,1\n"
+        complete = prefix+end.rstrip()+",4,4,1,0.9,1\n"
+        stages.write_text(complete[:-2])
+        self.assertIsNone(read()[1]["h2_midpoint_newton"])
+        stages.write_text(complete)
+        extended = read()[1]
+        self.assertEqual(extended["h2_midpoint_newton"],3)
+        self.assertEqual(extended["h2_endpoint_predictions"],1)
+        self.assertEqual(extended["h2_endpoint_first_thermal"],0.9)
+        self.assertEqual(extended["h2_endpoint_thermal_zone"],1)
+        for bad in (complete.replace(",gmres,predictions,",",gmres,"),
+                    complete.replace("0.9,1","0.9"),complete.replace("0.9,1","0.9,1,1"),
+                    complete.replace("0.9,1","nan,1"),complete.replace("0.9,1","0.9,2"),
+                    complete.replace("0.9,1","0.9,0"),complete.replace("4,4,1,","4,4,3,")):
+            stages.write_text(bad)
+            with self.assertRaises(HTTPError) as invalid:
+                read()
+            self.assertEqual(invalid.exception.code,409)
         # Truncation on resume, followed by a one-stage fallback at the same step.
         stages.write_text(head)
         self.assertIsNone(read()[1]["h2_endpoint_solves"])
