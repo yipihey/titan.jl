@@ -1,4 +1,5 @@
 """Compare complete early z=19 intervals on identical two-part clocks."""
+import argparse
 import csv
 import json
 import math
@@ -14,7 +15,7 @@ def clock(row):
     return (int(float(row["step"])),float(row["time_s"]),float(row["time_lo_s"]))
 
 
-def verify_live(folder,published,provenance,first):
+def verify_live(folder,published,provenance,first,run):
     samples = [json.loads(line) for line in (folder/"live.jsonl").read_text().splitlines()]
     if len(samples)<3 or samples[0]["step"]!=first:
         raise ValueError("Need the starting frame and two automatic updates")
@@ -22,7 +23,7 @@ def verify_live(folder,published,provenance,first):
     for frame in samples:
         step = frame["step"]
         if not (previous<step<len(published) and frame["count"]==step+1 and frame["index"]==step and
-                frame["id"]=="run57" and frame["provenance"]==provenance and frame["fields"]==133):
+                frame["id"]==run and frame["provenance"]==provenance and frame["fields"]==133):
             raise ValueError("Mismatched live frame")
         if any(frame[k]!=float(published[step][k]) for k in ("step","T_c","dt_s")):
             raise ValueError("Live explorer and published diagnostics disagree")
@@ -30,16 +31,16 @@ def verify_live(folder,published,provenance,first):
     return previous
 
 
-def compare_startup(base,trial,reference=None,continuation=None):
+def compare_startup(base,trial,reference=None,continuation=None,*,run="run57"):
     if bool(reference)!=bool(continuation):
         raise ValueError("Supply both continuation folders")
     meta = dict(line.split(maxsplit=1)[::-1] for line in (trial/"prefix.sha256").read_text().splitlines())
     published = list(records(trial/"diagnostics.csv"))
-    verify_live(trial,published,meta["provenance.json"],0)
+    verify_live(trial,published,meta["provenance.json"],0,run)
     join = len(published)-1
     if continuation:
         published.extend(records(continuation/"diagnostics.csv"))
-        last = verify_live(continuation,published,meta["provenance.json"],join)
+        last = verify_live(continuation,published,meta["provenance.json"],join,run)
         if last!=len(published)-1:
             raise ValueError("Live record does not end at the final observed frame")
     control = dict(line.split(maxsplit=1)[::-1] for line in (base/"prefix.sha256").read_text().splitlines())
@@ -76,7 +77,13 @@ def compare_startup(base,trial,reference=None,continuation=None):
 
 
 if __name__=="__main__":
-    result = list(compare_startup(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run",default="run57",help="Expected explorer ID of the trial")
+    parser.add_argument("folders",type=Path,nargs="+")
+    args = parser.parse_args()
+    if len(args.folders) not in (2,4):
+        parser.error("Supply both startup folders and optionally both continuations")
+    result = list(compare_startup(*args.folders,run=args.run))
     writer = csv.DictWriter(sys.stdout,fieldnames=result[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(result)

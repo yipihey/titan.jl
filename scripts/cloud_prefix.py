@@ -81,6 +81,38 @@ def history(path, expected):
     return "".join(lines).encode(), rows
 
 
+def midpoint_history(path, accepted):
+    """A step can have several TR checks before success or a BE fallback."""
+    with path.open(newline="") as stream:
+        lines = [stream.readline()]
+        keys = next(csv.reader(lines))
+        last = {}
+        stop = max(accepted)
+        for line in stream:
+            # A concurrent writer may be halfway through the next record.
+            if not line.endswith("\n"):
+                break
+            row = dict(zip(keys, next(csv.reader([line])), strict=True))
+            step = int(row["step"])
+            if step > stop:
+                break
+            if step not in accepted or (last and step < next(reversed(last))):
+                raise ValueError("Out-of-order radiation midpoint")
+            expected = int(last[step]["check"])+1 if step in last else 1
+            passed = float(row["fraction"]) <= float(row["limit"])
+            if int(row["check"]) != expected or row["retry"] != str(not passed).lower():
+                raise ValueError(f"Inconsistent radiation check at step {step}")
+            last[step] = row
+            lines.append(line)
+    for step, result in accepted.items():
+        if result["mode"] == "trbdf2":
+            check = last.get(step)
+            if (not check or check["retry"] != "false" or
+                    float(check["dt_s"]) != float(result["dt_s"])):
+                raise ValueError(f"Missing accepted radiation midpoint at step {step}")
+    return "".join(lines).encode()
+
+
 def attributes(path, *names):
     args = ["h5dump", "-y", "-m", "%.17g"]
     for name in names:
@@ -134,6 +166,9 @@ def collect(run, stop, *, input_files=INPUTS, start=0):
     out["conservation.csv"], _ = history(run/"conservation.csv", ((i,None) for i in steps))
     out["diagnostics.csv"], diag = history(run/"diagnostics.csv", ((i,None) for i in range(start,stop+1)))
     accepted_by_step = dict(zip(steps,solver,strict=True))
+    midpoints = run/"radiation_midpoints.csv"
+    if midpoints.is_file():
+        out[midpoints.name] = midpoint_history(midpoints,accepted_by_step)
     stages = [(i,label) for i,row in accepted_by_step.items() for label in STAGES[row["mode"]]]
     out["h2_stages.csv"], _ = history(run/"h2_stages.csv", stages)
     central = run/"central_h2.csv"
@@ -207,7 +242,7 @@ def recorded_stop(out, minimum):
 def publish(out, files, extend):
     # Compare *all* retained bytes before replacing any file. Never allow
     # an older request, a changed input or another run to rewrite a prefix.
-    for name in ("radiation_budget.csv","central_h2.csv"):
+    for name in ("radiation_budget.csv","radiation_midpoints.csv","central_h2.csv"):
         if (out/name).exists() and name not in files:
             raise ValueError(f"Missing retained {name}")
     for name, data in files.items():

@@ -53,6 +53,24 @@ class CloudPrefix(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_midpoints_include_retries_and_allow_backward_euler(self):
+        path = self.run/"radiation_midpoints.csv"
+        header = "step,check,dt_s,fraction,limit,retry\n"
+        retry = "1,1,2,0.006,0.005,true\n"
+        passed = "1,2,1,0.005,0.005,false\n"
+        path.write_text(header+retry+passed+"2,1,")
+        files = prefix.collect(self.run,2)
+        self.assertEqual(files[path.name],(header+retry+passed).encode())
+        prefix.publish(self.out,files,True)
+        for end in ("",passed.replace("false","true"),passed.replace("1,2,1","1,2,2"),
+                    passed.replace("1,2,1","1,3,1")):
+            path.write_text(header+retry+end)
+            with self.assertRaises(ValueError):
+                prefix.collect(self.run,2)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            prefix.publish(self.out,prefix.collect(self.run,2),True)
+
     def test_branch_starts_with_parent_checkpoint_then_next_solve(self):
         for name,skip in (("solver",1),("conservation",1),("diagnostics",1),("h2_stages",2)):
             path = self.run/f"{name}.csv"
