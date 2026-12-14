@@ -1,0 +1,2 @@
+step,solve,iteration,trial,node,row,masked,discrepancy,value,raw_node,raw_row,raw_change,gas_before,gas_after
+177,19,6,1,36,11,false,-9.355916577658214e-10,-9.35522769143778e-10,18,10,276811.6253634107,-3.0688922597442967e34,1.6683899548730468e34

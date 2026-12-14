@@ -1,6 +1,8 @@
 """Audit matched time, cost, energy, profiles and angular IR in a solver trial.
 
 Usage: compare_projection_window.py RUN PREFIX TRIAL ANCHOR STOP NEW_OUTPUT [--refine COARSE PARTS]
+On the quarter-step run add --intermediate HALF to compare successive
+refinements at each full-step time, including the low part of the clock.
 First verify PREFIX against RUN with cloud_prefix.py. Trial includes an
 exact replay of ANCHOR for workspace initialization. Omit it from totals.
 """
@@ -184,7 +186,28 @@ def shared_states(coarse,trial,samples_by_time,parts):
             yield dict(coarse_step=int(row["step"]),fine_step=match["step"],**diff)
 
 
-def audit(root,prefix,trial,start,stop,out,refine=None):
+def successive_states(shared,half,half_log,quarter):
+    """Use actual accepted steps. Extra retries can change their numbering."""
+    earlier = {(r["time_s"],r["time_lo_s"]):r for r in half_log}
+    for k,(_,rows) in enumerate(groupby(shared,lambda r:r["coarse_step"]),1):
+        fields = list(rows)
+        fine = fields[0]["fine_step"]
+        b = quarter/f"trial-{fine}.h5"
+        _,clock,_ = read(b,precise=True)
+        mid = earlier.get(clock)
+        if not mid or mid["goal"]!=1+2*k:
+            raise ValueError("Missing intermediate clock")
+        a = half/f"trial-{mid['step']}.h5"
+        for row,diff in zip(fields,compare(a,b),strict=True):
+            if row["field"]!=diff["field"] or row["entries"]!=diff["entries"]:
+                raise ValueError("Different refinement fields")
+            yield dict(coarse_step=row["coarse_step"],half_step=mid["step"],quarter_step=fine,
+                       time_lo_s=clock[1],**diff)
+
+
+def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
+    if intermediate is not None and (refine is None or refine[1]!=4):
+        raise ValueError("Use --intermediate only with --refine COARSE 4")
     pin = prefix/"prefix.sha256"
     pinned_provenance(root,pin,[0])
     log = list(samples(root,pin,trial,start,stop,0,refine=refine))
@@ -243,7 +266,13 @@ def audit(root,prefix,trial,start,stop,out,refine=None):
             raise ValueError("Expected a gas-checked projection series")
         shared = list(shared_states(refine[0],trial,log,refine[1]))
         results[1]["path"] = f"projected_decreases_{refine[1]}"
+    successive = []
+    if intermediate is not None:
+        half_log = samples(root,pin,intermediate,start,stop,0,refine=(refine[0],2))
+        successive = list(successive_states(shared,intermediate,half_log,trial))
     out.mkdir()
+    if successive:
+        save(out/"successive.csv",successive)
     if shared:
         save(out/"shared.csv",shared)
     if refits:
@@ -264,6 +293,7 @@ if __name__=="__main__":
     for arg in ("root","prefix","trial","start","stop","out"):
         parser.add_argument(arg,type=int if arg in ("start","stop") else Path)
     parser.add_argument("--refine",nargs=2,metavar=("COARSE","PARTS"))
+    parser.add_argument("--intermediate",type=Path)
     args = parser.parse_args()
     if args.refine:
         args.refine = Path(args.refine[0]),int(args.refine[1])

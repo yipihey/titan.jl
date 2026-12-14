@@ -27,6 +27,40 @@ all profile comparisons. This establishes repeatability on this host.
 The [cost file](cost.csv) includes a separate warm-up row. Its
 peak process RSS includes compilation and trial instrumentation.
 
+## Native solver and restart
+
+The uninstrumented candidate at `c76d4fab` (science-projected-rescue)
+started directly from Run 60 step 173. The [five checkpoints](candidate/native/verify.csv)
+all matched the offline trial exactly. The [three steps repeated](candidate/restart/verify.csv)
+after loading its own step 175 with fresh workspaces all matched again.
+The [sequence](candidate/native/sequence.csv) has the same solver
+counts and energy terms with one fewer transfer cache hit on the initial
+step because the initial field must be recomputed. The cold run took
+566.28 s inside the steps with [296.74 s of compilation](candidate/native/cost.csv).
+Peak process RSS was 6.82 GB including compilation. This is a controlled
+replay, separate from live Run 60.
+
+A [further control](reject/summary.csv) rejected any stage failing
+the gas check immediately and kept the original Newton directions.
+It needed 34 steps, 42,788 GMRES iterations and 1,877.55 s. Its absolute
+energy imbalance fell to 0.0433 ppm of H₂ escape. Its smaller steps and
+four backward Euler fallbacks make this a different integration path.
+Rejecting stages alone is costly.
+
+Repeat with the variables below, the pinned candidate checkout P
+and verification scripts from `3ef0fb27` or later. The source run
+must remain on its original revision.
+
+```sh
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$P" \
+  scripts/cloud_candidate.jl "$TABLES" "$Z" "$pin" "$trial" "$OUT/candidate" 173 193 175
+for step in 174 175 176 177 178
+do
+  h5diff -q "$trial/trial-$step.h5" "$OUT/candidate/native/trial-$step.h5"
+done
+python3 -B test/check_projection_window.py
+```
+
 ## Mechanism and limits
 
 At [six fallback sites](attempts.csv), three ordinary projected
@@ -60,7 +94,24 @@ the bath in the stored ray units. The small temperature difference
 alone cannot establish accuracy. Timestep subdivision, checks at
 other stages of collapse and production tests remain necessary.
 
-## First shared times of the two-part refinement
+## Halving the time intervals
+
+The [ten-step run](parts-2/summary.csv) reached all five prescribed
+times in 452.22 s with 10,564 GMRES iterations, 50 H₂ transfers and
+no retries. Its [largest accepted gas defect](parts-2/checked.csv)
+was 1.26 × 10⁻¹³ of the cell acoustic energy. Across the interval the
+sum of absolute energy imbalances was 0.293 ppm of escaped line energy.
+One of three [projected searches](parts-2/attempts.csv) needed a
+[second fit](parts-2/refits.csv). The penalty set grew over two
+rounds to include eight radiation entries.
+
+At the [final common time](parts-2/shared.csv), the largest change
+in temperature over all shells was 0.001458 K, in shell 2. The maximum
+density difference divided by the coarse peak was 7.65 × 10⁻⁶.
+The corresponding Lyman–Werner energy ratio was much larger at
+0.01576. Its largest absolute change was 5.24 × 10⁻²⁴ erg cm⁻³ in
+shell 4. These are differences between two calculations, with no
+assumption that the finer grid in time is exact.
 
 The first [midpoint](lw-midpoint.csv) happens to be the exact clock of
 native step 175 after two backward Euler steps. One half-step of the
@@ -78,7 +129,23 @@ upper bound. The two half-step path gives 1.6309e−18 s⁻¹ there.
 These numbers do not constrain the reverse reaction, changes at
 unobserved times or the error of other radiation groups. A large
 relative change in this low-energy group should be tracked even when
-the forward rate is tiny. These are partial refinement results.
+the forward rate is tiny.
+
+## Quarter-step targets
+
+The [finest trajectory](parts-4/summary.csv) required 38 steps to
+reach the 20 prescribed quarter-step times. One rejected Newton solve
+at step 182 required halving. The controller also proposed steps short
+of later targets. All accepted steps used TR-BDF2. The [actual
+sequence](parts-4/sequence.csv) matters for interpreting this comparison.
+
+At the last of the five shared clocks the [half versus quarter
+comparison](parts-4/successive.csv) gives a maximum temperature gap
+of 0.000197 K and density gap of 2.43 × 10⁻⁶ of the half-step peak.
+Both decreased. The Lyman–Werner gap stayed at 1.52% of the half-step
+peak. Its energy has no demonstrated relative convergence here.
+The smaller gas differences and the reduction in absolute energy
+imbalance to 0.147 ppm of line escape do not resolve this uncertainty.
 
 ## Reproduce
 
@@ -121,8 +188,10 @@ julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G" \
   scripts/cloud_projection_trial.jl "$TABLES" "$Z" "$pin" "$series" --decrease-series 173 193 "$trial/sequence.csv"
 for parts in 1 2 4
 do
+  extra=()
+  if [ "$parts" = 4 ]; then extra=(--intermediate "$series/bins-2"); fi
   python3 -B scripts/compare_projection_window.py "$Z" "$OUT/through193" "$series/bins-$parts" \
-    173 193 "$OUT/report-$parts" --refine "$trial" "$parts"
+    173 193 "$OUT/report-$parts" --refine "$trial" "$parts" "${extra[@]}"
 done
 for name in search material restrictions decreases decreases.csv.rows radiation
 do

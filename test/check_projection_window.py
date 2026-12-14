@@ -2,10 +2,11 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
-from compare_projection_window import searches, records, summary, material, restricted, key
+from compare_projection_window import searches, records, summary, material, restricted, key, successive_states
 from compare_cloud_window import trial_targets
 from cloud_energy_compare import observations
 
@@ -145,6 +146,49 @@ class ProjectionTest(unittest.TestCase):
             row.update(gas_before=before[key(row)],gas_after=after[key(row)])
         self.assertEqual([{k:str(v) for k,v in r.items()} for r in checks],
                          list(records(p/"refits.csv")))
+
+    def test_native_candidate(self):
+        p = repo/"docs/verification/z19-gravity-time/recovery/projection/decreases"
+        attempts = list(records(p/"attempts.csv"))
+        refits = list(records(p/"refits.csv"))
+        for path,anchor in (("native",173),("restart",175)):
+            folder = p/"candidate"/path
+            reference = [r for r in records(p/"sequence.csv") if int(r["step"])>anchor]
+            expected = [r for r in records(p/"radiation.csv") if int(r["step"])>anchor]
+            self.assertEqual(list(records(folder/"radiation.csv")),expected)
+            self.assertTrue(reference)
+            actual,verified = (records(folder/name) for name in ("sequence.csv","verify.csv"))
+            for row,measured,check in zip(reference,actual,verified,strict=True):
+                step = int(row["step"])
+                row["goal"] = "1"  # cold start omits the warm-up target
+                if step==anchor+1:
+                    row["transfers"] = str(int(row["transfers"])+1)
+                    row["reuses"] = str(int(row["reuses"])-1)
+                self.assertEqual(measured,row)
+                def count(rows):
+                    return sum(r["passed"]=="True" and anchor<int(r["step"])<=step for r in rows)
+                self.assertEqual(check,dict(step=str(step),exists="true",match="true",
+                                            projected_total=str(count(attempts)+count(refits)),
+                                            refits_total=str(count(refits))))
+
+    def test_successive_clocks(self):
+        # Two times can coincide when rounded to a single Float64.
+        a = dict(coarse_step=174,fine_step=177,field="T",entries=2)
+        mid = dict(step=175,goal=3,time_s=1e14,time_lo_s=0.001)
+        diff = dict(field="T",entries=2,max_abs=1.)
+        def check(row):
+            return list(successive_states([a],Path("half"),[row],Path("quarter")))
+        with patch("compare_projection_window.read",return_value=(None,(1e14,0.001),None)), \
+             patch("compare_projection_window.compare",return_value=[diff]) as pair:
+            self.assertEqual(check(mid),[dict(coarse_step=174,half_step=175,quarter_step=177,
+                                              time_lo_s=0.001,**diff)])
+            pair.assert_called_once_with(Path("half/trial-175.h5"),Path("quarter/trial-177.h5"))
+            for bad in (dict(time_lo_s=0.),dict(goal=2)):
+                with self.assertRaises(ValueError):
+                    check(mid|bad)
+            pair.return_value = [diff|dict(field="rho")]
+            with self.assertRaises(ValueError):
+                check(mid)
 
     def test_trial_targets(self):
         p = repo/"docs/verification/z19-gravity-time/recovery/projection/decreases"
