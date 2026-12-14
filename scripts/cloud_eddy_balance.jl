@@ -40,6 +40,12 @@ function balance_history(root,manifest,out,first,last,n)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected RUN MANIFEST NEW_OUT FIRST LAST SHELL_COUNT")
-    balance_history(ARGS[1:3]...,parse.(Int,ARGS[4:end])...)
+    length(ARGS) in (6,7) || error("Expected RUN MANIFEST NEW_OUT FIRST LAST SHELL_COUNT [TABLES]")
+    include("replay_tables.jl")
+    cfg = Titan.load_config(joinpath(ARGS[1],"config.toml"))
+    if uses_cia(cfg)
+        length(ARGS)==7 || error("This cloud requires TABLES for collision-induced absorption")
+        replay_tables(ARGS[7],cfg)
+    end
+    balance_history(ARGS[1:3]...,parse.(Int,ARGS[4:6])...)
 end

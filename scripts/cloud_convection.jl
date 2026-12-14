@@ -8,6 +8,7 @@ using Titan.Trbdf2: H2Coupling
 using Titan.ExplorerFrame: explorer_frame
 using Titan.TDC: tdc_mlt_w
 include("experiment.jl")
+include("replay_tables.jl")
 
 # Inspect the effect of the existing velocity smoothing at fixed state.
 # The tracer flux is the mixing part of the m*xH₂ row, not a molecular
@@ -50,7 +51,7 @@ end
 
 function inspect_cloud(root,out,dir,steps; observe=nothing)
     bc = Experiment.read_boundary(joinpath(dir,"boundary.toml"))
-    tables = Experiment.H2Inputs.load(root)
+    tables = replay_tables(root,dir)
     export_dir = joinpath(dir,"export")
     keys,_,names,frames = Titan.ExplorerFrame._read_index(joinpath(export_dir,"frames.json"))
     idx = only(findall(==("step"),names))

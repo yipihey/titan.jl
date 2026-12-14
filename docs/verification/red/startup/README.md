@@ -59,6 +59,8 @@ The commit targets trace-ion Newton updates at shocks, adds a parcel
 Γ₁ floor at 0.8 and adds a finite difference test step. No evidence
 here ties any of these to the startup wave. None is required for
 the transport trial.
+The [offline test of the Γ₁ floor](../../z19-wide/three-body/parcels/README.md)
+checks the actual and gas-only responses on later Run 56 checkpoints.
 
 ## Can the trace-ion initialization change affect the start?
 
