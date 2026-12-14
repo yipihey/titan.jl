@@ -46,6 +46,28 @@ demonstrate faster convergence. The changes to hot chemistry require
 rechecking the later collapse and the timestep and mesh errors.
 Neither replay establishes the flagship lineage.
 
+## Solver implementation and restart
+
+The candidate solver at `7dafa1ed` on `science-line-secant`
+consolidates the two weak-row checks and permits the production
+direction for every chemical species. H₂ iteration remains Picard
+by default. A cold restart using this code loaded the original 318
+checkpoint without a warmup or a process-local change to the solver.
+All 17 complete accepted states through 335 exactly equalled the
+all-species trial. The [step log](native/sequence.csv) and radiation
+budgets match after accounting for the missing warmup target and
+one extra transfer in place of a cache hit at 319. The [timings](native/cost.csv)
+include cold compilation. Each subsequent trajectory starts with the
+unchanged saved state, including the controller.
+
+Smoke, workflow (63 checks), solver (12,613 checks) and a two-step
+12-shell Eulerian run passed. The 42 additional solver checks exercise
+the predicted and post-GMRES masks in both directions for all six
+species. Production passed 395 of 399. The four [existing failures](../../../../recovery/projection/decreases/README.md)
+and directional derivative measurements match the parent `a52939eb`
+after removing elapsed times and the printed random seed. The
+production tolerances are unchanged.
+
 ## Reproduce
 
 Continue with the [same environment](../README.md) and a fresh
@@ -74,4 +96,19 @@ do
     cmp "$dest/$key.csv" "$ref/$key.csv"
   done
 done
+```
+
+For the implementation check, set S to the candidate solver checkout
+and retain the all-species output above. The Julia replay compares
+every state, including history, before writing the corresponding log
+entry. The Python check independently compares logs and budgets.
+
+```bash
+dest="$OUT/all-318"
+n="$OUT/native-318"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$S" \
+  scripts/cloud_ion_release.jl "$TABLES" "$Z" "$pin" "$n" 318 335 native "$dest"
+python3 -B test/check_ion_release.py "$Z" "$d" "$dest" "$dest/raw.csv" \
+  318 335 all "$OUT/native-check" "$n"
+cmp "$n/sequence.csv" "$p/release/native/sequence.csv"
 ```

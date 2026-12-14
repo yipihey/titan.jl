@@ -11,7 +11,22 @@ from compare_cloud_states import compare
 from compare_projection_window import reference_window, summary
 
 
-def check(root,prefix,trial,raw,start,stop,arm,out):
+def cold_restart(trial,native):
+    """The native Julia replay checks every complete state before logging."""
+    warm = rows(trial/"sequence.csv")[1:]
+    cold = rows(native/"sequence.csv")
+    assert warm and rows(trial/"radiation.csv")[1:]==rows(native/"radiation.csv")
+    for j,(a,b) in enumerate(zip(warm,cold,strict=True)):
+        # No separate warmup goal. Only the first line transfer starts cold.
+        assert a["goal"]=="2"
+        expected = dict(a,goal="1")
+        if j==0:
+            expected["transfers"]=str(int(a["transfers"])+1)
+            expected["reuses"]=str(int(a["reuses"])-1)
+        assert b==expected, (a["step"],{k for k in b if b[k]!=expected[k]})
+
+
+def check(root,prefix,trial,raw,start,stop,arm,out,native=None):
     assert arm in ("he","all") and 1<start<stop
     pinned_provenance(root,prefix/"prefix.sha256",range(start-1,stop+1))
     original = reference_window(prefix,start,stop)
@@ -37,6 +52,8 @@ def check(root,prefix,trial,raw,start,stop,arm,out):
         del total["wall_s"]
         work.append(total)
     assert work[0]["duration_s"]==work[1]["duration_s"]
+    if native is not None:
+        cold_restart(trial,native)
     fields = list(compare(root/"ck"/f"ck_{stop:09d}.h5",path))
     out.mkdir()
     for name,data in (("work",work),("profiles",fields),("history",history),("ions",ions)):
@@ -46,4 +63,4 @@ def check(root,prefix,trial,raw,start,stop,arm,out):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    check(*map(Path,sys.argv[1:5]),*map(int,sys.argv[5:7]),sys.argv[7],Path(sys.argv[8]))
+    check(*map(Path,sys.argv[1:5]),*map(int,sys.argv[5:7]),sys.argv[7],*map(Path,sys.argv[8:]))
