@@ -39,6 +39,13 @@ and 40. At 30 and 40 the corresponding fastest outward faces were
 Explorer profiles average adjacent face velocities, a separate
 difference from cadence.
 
+The [velocity history](../../explorer/README.md) uses these same
+shell means. At the peak face step of each history the maximum mean
+is 271.89 m/s in Run 47 (step 51), 19.18 m/s in Run 49 (step 38)
+and 21.21 m/s in Run 55 (step 39). These steps also give the
+largest shell means in the first 15,000 yr. In these runs the
+averaging does not reverse the ranking.
+
 ## What the other branch establishes
 
 The compact clean driver uses 100 shells to 22.55 pc (about 7,159

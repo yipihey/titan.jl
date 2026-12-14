@@ -1,10 +1,14 @@
-// node test/explorer_wave.cjs 'RUN49_URL&view=wave' [candidate.html] [velocity.csv]
+// node test/explorer_wave.cjs 'RUN_URL&view=wave' [candidate.html] [velocity.csv]
+// Runs 47, 54 and 55 require a velocity reference. Run 49 also checks plateau Mach numbers.
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const {read,download} = require("./explorer_numeric_csv.cjs");
 const [url,candidate,velocities] = process.argv.slice(2);
 (async()=>{
-  const reference = read(__dirname+"/../docs/verification/red/density/matched/fit-wave.csv");
+  const run = new URL(url).searchParams.get("run");
+  const other = ["run47","run54","run55"].includes(run);
+  if (other) assert(velocities);
+  const reference = other ? [] : read(__dirname+"/../docs/verification/red/density/matched/fit-wave.csv");
   const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
   try {
     const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
@@ -13,6 +17,7 @@ const [url,candidate,velocities] = process.argv.slice(2);
     if (candidate) await page.route(url,r=>r.fulfill({path:candidate,contentType:"text/html"}));
     await page.goto(url);
     await page.waitForFunction(()=>window.__ready);
+    if (run) assert.equal(await page.evaluate(()=>window.__ex.ST.run),run);
     if (new URL(url).searchParams.get("view")==="wave") {
       assert.equal(await page.inputValue("#ty"),"max_shell_u");
       assert.equal(await page.inputValue("#tx"),"step");
@@ -35,6 +40,7 @@ const [url,candidate,velocities] = process.argv.slice(2);
       assert.equal(expected.length,history.length);
       for (const [i,r] of expected.entries()) {
         assert.equal(history[i].step,r.step);
+        assert.equal(history[i].time_s,r.time_s);
         assert.equal(history[i].max_shell_u,r.max_shell_u);
         assert.equal(history[i].max_shell_u_zone,r.max_shell_u_zone);
       }
@@ -44,7 +50,8 @@ const [url,candidate,velocities] = process.argv.slice(2);
       assert.equal(r.exterior_out_msun,0);
       assert.equal(Math.max(0,h.max_radial_mach),r.plateau_out_max_mach);
     }
-    for (const step of [0,26,27]) {
+    const steps = other ? [history[0],history[Math.floor(history.length/2)],history.at(-1)].map(r=>r.step) : [0,26,27];
+    for (const step of steps) {
       await page.evaluate(k=>{
         const {RUNS,ST,seek}=window.__ex;
         seek(RUNS[ST.run].frames.findIndex(f=>f.s.step===k));
@@ -52,7 +59,7 @@ const [url,candidate,velocities] = process.argv.slice(2);
       const profile = await download(page,"#profileCSV");
       assert.equal(profile.length,200);
       const h=history.find(x=>x.step===step);
-      assert(step===0 ? h.max_radial_mach<0 : h.max_radial_mach>0);
+      if (!other) assert(step===0 ? h.max_radial_mach<0 : h.max_radial_mach>0);
       for (const p of profile) {
         assert.equal(p.step,step);
         assert.equal(p.radial_mach,Math.sign(p.u)*p.cv_mach);

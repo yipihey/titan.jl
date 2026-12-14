@@ -278,10 +278,22 @@ also finds the maximum over noncentral faces. Both the maximum mean
 and the index in the exported history agreed at all 89 Run 49 frames.
 In the first 15,000 Julian years the largest shell mean was 19.178 m/s
 and the largest face speed was 19.361 m/s, both at step 38.
+The same check covered Run 47 and both sides of the Run 54–55
+restart at step 27. All 313 exported samples, counting the restart
+twice, agreed on step, time in seconds, peak shell mean and zone.
+The checkpoints on either side of the restart also gave identical
+peak face speeds and indices.
 
 ```sh
-python3 -B scripts/cloud_velocity.py "$RUN49" 0 88 > velocity.csv
-node test/explorer_wave.cjs "${URL}?run=run49&view=wave" "" velocity.csv
+check_velocity() {
+  python3 -B scripts/cloud_velocity.py "$2" "$3" "$4" > "velocity$1.csv"
+  node test/explorer_wave.cjs "${URL}?run=run$1&view=wave" "" "velocity$1.csv"
+}
+check_velocity 47 "$RUN47" 0 109
+check_velocity 49 "$RUN49" 0 88
+check_velocity 54 "$RUN54" 0 27
+check_velocity 55 "$RUN55" 27 112
+sed -n '2p' velocity55.csv | cmp - <(tail -1 velocity54.csv)
 ```
 
 The [red startup comparison](../red/startup/README.md) illustrates
