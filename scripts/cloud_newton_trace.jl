@@ -113,13 +113,17 @@ function linear_observers(body; experiment=false)
     body
 end
 
-function observe_newton(root,strict,published; experiment=false)
+function observe_newton(root,strict,published; experiment=false,gravity=false)
     path = "src/solver/NewtonKrylov.jl"
     file = joinpath(pkgdir(Titan),path)
     expected = published ? "a2e9aec31e5c1e65b390e36818f831e0a4314c5ec0bc4628e7d27340d01f7605" :
         "3a987f951d67f656b17d4dee1de6ae69c6160fe6670a424b0f691d7458520d6d"
+    if gravity
+        published && !strict && !experiment || error("Use observation only for Run 60")
+        expected = "a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7"
+    end
     Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==expected ||
-        error("Expected the archived Run $(published ? 56 : 55) Newton solver")
+        error("Expected the archived Run $(gravity ? 60 : published ? 56 : 55) Newton solver")
     src = read(file,String)
     start = first(findfirst("function newton_solve!",src))
     body = src[start:last(findnext("\nend\n",src,start))]

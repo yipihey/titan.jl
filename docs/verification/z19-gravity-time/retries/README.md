@@ -10,6 +10,8 @@ recorded check. Its limit is 0.005, and no such check requests a retry.
 The error estimator records no rejections in this interval.
 These counts locate expensive steps. They do not distinguish a failed
 Newton stage from a failure of the outer molecular iteration.
+The [instrumented replays](stages/README.md) identify the failed
+endpoint solves at steps 140 and 151 and measure their discarded work.
 
 At step 140 the [central temperature](central.csv) is 652.23 K,
 the density is 6.364e−15 g/cm³ and 4.746% of the central hydrogen

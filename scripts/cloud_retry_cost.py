@@ -1,0 +1,200 @@
+"""Attribute a pinned TR-BDF2 replay's solver work to individual stage attempts.
+
+Use only on two-step pairs successfully completed by cloud_retry_trace.jl.
+The first step starts with a cold line cache. The following step has the
+same cache history as the continuous calculation. Fail closed on any
+unexplained rejection, stage, transfer, work count or closure mismatch.
+"""
+import argparse
+from collections import Counter, deque
+import csv
+import math
+from pathlib import Path
+import sys
+import tomllib
+
+from cloud_boundary_work import records
+from cloud_prefix import history, pinned_provenance
+
+GAMMA = 2 - math.sqrt(2)
+C2 = (1-GAMMA)/(2-GAMMA)
+
+
+def flag(row,key):
+    return {"true":True,"false":False}[row[key]]
+
+
+def stage_groups(folder):
+    groups = deque()
+    for i,r in enumerate(records(folder/"solves.csv"),1):
+        if int(r["iteration"])==1:
+            groups.append([])
+        if not groups or int(r["solve"])!=i or int(r["iteration"])!=len(groups[-1])+1:
+            raise ValueError("Unexpected material solve order")
+        groups[-1].append(r)
+    return groups
+
+
+def audit(root,pin,folder,anchor):
+    steps = range(anchor,anchor+2)
+    pinned_provenance(root,pin,range(anchor-1,anchor+2))
+    settings = tomllib.loads((root/"config.toml").read_text())["solver"]
+    _,cost = history(root/"solver.csv",((i,None) for i in range(1,anchor+2)))
+    _,lines = history(root/"h2_stages.csv",((i,k) for i in range(1,anchor+2)
+                                           for k in ("midpoint","endpoint")))
+    groups = stage_groups(folder)
+    linear = deque(records(folder/"linear.csv"))
+    closures = deque(records(folder/"closure.csv"))
+    transfers = deque(records(folder/"transfer.csv"))
+    total = 0
+    results = []
+    for step in steps:
+        ref = cost[step-1]
+        retries = int(ref["rejected_newton"])
+        if ref["mode"]!="trbdf2" or int(ref["rejected_error"]) or retries>2:
+            raise ValueError("Expected a TR-BDF2 pair with only simple halvings")
+        rows = []
+        for attempt in range(1,retries+2):
+            accepted = attempt==retries+1
+            dt = math.ldexp(float(ref["dt_s"]),retries+1-attempt)
+            for j,(stage,theta,factor) in enumerate((("midpoint",0.5,GAMMA),("endpoint",1.,C2))):
+                group = groups.popleft()
+                info = dict(step=step,attempt=attempt,accepted=accepted,dt_s=dt,stage=stage,
+                            first=int(group[0]["solve"]),last=int(group[-1]["solve"]))
+                work = []
+                sweeps = []
+                def transfer(solve,iteration):
+                    t = transfers.popleft()
+                    if ((int(t["step"]),float(t["stage_dt"]),float(t["theta"]),
+                         int(t["solve"]),int(t["iteration"]))!=(step,dt*factor,theta,solve,iteration)
+                            or (t["transfers"],t["reuses"]) not in (("0","1"),("1","0"))):
+                        raise ValueError("Wrong line transfer")
+                    sweeps.append(t)
+                transfer(info["first"],0)
+                for i,r in enumerate(group,1):
+                    solve = int(r["solve"])
+                    if (int(r["step"]),float(r["stage_dt"]),float(r["theta"]))!=(step,dt*factor,theta):
+                        raise ValueError("Wrong clock or stage")
+                    gm = 0
+                    while linear and int(linear[0]["solve"])==solve:
+                        w = linear.popleft()
+                        n = int(w["iters"])
+                        gm += n
+                        total += n
+                        met = flag(w,"ok") and float(w["relres"])<=float(w["target"])
+                        if (not 0<=n<=settings["gmres_max_iter"] or int(w["gmres_total"])!=total
+                                or met!=flag(w,"met") or int(w["step"])!=step
+                                or not 1<=int(w["iteration"])<=int(r["niters"])):
+                            raise ValueError("Inconsistent linear solve")
+                        work.append(w)
+                    if gm!=int(r["gmres"]):
+                        raise ValueError("Missing GMRES work")
+                    if not flag(r,"converged"):
+                        if i!=len(group) or accepted:
+                            raise ValueError("Unexpected material failure")
+                        break
+                    transfer(solve,i)
+                    c = closures.popleft()
+                    if (int(c["solve"])!=solve or int(c["step"])!=step
+                            or float(c["limit"])!=settings["h2_coupling_tol"]):
+                        raise ValueError("Unmatched closure test")
+                    defects = [float(c[k]) for k in ("relative","thermal")]
+                    if not all(0<=x<math.inf for x in defects):
+                        raise ValueError("Nonfinite or negative closure defect")
+                    defect = max(defects)
+                    if (defect<=float(c["limit"]))!=(i==len(group)):
+                        raise ValueError("Wrong closure decision")
+                success = flag(group[-1],"converged")
+                if accepted:
+                    end = lines[2*(step-1)+j]
+                    if (int(end["solves"])!=len(group) or
+                            any(float(end[k])!=float(c[k]) for k in ("relative","thermal"))):
+                        raise ValueError("Different accepted H2 field")
+                rows.append(dict(info,success=success,
+                    newton=sum(int(r["niters"]) for r in group),
+                    cauchy=sum(int(r["ncauchy"]) for r in group),
+                    gmres=sum(int(w["iters"]) for w in work),linear=len(work),
+                    missed=sum(not flag(w,"met") for w in work),
+                    transfers=sum(int(t["transfers"]) for t in sweeps),
+                    reuses=sum(int(t["reuses"]) for t in sweeps),
+                    material_s=math.fsum(float(r["elapsed"]) for r in group),
+                    transfer_s=math.fsum(float(t["elapsed"]) for t in sweeps)))
+                if not success:
+                    break
+            if accepted!=success:
+                raise ValueError("Retry not explained by a failed material solve")
+        if sum(r["newton"] for r in rows if r["accepted"])!=int(ref["newton"]):
+            raise ValueError("Different accepted Newton work")
+        if sum(r["gmres"] for r in rows)!=int(ref["gmres"]):
+            raise ValueError("Different total GMRES work")
+        for key in ("transfers","reuses"):
+            # Only the first predictor of the pair can have a cold-cache difference.
+            delta = sum(r[key] for r in rows)-int(ref["h2_"+key])
+            if delta and not (step==anchor and rows[0]["reuses"]==0 and
+                              delta==(1 if key=="transfers" else -1)):
+                raise ValueError("Different transfer work")
+        results.extend(rows)
+    if groups or linear or transfers or closures:
+        raise ValueError("Unaccounted replay records")
+    return results
+
+
+def failure_rows(folder,stages):
+    """Compare the two disjoint contributions to the trial merit with the Armijo target.
+
+    A trial below that target on unmasked rows alone need not give an
+    admissible or converged step. Scale factors can change between iterations.
+    """
+    for s in stages:
+        if s["success"]:
+            continue
+        step,number = s["step"],s["last"]
+        def subset(file):
+            return [r for r in records(folder/(file+".csv"))
+                    if (int(r["step"]),int(r["solve"]))==(step,number)]
+        material, = subset("solves")
+        linear = subset("linear")
+        iterations = subset("iterations")
+        trials = subset("trials")
+        cauchy = subset("cauchy")
+        finite = [r for r in trials if math.isfinite(float(r["after"]))]
+        if not finite or not iterations or not linear:
+            raise ValueError("No diagnostic for a material failure")
+        if {int(r["iteration"]) for r in iterations}!=set(range(1,int(material["niters"])+1)):
+            raise ValueError("Missing Newton iteration")
+        accepted = [r for r in cauchy if flag(r,"armijo") and float(r["after"])<float(r["before"])]
+        peak_row,peak_count = Counter(int(r["row"]) for r in finite).most_common(1)[0]
+        def norm_error(r):
+            a,b,full = (float(r[k]) for k in ("masked","unmasked","after"))
+            if not (0<=a<math.inf and 0<=b<math.inf and full>=0):
+                raise ValueError("Invalid split norm")
+            return abs(math.hypot(a,b)-full)/full if full else math.hypot(a,b)
+        yield dict(step=step,attempt=s["attempt"],stage=s["stage"],solve=number,
+                   newton=material["niters"],gmres=material["gmres"],linear=len(linear),
+                   missed=sum(not flag(r,"met") for r in linear),
+                   trials=len(trials),finite=len(finite),
+                   masked_above=sum(float(r["masked"])>float(r["threshold"]) for r in finite),
+                   unmasked_below=sum(float(r["unmasked"])<=float(r["threshold"]) for r in finite),
+                   split_error=max(map(norm_error,finite)),most_common_gap_row=peak_row,
+                   row_count=peak_count,masked_gap=sum(flag(r,"at_mask") for r in finite),
+                   cauchy_taken=len(accepted),start_peak=iterations[0]["peak"],
+                   last_peak=iterations[-1]["peak"],last_dmax=material["dmax"])
+
+
+if __name__=="__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ("root","pin","folder"):
+        p.add_argument(name,type=Path)
+    p.add_argument("anchors",type=int,nargs="+")
+    p.add_argument("--failures",action="store_true",help="Compare trial norms for failed material solves")
+    a = p.parse_args()
+    rows = []
+    for k in a.anchors:
+        folder = a.folder/str(k)
+        stages = audit(a.root,a.pin,folder,k)
+        rows.extend(failure_rows(folder,stages) if a.failures else stages)
+    if not rows:
+        p.error("No matching attempts")
+    writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)

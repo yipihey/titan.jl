@@ -1,0 +1,10 @@
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 139, ok = true, mode = :trbdf2, dt_used = 1.8029770091135015e9, niters = 36, err_est = 0.023223140411113306, transfers = 6, reuse = 0, gmres = 1048)
+Exactly reproduced step 139
+(k = 140, ok = true, mode = :trbdf2, dt_used = 5.408931027340504e8, niters = 27, err_est = 0.002145303185632668, transfers = 20, reuse = 1, gmres = 4359)
+Exactly reproduced step 140
+layout EqLayout(43, 6, 6, 19, 1, 2, 3, 4, 5, 5, 5, 17, 23, 43)
+(k = 150, ok = true, mode = :trbdf2, dt_used = 1.3082295018841267e9, niters = 31, err_est = 0.019119415670300715, transfers = 6, reuse = 0, gmres = 841)
+Exactly reproduced step 150
+(k = 151, ok = true, mode = :trbdf2, dt_used = 8.830549137717855e8, niters = 44, err_est = 0.009050422243354438, transfers = 15, reuse = 1, gmres = 3851)
+Exactly reproduced step 151
