@@ -103,6 +103,59 @@ show a substantially smaller successive change.
 | 2 | 40101.439 | 1.806e37 | 1.371e39 |
 | 4 | 40101.828 | 4.631e36 | 1.544e39 |
 
+## Can the stepper detect the problem before accepting a step?
+
+An [offline trial](retry.csv) checks each converged TR midpoint
+before accepting the angular history. It sums positive R_at_zero
+over non-IR groups in each shell, applies the TR quadrature weight
+and divides by Δm cₛ². If any fraction exceeds the configured
+time accuracy target of 0.005, the trial uses the existing rollback
+and halving path. This compares an integrated excess with a local
+thermal scale. The Newton tolerance instead tests a scaled algebraic
+residual. Using the time target for this comparison is a hypothesis,
+not a derived bound on truncation error.
+
+Each interval starts from its own original checkpoint. We chose the
+four largest local ratios, then 312 and 328 for comparison. The
+original step duration caps each replay. The first two columns of
+[retry.csv](retry.csv) give the reference step and the independent
+comparison that matched the retry's full physical state, including
+the angular history and H₂ populations. The local columns give the
+temperature, outer face velocity and leading group's energy density
+for the affected shell at one, two and four manual subdivisions.
+
+| Step | Largest initial fraction | Accepted steps | Absolute continuum residual before → after (erg) |
+|---:|---:|---:|---:|
+| 252 | 0.265% | 1 | 2.197e39 → unchanged |
+| 260 | 14.004% | 2 | 1.078e41 → 1.371e39 |
+| 261 | 3.426% | 2 | 2.361e40 → 1.776e39 |
+| 262 | 0.261% | 1 | 4.933e39 → unchanged |
+| 312 | 8.81e−25% | 1 | 5.194e39 → unchanged |
+| 328 | 4.58e−43% | 1 | 1.163e40 → unchanged |
+
+These fractions use only the frozen positive excess. The earlier
+thermal comparison uses the gross residual from every group. At
+260 the temperature of shell 14 falls by 0.726 K from one step to
+two and another 0.175 K from two to four. At 261 the corresponding
+changes are −0.359 K and −0.086 K. The four-step absolute residual
+is larger than the two-step value in both intervals.
+
+The cost of retrying is material. Including the discarded attempt,
+GMRES iterations rose from 64 to 131 at 260 and from 66 to 122 at
+261. The [step 261 refinement](ref261/summary.csv) tests the same
+region a second time. The solver counts the trial rejections under
+Newton failures because the hook reuses that exit. The trial records
+the trigger separately in attempts.csv. Eight accepted substeps
+is a work limit for this experiment. Reaching it before the target
+or falling back to backward Euler invalidates the comparison.
+
+Keep the trial separate from production. The frozen calculation is
+local, other terms can respond, and even the smaller positive excesses
+require scrutiny. The two retries do not form a continuous solution.
+Their endpoints cannot replace archived checkpoints. A production
+decision needs a continuous branch, independent time and space
+refinement and separate accounting of accuracy rejections.
+
 ## Reproduction
 
 Use the [parent instructions](../README.md) for Julia 1.12.6,
@@ -129,8 +182,13 @@ for name in stages totals thermal peaks
 do
   cmp "$t/report/$name.csv" "$f/$name.csv"
 done
-"${j[@]}" scripts/refine_cloud_step.jl "$TABLES" "$RUN" "$t/ref260" 260 1 2 4 --radiation
-python3 -B test/check_refined_radiation.py "$t/ref260" "$p" | cmp - "$f/ref260/summary.csv"
+for k in 260 261
+do
+  "${j[@]}" scripts/refine_cloud_step.jl "$TABLES" "$RUN" "$t/ref$k" "$k" 1 2 4 --radiation
+  python3 -B test/check_refined_radiation.py "$t/ref$k" "$p" | cmp - "$f/ref$k/summary.csv"
+done
+"${j[@]}" scripts/cloud_stage_retry.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$t/retry" 260 261 262 252 312 328
+python3 -B test/check_stage_retry.py "$t" "$p" "$RUN" 252 260 261 262 312 328 | cmp - "$f/retry.csv"
 node test/explorer_continuum.cjs "${BASE}?run=run57" "$p/radiation_budget.csv"
 ```
 
