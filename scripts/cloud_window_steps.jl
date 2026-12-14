@@ -3,7 +3,8 @@
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 
-function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;through=nothing,allow_be=false)
+function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
+                        through=nothing,allow_be=false,observe=nothing)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
@@ -31,6 +32,7 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;through=nothi
             budget = Experiment.radiation_budget(s,L,lines,res)
             b = refinement_energy(prev,stage,s,cfg,bc,res)
             save_checkpoint(joinpath(out,"trial-$(s.step).h5"),s,cfg)
+            isnothing(observe) || observe(s,nk)
             Experiment.append_row(joinpath(out,"radiation.csv"),budget)
             record = (;step=s.step,goal=i,time_s=s.time,time_lo_s=s.time_lo,
                 dt_s=s.dt,proposal_s=prev.dt_next,cap_s=cap,next_s=s.dt_next,
