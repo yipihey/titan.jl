@@ -62,6 +62,15 @@ wave or reduces cost. Keep this change experimental. The
 [separate spatial study](../../density/space/wave/README.md)
 shows a larger sensitivity to grid spacing in the first pulse.
 
+## Validation status
+
+Trial d7d3fffa passed the 126 focused checks, the problem list,
+smoke run, two-step Eulerian run and status check, workflow tests
+and all 12,316 solver tests. Production passed 396 of 399.
+The [same three derivative tests](../../../production-slopes/README.md)
+failed at lines 442, 472 and 532. The restart tests passed.
+No acceptance criteria were relaxed.
+
 The [solver history](bounded/solver.csv) records 684 GMRES iterations,
 117 transfers, three time error retries and no Newton retries.
 Summing the per-step times gives 1,017 s including compilation.

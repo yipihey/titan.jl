@@ -480,6 +480,10 @@ At step 146 the strongest has depth 2.30. The 63-level populations
 and raw transition data give the same depths as the line solver's
 coefficients to roundoff.
 
+Between [steps 151 and 152](three-body/molecular/README.md) the
+central molecular fraction crosses 50% of hydrogen nuclei.
+By step 154, 23 H₂ lines have diameter depths exceeding one.
+
 Rebuild with the previous shell variables. The original trajectory
 retains all 27 recorded nonzero origin velocities through step 114.
 
