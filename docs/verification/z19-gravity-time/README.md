@@ -25,6 +25,8 @@ The [10⁻¹⁴ g/cm³ crossing](formation/README.md) compares both clouds
 and tracks the growing three-body binding power through step 157.
 The [H₂ line depth audit](line-depth/README.md) bounds all sightlines
 through step 167 and checks the onset of line trapping in Run 57.
+The [backward Euler audit](fallback/README.md) separates gas, line,
+continuum and gravity contributions through step 177.
 
 ## First 1,370.415 years
 
