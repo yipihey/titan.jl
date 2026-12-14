@@ -14,8 +14,10 @@ in IR storage from a temporal error in gravity work. The
 [intensity-weighted experiment](weighted/README.md) tests a change
 to the angular streaming update on four individual intervals.
 The [two-part energy experiment](increments/README.md) repeats
-them with compensated scalar storage. The archived solution is
-unchanged.
+them with compensated scalar storage. The [gas storage test](gas-increments/README.md)
+and the [density update test](density-update/README.md) follow the
+remaining outer-shell mass and energy errors at four timestep sizes.
+The archived solution is unchanged.
 
 ## Which mass changed?
 

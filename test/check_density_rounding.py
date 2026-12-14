@@ -45,6 +45,8 @@ def summarize(probe,ledger):
             for sign,name in ((1,"up"),(-1,"down")):
                 stats[name+"_stuck"]=sum(x["current_steps"]==0 and sign*x["nearest_steps"]>0
                                          for x in group)
+            stats["off_nearest"]=sum(x["nearest_steps"]!=0 for x in group)
+            stats["max_abs_log_step"]=max(abs(x["d"]) for x in group)
             yield stats
     if i!=len(data):
         raise ValueError("Unaccounted records")
