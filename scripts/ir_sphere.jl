@@ -38,10 +38,10 @@ end
 # K/J equation. Distribute the change in streaming in proportion to
 # incident plus excess intensity. The independent variable is the face
 # power difference. This does not replace history in a coupled solve.
-function shape_control!(angular,grid,sink,E,r,tau,flux)
+function shape_control!(angular,grid,sink,E,r,a,flux)
     haskey(sink,:ir_shift) && error("Shape comparison needs the unsplit momentum solver")
     lab_c = 4π*E .* r.^2 .* vcat(0.,flux)
-    shift = diff(sink[:ir_power_c] .- lab_c)./grid.volume .* (last(r)/(tau+1))
+    shift = diff(sink[:ir_power_c] .- lab_c)./grid.volume .* (last(r)/a)
     raw = E .+ Rays.moments!(angular,grid)
     minimum(raw)>0 || error("Undefined directional distribution")
     i = 0
@@ -53,12 +53,18 @@ function shape_control!(angular,grid,sink,E,r,tau,flux)
     end
 end
 
-function sphere(n,tau;tie_hi=RadiationConfig().flux_tie_hi,core=0.,shape=false)
+function sphere(n,tau;tie_hi=RadiationConfig().flux_tie_hi,core=0.,shape=false,
+                history=nothing,rate=1.)
     n>=4 && iseven(n) && tau>0 || throw(ArgumentError("Need a midpoint and positive depth"))
     (;st,cfg,bc,E,radius) = bath_state(n,tau,0.,false;transient_ir=true,tie_hi)
     x = st.r./radius
     grid = Rays.disk(st.r)
-    dt = radius/C_LIGHT
+    dt = radius/C_LIGHT/rate
+    if history !== nothing
+        st.E .= history.E
+        st.F .= history.F
+        st.ir_history .= history.ir_history
+    end
     old = build_old_stage(st,cfg)
     # Shell volume means of 1-(r/R)^2. Pure absorption and zero
     # velocity make the formal ray sources independent of F and E.
@@ -68,6 +74,8 @@ function sphere(n,tau;tie_hi=RadiationConfig().flux_tie_hi,core=0.,shape=false)
         source .= ifelse.(x[2:end].<=0.25,core,0.)
     end
     st.T .*= (1 .+ source).^0.25
+    driving = tau.*source
+    history === nothing || (driving .+= rate.*((st.E[1,:].-E)./E))
     L = EqLayout(cfg)
     sc = compute_scales(st,cfg;dt)
     delta = zeros((n+1)*L.neqn)
@@ -76,7 +84,7 @@ function sphere(n,tau;tie_hi=RadiationConfig().flux_tie_hi,core=0.,shape=false)
     # exclude the reflecting centre. Scale interior rows by area.
     function rows(f,sink=nothing)
         power = vcat(0.,x[2:end].^2 .* f)
-        st.E[1,:] .= E.*(1 .+ (tau.*source .- 3 .* diff(power)./diff(x.^3))./(tau+1))
+        st.E[1,:] .= E.*(1 .+ (driving .- 3 .* diff(power)./diff(x.^3))./(tau+rate))
         st.F[1,2:end] .= (C_LIGHT*E).*f
         residual!(R,delta,st,old,sc,cfg,bc,L,dt,1.;diag_out=sink)
         r = R[L.neqn+idx_F(L,1):L.neqn:end]
@@ -113,17 +121,22 @@ function sphere(n,tau;tie_hi=RadiationConfig().flux_tie_hi,core=0.,shape=false)
     sink = Dict{Symbol,Any}()
     flux_row = norm(rows(f,sink),Inf)
     energy_row = norm(R[idx_E(L,1):L.neqn:n*L.neqn]./grid.volume.*(dt/E),Inf)
-    angular = Rays.field(grid,copy(sink[:ir_trial]))
-    shape && shape_control!(angular,grid,sink,E,st.r,tau,f)
+    st.ir_history .= sink[:ir_trial]
+    angular = Rays.field(grid,st.ir_history)
+    shape && shape_control!(angular,grid,sink,E,st.r,tau+rate,f)
     gap = maximum(abs,(st.E[1,:].-E).-Rays.moments!(angular,grid))/E
     min_I = 1+min(minimum(angular.inward),minimum(angular.outward))/E
     if shape
         KJ = Rays.factors!(zeros(n),Rays.geometry(st.r),angular,E)
         maximum(abs,KJ.-sink[:f_edd][1,:]) <= 2n*eps() || error("Directional shape changed")
     end
+    flux = f[n÷2]
+    if history !== nothing
+        return st,(;flux,flux_row,energy_row,gap,min_I)
+    end
+    rate==1 || error("The single-step reference requires R/c")
     reference = reference_flux(tau,64;core)
     quad = abs(reference-reference_flux(tau,32;core))
-    flux = f[n÷2]
     (;n,tau,depth=tau/n,flux,reference,rel=flux/reference-1,quad,flux_row,energy_row,gap,min_I)
 end
 

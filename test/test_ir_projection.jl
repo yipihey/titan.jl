@@ -1,6 +1,19 @@
 module ProjectedInfrared
 using Test, ForwardDiff, LinearAlgebra
-include("../scripts/ir_sphere.jl")
+include("../scripts/ir_front.jl")
+
+@testset "Analytic references for a central source" begin
+    for tau in (4.,16.)
+        one,late = front_reference(tau,100.,1,1,32)
+        # Compare direct ray integration and the analytic integral
+        # along each chord. At 3R/4c every path has switched on.
+        @test one ≈ reference_flux(tau,64;core=100.) rtol=1e-12
+        @test late ≈ last(front_reference(tau,100.,4,3,32)) rtol=1e-12
+        before = [front_reference(tau,100.,rate,rate÷4,32) for rate in (4,8,16)]
+        @test all(iszero,last.(before))
+        @test all(diff(first.(before)) .< 0)
+    end
+end
 
 @testset "Streaming shares one finite-volume energy flux" begin
     geo = Rays.geometry([0.,0.1,0.25,0.7,1.])

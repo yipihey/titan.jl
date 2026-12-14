@@ -123,6 +123,49 @@ angular mean. Subsequent stages, extrapolation, strongly anisotropic
 incident radiation and moving media still need tests. It is an
 offline comparison, with no adjustment to any accepted state.
 
+## Repeated angular history and arrival time
+
+The [static front experiment](../../../scripts/ir_front.jl) carries
+the intensity-weighted streaming control through 4, 8 and 16 backward
+Euler steps up to one light crossing time. It uses the bright core,
+the default flux transition and total depths 4 and 16. Only the
+radiation subsystem evolves. This is a time integration benchmark
+for backward Euler. The cloud's TR-BDF2 stages have a different
+temporal response.
+
+In units of R and R/c, take λ equal steps per unit time. At distance
+s the exact continuous solution only receives radiation emitted after
+turn-on when t ≥ s. Replacing the time derivative by backward Euler
+adds λ to the extinction and λ times the previous intensity to the
+source. Convolving the resulting exponential kernel k times introduces
+the factor (λs)ᵏ/k!. Thus, at step m, multiply the stationary integrand
+by exp(−λs) times the sum of those factors for 0 ≤ k < m. Integrate
+in path length and direction, splitting the cone at the advancing
+physical front. This gives separate spatially continuous references
+for the [discrete clock and physical clock](front.csv). The largest
+absolute change on doubling the quadrature order from 16 to 32 is
+2.11e−15 in flux units.
+
+At total depth 16 the error in flux at R/2 after one crossing,
+relative to the exact **time-discrete** reference, is
+
+| Shells | 4 steps | 8 steps | 16 steps |
+|---:|---:|---:|---:|
+| 32 | +1.933% | +4.048% | +8.365% |
+| 64 | +0.579% | +1.360% | +2.858% |
+| 128 | +0.140% | +0.332% | +0.699% |
+| 256 | +0.033% | +0.079% | +0.166% |
+
+The solver must resolve space and time together. At t = 1/4 the
+physical flux at R/2 is still zero. Even with space resolved exactly
+the backward Euler flux is already 0.01571 for four steps per crossing
+and 0.01372 for sixteen, compared with the stationary value 0.05979.
+On 256 shells and sixteen steps the final flux of 0.059827 is close
+to the continuous value partly because the spatial and time errors
+have opposite signs. All 280 saved states retain positive half-chord
+means. The largest angular storage error is 3.56e−13 of the bath.
+These tests do not establish a timestep policy for the cloud.
+
 ## Reproduction
 
 Use Julia 1.12.6 with the same manifest in this tree and a separate
@@ -154,6 +197,8 @@ done
 cmp "$tmp/core.csv" "$b/core.csv"
 run_ir "$PARENT" scripts/ir_sphere.jl shape > "$tmp/shape.csv"
 cmp "$tmp/shape.csv" "$b/shape.csv"
+run_ir "$PARENT" scripts/ir_front.jl > "$tmp/front.csv"
+cmp "$tmp/front.csv" "$b/front.csv"
 run_ir "$PARENT" scripts/ir_sphere.jl > "$tmp/parent.csv"
 cmp "$tmp/parent.csv" "$b/sphere-control.csv"
 run_ir . scripts/ir_transition.jl > "$tmp/transition.csv"
