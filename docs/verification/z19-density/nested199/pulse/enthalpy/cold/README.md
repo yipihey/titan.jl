@@ -6,6 +6,9 @@ fallen to **5.14 K**, while shell 139 is at 217.10 K. In the
 original explorer use `?run=run58&view=convection&step=93&zone=138`.
 This endpoint diagnostic follows [the integrated test at face 139](../README.md).
 There is no claim of timestep convergence at step 93.
+The [subsequent IR test](../../../../ir-response/README.md) reaches step 106.
+Append `&field=parcel_to_cooler` to the explorer link to see negative
+flux where convection carries heat toward hotter gas.
 
 ## What is driving the cold shell?
 

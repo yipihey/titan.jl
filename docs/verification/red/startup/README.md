@@ -77,6 +77,10 @@ Run 47 and none in Runs 49 or 54–55 during the first 15,000 yr.
 
 ## What the other branch establishes
 
+The [formal IR response at the red velocity peak](../../z19-density/ir-response/README.md)
+tests the equilibrium radiation assumption with the saved angular
+history of Run 55.
+
 The compact clean driver uses 100 shells to 22.55 pc (about 7,159
 M☉), the red gas CSV, a static z19 halo, a flat inner density and
 homologous infall. It samples temperature and molecular abundance

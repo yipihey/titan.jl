@@ -22,6 +22,10 @@ and the central temperature by 0.97 K.
 During the [later pulse](nested199/pulse/README.md) a separate
 [clock-matched replay](nested199/pulse/matched/README.md) gives
 a 16.24 K difference even with the final intervals halved.
+The [infrared response test](ir-response/README.md) compares the two
+cloud resolutions, a shorter replay and the red startup. Run 58 is
+interrupted at step 106 with a 0.374 K shell. Its solution fails the
+dilute convection check.
 
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K

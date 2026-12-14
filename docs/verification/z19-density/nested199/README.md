@@ -1,5 +1,8 @@
 # Run 58 and the effect of refining the outer grid
 
+**Interrupted at step 106.** The [last verified files and thermal response](../ir-response/README.md)
+record the failure in shell 138. Retain this run for diagnosis only.
+
 This is a new resolution comparison from the same low-density z = 19
 profile as [Run 57](../README.md). Both calculations use solver
 900a318f. This run uses 199 shells and retains the original timestep

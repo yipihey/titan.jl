@@ -15,10 +15,10 @@ from refinement_cost import stamp
 from refinement_heat import audit
 
 
-def stages(root, out, face):
+def stages(root, out, face, *, initial_root=None):
     # Reuse the whole-grid checks for matching powers on both sides,
     # continuity between steps, quadrature, and the archived control.
-    verified = list(audit(root,out))
+    verified = list(audit(root,out,initial_root=initial_root))
     step = verified[0]["step"]
     cfg,start,initial = read(root/"ck"/f"ck_{step-1:09d}.h5",precise=True)
     if not 1 <= face < len(initial["T"]):
@@ -36,8 +36,14 @@ def stages(root, out, face):
                 raise ValueError("Unexpected starting clock or method")
             seq += 1
             stem = f"bins-{n}-step-{seq}"
-            model,_,tr = read(out/(stem+"-tr-only.h5"),precise=True)
-            config,t,end = read(out/(stem+"-end.h5"),precise=True)
+            # A single-step replay can store just the TR state and
+            # the checked reference endpoint, without substep copies.
+            if n==1 and seq==1 and (out/"tr-stage-only.h5").is_file():
+                midpoint,endpoint = "tr-stage-only.h5","bins-1.h5"
+            else:
+                midpoint,endpoint = stem+"-tr-only.h5",stem+"-end.h5"
+            model,_,tr = read(out/midpoint,precise=True)
+            config,t,end = read(out/endpoint,precise=True)
             if not (model==cfg==config and tr["r"]==end["r"]==initial["r"] and
                     t==stamp(sub,"time") and end["T"][i]==float(row["final_T"]) and
                     end["rho"][i]==float(row["final_rho"])):

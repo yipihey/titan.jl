@@ -51,11 +51,11 @@ def validate_pass(rows, interval, radii, state):
     return changes
 
 
-def audit(root,out):
+def audit(root,out,*,initial_root=None):
     levels = list(cost(root,out))
     step = levels[0]["step"]
     cfg,_,before = read(root/"ck"/f"ck_{step-1:09d}.h5")
-    original = snapshot(root,step)
+    original = snapshot(root,step,initial_root=initial_root)
     radii = before["r"][1:]
     with (out/"shells.csv").open() as data, (out/"substeps.csv").open() as steps:
         rows, intervals = csv.DictReader(data),csv.DictReader(steps)

@@ -100,12 +100,12 @@ def check_velocity(root, path):
     return len(rows)
 
 
-def check(root, directory, *, states=False, window_s=None):
+def check(root, directory, *, states=False, window_s=None, initial_root=None):
     steps, points = (records(directory/name) for name in ("substeps.csv", "momentum.csv"))
     if not steps or len(points) != 2*len(steps) or steps[0]["bins"] != "1":
         raise ValueError("Expected a complete replay starting at one interval")
     k = int(steps[0]["step"])
-    before, after = (snapshot(root, i) for i in (k-1, k))
+    before, after = (snapshot(root, i, initial_root=initial_root) for i in (k-1, k))
     if before.config != after.config or before.config["hydro"]["hydrostatic"]:
         raise ValueError("Expected unchanged dynamic configuration")
     face = int(points[0].get("face",1))
@@ -115,7 +115,7 @@ def check(root, directory, *, states=False, window_s=None):
     free = precise and window_s is None and float(steps[0]["cap_s"])==math.inf
     stop = (interval_end(before.time,after.time,window_s),after.time_lo if window_s is None else 0.)
     if window_s is not None:
-        reference, = check(root,directory/"reference")
+        reference, = check(root,directory/"reference",initial_root=initial_root)
         if int(reference["step"]) != k or reference.get("face",1) != face:
             raise ValueError("Reference replay differs in step or face")
         if read(directory/"reference"/"bins-1.h5") != read(root/"ck"/f"ck_{k:09d}.h5"):
