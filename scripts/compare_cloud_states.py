@@ -14,6 +14,9 @@ one-based index. For individual E_g and F_g fields this denotes the shell
 and face respectively. For aggregate matrices it is the flat h5dump position.
 Identical fields have no change location. relative_sup is normalized by the
 reference peak and is undefined when that peak is zero.
+For v2.2 transient IR, E and E_1 differences include the low part.
+Displayed endpoint energies are rounded and may coincide. ir_lo
+reports the low parts separately, zero for an older reference.
 """
 import argparse
 import csv
@@ -33,7 +36,7 @@ def checkpoint_time(version,meta):
     t = float(meta["time"])
     if version=='"titan-v2.0"':
         lo = 0.
-    elif version=='"titan-v2.1"' and "time_lo" in meta:
+    elif version in ('"titan-v2.1"', '"titan-v2.2"') and "time_lo" in meta:
         lo = float(meta["time_lo"])
     else:
         raise ValueError("Unknown checkpoint format or missing low clock")
@@ -71,6 +74,15 @@ def read(path, *, include_h2=True, precise=False):
         if name in ("E", "F", "x_chem", "Y_nuc"):
             for col in range(dims[1]):
                 data[f"{name}_{col+1}"] = values[col::dims[1]]
+    if version.strip()=='"titan-v2.2"' and checkpoint_config(config)["radiation"]["transient_ir"]:
+        output = subprocess.check_output(
+            ["h5dump","-y","-m","%.17g","-d","/state/ir_lo",path], text=True)
+        block, = re.findall(r"DATA \{\n(.*?)\n\s*\}", output, re.S)
+        tail = list(map(float,block.split(",")))
+        if len(tail)!=len(data["E_1"]) or any(
+                not math.isfinite(lo) or E+lo!=E for E,lo in zip(data["E_1"],tail)):
+            raise ValueError("Invalid IR low parts")
+        data["ir_lo"] = tail
     return config, clock if precise else clock[0], data
 
 
@@ -172,17 +184,29 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=Fal
         raise ValueError("Different configuration")
     if clock != stop or (not split_core and a["r"] != b["r"]):
         raise ValueError("Different elapsed time or grid")
+    if "ir_lo" in a or "ir_lo" in b:
+        for data in (a,b):
+            data.setdefault("ir_lo", [0.] * len(data["E_1"]))
     if a.keys() != b.keys():
         raise ValueError("Different group or species counts")
-    pairs = outer_fields(a,b) if split_core else ((name,a[name],b[name]) for name in a)
+    pairs = list(outer_fields(a,b)) if split_core else [(name,a[name],b[name]) for name in a]
+    low = next(((x,y) for name,x,y in pairs if name=="ir_lo"),None)
     for name,x,y in pairs:
         if len(x) != len(y):
             raise ValueError("Different shapes for "+name)
-        yield differences(clock[0], name, x, y)
+        yield differences(clock[0], name, x, y, low if name in ("E","E_1") else None)
 
 
-def differences(time, name, x, y):
+def differences(time, name, x, y, low=None):
     gap = [abs(i-j) for i,j in zip(x,y,strict=True)]
+    if low is not None:
+        left,right = low
+        width,rem = divmod(len(x),len(left))
+        if rem or not width:
+            raise ValueError("Different energy and IR shell counts")
+        for k,(a,b) in enumerate(zip(left,right,strict=True)):
+            i = k*width
+            gap[i] = abs(math.fsum((x[i], -y[i], a, -b)))
     peak = max(gap)
     where = gap.index(peak) if peak else None
     scale = max(map(abs,x))

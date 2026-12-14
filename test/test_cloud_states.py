@@ -17,6 +17,18 @@ class CloudStates(unittest.TestCase):
                 checkpoint_time('"titan-v2.1"',x)
         meta["time_lo"]=str(2**-60)
         self.assertEqual(checkpoint_time('"titan-v2.1"',meta),(1.,2**-60))
+        self.assertEqual(checkpoint_time('"titan-v2.2"',meta),(1.,2**-60))
+
+    def test_ir_remainders(self):
+        cfg = '"[radiation]\ntransient_ir = true"'
+        a = {"r":[0.,1.,2.], "E":[1.,2.,3.,4.], "E_1":[1.,3.]}
+        b = dict(a,ir_lo=[0.,2**-60])
+        with patch("compare_cloud_states.read", side_effect=[(cfg,(1.,0.),a),(cfg,(1.,0.),b)]):
+            out = {x["field"]:x for x in compare("a","b")}
+        self.assertEqual(out["E"]["max_abs_index"],3)
+        self.assertEqual(out["E_1"]["max_abs_index"],2)
+        self.assertEqual(out["E_1"]["max_abs"],2**-60)
+        self.assertEqual(out["ir_lo"]["changed"],1)
 
     def test_transient_ir_only(self):
         def snap(control="", temp=54.5):
