@@ -8,9 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_ledger_balance import consistent, rows
 
 
-def summarize(folder, ledger):
+def summarize(folder, ledger, trial=None):
     data = list(rows(folder / "gravity.csv"))
     controls = {r["step"]: r for r in rows(ledger / "balance.csv")}
+    if trial is not None:
+        with (trial / "summary.csv").open() as stream:
+            controls = {int(r["step"]):{k:float(v) for k,v in r.items() if k != "model"}
+                        for r in csv.DictReader(stream) if r["model"] == "trial"}
     parts = {r["step"]: r for r in rows(ledger / "parts.csv")}
     with (ledger.parent / "solver.csv").open() as stream:
         clocks = {int(r["step"]): r for r in csv.DictReader(stream)}
@@ -41,7 +45,13 @@ def summarize(folder, ledger):
             consistent(total("imbalance"), result["imbalance_erg"],
                        fsum(abs(x["imbalance"]) for x in group), len(group))
             if n == 1:
-                for key in ("imbalance", "temporal", "angular_delta", "gravity"):
+                if trial is not None:
+                    ref = controls[step]
+                    if ref["accepted"] != 1:
+                        raise ValueError("Need a single reference step")
+                    consistent(last["angular_delta"],ref["storage_gap"],ref["absolute_gap"],100)
+                keys = ("imbalance","temporal") if trial is not None else ("imbalance","temporal","angular_delta","gravity")
+                for key in keys:
                     # Gravity subtracts integrated powers from potential
                     # changes. The two paths differ in summation order.
                     scale = abs(last["dgrav"]) if key == "gravity" else abs(last[key])

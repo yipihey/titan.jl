@@ -13,6 +13,10 @@ the high part on disk with zero initial remainder, preserving any
 accumulated error. They cannot establish the long-term behavior of
 a cloud evolved with the new solver.
 
+The [derivative checks](derivatives/README.md) concern three
+unresolved production test failures. They are separate from these
+transient IR experiments.
+
 ## Results
 
 The control reproduces the archived weighted resolution records.
@@ -77,6 +81,62 @@ order below. The first solve includes compilation (377 s versus
 1.304 versus 1.297 GB cumulatively. This is a single comparison on
 a shared machine. Allocation counts are not peak memory.
 
+## Timestep convergence
+
+The [refinement](refinement/summary.csv) repeats the two free
+intervals used in the [original gravity test](../ledger/refinement/README.md).
+The first solve must match the new trial's checkpoint exactly.
+Restart each subdivision level at the original Run 56 input and
+match both parts of the target time. All 30 steps advanced without
+retries. The [per-step table](refinement/gravity.csv) separates the
+full gravitational work discrepancy from the quadratic temporal
+term. The latter retains second-order convergence in both cases.
+
+| Step | Subdivisions | Temporal gravity (erg) | Imbalance (erg) | Imbalance / outward work |
+|---|---:|---:|---:|---:|
+| 229 | 1 | +1.086e39 | +1.086e39 | 1.303% |
+| 229 | 2 | +2.633e38 | +2.634e38 | 0.316% |
+| 229 | 4 | +6.476e37 | +6.507e37 | 0.0781% |
+| 229 | 8 | +1.605e37 | +1.653e37 | 0.0198% |
+| 240 | 1 | +9.253e36 | +9.309e36 | 0.0902% |
+| 240 | 2 | +2.263e36 | +2.334e36 | 0.0226% |
+| 240 | 4 | +5.599e35 | +6.607e35 | 0.00640% |
+| 240 | 8 | +1.392e35 | +6.979e35 | 0.00676% |
+
+At 229 the signed imbalance now decreases through all four levels.
+At 240 it rises slightly from four to eight subdivisions despite
+continued reduction of the temporal gravity term. At eight subdivisions
+the full gravity contribution is +1.573e35 erg. The remaining
++5.406e35 erg requires a new breakdown. The signed scalar versus
+angular storage difference has magnitude 1.98e28 erg, far too small
+to account for this residual. Maximum relative temperature changes
+between four and eight subdivisions are reported in the
+[229](refinement/229/resolution.csv) and [240](refinement/240/resolution.csv)
+tables. These intervals cannot establish convergence over the full
+collapse.
+
+## Real cloud restart and observation
+
+At 240 replay the free step from the archived initial state and
+require exact agreement with the new trial checkpoint. Generate a
+frame using the existing H₂ workspace, advance with the controller,
+then reload the trial with fresh solver and transfer workspaces and
+repeat that advance. The [restart record](restart.csv) compares
+the approach against the trial and the fresh continuation against
+the uninterrupted one. Step 241 advanced 4,011.424 s. Entire states
+and returned stage results were identical, including low parts,
+controller history and line budgets. This is a continuation of the
+trial. Its time differs from the original step 241.
+
+Recomputing the checkpoint frame with fresh workspaces reproduced
+all 133 radial fields and 48 scalars exactly. Both frame calculations
+left their input states unchanged. This checks frame construction
+before reduction to display precision, not browser rendering.
+[File digests](checkpoints.sha256) identify the local trial outputs
+under `titan-line-checks/radiation-work/red-sweep/pressure-work/red-check/z19/increments`.
+The replay checks deserialized physical data independently of HDF5
+file metadata.
+
 ## Repeat
 
 Start in the verification checkout with the [surface variables and
@@ -103,6 +163,19 @@ do
 done
 python3 -B test/check_increment_trial.py "$tmp" "$s" "$RUN" | cmp - "$i/summary.csv"
 python3 -B test/check_increment_trial.py "$i" "$s" | cmp - "$i/summary.csv"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$TRIAL" \
+  scripts/check_cloud_restart.jl "$TABLES" "$RUN" "$p/prefix.sha256" 240 \
+  "$tmp/restart" "$tmp/trial/240/bins-1.h5"
+cmp "$tmp/restart/restart.csv" "$i/restart.csv"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$TRIAL" \
+  scripts/cloud_gravity_refinement.jl "$TABLES" "$RUN" "$p/prefix.sha256" \
+  "$tmp/refinement" 229 240 --trial="$tmp/trial"
+for f in gravity.csv 229/resolution.csv 240/resolution.csv
+do
+  cmp "$tmp/refinement/$f" "$i/refinement/$f"
+done
+python3 -B test/check_gravity_refinement.py "$tmp/refinement" "$s/ledger" "$i" \
+  | cmp - "$i/refinement/summary.csv"
 ```
 
 The first Python check independently reconstructs every integrated
