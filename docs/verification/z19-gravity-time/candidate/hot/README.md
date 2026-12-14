@@ -94,6 +94,10 @@ No perturbed state is written to disk. A [separate coupled
 trial](paired/README.md) recomputes all rows and checks line closure
 before accepting a stage.
 
+The [shock retry study](retries/README.md) extends the controller
+survey through 516. At 458 the shell near the accretion shock improves
+under timestep refinement while central source balances remain poor.
+
 ## Reproduction
 
 Use the [Run 60 environment](../README.md) and fresh output folders.

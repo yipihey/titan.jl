@@ -588,7 +588,7 @@ The Run 60 mobile test checks the exported counts against the solver
 and H₂ ledgers for 136 to 143, 265 to 266 and 454 to 461. These cover
 a 70% drop, a single step with 109 Newton iterations in 34 gas solves
 and four reversals near the accretion shock. Set URL to Run 60 and
-d to the [pinned prefix through 461](../z19-gravity-time/candidate/hot/retries/README.md).
+d to the [pinned prefix through 516](../z19-gravity-time/candidate/hot/retries/README.md).
 
 ```sh
 node test/explorer_interval_energy.cjs "$URL" "$d/conservation.csv" "$d/radiation_budget.csv" "$d"
