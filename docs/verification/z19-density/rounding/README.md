@@ -49,6 +49,22 @@ lost during the run.**
   pair at step 328, shell 2, the branch boundary, saturation, automatic
   derivatives and finite corrections compared to high precision.
 
+## Two ordinary updates
+
+For a separate 12-shell Eulerian regression with analytic H₂ cooling,
+the original and revised simulations start with identical checkpoints.
+Both accept 2e6 s and 3e6 s with 9 and 6 Newton iterations and 10 and 8
+GMRES iterations, respectively. Error estimates and conservation CSVs
+agree exactly. The [step 2 fields](eulerian.csv) differ by at most
+5.68e−14 K in temperature, 5.09e−13 cm/s in radial speed and 8.67e−19
+in chemical fractions. The largest difference in convective speed is
+1.63e−26 cm/s against a reference maximum of just 1.27e−21 cm/s.
+The table uses each field's reference maximum for relative differences.
+Density, enclosed mass, radii and nuclear abundances agree exactly.
+The managed split and continuous runs also agree on the revised
+solver with both log and sinh spacing. These are short regression
+tests. They do not bound differences during later collapse.
+
 ## Reproduce
 
 Use the [original Run 57 settings](../surface/later/README.md),
@@ -71,4 +87,14 @@ python3 -B test/check_cloud_zero_update.py "$RUN" "$PIN57" "$OUT/original" "$OUT
   | cmp - docs/verification/z19-density/rounding/rounding.csv
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$FIX" \
   "$FIX/test/test_simplex_rounding.jl"
+for label in before after
+do
+  solver=$BASE
+  if [[ $label == after ]]; then solver=$FIX; fi
+  "$solver/bin/titan" run eulerian --out "$OUT/$label" --nz 12 --steps 2
+  "$solver/bin/titan" status "$OUT/$label"
+done
+python3 -B test/check_rounding_eulerian.py "$OUT/before" "$OUT/after" "$OUT/eulerian.csv"
+cmp "$OUT/eulerian.csv" docs/verification/z19-density/rounding/eulerian.csv
+"$FIX/bin/titan" test workflow
 ```

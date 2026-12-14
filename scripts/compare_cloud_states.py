@@ -74,7 +74,8 @@ def read(path, *, include_h2=True, precise=False):
         if name in ("E", "F", "x_chem", "Y_nuc"):
             for col in range(dims[1]):
                 data[f"{name}_{col+1}"] = values[col::dims[1]]
-    if version.strip()=='"titan-v2.2"' and checkpoint_config(config)["radiation"]["transient_ir"]:
+    # Config.jl omits the transient_ir key when the default is false.
+    if version.strip()=='"titan-v2.2"' and checkpoint_config(config)["radiation"].get("transient_ir",False):
         output = subprocess.check_output(
             ["h5dump","-y","-m","%.17g","-d","/state/ir_lo",path], text=True)
         block, = re.findall(r"DATA \{\n(.*?)\n\s*\}", output, re.S)
