@@ -29,6 +29,9 @@ The [backward Euler audit](fallback/README.md) separates gas, line,
 continuum and gravity contributions through step 177.
 The [recovery interval](recovery/README.md) follows the return to
 TR-BDF2 through step 193 and checks the mobile energy measurements.
+The [first thick H₂ line](thick/README.md) crosses unity at step 216
+on the formal solver grid. Fixed gas replays check the cooling response
+to angular and frequency refinement through step 220.
 
 ## First 1,370.415 years
 

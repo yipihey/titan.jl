@@ -26,7 +26,7 @@ function radial_line(r,u,α,η,width,volume)
     (;static,moving,bound=sightlines(r,χ).upper,spont)
 end
 
-function line_depths(st,cfg,tables)
+function line_inputs(st,cfg,tables)
     cfg.microphysics.include_h2_ali && st.nh2lev > 0 &&
         tables.source_sha256 == cfg.microphysics.h2_tables_sha256 ||
         error("Expected a coupled state and its verified H₂ tables")
@@ -42,6 +42,11 @@ function line_depths(st,cfg,tables)
     shape = (length(model.transitions),st.nz)
     coeff = (;α=zeros(shape),η=zeros(shape))
     _update_lines!(coeff,model,st.h2_pops,n)
+    (;r,u,width,volume,model,coeff)
+end
+
+function line_depths(st,cfg,tables)
+    (;r,u,width,volume,model,coeff) = line_inputs(st,cfg,tables)
     map(enumerate(model.transitions)) do (i,tr)
         a = radial_line(r,u,view(coeff.α,i,:),view(coeff.η,i,:),width,volume)
         upper,lower = model.levels[tr.u],model.levels[tr.l]
