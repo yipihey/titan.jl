@@ -74,6 +74,11 @@ threshold based on the original direction alone would be misleading.
 
 ## Ionization front
 
+The [species normalization trial](species/README.md) compares the
+chemical Jacobian with analytic derivatives and traces the remaining
+thermal discrepancy to the absorption terms in groups 4 and 5.
+The trial still fails the original thermal best-error check.
+
 With convection off, node 15 sets both temperature errors in the
 original direction. The five-point stencil gives 6.29e−9 and 1.41e−8,
 above the requested 2e−9 and 1e−8. Fit an odd polynomial through degree
