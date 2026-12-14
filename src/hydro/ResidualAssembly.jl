@@ -49,14 +49,27 @@ function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink) where S
     grid = stage.grid.disk
     out = TimeRays.field(grid,trial)
     TimeRays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)
-    TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)
+    TimeRays.split_factors!(view(w.f_edd,1,:),stage.grid,out,view(w.Eθ,1,:))
     if sink !== nothing
         sink[:ir_trial] = trial
         sink[:ir_bath] = bath
-        sink[:ir_excess] = out.energy
-        sink[:ir_power_c] = out.power_c
+        sink[:ir_sweep] = out
+        sink[:ir_chi] = χ
     end
     out.power_c
+end
+
+# Only the history and diagnostic output need explicit half-chord
+# means. Their isotropic shift cancels in the traceless pressure above.
+function _ir_history!(sink,stage,w,edge,adv,work,h)
+    out = sink[:ir_sweep]
+    lab = similar(out.power_c)
+    for j in eachindex(lab)
+        lab[j] = (w.Aθ[j]*(w.Fθ[1,j]+w.uθ[j]*edge)+adv[j]+work[j])/C_LIGHT
+    end
+    sink[:ir_power_c] = copy(out.power_c)
+    sink[:ir_excess] = copy(out.energy)
+    sink[:ir_shift] = TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab)
 end
 
 # Only the angular closure needs the extra coefficients. Do not modify
@@ -1195,6 +1208,9 @@ end
             if g==1 && ir_power !== nothing
                 lab = Aθ[nb]*(Fθ[g,nb]+uθ[nb]*edge)+E_adv_f[nb]+work_f[nb]
                 R[off_b+iF] = (lab-C_LIGHT*ir_power[nb])/Aθ[nb]
+                if diag_out !== nothing && !freeze_nonlocal
+                    _ir_history!(diag_out,old.ir,rws,edge,E_adv_f,work_f,C_LIGHT*θ*dt)
+                end
             elseif bc.rad_outer == :reflect
                 R[off_b + iF] = Fn[g, nb]
             elseif bc.rad_outer == :marshak

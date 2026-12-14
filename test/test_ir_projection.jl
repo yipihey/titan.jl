@@ -1,0 +1,58 @@
+module ProjectedInfrared
+using Test, ForwardDiff, LinearAlgebra
+include("../scripts/ir_sphere.jl")
+
+@testset "Streaming shares one finite-volume energy flux" begin
+    geo = Rays.geometry([0.,0.1,0.25,0.7,1.])
+    grid = geo.disk
+    bath = 3.0
+    old = Rays.isotropic(grid,[0.2,0.1,0.5,0.9])
+    χ = [3.,1.,0.5,0.2]
+    emit = [2.,1.,0.2,0.]
+    h = 0.4
+    raw = Rays.isotropic(grid,zeros(4))
+    Rays.advance!(raw,old,grid,χ,emit,h,0.)
+    projected = deepcopy(raw)
+    # An independent flux, changed at two interior faces.
+    power = raw.power_c + [0.,0.001,-0.002,0.,0.]
+    offset = Rays.split_streaming!(projected,grid,χ,h,power)
+    @test offset[1]<0 && offset[2]>0 && offset[3]<0 && iszero(offset[4])
+    @test projected.power_c == power
+    @test projected.energy ≈ raw.energy+offset
+    recomputed = Rays.moments!(projected,grid)
+    @test recomputed ≈ old.energy+projected.change
+    # Independent checks in each shell. Closing only the volume sum
+    # would allow arbitrary energy transfer between adjacent shells.
+    for k in 1:4
+        defect = Rays.balance(grid,projected,χ,emit,h,k,recomputed[k]-old.energy[k])
+        @test abs(defect) <= 64eps()*grid.volume[k]*bath
+        @test projected.energy[k] > -bath
+    end
+    @test projected.inward - projected.outward ≈ raw.inward - raw.outward
+    @test Rays.factors!(zeros(4),geo,projected,bath) ≈
+        Rays.split_factors!(zeros(4),geo,raw,bath .+ recomputed)
+    # Pressure depends on the current moment even at fixed ray source.
+    f(x) = Rays.split_factors!(zeros(eltype(x),4),geo,raw,x)
+    E = bath .+ recomputed
+    @test ForwardDiff.jacobian(f,E) ≈ LinearAlgebra.Diagonal((1/3 .- f(E))./E)
+end
+
+@testset "Implicit sphere, resolved transfer and diffusion" begin
+    # Demand at least first-order spatial convergence within a
+    # single regime. Through the blend the error need not be monotone.
+    for depth in (0.08,4.,512.)
+        samples = [sphere(n,depth) for n in (16,32,64)]
+        for r in samples
+            # No cancellation against the prescribed incident bath in
+            # the analytic excess solution. Check angular quadrature
+            # to roundoff on the scale of the bath.
+            @test r.quad <= 64eps()
+            @test r.min_I > 0
+            @test max(r.energy_row,r.flux_row) < 1e-10
+            @test r.gap <= 2r.n*eps()
+        end
+        errors = abs.([s.rel for s in samples])
+        @test all(errors[1:2] .> 2 .* errors[2:3])
+    end
+end
+end
