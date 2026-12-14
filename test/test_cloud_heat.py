@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_heat import L_SUN, M_SUN, powers
-from refinement_heat import validate_pass
+from refinement_heat import check_snapshot_flux, validate_pass
 from cloud_curvature import GAMMA, curvature, indicators
 from check_cloud_convection import check_step, tracer_balance
 
@@ -38,6 +38,18 @@ class CloudHeat(unittest.TestCase):
         self.frame = dict(logrho=[0,math.log10(2)],cv_heat=[14,-1],
                           L_conv=[-7*v/L_SUN,-7*v/L_SUN],
                           h2_line_net=[2,1],h2_L=[2*v/L_SUN,9*v/L_SUN])
+
+    def test_recorded_face_power(self):
+        def check(**overrides):
+            frame=dict(self.frame,parcel_flux=[-14/3,math.nan])
+            frame.update(overrides)
+            check_snapshot_flux(frame,[1,2],[self.v,14*self.v])
+        check()
+        for bad in (dict(cv_heat=[14,1]),dict(L_conv=[0,0]),
+                    dict(parcel_flux=[14/3,math.nan]),dict(parcel_flux=[math.nan,math.nan]),
+                    dict(parcel_flux=[-14/3,1]),dict(cv_heat=[14])):
+            with self.subTest(change=bad), self.assertRaises(ValueError):
+                check(**bad)
 
     def test_redistribution(self):
         inner = powers(self.frame,self.state,1)

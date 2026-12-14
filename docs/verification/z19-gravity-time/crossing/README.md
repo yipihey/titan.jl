@@ -28,6 +28,8 @@ target density. At its final central density the ratio is 1.82,
 rising to 3.13 by step 72. The [acoustic and force data](acoustics.csv)
 sample each accepted state. Spatial sampling alone cannot certify that
 the time evolution is resolved.
+The [step 69 refinement](step69/README.md) compares one, two, four
+and eight advances through exactly the same interval.
 
 At step 72 the neutral three-body channel supplies 75.43% of
 [central net H₂ formation](central.csv) and 0.231% of the

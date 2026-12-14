@@ -3,7 +3,11 @@
 python3 -B scripts/refinement_heat.py RUN REFINEMENT_DIR > transport.csv
 Positive heat enters a shell. Endpoint estimates use the final power of
 each accepted substep. The integrated result uses the solver quadrature.
+--compare-snapshot measures the difference between the BDF stage and
+the saved angular history for transient IR. Verify the snapshot against
+its own face fluxes independently. Default requires exact agreement.
 """
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -13,6 +17,7 @@ import sys
 from compare_cloud_forces import snapshot
 from compare_cloud_states import read
 from refinement_cost import cost
+from cloud_heat import face_power
 
 
 def validate_pass(rows, interval, radii, state):
@@ -51,12 +56,43 @@ def validate_pass(rows, interval, radii, state):
     return changes
 
 
-def audit(root,out,*,initial_root=None):
+def check_snapshot_flux(frame, radii, mass):
+    """Recover each face twice from the adjoining mean luminosities and
+    heating, and check against the individually saved outer flux."""
+    inner = error = 0.
+    n = len(mass)
+    for i,(r,m,mean,heat,flux) in enumerate(zip(
+            radii,mass,frame["L_conv"],frame["cv_heat"],frame["parcel_flux"],strict=True),1):
+        if not (0 < m < math.inf and 0 < r < math.inf and math.isfinite(mean) and math.isfinite(heat)):
+            raise ValueError("Invalid snapshot heat or geometry")
+        if i == n:  # No exterior parcel. The last flux is stored as missing.
+            if not math.isnan(flux):
+                raise ValueError("Unexpected exterior flux")
+            outer = uncertainty = 0.
+        else:
+            if not math.isfinite(flux):
+                raise ValueError("Missing interior flux")
+            area = 4*math.pi*r*r
+            outer = area*flux
+            # Same Float32 rounding bound as cloud_heat.face_power.
+            uncertainty = area*max(abs(flux)*2**-23,2**-149)
+        for left,power,bound in ((True,inner,error),(False,outer,uncertainty)):
+            value,rounding = face_power(mean,heat,m,inner=left)
+            if abs(power-value)>bound+rounding:
+                raise ValueError(f"Snapshot power differs in shell {i}")
+        inner,error = outer,uncertainty
+
+
+def audit(root,out,*,initial_root=None,compare_snapshot=False):
     levels = list(cost(root,out))
     step = levels[0]["step"]
     cfg,_,before = read(root/"ck"/f"ck_{step-1:09d}.h5")
     original = snapshot(root,step,initial_root=initial_root)
     radii = before["r"][1:]
+    if compare_snapshot:
+        if not original.config["radiation"].get("transient_ir"):
+            raise ValueError("Separate snapshot check requires transient IR")
+        check_snapshot_flux(original.frame,radii,original.mass)
     with (out/"shells.csv").open() as data, (out/"substeps.csv").open() as steps:
         rows, intervals = csv.DictReader(data),csv.DictReader(steps)
         for level in levels:
@@ -71,23 +107,30 @@ def audit(root,out,*,initial_root=None):
                 raise ValueError("Shell endpoints disagree with checkpoint")
             for i,series in enumerate(zip(*changes,strict=True)):
                 heat,gross,endpoint = map(math.fsum,zip(*series,strict=True))
+                extra = {}
+                if compare_snapshot:
+                    extra = dict(stage_f32=None,snapshot_f32=None,equal=None)
                 if n == 1:
-                    # The unrefined endpoint must reproduce the stored specific
-                    # heating, including the original Float32 conversion. Both
-                    # signs of exact zero have the same physical meaning.
                     rate = endpoint/level["min_dt_s"]/original.mass[i]
                     stored = struct.unpack("<f",struct.pack("<f",rate))[0]
-                    if stored != original.frame["cv_heat"][i]:
+                    published = original.frame["cv_heat"][i]
+                    if compare_snapshot:
+                        extra.update(stage_f32=stored,snapshot_f32=published,equal=int(stored==published))
+                    elif stored != published:
                         raise ValueError(f"Endpoint heating differs in shell {i+1}")
                 yield dict(step=step,bins=n,shell=i+1,outer_cm=radii[i],heat_erg=heat,
                            gross_stage_erg=gross,endpoint_estimate_erg=endpoint,
-                           rho=state[i][0],T_K=state[i][1])
+                           rho=state[i][0],T_K=state[i][1],**extra)
         if next(rows,None) is not None:
             raise ValueError("Extra shell rows")
 
 
 if __name__ == "__main__":
-    records = list(audit(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",type=Path)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--compare-snapshot",action="store_true")
+    records = list(audit(**vars(parser.parse_args())))
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
