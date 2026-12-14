@@ -16,6 +16,9 @@ The largest error, −1.94930e39 erg at step 179, occurred after the
 return to TR-BDF2. The comparison scale does not attribute the
 imbalance to the H₂ physics.
 
+[Exact replays](exits/README.md) trace both outliers to the final
+material solve after a line field update.
+
 ## Mobile comparison
 
 The [browser test](../../../../test/explorer_interval_energy.cjs)

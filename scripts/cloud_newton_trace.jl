@@ -113,7 +113,7 @@ function linear_observers(body; experiment=false)
     body
 end
 
-function observe_newton(root,strict,published; experiment=false,gravity=false)
+function observe_newton(root,strict,published; experiment=false,gravity=false,observe_exit=identity)
     path = "src/solver/NewtonKrylov.jl"
     file = joinpath(pkgdir(Titan),path)
     expected = published ? "a2e9aec31e5c1e65b390e36818f831e0a4314c5ec0bc4628e7d27340d01f7605" :
@@ -137,7 +137,7 @@ function observe_newton(root,strict,published; experiment=false,gravity=false)
         armijo=>"Main.observe_cauchy(st,st_try,nk,it,α,tc,slope,merit0,merit1,$(strict || published))\n                    "*
                 armijo*(strict ? " && merit1 < merit0" : ""),
         where_peak=>"Main.observe_rows(st,nk,L,it,dt,θ,row_mer,w_row,trueres,used_reuse)\n            "*where_peak)
-    Base.include_string(Titan.NewtonKrylov,body,file)
+    Base.include_string(Titan.NewtonKrylov,observe_exit(body),file)
 end
 
 function trace_step(tables,root,manifest,out,anchor,target,pair)

@@ -1,0 +1,3 @@
+step,solve,iteration,alpha,before,after,predicted,spacing,armijo,strict,same_state,same_residual
+175,1,9,1.0,7.011856766310147e-8,7.01185676595725e-8,4.949427230114108e-29,3.944304526105059e-31,true,true,false,false
+175,2,1,1.0,7.40469759397975e-7,7.361748950317428e-7,6.341988869395892e-19,5.048709793414476e-29,true,true,false,false

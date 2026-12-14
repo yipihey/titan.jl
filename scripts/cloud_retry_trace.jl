@@ -3,6 +3,38 @@
 # and transfer refreshes, including the attempts lost to rollback.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_newton_trace.jl")
+include("cloud_gas_rows.jl")
+
+# Observe both successful Newton exits. A stalled line search uses the
+# starting rows, while an accepted correction uses the trial rows.
+function exit_hooks(body)
+    start = "return (converged = true, niters = it, dmax = min"
+    trial = "return (converged = true, niters = it, dmax = (qs_conv"
+    count(start,body)==count(trial,body)==1 || error("Unexpected Newton exits")
+    replace(body,
+        start=>"Main.record_exit(st,L,it,dt,θ,nk.R0,row_mer,w_row,trueres,max(0.5*tol,1e-10),:stalled)\n"*start,
+        trial=>"Main.record_exit(st,L,it,dt,θ,nk.R_try,row_mer,w_fin,tr_f,tr_cap,step_conv ? :step : qs_conv ? :quasistatic : :rescue)\n"*trial)
+end
+
+function record_exit(st,L,it,dt,theta,residual,scale,weight,norm,cap,branch)
+    scaled(i) = (scale[i]>0 ? abs(residual[i])/scale[i] : abs(residual[i]))*weight[i]
+    peak,i = findmax(scaled,eachindex(residual))
+    peak==norm && peak<=cap || error("Wrong accepted residual")
+    gas = [(k-1)*L.neqn+L.it for k in 1:st.nz]
+    gas_norm,node = findmax(scaled,gas)
+    j = gas[node]
+    Experiment.append_row(joinpath(dirname(tracefile[]),"exits.csv"),
+        (;step=st.step+1,solve=solve_number[],it,dt,theta,branch,cap,norm,
+          peak_node=cld(i,L.neqn),peak_row=mod1(i,L.neqn),gas_norm,node,
+          gas_scale=scale[j],gas_weight=weight[j],gas_peak_power=residual[j],
+          gas_power=sum(residual[k] for k in gas)))
+end
+
+function record_gas(st,sink,L,cfg,dt,theta)
+    gas = stage_gas(st,sink,L,cfg,dt)
+    Experiment.append_row(joinpath(dirname(tracefile[]),"gas.csv"),
+        (;step=st.step+1,solve=solve_number[],dt,theta,gas...))
+end
 
 function observe_transfer(lines,sink,cfg,bc,st,dt,theta,iteration)
     tr,re = lines.transfers,lines.reuses
@@ -27,15 +59,8 @@ function observe_balance(st,b,cfg)
         (;step=st.step+1,solve=solve_number[],b.relative,b.thermal,limit=cfg.solver.h2_coupling_tol))
 end
 
-function observe_stages(root)
-    path = "src/solver/H2Coupling.jl"
-    file = joinpath(pkgdir(Titan),path)
-    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==
-        "0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b" ||
-        error("Expected Run 60 H₂ stage solver")
-    src = read(file,String)
-    start = first(findfirst("function _solve_stage!(lines::H2Coupling",src))
-    body = src[start:last(findnext("\nend\n",src,start))]
+function observe_stages(root;exits=false)
+    file,body = stage_source(root)
     # The first field supplies the starting guess. Each later one
     # measures the closure of the immediately preceding Newton solve.
     transfer = "_transfer!(lines,sink,cfg,bc)"
@@ -47,13 +72,18 @@ function observe_stages(root)
         "result = newton_solve!"=>"before = nk.gmres_total\n        start = time_ns()\n        result = newton_solve!",
         "niters += result.niters"=>"Main.observe_material(st,dt,θ,iteration,nk,start,before,result)\n        niters += result.niters",
         balance=>balance*"\n        Main.observe_balance(st,balance,cfg)")
+    if exits
+        body = replace(body,balance=>"Main.record_gas(st,sink,L,cfg,dt,θ)\n        "*balance)
+    end
     Base.include_string(Titan.Trbdf2,body,file)
 end
 
-length(ARGS)>=6 || error("Expected TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
+const exits = !isempty(ARGS) && ARGS[1]=="--exits"
+exits && popfirst!(ARGS)
+length(ARGS)>=6 || error("Expected [--exits] TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
 let (tables,root,pin,out,target)=ARGS[1:5], anchors=parse.(Int,ARGS[6:end])
-    observe_newton(root,false,true;gravity=true)
-    observe_stages(root)
+    observe_newton(root,false,true;gravity=true,observe_exit=exits ? exit_hooks : identity)
+    observe_stages(root;exits)
     mkdir(out)
     for k in anchors
         solve_number[] = 0
