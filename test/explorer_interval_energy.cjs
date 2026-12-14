@@ -1,9 +1,35 @@
 // Verify the mobile history and interval exports against a Run 60 ledger.
-// node test/explorer_interval_energy.cjs URL_WITH_RUN PREFIX/conservation.csv [PREFIX/radiation_budget.csv]
+// node test/explorer_interval_energy.cjs URL_WITH_RUN PREFIX/conservation.csv [PREFIX/radiation_budget.csv [WORK_PREFIX]]
 const assert = require("node:assert/strict");
 const {chromium}=require("playwright");
 const {read,download}=require("./explorer_numeric_csv.cjs");
-const [url,ledger,radiation]=process.argv.slice(2);
+const [url,ledger,radiation,work]=process.argv.slice(2);
+async function verifyWork(p,root) {
+  const steps=read(root+"/solver.csv"), stages=read(root+"/h2_stages.csv");
+  const seek=k=>p.evaluate(k=>{
+    const {RUNS,ST,seek}=window.__ex;
+    seek(RUNS[ST.run].frames.findIndex(f=>f.s.step===k));
+  },k);
+  for (const [start,end,reversals,dropStep] of [[136,143,2,140],[265,266,NaN,NaN],[454,461,4,458]]) {
+    await seek(start);
+    await p.click("#pin");
+    await seek(end);
+    const [v]=await download(p,"#intervalCSV");
+    const sum=(rows,key)=>rows.filter(r=>r.step>start && r.step<=end).reduce((x,r)=>x+r[key],0);
+    assert.equal(v.from_step,start);
+    assert.equal(v.to_step,end);
+    assert.equal(v.accepted_newton,sum(steps,"newton"));
+    assert.equal(v.accepted_h2_gas_solves,sum(stages,"solves"));
+    assert.equal(v.gmres,sum(steps,"gmres"));
+    assert.equal(v.dt_comparisons,end-start);
+    assert.equal(v.dt_reversals,reversals);
+    assert.equal(v.dt_largest_drop_step,dropStep);
+    const dt=k=>steps.find(r=>r.step===k).dt_s;
+    assert.equal(v.dt_largest_drop_fraction,dropStep ? (dt(dropStep-1)-dt(dropStep))/dt(dropStep-1) : 0);
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await p.click("#pin");
+  }
+}
 (async()=>{
   const data=read(ledger).filter(row=>row.step>173 && row.step<=193);
   assert.equal(data.length,20);
@@ -70,6 +96,10 @@ const [url,ledger,radiation]=process.argv.slice(2);
         b.abs_h2_escaped_erg===0 && bad.every(o=>Number.isNaN(o.imbalance)&&Number.isNaN(o.h2_escaped_erg))
         && document.documentElement.scrollWidth<=innerWidth;
     }));
+    if (work) {
+      await p.click("#pin");
+      await verifyWork(p,work);
+    }
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify(Object.fromEntries(Object.entries(span).filter(([,x])=>Number.isFinite(x)))));
   } finally {await browser.close()}

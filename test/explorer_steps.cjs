@@ -108,6 +108,19 @@ async function verifyCentralHistory(page) {
     const sparse=intervalCost(data,a,b);
     data[1].T_c=NaN;
     const partial=intervalCost(data,a,b);
+    const changes=[2,2,1,2].map((dt_s,i)=>({step:i+1,t_s:[2,4,5,7][i],dt_s,
+      h2_gas_solves:2,newton_iters:4}));
+    const sample=intervalCost(changes.map(r=>({...r,step:r.step+1})),
+      {step:1,time_s:0,dt_s:1},{step:5,time_s:7});
+    if(sample.dt_reversals!==2 || sample.dt_comparisons!==4 ||
+       sample.dt_largest_drop_step!==4 || sample.dt_largest_drop_fraction!==.5 ||
+       sample.accepted_newton!==16 || sample.accepted_h2_gas_solves!==8 ||
+       sparse.dt_comparisons!==3 || sparse.dt_reversals!==0 || sparse.dt_largest_drop_fraction!==0 ||
+       !Number.isNaN(sparse.dt_largest_drop_step) || !Number.isNaN(sparse.accepted_h2_gas_solves))
+      throw Error("Incorrect step or solve counts");
+    const single=intervalCost(changes,{...a,dt_s:9},{step:1,time_s:2});
+    if(single.dt_comparisons!==0 || !Number.isNaN(single.dt_largest_drop_fraction) ||
+       !Number.isNaN(single.dt_reversals)) throw Error("Undefined change at first step");
     if (sparse.max_T_c_step!==2 || sparse.range_T_c_K!==77 || sparse.min_rho_c_step!==4 ||
         !Number.isNaN(partial.range_T_c_K) || partial.max_rho_c_g_cm3!==4 ||
         intervalCost(data.slice(1),a,b)) throw Error("Sparse interval failure");
@@ -124,14 +137,31 @@ async function verifyCentralHistory(page) {
     }
   }
   assert.equal(result.range_T_c_K,result.max_T_c_K-result.min_T_c_K);
+  assert.equal(result.accepted_newton,rows.reduce((s,r)=>s+r[names.indexOf("newton_iters")],0));
+  const intervals=rows.map(r=>r[names.indexOf("dt_s")]);
+  const preceding=records.find(r=>+r.split(",")[0]===result.from_step);
+  if(preceding) intervals.unshift(+preceding.split(",")[names.indexOf("dt_s")]);
+  const changes=intervals.slice(1).map((dt,i)=>(intervals[i]-dt)/intervals[i]);
+  const nonzero=changes.filter(x=>x!==0);
+  assert.equal(result.dt_comparisons,changes.length);
+  assert.equal(result.dt_reversals,nonzero.slice(1).filter((x,i)=>x*nonzero[i]<0).length);
+  assert.equal(result.dt_largest_drop_fraction,Math.max(0,...changes));
+  if (rows.every(r=>gas.get(r[0])?.endpoint)) {
+    assert.equal(result.accepted_h2_gas_solves,rows.reduce((s,r)=>{
+      const g=gas.get(r[0]);
+      return s+g.endpoint+(g.midpoint||0);
+    },0));
+  }
   await page.evaluate(()=>window.__ex.seek(0));
   await page.click("#pin");
   await page.evaluate(()=>{const {seek,RUNS,ST}=window.__ex;seek(RUNS[ST.run].frames.length-1)});
   const [summary] = await download(page,"#intervalCSV");
   for (const [key,value] of Object.entries(result)) {
-    if (key.includes("_T_c_") || key.includes("_rho_c_")) assert.equal(summary[key],value);
+    if (key.includes("_T_c_") || key.includes("_rho_c_") || /^(dt_|accepted_)/.test(key))
+      assert.equal(summary[key],value);
   }
   assert.match(await page.textContent("#intervalChips"),/central T range/);
+  assert.match(await page.textContent("#intervalChips"),/Δt reversals/);
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.click("#pin");
   console.log("Verified interval",result.from_step,result.to_step,"T range (K)",result.range_T_c_K);

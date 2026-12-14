@@ -571,6 +571,29 @@ node test/explorer_steps.cjs "$URL" "$RUN"
 node test/explorer_hover.cjs "$URL"
 ```
 
+## Timestep changes and solver work
+
+Pin an earlier frame, then select a later frame and open Run cost.
+The interval and its CSV count changes of direction between successive
+accepted durations, ignoring plateaus. Step zero has no accepted Δt.
+With fewer than two comparisons, the reversal count is unavailable.
+The largest relative drop uses the preceding accepted duration as its
+denominator. A zero drop has no step number. Output targets can force
+short durations, so interpret these counts with the recorded limits.
+Newton iterations refer to accepted attempts. Gas solves count the
+recorded H₂ stages. A missing stage record leaves the interval total
+blank. GMRES includes retries.
+
+The Run 60 mobile test checks the exported counts against the solver
+and H₂ ledgers for 136 to 143, 265 to 266 and 454 to 461. These cover
+a 70% drop, a single step with 109 Newton iterations in 34 gas solves
+and four reversals near the accretion shock. Set URL to Run 60 and
+d to the [pinned prefix through 461](../z19-gravity-time/candidate/hot/retries/README.md).
+
+```sh
+node test/explorer_interval_energy.cjs "$URL" "$d/conservation.csv" "$d/radiation_budget.csv" "$d"
+```
+
 ## Zone histories
 
 Run the following test with a fully sampled coupled cloud containing

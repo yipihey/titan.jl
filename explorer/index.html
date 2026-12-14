@@ -380,6 +380,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="chips" id="intervalChips"></div>
       <p class="note">Compare the signed energy imbalance with the sum of its absolute values to see cancellation. The H₂ ratio divides that absolute sum by the sum of absolute escaping H₂ energies. Each energy total requires matching saved records for every step. The peak step has the largest absolute imbalance, shown with its sign.</p>
       <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
+      <p class="note">Δt changes include the earlier profile’s positive timestep when available. A reversal switches between growth and shrinkage, ignoring equal steps. The largest drop is relative to the preceding accepted Δt. Output limits can also shorten a step. Newton and H₂ gas solve totals cover accepted attempts. GMRES includes retries.</p>
     </div>
     <div class="grid2">
       <div class="card perf"><div class="hd"><h3>Central gas temperature (K)</h3><div class="val" id="pv9"></div></div><canvas id="pf9"></canvas></div>
@@ -2580,6 +2581,9 @@ function intervalCost(rows, a, b) {
   const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
   const elapsed = elapsedTime();
   let time = a, wall = 0, gmres = 0, newton = 0, error = 0;
+  let solves = 0, iterations = 0, comparisons = 0, reversals = 0, direction = 0;
+  // Frame zero stores a proposal, before any accepted duration.
+  let previous = a.step > 0 ? a.dt_s : NaN, drop = 0, dropStep = NaN;
   for (let i=0; i<n; i++) {
     const o = rows[start+i];
     if (o.step !== a.step+1+i || !validAdvance(time,o,o.dt_s)) return null;
@@ -2587,6 +2591,19 @@ function intervalCost(rows, a, b) {
     time = o;
     wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
     gmres += count(o.gmres);
+    solves += count(o.h2_gas_solves);
+    iterations += count(o.newton_iters);
+    if (finite(previous) && previous > 0) {
+      comparisons++;
+      const change = Math.sign(o.dt_s - previous);
+      if (change) {
+        if (direction && change !== direction) reversals++;
+        direction = change;
+      }
+      const decrease = (previous - o.dt_s) / previous;
+      if (decrease > drop) { drop = decrease; dropStep = o.step; }
+    }
+    previous = o.dt_s;
     newton += count(o.rej_newton);
     error += count(o.rej_err);
   }
@@ -2595,6 +2612,9 @@ function intervalCost(rows, a, b) {
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
     clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error,
+    accepted_newton:iterations, accepted_h2_gas_solves:solves,
+    dt_comparisons:comparisons, dt_reversals:comparisons >= 2 ? reversals : NaN,
+    dt_largest_drop_fraction:comparisons ? drop : NaN, dt_largest_drop_step:dropStep,
     ...intervalEnergy(rows,start,n),
     min_T_c_K:t.min, min_T_c_step:t.minStep, max_T_c_K:t.max, max_T_c_step:t.maxStep,
     range_T_c_K:t.max-t.min, min_rho_c_g_cm3:d.min, min_rho_c_step:d.minStep,
@@ -2620,6 +2640,10 @@ function drawInterval(R) {
     ["central ρ max (g cm⁻³)",at(span.max_rho_c_g_cm3,span.max_rho_c_step)],
     ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
     ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
+    ["accepted Newton iterations",integer(span.accepted_newton)],["accepted H₂ gas solves",integer(span.accepted_h2_gas_solves)],
+    ["Δt reversals",integer(span.dt_reversals)],
+    ["largest Δt drop",finite(span.dt_largest_drop_step) ? at(fmt(100*span.dt_largest_drop_fraction)+"%",span.dt_largest_drop_step) :
+      span.dt_comparisons ? "0%" : "–"],
     ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)],
     ["net imbalance (erg)",fmt(span.imbalance_erg)],["sum |imbalance| (erg)",fmt(span.abs_imbalance_erg)],
     ["peak imbalance (erg)",finite(span.peak_imbalance_erg) ? fmt(span.peak_imbalance_erg)+" · step "+span.peak_imbalance_step : "–"],
