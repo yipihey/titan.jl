@@ -31,6 +31,27 @@ Base.IndexStyle(::Type{<:_SVec6}) = IndexLinear()
     ((ns >= 4 && pval(x_col[4]) > 0.5) ? 2 : 0) |
     ((inc_D && ns >= 6 && pval(x_col[5]) > 0.5) ? 4 : 0)
 
+# Response inputs start with density and temperature. Subtract the majority
+# first (1 - major is exact above 1/2) and undo the operations in reverse.
+# Subtracting the minor species last on decode can move the majority by an
+# ulp even at zero increment. The memoization key uses the same encoding.
+@inline function _lr_flip!(z, fm)
+    (fm & 1) != 0 && (z[3] = _lr_compl(one(z[3]) - z[3] - z[4]))
+    (fm & 2) != 0 && (z[6] = _lr_compl(one(z[6]) - z[6] - z[5]))
+    (fm & 4) != 0 && (z[7] = _lr_compl(one(z[7]) - z[7] - z[8]))
+    return z
+end
+
+@inline function _lr_species(z::AbstractVector{S}, ns, inc_D, fm) where {S}
+    xH2   = ns >= 2 ? z[4] : zero(S)
+    xHp   = ns >= 1 ? ((fm & 1) != 0 ? one(S) - (z[3] + xH2) : z[3]) : zero(S)
+    xHep  = ns >= 4 ? z[5] : zero(S)
+    xHepp = ns >= 4 ? ((fm & 2) != 0 ? one(S) - (z[6] + xHep) : z[6]) : zero(S)
+    xHD   = inc_D ? z[8] : zero(S)
+    xDp   = inc_D ? ((fm & 4) != 0 ? one(S) - (z[7] + xHD) : z[7]) : zero(S)
+    return xHp, xH2, xHep, xHepp, xDp, xHD
+end
+
 struct _LRespLocal{PT,YF,CRT}
     cfg::TitanConfig
     X::Float64
@@ -179,12 +200,7 @@ end
 function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
     fm = fl.flip_mask
-    xH2   = fl.ns >= 2 ? z[4] : zero(S)
-    xHp   = fl.ns >= 1 ? ((fm & 1) != 0 ? (one(S) - z[3] - xH2) : z[3]) : zero(S)
-    xHep  = fl.ns >= 4 ? z[5] : zero(S)
-    xHepp = fl.ns >= 4 ? ((fm & 2) != 0 ? (one(S) - xHep - z[6]) : z[6]) : zero(S)
-    xHD   = fl.inc_D ? z[8] : zero(S)
-    xDp   = fl.inc_D ? ((fm & 4) != 0 ? (one(S) - z[7] - xHD) : z[7]) : zero(S)
+    xHp, xH2, xHep, xHepp, xDp, xHD = _lr_species(z, fl.ns, fl.inc_D, fm)
     x_vec = _SVec6{S}((xHp, xH2, xHep, xHepp, xDp, xHD), fl.ns)
     Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
     Ez_cr  = fl.lrad ? Ez_all : view(z, 1:0)
@@ -259,12 +275,7 @@ end
 function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
     ρz = z[1]; Tz = z[2]
     fm = fl.flip_mask
-    xH2   = fl.ns >= 2 ? z[4] : zero(S)
-    xHp   = fl.ns >= 1 ? ((fm & 1) != 0 ? (one(S) - z[3] - xH2) : z[3]) : zero(S)
-    xHep  = fl.ns >= 4 ? z[5] : zero(S)
-    xHepp = fl.ns >= 4 ? ((fm & 2) != 0 ? (one(S) - xHep - z[6]) : z[6]) : zero(S)
-    xHD   = fl.inc_D ? z[8] : zero(S)
-    xDp   = fl.inc_D ? ((fm & 4) != 0 ? (one(S) - z[7] - xHD) : z[7]) : zero(S)
+    xHp, xH2, xHep, xHepp, xDp, xHD = _lr_species(z, fl.ns, fl.inc_D, fm)
     x_vec = _SVec6{S}((xHp, xH2, xHep, xHepp, xDp, xHD), fl.ns)
     Ez_all = view(z, (3 + fl.ns):(2 + fl.ns + fl.ng_eff))
     Ez_cr  = fl.lrad ? Ez_all : view(z, 1:0)
@@ -354,15 +365,7 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         for s in 1:ns
             ins[2 + s] = x_col[s]
         end
-        if (fm & 1) != 0
-            ins[3] = _lr_compl(one(T) - x_col[1] - x_col[2])
-        end
-        if (fm & 2) != 0
-            ins[6] = _lr_compl(one(T) - x_col[3] - x_col[4])
-        end
-        if (fm & 4) != 0
-            ins[7] = _lr_compl(one(T) - x_col[5] - x_col[6])
-        end
+        _lr_flip!(ins, fm)
         for g in 1:ng_eff
             ins[2 + ns + g] = lrad ? E_col[g] : zT
         end

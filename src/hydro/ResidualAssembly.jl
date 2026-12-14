@@ -371,9 +371,7 @@ end
                 fm_lr = _lresp_flip_mask(xθk, ns, inc_D_lr)
                 v_k = _get_key_buf()
                 _key_push!(v_k, dθ[k]); _key_push!(v_k, Tθ[k]); _key_push!(v_k, xθk)
-                (fm_lr & 1) != 0 && (v_k[3] = max(1.0 - pval(xθk[1]) - pval(xθk[2]), 0.0))
-                (fm_lr & 2) != 0 && (v_k[6] = max(1.0 - pval(xθk[3]) - pval(xθk[4]), 0.0))
-                (fm_lr & 4) != 0 && (v_k[7] = max(1.0 - pval(xθk[5]) - pval(xθk[6]), 0.0))
+                _lr_flip!(v_k, fm_lr)
                 ng_eff_lr = max(ng, 1)
                 if lrad
                     _key_push!(v_k, Eθk)
