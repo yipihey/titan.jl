@@ -7,6 +7,9 @@ with the largest discrepancy for each endpoint. The independent
 rate check covers all 100 shells at each of 207 endpoints. The
 public explorer labels this run diagnostic.
 
+The [coupled replays](release/README.md) recover helium production.
+At the time of step 347 the central temperature decreases by 36.7 K.
+
 ## Identifying the failure
 
 The [stage records](stages.csv) compare the final Newton decision
