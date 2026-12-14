@@ -70,6 +70,21 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
     (;continuum,stored,matter,momentum,gravity,internal,boundary)
 end
 
+function interval_terms(a,s,b,cfg,bc,L)
+    a.r==s.r==b.r || error("Grid changed")
+    old = build_old_stage(a,cfg)
+    mid = combine_bdf2_old(a,s,cfg;bc,old_n=old)
+    t = ledger_stage(s,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF)
+    u = ledger_stage(b,mid,cfg,bc,L,C2*b.dt,1.,1.)
+    start,stop = (_energy_components(state,cfg,bc.ext_halo) for state in (a,b))
+    delta(key) = Float64(getproperty(stop,key)-getproperty(start,key))
+    ray = ray_change(a,b)
+    # The first (midpoint) quadrature is exact for a quadratic.
+    # Expand the BDF history about b, where its powers are evaluated.
+    temporal = B_BDF*self_quadratic(a,b)-(1+B_BDF)*self_quadratic(s,b)
+    (;old,t,u,delta,ray,temporal)
+end
+
 function audit_ledger(lit,root,pin,stages,out,steps)
     inputs = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,inputs)
@@ -86,16 +101,7 @@ function audit_ledger(lit,root,pin,stages,out,steps)
         s,c = load_checkpoint(joinpath(dir,"tr-stage-only.h5"))
         copied,d = load_checkpoint(joinpath(dir,"bins-1.h5"))
         c==d==cfg && a.r==s.r==b.r && isequal(copied,b) || error("Not an exact replay")
-        old = build_old_stage(a,cfg)
-        mid = combine_bdf2_old(a,s,cfg;bc,old_n=old)
-        t = ledger_stage(s,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF)
-        u = ledger_stage(b,mid,cfg,bc,L,C2*b.dt,1.,1.)
-        start,stop = (_energy_components(state,cfg,bc.ext_halo) for state in (a,b))
-        delta(key) = Float64(getproperty(stop,key)-getproperty(start,key))
-        ray = ray_change(a,b)
-        # The first (midpoint) quadrature is exact for a quadratic.
-        # Expand the BDF history about b, where its powers are evaluated.
-        temporal = B_BDF*self_quadratic(a,b)-(1+B_BDF)*self_quadratic(s,b)
+        (;old,t,u,delta,ray,temporal) = interval_terms(a,s,b,cfg,bc,L)
         for k in 1:b.nz, g in 1:L.ng
             V = old.dV[k]
             E = b.E[g,k]

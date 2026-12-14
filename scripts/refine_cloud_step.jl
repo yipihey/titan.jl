@@ -122,7 +122,7 @@ end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
-                           sensitivity_limit=nothing,save_stage=false)
+                           sensitivity_limit=nothing,save_stage=false,observe=nothing)
     if save_stage
         bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
             error("Only save stages for a single reference interval")
@@ -221,6 +221,11 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     error("Cannot compare this interval using TR-BDF2 only: $info")
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+                # Optional read-only diagnostic, outside the timed solve. The
+                # stage object is reused and must not be retained by the observer.
+                if observe !== nothing
+                    observe(before,stage,st,cfg,bc,L,info,ledger)
+                end
                 if convection
                     budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used;shells,momentum_face)
                     interval = (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used)

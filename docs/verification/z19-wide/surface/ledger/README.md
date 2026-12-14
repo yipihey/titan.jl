@@ -175,7 +175,7 @@ storage difference in this window.
 The test changes only how the energy is counted offline. A solver
 change needs consistent small increments in the radiation equation,
 stage history, restart state and energy ledger. The gravity contribution
-requires its own timestep convergence test. The [weighted streaming
+has its own [timestep convergence test](refinement/README.md). The [weighted streaming
 trial](../weighted/README.md) addresses angular consistency separately.
 
 ## Repeat
