@@ -60,6 +60,10 @@ function frozen_step(geo,h,χ,q,dt,sweep=Rays.advance!)
 end
 
 function prescribed(lit,root,pin,window,out,start,j;make_sweep=bath->Rays.advance!)
+    prescribed_cases(lit,root,pin,window,start,j,((out,make_sweep),))
+end
+
+function prescribed_cases(lit,root,pin,window,start,j,cases)
     verify_cloud_inputs(root,pin,[0,start])
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     0 <= start <= latest.step && 1 < j <= latest.nz || error("Need a saved state and interior face")
@@ -74,7 +78,6 @@ function prescribed(lit,root,pin,window,out,start,j;make_sweep=bath->Rays.advanc
     bath == archived_cloud_state(root,cfg,0).E[1,1] || error("Unexpected bath")
     χ,q = similar(s.rho),similar(s.rho)
     _ir_coefficients!(χ,q,w,bc,bath,true)
-    sweep = make_sweep(bath)
     χ == sink[:ir_chi] || error("Extinction differs from the solver")
     geo = old.ir.grid
     exact = steady_disk(geo.disk,χ,q)
@@ -82,6 +85,13 @@ function prescribed(lit,root,pin,window,out,start,j;make_sweep=bath->Rays.advanc
     tau_pair = (depth(j-1)+depth(j))/2
     tie = Titan.MultigroupRad.flux_tie_weight(tau_pair,cfg.radiation.flux_tie_lo,cfg.radiation.flux_tie_hi)
     println("Stationary shell balance defect ",exact.defect)
+    for (out,make_sweep) in cases
+        prescribed_history(window,start,j,out,s,geo,χ,q,bath,exact,tau_pair,tie,make_sweep(bath))
+    end
+    verify_cloud_inputs(root,pin,[0,start])
+end
+
+function prescribed_history(window,start,j,out,s,geo,χ,q,bath,exact,tau_pair,tie,sweep)
     ispath(out) && error("Need a new file")
     A = face_area(s.r[j],true)
     for n in (1,0,2,4), (kind,init) in (("stationary",exact.history),("checkpoint",s.ir_history))
@@ -101,7 +111,6 @@ function prescribed(lit,root,pin,window,out,start,j;make_sweep=bath->Rays.advanc
             Experiment.append_row(out,record)
         end
     end
-    verify_cloud_inputs(root,pin,[0,start])
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)

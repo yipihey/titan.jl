@@ -5,10 +5,10 @@ from pathlib import Path
 import sys
 
 
-def read(path):
+def read(path,columns=None):
     with path.open() as stream:
         for raw in csv.DictReader(stream):
-            row = {k:float(v) for k,v in raw.items() if k!="method"}
+            row = {k:float(raw[k]) for k in columns or raw if k!="method"}
             if not all(map(math.isfinite,row.values())):
                 raise ValueError(f"Nonfinite result in {path}")
             yield dict(row,method=raw.get("method","constant"))
@@ -20,9 +20,15 @@ def require(condition,message):
 
 
 def summary(paths):
-    ref = Path(__file__).resolve().parents[1]/"docs/verification/z19-density/surface/later/trace/ref260"
-    controls = {r["bins"]:r for r in read(ref/"resolution.csv")}
-    energy = {(r["bins"],r["bin"]):r for r in read(ref/"radiation.csv")}
+    ref = Path(__file__).resolve().parents[1]/"docs/verification/z19-density/surface/later/trace/window"
+    # These windows accumulated identical binary substeps. A separate
+    # experiment based on 3*dt/4 rounded its last two durations differently.
+    columns = ("step","time_s","time_lo_s","centre_K","centre_rho","escaped_erg","imbalance")
+    controls,energy = {},{}
+    for n in (1,2,4):
+        folder = ref/f"b{n}"
+        controls[n] = list(read(folder/"sequence.csv",columns))[:n]
+        energy[n] = list(read(folder/"radiation.csv"))[:n]
     steps = [r for path in paths for r in read(path/"intervals.csv")]
     fields = [r for path in paths for r in read(path/"fields.csv")]
     methods = ("constant","shape","fit")
@@ -34,25 +40,23 @@ def summary(paths):
     for m in methods:
         fine = group(fields,m,4)
         for n in (1,2,4):
-            time = controls[n]
             rows = group(steps,m,n)
             f = group(fields,m,n)
             require([r["i"] for r in rows]==list(range(1,n+1)),"Missing stage")
             require([r["k"] for r in f]==list(range(1,101)),"Missing shell")
             last = rows[-1]
-            require(last["time"]==time["time_s"] and last["time_lo"]==time["time_lo_s"],
-                    "Clock mismatch")
             require(all(r["r"]==s["r"] for r,s in zip(f,fine,strict=True)),"Moved mesh")
-            for r in rows:
-                e = energy[n,r["i"]]
+            for r,time,e in zip(rows,controls[n],energy[n],strict=True):
+                require(r["time"]==time["time_s"] and r["time_lo"]==time["time_lo_s"] and
+                        time["step"]==e["step"]==259+r["i"],"Clock mismatch")
                 require(r["dt"]==e["dt_s"] and r["lowest"]>=0 and r["sweeps"]>0,
                         "Unexpected step size or radiation field")
                 if m=="constant":
                     require(all(r[k]==e[k] for k in ("signed_erg","absolute_erg")),
                             "Changed control radiation ledger")
-            if m=="constant":
-                require(last["T_c"]==time["T"] and last["rho_c"]==time["rho"],
-                        "Changed control central state")
+                    require(r["T_c"]==time["centre_K"] and r["rho_c"]==time["centre_rho"] and
+                            r["escaped_erg"]==time["escaped_erg"] and r["imbalance"]==time["imbalance"],
+                            "Changed control central state or energy ledger")
             require(last["F33"]==f[31]["F"] and last["E32"]==f[31]["E"] and
                     last["E33"]==f[32]["E"] and last["T_c"]==f[0]["T"],"Profile mismatch")
             result = dict(method=m,n=n,gmres=sum(r["gmres"] for r in rows),

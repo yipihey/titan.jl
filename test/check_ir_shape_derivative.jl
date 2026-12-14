@@ -82,6 +82,7 @@ end
             exact = Float64((2-t-(2+t)*exp(-t))/t^3)
             slope = ForwardDiff.derivative(d->ray_weights(d)[2],x)
             @test isfinite(slope)
+            @test abs(slope-exact)<=64eps()*abs(exact)
             println((;x,slope,exact,absolute=abs(slope-exact),scaled=x*abs(slope-exact)))
         end
         δ = big(2.)^(-64)
