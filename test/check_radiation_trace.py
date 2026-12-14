@@ -97,12 +97,16 @@ def budget(stages, field):
     return dict(centre_group1_erg=centre, signed_erg=signed, absolute_erg=absolute, **peak)
 
 
-def fixed_group(r, state, h):
-    """Vary only storage and absorption of a non-IR group on the fixed grid."""
+def fixed_slope(r, state):
     assert r["group"] > 1
     k = int(r["shell"])-1
     volume = shell_volume(*state["r"][k:k+2])
-    slope = volume/r["dt"] + r["theta"] * r["mass"] * r["coefficient"]
+    return volume/r["dt"] + r["theta"] * r["mass"] * r["coefficient"]
+
+
+def fixed_group(r, state, h):
+    """Vary only storage and absorption of a non-IR group on the fixed grid."""
+    slope = fixed_slope(r,state)
     correction = -r["reported"]/slope
     return dict(stage_energy=r["stage_energy"], frozen_delta=correction,
                 frozen_root=r["stage_energy"]+correction,

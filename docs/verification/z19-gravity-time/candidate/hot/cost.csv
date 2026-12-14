@@ -1,0 +1,2 @@
+from_step,to_step,accepted,duration_s,clock_increment_s,min_dt_s,max_dt_s,wall_s,simulated_s_per_wall_s,retried_steps,wall_s_on_retried_steps,accepted_newton,gmres,rejected_newton,rejected_error,h2_transfers,h2_reuses
+357,421,64,308218.1892324577,308218.1892324577,840.1387112517712,21595.782198775876,1634.367704001,188.58558479706053,7,356.62911670799997,824,3922,0,7,362,64

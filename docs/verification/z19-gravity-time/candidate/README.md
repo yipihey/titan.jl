@@ -1,5 +1,11 @@
 # Run 60 crosses the candidate protostar threshold
 
+The [matched-time tests](controller/README.md) measure the costs and
+errors of two growth limits from `5c940226`. The [step refinements
+and Newton traces](refinement/README.md) identify a severe loss of
+precision in the hot molecular budget. The [later radiation
+audit](hot/README.md) extends the analysis through step 421.
+
 The first positive [diagnostic](diagnostics.csv) is step 332, at
 4,351,821.60 yr since the blue z = 19 initial profile. This is the
 original Run 60 solver. No predictor or offline chemistry result
