@@ -1,5 +1,27 @@
 # Explorer transfer and storage
 
+## Run 60 with both line histories
+
+The [Funnel measurement](depth-phone.jsonl) used a 375 × 812 Chromium
+viewport, 10 Mbit/s and 50 ms latency. With 250 frames through step
+249, navigation took 3.392 s cold and 0.585 s on reopen. The profile
+response used 3,278,356 bytes and then zero with HTTP 304. Total
+response bodies including the page and metadata used 3,517,811 and
+239,460 bytes. Both decoded profiles matched the SHA-256 of the first
+13,300,000 bytes of the live Float32 export. This is a single host
+measurement. It does not measure the speed of a specific phone.
+
+Use the [line replay setup](../../z19-gravity-time/thick/README.md).
+Repeat with a stable frame count during the two loads. The reference
+is the full export for that frame count. With the original 250 frames
+the follow-up checks matched 3,094 H₂ and 2,750 HD values and
+verified selection, hover and CSV export. Later frames have gaps
+where those independent replays end.
+
+```sh
+node test/explorer_transfer.cjs --reopen "${URL}?run=run60&view=h2-depth" "$Z/export/frames.f32"
+```
+
 ## Browser work after download
 
 The browser now sorts each panel's finite samples once in numeric
