@@ -40,6 +40,33 @@ step because the initial field must be recomputed. The cold run took
 Peak process RSS was 6.82 GB including compilation. This is a controlled
 replay, separate from live Run 60.
 
+### Candidate regression checks
+
+At `78fbeaa7` the solver source still matches `c76d4fab`. All 12
+checks in `test/test_projected_rescue.jl` passed. The smoke, workflow
+and solver suites passed, including 12,584 solver assertions. The
+two-step Eulerian run with 12 zones matched the original checkpoint
+under `h5diff -q`. Run each suite with `bin/titan test SUITE`, one
+Julia thread, single-threaded BLAS, existing compiled modules and -O2.
+
+The production suite passed 395 of 399 checks. The four failures
+and the reported directional derivative measurements agree with the
+gravity-time control after excluding elapsed times.
+
+| Test in test_production_gates.jl | Measurement | Requirement |
+|---|---:|---:|
+| 442 · cloud E₁ | 1.583485 × 10⁻⁶ | < 10⁻⁶ |
+| 472 · cloud F₄ | 1.100438 × 10⁻⁴ | < 10⁻⁴ |
+| 526 · ionization front rows needing a cancellation allowance | 2 | 4–5 |
+| 532 · ionization front temperature, convection off, best spacing | 6.513001 × 10⁻⁹ | < 2 × 10⁻⁹ |
+
+The third failure involves fewer rows needing the allowance. There
+were no unexplained flagged rows. The other failures still require
+independent derivative checks. No threshold was changed. This candidate
+remains separate from the H₂ secant experiment and the managed run.
+
+### Rejection control
+
 A [further control](reject/summary.csv) rejected any stage failing
 the gas check immediately and kept the original Newton directions.
 It needed 34 steps, 42,788 GMRES iterations and 1,877.55 s. Its absolute
