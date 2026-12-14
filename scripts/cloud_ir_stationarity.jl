@@ -47,19 +47,19 @@ function steady_disk(grid,χ,q)
     (;history,energy,power=Float64.(power),defect=Float64(defect))
 end
 
-function frozen_step(geo,h,χ,q,dt)
+function frozen_step(geo,h,χ,q,dt,sweep=Rays.advance!)
     grid = geo.disk
     stage,tr,bdf = similar(h),similar(h),similar(h)
     out = Rays.field(grid,stage)
-    Rays.advance!(out,Rays.field(grid,h),grid,χ,q,C_LIGHT*(GAMMA*dt/2),0.)
+    sweep(out,Rays.field(grid,h),grid,χ,q,C_LIGHT*(GAMMA*dt/2),0.)
     # Recover the TR endpoint at θ=1/2 without a scalar moment update.
     Rays.extrapolate!(tr,h,stage,1.)
     Rays.extrapolate!(bdf,h,tr,B_BDF)
-    Rays.advance!(out,Rays.field(grid,bdf),grid,χ,q,C_LIGHT*(C2*dt),0.)
+    sweep(out,Rays.field(grid,bdf),grid,χ,q,C_LIGHT*(C2*dt),0.)
     stage,out
 end
 
-function prescribed(lit,root,pin,window,out,start,j)
+function prescribed(lit,root,pin,window,out,start,j;make_sweep=bath->Rays.advance!)
     verify_cloud_inputs(root,pin,[0,start])
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     0 <= start <= latest.step && 1 < j <= latest.nz || error("Need a saved state and interior face")
@@ -74,6 +74,7 @@ function prescribed(lit,root,pin,window,out,start,j)
     bath == archived_cloud_state(root,cfg,0).E[1,1] || error("Unexpected bath")
     χ,q = similar(s.rho),similar(s.rho)
     _ir_coefficients!(χ,q,w,bc,bath,true)
+    sweep = make_sweep(bath)
     χ == sink[:ir_chi] || error("Extinction differs from the solver")
     geo = old.ir.grid
     exact = steady_disk(geo.disk,χ,q)
@@ -89,7 +90,7 @@ function prescribed(lit,root,pin,window,out,start,j)
         col = only(findall(==("dt_s"),split(first(lines),',')))
         for (i,line) in enumerate(lines[2:end])
             dt = parse(Float64,split(line,',')[col])
-            h,field = frozen_step(geo,h,χ,q,dt)
+            h,field = frozen_step(geo,h,χ,q,dt,sweep)
             min_I = minimum((bath+h[i,d])+h[i,d+2] for i in axes(h,1), d in 1:2)
             min_I >= 0 || error("Negative intensity")
             record = (;bins=n,initial=kind,step=start+i,dt_s=dt,face=j,radius_cm=s.r[j],
