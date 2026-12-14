@@ -5,7 +5,9 @@ It first satisfies the code's criterion at step 229, loses it at
 251 and satisfies it at 255 with *no* interior face in the Mach 0.1
 core. The [force measurements](faces.csv) and an independent smooth
 sphere test identify a serious transport error in optically thick
-material. Preserve this trajectory for diagnosis.
+material. Preserve this trajectory for diagnosis. The
+[final archive](stop/README.md) records seven separate sequences
+of positive flags through step 365.
 
 ## Which mass changed?
 

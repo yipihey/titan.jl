@@ -1,6 +1,8 @@
 # Wide z = 19 control with time-dependent infrared transport
 
 Run 56 starts from the blue curves in [ABN02 Figure 2](../z19.md).
+The [complete archive and replay checks](surface/stop/README.md)
+cover 366 states through the wall time limit at 4.355 Myr.
 **Treat this trajectory as a diagnostic.** The [surface and force
 audit](surface/README.md) finds an infrared transport error in
 opaque gas near the first protostar flag. The [neutral HD cycle](three-body/hd-cycle/README.md)
