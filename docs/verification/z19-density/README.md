@@ -51,6 +51,18 @@ the central diameter at systemic velocity. Increasing the number
 of rays changes the escaping power more than doubling the frequency
 sampling. The continuous run still uses the original transfer.
 
+The [six-step predictor experiment](sequence/README.md) reaches
+the same clocks through 181 at both tested tolerances. The
+[independent IR audit](ray-balance/README.md) finds a larger
+scalar versus angular discrepancy at 141. Subdividing that interval
+reduces the discrepancy in the affected shell.
+
+[Central H₂ destruction](destruction/README.md) starts between
+185 and 186 during the molecular phase. By step 192 the cloud
+is gaining H₂ overall while its central 44 shells are losing it.
+The [HD reaction cycle](hd-cycle/README.md) fails an equilibrium
+consistency check by a factor of 3.20 at step 201.
+
 The [step 156 time refinement](ref156/README.md) compares gas
 motion, tracer transport and escaping H₂ energy over the same
 physical interval with one, three and four accepted steps.
