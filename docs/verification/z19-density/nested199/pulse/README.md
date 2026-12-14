@@ -1,5 +1,9 @@
 # A central pulse in the 199-shell calculation
 
+The [later heat exchange](enthalpy/README.md) at face 139 has a
+different signature. There the convection closure transports heat
+from cooler to hotter gas throughout a timestep refinement test.
+
 At 449,934 yr Run 58 has a central temperature of 142.55 K. At
 463,494 yr it reaches 158.89 K. Over these four steps the central
 density increases by 18.33% and temperature by 11.46%. The ratio

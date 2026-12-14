@@ -8,9 +8,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_ledger_balance import rows, consistent
 
 
-def check_terms(t, cells):
+def check_terms(t, cells, *, nz=100):
     if [(c["step"], c["bins"], c["seq"], c["k"]) for c in cells] != [
-            (t["step"], t["bins"], t["seq"], k) for k in range(1,101)]:
+            (t["step"], t["bins"], t["seq"], k) for k in range(1,nz+1)]:
         raise ValueError("Unmatched shells")
     gas = [c[k] for c in cells for k in ("tr_gas","bdf_gas")]
     gross = fsum(map(abs,gas))

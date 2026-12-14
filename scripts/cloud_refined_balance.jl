@@ -95,7 +95,9 @@ function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal)
     Experiment.append_row(joinpath(out,"terms.csv"),row)
 end
 
-function refined_balance(lit,root,pin,archive,replay,out,steps)
+function refined_balance(lit,root,pin,archive,replay,out,steps; levels=(1,2,4,8))
+    !isempty(levels) && first(levels)==1 && issorted(levels) && allunique(levels) ||
+        error("Expected increasing refinement counts starting at one")
     inputs = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,inputs)
     laststate,cfg,bc = Experiment.restore(root)
@@ -120,7 +122,7 @@ function refined_balance(lit,root,pin,archive,replay,out,steps)
         thermal = numeric_table(joinpath(folder,"thermal.csv"))
         length(thermal)==length(energy)*start.nz || error("Incomplete thermal records")
         i = 0
-        for bins in (1,2,4,8)
+        for bins in levels
             a = start
             seq = 0
             while i<length(energy) && energy[i+1].bins==bins

@@ -470,11 +470,13 @@ const PANELS = [
   { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
   { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
-  { s: "cv", t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
-  { s: "cv", t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
-  { s: "cv", t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
-  { s: "cv", t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
-  { s: "cv", t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
+  { s: "cv", face:true, t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
+  { s: "cv", face:true, t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
+  { s: "cv", face:true, t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Convective enthalpy contrast / gas thermal scale", c: [["parcel_over_thermal","F / w relative to gas"]], log:true, abs:true, ref:1, leg:true, cur:true },
+  { s: "cv", face:true, t: "Gas temperature across the face (K)", c: [["parcel_dT_K","inner − outer"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", t: "Equilibrium / evolved radiation", c: [["lte_energy_ratio","energy",false,false,"--run-a"], ["lte_pressure_ratio","radial pressure",false,false,"--run-b"]], log: true, ref: 1, leg: true, cur: true },
   { s: "cv", t: "Mixing length ℓ (R☉)", c: [["cv_lmix", "ℓ", false, false, "--run-a"]], log: true, cur: true },
   { s: "cv", t: "Blob superadiabaticity (Mach < 0.5)", c: [["cv_sup", "sup", false, false, "--run-a"]], ref: 0, cur: true, mask: "cv_mach" },
@@ -543,6 +545,21 @@ function radialStress(f,n,i) {
   return finite(pressure) ? pressure : NaN;
 }
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+const parcelNotes = {
+  parcel_over_thermal: "Convective heat flux divided by positive turbulent speed gives a signed enthalpy contrast in erg cm⁻³. Divide by the two-shell mean of ρ k_B T / m_H for scale. Unity is a reference, not a physical bound. Positive means outward. Missing or nonpositive speed leaves a gap.",
+  parcel_dT_K: "Inner minus outer gas temperature at each interior face. Opposite signs here and in the heat flux indicate transport toward hotter gas. Small jumps may be lost in the stored Float32 log temperatures."
+};
+function parcelScales(f) {
+  const t = Float64Array.from(f.logT, v=>10**v);
+  const thermal = Float64Array.from(f.logrho, (v,k)=>10**v*t[k]*(1.380649e-16/1.6735575e-24));
+  const parcel_over_thermal = Float64Array.from(f.parcel_flux,(flux,k)=>{
+    const speed = f.parcel_speed[k], scale = (thermal[k]+thermal[k+1])/2;
+    const ratio = flux/speed/scale;
+    return speed>0 && scale>0 && finite(speed) && finite(scale) && finite(ratio) ? ratio : NaN;
+  });
+  const parcel_dT_K = Float64Array.from(t,(v,k)=>finite(v-t[k+1]) ? v-t[k+1] : NaN);
+  return {parcel_over_thermal,parcel_dT_K};
+}
 const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. The equation of state already includes this energy. Total heating also depends on other processes.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
 const D0_H2 = 4.478007 * 1.602176634e-12; // Titan.Constants, erg per molecule
@@ -1117,6 +1134,9 @@ async function loadRun(e, retry=true) {
       desc.lte_pressure_ratio = pressureNote;
     }
     if (deriveLineHeat) desc.line_heating = lineNote;
+    const deriveParcels = desc.parcel_speed?.includes("[cm/s]") && desc.parcel_flux?.includes("[erg cm⁻² s⁻¹]") &&
+      desc.logT?.includes("[K]") && desc.logrho?.includes("[g cm^-3]") && Object.keys(parcelNotes).every(k=>!(k in desc));
+    if (deriveParcels) Object.assign(desc,parcelNotes);
     const neutral = desc.h2_rate_neutral?.includes("[molecules cm⁻³ s⁻¹]");
     const deriveBinding = neutral && desc.logrho?.includes("[g cm^-3]") && !("h2_binding" in desc);
     const deriveRatio = neutral && desc.h2_line_net?.includes("after continuum return [erg cm⁻³ s⁻¹]") &&
@@ -1190,6 +1210,7 @@ async function loadRun(e, retry=true) {
           positiveRatio(A_RAD * 10**(4*t)/3, f.radial_stress[i]));
       }
       if (deriveLineHeat) f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
+      if (deriveParcels) Object.assign(f,parcelScales(f));
       if (deriveBinding) f.h2_binding = Float64Array.from(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
       if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
@@ -2448,6 +2469,19 @@ function openStepTrack(key) {
   drawTrack(); drawPhot(); drawNuc();
   $("sec_track").scrollIntoView();
 }
+function openConvection() {
+  const R = RUNS[ST.run], key = "parcel_over_thermal";
+  if (!R.fin.has(key)) return;
+  const index = QS.has("step") ? R.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
+  const zone = QS.has("zone") ? Number(QS.get("zone")) : 1;
+  if (index < 0 || !Number.isInteger(zone) || zone < 1 || zone >= R.frames[index].n) return;
+  seek(index);
+  $("field").value = key;
+  $("zone").value = zone;
+  selectZone();
+  const k = PANELS.findIndex(P=>P.c[0][0]===key);
+  $("pcard"+k).scrollIntoView({block:"center"});
+}
 function openSurface() {
   const R = RUNS[ST.run];
   if (!R?.scalars.includes("has_protostar")) return;
@@ -2846,6 +2880,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
+  if (requested===ST.run && QS.get("view")==="convection") openConvection();
   if (requested===ST.run && QS.get("view")==="dissociation" &&
       RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
   if (requested===ST.run && QS.get("view")==="molecular" &&

@@ -1,0 +1,75 @@
+// node test/explorer_enthalpy.cjs URL_WITH_RUN FACE_CSV [CANDIDATE_HTML]
+// FACE_CSV is from scripts/cloud_enthalpy.py or test/check_cloud_face_response.py.
+const {chromium} = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const [url, path, candidate] = process.argv.slice(2);
+const lines = fs.readFileSync(path,"utf8").trim().split(/\r?\n/);
+const names = lines.shift().split(",");
+const records = lines.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[names[i],v===""?null:+v])));
+const {face,step} = records[0];
+const target = new URL(url);
+for (const [k,v] of Object.entries({view:"convection",zone:face,step})) target.searchParams.set(k,v);
+
+(async()=>{
+  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+    const errors = [];
+    page.on("pageerror",e=>errors.push(e.message));
+    if (candidate) await page.route(target.href,r=>r.fulfill({path:candidate,contentType:"text/html"}));
+    await page.goto(target.href);
+    await page.waitForFunction(()=>window.__ready);
+    assert.deepEqual(errors,[]);
+    assert.equal(await page.inputValue("#field"),"parcel_over_thermal");
+    assert.equal(+await page.inputValue("#zone"),face);
+    const data = await page.evaluate(({i,steps})=>{
+      const {RUNS,ST}=window.__ex;
+      const frames = RUNS[ST.run].frames;
+      const f = frames[ST.i].f;
+      const radius = "r "+fmt(10**f.logr_o[i])+" R☉";
+      const panels = PANELS.map((p,k)=>[p,k]).filter(([p])=>p.c[0][0].startsWith("parcel_") && f[p.c[0][0]]);
+      const labels = panels.map(([p,k])=>[p.c[0][0],p.face,document.querySelector("#profileValue"+k).textContent.includes(radius)]);
+      const measurements = frames.filter(fr=>steps.includes(fr.s.step)).map(({s,f})=>({
+        step:s.step,ratio:f.parcel_over_thermal[i],jump:f.parcel_dT_K[i],
+        expected:10**f.logT[i]-10**f.logT[i+1],
+        logScale:Math.max(...[i,i+1].map(j=>Math.abs(f.logT[j])+Math.abs(f.logrho[j]))),
+        surface:[f.parcel_over_thermal,f.parcel_dT_K].every(a=>Number.isNaN(a.at(-1))),
+        gaps:f.parcel_speed.every((v,j)=>v>0 || Number.isNaN(f.parcel_over_thermal[j]))
+      }));
+      return {current:frames[ST.i].s.step,labels,measurements};
+    },{i:face-1,steps:records.map(r=>r.step)});
+    assert.equal(data.current,step);
+    assert(data.labels.length>=5);
+    for(const [key,outer,correct] of data.labels) assert(outer && correct,key);
+    assert.equal(data.measurements.length,records.length);
+    for(const [i,m] of data.measurements.entries()){
+      const r=records[i];
+      assert.equal(m.step,r.step);
+      assert.equal(m.jump,m.expected);
+      assert(m.surface && m.gaps);
+      if(r.over_thermal===null) continue;
+      // Neighbouring luminosities bound the independent power estimate.
+      // Two log inputs, flux and speed are separately rounded to Float32.
+      const round = Math.expm1((Math.LN10*m.logScale+2)*2**-23);
+      const relative = r.error_erg_s/Math.abs(r.power_erg_s);
+      assert(Math.abs(m.ratio/r.over_thermal-1)<=relative+(1+relative)*round,JSON.stringify({m,r}));
+    }
+    const first=data.measurements[0];
+    assert.equal(+await page.textContent("#sample"),+first.ratio.toPrecision(9));
+    const pending=page.waitForEvent("download");
+    await page.tap("#profileCSV");
+    const rows=fs.readFileSync(await (await pending).path(),"utf8").trimEnd().split(/\r?\n/);
+    const header=rows.shift().replaceAll('"',"").split(",");
+    for(const [field,v] of [["parcel_over_thermal",first.ratio],["parcel_dT_K",first.jump]]){
+      const j=header.indexOf(field);
+      assert.equal(+rows[face-1].split(",")[j],v);
+      assert.equal(rows.at(-1).split(",")[j],"");
+    }
+    await page.tap("#trackZone");
+    assert.equal(await page.inputValue("#ty"),"@zone");
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.deepEqual(errors,[]);
+    console.log("Verified mobile face coordinates, samples, track selection and CSV",data.labels.length,records.length,first);
+  } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

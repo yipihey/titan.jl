@@ -36,8 +36,8 @@ function face_derivative(st,cfg,bc,L,k,dyn,h)
      for ((mode,_),a,b) in zip(parcel_modes(dyn),donor,receiver)]
 end
 
-function drivers(root,manifest,out,last,k)
-    steps = 1:last
+function drivers(root,manifest,out,last,k; first=1)
+    steps = first:last
     verify_cloud_inputs(root,manifest,steps)
     latest,cfg,bc = Experiment.restore(root)
     L = Experiment.check_layout(latest,cfg)
