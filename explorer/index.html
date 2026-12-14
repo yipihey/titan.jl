@@ -398,6 +398,13 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 const $ = id => document.getElementById(id);
 const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const finite = Number.isFinite;
+// Map directly into the destination. Float64Array.from iterates through
+// intermediate values on some mobile engines. Inputs here are zone arrays.
+function mapZones(source, value) {
+  const out = new Float64Array(source.length);
+  for (let i=0; i<out.length; i++) out[i] = value(source[i],i);
+  return out;
+}
 const QS = new URLSearchParams(location.search);
 let BASE = QS.get("data") || "./data/"; if (!BASE.endsWith("/")) BASE += "/";
 const url = (p, v) => BASE + p + (v ? "?v=" + encodeURIComponent(v) : "");
@@ -567,15 +574,15 @@ const parcelNotes = {
   parcel_dT_K: "Inner minus outer gas temperature at each interior face. Opposite signs here and in the heat flux indicate transport toward hotter gas. Small jumps may be lost in the stored Float32 log temperatures."
 };
 function parcelScales(f) {
-  const t = Float64Array.from(f.logT, v=>10**v);
-  const thermal = Float64Array.from(f.logrho, (v,k)=>10**v*t[k]*(1.380649e-16/1.6735575e-24));
-  const parcel_over_thermal = Float64Array.from(f.parcel_flux,(flux,k)=>{
+  const t = mapZones(f.logT, v=>10**v);
+  const thermal = mapZones(f.logrho, (v,k)=>10**v*t[k]*(1.380649e-16/1.6735575e-24));
+  const parcel_over_thermal = mapZones(f.parcel_flux,(flux,k)=>{
     const speed = f.parcel_speed[k], scale = (thermal[k]+thermal[k+1])/2;
     const ratio = flux/speed/scale;
     return speed>0 && scale>0 && finite(speed) && finite(scale) && finite(ratio) ? ratio : NaN;
   });
-  const parcel_dT_K = Float64Array.from(t,(v,k)=>finite(v-t[k+1]) ? v-t[k+1] : NaN);
-  const parcel_to_cooler = Float64Array.from(f.parcel_flux,(flux,k)=>{
+  const parcel_dT_K = mapZones(t,(v,k)=>finite(v-t[k+1]) ? v-t[k+1] : NaN);
+  const parcel_to_cooler = mapZones(f.parcel_flux,(flux,k)=>{
     const jump = parcel_dT_K[k];
     return finite(flux) && finite(jump) && jump!==0 ? (jump>0 ? flux : -flux) : NaN;
   });
@@ -604,7 +611,7 @@ const travelNote = "Estimated travel at a fixed face since this run’s first sa
 function turbulentTravel(previous,s,f) {
   const rates = f.parcel_renewal;
   const advance = consecutiveGrid(previous,s,f) && validAdvance(previous.s,s,s.dt_s);
-  return Float64Array.from(rates,(rate,k)=>{
+  return mapZones(rates,(rate,k)=>{
     if (k===rates.length-1 || !finite(rate)) return NaN;
     if (!previous) return 0;
     if (!advance) return NaN;
@@ -620,7 +627,7 @@ const accelerationNotes = {
 };
 function parcelAccelerations(f) {
   function product(a,absolute) {
-    return Float64Array.from(f.parcel_deficit,(d,i) =>
+    return mapZones(f.parcel_deficit,(d,i) =>
       i+1<a.length && finite(d) && finite(a[i]) ? d*(absolute ? Math.abs(a[i]) : a[i]) : NaN);
   }
   return {parcel_pressure_scale:product(f.mom_pressure,false), parcel_gravity_scale:product(f.mom_gravity,true)};
@@ -634,7 +641,7 @@ for (const [key,label] of [["zone","zone"],["dlnrho","Δln ρ"],["dlnT","Δln T"
 function logChanges(previous,s,f) {
   const same = consecutiveGrid(previous,s,f);
   for (const [key,field] of [["logrho","dlnrho"],["logT","dlnT"]]) {
-    f[field] = Float64Array.from(f[key],(x,i)=>{
+    f[field] = mapZones(f[key],(x,i)=>{
       const old = same ? previous.f[key][i] : NaN;
       return finite(x) && finite(old) ? (x-old)*Math.LN10 : NaN;
     });
@@ -685,9 +692,9 @@ const contrastNotes = {
   face_dlnrhoT: "Δln(ρT) equals the ideal gas pressure contrast only for constant mean particle mass. See mom_pressure for the gas and turbulent pressure acceleration."
 };
 function faceContrasts(f) {
-  const jumps = a => Float64Array.from(a,(x,i)=>finite(x) && finite(a[i+1]) ? Math.LN10*(x-a[i+1]) : NaN);
+  const jumps = a => mapZones(a,(x,i)=>finite(x) && finite(a[i+1]) ? Math.LN10*(x-a[i+1]) : NaN);
   const face_dlnrho = jumps(f.logrho), face_dlnT = jumps(f.logT);
-  return {face_dlnrho,face_dlnT,face_dlnrhoT:Float64Array.from(face_dlnrho,(x,i)=>x+face_dlnT[i])};
+  return {face_dlnrho,face_dlnT,face_dlnrhoT:mapZones(face_dlnrho,(x,i)=>x+face_dlnT[i])};
 }
 const machNote = "Mean face velocity divided by the local EOS sound speed. The sign comes from the saved velocity, the magnitude from the saved Mach number. Positive is outward. Missing or inconsistent data leave a gap.";
 function signedMach(u,mach) {
@@ -702,7 +709,7 @@ function gasSoundSpeed(f,i) {
 }
 const widthNote = "Radial shell width in cm from adjacent outer radii. Assumes the first shell begins at zero. Saved log radii have Float32 precision. Unresolved widths are blank.";
 function shellWidths(logRadius) {
-  return Float64Array.from(logRadius,(r,i)=>{
+  return mapZones(logRadius,(r,i)=>{
     const outer = 10 ** r, inner = i ? 10 ** logRadius[i-1] : 0;
     const width = R_SUN_CM*(outer-inner);
     return finite(width) && width>0 && (!i || inner>0) ? width : NaN;
@@ -715,7 +722,7 @@ function shellVolume(a,b) {
   return b>a && a>=0 && finite(volume) && volume>0 ? volume : NaN;
 }
 function lineCooling(f) {
-  const power = Float64Array.from(f.h2_line_net,(loss,i)=>{
+  const power = mapZones(f.h2_line_net,(loss,i)=>{
     const b = R_SUN_CM * 10**f.logr_o[i];
     const a = i ? R_SUN_CM * 10**f.logr_o[i-1] : 0;
     const value = loss * shellVolume(a,b);
@@ -728,7 +735,7 @@ function lineCooling(f) {
   }
   const valid = total>0 && finite(total);
   f.h2_shell_power = power;
-  f.h2_cooling_share = Float64Array.from(power,x=>valid ? Math.max(0,x)/total : NaN);
+  f.h2_cooling_share = mapZones(power,x=>valid ? Math.max(0,x)/total : NaN);
   return valid ? peak : NaN;
 }
 const destructionLabels = {
@@ -791,12 +798,12 @@ function cloudChemistry(f) {
     cloud_net_roundoff_s:error,cloud_neutral_over_net:finite(ratio) ? ratio : NaN};
 }
 function jeansProfile(f,widths=shellWidths(f.logr_o)) {
-  const length = Float64Array.from(f.logrho,(logrho,i)=>{
+  const length = mapZones(f.logrho,(logrho,i)=>{
     const rho = 10 ** logrho;
     const value = gasSoundSpeed(f,i) * Math.sqrt(Math.PI/(G_CGS*rho));
     return finite(value) && value>0 ? value : NaN;
   });
-  const resolution = Float64Array.from(length,(value,i)=>positiveRatio(value,widths[i]));
+  const resolution = mapZones(length,(value,i)=>positiveRatio(value,widths[i]));
   return {jeans_cm:length,jeans_over_dr:resolution};
 }
 for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
@@ -912,7 +919,7 @@ const staticNote = "Pressure (including turbulent pressure) + radiation + gravit
 couplingNotes.core_imbalance = couplingNotes.core_imbalance_face =
   "Largest absolute static imbalance among consecutive Mach 0.1 core faces, with the innermost face shown for ties. Empty cores, missing forces or zero gravity leave gaps. " + staticNote;
 function coreBalance(f, s) {
-  f.static_imbalance = Float64Array.from(f.mom_gravity, (g,j) => {
+  f.static_imbalance = mapZones(f.mom_gravity, (g,j) => {
     const p = f.mom_pressure[j], r = f.mom_radiation[j];
     return finite(g) && g !== 0 && finite(p) && finite(r) ? (p+g+r)/Math.abs(g) : NaN;
   });
@@ -1396,44 +1403,44 @@ async function loadRun(e, retry=true) {
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
       for (const k of rateKeys) {
         const exponent = f["exp2_"+k];
-        f[k] = Float64Array.from(f["frac_"+k],(m,j)=>m * 2 ** exponent[j]);
+        f[k] = mapZones(f["frac_"+k],(m,j)=>m * 2 ** exponent[j]);
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
-      if (deriveH) f.nH_tot = Float64Array.from(f.logrho,(rho,i) =>
+      if (deriveH) f.nH_tot = mapZones(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
-      if (deriveHm) f.hm_over_e = Float64Array.from(f.nH_tot,(n,i)=>
+      if (deriveHm) f.hm_over_e = mapZones(f.nH_tot,(n,i)=>
         hMinusRatio(n,f.logxHm[i],f.logne[i]));
-      if (deriveHD) f.hd_fractionation = Float64Array.from(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
-      if (deriveChemStep) f.dt_over_chem = Float64Array.from(f.nH_tot,(n,i) =>
+      if (deriveHD) f.hd_fractionation = mapZones(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
+      if (deriveChemStep) f.dt_over_chem = mapZones(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveWidths) {
         f.dr_cm = shellWidths(f.logr_o);
-        f.width_ratio = Float64Array.from(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
+        f.width_ratio = mapZones(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
       }
-      if (deriveMach) f.radial_mach = Float64Array.from(f.cv_mach,(m,i)=>signedMach(f.u[i],m));
+      if (deriveMach) f.radial_mach = mapZones(f.cv_mach,(m,i)=>signedMach(f.u[i],m));
       if (deriveContrasts) Object.assign(f,faceContrasts(f));
       if (deriveJeans) Object.assign(f,jeansProfile(f,deriveWidths ? f.dr_cm : undefined));
       if (deriveRadiation) {
-        f.lte_energy_ratio = Float64Array.from(f.logT,(t,j)=>{
+        f.lte_energy_ratio = mapZones(f.logT,(t,j)=>{
           const ratio = 10 ** (4*(t-f.logTrad[j]));
           return finite(ratio) && ratio > 0 ? ratio : NaN;
         });
       }
       if (nStress) {
-        f.radial_stress = Float64Array.from(f.logT,(_,i)=>radialStress(f,nStress,i));
-        f.lte_pressure_ratio = Float64Array.from(f.logT,(t,i)=>
+        f.radial_stress = mapZones(f.logT,(_,i)=>radialStress(f,nStress,i));
+        f.lte_pressure_ratio = mapZones(f.logT,(t,i)=>
           positiveRatio(A_RAD * 10**(4*t)/3, f.radial_stress[i]));
       }
-      if (deriveLineHeat) f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
+      if (deriveLineHeat) f.line_heating = mapZones(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
       if (deriveParcels) Object.assign(f,parcelScales(f));
       if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
       if (deriveAccel) Object.assign(f,parcelAccelerations(f));
-      if (deriveBinding) f.h2_binding = Float64Array.from(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
-      if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
+      if (deriveBinding) f.h2_binding = mapZones(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
+      if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
       if (cloud) Object.assign(s,cloudChemistry(f));
       if (destruction) Object.assign(s,destructionCore(f));
@@ -1458,7 +1465,7 @@ async function loadRun(e, retry=true) {
       ]) {
         if (!f[term] || !f.mom_gravity) continue;
         desc[key] = label + " at the outer face / |gravity|, outward positive. Derived from Float32 forces. Zero gravity is undefined.";
-        f[key] = Float64Array.from(f[term],(a,j)=>{
+        f[key] = mapZones(f[term],(a,j)=>{
           const g = f.mom_gravity[j];
           return finite(a) && finite(g) && g !== 0 ? a/Math.abs(g) : NaN;
         });
@@ -1471,7 +1478,7 @@ async function loadRun(e, retry=true) {
       // Re-summing the individually rounded forces can swamp this signal.
       if (f.mom_net && f.mom_gravity) {
         desc.relative_momentum = "Instantaneous outer-face |mom_net / mom_gravity| includes momentum transport. At a fixed face the velocity rate also requires the changing mass term −(u/M) dM/dt. Weak gravity can inflate this ratio. Zero gravity is undefined. The log axis omits zeros.";
-        f.relative_momentum = Float64Array.from(f.mom_net, (net,j) => {
+        f.relative_momentum = mapZones(f.mom_net, (net,j) => {
           const g = f.mom_gravity[j];
           return finite(net) && finite(g) && g !== 0 ? Math.abs(net/g) : NaN;
         });
@@ -1626,7 +1633,14 @@ function recentOffsets(frames,perf) {
 // Numbers and drawing helpers
 // ---------------------------------------------------------------------------------------------------------------------
 function mm(a) { let lo = Infinity, hi = -Infinity; for (const v of a) if (finite(v)) { if (v < lo) lo = v; if (v > hi) hi = v } return [lo, hi] }
-function pct(arr, p) { if (!arr.length) return NaN; const s = Array.from(arr).sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.max(0, Math.round(p / 100 * (s.length - 1))))] }
+// Use the same nearest sample for axis limits and performance medians.
+function percentile(sorted, p) {
+  if (!sorted.length) return NaN;
+  return sorted[Math.round(p / 100 * (sorted.length - 1))];
+}
+function median(values) {
+  return percentile(new Float64Array(values).sort(), 50);
+}
 function niceTicks(lo, hi, n) {
   const span = hi - lo; if (!(span > 0)) return [lo];
   const raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
@@ -1749,7 +1763,9 @@ function rangesFor(key, xk, win) {
       for (const e of P.c) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(fr, P, e, neg); if (!a) continue;
         for (let j = 0; j < a.length; j++) if (finite(a[j]) && (!win || (xc[j] >= win[0] && xc[j] <= win[1]))) vs.push(a[j]) } }
     if (!vs.length) { out.y.push(P.log ? [-3, 0] : [0, 1]); continue }
-    let lo = pct(vs, P.log ? 1 : 0.5), hi = pct(vs, 99.5);
+    // Both bounds use the same finite samples. Sort once in numeric order.
+    const sorted = new Float64Array(vs).sort();
+    let lo = percentile(sorted, P.log ? 1 : 0.5), hi = percentile(sorted, 99.5);
     if (P.ref !== undefined) { const rv = P.log ? Math.log10(P.ref) : P.ref; lo = Math.min(lo, rv); hi = Math.max(hi, rv) }
     const pad = 0.05 * (hi - lo || 1); out.y.push(P.log ? [lo - 0.3, hi + 0.3] : [lo - pad, hi + pad]);
   }
@@ -2568,8 +2584,8 @@ function drawPerf() {
   const xs = P.map(o => o.step), xl = P.length > 1 ? [xs[0], xs.at(-1)] : [xs[0] - 1, xs[0] + 1];
   const wall = P.map(o => o.wall_s).filter(x => x > 0), tot = wall.reduce((a, b) => a + b, 0), nrej = P.filter(o => o.rej_newton + o.rej_err > 0).length;
   const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
-  $("perfchips").innerHTML = costChips([["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(pct(wall, 50))],
-    ["last 100 steps median", fmt(pct(P.slice(-100).map(o => o.wall_s).filter(x => x > 0), 50)) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
+  $("perfchips").innerHTML = costChips([["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(median(wall))],
+    ["last 100 steps median", fmt(median(P.slice(-100).map(o => o.wall_s).filter(x => x > 0))) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
     ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]]);
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {

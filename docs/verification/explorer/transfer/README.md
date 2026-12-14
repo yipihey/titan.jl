@@ -1,5 +1,44 @@
 # Explorer transfer and storage
 
+## Browser work after download
+
+The browser now sorts each panel's finite samples once in numeric
+order for both percentile limits. Derived profiles are written directly
+into Float64 arrays. The percentile ranks, frame sampling and physical
+formulas are unchanged.
+
+| Source | Pairs | Median before | Median after | Numeric entries checked |
+|---|---:|---:|---:|---:|
+| [Run 57, 329 frames](rank57.jsonl) | 5 | 627 ms | 278 ms | 5,352,830 |
+| [Packed Run 60, 219 frames](rank60.jsonl) | 3 | 702 ms | 279 ms | 3,567,510 |
+
+The [paired browser test](../../../../test/explorer_decode.cjs)
+alternates the order on loopback in fresh mobile Chromium contexts.
+Version 0 is the page at bcc61ef3. Version 1 includes these changes.
+Time starts at the last profile, index or performance response end and
+ends at the ready check. Each pair matched the schema, numeric digest
+of zone arrays and frame scalars with canonical NaNs, and initial axis
+limits. The [public Run 57 check](rankphone.jsonl) at 10 Mbit/s and
+50 ms latency took 4.450 s from navigation and 0.630 s on reopen.
+The cached profile used zero additional body bytes. These are host
+measurements with a phone viewport. Device performance can differ.
+
+The packed Run 60 copy through step 218 occupies 3,324,200 bytes
+including index, timing and manifest. Profiles alone occupy 2,924,719
+bytes versus 11,650,800 originally. The decoded SHA-256 matched the
+writer prefix. The mobile HD replay test checked 2,750 values through
+step 110 and the missing samples thereafter, including hover and CSV.
+
+For the paired test use a stable run and a loopback URL. Open the
+packed copy separately as run1. See [snapshot commands](../../../RUNS.md).
+
+```sh
+git show bcc61ef3:explorer/index.html > "$OUT/previous.html"
+node test/explorer_decode.cjs "${URL}?run=run57" "$OUT/previous.html" explorer/index.html 5
+node test/explorer_decode.cjs "${PACKED}?run=run1" "$OUT/previous.html" explorer/index.html 3
+node test/explorer_hd_loss.cjs "$PACKED" run1 "$AUDIT"
+```
+
 ## Current format and mobile measurements
 
 The [60-run check](delta.csv) compared both encodings with the raw bytes
