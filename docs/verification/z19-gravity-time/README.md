@@ -15,6 +15,8 @@ comparison to the measured ABN02 profiles and the onset of central
 three-body formation. The trajectory remains experimental.
 The [gravity audit through step 92](origin/README.md) compares the
 first crossings of 10⁻¹⁵ g/cm³ and the cost of reaching similar ages.
+The [three-body heating record](three-body/README.md) extends the
+checks through step 110 and tracks the increasing cost of retries.
 
 ## First 1,370.415 years
 

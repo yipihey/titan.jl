@@ -181,3 +181,47 @@ viewer took 5.362 s on first load and 0.910 s on reopening. The
 [Run 60 live test](../../z19-gravity-time/README.md#live-restart-from-step-23)
 measured partial transfers through the public route after a solver
 restart and checked the decoded buffers against the growing export.
+
+## Live history and performance rows
+
+The viewer at `1a685214` also offers SHA-256 prefixes for the exact
+UTF-8 index and performance CSV bytes using `X-Titan-Layout: text-v1`.
+The index places the growing frame array last. The browser omits the
+closing two bytes `]}` from its proposed prefix. It offers the entire
+previous CSV, including a partial last line if one was present. The
+parser uses only complete lines. The server compares against the
+current joined index and CSV independently. An insert, edit or
+truncation within a proposed prefix results in a whole file response.
+Each request still checks the run version. The browser keeps the
+original byte arrays alongside parsed values for open histories.
+Fetching a suffix saves bandwidth. The server still reads, joins and
+hashes history, and the browser still parses the reconstructed text.
+
+The [public mobile check](text-public.jsonl) used Run 60 through
+Tailscale Funnel. The [loopback trial](text-live.jsonl) ended at the
+same step where the public test began. Both decoded the identical
+5,798,800 profile bytes at step 108. Sizes below are response body
+bytes for each new step. The baseline combines the same incremental
+profile response with a full compressed index and performance CSV.
+The test requested both complete text files separately at the same
+version to measure that baseline and verify their reconstructed
+prefixes. Ordinary browsing omits those extra requests. The unchanged
+catalog request and HTTP headers are excluded from both totals.
+
+| Step | Profile | Index | Performance | Previous total | New total |
+|---|---:|---:|---:|---:|---:|
+| 109 | 24,424 | 581 | 130 | 81,553 | 25,135 |
+| 110 | 24,893 | 582 | 131 | 82,492 | 25,606 |
+
+The [loopback reopen check](text-reopen.jsonl) on Run 57 took
+5.506 s cold and 0.963 s on reopening with the mobile settings above.
+These are individual observations. Cold loads require all history.
+To repeat, use the [live test](../../../../test/explorer_cloud_live.cjs)
+on a growing run and the scratch restart and cache tests above.
+The live test waits for two newer frames and requires that each
+version stay available through its independent verification reads.
+
+```sh
+python3 -B test/test_explorer_server.py
+node test/explorer_cloud_live.cjs "${URL}?run=run60" "$Z"
+```
