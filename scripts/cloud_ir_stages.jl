@@ -19,6 +19,13 @@ function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false)
         edge = (4/3)*Titan.Constants.A_RAD*T^4*frac[1] - (4/3)*sink[:ir_bath]
         rays = Titan.TimeRays.field(old.ir.grid.disk,old.ir.old)
         previous = Titan.TimeRays.moments!(rays,old.ir.grid.disk)
+        if haskey(sink,:ir_shift)
+            # Reintegrate the actual trial half chords. Their
+            # extrapolation to the saved history was checked above.
+            field = Titan.TimeRays.field(old.ir.grid.disk,sink[:ir_trial])
+            projected = Titan.TimeRays.moments!(field,old.ir.grid.disk)
+            factors = Titan.TimeRays.factors!(similar(projected),old.ir.grid,field,sink[:ir_bath])
+        end
         mismatch = zeros(st.nz+1)
         first(faces)==1 || error("Need contiguous faces from the centre")
     end
@@ -75,6 +82,10 @@ function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false)
             equation = sink[:residual][(k-1)*L.neqn+Titan.Residuals.idx_E(L,1)]/(w.dVθ[k]*loss)
             row = (;row...,pair,weight,angular,moment=w.Eθ[1,k],moment_error=force-gradient+inertia,
                     transported,carry,leakage,equation)
+            if haskey(sink,:ir_shift)
+                row = (;row...,shift=sink[:ir_shift][k],stored=projected[k]+sink[:ir_bath],
+                       f_history=factors[k],f_solve=w.f_edd[1,k])
+            end
         end
         all(isfinite,values(row)) || error("Nonfinite stage budget")
         row

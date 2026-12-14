@@ -58,6 +58,17 @@ def check(folder):
             moment = float(row["moment"])
             gap = moment - float(row["angular"])
             assert abs(gap-math.fsum(terms)) <= 2*100*sys.float_info.epsilon*abs(moment)
+            if "stored" in row:
+                scale = 2*100*sys.float_info.epsilon*abs(moment)
+                stored, shift = float(row["stored"]), float(row["shift"])
+                assert abs(stored-float(row["angular"])-shift) <= scale
+                assert abs(shift-float(row["leakage"])) <= scale
+                assert abs(moment-stored-terms[0]-terms[2]) <= scale
+                # The pressure anisotropy must match even if the
+                # history has a small inherited scalar storage error.
+                solve = moment*(float(row["f_solve"])-1/3)
+                history = stored*(float(row["f_history"])-1/3)
+                assert abs(solve-history) <= scale
             if float(row["weight"])==0 and int(row["face"]) in radius:
                 # Residual in unscaled acceleration units. Subtraction
                 # in the two expressions can lose the smallest bits.

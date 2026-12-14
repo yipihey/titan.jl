@@ -4,6 +4,8 @@
 the direction of the gas velocity at two inner faces. The new angular
 and moment energies disagree near the optical depth transition. The
 trial does not establish the time of formation or the mass of a star.
+The [shared energy flux trial](../projection/README.md) tests a
+correction on these same four intervals.
 
 ## Independent intervals
 
