@@ -122,3 +122,42 @@ for field in ("fit_erg_s","thin_erg_s"):
           for a,b in zip(rows[49:69],rows[50:70],strict=True)))
 PY
 ```
+
+## Replay in the explorer
+
+Open `?run=run60&view=hd-cooling` on the 60-run viewer. The comparison
+opens at the last measured step if the selected frame lacks these data.
+Choose the cloud or vacuum comparison from the history menu. The existing
+`view=hd` still shows fractionation. Replays attach to a verified
+checkpoint sequence, with one row per accepted step. The initial frame
+and steps after 110 have no replay data. Exported rows carry the digest of
+the replay CSV wherever a measurement is present.
+
+The [public viewer check](public.json) covered 131 frames at step 130.
+The phone-sized Chromium test verified all 2,750 attached measurements
+against CSV, checked all three comparison ratios at step 57 and exercised
+hover, tapping, seeking, export and gaps. The abundance check covered
+1,000 shell samples. Its maximum relative discrepancy was 9.16e−8
+rounded up. The original Run 57 cooling comparison still passed all 350
+measurements in the staged viewer.
+
+Using the same variables as above, generate and attach a replay.
+Supply `--ir-replay` when starting a viewer with the original Z directory.
+Use the name assigned to Z in the viewer. For a single run this is run1.
+The mobile comparison test also needs at least one frame beyond the audit.
+
+```sh
+pin="$OUT/prefix.sha256"
+python3 -B scripts/cloud_hd_opacity.py "$Z" "$pin" "$CAT" "$WHEEL" 110 --explorer > "$OUT/replay.csv"
+python3 -B test/check_cloud_hd.py "$Z" "$pin" 0 23 35 36 68 69 72 74 90 104 > "$OUT/frac.csv"
+bin/titan explore "$Z" --ir-replay "$Z" "$pin" "$OUT/replay.csv"
+```
+
+From another terminal with the same variables and URL set to the
+printed base URL, including its trailing slash, run
+
+```sh
+python3 -B scripts/explorer/verify.py "$URL" run1 "$Z" --ir-replay "$pin" "$OUT/replay.csv"
+node test/explorer_hd_loss.cjs "$URL" run1 "$OUT/replay.csv"
+node test/explorer_hd.cjs "${URL}?run=run1&view=hd" "$OUT/frac.csv"
+```
