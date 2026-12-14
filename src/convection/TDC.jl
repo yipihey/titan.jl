@@ -214,9 +214,10 @@ function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen:
                w[k] * ((mn - mo) + dt * (Φh - Φl))) / mn
         gh  = (w[k + 1] - w[k]) / (r[k + 1] - r[k])
         gl  = (w[k] - w[k - 1]) / (r[k] - r[k - 1])
+        gc  = (w[k + 1] - w[k - 1]) / (r[k + 1] - r[k - 1])
         Gh  = par.α_t * B.rhoz[k]     * B.ellz[k]     * 0.5 * (w[k] + w[k + 1]) * gh
         Gl  = par.α_t * B.rhoz[k - 1] * B.ellz[k - 1] * 0.5 * (w[k - 1] + w[k]) * gl
-        dif = (G.Az[k] * Gh - G.Az[k - 1] * Gl) / mn + par.α_t * B.ell[k] * 0.5 * (gl * gl + gh * gh)
+        dif = (G.Az[k] * Gh - G.Az[k - 1] * Gl) / mn + par.α_t * B.ell[k] * (gc * gc)
         F[k] = adv - dt * dif - dt * tdc_local(w[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par, B.inv_cs2[k])
     end
     return F

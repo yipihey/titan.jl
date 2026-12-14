@@ -22,6 +22,7 @@ zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 """
 module Residuals
 
+using LinearAlgebra: lu!, ldiv!, issuccess
 using ForwardDiff
 using ForwardDiff: value
 using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_MAX_SLOTS, titan_slot, titan_pfor
@@ -3860,10 +3861,264 @@ function conduction_table_summary(st::SimState, cfg::TitanConfig; xHp_max::Float
     return (length(d), isempty(d) ? 0.0 : maximum(e -> e.ratio, d))
 end
 
+"""
+    polish_ynuc_at_trial!(st_try, old, cfg, bc, L, dt, θ, ω_mer; underflow_guard = 1e-250) -> Bool
+
+Fast implicit block-tridiagonal `6g-nuc` (`advection + C_mix(w_try) + network_rates!`) Newton polish
+on `st_try.Y_nuc` at fixed trial hydro/thermal/convective state `(r_try, rho_try, T_try, u_try, w_try)`.
+Eliminates the bilinear turbulent-mixing flux overshoot `ΔC_mix(Δw) * ΔY` (and componentwise `posmap`
+distortion across convective burning zones) when a large convective-velocity adjustment `Δw` at `α = 1`
+leaves all non-nuclear equations in Armijo descent while spiking `R[idx_Y]`.
+
+Uses the exact `Float64` workspace arrays (`dmn, dmθ, rθ, rcθ, ur, dmdt, dθ, Tθ, C_mix`) just populated
+by `residual!` on `st_try`. Never modifies `residual!` or `jv_ad!`, and its output is accepted by
+`NewtonKrylov` ONLY if a subsequent full 43-equation `residual!` check confirms strict global Armijo descent.
+"""
+struct _YNucPolTag end
+
+function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
+                               L::EqLayout, dt::Float64, θ::Float64, ω_mer::Vector{Float64};
+                               underflow_guard::Float64 = 1.0e-250)
+    ny = L.ny
+    nz = st_try.nz
+    nb = nz + 1
+    (ny == NNUC_NS && st_try.nnuc == NNUC_NS && dt > 0.0 && θ > 0.0) || return false
+    rws = _resid_ws(Float64, nz, L.ng, L.ns, NNUC_NS)
+    length(rws.dmn) == nz || return false
+
+    is_lag = cfg.mesh.mode == :lagrangian
+    ltdc   = cfg.convection.enabled && L.iw > 0
+    dmn    = rws.dmn
+    dmθ    = rws.dmθ
+    rθ     = rws.rθ
+    rcθ    = rws.rcθ
+    ur     = rws.ur
+    dmdt   = rws.dmdt
+    dθ     = rws.dθ
+    Tθ     = rws.Tθ
+    C_mix  = rws.C_mix
+
+    Y_bak    = copy(st_try.Y_nuc)
+    Y_cur    = copy(Y_bak)
+    Y_cand   = Matrix{Float64}(undef, ny, nz)
+    Yθ_loc   = Matrix{Float64}(undef, ny, nz)
+    Ydot_loc = zeros(Float64, ny, nz)
+    RY       = Matrix{Float64}(undef, ny, nz)
+    RY_cand  = Matrix{Float64}(undef, ny, nz)
+    Ys_row   = Vector{Float64}(undef, nz)
+    Yf_row   = Vector{Float64}(undef, nb)
+    fm_row   = Vector{Float64}(undef, nb)
+    ω_y      = Matrix{Float64}(undef, ny, nz)
+    @inbounds for k in 1:nz
+        off = (k - 1) * L.neqn
+        for i in 1:ny
+            ω_y[i, k] = ω_mer[off + idx_Y(L, i)]
+        end
+    end
+
+    function eval_ry!(out::Matrix{Float64}, Y_in::Matrix{Float64})
+        @inbounds for k in 1:nz
+            for i in 1:ny
+                Yθ_loc[i, k] = θ * Y_in[i, k] + (1.0 - θ) * old.Y_nuc[i, k]
+            end
+            if Tθ[k] < 1.0e5
+                for i in 1:ny
+                    Ydot_loc[i, k] = 0.0
+                end
+            else
+                network_rates!(view(Ydot_loc, :, k), dθ[k], Tθ[k], view(Yθ_loc, :, k))
+            end
+        end
+        @inbounds for i in 1:ny
+            for k in 1:nz
+                Ys_row[k] = Yθ_loc[i, k]
+            end
+            Yf_row[1] = Ys_row[1]
+            fm_row[1] = 0.0
+            for j in 2:nz
+                Yf_row[j] = is_lag ? 0.0 : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz)
+                fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : 0.0
+            end
+            Yf_row[nb] = (bc.outer_kind == :inflow && ur[nb] < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
+                         Float64(bc.Y_outer[i]) : Ys_row[nz]
+            fm_row[nb] = 0.0
+            for k in 1:nz
+                out[i, k] = (dmn[k] * Y_in[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +
+                            (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k]) +
+                            (fm_row[k + 1] - fm_row[k]) -
+                            dmθ[k] * Ydot_loc[i, k]
+            end
+        end
+        m2 = 0.0
+        @inbounds for k in 1:nz, i in 1:ny
+            v = ω_y[i, k] * out[i, k]
+            if !isfinite(v)
+                return Inf
+            end
+            m2 += v * v
+        end
+        return sqrt(m2)
+    end
+
+    m_init = eval_ry!(RY, Y_cur)
+    (isfinite(m_init) && m_init > 0.0) || return false
+    m_cur = m_init
+
+    # Precompute fixed transport tridiagonal coefficients (`sub_s`, `diag_s`, `sup_s`)
+    sub_s  = zeros(Float64, nz)
+    diag_s = zeros(Float64, nz)
+    sup_s  = zeros(Float64, nz)
+    @inbounds for k in 1:nz
+        diag_s[k] = dmn[k] / dt
+    end
+    if ltdc
+        @inbounds for j in 2:nz
+            c = θ * C_mix[j]
+            diag_s[j - 1] += c
+            sup_s[j - 1]  -= c
+            diag_s[j]     += c
+            sub_s[j]      -= c
+        end
+    end
+    if !is_lag
+        @inbounds for j in 2:nz
+            c = θ * dmdt[j]
+            if ur[j] >= 0.0
+                diag_s[j - 1] += c
+                sub_s[j]      -= c
+            else
+                sup_s[j - 1]  += c
+                diag_s[j]     -= c
+            end
+        end
+        if !(bc.outer_kind == :inflow && ur[nb] < 0.0 && bc.Y_outer !== nothing)
+            diag_s[nz] += θ * dmdt[nb]
+        end
+    end
+
+    G_mod = zeros(Float64, ny, ny, nz)
+    d_mod = zeros(Float64, ny, nz)
+    ΔY    = zeros(Float64, ny, nz)
+    A_k   = zeros(Float64, ny, ny)
+    U_mat = zeros(Float64, ny, ny)
+    rhs_k = zeros(Float64, ny)
+    J_nuc = zeros(Float64, ny, ny)
+    DType = ForwardDiff.Dual{ForwardDiff.Tag{_YNucPolTag,Float64},Float64,NNUC_NS}
+    Yd_du = Vector{DType}(undef, ny)
+    Y_du  = Vector{DType}(undef, ny)
+    unit_p = ntuple(j -> ForwardDiff.Partials{NNUC_NS,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(NNUC_NS))), Val(NNUC_NS))
+    q_thr = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
+
+    for _ in 1:6
+        solve_ok = true
+        @inbounds for k in 1:nz
+            fill!(A_k, 0.0)
+            dk = diag_s[k]
+            for i in 1:ny
+                A_k[i, i] = dk
+                rhs_k[i]  = -RY[i, k]
+            end
+            if Tθ[k] >= 1.0e5
+                for i in 1:ny
+                    Y_du[i] = DType(θ * Y_cur[i, k] + (1.0 - θ) * old.Y_nuc[i, k], unit_p[i])
+                end
+                network_rates!(Yd_du, dθ[k], Tθ[k], Y_du)
+                fac_n = θ * dmθ[k]
+                for j in 1:ny
+                    for i in 1:ny
+                        A_k[i, j] -= fac_n * ForwardDiff.partials(Yd_du[i], j)
+                    end
+                end
+            end
+            if k >= 2 && sub_s[k] != 0.0
+                sk = sub_s[k]
+                for j in 1:ny, i in 1:ny
+                    A_k[i, j] -= sk * G_mod[i, j, k - 1]
+                end
+                for i in 1:ny
+                    rhs_k[i] -= sk * d_mod[i, k - 1]
+                end
+            end
+            fill!(U_mat, 0.0)
+            if k < nz && sup_s[k] != 0.0
+                uk = sup_s[k]
+                for i in 1:ny
+                    U_mat[i, i] = uk
+                end
+            end
+            for i in 1:ny
+                if Y_cur[i, k] <= q_thr && RY[i, k] >= 0.0
+                    for j in 1:ny
+                        A_k[i, j]   = 0.0
+                        U_mat[i, j] = 0.0
+                    end
+                    A_k[i, i] = 1.0
+                    rhs_k[i]  = 0.0
+                end
+            end
+            F_lu = lu!(A_k; check = false)
+            if !issuccess(F_lu)
+                solve_ok = false
+                break
+            end
+            ldiv!(view(d_mod, :, k), F_lu, rhs_k)
+            if k < nz
+                ldiv!(view(G_mod, :, :, k), F_lu, U_mat)
+            end
+        end
+        (solve_ok && all(isfinite, d_mod)) || break
+
+        @inbounds for i in 1:ny
+            ΔY[i, nz] = d_mod[i, nz]
+        end
+        @inbounds for k in (nz - 1):-1:1
+            for i in 1:ny
+                s = d_mod[i, k]
+                for j in 1:ny
+                    s -= G_mod[i, j, k] * ΔY[j, k + 1]
+                end
+                ΔY[i, k] = s
+            end
+        end
+        all(isfinite, ΔY) || break
+
+        @inbounds for k in 1:nz, i in 1:ny
+            if Y_cur[i, k] <= q_thr && ΔY[i, k] < 0.0
+                ΔY[i, k] = 0.0
+            end
+        end
+
+        β = 1.0
+        step_ok = false
+        for _ in 1:9
+            @inbounds for k in 1:nz, i in 1:ny
+                Y_cand[i, k] = max(Y_cur[i, k] + β * ΔY[i, k], underflow_guard)
+            end
+            m_cand = eval_ry!(RY_cand, Y_cand)
+            if isfinite(m_cand) && m_cand < (1.0 - 1.0e-4 * β) * m_cur
+                copyto!(Y_cur, Y_cand)
+                copyto!(RY, RY_cand)
+                m_cur = m_cand
+                step_ok = true
+                break
+            end
+            β *= 0.5
+        end
+        (!step_ok || m_cur <= 1.0e-11) && break
+    end
+
+    if m_cur < 0.90 * m_init
+        copyto!(st_try.Y_nuc, Y_cur)
+        return true
+    end
+    copyto!(st_try.Y_nuc, Y_bak)
+    return false
+end
+
 export BoundarySpec, EqLayout, idx_E, idx_F, idx_x, idx_Y, NewtonScales, compute_scales, apply_update!,
        conduction_table_diagnostic, conduction_table_summary,
        ideal_eos, eval_eos, comp_moments, phase1_opacity, eval_opacity,
        accum_lyman_cols!, state_lyman_cols,
-       OldStageData, build_old_stage, precomp_nuc_eos, residual!
+       OldStageData, build_old_stage, precomp_nuc_eos, residual!, polish_ynuc_at_trial!
 
 end # module Residuals

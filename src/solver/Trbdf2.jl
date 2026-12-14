@@ -503,20 +503,29 @@ Prevents high-branch steps from jumping blindly across the entire H⁻ opacity t
 function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig, dt::Float64)
     (cfg.radiation.enabled && dt > 0.0) || return Inf
     nz = st_1.nz
+    is_eul = cfg.mesh.mode != :lagrangian
     dt_c = Inf
     @inbounds for k in 1:nz
         ρ1 = st_1.rho[k]
-        ρ1 >= 1.0e-11 || continue
+        ρ1 >= 1.0e-12 || continue
         drk = st_1.r[k + 1] - st_1.r[k]
-        (drk > 0.0 && ρ1 * drk >= 100.0) || continue
+        (drk > 0.0 && ρ1 * drk >= 20.0) || continue
         T0 = st_n.T[k]
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
-        (max(T0, T1) >= 2800.0 && min(T0, T1) <= 11000.0) || continue
+        (max(T0, T1) >= 2800.0 && min(T0, T1) <= 25000.0) || continue
         dlnT = abs(log(T1 / T0))
-        dlnT > 0.22 || continue
-        dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
-        dt_k < dt_c && (dt_c = dt_k)
+        if dlnT > 0.22
+            dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
+            dt_k < dt_c && (dt_c = dt_k)
+        end
+        if is_eul && st_1.u[k] > st_1.u[k + 1] && st_n.rho[k] > 0.0
+            dlnρ = abs(log(ρ1 / st_n.rho[k]))
+            if dlnρ > 0.35
+                dt_r = max(0.35 * dt / dlnρ, 0.25 * dt)
+                dt_r < dt_c && (dt_c = dt_r)
+            end
+        end
     end
     return dt_c
 end
@@ -751,7 +760,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                              allow_cross_stage_reuse = allow_csr)
                         st2_it     = res2.niters
                         st2_cauchy = res2.ncauchy
-                        if !res2.converged && allow_csr
+                        if !res2.converged && allow_csr && nk.used_cross_stage_step
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = newton_solve!(st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
@@ -777,17 +786,18 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 max_st_it  = max(res1.niters, st2_it)
                                 has_cauchy = (res1.ncauchy + st2_cauchy) > 0
                                 under_res  = (0.0 < err < 0.15)
-                                low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
                                 fac_max = if nrej_newton > 0
-                                    1.0
+                                    0.90
                                 elseif has_cauchy
-                                    (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
+                                    (max_st_it <= 8 && under_res) ? 1.05 : 0.90
                                 elseif max_st_it >= 16
-                                    under_res ? 1.35 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
-                                elseif max_st_it >= 11
-                                    under_res ? 1.35 : 1.05
+                                    clamp(15.0 / max_st_it, 0.85, 0.95)
+                                elseif max_st_it >= 12
+                                    under_res ? 1.05 : 1.0
+                                elseif max_st_it >= 9
+                                    under_res ? 1.20 : 1.10
                                 elseif max_st_it >= 7
-                                    under_res ? 1.5 : 1.2
+                                    under_res ? 1.35 : 1.20
                                 else
                                     1.5
                                 end
@@ -824,7 +834,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     end
                 end
 
-                if nrej_newton >= 2
+                if nrej_newton >= 4
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
                     res_be = newton_solve!(st, old_n, nk, cfg, bc, L, dt, 1.0;
@@ -835,9 +845,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         st.time += dt
                         st.dt    = dt
                         dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
-                        st.dt_next = clamp(min(dt * (nrej_newton > 0 ? 1.0 : 1.15), dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        st.dt_next = clamp(min(dt * 0.90, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
-                        st.ctrl.be_fallback_left = 3
+                        st.ctrl.be_fallback_left = 0
                         st.ctrl.n_accept += 1
                         _flush_rejects!(st, nrej_newton, nrej_err)
                         return (ok = true, dt_used = dt, mode = :be_fallback,
