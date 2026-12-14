@@ -1,6 +1,18 @@
 using Test
 include("../scripts/refine_cloud_step.jl")
 
+@testset "Reaching Run 57 step 41 inside Run 58 step 45" begin
+    start = (13909516031742.059,3.4332275390625e-5)
+    end_clock = (14130316376957.57,-0.000392913818359375)
+    dt = 220800345215.5113
+    @test Titan.State.clock_after(start...,dt)==end_clock
+    half = Titan.State.clock_after(start...,dt/2)
+    @test Titan.State.clock_after(half...,dt/2)==end_clock
+    @test refinement_cap(start,end_clock,Inf,1e-4,true)==dt
+    @test_throws "exact window" refine_cloud_step(nothing,"","",1,[1];exact_window=true)
+    @test_throws "exact window" refine_cloud_step(nothing,"","",1,[1];exact_window=true,window_s=dt,target_step=true)
+end
+
 @testset "A trial step one ulp short must leave a feasible remainder" begin
     # Run 57, step 260 to the first quarter of 261. The nominal
     # duration fits but the controller proposed the preceding Float64.

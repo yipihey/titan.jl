@@ -1,6 +1,6 @@
 """Check physical intervals and controller counts in refine_cloud_step.jl output.
 
-python3 -B scripts/refinement_cost.py [--allow-be] [--window-s SECONDS] [--trial-reference PATH] RUN REFINEMENT_DIR > cost.csv
+python3 -B scripts/refinement_cost.py [--allow-be] [--window-s SECONDS [--exact-window]] [--trial-reference PATH] RUN REFINEMENT_DIR > cost.csv
 """
 import argparse
 import csv
@@ -96,10 +96,14 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
                 expected = math.inf
             elif reference_target != target:
                 raise ValueError("Reference step has the wrong target")
-        elif precise and free and proposal >= expected:
-            if clock_after(stamp(row,"from"),expected) != stamp(row,"target"):
+        elif precise and free:
+            # A slightly shorter proposal may strand an interval that
+            # the solver cannot legally advance, even if the cap fits.
+            proposed = clock_after(stamp(row,"from"),min(proposal,expected))
+            goal = stamp(row,"target")
+            if proposed != goal and (proposal >= expected or clock_after(proposed,limits["dt_min"]) > goal):
                 expected /= 2
-                if expected < limits["dt_min"]:
+                if not limits["dt_min"] <= expected <= proposal:
                     raise ValueError("Two-part target cannot be split above dt_min")
                 splits += 1
         endpoint = start + min(proposal,expected)
@@ -148,7 +152,7 @@ def check_reference(row, saved, ledger):
             raise ValueError("Different reference "+key)
 
 
-def cost(root, out, *, window_s=None, trial_reference=None, allow_be=False):
+def cost(root, out, *, window_s=None, trial_reference=None, allow_be=False, exact_window=False):
     with (out/"resolution.csv").open() as f:
         results = list(csv.DictReader(f))
     with (out/"substeps.csv").open() as f:
@@ -184,10 +188,20 @@ def cost(root, out, *, window_s=None, trial_reference=None, allow_be=False):
     b, end, duration, tail = checkpoint(original)
     if (a,b)!=(k-1,k) or not (start,lo) < (end,tail) or results[0]["bins"]!="1":
         raise ValueError("Invalid reference interval")
-    end = interval_end(start,end,window_s)
     free_dt = None
+    if exact_window:
+        if not precise or window_s is None:
+            raise ValueError("An exact window needs a duration and a two-part clock")
+        goal = clock_after((start,lo),window_s)
+        if not (start,lo) < goal < (end,tail):
+            raise ValueError("Window must end strictly inside the step")
+        end,tail = goal
+        free_dt = window_s
+    else:
+        end = interval_end(start,end,window_s)
+        if window_s is not None:
+            tail = 0.
     if window_s is not None:
-        tail = 0.
         reference, = cost(root,out/"reference",trial_reference=trial_reference,allow_be=allow_be)
         if reference["step"] != k:
             raise ValueError("Window belongs to a different step")
@@ -252,6 +266,7 @@ def cost(root, out, *, window_s=None, trial_reference=None, allow_be=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window-s",type=float)
+    parser.add_argument("--exact-window",action="store_true")
     parser.add_argument("--trial-reference",type=Path)
     parser.add_argument("--allow-be",action="store_true")
     parser.add_argument("root",type=Path)

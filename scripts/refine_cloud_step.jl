@@ -12,6 +12,7 @@
 # output time. Its original proposal can exceed the remaining interval.
 # --window-s=SECONDS first reproduces the whole archived step in reference/,
 # then compares refinements over just its leading SECONDS in the main output.
+# Add --exact-window to preserve the two-part clock when adding SECONDS.
 # --trial-reference=PATH uses a separate trial endpoint when testing a
 # solver change. The run still supplies the initial state. Reproducing the
 # trial exactly is required before interpreting any refined steps.
@@ -141,8 +142,10 @@ end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
-                           sensitivity_limit=nothing,save_stage=false,observe=nothing,
+                           sensitivity_limit=nothing,save_stage=false,observe=nothing,exact_window=false,
                            save_substeps=false,allow_be=false,radiation=false)
+    exact_window && (isnothing(window_s) || target_step) &&
+        error("An exact window needs a duration and a free reference step")
     if save_stage
         bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
             error("Only save stages for a single reference interval")
@@ -182,16 +185,19 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
     end
     stop = expected.time
     precise = hasproperty(initial,:time_lo)
-    free = !target_step && window_s === nothing
+    exact_window && !precise && error("An exact window needs a two-part clock")
+    free = !target_step && (window_s === nothing || exact_window)
+    duration = isnothing(window_s) ? expected.dt : window_s
     end_clock = _clock(expected)
     if precise && free
         Titan.State.clock_after(_clock(initial)...,expected.dt)==end_clock ||
             error("Reference is not a free step. Check --target-step")
     end
     if window_s !== nothing
-        stop = initial.time + window_s
-        end_clock = (stop,0.)
-        initial.time < stop < expected.time || error("Window must end strictly inside the step")
+        end_clock = exact_window ? Titan.State.clock_after(_clock(initial)...,window_s) :
+                                   (initial.time + window_s,0.)
+        stop = first(end_clock)
+        _clock(initial) < end_clock < _clock(expected) || error("Window must end strictly inside the step")
         refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
                           convection,shells,momentum_face,target_step,trial_reference,allow_be)
         hashes == Experiment.digest.(paths) || error("Reference files changed")
@@ -207,7 +213,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             goal = if i == n
                 end_clock
             elseif precise && free
-                Titan.State.clock_after(_clock(initial)...,expected.dt*(i/n))
+                Titan.State.clock_after(_clock(initial)...,duration*(i/n))
             else
                 (initial.time + (stop-initial.time)*(i/n),0.)
             end
@@ -218,7 +224,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                 if sensitivity && st.step-initial.step >= sensitivity_limit
                     error("Sensitivity work limit reached before the reference clock")
                 end
-                cap = if n==1 && free && !sensitivity
+                cap = if n==1 && free && !sensitivity && window_s === nothing
                     Inf
                 elseif precise
                     refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,free)
@@ -333,6 +339,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
     allow_be = "--allow-be" in ARGS
     radiation = "--radiation" in ARGS
     target_step = "--target-step" in ARGS
+    exact_window = "--exact-window" in ARGS
     windows = filter(arg -> startswith(arg,"--window-s="),ARGS)
     window_s = isempty(windows) ? nothing : parse(Float64,split(only(windows),'=';limit=2)[2])
     faces = filter(arg -> startswith(arg,"--momentum-face="),ARGS)
@@ -340,8 +347,8 @@ if abspath(PROGRAM_FILE) == @__FILE__
     convection = "--convection" in ARGS || !isempty(faces)
     trials = filter(arg -> startswith(arg,"--trial-reference="),ARGS)
     trial_reference = isempty(trials) ? nothing : split(only(trials),'=';limit=2)[2]
-    args = filter(arg -> !(arg in ("--shells","--convection","--target-step","--allow-be","--radiation") || arg in faces || arg in windows || arg in trials),ARGS)
-    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells|--allow-be] [--radiation] [--target-step] [--momentum-face=N] [--window-s=SECONDS]")
+    args = filter(arg -> !(arg in ("--shells","--convection","--target-step","--allow-be","--radiation","--exact-window") || arg in faces || arg in windows || arg in trials),ARGS)
+    length(args)>=5 || error("Expected TABLES RUN NEW_OUT STEP 1 [2 4 ...] [--convection|--shells|--allow-be] [--radiation] [--target-step] [--momentum-face=N] [--window-s=SECONDS [--exact-window]]")
     refine_cloud_step(replay_tables(args[1],args[2]),args[2],args[3],parse(Int,args[4]),
-                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,trial_reference,allow_be,radiation)
+                      parse.(Int,args[5:end]);convection,shells,momentum_face,target_step,window_s,exact_window,trial_reference,allow_be,radiation)
 end

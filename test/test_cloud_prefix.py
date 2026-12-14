@@ -243,6 +243,19 @@ class CloudPrefix(unittest.TestCase):
         self.assertRaises(ValueError,check_proposals,[row(start,dt)],*args,free=True)
         self.assertRaises(ValueError,check_proposals,rows,*args)
 
+    def test_one_ulp_short_proposal_cannot_leave_a_subminimum_interval(self):
+        start = (1.3741890106815038e14,0.0032348311628993542)
+        dt = 1114.2498386225475
+        proposal = 1114.2498386225473
+        goal = prefix.clock_after(start,dt)
+        row = dict(bins=4,from_s=start[0],from_lo_s=start[1],target_s=goal[0],
+                   target_lo_s=goal[1],proposal_s=proposal,cap_s=dt/2,dt_used=dt/2,
+                   time_lo_s=prefix.clock_after(start,dt/2)[1],next_s=proposal,
+                   rejected_newton=0,rejected_error=0)
+        args = proposal,proposal,(0,0),dict(dt_min=1e-4,dt_max=dt)
+        self.assertEqual(check_proposals([row],*args,free=True),1)
+        self.assertRaises(ValueError,check_proposals,[dict(row,cap_s=dt)],*args,free=True)
+
     def test_refinement_resolves_subtick_duration(self):
         t = 1.e14
         dt = 2.**-9
