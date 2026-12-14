@@ -1,4 +1,5 @@
-# Isolate the Eulerian density cap from 5c940226. Only the next proposed
+# Isolate the density cap or an explicit growth factor from 5c940226.
+# STEP=FACTOR tests a growth cap, with zone zero. Only the next proposed
 # timestep changes. Each pair starts at one immutable accepted state.
 using Titan
 using Titan.Trbdf2: H2Coupling, advance_step!
@@ -6,6 +7,20 @@ using Titan.EnergyLedger: check_trbdf2_energy
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 include("replay_tables.jl")
 include("verified_cloud.jl")
+include("cloud_refinement.jl")
+include("cloud_window_steps.jl")
+
+# Change one proposal only, then let the ordinary controller advance
+# to the exact time of an archived endpoint, including all retries.
+function growth_window(lit,root,pin,out,start,stop,factor)
+    verify_cloud_inputs(root,pin,start,stop)
+    _,cfg,bc = Experiment.restore(root;exact_runtime=true)
+    s = archived_cloud_state(root,cfg,start)
+    goal = _clock(archived_cloud_state(root,cfg,stop))
+    mkdir(out)
+    advance_window(lit,root,out,s,cfg,bc,[goal],i->false;initial_cap=s.dt*factor)
+    verify_cloud_inputs(root,pin,start,stop)
+end
 
 function density_cap(a,b)
     a.r == b.r || error("Expected fixed grid")
@@ -24,7 +39,7 @@ function density_cap(a,b)
     cap,zone
 end
 
-function compare_density_cap(lit,root,pin,out,steps)
+function compare_density_cap(lit,root,pin,out,steps; factors=Dict{Int,Float64}())
     inputs = sort!(unique(vcat(steps.-1,steps,steps.+1)))
     verify_cloud_inputs(root,pin,inputs)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -34,8 +49,9 @@ function compare_density_cap(lit,root,pin,out,steps)
     for k in steps
         before = archived_cloud_state(root,cfg,k)
         ref = archived_cloud_state(root,cfg,k+1)
-        cap,zone = density_cap(archived_cloud_state(root,cfg,k-1),before)
-        cap<before.dt_next || error("Nonbinding density cap at step $k")
+        cap,zone = haskey(factors,k) ? (before.dt*factors[k],0) :
+                   density_cap(archived_cloud_state(root,cfg,k-1),before)
+        0 < cap < before.dt_next || error("Invalid or nonbinding cap at step $k")
         L = Experiment.check_layout(before,cfg)
         for trial in (false,true)
             st,stage = copy(before),copy(before)
@@ -63,5 +79,9 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS)>=5 || error("Expected TABLES RUN PIN NEW_DIR STEP [...]")
-    compare_density_cap(ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+    entries = split.(ARGS[5:end],'=';limit=2)
+    steps = parse.(Int,first.(entries))
+    allunique(steps) || error("Repeated step")
+    factors = Dict(k=>parse(Float64,last(e)) for (k,e) in zip(steps,entries) if length(e)==2)
+    compare_density_cap(ARGS[1:4]...,steps;factors)
 end

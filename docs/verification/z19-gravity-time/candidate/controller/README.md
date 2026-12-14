@@ -23,13 +23,64 @@ same stage counts and states. Only the *following* proposal is affected.
 
 At 139 there was one Cauchy correction. At 150 a small local time
 error allowed 35% growth despite a difficult solve. Restraining growth
-after such a step is worth testing. At 266 the other rule actually
+after such a step helped in two selected intervals below. At 266 the other rule
 allows a 13.3% longer next proposal because it raises the minimum cap
 from 0.75 to 0.85. A stage sum conflates two sources of work. Record
 the maximum Newton count in *one* gas solve and the number of transfer
 iterations separately. Compare both at fixed physical times, including
 all discarded attempts. Reducing the average step size alone can reduce
 the rejected fraction while increasing total work.
+
+### Paired trials and cost at equal physical time
+
+The [one-step trials](proposals.csv) change the upper bound on just
+the first proposal after 139 and 150. The factor is calculated using
+the original stage counts. Each control reproduces the entire next
+accepted state with a fresh workspace. Each smaller proposal passes
+on the first attempt. At 140 it advances three times the original
+accepted duration, at 151 about 1.26 times.
+
+The [continuous trials](windows/work.csv) independently repeat those
+first proposals. After that the original controller runs until the
+two-part clock of the fourth following archived step. The last step
+is capped at the comparison time. Both controls use the original
+managed history. Work includes discarded attempts. The cold trials
+compute an initial line transfer that the live run reused.
+
+| Interval | Steps | Newton rejections | GMRES | Transfers | Maximum ΔT (K) | Maximum absolute ΔxH₂ |
+|---|---:|---:|---:|---:|---:|---:|
+| [139 to 143](windows/139.csv) | 4 → 2 | 2 → 0 | 6,547 → 1,689 | 29 → 11 | 0.0111 | 1.31 × 10⁻⁶ |
+| [150 to 154](windows/150.csv) | 4 → 2 | 2 → 0 | 7,653 → 2,631 | 28 → 11 | 0.00152 | 1.84 × 10⁻⁶ |
+
+These are work counts. Wall time includes compilation in the first
+trial. Maximum relative density differences are 1.014 × 10⁻⁵ or
+less. H₂ escape increased by 14.6 and 17.5 parts per million.
+The sum of absolute step energy imbalances divided by total H₂
+escape increased from 7.52 to 20.1 parts per million in the first
+interval and from 0.0395 to 0.125 in the second. The original
+trajectory has its own discretization error. Taking larger
+accepted steps can trade accuracy for lower work.
+
+### How often would this change a step?
+
+The [screen](exposure.csv) selects 150 unretried TR-BDF2 steps with
+positive local error below 0.15, growth chosen by the controller,
+no extra line calls and a following step through 357. Excluding extra
+calls avoids counting failed endpoint solves in the stage maximum.
+At least 31 Newton iterations across two stages imply at least 16
+in one. In that case the proposed growth factor cannot exceed 15/16
+even if the Cauchy flag is unknown. Of 66 steps that must get smaller
+proposals by this test, 20 had Newton rejections on the next original
+step and 46 did not. Other steps may also change. The screen cannot
+predict retries along the changed trajectory.
+
+The two windows were chosen for known failures. Both benefit from
+avoiding a large increase after a costly low-error step. They provide
+no evidence for raising the cap at 266 or for shrinking all steps
+with many H₂ refreshes. Test longer intervals including successful
+growth before adopting a rule. Keep the original settings in Run 60.
+
+### Physical limits
 
 The [shell survey](limits.csv) uses every original checkpoint through
 357. It reproduces the original temperature cap and independently
@@ -147,6 +198,25 @@ tail -16 "$d/prefix.sha256" | cmp - "$p/prefix.sha256"
 python3 -B scripts/cloud_step_limits.py "$Z" "$d" 1 357 > "$d/limits.csv"
 cmp "$d/limits.csv" "$p/limits.csv"
 python3 -B test/check_step_growth.py "$d" | cmp - "$p/growth.csv"
+python3 -B test/check_step_growth.py "$d" --exposure | cmp - "$p/exposure.csv"
+j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G")
+"${j[@]}" scripts/cloud_density_cap.jl "$TABLES" "$Z" "$d/prefix.sha256" "$OUT/proposals" 139=0.90 150=0.85
+cmp "$OUT/proposals/steps.csv" "$p/proposals.csv"
+mkdir "$OUT/windows"
+"${j[@]}" -e '
+include("scripts/cloud_density_cap.jl")
+let (lit,root,pin,out)=ARGS
+    for (k,stop,factor) in ((139,143,0.9),(150,154,0.85))
+        growth_window(lit,root,pin,joinpath(out,string(k)),k,stop,factor)
+    end
+end' "$TABLES" "$Z" "$d/prefix.sha256" "$OUT/windows"
+python3 -B test/check_growth_window.py "$Z" "$d" "$OUT/windows" "$OUT/proposals/steps.csv" "$OUT/checked"
+for k in 139 150
+do
+  cmp "$OUT/windows/$k/sequence.csv" "$p/windows/$k-sequence.csv"
+  cmp "$OUT/checked/$k.csv" "$p/windows/$k.csv"
+done
+cmp "$OUT/checked/work.csv" "$p/windows/work.csv"
 python3 -B test/test_cloud_step_limits.py
 julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G" \
   scripts/cloud_density_cap.jl "$TABLES" "$Z" "$d/prefix.sha256" "$OUT/cap" 330 335

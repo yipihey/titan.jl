@@ -122,6 +122,20 @@ def material(sequence,decisions,limit,*,reject=False):
                        gas_erg=math.fsum(gas),peak_ratio=max(float(r["ratio"]) for r in accepted))
 
 
+def reference_window(prefix,start,stop):
+    original = []
+    for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
+                               records(prefix/"radiation_budget.csv"),budgets([prefix]),strict=True):
+        if start<int(row["step"])<=stop:
+            original.append(dict(row,**{k:c[k] for k in ("dE_tot","flux_work","src_net","imbalance")},
+                transfers=row["h2_transfers"],reuses=row["h2_reuses"],
+                absolute_erg=rad["absolute_erg"],escaped_erg=lines["escaped_erg"],
+                held_erg=c["h2_held_erg"]))
+    if [int(r["step"]) for r in original] != list(range(start+1,stop+1)):
+        raise ValueError("Incomplete reference window")
+    return original
+
+
 def summary(name, steps):
     def total(key):
         return math.fsum(float(r[key]) for r in steps)
@@ -228,16 +242,7 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
     log = list(samples(root,pin,trial,start,stop,0,refine=refine))
     end = trial/f"trial-{log[-1]['step']}.h5"
     ref = root/"ck"/f"ck_{stop:09d}.h5"
-    original = []
-    for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
-                               records(prefix/"radiation_budget.csv"),budgets([prefix]),strict=True):
-        if start<int(row["step"])<=stop:
-            original.append(dict(row,**{k:c[k] for k in ("dE_tot","flux_work","src_net","imbalance")},
-                transfers=row["h2_transfers"],reuses=row["h2_reuses"],
-                absolute_erg=rad["absolute_erg"],escaped_erg=lines["escaped_erg"],
-                held_erg=c["h2_held_erg"]))
-    if len(original)!=stop-start:
-        raise ValueError("Incomplete reference window")
+    original = reference_window(prefix,start,stop)
     runs = [dict(r,absolute_erg=rad["absolute_erg"],wall_s=cost["wall_s"])
             for r,rad,cost in zip(*(records(trial/(k+".csv")) for k in ("sequence","radiation","cost")),
                                   strict=True) if int(r["goal"])>1]

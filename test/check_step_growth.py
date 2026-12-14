@@ -9,6 +9,8 @@ import math
 import sys
 
 base = Path(__file__).resolve().parents[1]/"docs/verification/z19-gravity-time"
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from cloud_line_work import work
 
 
 def rows(path):
@@ -52,10 +54,36 @@ def measure(folder):
                    next_newton_rejections=solver[k+1]["rejected_newton"])
 
 
+def exposure(folder):
+    """Lower bound on how often growth would be curtailed on the original path."""
+    solver = rows(folder/"solver.csv")
+    limits = rows(folder/"limits.csv")
+    for k,(r,l,w) in enumerate(zip(solver,limits,work(folder,1,len(solver)),strict=True),1):
+        assert int(r["step"])==int(l["step"])==w["step"]==k
+        # An unrecorded failed endpoint solve would contribute to total
+        # Newton work but not the controller's maximum. Exclude extra line
+        # calls as well as rejected attempts before using the stage sum.
+        if (k==len(solver) or r["mode"]!="trbdf2" or r["next_limiter"]!="controller"
+            or w["extra_calls"] or r["rejected_newton"]!="0" or r["rejected_error"]!="0"
+            or not 0 < float(r["error_estimate"]) < .15):
+            continue
+        outgoing = float(l["outgoing"])
+        lower = (w["newton"]+1)//2
+        # For max stage >=16 the Cauchy branch is capped at 0.90
+        # and the remaining branch at most 15/16.
+        yield dict(step=k,newton=w["newton"],gas_solves=w["gas_solves"],
+                   lower_stage=lower,outgoing=outgoing,
+                   certain_cut=int(lower>=16 and outgoing>15/16),
+                   next_newton_rejections=solver[k]["rejected_newton"],
+                   next_error_rejections=solver[k]["rejected_error"])
+
+
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    records = list(measure(Path(sys.argv[1])))
+    if sys.argv[2:] not in ([],["--exposure"]):
+        raise ValueError("Expected PREFIX [--exposure]")
+    records = list((exposure if sys.argv[2:] else measure)(Path(sys.argv[1])))
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
