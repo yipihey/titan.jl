@@ -284,6 +284,18 @@ twice, agreed on step, time in seconds, peak shell mean and zone.
 The checkpoints on either side of the restart also gave identical
 peak face speeds and indices.
 
+In Run 47 six snapshots in the first 15,000 years have a positive
+face velocity while every shell mean is negative. The largest hidden
+outward speed is 15.01 m/s at step 18. None of the samples in the
+same interval of Runs 49 or 54–55 show this sign discrepancy.
+These counts use the checkpoint velocities and the Float32 shell
+means from the comparison below.
+
+The [100-shell live check](../z19-density/opaque/README.md) uses
+`?run=run57&view=wave`. The optional final `--live` accepts additional
+frames after the reference ends. All rows through the last reference
+step must still agree. Archived comparisons require equal lengths.
+
 ```sh
 check_velocity() {
   python3 -B scripts/cloud_velocity.py "$2" "$3" "$4" > "velocity$1.csv"

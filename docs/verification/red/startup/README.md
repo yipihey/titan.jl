@@ -70,7 +70,10 @@ shell means. At the peak face step of each history the maximum mean
 is 271.89 m/s in Run 47 (step 51), 19.18 m/s in Run 49 (step 38)
 and 21.21 m/s in Run 55 (step 39). These steps also give the
 largest shell means in the first 15,000 yr. In these runs the
-averaging does not reverse the ranking.
+averaging does not reverse the ranking. It can hide smaller peaks.
+At Run 47 step 18 the fastest face moves outward at 15.01 m/s while
+every shell mean remains negative. This happens at six samples in
+Run 47 and none in Runs 49 or 54–55 during the first 15,000 yr.
 
 ## What the other branch establishes
 

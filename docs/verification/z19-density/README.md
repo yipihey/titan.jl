@@ -43,6 +43,13 @@ or higher in 22 lines at systemic velocity.
 The [gravity and energy audit](iteration/README.md) checks 17,028
 interior face accelerations and follows the central molecular
 fraction to 85.66% at step 171.
+The separate [H₂ predictor](iteration/README.md#predicting-the-held-line-field)
+reduces transfers from 33 to 20 in a replay at step 170.
+
+At step 178 [49 lines](opaque/README.md) are optically thick along
+the central diameter at systemic velocity. Increasing the number
+of rays changes the escaping power more than doubling the frequency
+sampling. The continuous run still uses the original transfer.
 
 The [step 156 time refinement](ref156/README.md) compares gas
 motion, tracer transport and escaping H₂ energy over the same
