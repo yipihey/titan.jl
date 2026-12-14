@@ -64,14 +64,22 @@ class CloudHeat(unittest.TestCase):
         # mean is zero even though its endpoint power is positive.
         weight = 1/math.sqrt(2)
         def row(a,b):
-            return dict(from_s=1.,time_s=3.,dt_used=2.,
+            return dict(dt_used=2.,
                         tr_flux=-a,end_flux=-b,tr_power=4*math.pi*a,end_power=4*math.pi*b,
                         convective_heat_erg=2*(weight*(4*math.pi*a)+(1-weight)*(4*math.pi*b)))
         values = row(1-math.sqrt(2),1.)
-        self.assertAlmostEqual(check_step(values,1.),0.)
-        self.assertEqual(check_step(row(1.,1.),1.),8*math.pi)
-        for key in ("time_s","end_power","tr_flux","convective_heat_erg"):
-            self.assertRaises(ValueError,check_step,{**values,key:123.},1.)
+        clock = dict(from_s=1.,time_s=3.)
+        self.assertAlmostEqual(check_step(values,1.,clock),0.)
+        self.assertEqual(check_step(row(1.,1.),1.,clock),8*math.pi)
+        for key in ("dt_used","end_power","tr_flux","convective_heat_erg"):
+            self.assertRaises(ValueError,check_step,{**values,key:123.},1.,clock)
+        self.assertRaises(ValueError,check_step,values,1.,dict(clock,time_s=123.))
+        # A two-second advance can be entirely in the low clock part.
+        tiny = dict(from_s=2.**57,time_s=2.**57,from_lo_s=0.,time_lo_s=2.)
+        self.assertEqual(check_step(row(1.,1.),1.,tiny),8*math.pi)
+        self.assertRaises(ValueError,check_step,values,1.,dict(tiny,time_lo_s=1.))
+        del tiny["from_lo_s"]
+        self.assertRaises(ValueError,check_step,values,1.,tiny)
 
     def test_tracer_mass_and_fraction(self):
         # In one second 2 g enter carrying x=1/2 into 2 g with x=1/4.
