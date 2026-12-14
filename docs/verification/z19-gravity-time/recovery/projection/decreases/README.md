@@ -19,6 +19,11 @@ This comparison covers 69.55 simulated years of one cloud.
 These [totals](summary.csv) measure both different Newton searches
 and different time grids. The ratio of 4.73 in elapsed wall time
 is a single sample with one thread per process on a shared machine.
+In a [fresh process](control.csv) the one-part control took 260.02 s
+and reproduced all five checkpoints under `h5diff`, including the
+controller, angular history and level populations. The original and
+refitted search records matched exactly, as did the gas checks and
+all profile comparisons. This establishes repeatability on this host.
 The [cost file](cost.csv) includes a separate warm-up row. Its
 peak process RSS includes compilation and trial instrumentation.
 
@@ -98,6 +103,10 @@ for parts in 1 2 4
 do
   python3 -B scripts/compare_projection_window.py "$Z" "$OUT/through193" "$series/bins-$parts" \
     173 193 "$OUT/report-$parts" --refine "$trial" "$parts"
+done
+for name in search material restrictions decreases decreases.csv.rows radiation
+do
+  cmp "$series/bins-1/$name.csv" "$p/$name.csv"
 done
 ```
 
