@@ -255,10 +255,12 @@ Packing a live run requires a stable published version during the read.
 If it changes, retry after publication.
 
 Compression for live and ordinary saved runs is automatic. The browser
-retains the active profile data in memory and offers a SHA-256 digest
-when refreshing. If the server confirms the old bytes are an exact
-prefix, only new profile bytes travel. Index and performance histories
-still refresh in full. A changed prefix causes a full profile transfer.
+retains the active profiles, index and timing table in memory. On refresh
+it offers a SHA-256 digest for each available prefix. For each match
+the server sends just the remaining bytes. It checks the index after
+joining the solver histories, so even a correction to a past step can
+trigger a full index transfer. A restart can replace any of the three
+files. Older viewers and browsers without secure hashing load full files.
 The browser reuses derived profiles only through the unchanged part of
 the history. A scalar correction invalidates that frame and its successors.
 

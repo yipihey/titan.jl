@@ -92,6 +92,47 @@ class Explorer(unittest.TestCase):
         url = self.url+"data/run1/frames.f32?v="+self.entry()["version"]
         fetch(prefix,tail+old,0,False)
 
+    def test_live_text_prefix_after_ledger_join(self):
+        def read(key, prefix=b""):
+            entry = self.entry()
+            url = self.url+"data/run1/"+key+"?v="+entry["version"]
+            headers = {"X-Titan-Layout":entry["text_layout"],
+                       "X-Titan-Prefix":f"{len(prefix)}:{hashlib.sha256(prefix).hexdigest()}"}
+            with urlopen(Request(url,headers=headers),timeout=3) as r:
+                self.assertEqual(r.headers["Cache-Control"], "no-store")
+                self.assertEqual(r.headers["X-Titan-Layout"], "text-v1")
+                start = int(r.headers["X-Titan-Offset"])
+                combined = prefix[:start] + r.read()
+            self.assertEqual(combined,self.get(url[len(self.url):]))
+            return start,combined
+
+        key = "frames.json"
+        _,old = read(key)
+        meta = json.loads((self.export/key).read_bytes())
+        meta["frames"].append(dict(n=1,off=16,s=[3,0.3]))
+        (self.export/key).write_text(json.dumps(meta))
+        offset,new = read(key,old[:-2])
+        self.assertEqual(offset,len(old)-2)
+        ledger = self.run_dir/"conservation.csv"
+        ledger.write_text(ledger.read_text().replace("0.02","0.03"))
+        self.assertEqual(read(key,new[:-2])[0],0)
+
+    def test_live_csv_prefix_with_partial_line(self):
+        path = self.export/"perf.csv"
+        old = b"step,t_s\n1,"
+        path.write_bytes(old+b"2\n")
+        headers = {"X-Titan-Layout":"text-v1",
+                   "X-Titan-Prefix":f"{len(old)}:{hashlib.sha256(old).hexdigest()}"}
+        def read():
+            url = self.url+"data/run1/perf.csv?v="+self.entry()["version"]
+            with urlopen(Request(url,headers=headers),timeout=3) as r:
+                return int(r.headers["X-Titan-Offset"]),r.read()
+        self.assertEqual(read(),(len(old),b"2\n"))
+        path.write_bytes(old)
+        self.assertEqual(read(),(len(old),b""))
+        path.write_bytes(old[:-1])
+        self.assertEqual(read(),(0,old[:-1]))
+
     def test_revalidate_only_complete_current_profiles(self):
         path = self.export/"frames.f32"
         raw = path.read_bytes()

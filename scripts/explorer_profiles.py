@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 LAYOUT = "byteplanes-v1"
+TEXT_LAYOUT = "text-v1"
 BINARY = "frames.b4.gz"
 INDEX = "snapshot.json"
 
@@ -44,13 +45,13 @@ def gzip_ok(header):
     return wildcard
 
 
-def matched_prefix(raw, offered):
+def matched_prefix(raw, offered, *, alignment=4):
     """A restart can replace an arbitrary prefix, even at the same length."""
     size, _, digest = offered.partition(":")
     if not size.isdecimal() or len(size) > 20 or len(digest) != 64:
         return 0
     n = int(size)
-    if not 0 < n <= len(raw) or n % 4:
+    if not 0 < n <= len(raw) or n % alignment:
         return 0
     return n if hashlib.sha256(memoryview(raw)[:n]).hexdigest() == digest else 0
 

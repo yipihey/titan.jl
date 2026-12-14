@@ -412,7 +412,7 @@ class Run:
         state = status.get("state", "saved")
         sphere = self.regular_sphere()
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
-                     profile_layout=profiles.LAYOUT,
+                     profile_layout=profiles.LAYOUT, text_layout=profiles.TEXT_LAYOUT,
                      regular_sphere=sphere, version=self.version(sphere=sphere),
                      binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
@@ -520,6 +520,9 @@ class Run:
                 self.join_replay(meta, modes)
             if self.heat:
                 self.join_replay(meta, modes, heat=True)
+            # Keep the growing array last. On append, all but the final ]}
+            # can be reused if even the joined diagnostics are unchanged.
+            meta["frames"] = meta.pop("frames")
             data = json.dumps(meta, allow_nan=False).encode()
         if version != self.version():
             raise ValueError("changed during read")
@@ -661,6 +664,10 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                         if not encoded and not unchanged:
                             start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""))
                             data = profiles.planes(data[start:])
+                    elif key in ("frames.json","perf.csv") and self.headers.get("X-Titan-Layout") == profiles.TEXT_LAYOUT:
+                        layout = profiles.TEXT_LAYOUT
+                        start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=1)
+                        data = data[start:]
                     mime = {"frames.json":"application/json", "frames.f32":"application/octet-stream",
                             "perf.csv":"text/csv"}[key]
                 else:

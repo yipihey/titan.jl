@@ -16,11 +16,14 @@ const digest=hash(fs.readFileSync(path.join(root,"provenance.json")));
     const p=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
     const errors=[];
     p.on("pageerror",e=>errors.push(String(e)));
-    const profiles=new Map();
+    const profiles=new Map(), histories=new Map();
     p.on("response",response=>{
       const file=new URL(response.url());
       if (response.ok() && file.pathname.endsWith("/"+id+"/frames.f32"))
         profiles.set(file.searchParams.get("v"),response.headers());
+      if (response.ok() && response.headers()["x-titan-layout"]==="text-v1" &&
+          file.pathname.includes("/"+id+"/"))
+        histories.set(file.searchParams.get("v")+"/"+file.pathname.split("/").pop(),response);
     });
     await p.goto(url);
     await p.waitForFunction(()=>window.__ready);
@@ -55,6 +58,26 @@ const digest=hash(fs.readFileSync(path.join(root,"provenance.json")));
       assert.equal(frame.reused,previousBytes);
       assert(frame.transferred>0);
       previousBytes=frame.bytes;
+      for (const key of ["frames.json","perf.csv"]) {
+        const response=histories.get(frame.version+"/"+key);
+        if (!response) continue;
+        const h=response.headers();
+        // An independent whole-file request measures the baseline at the
+        // very same version. It is not part of the viewer's normal traffic.
+        const full=await p.request.get(response.url(),{headers:{"Accept-Encoding":"gzip"}});
+        assert.equal(full.status(),200);
+        const bytes=await full.body();
+        const retained=await p.evaluate(async key=>{
+          const {ST,RUNS}=window.__ex, a=RUNS[ST.run].textBytes[key];
+          const digest=await crypto.subtle.digest("SHA-256",a);
+          return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+        },key);
+        assert.equal(retained,hash(key==="frames.json" ? bytes.subarray(0,-2) : bytes));
+        const reused=Number(h["x-titan-offset"]);
+        assert.equal(reused+(await response.body()).length,bytes.length);
+        frame[key]={reused,transferred:Number(h["content-length"]),full:Number(full.headers()["content-length"])};
+        await full.dispose();
+      }
       const data=fs.readFileSync(path.join(root,"diagnostics.csv"),"utf8").trim().split("\n");
       const keys=data.shift().split(",");
       const row=data.map(r=>r.split(",")).find(r=>Number(r[keys.indexOf("step")])===frame.step);

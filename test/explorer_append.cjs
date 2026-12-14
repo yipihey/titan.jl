@@ -8,6 +8,8 @@ const fs = require("node:fs"), os = require("node:os"), path = require("node:pat
 const source = process.argv[2];
 const read = file => fs.readFileSync(path.join(source,file));
 const meta = JSON.parse(read("frames.json")), raw = read("frames.f32");
+const perf = fs.existsSync(path.join(source,"perf.csv")) ? read("perf.csv") : null;
+const lastLine = perf?.lastIndexOf(10,perf.length-2)+1;
 const n = meta.frames.length;
 assert(n>3);
 const size = count => count===n ? raw.length : meta.frames[count].off;
@@ -20,7 +22,9 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   try {
     function publish(count,bytes,frames=meta.frames.slice(0,count)) {
       const index = JSON.stringify({...meta,frames});
-      for (const [file,data] of [["frames.f32",bytes],["frames.json",index]]) {
+      const files = [["frames.f32",bytes],["frames.json",index]];
+      if (perf) files.push(["perf.csv",count===n ? perf : perf.subarray(0,lastLine)]);
+      for (const [file,data] of files) {
         const target = path.join(scratch,file);
         fs.writeFileSync(target+".tmp",data);
         fs.renameSync(target+".tmp",target);
@@ -31,12 +35,14 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
     server = spawn(path.resolve(__dirname,"../bin/titan"),["explore",scratch],{stdio:["ignore","pipe","inherit"]});
     const [line] = await once(server.stdout,"data");
     const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
-    const errors=[], downloads=[];
+    const errors=[], downloads=[], indexes=[], timings=[];
     page.on("pageerror",e=>errors.push(String(e)));
     page.on("response",r=>{
       if (new URL(r.url()).pathname.endsWith("frames.f32")) downloads.push(r.headers());
+      if (new URL(r.url()).pathname.endsWith("frames.json")) indexes.push(r.headers());
+      if (new URL(r.url()).pathname.endsWith("perf.csv")) timings.push(r.headers());
     });
-    async function verify(count,bytes,start) {
+    async function verify(count,bytes,start,indexStart=0,perfStart=0) {
       const result=await page.evaluate(async()=>{
         const {ST,RUNS}=window.__ex, R=RUNS[ST.run];
         if (R.err) throw Error(R.err);
@@ -48,6 +54,13 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       const headers=downloads.pop();
       assert.equal(headers["x-titan-layout"],"byteplanes-v1");
       assert.equal(+headers["x-titan-offset"],start);
+      for (const [responses,expected] of [[indexes,indexStart],[timings,perfStart]]) {
+        if (responses===timings && !perf) continue;
+        assert.equal(responses.length,1);
+        const h=responses.pop();
+        assert.equal(h["x-titan-layout"],"text-v1");
+        assert.equal(+h["x-titan-offset"],expected);
+      }
       console.log(count,"frames",start,"reused bytes",headers["content-length"],"transferred bytes");
     }
     const url=line.toString().trim();
@@ -67,7 +80,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       }
       if (j!==count) throw Error("Profile shape changed");
       const digest=await crypto.subtle.digest("SHA-256",numbers);
-      return [names,scalars,r.desc,r.scalars,[...r.fin],Array.from(new Uint8Array(digest))];
+      return [names,scalars,r.desc,r.scalars,[...r.fin],r.perf,Array.from(new Uint8Array(digest))];
     });
     async function compareCold() {
       const fresh=await browser.newPage();
@@ -84,6 +97,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
     const refresh=()=>page.evaluate(()=>window.__ex.refresh());
     await refresh();
     assert.equal(downloads.length,0);
+    const indexBytes = fs.statSync(path.join(scratch,"frames.json")).size;
     publish(n,raw);
     const ms=await page.evaluate(async()=>{
       const {ST,RUNS,refresh}=window.__ex, old=RUNS[ST.run];
@@ -98,7 +112,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       return elapsed;
     });
     console.log("append to redraw",ms,"ms");
-    await verify(n,raw,prefix.length);
+    await verify(n,raw,prefix.length,indexBytes-2,lastLine);
     await compareCold();
     // Same profile bytes, revised scalar history. The changed step and
     // its successors must be recalculated, including neighbouring differences.
@@ -114,14 +128,14 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
       for (const i of [-2,-1]) if (updated.frames.at(i).f.zone===old.frames.at(i).f.zone)
         throw Error("Retained stale diagnostics after scalar correction");
     });
-    await verify(n,raw,raw.length);
+    await verify(n,raw,raw.length,0,perf?.length);
     await compareCold();
     // A same-size replacement with one changed bit must invalidate the prefix.
     const changed=Buffer.from(raw);
     changed[0]^=1;
     publish(n,changed);
     await refresh();
-    await verify(n,changed,0);
+    await verify(n,changed,0,0,perf?.length);
     await compareCold();
     publish(n-1,prefix);
     await refresh();

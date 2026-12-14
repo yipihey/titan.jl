@@ -1074,37 +1074,44 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 async function runFile(path, version, optional=false, headers={}) {
   // Full, versioned profiles may be revalidated on reopening the page.
   // Never cache a suffix, which only makes sense alongside its exact prefix.
-  const full = headers["X-Titan-Layout"] && !headers["X-Titan-Prefix"];
+  const full = headers["X-Titan-Layout"] === "byteplanes-v1" && !headers["X-Titan-Prefix"];
   const r = await fetch(url(path, version), {cache:full ? "no-cache" : "no-store",headers});
   if (!r.ok && (!optional || r.status === 409))
     throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
   return r;
 }
-async function profileBuffer(e, v, prev) {
-  if (e.binary_version && prev?.source?.binary_version === e.binary_version && prev.buf)
+async function runBytes(e, v, file, prev, optional=false) {
+  const binary = file === "frames.f32";
+  if (binary && e.binary_version && prev?.source?.binary_version === e.binary_version && prev.buf)
     return {buf:prev.buf, prefix:prev.buf.byteLength};
-  const headers = {}, layout = "byteplanes-v1";
-  if (e.profile_layout === layout) {
+  const headers = {}, layout = binary ? "byteplanes-v1" : "text-v1";
+  let prior;
+  if ((binary ? e.profile_layout : e.text_layout) === layout) {
     headers["X-Titan-Layout"] = layout;
-    // Only a digest of the exact bytes displayed can authorize an append.
-    // Truncation or replacement on restart falls back to a full response.
-    if (prev?.buf && globalThis.crypto?.subtle && prev.source?.provenance_id === e.provenance_id) {
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",prev.buf));
-      headers["X-Titan-Prefix"] = prev.buf.byteLength + ":" +
+    // Hash the original bytes, never re-serialize parsed numbers or
+    // derived diagnostics. The server checks the prefix after all joins.
+    if (prev && globalThis.crypto?.subtle && prev.source?.provenance_id === e.provenance_id)
+      prior = binary ? prev.buf : prev.textBytes?.[file];
+    if (prior?.byteLength) {
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",prior));
+      headers["X-Titan-Prefix"] = prior.byteLength + ":" +
         Array.from(digest, b => b.toString(16).padStart(2,"0")).join("");
     }
   }
-  const response = await runFile(e.name + "/frames.f32", v, false, headers);
+  const response = await runFile(e.name + "/" + file, v, optional, headers);
+  if (!response.ok) return null;
   const encoding = response.headers.get("X-Titan-Layout");
   if (!encoding) return {buf:await response.arrayBuffer(),prefix:0};
   const offset = Number(response.headers.get("X-Titan-Offset") ?? NaN);
   const src = new Uint8Array(await response.arrayBuffer());
-  if (encoding !== layout || src.length%4 || !Number.isSafeInteger(offset) ||
-      (offset !== 0 && (!headers["X-Titan-Prefix"] || offset !== prev.buf.byteLength)))
-    throw Error("inconsistent profile encoding or prefix");
+  if (encoding !== headers["X-Titan-Layout"] || (binary && src.length%4) || !Number.isSafeInteger(offset) ||
+      (offset !== 0 && (!headers["X-Titan-Prefix"] || offset !== prior.byteLength)))
+    throw Error("inconsistent encoding or prefix for " + file);
+  if (!binary && !offset) return {buf:src.buffer,prefix:0};
   const n = src.length/4, out = new Uint8Array(offset + src.length);
-  if (offset) out.set(new Uint8Array(prev.buf));
-  for (let i=0, j=offset; i<n; i++, j+=4) {
+  if (offset) out.set(binary ? new Uint8Array(prior) : prior);
+  if (!binary) out.set(src,offset);
+  else for (let i=0, j=offset; i<n; i++, j+=4) {
     out[j]=src[i]; out[j+1]=src[i+n]; out[j+2]=src[i+2*n]; out[j+3]=src[i+3*n];
   }
   return {buf:out.buffer,prefix:offset};
@@ -1162,11 +1169,22 @@ async function loadRun(e, retry=true) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const [meta, {buf,prefix}, perfText] = await Promise.all([
-      runFile(key + "/frames.json", v).then(r => r.json()),
-      profileBuffer(e, v, prev),
-      e.perf === false ? null : runFile(key + "/perf.csv", v, !e.perf).then(r => r.ok ? r.text() : null)
+    const [index, {buf,prefix}, perfFile] = await Promise.all([
+      runBytes(e, v, "frames.json", prev),
+      runBytes(e, v, "frames.f32", prev),
+      e.perf === false ? null : runBytes(e, v, "perf.csv", prev, !e.perf)
     ]);
+    const decoder = new TextDecoder();
+    const meta = JSON.parse(decoder.decode(index.buf));
+    const perfText = perfFile ? decoder.decode(perfFile.buf) : null;
+    const textBytes = {};
+    if (e.text_layout === "text-v1") {
+      // When frames is the last property, an append replaces the closing ]}.
+      // Other layouts are safe too: a digest mismatch forces a full response.
+      const a = new Uint8Array(index.buf);
+      if (a.at(-2) === 93 && a.at(-1) === 125) textBytes["frames.json"] = a.subarray(0,-2);
+      if (perfFile) textBytes["perf.csv"] = new Uint8Array(perfFile.buf);
+    }
     const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
     const rays = meta.scalars.includes(irTrack);
     if (e.ir_replay_id !== meta.ir_replay_id || (coolingCount && (rays || coolingCount!==coolingTracks.length)) ||
@@ -1414,7 +1432,7 @@ async function loadRun(e, retry=true) {
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
     const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
-    RUNS[key] = { frames, buf, meta, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source };
+    RUNS[key] = { frames, buf, meta, textBytes, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source };
   } catch (err) {
     // A new step can land between requests. Restart the whole read once,
     // only for an identified run whose inputs and attached replays still match.
