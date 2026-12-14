@@ -326,6 +326,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
         <span><i class="sw" style="background:var(--run-b)"></i>Cloud · all shells</span></div>
       <p class="note" id="formationBracket"></p>
     </div>
+    <div id="coolingInfo" hidden>
+      <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>HD loss</span>
+        <span><i class="sw" style="background:var(--run-b)"></i>H₂ loss</span>
+        <span><i class="sw" style="background:var(--c3)"></i>Compression heating</span></div>
+      <p class="note" id="coolingRange"></p>
+    </div>
     <p class="note" id="peakClockNote" hidden>Δt is the accepted step ending at this frame. The free-fall time √(3π / (32 G ρ)) uses the highest gas density at that endpoint. This uniform sphere reference ignores pressure and the halo. The ratio measures time sampling and gives no error bound.</p>
     <p class="note" id="peakNote" hidden>The density peak is the first zone with the largest stored log density. Ties can reflect Float32 rounding. Radius, enclosed mass and gas temperature refer to that zone’s centre. A jump can mean a different shell became densest. The ratio uses the innermost zone as the centre. When peak density reverses or repeats, the track follows time order and a tap selects the first closest frame.</p>
     <p class="note" id="chemNote" hidden>H₂ fraction counts hydrogen nuclei bound in molecules. Channel ratios use local chemical rates, including reverse reactions and excluding transport. Three-body / H⁻ compares two positive production rates. Three-body / net is signed and can exceed one when other channels destroy H₂. Gaps indicate missing data or an undefined ratio.</p>
@@ -797,6 +803,21 @@ for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] =
 couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. " + surfaceNote;
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
 const irTrack = "ir_replay_evolved_over_replay";
+const hdLoss = "ir_replay_HD_erg_g_s", h2Loss = "ir_replay_H2_erg_g_s";
+const compression = "ir_replay_compression_erg_g_s";
+const coolingNote = "Shell 1 at saved endpoints in erg g⁻¹ s⁻¹. Positive loss cools gas. Positive pressure work heats it. HD exchanges energy with the infrared group. H₂ lines are separate. The H₂ rate comes from a Float32 profile. Gaps mark unavailable samples.";
+couplingTracks["@cooling"] = ["Central cooling and compression (erg g⁻¹ s⁻¹)",false];
+couplingNotes["@cooling"] = coolingNote;
+const coolingTracks = [
+  [hdLoss,"HD net loss"], [h2Loss,"H₂ net loss"], [compression,"Compression heating"],
+  ["ir_replay_other_exchange_loss_erg_g_s","Other gas–radiation exchange loss"],
+  ["ir_replay_gas_total_erg_g_s","Total change of specific internal energy per second"]
+];
+for (const [name,title] of coolingTracks) {
+  couplingTracks[name] = ["Centre · "+title+" (erg g⁻¹ s⁻¹)",false];
+  couplingNotes[name] = (name.endsWith("gas_total_erg_g_s") ?
+    "Positive means increasing specific internal energy. This includes transport, work and all gas sources. " : "")+coolingNote;
+}
 const irNote = "Shell 2, group 1. Offline time-dependent rays through saved gas states, including the response of HD cooling. The gas does not respond to the replay. The angular calculation neglects motion and holds other rates fixed at each endpoint. Gaps mark unavailable steps.";
 for (const [name,title,log,detail] of [
   ["evolved_over_replay","Solver / replay",true,"Ratio of infrared energy densities. One indicates agreement."],
@@ -951,8 +972,10 @@ async function loadRun(e, retry=true) {
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
     const meta = await (await runFile(key + "/frames.json", v)).json();
-    if (e.ir_replay_id !== meta.ir_replay_id ||
-        (!!e.ir_replay_id !== meta.scalars.includes(irTrack))) throw Error("Different IR replay");
+    const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
+    const rays = meta.scalars.includes(irTrack);
+    if (e.ir_replay_id !== meta.ir_replay_id || (coolingCount && (rays || coolingCount!==coolingTracks.length)) ||
+        (!!e.ir_replay_id !== (rays || coolingCount>0))) throw Error("Different IR replay");
     if (e.tracer_replay_id && e.tracer_replay_id !== meta.tracer_replay_id)
       throw Error("Different central H₂ replay");
     const heat = e.heat_replay_id ? meta.heat_replay : null;
@@ -1870,6 +1893,7 @@ function fillTrackSel() {
   const track = ST.zoneTrack;
   if (track && R?.desc[track.field] === track.definition) keys.unshift("@zone");
   if (R?.formation) keys.unshift("@formation");
+  if (R?.scalars.includes(hdLoss)) keys.unshift("@cooling");
   const sig = keys.join(",") + "|" + (track?.label || ""); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
   sel.replaceChildren(...keys.map(k => new Option(k === "@zone" ? track.label : (SLAB[k] || [k])[0], k)));
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
@@ -1897,7 +1921,9 @@ function drawTrack() {
   const acoustic = Object.hasOwn(acousticLabels, yk);
   const formation = yk==="@formation", cloud = Object.hasOwn(cloudLabels,yk);
   $("formationInfo").hidden = !formation;
-  $("trv").classList.toggle("formation",formation);
+  const cooling = yk==="@cooling";
+  $("coolingInfo").hidden = !cooling;
+  $("trv").classList.toggle("formation",formation || cooling);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
   const destruction = Object.hasOwn(destructionLabels,yk);
   $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction;
@@ -1926,6 +1952,19 @@ function drawTrack() {
     }
   }
   if (!yk) { note(g, "No scalars in this run."); historyMap(cv, null); return }
+  if (cooling) {
+    const frames = RUNS[ST.run].frames;
+    const last = frames.findLast(f=>finite(f.s[hdLoss]));
+    $("coolingRange").textContent = "Checkpoint replay through step "+last.s.step+
+      ". The three curves show individual terms. Select total internal energy change for the full gas budget.";
+    const chart = scalarChart(cv,[
+      {k:hdLoss,c:tok("--run-a")}, {k:h2Loss,c:tok("--run-b")}, {k:compression,c:tok("--c3")}
+    ],{none:"No central cooling data."});
+    historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q[hdLoss]) ?
+      " · HD "+fmt(q[hdLoss])+" · H₂ "+fmt(q[h2Loss])+" · work "+fmt(q[compression]) :
+      " · no cooling replay at this step")});
+    return;
+  }
   if (formation) {
     const chart = scalarChart(cv,[
       {k:"centre_neutral_over_net",c:tok("--run-a")},
@@ -2241,7 +2280,8 @@ function exportCSV(profile) {
     R.frames.map(({s}) => keys.map(k => s[k]));
   if (!profile && R.source.ir_replay_id) {
     header.push("ir_replay_id");
-    rows.forEach((row,i) => row.push(finite(R.frames[i].s[irTrack]) ? "sha256_"+R.source.ir_replay_id : null));
+    rows.forEach((row,i) => row.push(finite(R.frames[i].s[irTrack]) || finite(R.frames[i].s[hdLoss]) ?
+      "sha256_"+R.source.ir_replay_id : null));
   }
   if (!profile && R.source.tracer_replay_id) {
     header.push("central_h2_replay_id");
@@ -2298,11 +2338,12 @@ $("trackZone").addEventListener("click", () => {
 function irComparison() {
   const R = RUNS[ST.run];
   if (!R?.source?.ir_replay_id) return;
-  const last = R.frames.findLastIndex(f=>finite(f.s[irTrack]));
+  const key = R.scalars.includes(hdLoss) ? hdLoss : irTrack;
+  const last = R.frames.findLastIndex(f=>finite(f.s[key]));
   if (last<0) return;
   if (ST.playing) $("play").click();
-  if (!finite(R.frames[ST.i].s[irTrack])) seek(last);
-  openStepTrack(irTrack);
+  if (!finite(R.frames[ST.i].s[key])) seek(last);
+  openStepTrack(key===hdLoss ? "@cooling" : irTrack);
 }
 function openStepTrack(key) {
   $("ty").value = key;
@@ -2473,10 +2514,11 @@ function drawAll() {
       $("abnNext").title = "External Figure 2 CSV SHA-256 "+ref.next.sha256;
     }
   }
-  const lastIR = R?.source?.ir_replay_id && R.frames.findLast(f=>finite(f.s[irTrack]));
+  const cooling = R?.scalars.includes(hdLoss);
+  const lastIR = R?.source?.ir_replay_id && R.frames.findLast(f=>finite(f.s[cooling ? hdLoss : irTrack]));
   $("irCompare").hidden = !lastIR;
   $("formationCompare").hidden = !R?.formation;
-  if (lastIR) $("irCompare").textContent = "Compare shell 2 IR through step "+lastIR.s.step;
+  if (lastIR) $("irCompare").textContent = (cooling ? "Compare HD, H₂ and compression" : "Compare shell 2 IR")+" through step "+lastIR.s.step;
   const review = R?.source?.review;
   $("runReview").hidden = !review;
   $("runReview").textContent = review ? ST.run + " · " + review : "";
@@ -2664,6 +2706,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (QS.get("view")==="abn02-next-density") figureView(true,true);
   }
   if (requested===ST.run && QS.get("view")==="ir-replay") irComparison();
+  if (requested===ST.run && QS.get("view")==="cooling" && RUNS[ST.run]?.scalars.includes(hdLoss)) irComparison();
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();

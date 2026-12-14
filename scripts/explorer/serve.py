@@ -292,9 +292,19 @@ IR_FIELDS = ("evolved_over_replay","excess_over_bath","hd_over_bath",
 
 IR_SIGNED = ("solver_excess","excess_gap")
 IR_STORAGE = ("angular_excess","storage_gap")
+IR_COOLING = ("HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s",
+              "compression_erg_g_s","gas_total_erg_g_s")
 
 
 def ir_fields(names):
+    if len(names)!=len(set(names)):
+        raise ValueError("Duplicate IR columns")
+    if set(IR_COOLING).intersection(names):
+        if not set(IR_COOLING).issubset(names) or set(IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names):
+            raise ValueError("Incomplete or mixed central cooling replay")
+        return IR_COOLING
+    if not set(IR_FIELDS).issubset(names):
+        raise ValueError("Missing shell 2 IR comparison")
     fields = IR_FIELDS
     for label,group in (("signed",IR_SIGNED),("storage",IR_STORAGE)):
         if set(group).intersection(names):
@@ -315,7 +325,9 @@ def ir_history(root,manifest,path):
         if int(row["step"])!=step or row["prefix_sha256"]!=pin:
             raise ValueError("Different IR prefix or step sequence")
         values = [finite(row[name]) for name in fields]
-        if (None in values or values[0]<=0 or values[1]<=-1 or
+        if None in values:
+            raise ValueError("Nonfinite IR replay")
+        if fields!=IR_COOLING and (values[0]<=0 or values[1]<=-1 or
                 any(v < -1 for k,v in zip(fields,values) if k in ("solver_excess","angular_excess"))):
             raise ValueError("Invalid IR comparison")
         clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))

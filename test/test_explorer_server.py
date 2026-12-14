@@ -178,6 +178,19 @@ class Explorer(unittest.TestCase):
         for bad in ("1,1,-2,3","-2,0,1,1","0,0,0,nan"):
             with self.assertRaises(ValueError):
                 load(row.rstrip()+","+bad+"\n")
+        header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(viewer["IR_COOLING"])+"\n"
+        signed_row = digest+",1,1,-1e-19,1,-2,3,0,-1,4\n"
+        replay = load(signed_row)
+        cooling = joined(-1e-19)
+        self.assertEqual(cooling["frames"][1]["s"][4:],[-2.,3.,0.,-1.,4.])
+        self.assertEqual(cooling["frames"][2]["s"][4:],[None]*5)
+        with self.assertRaises(ValueError):
+            load(signed_row.replace(",-2,",",nan,"))
+        for extra in ("HD_erg_g_s","evolved_over_replay"):
+            with self.assertRaises(ValueError):
+                viewer["ir_fields"]([*viewer["IR_COOLING"],extra])
+        with self.assertRaises(ValueError):
+            viewer["ir_fields"](viewer["IR_COOLING"][:-1])
         header = legacy_header
         (root/names[-1]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError,"pinned"):
