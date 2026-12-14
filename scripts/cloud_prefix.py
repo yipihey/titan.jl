@@ -86,6 +86,9 @@ def midpoint_history(path, accepted):
     with path.open(newline="") as stream:
         lines = [stream.readline()]
         keys = next(csv.reader(lines))
+        detailed = {"tr_dt","shell","group","erg","acoustic"}
+        if detailed.intersection(keys) and not detailed.issubset(keys):
+            raise ValueError("Incomplete radiation midpoint columns")
         last = {}
         stop = max(accepted)
         for line in stream:
@@ -99,7 +102,19 @@ def midpoint_history(path, accepted):
             if step not in accepted or (last and step < next(reversed(last))):
                 raise ValueError("Out-of-order radiation midpoint")
             expected = int(last[step]["check"])+1 if step in last else 1
-            passed = float(row["fraction"]) <= float(row["limit"])
+            dt,ratio,limit = (float(row[k]) for k in ("dt_s","fraction","limit"))
+            if not (0<dt<math.inf and ratio>=0 and 0<limit<math.inf):
+                raise ValueError(f"Invalid radiation scale at step {step}")
+            if "tr_dt" in row:
+                erg,scale = float(row["erg"]),float(row["acoustic"])
+                # The solver records +Inf for a failed local evaluation.
+                # Preserve that evidence only with an infinite fraction and retry.
+                invalid = erg==ratio==math.inf
+                if (float(row["tr_dt"])!=(2-math.sqrt(2))*dt or int(row["shell"])<1
+                        or int(row["group"])<0 or (erg>0 and int(row["group"])<2)
+                        or not (invalid or (0<scale<math.inf and 0<=erg<math.inf and ratio==erg/scale))):
+                    raise ValueError(f"Inconsistent radiation midpoint at step {step}")
+            passed = ratio <= limit
             if int(row["check"]) != expected or row["retry"] != str(not passed).lower():
                 raise ValueError(f"Inconsistent radiation check at step {step}")
             last[step] = row

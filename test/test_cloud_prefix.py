@@ -71,6 +71,19 @@ class CloudPrefix(unittest.TestCase):
         with self.assertRaises(ValueError):
             prefix.publish(self.out,prefix.collect(self.run,2),True)
 
+    def test_midpoint_energy_and_clock(self):
+        path = self.run/"radiation_midpoints.csv"
+        header = "step,check,dt_s,tr_dt,shell,group,erg,acoustic,fraction,limit,retry\n"
+        retry = "1,1,2,1.1715728752538097,15,4,Inf,0,Inf,0.005,true\n"
+        passed = "1,2,1,0.5857864376269049,15,4,1,200,0.005,0.005,false\n"
+        path.write_text(header+retry+passed)
+        self.assertEqual(prefix.collect(self.run,2)[path.name],path.read_bytes())
+        for old,new in (("0.5857864376269049","0.5"),("1,200","1,201"),
+                        ("15,4","15,1"),("1,200","-1,200"),("1,200","1,NaN")):
+            path.write_text(header+retry+passed.replace(old,new))
+            with self.assertRaisesRegex(ValueError,"radiation midpoint"):
+                prefix.collect(self.run,2)
+
     def test_branch_starts_with_parent_checkpoint_then_next_solve(self):
         for name,skip in (("solver",1),("conservation",1),("diagnostics",1),("h2_stages",2)):
             path = self.run/f"{name}.csv"
