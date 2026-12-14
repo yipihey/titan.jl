@@ -2,7 +2,7 @@
 # on each accepted substep. Keep the original integrator and both clocks.
 include("cloud_ledger_rows.jl")
 
-function gravity_refinement(lit,root,pin,out,steps;trial=nothing)
+function gravity_refinement(lit,root,pin,out,steps;trial=nothing,save_substeps=false)
     inputs = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,inputs)
     _,cfg,bc = Experiment.restore(root)
@@ -30,7 +30,7 @@ function gravity_refinement(lit,root,pin,out,steps;trial=nothing)
                 error("Trial must span one original interval")
             path
         end
-        refine_cloud_step(tables,root,joinpath(out,string(k)),k,[1,2,4,8];observe,trial_reference)
+        refine_cloud_step(tables,root,joinpath(out,string(k)),k,[1,2,4,8];observe,trial_reference,save_substeps)
     end
     verify_cloud_inputs(root,pin,inputs)
 end
@@ -38,5 +38,7 @@ end
 if abspath(PROGRAM_FILE)==(@__FILE__)
     args = copy(ARGS)
     trial = startswith(args[end],"--trial=") ? split(pop!(args),'=';limit=2)[2] : nothing
-    gravity_refinement(args[1:4]...,parse.(Int,args[5:end]);trial)
+    save_substeps = args[end]=="--save-substeps"
+    save_substeps && pop!(args)
+    gravity_refinement(args[1:4]...,parse.(Int,args[5:end]);trial,save_substeps)
 end

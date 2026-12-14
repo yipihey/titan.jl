@@ -48,6 +48,9 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
     therm = compute_scales(st,cfg;dt).rad_therm
     continuum = zeros(L.ng,n)
     stored = similar(continuum)
+    gas = zeros(n)
+    gas_storage = zeros(n)
+    mass_row = zeros(n)
     matter = momentum = gravity = internal = 0.
     for k in 1:n
         off = (k-1)*L.neqn
@@ -61,8 +64,11 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
         end
         # Undo the thermalized row combination before summing the
         # separate gas and radiation rows.
-        matter += weight*dt*rows[off+L.it] - (therm[k] ? sum(view(continuum,:,k)) : 0.)
-        internal += weight*(w.dmn[k]*w.en[k]-old.dm[k]*old.e_int[k])
+        gas[k] = weight*dt*rows[off+L.it] - (therm[k] ? sum(view(continuum,:,k)) : 0.)
+        gas_storage[k] = weight*(w.dmn[k]*w.en[k]-old.dm[k]*old.e_int[k])
+        mass_row[k] = weight*dt*rows[off+L.id]
+        matter += gas[k]
+        internal += gas_storage[k]
         if k>1
             momentum += weight*dt*w.uθ[k]*rows[off+L.iu]
             M = (w.dmθ[k]+w.dmθ[k-1])/2
@@ -71,7 +77,9 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
     end
     specific = outer_specific_energy(st.r[n],st.r[n+1],w.mθ[n],w.mθ[n+1],w.dmθ[n],bc.ext_halo)
     boundary = weight*dt*w.dmdt[n+1]*specific
-    (;continuum,stored,matter,momentum,gravity,internal,boundary)
+    # Copy workspace arrays before a subsequent residual reuses them.
+    (;continuum,stored,matter,momentum,gravity,internal,boundary,
+      gas,gas_storage,mass_row,therm,energy=copy(w.en),flux=copy(w.dmdt))
 end
 
 function interval_terms(a,s,b,cfg,bc,L)

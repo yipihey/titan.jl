@@ -107,7 +107,8 @@ At 229 the signed imbalance now decreases through all four levels.
 At 240 it rises slightly from four to eight subdivisions despite
 continued reduction of the temporal gravity term. At eight subdivisions
 the full gravity contribution is +1.573e35 erg. The remaining
-+5.406e35 erg requires a new breakdown. The signed scalar versus
++5.406e35 erg is dominated by [outer gas energy residuals and
+the storage gap](refinement/balance/README.md). The signed scalar versus
 angular storage difference has magnitude 1.98e28 erg, far too small
 to account for this residual. Maximum relative temperature changes
 between four and eight subdivisions are reported in the

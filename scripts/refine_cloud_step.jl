@@ -122,7 +122,8 @@ end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
-                           sensitivity_limit=nothing,save_stage=false,observe=nothing)
+                           sensitivity_limit=nothing,save_stage=false,observe=nothing,
+                           save_substeps=false)
     if save_stage
         bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
             error("Only save stages for a single reference interval")
@@ -221,6 +222,25 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     error("Cannot compare this interval using TR-BDF2 only: $info")
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+                if save_substeps
+                    # A bin can contain several accepted steps. The TR stage is
+                    # scratch data with no accepted clock, never a restart.
+                    seq = st.step-initial.step
+                    stem = joinpath(out,"bins-$n-step-$seq")
+                    save_checkpoint(stem*"-tr-only.h5",stage,cfg)
+                    save_checkpoint(stem*"-end.h5",st,cfg)
+                    # Keep the actual thermal rows with their held line field.
+                    # The stage populations cannot be recovered from an endpoint.
+                    for k in 1:st.nz
+                        j = (k-1)*L.neqn + L.it
+                        Experiment.append_row(joinpath(out,"thermal.csv"),
+                            (;step,bins=n,seq,k,tr=lines.midpoint_rows[j],bdf=lines.endpoint_rows[j]))
+                    end
+                    Experiment.append_row(joinpath(out,"stage-energy.csv"),
+                        (;step,bins=n,bin=i,seq,res.dt_used,res.h2.held_erg,
+                          tr_held_erg_s=res.h2.midpoint.held,bdf_held_erg_s=res.h2.endpoint.held,
+                          res.h2.escaped_erg,ledger.imbalance,ledger.flux_work,ledger.src_net,ledger.dE_tot))
+                end
                 # Optional read-only diagnostic, outside the timed solve. The
                 # stage object is reused and must not be retained by the observer.
                 if observe !== nothing
