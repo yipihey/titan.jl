@@ -124,6 +124,15 @@ at step 266 and 16 at step 268. The work, initial thermal mismatch
 and final peak shell agree with the independent iteration trace.
 These comparisons test the implementation at the original tolerances.
 
+At `a52939eb`, smoke, a two-step 12-shell Eulerian run with
+`--h2-iteration secant`, workflow (63 checks) and solver (12,571
+checks) passed. Production passed 395 of 399 checks. All four
+[pre-existing failures](../recovery/projection/decreases/README.md)
+and the directional derivative measurements agree with the original
+solver after excluding elapsed times. The smoke and workflow gates
+include ordinary defaults. The paired replays above specifically
+exercise prediction.
+
 An [independent restart](typed/restart.csv) reproduced the secant
 checkpoint at 266 from the original 265. A retained workspace and
 a new workspace loaded from disk then gave identical complete state

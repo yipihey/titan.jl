@@ -53,6 +53,9 @@ positive line losses, the largest contribution.
   The [chemistry checks](chemistry/README.md) also investigate precision
   before export and the thermodynamic consistency of the rates.
 
+The [controller study](controller/README.md) extends the history
+through step 357 and compares the timestep changes in `5c940226`.
+
 ## Reproduce
 
 Use the [Run 60 environment](../README.md), an empty OUT, the original
