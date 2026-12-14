@@ -13,6 +13,9 @@ and 328. The individual radiation equations still have large residuals.
 This is a diagnostic result and does not establish stellar evolution.
 The [zero-update test](rounding/README.md) checks the original solver
 and a separate numerical correction on all 329 archived states.
+The [infrared reconstruction trials](surface/later/trace/window/angular/reconstruction/README.md)
+reduce the timestep dependence of the group 1 flux. The large
+group 5 midpoint residual persists.
 
 [Run 58](nested199/README.md) repeats the startup with twice as many
 shells outside the central sphere and the same physical pressure-fit

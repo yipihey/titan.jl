@@ -93,6 +93,11 @@ trial. No intensity clipping, source modification or production
 solver change was made. A future discretization needs to preserve
 the balance, positivity and changing-source behavior together.
 
+The [subsequent reconstruction tests](reconstruction/README.md)
+recover steady fields using one stored mean per segment and check
+changing sources, endpoint rejection and the coupled response of
+Run 57 on matching clocks.
+
 ## Reproduce
 
 Use the [parent setup](../README.md) with solver 900a318f and the
