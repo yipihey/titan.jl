@@ -1089,6 +1089,8 @@ for (const [name,title,log] of [
   couplingTracks["radiation_"+name] = ["Radiation · "+title,log];
   couplingNotes["radiation_"+name] = continuumNote;
 }
+couplingTracks.radiation_gross_per_h2 = ["Radiation · gross residual / |escaping H₂ energy|",true];
+couplingNotes.radiation_gross_per_h2 = "The sum of absolute continuum energy residuals across shells, groups and stages divided by the magnitude of H₂ energy escaping in that step. Escape provides a comparison scale only. This ratio cannot measure the error in H₂ luminosity. Missing data or zero escape leaves a gap.";
 for (const [stage, label, where] of [
   ["midpoint","TR","The trapezoidal stage samples the midpoint of the first substep."],
   ["endpoint","Endpoint","The final stage samples the end of the step, including for backward Euler."]
@@ -1549,10 +1551,11 @@ async function loadRun(e, retry=true) {
       for (const {s} of frames) s.step_imbalance_fraction = stepImbalance(s);
       if (frames.some(({s})=>finite(s.step_imbalance_fraction))) derived.push("step_imbalance_fraction");
     }
-    if (!meta.scalars.includes("step_imbalance_per_h2") &&
-        ["imbalance","h2_escaped_erg"].every(k=>meta.scalars.includes(k))) {
-      for (const {s} of frames) s.step_imbalance_per_h2 = energyRatio(s.imbalance,Math.abs(s.h2_escaped_erg));
-      if (frames.some(({s})=>finite(s.step_imbalance_per_h2))) derived.push("step_imbalance_per_h2");
+    for (const [key,value] of [["step_imbalance_per_h2","imbalance"],
+                               ["radiation_gross_per_h2","radiation_absolute_erg"]]) {
+      if (meta.scalars.includes(key) || ![value,"h2_escaped_erg"].every(k=>meta.scalars.includes(k))) continue;
+      for (const {s} of frames) s[key] = energyRatio(s[value],Math.abs(s.h2_escaped_erg));
+      if (frames.some(({s})=>finite(s[key]))) derived.push(key);
     }
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
@@ -3322,6 +3325,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
       RUNS[ST.run]?.scalars.includes("centre_h2_net_fraction")) openStepTrack("centre_h2_net_fraction");
   if (requested===ST.run && QS.get("view")==="line-step" &&
       RUNS[ST.run]?.scalars.includes("centre_line_step")) openStepTrack("centre_line_step");
+  if (requested===ST.run && QS.get("view")==="radiation-scale" &&
+      RUNS[ST.run]?.scalars.includes("radiation_gross_per_h2")) openStepTrack("radiation_gross_per_h2");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

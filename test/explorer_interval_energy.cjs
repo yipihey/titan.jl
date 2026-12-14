@@ -1,9 +1,9 @@
 // Verify the mobile history and interval exports against a Run 60 ledger.
-// node test/explorer_interval_energy.cjs URL_WITH_RUN RUN/conservation.csv
+// node test/explorer_interval_energy.cjs URL_WITH_RUN PREFIX/conservation.csv [PREFIX/radiation_budget.csv]
 const assert = require("node:assert/strict");
 const {chromium}=require("playwright");
 const {read,download}=require("./explorer_numeric_csv.cjs");
-const [url,ledger]=process.argv.slice(2);
+const [url,ledger,radiation]=process.argv.slice(2);
 (async()=>{
   const data=read(ledger).filter(row=>row.step>173 && row.step<=193);
   assert.equal(data.length,20);
@@ -14,9 +14,26 @@ const [url,ledger]=process.argv.slice(2);
     p.on("pageerror",e=>errors.push(String(e)));
     await p.goto(url);
     await p.waitForFunction(()=>window.__ready);
+    const scale="radiation_gross_per_h2";
+    if (new URL(url).searchParams.get("view")==="radiation-scale") {
+      assert.equal(await p.inputValue("#ty"),scale);
+      assert.match(await p.textContent("#chemNote"),/comparison scale/);
+    }
     const name="step_imbalance_per_h2";
     await p.selectOption("#ty",name,{timeout:4000});
     const history=await download(p,"#trackCSV");
+    if (radiation) {
+      const energy=new Map(read(ledger).map(r=>[r.step,Math.abs(r.h2_escaped_erg)]));
+      assert(Number.isNaN(history[0][scale]));
+      const rows=read(radiation);
+      assert(rows.length>0);
+      for (const r of rows) {
+        const escaped=energy.get(r.step);
+        assert(Number.isFinite(escaped));
+        assert.equal(history[r.step][scale],escaped ? r.absolute_erg/escaped : NaN);
+      }
+      console.log("Verified",rows.length,"continuum residual ratios");
+    }
     for (const r of data) {
       assert.equal(history[r.step].step,r.step);
       assert.equal(history[r.step][name],r.imbalance/Math.abs(r.h2_escaped_erg));
