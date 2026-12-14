@@ -69,6 +69,8 @@ missed their targets. The GMRES success flag by itself establishes
 only a finite result. A [previous full-row experiment](../../../z19-wide/three-body/profile/README.md)
 increased cost and energy imbalance at fixed durations. No tolerance,
 equation or acceptance rule changed here.
+The [scratch projection](projection/README.md) evaluates a second
+direction only where the original Newton search reached a fallback.
 
 ## Reproduce
 

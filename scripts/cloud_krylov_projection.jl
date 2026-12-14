@@ -1,6 +1,5 @@
-# Offline Run 60 diagnostic. Test a second direction only where the
-# solver would try Cauchy. Never install that direction in the solver.
-abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
+# Offline Run 60 diagnostic. Running this file only measures scratch
+# directions. The separate projection trial supplies a rescue hook.
 include("cloud_newton_trace.jl")
 using LinearAlgebra
 const NK = Titan.NewtonKrylov
@@ -63,9 +62,10 @@ function probe(st,old,nk,cfg,bc,L,sc_it,dt,theta,it,δ_zero,trace_x_weight,
         Experiment.append_row(tracefile[],(;step=st.step+1,solve=solve_number[],iteration=it,
             dt,theta,k,masked=count(nk.floor_mask),merit0,predicted,dmax,dexp,
             trial=j,alpha=α,merit,threshold,passed))
-        passed && break
+        passed && return (;alpha=α,merit)
         α *= 0.5
     end
+    nothing
 end
 
 function solver_file(root,name,expected)
@@ -76,10 +76,12 @@ function solver_file(root,name,expected)
     return file,read(file,String)
 end
 
-function install_probe(root)
+function install_probe(root;rescue=nothing)
     file,src = solver_file(root,"GMRES","e57bea8c4a64eae64d7d915761609d9ce15819387f89326cc7ffa9d5466de3d2")
     marker = "# Modified Gram-Schmidt"
     count(marker,src)==1 || error("Unknown basis construction")
+    src = src[first(findfirst("function gmres_solve!",src)):end]
+    src = replace(src,"n = nk.n"=>"Main.last_column[] = 0\n    n = nk.n";count=1)
     Base.include_string(NK,replace(src,marker=>"Main.capture_product(nk,k,w)\n        "*marker),file)
     file,src = solver_file(root,"NewtonKrylov","a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7")
     start = first(findfirst("function newton_solve!",src))
@@ -98,12 +100,21 @@ function install_probe(root)
     count(entry,body)==count(mark,body)==1 || error("Unexpected fallback")
     call = """Main.probe(st,old,nk,cfg,bc,L,sc_it,dt,θ,it,δ_zero,trace_x_weight,
                        underflow_guard,u_grid_prescribed,tpre_it,row_mer,w_row,merit0)"""
-    Base.include_string(NK,replace(body,entry=>"Main.solve_number[] += 1\n    "*entry,
-                                  mark=>call*"\n            "*mark),file)
+    body = replace(body,entry=>"Main.solve_number[] += 1\n    "*entry)
+    if isnothing(rescue)
+        body = replace(body,mark=>call*"\n            "*mark)
+    else
+        site = "did_cauchy = true"
+        count(site,body)==1 || error("Expected one rescue site")
+        body = replace(body,site=>site*"\n"*rescue)
+    end
+    Base.include_string(NK,body,file)
 end
 
-length(ARGS)>=6 || error("Expected TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
-let (tables,root,pin,out,target)=ARGS[1:5], anchors=parse.(Int,ARGS[6:end])
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS)>=6 || error("Expected TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
+    tables,root,pin,out,target = ARGS[1:5]
+    anchors = parse.(Int,ARGS[6:end])
     BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
     install_probe(root)
     mkdir(out)
