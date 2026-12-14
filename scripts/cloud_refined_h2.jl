@@ -3,6 +3,8 @@
 include("refine_cloud_step.jl")
 include("verified_cloud.jl")
 using Titan.Residuals: idx_x
+using Titan.PrimordialNet: I_HP
+using Titan.StellarDiagnostics: surfaces
 
 function central_rows(st,old,cfg,bc,L,dt,theta)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,theta,nothing)
@@ -11,7 +13,48 @@ function central_rows(st,old,cfg,bc,L,dt,theta)
       chemistry=sink[:dm][1]*sink[:dxH2_dt][1])
 end
 
-function audit_refined_h2(lit,root,pin,out,pairs)
+# Test resolution of the central row at fixed other coordinates. Move
+# only a disposable copy. This is a scalar sign bracket, not a coupled
+# solve. Roundoff can create more than one sign change near a root.
+function bracket_h2(st,old,cfg,bc,L,h,theta,r)
+    trial = copy(st)
+    base = st.x_chem[I_H2,1]
+    xmax = 1-st.x_chem[I_HP,1]
+    function sample(n)
+        x = nextfloat(base,n)
+        0 < x < xmax || error("No local interior bracket")
+        trial.x_chem[I_H2,1] = x
+        rate = central_rows(trial,old,cfg,bc,L,h,theta).tracer
+        isfinite(rate) || error("Nonfinite H2 row")
+        rate
+    end
+    down,up = sample(-1),sample(1)
+    lo = hi = 0
+    flo = fhi = r.tracer
+    while flo > 0
+        hi,fhi = lo,flo
+        lo = lo==0 ? -1 : 2*lo
+        flo = sample(lo)
+    end
+    while fhi < 0
+        lo,flo = hi,fhi
+        hi = hi==0 ? 1 : 2*hi
+        fhi = sample(hi)
+    end
+    while hi-lo > 1
+        mid = lo + (hi-lo)÷2
+        value = sample(mid)
+        if value < 0
+            lo,flo = mid,value
+        else
+            hi,fhi = mid,value
+        end
+    end
+    sample(0)==r.tracer && st.x_chem[I_H2,1]==base || error("Changed reference")
+    (;base,down,up,lo,hi,xlo=nextfloat(base,lo),xhi=nextfloat(base,hi),flo,fhi)
+end
+
+function audit_refined_h2(lit,root,pin,out,pairs; bracket=false)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
     mkdir(out)
@@ -36,12 +79,22 @@ function audit_refined_h2(lit,root,pin,out,pairs)
                 dt = after.dt
                 after.step==before.step+1 && Titan.State.clock_after(_clock(before)...,dt)==_clock(after) ||
                     error("Unmatched substep")
+                surf = surfaces(after,cfg)
+                Experiment.append_row(joinpath(out,"$step-surface.csv"),
+                    (;step,bins=n,i,dt,after.time,after.time_lo,surf.has_protostar,
+                      surf.j_hydrostatic,surf.j_surface,surf.M_surface,surf.R_surface,
+                      surf.R_accretion_shock,surf.Mdot_surface))
                 old_n = build_old_stage(before,cfg)
                 old_s = combine_bdf2_old(before,mid,cfg;bc,old_n)
                 for (st,old,theta,h,weight) in ((mid,old_n,0.5,GAMMA*dt,1+B_BDF),(after,old_s,1.,C2*dt,1.))
                     r = central_rows(st,old,cfg,bc,L,h,theta)
                     all(isfinite,values(r)) || error("Nonfinite stage residual")
                     Experiment.append_row(joinpath(out,"$step.csv"),(;step,bins=n,i,theta,h,weight,r...))
+                    if bracket && n==1
+                        b = bracket_h2(st,old,cfg,bc,L,h,theta,r)
+                        Experiment.append_row(joinpath(out,"$step-bracket.csv"),
+                            (;step,theta,h,weight,r.tracer,b...))
+                    end
                 end
                 before = after
             end
@@ -51,6 +104,8 @@ function audit_refined_h2(lit,root,pin,out,pairs)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)>=6 && iseven(length(ARGS)) || error("Expected TABLES RUN PIN OUT STEP DIR [...]")
-    audit_refined_h2(ARGS[1:4]...,[(parse(Int,ARGS[j]),ARGS[j+1]) for j in 5:2:length(ARGS)])
+    bracket = !isempty(ARGS) && last(ARGS)=="--bracket"
+    args = bracket ? ARGS[1:end-1] : ARGS
+    length(args)>=6 && iseven(length(args)) || error("Expected TABLES RUN PIN OUT STEP DIR [...] [--bracket]")
+    audit_refined_h2(args[1:4]...,[(parse(Int,args[j]),args[j+1]) for j in 5:2:length(args)];bracket)
 end

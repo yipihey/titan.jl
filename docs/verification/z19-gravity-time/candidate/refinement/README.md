@@ -11,6 +11,7 @@ resolution. H₂ entries are absolute differences of the fraction.
 |---:|---:|---:|---:|---:|
 | [280](280/resolution.csv) | 1.40 × 10⁻⁴ | 3.88 × 10⁻⁵ | 1.72 × 10⁻⁴ | 1.00 × 10⁻⁶ |
 | [288](288/resolution.csv) | 1.10 × 10⁻⁴ | 2.82 × 10⁻⁵ | 2.54 × 10⁻⁴ | 9.27 × 10⁻⁶ |
+| [332](332/resolution.csv) | 1.33 × 10⁻³ | 3.31 × 10⁻⁴ | 4.48 × 10⁻⁴ | 2.74 × 10⁻⁴ |
 | [345](345/resolution.csv) | 4.02 × 10⁻⁴ | 9.89 × 10⁻⁵ | 1.93 × 10⁻⁴ | 7.18 × 10⁻⁵ |
 | [347](347/resolution.csv) | 1.32 × 10⁻⁴ | 3.32 × 10⁻⁵ | 7.22 × 10⁻⁵ | 2.54 × 10⁻⁵ |
 
@@ -23,6 +24,25 @@ has 211 GMRES iterations versus 81 on the original, despite avoiding
 the rejected proposal. Refinement alone has not demonstrated convergence
 of the radiation budget.
 
+## Timing and location of the first candidate surface
+
+From the same step 331, all three [replays](332/surface.csv) end with
+the candidate at face 17 (1.873 R☉), with a resolved jump at face 18.
+The enclosed surface mass changes from 0.000802827 to 0.000802625
+to 0.000802572 M☉. The slow core ends at face 10 on the original
+step and face 9 in both refinements. Array indices in the file are
+one higher than face numbers because the origin is face zero.
+
+On the finest grid **in time**, the last negative flag occurs 18,234 s
+after 331 and the first positive flag at 27,351 s. Central H₂ crosses
+the atomic criterion of 0.25 between [these samples](332/convection.csv)
+(0.26093 to 0.24701). At the latter time, the selected face is 18,
+enclosing 0.001145 M☉. It moves inward by one face by the end of the
+interval at 36,468 s. The flag therefore depends on when it is sampled.
+The mass change across a moving diagnostic boundary is distinct from
+accretion through a fixed sphere. This short test establishes neither
+spatial convergence nor the lifetime of the core.
+
 ## A large central H₂ residual remains in the saved states
 
 The [independent check](../../../../../test/check_refined_h2.py)
@@ -33,12 +53,13 @@ times the mass residual, then divide by the final mass. Separately
 subtract the transported, mixed and chemically produced fractions
 from the actual change in abundance. Both calculations use Float64.
 The reconstructed chemistry term agrees exactly between the two
-evaluations at all 56 sampled stages.
+evaluations at all 70 sampled stages.
 
 | Reference | Full step discrepancy | Halves | Quarters | Actual change with quarters |
 |---:|---:|---:|---:|---:|
 | [280](280/gap.csv) | +1.02 × 10⁻¹⁰ | +5.47 × 10⁻¹² | +3.21 × 10⁻¹¹ | +7.34 × 10⁻⁵ |
 | [288](288/gap.csv) | +4.19 × 10⁻¹⁰ | −1.33 × 10⁻¹⁰ | +6.72 × 10⁻¹¹ | −0.00438 |
+| [332](332/gap.csv) | +0.00772 | +0.05998 | +0.01895 | −0.05446 |
 | [345](345/gap.csv) | +2.327 | +6.747 | −5.297 | +0.000404 |
 | [347](347/gap.csv) | −16.693 | −3.678 | +0.753 | −0.000385 |
 
@@ -65,6 +86,38 @@ the error in that pair from +3.730 × 10¹⁸ to −1.527 × 10¹⁶.
 Other terms still use Float64. The test concerns an endpoint and
 cannot apportion the integrated discrepancy between the stages.
 
+## Can the stored abundance resolve a small net rate?
+
+The [scalar test](sensitivity.csv) varies only the central H₂ fraction
+of a disposable stage copy. It recomputes the full continuity row with
+the original history, gas and radiation fields. Starting at the stored
+value, double the displacement in representable Float64 increments
+until the row changes sign. Bisect in the same coordinates. Repeat
+the original calculation after the search and require exact recovery.
+This finds a local sign change. It assumes neither uniqueness nor
+monotonicity in the presence of rounding.
+
+The `shift` columns measure the displacement of the molecular fraction.
+The remaining columns ending in `_x` are **row contributions** to
+the integrated budget, multiplied by the TR-BDF2 weight and duration
+and divided by the final central mass. They exclude the separate mass
+residual. `down` and `up` probe one representable value on either side
+of the stored abundance. `flo` and `fhi` are the two sides of the
+bracket. At step 288 the largest bracket width in budget units is
+2.35 × 10⁻¹¹. At 332 the two brackets span 0.0390 and 0.0400.
+At 347 the first stage changes from −15.43 to −7.48 with a single
+upward increment. Just 147 and 148 increments above the saved value,
+the contributions are −0.0608 and +0.1345. The endpoint bracket spans
+−0.0973 to +0.1443. The actual whole-step change is −0.000397.
+
+Thus a tiny perturbation of the stored composition can have a large
+effect on the reconstructed net rate. A raw row discrepancy of 16.7
+cannot be read as an abundance error of 16.7. Tightening Newton
+alone cannot place another Float64 value inside an adjacent pair.
+These probes hold the other coordinates fixed and do not bound errors
+of the coupled solution. A reformulation must test the net rates
+and the integrated budget separately from state convergence.
+
 ## Reproduction
 
 Use the [Run 60 environment](../README.md), G as the original solver
@@ -85,7 +138,7 @@ python3 -B scripts/cloud_neutral_pool.py "$R/precision/cycle.csv" | cmp - "$p/pr
 "${j[@]}" -e '
 include("scripts/refine_cloud_step.jl")
 include("scripts/verified_cloud.jl")
-let (lit,root,pin,out) = ARGS, steps = [280,288,345,347]
+let (lit,root,pin,out) = ARGS, steps = [280,288,332,345,347]
     inputs = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,inputs)
     tables = replay_tables(lit,root)
@@ -96,13 +149,16 @@ let (lit,root,pin,out) = ARGS, steps = [280,288,345,347]
     verify_cloud_inputs(root,pin,inputs)
 end' "$TABLES" "$Z" "$d/prefix.sha256" "$R"
 "${j[@]}" scripts/cloud_refined_h2.jl "$TABLES" "$Z" "$d/prefix.sha256" "$R/rows" \
-    347 "$R/347" 345 "$R/345" 280 "$R/280" 288 "$R/288"
-for k in 280 288 345 347
+    347 "$R/347" 332 "$R/332" 345 "$R/345" 280 "$R/280" 288 "$R/288" --bracket
+cmp "$R/rows/332-surface.csv" "$p/332/surface.csv"
+for k in 280 288 332 345 347
 do
+  cmp "$R/rows/$k-bracket.csv" "$p/$k/bracket.csv"
   h5diff -q "$Z/ck/ck_000000$k.h5" "$R/$k/bins-1.h5"
   python3 -B scripts/refinement_cost.py "$Z" "$R/$k" > "$R/$k/cost.csv"
   python3 -B test/check_refined_radiation.py "$R/$k" "$d" | cmp - "$p/$k/checked.csv"
   python3 -B test/check_cloud_convection.py "$R/$k" --run "$Z" | cmp - "$p/$k/transport.csv"
   python3 -B test/check_refined_h2.py "$R/$k" "$R/rows/$k.csv" | cmp - "$p/$k/gap.csv"
 done
+python3 -B test/check_h2_resolution.py "$p" 280 288 332 345 347 | cmp - "$p/sensitivity.csv"
 ```
