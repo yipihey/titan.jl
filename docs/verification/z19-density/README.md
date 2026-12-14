@@ -12,6 +12,11 @@ positive midpoint constraint at 260 from stiff exchange at 312
 and 328. The individual radiation equations still have large residuals.
 This is a diagnostic result and does not establish stellar evolution.
 
+[Run 58](nested199/README.md) repeats the startup with twice as many
+shells outside the central sphere and the same physical pressure-fit
+boundary. Its 24 saved clocks match the 100-shell reference through
+1,370 yr. The integrated escaping H₂ energy differs by 0.257%.
+
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K
 colder than the red curve. Steps 71 and 72 also have a nonzero

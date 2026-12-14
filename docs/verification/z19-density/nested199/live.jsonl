@@ -1,0 +1,3 @@
+{"id":"run58","provenance":"fd79b59f60ba13f2ef1162fc6246e0a2daac3fa6156f9a3d28fca3bcb39ee55f","step":0,"T_c":174.82357622374525,"dt_s":2000000,"index":0,"count":1,"fields":133}
+{"id":"run58","provenance":"fd79b59f60ba13f2ef1162fc6246e0a2daac3fa6156f9a3d28fca3bcb39ee55f","step":2,"T_c":174.8235752122257,"dt_s":3000000,"index":2,"count":3,"fields":133}
+{"id":"run58","provenance":"fd79b59f60ba13f2ef1162fc6246e0a2daac3fa6156f9a3d28fca3bcb39ee55f","step":5,"T_c":174.82357088541605,"dt_s":10125000,"index":5,"count":6,"fields":133}
