@@ -29,6 +29,9 @@ dilute convection check.
 The [comparison with 54c5d2d](branch-response/README.md) separates
 the buoyancy pressure, heat flux and time available for chemistry
 on those same histories. All tests use saved states.
+The [turbulent energy budget](eddy-exchange/README.md) separates
+convective heat transport from mechanical exchange with the gas
+at both solver stages and tests an allocation reduction.
 
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K

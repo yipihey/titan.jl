@@ -6,6 +6,9 @@ units in the last place. These are re-evaluations of the same saved
 states. The simulation, solver captured at launch, and checkpoints are
 unchanged. This test says nothing about the amplitude of a startup wave.
 
+The [turbulent exchange comparison](../eddy-exchange/README.md)
+uses the corrected zero update on both sides of a performance change.
+
 | Quantity | Original affected steps | Original changed values | Largest absolute difference | Changed values with fix |
 |---|---:|---:|---:|---:|
 | Chemical fractions | 82 | 708 | 1.11e−16 | 0 |

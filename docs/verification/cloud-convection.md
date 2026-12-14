@@ -6,6 +6,11 @@ velocity and transport questions separate. The tests below change
 neither production physics nor the initial state of an existing run.
 A replacement closure is a research decision.
 
+The [staggered energy audit](z19-density/eddy-exchange/README.md)
+compares heat carried by convection with energy used to change
+turbulent motion during the red startup, dilute cooling and dense
+collapse. These terms enter the same gas equation separately.
+
 The [offline parcel histories](parcel-history/README.md) compare the
 instantaneous contrast with the time available to develop it in the
 collapsing cloud and in a separate heated stellar benchmark.
