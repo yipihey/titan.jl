@@ -1072,7 +1072,10 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
 async function runFile(path, version, optional=false, headers={}) {
-  const r = await fetch(url(path, version), {cache:"no-store",headers});
+  // Full, versioned profiles may be revalidated on reopening the page.
+  // Never cache a suffix, which only makes sense alongside its exact prefix.
+  const full = headers["X-Titan-Layout"] && !headers["X-Titan-Prefix"];
+  const r = await fetch(url(path, version), {cache:full ? "no-cache" : "no-store",headers});
   if (!r.ok && (!optional || r.status === 409))
     throw Object.assign(Error(path + ": HTTP " + r.status), {status:r.status});
   return r;

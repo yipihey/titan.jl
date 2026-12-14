@@ -615,6 +615,9 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                 self.slots.release()
 
     class Handler(BaseHTTPRequestHandler):
+        # Chromium uses ETag validators on HTTP/1.1. Close after each
+        # response so idle keep-alive sockets cannot hold all eight slots.
+        protocol_version = "HTTP/1.1"
         # Allow slow links to make progress, but retire abandoned clients.
         timeout = 90
 
@@ -629,6 +632,8 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                 path = path[len(prefix):]
             compress = profiles.gzip_ok(self.headers.get("Accept-Encoding",""))
             layout = None
+            etag = None
+            unchanged = False
             encoded = False
             try:
                 if path == "/":
@@ -646,7 +651,14 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                     data = run.read(key, request.query.removeprefix("v="), encoded=encoded)
                     if layout:
                         start = 0
-                        if not encoded:
+                        # Only revalidate complete profiles, after both version checks.
+                        # Hash the actual source, even for same-size rewrites. A frozen
+                        # gzip file and a raw stream have distinct validator domains.
+                        if "X-Titan-Prefix" not in self.headers:
+                            kind = "packed" if encoded else "raw"
+                            etag = f'W/"{layout}-{kind}-{hashlib.sha256(data).hexdigest()}"'
+                            unchanged = self.headers.get("If-None-Match") == etag
+                        if not encoded and not unchanged:
                             start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""))
                             data = profiles.planes(data[start:])
                     mime = {"frames.json":"application/json", "frames.f32":"application/octet-stream",
@@ -655,12 +667,19 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                     return self.send_error(404)
             except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):
                 return self.send_error(409, "Run changed or data unavailable. Refresh to retry.")
-            if compress and not encoded and len(data) >= 1024:
+            if compress and not unchanged and not encoded and len(data) >= 1024:
                 with self.server.compressor:
                     data = gzip.compress(data,compresslevel=6,mtime=0)
                 encoded = True
-            self.send_response(200)
+            self.send_response(304 if unchanged else 200)
+            self.send_header("Connection","close")
             self.send_header("Vary","Accept-Encoding, X-Titan-Layout, X-Titan-Prefix")
+            self.send_header("Cache-Control","private, no-cache, must-revalidate" if etag else "no-store")
+            if etag:
+                self.send_header("ETag",etag)
+            if unchanged:
+                self.end_headers()
+                return
             if encoded:
                 self.send_header("Content-Encoding","gzip")
             if layout:
@@ -668,7 +687,6 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
                 self.send_header("X-Titan-Offset",str(start))
             self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
-            self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer")
             self.send_header("X-Robots-Tag","noindex, nofollow")
             self.send_header("X-Content-Type-Options","nosniff")

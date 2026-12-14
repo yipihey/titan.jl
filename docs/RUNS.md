@@ -261,6 +261,12 @@ prefix, only new profile bytes travel. Index and performance histories
 still refresh in full. A changed prefix causes a full profile transfer.
 The browser reuses derived profiles only through the unchanged part of
 the history. A scalar correction invalidates that frame and its successors.
+
+On reopening a run, a browser may keep a compressed profile in its
+private HTTP cache. It must contact the server before reuse. The server
+checks the requested run version and hashes the entire profile again.
+An unchanged profile can then load without another body transfer.
+The catalog, index, performance rows and partial profiles use no-store.
 See the [transfer measurements and format](verification/explorer/transfer/README.md).
 
 Open the printed loopback URL. Ctrl-C stops the viewer independently

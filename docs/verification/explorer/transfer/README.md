@@ -145,3 +145,33 @@ the concurrent client. The order was sequential, concurrent, concurrent,
 sequential. The two profile bodies still total 8,674,314 bytes.
 The small sample suggests a modest cold-load improvement at this
 bandwidth. The overlapping-request test checks duplicate work separately.
+
+## Reopening an unchanged run
+
+[Three mobile trials](reopen.jsonl) loaded Run 57 through the public
+Funnel in a new browser context, navigated away and reopened the same
+URL. The catalog contained 60 runs. The network and viewport settings
+were the same as above. The median time to ready fell from 5.423 s
+(range 5.415–5.431) to 0.923 s (0.918–0.933). Median response body
+bytes fell from 5,718,674 to 249,633. All six decoded profiles matched
+the original SHA-256. The test reads the network status from Chromium
+because Resource Timing can report the cached body size on a 304.
+Header bytes are excluded. A browser with no retained entry pays
+the full cold load cost.
+
+A full byte-plane request permits private storage with mandatory
+revalidation. The server verifies the version before and after reading
+the file and hashes its contents before deciding whether to send a
+304. This also catches a rewrite preserving size, inode and timestamp
+on reopen. The weak validator includes the layout and distinguishes
+packed from raw inputs. Partial requests and other files stay uncached.
+The local viewer uses HTTP/1.1 so Chromium sends the validator. It closes
+each response to release the connection slot, including on a cache hit.
+
+Use the URL of a saved run with its run query parameter. Each supplied
+URL starts a separate browser context. Live appends and truncation
+are checked separately by the append test above.
+
+```sh
+node test/explorer_transfer.cjs --reopen "$SAVED" "$SAVED" "$SAVED" "$RUN/export/frames.f32"
+```

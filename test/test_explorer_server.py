@@ -92,6 +92,42 @@ class Explorer(unittest.TestCase):
         url = self.url+"data/run1/frames.f32?v="+self.entry()["version"]
         fetch(prefix,tail+old,0,False)
 
+    def test_revalidate_only_complete_current_profiles(self):
+        path = self.export/"frames.f32"
+        raw = path.read_bytes()
+        stamp = path.stat()
+        entry = self.entry()
+        url = self.url+"data/run1/frames.f32?v="+entry["version"]
+        headers = {"X-Titan-Layout":entry["profile_layout"]}
+        def fetch():
+            return urlopen(Request(url,headers=headers),timeout=3)
+        with fetch() as r:
+            tag = r.headers["ETag"]
+            self.assertTrue(tag)
+            self.assertEqual(r.headers["Cache-Control"],"private, no-cache, must-revalidate")
+        headers["If-None-Match"] = tag
+        with self.assertRaises(HTTPError) as cached:
+            fetch()
+        self.assertEqual(cached.exception.code,304)
+        self.assertEqual(cached.exception.headers["ETag"],tag)
+        self.assertEqual(cached.exception.read(),b"")
+        headers["X-Titan-Prefix"] = f"4:{hashlib.sha256(raw[:4]).hexdigest()}"
+        with fetch() as r:
+            self.assertEqual(r.headers["Cache-Control"],"no-store")
+            self.assertIsNone(r.headers["ETag"])
+            self.assertEqual(viewer["profiles"].interleave(r.read()),raw[4:])
+        del headers["X-Titan-Prefix"]
+        path.write_bytes(raw[::-1])
+        os.utime(path,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+        self.assertEqual(self.entry()["version"],entry["version"])
+        with fetch() as r:
+            self.assertNotEqual(r.headers["ETag"],tag)
+            self.assertEqual(viewer["profiles"].interleave(r.read()),raw[::-1])
+        path.write_bytes(raw+raw)
+        with self.assertRaises(HTTPError) as stale:
+            fetch()
+        self.assertEqual(stale.exception.code,409)
+
     def test_snapshot_preserves_joined_metadata_and_rejects_changes(self):
         codec = viewer["profiles"]
         run = viewer["Run"](self.run_dir,1,info)
