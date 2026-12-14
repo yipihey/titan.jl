@@ -76,6 +76,11 @@ depths rise before considering a change to the production grid.
 
 ## Gas and energy
 
+The [step 145 refinement](../../ref145/README.md) follows the first
+interval with two lines already above one at its start. Four substeps
+reduce the central H₂ fraction by 0.0495 percentage points compared
+with the recorded step.
+
 At step 146, [24.36% of the central hydrogen nuclei](central.csv)
 are in H₂. The [binding power comparison](binding.csv) reaches
 91.14% of positive line loss at the centre and 40.70% for the
