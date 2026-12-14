@@ -1,9 +1,9 @@
-// node test/explorer_enthalpy.cjs URL_WITH_RUN FACE_CSV [CANDIDATE_HTML]
+// node test/explorer_enthalpy.cjs URL_WITH_RUN FACE_CSV [CANDIDATE_HTML] [TRAVEL_CSV]
 // FACE_CSV is from scripts/cloud_enthalpy.py or test/check_cloud_face_response.py.
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const [url, path, candidate] = process.argv.slice(2);
+const [url, path, candidate, travelPath] = process.argv.slice(2);
 const lines = fs.readFileSync(path,"utf8").trim().split(/\r?\n/);
 const names = lines.shift().split(",");
 const records = lines.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[names[i],v===""?null:+v])));
@@ -43,7 +43,8 @@ for (const [k,v] of Object.entries({view:"convection",zone:face,step})) target.s
         surface:[f.parcel_over_thermal,f.parcel_dT_K].every(a=>Number.isNaN(a.at(-1))),
         gaps:f.parcel_speed.every((v,j)=>v>0 || Number.isNaN(f.parcel_over_thermal[j]))
       }));
-      return {current:frames[ST.i].s.step,labels,measurements};
+      const travel = frames.map(fr=>[fr.s.step,fr.f.parcel_crossings?.[i]]);
+      return {current:frames[ST.i].s.step,labels,measurements,travel};
     },{i:face-1,steps:records.map(r=>r.step)});
     assert.equal(data.current,step);
     assert(data.labels.length>=5);
@@ -70,6 +71,28 @@ for (const [k,v] of Object.entries({view:"convection",zone:face,step})) target.s
     }
     const first=data.measurements[0];
     const samples = {parcel_over_thermal:first.ratio,parcel_dT_K:first.jump,parcel_to_cooler:first.cool};
+    if(travelPath){
+      const checks=fs.readFileSync(travelPath,"utf8").trim().split(/\r?\n/).slice(1);
+      assert.equal(data.travel.length,checks.length);
+      for(const [i,line] of checks.entries()){
+        const [step,zone,,expected] = line.split(",").map(Number);
+        const [k,actual] = data.travel[i];
+        assert.equal(k,step);
+        assert.equal(zone,face);
+        // The independent reader uses a compensated sum. This estimate
+        // allows one rounded addition for each term in the browser.
+        assert(Number.isFinite(actual) && Math.abs(actual-expected)<=(i+1)*Number.EPSILON*expected);
+      }
+      samples.parcel_crossings = data.travel.find(([k])=>k===step)[1];
+      assert(await page.evaluate(()=>{
+        const f={logr_o:[1,2],parcel_renewal:[2,0],parcel_crossings:[0,NaN]};
+        const prev = {n:2,f,s:{step:1,time_s:1}};
+        const s = {step:2,time_s:2,dt_s:1};
+        return turbulentTravel(prev,s,f)[0]===2 &&
+          [[{...s,step:3},f],[{...s,dt_s:2},f],[s,{...f,logr_o:[1,3]}],
+           [s,{...f,parcel_renewal:[NaN,0]}]].every(([x,y])=>turbulentTravel(prev,x,y).every(Number.isNaN));
+      }));
+    }
     assert.equal(+await page.textContent("#sample"),+samples[selected].toPrecision(9));
     const pending=page.waitForEvent("download");
     await page.tap("#profileCSV");

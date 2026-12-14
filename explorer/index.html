@@ -473,6 +473,7 @@ const PANELS = [
   { s: "cv", face:true, t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", face:true, t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
+  { s: "cv", face:true, t: "Turbulent travel (half mixing lengths)", c: [["parcel_crossings","since first frame"]], log:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
   { s: "cv", face:true, t: "Convective heat flux (erg cm⁻² s⁻¹)", c: [["parcel_flux","outer face"]], log:true, abs:true, leg:true, cur:true },
   { s: "cv", face:true, t: "Heat flow toward cooler gas (erg cm⁻² s⁻¹)", c: [["parcel_to_cooler","convective flux"]], log:true, abs:true, leg:true, cur:true },
@@ -584,6 +585,19 @@ const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_st
 function consecutiveGrid(previous,s,f) {
   return previous && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
     f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
+}
+const travelNote = "Estimated travel at a fixed face since this run’s first saved frame. Integrate 2|w|/ℓ using consecutive endpoint rates and the accepted timestep. One means half a mixing length. This estimate samples local speeds without following individual eddies. Missing steps, invalid clocks or a change in stored radii end the estimate. Float32 radii can hide small grid changes.";
+function turbulentTravel(previous,s,f) {
+  const rates = f.parcel_renewal;
+  const advance = consecutiveGrid(previous,s,f) && validAdvance(previous.s,s,s.dt_s);
+  return Float64Array.from(rates,(rate,k)=>{
+    if (k===rates.length-1 || !finite(rate)) return NaN;
+    if (!previous) return 0;
+    if (!advance) return NaN;
+    const value = previous.f.parcel_crossings[k] +
+      s.dt_s*(Math.abs(previous.f.parcel_renewal[k])+Math.abs(rate))/2;
+    return finite(value) ? value : NaN;
+  });
 }
 const changeNote = "Signed Δln ρ and Δln T compare the same zone in consecutive steps with unchanged saved radii. Positive values mean compression or warming. Float32 rounding can hide small changes.";
 const fastestNote = "Largest |Δln ρ| this step. The zone can change between steps. A gap means the profiles are incomplete or Float32 rounding prevents a unique location. " + changeNote;
@@ -1143,6 +1157,9 @@ async function loadRun(e, retry=true) {
     const deriveParcels = desc.parcel_speed?.includes("[cm/s]") && desc.parcel_flux?.includes("[erg cm⁻² s⁻¹]") &&
       desc.logT?.includes("[K]") && desc.logrho?.includes("[g cm^-3]") && Object.keys(parcelNotes).every(k=>!(k in desc));
     if (deriveParcels) Object.assign(desc,parcelNotes);
+    const deriveTravel = !("parcel_crossings" in desc) && desc.parcel_renewal?.includes("2w/ℓ [s⁻¹]") &&
+      !!desc.logr_o && ["step","time_s","dt_s"].every(k=>meta.scalars.includes(k));
+    if (deriveTravel) desc.parcel_crossings = travelNote;
     const neutral = desc.h2_rate_neutral?.includes("[molecules cm⁻³ s⁻¹]");
     const deriveBinding = neutral && desc.logrho?.includes("[g cm^-3]") && !("h2_binding" in desc);
     const deriveRatio = neutral && desc.h2_line_net?.includes("after continuum return [erg cm⁻³ s⁻¹]") &&
@@ -1217,6 +1234,7 @@ async function loadRun(e, retry=true) {
       }
       if (deriveLineHeat) f.line_heating = Float64Array.from(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
       if (deriveParcels) Object.assign(f,parcelScales(f));
+      if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
       if (deriveBinding) f.h2_binding = Float64Array.from(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
       if (deriveRatio) f.binding_over_lines = Float64Array.from(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
@@ -2477,7 +2495,7 @@ function openStepTrack(key) {
 }
 function openConvection() {
   const R = RUNS[ST.run], field = QS.get("field");
-  const key = Object.hasOwn(parcelNotes,field) ? field : "parcel_over_thermal";
+  const key = field==="parcel_crossings" || Object.hasOwn(parcelNotes,field) ? field : "parcel_over_thermal";
   if (!R.fin.has(key)) return;
   const index = QS.has("step") ? R.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
   const zone = QS.has("zone") ? Number(QS.get("zone")) : 1;
