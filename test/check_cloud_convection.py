@@ -16,6 +16,8 @@ from cloud_chemistry import measure
 from cloud_central_h2 import profile_terms
 from central_h2_budget import tracer_change
 from compare_cloud_forces import snapshot
+from cloud_prefix import valid_advance
+from refinement_cost import stamp
 
 
 def read(path):
@@ -54,10 +56,15 @@ def tracer_balance(rows):
     return tracer_change(m0,x0,m,x,dm,adv,mix,chem)
 
 
-def check_step(row, radius):
+def check_step(row, radius, substep):
     """Reconstruct the inner-shell energy from signed fluxes in cgs."""
     dt = float(row["dt_used"])
-    if not 0 < dt < math.inf or float(row["from_s"])+dt != float(row["time_s"]):
+    start, stop = stamp(substep,"from"), stamp(substep,"time")
+    if ("from_lo_s" in substep) != ("time_lo_s" in substep):
+        raise ValueError("Incomplete substep clock")
+    advanced = (valid_advance(start,stop,dt) if "time_lo_s" in substep
+                else start[0]+dt == stop[0])
+    if not 0 < dt < math.inf or not advanced:
         raise ValueError("Inconsistent substep clock")
     area = 4*math.pi*radius*radius
     powers = []
@@ -87,7 +94,7 @@ def replay_endpoint(reference, step, row):
                 float(row["end_mix_g_s"]) != -float(original["h2_tracer_g_s"]) or
                 float(row["end_chem_g_s"]) != m*float(original["chemical_dxH2_s"])):
             raise ValueError("Endpoint tracer replay mismatch")
-    return radius, float(original["time_s"])
+    return radius, stamp(original,"time")
 
 
 def profile_endpoint(root, step, row):
@@ -109,7 +116,7 @@ def profile_endpoint(root, step, row):
     chem = float(row["end_chem_g_s"])/m
     if not (abs(mix-rates["mixing_s"])+abs(chem-rates["chemistry_s"]) <= rates["profile_error_s"]):
         raise ValueError("Endpoint tracer rates differ from profile")
-    return state["r"][1], snap.time
+    return state["r"][1], (snap.time,snap.time_lo)
 
 
 def verify(directory, reference, *, run=False):
@@ -126,22 +133,22 @@ def verify(directory, reference, *, run=False):
         if any(a[k] != b[k] for k in ("step","bins","bin","from_s","time_s","dt_used")):
             raise ValueError("Different transport and solver histories")
     previous = offset = 0
-    start = float(rows[0]["from_s"])
+    start = stamp(substeps[0],"from")
     for result in results:
         n = int(result["bins"])
         if (n <= previous or int(result["accepted"]) < n or result["step"] != step
-                or float(result["time_s"]) != stop):
+                or stamp(result,"time") != stop):
             raise ValueError("Unmatched reference interval")
         previous = n
         t = start
         energies = []
         for _ in range(int(result["accepted"])):
-            row = rows[offset]
+            row, substep = rows[offset], substeps[offset]
             offset += 1
-            if row["step"] != step or int(row["bins"]) != n or float(row["from_s"]) != t:
+            if row["step"] != step or int(row["bins"]) != n or stamp(substep,"from") != t:
                 raise ValueError("Missing or reordered step")
-            energies.append(check_step(row,radius))
-            t = float(row["time_s"])
+            energies.append(check_step(row,radius,substep))
+            t = stamp(substep,"time")
         if t != stop:
             raise ValueError("Incomplete interval")
         extra = {}
@@ -151,7 +158,9 @@ def verify(directory, reference, *, run=False):
                     float(row["final_x"]) != float(result["xH2"])):
                 raise ValueError("Inconsistent tracer endpoints")
             extra = tracer_balance(interval)
-        yield dict(step=step,bins=n,accepted=len(energies),time_s=t,
+        if "time_lo_s" in result:
+            extra["time_lo_s"] = t[1]
+        yield dict(step=step,bins=n,accepted=len(energies),time_s=t[0],
                    final_flux_erg_cm2_s=row["end_flux"],heat_erg=math.fsum(energies),
                    sum_abs_step_heat_erg=math.fsum(map(abs,energies)),**extra)
     if offset != len(rows):

@@ -4,13 +4,30 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
 import red_momentum
+from check_cloud_convection import check_step
 from refinement_cost import check_proposals, check_reference, interval, interval_end, requested_target
 
 
 class CloudPrefix(unittest.TestCase):
+    def test_convective_substep_below_clock_spacing(self):
+        # The same high clock before and after a substep can still
+        # represent a positive elapsed time at a late cloud age.
+        dt = 2.0**-10
+        t = 2.0**47
+        row = dict(dt_used=dt,tr_flux=0.,end_flux=0.,tr_power=0.,
+                   end_power=0.,convective_heat_erg=0.)
+        clock = dict(from_s=t,time_s=t,from_lo_s=dt,time_lo_s=2*dt)
+        self.assertEqual(check_step(row,1.,clock),0.)
+        for bad in (dict(clock,time_lo_s=dt),dict(clock,time_lo_s=3*dt),
+                    dict(from_s=t,time_s=t,from_lo_s=dt)):
+            with self.assertRaises(ValueError):
+                check_step(row,1.,bad)
+        self.assertEqual(check_step(row,1.,dict(from_s=1.,time_s=1.+dt)),0.)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
