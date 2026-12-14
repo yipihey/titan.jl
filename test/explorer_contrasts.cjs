@@ -2,7 +2,7 @@
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
-const [url,file,parent="run1",child="run2"] = process.argv.slice(2);
+const [url,file,parent="run1",child="run2",trial] = process.argv.slice(2);
 const [header,...rows] = fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
 const cols = header.split(",");
 const trace = rows.map(row=>Object.fromEntries(row.split(",").map((x,i)=>[cols[i],+x])));
@@ -56,6 +56,42 @@ const fields = ["face_dlnrho","face_dlnT","face_dlnrhoT"];
       const idx=samples.findIndex(r=>r.step===step && r.face===zone);
       assert.deepEqual(fields.map(k=>+row[names.indexOf(k)]),values[idx].v);
       for(const k of fields) assert.equal(lines.at(-1).split(",")[names.indexOf(k)],"");
+    }
+    // Optional sampling trial shares the first 28 clocks with the parent.
+    if (trial) {
+      const target = new URL(url);
+      for (const [k,v] of Object.entries({run:trial,compare:parent,step:27,zone:119,view:"contrasts"}))
+        target.searchParams.set(k,v);
+      const saved = JSON.stringify([child]);
+      await page.evaluate(s=>localStorage.setItem("cmpRuns2",s),saved);
+      await page.goto(target.href);
+      await page.waitForFunction(()=>window.__ready);
+      assert.equal(await page.inputValue("#ovr"),parent);
+      assert.equal(await page.inputValue("#mtch"),"time_s");
+      assert.equal(await page.inputValue("#zone"),"119");
+      assert.equal(await page.isVisible("#linkWarning"),false);
+      assert((await page.textContent("#key")).includes(parent+" at step 27 (exact elapsed time"));
+      await page.evaluate(({trial,parent})=>{
+        const {RUNS,ST}=window.__ex, frames=RUNS[trial].frames;
+        if (ST.run!==trial || frames[ST.i].s.step!==27 || frames.length<29 ||
+            document.documentElement.scrollWidth>innerWidth) throw Error("Wrong trial selection or layout");
+        for (const {s} of frames.slice(0,28)) {
+          const overlays=overlayList(s);
+          if (overlays.length!==1 || overlays[0].k!==parent || overlays[0].fr?.s.step!==s.step)
+            throw Error("Wrong comparison at step "+s.step);
+        }
+      },{trial,parent});
+      await page.click("#next");
+      assert.match(await page.textContent("#key"),/no identical saved time/);
+      for (const other of [trial,"absent-run"]) {
+        target.searchParams.set("compare",other);
+        await page.goto(target.href);
+        await page.waitForFunction(()=>window.__ready);
+        assert.equal(await page.isVisible("#linkWarning"),true);
+        assert.equal(await page.inputValue("#ovr"),"none");
+        assert.equal(await page.evaluate(()=>localStorage.getItem("cmpRuns2")),saved);
+      }
+      console.log("28 matched clocks, unmatched next step, saved selections and invalid links checked");
     }
     assert.deepEqual(errors,[]);
     console.log(checked,"checkpoint face comparisons including the continuation join, two mobile CSV exports");

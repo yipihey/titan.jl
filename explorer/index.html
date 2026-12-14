@@ -208,6 +208,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <p id="clockStop" class="note" hidden></p>
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
+  <p id="linkWarning" class="err" role="alert" hidden>The requested comparison needs two different runs in the catalog. This link opened without an overlay.</p>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
   <section id="continuumBudget" hidden>
     <div class="bar">
@@ -2924,6 +2925,16 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (!MAN.runs.length) { $("chips").innerHTML = `<div class="empty">The manifest lists no runs.</div>`; return }
   const requested = QS.get("run");
   $("run").value = MAN.runs.some(r => r.name === requested) ? requested : defaultRun(MAN);
+  // A shared pair takes precedence for this visit only. Do not change the
+  // reader's saved selections or silently fall back to another comparison.
+  if (QS.has("compare")) {
+    const other = QS.get("compare");
+    CMP.clear();
+    const valid = requested === $("run").value && other !== requested && MAN.runs.some(r => r.name === other);
+    $("ovr").value = valid ? other : "none";
+    $("mtch").value = "time_s";
+    $("linkWarning").hidden = valid;
+  }
   for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
   if (requested===ST.run && !$("abnPanel").hidden) {

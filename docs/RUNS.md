@@ -258,6 +258,10 @@ A numerical stop carries no implication for stellar death.
   It requires identical saved seconds, even if step numbers differ.
   Missing seconds or a one-tick difference suppress the overlay. Check
   that the starting epochs agree before interpreting the comparison.
+  To share a pair, use `?run=run2&compare=run1&step=27&view=contrasts&zone=119`
+  with the names from your catalog. This opens the two runs at exact elapsed
+  time and leaves saved checkboxes unchanged on subsequent visits. An
+  unavailable or duplicate run produces a warning and no overlay.
   Choose **nearest time** to allow different times. Nearest matches
   report the signed offset, take the first frame on ties and do no
   interpolation. A warning marks a target outside the comparison run’s
