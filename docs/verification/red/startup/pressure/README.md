@@ -51,6 +51,50 @@ the experiment catalog. Dashed curves show Run 54 at the same
 elapsed time. The velocity plot gives shell means. Use the table
 above for the velocity of the face itself.
 
+## What happens to the later reversal?
+
+![Time evolution of temperature, fastest outward face and outward kinetic energy](window.png)
+
+Run 59 restarted from step 27. The two elapsed time words still
+match the [Run 55 continuation](../../../continuum/angular/continued/core.csv)
+through step 29. At step 28 (6,184 yr) the fastest outward face
+moves at 10.69 m/s in Run 55 and 20.67 m/s in Run 59. Compare
+`?run=run59&compare=run55&view=contrasts&zone=121&step=28`.
+At step 30 the times differ. The explorer suppresses the overlay.
+
+[Time averages](window.csv) use straight lines between accepted
+samples. From time zero to 7,315.72 yr, the 29 identical intervals
+give mean outward plateau masses of 0.00533 and 0.03737 M☉ and
+mean outward kinetic energies of 1.96×10³⁶ and 3.03×10³⁷ erg.
+The trial carries **15.5 times as much outward kinetic energy**
+over this common clock. All three observables start at zero.
+
+| Through 15,000 yr | Runs 54–55 | Run 59 |
+|---|---:|---:|
+| Accepted steps up to cutoff | 40 | 35 |
+| Peak outward face speed (m/s) | 21.25 | 20.67 |
+| Time of sampled peak (yr) | 13,676 | 6,184 |
+| Central temperature range (K) | 15.90 | 21.46 |
+| Mean fastest outward speed (m/s) | 4.44 | 3.68 |
+| Mean outward plateau mass (M☉) | 0.00402 | 0.02032 |
+| Mean outward plateau kinetic energy (erg) | 2.54×10³⁶ | 1.61×10³⁷ |
+
+The full-window means start at 2,000,000 s to match the
+[earlier comparison](../README.md). Control step 41 brackets
+the cutoff for integration only. Holding the lesser or greater
+endpoint value on each interval gives 0.51–4.56 and 8.37–23.76
+in units of 10³⁶ erg for mean kinetic energy. These ranges test
+quadrature sensitivity. Unsampled extrema remain possible.
+Run 59 shows no outward face in steps 30–35, but its step from
+12,768 to 14,926 yr spans the control's peak. Its lower maximum
+speed cannot establish a quieter solution.
+
+The central two shells stay within 1.63×10⁻¹⁰ K of one another.
+No single shell supplies more than 6.46% of positive H₂ cooling
+at any of the 36 saved times. The [energy ledger](record/conservation.csv)
+sums to 1.22434×10⁴⁵ erg in escaping H₂ and −9.39×10³⁸ erg
+of total imbalance. These checks cover this startup interval only.
+
 ## What reverses the force?
 
 At face 119 in the [Run 55 pulse](../../../z19-density/ir-response/red/README.md),
@@ -252,3 +296,41 @@ for all other source and data files. It verifies the mesh and
 configuration before comparing. A fresh run has its own provenance,
 resource costs and file digests. The recorded ledger and checkpoint
 digests are for verification of the preserved run only.
+
+To continue the trial from its own step 27 and verify retention of
+every previous checkpoint and ledger entry, run the following from
+the verification checkout with the same environment and `DEST`.
+The histories here reached the target at step 35.
+
+```sh
+"$TRIAL/bin/titan" resume "$SUBSET" --h2-tables "$TABLES" \
+  --every 1 --snap 1 --steps 128 --wall 3500 --until 4.73364e11
+last=$(tail -1 "$SUBSET/solver.csv" | cut -d, -f1)
+python3 -B scripts/cloud_prefix.py "$SUBSET" "$last" "$DEST/record" --extend
+python3 -B scripts/red_reversal.py "$SUBSET" "$last" --core > "$DEST/run59.csv"
+python3 -B "$p/window.py" "$DEST/run59.csv" > "$DEST/window.csv"
+python3 -B "$p/window.py" "$DEST/run59.csv" --plot > "$DEST/window.svg"
+rsvg-convert -w 1350 "$DEST/window.svg" -o "$DEST/window.png"
+python3 -B "$p/../compare.py" "$DEST/run59.csv"
+```
+
+The complete [trial history](subset.csv) includes the initial 28
+records produced by `paired.sh`. [window.py](window.py) reads the
+[control history](../../../continuum/angular/continued/core.csv)
+with the existing [bracketing and averaging rules](../compare.py).
+Both window outputs can be regenerated using only the tracked
+histories. With the archived Run 59 directory as `SUBSET`, verify
+the [36 checkpoint digests](record/prefix.sha256) and five histories
+using `python3 -B scripts/cloud_prefix.py "$SUBSET" 35 "$p/record"`.
+This check passed on the extracted archive. This tests retention
+and consistency through restart. It does not establish equivalence
+to a separate uninterrupted solve.
+
+The local archive `red-sampling-59-45fbc459-step-35.tar.gz` has SHA-256
+`06120d05ecd9fded84904b549fa9cdfea15e257bb6e0f6599c33e35d53823d8c`.
+It contains the managed directory, copied sources, first stop metadata
+and both process logs. The registered external tables are still required.
+The two single-thread processes took 840.58 and 544.71 s including
+compilation. Peak RSS reached 6.66 GB. The [solver history](record/solver.csv)
+shows how much the first step in each process costs. The run occupies
+38 MiB with checkpoints and profiles at every step.
