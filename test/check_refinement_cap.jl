@@ -1,6 +1,25 @@
 using Test
 include("../scripts/refine_cloud_step.jl")
 
+@testset "A trial step one ulp short must leave a feasible remainder" begin
+    # Run 57, step 260 to the first quarter of 261. The nominal
+    # duration fits but the controller proposed the preceding Float64.
+    start = (1.3741890106815038e14,0.0032348311628993542)
+    duration = 1114.2498386225475
+    proposed = prevfloat(duration)
+    target = Titan.State.clock_after(start...,duration)
+    short = Titan.State.clock_after(start...,proposed)
+    @test short < target < Titan.State.clock_after(short...,1e-4)
+    @test refinement_cap(start,target,duration,1e-4,true) == duration
+    half = refinement_cap(start,target,proposed,1e-4,true)
+    @test half == duration/2
+    mid = Titan.State.clock_after(start...,half)
+    @test Titan.State.clock_after(mid...,half) == target
+    # An exactly dt_min-sized remainder is admissible.
+    @test refinement_cap((0.,0.),(2.,0.),1.,1.,true) == 2.
+    @test_throws ErrorException refinement_cap((0.,0.),(1.5,0.),1.,1.,true)
+end
+
 @testset "A backward Euler step has no intermediate TR state" begin
     for flags in ((;convection=true),(;shells=true),(;momentum_face=2),(;save_stage=true),
                   (;save_substeps=true),(;observe=identity))
