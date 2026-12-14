@@ -21,6 +21,8 @@ The [HD comparison](hd/README.md) checks optical depths, relaxation
 times and the interpolation between density limits at those states.
 The [step 140 audit](retries/README.md) records the cost of Newton
 retries and compares the local chemistry and free-fall times.
+The [10⁻¹⁴ g/cm³ crossing](formation/README.md) compares both clouds
+and tracks the growing three-body binding power through step 157.
 
 ## First 1,370.415 years
 
