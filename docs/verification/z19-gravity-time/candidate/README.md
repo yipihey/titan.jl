@@ -55,6 +55,8 @@ positive line losses, the largest contribution.
 
 The [controller study](controller/README.md) extends the history
 through step 357 and compares the timestep changes in `5c940226`.
+The [matched time refinements](refinement/README.md) reveal a severe
+central H₂ continuity discrepancy in the hot core at 345 and 347.
 
 ## Reproduce
 
