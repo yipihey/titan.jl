@@ -1,4 +1,6 @@
 {
+  "237c4286f877eeb5c504275c4334b8048eac47c19acf77a9a6cc32b21b705885": "Run 57 tests updated infrared transport and gas storage from the Run 56 initial state. Treat any protostar flag as provisional.",
+  "b3faf396b52e563054c39f2213f77e13c9709495781b4eb06d787c34c737ffb5": "Run 56 has an opaque gas transport error. The protostar flag switches on and off and does not establish formation.",
   "cd26ac8f8ea098f0c5469303a531c94e8080484e424afd0d83887669f990153f": "Failed experiment. Convection overheated zone 84. H₂ lines cooled it. Steps 137–512 repeat the state at step 136.",
   "b6c5886a313ef818b3e3924ad88027702c3578c768fbdce63aa0dc2c71186f59": "Experimental. Inward convective heat transport overheats the centre. At step 333, the linear estimate implies a parcel 148% denser than its surroundings. The central evolution is unreliable.",
   "594b2e3a63c592b61a0109ba7a6724ae418c5e9cbcfb1fbfa6b11dd08a8c65bf": "Experimental. At step 76, shell 2 infrared energy density is 13.9 times the stationary ray estimate. Central evolution is unverified."
