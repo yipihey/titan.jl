@@ -3,6 +3,8 @@
 # also checks the held gas residual before accepting a converged field.
 # --decrease-window adds a second search for excessive radiation
 # decreases only after the ordinary projection has failed.
+# --native-retry keeps the original Newton directions. A failed gas
+# check rejects the stage immediately through the existing controller.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_krylov_projection.jl")
 include("cloud_refinement.jl")
@@ -11,7 +13,9 @@ include("cloud_gas_rows.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
-const check_decreases = length(ARGS)==7 && ARGS[5]=="--decrease-window"
+const series = length(ARGS)==8 && ARGS[5]=="--decrease-series"
+const check_decreases = series || (length(ARGS)==7 && ARGS[5]=="--decrease-window")
+const native_retry = length(ARGS)==7 && ARGS[5]=="--native-retry"
 
 function search_projection(args...)
     result = probe(args...)
@@ -105,52 +109,76 @@ function experiment(lit,root,pin,folder,target)
     end
 end
 
-function projected_window(lit,root,pin,out,start,stop)
+function projected_window(lit,root,pin,out,start,stop;clock_file=nothing,bins=1)
     0 < start < stop || error("Expected an anchor and later endpoint")
     verify_cloud_inputs(root,pin,start-1,stop)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     latest.step>=stop || error("Endpoint not published")
     s = archived_cloud_state(root,cfg,start-1)
     goals = [_clock(archived_cloud_state(root,cfg,k)) for k in (start,stop)]
+    if !isnothing(clock_file)
+        goals = accepted_clocks(clock_file,s,goals,2;subdivide=bins)
+    end
     mkdir(out)
     tracefile[] = joinpath(out,"search.csv")
     solve_number[] = 0
     function begin_interval(i)
         # Warm the workspace without altering the reference step.
-        try_project[] = i>1
+        try_project[] = i>1 && !native_retry
         return i==1
     end
     advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;allow_be=true)
     verify_cloud_inputs(root,pin,start-1,stop)
 end
 
-function check_material(st,sink,L,cfg,dt,theta,iteration,balance)
+function check_material(st,sink,L,cfg,dt,theta,iteration,balance,active)
     gas = stage_gas(st,sink,L,cfg,dt)
     isfinite(gas.ratio) || error("Invalid material defect")
     limit = cfg.solver.h2_coupling_tol
-    # Keep the control identical. Reuse the existing outer iteration
-    # and budget when the transfer closed but the gas equation did not.
-    repeat_solve = try_project[] && gas.ratio>limit
-    Experiment.append_row(joinpath(dirname(tracefile[]),"material.csv"),
+    failed = active && gas.ratio>limit
+    action = native_retry ? (;reject_stage=failed) : (;repeat_solve=failed)
+    filename = native_retry ? "admission.csv" : "material.csv"
+    Experiment.append_row(joinpath(dirname(tracefile[]),filename),
         (;step=st.step+1,solve=solve_number[],dt,theta,iteration,balance.relative,
-          balance.thermal,gas...,limit,repeat_solve))
-    !repeat_solve
+          balance.thermal,gas...,limit,action...))
+    !failed
 end
 
-function install_material_check(root)
+function install_material_check(root,start)
     file,body = stage_source(root)
     test = "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
     count(test,body)==1 || error("Unexpected stage acceptance")
-    check = " && Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance)"
+    call = "Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance,st.step >= $start)"
+    if native_retry
+        # Count stage solves without replacing Newton or instrumenting GMRES.
+        entry = "result = newton_solve!"
+        count(entry,body)==1 || error("Unexpected stage solve")
+        body = replace(body,entry=>"Main.solve_number[] += 1\n        "*entry)
+        check = "\n            $call || return (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)"
+    else
+        check = " && "*call
+    end
     Base.include_string(Titan.Trbdf2,replace(body,test=>test*check),file)
 end
 
-window_trial = length(ARGS)==7 && ARGS[5] in ("--window","--gas-window","--decrease-window")
-length(ARGS)==5 || window_trial || error("Expected TABLES RUN PIN OUTPUT TARGET_S or [--window|--gas-window|--decrease-window] START STOP")
+windows = ("--window","--gas-window","--decrease-window","--native-retry")
+window_trial = length(ARGS)==7 && ARGS[5] in windows
+length(ARGS)==5 || window_trial || series ||
+    error("Expected TABLES RUN PIN OUTPUT TARGET_S or $(join(windows,'|')) START STOP or --decrease-series START STOP SEQUENCE")
 BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
-install_probe(ARGS[2];rescue)
-if window_trial
-    ARGS[5]!="--window" && install_material_check(ARGS[2])
+native_retry || install_probe(ARGS[2];rescue)
+if series
+    start,stop = parse.(Int,ARGS[6:7])
+    install_material_check(ARGS[2],start)
+    mkdir(ARGS[4])
+    for bins in (1,2,4)
+        # Only the target times come from the trial. Restart every path
+        # at the archived control with fresh state, Newton and H₂ caches.
+        folder = joinpath(ARGS[4],"bins-$bins")
+        Base.invokelatest(projected_window,ARGS[1:3]...,folder,start,stop;clock_file=ARGS[8],bins)
+    end
+elseif window_trial
+    ARGS[5]!="--window" && install_material_check(ARGS[2],parse(Int,ARGS[6]))
     Base.invokelatest(projected_window,ARGS[1:4]...,parse.(Int,ARGS[6:7])...)
 else
     Base.invokelatest(experiment,ARGS[1:4]...,parse(Float64,ARGS[5]))

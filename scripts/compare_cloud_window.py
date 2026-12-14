@@ -72,7 +72,37 @@ def fallback_count(before, mode, retries, estimate):
     return 0
 
 
-def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None):
+def trial_targets(reference,rows,parts):
+    """Keep one exact warm-up, then subdivide each accepted trial duration."""
+    if parts not in (1,2,4):
+        raise ValueError("Expected binary subdivision")
+    first,anchor = reference[0]
+    end,stop = reference[-1]
+    table = iter(rows)
+    warm = next(table,None)
+    def stamp(row):
+        return float(row["time_s"]),float(row["time_lo_s"])
+    if (not warm or int(warm["step"])!=anchor or int(warm["goal"])!=1 or stamp(warm)!=first):
+        raise ValueError("Different warm-up clock")
+    schedule = [(first,anchor)]
+    here = first
+    for step,row in enumerate(table,anchor+1):
+        dt = float(row["dt_s"])
+        goal = stamp(row)
+        if (int(row["step"])!=step or int(row["goal"])!=2 or not here<goal<=end
+                or not 0<dt<math.inf or clock_after(here,dt)!=goal):
+            raise ValueError("Unexpected trial clock")
+        for _ in range(parts):
+            here = clock_after(here,dt/parts)
+            schedule.append((here,stop if here==end else None))
+        if here!=goal:
+            raise ValueError("Missed trial subdivision")
+    if here!=end:
+        raise ValueError("Missing trial endpoint")
+    return schedule
+
+
+def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
     projected = bins==0
     if projected:
         if hd or prefix or not 0<start<stop:
@@ -88,7 +118,8 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None):
     measured = vertices()
     if projected:
         reference = list(targets(root,start,stop,1))
-        schedule = [reference[0],reference[-1]]
+        schedule = ([reference[0],reference[-1]] if refine is None else
+                    trial_targets(reference,records(refine[0]/"sequence.csv"),refine[1]))
         left = int(attributes(initial,"/controller/be_fallback_left")[0])
     else:
         schedule = list(targets(root,start,stop,bins))

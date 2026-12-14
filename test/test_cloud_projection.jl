@@ -1,6 +1,26 @@
 # Local algebra of the offline Krylov projection, with no solver hooks.
 using Test
 include(joinpath(@__DIR__,"..","scripts","cloud_krylov_projection.jl"))
+include(joinpath(@__DIR__,"..","scripts","cloud_refinement.jl"))
+include(joinpath(@__DIR__,"..","scripts","cloud_window_steps.jl"))
+
+@testset "Exact times for the five-step Run 60 experiment" begin
+    file = joinpath(@__DIR__,"..","docs","verification","z19-gravity-time",
+                    "recovery","projection","decreases","sequence.csv")
+    initial = (step=172,time=1.3730484252563048e14,time_lo=-0.006020784378051758)
+    goals = [(1.3730511524539433e14,-0.0024472475051879883),
+             (1.3730731000028177e14,0.0008774995803833008)]
+    coarse = accepted_clocks(file,initial,goals,2)
+    @test length(coarse)==6
+    @test accepted_clocks(file,initial,goals,1)==goals[1:1]
+    for bins in (2,4)
+        times = accepted_clocks(file,initial,goals,2;subdivide=bins)
+        @test times[1:bins:end]==coarse
+        @test length(times)==1+5*bins
+    end
+    @test_throws ErrorException accepted_clocks(file,initial,goals,2;subdivide=3)
+    @test_throws ErrorException accepted_clocks(file,merge(initial,(time_lo=0.,)),goals,2)
+end
 
 @testset "Full merit on constrained search directions" begin
     # Fix component 2. Its equation still responds to the first variable.

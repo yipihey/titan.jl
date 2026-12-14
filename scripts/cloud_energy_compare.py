@@ -13,7 +13,7 @@ from cloud_projection_compare import comparison, key, records
 from cloud_retry_cost import flag
 
 
-def checked(original,probe,name):
+def observations(probe,name):
     evaluations = (r for r in records(probe/f"{name}.csv") if math.isfinite(float(r["merit"])))
     measured = {}
     budgets = {}
@@ -28,6 +28,11 @@ def checked(original,probe,name):
             raise ValueError("Different starting budget")
         if flag(r,"passed"):
             measured[site] = x["gas_after"]
+    return budgets,measured
+
+
+def checked(original,probe,name):
+    budgets,measured = observations(probe,name)
     for site in comparison(original,probe,f"{name}.csv"):
         x = measured.get(key(site))
         if (x is not None)!=site["passed"]:

@@ -1,18 +1,20 @@
-"""Audit matched time, cost, energy, profiles and angular IR in a projected trial.
+"""Audit matched time, cost, energy, profiles and angular IR in a solver trial.
 
-Usage: compare_projection_window.py RUN PREFIX TRIAL ANCHOR STOP NEW_OUTPUT
+Usage: compare_projection_window.py RUN PREFIX TRIAL ANCHOR STOP NEW_OUTPUT [--refine COARSE PARTS]
 First verify PREFIX against RUN with cloud_prefix.py. Trial includes an
 exact replay of ANCHOR for workspace initialization. Omit it from totals.
 """
+import argparse
 import csv
 from decimal import localcontext
 from itertools import groupby
 import math
 from pathlib import Path
-import sys
+import subprocess
 import tomllib
 
 from cloud_boundary_work import records
+from cloud_energy_compare import observations
 from cloud_line_budget import budgets
 from cloud_prefix import pinned_provenance
 from cloud_projection_compare import check_search, key
@@ -30,7 +32,7 @@ def save(path, rows):
         out.writerows(data)
 
 
-def searches(rows,start,end):
+def searches(rows,start,end,*,basis=False):
     previous = (start,0,0)
     for site,group in groupby(rows,key):
         step,solve,iteration = site
@@ -39,14 +41,15 @@ def searches(rows,start,end):
         previous = site
         trial = list(group)
         final,passed = check_search(trial)
+        meta = {k:final[k] for k in ("dt","theta","k","masked")} if basis else {}
         yield dict(step=step,solve=solve,iteration=iteration,trials=len(trial),passed=passed,
                    initial=float(final["merit0"]),predicted=float(final["predicted"]),
-                   minimum=min(float(r["merit"]) for r in trial))
+                   minimum=min(float(r["merit"]) for r in trial),**meta)
 
 
 def restricted(original,decisions,retries,start,end):
     """One restriction decision per exhausted search. Only refits get retried."""
-    failed = (r for r in searches(original,start,end) if not r["passed"])
+    failed = (r for r in searches(original,start,end,basis=True) if not r["passed"])
     def selected():
         for base,row in zip(failed,decisions,strict=True):
             if key(base)!=key(row):
@@ -60,42 +63,49 @@ def restricted(original,decisions,retries,start,end):
                 raise ValueError("Invalid refit counts")
             yield base,rounds,count
 
-    for (base,rounds,count),trial in zip(selected(),searches(retries,start,end),strict=True):
-        if key(base)!=key(trial) or base["initial"]!=trial["initial"]:
+    for (base,rounds,count),trial in zip(selected(),searches(retries,start,end,basis=True),strict=True):
+        if key(base)!=key(trial) or any(base[k]!=trial[k] for k in ("initial","dt","theta","k","masked")):
             raise ValueError("Different initial iterate")
         yield dict(trial,rounds=rounds,selected=count)
 
 
-def material(sequence,decisions,limit):
+def material(sequence,decisions,limit,*,reject=False):
     """Check the optional gas test after each otherwise closed H₂ refresh."""
     last_solve = 0
+    action = "reject_stage" if reject else "repeat_solve"
     history_weight = 1+(1-GAMMA)**2/(GAMMA*(2-GAMMA))
     for step,(n,group) in zip(sequence,groupby(decisions,lambda r:int(r["step"])),strict=True):
         if int(step["step"])!=n:
             raise ValueError("Different material and accepted steps")
-        active = int(step["goal"])==2
+        active = int(step["goal"])>1
         done = []
-        repeats = 0
-        repeat = False
+        failures = 0
+        failed = False
         for r in group:
             solve = int(r["solve"])
             ratio = float(r["ratio"])
             if not (solve>last_solve and 0<=ratio<math.inf and float(r["limit"])==limit
+                    and 0<float(r["dt"])<math.inf and float(r["theta"]) in (.5,1.)
                     and all(0<=float(r[k])<=limit for k in ("relative","thermal"))
                     and math.isfinite(float(r["gas_erg"]))):
                 raise ValueError("Invalid material balance")
             last_solve = solve
-            repeat = active and ratio>limit
-            if repeat!=flag(r,"repeat_solve"):
+            failed = active and ratio>limit
+            if failed!=flag(r,action):
                 raise ValueError("Wrong material decision")
-            repeats += repeat
-            if not repeat:
+            failures += failed
+            if not failed:
                 done.append(r)
-        if repeat:
+        if failed:
             raise ValueError("Missing accepted solve after gas check")
         # A discarded attempt can have a successful midpoint. The final
         # attempt supplies the last complete set of stages for this step.
-        stages = ((.5,GAMMA,history_weight),(1.,C2,1.)) if step["mode"]=="trbdf2" else ((1.,1.,1.),)
+        if step["mode"]=="trbdf2":
+            stages = ((.5,GAMMA,history_weight),(1.,C2,1.))
+        elif step["mode"] in ("be","be_fallback"):
+            stages = ((1.,1.,1.),)
+        else:
+            raise ValueError("Unknown integration mode")
         accepted = done[-len(stages):]
         if len(done)!=len(stages) and not (int(step["rejected_newton"]) or int(step["rejected_error"])):
             raise ValueError("Unexpected discarded stages")
@@ -105,7 +115,8 @@ def material(sequence,decisions,limit):
                 raise ValueError("Incorrect material stage")
             gas.append(weight*float(r["gas_erg"]))
         if active:
-            yield dict(step=n,repeats=repeats,discarded_stages=len(done)-len(stages),
+            count = {"rejected_stages" if reject else "repeats":failures}
+            yield dict(step=n,**count,discarded_stages=len(done)-len(stages),
                        gas_erg=math.fsum(gas),peak_ratio=max(float(r["ratio"]) for r in accepted))
 
 
@@ -156,10 +167,27 @@ def angular(root,ref,trial):
                        abs_gap_erg_cm3=float(gaps[j]),abs_gap_over_bath=float(gaps[j]/bath))
 
 
-def audit(root,prefix,trial,start,stop,out):
+def shared_states(coarse,trial,samples_by_time,parts):
+    """Compare all state profiles at matching coarse clocks, including clock tails."""
+    by_clock = {(r["time_s"],r["time_lo_s"]):r for r in samples_by_time}
+    for i,row in enumerate(records(coarse/"sequence.csv")):
+        if i==0:
+            continue
+        match = by_clock.get((float(row["time_s"]),float(row["time_lo_s"])))
+        if match is None or match["goal"]!=1+i*parts:
+            raise ValueError("Missing coarse trial clock")
+        a = coarse/f"trial-{int(row['step'])}.h5"
+        b = trial/f"trial-{match['step']}.h5"
+        if parts==1:
+            subprocess.run(["h5diff","-q",a,b],check=True)
+        for diff in compare(a,b):
+            yield dict(coarse_step=int(row["step"]),fine_step=match["step"],**diff)
+
+
+def audit(root,prefix,trial,start,stop,out,refine=None):
     pin = prefix/"prefix.sha256"
     pinned_provenance(root,pin,[0])
-    log = list(samples(root,pin,trial,start,stop,0))
+    log = list(samples(root,pin,trial,start,stop,0,refine=refine))
     end = trial/f"trial-{log[-1]['step']}.h5"
     ref = root/"ck"/f"ck_{stop:09d}.h5"
     original = []
@@ -174,7 +202,7 @@ def audit(root,prefix,trial,start,stop,out):
         raise ValueError("Incomplete reference window")
     runs = [dict(r,absolute_erg=rad["absolute_erg"],wall_s=cost["wall_s"])
             for r,rad,cost in zip(*(records(trial/(k+".csv")) for k in ("sequence","radiation","cost")),
-                                  strict=True) if int(r["goal"])==2]
+                                  strict=True) if int(r["goal"])>1]
     results = [summary("reference",original),summary("projected",runs)]
     if results[0]["duration_s"]!=results[1]["duration_s"]:
         raise ValueError("Unmatched total duration")
@@ -183,22 +211,41 @@ def audit(root,prefix,trial,start,stop,out):
     search = trial/"search.csv"
     last = int(log[-1]["step"])
     attempts = list(searches(records(search),start,last)) if search.exists() else []
-    if (trial/"material.csv").exists():
+    native = (trial/"admission.csv").exists()
+    if native and (search.exists() or (trial/"material.csv").exists()):
+        raise ValueError("Native trial contains a projection or an outer retry")
+    decisions = trial/("admission.csv" if native else "material.csv")
+    if decisions.exists():
         limit = tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
-        checks = list(material(records(trial/"sequence.csv"),records(trial/"material.csv"),limit))
-        results[1]["path"] = "projected_gas"
+        checks = list(material(records(trial/"sequence.csv"),records(decisions),limit,reject=native))
+        results[1]["path"] = "native_retry" if native else "projected_gas"
     else:
         checks = []
     restrictions = trial/"restrictions.csv"
     decreases = trial/"decreases.csv"
     refits = []
     if restrictions.exists() or decreases.exists():
-        if not checks:
+        if native or not checks:
             raise ValueError("Missing material history for decrease trial")
         refits = list(restricted(records(search),records(restrictions),
                                  records(decreases) if decreases.exists() else (),start,last))
+        if refits:
+            before,after = observations(trial,"decreases")
+            for row in refits:
+                site = key(row)
+                if (site in after)!=row["passed"]:
+                    raise ValueError("Missing accepted refit")
+                row.update(gas_before=before.get(site),gas_after=after.get(site))
         results[1]["path"] = "projected_decreases"
+    shared = []
+    if refine is not None:
+        if native or not checks:
+            raise ValueError("Expected a gas-checked projection series")
+        shared = list(shared_states(refine[0],trial,log,refine[1]))
+        results[1]["path"] = f"projected_decreases_{refine[1]}"
     out.mkdir()
+    if shared:
+        save(out/"shared.csv",shared)
     if refits:
         save(out/"refits.csv",refits)
     if checks:
@@ -213,4 +260,11 @@ def audit(root,prefix,trial,start,stop,out):
 
 
 if __name__=="__main__":
-    audit(*map(Path,sys.argv[1:4]),*map(int,sys.argv[4:6]),Path(sys.argv[6]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("root","prefix","trial","start","stop","out"):
+        parser.add_argument(arg,type=int if arg in ("start","stop") else Path)
+    parser.add_argument("--refine",nargs=2,metavar=("COARSE","PARTS"))
+    args = parser.parse_args()
+    if args.refine:
+        args.refine = Path(args.refine[0]),int(args.refine[1])
+    audit(**vars(args))

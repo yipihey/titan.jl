@@ -3,6 +3,8 @@
 The [gas acceptance comparison](repeats/window/README.md) follows
 the same interval. The [radiation search experiment](energy/README.md)
 compares proposed directions at unchanged Newton iterates.
+The [selective refit](decreases/README.md) applies the proposal over
+the full interval while checking gas and radiation closure.
 
 This scratch run starts at the step 172 checkpoint. It reproduces the
 entire state at 173 with ordinary rescue and then uses the [same

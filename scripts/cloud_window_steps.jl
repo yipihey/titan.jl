@@ -54,3 +54,40 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;through=nothi
     end
     isnothing(through) || s.step==through || error("Clock schedule ended before step $through")
 end
+
+# Read only clocks and durations from the other replay. Require a complete
+# prefix ending at a shared target, including every intervening substep.
+function accepted_clocks(path,initial,goals,through;subdivide=1)
+    1 <= through <= length(goals) || error("Unknown target")
+    times = typeof(_clock(initial))[]
+    prev = _clock(initial)
+    subdivide in (1,2,4) || error("Use binary subdivisions")
+    index = initial.step
+    i = 1
+    open(path) do io
+        header = split(readline(io),',')
+        header[1:5] == ["step","goal","time_s","time_lo_s","dt_s"] || error("Unknown sequence")
+        for line in eachline(io)
+            data = split(line,',')
+            step,goal = parse.(Int,data[1:2])
+            t,lo,dt = parse.(Float64,data[3:5])
+            step == index+1 && i==goal &&
+                prev < (t,lo) <= goals[i] && Titan.State.clock_after(prev...,dt)==(t,lo) ||
+                error("Invalid clock at step $step")
+            index = step
+            # Preserve the first interval as an exact warmup when refining.
+            bins = i==1 ? 1 : subdivide
+            for _ in 1:bins
+                prev = Titan.State.clock_after(prev...,dt/bins)
+                push!(times,prev)
+            end
+            prev==(t,lo) || error("Subdivision missed step $step")
+            if prev==goals[i]
+                i += 1
+                i > through && break
+            end
+        end
+    end
+    i == through+1 || error("Incomplete sequence")
+    times
+end

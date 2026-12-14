@@ -34,35 +34,6 @@ function window_goals(root,cfg,start,stop,bins)
     goals
 end
 
-# Read only clocks and durations from the other replay. Require a complete
-# prefix ending at a shared target, including every intervening substep.
-function accepted_clocks(path,initial,goals,through)
-    1 <= through <= length(goals) || error("Unknown target")
-    times = typeof(_clock(initial))[]
-    prev = _clock(initial)
-    i = 1
-    open(path) do io
-        header = split(readline(io),',')
-        header[1:5] == ["step","goal","time_s","time_lo_s","dt_s"] || error("Unknown sequence")
-        for line in eachline(io)
-            data = split(line,',')
-            step,goal = parse.(Int,data[1:2])
-            t,lo,dt = parse.(Float64,data[3:5])
-            step == initial.step+length(times)+1 && i==goal &&
-                prev < (t,lo) <= goals[i] && Titan.State.clock_after(prev...,dt)==(t,lo) ||
-                error("Invalid clock at step $step")
-            prev = (t,lo)
-            push!(times,prev)
-            if prev==goals[i]
-                i += 1
-                i > through && break
-            end
-        end
-    end
-    i == through+1 || error("Incomplete sequence")
-    times
-end
-
 function window(lit,root,pin,out,start,stop,bins;clock_from=nothing,follow=nothing,through=nothing)
     0 <= start < stop && bins in (0,1,2,4) || error("Use 0 for trial or 1, 2, 4 bins")
     shared = !isnothing(clock_from)

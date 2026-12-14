@@ -6,6 +6,8 @@ import unittest
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
 from compare_projection_window import searches, records, summary, material, restricted, key
+from compare_cloud_window import trial_targets
+from cloud_energy_compare import observations
 
 
 class ProjectionTest(unittest.TestCase):
@@ -42,7 +44,7 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual((refit["selected"],refit["trials"]),(2,12))
         for rows,trials in [(skipped[1:],()),(selected,()),(skipped,retry),
                             ([first|dict(rounds="1"),*skipped[1:]],()),
-                            (selected,retry[:-1])]:
+                            (selected,retry[:-1]),(selected,[r|dict(k="1") for r in retry])]:
             with self.assertRaises(ValueError):
                 check(rows,trials)
 
@@ -101,6 +103,65 @@ class ProjectionTest(unittest.TestCase):
                 self.assertEqual(r["repeat_solve"],"true")
                 self.assertLessEqual(max(float(r["thermal"]),float(r["relative"])),float(r["limit"]))
                 self.assertGreater(float(r["ratio"]),float(r["limit"]))
+
+    def test_reject_stage(self):
+        # Two attempts can finish their line transfer at the same dt.
+        # The controller can rebuild the endpoint Jacobian without a
+        # timestep halving. Only the accepted residual belongs in the sum.
+        from compare_projection_window import GAMMA, C2
+        step = dict(step=2,goal=2,mode="trbdf2",dt_s=2,rejected_newton=0,rejected_error=0)
+        midpoint = dict(step=2,solve=3,theta=.5,dt=2*GAMMA,relative=0,thermal=0,
+                        ratio=1e-10,limit=1e-6,reject_stage="false",gas_erg=0.)
+        rejected = midpoint|dict(solve=5,theta=1.,dt=2*C2,ratio=2e-5,
+                                 reject_stage="true",gas_erg=100.)
+        final = rejected|dict(solve=7,ratio=1e-6,reject_stage="false",gas_erg=-1.)
+        def check(*rows):
+            return list(material([step],rows,1e-6,reject=True))
+        self.assertEqual(check(midpoint,rejected,final),
+                         [dict(step=2,rejected_stages=1,discarded_stages=0,
+                               gas_erg=-1.,peak_ratio=1e-6)])
+        for bad in (dict(reject_stage="false"),dict(ratio=0.),dict(dt=-1),
+                    dict(theta=0),dict(solve=3)):
+            with self.subTest(edit=bad),self.assertRaises(ValueError):
+                check(midpoint,rejected|bad,final)
+        with self.assertRaises(ValueError):
+            check(midpoint,rejected)
+
+    def test_complete_gas_history(self):
+        p = repo/"docs/verification/z19-gravity-time/recovery/projection/repeats/window"
+        data = list(material(records(p/"sequence.csv"),records(p/"material.csv"),1e-6))
+        self.assertEqual([{k:str(v) for k,v in r.items()} for r in data],
+                         list(records(p/"checked.csv")))
+        self.assertEqual(sum(r["repeats"] for r in data),96)
+
+    def test_decrease_searches(self):
+        p = repo/"docs/verification/z19-gravity-time/recovery/projection/decreases"
+        checks = list(restricted(records(p/"search.csv"),records(p/"restrictions.csv"),
+                                 records(p/"decreases.csv"),173,178))
+        self.assertEqual([r["selected"] for r in checks],[25,12,17])
+        before,after = observations(p,"decreases")
+        for row in checks:
+            self.assertTrue(row["passed"])
+            row.update(gas_before=before[key(row)],gas_after=after[key(row)])
+        self.assertEqual([{k:str(v) for k,v in r.items()} for r in checks],
+                         list(records(p/"refits.csv")))
+
+    def test_trial_targets(self):
+        p = repo/"docs/verification/z19-gravity-time/recovery/projection/decreases"
+        rows = list(records(p/"sequence.csv"))
+        def stamp(r):
+            return float(r["time_s"]),float(r["time_lo_s"])
+        first,last = stamp(rows[0]),stamp(rows[-1])
+        reference = [(first,173),(last,193)]
+        for parts in (1,2,4):
+            schedule = trial_targets(reference,rows,parts)
+            self.assertEqual(len(schedule),1+5*parts)
+            self.assertEqual([x[0] for x in schedule[::parts]],list(map(stamp,rows)))
+            self.assertEqual([x for x in schedule if x[1]],reference)
+        for changed in (rows[1:],rows[:-1],rows[:2]+rows[3:],
+                        rows[:-1]+[rows[-1]|dict(time_lo_s=0)]):
+            with self.assertRaises(ValueError):
+                trial_targets(reference,changed,2)
 
 
 if __name__=="__main__":
