@@ -86,6 +86,43 @@ the error in that pair from +3.730 × 10¹⁸ to −1.527 × 10¹⁶.
 Other terms still use Float64. The test concerns an endpoint and
 cannot apportion the integrated discrepancy between the stages.
 
+## Where does the discrepancy first appear?
+
+The [instrumented replays](newton.csv) of the five original steps
+capture the residuals used in the final Newton acceptance decisions.
+Each endpoint matches its original checkpoint. At each of two stages
+per step all 100 H₂ rows, 100 HD rows and 600 radiation energy rows
+agree exactly between Newton and the post-solve snapshot. The
+[independent check](../../../../../test/check_cloud_newton.py)
+also matches the central H₂ rows to the refinement archive and
+reconstructs the continuum budget. Only the two central molecular
+rows per stage and counts of differences over the grid are retained
+here. The command below generates the full trace.
+
+All 20 central species entries had weight one and were unmasked.
+The acceptance norm divides the raw residual by a scale derived
+from the largest weighted Jacobian entry in that row. At step 347
+the first-stage H₂ residual is −2.996 × 10²⁴ g s⁻¹ with scale
+1.823 × 10³⁸ g s⁻¹. Its norm contribution is 1.64 × 10⁻¹⁴.
+Multiplying the same scale by the quadrature duration and dividing
+by final central mass gives 9.39 × 10¹⁴. At 280 this factor was
+only 241. A similar scaled residual at these two steps therefore
+has very different implications for chemical accounting.
+
+| Step | H₂ stage | Scaled residual magnitude | Signed contribution in fraction units |
+|---:|---|---:|---:|
+| 280 | TR | 4.65 × 10⁻¹⁴ | +1.12 × 10⁻¹¹ |
+| 332 | TR | 2.08 × 10⁻¹⁵ | −0.02205 |
+| 332 | BDF | 1.51 × 10⁻¹⁵ | +0.02977 |
+| 347 | TR | 1.64 × 10⁻¹⁴ | −15.434 |
+| 347 | BDF | 1.26 × 10⁻¹⁵ | −1.259 |
+
+HD also has a large discrepancy at 347. Its two tracer contributions
+are −8.096 and −1.791 in units of the **deuterium** fraction.
+The norm checks a local correction scale. It cannot certify the
+integrated tracer budget. The residual is present at acceptance,
+before the zero-increment snapshot, HDF5 output or explorer export.
+
 ## Can the stored abundance resolve a small net rate?
 
 The [scalar test](sensitivity.csv) varies only the central H₂ fraction
@@ -161,4 +198,10 @@ do
   python3 -B test/check_refined_h2.py "$R/$k" "$R/rows/$k.csv" | cmp - "$p/$k/gap.csv"
 done
 python3 -B test/check_h2_resolution.py "$p" 280 288 332 345 347 | cmp - "$p/sensitivity.csv"
+"${j[@]}" scripts/cloud_radiation_trace.jl "$TABLES" "$Z" "$d/prefix.sha256" "$R/trace" 1 347 345 332 288 280
+for k in 280 288 332 345 347
+do
+  h5diff -q "$Z/ck/ck_000000$k.h5" "$R/trace/$k/bins-1.h5"
+done
+python3 -B test/check_cloud_newton.py "$R/trace" "$p" 280 288 332 345 347 | cmp - "$p/newton.csv"
 ```
