@@ -1,0 +1,59 @@
+// Verify the mobile history and interval exports against a Run 60 ledger.
+// node test/explorer_interval_energy.cjs URL_WITH_RUN RUN/conservation.csv
+const assert = require("node:assert/strict");
+const {chromium}=require("playwright");
+const {read,download}=require("./explorer_numeric_csv.cjs");
+const [url,ledger]=process.argv.slice(2);
+(async()=>{
+  const data=read(ledger).filter(row=>row.step>173 && row.step<=193);
+  assert.equal(data.length,20);
+  const browser=await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
+  try {
+    const p=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+    const errors=[];
+    p.on("pageerror",e=>errors.push(String(e)));
+    await p.goto(url);
+    await p.waitForFunction(()=>window.__ready);
+    const name="step_imbalance_per_h2";
+    await p.selectOption("#ty",name,{timeout:4000});
+    const history=await download(p,"#trackCSV");
+    for (const r of data) {
+      assert.equal(history[r.step].step,r.step);
+      assert.equal(history[r.step][name],r.imbalance/Math.abs(r.h2_escaped_erg));
+    }
+    await p.evaluate(()=>window.__ex.seek(193));
+    await p.click("#pin");
+    await p.evaluate(()=>window.__ex.seek(173));
+    const [span]=await download(p,"#intervalCSV");
+    assert.equal(span.accepted,data.length);
+    const total=f=>data.reduce((acc,r)=>acc+f(r),0);
+    const escaped=total(r=>Math.abs(r.h2_escaped_erg));
+    const absolute=total(r=>Math.abs(r.imbalance));
+    // Reference adds the terms in order without compensation.
+    const close=(a,b,scale)=>assert(Math.abs(a-b)<=data.length*Number.EPSILON*scale);
+    close(span.imbalance_erg,total(r=>r.imbalance),absolute);
+    close(span.abs_imbalance_erg,absolute,absolute);
+    close(span.abs_h2_escaped_erg,escaped,escaped);
+    close(span.abs_imbalance_per_h2,absolute/escaped,absolute/escaped);
+    const peak=data.reduce((a,b)=>Math.abs(a.imbalance)>=Math.abs(b.imbalance) ? a : b);
+    assert.equal(span.peak_imbalance_step,peak.step);
+    assert.equal(span.peak_imbalance_erg,peak.imbalance);
+    const peakChip=p.locator("#intervalChips .chip").filter({hasText:"peak imbalance"});
+    assert.match(await peakChip.locator("b").textContent(),new RegExp("step "+peak.step+"$"));
+    assert(await p.evaluate(()=>{
+      const rows=[1e25,1,-1e25].map(imbalance=>({imbalance,h2_escaped_erg:0}));
+      const a=intervalEnergy(rows,0,3);
+      rows[1].imbalance=NaN;
+      const b=intervalEnergy(rows,0,3);
+      const bad=parsePerf("step,t_s,dt_s,time_lo_s\n1,2,1,0\n2,3,1,0\n",
+        [{s:{step:1,time_s:2,time_lo_s:1e-17,dt_s:1,imbalance:4,h2_escaped_erg:5}},
+         {s:{step:2,time_s:3,time_lo_s:0,dt_s:2,imbalance:4,h2_escaped_erg:5}}]);
+      return a.imbalance_erg===1 && Number.isNaN(a.abs_imbalance_per_h2) &&
+        Number.isNaN(b.peak_imbalance_step) && Number.isNaN(b.abs_imbalance_erg) &&
+        b.abs_h2_escaped_erg===0 && bad.every(o=>Number.isNaN(o.imbalance)&&Number.isNaN(o.h2_escaped_erg))
+        && document.documentElement.scrollWidth<=innerWidth;
+    }));
+    assert.deepEqual(errors,[]);
+    console.log(JSON.stringify(Object.fromEntries(Object.entries(span).filter(([,x])=>Number.isFinite(x)))));
+  } finally {await browser.close()}
+})().catch(err=>{console.error(err);process.exitCode=1});

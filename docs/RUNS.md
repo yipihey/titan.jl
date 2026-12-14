@@ -333,6 +333,13 @@ A numerical stop carries no implication for stellar death.
   perf.csv and include retries. Compilation can dominate the first
   step after a restart. Missing iteration counts leave a blank total.
   Missing steps or incompatible clocks disable the interval export.
+  For fully sampled profiles, compare the signed sum of energy errors
+  with the sum of their magnitudes and the total absolute H₂ escape.
+  The peak is the first step with the largest error magnitude. The
+  displayed error retains its sign. Each total requires all its inputs
+  and matching step durations and clocks. Sparse or unmatched energy
+  records leave gaps. The Track selector also offers a signed step
+  imbalance divided by the magnitude of that step's escaping H₂ energy.
 - Choose a zone and field in the probe and press **Track zone**. The plot
   keeps that zone number even if you move the probe. Press the button
   again to replace the selection. While this track is selected, History

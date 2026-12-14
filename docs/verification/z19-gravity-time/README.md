@@ -27,6 +27,8 @@ The [H₂ line depth audit](line-depth/README.md) bounds all sightlines
 through step 167 and checks the onset of line trapping in Run 57.
 The [backward Euler audit](fallback/README.md) separates gas, line,
 continuum and gravity contributions through step 177.
+The [recovery interval](recovery/README.md) follows the return to
+TR-BDF2 through step 193 and checks the mobile energy measurements.
 
 ## First 1,370.415 years
 

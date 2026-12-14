@@ -296,6 +296,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
       <p>The step imbalance fraction uses the signed imbalance divided by |ΔE| + |outward work| + |net sources|. Missing terms or a zero denominator leave a gap. A magnitude near one means little cancellation at the scale of this step. Check the absolute energies and checkpoints before inferring a stalled solution.</p>
       <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
+      <p>The single-step H₂ comparison divides the signed energy imbalance by the magnitude of H₂ energy escaping during that step. A small escape energy can magnify other errors. A zero or missing value leaves a gap.</p>
       <p>Support divides each outward pressure or radiation acceleration by the magnitude of gravity, including the halo. A positive value of one balances gravity alone. These ratios omit transport and viscosity. Near the center, tiny gravity magnifies rounding in pressure differences. The momentum plots show rates at each zone’s outer face at the saved instant. The net rate includes momentum carried across the face. It can differ from the rate of velocity change when mass moves between zones. It can even have the opposite sign from the average momentum change over the step. Testing the numerical balance requires both solver stages for TR-BDF2.</p>
     </details>
   </section>
@@ -371,6 +372,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div id="intervalPanel" hidden>
       <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
       <div class="chips" id="intervalChips"></div>
+      <p class="note">Compare the signed energy imbalance with the sum of its absolute values to see cancellation. The H₂ ratio divides that absolute sum by the sum of absolute escaping H₂ energies. Each energy total requires matching saved records for every step. The peak step has the largest absolute imbalance, shown with its sign.</p>
       <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
     </div>
     <div class="grid2">
@@ -385,7 +387,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>GMRES iterations across all attempts</h3><div class="val" id="pv8"></div></div><canvas id="pf8"></canvas></div>
       <div class="card perf sm"><div class="hd"><h3>Integrator mode</h3><div class="val" id="pv5"></div></div><canvas id="pf5"></canvas></div>
     </div>
-    <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count failed attempts before acceptance. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count timestep retries. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
@@ -1102,6 +1104,7 @@ const SLAB = {
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
   step_imbalance_fraction: ["Step imbalance / (|ΔE| + |work| + |sources|)", false],
+  step_imbalance_per_h2: ["Step imbalance / |escaping H₂ energy|", false],
   cumulative_imbalance_erg: ["Cumulative signed energy imbalance (erg)", false],
   cumulative_abs_h2_erg: ["Cumulative absolute H₂ energy exchange (erg)", false],
   imbalance_per_h2: ["Cumulative imbalance / sum of |escaping H₂ energy|", false],
@@ -1487,6 +1490,11 @@ async function loadRun(e, retry=true) {
       for (const {s} of frames) s.step_imbalance_fraction = stepImbalance(s);
       if (frames.some(({s})=>finite(s.step_imbalance_fraction))) derived.push("step_imbalance_fraction");
     }
+    if (!meta.scalars.includes("step_imbalance_per_h2") &&
+        ["imbalance","h2_escaped_erg"].every(k=>meta.scalars.includes(k))) {
+      for (const {s} of frames) s.step_imbalance_per_h2 = energyRatio(s.imbalance,Math.abs(s.h2_escaped_erg));
+      if (frames.some(({s})=>finite(s.step_imbalance_per_h2))) derived.push("step_imbalance_per_h2");
+    }
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
@@ -1566,6 +1574,9 @@ function parsePerf(txt, frames = []) {
     const s = saved.get(o.step);
     o.gmres = sameClock(s,o) && Number.isSafeInteger(s.gmres)
       && s.gmres >= 0 ? s.gmres : NaN;
+    const matched = sameClock(s,o) && finite(o.dt_s) && o.dt_s===s.dt_s;
+    for (const key of ["imbalance","h2_escaped_erg"])
+      o[key] = matched && finite(s[key]) ? s[key] : NaN;
     const before = prev?.step === o.step-1 ? prev : saved.get(o.step-1);
     o.clock_increment_s = finite(epoch(before)) && finite(o.t_s) ? clockDifference(o,before) : NaN;
     o.clock_minus_dt_s = finite(o.dt_s) && o.dt_s > 0 ? o.clock_increment_s-o.dt_s : NaN;
@@ -2427,6 +2438,36 @@ function centralExtrema(rows, start, n, key) {
   }
   return {min:low[key],max:high[key],minStep:low.step,maxStep:high.step};
 }
+function energyRatio(value,scale) {
+  const ratio=value/scale;
+  return finite(value) && finite(scale) && scale>0 && finite(ratio) ? ratio : NaN;
+}
+// Sum directly over the selected steps. Subtracting large rounded
+// cumulative totals can erase a small or sign-changing interval.
+function intervalEnergy(rows,start,n) {
+  function sum(key,absolute) {
+    let total=0, tail=0;
+    for (let i=start;i<start+n;i++) {
+      const x=rows[i][key];
+      if (!finite(x)) return NaN;
+      const [hi,lo]=timeSum(total,absolute ? Math.abs(x) : x);
+      total=hi;
+      tail+=lo;
+    }
+    return finite(total+tail) ? total+tail : NaN;
+  }
+  const imbalance=sum("imbalance",false), absolute=sum("imbalance",true);
+  const escaped=sum("h2_escaped_erg",true);
+  let peak;
+  if (finite(absolute)) {
+    peak=rows[start];
+    for (let i=start+1;i<start+n;i++)
+      if (Math.abs(rows[i].imbalance)>Math.abs(peak.imbalance)) peak=rows[i];
+  }
+  return {imbalance_erg:imbalance,abs_imbalance_erg:absolute,abs_h2_escaped_erg:escaped,
+    abs_imbalance_per_h2:energyRatio(absolute,escaped),
+    peak_imbalance_erg:peak?.imbalance ?? NaN,peak_imbalance_step:peak?.step ?? NaN};
+}
 // Include unsampled steps between two saved profiles. A missing count
 // invalidates that total alone. A gap in the time history invalidates the span.
 function intervalCost(rows, a, b) {
@@ -2452,6 +2493,7 @@ function intervalCost(rows, a, b) {
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
     clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error,
+    ...intervalEnergy(rows,start,n),
     min_T_c_K:t.min, min_T_c_step:t.minStep, max_T_c_K:t.max, max_T_c_step:t.maxStep,
     range_T_c_K:t.max-t.min, min_rho_c_g_cm3:d.min, min_rho_c_step:d.minStep,
     max_rho_c_g_cm3:d.max, max_rho_c_step:d.maxStep};
@@ -2476,7 +2518,10 @@ function drawInterval(R) {
     ["central ρ max (g cm⁻³)",at(span.max_rho_c_g_cm3,span.max_rho_c_step)],
     ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
     ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
-    ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)]
+    ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)],
+    ["net imbalance (erg)",fmt(span.imbalance_erg)],["sum |imbalance| (erg)",fmt(span.abs_imbalance_erg)],
+    ["peak imbalance (erg)",finite(span.peak_imbalance_erg) ? fmt(span.peak_imbalance_erg)+" · step "+span.peak_imbalance_step : "–"],
+    ["sum |H₂ escape| (erg)",fmt(span.abs_h2_escaped_erg)],["sum |imbalance| / sum |H₂ escape|",fmt(span.abs_imbalance_per_h2)]
   ]) : "";
 }
 function controllerReadout(o) {
