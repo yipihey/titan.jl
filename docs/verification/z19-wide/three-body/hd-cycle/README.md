@@ -44,6 +44,7 @@ the reverse reaction. These are instantaneous saved states.
 | 191 | 1,992 | +75,234 | +276,695 | −276,699 | −200,125 | −3.55 |
 | 195 | 2,076 | +4.29635e6 | +4.45889e6 | −4.45889e6 | −156,629 | −2.70 |
 | 200 | 2,182 | +3.66289e8 | +3.60306e8 | −3.60306e8 | +6.04728e6 | +130 |
+| 210 | 2,835 | +1.227573e14 | +1.227625e14 | −1.227625e14 | −5.26814e9 | −138,108 |
 
 At 195 the exchange is 28.5 times the magnitude of net H₂ loss
 and 2.99e−5 of the gross forward H₂ three-body rate. Nearly all
@@ -52,6 +53,14 @@ H nuclei at the centre are molecular, up from 92.03% at 195.
 The [history](central.csv) includes both signed and gross rates.
 The size of a circulation alone cannot predict a temperature or
 abundance error. A closed cycle has no net stoichiometric change.
+
+By step 210 the exchange is about 23,300 times the absolute net
+H₂ rate and the fitted equilibrium ratio is 3.879 times the required
+value. Use the stored net rate for quantitative work. Summing the
+six separately rounded profile channels loses 0.0610% of the net
+in this shell even though every channel passes its individual check.
+The chemistry and its feedback on the energy equation remain
+unverified in this regime.
 
 ## Fixed-background sensitivity
 
@@ -83,19 +92,19 @@ Use the [Run 56 environment](../../README.md) and
 [check](../../../../../test/check_hd_cycle.py) matches the reconstructed
 neutral, exchange and total H₂ terms to the Float32 export, recovers
 the required ratio from the two binding energies and independently
-eliminates D for all 124 stationary comparisons.
+eliminates D for all 164 stationary comparisons.
 
 ```sh
 b=docs/verification/z19-wide/three-body/hd-cycle
-p="$check/through-200"
-a="$check/hd-cycle200"
-python3 -B scripts/cloud_prefix.py "$RUN" 200 "$p" --extend
+p="$check/through-210"
+a="$check/hd-cycle210"
+python3 -B scripts/cloud_prefix.py "$RUN" 210 "$p" --extend
 cat "$check/through-186/prefix.sha256" "$b/prefix.sha256" | cmp - "$p/prefix.sha256"
 awk -F, 'NR==1||$1>=187' "$p/solver.csv" | cmp - "$b/solver.csv"
-python3 -B scripts/cloud_chemistry.py "$RUN" 170 200 > "$p/central.csv"
+python3 -B scripts/cloud_chemistry.py "$RUN" 170 210 > "$p/central.csv"
 cmp "$p/central.csv" "$b/central.csv"
 julia --startup-file=no --compiled-modules=existing -O0 -t1 --project="$SOLVER" \
-  scripts/cloud_hd_cycle.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$a" 170 200
+  scripts/cloud_hd_cycle.jl "$TABLES" "$RUN" "$p/prefix.sha256" "$a" 170 210
 cmp "$a/cycle.csv" "$b/cycle.csv"
 python3 -B test/check_hd_cycle.py "$a/cycle.csv" "$p/central.csv"
 ```

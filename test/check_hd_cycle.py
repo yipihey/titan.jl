@@ -13,7 +13,7 @@ def f32(value):
 def check(cycle,central):
     with cycle.open() as f, central.open() as g:
         pairs = list(zip(csv.DictReader(f),csv.DictReader(g),strict=True))
-    assert len(pairs)==31
+    assert len(pairs)>=31  # at least the original interval 170 through 200
     for k,(entry,sample) in enumerate(pairs,170):
         assert int(entry["step"])==int(sample["step"])==k
         r = {key:float(v) for key,v in entry.items()}
@@ -36,7 +36,7 @@ def check(cycle,central):
             hd = pool-d
             assert f32(hd)==f32(r[label+"_hd"])
             assert f32(v*hd-a*d)==f32(r[label+"_current"])
-    print("Matched 31 central rates and 124 stationary solutions at Float32 precision")
+    print(f"Matched {len(pairs)} central samples and {4*len(pairs)} stationary solutions at Float32 precision")
 
 
 if __name__ == "__main__":
