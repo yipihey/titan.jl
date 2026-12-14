@@ -37,6 +37,23 @@ shell equation. Restricting the inner boundary does not eliminate
 finite nonlinear residuals inside the grid. This experiment gives
 no evidence of a measurable effect on the startup wave.
 
+## Checks on e6f57147
+
+The smoke tests, all 12,329 solver checks and all 61 workflow checks
+passed. A fresh 12-shell Eulerian run reached its two-step budget
+at 5,000,000 s and released the writer lock. Production passed
+396 of 399 checks. The three failures also occur on the paired
+control f540b100. Cloud E₁ and F₄ derivative errors reached 1.5835e−6
+and 1.1003e−4 against limits of 1e−6 and 1e−4. The ionization-front
+thermal error without convection reached 3.4062e−9 against 2e−9.
+The trial leaves these thresholds unchanged.
+
+Run `bin/titan test smoke`, `bin/titan test solver`,
+`bin/titan test workflow`, `bin/titan run eulerian --out "$CLI" --nz 12 --steps 2`
+and `bin/titan status "$CLI"` in FIXED with a fresh CLI directory.
+The tests used Julia with existing compiled modules, one thread
+and -O0 for these checks. Use -O2 for `bin/titan test production`.
+
 ## Reproduce
 
 Use the [pinned 164-step prefix](../molecular/README.md#reproduce)
