@@ -117,6 +117,27 @@ class LineWork(unittest.TestCase):
             self.assertEqual(sum(int(r["niters"]) for r in rows),int(step["accepted_newton"]))
             self.assertEqual(sum(int(r["gmres"]) for r in rows),int(step["gmres"]))
 
+    def test_quarter_steps(self):
+        folder = data/"quarter"
+        stages = list(window(folder,1e-6,predict=False))
+        self.assertEqual(formatted(stages),list(records(folder/"work.csv")))
+        self.assertEqual([r["gas_solves"] for r in stages],[18]*4)
+        self.assertEqual(sum(r["newton"] for r in stages),234)
+        self.assertEqual(sum(r["gmres"] for r in stages),7965)
+        quarter = list(records(folder/"sequence.csv"))
+        self.assertEqual(len(quarter),4)
+        for i,half in enumerate(records(data/"half/sequence.csv")):
+            a,b = quarter[2*i:2*i+2]
+            for r in (a,b):
+                self.assertEqual(float(r["dt_s"])*2,float(half["dt_s"]))
+            for key in ("time_s","time_lo_s"):
+                self.assertEqual(b[key],half[key])
+        for coarse,fine in zip(records(data/"half/profile.csv"),records(folder/"profile.csv"),strict=True):
+            self.assertEqual(coarse["field"],fine["field"])
+            self.assertEqual(coarse["time_s"],fine["time_s"])
+            if fine["field"] in ("T","rho","u","x_chem_2"):
+                self.assertLess(float(fine["max_abs"]),float(coarse["max_abs"]))
+
     def test_detect_changed_history(self):
         original = list(records(data/"iterations.csv"))
         for edit in (dict(signed="0"),dict(accept="true"),dict(mixed_input="true"),

@@ -201,7 +201,7 @@ h5diff -q "$OUT/secant274/trial-266.h5" "$OUT/line268/trial-266.h5"
 h5diff -q "$OUT/restart/continued.h5" "$OUT/secant274/trial-267.h5" /state
 ```
 
-## Halving the physical step
+## Halving and quartering the physical step
 
 Starting at checkpoint 265 with the original coupling, two
 [consecutive half steps](half/sequence.csv) landed at both clock
@@ -216,8 +216,32 @@ two was 0.243 K in shell 2. Central density changed by 0.127% and
 the central H₂ abundance by 0.000225. Integrated H₂ escape changed
 by −0.0229%. The observed time discretization differences substantially
 exceed the differences from changing the iteration at the original
-step size. The half-step test gives a sensitivity estimate only.
-Establishing an order of convergence requires further refinement.
+step size.
+
+The [quarter steps](quarter/sequence.csv) reach both components of
+the clock at the [halfway point](quarter/mid.csv) and [endpoint](quarter/profile.csv).
+Each run starts directly from the same checkpoint, with ordinary
+coupling and the original tolerances. The columns below compare
+successive endpoint profiles over all shells.
+
+| Maximum absolute difference | 1 vs 2 steps | 2 vs 4 steps | Reduction factor |
+|---|---:|---:|---:|
+| Temperature (K) | 0.24279 | 0.09124 | 2.66 |
+| Density (g/cm³) | 1.3260 × 10⁻¹⁵ | 3.4310 × 10⁻¹⁶ | 3.86 |
+| H nuclei fraction in H₂ | 2.2496 × 10⁻⁴ | 5.7800 × 10⁻⁵ | 3.89 |
+| Velocity (cm/s) | 31.18 | 7.17 | 4.35 |
+
+The [four-step cost](quarter/work.csv) was 234 Newton and 7,965 GMRES
+iterations. The change in integrated escape from two to four steps
+was −0.00564%. Several differences decrease roughly fourfold but the
+temperature difference falls more slowly. A single interval does
+not establish a uniform convergence order.
+
+The sum of absolute energy imbalances divided by H₂ escape increased
+from 3.015 × 10⁻⁸ to 4.938 × 10⁻⁸ to 6.602 × 10⁻⁸ for one, two
+and four steps. The fixed coupling tolerance leaves closure error in
+every accepted stage. Refinement alone has not demonstrated convergence
+of this budget. The half and quarter trials use no predictor.
 
 ## Reproduction
 
@@ -249,4 +273,8 @@ done
 python3 -B test/check_line_work.py
 "${j[@]}" scripts/cloud_line_split.jl "$TABLES" "$Z" "$pin" "$OUT/split266" 266
 python3 -B scripts/compare_cloud_states.py "$Z/ck/ck_000000266.h5" "$OUT/split266/trial-267.h5" | cmp - "$p/half/profile.csv"
+"${j[@]}" scripts/cloud_line_split.jl "$TABLES" "$Z" "$pin" "$OUT/quarters266" 266 4
+python3 -B scripts/cloud_line_work.py --split "$OUT/quarters266" "$Z/config.toml" | cmp - "$p/quarter/work.csv"
+python3 -B scripts/compare_cloud_states.py "$OUT/split266/trial-267.h5" "$OUT/quarters266/trial-269.h5" | cmp - "$p/quarter/profile.csv"
+python3 -B scripts/compare_cloud_states.py "$OUT/split266/trial-266.h5" "$OUT/quarters266/trial-267.h5" | cmp - "$p/quarter/mid.csv"
 ```

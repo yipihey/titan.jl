@@ -1,0 +1,5 @@
+step,gas_solves,predictions,newton,gmres,extra_newton,extra_gmres,extra_calls
+266,18,0,59,1996,0,0,0
+267,18,0,62,2163,0,0,0
+268,18,0,56,1853,0,0,0
+269,18,0,57,1953,0,0,0
