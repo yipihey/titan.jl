@@ -26,6 +26,11 @@ The refined replays reduce escaping H₂ energy by 0.172% over the
 single step. Profiling steps 129 and 130 finds that Jacobian-vector
 products account for the largest share of the sampled work.
 
+The [next 16 steps and paired performance trial](thermo/README.md)
+follow the rise to 39.16% of central hydrogen nuclei in molecules.
+An independent three-step comparison checks the effect of sharing
+the gas pressure and energy derivatives with convection.
+
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
 insufficient to establish stable formation. The HD detailed balance
