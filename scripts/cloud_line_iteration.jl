@@ -1,0 +1,130 @@
+# Offline fixed-point experiment on pinned Run 56 checkpoints only.
+# Usage: julia --project=SOLVER scripts/cloud_line_iteration.jl TABLES RUN PIN NEW_DIR STEP...
+using Titan
+using Titan.Trbdf2: H2Coupling, advance_step!
+using Titan.H2Lines: H2MaterialField
+using Titan.EnergyLedger: check_trbdf2_energy
+include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
+include("replay_tables.jl")
+include("verified_cloud.jl")
+
+mutable struct LineHistory
+    previous::Union{Nothing,H2MaterialField}
+    defect::Vector{Float64}
+    mixed::Bool
+end
+LineHistory() = LineHistory(nothing,Float64[],false)
+const accelerate = Ref(false)
+const steps_file = Ref("")
+
+# Estimate a scalar correction from the last two signed defects in
+# exactly the per-shell thermal units of the existing acceptance test.
+# Minimize ||r + a*(r-r0)||₂. Never extrapolate a zero denominator.
+function secant_weight(r,r0)
+    top = bottom = 0.
+    for j in eachindex(r,r0)
+        d = r[j]-r0[j]
+        top += d*r[j]
+        bottom += d*d
+    end
+    iszero(bottom) ? 0. : -top/bottom
+end
+
+function propose_field(f,p,a)
+    isfinite(a) && !iszero(a) || return f
+    combine(x,y) = x + a*(x-y)
+    β = combine.(f.β,p.β)
+    J = combine.(f.J,p.J)
+    # The material solve uses the absorbed power per mass. The ortho
+    # fraction is just an initial guess for a converged local spin solve.
+    absorbed = f.ρ .* combine.(f.absorbed ./ f.ρ,p.absorbed ./ p.ρ)
+    all(x->0<=x<Inf,β) && all(x->0<=x<Inf,J) && all(isfinite,absorbed) || return f
+    H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
+end
+
+function line_update!(h,st,sink,ws,dt,θ,b,f,limit,result,gm)
+    r = dt .* (diff(ws.luminosity) .- sink[:h2_volume] .* sink[:h2_loss]) ./
+        (sink[:dm] .* sink[:cs].^2)
+    abspeak,zone = findmax(abs,r)
+    abspeak == b.thermal || error("Thermal scale mismatch")
+    small = max(b.relative,b.thermal) <= limit
+    # A mixed predictor can only propose an iterate. Require a final
+    # solve with unmodified transfer coefficients before accepting.
+    accept = small && !h.mixed
+    a = accelerate[] && !small && h.previous!==nothing ? secant_weight(r,h.defect) : 0.
+    next = iszero(a) ? f : propose_field(f,h.previous,a)
+    Experiment.append_row(steps_file[],(;step=st.step+1,trial=accelerate[],dt,theta=θ,
+        iteration=b.solves,result.niters,gmres=gm,b.relative,b.thermal,zone,
+        signed=r[zone],alpha=a,mixed_input=h.mixed,mixed_next=next!==f,accept))
+    h.previous,h.defect,h.mixed = f,r,next!==f
+    next,accept
+end
+
+# Keep the default stage, line search, rollback and ledger intact. Install
+# an observation and proposal hook only in this process. No checkpoint output.
+function install_line_trial(root)
+    path = "src/solver/H2Coupling.jl"
+    file = joinpath(pkgdir(Titan),path)
+    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==
+        "1a3cc630dc9e9fc9b277ae4d0ae7f0bd5e418b156376ef5ec5e97e77be1846ff" ||
+        error("Expected Run 56 line solver")
+    src = read(file,String)
+    start = first(findfirst("function _solve_stage!(lines::H2Coupling",src))
+    stop = first(findfirst("_with_budget(::Nothing",src))
+    body = src[start:prevind(src,stop)]
+    test = "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
+    occursin(test,body) || error("Missing coupling test")
+    body = replace(body,
+        "niters = ncauchy = 0"=>"history = Main.LineHistory()\n    niters = ncauchy = 0",
+        "coupled = _with_lines"=>"gm_before = nk.gmres_total\n        coupled = _with_lines",
+        test=>"""field,accepted = Main.line_update!(history,st,sink,lines.ws,dt,θ,balance,field,
+            cfg.solver.h2_coupling_tol,result,nk.gmres_total-gm_before)
+        if accepted""")
+    Base.include_string(Titan.Trbdf2,body,file)
+end
+
+function replay_lines(tables,root,pin,out,steps)
+    checks = sort!(unique(vcat(steps.-1,steps)))
+    verify_cloud_inputs(root,pin,checks)
+    _,cfg,bc = Experiment.restore(root;exact_runtime=true)
+    rates = replay_tables(tables,root)
+    steps_file[] = joinpath(mkdir(out),"iterations.csv")
+    for k in steps
+        before = archived_cloud_state(root,cfg,k-1)
+        ref = archived_cloud_state(root,cfg,k)
+        L = Experiment.check_layout(before,cfg)
+        for trial in (false,true)
+            st,stage = copy(before),copy(before)
+            nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
+            lines = H2Coupling(rates,st.nz)
+            accelerate[] = trial
+            elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=ref.dt,st_g_out=stage)
+            res = elapsed.value
+            res.ok && res.mode==:trbdf2 && st.step==k || error("No TR-BDF2 endpoint")
+            matched = (st.time,st.time_lo)==(ref.time,ref.time_lo)
+            exact = isequal(st,ref)
+            trial || exact || error("Baseline replay diverged")
+            b = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+            delta(a,b) = matched ? maximum(abs.(a.-b)) : missing
+            row = (;step=k,trial,matched,exact,time_s=st.time,time_lo_s=st.time_lo,
+                dt=res.dt_used,gmres=nk.gmres_total,transfers=lines.transfers,
+                midpoint=lines.midpoint.solves,endpoint=lines.endpoint.solves,
+                rejections=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
+                res.niters,res.err_est,b.imbalance,res.h2.escaped_erg,centre_K=st.T[1],
+                centre_rho=st.rho[1],centre_xH2=st.x_chem[2,1],max_dT=delta(st.T,ref.T),
+                max_drho=delta(st.rho,ref.rho),max_dx=delta(st.x_chem,ref.x_chem),
+                max_du=delta(st.u,ref.u),max_pop=delta(st.h2_pops,ref.h2_pops),
+                wall_s=elapsed.time,compile_s=elapsed.compile_time,bytes=elapsed.bytes)
+            Experiment.append_row(joinpath(out,"comparison.csv"),row)
+            println(row)
+            flush(stdout)
+        end
+    end
+    verify_cloud_inputs(root,pin,checks)
+end
+
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS)>=5 || error("Expected TABLES RUN PIN NEW_DIR STEP [...]")
+    install_line_trial(ARGS[2])
+    Base.invokelatest(replay_lines,ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+end
