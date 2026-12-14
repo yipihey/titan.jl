@@ -1,5 +1,7 @@
 # Continuous offline trajectories from one pinned checkpoint. The free
 # trial is capped only at the final clock. Never use these files in RUN.
+# Use --native for the project's solver without installing the offline
+# monitor or rejection trial. Bins 0 compares free histories at one clock.
 # With --clock-from CLOCK_RUN CLOCK_PIN, use the unmodified solver.
 # Only the output clocks come from the reference, never physical state.
 # --through-step ends a shared replay after the requested accepted step,
@@ -139,9 +141,11 @@ if length(ARGS) in (10,12,13) && ARGS[8]=="--clock-from"
     follow = length(ARGS)==13 ? ARGS[12:13] : nothing
     through = length(ARGS)==12 ? parse(Int,ARGS[12]) : nothing
     window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...;clock_from=ARGS[9:10],follow,through)
+elseif length(ARGS)==8 && ARGS[8]=="--native"
+    window(ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 elseif length(ARGS)==7
     install_trial(monitor_only=parse(Int,ARGS[7])!=0)
     Base.invokelatest(window,ARGS[1:4]...,parse.(Int,ARGS[5:7])...)
 else
-    error("Expected TABLES RUN PIN OUT START STOP BINS [--clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL | --through-step STEP]]")
+    error("Expected TABLES RUN PIN OUT START STOP BINS [--native | --clock-from CLOCK_RUN CLOCK_PIN [--follow SEQUENCE THROUGH_GOAL | --through-step STEP]]")
 end
