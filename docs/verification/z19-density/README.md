@@ -31,6 +31,12 @@ follow the rise to 39.16% of central hydrogen nuclei in molecules.
 An independent three-step comparison checks the effect of sharing
 the gas pressure and energy derivatives with convection.
 
+The [molecular core](molecular/README.md) reaches half of the
+central H nuclei in H₂ between steps 162 and 163. The explorer
+view `?run=run57&view=molecular` follows its enclosed gas mass.
+By step 164 the depth along the central diameter reaches unity
+or higher in 22 lines at systemic velocity.
+
 Treat this as a numerical experiment. The [previous cloud](../z19-wide/README.md)
 has a later radiation momentum problem. A candidate protostar flag is
 insufficient to establish stable formation. The HD detailed balance
