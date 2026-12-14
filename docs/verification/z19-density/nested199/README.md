@@ -89,6 +89,11 @@ Step 24 includes fresh compilation on both grids. The original
 startup archive ends at step 23. The [longer record](common/pin/prefix.sha256)
 pins the continuing managed directory through 34.
 
+The [later compression and rebound](pulse/README.md) reach the
+centre around 460,000 yr. The two innermost temperatures track one
+another, while the velocity reverses across many shells. This wave
+is poorly sampled in time in the 100-shell reference.
+
 ## Reproduction
 
 Use the [Run 57 setup](../README.md) with the same Julia environment,
