@@ -14,8 +14,9 @@ This is a diagnostic result and does not establish stellar evolution.
 
 [Run 58](nested199/README.md) repeats the startup with twice as many
 shells outside the central sphere and the same physical pressure-fit
-boundary. Its 24 saved clocks match the 100-shell reference through
-1,370 yr. The integrated escaping H₂ energy differs by 0.257%.
+boundary. Its 35 saved clocks match the 100-shell reference through
+109,662 yr. The integrated escaping H₂ energy differs by 0.252%
+and the central temperature by 0.97 K.
 
 The [first red-density crossing](crossing/README.md) occurs between
 3.726 and 3.807 Myr. Near 0.01 solar masses the gas is about 150 K

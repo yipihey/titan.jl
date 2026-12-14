@@ -1,4 +1,8 @@
-"""Compare a z19 support fit and evolution on nested, fixed spherical grids."""
+"""Compare a z19 support fit and evolution on nested, fixed spherical grids.
+
+Use --history only for a common sequence of accepted clocks from step zero.
+"""
+import argparse
 import csv
 import json
 import math
@@ -71,7 +75,7 @@ def integrals(root, step, shells, prefix):
                    for key in ("mass_g","hydrogen","molecules","line_erg_s","gas_loss_erg_s")})
 
 
-def check(base, first, trial, second, out):
+def check(base, first, trial, second, out, history=False):
     provenance = [json.loads((r/"provenance.json").read_text()) for r in (base,trial)]
     if (any(p["args"][:2] != ["run","z19"] for p in provenance) or
             any(provenance[0][k]!=provenance[1][k] for k in ("git","files","patch_sha256","threads"))):
@@ -82,12 +86,22 @@ def check(base, first, trial, second, out):
     final, end_edge = support_pair(base,first,trial,second)
     if edge != end_edge or final[0].time <= 0:
         raise ValueError("Need a common evolved endpoint")
+    shared = [summary(initial,edge)]
+    if history:
+        if first != second:
+            raise ValueError("Need identical step numbers for a shared history")
+        for step in range(1, first):
+            pair, join = support_pair(base,step,trial,step)
+            if join != edge:
+                raise ValueError("Pressure fit moved")
+            shared.append(summary(pair,edge))
+    shared.append(summary(final,edge))
     # Sum the two refined shells before computing an abundance or temperature.
     shells = nested_rows(final,base,first,trial,second)
     totals = [dict(shells=len(x.mass),**integrals(root,k,shells,prefix))
               for x,root,k,prefix in ((final[0],base,first,""),(final[1],trial,second,"trial_"))]
     out.mkdir()
-    for name, records in (("shared", [summary(initial,edge),summary(final,edge)]),
+    for name, records in (("shared",shared),
                           ("shells",shells),("totals",totals)):
         with (out/(name+".csv")).open("x") as stream:
             writer = csv.DictWriter(stream,records[0],lineterminator="\n")
@@ -96,5 +110,8 @@ def check(base, first, trial, second, out):
 
 
 if __name__ == "__main__":
-    base, first, trial, second, out = sys.argv[1:]
-    check(Path(base),int(first),Path(trial),int(second),Path(out))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name, kind in (("base",Path),("first",int),("trial",Path),("second",int),("out",Path)):
+        parser.add_argument(name,type=kind)
+    parser.add_argument("--history",action="store_true")
+    check(**vars(parser.parse_args()))

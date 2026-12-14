@@ -1,4 +1,4 @@
-# Run 58 at 1,370.415 years
+# Run 58 and the effect of refining the outer grid
 
 This is a new resolution comparison from the same low-density z = 19
 profile as [Run 57](../README.md). Both calculations use solver
@@ -60,6 +60,35 @@ identifies the local copy from before continuation. All 134 files
 were checked byte for byte. The startup records stay fixed as Run 58
 continues from its own checkpoint.
 
+## After resuming from step 23
+
+All 35 saved times through step 34 match exactly in both clock
+components. Step 35 lands at different physical times and is
+excluded. The [shared history](common/shared.csv) uses one row per
+accepted time from step 0. It measures velocity changes relative to
+each run's own initial profile, including the initial outward flow.
+
+| Age (yr) | Central T, 100 / 199 shells (K) | Peak velocity change, 100 / 199 shells (m/s) | Largest difference of changes on shared faces (m/s) |
+|---:|---:|---:|---:|
+| 1,370 | 174.809 / 174.808 | 0.688 / 0.635 | 0.145 |
+| 14,531 | 174.527 / 174.509 | 7.61 / 8.43 | 2.99 |
+| 109,662 | 174.012 / 173.046 | 70.62 / 83.73 | 15.08 |
+
+The last row has a 0.252% difference in [integrated escaping H₂
+energy](common/totals.csv). This close agreement hides larger local
+differences. The [largest temperature difference](common/shells.csv)
+after mass averaging is 9.65 K in shell 97 near 40 pc. The largest
+difference in line power occurs in shell 93 near 14 pc. The central
+temperature difference grows to 0.97 K. Origins stay at rest on both
+grids. The velocity difference warrants a longer comparison, with
+matched output times when the controllers choose different steps.
+
+Steps 25–34 take [43.06 s](common/base-cost.csv) and
+[146.48 s](common/cost.csv), respectively, with no rejection.
+Step 24 includes fresh compilation on both grids. The original
+startup archive ends at step 23. The [longer record](common/pin/prefix.sha256)
+pins the continuing managed directory through 34.
+
 ## Reproduction
 
 Use the [Run 57 setup](../README.md) with the same Julia environment,
@@ -85,6 +114,16 @@ do
 done
 "$SOLVER/bin/titan" resume "$FINE" --h2-tables "$TABLES" --every 1 --snap 1 \
   --steps 1024 --wall 14400 --until 2.840184e14
+# Once step 34 is committed, use p for the Run 57 prefix through 328.
+python3 -B scripts/cloud_prefix.py "$FINE" 34 "$d/common/pin"
+python3 -B test/check_supported_grid.py --history "$RUN" 34 "$FINE" 34 "$OUT/common"
+for name in shared totals shells
+do
+  cmp "$OUT/common/$name.csv" "$d/common/$name.csv"
+done
+python3 -B scripts/cloud_cost.py "$d/common/pin" 23 24 29 34 | cmp - "$d/common/cost.csv"
+python3 -B scripts/cloud_cost.py "$p" 23 24 29 34 | cmp - "$d/common/base-cost.csv"
+python3 -B scripts/cloud_line_budget.py "$d/common/pin" | cmp - "$d/common/lines.csv"
 ```
 
 Use the original managed directory to check archived hashes and
