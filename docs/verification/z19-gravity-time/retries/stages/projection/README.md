@@ -1,5 +1,9 @@
 # Reusing the GMRES basis at a stalled line search
 
+The separate [advance experiment](advance/README.md) applies the
+correction during one full timestep and compares it with the original
+three-step trajectory and two runs with prescribed durations.
+
 The [paired trials](matched.csv) cover 50 calls to the Cauchy fallback
 on [four reproduced steps](../README.md). All 50 scratch corrections
 reduced the measured nonlinear merit more than the recorded fallback.
