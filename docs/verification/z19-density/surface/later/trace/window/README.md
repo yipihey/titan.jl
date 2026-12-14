@@ -87,6 +87,11 @@ Keep this retry experimental. It improves the central gas comparison
 but changes the timestep sequence and leaves a larger IR discrepancy.
 The fixed spatial grid and short time span limit this test.
 
+The [frozen-medium experiment](angular/README.md) isolates a
+timestep dependence in the formal angular sweep. It reproduces
+the scale of the last flux change even with stationary inputs
+and rules out a simple equilibrium subtraction on a turn-on test.
+
 ## Clock regression
 
 The [first quarter-step attempt](failed-quarter.csv) stopped after
