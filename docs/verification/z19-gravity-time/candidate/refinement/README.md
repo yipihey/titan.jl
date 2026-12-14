@@ -54,6 +54,17 @@ last Newton trial's internal arithmetic. No Float32 viewer values
 enter this check. This unresolved failure precludes a quantitative
 chemical interpretation of the hot core.
 
+The [higher precision audit](precision/balance.csv) extends the
+[earlier pair test](../chemistry/README.md) through 347. Keeping
+the solver's Float64 input densities, log equilibrium constant and
+collider factor fixed, replacing only the neutral pair by its 256-bit
+value reverses the sign of the total at 336, 343 and 347. At 347
+the original net is +3.470 × 10¹⁸ molecules cm⁻³ s⁻¹. The recomputed
+net is −2.602 × 10¹⁷. Direct multiplication by exp(log K) reduces
+the error in that pair from +3.730 × 10¹⁸ to −1.527 × 10¹⁶.
+Other terms still use Float64. The test concerns an endpoint and
+cannot apportion the integrated discrepancy between the stages.
+
 ## Reproduction
 
 Use the [Run 60 environment](../README.md), G as the original solver
@@ -66,6 +77,11 @@ set -eo pipefail
 j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G")
 p=docs/verification/z19-gravity-time/candidate/refinement
 d="$OUT/through357"
+"${j[@]}" scripts/cloud_hd_cycle.jl "$TABLES" "$Z" "$d/prefix.sha256" "$R/precision" 335 347 --rounding
+python3 -B scripts/cloud_chemistry.py "$Z" 335 347 > "$R/precision/central.csv"
+python3 -B test/check_hd_cycle.py "$R/precision/cycle.csv" "$R/precision/central.csv" 335 347
+python3 -B test/check_h2_rounding.py "$R/precision" "$R/precision/central.csv" | cmp - "$p/precision/balance.csv"
+python3 -B scripts/cloud_neutral_pool.py "$R/precision/cycle.csv" | cmp - "$p/precision/pool.csv"
 "${j[@]}" -e '
 include("scripts/refine_cloud_step.jl")
 include("scripts/verified_cloud.jl")

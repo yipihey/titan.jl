@@ -52,6 +52,31 @@ additional physical limits to TR-BDF2 steps.
   spherical velocity, or guarantee a bound on the next density change.
   The constants are taken from the comparison commit for this experiment.
 
+## Replaying both binding density caps
+
+The [paired replays](density.csv) start from fresh workspaces using
+the original solver. Both controls reproduce the entire saved state
+including retries, controller history and the two-part clock. Each
+trial changes only the upper bound on the next timestep. The independent
+Julia calculation selected the same proposals as the Python survey.
+The original error acceptance limit of 1.2 is unchanged.
+
+| Step | Proposal (s) | Accepted (s) | Error estimate | Error retries | Newton in accepted attempt | All GMRES | Transfers |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 331 original | 43,414 | 30,390 | 0.521 | 1 | 16 | 132 | 12 |
+| 331 capped | 41,550 | 41,550 | 1.099 | 0 | 17 | 77 | 6 |
+| 336 original | 25,160 | 12,673 | 0.519 | 1 | 14 | 122 | 12 |
+| 336 capped | 23,452 | 12,848 | 0.534 | 1 | 14 | 125 | 12 |
+
+At 331 the smaller proposal advances 36.7% further with 41.7% fewer
+linear iterations. Its error estimate exceeds the nominal target of
+one. At 336 the paired runs both reject once. Transfer counts include
+the initial cold field. The trial endpoints occur at different times,
+so these comparisons measure controller behavior only. They cannot
+establish equal accuracy or wall time at a shared endpoint. Keep the
+rule experimental. The observed constraints first affect the central
+collapse well after the peak in H₂ iteration count.
+
 ## Other changes
 
 * **Cross-stage reuse.** Retrying an endpoint with reuse disabled is
@@ -123,6 +148,9 @@ python3 -B scripts/cloud_step_limits.py "$Z" "$d" 1 357 > "$d/limits.csv"
 cmp "$d/limits.csv" "$p/limits.csv"
 python3 -B test/check_step_growth.py "$d" | cmp - "$p/growth.csv"
 python3 -B test/test_cloud_step_limits.py
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$G" \
+  scripts/cloud_density_cap.jl "$TABLES" "$Z" "$d/prefix.sha256" "$OUT/cap" 330 335
+cmp "$OUT/cap/steps.csv" "$p/density.csv"
 python3 -B scripts/cloud_line_budget.py "$d" > "$d/lines.csv"
 python3 -B scripts/cloud_cost.py "$d" 341 357 | cmp - "$p/cost.csv"
 python3 -B scripts/cloud_line_work.py "$d" 342 357 "$d/work"
