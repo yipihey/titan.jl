@@ -108,6 +108,11 @@ test below isolates the mechanism from any motion or chemistry.
 Determining its contribution to the full trajectory requires a
 fresh calculation with verified transport.
 
+The [coupled momentum trial](momentum/README.md) repeats all four
+intervals. It recovers the opaque force scale but separates angular
+and moment energies near the photosphere. Keep both solutions as
+diagnostics.
+
 ## Independent transfer test
 
 The [production sweep](../../../../scripts/cloud_ir_diffusion.jl)

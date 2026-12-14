@@ -124,8 +124,8 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                            momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,
                            sensitivity_limit=nothing,save_stage=false)
     if save_stage
-        bins == [1] && isnothing(window_s) && isnothing(sensitivity_limit) &&
-            isnothing(trial_reference) || error("Only save stages of an exact single-step replay")
+        bins == [1] && isnothing(window_s) && isnothing(trial_reference) ||
+            error("Only save stages for a single reference interval")
     end
     sensitivity = sensitivity_limit !== nothing
     if sensitivity
@@ -254,7 +254,9 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         end
         # Diagnostic only. The intermediate state has no accepted clock
         # and must never be used to continue a calculation.
-        save_stage && save_checkpoint(joinpath(out,"tr-stage-only.h5"),stage,cfg)
+        if save_stage && st.step==step
+            save_checkpoint(joinpath(out,"tr-stage-only.h5"),stage,cfg)
+        end
         save_checkpoint(joinpath(out,"bins-$n.h5"),st,cfg)
         base = previous === nothing ? (window_s === nothing ? expected : st) : previous.st
         rel(x,y) = maximum(abs,(x .- y)./y)

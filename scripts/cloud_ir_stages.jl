@@ -4,7 +4,7 @@ include("verified_cloud.jl")
 using Titan.Constants: C_LIGHT
 using Titan.Residuals: idx_F, vefq, _ir_coefficients!
 
-function ir_forces(st,old,cfg,bc,L,dt,θ,faces)
+function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     χ,emit = similar(st.rho),similar(st.rho)
@@ -12,6 +12,16 @@ function ir_forces(st,old,cfg,bc,L,dt,θ,faces)
     history = similar(st.ir_history)
     Titan.TimeRays.endpoint!(history,old.ir,sink[:ir_trial],θ)
     history == st.ir_history || error("Angular history did not reproduce")
+    if moment_comparison
+        cfg.mesh.mode==:eulerian && w.uθ==w.ur && bc.rad_outer==:cmb || error("Need fixed CMB sphere")
+        T = bc.T_rad_outer>=0 ? bc.T_rad_outer : cfg.radiation.t_cmb
+        frac = Titan.MultigroupRad.planck_dB_group_fracs!(zeros(L.ng),T,L.ng,cfg.radiation.edges_ev)
+        edge = (4/3)*Titan.Constants.A_RAD*T^4*frac[1] - (4/3)*sink[:ir_bath]
+        rays = Titan.TimeRays.field(old.ir.grid.disk,old.ir.old)
+        previous = Titan.TimeRays.moments!(rays,old.ir.grid.disk)
+        mismatch = zeros(st.nz+1)
+        first(faces)==1 || error("Need contiguous faces from the centre")
+    end
     map(faces) do k
         j = k+1
         A = face_area(w.rθ[j],true)
@@ -40,6 +50,32 @@ function ir_forces(st,old,cfg,bc,L,dt,θ,faces)
         row = (;face=k,dt,theta=θ,gravity=a.gravity[k],pressure_gas_turb=a.pressure[k],
                all_radiation=a.radiation[k],force,gradient,inertia,comoving,opacity,lab,
                residual,jump,tau_left=τ(k),tau_right=τ(j),mass,u=w.uθ[j])
+        if moment_comparison
+            # The diagnostic lab power is from the angular sweep. It
+            # need not equal the power transporting moment energy.
+            # "residual" remains the assembled row multiplied by c/A.
+            depth(i) = w.dθ[i]*w.chi_m[1,i]*(w.rθ[i+1]-w.rθ[i])
+            pair = (depth(k)+depth(j))/2
+            weight = Titan.MultigroupRad.flux_tie_weight(pair,cfg.radiation.flux_tie_lo,
+                                                        cfg.radiation.flux_tie_hi)
+            angular = sink[:ir_excess][k] + sink[:ir_bath]
+            # Subtract the two finite-volume energy equations. Each term
+            # below is in erg/cm³ after division by the storage plus loss
+            # coefficient. Keep the measured angular and moment energies.
+            u = w.uθ[j]
+            energy = Titan.Residuals._radiation_face_energy(view(w.Eθ,1,:),w.rθ,w.rcθ,u,j,st.nz)
+            thin = Titan.Residuals._thin_work_pressure(w.f_edd[1,k],w.f_edd[1,j],
+                    w.rcθ[k],w.rθ[j],w.rcθ[j],energy)
+            pressure = Titan.Residuals._work_pressure(left,right,w.dmθ[k],w.dmθ[j],thin,weight)
+            transported = comoving+u*(energy+pressure+edge)
+            mismatch[j] = A*(lab-transported)
+            loss = 1/(θ*dt)+C_LIGHT*χ[k]
+            carry = ((old.E[1,k]-sink[:ir_bath])-previous[k])/(θ*dt*loss)
+            leakage = (mismatch[j]-mismatch[k])/(w.dVθ[k]*loss)
+            equation = sink[:residual][(k-1)*L.neqn+Titan.Residuals.idx_E(L,1)]/(w.dVθ[k]*loss)
+            row = (;row...,pair,weight,angular,moment=w.Eθ[1,k],moment_error=force-gradient+inertia,
+                    transported,carry,leakage,equation)
+        end
         all(isfinite,values(row)) || error("Nonfinite stage budget")
         row
     end

@@ -1,0 +1,74 @@
+"""Check exact clocks, signed interval ledgers and reconstructed IR force."""
+import csv
+import math
+from pathlib import Path
+import sys
+
+
+def rows(path):
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+def clock(row, stem="time"):
+    return float(row[stem+"_s"]), float(row[stem+"_lo_s"])
+
+
+def check(folder):
+    radius = {int(r["face"]):r["radius_cm"] for r in rows(folder.parent/"faces.csv")}
+    samples = rows(folder/"resolution.csv")
+    trial = rows(folder/"substeps.csv")
+    control = {r["step"]: r for r in rows(folder.parent/"replays.csv")}
+    storage = {(r["step"],r["model"]):r for r in rows(folder/"storage.csv")}
+    faces = rows(folder/"faces.csv")
+    assert [r["step"] for r in samples] == list(control)
+    for end in samples:
+        k = end["step"]
+        ref = control[k]
+        matched = [r for r in trial if r["step"]==k]
+        assert int(end["accepted"]) == len(matched)
+        assert clock(end)==clock(ref)==clock(matched[-1])
+        current = clock(ref,"from")
+        for step in matched:
+            assert step["mode"]=="trbdf2" and current==clock(step,"from")
+            assert current < clock(step) <= clock(ref)
+            current = clock(step)
+        for key in ("escaped_erg","imbalance"):
+            target = "imbalance_erg" if key=="imbalance" else key
+            assert sum(float(r[key]) for r in matched) == float(end[target])
+        for name,record in (("trial",end),("control",ref)):
+            r = storage[k,name]
+            assert (float(r["time"]),float(r["time_lo"]))==clock(ref)
+            assert r["T"]==record["T"] and r["rho"]==record["rho"]
+        records = [r for r in faces if r["step"]==k]
+        if len(matched)>1:
+            assert not records
+            continue
+        assert len(records)==2*99
+        for i in (1,13):
+            row, = (f for f in records if f["point"]=="bdf" and int(f["face"])==i)
+            assert row["all_radiation"] == storage[k,"trial"]["rad"+str(i)]
+        for row in records:
+            force = float(row["comoving"])*float(row["opacity"])/2.99792458e10
+            assert force == float(row["force"])
+            # Subtract independently integrated angular and moment
+            # storage. Allow accumulated roundoff from sums over the
+            # projected annuli, in units of the local energy density.
+            terms = [float(row[key]) for key in ("carry","leakage","equation")]
+            moment = float(row["moment"])
+            gap = moment - float(row["angular"])
+            assert abs(gap-math.fsum(terms)) <= 2*100*sys.float_info.epsilon*abs(moment)
+            if float(row["weight"])==0 and int(row["face"]) in radius:
+                # Residual in unscaled acceleration units. Subtraction
+                # in the two expressions can lose the smallest bits.
+                area = 4*math.pi*float(radius[int(row["face"])])**2
+                a = float(row["residual"])*area/(2.99792458e10*float(row["mass"]))
+                scale = max(abs(float(row[key])) for key in ("force","gradient","inertia"))
+                assert abs(a-float(row["moment_error"])) <= 16*math.ulp(scale)
+    print(f"Verified {len(samples)} intervals, {len(trial)} substeps and {len(faces)} stage faces")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    check(Path(sys.argv[1]))

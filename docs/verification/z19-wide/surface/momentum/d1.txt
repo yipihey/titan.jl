@@ -1,0 +1,27 @@
+[ Info: nkcheck[i ABN02] neqn=43 max_rel_err=0.5002286672366539 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012434817392503 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(3, "u", 0.00014897167461720256), (6, "E_1", 1.5834850799284512e-6), (9, "F_2", 0.00032142960394333504), (13, "F_4", 0.00011371861294360539), (43, "w(TDC FB)", 0.5002286672366539)] T_row_max=1.831671101379599e-8 w_row_max=0.5002286672366539
+[ Info: (i) exact FB corner rows masked: 91 of 99 w rows
+┌ Info: (i) unmasked w rows (fd5)
+│   phase = 0.0
+│   best = 2.267942003906024e-8
+│   triple = 3.0456563166046456e-10
+└   rows = 8
+┌ Info: (i) unmasked w rows (fd5)
+│   phase = 1.5707963267948966
+│   best = 3.4620557396002787e-10
+│   triple = 3.111910755964654e-10
+└   rows = 8
+[ Info: nkcheck[i ABN02, cq2 = 0] neqn=43 max_rel_err=0.5002286672366539 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012434817392503 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(6, "E_1", 1.5834850799284512e-6), (9, "F_2", 0.00032142960394333504), (13, "F_4", 0.00011371861294360539), (43, "w(TDC FB)", 0.5002286672366539)] T_row_max=1.8316716178096688e-8 w_row_max=0.5002286672366539
+[ Info: (i) u rows, production AV, u_1 fixed: invariant set A = 74 rows (worst 6.396216564198853e-10 at node 56), variant set B = 25 rows, frozen-indicator J·v (worst 2.4226621925014913e-11 at node 12); ladder evaluations = 14; nodes > 1e-6: Tuple{Int64, Float64}[]
+[ Info: (i) outer-node u row (nz+1) error at the exact state: 1.358119252070229e-10
+[ Info: nkcheck[i ABN02, jittered + w=1e3] neqn=43 max_rel_err=1.6915644571138441e-7 (eq 34 = Y_nuc[11], node 26) two_dec_err=7.639924617964016e-7 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=2.983979881416758e-8 w_row_max=1.414542775370142e-10
+[ Info: nkcheck[ii star] neqn=43 max_rel_err=2.2068150679294624e-7 (eq 5 = T, node 27) two_dec_err=2.320272351479926e-6 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=2.2068150679294624e-7 w_row_max=9.14771310492225e-9
+[ Info: nkcheck[iii ionfront] neqn=43 max_rel_err=1.5409302856986845e-5 (eq 18 = x_chem[1], node 12) two_dec_err=0.00025746443890392937 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 1.5409302856986845e-5), (22, "x_chem[5]", 1.3367539427716443e-5)] T_row_max=5.987386860613762e-9 w_row_max=3.171248401659481e-10
+[ Info:   iii ionfront row x_chem[1] node 12: fd5 best=4.002618053095071e-6 pair=4.003221066215235e-6 cancellation=283.0768037741078 componentwise best=1.4139745894914563e-8 pair=1.4141876122258446e-8
+[ Info:   iii ionfront row x_chem[1] node 14: fd5 best=1.1378199768684707e-6 pair=6.8074049984996986e-6 cancellation=102.15692525952593 componentwise best=1.1137962247570399e-8 pair=6.66371988221444e-8
+[ Info:   iii ionfront row x_chem[5] node 20: fd5 best=1.2103025051379137e-6 pair=1.8404805078282543e-6 cancellation=149.53600555483422 componentwise best=8.09371964061258e-9 pair=1.2307942164158972e-8
+[ Info:   iii ionfront row u node 36: fd5 best=2.3955795647676448e-6 pair=4.4451831990142394e-6 cancellation=12.5854774198411 componentwise best=1.9034475092625376e-7 pair=3.53200980023837e-7
+[ Info: jv_gate[iii ionfront] T/w rows (fd5): max best=3.8000566449687834e-10 max pair=2.2992033518975713e-9 (202 rows)
+[ Info: jv_gate[iii ionfront]: nonfinite AD entries=0, fd5 max best=4.002618053095071e-6, max pair=6.8074049984996986e-6, flagged=4 relaxed(cancellation)=4 unexplained=0 masked=0
+[ Info: nkcheck[iii ionfront, convection off] neqn=42 max_rel_err=4.2348136391405665e-6 (eq 18 = x_chem[1], node 2) two_dec_err=0.00010975013497572061 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 4.2348136391405665e-6), (22, "x_chem[5]", 1.6402225332409983e-6)] T_row_max=1.0489286728078816e-7 w_row_max=NaN
+[ Info: jv_gate[iii ionfront, convection off] T/w rows (fd5): max best=6.294038465533059e-9 max pair=1.4149763011918756e-8 (101 rows)
+[ Info: jv_gate[iii ionfront, convection off]: nonfinite AD entries=0, fd5 max best=3.986880459499916e-7, max pair=1.0459742086854168e-6, flagged=0 relaxed(cancellation)=0 unexplained=0 masked=0
