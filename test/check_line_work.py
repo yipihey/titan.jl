@@ -40,6 +40,27 @@ class LineWork(unittest.TestCase):
                 self.assertEqual(row["final_"+key],accepted[key])
                 self.assertLessEqual(float(accepted[key]),1e-6)
 
+    def test_typed_predictor(self):
+        # Compare the uninstrumented solver against the independent trace.
+        # The timing and allocation columns depend on the host.
+        native = data/"typed"
+        counts = {}
+        for actual,accepted,observed in zip(records(native/"closure.csv"),records(data/"closure.csv"),
+                                            records(data/"trace.csv"),strict=True):
+            self.assertEqual({k:actual[k] for k in accepted},accepted)
+            for key in ("newton","gmres","predictions","first_thermal"):
+                self.assertEqual(actual[key],observed[key])
+            self.assertEqual(actual["thermal_zone"],observed["final_zone"])
+            pair = actual["step"],actual["trial"]
+            counts[pair] = counts.get(pair,0)+int(actual["predictions"])
+        for case,expected in zip(records(native/"comparison.csv"),records(data/"comparison.csv"),strict=True):
+            for key in expected.keys()-{"wall_s","compile_s","bytes"}:
+                self.assertEqual(case[key],expected[key],key)
+            n = counts.pop((case["step"],case["trial"]))
+            self.assertEqual(int(case["predictions"]),n)
+            self.assertEqual(n>0,case["trial"]=="true")
+        self.assertFalse(counts)
+
     def test_split(self):
         half = data/"half"
         self.assertEqual([r["gas_solves"] for r in window(half,1e-6,predict=False)],[24,26])

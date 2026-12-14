@@ -100,6 +100,38 @@ at 266 and from −2.32 × 10⁻⁸ to −2.10 × 10⁻⁸ at 268. All accepted
 [coupling tests](closure.csv) used a final ordinary field. These
 paired steps establish local agreement at the original tolerance.
 
+## Solver option and stage histories
+
+The opt-in implementation in `science-line-secant` at `a52939eb`
+includes the gravity and transient IR updates from Run 60. The default
+remains Picard. Use `--h2-iteration secant` only on a new cloud with
+H₂ transfer. The managed Run 60 checkpoints keep their original
+solver and configuration. The native replay below tests a separate
+copy of each starting state.
+
+Both [unmodified controls](typed/comparison.csv) reproduced their
+Run 60 endpoints exactly. Both predictor trials reproduced every HDF5
+state dataset of the offline predictions. In the warmed pair at step
+268, the native solver took 141.72 s with prediction versus 205.56 s
+without it. The [stage history](typed/closure.csv) records 14 predictions
+at step 266 and 16 at step 268. The work, initial thermal mismatch
+and final peak shell agree with the independent iteration trace.
+These comparisons test the implementation at the original tolerances.
+
+To repeat with S pointing to the solver checkout, use the inputs and
+environment in Reproduction below. Run the command from the verification
+checkout. Only the trial configuration gains the secant setting, so
+compare the state groups between implementations.
+
+```bash
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$S" \
+  scripts/cloud_line_iteration.jl "$TABLES" "$Z" "$pin" "$OUT/native" 266 268
+for k in 266 268
+do
+  h5diff -q "$OUT/line268/trial-$k.h5" "$OUT/native/trial-$k.h5" /state
+done
+```
+
 ## Halving the physical step
 
 Starting at checkpoint 265 with the original coupling, two
