@@ -32,7 +32,9 @@ for the reported depth and spontaneous power checks. This verifies
 the reconstruction. The accuracy of the underlying populations,
 wavelength integration and radial mesh still requires refinement.
 The [growth in work](../forecast/README.md) coincides with stronger
-trapping. The timestep and material response also change.
+trapping. The timestep and material response also change. A
+[fixed-state refinement](refinement/README.md) separates angular,
+frequency and radial effects through step 220.
 
 ## Explorer check
 
