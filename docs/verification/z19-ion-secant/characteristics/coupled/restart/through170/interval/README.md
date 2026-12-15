@@ -36,6 +36,12 @@ retries, a different prediction method and less work per solve. See
 the [equal-duration trial](../partition/README.md) for a comparison
 that isolates holding LW inside the predictor.
 
+The [work per step](work.csv) separates 419 predictor GMRES
+iterations from 2,131 for the full joint checks. Those checks
+account for 83.6% of the remaining GMRES work. This percentage
+does not measure wall time. The separate radiation solves made
+seven initial and 41 subsequent updates outside GMRES.
+
 ## Accuracy
 
 [Equal-clock profiles](audit/matched.csv) differ by at most 0.04486 K,
@@ -111,6 +117,8 @@ export PYTHONPATH=test:scripts
 python3 -B test/check_lw_endpoint.py - "$d/leg" "$OUT/updates.csv"
 python3 -B test/check_lw_endpoint.py - "$d/replay" "$OUT/restart-updates.csv"
 python3 -B test/check_lw_exposure.py --held "$Y/config.toml" "$OUT/held.csv" "$d/leg"
+python3 -B test/check_lw_partition.py --work "$d/leg" "$OUT/work.csv"
+cmp "$d/work.csv" "$OUT/work.csv"
 for name in updates restart-updates held; do cmp "$d/$name.csv" "$OUT/$name.csv"; done
 "${j[@]}" test/check_lw_endpoint_series.jl --partition "${inputs[@]}" \
     "$series" "$OUT/interval-check" 161 170 "$full" "$d/leg" "$d/replay"
