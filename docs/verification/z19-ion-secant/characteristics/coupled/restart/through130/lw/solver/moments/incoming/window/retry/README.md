@@ -98,3 +98,32 @@ cmd=(scripts/cloud_lw_retry.jl "${inputs[@]}" "$w/path")
 "${j[@]}" "${cmd[@]}" "$t/quarter" 73 76 4
 verify_retry "$t" "$OUT/retry-repeat"
 ```
+
+## Continuing from the recovered proposal
+
+The separate continuation starts at the full step 73 and aims at
+the two-part clock of reference step 93. It first tries the original
+restricted solve. Only a failure there triggers the angular estimate.
+An ordinary material failure returns to the timestep controller.
+The full-system check still applies after the restricted solve.
+
+In the [first four accepted steps](prefix77/centres.csv), the
+[22 restricted solves](prefix77/rows.csv) all succeeded without
+the angular estimate. Steps 74 and 77 each had one error rejection.
+The [audit](prefix77/checked.csv) covers this prefix only. Comparing
+step numbers alone would mix different physical times. These results
+are separate from the Run 66 explorer history.
+
+Use the unpacked reference through 130 as `series`. Its complete
+`steps.csv` digest is part of the trial checkpoint contract. Use the
+same parent and settings as above. Keep this output in a fresh path.
+
+```bash
+chain="$OUT/chain93"
+parent="$w/retry/full"
+"${j[@]}" scripts/cloud_lw_chain.jl "${inputs[@]}" "$parent" "$chain" 74 93 "$series/steps.csv"
+python3 -B test/check_lw_chain.py "$chain" "$OUT/chain-rows.csv"
+"${j[@]}" test/check_stream_lw_chain.jl "${inputs[@]}" "$parent" "$series" "$chain" "$OUT/chain-checked" 93
+head -23 "$OUT/chain-rows.csv" | cmp - "$w/retry/prefix77/rows.csv"
+head -5 "$OUT/chain-checked/centres.csv" | cmp - "$w/retry/prefix77/centres.csv"
+```
