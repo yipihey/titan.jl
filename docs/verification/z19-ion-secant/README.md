@@ -14,6 +14,10 @@ An [early light travel benchmark](newton/infrared/faces/matching/through741/prop
 reproduces all 23 initial checkpoint datasets and isolates a separate
 error in the arrival of excess infrared radiation. Shortening the steps
 on the same grid increases that error near the first crossing.
+An [offline characteristic solution](characteristics/README.md)
+recovers the arrival signal from recorded sources on both schedules.
+It passes a fresh-process angular restart but still needs a bounded
+memory representation and coupling to the gas.
 
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
