@@ -27,6 +27,9 @@ formal solution against the same profiles and coupled checkpoints.
 The [molecular controller study](newton/secant/molecular/README.md)
 compares work and timestep oscillations through the clock at 399,
 then screens additional proposals through 452.
+The [shock heating audit](shock/README.md) checks the work of
+artificial viscosity in 46,000 shell samples and separates changing
+core membership from changes in pressure and gravity through 460.
 
 ## Startup through 1,370.415 years
 
