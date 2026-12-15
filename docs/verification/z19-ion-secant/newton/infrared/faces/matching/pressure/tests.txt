@@ -1,0 +1,4 @@
+Test Summary:                             | Pass  Total  Time
+Surface intensities by direct integration |   24     24  0.0s
+Test Summary:                               | Pass  Total  Time
+Known angular source through an opaque core | 1508   1508  7.1s

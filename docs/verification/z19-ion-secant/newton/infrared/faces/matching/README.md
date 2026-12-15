@@ -1,5 +1,10 @@
 # Sharing the infrared flux between moments and rays
 
+The [angular pressure study](pressure/README.md) tests these
+solutions at finer angular resolution. Smooth sources in opaque
+gas can give inaccurate pressure even when the escaping power
+agrees closely. The alternative source fits remain offline.
+
 **The transport discretization changes the result at fixed time
 integration.** At the clock of Run 63 step 595, matching the outward
 illumination to the coupled power removes the shell 28 violation in
