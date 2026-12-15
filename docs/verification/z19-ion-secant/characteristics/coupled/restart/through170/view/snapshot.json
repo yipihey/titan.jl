@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 infrared characteristics",
+    "source_id": "c73d9105c716baf9e4be7ef6f4d992778a0751d1f70750d147729272558a8097",
+    "provenance_id": "2b92823b701ec1de6b78f18c7d32671d597d93ad4846dce35d016a5ba5158325",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111, 121, 131, 141, 151, 161 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114, 67, 93, 126, 127, 133, 134 only. Recorded directly at 140. Recorded directly at 141\u2013150. Recorded directly at 151\u2013160. Recorded directly at 161\u2013170. LW diagnostics cover fully thin interior faces at accepted endpoints. Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available. Signed gas and continuum residuals available for 12 audited steps."
+  },
+  "raw_sha256": "3e45b0544714a4f2953ee9ca6050b84a44b91814cb73d326b1c8bdc2767faff3",
+  "files": {
+    "frames.json": "9f6f7cbc904dfa468f6c3e1755b7be3e54e4c30a0ebcab4f98387185c3e2a0b2",
+    "frames.b4.gz": "e4b5d045b9de0085dc16f07d8f8d90b28c998ea57acf132f90665838e51a2866",
+    "perf.csv": "8b624fad0de3b6a60843b51deaca198bccf4550188fefc85f2f87ea84ee73fa3"
+  }
+}
