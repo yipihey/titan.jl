@@ -73,6 +73,29 @@ of the native material state, angular digest and source history,
 the step row and all HDF5 profile datasets. The cold line cache
 needed [six transfers instead of five](refinement/audit-restart/checked.csv).
 
+## Subdividing the final interval
+
+From the same step 91 checkpoint, one, two and four advances each
+covered 8.69490901231108 × 10⁹ s and reached the exact two-word
+clock of reference step 93. The [work ledger](refinement/audit/checked.csv)
+shows 782, 1,414 and 2,211 GMRES iterations respectively, with no retries.
+
+| Maximum absolute difference across shells or faces | One vs two | Two vs four |
+|---|---:|---:|
+| Temperature (K) | 0.002579 | 0.000646 |
+| Density (g cm⁻³) | 1.956 × 10⁻²⁰ | 4.942 × 10⁻²¹ |
+| H₂ abundance | 3.774 × 10⁻⁷ | 9.400 × 10⁻⁸ |
+| LW energy density (erg cm⁻³) | 1.017 × 10⁻²⁸ | 3.210 × 10⁻²⁹ |
+| LW flux (erg cm⁻² s⁻¹) | 1.530 × 10⁻¹⁹ | 3.736 × 10⁻²⁰ |
+
+The [native profiles](refinement/profiles.csv) show a roughly fourfold
+decrease for temperature, density, H₂ and LW flux. The largest LW energy
+difference moves from shell 1 to 51. Summing absolute LW energy density
+differences weighted by shell volume and dividing by the finer solution’s
+total LW energy gives 1.28 × 10⁻⁸ then 1.43 × 10⁻⁸. This measure did
+**not** decrease. This short interval alone cannot establish convergence
+of the radiation field over the collapse.
+
 ## Reproduction
 
 Follow the [parent setup](../README.md) including its `w`, `series`
@@ -116,4 +139,26 @@ cmp "$q/refinement/restart.csv" "$OUT/restart.csv"
 "${j[@]}" test/check_stream_lw_refinement.jl "${inputs[@]}" "$series" "$OUT/restored" \
     "$OUT/check-restart" 93 "$repeat"
 diff -r "$q/refinement/audit-restart" "$OUT/check-restart"
+```
+
+Use the same parent for both subdivisions. For archive verification
+only, replace `dir="$OUT/$name"` with `dir="$q/refinement/$name"`
+and skip the simulation inside the loop.
+
+```bash
+branches=("$repeat")
+for name in half quarter; do
+    if [[ $name == half ]]; then n=2; else n=4; fi
+    dir="$OUT/$name"
+    "${j[@]}" scripts/cloud_lw_refine_chain.jl "${inputs[@]}" "$OUT/restored" \
+        "$dir" 92 93 "$series/steps.csv" "$n"
+    python3 -B test/check_lw_chain.py "$dir" "$OUT/$name.csv"
+    cmp "$q/refinement/$name.csv" "$OUT/$name.csv"
+    branches+=("$dir")
+done
+"${j[@]}" test/check_stream_lw_refinement.jl "${inputs[@]}" "$series" \
+    "$OUT/restored" "$OUT/check-split" 93 "${branches[@]}"
+diff -r "$q/refinement/audit" "$OUT/check-split"
+python3 -B test/check_lw_convergence.py "$OUT/check-split" "${branches[@]}" "$OUT/profiles.csv"
+cmp "$q/refinement/profiles.csv" "$OUT/profiles.csv"
 ```

@@ -1,0 +1,17 @@
+step,solve,pass,theta,dt,ordinary,first_updates,fallback,extra_updates,status
+92,1,1,0.5,1.2733399439529445e9,resolved,4,false,0,resolved
+92,2,1,0.5,1.2733399439529445e9,resolved,2,false,0,resolved
+92,3,1,1.0,6.366699719764725e8,resolved,1,false,0,resolved
+92,4,1,1.0,6.366699719764725e8,resolved,0,false,0,resolved
+93,5,1,0.5,1.2733399439529445e9,resolved,5,false,0,resolved
+93,6,1,0.5,1.2733399439529445e9,resolved,2,false,0,resolved
+93,7,1,1.0,6.366699719764725e8,resolved,1,false,0,resolved
+93,8,1,1.0,6.366699719764725e8,resolved,0,false,0,resolved
+94,9,1,0.5,1.2733399439529445e9,resolved,5,false,0,resolved
+94,10,1,0.5,1.2733399439529445e9,resolved,3,false,0,resolved
+94,11,1,1.0,6.366699719764725e8,resolved,1,false,0,resolved
+94,12,1,1.0,6.366699719764725e8,resolved,0,false,0,resolved
+95,13,1,0.5,1.2733399439529445e9,resolved,5,false,0,resolved
+95,14,1,0.5,1.2733399439529445e9,resolved,2,false,0,resolved
+95,15,1,1.0,6.366699719764725e8,resolved,1,false,0,resolved
+95,16,1,1.0,6.366699719764725e8,resolved,0,false,0,resolved
