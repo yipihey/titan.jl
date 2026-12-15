@@ -40,19 +40,22 @@ function compare_ends(a,b)
       excess,ir_history=absmax(:ir_history))
 end
 
-function check(root,pin,schedule,archive,control,fast,out,stop)
+function check(root,pin,schedule,archive,control,fast,out,stop;fixed=false)
     verify_cloud_inputs(root,pin,0,23)
     base=stream_contract(root,pin,schedule,128,true)
     trial=deepcopy(base)
-    for name in ("cloud_fluence_trial.jl","ir_fluence.jl")
+    names=fixed ? ("cloud_flight_retry.jl","ir_flight.jl","cloud_error_terms.jl") :
+                  ("cloud_fluence_trial.jl","ir_fluence.jl")
+    for name in names
         trial["methods"][name]=Experiment.digest(joinpath(@__DIR__,"..","scripts",name))
     end
-    seed=native_trial(archive,40,base)
-    @assert seed.st.step==40
+    first=fixed ? 73 : 40
+    seed=native_trial(archive,first,base)
+    @assert seed.st.step==first<stop
     geo=Rays.geometry(seed.st.r)
     a,b=from_anchor(seed,geo),from_anchor(seed,geo)
     mkdir(out)
-    for k in 41:stop
+    for k in first+1:stop
         a=verify_endpoint(control,k,base,a,geo,seed)
         b=verify_endpoint(fast,k,trial,b,geo,seed)
         x,y=a.st,b.st
@@ -69,8 +72,11 @@ function check(root,pin,schedule,archive,control,fast,out,stop)
         if same_time
             Experiment.append_row(joinpath(out,"matched.csv"),(;step=k,compare_ends(a,b)...))
         end
+        fixed && !(same_time && same_state && same_data) && error("Changed step $k")
     end
 end
 
-length(ARGS)==8 || error("Expected RUN PIN SCHEDULE SEED_DIR CONTROL TRIAL OUT LAST")
-check(ARGS[1:7]...,parse(Int,ARGS[8]))
+fixed=!isempty(ARGS) && first(ARGS)=="--fixed"
+fixed && popfirst!(ARGS)
+length(ARGS)==8 || error("Expected [--fixed] RUN PIN SCHEDULE SEED_DIR CONTROL TRIAL OUT LAST")
+check(ARGS[1:7]...,parse(Int,ARGS[8]);fixed)

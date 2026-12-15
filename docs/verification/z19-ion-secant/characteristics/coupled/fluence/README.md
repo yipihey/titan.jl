@@ -129,6 +129,44 @@ energy balance have been compared at equal physical time. The
 fixed-flight method merits a separate coupled test because it
 keeps the arithmetic order and also works in shorter steps.
 
+## When the controller separates the histories
+
+The first substantial divergence follows step 78. Both solutions
+take about 6.416 × 10¹¹ s on that step after one time-error retry.
+The accepted Newton totals are 14 and 24. The next proposed growth
+factors are 1.20 and 1.05. The [original](reference/leg/restart.csv)
+proposal fails the error test at 79 and shrinks to 5.390 × 10¹¹ s.
+The [candidate](integrated/leg/restart.csv) takes 6.737 × 10¹¹ s
+without a retry. This example shows why an apparently faster solve
+can cost more on the next step. A total iteration count alone does
+not identify the branch of the controller.
+
+Across [steps 42–85](through85.csv) both runs incurred seven retries
+and 195 H₂ transfers. The original used 5,740 GMRES iterations in
+782.72 s and the candidate 5,730 in 581.91 s. They advanced
+1.22484 × 10¹⁴ and 1.22461 × 10¹⁴ s respectively. The throughput
+ratio was 1.345. In this comparison the accelerated endpoint lags by
+2.374 × 10¹⁰ s, about 0.0194% of the interval and 14% of the last
+candidate step. The reference passes that time between steps 84
+and 85. This is a performance comparison only.
+
+## Replaying the fixed-flight calculation
+
+The following diagnostic measures which error term limited the
+earlier steps, including rejected attempts. It uses the unmodified
+step 73 reference bundle. It requires the full accepted state and
+each stage dataset to match the corresponding reference step.
+The cold transfer cache and compilation costs differ. The test
+has a separate output directory and cannot change the reference.
+Run it after the coupled commands below.
+
+```bash
+"${j[@]}" scripts/cloud_flight_retry.jl "${inputs[@]}" "$OUT/fixed-retry" "$r/continuation/checkpoint-73" 82
+"${j[@]}" test/check_fluence_trial.jl --fixed "$Y" "$pin" "$OUT/schedule.csv" "$r/continuation" \
+    "$OUT/control" "$OUT/fixed-retry" "$OUT/fixed-compare" 82
+cmp <(sed -n '35,43p' "$OUT/control/steps.csv") <(tail -n +2 "$OUT/fixed-retry/steps.csv")
+```
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction) with the same
@@ -152,7 +190,7 @@ for method in integrated fixed; do
     cmp "$OUT/$method/intervals.csv" "$f/$method/intervals.csv"
     "${j[@]}" test/check_ir_fluence.jl "${opt[@]}" --prescribed "$dest/bounded/endpoints.h5" "$OUT/$method-long"
 done
-for last in 73 77; do
+for last in 73 77 85; do
     destwork="$OUT/work-$last"
     mkdir "$destwork"
     head -n "$((last-39))" "$f/comparison.csv" > "$destwork/comparison.csv"
@@ -160,20 +198,21 @@ for last in 73 77; do
 done
 cmp "$f/early.csv" "$OUT/work-73/work.csv"
 cmp "$f/work.csv" "$OUT/work-77/work.csv"
+cmp "$f/through85.csv" "$OUT/work-85/work.csv"
 ```
 
 For the coupled runs set inputs, Y and pin as in the [restart
 instructions](../restart/README.md#reproduce-the-solve). Both
 commands use the original step 40 archive. These log files stop at
-77 even if the processes continue. The source guard is specific to
+85 even if the processes continue. The source guard is specific to
 the reference driver of this experiment.
 
 ```bash
-"${j[@]}" scripts/cloud_ir_coupled.jl --ray-rows --checkpoints=77 --resume="$r/checkpoint-40" \
+"${j[@]}" scripts/cloud_ir_coupled.jl --ray-rows --checkpoints=85 --resume="$r/checkpoint-40" \
     "${inputs[@]}" "$OUT/control" 128
-"${j[@]}" scripts/cloud_fluence_trial.jl "${inputs[@]}" "$OUT/candidate" "$r/checkpoint-40" 77
+"${j[@]}" scripts/cloud_fluence_trial.jl "${inputs[@]}" "$OUT/candidate" "$r/checkpoint-40" 85
 "${j[@]}" test/check_fluence_trial.jl "$Y" "$pin" "$OUT/schedule.csv" "$r" \
-    "$OUT/control" "$OUT/candidate" "$OUT/paired" 77
+    "$OUT/control" "$OUT/candidate" "$OUT/paired" 85
 cmp "$OUT/paired/comparison.csv" "$f/comparison.csv"
 cmp "$OUT/paired/matched.csv" "$f/matched.csv"
 python3 -B test/check_fluence_work.py "$OUT/control" "$OUT/candidate" "$OUT/paired"
