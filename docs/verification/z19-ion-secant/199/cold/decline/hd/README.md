@@ -1,5 +1,9 @@
 # Why the cold shell levels off
 
+The [frequency grid audit](grid/README.md) follows Run 65 to
+its wall budget at step 129. The subkelvin gas increases the
+cost of explicit H₂ transfer throughout the cloud.
+
 Run 65 shell 138 cools from 3.665 K at 98 to 0.14258 K at 118.
 The [timestep recovers](cost.csv) as the net rate approaches zero.
 This interval is outside the validity of the molecular fits and
