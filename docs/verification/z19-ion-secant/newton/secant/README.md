@@ -106,6 +106,8 @@ The [optical depth history](depth/README.md) locates the first
 sampled thick line and resolves the strongest line by shell. A
 [two-direction predictor](predictor/README.md) tests convergence
 on the same step in this optically thick regime.
+The [later interval through 230](turnover/README.md) shows the
+central chemical source reversing as line depths keep rising.
 
 ## Mobile replay
 
