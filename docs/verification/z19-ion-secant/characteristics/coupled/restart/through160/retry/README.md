@@ -37,6 +37,9 @@ is only 8.97 × 10⁻¹¹ K. Yet LW energy differs by 1.15 × 10⁻²⁴ erg cm�
 in shell 4, or 0.351% of the search trial's peak. Neither trial
 supplies a state to the reference calculation.
 
+The [weak-band study](weak/README.md) measures what these
+corrections would mean for direct H₂ loss at fixed material state.
+
 ## Verification
 
 Use the [parent environment](../README.md#reproduction). The archived
