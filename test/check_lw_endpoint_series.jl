@@ -33,5 +33,82 @@ function verify_series(lit,root,pin,schedule,series,out,start,paths)
     verify_cloud_inputs(root,pin,0,23)
 end
 
-length(ARGS) in (9,10) || error("Expected TABLES RUN PIN SCHEDULE REFERENCE OUT FIRST FULL HALF [QUARTER]")
-verify_series(ARGS[1:6]...,parse(Int,ARGS[7]),ARGS[8:end])
+# Compare an adaptive interval to the same elapsed time in the reference.
+# The standalone full-step trial is independently produced. Its state and
+# radiation history must be reproduced before comparing the longer leg.
+function verify_adaptive(lit,root,pin,schedule,series,out,start,target,full,leg,replay=nothing)
+    verify_cloud_inputs(root,pin,0,23)
+    base=stream_contract(root,pin,schedule,128,true)
+    _,cfg,bc=Experiment.restore(root;exact_runtime=true)
+    replay_tables(lit,cfg)
+    seed=native_trial(series,start-1,base)
+    geo=Rays.geometry(seed.st.r)
+    control=lw_trial_contract(base,full,cfg,:endpoint)
+    trial=method_contract(lw_trial_contract(base,leg,cfg,:endpoint),
+          ("cloud_lw_endpoint_refine.jl","cloud_refinement.jl","cloud_lw_adaptive.jl"))
+    merge!(trial["trial"],Dict("target"=>target,
+           "steps"=>Experiment.digest(joinpath(series,"steps.csv"))))
+    a=native_trial(full,start,control)
+    b=native_trial(leg,start,trial)
+    @assert isequal(a.st,b.st) && a.cfg==b.cfg
+    for key in ("step","h","χ","q","bath","angular_sha256")
+        @assert isequal(a.data[key],b.data[key])
+    end
+    @assert only(energy_rows(joinpath(full,"steps.csv")))==first(energy_rows(joinpath(leg,"steps.csv")))
+    @assert isequal(h5open(read,joinpath(full,"step-$start.h5")),
+                    h5open(read,joinpath(leg,"step-$start.h5")))
+    mkdir(out)
+    original=inspect_path(out,start,:original,series,base,seed,geo,target-start+1)
+    result=inspect_leg(out,leg,trial,seed,geo,:adaptive,cfg,bc)
+    matched(out,start,:original,original,:adaptive,result)
+    # Distinguish steps limited by the comparison clock from controller
+    # decisions. Compute the remaining time independently at high precision.
+    clock(st)=(st.time,st.time_lo)
+    goal=clock(original.state.st)
+    t,proposal=clock(seed.st),seed.st.dt_next
+    for row in energy_rows(joinpath(out,"centres.csv"))
+        left=Float64((BigFloat(goal[1])-t[1])+(BigFloat(goal[2])-t[2]))
+        dt=parse(Float64,row.dt)
+        exact=Titan.State.clock_after(t...,left)==goal
+        requested=min(proposal,left)
+        next=Titan.State.clock_after(t...,requested)
+        split=next!=goal && (proposal>=left ||
+              Titan.State.clock_after(next...,cfg.solver.dt_min)>goal)
+        limit=split ? left/2 : requested
+        @assert 0<dt<=limit && (parse(Int,row.retries)>0 || dt==limit)
+        Experiment.append_row(joinpath(out,"timing.csv"),
+            (;step=parse(Int,row.step),proposal,left,exact,split,limit,dt))
+        t=Titan.State.clock_after(t...,dt)
+        proposal=parse(Float64,row.dt_next)
+    end
+    @assert t==goal
+    check_lw(out,target,:original,original.state.st,cfg,bc)
+    if !isnothing(replay)
+        # The new process may have an empty line cache. Compare physics
+        # and solver decisions, excluding cache counts and timings.
+        records=energy_rows(joinpath(leg,"steps.csv"))
+        rows=energy_rows(joinpath(replay,"steps.csv"))
+        @assert 0<length(rows)<length(records)
+        @assert rows==last(records,length(rows))
+        k=parse(Int,first(rows).step)
+        parent=native_trial(leg,k-1,trial)
+        repeat=mkdir(joinpath(out,"restart"))
+        inspect_leg(repeat,replay,trial,parent,geo,:restart,cfg,bc)
+        for row in rows
+            step=parse(Int,row.step)
+            compare_material(native_trial(leg,step,trial),native_trial(replay,step,trial))
+            file="step-$step.h5"
+            @assert isequal(h5open(read,joinpath(leg,file)),h5open(read,joinpath(replay,file)))
+        end
+    end
+    verify_cloud_inputs(root,pin,0,23)
+end
+
+if !isempty(ARGS) && first(ARGS)=="--adaptive"
+    popfirst!(ARGS)
+    length(ARGS) in (10,11) || error("Expected TABLES RUN PIN SCHEDULE REFERENCE OUT FIRST TARGET FULL LEG [REPLAY]")
+    verify_adaptive(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),ARGS[9:end]...)
+else
+    length(ARGS) in (9,10) || error("Expected TABLES RUN PIN SCHEDULE REFERENCE OUT FIRST FULL HALF [QUARTER]")
+    verify_series(ARGS[1:6]...,parse(Int,ARGS[7]),ARGS[8:end])
+end

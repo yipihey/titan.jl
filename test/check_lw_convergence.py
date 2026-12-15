@@ -12,12 +12,17 @@ from compare_cloud_states import shell_volume
 from cloud_prefix import clock_after
 
 
+def levels(paths):
+    assert 2<=len(paths)<=3
+    return ((1<<i,path) for i,path in enumerate(paths))
+
+
 def profiles(audit, paths):
     centres = rows(audit/"centres.csv")
     checked = rows(audit/"checked.csv")
     bands = rows(audit/"band.csv")
     states = []
-    for n,directory in zip((1,2,4), paths, strict=True):
+    for n,directory in levels(paths):
         mode = f"split{n}"
         run, = (r for r in checked if r["mode"]==mode)
         line = [r for r in centres if r["mode"]==mode]
@@ -77,7 +82,7 @@ def coincidences(audit, paths, reference):
     assert len(times)==len(frames)
     records = []
     centres = rows(audit/"centres.csv")
-    for n,directory in zip((1,2,4),paths,strict=True):
+    for n,directory in levels(paths):
         line = [r for r in centres if r["mode"]==f"split{n}"]
         assert len(line)==n and clock(line[-1]) in times
         for i,r in enumerate(line):
@@ -114,7 +119,7 @@ def audit_profiles(audit, paths, out):
     states = profiles(audit,paths)
     changes = comparison(states)
     pairs = [r for r in rows(audit/"matched.csv") if r["mode"] in ("split2","split4")]
-    for result,n in zip(pairs,(2,4),strict=True):
+    for result,(n,_) in zip(pairs,list(levels(paths))[1:],strict=True):
         assert result["mode"]==f"split{n}" and result["reference"]==f"split{n//2}"
         for field,key in (("T","T_K"),("x_chem_2","hydrogen"),("E_3","LW_delta")):
             row, = (d for d in changes if d["fine"]==n and d["field"]==field)
@@ -124,8 +129,9 @@ def audit_profiles(audit, paths, out):
 
 if __name__=="__main__":
     if not __debug__ or len(sys.argv) not in (6,8):
-        raise SystemExit("Enable assertions and supply AUDIT FULL HALF QUARTER OUTPUT [REFERENCE MATCHES]")
-    audit,paths = Path(sys.argv[1]),list(map(Path,sys.argv[2:5]))
+        raise SystemExit("Enable assertions and supply AUDIT FULL HALF QUARTER|- OUTPUT [REFERENCE MATCHES]")
+    audit = Path(sys.argv[1])
+    paths = list(map(Path,sys.argv[2:4] if sys.argv[4]=="-" else sys.argv[2:5]))
     audit_profiles(audit,paths,Path(sys.argv[5]))
     if len(sys.argv)==8:
         save(Path(sys.argv[7]),coincidences(audit,paths,Path(sys.argv[6])))

@@ -114,6 +114,43 @@ this local error. These tests leave spatial and angular resolution
 open and do not separate the effects of the predictor, the correction
 and the original retry.
 
+## Consecutive adaptive steps
+
+The [adaptive trial](adaptive/leg/steps.csv) starts again at reference
+checkpoint 132. Its first step reproduces the standalone full
+proposal exactly, including the native state, angular history and
+all profile datasets. No solution data from subsequent reference
+steps enter the trial. The end time is the two-word clock of 140,
+5.99868 × 10⁹ s after the start.
+
+| Same elapsed time | Reference | Adaptive trial |
+|---|---:|---:|
+| Accepted steps | 8 | 5 |
+| Newton retries | 2 | 0 |
+| Newton iterations on accepted attempts | 359 | 212 |
+| GMRES iterations including retries | 16,074 | 5,926 |
+| H₂ transfers excluding hits | 47 | 30 |
+| IR sweep requests | 19,842 | 8,396 |
+| Absolute adjusted energy imbalance / H₂ escape | 2.067 × 10⁻⁵ | 2.153 × 10⁻⁷ |
+
+The [timing audit](adaptive/audit/timing.csv) independently reconstructs
+the remaining interval at high precision. Only the first two steps
+take the controller's full proposal. The remaining interval cannot
+be represented as one Float64 duration. The comparison therefore
+halves the remaining time twice and then lands exactly. These last
+three durations arise from matching the target clock.
+
+At this [common endpoint](adaptive/audit/matched.csv), H₂ escape
+increases by 0.00758%, the maximum temperature difference is
+0.00412 K and the maximum relative density difference is 5.98 × 10⁻⁵.
+The [maximum normalized thin-face mismatch](adaptive/audit/band.csv)
+at the end falls from 3.93 × 10⁻⁸ to 1.05 × 10⁻¹⁵. All
+[24 post-correction checks](adaptive/updates.csv) pass.
+[Step timers](adaptive/leg/cost.csv) sum to 1,048 s, including 420 s
+reported compilation. Peak process RSS was 6.82 GB. The trial adds
+dense radiation solves and extensive logging. GMRES counts alone
+cannot predict the wall time of a production implementation.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction). For the saved
@@ -175,4 +212,20 @@ python3 -B test/check_lw_convergence.py "$OUT/check-split" "$p/trial" "$half" "$
     "$OUT/profiles.csv" "$a" "$OUT/coincident.csv"
 cmp "$p/refinement/profiles.csv" "$OUT/profiles.csv"
 cmp "$p/refinement/coincident.csv" "$OUT/coincident.csv"
+```
+
+The adaptive trial also checks the reference interval from its
+native bundles. Use the exact full steps file through 140. For
+archive verification set `leg="$p/adaptive/leg"` and omit the
+simulation command.
+
+```bash
+cp -R "$a"/checkpoint-{136,137,138,139,140} "$ref/"
+leg="$OUT/adaptive140"
+"${j[@]}" scripts/cloud_lw_adaptive.jl "${inputs[@]}" "$ref" "$leg" 133 140 "$ref/steps.csv" reference
+python3 -B test/check_lw_endpoint.py - "$leg" "$OUT/adaptive-updates.csv"
+cmp "$p/adaptive/updates.csv" "$OUT/adaptive-updates.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl --adaptive "${inputs[@]}" "$ref" \
+    "$OUT/verified-adaptive140" 133 140 "$p/trial" "$leg"
+diff -r "$p/adaptive/audit" "$OUT/verified-adaptive140"
 ```
