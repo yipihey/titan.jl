@@ -151,6 +151,17 @@ reported compilation. Peak process RSS was 6.82 GB. The trial adds
 dense radiation solves and extensive logging. GMRES counts alone
 cannot predict the wall time of a production implementation.
 
+### Cold restart of the last step
+
+Starting a new process at **trial checkpoint 136** reproduced
+[trial step 137](adaptive/restart/audit/checked.csv) at the reference
+clock of 140. All step fields, both radiation stages, the material
+state, angular digest and retained source history match exactly.
+Both solves took 37 Newton iterations and 973 GMRES iterations.
+The [restart log](adaptive/restart/leg/restart.csv) records six
+transfers. The uninterrupted process reused one cached result and
+computed five. This tests one restart on the experimental path.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction). For the saved
@@ -228,4 +239,19 @@ cmp "$p/adaptive/updates.csv" "$OUT/adaptive-updates.csv"
 "${j[@]}" test/check_lw_endpoint_series.jl --adaptive "${inputs[@]}" "$ref" \
     "$OUT/verified-adaptive140" 133 140 "$p/trial" "$leg"
 diff -r "$p/adaptive/audit" "$OUT/verified-adaptive140"
+```
+
+To check the saved cold restart, use `repeat="$p/adaptive/restart/leg"`
+and skip the simulation. Keep the same reference clock file even
+when loading a checkpoint from the trial.
+
+```bash
+repeat="$OUT/resumed137"
+"${j[@]}" scripts/cloud_lw_adaptive.jl "${inputs[@]}" "$leg" "$repeat" 137 140 "$ref/steps.csv" restart
+python3 -B test/check_lw_endpoint.py - "$repeat" "$OUT/resumed137.csv"
+cmp "$p/adaptive/restart/updates.csv" "$OUT/resumed137.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl --adaptive "${inputs[@]}" "$ref" \
+    "$OUT/rechecked140" 133 140 "$p/trial" "$leg" "$repeat"
+diff -r "$p/adaptive/restart/audit" "$OUT/rechecked140/restart"
+for f in "$p/adaptive/audit/"*.csv; do cmp "$f" "$OUT/rechecked140/${f##*/}"; done
 ```

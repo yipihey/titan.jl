@@ -56,6 +56,40 @@ relative to H₂ escape](audit-half/checked.csv) increases to
 3.59 × 10⁻⁷ in two steps, nearly the original result. The very
 small single-step imbalance does not persist under refinement.
 
+## Independent adaptive test through the clock of 150
+
+Starting at the unmodified Run 66 checkpoint 140, the
+[experimental solver](adaptive/leg/steps.csv) covered 3.22608 × 10⁹ s
+in five accepted steps. Only the first step was unconstrained.
+The [clock audit](adaptive/audit/timing.csv) shows that the remaining
+interval could not be expressed as a single Float64 duration on
+three successive steps. The comparison driver halved that interval
+each time. The final duration hit the target exactly. No solver
+retries caused these reductions.
+
+| [Work at equal elapsed time](adaptive/audit/checked.csv) | Run 66 | Trial |
+|---|---:|---:|
+| Steps | 10 | 5 |
+| Newton rejections | 4 | 0 |
+| Newton iterations on accepted attempts | 440 | 181 |
+| GMRES iterations including retries | 19,323 | 5,243 |
+| H₂ transfers | 65 | 30 |
+| Sum of absolute energy imbalances / escaped H₂ energy | 2.155 × 10⁻⁷ | 2.212 × 10⁻⁷ |
+
+The [matched states](adaptive/audit/matched.csv) differ by up to
+0.00334 K in temperature and 2.59 × 10⁻⁵ in relative density.
+Integrated H₂ escape increased by 35 parts per million. The peak
+[thin-face flux mismatch normalized by peak LW energy](adaptive/audit/band.csv)
+fell from 1.22 × 10⁻⁷ to 1.43 × 10⁻¹⁰. Local agreement across
+timesteps still needs testing. The trial does not replace any part
+of Run 66.
+
+[Trial step timers](adaptive/leg/cost.csv) totalled 950 s including
+408 s of reported compilation. Peak RSS was 7.13 GB. The
+[reference timers](../leg/cost.csv) totalled 1,692 s with 0.19 s
+of compilation after parent replay. These measurements include
+different instrumentation and compilation costs.
+
 ## Reproduction
 
 Start with the [stored archive commands](../README.md#reproduction)
@@ -96,4 +130,19 @@ python3 -B test/check_lw_convergence.py "$OUT/verified-half141" "$p/trial" "$hal
     "$OUT/profiles141.csv" "$v" "$OUT/coincident141.csv"
 cmp "$p/profiles.csv" "$OUT/profiles141.csv"
 cmp "$p/coincident.csv" "$OUT/coincident141.csv"
+```
+
+Use `leg="$p/adaptive/leg"` to check the archived trial and omit
+the simulation command. The clock file must cover exactly steps
+1–150 of the original reference.
+
+```bash
+cp -R "$v"/checkpoint-{143,144,145,146,147,148,149,150} "$ref/"
+leg="$OUT/adaptive150"
+"${j[@]}" scripts/cloud_lw_adaptive.jl "${inputs[@]}" "$ref" "$leg" 141 150 "$ref/steps.csv" reference
+python3 -B test/check_lw_endpoint.py - "$leg" "$OUT/adaptive150.csv"
+cmp "$p/adaptive/updates.csv" "$OUT/adaptive150.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl --adaptive "${inputs[@]}" "$ref" \
+    "$OUT/verified-adaptive150" 141 150 "$p/trial" "$leg"
+diff -r "$p/adaptive/audit" "$OUT/verified-adaptive150"
 ```
