@@ -61,6 +61,41 @@ The [trial cost](215/cost.csv) reports cumulative allocations separately
 from process peak resident memory, which includes compilation.
 No change was made to the managed solver.
 
+## Continuous replay through 220
+
+The second experiment starts again from 213, repeats 214 exactly
+and sets only the final clock of 220. The trial 215 checkpoint
+matches the shorter experiment with `h5diff`. All six subsequent
+clocks after 214 agree with the managed history, including the
+low clock bits. Each path advances 1,041,530,712.114 s, with
+no rejected steps. Only the warmup is excluded from the comparison.
+
+| [Work and budgets](220/summary.csv) | Run 63 | Two directions |
+|---|---:|---:|
+| Newton iterations | 497 | 427 |
+| GMRES iterations | 17,494 | 14,711 |
+| Transfer sweeps | 142 | 110 |
+| Sum of absolute imbalances / escaped H₂ | 6.43 × 10⁻⁸ | 1.13 × 10⁻⁷ |
+| Absolute continuum residual (erg) | 4.81 × 10³³ | 4.56 × 10³³ |
+| Wall seconds | 852.3 | 688.0 |
+
+The [trial](220/line-work.csv) used 104 gas solves with 56
+two-direction predictions. Every step saved GMRES iterations.
+Maximum final relative and thermal line defects were 2.65 × 10⁻⁷
+and 3.04 × 10⁻⁷ or less. The largest final material defect was
+2.35 × 10⁻¹³ or less. Across [all matched times](220/matched.csv),
+the largest temperature change was 0.000489 K or less, with absolute
+H₂ fraction changes below 6.12 × 10⁻⁹. The normalized sum of
+absolute step imbalances increased despite the favorable first step.
+The [trial peak resident memory](220/cost.csv) was 6.31 GiB including
+compilation. The elapsed times are single observations.
+
+The reduction in gas solves is promising in this window. Retain
+the production predictor pending tests across the [chemical
+reversal](../turnover/README.md), rejection recovery, tighter coupling
+and time refinement. The trajectory after 220 is unconstrained by
+this comparison.
+
 ## Reproduction
 
 Use the [parent environment](../README.md) and a fresh OUT. The
@@ -85,5 +120,20 @@ done
 for name in line-work fields matched
 do
   cmp "$q/check/$name.csv" "$p/215/$name.csv"
+done
+late="$OUT/through220"
+series="$OUT/depth220"
+python3 -B scripts/cloud_prefix.py "$Y" 220 "$late" --extend
+cmp "$late/prefix.sha256" "$p/../depth/refinement/through220.sha256"
+"${j[@]}" scripts/cloud_line_depth.jl "$TABLES" "$Y" "$late/prefix.sha256" "$series" 214 220
+h5diff -q "$q/trial-215.h5" "$series/trial-215.h5"
+python3 -B scripts/compare_projection_window.py "$Y" "$late" "$series" 214 220 "$series/check"
+for name in depth defects radiation sequence
+do
+  cmp "$series/$name.csv" "$p/220/$name.csv"
+done
+for name in line-work fields matched
+do
+  cmp "$series/check/$name.csv" "$p/220/$name.csv"
 done
 ```
