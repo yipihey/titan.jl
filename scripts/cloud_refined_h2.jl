@@ -3,12 +3,31 @@
 include("refine_cloud_step.jl")
 include("verified_cloud.jl")
 using Titan.Residuals: idx_x
-using Titan.PrimordialNet: I_HP
+using Titan.PrimordialNet: I_HP, I_HD
 using Titan.StellarDiagnostics: surfaces
 
-function central_rows(st,old,cfg,bc,L,dt,theta)
+function central_rows(st,old,cfg,bc,L,dt,theta; profile=nothing)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,theta,nothing)
     rows = sink[:residual]
+    if profile !== nothing
+        # Save the kinetic source and the actual residual independently
+        # of the transport reconstruction in check_molecular_rows.py.
+        w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+        cfg.mesh.mode===:eulerian && cfg.mesh.geometry===:spherical &&
+            cfg.microphysics.include_deuterium && bc.inner_kind===:wall &&
+            bc.x_outer===nothing && w.dmdt[1]==0 && w.dmθ==sink[:dm] &&
+            w.xθ==sink[:h2_x] && w.dx_dt[I_H2,:]==sink[:dxH2_dt] ||
+            error("Expected a fixed spherical H₂ and HD profile with interior boundary composition")
+        for k in 1:st.nz
+            off=(k-1)*L.neqn
+            data=(;k,mass=w.dmn[k],stage_mass=w.dmθ[k],flow=w.dmdt[k+1],mix=w.C_mix[k+1],
+                  mass_row=rows[off+L.id],h2=w.xθ[I_H2,k],hd=w.xθ[I_HD,k],
+                  h2_rate=w.dx_dt[I_H2,k],hd_rate=w.dx_dt[I_HD,k],
+                  h2_row=rows[off+idx_x(L,I_H2)],hd_row=rows[off+idx_x(L,I_HD)])
+            all(isfinite,values(data)) || error("Invalid molecular row")
+            Experiment.append_row(profile.file,(;profile.id...,theta,dt,data...))
+        end
+    end
     (;mass=rows[L.id],tracer=rows[idx_x(L,I_H2)],
       chemistry=sink[:dm][1]*sink[:dxH2_dt][1])
 end
@@ -54,7 +73,7 @@ function bracket_h2(st,old,cfg,bc,L,h,theta,r)
     (;base,down,up,lo,hi,xlo=nextfloat(base,lo),xhi=nextfloat(base,hi),flo,fhi)
 end
 
-function audit_refined_h2(lit,root,pin,out,pairs; bracket=false)
+function audit_refined_h2(lit,root,pin,out,pairs; bracket=false,profiles=false)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
     mkdir(out)
@@ -87,7 +106,8 @@ function audit_refined_h2(lit,root,pin,out,pairs; bracket=false)
                 old_n = build_old_stage(before,cfg)
                 old_s = combine_bdf2_old(before,mid,cfg;bc,old_n)
                 for (st,old,theta,h,weight) in ((mid,old_n,0.5,GAMMA*dt,1+B_BDF),(after,old_s,1.,C2*dt,1.))
-                    r = central_rows(st,old,cfg,bc,L,h,theta)
+                    profile=profiles ? (;file=joinpath(out,"$step-molecules.csv"),id=(;step,bins=n,i)) : nothing
+                    r = central_rows(st,old,cfg,bc,L,h,theta;profile)
                     all(isfinite,values(r)) || error("Nonfinite stage residual")
                     Experiment.append_row(joinpath(out,"$step.csv"),(;step,bins=n,i,theta,h,weight,r...))
                     if bracket && n==1
@@ -104,8 +124,8 @@ function audit_refined_h2(lit,root,pin,out,pairs; bracket=false)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    bracket = !isempty(ARGS) && last(ARGS)=="--bracket"
-    args = bracket ? ARGS[1:end-1] : ARGS
-    length(args)>=6 && iseven(length(args)) || error("Expected TABLES RUN PIN OUT STEP DIR [...] [--bracket]")
-    audit_refined_h2(args[1:4]...,[(parse(Int,args[j]),args[j+1]) for j in 5:2:length(args)];bracket)
+    bracket,profiles="--bracket" in ARGS,"--profiles" in ARGS
+    args = filter(x->x ∉ ("--bracket","--profiles"),ARGS)
+    length(args)>=6 && iseven(length(args)) || error("Expected TABLES RUN PIN OUT STEP DIR [...] [--bracket] [--profiles]")
+    audit_refined_h2(args[1:4]...,[(parse(Int,args[j]),args[j+1]) for j in 5:2:length(args)];bracket,profiles)
 end
