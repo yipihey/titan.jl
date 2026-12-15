@@ -4,19 +4,22 @@ using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 
 function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
-                        through=nothing,allow_be=false,observe=nothing,initial_cap=Inf,balanced=false)
+                        through=nothing,allow_be=false,observe=nothing,initial_cap=Inf,balanced=false,
+                        next_cap=nothing)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
     stage = copy(s)
     start = s.step
+    limit = Inf
     for (i,goal) in enumerate(goals)
         control = begin_interval(i)
         _clock(s) < goal || error("Non-increasing comparison clock")
         while _clock(s) < goal
             prev = copy(s)
             gm,tr,re = nk.gmres_total,lines.transfers,lines.reuses
-            cap = control ? Inf : refinement_cap(_clock(s),goal,s.dt_next,cfg.solver.dt_min,true;balanced)
+            cap = control ? Inf : min(limit,refinement_cap(_clock(s),goal,min(limit,s.dt_next),
+                                                            cfg.solver.dt_min,true;balanced))
             if s.step == start && initial_cap != Inf
                 !control && 0 < initial_cap < min(cap,s.dt_next) || error("Invalid first proposal cap")
                 cap = initial_cap
@@ -36,6 +39,7 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
             budget = Experiment.radiation_budget(s,L,lines,res)
             b = refinement_energy(prev,stage,s,cfg,bc,res)
             save_checkpoint(joinpath(out,"trial-$(s.step).h5"),s,cfg)
+            isnothing(next_cap) || (limit = next_cap(prev,stage,s,res))
             isnothing(observe) || observe(s,nk)
             Experiment.append_row(joinpath(out,"radiation.csv"),budget)
             record = (;step=s.step,goal=i,time_s=s.time,time_lo_s=s.time_lo,

@@ -79,7 +79,8 @@ def requested_target(root, end):
     return end
 
 
-def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None,free=False):
+def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None,free=False,
+                    external_cap=math.inf):
     """Check the controller chain, including the last-tick split in target_cap."""
     proposal = initial
     rn = re = splits = 0
@@ -99,13 +100,15 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
         elif precise and free:
             # A slightly shorter proposal may strand an interval that
             # the solver cannot legally advance, even if the cap fits.
-            proposed = clock_after(stamp(row,"from"),min(proposal,expected))
+            available = min(proposal,external_cap)
+            proposed = clock_after(stamp(row,"from"),min(available,expected))
             goal = stamp(row,"target")
-            if proposed != goal and (proposal >= expected or clock_after(proposed,limits["dt_min"]) > goal):
+            if proposed != goal and (available >= expected or clock_after(proposed,limits["dt_min"]) > goal):
                 expected /= 2
-                if not limits["dt_min"] <= expected <= proposal:
+                if not limits["dt_min"] <= expected <= available:
                     raise ValueError("Two-part target cannot be split above dt_min")
                 splits += 1
+            expected = min(expected,external_cap)
         endpoint = start + min(proposal,expected)
         midpoint = start + (target-start)/2
         if (not precise and math.isfinite(expected) and start < endpoint < target and

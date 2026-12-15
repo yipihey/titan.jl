@@ -174,6 +174,33 @@ def held_checks(rows,outer,start,last,settings):
     return totals
 
 
+def timestep_variation(anchor_dt,steps,*,limits=None):
+    """Include all work but exclude forced landing intervals from variation.
+
+    Each optional external limit comes from the preceding accepted step.
+    Such a cap is part of the controller being tested. Only a stricter
+    physical-time target terminates the sequence of freely chosen steps.
+    """
+    if limits is None:
+        limits = [math.inf]*len(steps)
+    intervals = [anchor_dt]
+    landing = False
+    for row,limit in zip(steps,limits,strict=True):
+        if "cap_s" in row and float(row["cap_s"]) < min(float(row["proposal_s"]),limit):
+            landing = True
+        if not landing:
+            intervals.append(float(row["dt_s"]))
+    ratios = [b/a for a,b in zip(intervals,intervals[1:]) if a != b]
+    return dict(free_steps=len(intervals)-1,
+                landing_rejections=sum(int(r["rejected_newton"])+int(r["rejected_error"])
+                                       for r in steps[len(intervals)-1:]),
+                accepted_newton=sum(int(r["accepted_newton"] if "accepted_newton" in r else r["newton"])
+                                    for r in steps),
+                largest_drop=1-min([1.0,*ratios]),
+                reversals=sum((a<1)!=(b<1) for a,b in zip(ratios,ratios[1:])),
+                log_variation=math.fsum(abs(math.log(x)) for x in ratios))
+
+
 def reference_window(prefix,start,stop):
     original = []
     for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
@@ -363,6 +390,15 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=No
         if not matched or matched[-1]["reference_step"]!=stop or matched[-1]["trial_step"]!=last:
             raise ValueError("The final profiles must share both parts of the clock")
         results[1]["path"] = phases[1]["path"] = "depth2" if depth else "forecast" if adaptive else "secant"
+    if (trial/"collapse.csv").exists():
+        if checks or attempts or refine or stages:
+            raise ValueError("Ambiguous collapse trial")
+        results[1]["path"] = phases[1]["path"] = "collapse"
+        matched = list(matched_profiles(root,trial,original,runs))
+        anchor_dt = float(next(records(trial/"sequence.csv"))["dt_s"])
+        limits = [float(row["limit"]) for row in records(trial/"collapse.csv")]
+        results[0].update(timestep_variation(anchor_dt,original))
+        results[1].update(timestep_variation(anchor_dt,runs,limits=limits[:-1]))
     inner=[]
     if held_after is not None and held is None:
         raise ValueError("Delayed switch requires an inner gas probe")

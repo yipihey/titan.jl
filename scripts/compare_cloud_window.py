@@ -18,6 +18,7 @@ import sys
 
 from abn02_compare import YEAR, interpolate, profiles, snapshot
 from cloud_boundary_work import records
+from cloud_retry_cost import GAMMA
 from cloud_hd_opacity import evaluator
 from cloud_prefix import attributes, clock, clock_after, pinned_provenance
 from compare_cloud_states import read
@@ -102,6 +103,27 @@ def trial_targets(reference,rows,parts):
     return schedule
 
 
+def collapse_limit(trace,step,before,after,limits):
+    """Reconstruct the next external cap, including the exact eligibility test."""
+    if (int(trace["step"])!=int(step["step"]) or float(trace["before"])!=before or
+            float(trace["after"])!=after):
+        raise ValueError("Unmatched density prediction")
+    limit = math.inf
+    mid,core = float(trace["mid"]),float(trace["core"])
+    if step["mode"]=="trbdf2":
+        a,b,c = map(math.log,(before,mid,after))
+        expected = (1-GAMMA)/3 * abs((c-b)*(1/(1-GAMMA))-(b-a)*(1/GAMMA))/limits["dterr_rtol"]
+        if core!=expected:
+            raise ValueError("Wrong density curvature")
+        if after>before and core==float(step["err_est"]) and core>0:
+            limit = max(limits["dt_min"],float(step["dt_s"])*math.sqrt(before/after)*(.9/math.sqrt(core)))
+    elif not (math.isnan(core) and math.isnan(mid)):
+        raise ValueError("Unexpected curvature without a TR stage")
+    if float(trace["limit"])!=limit:
+        raise ValueError("Wrong density cap")
+    return limit
+
+
 def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
     projected = bins==0
     if projected:
@@ -131,7 +153,13 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
     j = 0
     escaped,errors,rad_errors = [],[],[]
     tables = [records(trial/(name+".csv")) for name in ("sequence","radiation","cost")]
-    for step,(r,rad,cost) in enumerate(zip(*tables,strict=True),start+1):
+    limit = math.inf
+    prior_density = original["rho"][0]
+    if (trial/"collapse.csv").exists():
+        if not projected or refine:
+            raise ValueError("Expected an independent collapse trial")
+        tables.append(records(trial/"collapse.csv"))
+    for step,(r,rad,cost,*trace) in enumerate(zip(*tables,strict=True),start+1):
         if j>=len(schedule) or int(r["goal"])!=j+1:
             raise ValueError("Wrong goal number")
         if any(int(table["step"])!=step for table in (r,rad,cost)):
@@ -156,7 +184,11 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
         warmup = projected and j==0
         record = dict(r,bins=1 if warmup else bins,from_s=here[0],from_lo_s=here[1],target_s=goal[0],
                       target_lo_s=goal[1],dt_used=dt)
-        splits = check_proposals([record],proposal,following,(rn,re),base.config["solver"],free=True)
+        splits = check_proposals([record],proposal,following,(rn,re),base.config["solver"],free=True,
+                                 external_cap=limit)
+        if trace:
+            limit = collapse_limit(trace[0],r,prior_density,s["rho"][0],base.config["solver"])
+            prior_density = s["rho"][0]
         prior,proposal = after,following
         if projected:
             left = fallback_count(left,r["mode"],rn,float(r["err_est"]))

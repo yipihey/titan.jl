@@ -8,7 +8,7 @@ from check_radiation_trace import rows, save
 from check_step_growth import growth_bounds,measure
 from cloud_prefix import clock_after, pinned_provenance
 from compare_cloud_states import compare, read
-from compare_projection_window import reference_window, summary
+from compare_projection_window import reference_window, summary, timestep_variation
 from refinement_cost import attributes, counts, stamp
 
 
@@ -44,13 +44,25 @@ def check(root,prefix,trial,pairs,run):
     return result, list(compare(root/"ck"/f"ck_{stop:09d}.h5",path))
 
 
-def recorded_window(root,prefix,trial,start,out):
-    """Test an unambiguous growth reduction with recorded stage counts."""
-    r,=[row for row in growth_bounds(prefix) if row["step"]==start]
-    assert r["min_peak"]==r["max_peak"]
-    assert r["min_change"]==r["max_change"]<0
-    run=dict(step=start,observed=r["outgoing"],proposed=r["outgoing"]+r["min_change"])
+def recorded_window(root,prefix,trial,start,out,*,density=False):
+    """Test an isolated physical or iteration-based reduction."""
     pairs=rows(trial/"steps.csv")
+    if density:
+        from cloud_step_limits import audit
+        r,=audit(root,prefix,start,start)
+        assert r["density"]==r["capped"]<r["outgoing"]
+        assert all(int(row["zone"])==r["density_shell"] for row in pairs)
+        # Julia applies the numerator to dt before division. The survey
+        # reports the dimensionless factor, with a different rounding order.
+        _,first=pairs
+        cap=float(first["proposed_s"])
+        assert abs(cap-r["density"]*r["dt_s"])<=2*math.ulp(cap)
+        run=dict(step=start,observed=r["outgoing"],proposed=cap/r["dt_s"])
+    else:
+        r,=[row for row in growth_bounds(prefix) if row["step"]==start]
+        assert r["min_peak"]==r["max_peak"]
+        assert r["min_change"]==r["max_change"]<0
+        run=dict(step=start,observed=r["outgoing"],proposed=r["outgoing"]+r["min_change"])
     totals,fields=check(root,prefix,trial/str(start),pairs,run)
     out.mkdir()
     save(out/"work.csv",totals)
@@ -102,23 +114,7 @@ def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targe
 
 def series_summary(name, anchor_dt, steps):
     """Count all work, measure variation only until the target first limits a proposal."""
-    total = summary(name,steps)
-    intervals = [anchor_dt]
-    for row in steps:
-        if "cap_s" in row and float(row["cap_s"]) < float(row["proposal_s"]):
-            # A retry can split this last interval. Both resulting durations
-            # depend on the imposed clock, even if only the first was capped.
-            break
-        intervals.append(float(row["dt_s"]))
-    ratios = [b/a for a,b in zip(intervals,intervals[1:]) if a != b]
-    return dict(total,free_steps=len(intervals)-1,
-                landing_rejections=sum(int(r["rejected_newton"])+int(r["rejected_error"])
-                                       for r in steps[len(intervals)-1:]),
-                accepted_newton=sum(int(r["accepted_newton"] if "accepted_newton" in r else r["newton"])
-                                    for r in steps),
-                largest_drop=1-min([1.0,*ratios]),
-                reversals=sum((a<1)!=(b<1) for a,b in zip(ratios,ratios[1:])),
-                log_variation=math.fsum(abs(math.log(x)) for x in ratios))
+    return dict(summary(name,steps),**timestep_variation(anchor_dt,steps))
 
 
 def series(root,prefix,hold,shrink,out):
@@ -167,8 +163,9 @@ if __name__=="__main__":
     if sys.argv[1]=="--series":
         series(*map(Path,sys.argv[2:]))
         sys.exit(0)
-    if sys.argv[1]=="--recorded":
-        recorded_window(*map(Path,sys.argv[2:5]),int(sys.argv[5]),Path(sys.argv[6]))
+    if sys.argv[1] in ("--recorded","--density"):
+        recorded_window(*map(Path,sys.argv[2:5]),int(sys.argv[5]),Path(sys.argv[6]),
+                        density=sys.argv[1]=="--density")
         sys.exit(0)
     root,prefix,windows,paired,out = map(Path,sys.argv[1:])
     out.mkdir()
