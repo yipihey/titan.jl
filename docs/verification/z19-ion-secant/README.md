@@ -30,6 +30,8 @@ then screens additional proposals through 452.
 The [shock heating audit](shock/README.md) checks the work of
 artificial viscosity in 46,000 shell samples and separates changing
 core membership from changes in pressure and gravity through 460.
+The [199-shell comparison](199/README.md) starts independently at
+z = 19 and tests all common faces through the first 23 steps.
 
 ## Startup through 1,370.415 years
 
