@@ -1,5 +1,10 @@
 # Sharing the infrared flux between moments and rays
 
+The [trial through the clock of 741](through741/README.md)
+reduces GMRES work by 70% over that interval. The exact clock
+comparison itself shortens the final 18 steps. The new local
+radiation energy differs by a factor of 25.75 in shell 28.
+
 The [angular pressure study](pressure/README.md) tests these
 solutions at finer angular resolution. Smooth sources in opaque
 gas can give inaccurate pressure even when the escaping power

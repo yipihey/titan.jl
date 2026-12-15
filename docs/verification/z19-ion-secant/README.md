@@ -7,6 +7,8 @@ removes the five successive solver retries through the clock of 599.
 It changes local radiation energy substantially. It is separate from
 the archived run. The later [timestep collapse at 741](newton/infrared/cliff/README.md)
 involves the same shell and radiation group.
+The [extended replay](newton/infrared/faces/matching/through741/README.md)
+reaches that exact time with 2,585 vs 8,622 GMRES iterations.
 
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
@@ -58,6 +60,8 @@ Its compression wave at 463,500 years involves many shells.
 The later [cold shell](199/cold/README.md) and its
 [pressure test](199/cold/pressure/README.md) identify a problem
 with the equilibrium parcel assumption in diffuse gas.
+The [subkelvin plateau](199/cold/decline/hd/README.md) traces
+the return to longer timesteps to HD heating outside the fit range.
 This finer run is a separate diagnostic.
 The [hot-core source checks](conditioning/README.md) use matched
 Newton traces and local chemistry at 128, 256 and 512 bits.
