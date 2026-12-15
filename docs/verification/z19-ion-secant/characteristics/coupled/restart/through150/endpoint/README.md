@@ -28,6 +28,34 @@ to 3.01 × 10⁻¹¹. The peak LW energy density is 73.3% lower. The
 dense restricted solves. No wall-time speedup follows from GMRES
 counts alone.
 
+## Repeat at the same two accepted durations
+
+The [two half steps](half/steps.csv) both took 7.345698510631273 × 10⁸ s.
+The two-word clocks match reference steps 141 and 142 exactly. All
+[eight full-system checks](half.csv) passed. The revised solve used
+80 Newton and 2,299 GMRES iterations without retries. The control
+includes a rejected attempt, so the GMRES saving combines the
+different starting estimate and the avoided retry.
+
+At the [second shared clock](coincident.csv) the largest temperature
+difference is 9.60 × 10⁻⁷ K. The H₂ fraction differs by at most
+1.98 × 10⁻¹². The LW energy density differs by 73.33% of the reference
+peak in shell 5. The absolute difference integrated over shell
+volumes is just 1.78 × 10⁻¹² of total reference LW energy. The central
+LW energy density in Run 66 is 2.903 × 10⁻²⁶ erg cm⁻³ compared with
+2.071 × 10⁻²² erg cm⁻³ in the trial. The first face’s measured and
+required powers in erg s⁻¹ are +0.724 and −23.579 for the original,
+and +0.683574925 and +0.683574927 for the trial.
+
+Changing only the trial subdivision produces a [maximum LW energy
+change](profiles.csv) of 9.78 × 10⁻⁶ of the finer peak. Thus the large
+local discrepancy is present even after matching the reference
+durations. Agreement with the discrete angular equation does not
+establish physical accuracy. In particular, [energy imbalance
+relative to H₂ escape](audit-half/checked.csv) increases to
+3.59 × 10⁻⁷ in two steps, nearly the original result. The very
+small single-step imbalance does not persist under refinement.
+
 ## Reproduction
 
 Start with the [stored archive commands](../README.md#reproduction)
@@ -50,4 +78,22 @@ checks with `$OUT/endpoint141` in place of `$p/trial`.
 
 ```bash
 "${j[@]}" scripts/cloud_lw_endpoint.jl "${inputs[@]}" "$ref" "$OUT/endpoint141" 141
+```
+
+Use `half="$p/half"` and omit the simulation command to check the
+stored two-step trial. The dash in the profile check means only
+two subdivision levels are available.
+
+```bash
+half="$OUT/half141"
+"${j[@]}" scripts/cloud_lw_endpoint_refine.jl "${inputs[@]}" "$ref" "$half" 141 2
+python3 -B test/check_lw_endpoint.py - "$half" "$OUT/half141.csv"
+cmp "$p/half.csv" "$OUT/half141.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl "${inputs[@]}" "$ref" "$OUT/verified-half141" \
+    141 "$p/trial" "$half"
+diff -r "$p/audit-half" "$OUT/verified-half141"
+python3 -B test/check_lw_convergence.py "$OUT/verified-half141" "$p/trial" "$half" - \
+    "$OUT/profiles141.csv" "$v" "$OUT/coincident141.csv"
+cmp "$p/profiles.csv" "$OUT/profiles141.csv"
+cmp "$p/coincident.csv" "$OUT/coincident141.csv"
 ```
