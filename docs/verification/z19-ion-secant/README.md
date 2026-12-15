@@ -28,6 +28,9 @@ shortened passed on the first attempt. The Eulerian compression
 rule would have acted once, before the retry at step 277.
 The [shock refinements](timesteps/late/refinement/README.md)
 resolve the effect of subdividing three chemistry-limited steps.
+The [first network threshold crossing](nuclear/README.md) is off
+centre. The power is negligible. The same check extends the
+controller survey and verifies explorer nuclear totals through 583.
 
 The [H₂ ray benchmark](ray-support/README.md) checks a faster
 formal solution against the same profiles and coupled checkpoints.
