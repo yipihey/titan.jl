@@ -1,5 +1,9 @@
 # When the fresh endpoint retry must run
 
+The [solver implementation and paired tests](solver/README.md)
+repeat the two cases on `085e20cc`. The experiment below uses a
+separately instrumented copy of the earlier solver.
+
 The [earlier test](../README.md) can save a repeated solve at
 595. Here the same guard must retain recovery. Use a deliberately
 injected rejection on a copy of step 594 after the first BDF

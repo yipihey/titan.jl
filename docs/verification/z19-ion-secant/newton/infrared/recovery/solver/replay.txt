@@ -1,0 +1,8 @@
+(k = 594, injected = false, unconditional = false, work = (98, 6, 0), niters = 12, err_est = 0.8266717332237622, exact = true)
+(k = 595, injected = false, unconditional = false, work = (321, 17, 1), niters = 12, err_est = 0.15708282075469382, exact = true)
+Test Summary:                                 | Pass  Total     Time
+Unmodified guarded stepper with Run 63 inputs |   10     10  9m47.1s
+(k = 594, injected = true, unconditional = true, work = (145, 9, 0), niters = 18, err_est = 0.8266717332242063, exact = false)
+(k = 594, injected = true, unconditional = false, work = (145, 9, 0), niters = 18, err_est = 0.8266717332242063, exact = false)
+Test Summary:                     | Pass  Total     Time
+Recovery after a later H₂ refresh |    9      9  1m57.1s
