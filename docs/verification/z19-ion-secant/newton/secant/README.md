@@ -37,6 +37,10 @@ explain the high count here.
 
 ## Applying the controller from `5c940226`
 
+The [H₂ proposal study](molecular/README.md) compares two
+alternative timestep predictions with later error retries.
+It includes matched replays and temporal refinement.
+
 [No temperature or compression limit](limits.csv) applied at any of
 these 36 steps. Using the same selection as the [previous screen](../README.md),
 [all 28 eligible proposals](bounds.csv) would shrink relative to the

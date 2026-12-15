@@ -7,6 +7,9 @@ the first 29 accepted steps after restart. Of 105 evaluable
 decisions, the proposed Newton limits would definitely shorten
 six. None of those six preceded a retry.
 
+In the [later 43 steps](../newton/secant/molecular/README.md#later-steps-357399),
+neither physical cap would change any outgoing proposal. Three
+of four retries would also see identical Newton growth limits.
 Keep the solver unchanged while testing individual mechanisms.
 The most useful numerical idea in this interval is predicting rapid
 compression before an expensive retry. The new physical limits
@@ -90,9 +93,10 @@ and shock radii at the accepted endpoint.
 The shell moves from 0.666–0.863 R☉ to 0.863–1.117 R☉.
 Both increases and decreases in abundance cause retries. The
 position is measured only on the accepted state. These diagnostics
-cannot demonstrate that the shock is spatially resolved. The next
-controller test should follow the change in molecular abundance
-across the transition and compare with a spatially finer grid.
+cannot demonstrate that the shock is spatially resolved. A
+[molecular timestep trial](../newton/secant/molecular/README.md)
+avoids four retries at the same final times. It needs a longer
+comparison and a spatially finer grid.
 Keep the acceptance test intact. Even doubling the abundance offset
 on the discarded states would leave 313 and 323 above 1.2.
 
