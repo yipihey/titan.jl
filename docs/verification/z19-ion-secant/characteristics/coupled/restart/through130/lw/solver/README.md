@@ -81,6 +81,45 @@ and 11.98 s split, with 5.34 and 0.47 GB allocated cumulatively.
 The 14.6-fold improvement applies only to this restricted matrix.
 It excludes compilation, the solve, line transfer and other equations.
 
+## Coupled replay at 67
+
+Starting from the original step 66 checkpoint, the
+[research driver](../../../../../../../../../scripts/cloud_stream_lw_trial.jl)
+first solves all the usual material equations, then updates only
+group 3. It initializes the BDF radiation guess from the stage
+predictor. It then reruns the full material Newton solver with the
+same held line field and checks the radiation equations at the
+new state. No cross-stage linear reuse is allowed in this recheck.
+If the restricted test fails, the experiment repeats the pair of
+solves within the original material iteration budget. Only a fully
+checked state can proceed to the ordinary H₂ refresh, angular
+closure and timestep checks.
+
+The [first recheck](trial/check-1/block.csv) missed the update
+criterion at 1.104 × 10⁻⁶. A one-pass experiment stopped there.
+In the [iterated experiment](trial/verification.csv) a second pass
+satisfied both tests. The endpoint needed one pass. This took seven
+restricted updates across both stages in addition to the ordinary
+material iterations.
+
+| At the identical step 67 clock | Original | Iterated |
+|---|---:|---:|
+| [Thin faces above the bound](check/band.csv) out of 99 | 13 | 0 |
+| Peak flux ratio | 355.03 | 0.96078 |
+| Maximum normalized flux defect | 1.00012 | 1.49 × 10⁻¹³ |
+| [Material Newton iterations](check/checked.csv) | 8 | 11 |
+| GMRES iterations | 21 | 26 |
+| Absolute adjusted imbalance / H₂ escape | 2.94134 × 10⁻⁸ | 2.94142 × 10⁻⁸ |
+
+The [largest pointwise LW energy change](check/matched.csv) is
+4.73 × 10⁻²⁵ erg cm⁻³, about a quarter of the original peak.
+The maximum relative temperature difference is 6.67 × 10⁻¹³ and
+the relative change in H₂ escape is 6.24 × 10⁻¹⁵. The [cold cost](trial/cost.csv)
+includes 398 s of compilation in 418 s. This step cost extra work.
+The reference had a warm transfer cache. The experiment tested a
+local consistency correction and does not establish the accuracy
+of an extended trajectory. No trial state enters Run 66.
+
 ## Reproduction
 
 Use the [pinned environment](../../../README.md#reproduce-the-solve)
@@ -119,4 +158,10 @@ diff -r "$l/weighted" "$OUT/recomputed"
 "${j[@]}" scripts/stream_lw_block.jl --lagged "$TABLES" "$Y" "$pin" "$trace" "$OUT/lagged" 67 93
 "${j[@]}" test/check_lw_response.jl "$TABLES" "$Y" "$pin" "$trace" "$OUT/split" 67 93
 python3 -B test/check_stream_lw_blocks.py "$Y" "$trace" "$OUT/direct" "$OUT/lagged" "$OUT/split"
+"${j[@]}" test/check_stream_window.jl "${inputs[@]}" "$series" "$l/trial" "$OUT/check67" iterate 67
+diff -r "$l/check" "$OUT/check67"
+"${j[@]}" scripts/cloud_stream_lw_trial.jl --iterate "${inputs[@]}" "$series" "$OUT/iterated" 67
+cmp "$l/trial/steps.csv" "$OUT/iterated/steps.csv"
+"${j[@]}" test/check_stream_window.jl "${inputs[@]}" "$series" "$OUT/iterated" "$OUT/repeat67" iterate 67
+diff -r "$l/check" "$OUT/repeat67"
 ```

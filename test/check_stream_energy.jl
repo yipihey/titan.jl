@@ -187,5 +187,7 @@ function check_energy(lit,root,pin,schedule,control,out,folders)
     verify_cloud_inputs(root,pin,0,23)
 end
 
-length(ARGS)>=7 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT TRIAL_DIR... [--quarters=DIR] [--wien=DIR]")
-check_energy(ARGS[1:6]...,ARGS[7:end])
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS)>=7 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT TRIAL_DIR... [--quarters=DIR] [--wien=DIR]")
+    check_energy(ARGS[1:6]...,ARGS[7:end])
+end
