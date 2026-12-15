@@ -1,4 +1,4 @@
-// node test/explorer_steps.cjs URL_WITH_RUN MANAGED_RUN
+// node test/explorer_steps.cjs URL_WITH_RUN MANAGED_RUN [candidate.html]
 // Verify the actual per-step export, then stress-test an isolated copy of
 // the in-browser data with sparse profiles and a single narrow retry spike.
 const assert = require("node:assert/strict");
@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
 const {download} = require("./explorer_numeric_csv.cjs");
-const [url,dir] = process.argv.slice(2);
+const [url,dir,candidate] = process.argv.slice(2);
 const constants = fs.readFileSync(path.join(__dirname,"../src/Constants.jl"),"utf8");
 const G = Number(constants.match(/const G_NEWTON\s*=\s*([\d.e+-]+)/)[1]);
 const [header,...records] = fs.readFileSync(path.join(dir,"export/perf.csv"),"utf8").trim().split("\n");
@@ -304,13 +304,13 @@ async function verifyInteraction(page,touch) {
   assert(Math.abs(stats.pixelError)<=1);
   if (!touch) {
     assert.equal(stats.picked,1300);
-    assert.match(stats.appended,/^step 2500 · Newton 0/);
+    assert.match(stats.appended,/^step 2500 · stage 0/);
     assert.equal(stats.appendShift,0);
   }
-  assert(stats.readout.startsWith("step "+stats.picked+" · Newton "+(stats.picked===1300?"7":"0")));
+  assert(stats.readout.startsWith("step "+stats.picked+" · stage "+(stats.picked===1300?"7":"0")));
   await page.locator("#costStep").fill("1300");
   await page.locator("#costStep").press("Tab");
-  assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
+  assert.match(await page.textContent("#pv4"),/step 1300 · stage 7(?:\.0+)?, accuracy/);
   assert.match(await page.textContent("#pv6"),/t_ff –/);
   assert.equal(await page.textContent("#pv9"),"step 1300 · 291.6164 K");
   assert.equal(await page.textContent("#pv10"),"step 1300 · –");
@@ -345,8 +345,12 @@ async function verifyInteraction(page,touch) {
       const errors=[];
       page.on("pageerror",e=>errors.push(String(e)));
       page.on("console",m=>{if(m.type()==="error") errors.push(m.text());});
+      if (candidate) await page.route(url,r=>r.fulfill({path:candidate,contentType:"text/html"}));
       await page.goto(url);
       await page.waitForFunction(()=>window.__ready);
+      assert.match(await page.textContent("#retryNote"),/infrared positivity/);
+      assert.deepEqual(await page.locator(".perf:has(#pv4) .key span").allTextContents(),
+                       ["stage failure","accuracy test"]);
       await verifyData(page);
       await verifyCentralHistory(page);
       if (!touch) await verifyRefresh(page);

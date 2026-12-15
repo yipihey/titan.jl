@@ -390,7 +390,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>Gas solves in accepted H₂ stages</h3><div class="val" id="pv11"></div></div><canvas id="pf11"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>Newton iterations / recorded gas solve</h3><div class="val" id="pv12"></div></div><canvas id="pf12"></canvas></div>
-      <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>Newton</span><span><i class="sw" style="background:var(--c5)"></i>error estimate</span></div><canvas id="pf4"></canvas></div>
+      <div class="card perf"><div class="hd"><h3>Rejections per step</h3><div class="val" id="pv4"></div></div><div class="key leg"><span><i class="sw" style="background:var(--c4)"></i>stage failure</span><span><i class="sw" style="background:var(--c5)"></i>accuracy test</span></div><canvas id="pf4"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Δt / central free-fall time</h3><div class="val" id="pv6"></div></div><canvas id="pf6"></canvas></div>
       <div class="card perf"><div class="hd"><h3>TR-BDF2 curvature / tolerance</h3><div class="val" id="pv7"></div></div><canvas id="pf7"></canvas></div>
       <div class="card perf"><div class="hd"><h3>GMRES iterations across all attempts</h3><div class="val" id="pv8"></div></div><canvas id="pf8"></canvas></div>
@@ -398,8 +398,9 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf" hidden><div class="hd"><h3>GMRES in accepted H₂ stages</h3><div class="val" id="pv13"></div></div><canvas id="pf13"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>GMRES outside accepted H₂ stages</h3><div class="val" id="pv14"></div></div><canvas id="pf14"></canvas></div>
     </div>
+    <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
     <p class="note" id="solveNote" hidden>Each H₂ coupling iteration solves the gas equations, then updates line transfer. TR and end show how many Newton iterations and gas solves each accepted stage used. Backward Euler has only an endpoint. “Other” counts Newton work in the accepted attempt outside those stages, such as an internal endpoint retry. Check the gas count before interpreting high Newton totals. GMRES outside accepted stages also includes rejected attempts. Missing stage data leave the total without a breakdown.</p>
-    <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. Rejections count timestep retries. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
+    <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
     <p class="note">The reference time t_ff = √(3π / 32Gρ_c) uses the central gas density recorded at the end of each step in g cm⁻³ (rho_c in the step CSV) and G = 6.67430 × 10⁻⁸ in cgs units. It describes a pressureless uniform sphere. Pressure, dark matter, and motion can change the actual collapse time.</p>
@@ -931,7 +932,9 @@ const couplingTracks = {
   h2_reuses: ["H₂ transfer cache hits per step", false]
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
-const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote,
+  rejected_newton:$("retryNote").textContent, rejected_error:$("retryNote").textContent,
+  newton:"Sum over the accepted attempt. Each H₂ field update can require another gas solve. See Run cost for the stage breakdown when recorded." };
 couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selected surface from the continuity equation. The face can move between samples. Changes in the enclosed mass also include this change of radius.";
 couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
@@ -1191,9 +1194,9 @@ const SLAB = {
   h2_held_erg: ["H₂ gas loss during step (erg)", false],
   h2_closure: ["H₂ relative shell closure error", true],
   time_s: ["Elapsed simulation time (s)", false], time_lo_s: ["Residual added to rounded simulation time (s)", false],
-  newton: ["Newton iterations", false],
+  newton: ["Newton iterations in accepted attempt", false],
   gmres: ["GMRES iterations including retries", false], error_estimate: ["Raw controller value (mode dependent)", false],
-  rejected_newton: ["Rejected Newton attempts", false], rejected_error: ["Rejected error tests", false],
+  rejected_newton: ["Retries after stage failure", false], rejected_error: ["Retries after accuracy test", false],
   dE_tot: ["Change in total energy (erg)", false], flux_work: ["Outward boundary work (erg)", false],
   src_net: ["Net sources (erg)", false], imbalance: ["Signed energy imbalance (erg)", false],
   step_imbalance_fraction: ["Step imbalance / (|ΔE| + |work| + |sources|)", false],
@@ -2723,7 +2726,7 @@ function drawInterval(R) {
     ["Δt reversals",integer(span.dt_reversals)],
     ["largest Δt drop",finite(span.dt_largest_drop_step) ? at(fmt(100*span.dt_largest_drop_fraction)+"%",span.dt_largest_drop_step) :
       span.dt_comparisons ? "0%" : "–"],
-    ["Newton rejections",integer(span.rejected_newton)],["error rejections",integer(span.rejected_error)],
+    ["stage failures",integer(span.rejected_newton)],["accuracy retries",integer(span.rejected_error)],
     ["net imbalance (erg)",fmt(span.imbalance_erg)],["sum |imbalance| (erg)",fmt(span.abs_imbalance_erg)],
     ["peak imbalance (erg)",finite(span.peak_imbalance_erg) ? fmt(span.peak_imbalance_erg)+" · step "+span.peak_imbalance_step : "–"],
     ["sum |H₂ escape| (erg)",fmt(span.abs_h2_escaped_erg)],["sum |imbalance| / sum |H₂ escape|",fmt(span.abs_imbalance_per_h2)]
@@ -2748,7 +2751,7 @@ function perfCursor(o) {
   }
   const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",
     stageReadout(o.newton_iters,o.h2_midpoint_newton,o.h2_endpoint_newton),
-    "Newton "+fmt(o.rej_newton)+", error "+fmt(o.rej_err),o.mode,
+    "stage "+fmt(o.rej_newton)+", accuracy "+fmt(o.rej_err),o.mode,
     fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–",
     finite(o.T_c) && o.T_c>0 ? o.T_c+" K" : "–",finite(o.rho_c) && o.rho_c>0 ? o.rho_c+" g cm⁻³" : "–",
     stageReadout(o.h2_gas_solves,o.h2_midpoint_solves,o.h2_endpoint_solves),

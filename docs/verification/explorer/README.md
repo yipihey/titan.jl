@@ -698,3 +698,26 @@ molecular rates. The test also checked all 300 radial samples at
 steps 1, 75 and 135, including selection of the density peak.
 All 74 charts showed zero vertical displacement on hover at widths
 375, 760, 1064 and 1300 for the radius, mass and shell axes.
+
+## Stage failures in Run cost
+
+Run 63 [steps 626 and 741](../z19-ion-secant/newton/infrared/cliff/retries/README.md)
+both reached the angular check after the material equations converged.
+The historical `rej_newton` and `rejected_newton` counters include these
+failures. The explorer groups them under stage failures. The accuracy
+counter includes the midpoint radiation check. The raw counters cannot
+reconstruct a failed equation. Keep the original column names in exports.
+
+With the URL ending in a slash, Y pointing to Run 63 and FINE to Run 65,
+run the following checks with Playwright available to Node.
+
+```sh
+node test/explorer_steps.cjs "${URL}?run=run63&view=steps&step=595" "$Y"
+node test/explorer_cold.cjs "${URL}?run=run65&view=convection&step=127&zone=138" "$FINE"
+```
+
+Both 375 and 1300 pixel views reproduced the original 759 step records,
+including H₂ work, GMRES counts and retry categories. They also passed
+the synthetic narrow retry and cursor stability checks. The second test
+compared the five coldest-shell histories with 128 binary frames through
+step 127 and checked zone selection on a phone-sized display.
