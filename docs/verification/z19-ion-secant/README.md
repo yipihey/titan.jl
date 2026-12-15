@@ -53,6 +53,38 @@ calculation is experimental. The [production checks](../z19-gravity-time/README.
 still have four open failures and the [hot-core kinetic audit](../z19-gravity-time/candidate/hot/helium/sources/README.md)
 shows why even a small global imbalance cannot validate net chemistry.
 
+### Derivative checks on the Run 63 solver
+
+With the [additional derivative tests](../production-slopes/README.md)
+from `cdef0fca`, solver `7dafa1ed` passed [518 of 518 checks](tangents.txt)
+in 9m31s. The two-step cloud fixture uses analytic H₂ cooling. At a
+limiter switch the derivative along the selected branch can differ
+from a finite difference crossing the switch. Over two directions,
+the worst best relative errors along the selected branches were
+1.36 × 10⁻⁸ for E₁, 4.55 × 10⁻⁹ for F₂ and 1.27 × 10⁻¹² for F₄.
+The original cloud discrepancies across switches remain visible.
+
+On the prescribed front with convection, two cancellation-sensitive
+rows passed the componentwise check. With convection off the original
+thermal discrepancy was 6.51 × 10⁻⁹. After extrapolating out cubic
+error, the largest best error over four directions was 1.83 × 10⁻⁹
+and the largest adjacent-pair error was 2.33 × 10⁻⁹. These local
+checks leave the original four failures on record. They do not test
+the accuracy of H₂ iteration in the live cloud.
+
+For a repeat use the solver environment below. Set TAN to a clean
+checkout of `cdef0fca` and use an unused scratch directory.
+
+```bash
+export TITAN_GATES_SCRATCH="$OUT/tangents"
+mkdir "$TITAN_GATES_SCRATCH"
+unset TITAN_GATES_ONLY
+(cd "$S" && julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$S" \
+  -e 'using Titan, LinearAlgebra
+      @assert pkgdir(Titan)==pwd() && Threads.nthreads()==BLAS.get_num_threads()==1
+      include(ARGS[1])' "$TAN/test/test_production_gates.jl")
+```
+
 ## Continuation from checkpoint 23
 
 All 47 state and metadata groups through [step 46](continuation/prefix.sha256)

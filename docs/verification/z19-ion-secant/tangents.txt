@@ -1,0 +1,131 @@
+[ Info: nkcheck[i ABN02] neqn=43 max_rel_err=0.5002284295845774 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012429639177156 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(3, "u", 0.0001489975276320396), (6, "E_1", 1.583484913404274e-6), (9, "F_2", 0.0003456825447964963), (13, "F_4", 0.00011004383488628566), (43, "w(TDC FB)", 0.5002284295845774)] T_row_max=1.8893909923289554e-8 w_row_max=0.5002284295845774  (0.6 s)
+[ Info: (i) exact FB corner rows masked: 91 of 99 w rows
+┌ Info: (i) unmasked w rows (fd5)
+│   phase = 0.0
+│   best = 2.2682889722089767e-8
+│   triple = 3.5587949169223567e-10
+└   rows = 8
+┌ Info: (i) unmasked w rows (fd5)
+│   phase = 1.5707963267948966
+│   best = 3.474203452755246e-10
+│   triple = 5.253335184065891e-10
+└   rows = 8
+[ Info: nkcheck[i ABN02, cq2 = 0] neqn=43 max_rel_err=0.5002284295845774 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012429639177156 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(6, "E_1", 1.583484913404274e-6), (9, "F_2", 0.0003456825447964963), (13, "F_4", 0.00011004383488628566), (43, "w(TDC FB)", 0.5002284295845774)] T_row_max=1.8893915278599585e-8 w_row_max=0.5002284295845774  (0.6 s)
+[ Info: (i) u rows, production AV, u_1 fixed: invariant set A = 74 rows (worst 6.253715837777163e-10 at node 56), variant set B = 25 rows, frozen-indicator J·v (worst 2.2954379017036983e-11 at node 12); ladder evaluations = 14; nodes > 1e-6: Tuple{Int64, Float64}[]
+[ Info: (i) outer-node u row (nz+1) error at the exact state: 1.3581020836961745e-10
+┌ Info: D1 selected radiation branches
+│   phase = 0.0
+│   eq = 6
+│   best = 1.8957658733251382e-9
+└   pair = 8.544317594352877e-9
+┌ Info: D1 selected radiation branches
+│   phase = 0.0
+│   eq = 9
+│   best = 1.4326953605652878e-9
+└   pair = 6.823050645227124e-9
+┌ Info: D1 selected radiation branches
+│   phase = 0.0
+│   eq = 13
+│   best = 1.2740495069876263e-12
+└   pair = 7.339963423822177e-12
+┌ Info: D1 selected radiation branches
+│   phase = 1.5707963267948966
+│   eq = 6
+│   best = 1.3611123602409921e-8
+└   pair = 3.3414723842112407e-8
+┌ Info: D1 selected radiation branches
+│   phase = 1.5707963267948966
+│   eq = 9
+│   best = 4.5499628784599786e-9
+└   pair = 1.8181910900194914e-8
+┌ Info: D1 selected radiation branches
+│   phase = 1.5707963267948966
+│   eq = 13
+│   best = 3.269661296167368e-13
+└   pair = 2.507212704685747e-12
+[ Info: nkcheck[i ABN02, jittered + w=1e3] neqn=43 max_rel_err=1.5610559846768464e-7 (eq 34 = Y_nuc[11], node 26) two_dec_err=8.292474095783926e-7 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=4.903999521634623e-8 w_row_max=1.4148408112456664e-10  (0.6 s)
+[ Info: nkcheck[ii star] neqn=43 max_rel_err=3.6399699654978435e-7 (eq 20 = x_chem[3], node 12) two_dec_err=2.320272351479926e-6 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=2.2068150679294624e-7 w_row_max=9.14771310492225e-9  (1.7 s)
+[ Info: nkcheck[iii ionfront] neqn=43 max_rel_err=5.277165441253531e-5 (eq 18 = x_chem[1], node 12) two_dec_err=0.00025745324887902887 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 5.277165441253531e-5), (22, "x_chem[5]", 1.3367539427716443e-5)] T_row_max=8.285309479083804e-9 w_row_max=3.171248401659481e-10  (0.7 s)
+[ Info:   iii ionfront row x_chem[1] node 12: fd5 best=2.865737981779808e-6 pair=4.003221066215235e-6 cancellation=283.0768037741078 componentwise best=1.0123564191944025e-8 pair=1.4141876122258446e-8
+[ Info:   iii ionfront row u node 36: fd5 best=2.395589221945879e-6 pair=4.445186216837925e-6 cancellation=12.5854774198411 componentwise best=1.9034551825338107e-7 pair=3.5320121981215927e-7
+[ Info: jv_gate[iii ionfront] T/w rows (fd5): max best=3.8000566449687834e-10 max pair=8.391738088455186e-10 (202 rows)
+[ Info: jv_gate[iii ionfront]: nonfinite AD entries=0, fd5 max best=2.865737981779808e-6, max pair=4.445186216837925e-6, flagged=2 relaxed(cancellation)=2 unexplained=0 masked=0
+[ Info: nkcheck[iii ionfront, convection off] neqn=42 max_rel_err=1.2004036515918884e-5 (eq 18 = x_chem[1], node 2) two_dec_err=0.00010975013497572061 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 1.2004036515918884e-5), (22, "x_chem[5]", 1.351221811442504e-6)] T_row_max=1.0357909208005191e-7 w_row_max=NaN  (1.2 s)
+[ Info: jv_gate[iii ionfront, convection off] T/w rows (fd5): max best=6.513000945531449e-9 max pair=7.945824772354136e-9 (101 rows)
+[ Info: jv_gate[iii ionfront, convection off]: nonfinite AD entries=0, fd5 max best=3.9868610120744607e-7, max pair=4.805652305978772e-6, flagged=0 relaxed(cancellation)=0 unexplained=0 masked=0
+┌ Info: D1 ionization front thermal rows, cubic error removed
+│   phase = 0.0
+│   best = 8.934067478209494e-10
+└   pair = 1.1202666341332697e-9
+┌ Info: D1 ionization front thermal rows, cubic error removed
+│   phase = 1.5707963267948966
+│   best = 1.329031029704786e-10
+└   pair = 1.7580998360804887e-10
+┌ Info: D1 ionization front thermal rows, cubic error removed
+│   phase = 0.7853981633974483
+│   best = 2.9836935969003564e-10
+└   pair = 4.922492518728923e-10
+┌ Info: D1 ionization front thermal rows, cubic error removed
+│   phase = -0.7853981633974483
+│   best = 1.8333432497304886e-9
+└   pair = 2.3320156899592618e-9
+┌ Info: D2: nz=6 N=50 modes=Dict(:trbdf2 => 50) t_end=1.7918593319349714e12 s
+│   w_checkpoint = 0.0
+└   w_next = 0.0
+┌ Info: D2: nz=24 N=50 modes=Dict(:trbdf2 => 50) t_end=5.9238661688098545e12 s
+│   w_checkpoint = 26.081669352856522
+└   w_next = 33.03135905375424
+[ Info: D3 nz=24 steps=3: niters=4 trueres=4.544867279776537e-14 (tol=1.0e-6)
+[ Info: D3 nz=24 steps=3: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=1, max|phi|=8.598863809217835e-13, max|phi| over w>0 zones=8.598863809217835e-13
+[ Info: D3 nz=24 steps=8: niters=4 trueres=1.9863647862911452e-14 (tol=1.0e-6)
+[ Info: D3 nz=24 steps=8: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=1, max|phi|=3.614192278802964e-13, max|phi| over w>0 zones=3.614192278802964e-13
+[ Info: D3 nz=40 steps=5: niters=4 trueres=1.6293003917662657e-14 (tol=1.0e-6)
+[ Info: D3 nz=40 steps=5: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=2, max|phi|=2.9990853550917675e-13, max|phi| over w>0 zones=2.9990853550917675e-13
+┌ Info: Turbulent relaxation at one initial decay time
+│   ℓ = 1.499949169049537e10
+│   B = 10997.74870663159
+│   t = 365861.35004210926
+│   exact = 13973.187664750118
+│   errors = (0.0028884205068723245, 0.0007122239598575941, 0.00017704491765224706, 4.4148640554464436e-5)
+└   orders = (2.019877915166375, 2.0082155405478783, 2.0036745100027016)
+┌ Info: D4 first step
+│   dt = 0.025
+│   err = 15.789979180007366
+└   first.mode = :error_floor
+┌ Info: D4 first step
+│   dt = 0.0125
+│   err = 12.083936470617466
+└   first.mode = :error_floor
+┌ Info: D4 first step
+│   dt = 0.00625
+│   err = 8.662205342161599
+└   first.mode = :error_floor
+┌ Info: D4 first step
+│   dt = 0.0015625
+│   err = 3.179055670464874
+└   first.mode = :error_floor
+┌ Info: D4 first step
+│   dt = 0.0005211938987471125
+│   err = 0.8886304337067927
+└   first.mode = :trbdf2
+┌ Info: D4 first step
+│   dt = 0.00026059694937355626
+│   err = 0.3150603574653395
+└   first.mode = :trbdf2
+┌ Info: D4 first step
+│   dt = 0.00013029847468677813
+│   err = 0.09720967824156188
+└   first.mode = :trbdf2
+┌ Info: D4 first step
+│   dt = 3.257461867169453e-5
+│   err = 0.007274484360478116
+└   first.mode = :trbdf2
+┌ Info: D4 at one absorption time, errors=[0.00010481666485452249, 2.580442814077002e-5, 6.133558247251831e-6], observed order=[2.02217754580919, 2.0728224897065974]
+│   τ = 0.0083391023799538
+└   ref = (T = 19463.68961408963, E = 739.3241601977987, tol = 2.56e-10)
+┌ Info: D4 at one absorption time, errors=[0.00010522505885635189, 2.621278987785775e-5, 6.541911951716237e-6], observed order=[2.0051355008624285, 2.0024866633788854]
+│   τ = 0.0083391023799538
+└   ref = (E = 739.3238582940141, T = 19463.68985805905)
+Testing solver 7dafa1ed
+Test Summary:                               | Pass  Total     Time
+Production gates (V2_PRODUCTION_PLAN D1-D4) |  518    518  9m30.7s
