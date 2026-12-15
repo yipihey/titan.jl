@@ -33,6 +33,27 @@ function contrast_row(s,cfg,bc,w,k)
     row
 end
 
+# Can isotropic LTE radiation at the *unperturbed* local temperature
+# fit inside the ambient radial stress with positive material pressure?
+# This is a consistency diagnostic only. No inference about the actual
+# temperature response or heat transport in an open parcel is made.
+function parcel_background(st,cfg,bc,L,io)
+    (;w,sink) = cloud_snapshot(st,cfg,bc,L)
+    w.F_conv==sink[:F_conv] && w.dθ==st.rho && w.Tθ==st.T && w.wθ==st.w ||
+        error("Expected a snapshot of the original transport")
+    for k in 1:st.nz
+        rad = sum(w.f_edd[g,k]*st.E[g,k] for g in 1:st.ngroups)
+        gas = w.pθ[k]
+        ambient = w.Pambient_z[k]
+        gas+rad==ambient && gas>0 && rad>=0 || error("Ambient stress mismatch")
+        row = (;step=st.step,zone=k,r_cm=st.r[k+1],T_K=st.T[k],gas,rad,ambient,
+               equilibrium=A_RAD*st.T[k]^4/3,cp=w.cp_z[k],flux=w.F_conv[k+1])
+        all(isfinite,values(row)) || error("Nonfinite background at step $(st.step), shell $k")
+        position(io)==0 && println(io,join(keys(row),","))
+        println(io,join(values(row),","))
+    end
+end
+
 function contrast_history(root,manifest,out,first,last; pressure=false, ambient=false, shells=1)
     verify_cloud_inputs(root,manifest,first,last)
     function observe(st,cfg,bc,w)

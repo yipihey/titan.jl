@@ -6,6 +6,9 @@ Shell 138 loses energy to a hotter shell. Treat the later trajectory
 as diagnostic. The new solver, time subdivision and continued H₂
 coupling have not removed this behavior. No solver coefficients,
 physics or initial data changed during the replay.
+The [parcel pressure test](pressure/README.md) identifies the
+hotter neighbour as the dominant contribution to the face heat
+capacity and tests the LTE assumption against the evolved stress.
 
 ## Crossing the 54.5 K radiation bath
 
