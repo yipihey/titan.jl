@@ -52,6 +52,8 @@ would impose no additional cap.
 The proposals after 79 and 84 both increase. After 80, just before
 a retry, the reduction would be at most 0.05%. These data do not
 support adopting that rule as a general cure for oscillations.
+The [step 95 replay](step95/README.md) finds a benefit after a
+specific expensive stage and checks the work through a common clock.
 
 ## Reproduction
 

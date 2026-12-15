@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 from check_radiation_trace import rows, save
-from check_step_growth import measure
+from check_step_growth import growth_bounds,measure
 from cloud_prefix import clock_after, pinned_provenance
 from compare_cloud_states import compare, read
 from compare_projection_window import reference_window, summary
@@ -42,6 +42,19 @@ def check(root,prefix,trial,pairs,run):
         result.append(dict(start=start,stop=stop,**item))
     assert result[0]["duration_s"]==result[1]["duration_s"]
     return result, list(compare(root/"ck"/f"ck_{stop:09d}.h5",path))
+
+
+def recorded_window(root,prefix,trial,start,out):
+    """Test an unambiguous growth reduction with recorded stage counts."""
+    r,=[row for row in growth_bounds(prefix) if row["step"]==start]
+    assert r["min_peak"]==r["max_peak"]
+    assert r["min_change"]==r["max_change"]<0
+    run=dict(step=start,observed=r["outgoing"],proposed=r["outgoing"]+r["min_change"])
+    pairs=rows(trial/"steps.csv")
+    totals,fields=check(root,prefix,trial/str(start),pairs,run)
+    out.mkdir()
+    save(out/"work.csv",totals)
+    save(out/"profiles.csv",fields)
 
 
 def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targets=None):
@@ -153,6 +166,9 @@ if __name__=="__main__":
         raise RuntimeError("Enable assertions")
     if sys.argv[1]=="--series":
         series(*map(Path,sys.argv[2:]))
+        sys.exit(0)
+    if sys.argv[1]=="--recorded":
+        recorded_window(*map(Path,sys.argv[2:5]),int(sys.argv[5]),Path(sys.argv[6]))
         sys.exit(0)
     root,prefix,windows,paired,out = map(Path,sys.argv[1:])
     out.mkdir()
