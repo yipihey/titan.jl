@@ -716,6 +716,14 @@ repeat a stage with a rebuilt Jacobian. In those cases the recorded
 stage counts need not add up to the step totals. A predicted field
 always requires another gas solve using freshly transferred coefficients.
 
+The Steps plots and CSV separate `gmres_h2` (the sum over recorded
+accepted H₂ stages) from `gmres_outside_h2` (all attempts minus that
+sum). Both count linear iterations. The difference includes any
+discarded work, even if there was no timestep rejection. A missing
+stage, mismatched clock or duration, or sum larger than the total
+leaves a gap. Pin two snapshots to sum over the intervening steps.
+The interval breakdown requires complete records throughout.
+
 Stage powers are in erg/s. Positive gas loss means cooling. Positive
 escape is outward. At each accepted stage the solver compares the shell
 powers used in the gas solve with the refreshed luminosity differences.

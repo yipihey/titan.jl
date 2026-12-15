@@ -34,6 +34,24 @@ function ledger(file) {
     const keys = counters.concat(stages.flatMap(stage=>fields.map(k=>"h2_"+stage+"_"+k)));
     const solver = new Map(ledger("solver.csv").map(r=>[r.step,r]));
     const lines = new Map(stageRows.map(r=>[r.step+"_"+r.stage,r]));
+    if (fields.includes("gmres") && new URL(url).searchParams.get("view")==="steps") {
+      const rows = await page.evaluate(()=>{
+        const {RUNS,ST} = window.__ex;
+        return RUNS[ST.run].perf.map(r=>[r.step,r.gmres_h2,r.gmres_outside_h2]);
+      });
+      let checked = 0, outside = 0;
+      for (const [k,inside,other] of rows) {
+        const s = solver.get(String(k)), end = lines.get(k+"_endpoint");
+        if (!end || !s || !Number.isFinite(inside)) continue;
+        const sum = +end.gmres + (s.mode==="trbdf2" ? +lines.get(k+"_midpoint").gmres : 0);
+        assert.equal(inside,sum);
+        assert.equal(other,+s.gmres-sum);
+        checked++;
+        outside += other;
+      }
+      assert(checked>0 && await page.isVisible("#pf13") && await page.isVisible("#pf14"));
+      console.log("Checked",checked,"steps with",outside,"GMRES iterations outside recorded stages");
+    }
     assert(records.length>1);
     for (const line of records) {
       const cells = line.split(","), step = cells[names.indexOf("step")];

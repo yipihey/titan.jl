@@ -22,13 +22,16 @@ const counts = new Map(steps.map(line=>{
   return [get("step"),get("time_s")===times.get(get("step")) ? get("gmres") : NaN];
 }));
 
-const gas = new Map();
+const gas = new Map(), linear = new Map();
 const stages = path.join(dir,"h2_stages.csv");
 if (fs.existsSync(stages)) {
-  for (const line of fs.readFileSync(stages,"utf8").trim().split("\n").slice(1)) {
+  const [header,...lines] = fs.readFileSync(stages,"utf8").trim().split("\n");
+  const col = header.split(",").indexOf("gmres");
+  for (const line of lines) {
     const [step,stage,solves] = line.split(",");
     if (!gas.has(+step)) gas.set(+step,{});
     gas.get(+step)[stage] = +solves;
+    if (col>=0) linear.set(+step,(linear.get(+step)??0)+Number(line.split(",")[col]));
   }
 }
 const gasKeys = ["h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"];
@@ -39,7 +42,8 @@ async function verifyData(page) {
   const rawKeys = names.filter(k=>k!=="time_lo_s");
   assert.deepEqual(keys,[...rawKeys,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s",
     ...(names.includes("time_lo_s") ? ["time_lo_s"] : []),
-    ...([...gas].some(([k,v])=>times.has(k) && v.endpoint) ? gasKeys : [])]);
+    ...([...gas].some(([k,v])=>times.has(k) && v.endpoint) ? gasKeys : []),
+    ...([...linear.keys()].some(k=>times.has(k)) ? ["gmres_h2","gmres_outside_h2"] : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -58,6 +62,11 @@ async function verifyData(page) {
     assert.equal(get("dt_over_wall"),wall>0 ? String(dt/wall) : "");
     const gmres = times.get(step)===+raw[names.indexOf("t_s")] && tails.get(step)===low(raw) ? counts.get(step) : NaN;
     assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
+    if (keys.includes("gmres_h2")) {
+      const staged = linear.get(step);
+      assert.equal(get("gmres_h2"),staged<=gmres ? String(staged) : "");
+      assert.equal(get("gmres_outside_h2"),staged<=gmres ? String(gmres-staged) : "");
+    }
     if (keys.includes(gasKeys[0])) {
       const stages = Number.isFinite(gmres) && gas.get(step);
       const total = stages?.endpoint + (stages?.midpoint || 0);
@@ -79,6 +88,10 @@ async function verifyData(page) {
       const {midpoint:m,endpoint:e} = gas.get(k);
       assert.equal(await page.textContent("#pv11"),"step "+k+" · "+(m+e)+" · TR "+m+" + end "+e);
       assert(!((await page.textContent("#pv12")).includes("–")));
+      if (linear.has(k)) {
+        assert.equal(await page.textContent("#pv13"),"step "+k+" · "+linear.get(k));
+        assert.equal(await page.textContent("#pv14"),"step "+k+" · "+(counts.get(k)-linear.get(k)));
+      }
     }
   }
   const ratios = await page.evaluate(()=>{
@@ -94,6 +107,18 @@ async function verifyData(page) {
   });
   const gap = [null,null];
   assert.deepEqual(ratios,[[34,109/34],gap,[17,109/17],gap,gap,[17,null],gap,gap]);
+  const work = await page.evaluate(()=>{
+    function split(mode,extra) {
+      const s = {step:2,time_s:2,time_lo_s:.01,dt_s:1,gmres:10,h2_endpoint_solves:1,h2_endpoint_gmres:4,...extra};
+      const [r] = parsePerf("step,t_s,dt_s,mode,time_lo_s\n2,2,1,"+mode+",.01\n",[{s}]);
+      return [r.gmres_h2,r.gmres_outside_h2].map(x=>Number.isFinite(x)?x:null);
+    }
+    const tr = h2_midpoint_gmres=>split("trbdf2",{h2_midpoint_solves:1,h2_midpoint_gmres});
+    return [tr(6),tr(0),tr(7),tr(undefined),tr(-1),tr(.5),split("be_fallback",{}),
+            split("be",{h2_midpoint_gmres:0}),split("be",{dt_s:2}),split("be",{time_lo_s:0}),
+            split("be",{gmres:2**53}),split("be",{h2_endpoint_gmres:undefined})];
+  });
+  assert.deepEqual(work,[[10,0],[4,6],gap,gap,gap,gap,[4,6],gap,gap,gap,gap,gap]);
   console.log("Verified",csv.length,"accepted steps, time ratios, GMRES, H₂ work and raw fields");
 }
 
@@ -138,6 +163,12 @@ async function verifyCentralHistory(page) {
   }
   assert.equal(result.range_T_c_K,result.max_T_c_K-result.min_T_c_K);
   assert.equal(result.accepted_newton,rows.reduce((s,r)=>s+r[names.indexOf("newton_iters")],0));
+  if (rows.every(([k])=>times.has(k) && linear.has(k))) {
+    assert.equal(result.gmres_h2,rows.reduce((s,[k])=>s+linear.get(k),0));
+    assert.equal(result.gmres_outside_h2,rows.reduce((s,[k])=>s+counts.get(k)-linear.get(k),0));
+  } else {
+    assert(Number.isNaN(result.gmres_h2) && Number.isNaN(result.gmres_outside_h2));
+  }
   const intervals=rows.map(r=>r[names.indexOf("dt_s")]);
   const preceding=records.find(r=>+r.split(",")[0]===result.from_step);
   if(preceding) intervals.unshift(+preceding.split(",")[names.indexOf("dt_s")]);
@@ -157,7 +188,7 @@ async function verifyCentralHistory(page) {
   await page.evaluate(()=>{const {seek,RUNS,ST}=window.__ex;seek(RUNS[ST.run].frames.length-1)});
   const [summary] = await download(page,"#intervalCSV");
   for (const [key,value] of Object.entries(result)) {
-    if (key.includes("_T_c_") || key.includes("_rho_c_") || /^(dt_|accepted_)/.test(key))
+    if (key.includes("_T_c_") || key.includes("_rho_c_") || /^(dt_|accepted_|gmres)/.test(key))
       assert.equal(summary[key],value);
   }
   assert.match(await page.textContent("#intervalChips"),/central T range/);
@@ -192,7 +223,7 @@ async function verifyRefresh(page) {
 async function verifyInteraction(page,touch) {
   const stats = await page.evaluate(touch=>{
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
-    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s","h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"].includes(k)).join(",")];
+    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","gmres_h2","gmres_outside_h2","clock_increment_s","clock_minus_dt_s","h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"].includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19,T_c:j===1200?291.6164:252};
       if (j===1201) Object.assign(row,{wall_s:0,mode:"be_fallback",err_est:0});
