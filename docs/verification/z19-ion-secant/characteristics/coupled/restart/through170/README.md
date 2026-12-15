@@ -75,6 +75,11 @@ The [adaptive LW trial](interval/README.md) covers this entire
 restart, reports the effect of the held field on direct H₂ loss,
 and compares the resulting profiles at the same two-word clock.
 
+An [independent replay on all ten original durations](schedule/README.md)
+used 82.3% fewer GMRES iterations in the retained stages. The
+maximum H₂ fraction difference over all shells and steps was
+4.77 × 10⁻¹³. The three LW first-face sign discrepancies vanished.
+
 ## Work and storage
 
 [Accepted attempts](leg/steps.csv) used 600 Newton iterations.
