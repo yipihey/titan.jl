@@ -122,7 +122,7 @@ def check_stage(data, old, link, *, expected=None):
         raise ValueError(f"Inconsistent angular record {right['id']}, gap {peak}")
     if gap is not None and not gap<1e-12:
         raise ValueError(f"Unresolved pressure work at {link['id']}")
-    limits = [power_limits(data,old,z+1) for z in range(len(data))]
+    limits = [power_limits(data,old,z+1,outer_area=True) for z in range(len(data))]
     def ratio(which):
         name = which+"_limit_c"
         if not all(b[name]>0 for b in limits):

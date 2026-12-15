@@ -77,6 +77,26 @@ class Chords(unittest.TestCase):
         bounds = power_limits(self.rows,self.old,4)
         self.assertAlmostEqual(bounds["continuous_limit_c"],3*math.exp(-.4))
         self.assertLess(bounds["native_limit_c"],bounds["continuous_limit_c"])
+        self.assertEqual(bounds,power_limits(self.rows,self.old,4,outer_area=True))
+
+    def test_short_transport_time(self):
+        # Constant unit source function and a zero inner net power.
+        # A radial outward field attains the exact weighted volume
+        # integral. Both upper bounds must be at least that large.
+        for x in self.rows:
+            x.update(lab_c=0.,chi=0.)
+        R,r = self.rows[-1]["r"],self.rows[-2]["r"]
+        for a in (2.,10.,100.,1000.):
+            self.rows[-1]["h"] = 1/a
+            previous = power_limits(self.rows,self.old,4)["continuous_limit_c"]
+            bound = power_limits(self.rows,self.old,4,outer_area=True)["continuous_limit_c"]
+            # Integral of 4 pi a r² exp(-a (R-r)).
+            def primitive(s):
+                return 4*math.pi*(s*s-2*s/a+2/a**2)*math.exp(-a*(R-s))
+            self.assertLessEqual(primitive(R)-primitive(r),bound)
+            self.assertLessEqual(bound,previous)
+        self.assertAlmostEqual(bound,4*math.pi*R*R,places=14)
+        self.assertLess(bound,previous/50)
 
     def test_central_turn(self):
         # Mean half-chord in the central annulus is 2R/3.

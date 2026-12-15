@@ -2,6 +2,13 @@
 
 ## Decision on 5c940226
 
+The [later screen through 759](../newton/infrared/cliff/README.md)
+and [stage replay at 595](../newton/infrared/README.md) separate
+two distinct issues. Tracking actual use of the previous Newton
+matrix can avoid an unnecessary repeat. The proposed growth limits
+do not anticipate the sudden timestep reduction at 741. Angular
+admissibility is checked after material convergence.
+
 The [combined set through 519](late/README.md) compares each
 proposed limit to the following attempt and its actual retry
 record. There are 40 error rejections and no Newton rejections

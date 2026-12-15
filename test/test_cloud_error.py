@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from check_cloud_error import GAMMA, split_winner
+from check_cloud_error import GAMMA, C2, check_stages, split_winner
 from cloud_step_limits import cooling_error
 
 
@@ -44,6 +44,34 @@ class AbundanceCurvature(unittest.TestCase):
                                   mid=4.-GAMMA*4*drop,after=4.-4*drop))
             self.assertAlmostEqual(r["log_term"],-cooling_error(drop,.005),places=12)
             self.assertEqual(r["stage_term"],0.)
+
+
+class StageRetries(unittest.TestCase):
+    def setUp(self):
+        ok = dict(reason="ok",relative=0.,thermal=0.,minimum_I=1.)
+        self.trace = [dict(ok,dt=2*GAMMA,theta=.5,reason="direction",minimum_I=-.1),
+                      dict(ok,dt=GAMMA,theta=.5),dict(ok,dt=C2,theta=1.)]
+
+    def replay(self):
+        return check_stages(self.trace,[(1.,[])],2.,dict(rejected_newton=1),1.e-6)
+
+    def test_directional_retry(self):
+        self.assertEqual(self.replay(),1.)
+
+    def test_inconsistent_sign(self):
+        self.trace[0]["minimum_I"] = 1.
+        with self.assertRaises(AssertionError):
+            self.replay()
+
+    def test_unclosed_stage(self):
+        self.trace[2]["thermal"] = 2.e-6
+        with self.assertRaises(AssertionError):
+            self.replay()
+
+    def test_extra_stage(self):
+        self.trace.append(self.trace[-1])
+        with self.assertRaises(AssertionError):
+            self.replay()
 
 
 if __name__=="__main__":

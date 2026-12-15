@@ -1,5 +1,13 @@
 # Run 63 from the initial z = 19 cloud
 
+**Diagnostic only.** Run 63 stopped at step 759 on the wall budget.
+Shell 28 already exceeds [two infrared power bounds](newton/infrared/faces/README.md)
+at 595. A [matched-time transport experiment](newton/infrared/faces/matching/README.md)
+removes the five successive solver retries through the clock of 599.
+It changes local radiation energy substantially. It is separate from
+the archived run. The later [timestep collapse at 741](newton/infrared/cliff/README.md)
+involves the same shell and radiation group.
+
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
 20,000 solar masses of gas, static dark matter, coupled line transfer,

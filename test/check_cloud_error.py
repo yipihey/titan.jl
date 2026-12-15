@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tomllib
 
-from check_radiation_trace import GAMMA, rows
+from check_radiation_trace import GAMMA, C2, rows
 from cloud_prefix import pinned_provenance
 from compare_cloud_states import read
 
@@ -69,16 +69,44 @@ def split_winner(row):
     return result
 
 
+def check_stages(records,attempts,proposal,solver,tol):
+    """Check an optional sequence of initial midpoint failures followed
+    by complete TR-BDF2 attempts. Fail closed on other retry patterns."""
+    stages = iter(records)
+    for _ in range(int(solver["rejected_newton"])):
+        m = next(stages)
+        assert m["reason"] in ("direction","mean","material")
+        assert float(m["dt"])==GAMMA*proposal and float(m["theta"])==.5
+        if m["reason"]=="direction":
+            assert float(m["minimum_I"])<0
+        proposal *= .5
+    for dt,_ in attempts:
+        for theta,frac in ((.5,GAMMA),(1.,C2)):
+            r = next(stages)
+            assert float(r["theta"])==theta and float(r["dt"])==frac*dt
+            assert r["reason"]=="ok" and float(r["minimum_I"])>=0
+    assert next(stages,None) is None
+    for r in records:
+        if r["reason"]!="material":
+            assert max(float(r["relative"]),float(r["thermal"]))<=tol
+    return proposal
+
+
 def check(root,prefix,trial):
     logs = {r["step"]:r for r in rows(prefix/"solver.csv")}
     surface = {int(float(r["step"])):r for r in rows(prefix/"diagnostics.csv")}
     data = rows(trial/"errors.csv")
     steps = set(int(r["step"]) for r in data)
     pinned_provenance(root,prefix/"prefix.sha256",steps | {k-1 for k in steps})
-    rtol = tomllib.loads((root/"config.toml").read_text())["solver"]["dterr_rtol"]
+    settings = tomllib.loads((root/"config.toml").read_text())["solver"]
+    rtol = settings["dterr_rtol"]
+    closure = None
+    if (trial/"angular.csv").exists():
+        closure = rows(trial/"angular.csv")
+        assert {int(r["step"]) for r in closure}==steps
     for step,history in groupby(data,key=lambda r:r["step"]):
         s = logs[step]
-        assert s["mode"]=="trbdf2" and int(s["rejected_newton"])==0
+        assert s["mode"]=="trbdf2"
         folder = trial/step
         subprocess.run(["h5diff","-q",folder/"bins-1.h5",root/"ck"/f"ck_{int(step):09d}.h5"],check=True)
         states = [read(path)[2] for path in (root/"ck"/f"ck_{int(step)-1:09d}.h5",
@@ -87,6 +115,11 @@ def check(root,prefix,trial):
         attempts = [(float(dt),list(g)) for dt,g in groupby(history,key=lambda r:r["dt"])]
         assert len(attempts)==int(s["rejected_error"])+1
         expected = float(info["proposal_s"])
+        if closure is None:
+            assert int(s["rejected_newton"])==0
+        else:
+            expected = check_stages([r for r in closure if r["step"]==step],attempts,
+                                    expected,s,settings["h2_coupling_tol"])
         for i,(dt,terms) in enumerate(attempts,1):
             assert math.isclose(expected,dt,rel_tol=4*sys.float_info.epsilon)
             assert sorted(r["family"] for r in terms)==["E","T","rho","u","w","x","y"]

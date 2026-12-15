@@ -120,12 +120,14 @@ def radial_weight(r,j,k):
                                     -outside(b,hi),outside(b,lo)])
 
 
-def power_limits(rows, old, zone):
+def power_limits(rows, old, zone, *, outer_area=False):
     """Necessary bounds on net outer power/c with fixed net inner power/c.
 
     The first uses the production annuli, allowing arbitrary nonnegative
     illumination on both faces. The second uses continuous directions
     and the largest prescribed source over all incident directions.
+    With outer_area, also bound r² by its outer value and integrate
+    the exponential exactly. Retain the smaller of the two bounds.
     """
     n = len(rows)
     k = zone-1
@@ -169,6 +171,11 @@ def power_limits(rows, old, zone):
     if min(q)<0:
         raise ValueError("Expected nonnegative effective sources")
     continuous = t*x["lab_c"]+y["V"]*max(q)*(1-(1-t)*phi)
+    if outer_area:
+        # The secant can overestimate the emitting volume by orders
+        # of magnitude when the transport time length is short.
+        volume = 4*math.pi*y["r"]**2*(-math.expm1(-a*width))/a
+        continuous = min(continuous,t*x["lab_c"]+volume*max(q))
     return dict(source_in_c=Qin,source_out_c=Qout,max_transmission=maximum,
                 native_limit_c=native,qmin=min(q),qmax=max(q),continuous_limit_c=continuous)
 
