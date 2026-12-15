@@ -86,6 +86,18 @@ Retain the original solver pending time refinement and further
 checks around pressure support, radiation and convection. This
 test does not authorize applying a free-fall scaling in hydrostatic gas.
 
+## Cold start and memory
+
+The [cold control](cost.csv) took 400.6 s, including 367.6 s of
+Julia compilation. Excluding this control, the 12 accepted steps
+and all attempts allocated a cumulative 7.64 GB or 637 MB per
+accepted step on average. Compilation over those steps amounted
+to 0.423 s. Peak resident process memory reached 5.91 GiB during
+the control and did not increase in this window. The cumulative
+allocations measure memory traffic, not simultaneous live storage.
+An allocation profile is needed to distinguish the persistent
+workspace from temporary arrays and compiler memory.
+
 ## Reproduction
 
 Use the [solver and environment](../README.md) and fresh OUT.
