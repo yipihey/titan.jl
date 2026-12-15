@@ -1,5 +1,6 @@
 """Check a complete Run 66 leg and its packed history without running Titan."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,53 @@ import check_stream_chemistry as chemistry
 import check_stream_closure as closure
 import check_stream_continuation as continuation
 import check_stream_frames as frames
+from stream_progress import FIELDS, STAGES, stage_values
+from stream_series import checksum
+
+
+def verify_leg(archive, series):
+    """Tie the leg and parent stage records to the full history and viewer."""
+    leg = archive/"leg"
+    steps, restart, costs = (closure.rows(series/name) for name in
+                             ("steps.csv","restart.csv","cost.csv"))
+    records = closure.rows(leg/"steps.csv")
+    count = len(records)
+    assert 0 < count < len(steps) and steps[-count:] == records
+    assert restart[-count:] == closure.rows(leg/"restart.csv")
+    assert costs[-count:] == closure.rows(leg/"cost.csv")
+    manifest = closure.rows(archive/"lw/index.csv")
+    assert len(manifest) == len(steps)
+    for row, write, frame in zip(restart[-count:],closure.rows(leg/"writes.csv"),
+                                 manifest[-count:],strict=True):
+        assert row["step"] == write["step"] == frame["step"]
+        bundle = archive/("checkpoint-"+row["step"])
+        assert (bundle/"stream.h5").stat().st_size == int(row["bytes"])
+        assert checksum(bundle) == frame["digest"]
+    bundles = closure.rows(archive/"bundles.csv")
+    assert [r["step"] for r in bundles] == [records[0]["step"],records[-1]["step"]]
+    for row in bundles:
+        i = int(row["step"])-1
+        assert all(row[k]==steps[i][k] for k in ("time","time_lo","dt"))
+        assert all(row[k]==restart[i][k] for k in ("dt_next","slabs","pieces","angular"))
+
+    index = json.loads((archive/"view/frames.json").read_bytes())
+    parent = closure.rows(leg/"parent-stages.csv")
+    assert len(parent) == 2
+    stages = parent + closure.rows(leg/"stages.csv")
+    assert len(stages) == 2*(count+1)
+    assert len(index["frames"]) == len(steps)+1
+    start = len(steps)-count
+    for n,k in enumerate(range(start,len(steps)+1)):
+        s, r = steps[k-1], restart[k-1]
+        values = dict(zip(index["scalars"],index["frames"][k]["s"],strict=True))
+        pair = stages[2*n:2*n+2]
+        expected = stage_values(s,pair,angular=r["angular"])
+        assert expected == [values[f"h2_{name}_{field}"] for name in STAGES for field in FIELDS]
+        assert (values["newton"],values["gmres"],values["error_estimate"]) == (
+            int(s["niters"]),int(s["gmres"]),float(s["err_est"]))
+        for key, col in (("rejected_newton","newton_rejections"),("rejected_error","error_rejections"),
+                         ("h2_transfers","transfers"),("h2_reuses","reuses")):
+            assert values[key] == int(r[col])
 
 
 def verify(archive, output, project):
@@ -26,6 +74,7 @@ def verify(archive, output, project):
         subprocess.run([*command,task,profile,dest],check=True,env=env)
     for name in ("restart.csv","cost.csv"):
         (series/name).symlink_to(archive/"history"/name)
+    verify_leg(archive, series)
     for item in closure.rows(archive/"leg/steps.csv"):
         name = f"checkpoint-{int(item['step'])}"
         (series/name).symlink_to(archive/name,target_is_directory=True)
