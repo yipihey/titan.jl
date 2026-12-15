@@ -229,6 +229,18 @@ function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing,p
         isnothing(schedule) || error("Use either a schedule or a parent trajectory")
         return refine_trial(tables,root,pin,out,step,bins,start,parent;proposal,crossing)
     end
+    if length(bins)>1
+        # Compile once, then reload the starting checkpoint and allocate
+        # fresh solver and line workspaces for each schedule.
+        !isnothing(schedule) && !be_control && issorted(bins) &&
+            allunique(bins) && all(in((1,2,4)),bins) || error("Need ordered schedule subdivisions")
+        mkdir(out)
+        for n in bins
+            stage_id[] = 0
+            run_match(tables,root,pin,joinpath(out,"bins-$n"),step,[n];start,schedule)
+        end
+        return
+    end
     n = only(bins)
     0<=start<step && n>=1 || error("Expected a valid interval and positive subdivision count")
     verify_cloud_inputs(root,pin,start,step)

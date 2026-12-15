@@ -60,7 +60,29 @@ function shaped_segment(I,old,Q,x,y,bath)
     t*I+s,m+lo,s-b*I
 end
 
-function shaped_sweep!(out,old,grid,χ,q,h,boundary,bath,fit=nothing;exits=nothing)
+# Exit response to the emission coefficient at fixed mean. Use the
+# same split as ray_weights to avoid subtracting nearly equal terms.
+exit_response(x,w,v,e) = x<0.5 ? (w-v)/w : (w-e)/(x*w)
+
+# The old profile is monotone. Its incident value should lie between
+# the previous and current means and its exit between current and next.
+# At the free outer exit there is no next mean to constrain it.
+function monotone_emission(B,x,M,previous,following)
+    w,v,_=ray_weights(x)
+    H=exit_response(x,w,v,exp(-x))
+    base=x*M
+    left=base+(M-previous)*(w/v)
+    lo,hi=minmax(base,left)
+    if !isnothing(following)
+        right=base+(following-M)/H
+        lo=max(lo,min(base,right))
+        hi=min(hi,max(base,right))
+    end
+    clamp(B,lo,hi)
+end
+
+function shaped_sweep!(out,old,grid,χ,q,h,boundary,bath,fit=nothing;exits=nothing,monotone=false)
+    monotone && isnothing(fit) && error("Monotone reconstruction needs an inferred slope")
     n = length(χ)
     fill!(out.power_c,0.)
     fill!(out.change,0.)
@@ -69,6 +91,7 @@ function shaped_sweep!(out,old,grid,χ,q,h,boundary,bath,fit=nothing;exits=nothi
         top += n-j+1
         I = boundary
         upstream = (boundary,0.)
+        previous = boundary
         D = 0.
         for (side,order,src,lo,dest,tail) in
                 ((1,n:-1:j,old.inward,old.in_lo,out.inward,out.in_lo),
@@ -81,6 +104,12 @@ function shaped_sweep!(out,old,grid,χ,q,h,boundary,bath,fit=nothing;exits=nothi
                     t,b,s,m,low = segment_update(I,src[idx],lo[idx],Q,x,y,bath)
                 else
                     B,upstream = fit(src[idx],Q,L,x,upstream,bath)
+                    if monotone
+                        following = side==1 ? (k>j ? src[idx-1] : old.outward[idx]) :
+                                               (k<n ? src[idx+1] : nothing)
+                        B=monotone_emission(B,x,src[idx],previous,following)
+                        previous=src[idx]
+                    end
                     t,b,s,m,low = segment_update(I,src[idx],lo[idx],B,x,y,bath)
                     # Only the old profile uses B. Restore the actual
                     # emissivity Q in the implicit integral.
@@ -113,7 +142,7 @@ function inferred_emission(M,Q,L,x,upstream,bath)
     e = exp(-x)
     # For mean M and integrated emission B the incident intensity is
     # (M-vB)/w. The exit is e M/w + H B.
-    H = x<0.5 ? (w-v)/w : (w-e)/(x*w)
+    H = exit_response(x,w,v,e)
     # Match the two intensities at the interface. Assume only that
     # both cells have the same unknown local temporal derivative.
     rate = (w*upwind+v*Q-M)/(L*v+w*length_factor)

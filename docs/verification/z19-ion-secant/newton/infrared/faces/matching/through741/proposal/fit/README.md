@@ -7,6 +7,10 @@ start from distributed local step 595. A change of representation here tests
 a numerical method on an existing state. These independent trials cannot
 be appended to the archived trajectory as the flagship result.
 
+The [independent light travel test](bath/README.md) starts at the
+uniform background in step zero. All three methods misplace the
+first signal in time, even when they later agree on integrated escape.
+
 ## What changes
 
 The control inserts the old mean as a constant along the segment. The

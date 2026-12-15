@@ -10,6 +10,11 @@ involves the same shell and radiation group.
 The [extended replay](newton/infrared/faces/matching/through741/README.md)
 reaches that exact time with 2,585 vs 8,622 GMRES iterations.
 
+An [early light travel benchmark](newton/infrared/faces/matching/through741/proposal/fit/bath/README.md)
+reproduces all 23 initial checkpoint datasets and isolates a separate
+error in the arrival of excess infrared radiation. Shortening the steps
+on the same grid increases that error near the first crossing.
+
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
 20,000 solar masses of gas, static dark matter, coupled line transfer,
