@@ -2,6 +2,9 @@
 
 The [40-step continuation and restart test](restart/README.md)
 adds an adaptive interval and a packed explorer replay as Run 66.
+The [transport cost study](fluence/README.md) measures two ways
+to avoid repeating work, including a coupled test across four
+consecutive time-error retries.
 
 This experiment starts from the original Run 63 initial condition on
 100 Eulerian shells. Both schedules solve the full gas, chemistry,

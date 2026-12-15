@@ -161,6 +161,8 @@ function audit_stream(lit,root,pin,schedule,dir,out,stop,reference,restart_step)
     verify_cloud_inputs(root,pin,0,23)
     println((;stop,profile,compared=profile ? 0 : stop-restart_step,escaped,raw))
 end
-length(ARGS) in (7,9) || error("TABLES RUN PIN SCHEDULE TRIAL OUT LAST [CONTINUATION RESTART_STEP]")
-audit_stream(ARGS[1:6]...,parse(Int,ARGS[7]),length(ARGS)==9 ? ARGS[8] : "",
-             length(ARGS)==9 ? parse(Int,ARGS[9]) : 0)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS) in (7,9) || error("TABLES RUN PIN SCHEDULE TRIAL OUT LAST [CONTINUATION RESTART_STEP]")
+    audit_stream(ARGS[1:6]...,parse(Int,ARGS[7]),length(ARGS)==9 ? ARGS[8] : "",
+                 length(ARGS)==9 ? parse(Int,ARGS[9]) : 0)
+end
