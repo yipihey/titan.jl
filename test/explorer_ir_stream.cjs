@@ -5,6 +5,7 @@ const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const audits = [];
+const rates = traces.at(-1)?.startsWith("--rates=") ? csv(traces.pop().slice("--rates=".length)) : null;
 while (traces.at(-1)?.startsWith("--energy="))
   audits.push(...JSON.parse(fs.readFileSync(traces.pop().slice("--energy=".length),"utf8")));
 const centre = traces.at(-1)?.startsWith("--centre=") ? csv(traces.pop().slice("--centre=".length)) : null;
@@ -182,6 +183,28 @@ async function verify(browser,mobile) {
     assert(result.lw);
     assert.equal(centre.length+1,times.length);
     assert.equal(times[0].lw_centre_mismatch,"");
+    if (rates) {
+      assert.equal(rates.length+1,times.length);
+      for (const row of rates) {
+        const q=times[+row.step];
+        for (const [key,expected] of [["lw_peak_share",row.max_lw_share],["lw_centre_share",row.central_lw_share]]) {
+          if (!expected) assert.equal(q[key],"");
+          else {
+            assert.notEqual(q[key],"");
+            // Six nonnegative terms summed in JS against Python math.fsum.
+            assert(Math.abs(+q[key]-expected)<=8*Number.EPSILON*expected);
+          }
+        }
+      }
+      const chem = new URL(url);
+      chem.searchParams.set("run",chem.searchParams.get("run") || "run1");
+      chem.searchParams.set("view","lw-chemistry");
+      chem.searchParams.set("step","20");
+      await page.goto(chem.toString());
+      await page.waitForFunction(()=>window.__ready && window.__ex.ST.i===20,null,{timeout:10000});
+      assert.equal(await page.inputValue("#ty"),"lw_peak_share");
+      assert.match(await page.textContent("#chemNote"),/reverse reactions/);
+    }
     for (const row of centre) {
       const q=times[+row.step];
       const a=Math.fround(+row.flux_erg_s), b=Math.fround(+row.target_erg_s);

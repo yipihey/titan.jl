@@ -569,6 +569,8 @@ const PANELS = [
         ["h2_rate_hm", "H⁻", false, false, "--c3"], ["h2_rate_ion", "H₂⁺", false, false, "--c6"]] },
   { s: "struct", t: "Net H₂ rate / sum of absolute channel rates", cur: true, ref: 0,
     c: [["h2_net_fraction","signed fraction"]] },
+  { s: "struct", t: "LW share of H₂ chemistry", log: true, cur: true,
+    c: [["h2_lw_share","absolute rate fraction"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
   { s: "struct", t: "H nuclei density (cm⁻³)", log: true, cur: true, c: [["nH_tot","H nuclei"]] },
   { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -1011,10 +1013,14 @@ for (const [name,title,log,detail] of [
 couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selected surface from the continuity equation. The face can move between samples. Changes in the enclosed mass also include this change of radius.";
 couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
-function netFraction(f,j) {
+const lwShareNote = "Absolute net Lyman–Werner rate divided by the sum of the absolute net rates of all six H₂ channels. Includes reverse reactions. This instantaneous share cannot measure cumulative destruction or solver error. A missing rate or zero denominator leaves a gap. " + chemicalPrecision;
+couplingTracks.lw_peak_share = ["LW · largest H₂ rate share",true];
+couplingTracks.lw_centre_share = ["LW · central H₂ rate share",true];
+couplingNotes.lw_peak_share = "Maximum over shells with measured rates. " + lwShareNote;
+couplingNotes.lw_centre_share = "First shell. " + lwShareNote;
+function netFraction(f,j,net=f.h2_rate_net?.[j]) {
   let scale = 0;
   for (const key of h2Channels) scale += Math.abs(f[key]?.[j]);
-  const net = f.h2_rate_net?.[j];
   return finite(net) && finite(scale) && scale>0 ? net/scale : NaN;
 }
 couplingNotes.centre_h2_sum_ratio = "Central sum of the six rounded H₂ channels divided by the separately saved total. One means agreement. Negative means the sign reversed after rounding. Zero total or missing terms leave a gap. This checks the export precision only. Fast opposing reactions can already lose accuracy in the solver total.";
@@ -1476,6 +1482,8 @@ async function loadRun(e, retry=true) {
       h2Channels.every(k=>rateKeys.includes(k));
     const deriveFraction = checkRates && !("h2_net_fraction" in desc);
     if (deriveFraction) desc.h2_net_fraction = netFractionNote;
+    const deriveLW = checkRates && !("h2_lw_share" in desc);
+    if (deriveLW) desc.h2_lw_share = lwShareNote;
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
@@ -1586,6 +1594,13 @@ async function loadRun(e, retry=true) {
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
       if (deriveFraction) f.h2_net_fraction = mapZones(f.h2_rate_net,(_,j)=>netFraction(f,j));
+      if (deriveLW) {
+        f.h2_lw_share = mapZones(f.h2_rate_lw,(rate,j)=>netFraction(f,j,Math.abs(rate)));
+        let peak = -Infinity;
+        for (const value of f.h2_lw_share) if (finite(value)) peak = Math.max(peak,value);
+        s.lw_peak_share = finite(peak) ? peak : NaN;
+        s.lw_centre_share = f.h2_lw_share[0];
+      }
       if (deriveH) f.nH_tot = mapZones(f.logrho,(rho,i) =>
         hydrogenDensity(rho, f.logXH[i], f.logXD[i]));
       if (deriveHm) f.hm_over_e = mapZones(f.nH_tot,(n,i)=>
@@ -1701,6 +1716,8 @@ async function loadRun(e, retry=true) {
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.core_previous_extent))) derived.push("core_previous_extent");
     if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
+    if (deriveLW) for (const key of ["lw_peak_share","lw_centre_share"])
+      if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
@@ -3605,7 +3622,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     openGasResidual(QS.has("step") ? frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) :
       frames.findLastIndex(fr=>fr.f.gas_bdf_fraction?.some(finite)));
   }
-  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
+  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["lw-chemistry","lw_peak_share"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
     if (index>=0) seek(index);
