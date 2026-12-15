@@ -28,7 +28,10 @@ def growth_caps(n,cauchy,err):
                 1.05 if small and n<=8 else .90)
     if n>=16:
         return 1.35 if small else stiff,min(.95,max(.85,15/n))
-    old=(1.35 if small else 1.05) if n>=11 else (1.2 if n>=7 and not small else 1.5)
+    if n>=11:
+        old=1.35 if small else 1.05
+    else:
+        old=1.2 if n>=7 and not small else 1.5
     if n>=12:
         return old,1.05 if small else 1.
     if n>=9:
