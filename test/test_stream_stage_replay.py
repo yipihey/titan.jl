@@ -33,6 +33,9 @@ class StageReplay(unittest.TestCase):
             for k in (86,92):
                 shutil.copytree(SAVED/f"checkpoint-{k}",root/f"checkpoint-{k}")
             meta = joined(root)
+            with self.assertRaisesRegex(ValueError,"Overlapping"):
+                fresh = dict(scalars=["step"],frames=[dict(s=[k]) for k in range(73,97)])
+                join_stage_replay(fresh,root,BASE/"retries",SAVED/"newton",SAVED/"newton")
             for frame in meta["frames"]:
                 s = dict(zip(meta["scalars"],frame["s"],strict=True))
                 k = s["step"]

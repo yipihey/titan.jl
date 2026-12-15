@@ -47,7 +47,7 @@ def newton_pairs(folder, trial, steps, angular):
         yield k,pair,v
 
 
-def join_stage_replay(index, trial, replay, newton=None):
+def join_stage_replay(index, trial, replay, *newton):
     """Expose only the measured subset of stage fields on exact replays."""
     steps = {int(r["step"]):r for r in rows(trial/"steps.csv")}
     angular = {int(r["step"]):r["angular"] for r in rows(trial/"restart.csv")}
@@ -75,7 +75,7 @@ def join_stage_replay(index, trial, replay, newton=None):
     stamp = identity([matches,recorded,restarts,lines])
     coverage = f"{recorded[0]['step']}–{previous}"
     if newton:
-        extra = list(newton_pairs(newton,trial,steps,angular))
+        extra = [pair for folder in newton for pair in newton_pairs(folder,trial,steps,angular)]
         for k,pair,_ in extra:
             if k in pairs or k not in frames:
                 raise ValueError("Overlapping or absent replay step")
@@ -101,7 +101,7 @@ def join_stage_replay(index, trial, replay, newton=None):
     return stamp, f" H₂ stage counts from exact replay at steps {coverage} only."
 
 
-def pack(trial, frames, dest, replay=None, newton=None):
+def pack(trial, frames, dest, replay=None, *newton):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -159,7 +159,7 @@ def pack(trial, frames, dest, replay=None, newton=None):
         starts = ", ".join(str(k+1) for k in restarts)
         cost_note = f"Steps 1, {starts} start new processes and include compilation."
     if replay:
-        stamp["stage_replay"],note = join_stage_replay(index,trial,replay,newton)
+        stamp["stage_replay"],note = join_stage_replay(index,trial,replay,*newton)
         cost_note += note
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
@@ -176,6 +176,6 @@ def pack(trial, frames, dest, replay=None, newton=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4,5,6):
-        raise SystemExit("Expected TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON]]")
+    if len(sys.argv)<4:
+        raise SystemExit("Expected TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
     pack(*map(Path,sys.argv[1:]))
