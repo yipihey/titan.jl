@@ -1,5 +1,10 @@
 # Run 63 first candidate accretion surface
 
+The [extended endpoint audit](accretion/README.md) follows the
+surface to step 423. It separates enclosed mass changes at fixed
+radii from changes of the selected face and quantifies the role
+of artificial viscosity inside the slow core.
+
 The [surface diagnostic](surface.csv) first flags step 278. Its
 milestone reproduces the checkpoint, including both time words.
 The diagnostic is a candidate event in this 100-shell calculation.
