@@ -152,6 +152,10 @@ and 85. This is a performance comparison only.
 
 ## Replaying the fixed-flight calculation
 
+The [retry audit](retries/README.md) reproduces every state through
+step 82 and locates the temperature and density limits that caused
+seven discarded attempts.
+
 The following diagnostic measures which error term limited the
 earlier steps, including rejected attempts. It uses the unmodified
 step 73 reference bundle. It requires the full accepted state and
