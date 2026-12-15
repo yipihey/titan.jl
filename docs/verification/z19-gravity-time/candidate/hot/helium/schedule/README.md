@@ -50,6 +50,39 @@ clock values. The controller may still reduce or reject either step.
 Every cap is recomputed from the current state. The managed solver
 and default schedule are unchanged.
 
+The [balanced trial](pilot/balanced.csv) reaches the same 339
+clock in six steps with 330 GMRES iterations and 31 line transfers.
+Central temperature differs from the half interval trial by 0.38 K.
+Its absolute energy imbalance per H₂ escape is 3.25 ppm.
+
+## Through the time of step 357
+
+Both trajectories advanced 180,501.996976 s from the same native
+335 checkpoint with no rejected attempts. The comparison verifies
+each accepted clock, proposal, checkpoint counter, central state,
+helium fractions and energy budget. [Work](through357/work.csv)
+includes the initial transfer. Each timing excludes the first step
+to remove most compilation. Both ran single threaded with other
+jobs sharing the host.
+
+| Schedule | Steps | Newton | GMRES | Transfers | Time after first step | Central He⁺ | Central T (K) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Balanced](through357/balanced.csv) | 34 | 466 | 1,769 | 171 | [606 s](through357/balanced-cost.csv) | 0.125810 | 43,628.8 |
+| [Half intervals](through357/2.csv) | 49 | 623 | 2,435 | 246 | [897 s](through357/2-cost.csv) | 0.125957 | 43,641.9 |
+
+Across the 100 shells at the final time the maximum [absolute
+differences](through357/profiles.csv) are 23.84 K in shell 9,
+0.000967 in H₂ fraction in shell 14 and 0.000262 in He⁺ fraction
+in shell 8. Maximum relative density difference is 0.247%.
+Absolute step energy imbalances summed over the interval and
+normalized to H₂ escape are 2.86 and 4.12 ppm respectively.
+These measurements are sensitive to time sampling. The balanced
+trajectory [subdivides 12 of the 22 intervals](through357/intervals.csv).
+The second requests 44 intervals and needs five further steps.
+The samples overlap in step size and provide no uniform factor
+of two. The results establish the recovery of helium production in
+both trials, with remaining uncertainty in the thermal trajectory.
+
 ## Reproduction
 
 Continue with the [restart environment](../release/README.md).
@@ -68,4 +101,20 @@ for key in work intervals profiles
 do
   cmp "$OUT/pilot/$key.csv" "$p/schedule/pilot/$key.csv"
 done
+
+window=(scripts/cloud_ion_window.jl "$TABLES" "$Z" "$pin")
+inputs=("$n" "$OUT/all-318" 335)
+"${solver[@]}" "${window[@]}" "$OUT/balanced" "${inputs[@]}" 357 1 --balanced
+"${solver[@]}" "${window[@]}" "$OUT/half" "${inputs[@]}" 357 2
+python3 -B test/check_ion_window.py "$Z" "$d" "$n" 335 357 "$OUT/through357" "$OUT/balanced" "$OUT/half"
+for key in work intervals profiles
+do
+  cmp "$OUT/through357/$key.csv" "$p/schedule/through357/$key.csv"
+done
 ```
+
+For a further refinement substitute `357 4` and supply the quarter
+directory as the final additional argument to the check with a fresh
+output path. For a separate controller test, use `458 1 --final-only`.
+This last experiment imposes just the final clock. It does not
+provide all intermediate samples required by the interval check.

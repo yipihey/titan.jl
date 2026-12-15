@@ -3,8 +3,9 @@
 include("cloud_density_cap.jl")
 using Titan.PrimordialNet: I_HEP, I_HEPP
 
-function ion_window(lit,root,pin,out,native,trial,start,stop,parts;balanced=false)
+function ion_window(lit,root,pin,out,native,trial,start,stop,parts;balanced=false,final_only=false)
     parts in (1,2,4) && 1<=start<stop || error("Expected increasing steps and binary subdivision")
+    final_only && (parts!=1 || balanced) && error("Final-only uses the free controller")
     verify_cloud_inputs(root,pin,start,stop)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     s,c=load_checkpoint(joinpath(native,"trial-$start.h5"))
@@ -23,6 +24,9 @@ function ion_window(lit,root,pin,out,native,trial,start,stop,parts;balanced=fals
         clock==_clock(ref) || error("Inexact subdivision at $i")
         prev=ref
     end
+    if final_only
+        goals=[last(goals)]
+    end
     mkdir(out)
     function record(st,nk)
         Experiment.append_row(joinpath(out,"ions.csv"),(;step=st.step,
@@ -32,6 +36,7 @@ function ion_window(lit,root,pin,out,native,trial,start,stop,parts;balanced=fals
     verify_cloud_inputs(root,pin,start,stop)
 end
 
-balanced=length(ARGS)==10 && ARGS[10]=="--balanced"
-length(ARGS)==9 || balanced || error("Expected TABLES RUN PIN OUT NATIVE TRIAL START STOP PARTS [--balanced]")
-ion_window(ARGS[1:6]...,parse.(Int,ARGS[7:9])...;balanced)
+length(ARGS)==9 || (length(ARGS)==10 && ARGS[10] in ("--balanced","--final-only")) ||
+    error("Expected TABLES RUN PIN OUT NATIVE TRIAL START STOP PARTS [--balanced|--final-only]")
+ion_window(ARGS[1:6]...,parse.(Int,ARGS[7:9])...;
+           balanced=last(ARGS)=="--balanced",final_only=last(ARGS)=="--final-only")
