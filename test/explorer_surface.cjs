@@ -47,6 +47,7 @@ const [url,reference,rounding] = process.argv.slice(2);
         ["M_hydrostatic",/hydrostatic balance/],["M_surface",/change of face/],
         ["core_imbalance",/Float32/],["core_imbalance_face",/innermost face/],
         ["core_previous_extent",/previous step/],
+        ["centre_h2_net_fraction",/reverse the sign/],["centre_dt_over_chem",/tracer balance/],
         ["core_static_at_peak",/selected face/],["core_viscosity_at_peak",/Artificial viscosity/],
         ["R_accretion_shock",/finer grids/],["Mdot_surface",/two faces outside/]]) {
       await page.selectOption("#ty",key,{timeout:5000});
