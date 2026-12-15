@@ -141,6 +141,21 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex");
     publish(n-1,prefix);
     await refresh();
     await verify(n-1,prefix,0);
+    // Retire the selected run while this tab is open. The plot, selector
+    // and loaded buffers must all follow the remaining catalog entry.
+    await page.route("**/data/runs.json*",async route=>{
+      const response=await route.fetch(), json=await response.json();
+      json.runs[0].name="run66";
+      await route.fulfill({response,json});
+    });
+    await page.route("**/data/run66/*",route=>route.continue({
+      url:route.request().url().replace("/run66/","/run1/")
+    }));
+    await refresh();
+    assert.deepEqual(await page.evaluate(()=>{
+      const {ST,RUNS}=window.__ex;
+      return [ST.run,document.getElementById("run").value,Object.keys(RUNS),RUNS[ST.run].frames.length];
+    }),["run66","run66",["run66"],n-1]);
     assert.deepEqual(errors,[]);
   } finally {
     if (server?.exitCode===null) server.kill();

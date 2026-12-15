@@ -614,9 +614,11 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def prepare_runs(paths, info, *, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
+def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
     """Validate the same attachments before serving a run or freezing its joined history."""
-    runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
+    if type(first_run) is not int or first_run < 1:
+        raise ValueError("The first run number must be a positive integer")
+    runs = [Run(path, i, info) for i,path in enumerate(paths, first_run)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
         if len(matches)!=1:

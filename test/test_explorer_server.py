@@ -60,6 +60,26 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_retire_catalog_prefix(self):
+        with self.assertRaises(ValueError):
+            server([self.run_dir], 0, info, first_run=0)
+        with server([self.run_dir], 0, info, first_run=66) as http:
+            thread = threading.Thread(target=http.serve_forever, args=(0.01,))
+            thread.start()
+            self.url = f"http://127.0.0.1:{http.server_port}/"
+            try:
+                runs = json.loads(self.get("data/runs.json"))["runs"]
+                self.assertEqual([r["name"] for r in runs], ["run66"])
+                for old in ("run1", "run65"):
+                    with self.assertRaises(HTTPError) as err:
+                        self.get(f"data/{old}/frames.json")
+                    self.assertEqual(err.exception.code, 404)
+                data = self.get("data/run66/frames.json?v=" + runs[0]["version"])
+                self.assertEqual(len(json.loads(data)["frames"]), 2)
+            finally:
+                http.shutdown()
+                thread.join()
+
     def test_lossless_planes_and_live_prefix(self):
         codec = viewer["profiles"]
         path = self.export/"frames.f32"

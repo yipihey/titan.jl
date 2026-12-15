@@ -3294,6 +3294,9 @@ const isLive = r => ["running","starting"].includes(r.status);
 const hasWorker = r => isLive(r) || r.status === "paused";
 function applyManifest(man) {
   MAN = man;
+  const available = new Set(man.runs.map(r => r.name));
+  for (const k of CMP) if (!available.has(k)) CMP.delete(k);
+  for (const k of Object.keys(RUNS)) if (!available.has(k)) delete RUNS[k];
   for (const r of man.runs) if (!RUNCOL[r.name]) RUNCOL[r.name] = COLS[Object.keys(RUNCOL).length % COLS.length];
   const run = $("run"), ovr = $("ovr"), cur = run.value || ST.run, ov = ovr.value;
   run.innerHTML = man.runs.map(r => `<option value="${esc(r.name)}">${esc(r.name)}${hasWorker(r) ? " · " + esc(r.status) : ""} — ${esc(r.label || r.name)}</option>`).join("");
@@ -3331,6 +3334,10 @@ async function refresh() {
     const atEnd = !ST.keepInitial && RUNS[ST.run] && ST.i >= RUNS[ST.run].frames.length - 1;
     await loadTogether(todo);
     applyManifest(man);
+    if ($("run").value !== ST.run && man.runs.length) {
+      await selectRun();
+      return;
+    }
     showWarnings();
     const R = RUNS[ST.run]; if (R?.frames.length && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
   } finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh" } }
@@ -3458,7 +3465,6 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("mtch").value = "time_s";
     $("linkWarning").hidden = valid;
   }
-  for (const k of [...CMP]) if (!MAN.runs.some(r => r.name === k)) CMP.delete(k);
   cmpUI(); await selectRun();
   if (requested===ST.run && !$("abnPanel").hidden) {
     if (QS.get("view")==="abn02") figureView();

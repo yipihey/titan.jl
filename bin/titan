@@ -384,6 +384,8 @@ def main():
     pack.add_argument("destination", type=Path)
     explore = commands.add_parser("explore", parents=[attachments], help="Inspect managed runs or saved exports on loopback")
     explore.add_argument("paths", type=Path, nargs="+")
+    explore.add_argument("--first-run", type=int, default=1, metavar="N",
+                         help="Number the selected runs starting at N to preserve links after retiring earlier runs")
     explore.add_argument("--funnel", action="store_true",
                          help="Publish the selected read-only data via public Tailscale HTTPS on port 10000")
     explore.add_argument("--port", type=int, choices=range(65536), metavar="PORT", default=0)
@@ -509,7 +511,7 @@ def main():
                 run, = viewer["prepare_runs"]([a.source], info, **attached)
                 viewer["profiles"].pack(run, a.destination)
             else:
-                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, **attached)
+                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run, **attached)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

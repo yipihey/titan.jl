@@ -241,9 +241,15 @@ budget and wall hours, and accepts managed resumes only.
 ```sh
 bin/titan explore runs/cloud
 bin/titan explore runs/cloud runs/branch runs/previous/export
+bin/titan explore --first-run 66 runs/retained runs/next
 bin/titan pack-explorer runs/cloud runs/cloud-view
 bin/titan explore runs/cloud-view
 ```
+
+The third example publishes just `run66` and `run67`. When retiring the
+first 65 entries, keep the remaining paths in their original order so
+existing links still refer to the same data. Omitted runs have no data
+routes on this server. Their files stay on disk.
 
 The last two commands make and open a frozen, losslessly compressed
 snapshot. Choose a new directory outside the run. Use the managed
