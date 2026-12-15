@@ -18,6 +18,32 @@ async function verify(browser,mobile) {
   page.on("pageerror",e=>errors.push(String(e)));
   await page.goto(url);
   await page.waitForFunction(()=>window.__ready);
+  const live = await page.evaluate(()=>window.__ex.MAN.runs.find(r=>r.name===window.__ex.ST.run).stream_progress);
+  if (live?.step) {
+    const notice=page.locator("#streamProgress");
+    assert(await notice.isVisible());
+    const message=await notice.textContent();
+    for (const value of [`step ${live.step}`,`${live.newton} Newton`,`${live.gmres} GMRES`,
+                         `profiles through step ${expected.length}`]) assert(message.includes(value));
+    // Losing the provisional log must neither discard the selected
+    // profile nor request another copy of immutable binary data.
+    let binaries=0;
+    page.on("request",r=>{ if (new URL(r.url()).pathname.endsWith("frames.f32")) binaries++; });
+    const current=await page.evaluate(()=>window.__ex.ST.i);
+    const pattern="**/data/runs.json*";
+    await page.route(pattern,async route=>{
+      const response=await route.fetch(), json=await response.json();
+      for (const r of json.runs) r.stream_progress={unavailable:true};
+      await route.fulfill({response,json});
+    });
+    await page.evaluate(()=>window.__ex.refresh());
+    assert.match(await notice.textContent(),/log unavailable/);
+    await page.unroute(pattern);
+    await page.evaluate(()=>window.__ex.refresh());
+    assert.match(await notice.textContent(),/Provisional checkpoint/);
+    assert.equal(await page.evaluate(()=>window.__ex.ST.i),current);
+    assert.equal(binaries,0);
+  }
   const result = await page.evaluate(({expected,signals})=>{
     const {ST,RUNS,seek,PANELS} = window.__ex;
     const run=RUNS[ST.run],frames=run.frames;

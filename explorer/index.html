@@ -207,6 +207,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <span id="abnSource"></span>
   </div>
   <p id="clockStop" class="note" hidden></p>
+  <p id="streamProgress" class="note" hidden></p>
   <div class="chips" id="chips" aria-live="polite"></div>
   <div class="key" id="key"></div>
   <p id="linkWarning" class="err" role="alert" hidden>The requested comparison needs two different runs in the catalog. This link opened without an overlay.</p>
@@ -2940,6 +2941,14 @@ function updateStepGuides(R) {
 // ---------------------------------------------------------------------------------------------------------------------
 function showWarnings() {
   const selected = MAN.runs.find(r=>r.name===ST.run);
+  const checkpoint = selected?.stream_progress, notice = $("streamProgress");
+  notice.hidden = !checkpoint;
+  notice.textContent = !checkpoint ? "" : checkpoint.unavailable ?
+    "Continuation log unavailable. Saved profiles are still available." :
+    `Provisional checkpoint · step ${checkpoint.step} · Δt ${fmt(checkpoint.dt_s)} s · ` +
+    `${checkpoint.newton} Newton · ${checkpoint.gmres} GMRES including retries · ` +
+    `${checkpoint.newton_retries} Newton and ${checkpoint.error_retries} time error retries. ` +
+    `Saved profiles through step ${selected.step}. Newer states await verification.`;
   const stop = selected?.clock_stop, retry = selected?.retry_stop, note = $("clockStop");
   note.hidden = !stop && !retry;
   const after = Number.isSafeInteger(selected?.log_step) ? " after step " + selected.log_step : "";

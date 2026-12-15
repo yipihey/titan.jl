@@ -251,7 +251,25 @@ first 65 entries, keep the remaining paths in their original order so
 existing links still refer to the same data. Omitted runs have no data
 routes on this server. Their files stay on disk.
 
-The last two commands make and open a frozen, losslessly compressed
+To monitor a continuation of a packed infrared run, explicitly pair
+the saved profiles with the directory written by `cloud_ir_coupled.jl`.
+
+```sh
+bin/titan explore --first-run 66 --stream-progress "$PACK" "$LEG" "$PACK"
+```
+
+Refresh reads only completed log rows through the last checkpoint write.
+It checks consecutive step numbers and both words of the clock against
+the last saved frame, then checks the size and SHA-256 of the latest
+checkpoint. The provisional notice shows Newton iterations on the
+accepted attempt and GMRES iterations including retries. It does not
+infer whether a worker is still running. The directory pairing is
+supplied by the operator. These checks do not prove ancestry or verify
+the new material and angular states. Keep the profile slider and exports
+on the saved history until the full replay audit passes. A missing
+or inconsistent log never replaces the snapshot.
+
+The last two commands in the first example make and open a frozen, losslessly compressed
 snapshot. Choose a new directory outside the run. Use the managed
 directory as input to include its joined histories and provenance.
 A bare export has only its own metadata. To preserve a checked replay,

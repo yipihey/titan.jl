@@ -21,6 +21,7 @@ PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
 import explorer_profiles as profiles
+import stream_progress
 # Reviews belong to a documented run, independent of menu order or directory name.
 REVIEWS = json.loads(Path(__file__).with_name("reviews.json").read_text())
 LEDGERS = {"solver.csv": ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error"),
@@ -414,6 +415,7 @@ class Run:
         self.name = f"run{index}"
         self.info = info
         self.replay = self.heat = self.tracer = self.ir = self.depth = None
+        self.progress = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -534,6 +536,13 @@ class Run:
                     entry.update(profile_layout=profiles.DELTA, profile_stride=stride)
                 last = meta["frames"][-1]
                 s = dict(zip(meta["scalars"],last["s"],strict=True))
+                if self.progress is not None:
+                    # A rolling log is independent of the immutable profile
+                    # version. A corrupt log must leave replay available.
+                    try:
+                        entry["stream_progress"] = stream_progress.latest(self.progress,s)
+                    except (OSError,ValueError,TypeError,KeyError,OverflowError,csv.Error):
+                        entry["stream_progress"] = {"unavailable":True}
                 entry.update(frames=len(meta["frames"]), step=s["step"], t_yr=s["t_yr"],
                              nz=last["n"], ng=sum(k.startswith("logE_") for k,_ in meta["fields"]))
             stats = [f.stat() for f in self.files.values() if f.is_file()]
@@ -663,8 +672,15 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
     return runs
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", **attachments):
+def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(), **attachments):
     runs = prepare_runs(paths, info, **attachments)
+    for snapshot,leg in stream_progress:
+        matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
+        if (len(matches)!=1 or matches[0].progress is not None or
+                not (matches[0].snapshot or {}).get("transient_ir") or
+                leg.is_symlink() or not leg.is_dir()):
+            raise ValueError("Expected one selected packed IR snapshot and its continuation directory")
+        matches[0].progress = leg.resolve(strict=True)
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 

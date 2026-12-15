@@ -384,6 +384,8 @@ def main():
     pack.add_argument("destination", type=Path)
     explore = commands.add_parser("explore", parents=[attachments], help="Inspect managed runs or saved exports on loopback")
     explore.add_argument("paths", type=Path, nargs="+")
+    explore.add_argument("--stream-progress", type=Path, nargs=2, action="append", default=[],
+                         metavar=("SNAPSHOT","LEG"), help="Show provisional progress for a packed IR replay")
     explore.add_argument("--first-run", type=int, default=1, metavar="N",
                          help="Number the selected runs starting at N to preserve links after retiring earlier runs")
     explore.add_argument("--funnel", action="store_true",
@@ -511,7 +513,8 @@ def main():
                 run, = viewer["prepare_runs"]([a.source], info, **attached)
                 viewer["profiles"].pack(run, a.destination)
             else:
-                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run, **attached)
+                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run,
+                                stream_progress=a.stream_progress, **attached)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

@@ -264,6 +264,38 @@ class Explorer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 viewer["Run"](dest,2,info)
 
+    def test_stream_progress_is_provisional(self):
+        latest = viewer["stream_progress"].latest
+        root = self.run_dir.resolve()
+        # A short advance can change only the low part of the clock.
+        base = dict(step=9,time_s=2.0**55,time_lo_s=0.0)
+        (root/"steps.csv").write_text(
+            "step,time,time_lo,dt,niters,gmres\n10,36028797018963968,1,1,13,122\n11,")
+        (root/"restart.csv").write_text(
+            "step,newton_rejections,error_rejections,bytes\n10,1,0,3\n")
+        commits = root/"writes.csv"
+        commits.write_text("step,time,bytes\n10,0.1,123")
+        self.assertIsNone(latest(root,base))
+        bundle = root/"checkpoint-10"
+        bundle.mkdir()
+        (bundle/"stream.h5").write_bytes(b"abc")
+        (bundle/"sha256").write_text(hashlib.sha256(b"abc").hexdigest())
+        commits.write_text("step,time,bytes\n10,0.1,123\n11,")
+        report = latest(root,base)
+        self.assertEqual((report["step"],report["gmres"],report["newton_retries"]),(10,122,1))
+        for changed in ({"step":8},{"time_lo_s":0.125}):
+            with self.assertRaises(ValueError):
+                latest(root,base | changed)
+        (bundle/"stream.h5").write_bytes(b"bad")
+        with self.assertRaises(ValueError):
+            latest(root,base)
+        (bundle/"stream.h5").unlink()
+        (bundle/"stream.h5").symlink_to(commits)
+        with self.assertRaises(ValueError):
+            latest(root,base)
+        with self.assertRaises(ValueError):
+            server([root],0,info,stream_progress=[(root,root)])
+
     def test_idle_connection_does_not_block_catalog(self):
         port = int(self.url.split(":")[-1].rstrip("/"))
         with socket.create_connection(("127.0.0.1",port),timeout=3) as client:
