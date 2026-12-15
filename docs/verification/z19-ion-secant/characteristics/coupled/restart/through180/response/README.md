@@ -56,6 +56,8 @@ support holding the band temporarily during prediction in this cloud.
 They do not justify dropping its transport equation or changing
 the final tolerances. A late-time calculation must still demonstrate
 that a significant correction can be solved or retried safely.
+The [coupled pulse test](../pulse/README.md) exercises this
+case for a single synthetic initial field.
 
 ## Observer and solver controls
 

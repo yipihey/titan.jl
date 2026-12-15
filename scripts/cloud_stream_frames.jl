@@ -15,8 +15,8 @@ const CT=Characteristics
 
 # This reader checks the uninterrupted evolution in chronological
 # order. The restart driver independently uses only its own bundle.
-function native_trial(dir,k,contract)
-    path=joinpath(dir,"checkpoint-$k")
+function native_trial(dir,k,contract;prefix="checkpoint")
+    path=joinpath(dir,"$prefix-$k")
     file=joinpath(path,"stream.h5")
     digest=chomp(read(joinpath(path,"sha256"),String))
     Experiment.digest(file)==digest || error("Changed checkpoint $k")

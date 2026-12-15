@@ -3,6 +3,12 @@
 using Titan.Constants: EV_ERG, H_PLANCK
 using LinearAlgebra: BLAS
 
+# Optional test cap changes only the interval. Keep the initial pulse
+# tied to the original cloud proposal at every temporal resolution.
+const pulse_divisions = !isempty(ARGS) && startswith(ARGS[1],"--parts=") ?
+    parse(Int,split(popfirst!(ARGS),'=')[2]) : 1
+@assert pulse_divisions >= 1
+
 function lw_pulse!(trial,cfg)
     edges=cfg.radiation.edges_ev
     @assert edges[2:3]==[11.2,13.58993546844375]
@@ -36,7 +42,7 @@ function run_cloud(lit,root,pin,schedule,dir::String,capacity,ray_rows,stop,pare
     driver=="cloud_lw_partition.jl" && mark_lw!(contract)
     contract["methods"][basename(@__FILE__)]=Experiment.digest(@__FILE__)
     contract["pulse"]=Dict("parent"=>Experiment.digest(joinpath(parent,"stream.h5")),
-                           "driver"=>driver,"exposure"=>0.1)
+                           "driver"=>driver,"exposure"=>0.1,"parts"=>pulse_divisions)
     trial=copy(seed)
     applied=lw_pulse!(trial,cfg)
     before=copy(trial)
@@ -53,7 +59,8 @@ function run_cloud(lit,root,pin,schedule,dir::String,capacity,ray_rows,stop,pare
     Experiment.append_row(joinpath(dir,"input.csv"),(;driver,seed.dt_next,applied...))
     s.calls=0
     gm=nk.gmres_total
-    measured=@timed advance_step!(trial,nk,cfg,bc,L;lines,dt_cap=seed.dt_next,st_g_out=stage)
+    cap=seed.dt_next/pulse_divisions
+    measured=@timed advance_step!(trial,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
     r=measured.value
     Experiment.append_row(joinpath(dir,"result.csv"),
         (;r.ok,r.mode,r.dt_used,r.niters,r.err_est,gmres=nk.gmres_total-gm,s.calls))

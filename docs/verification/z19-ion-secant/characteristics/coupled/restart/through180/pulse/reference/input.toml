@@ -1,0 +1,100 @@
+capacity = 128
+format = "titan-stream-restart-v1"
+pin = "98cf2670f7b3752f0ebed47fe8bb9f3707dfd3769187b42e23a634bc4add3510"
+ray_rows = true
+schedule = "540cd36bb09666adb39967023303cea5ef0d6264e7c0e9e5ad9ef175116cc05f"
+
+[methods]
+"cloud_ir_coupled.jl" = "d61fdbbc7f7b7c8731f935ab1b1f9ed2ce937812589f8fc92aada63504cfecde"
+"ir_characteristics.jl" = "fa15d39d2b00604bdb6a0f1da3c0c39f4b9c8011a3527e38d44387448a3eceb0"
+"ir_stream_restart.jl" = "98804debbfe1807d87124024ccc3f9bdbce10c4865d7f5b50f183c564f0f972f"
+"ir_weights.jl" = "2b953f7be6d18642ff8aeb5476972a40706954b8d45ded540111495ff44649f0"
+"lw_pulse.jl" = "9545034b23947126ec957c09e51c2ccd03ce17b6f04674644fd7378ba3050e2c"
+
+[pulse]
+driver = "cloud_ir_coupled.jl"
+exposure = 0.1
+parent = "5c54517d55646f046ceaec7e80cf5c8d7e844ca605a778cf0a85bbd0a9b65573"
+
+[run]
+"boundary.toml" = "0d9e66f2955b3e83e5295dae60440ca19164aef7201ddc50b7ecae684df9d046"
+"config.toml" = "9da3c5d3ea4305b293416dbac2e2eb767ee98d534d6a36fe0419bc96d0023ccf"
+
+[runtime]
+blas = "LBTConfig([ILP64] libopenblas64_.dylib)"
+blas_threads = 1
+can_inline = 1
+cpu = "apple-m1"
+fast_math = 0
+julia = "1.12.6"
+machine = "arm64-apple-darwin24.0.0"
+opt_level = 2
+opt_level_min = 0
+threads = 1
+
+[solver]
+"Manifest.toml" = "00d00cb87ef634a7a500005b76792f62019a8056eb6aaf99eff20e27114d8878"
+"Project.toml" = "00be8b1f846a11fb00f0a0919d814677cf235f4b4564fb334d3b9db63d975ede"
+"src/Composition.jl" = "f78d1e404720d2307b1b5a2329c1ae9c8f09dd8ce8610e68009384031bcb7dcb"
+"src/Config.jl" = "335e10415677547ecf54c6107743742c740a7f00b7a1b4748f757307bf17700d"
+"src/Constants.jl" = "0abf71b1d1e5f5636023e91b54e674bfc39896a56f352012e65b36a02f5e379f"
+"src/IO.jl" = "838f648dcae515fe9b110c653250bbad17616633d48b3078dbcc931ee69515f0"
+"src/State.jl" = "7a948450a2978a28aed540d381e22a330bc1bba5c0ed778133a6629e59014624"
+"src/Titan.jl" = "e9a82b0eac7ad4cb5b8fd576502774a94655df59bce4a735240eb83457133029"
+"src/convection/LinearResponse.jl" = "59ac197712a09e78deaa8c5d4b4861bedd5e7b2addb73c9035730e0a64279c28"
+"src/convection/Mixing.jl" = "983ddbaf92a99b2f2707ac0532e8d56537904b47b418ba391ecc9ccd6f82e3af"
+"src/convection/TDC.jl" = "c9f0375238cfb434d922800002b0ccd5d94f1b770b90d17c3f9f5686d569f499"
+"src/diagnostics/ExplorerFrame.jl" = "4ba842637490b1853202ebe69791da50a16639647e973eaf6a5f8077a1e8e108"
+"src/diagnostics/StellarDiagnostics.jl" = "860ee82df86ba139568dff868aca0aac0b88da71ca5b55e700703a1531f92063"
+"src/eos/DualIFT.jl" = "336cbefba04a66e8dac36630aca63b71c9527f7fa47383ac9e1deb35867d7d07"
+"src/eos/Equilibrium.jl" = "3d6a39472b5c75ef68537c8ee2e06ecdb38e286c70f5115ff60c86806780896f"
+"src/eos/EquilibriumLifts.jl" = "d991afb03b32730bbc7ccd9c38aeae55cc0c55d6870600bd459300b812e4cd3a"
+"src/eos/FermiDirac.jl" = "8b4a17680961715fc97c64bce7e1b8f2824d7b401141936509097334544ba326"
+"src/eos/FreeEnergyEOS.jl" = "750fb333839c60367803985ad5c61ea0dde45741f6487a1b1bd6fa50cddd6f60"
+"src/eos/Helmholtz.jl" = "1281ac78edfc3ae38fd61aa95cb41325f040fffa99e764b1251750351914f1ec"
+"src/eos/LteCache.jl" = "5d1da1b61b04d626fc216b700c9a8349068ca7ade2797686cde3da9eabdb438f"
+"src/eos/MetalIonization.jl" = "0dd29557f35c3a36b6201b54708cdf70c621e36c86e3d558405097c2a09ec8e7"
+"src/eos/NonLTE.jl" = "0ed417f79623880369cfce9e5dff973c37aa7d5c01c324abfdf927eea127598b"
+"src/experiments/ABN02.jl" = "b7979e83fab44a7dcbec769998eb5e68c407f528419891969d47119b662c1b42"
+"src/experiments/CloudSupport.jl" = "96573c1f4c1a5ada67097e1dc2d74bf3346d735b19e62de5561730e2311b7141"
+"src/experiments/RedDensity.jl" = "8f544f665f5c690f4fee00c5ec3da0417981fcdc3154c741250ff4aa824aa517"
+"src/hydro/EnergyLedger.jl" = "cc2c733430ca93d38fb75ae089d22a46fae1c7e6119e5e7729d97ccf88c5a49c"
+"src/hydro/Gravity.jl" = "ac5f0b6981317293ef683a7689f67c5b7ff5d2ae6bb8a1e9da5621fae31c49e3"
+"src/hydro/MeshMotion.jl" = "c8c448e93b4d3c3820349f835054d8587006d8178cb5b812cbdc2c2e1ec170b4"
+"src/hydro/ResidualAssembly.jl" = "d500000c65672243c8e7ca0d2ca4631f8f73311ecd67936f67097b4397bbba66"
+"src/hydro/Residuals.jl" = "c75e033ae0a9bca8436b9f824e860a7c5b6a157cbefcc3966997391552e10c25"
+"src/hydro/ZoneResponse.jl" = "987d480e605a9a64bebb5c7d9a35a6e2bdf9610ac144ac8534be50881bd07557"
+"src/kinetics/AtomRates.jl" = "413a7d6d713447bae4b15e1edae6a91195fc8c5d750ece5d2e6bb1d49a45defe"
+"src/kinetics/AtomSolve.jl" = "8c29409460ac2a922a3dbdbf506076c9dcc54940d78dcc164a4d4424336d74ae"
+"src/kinetics/AtomTables.jl" = "4d4a392bc3c903b2c47024f6cc239a82c39e31bbd9c2a2cad9672c1206c4edcd"
+"src/kinetics/H2Formal.jl" = "9b8ad97087c666fb839c4034bd2d5cb10c4445086a9932d2ea05bba9793d5252"
+"src/kinetics/H2Levels.jl" = "7a9541c72af25888fa96624bf545224e766d741fda9f9f2e4d53957ed39e8796"
+"src/kinetics/H2Lines.jl" = "b5150f24a73113f99a9b4fefa923a2f3dd550881911d52af22cb4a9f82669fb7"
+"src/kinetics/H2Material.jl" = "d1559c303db228f6273915e26cd2fc2eb8b009210bcf687b057b3a916475d9ca"
+"src/kinetics/H2Rates.jl" = "838876713c4582f01b84384adebd592bb8c5636dc7fb06f7e3d34fc9e3493298"
+"src/kinetics/ModelAtom.jl" = "132c449fce99c14648801745a98307bafa1cd953132ddb2b16a298f64abdb035"
+"src/kinetics/Neutrinos.jl" = "55c90efee39255aef7984ed899bb893a9c973d914bcc3b9d5802be36daeb374b"
+"src/kinetics/NucNet.jl" = "7ed9d3318c390cd2eef742d8e88be386bc4cf78cfaad06cf0a76ca9a3e29dff4"
+"src/kinetics/PrimordialNet.jl" = "46da6472b1a174928a0da89c2f0ea9743d454cb61976cbc312a2d471822a0595"
+"src/opacity/AtomicData.jl" = "884823f1985a11094bdf4ffdce2265c1cb464dd216d0351e2ab87b2e8518f6d6"
+"src/opacity/CollisionInduced.jl" = "91cb1a097f6b26baa1a9c4c21d167954243c3e9aee141761a62608fe9010c2f9"
+"src/opacity/HighTOpacity.jl" = "f05b25a521414fff6503aa1720dc2ffe32f3706cf4b7a24109c3219f6f59a19e"
+"src/opacity/LyaPressure.jl" = "9cff018447199185dc4cacb87fed0bd5da8e67994ac1163e1f77542249dd04d0"
+"src/opacity/MultigroupOpacity.jl" = "dd97ba5989be2bf35b3fc474524f44c49f54637ee309fdf74437d8aebecee29e"
+"src/radiation/BezierVEF.jl" = "43d9edc96a1b054166053dc547044707a21056764af0443f907429abd434fd0c"
+"src/radiation/MultigroupRad.jl" = "81b1069015062d48f037414e37dce1215b3662f2e8833214700bba7373174536"
+"src/radiation/TimeRays.jl" = "c90dea676e5752504f6278e2ceeaef4291350a3a89161bbe528a236dc2fe19ee"
+"src/solver/ActiveSet.jl" = "1cfef50223687b4fdfdfc9eb099292ee5d865a8c8e4f2fcc29966d55cd1d8238"
+"src/solver/BandAssembly.jl" = "84f189d893c890316952ac49011e33a20d51b2af5eae0a96eb09b48a38f37990"
+"src/solver/BlockSolver.jl" = "197f4227aae478e1cd686862bd69f5236d6059949c6a2a14bd9b5114b90235d0"
+"src/solver/Driver.jl" = "c4d41bff43423d4ff1cf1fc99b5810a3988a77d984cebe717fa0c59dab0339af"
+"src/solver/ErrorControl.jl" = "bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b"
+"src/solver/GMRES.jl" = "e57bea8c4a64eae64d7d915761609d9ce15819387f89326cc7ffa9d5466de3d2"
+"src/solver/H2Coupling.jl" = "c41d0df58ea8d2d8d25b31ad9d1528ed627b749b4b416abbdc05819208de0730"
+"src/solver/JacobianChecks.jl" = "bb206d03d5815ff5b9f5cce9cf1954db407b3cb9ce2798c41ad240e8e5f9ecb5"
+"src/solver/NewtonKrylov.jl" = "a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7"
+"src/solver/NewtonScaling.jl" = "1d8811d54c97fed49b21dec771d794b8c747b608de27786e2b8852dd17da784a"
+"src/solver/StageHistory.jl" = "e766f1aa6a2267a5e9f1c07600cb7ca57815c2266527ebf2fdde89a98d57ad9c"
+"src/solver/TargetTime.jl" = "0422e7a02151ad18280e1f431cb4969e45b2f5299b4b9160d1d6051653ade2f9"
+"src/solver/TimestepLimits.jl" = "39711b73e49017110f4eaf3fc0ce6f668520dfe6ea913f686f3636794e8a15b1"
+"src/solver/Trbdf2.jl" = "7782985b424509e18fb6bdcc173a4928458abb74e37beb85528c386fb496537d"

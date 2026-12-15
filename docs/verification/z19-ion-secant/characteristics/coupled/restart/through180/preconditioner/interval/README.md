@@ -45,6 +45,8 @@ are zero. Their agreement with Run 66 is therefore the same
 as in the [time and profile comparison](../../interval/README.md).
 This comparison tests a weak field on this grid. It does not
 establish behavior when a bright source alters the chemistry.
+The [coupled pulse test](../../pulse/README.md) examines the
+response when LW dissociation changes the outer H₂ abundance.
 
 ## Reproduction
 
