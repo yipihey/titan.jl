@@ -1,5 +1,6 @@
 """Account for the retained gas, H2 refresh and six continuum rows in Run 66."""
 from hashlib import sha256
+import json
 import math
 from pathlib import Path
 import re
@@ -38,7 +39,7 @@ def separate(combined, temperature, continuum):
     return gas
 
 
-def audit_step(series, replay, step, line, band, control):
+def audit_step(series, replay, step, line, band, control, powers=None):
     k = int(step["step"])
     assert all(line[key] == step[key] for key in ("step","time","time_lo","dt","escaped_erg"))
     assert step["step"] == band["step"] and step["dt"] == band["dt_s"]
@@ -61,6 +62,8 @@ def audit_step(series, replay, step, line, band, control):
         c = data[part+"/continuum"]
         mask = data[part+"/combined"]
         gas = separate(mask,data[part+"/temperature"],c)
+        if powers is not None:
+            powers[part] = gas
         assert len(gas) == n and c[::NG] == profile[f"{i}/residual"]
         if control:
             stage = accepted[i-1]
@@ -84,25 +87,43 @@ def audit_step(series, replay, step, line, band, control):
     remaining = math.fsum([adjusted,-refresh,-rad,-math.fsum(gas_terms)])
     return dict(**result,adjusted_erg=adjusted,gas_erg=math.fsum(gas_terms),
                 refresh_erg=refresh,continuum_erg=rad,remaining_erg=remaining,
-                escaped_erg=escaped,remaining_over_escape=remaining/escaped)
+                escaped_erg=escaped,remaining_over_escape=remaining/escaped if escaped else None)
 
 
-def audit(series, replay, out, control=None):
+def audit(series, replay, out, control=None, *, export=None):
+    if not __debug__:
+        raise RuntimeError("Energy verification requires Python assertions")
     reference = {r["step"]:r for r in rows(series/"steps.csv")}
     angular = {r["step"]:r["angular"] for r in rows(series/"restart.csv")}
     observer = digest(Path(__file__).resolve().parents[1]/"scripts/stream_energy_observer.jl")
     steps = rows(replay/"steps.csv")
     start = int(steps[0]["step"])
-    result = []
+    result, records = [], []
     for i,(step,line,band) in enumerate(zip(steps,rows(replay/"line_work.csv"),
                                             rows(replay/"radiation_budget.csv"),strict=True)):
         key = step["step"]
         assert int(key) == start+i and step == reference[key]
         assert line["angular"] == angular[key] and line["energy_observer"] == observer
         subprocess.run(["h5diff","-q",series/f"step-{key}.h5",replay/f"step-{key}.h5"], check=True)
-        result.append(audit_step(series,replay,step,line,band,control))
+        powers = {}
+        result.append(audit_step(series,replay,step,line,band,control,powers))
+        if export:
+            # Bind the audited powers to the reference bundle. A cold replay
+            # can have different HDF5 container bytes at identical state.
+            checkpoint = (series/f"checkpoint-{key}"/"sha256").read_text().strip()
+            records.append(dict(step=step,checkpoint=checkpoint,line=line,band=band,
+                                closure=result[-1],power=powers))
     save(out,result)
+    if export:
+        with export.open("x") as f:
+            json.dump(records,f,allow_nan=False,separators=(",",":"))
 
 
 if __name__ == "__main__":
-    audit(*map(Path,sys.argv[1:]))
+    import argparse
+    cli = argparse.ArgumentParser(description=__doc__)
+    for name in ("series","replay","out"):
+        cli.add_argument(name,type=Path)
+    cli.add_argument("control",type=Path,nargs="?")
+    cli.add_argument("--export",type=Path,help="Write verified stage powers for pack_stream_frames.py")
+    audit(**vars(cli.parse_args()))

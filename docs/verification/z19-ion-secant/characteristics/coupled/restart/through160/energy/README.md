@@ -78,7 +78,8 @@ obs="$en/observer"
 diff -r "$en/audit" "$OUT/gas-audit"
 python3 -B test/check_stream_gas_work.py "$gas" "$OUT/gas-audit" "$OUT/gas-summary.csv"
 python3 -B test/check_stream_gas_work.py "$combo" "$OUT/gas-audit" "$OUT/combo-summary.csv"
-python3 -B test/check_stream_closure.py "$ref" "$obs" "$OUT/closure152.csv" "$gas"
+python3 -B test/check_stream_closure.py "$ref" "$obs" "$OUT/closure152.csv" "$gas" --export="$OUT/verified.json"
+cmp "$en/verified.json" "$OUT/verified.json"
 for f in gas-summary combo-summary closure152; do cmp "$en/$f.csv" "$OUT/$f.csv"; done
 ```
 

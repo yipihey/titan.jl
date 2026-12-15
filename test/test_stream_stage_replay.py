@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from pack_stream_frames import join_boundary, join_lw, join_stage_replay, newton_pairs, rows, sha, write
+from pack_stream_frames import join_boundary, join_energy, join_lw, join_stage_replay, newton_pairs, rows, sha, write
 from stream_series import restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
@@ -23,6 +23,47 @@ def frames():
 
 
 class StageReplay(unittest.TestCase):
+    def test_sparse_energy(self):
+        import copy
+        import json
+        gamma = 2-math.sqrt(2)
+        tr = gamma*(1+(1-gamma)**2/(gamma*(2-gamma)))
+        step = dict(step="1",time="1",time_lo="0",dt="1",escaped_erg="2")
+        audit = dict(step=step,checkpoint="state",power=dict(tr=[1.,-1.],bdf=[0.,0.]),
+                     line=dict(step,angular="rays",tr_escape=2.,bdf_escape=2.,
+                               tr_held=1.,bdf_held=1.,held_erg=1.,
+                               energy_observer=sha((ROOT/"scripts/stream_energy_observer.jl").read_bytes())),
+                     band=dict(step="1",signed_erg="3"),
+                     closure=dict(step=1,adjusted_erg=5.,escaped_erg=2.,continuum_erg=3.,
+                                  gas_erg=0.,refresh_erg=1.,remaining_erg=1.,tr_gas_erg=0.,bdf_gas_erg=0.))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"powers.json"
+            def attach(data):
+                meta = dict(fields=[["old","profile"]],scalars=["step","dt_s","imbalance","h2_escaped_erg"],
+                            frames=[dict(s=[k,1.,5.,2.],n=2,off=8*k) for k in range(3)])
+                path.write_text(json.dumps(data))
+                raw,_,_ = join_energy(meta,struct.pack("<6f",*range(6)),[path],[step],
+                                      [dict(angular="rays")],["state"])
+                return meta,struct.unpack("<18f",raw)
+            meta,binary = attach([audit])
+            self.assertEqual(binary[::6],(0.,2.,4.))
+            self.assertEqual([f["off"] for f in meta["frames"]],[0,24,48])
+            self.assertTrue(all(map(math.isnan,binary[2:6]+binary[14:])))
+            self.assertEqual(binary[8:12],struct.unpack("<4f",struct.pack("<4f",tr/2,-tr/2,0.,0.)))
+            self.assertEqual(meta["frames"][1]["s"][-5:],[0.,0.,0.,1.,1.])
+            for k in (0,2):
+                self.assertEqual(meta["frames"][k]["s"][-5:],[None]*5)
+            for data in ([],[audit,audit],[dict(audit,checkpoint="wrong")]):
+                with self.assertRaises(ValueError):
+                    attach(data)
+            for source,key,value in (("line","angular","wrong"),("line","time_lo","1e-14"),
+                                     ("line","tr_held",2.),("power","tr",[1.,2.]),
+                                     ("closure","remaining_erg",0.),("band","signed_erg",0.)):
+                bad = copy.deepcopy(audit)
+                bad[source][key] = value
+                with self.assertRaises(ValueError):
+                    attach([bad])
+
     def test_ray_boundary(self):
         def meta():
             return dict(scalars=["step"],frames=[dict(s=[k]) for k in range(2)])

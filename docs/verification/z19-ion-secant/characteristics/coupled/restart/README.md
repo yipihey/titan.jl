@@ -12,6 +12,10 @@ timestep selection, local radiation accuracy and the physical
 timescale of central density growth.
 The [step 140 archive](through140/README.md) includes the first
 consecutive Newton retries and four further central LW flux reversals.
+The [step 150 archive](through150/README.md) includes independent
+adaptive LW trials. The [step 160 archive](through160/README.md)
+includes a shell-level energy audit and replay of the large imbalance
+at step 151.
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on

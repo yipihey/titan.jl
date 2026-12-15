@@ -44,9 +44,27 @@ solves, with 34 Newton iterations in TR and 30 in BDF.
 [Step timers](leg/cost.csv) totalled 1,548 s on one thread, excluding
 parent replay. Peak process RSS was 6.63 GB. The [packed replay](view)
 holds 161 frames including the initial state. Its compressed profile
-payload uses 2,587,815 bytes for 9,209,200 bytes of Float32 data.
+payload uses 2,592,371 bytes for 9,338,000 bytes of Float32 data.
 The scientific restart requires a native checkpoint with angular
 history. Use [checkpoint 160](checkpoint-160/sha256) to continue.
+
+## Inspect the residual by shell
+
+Use `?run=run66&view=energy-h2&step=151` to see the signed ledger.
+**Inspect gas by shell** opens the zone with the largest absolute
+stage contribution. The direct link is
+`?run=run66&view=gas-residual&step=151`. Both stage profiles divide
+signed, time-weighted shell work by the same magnitude of whole-step
+H₂ escape. These fractions can be negative. They do not measure
+fractional temperature errors. The two new Float32 columns added
+4,556 compressed bytes to this replay.
+
+Only 151 and 152 have [verified powers](energy/verified.json).
+Unmeasured terms stay blank in the CSV, even when the overall
+imbalance is known. The packer checks the checkpoint, both clock
+words, angular digest, source version, H₂ quadrature, shell sums
+and adjusted balance. The [independent audit](energy/README.md)
+also checks the underlying HDF5 datasets.
 
 ## Reproduction
 
@@ -92,7 +110,11 @@ cmp "$v/checked.csv" "$OUT/frames160/checked.csv"
 h5diff -q "$v/cloud.h5" "$OUT/series160.h5"
 "${j[@]}" scripts/stream_lw.jl "${inputs[@]}" "$series" "$OUT/lw160"
 "${j[@]}" scripts/pack_ir_coupled.jl boundary "$OUT/series160.h5" "$OUT/rerun-boundary160.csv"
+python3 -B test/check_stream_closure.py "$series" "$v/energy/observer" "$OUT/closure160.csv" \
+    "$v/energy/gas" --export="$OUT/powers160.json"
+cmp "$v/energy/closure152.csv" "$OUT/closure160.csv"
 python3 -B scripts/pack_stream_frames.py --boundary="$OUT/rerun-boundary160.csv" --lw="$OUT/lw160" \
+    --energy="$OUT/powers160.json" \
     --recorded="$prior/leg/parent-stages.csv" --recorded="$prior/leg/stages.csv" --recorded="$leg/stages.csv" \
     "$series" "$OUT/frames160" "$OUT/view160" "$z" "$OUT/pair120" "$OUT/newton114" \
     "$OUT/weak" "$OUT/late" "$OUT/newton133"
@@ -110,5 +132,5 @@ node test/explorer_ir_stream.cjs "$URL" "$v/checked.csv" "$z/fixed/check/work.cs
     "$OUT/pair120/stages.csv" "$OUT/newton114/stages.csv" "$OUT/weak/stages.csv" \
     "$OUT/late/stages.csv" "$OUT/newton133/stages.csv" \
     "$prior/leg/parent-stages.csv" "$prior/leg/stages.csv" "$v/leg/stages.csv" \
-    --boundary="$v/boundary.csv" --centre="$v/lw/history.csv"
+    --boundary="$v/boundary.csv" --centre="$v/lw/history.csv" --energy="$v/energy/verified.json"
 ```

@@ -51,6 +51,8 @@ input[type=number]::placeholder { color: var(--faint) }
 .chip span { color: var(--faint); font-size: 11px; letter-spacing: 0.04em }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
 .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center }
+#energyTerms { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px; margin:12px 0 }
+#energyTerms output { display:block; font:14px var(--mono); color:var(--fg); font-variant-numeric:tabular-nums }
 .sw { display: inline-block; width: 18px; height: 2px; vertical-align: middle; margin-right: 6px; border-radius: 1px }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px }
 .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px 8px; min-width: 0; display: grid; gap: 4px }
@@ -334,6 +336,18 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="zoneNote" hidden></p>
+    <div id="energyAudit" hidden>
+      <div class="sechead"><h3>Signed energy terms (erg) · step <span id="energyStep"></span></h3>
+        <button type="button" id="energyShell">Inspect gas by shell</button></div>
+      <div class="key" id="energyTerms">
+        <div>Gas with fixed H₂<output data-term="held_gas_erg"></output></div>
+        <div>H₂ refresh<output data-term="h2_refresh_erg"></output></div>
+        <div>Continuum<output data-term="radiation_signed_erg"></output></div>
+        <div>Remainder<output data-term="energy_remainder_erg"></output></div>
+        <div>Total imbalance<output data-term="imbalance"></output></div>
+      </div>
+      <p class="note">The first four terms sum to the signed step imbalance. The remainder includes other unresolved terms and roundoff. A dash means the value is unavailable.</p>
+    </div>
     <div id="formationInfo" hidden>
       <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Centre · shell 1</span>
         <span><i class="sw" style="background:var(--run-b)"></i>Cloud · all shells</span></div>
@@ -486,6 +500,9 @@ const PANELS = [
     c: [["pressure_support", "pressure", false, false, "--run-a"], ["radiation_support", "radiation", false, false, "--run-b"]],
     none: "No nonzero support ratios here. Probe individual faces for zeros or missing values." },
   // multigroup
+  { s: "mg", t: "Gas residual by shell / |escaping H₂ energy|", leg: true, cur: true, ref: 0,
+    c: [["gas_tr_fraction","TR",false,false,"--run-a"],["gas_bdf_fraction","BDF",false,false,"--run-b"]],
+    none: "No gas residuals recorded at this step or H₂ escape is zero." },
   { s: "mg", t: "IR · |step-averaged luminosity| (erg s⁻¹)", face: true, log: true, abs: true, leg: true,
     c: [["stream_ray", "ray integral", false, false, "--run-a"], ["stream_lab", "lab reconstruction", false, false, "--run-b"]] },
   { s: "mg", t: "IR · |energy above bath| (erg cm⁻³)", log: true, abs: true, leg: true,
@@ -957,6 +974,17 @@ couplingNotes.centre_growth_ff = "Δln ρ divided by Δt / t_ff in the central s
 const streamNote = "Group 1 relative to the initial isotropic bath. Both TR-BDF2 intervals contribute. H₂ line transfer has its own escape budget.";
 couplingTracks.stream_lab_imbalance = ["Unadjusted step imbalance (erg)",false];
 couplingTracks.stream_boundary_shift = ["IR boundary correction (erg)",false];
+const gasTerms = {
+  tr_gas_erg:["TR · gas residual (erg)","Trapezoidal stage, including the BDF history weight."],
+  bdf_gas_erg:["BDF · gas residual (erg)","Endpoint stage."],
+  held_gas_erg:["Gas residual with fixed H₂ (erg)","Sum of the two weighted gas residuals with the H₂ losses used during the solve."],
+  h2_refresh_erg:["H₂ refresh (erg)","Escaping H₂ energy from the fresh transfer minus the held losses integrated during the gas solve."],
+  energy_remainder_erg:["Energy remainder (erg)","Signed step imbalance minus the gas residual, H₂ refresh and signed continuum residual. Its cause is unresolved."]
+};
+for (const [name,[title,note]] of Object.entries(gasTerms)) {
+  couplingTracks[name] = [title,false];
+  couplingNotes[name] = note+" Signed energy over the accepted step. Only audited steps have values.";
+}
 couplingNotes.stream_lab_imbalance = "Signed step imbalance in the standard ledger, which reconstructs the IR boundary power in the lab frame. Add the IR boundary correction to compare with the energy equation actually solved.";
 couplingNotes.stream_boundary_shift = "Integrated outward IR ray energy minus reconstructed lab energy at the outer boundary. Both TR-BDF2 stages contribute. This correction changes the energy accounting only. H₂ line escape remains separate.";
 for (const [name,title,log,detail] of [
@@ -2516,8 +2544,23 @@ function formationBracket(frames) {
   }
   return "No upward crossing observed. We compare consecutive steps where both central rates are positive.";
 }
+function drawEnergyAudit(yk) {
+  const run = RUNS[ST.run];
+  const show = run.scalars.includes("held_gas_erg") && (Object.hasOwn(gasTerms,yk) ||
+    ["step_imbalance_per_h2","imbalance","radiation_signed_erg"].includes(yk));
+  $("energyAudit").hidden = !show;
+  if (!show) return;
+  const {s,f} = run.frames[ST.i];
+  $("energyStep").textContent = s.step;
+  for (const el of $("energyTerms").querySelectorAll("output")) {
+    const x = s[el.dataset.term];
+    el.textContent = finite(x) ? fmt(x) : "—";
+  }
+  $("energyShell").disabled = !f.gas_bdf_fraction?.some(finite);
+}
 function drawTrack() {
   const cv = $("track"), yk = $("ty").value, xk = $("tx").value, { g, w, h } = setup(cv);
+  drawEnergyAudit(yk);
   const track = yk === "@zone" ? ST.zoneTrack : null;
   $("trh").textContent = track ? track.label : (SLAB[yk] || [yk])[0];
   $("zoneNote").hidden = !track;
@@ -3091,6 +3134,25 @@ function openStepTrack(key) {
   drawTrack(); drawPhot(); drawNuc();
   $("sec_track").scrollIntoView();
 }
+function openGasResidual(index) {
+  const run = RUNS[ST.run];
+  if (!run?.fin.has("gas_bdf_fraction") || index<0 || index>=run.frames.length) return;
+  const {f,n} = run.frames[index];
+  let zone=0, peak=-1, field="gas_bdf_fraction";
+  for (const key of ["gas_bdf_fraction","gas_tr_fraction"]) {
+    for (let j=0; j<n; ++j) {
+      const size = Math.abs(f[key][j]);
+      if (size>peak) { peak=size; zone=j; field=key; }
+    }
+  }
+  seek(index);
+  $("field").value = field;
+  $("zone").value = zone+1;
+  selectZone();
+  const k=PANELS.findIndex(p=>p.c.some(([key])=>key==="gas_bdf_fraction"));
+  $("pcard"+k).scrollIntoView({block:"center"});
+}
+$("energyShell").addEventListener("click",()=>openGasResidual(ST.i));
 function openFace(section, fallback) {
   const R = RUNS[ST.run], field = QS.get("field");
   const panel = key => PANELS.findIndex(p=>p.face && p.s===section && p.c.some(([name])=>name===key));
@@ -3538,6 +3600,11 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
+  if (requested===ST.run && QS.get("view")==="gas-residual") {
+    const frames=RUNS[ST.run].frames;
+    openGasResidual(QS.has("step") ? frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) :
+      frames.findLastIndex(fr=>fr.f.gas_bdf_fraction?.some(finite)));
+  }
   const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;

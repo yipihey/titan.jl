@@ -3,16 +3,16 @@
   "source": {
     "label": "ABN02 \u00b7 infrared characteristics",
     "source_id": "c73d9105c716baf9e4be7ef6f4d992778a0751d1f70750d147729272558a8097",
-    "provenance_id": "dfec27ad1bf65a7b8d2ee2b10a2336a7697bb22af44a569130a3f1d4eb640cc8",
+    "provenance_id": "84040483a5d13f0d916126f46111e93a037fbe3b1623a8ec6c02d41c3e2b528c",
     "transient_ir": true,
     "h2_cia": true,
     "regular_sphere": true,
-    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111, 121, 131, 141, 151 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114, 67, 93, 126, 127, 133, 134 only. Recorded directly at 140. Recorded directly at 141\u2013150. Recorded directly at 151\u2013160. LW diagnostics cover fully thin interior faces at accepted endpoints. Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available."
+    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111, 121, 131, 141, 151 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114, 67, 93, 126, 127, 133, 134 only. Recorded directly at 140. Recorded directly at 141\u2013150. Recorded directly at 151\u2013160. LW diagnostics cover fully thin interior faces at accepted endpoints. Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available. Signed gas and continuum residuals available for 2 audited steps."
   },
-  "raw_sha256": "277c9ab6aba1a686400785f82e13515857e1c9a83c418e52321469ce3eba49b5",
+  "raw_sha256": "08f8f45530e2780f44721bd1e7ca7bddd0e0f3085856f003a4bdeba680349a15",
   "files": {
-    "frames.json": "7e43e25de3ce86e840a188a6e78b5a86d9501d5b4de5dc638b743dac48a38de5",
-    "frames.b4.gz": "6ceecd53a319c28b185c4ca58758da03241f80909d2e8e4b47049c194f91f16e",
+    "frames.json": "65542e53e9a3ab0a84d182fdd6deef496f61993eb5828ec11ebdf5c662e66836",
+    "frames.b4.gz": "5518db21418e08583514d75eb5b74df38b9a4ee40b729b4e1e7c90c7ceb595b0",
     "perf.csv": "a4ee062092a902012891004d77afcae66df0c0f78329fc9a151cfd6f76490475"
   }
 }

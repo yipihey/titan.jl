@@ -3,13 +3,13 @@ import json
 import math
 from pathlib import Path
 import struct
-import sys
 import tomllib
 from tempfile import TemporaryDirectory
 
 from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
 from stream_series import restart_steps
 from stream_progress import FIELDS, stage_values
+from cloud_retry_cost import GAMMA, C2
 
 
 def newton_pairs(folder, trial, steps, angular):
@@ -205,7 +205,71 @@ def join_boundary(index, trial, path):
     return identity(records)
 
 
-def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None):
+def join_energy(index, raw, paths, steps, checked, hashes):
+    """Attach sparse, independently verified step records from check_stream_closure.py."""
+    note = ("Signed gas residual per shell with H₂ held fixed. Each stage includes its "
+            "time weight and uses the same whole-step |escaping H₂ energy| as divisor. "
+            "Float32. Missing for zero escape or an unaudited step.")
+    fields = [[f"gas_{key}_fraction",note] for key in ("tr","bdf")]
+    if set(f[0] for f in fields).intersection(f[0] for f in index["fields"]):
+        raise ValueError("Duplicate gas profiles")
+    columns = ("tr_gas_erg","bdf_gas_erg","held_gas_erg","h2_refresh_erg","energy_remainder_erg")
+    frames = serve.extend_frames(index,columns)
+    records = {}
+    observer = sha(Path(__file__).with_name("stream_energy_observer.jl").read_bytes())
+    for path in paths:
+        entries = json.loads(path.read_bytes())
+        if not entries:
+            raise ValueError("Empty energy audit")
+        for r in entries:
+            k = int(r["step"]["step"])
+            line,band,ledger = r["line"],r["band"],r["closure"]
+            if (k in records or k not in frames or k < 1 or r["step"]!=steps[k-1]
+                    or r["checkpoint"]!=hashes[k-1] or line["angular"]!=checked[k-1]["angular"]
+                    or line["energy_observer"]!=observer or ledger["step"]!=k or int(band["step"])!=k
+                    or any(line[key]!=r["step"][key] for key in ("step","time","time_lo","dt","escaped_erg"))):
+                raise ValueError("Energy audit belongs to a different step or overlaps another audit")
+            records[k] = r
+    binary = bytearray()
+    b = (1-GAMMA)**2/(GAMMA*(2-GAMMA))
+    for k in range(len(frames)):
+        frame = frames[k]
+        n, offset = frame["n"],frame["off"]
+        frame["off"] = len(binary)
+        binary.extend(raw[offset:offset+4*n*len(index["fields"])])
+        if k not in records:
+            binary.extend(struct.pack("<f",math.nan)*(2*n))
+            continue
+        r = records[k]
+        line,band,ledger = r["line"],r["band"],r["closure"]
+        s = dict(zip(index["scalars"],frame["s"],strict=True))
+        dt, escape = s["dt_s"], s["h2_escaped_erg"]
+        if (ledger["adjusted_erg"]!=s["imbalance"] or ledger["escaped_erg"]!=escape
+                or ledger["continuum_erg"]!=float(band["signed_erg"])):
+            raise ValueError("Mismatched energy budget")
+        for name,total in (("held","held_erg"),("escape","escaped_erg")):
+            value = dt*(GAMMA*(1+b)*float(line["tr_"+name])+C2*float(line["bdf_"+name]))
+            if value!=float(line[total]):
+                raise ValueError("Inconsistent H₂ work")
+        work = []
+        for part,h in (("tr",dt*GAMMA*(1+b)),("bdf",dt*C2)):
+            power = r["power"][part]
+            if (len(power)!=n or not all(map(math.isfinite,power)) or
+                    h*math.fsum(power)!=ledger[part+"_gas_erg"]):
+                raise ValueError("Inconsistent shell powers")
+            terms = [h*x for x in power]
+            work.extend(terms)
+            binary.extend(struct.pack(f"<{n}f",*(x/abs(escape) if escape else math.nan for x in terms)))
+        gas, change = math.fsum(work),escape-float(line["held_erg"])
+        rest = math.fsum([s["imbalance"],-gas,-change,-ledger["continuum_erg"]])
+        if (gas,change,rest)!=(ledger["gas_erg"],ledger["refresh_erg"],ledger["remaining_erg"]):
+            raise ValueError("Inconsistent energy decomposition")
+        frame["s"][-len(columns):] = [ledger["tr_gas_erg"],ledger["bdf_gas_erg"],gas,change,rest]
+    index["fields"].extend(fields)
+    return binary,identity(records),[records[k]["band"] for k in sorted(records)]
+
+
+def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None, energy=()):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -217,7 +281,8 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
         raise ValueError("Incomplete frame export")
     names = [f[0] for f in index["fields"]]
     perf, solver, hashes = [], [], []
-    for k, (r, c, check, restart) in enumerate(zip(rows(trial/"steps.csv"), rows(trial/"cost.csv"),
+    steps = rows(trial/"steps.csv")
+    for k, (r, c, check, restart) in enumerate(zip(steps, rows(trial/"cost.csv"),
                                                    checked, rows(trial/"restart.csv"), strict=True), 1):
         bundle = trial/f"checkpoint-{k}"
         checkpoint = sha((bundle/"stream.h5").read_bytes())
@@ -273,6 +338,11 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
     if boundary:
         stamp["boundary"] = join_boundary(index,trial,boundary)
         cost_note += " Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available."
+    if energy:
+        if not boundary:
+            raise ValueError("Energy rows require the direct IR boundary ledger")
+        raw,stamp["energy"],bands = join_energy(index,raw,energy,steps,checked,hashes)
+        cost_note += f" Signed gas and continuum residuals available for {len(bands)} audited steps."
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
                    review="Experimental streaming trial from Run 63’s initial state. "
@@ -282,8 +352,11 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
         files = Path(tmp)
         write(files/"perf.csv", perf)
         write(files/"solver.csv", solver)
-        serve.join_steps(index, files/"solver.csv", serve.LEDGERS["solver.csv"])
-        if lw:
+        modes = serve.join_steps(index, files/"solver.csv", serve.LEDGERS["solver.csv"])
+        if energy:
+            write(files/"radiation_budget.csv",bands)
+            serve.join_radiation(index,files/"radiation_budget.csv",modes)
+        if lw or energy:
             frames = files/"export"
             frames.mkdir()
             (frames/"frames.json").write_text(json.dumps(index,allow_nan=False))
@@ -293,11 +366,16 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
 
 
 if __name__ == "__main__":
-    boundary = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--boundary=") else None
-    lw = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--lw=") else None
-    recorded = []
-    while len(sys.argv)>1 and sys.argv[1].startswith("--recorded="):
-        recorded.append(Path(sys.argv.pop(1).split("=",1)[1]))
-    if len(sys.argv)<4:
-        raise SystemExit("Expected [--boundary=CSV] [--lw=DIR] [--recorded=CSV...] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
-    pack(*map(Path,sys.argv[1:]),lw=lw,recorded=recorded,boundary=boundary)
+    import argparse
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--boundary",type=Path)
+    cli.add_argument("--lw",type=Path)
+    cli.add_argument("--recorded",action="append",type=Path,default=[])
+    cli.add_argument("--energy",action="append",type=Path,default=[],
+                     help="Audited step powers from check_stream_closure.py --export")
+    for name in ("trial","frames","out"):
+        cli.add_argument(name,type=Path)
+    cli.add_argument("replays",type=Path,nargs="*")
+    args = cli.parse_args()
+    pack(args.trial,args.frames,args.out,*args.replays,lw=args.lw,recorded=args.recorded,
+         boundary=args.boundary,energy=args.energy)

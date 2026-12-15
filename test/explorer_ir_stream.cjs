@@ -4,6 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
+const audits = [];
+while (traces.at(-1)?.startsWith("--energy="))
+  audits.push(...JSON.parse(fs.readFileSync(traces.pop().slice("--energy=".length),"utf8")));
 const centre = traces.at(-1)?.startsWith("--centre=") ? csv(traces.pop().slice("--centre=".length)) : null;
 const boundary = traces.at(-1)?.startsWith("--boundary=") ? csv(traces.pop().slice("--boundary=".length)) : null;
 function csv(file) {
@@ -115,6 +118,49 @@ async function verify(browser,mobile) {
     await page.goto(track.toString());
     await page.waitForFunction(()=>window.__ready);
     assert.equal(await page.inputValue("#ty"),"step_imbalance_per_h2");
+    if (audits.length) {
+      const data = new Map(audits.map(r=>[r.closure.step,r]));
+      assert.equal(data.size,audits.length);
+      const names = {tr_gas_erg:"tr_gas_erg",bdf_gas_erg:"bdf_gas_erg",held_gas_erg:"gas_erg",
+        h2_refresh_erg:"refresh_erg",energy_remainder_erg:"remaining_erg",radiation_signed_erg:"continuum_erg"};
+      for (const frame of times) {
+        const audit = data.get(+frame.step);
+        for (const [key,source] of Object.entries(names)) {
+          if (audit) assert.equal(+frame[key],audit.closure[source]);
+          else assert.equal(frame[key],"");
+        }
+      }
+      await page.evaluate(()=>window.__ex.seek(0));
+      assert(await page.locator("#energyShell").isDisabled());
+      for (const {closure:c,power,step} of audits) {
+        await page.evaluate(k=>window.__ex.seek(k),c.step);
+        assert.equal(await page.textContent("#energyStep"),String(c.step));
+        assert.equal((await page.locator("#energyTerms output").allTextContents()).length,5);
+        if (!c.escaped_erg) continue;
+        await page.click("#energyShell");
+        const profile=await download("profile");
+        const gamma=2-Math.sqrt(2), b=(1-gamma)**2/(gamma*(2-gamma));
+        let peak=-1, zone, field;
+        for (const [part,h] of [["bdf",step.dt*((1-gamma)/(2-gamma))],["tr",step.dt*gamma*(1+b)]]) {
+          const name="gas_"+part+"_fraction";
+          assert.equal(profile.length,power[part].length);
+          for (const [j,shell] of profile.entries()) {
+            const ratio=Math.fround(h*power[part][j]/Math.abs(c.escaped_erg));
+            assert.notEqual(shell[name],"");
+            assert.equal(+shell[name],ratio);
+            if (Math.abs(ratio)>peak) { peak=Math.abs(ratio); zone=j+1; field=name; }
+          }
+        }
+        assert.equal(await page.inputValue("#zone"),String(zone));
+        assert.equal(await page.inputValue("#field"),field);
+      }
+      const target = audits[0].closure.step;
+      track.searchParams.set("view","gas-residual");
+      track.searchParams.set("step",target);
+      await page.goto(track.toString());
+      await page.waitForFunction(k=>window.__ready && window.__ex.ST.i===k,target);
+      assert.match(await page.inputValue("#field"),/^gas_(tr|bdf)_fraction$/);
+    }
   }
   if (centre) {
     assert.equal(times[0].centre_dt_over_ff,"");
