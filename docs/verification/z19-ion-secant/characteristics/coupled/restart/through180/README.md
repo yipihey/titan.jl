@@ -50,6 +50,11 @@ the outermost shell responded most strongly to a brighter LW
 field. The test keeps the reference trajectory unchanged. There
 is no stellar source in this part of the trajectory.
 
+Reusing the [angular response](preconditioner/README.md) in the
+joint preconditioner reduced the trial's 340 GMRES iterations
+to 76 on step 171. The decoded solution and both stages matched
+the partition control exactly.
+
 The [energy audit](energy/closure.csv) gives 1.64 × 10⁻⁸ for the
 sum of absolute step defects divided by H₂ escape after correcting
 for the measured IR boundary flux. The maximum unexplained
