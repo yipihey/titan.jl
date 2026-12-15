@@ -65,6 +65,28 @@ reused all earlier bytes at both updates. It transferred another
 decoded profiles matched by SHA-256 and displayed central temperature
 and timestep matched the archived diagnostics at each check.
 
+## The pulse returns on the finer grid
+
+In the independent [Run 65 continuation](pulse/solver.csv) the
+[central temperature](pulse/centre.csv) rises from 142.56 K at
+449,938 years to 158.89 K at 463,500 years. Central density rises
+18.33% while the central H₂ lines cool the gas. As in the
+[earlier fine calculation](../../z19-density/nested199/pulse/README.md),
+the compression extends well beyond the first sphere.
+
+* The [largest absolute log density change](pulse/peak.csv) at
+  steps 45–49 moves inward from shell 132 to 114. At step 50
+  the first 130 positive-radius faces move outward.
+* At steps 42–54, the [first two shells](pulse/flow.csv) differ
+  by at most 1.20 × 10⁻¹⁰ K. Their outer-face velocities divided
+  by radius agree to 8.12 × 10⁻¹¹ relative. The origin is at rest.
+  There is no evidence of isolated heating at the origin here.
+* Steps 45–49 span 6.4 to 15.7 local acoustic crossings at the
+  peak change. Estimate the sound speed from the mean face speed
+  and exported Float32 Mach number. The [earlier refinement](../../z19-density/nested199/pulse/matched/longer/README.md)
+  found strong sensitivity to time resolution. The recurrence
+  alone cannot establish the physical amplitude of this wave.
+
 ## Reproduction
 
 Use the [Run 63 shell environment](../README.md) and initial 100-shell
@@ -99,6 +121,12 @@ head -25 "$d/paired/shared.csv" | cmp - "$OUT/fine23/paired/shared.csv"
 python3 -B scripts/cloud_cost.py "$d" 23 24 34
 python3 -B scripts/cloud_prefix.py "$Y" 34 "$OUT/base34" --extend
 python3 -B scripts/cloud_cost.py "$OUT/base34" 23 24 34
+python3 -B scripts/cloud_prefix.py "$FINE" 54 "$OUT/pulse" --extend
+head -39 "$OUT/pulse/prefix.sha256" | cmp - "$d/prefix.sha256"
+tail -20 "$OUT/pulse/prefix.sha256" | cmp - docs/verification/z19-ion-secant/199/pulse/extension.sha256
+python3 -B scripts/cloud_acoustics.py "$FINE" 42 54 > "$OUT/pulse/centre.csv"
+python3 -B scripts/cloud_acoustics.py "$FINE" 42 54 --central-flow > "$OUT/pulse/flow.csv"
+python3 -B scripts/cloud_acoustics.py "$FINE" 42 54 --peak-change > "$OUT/pulse/peak.csv"
 ```
 
 For a live check set PUBLIC to the explorer root and run during
