@@ -1,5 +1,9 @@
 # Run 66 · restart and replay of the early cloud
 
+The [continuation through step 73](continuation/README.md)
+checks the cloud against the red ABN02 profiles. It uses this
+experiment's original step 40 bundle.
+
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on
 the same 100 shells. The first 23 clocks are imposed for comparison.

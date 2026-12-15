@@ -61,9 +61,13 @@ def compare(root,step,epoch):
     source = source_profile(root,red=red)
     if source.read_bytes() != (ROOT/"data"/source.name).read_bytes():
         raise ValueError("Different starting profile")
+    yield from compare_snapshot(snapshot(root,step),step,epoch,red=red)
+
+
+def compare_snapshot(snap,step,epoch,*,red):
+    """Compare a checked material snapshot with the selected figure."""
     table = THIRD if epoch=="third" else ROOT/"data/abn02_red_fig2.csv"
     target = (0 if red else 9000000)+(300000 if epoch=="third" else 0)
-    snap = snapshot(root,step)
     dt = math.fsum([snap.time,-target*YEAR,snap.time_lo])
     data = profiles(snap)
     with table.open() as f:

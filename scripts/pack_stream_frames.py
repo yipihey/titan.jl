@@ -57,11 +57,18 @@ def pack(trial, frames, dest):
                            h2_transfers=restart["transfers"],h2_reuses=restart["reuses"]))
     stamp = dict(checkpoints=hashes, checked=sha((frames/"checked.csv").read_bytes()),
                  frame_data=sha(raw), steps=identity(solver), performance=identity(perf))
+    cost_note = "First step includes compilation."
+    if (trial/"resumed_at").exists():
+        k = int((trial/"resumed_at").read_text())
+        if not 0 < k < len(checked):
+            raise ValueError("Unknown restart step")
+        stamp["resumed_at"] = k
+        cost_note = f"Resumed from step {k}. Steps 1 and {k+1} include compilation."
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
                    review="Experimental streaming trial from Run 63’s initial state. "
                           "Direct infrared power in energy rows. Imposed comparison clocks through 23, "
-                          "adaptive thereafter. First step includes compilation.")
+                          "adaptive thereafter. "+cost_note)
     with TemporaryDirectory() as tmp:
         files = Path(tmp)
         write(files/"perf.csv", perf)
