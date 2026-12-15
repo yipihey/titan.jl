@@ -72,6 +72,37 @@ passed. Additional exact replays supply stage counts at 67, 93,
 126 and 127. At 127 the total of 2,995 linear iterations includes
 2,005 on the discarded attempt. Missing stage counts remain blank.
 
+## How well is central collapse resolved in time?
+
+Run 66 takes steps longer than the endpoint central gas free-fall
+time from 65 through 85. The largest ratio occurs at 73. Density
+increases by about 58% in that step. Even with an implicit integrator,
+such a change in one step calls for comparison at a finer resolution.
+
+| Step | Δt (yr) | Central t_ff (yr) | Δt / t_ff | Δln ρ / (Δt / t_ff) |
+|---:|---:|---:|---:|---:|
+| 67 | 92,401 | 71,284 | 1.296 | 0.335 |
+| 73 | 65,706 | 17,362 | 3.785 | 0.121 |
+| 93 | 835.83 | 2,034 | 0.411 | 0.393 |
+| 130 | 28.516 | 704.73 | 0.0405 | 0.758 |
+
+The [endpoint records](checked.csv) give gas density ρ in g cm⁻³.
+Use t_ff = √(3π / (32 G ρ)), G = 6.67430 × 10⁻⁸ in cgs and
+31,557,600 seconds per year. The uniform pressureless gas reference
+omits the dark halo and pressure support. The rate uses the finite
+change in natural log density in a fixed central volume, including
+advection. It does not follow a single fluid parcel. For long steps
+the endpoint reference can differ substantially from the initial one.
+
+The explorer links `?run=run66&view=central-step&step=73` and
+`?run=run66&view=collapse&step=73` select the two ratios. They
+use the scalar log₁₀(ρ / m_H) with m_H = 1.6735575 × 10⁻²⁴ g.
+The growth rate requires adjacent steps with consistent clocks and
+the same stored outer radius of shell 1. A small change below the
+precision of the stored radius or log density can go undetected.
+The browser check compares the exported series against the native
+densities, starting the density differences at step 2.
+
 ## Inspecting the central radiation flux
 
 Open the history selector and choose **LW · central flux mismatch**.

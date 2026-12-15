@@ -5,8 +5,11 @@ checks the cloud against the red ABN02 profiles. It uses this
 experiment's original step 40 bundle.
 The [step 96 archive](through96/README.md) includes the expanded
 explorer replay and diagnostics for rejected steps.
-The [step 110 archive](through110/README.md) is the latest verified
-prefix, with a 34-interval radiation restart and 111 explorer frames.
+The [step 110 archive](through110/README.md) includes a 34-interval
+radiation restart. The [step 120](through120/README.md) and
+[step 130](through130/README.md) continuations include checks on
+timestep selection, local radiation accuracy and the physical
+timescale of central density growth.
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on

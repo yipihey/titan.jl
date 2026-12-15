@@ -56,6 +56,22 @@ async function verify(browser,mobile) {
   assert.equal(+times[19].stream_fraction,+expected[18].escaped / +expected[18].raw);
   assert(times[19].provenance_sha256.includes(result.source));
   if (centre) {
+    assert.equal(times[0].centre_dt_over_ff,"");
+    assert.equal(times[0].centre_growth_ff,"");
+    // Compare against native centre densities, independently of the
+    // browser's conversion from decimal log number density. Test
+    // changes in log units so a short step cannot magnify roundoff.
+    for (const [i,row] of expected.entries()) {
+      const frame=times[i+1], rho=+row.centre_rho;
+      const ratio=+row.dt*Math.sqrt(32*6.67430e-8*rho/(3*Math.PI));
+      assert(Math.abs(+frame.centre_dt_over_ff/ratio-1) < 32*Number.EPSILON);
+      if (i) {
+        const delta=Math.log(rho/expected[i-1].centre_rho);
+        const scale=Math.max(1,Math.abs(Math.log(rho/1.6735575e-24)));
+        assert.notEqual(frame.centre_growth_ff,"");
+        assert(Math.abs(+frame.centre_growth_ff*ratio-delta) < 16*Number.EPSILON*scale);
+      }
+    }
     assert(result.lw);
     assert.equal(centre.length+1,times.length);
     assert.equal(times[0].lw_centre_mismatch,"");
@@ -92,6 +108,14 @@ async function verify(browser,mobile) {
       }
       return true;
     }));
+    for (const [view,key] of [["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"]]) {
+      central.searchParams.set("view",view);
+      central.searchParams.set("step","73");
+      await page.goto(central.toString());
+      await page.waitForFunction(()=>window.__ready && window.__ex.ST.i===73,null,{timeout:10000});
+      assert.equal(await page.inputValue("#ty"),key);
+      assert.match(await page.textContent("#chemNote"),/central gas density/);
+    }
   }
   if (result.lw) {
     assert.equal(await page.locator("#sec_mg h3").filter({hasText:"Lyman–Werner"}).count(),3);
