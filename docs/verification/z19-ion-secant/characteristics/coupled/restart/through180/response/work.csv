@@ -1,0 +1,2 @@
+step,mode,dt,checks,predictor_gmres,check_gmres,total_gmres,newton,ir_calls,initial_updates,post_updates,seconds,compile_s
+171,partition,610354418.8626426,9,49,291,340,27,866,2,8,480.694360541,405.312066002
