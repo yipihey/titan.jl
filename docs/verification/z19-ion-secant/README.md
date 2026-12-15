@@ -32,6 +32,10 @@ artificial viscosity in 46,000 shell samples and separates changing
 core membership from changes in pressure and gravity through 460.
 The [199-shell comparison](199/README.md) starts independently at
 z = 19 and tests all common faces through the first 23 steps.
+The [hot-core source checks](conditioning/README.md) use matched
+Newton traces and local chemistry at 128, 256 and 512 bits.
+At 460 the central raw H₂ source has the wrong sign relative to
+both the kinetic and conservation estimates.
 
 ## Startup through 1,370.415 years
 

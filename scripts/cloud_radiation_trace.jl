@@ -89,7 +89,9 @@ function instrument()
         fallback=>hook*"nk.R0,row_mer,w_row,tol,max(0.5*tol,1.e-10),trueres,:fallback)\n"*fallback,
         normal=>correction*hook*"nk.R_try,row_mer,w_fin,tol,tr_cap,tr_f,step_conv ? :step : qs_conv ? :qs : :rescue)\n"*normal)
     Base.include_string(Titan.NewtonKrylov,code,"trace_newton")
-    src = if isdefined(Titan.Trbdf2,:_finish_ir!)
+    src = if isdefined(Titan.Trbdf2,:_line_secant_weight)
+        body("H2Coupling.jl","c41d0df58ea8d2d8d25b31ad9d1528ed627b749b4b416abbdc05819208de0730",272:279)
+    elseif isdefined(Titan.Trbdf2,:_finish_ir!)
         body("H2Coupling.jl","0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b",236:243)
     else
         body("H2Coupling.jl","e0b99754b387378e4a8915c595753f1d456a57d2351c1568aa217f6250effd2c",211:243)

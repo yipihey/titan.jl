@@ -47,7 +47,7 @@ function wide_source(a,x0,m0,hist)
     (;z,q=y.-z,source,result.gap,result.iters)
 end
 
-function source_pair(out,trial,reference,step,before,cfg,stages)
+function source_pair(out,trial,reference,step,before,cfg,stages;precisions=(128,256))
     x0=before.x_chem[:,1]
     m0=first(stages).prev
     function pair(solve,x)
@@ -62,7 +62,7 @@ function source_pair(out,trial,reference,step,before,cfg,stages)
     timing=@timed pair(linear_source,x0)
     warm==timing.value || error("Unstable local solve")
     Experiment.append_row(joinpath(out,"cost.csv"),(;trial,reference,step,timing.time,timing.bytes))
-    for bits in (128,256)
+    for bits in precisions
         setprecision(BigFloat,bits) do
             wide=pair(wide_source,BigFloat.(x0))
             for (a,l,w) in zip(stages,warm,wide)

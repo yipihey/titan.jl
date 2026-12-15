@@ -144,12 +144,13 @@ function local_rows(a,cfg,k,out)
     end
 end
 
-function local_audit(lit,root,pin,folder,out,steps)
+function local_audit(lit,root,pin,folder,out,steps;sources=false)
     ispath(out) && error("Need new output")
     inputs=sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,inputs)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
+    sources && mkdir(out)
     for k in steps
         before=archived_cloud_state(root,cfg,k-1)
         after=archived_cloud_state(root,cfg,k)
@@ -159,15 +160,27 @@ function local_audit(lit,root,pin,folder,out,steps)
         c==b==cfg && isequal(ref,after) && mid.r==after.r==before.r || error("Unmatched stage")
         old_n=build_old_stage(before,cfg)
         old_s=combine_bdf2_old(before,mid,cfg;bc,old_n)
-        for (st,old,theta,h) in ((mid,old_n,0.5,GAMMA*after.dt),(after,old_s,1.,C2*after.dt))
-            a=sample_stage(st,old,cfg,bc,L,h,theta)
-            local_rows(a,cfg,k,out)
+        stages = (sample_stage(mid,old_n,cfg,bc,L,GAMMA*after.dt,0.5),
+                  sample_stage(after,old_s,cfg,bc,L,C2*after.dt,1.))
+        if sources
+            # Hot, dense stages can lose more than 75 bits in the net
+            # source. Keep 128 bits for measuring the loss and test
+            # convergence of rounded impulses at 256 and 512 bits.
+            source_pair(out,"archive",k,k,before,cfg,stages;precisions=(128,256,512))
+        else
+            for a in stages
+                local_rows(a,cfg,k,out)
+            end
         end
     end
     verify_cloud_inputs(root,pin,inputs)
 end
 
-if !isempty(ARGS) && first(ARGS)=="--sources"
+if !isempty(ARGS) && first(ARGS)=="--archive-sources"
+    length(ARGS)>=7 || error("Expected --archive-sources TABLES RUN PIN TRACE NEW_DIR STEPS...")
+    include("cloud_stage_sources.jl")
+    local_audit(ARGS[2:6]...,parse.(Int,ARGS[7:end]);sources=true)
+elseif !isempty(ARGS) && first(ARGS)=="--sources"
     length(ARGS)==7 || error("Expected --sources TABLES RUN PIN STAGES TRIALS OUTPUT")
     include("cloud_stage_sources.jl")
     audit_sources(ARGS[2:end]...)

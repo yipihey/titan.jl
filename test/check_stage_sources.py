@@ -1,4 +1,8 @@
-"""Audit two-stage central chemistry against the accepted trial checkpoints."""
+"""Audit two-stage central chemistry against trial or managed checkpoints.
+
+The archive mode uses cloud_radiation_trace.jl output, including the
+central H₂ and HD residuals seen by Newton in each converged stage.
+"""
 from decimal import Decimal as D, localcontext
 from itertools import groupby
 import math
@@ -63,46 +67,83 @@ def stage_pair(start,mid,end,match,species,records):
                 peak_energy_shift=max(abs(r["e"]-r["e0"]) for r in records))
 
 
-def audit(root,prefix,staged,trials,sources,out):
-    matches=rows(staged/"matches.csv")
+def audit(root,prefix,staged,trials,sources,out,*,steps=None):
+    if steps is not None:
+        ledger={r["step"]:r for r in rows(prefix/"solver.csv")}
+        matches=[dict(trial="archive",reference=k,step=k,dt=ledger[k]["dt_s"]) for k in steps]
+    else:
+        matches=rows(staged/"matches.csv")
     assert matches and len({(m["trial"],m["step"]) for m in matches})==len(matches)
-    pinned_provenance(root,prefix/"prefix.sha256",{int(r["reference"]) for r in matches})
+    inputs={int(r["reference"]) for r in matches}
+    if steps is not None:
+        inputs |= {k-1 for k in inputs}
+    pinned_provenance(root,prefix/"prefix.sha256",inputs)
     data=rows(sources/"rows.csv")
     results=[]
     groups=groupby(data,lambda r:(r["trial"],r["reference"],r["step"]))
     for m,((name,ref,step),block) in zip(matches,groups,strict=True):
         assert [name,ref,step]==[m[k] for k in ("trial","reference","step")]
-        trial=trials/name
-        entry,=[r for r in rows(trial/"sequence.csv") if r["step"]==step]
-        for k,v in (("dt","dt_s"),("niters","accepted_newton"),("gmres","gmres"),("err_est","err_est")):
-            assert m[k]==entry[v]
-        assert int(m["transfers"])==int(entry["transfers"])+int(entry["reuses"])
-        p=staged/name/step
-        file=trial/f"trial-{step}.h5"
+        if steps is not None:
+            p=staged/step
+            entry=ledger[step]
+            assert entry["mode"]=="trbdf2"
+            previous=root/"ck"/f"ck_{int(step)-1:09d}.h5"
+            file=root/"ck"/f"ck_{int(step):09d}.h5"
+        else:
+            trial=trials/name
+            entry,=[r for r in rows(trial/"sequence.csv") if r["step"]==step]
+            for k,v in (("dt","dt_s"),("niters","accepted_newton"),("gmres","gmres"),("err_est","err_est")):
+                assert m[k]==entry[v]
+            assert int(m["transfers"])==int(entry["transfers"])+int(entry["reuses"])
+            p=staged/name/step
+            previous=trial/f"trial-{int(step)-1}.h5"
+            file=trial/f"trial-{step}.h5"
         subprocess.run(["h5diff","-q",file,p/"bins-1.h5"],check=True)
-        c,t,start=read(trial/f"trial-{int(step)-1}.h5",precise=True)
+        c,t,start=read(previous,precise=True)
         d,_,mid=read(p/"tr-stage-only.h5",precise=True)
         e,u,end=read(file,precise=True)
         assert c==d==e
-        assert u==clock_after(t,float(m["dt"]))==stamp(entry,"time")==(
-            float(m["time"]),float(m["time_lo"]))
+        assert u==clock_after(t,float(m["dt"]))==stamp(entry,"time")
+        if steps is None:
+            assert u==(float(m["time"]),float(m["time_lo"]))
         assert u==read(root/"ck"/f"ck_{int(ref):09d}.h5",precise=True)[1]
         records=[{key:float(x) for key,x in r.items() if key!="trial"} for r in block]
-        assert [r["bits"] for r in records]==[128]*12+[256]*12
+        precisions = (128,256,512) if steps is not None else (128,256)
+        assert [r["bits"] for r in records]==[b for b in precisions for _ in range(12)]
+        batches=[records[j:j+12] for j in range(0,len(records),12)]
         # Require the independently recomputed kinetic impulse to round
         # identically at both precisions before using it as a reference.
-        for a,b in zip(records[:12],records[12:],strict=True):
+        for a,b in zip(*batches[-2:],strict=True):
             for key in a.keys()-{"bits","iters","gap","wide_q"}:
                 assert a[key]==b[key]
+        if steps is not None:
+            # Verify the independent reconstruction against the residuals
+            # that the coupled solver actually accepted, before scaling.
+            for j,part in enumerate(("tr","bdf")):
+                central=rows(p/(part+"-species.csv"))[:2]
+                for (species,i),measured in zip((("H2",2),("HD",6)),central,strict=True):
+                    source=batches[-1][6*j+i-1]
+                    assert measured["species"]==species and measured["shell"]=="1"
+                    assert measured["reported"]==measured["newton"]
+                    assert float(measured["dt"])==source["h"] and float(measured["mass"])==source["mass"]
+                    assert source["h"]*float(measured["newton"])/source["mass"]==source["residual"]
         for s in range(1,7):
-            coarse,fine=[stage_pair(start,mid,end,m,s,seq[s-1::6])
-                         for seq in (records[:12],records[12:])]
+            results_by_bits=[stage_pair(start,mid,end,m,s,seq[s-1::6]) for seq in batches]
+            coarse,fine=results_by_bits[-2:]
+            extras={}
+            if steps is not None:
+                extras["initial_shift"]=abs(results_by_bits[0]["kinetic"]-fine["kinetic"])
             results.append(dict(trial=name,reference=ref,step=step,**fine,
-                                precision_shift=abs(coarse["kinetic"]-fine["kinetic"])))
+                                precision_shift=abs(coarse["kinetic"]-fine["kinetic"]),**extras))
     save(out,results)
 
 
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    audit(*map(Path,sys.argv[1:]))
+    if sys.argv[1:2]==["--archive"]:
+        if len(sys.argv)<8:
+            raise SystemExit("Expected --archive RUN PREFIX TRACE SOURCES CSV STEP [STEP ...]")
+        audit(*map(Path,sys.argv[2:5]),None,*map(Path,sys.argv[5:7]),steps=sys.argv[7:])
+    else:
+        audit(*map(Path,sys.argv[1:]))
