@@ -167,6 +167,11 @@ perturbations and time refinement, with the unmodified equations
 as a control. Increasing the iteration limit has little support
 in these nonmonotone data. Retain the existing acceptance tests.
 
+The [duration and adjoint follow-up](duration/README.md) compares
+actual halves and quarters with fixed-material tests. The first
+nonzero-radius LW flux row has the largest contribution to the
+predicted central energy correction on every recheck at 93.
+
 ## Reproduction
 
 Use the [pinned setup](../README.md#reproduction) through the
