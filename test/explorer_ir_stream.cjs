@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
+const centre = traces.at(-1)?.startsWith("--centre=") ? csv(traces.pop().slice("--centre=".length)) : null;
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
   const names = header.replaceAll('"',"").split(",");
@@ -54,6 +55,44 @@ async function verify(browser,mobile) {
   assert.equal(times.length,expected.length+1);
   assert.equal(+times[19].stream_fraction,+expected[18].escaped / +expected[18].raw);
   assert(times[19].provenance_sha256.includes(result.source));
+  if (centre) {
+    assert(result.lw);
+    assert.equal(centre.length+1,times.length);
+    assert.equal(times[0].lw_centre_mismatch,"");
+    for (const row of centre) {
+      const q=times[+row.step];
+      const a=Math.fround(+row.flux_erg_s), b=Math.fround(+row.target_erg_s);
+      assert.equal(+q.lw_centre_power,a);
+      assert.equal(+q.lw_centre_required,b);
+      assert.equal(a*b<0,row.opposite==="True");
+      const scale=Math.max(Math.abs(a),Math.abs(b));
+      if (scale) {
+        const ratio=+q.lw_centre_mismatch;
+        assert.equal(ratio,(a-b)/scale);
+        // Rounded inputs perturb the difference and the normalizing scale.
+        const truth=+row.defect_erg_s/Math.max(Math.abs(+row.flux_erg_s),Math.abs(+row.target_erg_s));
+        assert(Math.abs(ratio-truth)<=4*2**-24);
+      } else assert.equal(q.lw_centre_mismatch,"");
+    }
+    const central = new URL(url);
+    central.searchParams.set("run",central.searchParams.get("run") || "run1");
+    central.searchParams.set("view","lw-centre");
+    central.searchParams.set("step","93");
+    await page.goto(central.toString());
+    await page.waitForFunction(()=>window.__ready && window.__ex.ST.i===93,null,{timeout:10000});
+    assert.equal(await page.inputValue("#ty"),"lw_centre_mismatch");
+    assert.match(await page.textContent("#trv"),/opposite directions.*measured.*required/);
+    assert.match(await page.textContent("#chemNote"),/Float32/);
+    assert(await page.evaluate(()=>{
+      const track=document.getElementById("track"), readout=document.getElementById("trv");
+      const y=track.getBoundingClientRect().top;
+      for (const k of [0,67,92,93,130]) {
+        window.__ex.seek(k);
+        if (track.getBoundingClientRect().top!==y || readout.scrollHeight>readout.clientHeight+1) return false;
+      }
+      return true;
+    }));
+  }
   if (result.lw) {
     assert.equal(await page.locator("#sec_mg h3").filter({hasText:"Lyman–Werner"}).count(),3);
     for (const k of ["lw_peak_gap","lw_peak_relative","lw_peak_ratio","lw_face_count"])

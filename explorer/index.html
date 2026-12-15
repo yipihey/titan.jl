@@ -960,6 +960,9 @@ for (const [name,title,log,detail] of [
 }
 for (const [name,title,log,detail] of [
   ["lw_face_count","LW · faces tested",false,"Number of interior faces where the flux equation uses the thin limit alone."],
+  ["lw_centre_power","LW · central luminosity (erg s⁻¹)",false,"Measured luminosity through the first shell’s outer face. Positive is outward. Stored as Float32."],
+  ["lw_centre_required","LW · central thin limit (erg s⁻¹)",false,"Luminosity required by the angular solution at the first shell’s outer face. Positive is outward. Stored as Float32."],
+  ["lw_centre_mismatch","LW · central flux mismatch",false,"First shell’s outer face. Measured minus required luminosity divided by the larger absolute value. Magnitudes above one indicate opposite directions. Gaps mark missing data or two zeros. Equal Float32 values can hide small differences."],
   ["lw_peak_relative","LW · peak scaled flux error",true,"Largest absolute flux residual divided locally by max(cE left, cE right, |flux|, |bath correction|)."],
   ["lw_peak_ratio","LW · peak |flux + bath| / (c Eₘₐₓ)",true,"Largest ratio to c times the greater of the neighboring energies. Above one violates a necessary condition for the thin flux equation. Zero denominators are excluded."],
   ["lw_peak_gap","LW · peak luminosity error (erg s⁻¹)",true,"Largest absolute difference between measured luminosity and the thin-limit requirement, computed before rounding."]
@@ -1622,6 +1625,20 @@ async function loadRun(e, retry=true) {
       }
       f.zone = Float32Array.from({ length: fr.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: fr.n }, (_, k) => k + 1.5);
       frames.push({ f, s, n: fr.n });
+    }
+    if (names.includes("lw_power") && names.includes("lw_required")) {
+      // The first profile entry is face 2, never the zero-area origin.
+      // Keep missing samples missing, including the unadvanced initial state.
+      for (const {f,s} of frames) {
+        const measured = f.lw_power[0], required = f.lw_required[0];
+        if (!finite(measured) || !finite(required)) continue;
+        s.lw_centre_power = measured;
+        s.lw_centre_required = required;
+        const scale = Math.max(Math.abs(measured),Math.abs(required));
+        if (scale>0) s.lw_centre_mismatch = (measured-required)/scale;
+      }
+      for (const key of ["lw_centre_power","lw_centre_required","lw_centre_mismatch"])
+        if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     }
     if (cloud) derived.push(...Object.keys(cloudLabels));
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
@@ -2489,7 +2506,8 @@ function drawTrack() {
   $("depthInfo").hidden = !depth;
   $("hdPairInfo").hidden = !hdPair;
   $("coolingInfo").hidden = !cooling;
-  $("trv").classList.toggle("formation",formation || cooling || hdPair || depth);
+  const lwCentre = yk==="lw_centre_mismatch";
+  $("trv").classList.toggle("formation",formation || cooling || hdPair || depth || lwCentre);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
   const destruction = Object.hasOwn(destructionLabels,yk);
   const molecular = Object.hasOwn(molecularLabels,yk);
@@ -2589,7 +2607,13 @@ function drawTrack() {
     if (finite(x) && finite(y)) { g.fillStyle = col(ST.run); g.strokeStyle = tok("--panel"); g.lineWidth = 2; g.beginPath(); g.arc(A.X(x), A.Y(y), 4.5, 0, 7); g.fill(); g.stroke() } }
   g.restore();
   historyMap(cv, cur ? { A, xs:cur.pts.map(([x,y]) => finite(y) ? x : NaN),
-    label:(q,i) => xdesc(q, xk) + "  ·  " + fmt(track ? cur.pts[i][1] : q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "")
+    label:(q,i) => {
+      const value = xdesc(q, xk) + "  ·  " + fmt(track ? cur.pts[i][1] : q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "");
+      if (!lwCentre || !finite(q.lw_centre_power)) return value;
+      const a = q.lw_centre_power, b = q.lw_centre_required;
+      return value + (a*b<0 ? " · opposite directions" : "") +
+        " · measured " + fmt(a) + " · required " + fmt(b) + " erg s⁻¹";
+    }
   } : null);
 }
 function drawPhot() {
@@ -3468,6 +3492,11 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
+  if (requested===ST.run && QS.get("view")==="lw-centre" && RUNS[ST.run]?.scalars.includes("lw_centre_mismatch")) {
+    const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
+    if (index>=0) seek(index);
+    openStepTrack("lw_centre_mismatch");
+  }
   if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
   if (requested===ST.run && QS.get("view")==="contrasts") openFace("struct","face_dlnrhoT");
   if (requested===ST.run && QS.get("view")==="dissociation" &&

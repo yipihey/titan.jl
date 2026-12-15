@@ -72,6 +72,25 @@ passed. Additional exact replays supply stage counts at 67, 93,
 126 and 127. At 127 the total of 2,995 linear iterations includes
 2,005 on the discarded attempt. Missing stage counts remain blank.
 
+## Inspecting the central radiation flux
+
+Open the history selector and choose **LW · central flux mismatch**.
+The query `?run=run66&view=lw-centre&step=93` opens the time
+history at the first shell's outer face in the combined viewer.
+For a standalone export use its own run ID. The trace shows the
+measured luminosity minus the luminosity required by the angular
+solution, divided by the larger absolute value. Positive luminosity
+is outward. Magnitudes above one indicate a reversal. The readout
+shows both signed luminosities and the history CSV includes all
+three quantities. Gaps indicate a missing face or zero denominator.
+
+The viewer uses the existing Float32 profiles without another
+transfer. Small differences can round to zero. Use the
+[full precision audit](lw/solver/moments/duration/history.csv)
+for precise differences. The test below compares every measurement
+and direction against it, including 20 steps with opposite signs,
+and checks that changing frames does not move the plot.
+
 ## Reproduction
 
 Use the [parent environment](../through120/README.md#reproduction),
@@ -156,5 +175,6 @@ With URL set to the displayed address, run the browser checks.
 ```bash
 NODE_PATH=$(npm root -g) node test/explorer_ir_stream.cjs "$URL" "$d/checked.csv" \
     "$z/fixed/check/work.csv" "$n/newton/stages.csv" "$v/newton/stages.csv" \
-    "$d/lw/solver/trace/stages.csv" "$d/growth/trace/stages.csv"
+    "$d/lw/solver/trace/stages.csv" "$d/growth/trace/stages.csv" \
+    --centre="$d/lw/solver/moments/duration/history.csv"
 ```
