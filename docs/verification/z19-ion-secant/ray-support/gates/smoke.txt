@@ -1,0 +1,171 @@
+┌ Info: Spherical turbulent diffusion
+│   errors = (0.012046702589063452, 0.0035877368897882923, 0.0009742237124463642, 0.0002532956021971894, 6.45525153482208e-5)
+└   orders = (1.7474923097100563, 1.880749088996968, 1.9434310698529487, 1.9722768110333635)
+┌ Info: Finite turbulent diffusion
+│   field = :speed
+│   errors = (0.00022987477789560007, 5.707959523704176e-5, 1.4236167825698587e-5, 3.5556777662204553e-6)
+└   orders = (2.009801171189605, 2.0034142588695047, 2.0013643547673343)
+┌ Info: Finite turbulent diffusion
+│   field = :energy
+│   errors = (0.00013094456991475083, 3.419312117869379e-5, 8.730588662281061e-6, 2.205413084380348e-6)
+└   orders = (1.9371782100267456, 1.9695552829294405, 1.985030026484918)
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 20000.000000000004
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 20000.000000000004
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 20000.000000000004
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 42901.25530780174
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 42901.25530780174
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 42901.25530780174
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 20000.000000000004
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 20000.000000000004
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 20000.000000000004
+┌ Info: Red density fit
+│   log_slope_factors =
+│    5-element Vector{Float64}:
+│     1.1473312532168858
+│     0.9499768816638142
+│     1.0766047603788977
+│     0.8801726266877121
+└     1.088002432639595
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 19999.999999999993
+┌ Info: Red density fit
+│   log_slope_factors =
+│    5-element Vector{Float64}:
+│     1.1473312532168858
+│     0.9499768816638142
+│     1.0766047603788977
+│     0.8801726266877121
+└     1.088002432639595
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 19999.999999999993
+┌ Info: Red density fit
+│   log_slope_factors =
+│    5-element Vector{Float64}:
+│     1.1473312532168858
+│     0.9499768816638142
+│     1.0766047603788977
+│     0.8801726266877121
+└     1.088002432639595
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "fH2_M"
+│   limit_msun = 14255.747681521727
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "T_M"
+│   limit_msun = 19987.109878826534
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 holds the last plotted value beyond its mass range
+│   field = "vr_M"
+│   limit_msun = 19667.085236246807
+└   edge_msun = 19999.999999999993
+┌ Info: ABN02 initial pressure support
+│   fit = (n = 87, fraction = 0.7588463429333635, iteration = 15)
+└   mass_msun = 92.7049096969619
+┌ Info: ABN02 initial pressure support
+│   fit = (n = 173, fraction = 0.8253664423402102, iteration = 14)
+└   mass_msun = 72.72371008513309
+┌ Info: ABN02 initial pressure support
+│   fit = (n = 86, fraction = 0.7768239237913405, iteration = 14)
+└   mass_msun = 72.68941464662413
+┌ Info: ABN02 initial pressure support
+│   fit = (n = 172, fraction = 0.7678080635910125, iteration = 14)
+└   mass_msun = 91.96233498177105
+Test Summary:                 | Pass  Total   Time
+Sub-spacing energy increments |   13     13  33.2s
+Test Summary:         | Pass  Total  Time
+Fixed grid directions |   26     26  0.1s
+Test Summary:                         | Pass  Total  Time
+Rosseland derivative at the Wien edge |   60     60  0.1s
+Test Summary:                                   | Pass  Total  Time
+Unscaled radiation residuals in a spectral step |   11     11  0.0s
+Test Summary:                    | Pass  Total  Time
+Turbulent transport coefficients |   27     27  0.1s
+Test Summary:                                                   | Pass  Total  Time
+Local eddy equilibrium and relaxation with no spatial transport |   40     40  0.0s
+Test Summary:                           | Pass  Total  Time
+Background radiation stress in buoyancy |    9      9  0.0s
+Test Summary:                                  | Pass  Total  Time
+First law for a parcel with delayed excitation |   36     36  0.0s
+Test Summary:                                                   | Pass  Total  Time
+Turbulent diffusion transports w² on the same dual volumes as w |   48     48  0.5s
+Test Summary:                                     | Pass  Total  Time
+Finite steps of turbulent diffusion and advection |   22     22  0.1s
+Test Summary:                      | Pass  Total  Time
+Turbulent power on staggered cells |  486    486  0.3s
+Test Summary:                                    | Pass  Total  Time
+Radiation pressure work through an interior face |   78     78  0.1s
+Test Summary:                         | Pass  Total  Time
+Pressure at a shared face and tangent |   13     13  0.0s
+Test Summary:                              | Pass  Total  Time
+Streaming pressure in both flow directions |   12     12  0.0s
+Test Summary:                      | Pass  Total  Time
+Bounded energy on a stretched grid |   10     10  0.1s
+Test Summary:                   | Pass  Total  Time
+Returning intensity at a mirror |    5      5  0.0s
+Test Summary:                                    | Pass  Total  Time
+Closed isotropic radiation and transparent cells |   48     48  0.0s
+Test Summary:                              | Pass  Total  Time
+One reflecting wall, one illuminating wall |   10     10  0.1s
+Test Summary:                 | Pass  Total  Time
+Nonuniform mirror derivatives |    8      8  0.2s
+Test Summary:                      | Pass  Total   Time
+Shielding by a reflecting boundary |   22     22  26.4s
+Test Summary:                                   | Pass  Total  Time
+Avoid a final interval below the solver minimum |   15     15  0.0s
+Test Summary:                       |  Pass  Total  Time
+Short physical steps at late epochs | 10013  10013  0.5s
+Test Summary:           | Pass  Total  Time
+Red dotted ABN02 inflow |   36     36  0.3s
+Test Summary:          | Pass  Total  Time
+Integrated red density | 1430   1430  0.4s
+Test Summary:    | Pass  Total  Time
+Science workflow |  311    311  6.2s
+Test Summary:                  | Pass  Total  Time
+Profile only identified states |    9      9  0.2s

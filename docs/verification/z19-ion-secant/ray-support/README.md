@@ -65,6 +65,69 @@ occupy about 23 MB. This change saves work on the existing buffers.
 Memory use during compilation and the high allocation volume per step
 remain separate problems.
 
+## Additional regression checks on the candidate
+
+After the [mass flux change](../newton/secant/surface/accretion/README.md)
+in `9f4d8dab`, [smoke](gates/smoke.txt), [workflow](gates/workflow.txt)
+and [solver](gates/solver.txt) tests passed. The last covered 12,613
+checks. Both logarithmic and sinh grids passed exact continuation.
+
+The [original production gate](gates/production.txt) passed 395 of
+399 assertions. The four D1 discrepancies also appear in the
+[previous assessment](../../production-slopes/README.md). In the
+two-step initial cloud test the first radiation energy derivative
+has relative error 1.58 × 10⁻⁶ and group 4 flux 1.10 × 10⁻⁴.
+In the front test two rows qualify for the cancellation check
+where the fixture expects four or five. The convection-off
+temperature derivative has best discrepancy 6.51 × 10⁻⁹ against
+2 × 10⁻⁹. This suite uses analytic H₂ cooling in the cloud test.
+It does not exercise the ray optimization there. The restart,
+convection and order gates all passed. Keep the candidate
+experimental.
+
+For the original gate logs, run the following from `9f4d8dab`
+with the same Julia launcher options as below. Set the library
+and Julia threads to one. The last command exits unsuccessfully.
+Log paths are abbreviated.
+
+```bash
+export TITAN_GATES_SCRATCH="$OUT/gates"
+mkdir "$TITAN_GATES_SCRATCH"
+bin/titan test smoke
+bin/titan test workflow
+bin/titan test solver
+bin/titan test production
+```
+
+### Independent derivative checks
+
+The [additional tests](../../production-slopes/README.md) from
+`cdef0fca` passed [518 of 518 checks](gates/tangents.txt) against
+`9f4d8dab` in 9m25.7s. They test derivatives on the selected limiter
+branch and separate cancellation and finite-difference truncation
+errors. After removing timing fields and the solver label, the
+entire log matches the [Run 63 results](../tangents.txt). Both
+solvers exhibit the same four failures on the original tests.
+
+Use the candidate checkout for the working directory and Julia
+project, with TAN pointing to the independent test checkout.
+Set p to the absolute directory containing this report.
+
+```bash
+export TITAN_GATES_SCRATCH="$OUT/ray9-tangents"
+mkdir "$TITAN_GATES_SCRATCH"
+unset TITAN_GATES_ONLY
+test "$(git -C "$TAN" rev-parse HEAD)" = cdef0fcac9591e0cc6558d5ec7654ac170cd3d06
+(cd "$R" && julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$R" \
+  -e 'using Titan, LinearAlgebra
+      @assert pkgdir(Titan)==pwd() && Threads.nthreads()==BLAS.get_num_threads()==1
+      include(ARGS[1])' "$TAN/test/test_production_gates.jl") > "$TITAN_GATES_SCRATCH/check.log" 2>&1
+normalized_log() {
+  sed -E '/^Testing solver /d;s/  \([0-9.]+ s\)$//;s/  [0-9]+m[0-9.]+s$//' "$1"
+}
+normalized_log "$TITAN_GATES_SCRATCH/check.log" | cmp - <(normalized_log "$p/../tangents.txt")
+```
+
 ## Reproduction
 
 Use the [Run 63 setup](../README.md), a fresh OUT, original S at
