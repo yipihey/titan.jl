@@ -66,6 +66,11 @@ The [independent solver comparison at 168](partition/README.md)
 separates the effect of the LW predictor from the change in the
 accepted duration. It retains all coupled checks.
 
+The [adaptive LW trial](interval/README.md) covers this entire
+309.37-year interval in seven steps. It verifies a separate
+restart, reports the effect of the held field on direct H₂ loss,
+and compares the resulting profiles at the same two-word clock.
+
 ## Work and storage
 
 [Accepted attempts](leg/steps.csv) used 600 Newton iterations.

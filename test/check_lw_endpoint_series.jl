@@ -2,7 +2,7 @@
 # Require exact clocks and recompute the group 3 fluxes from each state.
 include("check_stream_lw_path.jl")
 
-function verify_series(lit,root,pin,schedule,series,out,start,paths)
+function verify_series(lit,root,pin,schedule,series,out,start,paths;predictor=:endpoint)
     verify_cloud_inputs(root,pin,0,23)
     base=stream_contract(root,pin,schedule,128,true)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
@@ -16,9 +16,10 @@ function verify_series(lit,root,pin,schedule,series,out,start,paths)
     for (i,path) in enumerate(paths)
         n=2^(i-1)
         mode=Symbol("split",string(n))
-        contract=lw_trial_contract(base,path,cfg,:endpoint)
-        if n>1
-            contract=method_contract(contract,("cloud_lw_endpoint_refine.jl",))
+        contract=lw_trial_contract(base,path,cfg,predictor)
+        if n>1 || predictor==:partition
+            launcher=predictor==:partition ? "partition_refinement.jl" : "cloud_lw_endpoint_refine.jl"
+            contract=method_contract(contract,(launcher,))
             contract["trial"]["subdivisions"]=n
         end
         result=inspect_leg(out,path,contract,seed,geo,mode,cfg,bc)
@@ -36,16 +37,19 @@ end
 # Compare an adaptive interval to the same elapsed time in the reference.
 # The standalone full-step trial is independently produced. Its state and
 # radiation history must be reproduced before comparing the longer leg.
-function verify_adaptive(lit,root,pin,schedule,series,out,start,target,full,leg,replay=nothing)
+function verify_adaptive(lit,root,pin,schedule,series,out,start,target,full,leg,replay=nothing;
+                         predictor=:endpoint)
     verify_cloud_inputs(root,pin,0,23)
     base=stream_contract(root,pin,schedule,128,true)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
     seed=native_trial(series,start-1,base)
     geo=Rays.geometry(seed.st.r)
-    control=lw_trial_contract(base,full,cfg,:endpoint)
-    trial=method_contract(lw_trial_contract(base,leg,cfg,:endpoint),
-          ("cloud_lw_endpoint_refine.jl","cloud_refinement.jl","cloud_lw_adaptive.jl"))
+    @assert predictor in (:endpoint,:partition)
+    control=lw_trial_contract(base,full,cfg,predictor)
+    methods=predictor==:partition ? ("cloud_refinement.jl","partition_interval.jl") :
+          ("cloud_lw_endpoint_refine.jl","cloud_refinement.jl","cloud_lw_adaptive.jl")
+    trial=method_contract(lw_trial_contract(base,leg,cfg,predictor),methods)
     merge!(trial["trial"],Dict("target"=>target,
            "steps"=>Experiment.digest(joinpath(series,"steps.csv"))))
     a=native_trial(full,start,control)
@@ -104,11 +108,13 @@ function verify_adaptive(lit,root,pin,schedule,series,out,start,target,full,leg,
     verify_cloud_inputs(root,pin,0,23)
 end
 
-if !isempty(ARGS) && first(ARGS)=="--adaptive"
-    popfirst!(ARGS)
+if !isempty(ARGS) && first(ARGS) in ("--adaptive","--partition")
+    predictor=popfirst!(ARGS)=="--partition" ? :partition : :endpoint
     length(ARGS) in (10,11) || error("Expected TABLES RUN PIN SCHEDULE REFERENCE OUT FIRST TARGET FULL LEG [REPLAY]")
-    verify_adaptive(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),ARGS[9:end]...)
+    verify_adaptive(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),ARGS[9:end]...;predictor)
 else
+    partition=!isempty(ARGS) && first(ARGS)=="--partition-refine"
+    partition && popfirst!(ARGS)
     length(ARGS) in (9,10) || error("Expected TABLES RUN PIN SCHEDULE REFERENCE OUT FIRST FULL HALF [QUARTER]")
-    verify_series(ARGS[1:6]...,parse(Int,ARGS[7]),ARGS[8:end])
+    verify_series(ARGS[1:6]...,parse(Int,ARGS[7]),ARGS[8:end];predictor=partition ? :partition : :endpoint)
 end
