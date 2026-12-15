@@ -6,7 +6,7 @@ constant isotropic bath. No operator splitting or change to Titan.
 """
 module Characteristics
 using Titan.State: time_sum
-using Titan.TimeRays: Disk
+using Titan.TimeRays: Disk, Geometry
 include("ir_weights.jl")
 
 # A ray crossing a core segment can be twelve orders of magnitude
@@ -86,11 +86,45 @@ const FAR = ntuple(i->(i+1)/factorial(i+2),16)
     r,(0.5-v)/x,(0.5-r)/x
 end
 
+const SECOND = ntuple(i->1/(factorial(i-1)*(i+2)),16)
+
+# First-moment projection onto 1 and (2u-1). Subtract the constant
+# before integrating: the remaining profile, up to the common
+# attenuation exp(-χt), is (b-a)u exp(-yu) + d(q-χa)u w(yu).
+@inline function slope(::Val{:moment},a,b,d,χ,q,y,w,v,r,p,z)
+    if value(y)<0.5
+        second=evalpoly(-y,SECOND)
+        ramp=z-p
+    else
+        second=(2r-exp(-y))/y
+        ramp=(v-r)/y
+    end
+    3*((b-a)*(2second-r)+d*(q-χ*a)*ramp)
+end
+@inline slope(::Val{:secant},a,b,d,χ,q,y,w,v,r,p,z)=0.5*((b-a)+d*w*(q-χ*b))
+
+# Resolution is chosen outside the trial solve, independent of AD lanes.
+# In a varying flight length the incoming contribution changes on the
+# mean free path. Farther into the material permit larger intervals as
+# the exponential dies away. This affects sampling only. All path
+# integrals retain the full extinction and emission.
+struct Layer
+    opacity::Float64
+    parts::Int
+    function Layer(opacity::Float64,parts::Int)
+        0<=opacity<Inf && parts>0 || throw(ArgumentError("Invalid layer resolution"))
+        new(opacity,parts)
+    end
+end
+@inline projection_at(p,k)=p
+@inline projection_at(p::Vector{Layer},k)=p[k]
+@inline slope(::Layer,args...)=slope(Val(:moment),args...)
+
 # Input I(u)=a+(b-a)u, travel s(u)=t+d*u, 0≤u≤1. Return the
-# outgoing mean, half the endpoint difference and the mean of
+# outgoing mean, linear slope coefficient and the mean of
 # the integral of I along the characteristics (for absorption).
 # All three integrals use the exact constant-material solution.
-@inline function propagate(a,b,t,d,χ,q)
+@inline function propagate(a,b,t,d,χ,q,projection)
     x=χ*t
     w,v,_=ray_weights(x)
     e=exp(-x)
@@ -103,19 +137,19 @@ end
     wy,vy,_=ray_weights(y)
     r,p,z=moments(y,wy,vy)
     mean=e*(a*vy+b*r)+q*(path+e*d*vy)
-    half=0.5*e*((b-a)+d*wy*(q-χ*b))
+    half=e*slope(projection,a,b,d,χ,q,y,wy,vy,r,p,z)
     storage+=d*(e*(a*p+b*z)+q*(path*0.5+e*d*p))
     mean,half,storage
 end
 
-@inline function transmit!(dest,stop,a,b,width,t,sign,χ,q,bath)
+@inline function strip!(dest,stop,a,b,width,t,sign,χ,q,bath,projection)
     # Reverse the strip if travel decreases. Project to a linear
     # profile preserving the integrated outgoing intensity. Restrict
     # only slopes that would make an endpoint negative in total units.
     if sign<0
         a,b=b,a
     end
-    mean,half,storage=propagate(a,b,t,sign==0 ? 0. : width,χ,q)
+    mean,half,storage=propagate(a,b,t,sign==0 ? 0. : width,χ,q,projection)
     total=bath+mean
     total>=0 && isfinite(total) && isfinite(half) && isfinite(storage) ||
         throw(DomainError(mean,"Invalid characteristic integral"))
@@ -124,18 +158,37 @@ end
     width*mean,width*storage
 end
 
+@inline transmit!(dest,start,stop,args...)=strip!(dest,stop,args...)
+
+function transmit!(dest,start,stop,a,b,width,t,sign,χ,q,bath,layer::Layer)
+    τ=layer.opacity*t
+    if sign!=0 && τ < -log(eps()) && layer.opacity*width*layer.parts>1+τ
+        half=width*0.5
+        # Halving only the leading word can step outside the interval
+        # after repeated subdivision close to an optically thick face.
+        d,e=offset(stop,start)
+        mid=offset(start,(-d/2,-e/2))
+        start<mid<stop || error("Unresolved optical subdivision $start $stop")
+        m=0.5*(a+b)
+        p,s=transmit!(dest,start,mid,a,m,half,sign>0 ? t : t+half,sign,χ,q,bath,layer)
+        r,u=transmit!(dest,mid,stop,m,b,half,sign>0 ? t+half : t,sign,χ,q,bath,layer)
+        return p+r,s+u
+    end
+    strip!(dest,stop,a,b,width,t,sign,χ,q,bath,layer)
+end
+
 # In each rectangle the rays meet the downstream face first and
 # then the terminal spatial edge. For a bottom input (old profile)
 # and left input (incident face history) the cuts are h and h-L.
 # Translating both ends of a strip by the same distance preserves
 # its measure. A cut divides the input linear profile exactly.
-function edge!(top,right,input,cut,last,travel,from_old,χ,q,bath)
+function edge!(top,right,input,cut,last,travel,from_old,χ,q,bath,projection)
     start=origin
     end_energy=exit_energy=stored=change=zero(q)
     transmission=from_old ? zero(χ) : travel*first(ray_weights(χ*travel))
     for p in input
         stop=p.stop
-        start<stop || error("Unresolved light path")
+        start<stop || error("Unresolved light path $start $stop")
         a,b=p.mean-p.half,p.mean+p.half
         split=start<cut<stop
         mid=split ? a+(b-a)*(span(cut,start)/span(stop,start)) : b
@@ -145,8 +198,9 @@ function edge!(top,right,input,cut,last,travel,from_old,χ,q,bath)
             # time zero and incident strips arrive after a fixed flight.
             point=from_old ? last_right : offset(last_right,(-travel,0.))
             t=from_old ? start[1] : travel
-            flux,store=transmit!(right,point,a,mid,span(last_right,start),t,
-                                 from_old ? 1 : 0,χ,q,bath)
+            begin_right=from_old ? start : offset(start,(-travel,0.))
+            flux,store=transmit!(right,begin_right,point,a,mid,span(last_right,start),t,
+                                 from_old ? 1 : 0,χ,q,bath,projection)
             exit_energy+=flux
             # A strip entering and leaving within the same interval
             # contributes only its gain. Never subtract its full flux.
@@ -159,8 +213,8 @@ function edge!(top,right,input,cut,last,travel,from_old,χ,q,bath)
             # Top end is measured back from the downstream end.
             point=offset(stop,cut)
             t=from_old ? travel : span(last,stop)
-            amount,store=transmit!(top,point,split ? mid : a,b,span(stop,first_top),t,
-                                   from_old ? 0 : -1,χ,q,bath)
+            amount,store=transmit!(top,offset(first_top,cut),point,split ? mid : a,b,span(stop,first_top),t,
+                                   from_old ? 0 : -1,χ,q,bath,projection)
             end_energy+=amount
             if !from_old
                 # The late incident strip stays inside the shell.
@@ -174,17 +228,30 @@ function edge!(top,right,input,cut,last,travel,from_old,χ,q,bath)
     end_energy,exit_energy,stored,change
 end
 
-function rectangle!(top,right,old,left,L,h,χ,q,bath)
+function rectangle!(top,right,old,left,L,h,χ,q,bath,projection)
     empty!(right)
     H=(h,0.)
-    a,b,c,d=edge!(top,right,old,H,(L,0.),h,true,χ,q,bath)
-    x,y,z,δ=edge!(top,right,left,time_sum(h,-L),H,L,false,χ,q,bath)
+    a,b,c,d=edge!(top,right,old,H,(L,0.),h,true,χ,q,bath,projection)
+    x,y,z,δ=edge!(top,right,left,time_sum(h,-L),H,L,false,χ,q,bath,projection)
     last(top).stop==(L,0.) && last(right).stop==H || error("Incomplete outgoing edge")
     a+x,b+y,c+z,d+δ
 end
 
+# Use Titan's angular quadrature on the directional mean of each
+# half chord. Both moments are excesses, before adding bath/3.
+struct Pressure{T}
+    geo::Geometry
+    terminal::Vector{T}
+    average::Vector{T}
+end
+function Pressure(geo::Geometry,::Type{T}=Float64) where T
+    n=length(geo.disk.volume)
+    Pressure(geo,zeros(T,n),zeros(T,n))
+end
+
 """Advance a fixed sphere by h = c*Δt. The old field is read-only."""
-function advance!(out::Field{T},old::Field,g,χ,q,h::Float64,bath;boundary=0.,direct_c=nothing) where T
+function advance!(out::Field{T},old::Field,g,χ,q,h::Float64,bath;
+                  boundary=0.,direct_c=nothing,pressure=nothing,projection=Val(:secant)) where T
     n=length(g.volume)
     out.pieces===old.pieces && throw(ArgumentError("Aliased time levels"))
     out.grid===old.grid===g || throw(ArgumentError("Mismatched angular grids"))
@@ -194,6 +261,11 @@ function advance!(out::Field{T},old::Field,g,χ,q,h::Float64,bath;boundary=0.,di
         all(x->0<=x<Inf,χ) || throw(ArgumentError("Invalid medium or boundary"))
     for v in (out.energy,out.average,out.power_c)
         fill!(v,zero(T))
+    end
+    if pressure!==nothing
+        pressure.geo.disk===g || throw(ArgumentError("Mismatched pressure geometry"))
+        fill!(pressure.terminal,zero(T))
+        fill!(pressure.average,zero(T))
     end
     if direct_c!==nothing
         length(direct_c)==n+1 && direct_c!==out.power_c || throw(ArgumentError("Invalid comparison"))
@@ -217,11 +289,16 @@ function advance!(out::Field{T},old::Field,g,χ,q,h::Float64,bath;boundary=0.,di
             id+=1
             input=view(old.pieces,last_old+1:old.ends[id])
             E,P,J,δ=rectangle!(out.pieces,right,input,left,
-                             g.length[index],h,χ[k],q[k],bath)
+                             g.length[index],h,χ[k],q[k],bath,projection_at(projection,k))
             out.ends[id]=length(out.pieces)
             last_old=old.ends[id]
             out.energy[k]+=A*E
             out.average[k]+=A*(J/h)
+            if pressure!==nothing
+                w=pressure.geo.weight[k,j]/g.length[index]
+                pressure.terminal[k]+=w*E
+                pressure.average[k]+=w*(J/h)
+            end
             if side==1
                 out.incoming[k]=incoming
                 out.difference[k]=δ
@@ -244,6 +321,10 @@ function advance!(out::Field{T},old::Field,g,χ,q,h::Float64,bath;boundary=0.,di
     end
     out.energy ./= g.volume
     out.average ./= g.volume
+    if pressure!==nothing
+        pressure.terminal ./= g.volume
+        pressure.average ./= g.volume
+    end
     out
 end
 
@@ -298,9 +379,74 @@ struct Trial{T}
 end
 Trial(grid::Disk,::Type{T}=Float64;spacing=Inf) where T=Trial(Field(grid,T;spacing))
 
-function evaluate!(trial::Trial,prepared::Exposure,χ,q,bath;boundary=0.)
-    f=advance!(trial.scratch,prepared.input,prepared.input.grid,χ,q,prepared.h,bath;boundary)
+function evaluate!(trial::Trial,prepared::Exposure,χ,q,bath;boundary=0.,pressure=nothing,projection=Val(:secant))
+    f=advance!(trial.scratch,prepared.input,prepared.input.grid,χ,q,prepared.h,bath;boundary,pressure,projection)
     (;f.energy,f.average,f.power_c)
+end
+
+# Project two adjacent strips onto a line over their union. Preserve
+# the integral and the first spatial moment unless the new line would
+# introduce an extremum. Only the slope is then restricted.
+@inline function pair(start,a,b)
+    dark(p)=iszero(p.mean) && iszero(p.half)
+    dark(a)!=dark(b) && return Inf,b  # never move a front into a dark interval
+    l,r=span(a.stop,start),span(b.stop,a.stop)
+    L=l+r
+    u,v=l/L,r/L
+    diff=b.mean-a.mean
+    m=l>=r ? a.mean+v*diff : b.mean-u*diff
+    s=u*u*a.half+v*v*b.half+3u*v*diff
+    lo=min(a.mean-abs(a.half),b.mean-abs(b.half))
+    hi=max(a.mean+abs(a.half),b.mean+abs(b.half))
+    limit=min(m-lo,hi-m)
+    s=clamp(s,-limit,limit)
+    # The absolute error on each side is convex. The trapezoid
+    # from its endpoint errors bounds its integral from above.
+    mid=m+(u-v)*s
+    left=abs((m-s)-(a.mean-a.half))+abs(mid-(a.mean+a.half))
+    right=abs(mid-(b.mean-b.half))+abs((m+s)-(b.mean+b.half))
+    (l*left+r*right)*0.5,Piece(b.stop,m,s)
+end
+
+"""Reduce an accepted field in place, keeping at most capacity strips
+per directed segment. Failure invalidates the candidate, never the input
+to advance!. Do not apply this projection inside the nonlinear solve.
+"""
+function reduce_history!(f::Field{Float64},capacity::Int)
+    capacity>0 || throw(ArgumentError("Need positive capacity"))
+    pieces=f.pieces
+    input=output=0
+    for id in eachindex(f.ends)
+        first=output+1
+        while input<f.ends[id]
+            input+=1
+            output+=1
+            pieces[output]=pieces[input]
+            output-first<capacity && continue
+            # Keep a running partition, visiting pieces in characteristic
+            # order. Each insertion displaces the lowest cost interface.
+            cost=Inf
+            chosen=0
+            merged=pieces[first]
+            start=origin
+            for j in first:output-1
+                candidate,p=pair(start,pieces[j],pieces[j+1])
+                if candidate<cost
+                    cost,chosen,merged=candidate,j,p
+                end
+                start=pieces[j].stop
+            end
+            chosen>0 || error("Insufficient capacity to preserve dark intervals")
+            pieces[chosen]=merged
+            for j in chosen+1:output-1
+                pieces[j]=pieces[j+1]
+            end
+            output-=1
+        end
+        f.ends[id]=output
+    end
+    resize!(pieces,output)
+    f
 end
 
 end

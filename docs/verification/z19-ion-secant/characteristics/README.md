@@ -8,6 +8,11 @@ The initial excess over the bath and incoming excess are zero. No gas
 variables, H₂ line solutions or solver checkpoints are changed. The
 radiation response has yet to be coupled back to the material.
 
+The [memory and pressure study](bounded/README.md) extends the
+prescribed test through the timestep drop at 741. It measures how
+reducing angular storage and refining optically thick segments affect
+the flux through shell 28.
+
 ## Result
 
 At 0.99085 centre-to-surface light crossings the independent integration
@@ -139,7 +144,7 @@ space-time means. The hashes use native little-endian Float64 and
 64-bit Int arrays. This establishes restart of prescribed transport
 only. It assumes consistent bath, grid, precision and reconstruction.
 
-**Live memory remains unresolved.** The [projection](storage.csv)
+**Unrestricted memory cost.** The [projection](storage.csv)
 counts one current piece per segment plus all older knots whose
 downstream distance exceeds their age. Timestamp coincidences can
 reduce the count. The geometry prediction agrees with every measured
