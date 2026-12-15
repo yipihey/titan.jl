@@ -36,9 +36,9 @@ In this leg the [attempt history](leg/restart.csv) shows Newton
 rejections at 121, 123 and 127 with no error rejections. At 126
 the solver used 61 Newton iterations, reported a time error estimate
 of 0.00885 and proposed 35% growth. Step 127 halved that proposal.
-The growth rule for large stage counts merits a separate comparison
-there. The total in an accepted step alone cannot identify the stage
-that limited the solve or establish that a shorter proposal would pass.
+The [matched replay](growth/README.md) tests the growth ceiling there.
+The two stage totals at 126 were 31 and 30. Both growth policies
+needed a Newton retry at 127.
 
 ## Cost and scope
 
@@ -68,7 +68,9 @@ The independent frame audit covered 78,000 profile samples and 520
 history values. The maximum normalized shell transport defect was
 7.19 × 10⁻¹⁶. The sum of absolute adjusted step imbalances relative
 to H₂ escape was 7.56 × 10⁻⁷. Both desktop and mobile browser tests
-passed. Detailed stage replays are still sparse, ending at 114.
+passed. Additional exact replays supply stage counts at 67, 93,
+126 and 127. At 127 the total of 2,995 linear iterations includes
+2,005 on the discarded attempt. Missing stage counts remain blank.
 
 ## Reproduction
 
@@ -136,8 +138,14 @@ cmp "$d/checked.csv" "$OUT/frames130/checked.csv"
 "${j[@]}" scripts/pack_ir_coupled.jl pack "$series" "$OUT/series130.h5" ray "$pin" 130
 h5diff -q "$d/cloud.h5" "$OUT/series130.h5"
 "${j[@]}" scripts/stream_lw.jl "${inputs[@]}" "$series" "$OUT/lw130"
+"${j[@]}" scripts/cloud_stream_newton.jl "${inputs[@]}" "$series" "$OUT/weak" 67 93
+"${j[@]}" scripts/cloud_stream_newton.jl "${inputs[@]}" "$series" "$OUT/late" 126 127
+for trace in "$OUT/weak" "$OUT/late"
+do
+    python3 -B test/check_stream_newton.py "$series" "$trace" "$trace/stages.csv"
+done
 python3 -B scripts/pack_stream_frames.py --lw="$OUT/lw130" "$series" "$OUT/frames130" \
-    "$OUT/view130" "$z" "$OUT/pair120" "$OUT/newton114"
+    "$OUT/view130" "$z" "$OUT/pair120" "$OUT/newton114" "$OUT/weak" "$OUT/late"
 python3 -B test/check_stream_frames.py "$series" "$OUT/view130" "$OUT/lw130" "$OUT/lw130.csv"
 cmp "$d/lw/summary.csv" "$OUT/lw130.csv"
 ```
@@ -147,5 +155,6 @@ With URL set to the displayed address, run the browser checks.
 
 ```bash
 NODE_PATH=$(npm root -g) node test/explorer_ir_stream.cjs "$URL" "$d/checked.csv" \
-    "$z/fixed/check/work.csv" "$n/newton/stages.csv" "$v/newton/stages.csv"
+    "$z/fixed/check/work.csv" "$n/newton/stages.csv" "$v/newton/stages.csv" \
+    "$d/lw/solver/trace/stages.csv" "$d/growth/trace/stages.csv"
 ```

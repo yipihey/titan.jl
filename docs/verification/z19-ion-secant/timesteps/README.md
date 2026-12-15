@@ -33,6 +33,17 @@ against the actual thin flux equation at 86 and 92.
 
 ## Decision on 5c940226
 
+The [matched Run 66 replay after step 126](../characteristics/coupled/restart/through130/growth/README.md)
+now tests the proposed ceilings on a Newton rejection. Both policies
+retried. Over the same physical time, linear work increased from
+4,664 to 6,387 iterations and H₂ transfers doubled. The full window
+including 126 had a smaller energy imbalance but a different LW
+profile. In the failing solve all 50 linear calls met their targets.
+The largest discrepancy in all 300 trial updates was the constrained
+LW energy equation in shell 6. The [coupled correction test](../characteristics/coupled/restart/through130/lw/solver/README.md)
+at 67 removes the thin flux violations at that step. Its applicability
+to 127 remains untested.
+
 In [Run 66 through 130](../characteristics/coupled/restart/through130/README.md)
 all 12 recoveries after a Newton retry were followed by successful
 steps at the unchanged duration. The proposed 10% reduction after

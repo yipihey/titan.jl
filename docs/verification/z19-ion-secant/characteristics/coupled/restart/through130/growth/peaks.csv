@@ -1,0 +1,6 @@
+step,stage,retained,outcome,solves,newton,worst_solve,gas,lw_energy,lw_flux,nuclear,turbulence,gmres,linear,missed,stalled_trials,masked_lw6,free_pass,largest_lw7,largest_min_weight,descent,first_merit,last_merit
+126,TR,1,ok,2,31,16,2,21,7,0,0,1010,32,17,,,,,,,,
+126,BDF,1,ok,2,30,18,2,13,14,0,0,963,33,16,,,,,,,,
+127,TR,0,material,2,41,25,26,6,8,0,0,2005,69,7,300,300,275,300,1.4675116934473305e-05,25,2.1350587604167512e-6,2.117067773411097e-6
+127,TR,1,ok,2,17,15,2,8,6,0,0,527,18,8,,,,,,,,
+127,BDF,1,ok,2,15,14,2,4,9,0,0,463,19,6,,,,,,,,
