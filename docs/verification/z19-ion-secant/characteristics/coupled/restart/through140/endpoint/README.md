@@ -1,0 +1,88 @@
+# One step covering the time of Run 66 steps 133–135
+
+The initial proposal at 133 reached the [original clock at 135](audit/checked.csv)
+in one attempt when the BDF stage used a restricted Lyman–Werner
+(LW) starting estimate. This remains an experimental solver test.
+The trial consumes the original [132 checkpoint](../checkpoint-132/sha256)
+and never replaces a Run 66 state.
+
+## Isolating the solver change
+
+The [reference](../README.md#where-the-iterations-went) retries
+twice. The first failure is in the second BDF material solve. The
+[control](control/reason.txt) applies the previously tested
+[correction after each material solve](../../through130/lw/solver/moments/incoming/README.md).
+It passes both TR checks but fails in the first BDF material solve,
+before the radiation correction can run.
+
+The [trial](../../../../../../../../scripts/cloud_lw_endpoint.jl)
+uses the same equations, angular source, H₂ transfer, tolerances and
+material iteration limits. **Before each BDF material solve**, it
+also solves the LW equations at fixed material state. A candidate
+must be positive and satisfy the same radiation tests. Only the
+starting values for group 3 change. Every material solve still
+takes place. The original post-solve correction and full-system
+check are required before proceeding with H₂ closure. The TR shell
+records and incoming checks agree exactly with the control.
+
+| Work over 1.749375693 × 10⁹ s | Run 66 | Trial |
+|---|---:|---:|
+| Accepted steps | 3 | 1 |
+| Stage retries | 2 | 0 |
+| Newton iterations, accepted attempts | 144 | 47 |
+| GMRES iterations, all attempts | 9,263 | 1,333 |
+| Additional restricted Newton corrections | 0 | 15 |
+| H₂ transfers excluding hits | 22 | 6 |
+| Infrared calls | 11,541 | 1,893 |
+
+The [initial BDF solves](updates.csv) needed four and zero
+corrections. Together the post-solve corrections required eleven.
+Each of the four [full-system checks](trial/incoming.csv) recomputed
+the weighted residual and a new Newton direction. The cold
+[step timer](trial/cost.csv) reported 559 s including 408 s of
+compilation. Different compilation and load preclude a wall-time
+speedup claim. The trial's local error estimate was 0.04388.
+
+## Limits
+
+Across the 70 [fully thin LW faces](audit/band.csv), the maximum
+normalized flux mismatch falls from 3.41 × 10⁻⁷ to 5.19 × 10⁻¹⁶.
+Both pass the necessary physical bound. The peak LW energy differs
+by **20.2%**. At the [same time](audit/matched.csv) the maximum
+relative temperature and density differences are 6.04 × 10⁻⁶
+and 2.66 × 10⁻⁵ respectively. Integrated H₂ escape increases by
+6.23 × 10⁻⁵ relative to the original interval. The adjusted absolute
+energy imbalance divided by H₂ escape increases from 8.05 × 10⁻⁸
+to 5.01 × 10⁻⁷. A smaller closure residual alone cannot establish
+temporal or thermal accuracy. The [earlier comparison](../../through130/lw/solver/moments/incoming/window/retry/chain/README.md)
+addresses a different physical interval.
+
+## Reproduction
+
+Use the [parent setup](../README.md#reproduction). For the saved
+comparison use the unpacked profiles with the needed checkpoints.
+For regeneration use fresh output paths and the same reference.
+
+```bash
+p="$a/endpoint"
+ref="$OUT/read140"
+cp -R "$a"/checkpoint-{132,133,134,135} "$ref/"
+python3 -B test/check_lw_endpoint.py "$p/control" "$p/trial" "$OUT/updates.csv"
+cmp "$p/updates.csv" "$OUT/updates.csv"
+"${j[@]}" test/check_stream_window.jl "${inputs[@]}" "$ref" "$p/trial" "$OUT/check" endpoint 135
+diff -r "$p/audit" "$OUT/check"
+```
+
+The first command below is expected to stop before producing a step.
+Keep the failure record. The remaining commands test the estimate.
+
+```bash
+if "${j[@]}" scripts/cloud_lw_certificate.jl "${inputs[@]}" "$ref" "$OUT/control" 133 original \
+    >"$OUT/control.log" 2>&1; then exit 1; fi
+grep 'Initial material solve failed' "$OUT/control.log"
+"${j[@]}" scripts/cloud_lw_endpoint.jl "${inputs[@]}" "$ref" "$OUT/endpoint" 133
+python3 -B test/check_lw_endpoint.py "$OUT/control" "$OUT/endpoint" "$OUT/recheck.csv"
+cmp "$p/updates.csv" "$OUT/recheck.csv"
+"${j[@]}" test/check_stream_window.jl "${inputs[@]}" "$ref" "$OUT/endpoint" "$OUT/repeat" endpoint 135
+diff -r "$p/audit" "$OUT/repeat"
+```

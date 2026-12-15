@@ -1,0 +1,2 @@
+ERROR: LoadError: Initial material solve failed
+src/solver/Trbdf2.jl:313

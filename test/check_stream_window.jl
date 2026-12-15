@@ -70,7 +70,7 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         @assert all(isequal(ref.data[key],firststep.data[key]) for key in
                     ("h","χ","q","bath","angular_sha256"))
         @assert firststep.st.dt_next==firststep.st.dt*parse(Float64,first(decisions).factor)
-    elseif mode in (:iterate,:incoming,:matched)
+    elseif mode in (:iterate,:incoming,:matched,:endpoint)
         contract=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
                                         "stream_lw_block.jl","stream_lw_response.jl"))
         contract["trial"]=Dict("iterate"=>true)
@@ -78,6 +78,22 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         @assert start<=target && length(records)==1
         checks=energy_rows(joinpath(trial,"verification.csv"))
         @assert Set(parse(Float64,r.theta) for r in checks)==Set((0.5,1.0))
+        if mode==:endpoint
+            contract=method_contract(contract,("cloud_lw_endpoint.jl",))
+            log=energy_rows(joinpath(trial,"material.csv"))
+            @assert getproperty.(log,:solve)==unique(r.solve for r in checks)
+            for a in log
+                b=first(r for r in checks if r.solve==a.solve)
+                @assert a.converged=="true" && (a.step,a.theta,a.niters)==(b.step,b.theta,b.before)
+                path=joinpath(trial,"initial-$(a.solve)")
+                @assert isdir(path)==(a.theta=="1.0")
+                if isdir(path)
+                    estimate=last(energy_rows(joinpath(path,"block.csv")))
+                    @assert (estimate.step,estimate.solve,estimate.theta)==(a.step,a.solve,a.theta)
+                    @assert estimate.status=="resolved"
+                end
+            end
+        end
         material=0
         for solve in unique(r.solve for r in checks)
             group=filter(r->r.solve==solve,checks)
@@ -88,7 +104,7 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         end
         @assert material==parse(Int,only(records).niters)
     else
-        error("Expected growth, iterate, incoming or matched")
+        error("Expected growth, iterate, incoming, matched or endpoint")
     end
     a=inspect_path(out,start,:original,series,base,seed,geo,target-start+1)
     b=inspect_path(out,start,mode,trial,contract,seed,geo,length(records))

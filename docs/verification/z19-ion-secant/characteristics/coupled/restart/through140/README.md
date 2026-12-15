@@ -93,6 +93,10 @@ could not establish convergence. The earlier [step 127 failure](../through130/gr
 has the same signature. Requiring strictly decreasing merit alone
 would retain these fallback steps.
 
+The [BDF starting estimate experiment](endpoint/README.md) covers
+the same elapsed time as 133–135 in a single step. It reduces
+linear work but the peak LW energy changes by 20%.
+
 The [ten step timers](history/cost.csv) sum to 2,096 s, including
 392 s of reported compilation. Total allocated memory was 68.6 GB,
 peak process RSS 7.06 GB. This is a single-threaded Julia experiment
