@@ -1,4 +1,26 @@
-# Timestep control in Run 63 through step 327
+# Timestep control across three ABN02 calculations
+
+## Which changes are useful?
+
+Separate a slow accepted step from a failed nonlinear solve and a
+rejected time interval. They can produce similar plots. At each
+decision compare the time advanced, all attempted work, and the
+solution at a common physical clock.
+
+| Symptom | Evidence | Recommendation |
+|---|---|---|
+| Many Newton iterations per accepted step | [Run 60 at 266](../../z19-gravity-time/line-work/README.md) needed 34 gas solves, averaging 3.21 iterations each. The [verified H₂ prediction](../newton/secant/README.md) reduced transfers from 36 to 22 and Newton iterations from 109 to 80 at the same duration. | Report the outer solve count. Use the verified line predictor where repeated refreshes dominate. The new growth rule would actually allow a larger factor at 266, 0.85 versus 0.75. |
+| Duplicate endpoint solve | [Run 63 at 595](../newton/infrared/recovery/solver/README.md) reproduced the full accepted state with 223 instead of 298 linear iterations. | Keep the guarded recovery in solver `085e20cc`. Repeat only if sharing the previous matrix could have affected the endpoint, tracking that across line refreshes. |
+| Repeated time-error rejection | In [Run 66 at 74–79](../characteristics/coupled/fluence/retries/README.md), the original, proposed growth ceiling and hold after rejection took 6, 4 and 2 retries. | Test the one-step hold over longer intervals. Keep the ordinary accuracy test and the ability to reduce the duration. The final clock cap affects this short comparison. |
+| Failed Newton search | In [Run 66 at 86 and 92](../characteristics/coupled/restart/through96/README.md), the 99 linear calls in failed solves met their targets. A [weak-band constraint](../characteristics/coupled/restart/through96/wien/README.md) changed the spatial distribution of Lyman–Werner energy. | Retain the nonlinear checks. Measure the response of constrained equations in the search and compare with time refinement before changing a radiation bound. |
+
+The runs use different solver revisions and transport treatments.
+These are local comparisons within each run. No controller or
+experimental restart has been spliced into the evolving trajectory.
+The [projection study](../characteristics/coupled/restart/through96/projection/README.md)
+now finds that both stalled proposals reach the time-error check
+with a revised search direction. Both then need shorter durations.
+The revised solver is still experimental.
 
 ## Decision on 5c940226
 

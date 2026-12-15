@@ -62,6 +62,9 @@ justify dropping any equation from the convergence test.
 The [extra weak-group constraint in 5c940226](wien/README.md) reduces
 work in both tests. The LW energy distribution remains sensitive
 to the solver rule even at equal physical times.
+The [projected correction study](projection/README.md) tests a
+different search direction with the same constraints and compares
+both approaches with smaller timesteps.
 
 ## Explorer and verification
 

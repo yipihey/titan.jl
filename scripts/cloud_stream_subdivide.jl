@@ -1,5 +1,5 @@
 # Local refinement study. Read the unmodified angular history at k-1,
-# then cap each advance at a fraction of the original accepted duration.
+# then target each subdivision without overriding a smaller controller step.
 using SHA
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Run in a fresh process")
 length(ARGS)>=8 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT PARTS STEP...")
@@ -13,12 +13,13 @@ function substeps!(contract,st,stop)
     row=only(filter(x->startswith(x,"$k,"),readlines(file)))
     t,lo,dt=parse.(Float64,split(row,',')[2:4])
     contract["methods"][basename(@__FILE__)]=Experiment.digest(@__FILE__)
+    contract["methods"]["cloud_refinement.jl"]=Experiment.digest(joinpath(@__DIR__,"cloud_refinement.jl"))
     contract["trial"]=Dict("parts"=>parts,"step"=>k,"reference"=>bytes2hex(sha256(row)))
-    records=fill("",st.step)
+    records=Tuple{Float64,Float64}[]
     clock=_clock(st)
     for i in 1:parts
         clock=Titan.State.clock_after(clock...,dt/parts)
-        push!(records,join((st.step+i,k,clock...,dt/parts),','))
+        push!(records,clock)
     end
     clock==(t,lo) || error("Inexact subdivision")
     records
@@ -30,10 +31,15 @@ bytes2hex(sha256(src))=="d61fdbbc7f7b7c8731f935ab1b1f9ed2ce937812589f8fc92aada63
     error("Review transport and schedule hooks")
 body=first(split(src,"if ARGS==[\"--test\"]"))
 resume="st,s,history=read_stream(resume,cfg,initial,contract)"
-count(resume,body)==1 || error("Unexpected driver")
+loop="for step in st.step+1:last_step"
+count(resume,body)==count(loop,body)==count("cap=Inf",body)==1 || error("Unexpected driver")
 Base.include_string(Main,replace(body,
     "abspath(PROGRAM_FILE)==(@__FILE__) || error(\"Use a fresh Julia process\")"=>"",
-    resume=>resume*"\n        records=substeps!(contract,st,stop)"),driver)
+    resume=>resume*"\n        targets=substeps!(contract,st,stop)",
+    loop=>"while !isempty(targets)\n        goal=first(targets)\n        step=st.step+1",
+    "cap=Inf"=>"cap=refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,true)",
+    "        s.old=s.endpoint"=>"        _clock(before)<_clock(st)<=goal || error(\"Unmatched subdivision\")\n"*
+        "        _clock(st)==goal && popfirst!(targets)\n        s.old=s.endpoint"),driver)
 
 use_ray_rows!(ARGS[2])
 mkdir(ARGS[6])
