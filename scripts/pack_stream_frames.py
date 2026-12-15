@@ -47,23 +47,41 @@ def newton_pairs(folder, trial, steps, angular):
         yield k,pair,v
 
 
-def join_stage_replay(index, trial, replay, *newton):
-    """Expose only the measured subset of stage fields on exact replays."""
+def recorded_pairs(path, steps, angular):
+    """Validate in-process measurements against the accepted clock and angular field."""
+    digest = sha(Path(__file__).with_name("cloud_stream_observe.jl").read_bytes())
+    data = rows(path)
+    if not data or len(data)%2:
+        raise ValueError("Incomplete stage recording")
+    start = int(data[0]["step"])
+    for k, pair in enumerate(zip(data[::2], data[1::2], strict=True), start):
+        if k not in steps or any(r["recorder"] != digest or r["angular"] != angular[k] or
+                any(r[name] != steps[k][name] for name in ("step","time","time_lo","dt")) for r in pair):
+            raise ValueError("Wrong recorder, clock or angular state")
+        for field, total in (("newton","niters"), ("gmres","gmres")):
+            other = int(steps[k][total])-sum(int(r[field]) for r in pair)
+            if other < 0 or any(int(r["other_"+field]) != other for r in pair):
+                raise ValueError("Inconsistent work outside retained stages")
+        yield k, pair
+
+
+def join_stage_replay(index, trial, replay, *newton, recorded=()):
+    """Expose the measured subset of stage fields on replays and recorded legs."""
     steps = {int(r["step"]):r for r in rows(trial/"steps.csv")}
     angular = {int(r["step"]):r["angular"] for r in rows(trial/"restart.csv")}
     fixed = replay/"fixed"
     matches = rows(replay/"audit/comparison.csv")
-    recorded = rows(fixed/"steps.csv")
+    fixed_steps = rows(fixed/"steps.csv")
     restarts = rows(fixed/"restart.csv")
     lines = rows(fixed/"lines.csv")
     keys = ("solves","newton","gmres","relative","thermal")
     columns = [f"h2_{stage}_{field}" for stage in serve.STAGES for field in keys]
     frames = serve.extend_frames(index,columns)
-    if not recorded or len(lines)!=2*len(recorded):
+    if not fixed_steps or len(lines)!=2*len(fixed_steps):
         raise ValueError("Incomplete H₂ replay")
-    previous = int(recorded[0]["step"])-1
+    previous = int(fixed_steps[0]["step"])-1
     pairs = {}
-    for i,(r,m,b) in enumerate(zip(recorded,matches,restarts,strict=True)):
+    for i,(r,m,b) in enumerate(zip(fixed_steps,matches,restarts,strict=True)):
         k = int(r["step"])
         if (k!=previous+1 or steps.get(k)!=r or k not in frames or
             b["step"]!=r["step"] or b["angular"]!=angular[k] or
@@ -72,8 +90,8 @@ def join_stage_replay(index, trial, replay, *newton):
             raise ValueError("Stage trace does not match the accepted trajectory")
         previous = k
         pairs[k] = lines[2*i:2*i+2]
-    stamp = identity([matches,recorded,restarts,lines])
-    coverage = f"{recorded[0]['step']}–{previous}"
+    stamp = identity([matches,fixed_steps,restarts,lines])
+    coverage = f"{fixed_steps[0]['step']}–{previous}"
     if newton:
         extra = [pair for folder in newton for pair in newton_pairs(folder,trial,steps,angular)]
         for k,pair,_ in extra:
@@ -82,6 +100,16 @@ def join_stage_replay(index, trial, replay, *newton):
             pairs[k] = pair
             coverage += f", {k}"
         stamp = identity([stamp,extra])
+    note = f" H₂ stage counts from exact replay at steps {coverage} only."
+    replay_steps = set(pairs)
+    for path in recorded:
+        observed = dict(recorded_pairs(path, steps, angular))
+        if pairs.keys() & observed.keys() or not observed.keys() <= frames.keys():
+            raise ValueError("Overlapping or absent recorded step")
+        pairs.update(observed)
+        stamp = identity([stamp, list(observed.values())])
+        span = str(min(observed)) if len(observed)==1 else f"{min(observed)}–{max(observed)}"
+        note += f" Recorded directly at {span}."
     for k,pair in pairs.items():
         r = steps[k]
         values = []
@@ -93,12 +121,15 @@ def join_stage_replay(index, trial, replay, *newton):
             if work[0]<1 or min(work)<0 or any(not 0<=e<=float(r["balance"]) for e in errors):
                 raise ValueError("Invalid stage record")
             values.extend(work+errors)
-        if (sum(int(x["newton"]) for x in pair)!=int(r["niters"]) or
+        # A failed shared endpoint may add work to the accepted attempt.
+        # Keep the strict equality check for historical exact replays.
+        retained = sum(int(x["newton"]) for x in pair)
+        if (retained>int(r["niters"]) or (k in replay_steps and retained!=int(r["niters"])) or
             sum(int(x["gmres"]) for x in pair)>int(r["gmres"]) or
             max(float(x[j]) for x in pair for j in keys[3:])!=float(r["balance"])):
             raise ValueError("Inconsistent stage totals")
         frames[k]["s"][-len(columns):] = values
-    return stamp, f" H₂ stage counts from exact replay at steps {coverage} only."
+    return stamp, note
 
 
 def join_lw(index, raw, hashes, folder):
@@ -176,7 +207,7 @@ def join_lw(index, raw, hashes, folder):
     return binary,identity([manifest,sample])
 
 
-def pack(trial, frames, dest, replay=None, *newton, lw=None):
+def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=()):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -233,8 +264,10 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None):
         stamp["resumed_at"] = restarts
         starts = ", ".join(str(k+1) for k in restarts)
         cost_note = f"Steps 1, {starts} start new processes and include compilation."
+    if recorded and not replay:
+        raise ValueError("Supply the original stage replay before extending coverage")
     if replay:
-        stamp["stage_replay"],note = join_stage_replay(index,trial,replay,*newton)
+        stamp["stage_replay"],note = join_stage_replay(index,trial,replay,*newton,recorded=recorded)
         cost_note += note
     if lw:
         raw,stamp["lw"] = join_lw(index,raw,hashes,lw)
@@ -260,6 +293,9 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None):
 
 if __name__ == "__main__":
     lw = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--lw=") else None
+    recorded = []
+    while len(sys.argv)>1 and sys.argv[1].startswith("--recorded="):
+        recorded.append(Path(sys.argv.pop(1).split("=",1)[1]))
     if len(sys.argv)<4:
-        raise SystemExit("Expected [--lw=DIR] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
-    pack(*map(Path,sys.argv[1:]),lw=lw)
+        raise SystemExit("Expected [--lw=DIR] [--recorded=CSV...] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
+    pack(*map(Path,sys.argv[1:]),lw=lw,recorded=recorded)

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from pack_stream_frames import join_lw, join_stage_replay, rows, write
+from pack_stream_frames import join_lw, join_stage_replay, newton_pairs, rows, sha, write
 from stream_series import restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
@@ -80,6 +80,42 @@ class StageReplay(unittest.TestCase):
             (root/"checkpoint-92/stream.h5").write_bytes(b"wrong")
             with self.assertRaisesRegex(ValueError,"checkpoint"):
                 joined(root)
+
+    def test_recorded_stages(self):
+        # Build a direct-recording fixture from a verified retry replay.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = shutil.copytree(SAVED/"leg",Path(tmp)/"trial")
+            for k in (86,92):
+                shutil.copytree(SAVED/f"checkpoint-{k}",root/f"checkpoint-{k}")
+            steps = {int(r["step"]):r for r in rows(root/"steps.csv")}
+            angular = {int(r["step"]):r["angular"] for r in rows(root/"restart.csv")}
+            k,pair,_ = next(newton_pairs(SAVED/"newton", root, steps, angular))
+            s = steps[k]
+            remaining = int(s["gmres"])-sum(int(x["gmres"]) for x in pair)
+            self.assertGreater(remaining,0)
+            fields = dict(time=s["time"],time_lo=s["time_lo"],dt=s["dt"],angular=angular[k],
+                          recorder=sha((ROOT/"scripts/cloud_stream_observe.jl").read_bytes()),
+                          other_newton=0, other_gmres=remaining)
+            source = [dict(x,**fields) for x in pair]
+            def check(data, repeat=1):
+                path = root/"direct.csv"
+                path.unlink(missing_ok=True)
+                write(path,data)
+                meta = dict(scalars=["step"],frames=[dict(s=[i]) for i in range(73,97)])
+                _,note = join_stage_replay(meta,root,BASE/"retries",recorded=[path]*repeat)
+                self.assertIn(f"Recorded directly at {k}.",note)
+                return dict(zip(meta["scalars"],meta["frames"][k-73]["s"],strict=True))
+            frame = check(source)
+            self.assertEqual(frame["h2_midpoint_gmres"]+frame["h2_endpoint_gmres"]+remaining,
+                             int(s["gmres"]))
+            with self.assertRaises(ValueError):
+                check(source[:1])
+            with self.assertRaises(ValueError):
+                check(source,2)
+            for field in ("step","stage","time_lo","angular","recorder","other_gmres",
+                          "other_newton","gmres","newton","thermal"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    check([source[0],dict(source[1],**{field:"-1"})])
 
     def test_multiple_restarts(self):
         with tempfile.TemporaryDirectory() as tmp:
