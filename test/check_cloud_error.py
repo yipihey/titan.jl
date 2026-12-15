@@ -1,4 +1,9 @@
-"""Reproduce the local error estimates and retry factors from a Run 60 trace."""
+"""Reproduce local error estimates and retry factors from a cloud trace.
+
+Add --split to distinguish the effect of the log coordinate from curvature
+of the recorded abundance when a chemical species controls the step.
+"""
+import argparse
 import csv
 from itertools import groupby
 import math
@@ -38,11 +43,30 @@ def coordinate(r,state):
     return state[field][int(r["k"])-1]
 
 
+def signed_abundance_error(row,offset,mid):
+    a,b,c = (math.log(x+offset) for x in (float(row["before"]),mid,float(row["after"])))
+    return (float(row["weight"])*((1-GAMMA)/3)*
+            ((c-b)*(1/(1-GAMMA))-(b-a)*(1/GAMMA))/float(row["rtol"]))
+
+
 def abundance_error(row,offset):
     """Vary only the log offset, holding all three sampled abundances fixed."""
-    a,b,c = (math.log(float(row[key])+offset) for key in ("before","mid","after"))
-    return (float(row["weight"])*((1-GAMMA)/3)*
-            abs((c-b)*(1/(1-GAMMA))-(b-a)*(1/GAMMA))/float(row["rtol"]))
+    return abs(signed_abundance_error(row,offset,float(row["mid"])))
+
+
+def split_winner(row):
+    result = {k:row[k] for k in ("step","attempt","accepted","family","component","k","value")}
+    if row["family"]=="x":
+        start,mid,end,offset = (float(row[k]) for k in ("before","mid","after","scale"))
+        # A line in abundance is curved in log(abundance + offset).
+        # At fixed endpoints the stage displacement contributes the
+        # remaining signed term. Opposite signs imply cancellation.
+        line = start + GAMMA*(end-start)
+        signed = signed_abundance_error(row,offset,mid)
+        coordinate = signed_abundance_error(row,offset,line)
+        result.update(linear_mid=line,mid_delta=mid-line,log_term=coordinate,
+                      stage_term=signed-coordinate,signed_total=signed)
+    return result
 
 
 def check(root,prefix,trial):
@@ -102,7 +126,14 @@ def check(root,prefix,trial):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    winners = list(check(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("root","prefix","trial"):
+        parser.add_argument(name,type=Path)
+    parser.add_argument("--split",action="store_true")
+    args = parser.parse_args()
+    winners = list(check(args.root,args.prefix,args.trial))
+    if args.split:
+        winners = [split_winner(row) for row in winners]
     fields = dict.fromkeys(key for row in winners for key in row)
     writer = csv.DictWriter(sys.stdout,fieldnames=fields,lineterminator="\n")
     writer.writeheader()
