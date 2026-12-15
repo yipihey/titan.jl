@@ -8,9 +8,46 @@ import tomllib
 from tempfile import TemporaryDirectory
 
 from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
+from stream_series import restart_steps
 
 
-def join_stage_replay(index, trial, replay):
+def newton_pairs(folder, trial, steps, angular):
+    """Read the last two completed stages of an exact single-step replay."""
+    stages = rows(folder/"stages.csv")
+    for v in rows(folder/"verified.csv"):
+        k = int(v["step"])
+        if (sha((trial/f"checkpoint-{k}"/"stream.h5").read_bytes())!=v["checkpoint"] or
+                angular[k]!=v["angular"]):
+            raise ValueError("Wrong Newton replay checkpoint")
+        path = folder/str(k)
+        solves = rows(path/"solves.csv")
+        closure = {int(r["solve"]):r for r in rows(path/"closure.csv")}
+        if (len(solves)!=int(v["solves"]) or
+                sum(int(r["gmres"]) for r in solves)!=int(steps[k]["gmres"]) or
+                any(int(r["solve"])!=i or int(r["step"])!=k for i,r in enumerate(solves,1))):
+            raise ValueError("Inconsistent Newton solves")
+        retained = [s for s in stages if int(s["step"])==k and s["retained"]=="1"]
+        pair = []
+        for s,stage,label,theta in zip(retained,serve.STAGES,("TR","BDF"),(.5,1.),strict=True):
+            start,end = int(s["first"])-1,int(s["last"])
+            group = solves[start:end]
+            c = closure[end]
+            if (not 0<=start<end<=len(solves) or s["stage"]!=label or s["outcome"]!="ok" or
+                (pair and start!=previous) or int(c["step"])!=k or
+                any(float(r["theta"])!=theta or r["converged"]!="true" or int(r["iteration"])!=i
+                    for i,r in enumerate(group,1)) or
+                sum(int(r["niters"]) for r in group)!=int(s["newton"]) or
+                sum(int(r["gmres"]) for r in group)!=int(s["gmres"])):
+                raise ValueError("Inconsistent retained stage")
+            previous = end
+            pair.append(dict(step=v["step"],stage=stage,solves=len(group),newton=s["newton"],
+                             gmres=s["gmres"],relative=c["relative"],thermal=c["thermal"]))
+        if previous!=len(solves):
+            raise ValueError("Missing endpoint")
+        yield k,pair,v
+
+
+def join_stage_replay(index, trial, replay, newton=None):
     """Expose only the measured subset of stage fields on exact replays."""
     steps = {int(r["step"]):r for r in rows(trial/"steps.csv")}
     angular = {int(r["step"]):r["angular"] for r in rows(trial/"restart.csv")}
@@ -25,6 +62,7 @@ def join_stage_replay(index, trial, replay):
     if not recorded or len(lines)!=2*len(recorded):
         raise ValueError("Incomplete H₂ replay")
     previous = int(recorded[0]["step"])-1
+    pairs = {}
     for i,(r,m,b) in enumerate(zip(recorded,matches,restarts,strict=True)):
         k = int(r["step"])
         if (k!=previous+1 or steps.get(k)!=r or k not in frames or
@@ -33,7 +71,19 @@ def join_stage_replay(index, trial, replay):
             any(m[j]!="true" for j in ("same_time","same_state","same_data"))):
             raise ValueError("Stage trace does not match the accepted trajectory")
         previous = k
-        pair = lines[2*i:2*i+2]
+        pairs[k] = lines[2*i:2*i+2]
+    stamp = identity([matches,recorded,restarts,lines])
+    coverage = f"{recorded[0]['step']}–{previous}"
+    if newton:
+        extra = list(newton_pairs(newton,trial,steps,angular))
+        for k,pair,_ in extra:
+            if k in pairs or k not in frames:
+                raise ValueError("Overlapping or absent replay step")
+            pairs[k] = pair
+            coverage += f", {k}"
+        stamp = identity([stamp,extra])
+    for k,pair in pairs.items():
+        r = steps[k]
         values = []
         for x,stage in zip(pair,serve.STAGES,strict=True):
             if x["stage"]!=stage or x["step"]!=r["step"]:
@@ -48,11 +98,10 @@ def join_stage_replay(index, trial, replay):
             max(float(x[j]) for x in pair for j in keys[3:])!=float(r["balance"])):
             raise ValueError("Inconsistent stage totals")
         frames[k]["s"][-len(columns):] = values
-    stamp = identity([matches,recorded,restarts,lines])
-    return stamp, f" H₂ stage counts from exact replay at steps {recorded[0]['step']}–{previous} only."
+    return stamp, f" H₂ stage counts from exact replay at steps {coverage} only."
 
 
-def pack(trial, frames, dest, replay=None):
+def pack(trial, frames, dest, replay=None, newton=None):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -100,14 +149,17 @@ def pack(trial, frames, dest, replay=None):
     stamp = dict(checkpoints=hashes, checked=sha((frames/"checked.csv").read_bytes()),
                  frame_data=sha(raw), steps=identity(solver), performance=identity(perf))
     cost_note = "First step includes compilation."
-    if (trial/"resumed_at").exists():
-        k = int((trial/"resumed_at").read_text())
-        if not 0 < k < len(checked):
-            raise ValueError("Unknown restart step")
+    restarts = restart_steps(trial,len(checked))
+    if len(restarts)==1:
+        k = restarts[0]
         stamp["resumed_at"] = k
         cost_note = f"Resumed from step {k}. Steps 1 and {k+1} include compilation."
+    elif restarts:
+        stamp["resumed_at"] = restarts
+        starts = ", ".join(str(k+1) for k in restarts)
+        cost_note = f"Steps 1, {starts} start new processes and include compilation."
     if replay:
-        stamp["stage_replay"],note = join_stage_replay(index,trial,replay)
+        stamp["stage_replay"],note = join_stage_replay(index,trial,replay,newton)
         cost_note += note
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
@@ -124,6 +176,6 @@ def pack(trial, frames, dest, replay=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (4,5):
-        raise SystemExit("Expected TRIAL FRAMES OUT [VERIFIED_RETRIES]")
+    if len(sys.argv) not in (4,5,6):
+        raise SystemExit("Expected TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON]]")
     pack(*map(Path,sys.argv[1:]))

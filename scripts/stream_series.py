@@ -18,6 +18,16 @@ def checksum(bundle):
     return digest
 
 
+def restart_steps(folder, stop):
+    path = folder/"resumed_at"
+    if not path.exists():
+        return []
+    steps = [int(value) for value in path.read_text().split()]
+    if not steps or steps != sorted(set(steps)) or steps[0] <= 0 or steps[-1] >= stop:
+        raise ValueError("Invalid restart history")
+    return steps
+
+
 def collect(first, leg, parent, stop, dest):
     if dest.exists():
         raise FileExistsError(dest)
@@ -48,7 +58,8 @@ def collect(first, leg, parent, stop, dest):
                 shutil.copyfile(bundle/name,target/name)
             checksum(target)
             shutil.copyfile(folder/f"step-{i}.h5",out/f"step-{i}.h5")
-        (out/"resumed_at").write_text(f"{k}\n")
+        history = restart_steps(first,k) + [k]
+        (out/"resumed_at").write_text("".join(f"{step}\n" for step in history))
         out.rename(dest)
 
 

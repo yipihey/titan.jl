@@ -9,9 +9,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from pack_stream_frames import join_stage_replay, rows
+from stream_series import restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
 TRIAL = BASE/"reference/leg"
+SAVED = BASE.parent/"restart/through96"
 
 
 def frames():
@@ -19,6 +21,42 @@ def frames():
 
 
 class StageReplay(unittest.TestCase):
+    def test_failed_newton_replays(self):
+        def joined(root):
+            meta = dict(scalars=["step"],frames=[dict(s=[k]) for k in range(73,97)])
+            _,note = join_stage_replay(meta,root,BASE/"retries",SAVED/"newton")
+            self.assertIn("74–82, 86, 92",note)
+            return meta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = shutil.copytree(SAVED/"leg",Path(tmp)/"trial")
+            for k in (86,92):
+                shutil.copytree(SAVED/f"checkpoint-{k}",root/f"checkpoint-{k}")
+            meta = joined(root)
+            for frame in meta["frames"]:
+                s = dict(zip(meta["scalars"],frame["s"],strict=True))
+                k = s["step"]
+                if k in (86,92):
+                    gm = s["h2_midpoint_gmres"]+s["h2_endpoint_gmres"]
+                    self.assertEqual(gm,592 if k==86 else 519)
+                elif k>82:
+                    self.assertEqual(frame["s"][1:],[None]*10)
+            (root/"checkpoint-92/stream.h5").write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError,"checkpoint"):
+                joined(root)
+
+    def test_multiple_restarts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder/"resumed_at"
+            self.assertEqual(restart_steps(folder,120),[])
+            path.write_text("40\n110\n")
+            self.assertEqual(restart_steps(folder,120),[40,110])
+            for invalid in ("","110 40","40 40","0","120"):
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    restart_steps(folder,120)
+
     def test_sparse(self):
         meta = frames()
         join_stage_replay(meta,TRIAL,BASE/"retries")

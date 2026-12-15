@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
-const [url, data, work] = process.argv.slice(2);
+const [url, data, work, newton] = process.argv.slice(2);
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
   const names = header.replaceAll('"',"").split(",");
@@ -63,6 +63,17 @@ async function verify(browser,mobile) {
       return RUNS[ST.run].perf.map(r=>[r.step,r.gmres_h2,r.gmres_outside_h2]);
     });
     const audit = new Map(csv(work).map(r=>[+r.step,r]));
+    if (newton) {
+      const totals = new Map();
+      for (const row of csv(newton)) {
+        const step = +row.step;
+        assert(!audit.has(step));
+        if (!totals.has(step)) totals.set(step,{accepted_gmres:0,discarded_gmres:0});
+        const key = +row.retained ? "accepted_gmres" : "discarded_gmres";
+        totals.get(step)[key] += +row.gmres;
+      }
+      for (const [step,counts] of totals) audit.set(step,counts);
+    }
     assert.equal(history.length,expected.length);
     for (const [k,inside,outside] of history) {
       const measured = audit.get(k);
