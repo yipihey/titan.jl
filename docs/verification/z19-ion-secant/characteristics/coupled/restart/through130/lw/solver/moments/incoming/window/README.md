@@ -1,5 +1,9 @@
 # Can a better angular estimate prevent the LW stall?
 
+The [step 73 replay](retry/README.md) recovered the failed
+proposal described below using the original source and compared
+it to two and four steps over the same interval.
+
 It rescues two restricted solves in a controlled test at 67. It
 cannot by itself make the original equations give a positive
 trapezoidal endpoint at 93. With the original angular source,
@@ -69,9 +73,7 @@ The original branch advances 1.52548 × 10¹³ s. At step 73,
 shell 59 from 1.30 × 10⁻³³ to −8.26 × 10⁻²⁶ erg cm⁻³.
 The diagnostic stops before applying that direction and writes
 no checkpoint at 73. This is a failed full update. It does not
-establish that the equations have no positive solution. Test a
-positive starting estimate on the same proposal and source
-before considering any change to the timestep rule.
+establish that the equations have no positive solution.
 
 ## Cost and repeatability
 
