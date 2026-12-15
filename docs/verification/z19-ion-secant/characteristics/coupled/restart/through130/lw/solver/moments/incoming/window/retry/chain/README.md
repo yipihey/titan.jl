@@ -63,6 +63,16 @@ energy imbalance relative to integrated H₂ escape as 4.85 × 10⁻⁸.
 The [step timers](path/cost.csv) sum to 1,687 s including 420 s of
 reported compilation. Peak process RSS was 6.97 GB.
 
+## Restart
+
+The [independent restart](refinement/restart/steps.csv) used the
+conditional checkpoint at 91, a new process and a fresh workspace.
+The [comparison](refinement/audit-restart/matched.csv) found zero
+differences at step 92. The checker also required exact equality
+of the native material state, angular digest and source history,
+the step row and all HDF5 profile datasets. The cold line cache
+needed [six transfers instead of five](refinement/audit-restart/checked.csv).
+
 ## Reproduction
 
 Follow the [parent setup](../README.md) including its `w`, `series`
@@ -93,3 +103,17 @@ cmp "$q/interval.csv" "$OUT/interval.csv"
 Use the parent continuation command to regenerate the conditional
 leg. Repeat the checks with the newly generated directory in place
 of `$OUT/restored`. No trial state enters the explorer’s Run 66.
+
+Repeat the restart and compare to the same original parent. For
+an archive-only check, set `repeat="$q/refinement/restart"` and
+skip the first Julia command below.
+
+```bash
+repeat="$OUT/restart92"
+"${j[@]}" scripts/cloud_lw_chain.jl "${inputs[@]}" "$OUT/restored" "$repeat" 92 93 "$series/steps.csv"
+python3 -B test/check_lw_chain.py "$repeat" "$OUT/restart.csv"
+cmp "$q/refinement/restart.csv" "$OUT/restart.csv"
+"${j[@]}" test/check_stream_lw_refinement.jl "${inputs[@]}" "$series" "$OUT/restored" \
+    "$OUT/check-restart" 93 "$repeat"
+diff -r "$q/refinement/audit-restart" "$OUT/check-restart"
+```
