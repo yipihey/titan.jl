@@ -90,13 +90,15 @@ def audit_step(series, replay, step, line, band, control, powers=None):
                 escaped_erg=escaped,remaining_over_escape=remaining/escaped if escaped else None)
 
 
-def audit(series, replay, out, control=None, *, export=None):
+def audit(series, replay, out, control=None, *, export=None, archive=False):
     if not __debug__:
         raise RuntimeError("Energy verification requires Python assertions")
     reference = {r["step"]:r for r in rows(series/"steps.csv")}
     angular = {r["step"]:r["angular"] for r in rows(series/"restart.csv")}
     observer = digest(Path(__file__).resolve().parents[1]/"scripts/stream_energy_observer.jl")
-    steps = rows(replay/"steps.csv")
+    # Archive mode reads the original observer output alongside the
+    # compact profile series. It makes no claim of a second solver run.
+    steps = rows(replay.parent/"leg/steps.csv" if archive else replay/"steps.csv")
     start = int(steps[0]["step"])
     result, records = [], []
     for i,(step,line,band) in enumerate(zip(steps,rows(replay/"line_work.csv"),
@@ -104,7 +106,8 @@ def audit(series, replay, out, control=None, *, export=None):
         key = step["step"]
         assert int(key) == start+i and step == reference[key]
         assert line["angular"] == angular[key] and line["energy_observer"] == observer
-        subprocess.run(["h5diff","-q",series/f"step-{key}.h5",replay/f"step-{key}.h5"], check=True)
+        if not archive:
+            subprocess.run(["h5diff","-q",series/f"step-{key}.h5",replay/f"step-{key}.h5"], check=True)
         powers = {}
         result.append(audit_step(series,replay,step,line,band,control,powers))
         if export:

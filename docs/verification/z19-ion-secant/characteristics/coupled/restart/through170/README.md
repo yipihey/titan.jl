@@ -81,6 +81,20 @@ from 170 with the pinned driver and the original inputs.
 
 ## Reproduction
 
+To check the saved results in one command from the repository root,
+use Python 3.11 or later, Julia with the HDF5 dependency installed,
+and the HDF5 command-line utilities on the search path.
+
+```bash
+python3 -B test/check_stream_archive.py docs/verification/z19-ion-secant/characteristics/coupled/restart/through170
+```
+
+The check unpacks the history into a temporary directory and verifies
+the explorer profiles, step clocks, retries, native checkpoints on
+this leg, gas and radiation residuals, and chemical exports. It
+does not rerun the simulation. To keep intermediate files or repeat
+the calculation follow the detailed commands below.
+
 Use the [previous setup](../through160/README.md#reproduction),
 including its pinned solver, tables, schedule and single-thread
 settings. For the stored archive use an empty output directory.
