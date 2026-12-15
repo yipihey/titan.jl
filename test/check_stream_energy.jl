@@ -91,17 +91,17 @@ function check_energy(lit,root,pin,schedule,control,out,folders)
     clocks=Dict((parse(Float64,r.time),parse(Float64,r.time_lo))=>parse(Int,r.step)
                 for r in energy_rows(joinpath(control,"steps.csv")))
     cases=Dict{Int,Dict{Symbol,String}}()
-    quarters=Dict{Int,String}()
+    refinements=Dict{Tuple{Int,Int},String}()
     for folder in folders
-        refined=startswith(folder,"--quarters=")
+        parts=startswith(folder,"--quarters=") ? 4 : startswith(folder,"--halves=") ? 2 : 0
         wien=startswith(folder,"--wien=")
-        (refined || wien) && (folder=split(folder,'=';limit=2)[2])
+        (parts>0 || wien) && (folder=split(folder,'=';limit=2)[2])
         for sub in readdir(folder)
             k=tryparse(Int,sub)
             isnothing(k) && continue
-            if refined
-                @assert !haskey(quarters,k)
-                quarters[k]=joinpath(folder,sub)
+            if parts>0
+                @assert !haskey(refinements,(k,parts))
+                refinements[k,parts]=joinpath(folder,sub)
                 continue
             end
             group=get!(cases,k,Dict{Symbol,String}())
@@ -118,7 +118,7 @@ function check_energy(lit,root,pin,schedule,control,out,folders)
             end
         end
     end
-    @assert !isempty(cases) && all(k->haskey(cases,k),keys(quarters))
+    @assert !isempty(cases) && all(key->haskey(cases,first(key)),keys(refinements))
     mkdir(out)
     for k in sort!(collect(keys(cases)))
         seed=native_trial(control,k-1,base)
@@ -161,8 +161,9 @@ function check_energy(lit,root,pin,schedule,control,out,folders)
                 byclock[clock]=(mode,b)
             end
         end
-        if haskey(quarters,k)
-            folder=quarters[k]
+        for (parts,label) in ((2,:half),(4,:quarter))
+            folder=get(refinements,(k,parts),nothing)
+            isnothing(folder) && continue
             path=joinpath(folder,"checkpoint-$k","stream.h5")
             wanted=h5open(f->TOML.parse(read(f,"contract"))["trial"]["reference"],path)
             # Identify the measured proposal whose duration was divided.
@@ -171,24 +172,25 @@ function check_energy(lit,root,pin,schedule,control,out,folders)
                 line=only(filter(s->startswith(s,"$k,"),readlines(joinpath(dir,"steps.csv"))))
                 bytes2hex(sha256(line))==wanted && push!(references,line)
             end
-            c,n=subdivision(base,seed,folder,k,4,only(references))
-            q=inspect_path(out,k,:quarter,folder,c,seed,geo,n)
-            check_lw(out,k,:quarter,q.state.st,seed.cfg,bc)
+            c,n=subdivision(base,seed,folder,k,parts,only(references))
+            q=inspect_path(out,k,label,folder,c,seed,geo,n)
+            check_lw(out,k,label,q.state.st,seed.cfg,bc)
             count=0
             for (name,item) in comparisons
                 x,y=item.state.st,q.state.st
                 if (x.time,x.time_lo)==(y.time,y.time_lo)
-                    matched(out,k,:quarter,q,name,item)
+                    matched(out,k,label,q,name,item)
                     count+=1
                 end
             end
             @assert count>0
+            push!(comparisons,label=>q)
         end
     end
     verify_cloud_inputs(root,pin,0,23)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)>=7 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT TRIAL_DIR... [--quarters=DIR] [--wien=DIR]")
+    length(ARGS)>=7 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT TRIAL_DIR... [--halves=DIR] [--quarters=DIR] [--wien=DIR]")
     check_energy(ARGS[1:6]...,ARGS[7:end])
 end

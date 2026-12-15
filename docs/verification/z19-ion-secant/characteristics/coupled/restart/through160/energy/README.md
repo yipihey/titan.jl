@@ -56,7 +56,9 @@ clock as the control the imbalance fell by a factor of 142 at
 63% higher GMRES cost. The [matched states](audit/matched.csv)
 differed by at most 0.0376 K in temperature and 1.94 × 10⁻⁷ in
 relative density. H₂ escape increased by 4.51 parts per million.
-The held-only 151 result has no matched state here. At 152 the
+The [refinement study](refinement/README.md) matches the held-only
+151 result to a direct half step and isolates the recovery search.
+At 152 the
 check leaves the accepted state unchanged. Retain these as solver
 experiments. A smaller energy residual alone cannot establish
 temporal accuracy or validate the weak radiation groups.
