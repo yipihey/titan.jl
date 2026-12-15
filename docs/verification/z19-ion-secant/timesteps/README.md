@@ -68,6 +68,34 @@ in the [38-step convection replay](../newton/secant/surface/convection/README.md
 At 299 the radiation midpoint positivity diagnostic led to bisection.
 The accepted indicator alone cannot identify a rejected attempt.
 
+## Later retries track the shell between the surface and shock
+
+From 277 through 327 there were eight error retries. One was the
+separate [radiation check](../newton/secant/surface/convection/README.md)
+at 299. The other seven were led by H₂ abundance. The [first
+two](../newton/secant/surface/compression/README.md) occurred in
+shells 6 and 12. In all five [subsequent replays](winners.csv)
+the leading component was H₂ in the same shell on both attempts.
+Its inner and outer radii coincide with the diagnostic surface
+and shock radii at the accepted endpoint.
+
+| Step | Shell | Rejected H₂ indicator | Largest nonchemical term | Accepted H₂ indicator | Accepted shell T (K) |
+|---|---:|---:|---:|---:|---:|
+| 294 | 14 | 1.511 | 0.559 | 0.583 | 13,184 |
+| 295 | 14 | 1.311 | 0.369 | 0.610 | 12,459 |
+| 313 | 14 | 3.228 | 0.551 | 0.469 | 10,061 |
+| 323 | 15 | 2.409 | 0.704 | 0.450 | 7,963 |
+| 324 | 15 | 1.267 | 0.231 | 0.572 | 8,428 |
+
+The shell moves from 0.666–0.863 R☉ to 0.863–1.117 R☉.
+Both increases and decreases in abundance cause retries. The
+position is measured only on the accepted state. These diagnostics
+cannot demonstrate that the shock is spatially resolved. The next
+controller test should follow the change in molecular abundance
+across the transition and compare with a spatially finer grid.
+Keep the acceptance test intact. Even doubling the abundance offset
+on the discarded states would leave 313 and 323 above 1.2.
+
 The [candidate surface](../newton/secant/surface/README.md) and
 [molecular turnover](../newton/secant/turnover/refinement/README.md)
 are numerical diagnostics. At 327 the central temperature was
@@ -88,6 +116,10 @@ p=docs/verification/z19-ion-secant/timesteps
 d="$OUT/through327"
 python3 -B scripts/cloud_prefix.py "$Y" 327 "$d" --extend
 cmp "$d/prefix.sha256" "$p/prefix.sha256"
+e="$OUT/error327"
+"${j[@]}" scripts/cloud_error_trace.jl "$TABLES" "$Y" "$d/prefix.sha256" "$e" 294 295 313 323 324
+cmp "$e/errors.csv" "$p/errors.csv"
+python3 -B test/check_cloud_error.py "$Y" "$d" "$e" | cmp - "$p/winners.csv"
 python3 -B scripts/cloud_cost.py "$d" 230 243 254 276 283 312 327 | cmp - "$p/cost.csv"
 python3 -B scripts/cloud_line_work.py "$d" 231 327 "$d/stages"
 cmp "$d/stages/work.csv" "$p/work.csv"
