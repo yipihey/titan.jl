@@ -319,6 +319,26 @@ class CloudPrefix(unittest.TestCase):
             interval([step],10.,11.,1,tails=(lo,0.),free_dt=1.)
         interval([dict(step,time_lo_s=lo,target_lo_s=lo)],10.,11.,1,tails=(lo,lo),free_dt=1.)
 
+    def test_capped_pressure_trial(self):
+        # Advance by a fraction of a tick. The high part cannot see the cap.
+        dt = 2.**-55
+        row = dict(bins=1,from_s=1.,target_s=1.,from_lo_s=0.,time_lo_s=dt,
+                   target_lo_s=dt,cap_s=dt,proposal_s=2*dt,dt_used=dt,
+                   next_s=dt,rejected_newton=0,rejected_error=0)
+        def check(r,**kwargs):
+            return check_proposals([r],2*dt,dt,(0,0),dict(dt_min=dt/2,dt_max=1.),
+                                   free=True,**kwargs)
+        self.assertEqual(check(row,capped_trial=True),0)
+        with self.assertRaises(ValueError):
+            check(row)
+        with self.assertRaises(ValueError):
+            check(dict(row,cap_s=float("inf")),capped_trial=True)
+        with self.assertRaises(ValueError):
+            check(row,capped_trial=True,reference_target=1.)
+        del row["target_lo_s"]
+        with self.assertRaises(ValueError):
+            check(row,capped_trial=True)
+
     def test_proposal_chain(self):
         # Repeating the first half step at this cloud age would stop
         # one Float64 tick before the target.

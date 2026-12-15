@@ -1,5 +1,9 @@
 # Does equilibrium radiation fit inside the ambient pressure?
 
+The [coupled step 83 replays](replay/README.md) separate the
+pressure gradient from the parcel response and check the time
+available for chemical adjustment.
+
 The solver evaluates parcel thermodynamic derivatives with
 equilibrium radiation at the local gas temperature. In contrast,
 the buoyancy calculation uses the **actual** radial stress of

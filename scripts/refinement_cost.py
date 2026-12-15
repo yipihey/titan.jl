@@ -80,8 +80,10 @@ def requested_target(root, end):
 
 
 def check_proposals(rows, initial, final, rejected, limits, *, reference_target=None,free=False,
-                    external_cap=math.inf):
+                    external_cap=math.inf, capped_trial=False):
     """Check the controller chain, including the last-tick split in target_cap."""
+    if capped_trial and (not free or reference_target is not None):
+        raise ValueError("Trial caps require a free two-part reference interval")
     proposal = initial
     rn = re = splits = 0
     for row in rows:
@@ -91,8 +93,10 @@ def check_proposals(rows, initial, final, rejected, limits, *, reference_target=
         if not 0 < proposal < math.inf or float(row["proposal_s"]) != proposal:
             raise ValueError("Broken timestep proposal chain")
         precise = "time_lo_s" in row
+        if capped_trial and not all(key in row for key in ("from_lo_s","time_lo_s","target_lo_s")):
+            raise ValueError("Trial cap missing a clock component")
         expected = remaining(stamp(row,"from"),stamp(row,"target")) if precise else target-start
-        if int(row["bins"]) == 1:
+        if int(row["bins"]) == 1 and not capped_trial:
             if reference_target is None:
                 expected = math.inf
             elif reference_target != target:

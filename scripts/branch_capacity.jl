@@ -26,7 +26,7 @@ function adiabat(d,omega,wt)
     Float64((rho*dp[1]+dot(dp[2:end],real.(x)))/P)
 end
 
-function forced_history(tables,root,pin,out,zones,steps;replay=nothing)
+function forced_history(tables,root,pin,out,zones,steps;replay=nothing,material=false)
     mkdir(out)
     prev,responses = Dict(),Dict()
     start = last_time = BigFloat(0)
@@ -46,7 +46,15 @@ function forced_history(tables,root,pin,out,zones,steps;replay=nothing)
         end
         for i in zones
             p = parcel(w,i,cfg,bc.ext_halo,L.ng,L.ns)
-            t = zone54(st,w,sink,i,cfg,bc.ext_halo,p)
+            t = if material
+                # Match the gas-only periodic probe, including its scale height.
+                cfg.convection.fb_eps==0 || error("Expected unsmoothed turnover")
+                omega=turnover_frequency(w,i,cfg,bc.ext_halo,p.d,p.d.p)
+                raw=lresp(p.d,omega;include_rad=false)
+                (;omega,raw,law=raw,wt=0.0)
+            else
+                zone54(st,w,sink,i,cfg,bc.ext_halo,p)
+            end
             gas = gas_tangent(p.d;rad_wt=t.wt)
             comp = compression_tangent(p.d;rad_wt=t.wt)
             forced = (im*BigFloat(t.omega)*I-gas.J) \ gas.b

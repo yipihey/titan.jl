@@ -20,6 +20,11 @@ def stages(root, out, face, *, initial_root=None):
     # continuity between steps, quadrature, and the archived control.
     verified = list(audit(root,out,initial_root=initial_root))
     step = verified[0]["step"]
+    yield from checked_stages(root,out,face,step)
+
+
+def checked_stages(root,out,face,step):
+    """Read stage temperatures and velocities after the caller audits all shared faces."""
     cfg,start,initial = read(root/"ck"/f"ck_{step-1:09d}.h5",precise=True)
     if not 1 <= face < len(initial["T"]):
         raise ValueError("Expected an interior face")

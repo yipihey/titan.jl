@@ -45,10 +45,10 @@ def diagnostic(f,a,b):
     return 0.75*rho*f["Tf"]*q*speed*d/(1+drag/speed)
 
 
-def check(cap,faces,out):
+def check_history(cap):
     periodic = {(r["step"],r["zone"]):r for r in table(cap/"periodic.csv")}
     finite = {(r["step"],r["zone"],r["n"],r["forcing"]):r for r in table(cap/"forcing.csv")}
-    compare, fluxes = [], []
+    compare = []
     assert len(finite)==2*len(COUNTS)*sum(bool(p["elapsed_s"]) for p in periodic.values())
     for (s,j),p in periodic.items():
         if not p["elapsed_s"]:
@@ -65,6 +65,12 @@ def check(cap,faces,out):
                 for a,b in zip(levels,levels[1:]):
                     row[key+"_to"+str(b["n"])] = abs(b[key]-a[key])/scale
             compare.append(row)
+    return periodic,finite,compare
+
+
+def check(cap,faces,out):
+    periodic,finite,compare=check_history(cap)
+    fluxes=[]
     for f in table(faces/"selected.csv"):
         s,j = f["step"],f["face"]
         if (s,j) not in periodic or (s,j+1) not in periodic or not periodic[s,j]["elapsed_s"]:

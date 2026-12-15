@@ -123,7 +123,9 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
     end
     sensitivity = sensitivity_limit !== nothing
     if sensitivity
-        bins == [1] && !target_step && isnothing(window_s) && isnothing(trial_reference) &&
+        # Give each resolution its own accepted-step work limit over
+        # the same free reference interval.
+        !target_step && isnothing(window_s) && isnothing(trial_reference) &&
             sensitivity_limit > 0 || error("Sensitivity runs require one free reference interval")
     end
     convection = convection || shells || momentum_face != 1

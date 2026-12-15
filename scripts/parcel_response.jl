@@ -11,17 +11,21 @@ function parcel(ws,k,cfg,halo,ng,ns)
         ws.N_H2_col[k],ws.N_out_H_θ[k],ws.N_out_He1_θ[k],ws.N_out_He2_θ[k],
         r[k+1]-r[k],cfg,ng,ns,true,view(ws.Yθ,:,k))
     d = lresp_eval_lifted(f,ins,ns;ex,owner=cfg)
-    rc = (r[k]+r[k+1])/2
-    m = (ws.mθ[k]+ws.mθ[k+1])/2 + halo_mass(halo,rc)
     P = lresp_frozen(d;include_rad=true).P
-    g = grav_accel(rc,m,d.ρ,P,d.u,cfg.hydro.gravity,true)
-    hp = P/(d.ρ*g)
-    ell = cfg.convection.alpha_mlt*(hp*rc/(hp+rc))
-    ω = abs((ws.wθ[k]+ws.wθ[k+1])/2)/ell
+    ω = turnover_frequency(ws,k,cfg,halo,d,P)
     full = lresp(d,ω;include_rad=true)
     full.cp == ws.cp_z[k] && full.del == ws.del_z[k] && full.P == P &&
         full.gam1 == ws.gam1_z[k] || error("Inconsistent parcel at zone $k")
     (;full,gas=lresp(d,ω;include_rad=false),ω,d)
+end
+
+function turnover_frequency(ws,k,cfg,halo,d,P)
+    rc = (ws.rθ[k]+ws.rθ[k+1])/2
+    m = (ws.mθ[k]+ws.mθ[k+1])/2 + halo_mass(halo,rc)
+    g = grav_accel(rc,m,d.ρ,P,d.u,cfg.hydro.gravity,true)
+    hp = P/(d.ρ*g)
+    ell = cfg.convection.alpha_mlt*(hp*rc/(hp+rc))
+    abs((ws.wθ[k]+ws.wθ[k+1])/2)/ell
 end
 
 function parcel_geometry(ws,k,a,b,cfg,halo;ambient=nothing)
