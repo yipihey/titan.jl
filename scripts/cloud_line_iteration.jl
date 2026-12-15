@@ -109,10 +109,14 @@ function replay_lines(tables,root,pin,out,steps;solver_trial=false)
     checks = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,checks)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    candidate = if native_iteration
-        cfg.solver.h2_iteration === :picard || error("Expected an unaccelerated control")
+    # Keep trial=false for Picard in both directions. Require the
+    # archived method to reproduce the complete checkpoint.
+    archived_secant = native_iteration && cfg.solver.h2_iteration === :secant
+    archived_secant && solver_trial && error("Solver trials require a Picard archive")
+    alternate = if native_iteration
+        cfg.solver.h2_iteration in (:picard,:secant) || error("Unknown iteration")
         d = Titan.Config.config_to_dict(cfg)
-        d["solver"]["h2_iteration"] = "secant"
+        d["solver"]["h2_iteration"] = archived_secant ? "picard" : "secant"
         Titan.Config.config_from_dict(d)
     else
         cfg
@@ -123,23 +127,22 @@ function replay_lines(tables,root,pin,out,steps;solver_trial=false)
         before = archived_cloud_state(root,cfg,k-1)
         ref = archived_cloud_state(root,cfg,k)
         L = Experiment.check_layout(before,cfg)
-        for trial in (false,true)
+        for trial in (archived_secant,!archived_secant)
             st,stage = copy(before),copy(before)
             nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
             lines = H2Coupling(rates,st.nz)
             accelerate[] = trial
-            settings = trial ? candidate : cfg
+            settings = trial == archived_secant ? cfg : alternate
             elapsed = @timed advance_step!(st,nk,settings,bc,L;lines,dt_cap=ref.dt,st_g_out=stage)
             res = elapsed.value
             res.ok && res.mode==:trbdf2 && st.step==k || error("No TR-BDF2 endpoint")
             matched = (st.time,st.time_lo)==(ref.time,ref.time_lo)
             exact = isequal(st,ref)
-            if !trial && solver_trial
-                # The candidate solver itself is an experimental variable.
-                # Retain its unaccelerated state separately, even on a retry.
+            if !trial && (solver_trial || archived_secant)
+                # Retain the alternative Picard state, even on a retry.
                 save_checkpoint(joinpath(out,"candidate-$k.h5"),st,settings)
             else
-                trial || exact || error("Baseline replay diverged")
+                trial != archived_secant || exact || error("Baseline replay diverged")
             end
             b = check_trbdf2_energy(before,stage,st,settings,bc,res.dt_used;h2=res.h2)
             delta(a,b) = matched ? maximum(abs.(a.-b)) : missing

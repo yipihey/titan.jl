@@ -47,11 +47,12 @@ function observe_transfer(lines,sink,cfg,bc,st,dt,theta,iteration)
     field
 end
 
-function observe_material(st,dt,theta,iteration,nk,start,before,result)
+function observe_material(st,dt,theta,iteration,nk,start,before,result,predicted)
     elapsed = (time_ns()-start)*1.e-9
+    extra = isnothing(predicted) ? (;) : (;predicted)
     Experiment.append_row(joinpath(dirname(tracefile[]),"solves.csv"),
         (;step=st.step+1,stage_dt=dt,theta,iteration,solve=solve_number[],result.converged,
-          result.niters,result.ncauchy,result.trueres,result.dmax,gmres=nk.gmres_total-before,elapsed))
+          result.niters,result.ncauchy,result.trueres,result.dmax,gmres=nk.gmres_total-before,elapsed,extra...))
 end
 
 function observe_balance(st,b,cfg)
@@ -66,13 +67,15 @@ function observe_stages(root;exits=false)
     transfer = "_transfer!(lines,sink,cfg,bc)"
     count(transfer,body)==2 || error("Unexpected transfer layout")
     body = replace(body,transfer=>"Main.observe_transfer(lines,sink,cfg,bc,st,dt,θ,0)";count=1)
-    balance = occursin("balance, defect =",body) ?
+    secant = occursin("balance, defect =",body)
+    prediction = secant ? "predicted" : "nothing"
+    balance = secant ?
         "first_thermal = balance.first_thermal" : "balance = _line_balance(sink,lines.ws,dt,iteration)"
     count(balance,body)==1 || error("Unexpected balance layout")
     body = replace(body,
         transfer=>"Main.observe_transfer(lines,sink,cfg,bc,st,dt,θ,iteration)",
         "result = newton_solve!"=>"before = nk.gmres_total\n        start = time_ns()\n        result = newton_solve!",
-        "niters += result.niters"=>"Main.observe_material(st,dt,θ,iteration,nk,start,before,result)\n        niters += result.niters",
+        "niters += result.niters"=>"Main.observe_material(st,dt,θ,iteration,nk,start,before,result,$prediction)\n        niters += result.niters",
         balance=>balance*"\n        Main.observe_balance(st,balance,cfg)")
     if exits
         body = replace(body,balance=>"Main.record_gas(st,sink,L,cfg,dt,θ)\n        "*balance)

@@ -1,4 +1,4 @@
-"""Check the replay accounting on an actual archived Run 60 retry pair.
+"""Check replay accounting on archived retries and predicted H₂ fields.
 
 Usage: python3 -B test/check_cloud_retry_cost.py RUN PIN TRACE ANCHOR
 """
@@ -36,6 +36,10 @@ class RetryTest(unittest.TestCase):
 
     def test_measured_retry(self):
         rows = self.check()
+        if anchor==190:
+            self.assertTrue(all(r["success"] and r["accepted"] for r in rows))
+            self.assertEqual([r["last"]-r["first"]+1 for r in rows],[2,4,4,4])
+            return
         if anchor==174:
             self.assertEqual([r["stage"] for r in rows if r["accepted"]],["be_endpoint"]*2)
             failed = [r for r in rows if not r["success"]]
@@ -54,6 +58,16 @@ class RetryTest(unittest.TestCase):
         self.change("solves",-1,"stage_dt",0)
         with self.assertRaisesRegex(ValueError,"clock"):
             self.check()
+
+    def test_prediction_accounting(self):
+        if anchor!=190:
+            self.skipTest("Requires Run 63's first predicted field")
+        for offset,value in ((0,"true"),(-2,"false"),(-1,"true")):
+            with self.subTest(offset=offset):
+                self.change("solves",offset,"predicted",value)
+                with self.assertRaisesRegex(ValueError,"prediction|closure"):
+                    self.check()
+                self.change("solves",offset,"predicted","true" if offset==-2 else "false")
 
     def test_same_duration_fallback(self):
         ref = dict(rejected_newton=2,rejected_error=0,mode="be_fallback",dt_s=2.)

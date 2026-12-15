@@ -1,6 +1,6 @@
-"""Compare 5c940226 growth proposals at archived Run 60 states.
+"""Compare 5c940226 growth proposals at archived cloud states.
 
-Use exact stage counts for four traced steps. Elsewhere report only
+Use exact stage counts for four traced steps or a clean replay pair. Elsewhere report only
 bounds supported by the stage totals. No rule is fed back into a run.
 """
 import csv
@@ -91,13 +91,17 @@ def growth_bounds(folder):
                    next_error_rejections=solver[k+1]["rejected_error"])
 
 
-def measure(folder):
+def measure(folder,pair=None):
     solver = {int(r["step"]):r for r in rows(folder/"solver.csv")}
     limits = {int(r["step"]):r for r in rows(folder/"limits.csv")}
-    for k,d in [(139,"retries/stages/139"),(150,"retries/stages/150"),
-                (265,"line-work/krylov/265"),(266,"line-work/krylov/265")]:
+    cases=[(139,base/"retries/stages/139"),(150,base/"retries/stages/150"),
+           (265,base/"line-work/krylov/265"),(266,base/"line-work/krylov/265")]
+    if pair is not None:
+        first=int(pair.name)
+        cases=[(first,pair),(first+1,pair)]
+    for k,d in cases:
         ref,prev = solver[k],solver[k-1]
-        trace = [r for r in rows(base/d/"solves.csv") if int(r["step"])==k]
+        trace = [r for r in rows(d/"solves.csv") if int(r["step"])==k]
         assert ref["mode"]=="trbdf2" and ref["next_limiter"]=="controller"
         assert ref["rejected_newton"]==ref["rejected_error"]=="0"
         assert all(r["converged"]=="true" for r in trace)
@@ -108,7 +112,7 @@ def measure(folder):
         cauchy = sum(int(r["ncauchy"]) for r in trace)
         dt,err = float(ref["dt_s"]),float(ref["error_estimate"])
         prior = float(prev["error_estimate"])
-        assert iterations>=16 and dt>0 and err>0 and prior>0
+        assert dt>0 and err>0 and prior>0 and (pair is not None or iterations>=16)
         request = .9*err**(-.55)*prior**.20
         ceiling = 1.2 if dt<=1.001*float(prev["dt_s"]) else 1.5
         original,proposed=growth_caps(iterations,cauchy,err)
@@ -117,10 +121,20 @@ def measure(folder):
         assert math.isclose(observed,max(.5,min(request,ceiling,original)),
                             rel_tol=8*sys.float_info.epsilon)
         assert limits[k]["capped"]==limits[k]["outgoing"]
-        yield dict(step=k,midpoint=mid,endpoint=end,largest_solve=max(int(r["niters"]) for r in trace),
+        largest=max(int(r["niters"]) for r in trace)
+        result=dict(step=k,midpoint=mid,endpoint=end,largest_solve=largest,
                    cauchy=cauchy,error=err,request=request,observed=observed,
                    proposed=max(.5,min(request,ceiling,proposed)),
                    next_newton_rejections=solver[k+1]["rejected_newton"])
+        if pair is not None:
+            assert sum(int(r["gmres"]) for r in trace)==int(ref["gmres"])
+            assert len(trace)+2==int(ref["h2_transfers"])+int(ref["h2_reuses"])
+            assert [int(r["iteration"]) for r in trace].count(1)==2
+            cap=growth_caps(largest,cauchy,err)[1]
+            result.update(using_largest_solve=max(.5,min(request,ceiling,cap)),
+                          gas_solves=len(trace),first_newton=sum(int(r["niters"]) for r in trace
+                                                                if r["iteration"]=="1"))
+        yield result
 
 
 def exposure(folder):
@@ -150,10 +164,14 @@ def exposure(folder):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    if sys.argv[2:] not in ([],["--exposure"],["--bounds"]):
-        raise ValueError("Expected PREFIX [--exposure|--bounds]")
-    method={"--exposure":exposure,"--bounds":growth_bounds}.get(sys.argv[2] if len(sys.argv)>2 else None,measure)
-    records = list(method(Path(sys.argv[1])))
+    folder=Path(sys.argv[1])
+    if len(sys.argv)==4 and sys.argv[2]=="--pair":
+        records=list(measure(folder,Path(sys.argv[3])))
+    elif sys.argv[2:] in ([],["--exposure"],["--bounds"]):
+        method={"--exposure":exposure,"--bounds":growth_bounds}.get(sys.argv[2] if len(sys.argv)>2 else None,measure)
+        records=list(method(folder))
+    else:
+        raise ValueError("Expected PREFIX [--exposure|--bounds|--pair TRACE/ANCHOR]")
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)

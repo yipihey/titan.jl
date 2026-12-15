@@ -101,8 +101,15 @@ def audit(root,pin,folder,anchor,*,detail=False):
                         raise ValueError("Wrong line transfer")
                     sweeps.append(t)
                 transfer(info["first"],0)
+                predictions = 0
+                small = False
                 for i,r in enumerate(group,1):
                     solve = int(r["solve"])
+                    predicted = "predicted" in r and flag(r,"predicted")
+                    if predicted and (settings.get("h2_iteration")!="secant" or i<3
+                                      or i>=settings["newton_max_iter"] or small):
+                        raise ValueError("Unexpected line prediction")
+                    predictions += predicted
                     if (int(r["step"]),float(r["stage_dt"]),float(r["theta"]))!=(step,dt*factor,theta):
                         raise ValueError("Wrong clock or stage")
                     gm = 0
@@ -138,7 +145,10 @@ def audit(root,pin,folder,anchor,*,detail=False):
                     defect = max(defects)
                     if i==1:
                         first_thermal = float(c["thermal"])
-                    if (defect<=float(c["limit"]))!=(i==len(group)):
+                    # A small defect on a predicted field forces one more
+                    # solve using a fresh, unmixed transfer.
+                    small = defect<=float(c["limit"])
+                    if (small and not predicted)!=(i==len(group)):
                         raise ValueError("Wrong closure decision")
                 success = flag(group[-1],"converged")
                 if accepted:
@@ -158,10 +168,8 @@ def audit(root,pin,folder,anchor,*,detail=False):
                 if detail:
                     rows[-1].update(linear_summary(work,settings["gmres_max_iter"]))
                 if accepted and "predictions" in end:
-                    # This trace records full-field solves. A predicted field
-                    # can require a refresh even after a small defect.
-                    if int(end["predictions"]):
-                        raise ValueError("Need predictor-aware closure trace")
+                    if predictions!=int(end["predictions"]):
+                        raise ValueError("Different number of line predictions")
                     if (any(int(end[key])!=rows[-1][key] for key in ("newton","gmres"))
                             or first_thermal!=float(end["first_thermal"])):
                         raise ValueError("Different accepted stage work or initial thermal defect")

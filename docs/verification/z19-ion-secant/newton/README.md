@@ -230,6 +230,10 @@ the complete previous profile data. The two new 53,200 byte frames
 required 24,556 and 24,580 bytes on the wire. These counts exclude
 the separate history and index updates. See the [browser checks](../README.md).
 
+The [first secant predictions](secant/README.md) extend the controller
+screen through 194 and measure the effect of applying the proposed
+work limit to individual gas solves and to entire stages.
+
 ## Reproduction
 
 Use the [recorded environment](../README.md) with solver `7dafa1ed`,

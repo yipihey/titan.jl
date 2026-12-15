@@ -1,4 +1,9 @@
-"""Separate a solver change from the effect of H₂ iteration at a shared clock."""
+"""Separate a solver change from the effect of H₂ iteration at a shared clock.
+
+Usage: check_ion_line.py RUN PREFIX TRIAL PROBE|--secant STEP OUTPUT
+For secant archives the archived method runs first. Compare both
+checkpoints using the same Picard-to-secant order as for older runs.
+"""
 from pathlib import Path
 import math
 import subprocess
@@ -24,9 +29,17 @@ def check(root,prefix,trial,probe,k,out):
     cfg,t,x=read(baseline,precise=True)
     original=rows(prefix/"solver.csv")[k-1]
     assert t==stamp(original,"time") and k==int(original["step"])
-    log=rows(trial/"comparison.csv")
-    stages=rows(trial/"closure.csv")
-    assert len(stages)==4
+    def at_step(file):
+        return [r for r in rows(trial/file) if int(r["step"])==k]
+    log=at_step("comparison.csv")
+    stages=at_step("closure.csv")
+    assert len(stages)==4 and len(log)==2
+    if probe is None:
+        # For a secant archive the unmodified replay comes first.
+        assert checkpoint_config(cfg)["solver"]["h2_iteration"]=="secant"
+        assert [r["trial"] for r in log]==["true","false"]
+        log.reverse()
+        stages=stages[2:]+stages[:2]
     states=[]
     for j,(name,mode,r) in enumerate(zip(("candidate","trial"),("picard","secant"),log,strict=True)):
         config,u,y=read(trial/f"{name}-{k}.h5",precise=True)
@@ -48,6 +61,20 @@ def check(root,prefix,trial,probe,k,out):
         assert max(abs(a-b) for field in x if field.startswith("x_chem_")
                    for a,b in zip(x[field],y[field],strict=True))==float(r["max_dx"])
         states.append(y)
+    if probe is None:
+        assert x==states[1] and log[1]["exact"]=="true"
+        subprocess.run(["h5diff","-q",baseline,trial/f"trial-{k}.h5"],check=True)
+        assert log[0]["predictions"]=="0" and int(log[1]["predictions"])>0
+        assert original["rejected_newton"]==original["rejected_error"]=="0"
+        for r in log:
+            assert int(r["rejections"])==0
+            assert int(r["transfers"])==2+int(r["midpoint"])+int(r["endpoint"])
+        for key,target in (("newton","niters"),("gmres","gmres"),("error_estimate","err_est")):
+            assert original[key]==log[1][target]
+        assert int(original["h2_transfers"])+int(original["h2_reuses"])==int(log[1]["transfers"])
+        out.mkdir()
+        save(out/"profiles.csv",list(profiles("iteration",t,*states)))
+        return
     # Independent replay using the original solver and a signed mask hook.
     subprocess.run(["h5diff","-q",probe/f"trial-{k}.h5",trial/f"candidate-{k}.h5","/state"],check=True)
     p,=rows(probe/"sequence.csv")
@@ -68,4 +95,6 @@ def check(root,prefix,trial,probe,k,out):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    check(*map(Path,sys.argv[1:5]),int(sys.argv[5]),Path(sys.argv[6]))
+    root,prefix,trial=map(Path,sys.argv[1:4])
+    probe=None if sys.argv[4]=="--secant" else Path(sys.argv[4])
+    check(root,prefix,trial,probe,int(sys.argv[5]),Path(sys.argv[6]))

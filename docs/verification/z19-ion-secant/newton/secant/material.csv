@@ -1,0 +1,15 @@
+step,attempt,stage,retained,solve,refresh,newton,cauchy,gmres,missed,energy3,flux3,below_tol,exit,gas_ratio
+190,1,midpoint,True,1,1,13,0,351,5,5,6,9,step,9.646234880722285e-14
+190,1,midpoint,True,2,2,7,0,245,3,4,0,7,step,9.277257853908844e-14
+190,1,endpoint,True,3,1,3,1,58,0,0,1,1,rescue,2.4660654882561745e-7
+190,1,endpoint,True,4,2,15,0,430,6,4,10,10,step,7.26325675699256e-14
+190,1,endpoint,True,5,3,1,0,30,0,0,0,1,step,2.5324294846174575e-13
+190,1,endpoint,True,6,4,1,0,40,1,1,0,1,step,7.233955561433488e-14
+191,1,midpoint,True,7,1,13,0,345,3,6,6,8,step,1.0930369630049993e-13
+191,1,midpoint,True,8,2,8,0,304,5,5,0,7,step,8.506926881388616e-14
+191,1,midpoint,True,9,3,3,0,108,2,2,0,3,step,5.561431357637922e-14
+191,1,midpoint,True,10,4,1,0,40,1,0,0,1,step,8.583254171359279e-14
+191,1,endpoint,True,11,1,14,0,358,2,2,11,7,step,7.195095047348615e-14
+191,1,endpoint,True,12,2,6,0,215,3,3,0,6,step,6.559167059938159e-14
+191,1,endpoint,True,13,3,3,0,111,2,2,0,3,step,6.426318248408943e-14
+191,1,endpoint,True,14,4,1,0,40,1,0,0,1,step,5.841130759072001e-14
