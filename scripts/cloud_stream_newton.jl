@@ -2,7 +2,9 @@
 # of a single Run 66 step. No diagnostic checkpoint leaves the temp dir.
 using SHA
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Run in a fresh process")
-length(ARGS)>=7 || error("Expected TABLES RUN PIN SCHEDULE CONTROL OUT STEP...")
+const trace_lw=!isempty(ARGS) && first(ARGS)=="--lw"
+trace_lw && popfirst!(ARGS)
+length(ARGS)>=7 || error("Expected [--lw] TABLES RUN PIN SCHEDULE CONTROL OUT STEP...")
 driver=joinpath(@__DIR__,"cloud_ir_coupled.jl")
 src=read(driver,String)
 bytes2hex(sha256(src))=="d61fdbbc7f7b7c8731f935ab1b1f9ed2ce937812589f8fc92aada63504cfecde" ||
@@ -11,6 +13,7 @@ body=first(split(src,"if ARGS==[\"--test\"]"))
 Base.include_string(Main,replace(body,
     "abspath(PROGRAM_FILE)==(@__FILE__) || error(\"Use a fresh Julia process\")"=>""),driver)
 include("cloud_retry_trace.jl")
+trace_lw && include("stream_lw_stage.jl")
 
 function observe_ir(st,status,dt,theta,shared)
     Experiment.append_row(joinpath(dirname(tracefile[]),"angular.csv"),
@@ -20,7 +23,8 @@ end
 function finish_observer(body)
     marker="status = _finish_ir!(status,st,old,sink,L,dt,θ)"
     count(marker,body)==1 || error("Unexpected IR closure")
-    replace(body,marker=>marker*"\n            Main.observe_ir(st,status,dt,θ,allow_cross_stage_reuse)")
+    capture=trace_lw ? "Main.capture_lw(st,sink,L,cfg,dt,θ,coupled,u_grid_prescribed)\n            " : ""
+    replace(body,marker=>capture*marker*"\n            Main.observe_ir(st,status,dt,θ,allow_cross_stage_reuse)")
 end
 
 function replay_newton(lit,root,pin,schedule,control,out,k)
@@ -47,7 +51,7 @@ function replay_newton(lit,root,pin,schedule,control,out,k)
 end
 
 use_ray_rows!(ARGS[2])
-observe_newton(ARGS[2],false,true;gravity=true)
+observe_newton(ARGS[2],false,true;gravity=true,observe_exit=trace_lw ? lw_exits : identity)
 observe_stages(ARGS[2];transform=finish_observer)
 mkdir(ARGS[6])
 for k in parse.(Int,ARGS[7:end])

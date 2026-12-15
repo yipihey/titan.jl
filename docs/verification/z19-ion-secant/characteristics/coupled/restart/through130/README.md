@@ -60,6 +60,9 @@ covers 11,665 fully thin interior faces. None of the additional 709
 samples violates the necessary bound. The previous 20 violations and
 the [time refinement failure](../through120/energy/README.md) remain
 unresolved. A bound check alone cannot demonstrate local accuracy.
+The [Newton exit audit](lw/solver/README.md) reproduces the weak
+flux weights at 67 and 93 and tests a radiation solve that retains
+the response of the angular field.
 
 The independent frame audit covered 78,000 profile samples and 520
 history values. The maximum normalized shell transport defect was

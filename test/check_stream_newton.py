@@ -11,9 +11,10 @@ def summarize(folder, verified, steps, restart):
     k = int(verified["step"])
     before,after = restart[k-1],restart[k]
     assert verified["angular"]==after["angular"]
-    assert int(after["newton_rejections"])==1 and int(after["error_rejections"])==0
+    retries = int(after["newton_rejections"])
+    assert retries in (0,1) and int(after["error_rejections"])==0
     duration = float(steps[k]["dt"])
-    assert float(before["dt_next"])==duration*2
+    assert float(before["dt_next"])==duration*(1+retries)
     groups = stage_groups(folder)
     assert sum(map(len,groups))==int(verified["solves"])
     closures = {int(r["solve"]):r for r in rows(folder/"closure.csv")}
@@ -73,7 +74,8 @@ def summarize(folder, verified, steps, restart):
                    failed_solve_calls=len(failed),failed_solve_met=sum(flag(r,"met") for r in failed),
                    peak_gap_masked_lw=masked_lw,masked_over=masked_over,free_under=free_under,
                    **linear_summary(linear,40))
-    assert total==int(steps[k]["gmres"]) and retained==int(steps[k]["niters"]) and failures>=1
+    assert total==int(steps[k]["gmres"]) and retained==int(steps[k]["niters"])
+    assert failures>=retries and (retries or len(groups)==2)
 
 
 def check(ref,root,out):

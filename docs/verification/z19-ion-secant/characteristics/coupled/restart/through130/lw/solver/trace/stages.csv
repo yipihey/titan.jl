@@ -1,0 +1,5 @@
+step,retained,stage,outcome,first,last,newton,gmres,cauchy,last_node,last_row,last_peak,failed_solve_trials,failed_solve_calls,failed_solve_met,peak_gap_masked_lw,masked_over,free_under,initial,augmented,fallback,reused_band,at_cap,met_at_cap,invalid,max_ratio
+67,1,TR,ok,1,1,4,8,0,1,23,5.622505039922579e-7,0,0,0,0,0,0,4,0,0,0,0,0,0,0.010051958604588082
+67,1,BDF,ok,2,2,4,13,0,1,23,3.8793365747257074e-8,0,0,0,0,0,0,4,1,0,2,0,0,0,0.5905292863195217
+93,1,TR,ok,1,2,17,460,0,1,10,5.389804846607567e-10,0,0,0,0,0,0,17,3,0,0,5,1,0,44.20279447126827
+93,1,BDF,ok,3,4,5,81,1,1,5,1.1336538800490811e-7,0,0,0,0,0,0,5,4,0,0,0,0,0,0.7550844017726862

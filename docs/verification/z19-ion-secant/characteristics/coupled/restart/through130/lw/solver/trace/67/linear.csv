@@ -1,0 +1,10 @@
+step,solve,iteration,kind,reuse,masked,gmres_total,iters,ok,relres,target,met
+67,1,1,initial,false,5,2,2,true,1.0934554449056431e-7,1.5e-5,true
+67,1,2,initial,false,3,4,2,true,7.189036390975089e-8,1.5e-5,true
+67,1,3,initial,false,4,6,2,true,8.191162375160786e-8,1.5e-5,true
+67,1,4,initial,false,4,8,2,true,1.0051958604588083e-7,1.0e-5,true
+67,2,1,initial,true,4,12,4,true,8.857939294792826e-6,1.5e-5,true
+67,2,2,initial,false,2,14,2,true,1.8971396767054473e-7,1.5e-5,true
+67,2,3,initial,true,2,17,3,true,1.3623513623259468e-6,1.2332213949724395e-5,true
+67,2,4,initial,false,2,19,2,true,1.1628608994645976e-6,1.0e-5,true
+67,2,4,augmented,false,15,21,2,true,4.885330358306913e-7,1.0e-5,true
