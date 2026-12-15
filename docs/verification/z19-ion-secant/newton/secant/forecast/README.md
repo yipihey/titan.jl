@@ -31,22 +31,29 @@ defer prediction if D × (D / D_previous) already forecasts closure.
 Keep the same final unmodified transfer, Newton settings, controller,
 and both line checks. This is a test of an iteration policy only.
 
-The [first 17 accepted steps after warmup](through206/sequence.csv)
-cover 2.4264 × 10⁹ of 4.00895 × 10⁹ seconds. Trial numbering diverges
+The [matched interval](189/sequence.csv) covers 4.00895 × 10⁹ seconds.
+Trial numbering diverges
 from the archive at 192. At 190 and 191 the three deferred predictions
 all closed on the next solve. GMRES work fell from 2,675 to 2,376.
 But at 192 the same next proposal needed three halvings, costing 7,041
-iterations, including 5,970 outside the accepted solves. Across the
-prefix the trial already cost **26,583 GMRES iterations** including
-10,988 outside the accepted solves. The managed path used **8,204**
-for the entire interval. This lower bound rules out a saving here
-without extrapolating either path. It does not establish which changed
-state variable triggered a retry.
+iterations, including 5,970 outside the accepted solves.
 
-The [independent accounting](through206/line-work.csv) checks decisions
-from the [iteration trace](through206/iterations.csv), including those
-logged before rejection. The largest final material defect is
-7.77 × 10⁻⁶ at trial 202 despite passing the H₂ tests. Retain the
+| [Path](189/summary.csv) | Steps | Newton rejections | GMRES | Transfers | Sum of absolute step imbalances / escaped H₂ |
+|---|---:|---:|---:|---:|---:|
+| Managed secant | 5 | 0 | 8,204 | 43 | 6.22 × 10⁻⁸ |
+| Forecast | 31 | 9 | 44,305 | 196 | 9.01 × 10⁻⁶ |
+
+Of the 44,305 GMRES iterations, 15,361 were outside the accepted
+solves. At the [common endpoint](189/fields.csv) the largest change
+in temperature is 0.03063 K and in H₂ fraction 3.734 × 10⁻⁵.
+The two paths used different step sizes. The comparison does not
+establish which changed variable triggered a retry.
+
+The [independent accounting](189/line-work.csv) checks decisions
+from the [iteration trace](189/iterations.csv), including those
+logged before rejection. Five accepted steps have a final material
+defect above 10⁻⁶ despite passing the H₂ tests. The largest is
+2.50 × 10⁻⁵ at trial 218. Retain the
 [separate gas test](../../held/README.md) as an accuracy diagnostic.
 Do not adopt the forecast on these data.
 
@@ -54,8 +61,7 @@ Do not adopt the forecast on these data.
 
 Use the [environment and Julia command](../README.md), a fresh OUT
 and the unchanged solver `7dafa1ed`. The two pinned histories serve
-different experiments. Only completed records through trial 206 are
-used for the forecast bound. Wall times vary with compilation and load.
+different experiments. Wall times vary with compilation and load.
 
 ```bash
 p=docs/verification/z19-ion-secant/newton/secant/forecast
@@ -78,12 +84,17 @@ done
 cmp "$pair/closure.csv" "$p/closure.csv"
 python3 -B test/check_cloud_forecast.py
 python3 -B test/check_projection_window.py
-python3 -B scripts/cloud_line_work.py --forecast "$p/through206" "$Y/config.toml" | cmp - "$p/through206/line-work.csv"
+python3 -B scripts/cloud_line_work.py --forecast "$p/189" "$Y/config.toml" | cmp - "$p/189/line-work.csv"
 f="$OUT/forecast"
 "${j[@]}" scripts/cloud_line_forecast.jl "$TABLES" "$Y" "$d/prefix.sha256" "$f" 189 194 197 202
 h5diff -q "$Y/ck/ck_000000189.h5" "$f/189/trial-189.h5"
+python3 -B scripts/compare_projection_window.py "$Y" "$d" "$f/189" 189 194 "$f/check-189"
 for name in sequence radiation iterations
 do
-  awk -F, 'NR==1 || $1<=206' "$f/189/$name.csv" | cmp - "$p/through206/$name.csv"
+  cmp "$f/189/$name.csv" "$p/189/$name.csv"
+done
+for name in line-work fields matched
+do
+  cmp "$f/check-189/$name.csv" "$p/189/$name.csv"
 done
 ```
