@@ -42,6 +42,9 @@ needed a Newton retry at 127.
 
 ## Cost and scope
 
+A [matrix assembly comparison](ir-reuse/README.md) checks exact
+reuse of repeated infrared inputs at four recorded material states.
+
 The [ten advances](leg/cost.csv) took 2,275 s on one Julia thread,
 including 389 s of compilation. The calculation advanced 239.53 yr
 with 483 accepted Newton iterations, 21,206 GMRES iterations across
