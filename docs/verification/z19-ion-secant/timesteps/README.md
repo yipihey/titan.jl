@@ -1,0 +1,93 @@
+# Timestep control in Run 63 through step 327
+
+## Decision on 5c940226
+
+Keep the solver unchanged while testing individual mechanisms.
+The most useful numerical idea in this interval is predicting rapid
+compression before an expensive retry. The new physical limits
+would shorten **one** proposal over steps 231–327 at the original
+states. The other changes act on different problems.
+
+* [231–254](../newton/secant/collapse/limits.csv) and
+  [255–283](../newton/secant/surface/limits.csv) include the only
+  binding reduction, from the central compression after step 276.
+  Neither the extended temperature range nor the density criterion
+  shortens the proposals at [284–312](../newton/secant/surface/convection/limits.csv)
+  or [313–327](limits.csv). Re-evaluating at the original states
+  cannot predict the later steps of a modified solver.
+* [Two matched intervals](#replay-evidence) distinguish a
+  density-controlled rejection from one controlled by H₂.
+  The [growth study](../growth/README.md) and [earlier replay](../../z19-gravity-time/candidate/controller/README.md)
+  show why reducing timesteps from total Newton counts can increase work.
+* Preserve the existing shared conservative convection flux. The proposed
+  centered gradient in `5c940226` addresses a different spatial operator.
+  Retain the requirement to check the full coupled residual after any
+  local isotope correction. Nuclear polishing and changes to fallback
+  or active bounds need targeted tests when those equations limit a
+  step. No Newton retry occurred in this interval. The [component
+  review](../../z19-gravity-time/candidate/controller/README.md#other-changes)
+  gives the remaining concerns.
+
+## Replay evidence
+
+| Single intervention | Matched clock | Error retries | GMRES | H₂ transfers | Maximum pointwise density difference |
+|---|---|---:|---:|---:|---:|
+| [Free-fall time proposal](../newton/secant/collapse/README.md) | 243 to 254 | 3 → 0 | 3028 → 2452 | 129 → 104 | 0.279% |
+| [Compression rule from 5c940226](../newton/secant/surface/compression/README.md) | 276 to 280 | 1 → 0 | 299 → 271 | 26 → 21 | 0.119% |
+
+The first trial removed six reversals in the freely chosen steps.
+The second altered only the proposal for 277. In both trials
+the summed absolute energy imbalance relative to escaped line
+energy increased. Resolving the difference in physical variables
+requires time refinement. None of these trials enters Run 63.
+
+## Where the work went
+
+Over [97 steps](cost.csv), 17 steps had one error rejection each.
+There were 19,222 GMRES iterations, of which the [accepted H₂
+stages](h2_stages.csv) account for 17,428. Their 526 gas solves
+took 1,697 Newton iterations. The [peak accepted count](work.csv)
+was 47 iterations at step 233, across 12 gas solves, with no retry.
+This distinction matters when controlling step growth. A separate
+[two-direction line predictor](../newton/secant/predictor/README.md)
+reduces the number of gas solves in two shorter tests.
+
+The controlling signal changes. The largest error term was
+central log density at 244, then H₂ in shells 6 and 12 at 277
+and 282. Only the proposal after 281 was convection limited
+in the [38-step convection replay](../newton/secant/surface/convection/README.md).
+At 299 the radiation midpoint positivity diagnostic led to bisection.
+The accepted indicator alone cannot identify a rejected attempt.
+
+The [candidate surface](../newton/secant/surface/README.md) and
+[molecular turnover](../newton/secant/turnover/refinement/README.md)
+are numerical diagnostics. At 327 the central temperature was
+49,176 K. In the last 15 steps the calculation advanced 17,033 s
+in 426 wall seconds. This pace remains a substantial obstacle to
+long-term evolution. The [molecular rate issue](../newton/secant/turnover/chemistry/README.md)
+and spatial convergence also remain open.
+
+## Reproduction
+
+Use the [Run 63 environment](../README.md) and a new OUT. The
+prefix includes 328 checkpoints. The run stopped for its wall
+budget at 327 and resumed from the same checkpoint and solver.
+The mobile test reads the current history, which can be longer.
+
+```bash
+p=docs/verification/z19-ion-secant/timesteps
+d="$OUT/through327"
+python3 -B scripts/cloud_prefix.py "$Y" 327 "$d" --extend
+cmp "$d/prefix.sha256" "$p/prefix.sha256"
+python3 -B scripts/cloud_cost.py "$d" 230 243 254 276 283 312 327 | cmp - "$p/cost.csv"
+python3 -B scripts/cloud_line_work.py "$d" 231 327 "$d/stages"
+cmp "$d/stages/work.csv" "$p/work.csv"
+python3 -B scripts/cloud_step_limits.py "$Y" "$d" 313 327 > "$d/limits.csv"
+cmp "$p/limits.csv" "$d/limits.csv"
+python3 -B test/check_step_growth.py "$d" --bounds | cmp - "$p/bounds.csv"
+for name in solver h2_stages radiation_midpoints
+do
+  awk -F, 'NR==1 || $1>=231' "$d/$name.csv" | cmp - "$p/$name.csv"
+done
+node test/explorer_stages.cjs "${PUBLIC}?run=run63&view=steps" "$Y"
+```

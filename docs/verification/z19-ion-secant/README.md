@@ -18,6 +18,10 @@ The [Newton replays](newton/README.md) distinguish the failures at
 98 and 105 from the high accepted count at 106. They also identify
 an unresolved gas energy defect despite converged line refreshes at 97.
 
+The [timestep review through step 327](timesteps/README.md) covers
+the first candidate surface, chemistry and convection checks, and
+matched-time trials of compression and collapse-time proposals.
+
 ## Startup through 1,370.415 years
 
 All 24 [checkpoints](startup/prefix.sha256) match Run 60 exactly
