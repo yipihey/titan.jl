@@ -42,6 +42,10 @@ Advection and changes in the rates during the step also affect the
 abundance. The solver's embedded estimate at 167 was 0.245 of
 its tolerance. The two numbers measure different quantities.
 
+In a [time refinement test](refinement/README.md), halving this
+step changed the H₂ nuclei fraction by up to 0.000126. A second
+halving reduced that difference to 0.0000313.
+
 ## Radiation and energy
 
 The [signed stage audit](energy/closure.csv) resolves the held gas
