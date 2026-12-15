@@ -105,7 +105,7 @@ def project_checks(directory, moments):
     return data
 
 
-def history(path, clouds):
+def history(path, clouds, *, expected=130):
     """Compare the first live face to the exact sign of its local thin tie."""
     anchors = {int(c["step"]): c for c in clouds if c["mode"] in ("seed", "original")}
     data = []
@@ -126,7 +126,7 @@ def history(path, clouds):
             data.append(dict(step=k, flux_erg_s=area*flux, target_erg_s=area*target,
                              defect_erg_s=area*gap, relative=row["relative"],
                              opposite=flux*target < 0, exceeds_flux=abs(gap)>abs(flux)))
-    assert len(data) == 130
+    assert len(data) == expected
     return data
 
 

@@ -10,6 +10,8 @@ radiation restart. The [step 120](through120/README.md) and
 [step 130](through130/README.md) continuations include checks on
 timestep selection, local radiation accuracy and the physical
 timescale of central density growth.
+The [step 140 archive](through140/README.md) includes the first
+consecutive Newton retries and four further central LW flux reversals.
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on
