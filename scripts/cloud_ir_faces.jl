@@ -15,6 +15,12 @@ function install_faces(root)
     file,body = source_function(root,"hydro/ResidualAssembly.jl","_ir_history!")
     line = "sink[:ir_power_c] = copy(out.power_c)"
     count(line,body)==1 || error("Unexpected angular closure")
+    if matching
+        split = "TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab,sink[:ir_bath])"
+        count(split,body)==1 || error("Unknown streaming interface")
+        body = replace(body,split=>
+            "TimeRays.matched_split!(out,stage.grid.disk,sink[:ir_chi],h,lab,sink[:ir_bath],sink[:match])")
+    end
     Base.include_string(Titan.Residuals,replace(body,
         line=>line*"\n    sink[:ir_probe] = (lab,copy(adv),copy(work),edge,h)"),file)
     file,body = stage_source(root)
@@ -34,6 +40,14 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
     chi == sink[:ir_chi] && st.r == w.rθ || error("Stale stage workspace")
     disk = old.ir.grid.disk
     id = stage_id[] += 1
+    if matching
+        link = sink[:match]
+        j = link.j
+        edge==match_edge[] || error("Unexpected background pressure work")
+        gap = j==1 ? 0. : (ray[j]+link.increment)-lab[j]
+        Experiment.append_row(joinpath(face_out[],"link.csv"),
+            (;id,step=st.step+1,dt,theta,ok,link...,gap))
+    end
     # Keep the unmodified, possibly extrapolated history for independent
     # transport checks. A stage history cannot be used as a restart.
     write(joinpath(face_out[],"old-$id.bin"),old.ir.old)
@@ -43,7 +57,8 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
         r = st.r[j]
         V = disk.volume[k]
         J = bath + sink[:ir_excess][k]
-        shift = ((ray[j]-lab[j])-(ray[k]-lab[k]))/V/(chi[k]+inv(h))
+        extra = matching && k==link.j ? link.increment : 0.
+        shift = ((ray[j]-lab[j])-(ray[k]-lab[k]+extra))/V/(chi[k]+inv(h))
         bad = isnothing(sink[:ir_shift])
         bad || shift == sink[:ir_shift][k] || error("Mismatched shift")
         tau = k<st.nz ? (depth(k)+depth(j))/2 : NaN
@@ -69,6 +84,14 @@ function run_faces(tables,root,pin,out,step,bins)
     verify_cloud_inputs(root,pin,step-1,step)
 end
 
-length(ARGS)>=6 || error("Expected TABLES RUN PIN OUTPUT STEP BINS...")
+const matching = !isempty(ARGS) && first(ARGS)=="--match"
+if matching
+    popfirst!(ARGS)
+    include("cloud_ir_match.jl")
+    let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
+        install_match(ARGS[2],cfg,bc)
+    end
+end
+length(ARGS)>=6 || error("Expected [--match] TABLES RUN PIN OUTPUT STEP BINS...")
 install_faces(ARGS[2])
-Base.invokelatest(run_faces,ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]))
+Base.invokelatest(matching ? run_match : run_faces,ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]))

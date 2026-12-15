@@ -48,7 +48,11 @@ def chords(r, j, nodes):
             yield area*(2*x/nodes),[right-left for left,right in zip(z,z[1:])]
 
 
-def integrate(rows, old, zone, nodes, *, incident=None):
+def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=None):
+    """Optional boundary=(first exterior zone, gain) scales emerging
+    intensities once. Pressure weights use one mean per annulus."""
+    if pressure is not None and nodes:
+        raise ValueError("Need annular means for pressure")
     n = len(rows)
     k = zone-1
     if not (0<k<n and nodes>=0 and len(old)==n*(n+1)):
@@ -68,12 +72,17 @@ def integrate(rows, old, zone, nodes, *, incident=None):
             I = b
             for direction,indices in ((0,range(n-1,j-1,-1)),(count,range(j,k+1))):
                 for i in indices:
+                    if direction and boundary and i+1==boundary[0] and j<i:
+                        I *= boundary[1]
                     depth = a[i]*L[i-j]
                     frac = -math.expm1(-depth)
                     S = source(i,direction)
                     if i==k:
                         w = area*L[i-j]/V
-                        moments.append(w*(S+(I-S)*(frac/depth)))
+                        intensity = S+(I-S)*(frac/depth)
+                        moments.append(w*intensity)
+                        if pressure is not None:
+                            pressure.append(radial_weight(r,j,k)*intensity/V)
                         stored.append(w*old[first+i-j+direction])
                         if direction==0:
                             outer.append(-area*I)
@@ -92,6 +101,19 @@ def integrate(rows, old, zone, nodes, *, incident=None):
     # Exact annulus volumes apply only at nodes=0. A finite set of
     # impact samples also changes the history and source volume weights.
     return left,right,J,math.fsum(stored)
+
+
+def radial_weight(r,j,k):
+    """Integral of mu^2 over one half annulus in shell k, in cm^3."""
+    def outside(b,R):
+        if R<=b:
+            return 0.
+        z = math.sqrt((R-b)*(R+b))
+        return z**3/3-b*b*z+b**3*math.atan2(z,b)
+    a,b = r[j:j+2]
+    lo,hi = r[k:k+2]
+    return (2*math.pi/3)*math.fsum([outside(a,hi),-outside(a,lo),
+                                    -outside(b,hi),outside(b,lo)])
 
 
 def power_limits(rows, old, zone):
