@@ -29,15 +29,6 @@ function fallback_needed(step)
     retry
 end
 
-function source_function(root,path,name)
-    file = joinpath(pkgdir(Titan),"src",path)
-    Experiment.digest(file)==Experiment.digest(joinpath(root,"source","src",path)) ||
-        error("Source differs from archived solver")
-    src = read(file,String)
-    pos = first(findfirst("function "*name*"(",src))
-    file,src[pos:last(findnext("\nend\n",src,pos))]
-end
-
 function observe_mean(k,J,shift)
     row = (;k,J,shift,mean=J+shift)
     if k==1 || row.mean < lowest_ir[].mean || !isfinite(row.mean) || !(0<J<Inf)

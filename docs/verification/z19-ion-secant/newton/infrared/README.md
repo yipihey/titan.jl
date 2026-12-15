@@ -1,5 +1,9 @@
 # Why Run 63 rejected step 595 after Newton convergence
 
+The [follow-up power bounds](faces/README.md) show that the
+accepted step also has inconsistent infrared transport in
+shell 28. This persists under eightfold timestep refinement.
+
 The recorded `newton_retry` is a stage rejection. The first BDF
 endpoint failed the infrared positivity check. **Keep this rejection.**
 A repeat with a fresh matrix produced the same failure. The experiment
