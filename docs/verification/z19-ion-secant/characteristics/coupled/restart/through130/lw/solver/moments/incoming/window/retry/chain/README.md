@@ -1,0 +1,95 @@
+# LW radiation from the end of step 66 to the clock of step 93
+
+The conditional solver reached **both clock words** of reference
+step 93 at its own step 92. It retained the original angular
+source, material equations, time controller and acceptance thresholds.
+It required a separate Newton solve for the LW radiation equations.
+The [comparison](interval.csv) starts after native Run 66 step 66,
+before the first central sign discrepancy in this window.
+
+| Same elapsed time | Run 66 | Conditional solver |
+|---|---:|---:|
+| Advances | 27 | 26 |
+| Stage retries | 2 | 0 |
+| Time-error retries | 7 | 6 |
+| Newton iterations on accepted attempts | 518 | 579 |
+| GMRES iterations including retries | 12,407 | 8,925 |
+| Infrared calls | 18,054 | 18,912 |
+| H₂ transfers excluding cache hits | 169 | 155 |
+| H₂ escape (erg) | 1.291227 × 10⁴⁷ | 1.291755 × 10⁴⁷ |
+| Central LW sign disagreements at stored endpoints | 6 | 0 |
+
+The conditional result uses three consecutive, separately audited
+legs. Each continuation consumes its own predecessor’s unedited
+native checkpoint and radiation history. The [ordinary path](../../README.md)
+took steps 67–72. The [full proposal](../README.md) from that
+checkpoint used the angular predictor at 73. The [new leg](path/steps.csv)
+took steps 74–92. The table excludes the failed diagnostic at 73,
+other experiments and fresh-process restart checks. The two
+trajectories differ in intermediate times and number of restarts.
+The 28% reduction in GMRES work does not establish a speedup.
+The additional restricted corrections use their own linear algebra.
+
+## How accurate is the endpoint?
+
+At the final clock the unmodified run has +0.02147 erg s⁻¹ through
+the first shell’s outer face and its closure requires −0.04253.
+For the [conditional path](audit/centres.csv) the two values are
++0.02198969 and +0.02198970 erg s⁻¹. Each closure uses its own
+radiation state. Signed disagreement here compares the two
+luminosities in one solution, normalized to the larger magnitude.
+The maximum mismatch in the conditional path was 1.57 × 10⁻⁶.
+All 1,644 tested [thin faces](audit/band.csv) on the new leg
+satisfy the necessary physical bound.
+
+At this [equal time](audit/same_clock.csv) the largest temperature
+and density differences are 0.241% and 1.54% relative to Run 66.
+The largest absolute LW energy difference is 5.93 × 10⁻²³ erg cm⁻³.
+Integrated H₂ escape differs by 0.041% over the common interval.
+Agreement with the closure is a consistency check. The different
+timestep histories preclude attributing the gas changes solely to
+the LW treatment. Neither trajectory serves as an exact solution.
+
+## Solver checks
+
+The [choices](path/choices.csv) include rejected attempts. Of 98
+restricted solves, 95 converged from the ordinary starting point.
+At 80, 90 and 91 an infeasible direction required the angular
+estimate. All 98 [incoming full-system checks](path/incoming.csv)
+passed, each with a fresh Newton direction and a recomputed residual.
+The [update audit](rows.csv) includes 227 restricted corrections.
+The [19-step ledger](audit/checked.csv) reports the absolute adjusted
+energy imbalance relative to integrated H₂ escape as 4.85 × 10⁻⁸.
+The [step timers](path/cost.csv) sum to 1,687 s including 420 s of
+reported compilation. Peak process RSS was 6.97 GB.
+
+## Reproduction
+
+Follow the [parent setup](../README.md) including its `w`, `series`
+and `inputs` variables. The target file must be the complete reference
+through 130 because it is hashed into the contract. The compressed
+archive contains the shell updates and full-solve rechecks. Use a
+fresh output directory.
+
+```bash
+set -eo pipefail
+export PYTHONPATH=test:scripts
+q="$w/retry/chain"
+cp -R "$q/path" "$OUT/restored"
+tar -xzf "$q/updates.tar.gz" -C "$OUT/restored"
+python3 -B test/check_lw_chain.py "$OUT/restored" "$OUT/rows.csv"
+cmp "$q/rows.csv" "$OUT/rows.csv"
+"${j[@]}" test/check_stream_lw_chain.jl "${inputs[@]}" "$w/retry/full" "$series" \
+    "$OUT/restored" "$OUT/audit-chain" 93
+diff -r "$q/audit" "$OUT/audit-chain"
+a=docs/verification/z19-ion-secant/characteristics/coupled/restart/through140
+"${j[@]}" scripts/pack_ir_coupled.jl unpack "$a/cloud.h5" "$OUT/reference140"
+cp "$a/history/"*.csv "$OUT/reference140/"
+python3 -B test/check_lw_interval.py "$OUT/reference140" "$a/lw/history.csv" "$w" \
+    "$OUT/restored" "$OUT/audit-chain" "$OUT/interval.csv"
+cmp "$q/interval.csv" "$OUT/interval.csv"
+```
+
+Use the parent continuation command to regenerate the conditional
+leg. Repeat the checks with the newly generated directory in place
+of `$OUT/restored`. No trial state enters the explorer’s Run 66.

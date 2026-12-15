@@ -101,6 +101,9 @@ verify_retry "$t" "$OUT/retry-repeat"
 
 ## Continuing from the recovered proposal
 
+The [matched-clock continuation](chain/README.md) reached the time
+of the reference step 93. Its audit includes all intermediate states.
+
 The separate continuation starts at the full step 73 and aims at
 the two-part clock of reference step 93. It first tries the original
 restricted solve. Only a failure there triggers the angular estimate.

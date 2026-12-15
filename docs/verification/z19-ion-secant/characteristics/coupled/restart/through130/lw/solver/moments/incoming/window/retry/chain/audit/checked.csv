@@ -1,0 +1,2 @@
+step,mode,n,time,time_lo,newton,gmres,transfers,failures,retries,attempts,projected,refit,escaped,signed,relative,peak,zone
+74,conditional,19,1.371383208741388e14,0.007175445556640625,499,8571,130,0,6,missing,missing,missing,5.807411659881396e46,-2.811820940844964e39,4.8471272811833545e-8,1.43966285348273e-23,44

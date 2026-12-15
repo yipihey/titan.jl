@@ -1,0 +1,3 @@
+mode,count,end_step,n_newton_retries,n_error_retries,accepted_newton,all_gmres,ir_calls,transfers,h2_escape_erg,opposite,max_signed_difference
+original,27,93,2,7,518,12407,18054,169,1.2912270370106589e+47,6,1.7528124046199596
+conditional,26,92,0,6,579,8925,18912,155,1.291754586596651e+47,0,1.5663921520257816e-06
