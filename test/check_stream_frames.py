@@ -95,6 +95,11 @@ def check(trial, view, lw=None, destination=None):
     adjusted, lines = [], []
     frames = index["frames"]
     assert len(frames) > 1
+    budget_keys = {"stream_lab_imbalance","stream_boundary_shift","imbalance","h2_escaped_erg"}
+    budget_present = "stream_boundary_shift" in index["scalars"]
+    if budget_present:
+        initial = dict(zip(index["scalars"],frames[0]["s"],strict=True))
+        assert all(initial[key] is None for key in budget_keys)
     if lw:
         check_band(lw,destination,index,raw,frames,trial)
     for k, (frame, row) in enumerate(zip(frames[1:], rows(trial/"steps.csv"), strict=True), 1):
@@ -134,6 +139,12 @@ def check(trial, view, lw=None, destination=None):
         storage = math.fsum(v*abs(d) for v,d in zip(vol,values["difference"],strict=True))
         s = dict(zip(index["scalars"],frame["s"],strict=True))
         assert s["step"] == k
+        if budget_present:
+            raw_balance = float(row["imbalance"])
+            assert s["stream_lab_imbalance"]==raw_balance
+            assert s["stream_boundary_shift"]==math.fsum(shift)
+            assert s["imbalance"]==math.fsum([raw_balance,*shift])
+            assert s["h2_escaped_erg"]==lines[-1]
         for name,value in (("emission",signed),("out",out),("fraction",out/signed),
                            ("storage",storage/signed)):
             # Julia uses pairwise volume sums and sequential addition of step integrals.

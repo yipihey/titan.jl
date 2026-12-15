@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from pack_stream_frames import join_lw, join_stage_replay, newton_pairs, rows, sha, write
+from pack_stream_frames import join_boundary, join_lw, join_stage_replay, newton_pairs, rows, sha, write
 from stream_series import restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
@@ -23,6 +23,27 @@ def frames():
 
 
 class StageReplay(unittest.TestCase):
+    def test_ray_boundary(self):
+        def meta():
+            return dict(scalars=["step"],frames=[dict(s=[k]) for k in range(2)])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            row=dict(step=1,time=4,time_lo=1e-17,dt=2,imbalance=-3,escaped_erg=7)
+            write(root/"steps.csv",[row])
+            energy=dict(row,tr_ray=1,tr_lab=5,bdf_ray=9,bdf_lab=2)
+            table=root/"boundary.csv"
+            write(table,[energy])
+            index=meta()
+            join_boundary(index,root,table)
+            self.assertEqual(index["frames"][0]["s"],[0,None,None,None,None])
+            self.assertEqual(index["frames"][1]["s"],[1,-3,3,0,7])
+            for edit in (dict(time_lo=0),dict(step=2),dict(escaped_erg=-7),
+                         dict(imbalance=3),dict(bdf_ray=math.nan),dict(dt=4)):
+                table.unlink()
+                write(table,[{**energy,**edit}])
+                with self.assertRaises(ValueError):
+                    join_boundary(meta(),root,table)
+
     def test_thin_lw_faces(self):
         def fixture(folder, **changes):
             meta = dict(fields=[["x","initial field"]],scalars=["step","time_s","time_lo_s"],

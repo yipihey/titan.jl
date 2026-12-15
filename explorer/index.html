@@ -955,6 +955,10 @@ const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density
 couplingNotes.centre_dt_over_ff = "Accepted step duration divided by the central free-fall time. Large ratios warrant a time refinement check. "+ffNote;
 couplingNotes.centre_growth_ff = "Δln ρ divided by Δt / t_ff in the central shell, including transport. Positive means rising density. Requires consecutive steps, matching clocks and an unchanged stored outer radius for shell 1. "+ffNote;
 const streamNote = "Group 1 relative to the initial isotropic bath. Both TR-BDF2 intervals contribute. H₂ line transfer has its own escape budget.";
+couplingTracks.stream_lab_imbalance = ["Unadjusted step imbalance (erg)",false];
+couplingTracks.stream_boundary_shift = ["IR boundary correction (erg)",false];
+couplingNotes.stream_lab_imbalance = "Signed step imbalance in the standard ledger, which reconstructs the IR boundary power in the lab frame. Add the IR boundary correction to compare with the energy equation actually solved.";
+couplingNotes.stream_boundary_shift = "Integrated outward IR ray energy minus reconstructed lab energy at the outer boundary. Both TR-BDF2 stages contribute. This correction changes the energy accounting only. H₂ line escape remains separate.";
 for (const [name,title,log,detail] of [
   ["stream_emission","Cumulative IR source (erg)",true,"Signed volume emission before attenuation, including work and scattering."],
   ["stream_out","Cumulative IR escape (erg)",true,"Integral of the outward ray power at the outer boundary."],
@@ -3534,7 +3538,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
-  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"]]).get(QS.get("view"));
+  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
     if (index>=0) seek(index);

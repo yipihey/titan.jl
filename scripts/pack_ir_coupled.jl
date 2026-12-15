@@ -96,10 +96,43 @@ function unpack(path,dir)
     end
 end
 
+# Expose the two original boundary terms separately. A step's ledger
+# was evaluated with lab power even when the solved row used ray power.
+# h is c times the quadrature interval, both powers are divided by c.
+function boundary_terms(path,dest)
+    ispath(dest) && error("Expected a new boundary table")
+    h5open(path,"r") do f
+        read(f,"format")==FORMAT && read(f,"energy_rows")=="ray" ||
+            error("Expected the direct-ray energy equation")
+        fields=("step","time","time_lo","dt","imbalance","escaped_erg")
+        data=[read(f,"steps/$key") for key in fields]
+        n=length(first(data))
+        @assert all(length(a)==n for a in data) && first(data)==1:n
+        for stage in ("1","2")
+            h=read(f,"$stage/h")
+            @assert length(h)==n && all(>(0),h)
+            for name in ("power_c","lab")
+                p=f["$stage/$name"]
+                @assert size(p)==(length(f["r"]),n) && all(iszero,p[1,:])
+                push!(data,h.*p[end,:])
+            end
+        end
+        @assert all(x->all(isfinite,x),data)
+        open(dest,"w") do io
+            println(io,join((fields...,"tr_ray","tr_lab","bdf_ray","bdf_lab"),','))
+            for row in zip(data...)
+                println(io,join(row,','))
+            end
+        end
+    end
+end
+
 if length(ARGS) in (5,6) && ARGS[1]=="pack"
     pack(ARGS[2:end]...)
 elseif length(ARGS)==3 && ARGS[1]=="unpack"
     unpack(ARGS[2:end]...)
+elseif length(ARGS)==3 && ARGS[1]=="boundary"
+    boundary_terms(ARGS[2:end]...)
 else
-    error("Use pack TRIAL OUTPUT.h5 lab|ray PIN [COUNT] or unpack PROFILES.h5 NEW_DIR")
+    error("Expected pack TRIAL OUTPUT.h5 lab|ray PIN [COUNT], unpack PROFILES.h5 NEW_DIR or boundary PROFILES.h5 CSV")
 end

@@ -5,6 +5,7 @@ const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const centre = traces.at(-1)?.startsWith("--centre=") ? csv(traces.pop().slice("--centre=".length)) : null;
+const boundary = traces.at(-1)?.startsWith("--boundary=") ? csv(traces.pop().slice("--boundary=".length)) : null;
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
   const names = header.replaceAll('"',"").split(",");
@@ -91,6 +92,30 @@ async function verify(browser,mobile) {
   assert.equal(times.length,expected.length+1);
   assert.equal(+times[19].stream_fraction,+expected[18].escaped / +expected[18].raw);
   assert(times[19].provenance_sha256.includes(result.source));
+  if (boundary) {
+    assert.equal(times.length,boundary.length+1);
+    for (const key of ["imbalance","h2_escaped_erg","stream_lab_imbalance","stream_boundary_shift","step_imbalance_per_h2"]) {
+      assert.equal(times[0][key],"");
+      await page.selectOption("#ty",key,{timeout:3000});
+    }
+    for (const r of boundary) {
+      const q=times[+r.step];
+      const tr=r.tr_ray-r.tr_lab,bdf=r.bdf_ray-r.bdf_lab,raw=Number(r.imbalance);
+      assert.equal(+q.stream_lab_imbalance,raw);
+      assert.equal(+q.stream_boundary_shift,tr+bdf);
+      assert.equal(+q.h2_escaped_erg,+r.escaped_erg);
+      // Match the three-term compensated sum up to the rounding in JS.
+      assert(Math.abs(+q.imbalance-(raw+tr+bdf))<=
+        3*Number.EPSILON*(Math.abs(raw)+Math.abs(tr)+Math.abs(bdf)));
+      if (+r.escaped_erg) assert.equal(+q.step_imbalance_per_h2,+q.imbalance/Math.abs(+r.escaped_erg));
+      else assert.equal(q.step_imbalance_per_h2,"");
+    }
+    const track=new URL(url);
+    track.searchParams.set("view","energy-h2");
+    await page.goto(track.toString());
+    await page.waitForFunction(()=>window.__ready);
+    assert.equal(await page.inputValue("#ty"),"step_imbalance_per_h2");
+  }
   if (centre) {
     assert.equal(times[0].centre_dt_over_ff,"");
     assert.equal(times[0].centre_growth_ff,"");
@@ -263,6 +288,13 @@ async function verify(browser,mobile) {
       }
       const elapsed=total(accepted,"dt");
       assert(Math.abs(+span[0].duration_s-elapsed)<=accepted.length*Number.EPSILON*elapsed);
+      if (boundary) {
+        const chunk=times.slice(start+1,end+1);
+        const absTotal=k=>chunk.reduce((s,x)=>s+Math.abs(+x[k]),0);
+        const ratio=absTotal("imbalance")/absTotal("h2_escaped_erg");
+        assert(Math.abs(+span[0].abs_imbalance_per_h2-ratio)<=
+          2*chunk.length*Number.EPSILON*ratio);
+      }
       await page.click("#pin");
     }
   }

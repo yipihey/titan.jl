@@ -26,6 +26,19 @@ The [final checkpoint](checkpoint-150/sha256) retains 114 source
 intervals. Archive unpacking and the independent frame audit
 reproduced the same results.
 
+Use `?run=run66&view=energy-h2` to inspect the signed step imbalance
+divided by the magnitude of H₂ escape. The [boundary table](boundary.csv)
+retains both stage contributions. For each stage take its integration
+length (light speed times the quadrature interval) times the difference
+between ray and lab powers divided by light speed. Add both corrections
+to the standard signed ledger. Only the direct ray expression appears
+in the solved energy row. The correction changes the accounting,
+never the solution. The viewer also exports the unadjusted ledger and
+the boundary correction separately. Pinning 140 and selecting 150
+gives a sum of absolute adjusted imbalances equal to 2.155 × 10⁻⁷
+of H₂ escape over these ten steps. The largest absolute imbalance
+in this interval occurred at 142.
+
 **Local LW accuracy remains unresolved.** None of the 690 new
 [thin faces](lw/summary.csv) exceeded the flux bound. Across all
 13,053 samples the original 20 failures persist. At the first
@@ -35,6 +48,8 @@ and the angular equation required −47.46 erg s⁻¹. These are small
 absolute powers. To inspect both, use `?run=run66&view=lw-centre&step=150`.
 The [BDF experiment](../through140/endpoint/README.md) evaluates
 a possible remedy on a separate path.
+The [second BDF trial](endpoint/README.md) starts at checkpoint 140
+and directly tests the next retry.
 
 ## Where computation went
 
@@ -77,6 +92,8 @@ set -eo pipefail
 export PYTHONPATH=test:scripts
 v="$r/through150"
 "${j[@]}" scripts/pack_ir_coupled.jl unpack "$v/cloud.h5" "$OUT/read150"
+"${j[@]}" scripts/pack_ir_coupled.jl boundary "$v/cloud.h5" "$OUT/boundary150.csv"
+cmp "$v/boundary.csv" "$OUT/boundary150.csv"
 cp "$v/history/"*.csv "$OUT/read150/"
 python3 -B test/check_stream_frames.py "$OUT/read150" "$v/view" "$v/lw" "$OUT/summary150.csv"
 cmp "$OUT/summary150.csv" "$v/lw/summary.csv"
@@ -106,10 +123,24 @@ cmp "$v/checked.csv" "$OUT/frames150/checked.csv"
 "${j[@]}" scripts/pack_ir_coupled.jl pack "$series" "$OUT/series150.h5" ray "$pin" 150
 h5diff -q "$v/cloud.h5" "$OUT/series150.h5"
 "${j[@]}" scripts/stream_lw.jl "${inputs[@]}" "$series" "$OUT/lw150"
-python3 -B scripts/pack_stream_frames.py --lw="$OUT/lw150" \
+"${j[@]}" scripts/pack_ir_coupled.jl boundary "$OUT/series150.h5" "$OUT/rerun-boundary150.csv"
+python3 -B scripts/pack_stream_frames.py --boundary="$OUT/rerun-boundary150.csv" --lw="$OUT/lw150" \
     --recorded="$leg/parent-stages.csv" --recorded="$leg/stages.csv" \
     "$series" "$OUT/frames150" "$OUT/view150" "$z" "$OUT/pair120" "$OUT/newton114" \
     "$OUT/weak" "$OUT/late" "$OUT/newton133"
 python3 -B test/check_stream_frames.py "$series" "$OUT/view150" "$OUT/lw150" "$OUT/lw150.csv"
 cmp "$v/lw/summary.csv" "$OUT/lw150.csv"
+```
+
+With the packed view open at `$URL`, the browser test exercises a
+375-pixel mobile viewport and a desktop viewport. It checks every
+step, the pinned interval, CSV downloads, missing data and live
+progress when the server has a newer checkpoint.
+
+```bash
+node test/explorer_ir_stream.cjs "$URL" "$v/checked.csv" "$z/fixed/check/work.csv" \
+    "$OUT/pair120/stages.csv" "$OUT/newton114/stages.csv" "$OUT/weak/stages.csv" \
+    "$OUT/late/stages.csv" "$OUT/newton133/stages.csv" \
+    "$v/leg/parent-stages.csv" "$v/leg/stages.csv" \
+    --boundary="$v/boundary.csv" --centre="$v/lw/history.csv"
 ```

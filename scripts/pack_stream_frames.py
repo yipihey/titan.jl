@@ -184,7 +184,28 @@ def join_lw(index, raw, hashes, folder):
     return binary,identity([manifest,sample])
 
 
-def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=()):
+def join_boundary(index, trial, path):
+    """Recover the signed energy residual with the actual IR boundary flux."""
+    records = rows(path)
+    names = ("stream_lab_imbalance","stream_boundary_shift","imbalance","h2_escaped_erg")
+    frames = serve.extend_frames(index,names)
+    if set(frames)!=set(range(len(records)+1)):
+        raise ValueError("Incomplete IR boundary series")
+    for k,(r,s) in enumerate(zip(records,rows(trial/"steps.csv"),strict=True),1):
+        keys = ("step","time","time_lo","dt","imbalance","escaped_erg")
+        if int(s["step"])!=k or any(float(s[key])!=float(r[key]) for key in keys):
+            raise ValueError("IR boundary table belongs to a different step history")
+        tr = float(r["tr_ray"])-float(r["tr_lab"])
+        bdf = float(r["bdf_ray"])-float(r["bdf_lab"])
+        raw = float(r["imbalance"])
+        values = [raw,math.fsum([tr,bdf]),math.fsum([raw,tr,bdf]),float(r["escaped_erg"])]
+        if not all(map(math.isfinite,values)):
+            raise ValueError("Nonfinite energy term")
+        frames[k]["s"][-len(names):] = values
+    return identity(records)
+
+
+def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -249,6 +270,9 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=()):
     if lw:
         raw,stamp["lw"] = join_lw(index,raw,hashes,lw)
         cost_note += " LW diagnostics cover fully thin interior faces at accepted endpoints."
+    if boundary:
+        stamp["boundary"] = join_boundary(index,trial,boundary)
+        cost_note += " Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available."
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
                    review="Experimental streaming trial from Run 63’s initial state. "
@@ -269,10 +293,11 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=()):
 
 
 if __name__ == "__main__":
+    boundary = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--boundary=") else None
     lw = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--lw=") else None
     recorded = []
     while len(sys.argv)>1 and sys.argv[1].startswith("--recorded="):
         recorded.append(Path(sys.argv.pop(1).split("=",1)[1]))
     if len(sys.argv)<4:
-        raise SystemExit("Expected [--lw=DIR] [--recorded=CSV...] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
-    pack(*map(Path,sys.argv[1:]),lw=lw,recorded=recorded)
+        raise SystemExit("Expected [--boundary=CSV] [--lw=DIR] [--recorded=CSV...] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
+    pack(*map(Path,sys.argv[1:]),lw=lw,recorded=recorded,boundary=boundary)
