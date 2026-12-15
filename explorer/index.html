@@ -315,7 +315,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note">Dotted curves show negative values on magnitude plots. The probe keeps the sign.
     Negative radiative flux is inward in the gas frame. Negative Ṁ is outflow.
     Γ uses the Rosseland opacity and enclosed gas mass.</p>
-    <p class="note" id="h2rates" hidden>H₂ rates count molecules per cm³ per second at the selected time. Positive values form H₂. Each channel includes its reverse reaction. The total excludes transport and mixing. Use the stored total when opposing rates nearly cancel. Each channel is rounded separately on export. The step ratio estimates fractional H₂ change at the endpoint rate, excluding transport. Zero lies outside the logarithmic scale. Use the probe for signed values.</p>
+    <p class="note" id="h2rates" hidden>H₂ rates count molecules per cm³ per second at the selected time. Positive values form H₂. Each channel includes its reverse reaction. The total excludes transport and mixing. The stored total avoids summing individually rounded channels. When fast reactions nearly cancel, even its sign can be unreliable. The step ratio extrapolates the endpoint rate. Check the observed abundance change and transport before interpreting it. Zero lies outside the logarithmic scale. Use the probe for signed values.</p>
     <div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
     <div class="grid" id="profiles_mg"></div>
@@ -851,6 +851,10 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
     fields:["h2_step_change"], note:hChangeNote};
   siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
+  for (const [field,ion,element] of [["xHp","H⁺","hydrogen"],["xHep","He⁺","helium"],["xHepp","He²⁺","helium"]]) {
+    siteTracks[site+"_"+field] = {label:[label+" · "+ion+" fraction",true],fields:[field],
+      note:"Fraction of "+element+" nuclei in "+ion+". Log scale. Zero and missing values leave gaps. Very small fractions can round to zero in Float32 profiles. Recorded central scalars retain Float64 precision."};
+  }
   siteTracks[site+"_xHD"] = {label:[label+" · D fraction in HD",false],fields:["xHD"],note:hdNote};
   siteTracks[site+"_hd_fractionation"] = {label:[label+" · HD fractionation",true],
     fields:["hd_fractionation"],note:hdNote};
@@ -921,7 +925,7 @@ function netFraction(f,j) {
   const net = f.h2_rate_net?.[j];
   return finite(net) && finite(scale) && scale>0 ? net/scale : NaN;
 }
-couplingNotes.centre_h2_sum_ratio = "Central sum of the six rounded H₂ channels divided by the separately saved total. One means agreement. Negative means the sign reversed after rounding. Near cancellation use the saved total. Zero total or missing terms leave a gap. This checks the export precision only.";
+couplingNotes.centre_h2_sum_ratio = "Central sum of the six rounded H₂ channels divided by the separately saved total. One means agreement. Negative means the sign reversed after rounding. Zero total or missing terms leave a gap. This checks the export precision only. Fast opposing reactions can already lose accuracy in the solver total.";
 function channelRatio(f,j) {
   const net = f.h2_rate_net[j];
   if (!finite(net) || net===0) return NaN;
@@ -3331,6 +3335,16 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length)
     $("sec_perf").scrollIntoView();
   if (requested===ST.run && QS.get("view")==="h2-formation") formationComparison();
+  if (requested===ST.run && QS.get("view")==="helium" && RUNS[ST.run]?.scalars.includes("centre_xHep")) {
+    const frames=RUNS[ST.run].frames;
+    $("ty").value="centre_xHep";
+    if (frames.length>1 && frames[0].s.recent_s<0) {
+      $("recentCount").value=frames.length;
+      $("tx").value="recent_s";
+    } else $("tx").value="step";
+    drawTrack(); drawPhot(); drawNuc();
+    $("sec_track").scrollIntoView();
+  }
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");

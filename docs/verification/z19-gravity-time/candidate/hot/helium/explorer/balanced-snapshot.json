@@ -1,0 +1,19 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "Helium correction \u00b7 balanced intervals",
+    "commit": "7dafa1ed41e8c15c987782523e3d5d6bf12e268e",
+    "source_id": "03f6688fa363e7644b87885d237b629304818d99cd2e39e08e539f66ddd22a4c",
+    "provenance_id": "6f2e8accd1ef4365a0e3bb7bcc6fab744954805358df4cbfb20948975b964afb",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Diagnostic restart with corrected helium production. From reference step 335 to the time of 357. Compare by time. Trial step numbers differ. First advance includes compilation."
+  },
+  "raw_sha256": "d72dccd5e51e346e109ed47903c6bae6255e80f40edc41287653ba3f663ac12d",
+  "files": {
+    "frames.json": "925d5ba1a95181ec18285d0b63ff901f83dd2055a1ef8c0721867dbfeb28c1c8",
+    "frames.b4.gz": "4e61161f90ac837fba0c2d5b4ac0a75b38f5e6e1a116fd6b9dda31b90eb2cf80",
+    "perf.csv": "1bae24967e626fa55b2c0f43c6ba02d220258d0a95f3817bbc2f32721b02b00b"
+  }
+}

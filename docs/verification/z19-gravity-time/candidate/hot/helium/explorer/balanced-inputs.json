@@ -1,0 +1,9 @@
+{
+  "prefix": "644c5511f528b02eb47beeadc6a52d93463bebb39cc58411e8c4d970060e1b9a",
+  "inputs": "d9794ece3e1310cc2aff4ea6f33e84b93de4cdb2ab509fcf1d5d8db3891f37dd",
+  "goal": 357,
+  "label": "Helium correction \u00b7 balanced intervals",
+  "sequence": "56916fad840bb32603e839daf7292b4f2ea338e2fd749643ec542a2fa8af56fa",
+  "cost": "66b5e3deee5d5bf95616ca20149b6170bd1fd30603feef13d0202603411ac2ff",
+  "radiation": "2b58f18cd4180f3f262d0a6f469a915075fd379d6816e18e6bd3eb8c9a9521ce"
+}
