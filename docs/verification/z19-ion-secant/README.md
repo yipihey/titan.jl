@@ -31,6 +31,10 @@ resolve the effect of subdividing three chemistry-limited steps.
 The [first network threshold crossing](nuclear/README.md) is off
 centre. The power is negligible. The same check extends the
 controller survey and verifies explorer nuclear totals through 583.
+The [infrared rejection at 595](newton/infrared/README.md) occurs
+after gas and line convergence. A guarded replay of the fallback
+idea in `5c940226` saves 75 GMRES iterations and three transfers
+while reproducing both accepted states exactly.
 
 The [H₂ ray benchmark](ray-support/README.md) checks a faster
 formal solution against the same profiles and coupled checkpoints.

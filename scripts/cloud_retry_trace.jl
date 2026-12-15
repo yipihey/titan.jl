@@ -60,7 +60,7 @@ function observe_balance(st,b,cfg)
         (;step=st.step+1,solve=solve_number[],b.relative,b.thermal,limit=cfg.solver.h2_coupling_tol))
 end
 
-function observe_stages(root;exits=false)
+function observe_stages(root;exits=false,transform=identity)
     file,body = stage_source(root)
     # The first field supplies the starting guess. Each later one
     # measures the closure of the immediately preceding Newton solve.
@@ -80,15 +80,19 @@ function observe_stages(root;exits=false)
     if exits
         body = replace(body,balance=>"Main.record_gas(st,sink,L,cfg,dt,θ)\n        "*balance)
     end
-    Base.include_string(Titan.Trbdf2,body,file)
+    Base.include_string(Titan.Trbdf2,transform(body),file)
 end
 
-const exits = !isempty(ARGS) && ARGS[1]=="--exits"
+const endpoint_trial = !isempty(ARGS) && ARGS[1]=="--endpoint-trial"
+const exits = endpoint_trial || (!isempty(ARGS) && ARGS[1]=="--exits")
 exits && popfirst!(ARGS)
-length(ARGS)>=6 || error("Expected [--exits] TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
+length(ARGS)>=6 || error("Expected [--exits | --endpoint-trial] TABLES RUN PIN OUTPUT TARGET_S ANCHOR...")
+endpoint_trial && include("cloud_endpoint_trial.jl")
 let (tables,root,pin,out,target)=ARGS[1:5], anchors=parse.(Int,ARGS[6:end])
-    observe_newton(root,false,true;gravity=true,observe_exit=exits ? exit_hooks : identity)
-    observe_stages(root;exits)
+    observe_newton(root,false,true;gravity=true,
+                   observe_exit=endpoint_trial ? endpoint_newton : exits ? exit_hooks : identity)
+    observe_stages(root;exits,transform=endpoint_trial ? endpoint_stage : identity)
+    endpoint_trial && install_endpoint_trial(root)
     mkdir(out)
     for k in anchors
         solve_number[] = 0

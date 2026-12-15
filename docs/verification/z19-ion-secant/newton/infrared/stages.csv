@@ -1,0 +1,8 @@
+step,attempt,accepted,stage,first,last,newton,gmres,transfers,reuses
+594,1,True,midpoint,1,2,6,48,3,0
+594,1,True,endpoint,3,4,6,50,3,0
+595,1,False,midpoint,5,6,6,47,2,1
+595,1,False,endpoint,7,8,8,84,3,0
+595,1,False,duplicate,9,10,8,75,3,0
+595,2,True,midpoint,11,12,6,46,3,0
+595,2,True,endpoint,13,14,6,46,3,0
