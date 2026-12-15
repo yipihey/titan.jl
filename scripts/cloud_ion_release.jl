@@ -17,16 +17,45 @@ function keep_production(s,k,d,r)
     false
 end
 
-function install_release()
+const events=NamedTuple[]
+function trace_production(s,k,d,r,weight,scale,cap,site,x)
+    if keep_production(s,k,d,r)
+        denom=scale>0 ? scale : 1.0
+        if weight*abs(r)<=cap*denom
+            push!(events,(;s,k,site,x,d,r,weight,scale,cap,merit=weight*abs(r)/denom))
+        end
+        return true
+    end
+    false
+end
+
+function install_release(;trace=false)
     file = joinpath(pkgdir(Titan),"src","solver","ActiveSet.jl")
     src = read(file,String)
     bytes2hex(sha256(src))=="a353125690e4d0ec77e64c60813982ccac79b8f51c7542f09091997c737821ec" ||
         error("Expected Run 60 active set")
     for (key,d) in (("&& abs(d) > 50.0))","d"),("&& (d_bad || abs(gd) > 50.0)))","gd"))
         count(key,src)==1 || error("Unexpected mask")
-        src = replace(src,key=>key[1:end-2]*" && !Main.keep_production(s,k,$d,nk.R0[idx])))")
+        site = d=="d" ? :krylov : :predictor
+        hook = trace ? "Main.trace_production(s,k,$d,nk.R0[idx],w_row[idx],row_mer[idx],res_cap,:$site,xs)" :
+                       "Main.keep_production(s,k,$d,nk.R0[idx])"
+        src = replace(src,key=>key[1:end-2]*" && !$hook))")
     end
     Base.include_string(Titan.NewtonKrylov,src,"trace_active")
+end
+
+function probe(lit,root,pin,out,step)
+    verify_cloud_inputs(root,pin,step-1,step)
+    _,cfg,bc=Experiment.restore(root;exact_runtime=true)
+    s=archived_cloud_state(root,cfg,step-1)
+    ref=archived_cloud_state(root,cfg,step)
+    experiment[]=:all
+    mkdir(out)
+    advance_window(lit,root,out,s,cfg,bc,[_clock(ref)],i->false;through=step)
+    for e in events
+        Experiment.append_row(joinpath(out,"events.csv"),e)
+    end
+    verify_cloud_inputs(root,pin,step-1,step)
 end
 
 function trial(lit,root,pin,out,start,stop,arm)
@@ -69,11 +98,14 @@ function native(lit,root,pin,out,start,stop,reference)
     verify_cloud_inputs(root,pin,start,stop)
 end
 
-if length(ARGS)==8 && ARGS[7]=="native"
+if length(ARGS)==6 && ARGS[6]=="probe"
+    install_release(trace=true)
+    Base.invokelatest(probe,ARGS[1:4]...,parse(Int,ARGS[5]))
+elseif length(ARGS)==8 && ARGS[7]=="native"
     native(ARGS[1:4]...,parse.(Int,ARGS[5:6])...,ARGS[8])
 elseif length(ARGS)==7
     install_release()
     Base.invokelatest(trial,ARGS[1:4]...,parse.(Int,ARGS[5:6])...,Symbol(ARGS[7]))
 else
-    error("Expected TABLES RUN PIN OUT START STOP {he|all|native TRIAL}")
+    error("Expected TABLES RUN PIN OUT followed by STEP probe or START STOP {he|all|native TRIAL}")
 end

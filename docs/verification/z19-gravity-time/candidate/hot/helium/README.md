@@ -9,6 +9,8 @@ public explorer labels this run diagnostic.
 
 The [coupled replays](release/README.md) recover helium production.
 At the time of step 347 the central temperature decreases by 36.7 K.
+An [earlier change at 266](step266/README.md) affects trace He²⁺
+and the sixth radiation group without changing the iteration count.
 
 ## Identifying the failure
 

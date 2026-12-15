@@ -104,7 +104,8 @@ end
 
 const native_iteration = hasfield(Titan.SolverConfig,:h2_iteration)
 
-function replay_lines(tables,root,pin,out,steps)
+function replay_lines(tables,root,pin,out,steps;solver_trial=false)
+    solver_trial && !native_iteration && error("Solver comparisons require native iteration")
     checks = sort!(unique(vcat(steps.-1,steps)))
     verify_cloud_inputs(root,pin,checks)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -133,7 +134,13 @@ function replay_lines(tables,root,pin,out,steps)
             res.ok && res.mode==:trbdf2 && st.step==k || error("No TR-BDF2 endpoint")
             matched = (st.time,st.time_lo)==(ref.time,ref.time_lo)
             exact = isequal(st,ref)
-            trial || exact || error("Baseline replay diverged")
+            if !trial && solver_trial
+                # The candidate solver itself is an experimental variable.
+                # Retain its unaccelerated state separately, even on a retry.
+                save_checkpoint(joinpath(out,"candidate-$k.h5"),st,settings)
+            else
+                trial || exact || error("Baseline replay diverged")
+            end
             b = check_trbdf2_energy(before,stage,st,settings,bc,res.dt_used;h2=res.h2)
             delta(a,b) = matched ? maximum(abs.(a.-b)) : missing
             row = (;step=k,trial,matched,exact,time_s=st.time,time_lo_s=st.time_lo,
@@ -173,5 +180,8 @@ end
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS)>=5 || error("Expected TABLES RUN PIN NEW_DIR STEP [...]")
     native_iteration || install_line_trial(ARGS[2])
-    Base.invokelatest(replay_lines,ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+    solver_trial = last(ARGS)=="--solver-trial"
+    steps = parse.(Int,solver_trial ? ARGS[5:end-1] : ARGS[5:end])
+    isempty(steps) && error("Expected at least one step")
+    Base.invokelatest(replay_lines,ARGS[1:4]...,steps;solver_trial)
 end
