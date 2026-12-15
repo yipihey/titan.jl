@@ -80,6 +80,7 @@ function check_lw(out,k,mode,st,cfg,bc)
           gap=abs(worst.defect)*C_LIGHT,over_peak=abs(worst.defect)/peak,
           relative=largest.relative,relative_face=largest.face,power,
           bound=isempty(ratios) ? missing : maximum(ratios),violations=count(>(1),ratios)))
+    faces
 end
 
 function check_energy(lit,root,pin,schedule,control,out,folders)

@@ -6,15 +6,26 @@ from check_lw_moments import csv_rows, validate_trial, write_rows
 from check_stream_lw_stage import native
 
 
-def audit(path, step):
+def audit(path, step=None, *, predicted=False, stopped=None):
     log = csv_rows(path/"incoming.csv")
     block = csv_rows(path/"shells.csv")
     checks = []
-    attempts, updates = validate_trial(path, checks)
-    assert attempts == len(log) == 4
+    attempts, updates = validate_trial(path, checks, predicted=predicted, stopped=stopped)
+    assert attempts == len(log) > 0
+    if step is not None:
+        assert len(log) == 4 and all(int(r["step"]) == step for r in log)
+    if stopped:
+        assert (int(log[-1]["step"])+1,len(log)+1) == stopped[:2]
+    if predicted:
+        guesses = csv_rows(path/"guess.csv")
+        initial = [r for r in block if r["iter"] == "0"]
+        assert len(guesses) == 100*(attempts+int(stopped is not None))
+        for g, c in zip(guesses, initial, strict=True):
+            assert all(g[k] == c[k] for k in ("step","solve","k"))
+            assert g["J_energy"] == c["E"] and g["H_flux"] == c["F"]
     assert updates == sum(int(r["corrections"]) for r in checks)
     for j, (r, end) in enumerate(zip(log, checks, strict=True), 1):
-        assert int(r["step"]) == step and r["solve"] == end["solve"] == str(j)
+        assert r["step"] == end["step"] and r["solve"] == end["solve"] == str(j)
         assert end["status"] == "resolved" and r["ok"] == r["admissible"] == "true"
         assert max(float(r[c]) for c in ("norm", "trueres", "dmax")) <= float(r["tol"])
         before = [t for t in block if t["solve"] == str(j)][-100:]

@@ -1,5 +1,9 @@
 # When a full Newton update can undo a radiation solution
 
+The [multi-step follow-up](window/README.md) tests the original
+source from step 67, including a checkpoint restart, and separates
+the effect of the initial angular guess from a source change.
+
 At step 93 the [first recheck](../coupled93/check-1/block.csv)
 after a full gas update calls for a further **30.7%** correction
 to the central LW energy. The [duration study](../duration/README.md)

@@ -27,9 +27,14 @@ def close(a, b, scale=0):
     assert abs(a - b) <= 32 * EPS * max(abs(a), abs(b), scale), (a, b, scale)
 
 
-def validate_trial(path, history):
+def validate_trial(path, history, *, predicted=False, stopped=None):
     checks = csv_rows(path / "verification.csv")
     _, first, _ = check(path, None, 1e-6, "Val{:response}()")
+    if stopped is not None:
+        step,solve,status = stopped
+        key = next(reversed(first))
+        assert key[:2] == (str(step),str(solve)) and status in ("budget","infeasible_direction")
+        assert first.pop(key)["status"] == status
     counts = {}
     updates = 0
     for r in checks:
@@ -40,7 +45,7 @@ def validate_trial(path, history):
             last = first
         else:
             _, last, _ = check(folder, None, 1e-6, "Val{:response}()")
-        start = "midpoint" if count == 1 and float(r["theta"]) == 1 else "recorded"
+        start = "midpoint" if not predicted and count == 1 and float(r["theta"]) == 1 else "recorded"
         candidate = last[r["step"], solve, start]
         assert candidate["status"] == "resolved"
         updates += int(candidate["iter"])

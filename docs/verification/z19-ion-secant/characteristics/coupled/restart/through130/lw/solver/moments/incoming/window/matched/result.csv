@@ -1,0 +1,5 @@
+step,solve,theta,status,iter,central,nonpositive
+67,1,0.5,resolved,5,1.1191666379733625e-23,0
+67,2,1.0,resolved,3,5.822182924982003e-24,0
+93,2,0.5,resolved,5,2.121373287828755e-24,0
+93,4,1.0,resolved,4,2.4621543123962915e-23,0

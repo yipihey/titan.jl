@@ -26,7 +26,7 @@ function incoming_contract(contract,trial,cfg,mode)
     c
 end
 
-function matched_snapshot(out,st,cfg,bc)
+function install_matched_snapshot()
     # The trial changes only the group's angular source. A snapshot
     # evaluates the thin tie without advancing the IR field a second time.
     file=joinpath(pkgdir(Titan),"src","hydro","ResidualAssembly.jl")
@@ -34,7 +34,6 @@ function matched_snapshot(out,st,cfg,bc)
     src=read(file,String)
     body=src[first(findfirst("function residual!(",src)):end]
     Base.include_string(Titan.Residuals,adjust_moments(body),file)
-    Base.invokelatest(check_lw,out,st.step,:matched,st,cfg,bc)
 end
 
 function window(lit,root,pin,schedule,series,trial,out,mode,target)
@@ -96,7 +95,8 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
     matched(out,start,:original,a,mode,b)
     check_lw(out,a.state.st.step,:original,a.state.st,cfg,bc)
     if mode==:matched
-        matched_snapshot(out,b.state.st,cfg,bc)
+        install_matched_snapshot()
+        Base.invokelatest(check_lw,out,b.state.st.step,:matched,b.state.st,cfg,bc)
     else
         check_lw(out,b.state.st.step,mode,b.state.st,cfg,bc)
     end
