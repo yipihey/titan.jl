@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_line_work import forecast_stage
+from cloud_line_work import forecast_stage, check_projection
 
 
 class ForecastTest(unittest.TestCase):
@@ -52,6 +52,31 @@ class ForecastTest(unittest.TestCase):
         self.assertEqual(forecast_stage(rows,cfg,True),(0,0))
         with self.assertRaises(ValueError):
             forecast_stage(rows[:2]+[dict(rows[2],predicted="true",predictions="1")],cfg,True)
+
+    def test_two_directions(self):
+        # Successive differences span x and y, leaving only z.
+        history=[[0.,0.,3.],[0.,2.,3.]]
+        row=dict(vector=[1.,2.,3.],thermal="3",thermal_zone="3",eligible="true",
+                 a="-1",b="-1",depth="2",projected="3")
+        self.assertEqual(check_projection(row,history.copy(),True),2)
+        with self.assertRaises(ValueError):
+            check_projection(row,history.copy(),False)
+        for key,value in (("a","1"),("b","0"),("projected","0"),("thermal_zone","2"),
+                          ("vector",[1.,2.,float("nan")]),("eligible","false")):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                check_projection(row|{key:value},history.copy(),True)
+
+    def test_must_use_logged_prediction(self):
+        rows=[self.row(1,2.),self.row(2,1.,forecast=.5),self.row(3,0.,pred=True,count=1),
+              self.row(4,0.,count=1,accepted=True)]
+        for i,row in enumerate(rows):
+            d=float(row["relative"])
+            row.update(thermal=str(d),thermal_zone="1",vector=[d],
+                       a=str(int(i==1)),b="0",depth=str(int(i==1)),projected="2" if i==0 else "0")
+        self.assertEqual(forecast_stage(rows,self.settings,True),(0,0))
+        with self.assertRaises(ValueError):
+            forecast_stage(rows[:2]+[dict(rows[2],predicted="false",accepted="true",predictions="0")],
+                           self.settings,True)
 
 
 if __name__=="__main__":

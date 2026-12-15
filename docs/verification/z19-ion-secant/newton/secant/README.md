@@ -103,7 +103,9 @@ solver. Run 63 still uses the original secant policy. The
 and tests the original predictor again at 198 and 202.
 
 The [optical depth history](depth/README.md) locates the first
-sampled thick line and resolves the strongest line by shell.
+sampled thick line and resolves the strongest line by shell. A
+[two-direction predictor](predictor/README.md) tests convergence
+on the same step in this optically thick regime.
 
 ## Mobile replay
 

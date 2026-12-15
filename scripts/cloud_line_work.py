@@ -3,10 +3,11 @@
 Usage: cloud_line_work.py PREFIX FIRST LAST OUT [PAIRS CONFIG]
 The optional PAIRS directory is produced by cloud_line_iteration.jl on Run 60.
 Use --window TRIAL CONFIG to check a continuous sequence from
-cloud_line_window.jl, --forecast TRIAL CONFIG for cloud_line_forecast.jl,
+cloud_line_window.jl, --forecast TRIAL CONFIG for cloud_line_forecast.jl or cloud_line_depth.jl,
 or --split TRIAL CONFIG for cloud_line_split.jl.
 """
 from collections import defaultdict
+import csv
 from pathlib import Path
 import math
 import sys
@@ -65,20 +66,58 @@ def check_stage(group,limit):
             raise ValueError("Unexpected predicted field")
 
 
+def check_projection(row,history,active):
+    """Check an actual least-squares proposal against signed shell defects."""
+    r=row["vector"]
+    n=len(r)
+    depth=int(row["depth"])
+    if (not n or not all(map(math.isfinite,r)) or max(map(abs,r))!=float(row["thermal"])
+            or not 1<=int(row["thermal_zone"])<=n or depth<0
+            or abs(r[int(row["thermal_zone"])-1])!=float(row["thermal"])
+            or (history and len(history[-1])!=n)
+            or depth>min(len(history),2 if active else 1) or (depth and not flag(row,"eligible"))):
+        raise ValueError("Invalid depth or thermal vector")
+    a,b,projected=(float(row[k]) for k in ("a","b","projected"))
+    if (not all(map(math.isfinite,(a,b,projected))) or projected<0
+            or (depth==2)!=(b!=0) or (depth==0 and a!=0) or (depth==1 and a==0)):
+        raise ValueError("Invalid predictor coefficients")
+    columns=[]
+    current=r
+    for p in history[::-1][:depth]:
+        columns.append([x-y for x,y in zip(current,p,strict=True)])
+        current=p
+    fit=r.copy()
+    scale=math.hypot(*r)
+    for col,factor in zip(columns,(a,b)):
+        scale+=abs(factor)*math.hypot(*col)
+        fit=[x+factor*y for x,y in zip(fit,col,strict=True)]
+    # Dot products and norms sum over n shells. Allow roundoff for the
+    # two QR reflectors, projection and independent reconstruction.
+    tol=8*n*sys.float_info.epsilon*scale
+    if (not math.isfinite(scale) or abs(math.hypot(*fit)-projected)>tol
+            or any(abs(math.fsum(x*y for x,y in zip(col,fit)))>tol*math.hypot(*col) for col in columns)):
+        raise ValueError("Inconsistent least-squares projection")
+    history.append(r)
+    del history[:-2]
+    return depth
+
+
 def forecast_stage(stage,settings,active,*,discarded=False):
     """Reconstruct each choice, including the verification after a prediction."""
     limit=settings["h2_coupling_tol"]
     maximum=settings["newton_max_iter"]
     n=pr=gm=deferred=hits=0
     previous=None
+    depth_trial="vector" in stage[0]
+    history=[]
     may_predict=last_deferred=False
     for i,r in enumerate(stage,1):
         if ((r["theta"],r["dt"])!=(stage[0]["theta"],stage[0]["dt"])
                 or not 0<float(r["dt"])<math.inf or float(r["theta"]) not in (.5,1.)):
             raise ValueError("Changed stage clock")
         predicted=flag(r,"predicted")
-        if predicted and not may_predict:
-            raise ValueError("Prediction after ineligible solve")
+        if (predicted and not may_predict) or (depth_trial and may_predict!=predicted):
+            raise ValueError("Prediction inconsistent with preceding solve")
         n+=int(r["niters"])
         pr+=predicted
         if (int(r["iteration"])!=i or not 1<=i<=maximum or not 1<=int(r["niters"])<=maximum
@@ -86,19 +125,23 @@ def forecast_stage(stage,settings,active,*,discarded=False):
             raise ValueError("Inconsistent cumulative solve counts")
         gm=int(r["gmres"])
         defects=[float(r[k]) for k in ("thermal","relative")]
-        if (not all(0<=v<math.inf for v in defects) or float(r["limit"])!=limit
+        if (not all(0<=v<math.inf for v in defects) or (not depth_trial and float(r["limit"])!=limit)
                 or not 0<=float(r["ratio"])<math.inf or int(r["node"])<1):
             raise ValueError("Invalid line or gas diagnostic")
         d=max(defects)
         accepted=d<=limit and not predicted
-        eligible=d>limit and previous is not None and i+2<=maximum
-        estimate=d*(d/previous) if eligible and previous else math.inf
-        defer=active and eligible and estimate<=limit
+        eligible=d>limit and i>1 and i+2<=maximum
         if (flag(r,"accepted")!=accepted or (accepted and i!=len(stage))
                 or (not discarded and i==len(stage) and not accepted)
-                or flag(r,"eligible")!=eligible or float(r["estimate"])!=estimate
-                or flag(r,"defer")!=defer):
-            raise ValueError("Invalid forecast or closure")
+                or flag(r,"eligible")!=eligible):
+            raise ValueError("Invalid eligibility or closure")
+        if depth_trial:
+            may_predict=check_projection(r,history,active)>0
+            continue
+        estimate=d*(d/previous) if eligible and previous else math.inf
+        defer=active and eligible and estimate<=limit
+        if float(r["estimate"])!=estimate or flag(r,"defer")!=defer:
+            raise ValueError("Invalid forecast")
         hits+=last_deferred and accepted
         deferred+=defer
         last_deferred=defer
@@ -107,10 +150,19 @@ def forecast_stage(stage,settings,active,*,discarded=False):
     return deferred,hits
 
 
+def depth_rows(folder):
+    with (folder/"defects.csv").open() as stream:
+        for row,vector in zip(records(folder/"depth.csv"),csv.reader(stream),strict=True):
+            yield dict(row,vector=list(map(float,vector)))
+
+
 def window(folder,limit,*,predict,forecast=None):
     """Locate the final accepted stages after any rejected attempts."""
     groups = defaultdict(list)
-    for r in records(folder/"iterations.csv"):
+    depth_trial=(folder/"depth.csv").exists()
+    if depth_trial and (forecast is None or (folder/"iterations.csv").exists()):
+        raise ValueError("Expected a separate two-direction trial and solver settings")
+    for r in depth_rows(folder) if depth_trial else records(folder/"iterations.csv"):
         stages = groups[int(r["step"])]
         if int(r["iteration"])==1:
             stages.append([])
@@ -163,8 +215,12 @@ def window(folder,limit,*,predict,forecast=None):
             for key in ("held","escaped"):
                 if line_energy(mode,dt,closures,key)!=float(row[key+"_erg"]):
                     raise ValueError("Inconsistent line energy")
-            extra=dict(deferred=deferred,hits=hits,peak_final_gas=max(float(r["ratio"]) for r in closures),
-                       discarded_deferrals=sum(flag(r,"defer") for stage in skipped for r in stage))
+            extra=dict(peak_final_gas=max(float(r["ratio"]) for r in closures))
+            if depth_trial:
+                extra.update(depth_two=sum(int(r["depth"])==2 for stage in stages[-len(names):] for r in stage))
+            else:
+                extra=dict(deferred=deferred,hits=hits,**extra,
+                           discarded_deferrals=sum(flag(r,"defer") for stage in skipped for r in stage))
         yield dict(step=step,gas_solves=solves,predictions=predictions,newton=total,
                    gmres=gmres,extra_newton=extra_n,extra_gmres=extra_g,extra_calls=extra_calls,**extra)
     if groups:
@@ -216,7 +272,6 @@ if __name__=="__main__":
     import tomllib
     from compare_projection_window import save
     if sys.argv[1] in ("--window","--split","--forecast"):
-        import csv
         directory,config = map(Path,sys.argv[2:])
         settings = tomllib.loads(config.read_text())["solver"]
         rows = list(window(directory,settings["h2_coupling_tol"],predict=sys.argv[1]!="--split",

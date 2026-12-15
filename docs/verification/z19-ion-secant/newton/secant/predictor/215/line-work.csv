@@ -1,0 +1,3 @@
+step,gas_solves,predictions,newton,gmres,extra_newton,extra_gmres,extra_calls,peak_final_gas,depth_two
+214,20,14,73,2548,0,0,0,2.6448179896417063e-13,0
+215,17,11,67,2310,0,0,0,9.622690477428902e-14,9

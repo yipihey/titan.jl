@@ -346,12 +346,13 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=No
     # Identify the path only when its accepted stages reconcile with the
     # step ledger and the predictor is enabled after the control.
     stages,matched = [],[]
-    if (trial/"iterations.csv").exists():
+    depth=(trial/"depth.csv").exists()
+    if depth or (trial/"iterations.csv").exists():
         from cloud_line_work import window
-        if checks or attempts or refine:
+        if checks or attempts or refine or (depth and (trial/"iterations.csv").exists()):
             raise ValueError("Ambiguous solver trial")
         solver = tomllib.loads((root/"config.toml").read_text())["solver"]
-        adaptive = "defer" in next(records(trial/"iterations.csv"))
+        adaptive = depth or "defer" in next(records(trial/"iterations.csv"))
         if adaptive and solver.get("h2_iteration")!="secant":
             raise ValueError("Expected secant reference")
         stages = list(window(trial,solver["h2_coupling_tol"],predict=True,
@@ -361,7 +362,7 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=No
         matched = list(matched_profiles(root,trial,original,runs))
         if not matched or matched[-1]["reference_step"]!=stop or matched[-1]["trial_step"]!=last:
             raise ValueError("The final profiles must share both parts of the clock")
-        results[1]["path"] = phases[1]["path"] = "forecast" if adaptive else "secant"
+        results[1]["path"] = phases[1]["path"] = "depth2" if depth else "forecast" if adaptive else "secant"
     inner=[]
     if held_after is not None and held is None:
         raise ValueError("Delayed switch requires an inner gas probe")
