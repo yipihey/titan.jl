@@ -7,6 +7,8 @@ H₂ adds heat. At step 98 shell 138 has reached 3.665 K opposite
 dilute-gas calculation. No adjusted temperatures enter a simulation.
 The [comparison with Run 63](shared/README.md) shows why averaging
 the two children can conceal this failure.
+The [later plateau](hd/README.md) occurs as the grouped HD heating
+grows rapidly below the 10 K lower limit of both emission fits.
 
 ## Which side amplifies heat transfer?
 

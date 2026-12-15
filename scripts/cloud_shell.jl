@@ -88,6 +88,6 @@ function inspect_shell(root,manifest,out,first,last,k)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected RUN MANIFEST NEW_OUT FIRST LAST SHELL")
-    inspect_shell(ARGS[1:3]...,parse.(Int,ARGS[4:6])...)
+    include("replay_tables.jl")
+    inspect_shell(shell_replay_args(ARGS)...)
 end

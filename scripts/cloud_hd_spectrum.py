@@ -37,6 +37,13 @@ def titan_emission(T,nH):
     """Independent evaluation of PrimordialNet.jl over the HD collision grid."""
     if not (100 <= T <= 2000 and 0 < nH < math.inf):
         raise ValueError("Expected HD-H conditions within comparison grid")
+    return hd_fit(T,nH)
+
+
+def hd_fit(T,nH):
+    """Unclamped emissivity per HD molecule in the two fits' common domain."""
+    if not (10 <= T <= 6000 and 0 < nH < math.inf):
+        raise ValueError("Outside common HD emission fit domain")
     a,b = math.log10(T),math.log10(T/1000)
     high = (-55.5725,56.649,-37.9102,12.698,-2.02424,.122393)
     low = (-23.175780,1.5035261,.40871403,.17849311,-.077291388,.10031326)
