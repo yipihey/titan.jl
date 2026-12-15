@@ -43,7 +43,10 @@ states. The other changes act on different problems.
 The first trial removed six reversals in the freely chosen steps.
 The second altered only the proposal for 277. In both trials
 the summed absolute energy imbalance relative to escaped line
-energy increased. In the [quarter-step check near the shock](../newton/secant/surface/compression/refinement/README.md)
+energy increased. During [accelerating collapse](../newton/secant/collapse/refinement/README.md)
+the density proposal improves agreement with the quarter-step
+reference in all four tested gas fields. The remaining density
+discrepancy is 2.46%. In the [quarter-step check near the shock](../newton/secant/surface/compression/refinement/README.md)
 the cap improves temperature and bulk velocity agreement but worsens
 density and convective speed agreement. None of these trials enters Run 63.
 

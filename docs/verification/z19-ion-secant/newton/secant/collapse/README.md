@@ -82,7 +82,9 @@ The [final profiles](fields.csv) differ by at most 0.737 K and
 difference is 0.279% or less. The escaped H₂ energies differ by
 3.54 × 10⁻⁸ in relative terms. The absolute step imbalance relative
 to escape increased. Neither trajectory is an accuracy reference.
-Retain the original solver pending time refinement and further
+The [quarter-step comparison](refinement/README.md) favors the
+predictor for four endpoint fields but finds a remaining 2.46%
+density discrepancy. Retain the original solver pending further
 checks around pressure support, radiation and convection. This
 test does not authorize applying a free-fall scaling in hydrostatic gas.
 
@@ -94,7 +96,7 @@ and all attempts allocated a cumulative 7.64 GB or 637 MB per
 accepted step on average. Compilation over those steps amounted
 to 0.423 s. Peak resident process memory reached 5.91 GiB during
 the control and did not increase in this window. The cumulative
-allocations measure memory traffic, not simultaneous live storage.
+allocations measure the total volume of allocations over time.
 An allocation profile is needed to distinguish the persistent
 workspace from temporary arrays and compiler memory.
 
