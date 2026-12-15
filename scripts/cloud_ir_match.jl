@@ -159,7 +159,7 @@ function install_match(root,cfg,bc)
         save=>save*"\n        sink[:match] = link"),file)
 end
 
-function run_match(tables,root,pin,out,step,bins;start=step-1)
+function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing)
     n = only(bins)
     0<=start<step && n>=1 || error("Expected a valid interval and positive subdivision count")
     verify_cloud_inputs(root,pin,start,step)
@@ -169,6 +169,10 @@ function run_match(tables,root,pin,out,step,bins;start=step-1)
     goals = if be_control
         start==step-1 && n>1 || error("BE control requires subdivisions of one interval")
         [_clock(goal)]
+    elseif !isnothing(schedule)
+        # Only the durations and the two-part clocks are shared. Solve
+        # every stage afresh, including the first refined interval.
+        accepted_clocks(schedule,s,[_clock(goal)],1;subdivide=n,warmup=false)
     elseif start==step-1
         points = [Titan.State.clock_after(_clock(s)...,goal.dt*(i/n)) for i in 1:n]
         last(points)==_clock(goal) || error("Need a free interval")

@@ -250,3 +250,27 @@ of the complete face trace, old angular matrices and HDF5 files.
 Hashes identify the original local files. Repeat runs should
 compare datasets, clocks, counts and physics, excluding timing and
 container metadata. None is a continuation of the public run.
+
+## Refinement protocol
+
+Use the verified [coarse schedule](early/sequence.csv) to prescribe
+only clock targets, including the midpoint of **every** accepted
+interval. The original controller may take additional steps.
+The check requires both clock parts at every target, reconstructs
+the histories on both trajectories and pairs their common states
+before calculating differences. A second independent replay has
+only the final clock of 741 as its target. Use the [through759
+prefix](../../cliff/README.md#reproduction) for that comparison.
+
+```bash
+"${j[@]}" test/test_cloud_ir_schedule.jl
+half="$OUT/halves"
+cmp "$l/sequence.csv" "$p/early/sequence.csv"
+run_ir "$half" 599 2 --distributed --start=580 --schedule="$l/sequence.csv"
+python3 -B test/check_cloud_ir_window.py "$Y" "$pin" "$half" 599 "$half/check" 580 --halves-of "$l"
+longer="$OUT/distributed580-741"
+pin="$OUT/through759/prefix.sha256"
+run_ir "$longer" 741 1 --distributed --start=580
+python3 -B test/check_cloud_ir_window.py "$Y" "$pin" "$longer" 741 "$longer/check" 580
+python3 -B scripts/cloud_cost.py "$OUT/through759" 580 741 > "$longer/check/baseline.csv"
+```

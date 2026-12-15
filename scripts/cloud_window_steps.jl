@@ -67,7 +67,7 @@ end
 
 # Read only clocks and durations from the other replay. Require a complete
 # prefix ending at a shared target, including every intervening substep.
-function accepted_clocks(path,initial,goals,through;subdivide=1)
+function accepted_clocks(path,initial,goals,through;subdivide=1,warmup=true)
     1 <= through <= length(goals) || error("Unknown target")
     times = typeof(_clock(initial))[]
     prev = _clock(initial)
@@ -85,8 +85,9 @@ function accepted_clocks(path,initial,goals,through;subdivide=1)
                 prev < (t,lo) <= goals[i] && Titan.State.clock_after(prev...,dt)==(t,lo) ||
                 error("Invalid clock at step $step")
             index = step
-            # Preserve the first interval as an exact warmup when refining.
-            bins = i==1 ? 1 : subdivide
+            # Paired controls preserve the first interval as a warmup.
+            # A single comparison clock has no such control interval.
+            bins = warmup && i==1 ? 1 : subdivide
             for _ in 1:bins
                 prev = Titan.State.clock_after(prev...,dt/bins)
                 push!(times,prev)

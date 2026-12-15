@@ -69,6 +69,25 @@ def verify(root,manifest,folder,step,start_step,*,control=False):
     return records,states,compare(base,state)
 
 
+def half_step_pairs(prev,coarse,fine):
+    """Require every midpoint and endpoint. Retries may add steps."""
+    stream = iter(fine)
+    for i,row in enumerate(coarse,1):
+        dt = float(row["dt_s"])
+        for j in (2*i-1,2*i):
+            goal = clock_after(prev,dt/2)
+            while prev<goal:
+                current = next(stream)
+                assert int(current["goal"])==j
+                time = float(current["time_s"]),float(current["time_lo_s"])
+                assert prev<time<=goal and time==clock_after(prev,float(current["dt_s"]))
+                prev = time
+            assert prev==goal
+        assert prev==(float(row["time_s"]),float(row["time_lo_s"]))
+        yield int(row["step"]),int(current["step"])
+    assert next(stream,None) is None
+
+
 def compare(base,state):
     changes = []
     for field in ("T","rho","E_1","F_1","u","x_chem_2","x_chem_6"):
@@ -93,8 +112,11 @@ if __name__=="__main__":
     parser.add_argument("step",type=int)
     parser.add_argument("out",type=Path)
     parser.add_argument("start",nargs="?",type=int)
-    parser.add_argument("--be-control",type=Path,metavar="MATCHED_WINDOW",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--be-control",type=Path,metavar="MATCHED_WINDOW",
                         help="Audit original transport and compare to a matched BE replay")
+    mode.add_argument("--halves-of",type=Path,metavar="COARSE_WINDOW",
+                      help="Check all half-step clocks and compare the common endpoints")
     args = parser.parse_args()
     start = args.step-1 if args.start is None else args.start
     with localcontext() as ctx:
@@ -107,6 +129,17 @@ if __name__=="__main__":
             assert all(s["mode"] in ("be","be_fallback") for s in other)
             last = f"trial-{states[-1]['step']}.h5"
             a,b = [read(p/last,precise=True)[2] for p in (args.folder,args.be_control)]
+        elif args.halves_of:
+            coarse = args.halves_of
+            verify(args.root,args.pin,coarse,args.step,start)
+            _,initial,_ = read(args.root/"ck"/f"ck_{start:09d}.h5",precise=True)
+            pairs = half_step_pairs(initial,rows(coarse/"sequence.csv"),rows(args.folder/"sequence.csv"))
+            errors = []
+            for i,j in pairs:
+                _,t,a = read(coarse/f"trial-{i}.h5",precise=True)
+                _,u,b = read(args.folder/f"trial-{j}.h5",precise=True)
+                assert t==u and a["r"]==b["r"]
+                errors.extend(dict(coarse=i,fine=j,**r) for r in compare(a,b))
     dest = args.out
     dest.mkdir()
     save(dest/"coupling.csv",rec)
@@ -114,3 +147,5 @@ if __name__=="__main__":
     save(dest/"changes.csv",changes)
     if args.be_control:
         save(dest/"transport.csv",compare(a,b))
+    elif args.halves_of:
+        save(dest/"refinement.csv",errors)

@@ -96,7 +96,10 @@ if matching || be_control
 end
 opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
     (;start=parse(Int,split(popfirst!(ARGS),'=';limit=2)[2])) : (;)
-length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] TABLES RUN PIN OUTPUT STEP BINS...")
+if matching && !isempty(ARGS) && startswith(first(ARGS),"--schedule=")
+    opts = (;opts...,schedule=split(popfirst!(ARGS),'=';limit=2)[2])
+end
+length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] [--schedule=CSV] TABLES RUN PIN OUTPUT STEP BINS...")
 if matching
     let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
         install_match(ARGS[2],cfg,bc)
