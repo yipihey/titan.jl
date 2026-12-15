@@ -105,6 +105,31 @@ that instant of 3.17 × 10⁻¹⁷ s⁻¹. This bound says nothing about the
 reverse term or the time integral. At [120](cap/lw-120.csv) the peak
 changed by less than 4%. Keep the cap experimental.
 
+### Refinement at 106
+
+Starting at checkpoint 105, each rule reproduced its single-step
+endpoint in a fresh process. All datasets and attributes matched
+under `h5diff`. The [original](cap/refinement/standard.csv) and
+[fixed](cap/refinement/fixed.csv) runs then reached the same two-part
+clock with two and four subdivisions, with no retries or extra steps.
+The quarter durations differ by up to four floating-point spacings
+because the targets are computed on the compensated clock.
+
+| Steps | GMRES original → fixed | Original band peak (erg cm⁻³) | Fixed band peak (erg cm⁻³) | Peak shell original → fixed |
+|---:|---:|---:|---:|---:|
+| [1](cap/refinement/lw-1.csv) | 1,503 → 844 | 4.418 × 10⁻²³ | 5.559 × 10⁻²¹ | 4 → 3 |
+| [2](cap/refinement/lw-2.csv) | 2,039 → 1,510 | 4.493 × 10⁻²³ | 4.393 × 10⁻²¹ | 1 → 4 |
+| [4](cap/refinement/lw-4.csv) | 4,391 → 3,611 | 4.375 × 10⁻²³ | 4.511 × 10⁻²³ | 7 → 6 |
+
+The fixed rule costs less linear work on all three paths. Its
+[half to quarter energy gap](cap/refinement/strict-4.csv) is still
+99.0% of its half-step peak. The [original gap](cap/refinement/standard-4.csv)
+is 3.83%. With four subdivisions the [difference between the rules](cap/refinement/pair-4.csv)
+is 6.86% of the original peak and only 0.000071 K in temperature.
+The peak moves on both paths. The large spike on the coarser fixed
+steps has no support in the finest test. These data do not establish
+an accurate radiation profile for either rule.
+
 ## A different fallback from 96 to the time of 100
 
 This trial keeps the original active set. It reuses the [projection
@@ -131,6 +156,35 @@ were 0.0213 K, 0.0129% in density and 8.95 × 10⁻⁶ in H₂ fraction.
 The [Lyman–Werner energy difference](projected/lw.csv) was
 1.24 × 10⁻²³ erg cm⁻³, 32.6% of the original peak. The small global
 imbalance cannot establish accuracy of this radiation group.
+
+## Do later steps justify reducing growth across the board?
+
+Across [steps 109–158](growth/solver.csv) Run 63 used 1,690 accepted
+Newton iterations and 71,198 GMRES iterations including retries.
+There were 15 Newton halvings across 14 steps, with no error
+rejections. The [cost of the 14 entire steps](growth/cost.csv)
+was 1,622 of 3,141 seconds. This includes their accepted attempts.
+All [100 accepted stages](growth/h2_stages.csv) used two gas solves
+and no predicted fields. The temperature and density tests in
+`5c940226` did not activate on [any of these steps](growth/limits.csv).
+
+The [growth comparison](growth/bounds.csv) uses recorded stage counts
+and both possibilities for unrecorded fallback use, keeping only
+assignments consistent with the actual proposal. It selects 35
+unretried TR-BDF2 steps with the controller limiting growth, positive
+error history, no extra transfer calls and a following observation.
+All 35 would get smaller proposals. At 33 the new factor would be
+below one even in the least restrictive case. Of the 35 original
+proposals, 13 encountered a Newton rejection and 22 passed without
+a retry. These are comparisons on unchanged states. Applying the
+rule repeatedly would also change the states and solver work.
+
+At 156 a phone-sized browser verified all 22 line histories over
+157 frames against the stage and step ledgers through the public
+route. At 157 and 158 [automatic updates](growth/live.jsonl) reused
+the complete previous profile data. The two new 53,200 byte frames
+required 24,556 and 24,580 bytes on the wire. These counts exclude
+the separate history and index updates. See the [browser checks](../README.md).
 
 ## Reproduction
 
@@ -164,8 +218,26 @@ for k in 106 120
 do
   python3 -B scripts/lw_budget.py --pair "$Y/ck/ck_000000$k.h5" "$cap/trial-$k.h5" | cmp - "$p/cap/lw-$k.csv"
 done
+std="$OUT/standard106"
+fixed="$OUT/strict106"
+"${j[@]}" scripts/refine_cloud_step.jl "$TABLES" "$Y" "$std" 106 1 2 4 --radiation
+"${j[@]}" scripts/cloud_mask_cap.jl --refine "$TABLES" "$Y" "$d/prefix.sha256" "$fixed" 106 "$cap/trial-106.h5"
+h5diff -q "$std/bins-1.h5" "$Y/ck/ck_000000106.h5"
+h5diff -q "$fixed/bins-1.h5" "$cap/trial-106.h5"
+python3 -B scripts/refinement_cost.py "$Y" "$std"
+python3 -B scripts/refinement_cost.py --trial-reference "$cap/trial-106.h5" "$Y" "$fixed"
+for n in 1 2 4
+do
+  python3 -B scripts/lw_budget.py --pair "$std/bins-$n.h5" "$fixed/bins-$n.h5" | cmp - "$p/cap/refinement/lw-$n.csv"
+  python3 -B scripts/compare_cloud_states.py "$std/bins-$n.h5" "$fixed/bins-$n.h5" | cmp - "$p/cap/refinement/pair-$n.csv"
+done
 proj="$OUT/projected"
 "${j[@]}" scripts/cloud_projection_trial.jl "$TABLES" "$Y" "$d/prefix.sha256" "$proj" --decrease-window 96 100
 python3 -B scripts/compare_projection_window.py "$Y" "$d" "$proj" 96 100 "$OUT/checked-projection"
 python3 -B scripts/lw_budget.py --pair "$Y/ck/ck_000000100.h5" "$proj/trial-98.h5" | cmp - "$p/projected/lw.csv"
+later="$OUT/ion-through158"
+python3 -B scripts/cloud_prefix.py "$Y" 158 "$later" --extend
+python3 -B scripts/cloud_step_limits.py "$Y" "$later" 109 158 > "$later/limits.csv"
+python3 -B test/check_step_growth.py "$later" --bounds | cmp - "$p/growth/bounds.csv"
+python3 -B scripts/cloud_cost.py "$later" 108 122 134 158 | cmp - "$p/growth/cost.csv"
 ```

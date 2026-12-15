@@ -1,0 +1,2 @@
+time_s,time_lo_s,group,reference_zone,trial_zone,gap_zone,reference_peak,trial_peak,max_abs,relative_sup,reference_bound_s_inv,trial_bound_s_inv
+137246058181381.22,-0.0006518363952636719,3,1,4,4,4.492758728828593e-23,4.3929866681960434e-21,4.348374395601152e-21,96.78628784802146,2.559543312622386e-19,2.5027027551849333e-17
