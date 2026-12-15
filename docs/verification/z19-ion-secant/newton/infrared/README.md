@@ -41,6 +41,10 @@ as an accepted solution.
 
 ## A useful part of 5c940226
 
+The [recovery test](recovery/README.md) also forces rejection
+after a later H₂ refresh at 594. The guard keeps that necessary
+fallback and exactly reproduces unconditional recovery.
+
 The current solver retries a failed endpoint with a fresh
 preconditioner whenever sharing was allowed. The proposed commit
 checks whether a correction actually used the previous stage's

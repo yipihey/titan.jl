@@ -52,7 +52,7 @@ function endpoint_stage(body)
     replace(body,finish=>finish*"\n            Main.observe_ir(st,sink,dt,θ,status)")
 end
 
-function install_endpoint_trial(root)
+function install_endpoint_trial(root;transform=identity)
     @assert Threads.nthreads()==1
     file,body = source_function(root,"radiation/TimeRays.jl","split_streaming!")
     guard = "0 < J < Inf && 0 < J+shift[k] < Inf || return nothing"
@@ -63,7 +63,8 @@ function install_endpoint_trial(root)
     start = "allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)"
     guard = "if !res2.converged && allow_csr"
     count(start,body)==count(guard,body)==1 || error("Changed fallback")
-    Base.include_string(Titan.Trbdf2,replace(body,
+    patched = replace(body,
         start=>"Main.fresh_endpoint()\n                        "*start,
-        guard=>guard*" && Main.fallback_needed(st_n.step+1)"),file)
+        guard=>guard*" && Main.fallback_needed(st_n.step+1)")
+    Base.include_string(Titan.Trbdf2,transform(patched),file)
 end

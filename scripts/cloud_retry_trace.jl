@@ -1,7 +1,6 @@
 # Offline diagnostic only. The existing Newton observer records every
 # linear solve and line search. Join them to the outer material solves
 # and transfer refreshes, including the attempts lost to rollback.
-abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("cloud_newton_trace.jl")
 include("cloud_gas_rows.jl")
 
@@ -83,6 +82,7 @@ function observe_stages(root;exits=false,transform=identity)
     Base.include_string(Titan.Trbdf2,transform(body),file)
 end
 
+if abspath(PROGRAM_FILE)==(@__FILE__)
 const endpoint_trial = !isempty(ARGS) && ARGS[1]=="--endpoint-trial"
 const exits = endpoint_trial || (!isempty(ARGS) && ARGS[1]=="--exits")
 exits && popfirst!(ARGS)
@@ -98,4 +98,5 @@ let (tables,root,pin,out,target)=ARGS[1:5], anchors=parse.(Int,ARGS[6:end])
         solve_number[] = 0
         Base.invokelatest(trace_step,tables,root,pin,joinpath(out,string(k)),k,parse(Float64,target),true)
     end
+end
 end

@@ -1,0 +1,4 @@
+(use_guard = false, solves = 6, niters = 18, err_est = 0.8266717332242063, gmres = 145, transfers = 9, reuses = 0, same_as_original = false)
+(use_guard = true, solves = 6, niters = 18, err_est = 0.8266717332242063, gmres = 145, transfers = 9, reuses = 0, same_as_original = false)
+Test Summary:                         | Pass  Total     Time
+Retain recovery across a line refresh |    7      7  9m31.4s
