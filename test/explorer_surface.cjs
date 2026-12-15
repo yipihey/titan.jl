@@ -19,12 +19,12 @@ const [url,reference,rounding] = process.argv.slice(2);
         const f = {mom_gravity:[-1,g,-1],mom_pressure:[1,p,100],mom_radiation:[1,1,1]};
         const s = {j_hydrostatic:j};
         coreBalance(f,s);
-        return [s.core_imbalance,s.core_imbalance_face];
+        return [s.core_imbalance,s.core_imbalance_face,s.core_static_at_peak,s.core_viscosity_at_peak];
       };
       return [sample(1),sample(2),sample(3),sample(3,0),sample(3,-1,NaN),sample(4)];
     });
-    const gap = [NaN,NaN];
-    assert.deepEqual(synthetic,[gap,[1,1],[1,1],gap,gap,gap]);
+    const gap = [NaN,NaN,NaN,NaN];
+    assert.deepEqual(synthetic,[gap,[1,1,1,NaN],[1,1,1,NaN],gap,gap,gap]);
     assert.equal(await page.inputValue("#ty"),"has_protostar");
     assert.equal(await page.inputValue("#tx"),"step");
     const rows = read(reference);
@@ -35,6 +35,7 @@ const [url,reference,rounding] = process.argv.slice(2);
     for (const [key,pattern] of [["has_protostar",/sampled diagnostic/],
         ["M_hydrostatic",/hydrostatic balance/],["M_surface",/change of face/],
         ["core_imbalance",/Float32/],["core_imbalance_face",/innermost face/],
+        ["core_static_at_peak",/selected face/],["core_viscosity_at_peak",/Artificial viscosity/],
         ["R_accretion_shock",/finer grids/],["Mdot_surface",/two faces outside/]]) {
       await page.selectOption("#ty",key,{timeout:5000});
       assert(await page.isVisible("#chemNote"));
@@ -64,6 +65,7 @@ const [url,reference,rounding] = process.argv.slice(2);
       assert.equal(core.length,r.core);
       if (!core.length) {
         assert(Number.isNaN(h.core_imbalance) && Number.isNaN(h.core_imbalance_face));
+        assert(Number.isNaN(h.core_static_at_peak) && Number.isNaN(h.core_viscosity_at_peak));
         continue;
       }
       const values = core.map(f=>{
@@ -73,6 +75,10 @@ const [url,reference,rounding] = process.argv.slice(2);
       const peak = Math.max(...values);
       assert.equal(h.core_imbalance,peak);
       assert.equal(h.core_imbalance_face,core[values.indexOf(peak)].face);
+      const chosen = core[values.indexOf(peak)];
+      const [p,g,a,q] = [chosen.pressure,chosen.gravity,chosen.radiation,chosen.viscosity].map(Math.fround);
+      assert.equal(h.core_static_at_peak,(p+g+a)/Math.abs(g));
+      assert.equal(h.core_viscosity_at_peak,q/Math.abs(g));
       // Independent check from unrounded solver terms.
       assert.equal(Math.max(...core.map(f=>Math.abs((f.pressure+f.gravity+f.radiation)/f.gravity))),r.max_force_rel);
     }

@@ -879,6 +879,11 @@ and inflow in solar masses per year.
 
 These boundaries are face estimates. Plot j_surface and j_hydrostatic
 with the radius history to identify jumps of a single grid cell.
+The core histories `core_static_at_peak` and `core_viscosity_at_peak`
+use the same face as `core_imbalance_face`. Both are signed and
+normalized by the magnitude of gravity. Opposing artificial viscosity
+can maintain slow flow despite a large pressure and gravity imbalance.
+These endpoint forces exclude advected momentum and mass changes.
 
 ## Verification
 

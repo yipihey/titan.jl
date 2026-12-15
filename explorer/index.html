@@ -945,12 +945,15 @@ function channelRatio(f,j) {
 const staticNote = "Pressure (including turbulent pressure) + radiation + gravity at the outer face, divided by |gravity|. Positive is outward. Excludes advection and viscosity. Weak gravity can inflate the ratio. Near cancellation the stored Float32 forces limit accuracy.";
 couplingNotes.core_imbalance = couplingNotes.core_imbalance_face =
   "Largest absolute static imbalance among consecutive Mach 0.1 core faces, with the innermost face shown for ties. Empty cores, missing forces or zero gravity leave gaps. " + staticNote;
+couplingNotes.core_static_at_peak = "Signed static imbalance at the face with the largest absolute imbalance in the Mach 0.1 core. The selected face can change between steps. " + staticNote;
+couplingNotes.core_viscosity_at_peak = "Artificial viscosity divided by |gravity| at the face with the largest absolute static imbalance in the Mach 0.1 core. Positive is outward. Compare with the signed static imbalance at this same face. Cancellation can occur near a shock even in slow gas. Both use Float32 forces.";
 function coreBalance(f, s) {
   f.static_imbalance = mapZones(f.mom_gravity, (g,j) => {
     const p = f.mom_pressure[j], r = f.mom_radiation[j];
     return finite(g) && g !== 0 && finite(p) && finite(r) ? (p+g+r)/Math.abs(g) : NaN;
   });
   s.core_imbalance = s.core_imbalance_face = NaN;
+  s.core_static_at_peak = s.core_viscosity_at_peak = NaN;
   // Solver face index 1 is the origin. Profile sample 0 is face 2.
   const n = s.j_hydrostatic - 1;
   if (!Number.isInteger(n) || n < 1 || n >= f.static_imbalance.length) return;
@@ -962,6 +965,9 @@ function coreBalance(f, s) {
   }
   s.core_imbalance = peak;
   s.core_imbalance_face = face;
+  const j = face-1, viscosity = f.mom_viscosity?.[j];
+  s.core_static_at_peak = f.static_imbalance[j];
+  if (finite(viscosity)) s.core_viscosity_at_peak = viscosity/Math.abs(f.mom_gravity[j]);
 }
 const coreNote = "The Mach 0.1 core extends from the origin through consecutive interior faces with |u| below 0.1 times the inner shell sound speed. Slow flow alone cannot establish hydrostatic balance. Check pressure, radiation and gravity together.";
 const shockNote = "Titan flags a candidate accretion shock using inward sonic flow and a velocity jump near the slow core. The jump can span several shells. Check the force and velocity profiles and compare finer grids before inferring a physical shock.";
@@ -1173,6 +1179,8 @@ const SLAB = {
   rel_imbalance: ["Relative energy imbalance", false], M_hydrostatic: ["Mach 0.1 core mass (M☉)", true],
   core_imbalance: ["Mach 0.1 core · peak |static imbalance| / |gravity|", true],
   core_imbalance_face: ["Mach 0.1 core · outer face with peak imbalance", false],
+  core_static_at_peak: ["Mach 0.1 core · signed static imbalance / |gravity| at peak", false],
+  core_viscosity_at_peak: ["Mach 0.1 core · artificial viscosity / |gravity| at peak imbalance", false],
   centre_h2_sum_ratio: ["Central H₂ · rounded channel sum / total", false],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Estimated inflow outside surface (M☉ yr⁻¹)", false],
   has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Candidate shock radius (R☉)", true], M_enclosed_shock: ["Mass inside candidate shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
@@ -1548,7 +1556,8 @@ async function loadRun(e, retry=true) {
       frames.push({ f, s, n: fr.n });
     }
     if (cloud) derived.push(...Object.keys(cloudLabels));
-    if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face");
+    if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
+    if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
