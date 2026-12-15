@@ -133,8 +133,13 @@ python3 -B scripts/red_reversal.py "$Y" 23 --core --z19 > "$d/core.csv"
 python3 -B scripts/cloud_cost.py "$d" 0 1 23 > "$d/cost.csv"
 python3 -B scripts/cloud_line_budget.py "$d" > "$d/lines.csv"
 python3 -B test/check_secant_cloud.py "$Z" "$base" "$Y" "$d" "$d/check"
+# The original second segment stopped at 327 on its wall budget.
+# For a deterministic restart location on another machine, use
+# --steps 304 from checkpoint 23 with sufficient wall time.
 "$S/bin/titan" resume "$Y" --h2-tables "$TABLES" --every 1 --snap 1 \
   --steps 1024 --wall 14400 --until 2.840184e14
+# After verifying the clean wall-budget stop at 327 the original
+# run used this same resume command a second time.
 ```
 
 Use a new digest list for a repeat. Paths, timestamps, costs and

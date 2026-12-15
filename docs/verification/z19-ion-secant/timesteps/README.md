@@ -112,6 +112,9 @@ budget at 327 and resumed from the same checkpoint and solver.
 The mobile test reads the current history, which can be longer.
 
 ```bash
+set -eo pipefail
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$S")
 p=docs/verification/z19-ion-secant/timesteps
 d="$OUT/through327"
 python3 -B scripts/cloud_prefix.py "$Y" 327 "$d" --extend
