@@ -24,7 +24,9 @@ function stage_input(w,cfg,k,theta)
     hi=Res.metal_ions_fixed_hhe(ρ,w.Tθ[k],sp.nH2,sp.nH,sp.nHp,sp.nHe,sp.nHep,sp.nHepp,sp.ne,m;
         par=Res.DEFAULT_HSPAR,mode=cfg.microphysics.metal_eos_mode)
     (;y,ρ,T=w.Tθ[k],x=w.xθ[:,k],X=w.X_z[k],Y=w.Y_z[k],doh,E=w.Eθ[:,k],
-      edges,pt,hi,N=w.N_H2_col[k],dr=w.rθ[k+1]-w.rθ[k],cr=w.cr_trips[k],cols=theta==0.5 ? (w.N_col_H_θ[k],w.N_col_He1_θ[k],w.N_col_He2_θ[k]) : (w.N_col_H_n[k],w.N_col_He1_n[k],w.N_col_He2_n[k]))
+      # The next residual pass reuses the atom summary buffer.
+      edges,pt,hi,N=w.N_H2_col[k],dr=w.rθ[k+1]-w.rθ[k],cr=deepcopy(w.cr_trips[k]),
+      cols=theta==0.5 ? (w.N_col_H_θ[k],w.N_col_He1_θ[k],w.N_col_He2_θ[k]) : (w.N_col_H_n[k],w.N_col_He1_n[k],w.N_col_He2_n[k]))
 end
 
 function rates(d,x;atoms=false)
@@ -165,5 +167,11 @@ function local_audit(lit,root,pin,folder,out,steps)
     verify_cloud_inputs(root,pin,inputs)
 end
 
-length(ARGS)>=6 || error("Expected TABLES RUN PIN TRACE CSV STEPS...")
-local_audit(ARGS[1:5]...,parse.(Int,ARGS[6:end]))
+if !isempty(ARGS) && first(ARGS)=="--sources"
+    length(ARGS)==7 || error("Expected --sources TABLES RUN PIN STAGES TRIALS OUTPUT")
+    include("cloud_stage_sources.jl")
+    audit_sources(ARGS[2:end]...)
+else
+    length(ARGS)>=6 || error("Expected TABLES RUN PIN TRACE CSV STEPS...")
+    local_audit(ARGS[1:5]...,parse.(Int,ARGS[6:end]))
+end

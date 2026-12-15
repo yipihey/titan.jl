@@ -11,6 +11,9 @@ The [coupled replays](release/README.md) recover helium production.
 At the time of step 347 the central temperature decreases by 36.7 K.
 An [earlier change at 266](step266/README.md) affects trace He²⁺
 and the sixth radiation group without changing the iteration count.
+The [two-stage source audit](sources/README.md) tests whether the
+large hot-core reaction residuals persist after helium is released
+and how accurately the net source can be recovered.
 
 ## Identifying the failure
 
