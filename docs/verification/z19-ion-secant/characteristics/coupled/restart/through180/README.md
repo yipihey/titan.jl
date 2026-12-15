@@ -26,6 +26,15 @@ was 0.322 of tolerance. Advection and changing rates also affect
 the abundance over a step. The [previous refinement study](../through170/refinement/README.md)
 shows that the embedded estimate alone cannot establish convergence.
 
+In the explorer, `?run=run66&view=chem-step&step=180` opens the
+maximum over shells with finite ratios. The history selector and
+CSV export also give the one-based shell number and count of
+available ratios. At all ten endpoints the maximum was in shell 55
+among 100 shells. The browser test checks these against the
+native density and composition, allowing for profile rounding.
+Use `?run=run66&view=binding&step=180` for the centre's binding
+power relative to positive line cooling.
+
 ## LW and energy checks
 
 At 180 the peak [LW share of absolute H₂ channel rates](lw/summary.csv)
@@ -144,5 +153,6 @@ node test/explorer_ir_stream.cjs "$URL" "$v/checked.csv" "$z/fixed/check/work.cs
     "$r/through160/leg/stages.csv" "$prior/leg/stages.csv" "$v/leg/stages.csv" \
     --boundary="$v/boundary.csv" --centre="$v/lw/history.csv" \
     --energy="$r/through160/energy/verified.json" --energy="$prior/energy/verified.json" \
-    --energy="$v/energy/verified.json" --rates="$v/lw/summary.csv"
+    --energy="$v/energy/verified.json" --rates="$v/lw/summary.csv" \
+    --chemistry="$v/chemistry/integrated.csv"
 ```

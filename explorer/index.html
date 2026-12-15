@@ -1018,6 +1018,21 @@ couplingTracks.lw_peak_share = ["LW · largest H₂ rate share",true];
 couplingTracks.lw_centre_share = ["LW · central H₂ rate share",true];
 couplingNotes.lw_peak_share = "Maximum over shells with measured rates. " + lwShareNote;
 couplingNotes.lw_centre_share = "First shell. " + lwShareNote;
+couplingTracks.max_dt_over_chem = ["H₂ · largest step / chemical time",true];
+couplingTracks.fastest_chem_zone = ["H₂ · shell with shortest chemical time",false];
+couplingTracks.chem_zones = ["H₂ · shells with a defined chemical time ratio",false];
+couplingNotes.max_dt_over_chem = "Maximum over shells with a defined ratio. " + hStepNote;
+couplingNotes.fastest_chem_zone = "One-based shell number at the largest positive ratio. Ties use the innermost shell. Rounding can change which shell is selected. " + hStepNote;
+couplingNotes.chem_zones = "Number of shells contributing to the maximum, including those with zero net rate. " + hStepNote;
+function chemicalPeak(ratios) {
+  let peak = -Infinity, zone = NaN, count = 0;
+  ratios.forEach((value,i) => {
+    if (!finite(value)) return;
+    count++;
+    if (value>peak) { peak=value; zone=i+1; }
+  });
+  return {max_dt_over_chem:count ? peak : NaN, fastest_chem_zone:peak>0 ? zone : NaN, chem_zones:count};
+}
 function netFraction(f,j,net=f.h2_rate_net?.[j]) {
   let scale = 0;
   for (const key of h2Channels) scale += Math.abs(f[key]?.[j]);
@@ -1496,6 +1511,8 @@ async function loadRun(e, retry=true) {
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
+    const chemKeys = ["max_dt_over_chem","fastest_chem_zone","chem_zones"];
+    const deriveChemPeak = "dt_over_chem" in desc && chemKeys.every(k=>!meta.scalars.includes(k));
     const deriveLogs = ["logrho","logT","logr_o"].every(k=>names.includes(k)) &&
       !("dlnrho" in desc || "dlnT" in desc);
     if (deriveLogs) Object.assign(desc,{dlnrho:"Δln ρ per step. "+changeNote,dlnT:"Δln T per step. "+changeNote});
@@ -1608,6 +1625,7 @@ async function loadRun(e, retry=true) {
       if (deriveHD) f.hd_fractionation = mapZones(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
       if (deriveChemStep) f.dt_over_chem = mapZones(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
+      if (deriveChemPeak) Object.assign(s,chemicalPeak(f.dt_over_chem));
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveWidths) {
@@ -1718,6 +1736,7 @@ async function loadRun(e, retry=true) {
     if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
     if (deriveLW) for (const key of ["lw_peak_share","lw_centre_share"])
       if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    if (deriveChemPeak && frames.some(fr=>fr.s.chem_zones>0)) derived.push(...chemKeys);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
@@ -3622,7 +3641,10 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     openGasResidual(QS.has("step") ? frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) :
       frames.findLastIndex(fr=>fr.f.gas_bdf_fraction?.some(finite)));
   }
-  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["lw-chemistry","lw_peak_share"],["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
+  const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["lw-chemistry","lw_peak_share"],
+    ["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"],
+    ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
+    ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
     if (index>=0) seek(index);
@@ -3638,8 +3660,6 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
       RUNS[ST.run]?.scalars.includes("max_shell_u")) openStepTrack("max_shell_u");
   if (requested===ST.run && QS.get("view")==="hd" &&
       RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
-  if (requested===ST.run && QS.get("view")==="binding" &&
-      RUNS[ST.run]?.scalars.includes("centre_binding_over_lines")) openStepTrack("centre_binding_over_lines");
   if (requested===ST.run && QS.get("view")==="h2-net" &&
       RUNS[ST.run]?.scalars.includes("centre_h2_net_fraction")) openStepTrack("centre_h2_net_fraction");
   if (requested===ST.run && QS.get("view")==="line-step" &&

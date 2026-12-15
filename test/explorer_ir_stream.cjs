@@ -5,6 +5,7 @@ const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const audits = [];
+const chemistry = traces.at(-1)?.startsWith("--chemistry=") ? csv(traces.pop().slice("--chemistry=".length)) : null;
 const rates = traces.at(-1)?.startsWith("--rates=") ? csv(traces.pop().slice("--rates=".length)) : null;
 while (traces.at(-1)?.startsWith("--energy="))
   audits.push(...JSON.parse(fs.readFileSync(traces.pop().slice("--energy=".length),"utf8")));
@@ -183,6 +184,40 @@ async function verify(browser,mobile) {
     assert(result.lw);
     assert.equal(centre.length+1,times.length);
     assert.equal(times[0].lw_centre_mismatch,"");
+    if (chemistry) {
+      assert(chemistry.length);
+      assert.equal(times[0].max_dt_over_chem,"");
+      assert.equal(times[0].fastest_chem_zone,"");
+      assert.equal(+times[0].chem_zones,0);
+      for (const row of chemistry) {
+        const sample=times[+row.step];
+        assert.equal(+sample.chem_zones,+row.defined_timescales);
+        assert.equal(+sample.fastest_chem_zone,+row.fastest_zone);
+        // Float32 log densities and elemental mass fractions in these
+        // clouds have |log10| below 32. Half an ulp there is 2^-20.
+        // Include both logarithms and the rounded molecular abundance.
+        const allowance=10**(2*2**-20)/(1-2**-24)-1;
+        assert(Math.abs(sample.max_dt_over_chem/row.max_dt_over_chem-1)<=allowance);
+      }
+      const k=+chemistry.at(-1).step;
+      for (const [view,key] of [["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"]]) {
+        const track=new URL(url);
+        track.searchParams.set("view",view);
+        track.searchParams.set("step",String(k));
+        await page.goto(track.toString());
+        await page.waitForFunction(i=>window.__ready && window.__ex.ST.i===i,k,{timeout:10000});
+        assert.equal(await page.inputValue("#ty"),key);
+      }
+      const atEnd=await download("profile");
+      const zone=+times[k].fastest_chem_zone;
+      assert.equal(+atEnd[zone-1].dt_over_chem,+times[k].max_dt_over_chem);
+      const peaks=await page.evaluate(()=>[[NaN,0,NaN],[NaN,2,2],[NaN]].map(chemicalPeak));
+      assert.deepEqual(peaks,[
+        {max_dt_over_chem:0,fastest_chem_zone:NaN,chem_zones:1},
+        {max_dt_over_chem:2,fastest_chem_zone:2,chem_zones:2},
+        {max_dt_over_chem:NaN,fastest_chem_zone:NaN,chem_zones:0}
+      ]);
+    }
     if (rates) {
       assert.equal(rates.length+1,times.length);
       for (const row of rates) {
