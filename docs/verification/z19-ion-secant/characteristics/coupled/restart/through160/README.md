@@ -66,6 +66,13 @@ words, angular digest, source version, H₂ quadrature, shell sums
 and adjusted balance. The [independent audit](energy/README.md)
 also checks the underlying HDF5 datasets.
 
+## The next retry
+
+The [step 161 comparison](retry/README.md) measures the cost of the
+failed proposal, then tests two full steps from checkpoint 160
+against the reference at the same physical time. The LW estimate
+reduced both the iteration count and the thin-face flux defect.
+
 ## Reproduction
 
 Use the [previous setup](../through150/README.md#reproduction),

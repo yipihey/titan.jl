@@ -1,0 +1,2 @@
+step,dt_next,transfers,reuses,newton_rejections,error_rejections,slabs,pieces,angular,bytes
+161,1.2250554877276788e9,10,0,0,0,136,128360,e1248c6874aff8116f7d747b589d566b15422f46e333439d7d077683b3ecffd4,284434

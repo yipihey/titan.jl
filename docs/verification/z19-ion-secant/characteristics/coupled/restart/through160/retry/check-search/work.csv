@@ -1,0 +1,2 @@
+step,mode,gmres,retained,discarded,gas,attempts,projected,refit
+161,free_combined,2089,2089,0,1.0834630459055332e-13,1,1,0
