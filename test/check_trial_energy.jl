@@ -3,13 +3,15 @@
 include("../scripts/cloud_increment.jl")
 include("../scripts/replay_tables.jl")
 
-function compare_trial_energy(tables,root,parent,out,start,counts)
+function compare_trial_energy(tables,root,parent,out,start,counts;proposal=false)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
     replay_tables(tables,cfg)
     path(dir,i) = joinpath(dir,"trial-$i.h5")
     a,ca = load_checkpoint(path(parent,start))
-    b,cb = load_checkpoint(path(parent,start+1))
+    b,cb = load_checkpoint(path(proposal ? joinpath(out,"bins-1") : parent,start+1))
     @assert a.step==start && b.step==start+1 && a.r==b.r && ca==cb==cfg
+    @assert (b.time,b.time_lo)==Titan.State.clock_after(a.time,a.time_lo,b.dt)
+    proposal && @assert a.dt_next==b.dt
     parts(st) = _energy_components(st,cfg,bc.ext_halo)
     initial,ref = parts(a),parts(b)
     x = shell_energies(b,cfg)
@@ -44,4 +46,6 @@ function compare_trial_energy(tables,root,parent,out,start,counts)
     end
 end
 
-compare_trial_energy(ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]))
+proposal=first(ARGS)=="--proposal"
+proposal && popfirst!(ARGS)
+compare_trial_energy(ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]);proposal)

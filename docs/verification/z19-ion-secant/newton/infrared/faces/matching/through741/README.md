@@ -8,6 +8,10 @@ solver rejections and five time error retries. It gives a different
 radiation field. No data from the trial enter Run 63.
 The [subsecond replay](restart/README.md) checks the saved
 history and identifies a remaining short-step energy problem.
+The [full proposed step](proposal/README.md) crosses the last
+Run 63 clock without the 18 comparison caps. The
+[continuity check](restart/mass/README.md) measures the loss of
+mass increments in the short-step experiment.
 
 ## Work, conservation and the comparison clock
 

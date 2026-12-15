@@ -62,6 +62,9 @@ that shell mass was conserved accurately. Test mass increments
 alongside thermal increments before drawing physical conclusions
 from these short steps.
 
+The [fixed-grid mass audit](mass/README.md) now measures these
+increments and compares them with both continuity rows.
+
 ## Reproduction
 
 First verify the parent [through 741](../README.md#checks). Use

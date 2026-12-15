@@ -40,6 +40,18 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
     chi == sink[:ir_chi] && st.r == w.rθ || error("Stale stage workspace")
     disk = old.ir.grid.disk
     id = stage_id[] += 1
+    if continuity
+        # Record the final residual evaluation, before the working
+        # arrays are reused. A stage need not belong to an accepted step.
+        for k in 1:st.nz
+            off=(k-1)*L.neqn
+            Experiment.append_row(joinpath(face_out[],"continuity.csv"),
+                (;id,step=st.step+1,k,dt,theta,r=st.r[k+1],V=disk.volume[k],
+                  rho=st.rho[k],T=st.T[k],u=st.u[k+1],rc=w.rcθ[k],
+                  d=w.dθ[k],velocity=w.ur[k+1],inner=w.dmdt[k],outer=w.dmdt[k+1],
+                  mass=sink[:residual][off+L.id],thermal=sink[:residual][off+L.it]))
+        end
+    end
     if matching
         link = sink[:match]
         j = link.j
@@ -87,6 +99,8 @@ function run_faces(tables,root,pin,out,step,bins)
     verify_cloud_inputs(root,pin,step-1,step)
 end
 
+const continuity = !isempty(ARGS) && first(ARGS)=="--continuity"
+continuity && popfirst!(ARGS)
 const matching = !isempty(ARGS) && first(ARGS) in ("--match","--distributed")
 const be_control = !isempty(ARGS) && first(ARGS)=="--be-control"
 if matching || be_control
@@ -99,10 +113,11 @@ opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
 if matching && !isempty(ARGS) && startswith(first(ARGS),"--schedule=")
     opts = (;opts...,schedule=split(popfirst!(ARGS),'=';limit=2)[2])
 end
-if matching && !isempty(ARGS) && startswith(first(ARGS),"--refine-trial=")
-    opts = (;opts...,parent=split(popfirst!(ARGS),'=';limit=2)[2])
+if matching && !isempty(ARGS) && startswith(first(ARGS),r"^--(refine-trial|proposal)=")
+    option,parent=split(popfirst!(ARGS),'=';limit=2)
+    opts = (;opts...,parent,proposal=option=="--proposal")
 end
-length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] [--schedule=CSV | --refine-trial=DIR] TABLES RUN PIN OUTPUT STEP BINS...")
+length(ARGS)>=6 || error("Expected [--continuity] [--match | --distributed | --be-control] [--start=N] [--schedule=CSV | --refine-trial=DIR | --proposal=DIR] TABLES RUN PIN OUTPUT STEP BINS...")
 if matching
     let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
         install_match(ARGS[2],cfg,bc)

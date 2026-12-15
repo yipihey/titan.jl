@@ -12,7 +12,7 @@ import sys
 from cloud_ir_chords import chords, integrate, power_limits, stages
 
 
-def directional(data,old,gains,*,expected=None):
+def directional(data,old,gains,*,expected=None,exit_face=None):
     """Reintegrate every prescribed ray and locate the worst total
     intensity at the stage endpoint. The BDF input can be fictitious."""
     n = len(data)
@@ -41,6 +41,8 @@ def directional(data,old,gains,*,expected=None):
                 weight = -math.expm1(-depth)
                 angle = S+(I-S)*(weight/depth)
                 I = I*math.exp(-depth)+S*weight
+                if direction and exit_face is not None and i+1==exit_face[0]:
+                    exit_face[1].append(I)
                 raw_min = min(raw_min,angle)
                 if x["bad"]:
                     continue

@@ -14,6 +14,12 @@ give identical proposals for all 19. The [guarded endpoint
 retry](../newton/infrared/recovery/solver/README.md) has now
 been implemented and replayed in a separate checkout.
 
+The [full proposal from the distributed infrared trial](../newton/infrared/faces/matching/through741/proposal/README.md)
+crosses the last archived clock without a retry. The outer infrared
+field remains sensitive to how the angular history is stored.
+Shorter steps alone can increase the error on a fixed grid even for
+a prescribed light wave with a known solution.
+
 The [combined set through 519](late/README.md) compares each
 proposed limit to the following attempt and its actual retry
 record. There are 40 error rejections and no Newton rejections

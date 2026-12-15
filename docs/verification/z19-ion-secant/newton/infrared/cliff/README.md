@@ -121,8 +121,11 @@ The sweep still points inward at 128 angular subdivisions per
 annulus. No nonnegative angular solution of the prescribed
 implicit stage can give the two recorded lab powers with those
 fixed sources. Changing the coupled solution can change those
-sources. The [earlier distributed replay](../faces/matching/README.md)
-stops at the clock of 599 and does not test the trajectory at 741.
+sources. The [first distributed replay](../faces/matching/README.md)
+stops at the clock of 599. Later experiments reach [the clock
+of 741](../faces/matching/through741/README.md) and cross the
+[clock of 759](../faces/matching/through741/proposal/README.md).
+They change the radiation field before the failure.
 
 ## What the controller could know
 

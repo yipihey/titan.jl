@@ -42,18 +42,23 @@ def centre_sample(state):
                 third_minus_second_K=T[2]-T[1])
 
 
-def audit(root, out, *, centre=False, **kwargs):
-    levels = list(cost(root,out,**kwargs))
-    step = levels[0]["step"]
-    config,_,before = read(root/"ck"/f"ck_{step-1:09d}.h5")
+def fixed_inflow(root):
     mesh = tomllib.loads((root/"config.toml").read_text())["mesh"]
     b = tomllib.loads((root/"boundary.toml").read_text())
     if not (mesh["mode"] == "eulerian" and mesh["geometry"] == "spherical" and
             mesh["regular_centre"] and b["outer_kind"] == "inflow" and
             b["rho_outer"] > 0 and b["u_outer"] < 0):
         raise ValueError("Expected fixed spherical mesh with prescribed inflow")
+    return b["rho_outer"],b["u_outer"]
+
+
+def audit(root, out, *, centre=False, **kwargs):
+    levels = list(cost(root,out,**kwargs))
+    step = levels[0]["step"]
+    config,_,before = read(root/"ck"/f"ck_{step-1:09d}.h5")
+    rho,u=fixed_inflow(root)
     r = before["r"]
-    mdot = -4*math.pi*r[-1]**2*b["rho_outer"]*b["u_outer"]
+    mdot = -4*math.pi*r[-1]**2*rho*u
     with (out/"shells.csv").open() as data, (out/"substeps.csv").open() as steps:
         rows, intervals = csv.DictReader(data), csv.DictReader(steps)
         for level in levels:

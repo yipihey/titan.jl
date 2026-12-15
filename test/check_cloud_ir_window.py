@@ -1,6 +1,8 @@
 """Audit one coupled infrared experiment. The ordinary run is read-only."""
 from decimal import localcontext
 import argparse
+import hashlib
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -9,13 +11,47 @@ import sys
 from check_radiation_trace import rows, save
 from cloud_ir_chords import stages
 from cloud_ir_link import check_stage
-from cloud_prefix import clock_after, pinned_provenance
+from cloud_prefix import attributes, clock_after, pinned_provenance
 from cloud_ray_balance import ray_grid, history, energy_pairs
 from cloud_retry_cost import GAMMA, C2
 from compare_cloud_states import read
 
 
-def verify(root,manifest,folder,step,start_step,*,control=False,parent=None):
+def dataset_digest(path):
+    """Pin all attributes and datasets, independent of HDF5 file creation times."""
+    # The first line of h5dump contains the machine-specific path.
+    dump=subprocess.check_output(["h5dump","-y","-m","%.17g",path])
+    return hashlib.sha256(dump.split(b"\n",1)[1]).digest()
+
+
+def verify_distributed_parent(path,step):
+    expected={
+        595:"d8c88543f28596479d8b548462e4d9f988bcc2452ba99ee6915ab158ac047dc4",
+        612:"c6d79a772a90de0ba929b73da1c10a1e8c19fb8057dd8a9e930d6001287b6d29",
+    }
+    assert dataset_digest(path).hex()==expected[step]
+
+
+def midpoint_reference(previous,folder,key):
+    """Invert the BDF history extrapolation for the TR endpoint.
+
+    Work in excess units. This linear combination can be signed even
+    when the accepted states and their TR endpoint are positive.
+    """
+    n=len(previous[0])
+    packed=struct.unpack(f"={4*n}d",(folder/f"old-{key}.bin").read_bytes())
+    b=(1-GAMMA)**2/(GAMMA*(2-GAMMA))
+    result=[]
+    for j in range(2*n):
+        col,i=divmod(j,n)
+        old=math.fsum([float(previous[col][i]),float(previous[col+2][i])])
+        extrapolated=math.fsum([packed[j],packed[j+2*n]])
+        result.append(math.fsum([extrapolated,b*old])/(1+b))
+    return result[:n],result[n:],[0.]*n,[0.]*n
+
+
+def verify(root,manifest,folder,step,start_step,*,control=False,parent=None,proposal=False):
+    assert not proposal or parent is not None
     pins = sorted({0,*range(start_step,step+1)}) if parent is None else [0,step]
     pinned_provenance(root,manifest,pins)
     def ck(k):
@@ -25,14 +61,15 @@ def verify(root,manifest,folder,step,start_step,*,control=False,parent=None):
     start,prev,_ = read(initial,precise=True)
     end,goal,base = read(ck(step),precise=True)
     if parent is not None:
-        ref,target,base = read(parent/f"trial-{start_step+1}.h5",precise=True)
+        if proposal:
+            dt=float(attributes(initial,"/meta/dt_next")[0])
+            assert dt>0 and prev<goal<clock_after(prev,dt)
+            goal=clock_after(prev,dt)
+        reference=folder.parent/"bins-1" if proposal else parent
+        ref,target,base = read(reference/f"trial-{start_step+1}.h5",precise=True)
         assert ref==cfg and target==goal
         assert base["r"]==r and not control
-        # Both high and low parts of the incident history must come
-        # from the verified parent, including every direction.
         saved = history(initial,len(shells))
-        assert (folder/"old-1.bin").read_bytes()==b"".join(
-            struct.pack(f"={len(part)}d",*part) for part in saved)
     assert cfg==start==end
     records,states = [],[]
     if control:
@@ -59,10 +96,21 @@ def verify(root,manifest,folder,step,start_step,*,control=False,parent=None):
         first = len(records)
         last = int(e["last"])
         assert first<last
+        if parent is not None:
+            # Exact history continuity across every accepted step,
+            # including both rounding tails and the parent restart.
+            assert last==first+2
+            assert (folder/f"old-{first+1}.bin").read_bytes()==b"".join(
+                struct.pack(f"={len(part)}d",*part) for part in saved)
         for idx in range(first+1,last+1):
             (key,rows_now,old),link = next(trace)
             assert key==idx and rows_now[0]["step"]==i
-            record = check_stage(rows_now,old,link,expected=h if idx==last else None)
+            expected=h if idx==last else None
+            if proposal and idx==first+1:
+                expected=midpoint_reference(saved,folder,last)
+            record = check_stage(rows_now,old,link,expected=expected)
+            if expected is not None:
+                assert record["history_error"] < 1e-12
             records.append(record)
         assert record["ok"] and record["theta"]==1.
         if parent is not None:
@@ -70,9 +118,7 @@ def verify(root,manifest,folder,step,start_step,*,control=False,parent=None):
             assert midpoint["ok"] and midpoint["theta"]==.5
             assert midpoint["dt"]==GAMMA*float(s["dt_s"])
             assert endpoint["dt"]==C2*float(s["dt_s"])
-        # Direct ray integrals versus the solver's compensated excesses,
-        # scaled by the larger of the total intensity and the bath.
-        assert record["history_error"] < 1e-12
+            saved=h
         if s["mode"] in ("be","be_fallback"):
             assert record["dt"]==float(s["dt_s"])
         assert state["E_1"]==[row["end_E"] for row in rows_now]
