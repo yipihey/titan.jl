@@ -2,9 +2,10 @@
 
 **Keep this predictor experimental.** The two short replays remove
 all four retries and reduce total linear work by 35% at equal
-physical times. The changes in energy closure differ in sign,
-and the later screen shows a cost to acting on the last abundance
-change alone. No change to the solver or the managed history.
+physical times. A longer replay reduces retries and timestep
+reversals but requires more accepted steps and line transfers.
+It leaves total linear work nearly unchanged. Keep the original
+controller for the managed run.
 
 ## Two selected intervals
 
@@ -98,9 +99,60 @@ The remaining 322 are visible separately in the explorer. All
   state before the proposal, with no information from the
   subsequent step used to choose the cap.
 
-Test changes over longer independent intervals before adoption.
-Retain the error check and assess resolution across the shock
-separately. A single shell can dominate the timestep.
+### Advancing both trajectories by 748,106.399 s
+
+The [paired results](399/summary.csv) use the original solver and
+a common checkpoint at 356. The independent replay terminates at
+the exact two-part time of 399. The [molecular limit](399/molecular.csv)
+shortens 12 incoming proposals, eight in shell 17 and four in
+shell 18. The only error retry is at trial step 392, where the
+predicted limit exceeded the requested duration.
+
+| Measure | Original | Molecular |
+|---|---:|---:|
+| Error retries | 4 | 1 |
+| Accepted steps | 43 | 49 |
+| Newton iterations in accepted attempts | 571 | 636 |
+| GMRES including retries | 3,164 | 3,167 |
+| Line transfers | 239 | 251 |
+| Largest free timestep drop | 64.3% | 47.9% |
+| Free timestep reversals | 18 | 13 |
+| Recorded step time (s) | 1,228.5 | 1,311.9 |
+
+The [last three steps](399/sequence.csv) cover 26,417.483 s and
+use 165 GMRES iterations and 15 transfers. The remaining time
+could not be represented by a single Float64 duration reaching
+both clock parts. The offline comparison bisected it twice.
+These steps count toward cost and energy, but the variation
+statistics end before this forced sequence. A small difference
+in work is sensitive to how the comparison time is reached.
+Timings were obtained under different machine loads.
+
+The [matched endpoint](399/fields.csv) differs by at most 9.19 K,
+0.237% in pointwise density and 0.001657 in absolute H₂ fraction.
+The maximum H₂ difference is in shell 19. The summed absolute
+energy imbalance decreases from 1.38 × 10³⁶ to 1.29 × 10³⁶ erg.
+These are sensitivity checks. Neither path provides a converged
+reference. The small change in total linear work and the extra
+transfers do not justify a new controller rule.
+
+## Subsequent steps 400–452
+
+The next [53 steps](452/solver.csv) advance 26.38 physical days
+in 31.08 minutes of recorded step time. Accepted Newton counts
+stay between 12 and 15. All eight retries are error rejections.
+The [accepted stages](452/h2_stages.csv) account for 3,897 of
+4,569 GMRES iterations. The [midpoint checks](452/radiation_midpoints.csv)
+never triggered a retry.
+
+* Neither [additional physical limit](452/limits.csv) from
+  `5c940226` binds. Of 44 [eligible growth decisions](452/bounds.csv),
+  38 would remain unchanged. Six could shorten depending on
+  the Cauchy flag. Only step 401 precedes a retry among those six.
+* The [affine term](452/affine.csv) flags five of eight rejected
+  proposals plus three first-attempt acceptances. The limiting shell
+  in those eight flagged proposals moves from 19 to 21. Actual
+  savings require a separate replay.
 
 ## What changed in the replay
 
@@ -232,10 +284,30 @@ d="$OUT/through399"
 python3 -B scripts/cloud_prefix.py "$Y" 399 "$d" --extend
 cmp "$d/prefix.sha256" "$p/later/prefix.sha256"
 python3 -B scripts/cloud_h2_screen.py "$Y" "$d" 357 399 | cmp - "$p/later/affine.csv"
-python3 -B scripts/cloud_step_limits.py "$Y" "$d" 357 399 | cmp - "$p/later/limits.csv"
+python3 -B scripts/cloud_step_limits.py "$Y" "$d" 357 399 > "$d/limits.csv"
+cmp "$d/limits.csv" "$p/later/limits.csv"
 python3 -B test/check_step_growth.py "$d" --bounds | awk -F, 'NR==1 || $1>=357' | cmp - "$p/later/bounds.csv"
 for file in solver h2_stages radiation_midpoints
 do
   awk -F, 'NR==1 || $1>=357' "$d/$file.csv" | cmp - "$p/later/$file.csv"
+done
+o="$OUT/molecular399"
+"${j[@]}" scripts/cloud_collapse_window.jl "$TABLES" "$Y" "$d/prefix.sha256" "$o" 356 399 --molecular
+python3 -B scripts/compare_projection_window.py "$Y" "$d" "$o" 356 399 "$o/check"
+for file in molecular sequence radiation
+do
+  cmp "$p/399/$file.csv" "$o/$file.csv"
+done
+cmp "$p/399/fields.csv" "$o/check/fields.csv"
+d="$OUT/through452"
+python3 -B scripts/cloud_prefix.py "$Y" 452 "$d" --extend
+cat "$p/later/prefix.sha256" "$p/452/extension.sha256" | cmp - "$d/prefix.sha256"
+python3 -B scripts/cloud_h2_screen.py "$Y" "$d" 400 452 | cmp - "$p/452/affine.csv"
+python3 -B scripts/cloud_step_limits.py "$Y" "$d" 400 452 > "$d/limits.csv"
+cmp "$d/limits.csv" "$p/452/limits.csv"
+python3 -B test/check_step_growth.py "$d" --bounds | cmp - "$p/452/bounds.csv"
+for file in solver h2_stages radiation_midpoints
+do
+  awk -F, 'NR==1 || $1>=400' "$d/$file.csv" | cmp - "$p/452/$file.csv"
 done
 ```
