@@ -25,6 +25,9 @@ there and 0.100 at the centre. The embedded time error estimate
 was 0.322 of tolerance. Advection and changing rates also affect
 the abundance over a step. The [previous refinement study](../through170/refinement/README.md)
 shows that the embedded estimate alone cannot establish convergence.
+On [refining step 180](refinement/README.md), successive halvings
+reduced the maximum H₂ fraction difference by a factor of 3.97
+and the temperature difference by 2.25.
 
 In the explorer, `?run=run66&view=chem-step&step=180` opens the
 maximum over shells with finite ratios. The history selector and
