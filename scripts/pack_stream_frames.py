@@ -101,7 +101,82 @@ def join_stage_replay(index, trial, replay, *newton):
     return stamp, f" H₂ stage counts from exact replay at steps {coverage} only."
 
 
-def pack(trial, frames, dest, replay=None, *newton):
+def join_lw(index, raw, hashes, folder):
+    """Add only the fully tied LW faces, aligned with outer shell edges."""
+    manifest = rows(folder/"index.csv")
+    sample = rows(folder/"faces.csv")
+    note = (" Group 3 (11.2–13.59 eV) at the outer face of each shell. "
+            "Only fully thin interior faces. Other faces and the initial state are missing.")
+    fields = [
+        ["lw_power","Measured comoving luminosity in erg s⁻¹, positive outward."+note],
+        ["lw_required","Luminosity from the upwind energy and angular H/J, including the bath correction, in erg s⁻¹."+note],
+        ["lw_relative","Absolute flux residual divided by max(cE left, cE right, |flux|, |bath correction|)."+note],
+        ["lw_flux_ratio","|Flux + bath correction| divided by c times the larger neighboring energy density. The thin equation requires a value at most one. Missing if both energies vanish."+note],
+    ]
+    keys = ("lw_face_count","lw_peak_relative","lw_peak_gap","lw_peak_ratio")
+    frames = serve.extend_frames(index,keys)
+    if (set(frames)!=set(range(len(hashes)+1)) or len(manifest)!=len(hashes)
+            or any(f[0] in {k for k,_ in fields} for f in index["fields"])):
+        raise ValueError("Wrong LW frame set")
+    binary = bytearray()
+    cursor = 0
+    c = 2.99792458e10
+    for k in range(len(frames)):
+        frame = frames[k]
+        size = frame["n"]
+        start = frame["off"]
+        frame["off"] = len(binary)
+        binary.extend(raw[start:start+size*4*len(index["fields"])])
+        cols = [[math.nan]*size for _ in fields]
+        if k:
+            record = manifest[k-1]
+            s = dict(zip(index["scalars"],frame["s"],strict=True))
+            n = int(record["count"])
+            if (int(record["step"])!=k or record["digest"]!=hashes[k-1] or
+                    int(record["nz"])!=size or not 0<=n<size or
+                    (float(record["time"]),float(record["time_lo"]))!=(s["time_s"],s["time_lo_s"])):
+                raise ValueError("Wrong LW checkpoint or clock")
+            previous = 1
+            gaps,errors,ratios = [],[],[]
+            for row in sample[cursor:cursor+n]:
+                face = int(row["face"])
+                if not (int(row["step"])==k and previous<face<=size):
+                    raise ValueError("Misplaced LW face")
+                previous = face
+                tau,h,left,right,flux,bath,area = (float(row[x]) for x in
+                    ("tau","h","left","right","flux","bath","area"))
+                if not (0<=tau<=0.1 and -1<=h<=1 and 0<area<math.inf and
+                        all(math.isfinite(v) for v in (left,right,flux,bath)) and min(left,right)>=0):
+                    raise ValueError("Invalid LW inputs")
+                upwind = h*(left if h>=0 else right)
+                defect = (flux+bath)/c-upwind
+                scale = max(left,right,abs(flux)/c,abs(bath)/c)
+                ratio = abs(defect)/scale if scale else 0.
+                target = c*upwind-bath
+                if (target,c*defect,ratio)!=tuple(float(row[v]) for v in ("target","gap","relative")):
+                    raise ValueError("Wrong LW equation")
+                envelope = c*max(left,right)
+                speed_ratio = abs(flux+bath)/envelope if envelope else math.nan
+                if math.isfinite(speed_ratio):
+                    ratios.append(speed_ratio)
+                for col,value in zip(cols,(area*flux,area*target,ratio,speed_ratio),strict=True):
+                    col[face-2] = value
+                gaps.append(abs(area*(c*defect)))
+                errors.append(ratio)
+            if len(gaps)!=n:
+                raise ValueError("Incomplete LW faces")
+            frame["s"][-len(keys):] = [n,max(errors,default=None),max(gaps,default=None),
+                                      max(ratios,default=None)]
+            cursor += n
+        for col in cols:
+            binary.extend(struct.pack(f"<{size}f",*col))
+    if cursor!=len(sample):
+        raise ValueError("Extra LW rows")
+    index["fields"].extend(fields)
+    return binary,identity([manifest,sample])
+
+
+def pack(trial, frames, dest, replay=None, *newton, lw=None):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -161,6 +236,9 @@ def pack(trial, frames, dest, replay=None, *newton):
     if replay:
         stamp["stage_replay"],note = join_stage_replay(index,trial,replay,*newton)
         cost_note += note
+    if lw:
+        raw,stamp["lw"] = join_lw(index,raw,hashes,lw)
+        cost_note += " LW diagnostics cover fully thin interior faces at accepted endpoints."
     details = dict(label="ABN02 · infrared characteristics", regular_sphere=True, transient_ir=True,
                    h2_cia=True, source_id=source, provenance_id=identity(stamp),
                    review="Experimental streaming trial from Run 63’s initial state. "
@@ -171,11 +249,17 @@ def pack(trial, frames, dest, replay=None, *newton):
         write(files/"perf.csv", perf)
         write(files/"solver.csv", solver)
         serve.join_steps(index, files/"solver.csv", serve.LEDGERS["solver.csv"])
+        if lw:
+            frames = files/"export"
+            frames.mkdir()
+            (frames/"frames.json").write_text(json.dumps(index,allow_nan=False))
+            (frames/"frames.f32").write_bytes(raw)
         profiles.pack(Trial(frames,index,details,files/"perf.csv"),dest)
     profiles.inspect_snapshot(dest)
 
 
 if __name__ == "__main__":
+    lw = Path(sys.argv.pop(1).split("=",1)[1]) if len(sys.argv)>1 and sys.argv[1].startswith("--lw=") else None
     if len(sys.argv)<4:
-        raise SystemExit("Expected TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
-    pack(*map(Path,sys.argv[1:]))
+        raise SystemExit("Expected [--lw=DIR] TRIAL FRAMES OUT [VERIFIED_RETRIES [VERIFIED_NEWTON...]]")
+    pack(*map(Path,sys.argv[1:]),lw=lw)

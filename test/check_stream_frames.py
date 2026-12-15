@@ -1,4 +1,5 @@
 """Independently reconstruct packed IR profiles and histories from the two stage integrals."""
+import csv
 import gzip
 import json
 import math
@@ -10,7 +11,79 @@ from check_ir_coupled import C_LIGHT, Emission, fields, rows, shell_volume, stag
 import explorer_profiles as profiles
 
 
-def check(trial, view):
+def check_band(lw, destination, index, raw, frames, trial):
+    from lw_budget import shares
+    fields_list = [name for name,_ in index["fields"]]
+    def decode(frame):
+        return {name:struct.unpack_from("<100f",raw,frame["off"]+400*j)
+                for j,name in enumerate(fields_list)}
+    def f32(x):
+        return struct.unpack("<f",struct.pack("<f",x))[0]
+    by_step = {}
+    radius = fields(trial/"step-1.h5")["r"]
+    source = lw/"faces.csv"
+    with (source.open() if source.exists() else gzip.open(lw/"faces.csv.gz","rt")) as stream:
+        for r in csv.DictReader(stream):
+            k,face = int(r["step"]),int(r["face"])
+            assert 1<=k<len(frames) and 2<=face<=100
+            assert face not in by_step.setdefault(k,{})
+            by_step[k][face] = {name:float(value) for name,value in r.items()}
+    summary = []
+    for k,frame in enumerate(frames):
+        data = decode(frame)
+        s = dict(zip(index["scalars"],frame["s"],strict=True))
+        actual = by_step.get(k,{})
+        vals = ("lw_power","lw_required","lw_relative","lw_flux_ratio")
+        ratios,errors,powers = {},{},{}
+        for face in range(2,102):
+            j = face-2
+            if face not in actual:
+                assert all(math.isnan(data[field][j]) for field in vals)
+                continue
+            r = actual[face]
+            assert 0<=r["tau"]<=.1 and abs(r["h"])<=1
+            left,right = r["left"],r["right"]
+            for cell,e in ((j,left),(j+1,right)):
+                if e>0:
+                    assert data["logE_3"][cell]==f32(math.log10(e))
+                else:
+                    assert e==0 and math.isnan(data["logE_3"][cell])
+            area = r["area"]
+            assert area==4*math.pi*radius[j+1]*radius[j+1]
+            required = C_LIGHT*(r["h"]*(left if r["h"]>=0 else right))-r["bath"]
+            assert required==r["target"]
+            assert data["lw_required"][j]==f32(area*required)
+            assert data["lw_power"][j]==f32(area*r["flux"])
+            if face-1 in actual:
+                inner = actual[face-1]
+                # The older group luminosity field averages two faces in solar units.
+                mean = .5*(inner["area"]*inner["flux"]/3.828e33+area*r["flux"]/3.828e33)
+                assert data["L_3"][j]==f32(mean)
+            bound = C_LIGHT*max(left,right)
+            if bound:
+                ratios[face] = abs(r["flux"]+r["bath"])/bound
+                assert data["lw_flux_ratio"][j]==f32(ratios[face])
+            else:
+                assert math.isnan(data["lw_flux_ratio"][j])
+            errors[face] = r["relative"]
+            powers[face] = abs(area*r["gap"])
+            assert data["lw_relative"][j]==f32(errors[face])
+        assert s["lw_face_count"]==(len(actual) if k else None)
+        for key,values in (("ratio",ratios),("gap",powers),("relative",errors)):
+            assert s["lw_peak_"+key]==max(values.values(),default=None)
+        if k:
+            summary.append(dict(step=k,faces=len(actual),above_one=sum(x>1 for x in ratios.values()),
+                peak_ratio=s["lw_peak_ratio"],ratio_face=max(ratios,key=ratios.get,default=None),
+                peak_gap=s["lw_peak_gap"],gap_face=max(powers,key=powers.get,default=None),
+                **shares(data,3)))
+    with destination.open("x") as stream:
+        writer = csv.DictWriter(stream,fieldnames=summary[0],lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(summary)
+    print(sum(x["faces"] for x in summary),"LW faces,",sum(x["above_one"] for x in summary),"above one")
+
+
+def check(trial, view, lw=None, destination=None):
     _, stride = profiles.inspect_snapshot(view)
     raw = profiles.frame_delta(profiles.interleave(gzip.decompress((view/profiles.BINARY).read_bytes())),
                                stride, decode=True)
@@ -22,6 +95,8 @@ def check(trial, view):
     adjusted, lines = [], []
     frames = index["frames"]
     assert len(frames) > 1
+    if lw:
+        check_band(lw,destination,index,raw,frames,trial)
     for k, (frame, row) in enumerate(zip(frames[1:], rows(trial/"steps.csv"), strict=True), 1):
         assert k == int(row["step"]) and frame["n"] == frames[0]["n"] == 100
         data = fields(trial/f"step-{k}.h5")
@@ -68,4 +143,6 @@ def check(trial, view):
 
 
 if __name__ == "__main__":
+    if not __debug__ or len(sys.argv) not in (3,5):
+        raise SystemExit("Enable assertions and supply TRIAL VIEW [LW OUT_CSV]")
     check(*map(Path,sys.argv[1:]))

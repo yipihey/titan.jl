@@ -3,16 +3,16 @@
   "source": {
     "label": "ABN02 \u00b7 infrared characteristics",
     "source_id": "c73d9105c716baf9e4be7ef6f4d992778a0751d1f70750d147729272558a8097",
-    "provenance_id": "5a89ae6fd963836c7b45967c4245bb803a697c9d6c3b3c108b5c06a9418eced0",
+    "provenance_id": "c8560b422c1bf461d28e75a35b940f0a4ed95b02384c06039a33746c37a59a13",
     "transient_ir": true,
     "h2_cia": true,
     "regular_sphere": true,
-    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114 only."
+    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114 only. LW diagnostics cover fully thin interior faces at accepted endpoints."
   },
-  "raw_sha256": "ceeeeea77d207d98bf48612dd669f7d672a39e8b5470a11ddff08e62a19fc49e",
+  "raw_sha256": "511ec8b985f68c6c946e820df897366e3acfec66968e8b3c412a5473f578bf8d",
   "files": {
-    "frames.json": "3d02dfed4ba8606bd5f5adc923d1d4f2fbeffab28b9aee78b0991a50e0aaa5b4",
-    "frames.b4.gz": "ff9de48d0de0ece4e6cb539fccf955ddfca20f52c333ea0bd3f410f542a262e9",
+    "frames.json": "63cb60eca9e0e719fd70fb80ac0fb92b2a252b174e350e4fcce53b35d4ffe1e2",
+    "frames.b4.gz": "667b7e82819742d258615d710445f9c7d8d01f2ecae00c7415122fca5a992440",
     "perf.csv": "400eea91748c81db81f935b95f68a6193f91f7d25a1de5e40d404f74322a950b"
   }
 }

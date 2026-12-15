@@ -491,6 +491,13 @@ const PANELS = [
     c: [["stream_energy", "angular", false, false, "--run-a"], ["stream_scalar", "scalar", false, false, "--run-b"]] },
   { s: "mg", t: "IR · |scalar − angular energy| (erg cm⁻³)", log: true, abs: true, c: [["stream_difference"]] },
   { s: "mg", t: "IR · net radiation source (erg cm⁻³ s⁻¹)", ref: 0, c: [["stream_source"]] },
+  { s: "mg", t: "Lyman–Werner · |luminosity| (erg s⁻¹)", face: true, log: true, abs: true, leg: true,
+    c: [["lw_power", "measured", false, false, "--run-a"], ["lw_required", "thin limit", false, false, "--run-b"]],
+    none: "No nonzero powers on fully thin interior faces at this time." },
+  { s: "mg", t: "Lyman–Werner · scaled flux error", face: true, log: true, c: [["lw_relative"]],
+    none: "No nonzero errors on fully thin interior faces at this time." },
+  { s: "mg", t: "Lyman–Werner · |flux + bath| / (c Eₘₐₓ)", face: true, log: true, ref: 1,
+    c: [["lw_flux_ratio"]], none: "No positive ratios on fully thin interior faces at this time." },
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
     c: GC.map((c,g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, c]).concat([["logT", "gas T", 3, true, "--fg"]]), need: GC.map((_,g) => "logTrad_" + (g+1)) },
@@ -950,6 +957,15 @@ for (const [name,title,log,detail] of [
 ]) {
   couplingTracks[name] = [title,log];
   couplingNotes[name] = detail+" "+streamNote;
+}
+for (const [name,title,log,detail] of [
+  ["lw_face_count","LW · faces tested",false,"Number of interior faces where the flux equation uses the thin limit alone."],
+  ["lw_peak_relative","LW · peak scaled flux error",true,"Largest absolute flux residual divided locally by max(cE left, cE right, |flux|, |bath correction|)."],
+  ["lw_peak_ratio","LW · peak |flux + bath| / (c Eₘₐₓ)",true,"Largest ratio to c times the greater of the neighboring energies. Above one violates a necessary condition for the thin flux equation. Zero denominators are excluded."],
+  ["lw_peak_gap","LW · peak luminosity error (erg s⁻¹)",true,"Largest absolute difference between measured luminosity and the thin-limit requirement, computed before rounding."]
+]) {
+  couplingTracks[name] = [title,log];
+  couplingNotes[name] = detail+" Lyman–Werner group 3 at accepted endpoints. Excludes boundaries and partially coupled faces.";
 }
 couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selected surface from the continuity equation. The face can move between samples. Changes in the enclosed mass also include this change of radius.";
 couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
@@ -3451,6 +3467,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
+  if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
   if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
   if (requested===ST.run && QS.get("view")==="contrasts") openFace("struct","face_dlnrhoT");
   if (requested===ST.run && QS.get("view")==="dissociation" &&

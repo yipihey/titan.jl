@@ -1,14 +1,16 @@
 """Exercise the sparse stage join without a local Julia installation."""
 import csv
+import math
 from pathlib import Path
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from pack_stream_frames import join_stage_replay, rows
+from pack_stream_frames import join_lw, join_stage_replay, rows, write
 from stream_series import restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
@@ -21,6 +23,37 @@ def frames():
 
 
 class StageReplay(unittest.TestCase):
+    def test_thin_lw_faces(self):
+        def fixture(folder, **changes):
+            meta = dict(fields=[["x","initial field"]],scalars=["step","time_s","time_lo_s"],
+                        frames=[dict(n=3,off=12*k,s=[k,2*k,0]) for k in range(2)])
+            index = dict(step=1,time=2,time_lo=0,nz=3,count=1,digest="abc")
+            # Inward angular moment must use the right donor.
+            c = 2.99792458e10
+            row = dict(step=1,face=3,tau=.01,h=-.5,left=1,right=2,flux=c,bath=0,
+                       target=-c,gap=2*c,area=4,relative=1)
+            for key,value in changes.items():
+                (index if key in index else row)[key] = value
+            write(folder/"index.csv",[index])
+            write(folder/"faces.csv",[row])
+            binary,_ = join_lw(meta,bytes(24),["abc"],folder)
+            return meta,struct.unpack("<30f",binary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            meta,values = fixture(Path(tmp))
+            self.assertEqual(meta["frames"][1]["off"],60)
+            self.assertEqual(meta["frames"][1]["s"][-4:],[1,1,8*2.99792458e10,.5])
+            self.assertTrue(all(math.isnan(x) for x in values[3:15]))
+            for i in range(18,30,3):
+                self.assertTrue(math.isnan(values[i]) and math.isnan(values[i+2]))
+            self.assertEqual(values[19],-values[22])
+            self.assertLess(values[22],0)
+        for key,bad in (("count",2),("digest","bad"),("time_lo",1),("face",4),
+                        ("h",1.5),("tau",1),("relative",0),("left","nan"),("gap",0)):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ValueError):
+                    fixture(Path(tmp),**{key:bad})
+
     def test_failed_newton_replays(self):
         def joined(root):
             meta = dict(scalars=["step"],frames=[dict(s=[k]) for k in range(73,97)])

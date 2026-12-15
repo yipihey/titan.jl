@@ -1,4 +1,4 @@
-# julia --project=SOLVER scripts/thin_flux.jl RUN NEW_DIR CHECKPOINT [...]
+# julia --project=SOLVER scripts/thin_flux.jl [--tables=DIR] RUN NEW_DIR CHECKPOINT [...]
 # Endpoint audit for spherical cloud states. Use the code and boundary of the
 # calculation. No step is advanced, and no line populations are overwritten.
 using Titan
@@ -7,7 +7,7 @@ using Titan.Residuals: EqLayout, idx_F, compute_scales, residual!
 using Titan.Trbdf2: build_old_stage
 using Titan.MeshMotion: face_area, is_spherical
 using Titan.MultigroupRad: flux_tie_weight, planck_dB_group_fracs!
-include("experiment.jl")
+isdefined(@__MODULE__,:Experiment) || include("experiment.jl")
 
 function thin_snapshot(st, cfg, bc)
     rad = cfg.radiation
@@ -16,7 +16,10 @@ function thin_snapshot(st, cfg, bc)
     L = EqLayout(cfg)
     dt = st.dt
     dt > 0 || error("Expected a positive step duration")
-    old = build_old_stage(st,cfg)
+    # A snapshot must not advance the streaming IR history by another
+    # timestep. Only the non-transient groups have a local thin tie.
+    old = hasproperty(rad,:transient_ir) && rad.transient_ir ?
+          build_old_stage(st,cfg;ir_snapshot=true) : build_old_stage(st,cfg)
     δ = zeros((st.nz+1)*L.neqn)
     R = similar(δ)
     sink = Dict{Symbol,Any}()
@@ -35,11 +38,14 @@ function thin_snapshot(st, cfg, bc)
     (;L, R, h, χ, T, dipole)
 end
 
-function thin_faces(st, cfg, bc)
+function thin_faces(st, cfg, bc;groups=1:st.ngroups)
     rad = cfg.radiation
+    if hasproperty(rad,:transient_ir) && rad.transient_ir && 1 in groups
+        error("Transient IR uses integrated ray power. Select non-transient groups.")
+    end
     (;L, R, h, χ, dipole) = thin_snapshot(st,cfg,bc)
     rows = NamedTuple[]
-    for g in 1:L.ng
+    for g in groups
         optical(k) = st.rho[k]*χ[g,k]*(st.r[k+1]-st.r[k])
         for j in 2:st.nz
             τ = (optical(j-1)+optical(j))/2
@@ -70,11 +76,12 @@ function audit(dir,out,files)
         st,c = load_checkpoint(path)
         cfg == c || error("Wrong configuration for $path")
         sample = (;trial=basename(dirname(path)),file=basename(path),step=st.step,time_s=st.time)
-        rows = thin_faces(st,cfg,bc)
+        firstgroup=hasproperty(cfg.radiation,:transient_ir) && cfg.radiation.transient_ir ? 2 : 1
+        rows = thin_faces(st,cfg,bc;groups=firstgroup:st.ngroups)
         for row in rows
             Experiment.append_row(joinpath(out,"faces.csv"),(;sample...,row...))
         end
-        for g in 1:st.ngroups
+        for g in firstgroup:st.ngroups
             selected = filter(r->r.group==g,rows)
             largest = isempty(selected) ? nothing : argmax(r->abs(r.defect),selected)
             worst = isempty(selected) ? nothing : argmax(r->r.relative,selected)
@@ -91,6 +98,13 @@ function audit(dir,out,files)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)>=3 || error("Expected RUN NEW_DIR CHECKPOINT [...]")
+    include("replay_tables.jl")
+    tables=!isempty(ARGS) && startswith(first(ARGS),"--tables=") ?
+           split(popfirst!(ARGS),'=';limit=2)[2] : nothing
+    length(ARGS)>=3 || error("Expected [--tables=DIR] RUN NEW_DIR CHECKPOINT [...]")
+    if uses_cia(load_config(joinpath(ARGS[1],"config.toml")))
+        isnothing(tables) && error("Pass the original CIA and H₂ tables with --tables=DIR")
+        replay_tables(String(tables),ARGS[1])
+    end
     audit(ARGS[1],ARGS[2],ARGS[3:end])
 end

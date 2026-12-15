@@ -34,7 +34,8 @@ async function verify(browser,mobile) {
     const panels=PANELS.filter(p=>p.c.some(([k])=>names.includes(k)));
     if (panels.length!==4) throw Error("Missing panels");
     seek(19);
-    return {n:frames[19].n,names,probe:frames[19].f.stream_ray.at(-1),source:run.source.provenance_id};
+    const lw = "lw_flux_ratio" in run.desc;
+    return {n:frames[19].n,names,lw,probe:frames[19].f.stream_ray.at(-1),source:run.source.provenance_id};
   },{expected,signals});
   assert.equal(result.n,100);
   assert.equal(await page.locator("#sec_mg h3").filter({hasText:"IR ·"}).count(),4);
@@ -53,6 +54,32 @@ async function verify(browser,mobile) {
   assert.equal(times.length,expected.length+1);
   assert.equal(+times[19].stream_fraction,+expected[18].escaped / +expected[18].raw);
   assert(times[19].provenance_sha256.includes(result.source));
+  if (result.lw) {
+    assert.equal(await page.locator("#sec_mg h3").filter({hasText:"Lyman–Werner"}).count(),3);
+    for (const k of ["lw_peak_gap","lw_peak_relative","lw_peak_ratio","lw_face_count"])
+      await page.selectOption("#ty",k,{timeout:3000});
+    await page.selectOption("#field","lw_flux_ratio",{timeout:3000});
+    await page.evaluate(()=>window.__ex.seek(67));
+    const faces=await download("profile");
+    // Run 66 at step 67, outer face 66 of shell 65. Check the sign
+    // as well as the magnitude, since the luminosity plot uses |L|.
+    const face=faces[64];
+    assert.equal(+face.step,67);
+    assert(+face.lw_power>0 && +face.lw_required<0);
+    assert.equal(+face.lw_flux_ratio,Math.fround(+times[67].lw_peak_ratio));
+    assert(+face.lw_flux_ratio>355 && +face.lw_flux_ratio<356);
+    assert.equal(+times[67].lw_face_count,99);
+    assert(!Number.isFinite(parseFloat(faces[99].lw_flux_ratio)));
+    const target = new URL(url);
+    target.searchParams.set("run",target.searchParams.get("run") || "run1");
+    target.searchParams.set("view","lw");
+    target.searchParams.set("step","67");
+    target.searchParams.set("zone","65");
+    await page.goto(target.toString());
+    await page.waitForFunction(()=>window.__ready && window.__ex.ST.i===67,null,{timeout:6000});
+    assert.equal(await page.inputValue("#field"),"lw_flux_ratio");
+    assert.equal(await page.inputValue("#zone"),"65");
+  }
   if (work) {
     const steps = new URL(url);
     steps.searchParams.set("view","steps");

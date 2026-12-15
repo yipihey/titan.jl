@@ -69,10 +69,13 @@ replay checks the angular digest independently. The [archive](cloud.h5)
 stores the recorded profiles and stage quantities. Continue only
 from the [restart bundle](checkpoint-120/sha256).
 
-The [binary explorer](view/snapshot.json) identifies compilation
+The [Lyman–Werner flux audit](lw/README.md) finds a large local
+flux discrepancy on a small set of fully thin faces. The
+[binary explorer](view/snapshot.json) identifies compilation
 at steps 1, 41 and 111. Sparse work measurements cover 74–82, 86,
 92 and 114. All other steps have missing stage counts. The profile
-payload compresses from 6,727,600 to 1,874,035 bytes. The prefix
+payload including the new band fields compresses from 6,921,200 to
+1,990,871 bytes. Before adding the four new radial fields, the prefix
 through step 110 is byte-identical before encoding. The viewer audit
 checks 72,000 radial samples and 480 history values. The maximum
 normalized shell transport defect is 7.19 × 10⁻¹⁶ and the sum of
@@ -111,9 +114,11 @@ cmp "$v/checked.csv" "$OUT/frames120/checked.csv"
 h5diff -q "$v/cloud.h5" "$OUT/series120.h5"
 "${j[@]}" scripts/cloud_stream_newton.jl "${inputs[@]}" "$series" "$OUT/pair120" 86 92
 python3 -B test/check_stream_newton.py "$series" "$OUT/pair120" "$OUT/pair120/stages.csv"
-python3 -B scripts/pack_stream_frames.py "$series" "$OUT/frames120" "$OUT/view120" \
+"${j[@]}" scripts/stream_lw.jl "${inputs[@]}" "$series" "$OUT/lw120"
+python3 -B scripts/pack_stream_frames.py --lw="$OUT/lw120" "$series" "$OUT/frames120" "$OUT/view120" \
     "$z" "$OUT/pair120" "$trace"
-python3 -B test/check_stream_frames.py "$series" "$OUT/view120"
+python3 -B test/check_stream_frames.py "$series" "$OUT/view120" "$OUT/lw120" "$OUT/lw120.csv"
+cmp "$OUT/lw120.csv" "$v/lw/summary.csv"
 ```
 
 The saved data also support offline verification without a simulation.
@@ -125,7 +130,8 @@ python3 -B test/test_stream_stage_replay.py
 python3 -B test/check_stream_newton.py "$v/leg" "$v/newton" "$OUT/check114.csv"
 cmp "$v/newton/stages.csv" "$OUT/check114.csv"
 "${j[@]}" scripts/pack_ir_coupled.jl unpack "$v/cloud.h5" "$OUT/read120"
-python3 -B test/check_stream_frames.py "$OUT/read120" "$v/view"
+python3 -B test/check_stream_frames.py "$OUT/read120" "$v/view" "$v/lw" "$OUT/test-lw.csv"
+cmp "$OUT/test-lw.csv" "$v/lw/summary.csv"
 NODE_PATH=$(npm root -g) node test/explorer_ir_stream.cjs "$URL" "$v/checked.csv" \
     "$z/fixed/check/work.csv" "$r/through96/newton/stages.csv" "$v/newton/stages.csv"
 ```
