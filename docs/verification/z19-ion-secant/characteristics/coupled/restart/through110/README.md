@@ -1,5 +1,8 @@
 # Run 66 at step 110
 
+The [continuation to 120](../through120/README.md) includes an
+exact replay of the failed first stage at step 114.
+
 The experimental ABN02 cloud reaches **4.34976 Myr**. Its [central
 state](checked.csv) is at 630.34 K and 4.635 × 10⁻¹⁵ g cm⁻³.
 The central fraction of hydrogen nuclei bound in H₂ is 0.03539.

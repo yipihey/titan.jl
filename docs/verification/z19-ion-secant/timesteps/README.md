@@ -21,6 +21,9 @@ The [projection study](../characteristics/coupled/restart/through96/projection/R
 now finds that both stalled proposals reach the time-error check
 with a revised search direction. Both then need shorter durations.
 The revised solver is still experimental.
+At [Run 66 step 114](../characteristics/coupled/restart/through120/README.md)
+the same constrained equation dominates the failed first stage.
+The endpoint retry guard cannot address this earlier failure.
 
 ## Decision on 5c940226
 
