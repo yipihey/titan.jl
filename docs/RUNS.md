@@ -893,6 +893,12 @@ use the same face as `core_imbalance_face`. Both are signed and
 normalized by the magnitude of gravity. Opposing artificial viscosity
 can maintain slow flow despite a large pressure and gravity imbalance.
 These endpoint forces exclude advected momentum and mass changes.
+The history `core_previous_extent` takes the current forces over the
+previous step's Mach 0.1 core faces. Compare with `core_imbalance`
+to isolate the effect of changing the selected faces. Gaps mark
+unavailable comparisons, including missing steps, an empty previous
+core or different stored grid radii. Float32 log radii can hide small
+grid changes.
 
 ## Verification
 

@@ -25,6 +25,17 @@ const [url,reference,rounding] = process.argv.slice(2);
     });
     const gap = [NaN,NaN,NaN,NaN];
     assert.deepEqual(synthetic,[gap,[1,1,1,NaN],[1,1,1,NaN],gap,gap,gap]);
+    const prior = await page.evaluate(()=>{
+      const sample = (step=2,outer=3,core=3,prior=2) => {
+        const f = {mom_gravity:[-1,-1,-1],mom_pressure:[2,4,100],
+          mom_radiation:[0,0,0],logr_o:[1,2,outer]};
+        const s = {step,j_hydrostatic:core};
+        coreBalance(f,s,{n:3,s:{step:1,j_hydrostatic:prior},f:{logr_o:[1,2,3]}});
+        return s.core_previous_extent;
+      };
+      return [sample(),sample(3),sample(2,4),sample(2,3,1),sample(2,3,2,3),sample(2,3,2,1)];
+    });
+    assert.deepEqual(prior,[1,NaN,NaN,1,3,NaN]);
     assert.equal(await page.inputValue("#ty"),"has_protostar");
     assert.equal(await page.inputValue("#tx"),"step");
     const rows = read(reference);
@@ -35,6 +46,7 @@ const [url,reference,rounding] = process.argv.slice(2);
     for (const [key,pattern] of [["has_protostar",/sampled diagnostic/],
         ["M_hydrostatic",/hydrostatic balance/],["M_surface",/change of face/],
         ["core_imbalance",/Float32/],["core_imbalance_face",/innermost face/],
+        ["core_previous_extent",/previous step/],
         ["core_static_at_peak",/selected face/],["core_viscosity_at_peak",/Artificial viscosity/],
         ["R_accretion_shock",/finer grids/],["Mdot_surface",/two faces outside/]]) {
       await page.selectOption("#ty",key,{timeout:5000});
@@ -59,8 +71,19 @@ const [url,reference,rounding] = process.argv.slice(2);
       assert.equal(h.j_surface,r.edge+1);
     }
     const faces = read(path.join(path.dirname(reference),"faces.csv"));
+    const byStep = new Map(rows.map(r=>[r.step,r]));
+    const imbalance = f=>{
+      const [p,g,a] = [f.pressure,f.gravity,f.radiation].map(Math.fround);
+      return Math.abs((p+g+a)/g);
+    };
     for (const r of rows) {
       const h = history.get(r.step);
+      const old = byStep.get(r.step-1);
+      if (old) {
+        const previous = faces.filter(f=>f.step===r.step && f.face<=old.core);
+        assert.equal(previous.length,old.core);
+        assert.equal(h.core_previous_extent,old.core ? Math.max(...previous.map(imbalance)) : NaN);
+      }
       const core = faces.filter(f=>f.step===r.step && f.face<=r.core);
       assert.equal(core.length,r.core);
       if (!core.length) {
@@ -68,10 +91,7 @@ const [url,reference,rounding] = process.argv.slice(2);
         assert(Number.isNaN(h.core_static_at_peak) && Number.isNaN(h.core_viscosity_at_peak));
         continue;
       }
-      const values = core.map(f=>{
-        const [p,g,a] = [f.pressure,f.gravity,f.radiation].map(Math.fround);
-        return Math.abs((p+g+a)/g);
-      });
+      const values = core.map(imbalance);
       const peak = Math.max(...values);
       assert.equal(h.core_imbalance,peak);
       assert.equal(h.core_imbalance_face,core[values.indexOf(peak)].face);
