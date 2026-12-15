@@ -1,6 +1,7 @@
 // Verify packed profiles, time histories and both CSV exports.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const centre = traces.at(-1)?.startsWith("--centre=") ? csv(traces.pop().slice("--centre=".length)) : null;
@@ -235,6 +236,35 @@ async function verify(browser,mobile) {
     }
     assert.equal(audit.size,0);
     assert(await page.isVisible("#pf13") && await page.isVisible("#pf14"));
+    // Exercise pinning and export over exactly one new continuation.
+    // The replayed parent supplies the starting clock but costs no work
+    // in this interval. Compare to raw logs, independent of the packer.
+    for (const trace of traces) {
+      const stages=csv(trace);
+      if (path.basename(trace)!=="stages.csv" || !stages[0]?.recorder) continue;
+      const leg=name=>csv(path.join(path.dirname(trace),name+".csv"));
+      const accepted=leg("steps"), retries=leg("restart");
+      const start=+accepted[0].step-1,end=+accepted.at(-1).step;
+      assert.equal(stages.length,2*(end-start));
+      assert.equal(retries.length,end-start);
+      await page.evaluate(k=>window.__ex.seek(k),start);
+      await page.click("#pin");
+      await page.evaluate(k=>window.__ex.seek(k),end);
+      const span=await download("interval");
+      assert.equal(span.length,1);
+      const total=(rows,key)=>rows.reduce((s,r)=>s+Number(r[key]),0);
+      const want={from_step:start,to_step:end,accepted:end-start,
+        gmres:total(accepted,"gmres"),accepted_newton:total(accepted,"niters"),
+        accepted_h2_gas_solves:total(stages,"solves"),gmres_h2:total(stages,"gmres"),
+        gmres_outside_h2:total(accepted,"gmres")-total(stages,"gmres"),
+        rejected_newton:total(retries,"newton_rejections"),rejected_error:total(retries,"error_rejections")};
+      for (const [key,value] of Object.entries(want)) {
+        assert.equal(span[0][key],String(value),key);
+      }
+      const elapsed=total(accepted,"dt");
+      assert(Math.abs(+span[0].duration_s-elapsed)<=accepted.length*Number.EPSILON*elapsed);
+      await page.click("#pin");
+    }
   }
   assert.deepEqual(errors,[]);
   console.log({mobile,frames:times.length,fields:result.names.length,surface:result.probe});
