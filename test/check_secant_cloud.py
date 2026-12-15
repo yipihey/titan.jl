@@ -14,7 +14,7 @@ from compare_cloud_states import checkpoint_config,read
 from refinement_cost import stamp
 
 
-def check(control,base,run,trial,out):
+def check(control,base,run,trial,out,*,first_change=False):
     log=rows(trial/"solver.csv")
     count=len(log)
     assert count>0
@@ -36,9 +36,9 @@ def check(control,base,run,trial,out):
     assert cfg==tomllib.loads((run/"config.toml").read_text())
     diag=rows(trial/"diagnostics.csv")
     assert len(diag)==count+1
-    # The startup comparison stops before either numerical change
-    # alters the state. Later tests must compare errors at equal time.
-    for k in range(count+1):
+    # Require exact startup. A separate first-change test may compare
+    # one differing endpoint, still at the identical two-part clock.
+    for k in range(count+1-int(first_change)):
         name=f"ck_{k:09d}.h5"
         for group in ("/state","/meta"):
             subprocess.run(["h5diff","-q",control/"ck"/name,run/"ck"/name,group,group],check=True)
@@ -52,6 +52,8 @@ def check(control,base,run,trial,out):
         assert a==checkpoint_config(changed) and t==u==stamp(diag[k],"time")
         if k==0:
             assert x==y
+        elif first_change:
+            assert x!=y
         results.extend(profiles(str(k),t,x,y))
     totals=list(interval_totals(base,trial,diag,count))
     stages=rows(trial/"h2_stages.csv")
@@ -76,6 +78,6 @@ def check(control,base,run,trial,out):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=6:
-        raise RuntimeError("Expected BASE BASE_PREFIX TRIAL TRIAL_PREFIX OUT with assertions")
-    check(*map(Path,sys.argv[1:]))
+    if not __debug__ or len(sys.argv)<6 or sys.argv[6:] not in ([],["--first-change"]):
+        raise RuntimeError("Expected BASE BASE_PREFIX TRIAL TRIAL_PREFIX OUT [--first-change] with assertions")
+    check(*map(Path,sys.argv[1:6]),first_change=len(sys.argv)>6)

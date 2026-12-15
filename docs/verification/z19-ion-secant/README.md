@@ -12,6 +12,8 @@ the [H₂ secant predictor](../z19-gravity-time/candidate/hot/helium/step266/REA
 and per-stage work accounting. The predictor is opt-in. Its final
 gas solve must use an unmixed line field. No convergence threshold
 or physical input was changed.
+The [step 64 investigation](growth/README.md) isolates the first
+numerical difference and checks timestep proposals through 88.
 
 ## Startup through 1,370.415 years
 

@@ -42,6 +42,10 @@ def growth_caps(n,cauchy,err):
 def growth_bounds(folder):
     """Enclose the possible controller-only factors without inventing stage counts."""
     solver={int(r["step"]):r for r in rows(folder/"solver.csv")}
+    stages={}
+    for row in rows(folder/"h2_stages.csv"):
+        if "newton" in row:
+            stages.setdefault(int(row["step"]),[]).append(int(row["newton"]))
     limits=rows(folder/"limits.csv")
     start,end=(int(limits[i]["step"]) for i in (0,-1))
     for w,l in zip(work(folder,start,end),limits,strict=True):
@@ -67,7 +71,13 @@ def growth_bounds(folder):
         # transfers there is no discarded cross-stage retry in the sum.
         candidates=[]
         total=w["newton"]
-        for mid in range(w["midpoint"],total-w["endpoint"]+1):
+        if stages:
+            mid,end_count=stages[k]
+            assert mid+end_count==total and mid>=w["midpoint"] and end_count>=w["endpoint"]
+            splits=(mid,)
+        else:
+            splits=range(w["midpoint"],total-w["endpoint"]+1)
+        for mid in splits:
             n=max(mid,total-mid)
             for flag in (False,True):
                 old,new=growth_caps(n,flag,err)
