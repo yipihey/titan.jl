@@ -59,6 +59,10 @@ alone pass that threshold in every trial. These observations reproduce
 an [earlier failure mode](../../../../newton/README.md). They do not
 justify dropping any equation from the convergence test.
 
+The [extra weak-group constraint in 5c940226](wien/README.md) reduces
+work in both tests. The LW energy distribution remains sensitive
+to the solver rule even at equal physical times.
+
 ## Explorer and verification
 
 The [binary replay](view/snapshot.json) contains 97 frames.
