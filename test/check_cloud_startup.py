@@ -49,6 +49,11 @@ def compare_startup(base,trial,reference=None,continuation=None,*,run="run57"):
     fields = list(records(trial/"start.csv"))
     if len(fields)!=49 or any(int(row["changed"])!=0 for row in fields):
         raise ValueError("Changed initial state")
+    yield from interval_totals(base,trial,published,join,reference,continuation)
+
+
+def interval_totals(base,trial,published,join,reference=None,continuation=None):
+    """Integrate only after each solver and diagnostic time agrees."""
     start = join if continuation else 0
     stop = len(published)-1
     expected = list(map(clock,published))

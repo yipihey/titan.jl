@@ -15,7 +15,7 @@ function ledger(file) {
 }
 
 (async()=>{
-  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  const browser = await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
   try {
     const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
     const errors = [];
@@ -27,10 +27,13 @@ function ledger(file) {
     const names = JSON.parse("["+header+"]");
     const counters = ["h2_transfers","h2_reuses"];
     const fields = ["solves","held_erg_s","escaped_erg_s","relative","thermal"];
+    const stageRows = ledger("h2_stages.csv");
+    if (stageRows.length && Object.hasOwn(stageRows[0],"newton"))
+      fields.push("newton","gmres","predictions","first_thermal","thermal_zone");
     const stages = ["midpoint","endpoint"];
     const keys = counters.concat(stages.flatMap(stage=>fields.map(k=>"h2_"+stage+"_"+k)));
     const solver = new Map(ledger("solver.csv").map(r=>[r.step,r]));
-    const lines = new Map(ledger("h2_stages.csv").map(r=>[r.step+"_"+r.stage,r]));
+    const lines = new Map(stageRows.map(r=>[r.step+"_"+r.stage,r]));
     assert(records.length>1);
     for (const line of records) {
       const cells = line.split(","), step = cells[names.indexOf("step")];
