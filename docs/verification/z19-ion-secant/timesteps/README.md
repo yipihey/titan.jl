@@ -7,7 +7,12 @@ and [stage replay at 595](../newton/infrared/README.md) separate
 two distinct issues. Tracking actual use of the previous Newton
 matrix can avoid an unnecessary repeat. The proposed growth limits
 do not anticipate the sudden timestep reduction at 741. Angular
-admissibility is checked after material convergence.
+admissibility is checked after material convergence. Of 123
+[late decisions](../newton/infrared/cliff/retries/README.md) that
+could be screened, 19 preceded retries. Both growth rules would
+give identical proposals for all 19. The [guarded endpoint
+retry](../newton/infrared/recovery/solver/README.md) has now
+been implemented and replayed in a separate checkout.
 
 The [combined set through 519](late/README.md) compares each
 proposed limit to the following attempt and its actual retry

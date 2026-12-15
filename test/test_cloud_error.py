@@ -3,6 +3,7 @@ import math
 import unittest
 
 from check_cloud_error import GAMMA, C2, check_stages, split_winner
+from check_step_growth import cauchy_flag
 from cloud_step_limits import cooling_error
 
 
@@ -57,6 +58,18 @@ class StageRetries(unittest.TestCase):
 
     def test_directional_retry(self):
         self.assertEqual(self.replay(),1.)
+
+    def test_growth_requires_matching_clean_stages(self):
+        a,b = (dict(r,niters=3,ncauchy=0) for r in self.trace[1:])
+        stages = [dict(stage=name,newton=3,relative=0.,thermal=0.)
+                  for name in ("midpoint","endpoint")]
+        self.assertFalse(cauchy_flag([a,b],stages,1.))
+        for first,last in ((1,0),(0,1)):
+            self.assertTrue(cauchy_flag([dict(a,ncauchy=first),dict(b,ncauchy=last)],stages,1.))
+        for bad in ([b,a],[a],[a,b,b],[a,dict(b,thermal=1.e-9)],[a,dict(b,dt=1.)],
+                    [a,dict(b,reason="mean")],[a,dict(b,niters=2)],[a,dict(b,ncauchy=4)]):
+            with self.subTest(trace=bad), self.assertRaises((ValueError,AssertionError)):
+                cauchy_flag(bad,stages,1.)
 
     def test_inconsistent_sign(self):
         self.trace[0]["minimum_I"] = 1.

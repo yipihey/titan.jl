@@ -39,13 +39,31 @@ def growth_caps(n,cauchy,err):
     return old,1.35 if small and n>=7 else old
 
 
-def growth_bounds(folder):
+def cauchy_flag(trace,stages,dt):
+    """Match a clean step to its two replayed stages before using its Cauchy counts."""
+    from check_radiation_trace import GAMMA,C2
+    assert [r["stage"] for r in stages]==["midpoint","endpoint"]
+    for row,original,theta,frac in zip(trace,stages,(.5,1.),(GAMMA,C2),strict=True):
+        assert row["reason"]=="ok" and float(row["theta"])==theta
+        assert float(row["dt"])==frac*dt and 0<=int(row["ncauchy"])<=int(row["niters"])
+        assert int(row["niters"])==int(original["newton"])
+        for key in ("relative","thermal"):
+            assert float(row[key])==float(original[key])
+    return any(int(row["ncauchy"]) for row in trace)
+
+
+def growth_bounds(folder, *, traces=()):
     """Enclose the possible controller-only factors without inventing stage counts."""
     solver={int(r["step"]):r for r in rows(folder/"solver.csv")}
+    replay={}
+    unmatched=set(traces)
+    for path in unmatched:
+        for row in rows(path):
+            replay.setdefault(int(row["step"]),[]).append((path,row))
     stages={}
     for row in rows(folder/"h2_stages.csv"):
         if "newton" in row:
-            stages.setdefault(int(row["step"]),[]).append(int(row["newton"]))
+            stages.setdefault(int(row["step"]),[]).append(row)
     limits=rows(folder/"limits.csv")
     start,end=(int(limits[i]["step"]) for i in (0,-1))
     for w,l in zip(work(folder,start,end),limits,strict=True):
@@ -72,14 +90,21 @@ def growth_bounds(folder):
         candidates=[]
         total=w["newton"]
         if stages:
-            mid,end_count=stages[k]
+            mid,end_count=(int(row["newton"]) for row in stages[k])
             assert mid+end_count==total and mid>=w["midpoint"] and end_count>=w["endpoint"]
             splits=(mid,)
         else:
             splits=range(w["midpoint"],total-w["endpoint"]+1)
+        flags=(False,True)
+        # A saved angular trace for a clean step includes the Cauchy count
+        # of each whole stage, even with repeated H₂ field updates.
+        if k in replay:
+            path,={path for path,_ in replay[k]}
+            flags=(cauchy_flag([row for _,row in replay[k]],stages[k],dt),)
+            unmatched.discard(path)
         for mid in splits:
             n=max(mid,total-mid)
-            for flag in (False,True):
+            for flag in flags:
                 old,new=growth_caps(n,flag,err)
                 if math.isclose(factor(old),observed,rel_tol=8*sys.float_info.epsilon):
                     candidates.append((n,factor(new)-factor(old)))
@@ -89,6 +114,8 @@ def growth_bounds(folder):
                    outgoing=observed,min_change=min(changes),max_change=max(changes),
                    next_newton_rejections=solver[k+1]["rejected_newton"],
                    next_error_rejections=solver[k+1]["rejected_error"])
+    if unmatched:
+        raise ValueError(f"No clean decision matched {unmatched}")
 
 
 def compare_proposals(folder):
@@ -194,14 +221,16 @@ if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
     folder=Path(sys.argv[1])
-    if len(sys.argv)==4 and sys.argv[2]=="--pair":
+    if len(sys.argv)>=4 and sys.argv[2]=="--resolve":
+        records=list(growth_bounds(folder,traces=map(Path,sys.argv[3:])))
+    elif len(sys.argv)==4 and sys.argv[2]=="--pair":
         records=list(measure(folder,Path(sys.argv[3])))
     elif sys.argv[2:] in ([],["--exposure"],["--bounds"],["--compare"]):
         method={"--exposure":exposure,"--bounds":growth_bounds,"--compare":compare_proposals}.get(
             sys.argv[2] if len(sys.argv)>2 else None,measure)
         records=list(method(folder))
     else:
-        raise ValueError("Expected PREFIX [--exposure|--bounds|--compare|--pair TRACE/ANCHOR]")
+        raise ValueError("Expected PREFIX [--exposure|--bounds|--compare|--resolve ANGULAR...|--pair TRACE/ANCHOR]")
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)

@@ -136,7 +136,9 @@ limit would leave 78 decisions unchanged. In the remaining 45
 the effect depends on an unrecorded flag. Of the 19 following
 steps that retried, 17 would have the same proposal regardless.
 The archived counts alone leave two cases open, after 625
-and 740. The replay resolves 740 as unchanged, leaving 625 open.
+and 740. The [paired replays](retries/README.md) resolve both.
+The new growth limit leaves the initial proposal unchanged
+before all 19 of these retries.
 A screen at fixed states cannot predict the later trajectory.
 
 The largest slowdown occurred with only three Newton iterations
