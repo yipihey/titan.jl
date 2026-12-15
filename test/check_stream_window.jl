@@ -34,7 +34,11 @@ function lw_trial_contract(base,trial,cfg,mode)
         return c
     end
     c=incoming_contract(c,trial,cfg,mode)
-    mode==:endpoint ? method_contract(c,("cloud_lw_endpoint.jl",)) : c
+    if mode in (:endpoint,:partition)
+        c=method_contract(c,("cloud_lw_endpoint.jl",))
+        mode==:partition && (c=method_contract(c,("cloud_lw_partition.jl",)))
+    end
+    c
 end
 
 function install_matched_snapshot()
@@ -81,12 +85,12 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         @assert all(isequal(ref.data[key],firststep.data[key]) for key in
                     ("h","χ","q","bath","angular_sha256"))
         @assert firststep.st.dt_next==firststep.st.dt*parse(Float64,first(decisions).factor)
-    elseif mode in (:iterate,:incoming,:matched,:endpoint)
+    elseif mode in (:iterate,:incoming,:matched,:endpoint,:partition)
         contract=lw_trial_contract(base,trial,cfg,mode)
         @assert start<=target && length(records)==1
         checks=energy_rows(joinpath(trial,"verification.csv"))
         @assert Set(parse(Float64,r.theta) for r in checks)==Set((0.5,1.0))
-        if mode==:endpoint
+        if mode in (:endpoint,:partition)
             log=energy_rows(joinpath(trial,"material.csv"))
             @assert getproperty.(log,:solve)==unique(r.solve for r in checks)
             for a in log
@@ -111,7 +115,7 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         end
         @assert material==parse(Int,only(records).niters)
     else
-        error("Expected growth, iterate, incoming, matched or endpoint")
+        error("Expected growth, iterate, incoming, matched, endpoint or partition")
     end
     a=inspect_path(out,start,:original,series,base,seed,geo,target-start+1)
     b=inspect_path(out,start,mode,trial,contract,seed,geo,length(records))

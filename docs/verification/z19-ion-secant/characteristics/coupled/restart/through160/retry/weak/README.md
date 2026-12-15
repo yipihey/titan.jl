@@ -60,6 +60,9 @@ steps, error accumulation checks and timestep refinement before
 use in the continuous calculation. Weak or shielded H₂ chemistry
 alone cannot certify the field for heating or momentum transfer.
 
+The [partitioned solver trial](partition.md) tests the change to the
+inner solve without relaxing the final accuracy of any equation.
+
 ## Reproduction
 
 Use the [parent environment](../../README.md#reproduction).

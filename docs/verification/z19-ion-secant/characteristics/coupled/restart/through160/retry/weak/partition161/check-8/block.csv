@@ -1,0 +1,2 @@
+step,solve,theta,start,iter,lagged,thin,gap,bound,failures,energy,flux,lin,delta,negative,lowest,node,gas,gas_change,status
+161,8,1.0,recorded,0,Val{:response}(),68,9.642916995175248e-11,0.9596070918414006,0,1.5072092113468868e-9,1.5043106905749622e-9,1.5923226791645783e-23,6.213036375569252e-7,0,1.850929964399403e-26,100,5.732261086895212e-14,0.0,resolved
