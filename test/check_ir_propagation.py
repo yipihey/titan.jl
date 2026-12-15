@@ -8,6 +8,7 @@ from check_radiation_trace import B, C2, GAMMA, save, rows as records
 from cloud_ir_balance import C_LIGHT
 from cloud_ir_chords import chords, stages
 from cloud_ir_link import directional
+from cloud_ir_profile import response, weights
 from cloud_ray_balance import history
 
 
@@ -42,23 +43,6 @@ def forcing(rows,old,face):
     return rows,exits
 
 
-def weights(d):
-    """phi=(1-exp(-d))/d and psi=(1-phi)/d, including zero extinction."""
-    if not 0<=d<math.inf:
-        raise ValueError("Invalid optical depth")
-    if d>=1:
-        phi=-math.expm1(-d)/d
-        return phi,(1-phi)/d
-    term=psi=.5
-    k=3
-    while True:
-        term*=-d/k
-        if psi+term==psi:
-            return 1-d*psi,psi
-        psi+=term
-        k+=1
-
-
 def segment(I,L,chi,emit,old,ih,balanced,bath=0.):
     """Hold the old mean, optionally restoring a steady within-path variation."""
     phi,psi=weights((chi+ih)*L)
@@ -83,7 +67,7 @@ def segment(I,L,chi,emit,old,ih,balanced,bath=0.):
     return exit_value,average
 
 
-def march(paths,inputs,old,theta,h,*,correct=False,balanced=False):
+def march(paths,inputs,old,theta,h,*,correct=False,balanced=False,kind=None,incident=None):
     """Excess intensities. h=∞ supplies the stationary formal solution."""
     rows,exits=inputs
     bath=rows[0]["bath"]
@@ -91,9 +75,17 @@ def march(paths,inputs,old,theta,h,*,correct=False,balanced=False):
     new=[0.]*len(old)
     for start,path in paths:
         I=0. if start is None else exits[start]-bath
+        upstream=(I+bath if incident is None else incident,0.)
         for p,k,L,_ in path:
             x=rows[k]
-            I,mean=segment(I,L,x["chi"],x["emit"],old[p],ih,balanced,bath)
+            if kind is None:
+                I,mean=segment(I,L,x["chi"],x["emit"],old[p],ih,balanced,bath)
+            else:
+                src,upstream=response(L,x["chi"],x["emit"]+bath*x["chi"],ih,
+                                      old[p]+bath,upstream,kind)
+                d=(x["chi"]+ih)*L
+                mean=weights(d)[0]*(I+bath)+src.mean-bath
+                I=math.exp(-d)*(I+bath)+src.exit-bath
             assert I>=-bath
             if correct:
                 mean+=(mean+bath)*(x["shift"]/x["J"])
@@ -102,10 +94,10 @@ def march(paths,inputs,old,theta,h,*,correct=False,balanced=False):
     return new
 
 
-def advance(paths,old,pair,dt,**options):
-    mid=march(paths,pair[0],old,.5,C_LIGHT*GAMMA*dt/2,**options)
+def advance(paths,old,pair,dt,*,boundary_history=(None,None),**options):
+    mid=march(paths,pair[0],old,.5,C_LIGHT*GAMMA*dt/2,incident=boundary_history[0],**options)
     history=[x+B*(x-y) for x,y in zip(mid,old,strict=True)]
-    end=march(paths,pair[1],history,1.,C_LIGHT*C2*dt,**options)
+    end=march(paths,pair[1],history,1.,C_LIGHT*C2*dt,incident=boundary_history[1],**options)
     return end
 
 
@@ -113,31 +105,45 @@ def measure(paths,bath,old):
     return math.fsum(w*(bath+old[p]) for _,path in paths for p,_,_,w in path if w)
 
 
-def wave(cells,steps,balanced):
+def wave(cells,steps,balanced=False,*,kind=None,history=False,edges=None):
     """Driven absorbing slab. Choose length and light crossing time as units."""
-    dx=1/cells
+    if edges is None:
+        widths=[1/cells]*cells
+        edges=[i/cells for i in range(cells+1)]
+    else:
+        widths=[b-a for a,b in zip(edges[:-1],edges[1:],strict=True)]
+        assert len(widths)==cells and min(widths)>0 and edges[0]==0 and edges[-1]==1
     duration=.75
     dt=duration/steps
     frequency=2j*math.pi
     def solution(t):
         # Integrate exp(-2x) (1 + sin(2π(t-x))/4) over each cell.
         def average(i,slope):
-            return cmath.exp(slope*i*dx)*(cmath.exp(slope*dx)-1)/(slope*dx)
+            z=slope*widths[i]
+            return cmath.exp(slope*edges[i])*(cmath.exp(z)-1)/z
         return [average(i,-2).real+(cmath.exp(frequency*t)*average(i,-2-frequency)).imag/4
                 for i in range(cells)]
     def boundary(t):
         return 1+math.sin(2*math.pi*t)/4
     medium=[dict(bath=0.,chi=2.,emit=0.)]*cells
-    paths=[(0,[(i,i,dx,1.) for i in range(cells)])]
+    paths=[(0,[(i,i,w,1.) for i,w in enumerate(widths)])]
     state=solution(0.)
     for i in range(steps):
         tr=(boundary(i*dt)+boundary((i+GAMMA)*dt))/2
         pair=(medium,[tr]),(medium,[boundary((i+1)*dt)])
-        state=advance(paths,state,pair,dt/C_LIGHT,balanced=balanced)
+        if history:
+            start=boundary(i*dt)
+            end_tr=boundary((i+GAMMA)*dt)
+            old=(start,end_tr+B*(end_tr-start))
+        else:
+            old=(None,None)
+        state=advance(paths,state,pair,dt/C_LIGHT,balanced=balanced,kind=kind,boundary_history=old)
     reference=solution(duration)
     errors=[abs(x-y) for x,y in zip(state,reference,strict=True)]
+    def integral(values):
+        return math.fsum(w*x for w,x in zip(widths,values,strict=True))
     return dict(cells=cells,steps=steps,balanced=balanced,
-                relative_l1=math.fsum(errors)/math.fsum(reference),peak=max(errors))
+                relative_l1=integral(errors)/integral(reference),peak=max(errors))
 
 
 def study(root,face=29,zone=53):

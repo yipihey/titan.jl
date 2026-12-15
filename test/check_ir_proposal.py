@@ -69,7 +69,7 @@ def check_times(initial,folder,start,n):
     return sequence
 
 
-def check(root,pin,parent,folder,out,levels):
+def check(root,pin,parent,folder,out,levels,*,kind="constant"):
     step,start=759,595
     initial=parent/f"trial-{start}.h5"
     stages,states,steps,differences,results,budgets,radiation=[],[],[],[],[],[],[]
@@ -92,7 +92,7 @@ def check(root,pin,parent,folder,out,levels):
             assert row["step"]==rad["step"] and row["dt_s"]==rad["dt_s"]
             assert float(rad["relative"])==float(rad["gross_erg"])/float(rad["energy_erg"])
             radiation.append(dict(bins=n,**rad))
-        records,samples,_=verify(root,pin,path,step,start,parent=parent,proposal=True)
+        records,samples,_=verify(root,pin,path,step,start,parent=parent,proposal=True,kind=kind)
         assert len(records)==2*n and len(samples)==n
         assert all(x["zone"]==28 for x in records)
         stages.extend(dict(bins=n,**x) for x in records)
@@ -124,8 +124,13 @@ def check(root,pin,parent,folder,out,levels):
 
 
 if __name__=="__main__":
+    kind="constant"
+    if sys.argv[1:2] and sys.argv[1].startswith("--history="):
+        kind=sys.argv.pop(1).split("=",1)[1]
+        if kind not in ("shape","fit"):
+            raise ValueError("Expected --history=shape or --history=fit")
     if not __debug__ or len(sys.argv)<7:
         raise RuntimeError("Expected RUN PIN PARENT TRIAL NEW_OUT BINS... with assertions")
     with localcontext() as context:
         context.prec=80
-        check(*map(Path,sys.argv[1:6]),list(map(int,sys.argv[6:])))
+        check(*map(Path,sys.argv[1:6]),list(map(int,sys.argv[6:])),kind=kind)

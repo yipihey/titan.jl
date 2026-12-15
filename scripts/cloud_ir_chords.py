@@ -50,13 +50,13 @@ def chords(r, j, nodes):
             yield area*(2*x/nodes),[right-left for left,right in zip(z,z[1:])]
 
 
-def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=None):
+def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=None, profile=None):
     """Optional boundary=(first exterior zone, gain) scales emerging
     intensities once. A mapping gives a gain for each exterior zone.
     Pressure weights use one mean per annulus."""
     gains = {} if boundary is None else dict([boundary]) if isinstance(boundary,tuple) else boundary
-    if pressure is not None and nodes:
-        raise ValueError("Need annular means for pressure")
+    if nodes and (pressure is not None or profile is not None):
+        raise ValueError("Need annular means for pressure and fitted histories")
     n = len(rows)
     k = zone-1
     if not (0<k<n and nodes>=0 and len(old)==n*(n+1)):
@@ -80,10 +80,16 @@ def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=
                         I *= gains[i+1]
                     depth = a[i]*L[i-j]
                     frac = -math.expm1(-depth)
-                    S = source(i,direction)
+                    if profile is None:
+                        S = source(i,direction)
+                        intensity = S+(I-S)*(frac/depth)
+                        exit_source = frac*S
+                    else:
+                        src = profile[first+i-j+direction]
+                        intensity = I*(frac/depth)+src.mean
+                        exit_source = src.exit
                     if i==k:
                         w = area*L[i-j]/V
-                        intensity = S+(I-S)*(frac/depth)
                         moments.append(w*intensity)
                         if pressure is not None:
                             pressure.append(radial_weight(r,j,k)*intensity/V)
@@ -94,7 +100,7 @@ def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=
                             inner.append(area*I)
                             if incident is not None:
                                 incident.append((area*I,math.exp(-depth)))
-                    I = I*math.exp(-depth)+frac*S
+                    I = I*math.exp(-depth)+exit_source
                     if i==k:
                         if direction==0 and j<k:
                             inner.append(-area*I)
@@ -120,7 +126,7 @@ def radial_weight(r,j,k):
                                     -outside(b,hi),outside(b,lo)])
 
 
-def power_limits(rows, old, zone, *, outer_area=False):
+def power_limits(rows, old, zone, *, outer_area=False, profile=None):
     """Necessary bounds on net outer power/c with fixed net inner power/c.
 
     The first uses the production annuli, allowing arbitrary nonnegative
@@ -139,15 +145,24 @@ def power_limits(rows, old, zone, *, outer_area=False):
     inward,outward,transmit,q = [],[],[],[]
     for j in range(k+1):
         m = j*n-j*(j-1)//2+k-j
-        qi,qo = (source+old[i]/y["h"] for i in (m,m+len(old)//2))
-        q.extend((qi,qo))
         # Only this shell is needed. Rebuilding every path at each
         # shell would make a full stage check cubic in mesh size.
         lo,hi = r[j:j+2]
         area = math.pi*((hi-lo)*(hi+lo))
         inner = mean_height(lo,hi,r[k]) if k>j else 0.
         depth = a*(mean_height(lo,hi,r[k+1])-inner)
-        weight = area*(-math.expm1(-depth))/a
+        indices = m,m+len(old)//2
+        if profile is None:
+            qi,qo = (source+old[i]/y["h"] for i in indices)
+            q.extend((qi,qo))
+            weight = area*(-math.expm1(-depth))/a
+        else:
+            # Exact source contribution and extrema of the monotone
+            # old profile for the continuous upper bound.
+            qi,qo = (profile[i].exit for i in indices)
+            for i in indices:
+                q.extend((profile[i].minimum,profile[i].maximum))
+            weight = area
         t = math.exp(-depth)
         outward.append(weight*qo)
         if j<k:

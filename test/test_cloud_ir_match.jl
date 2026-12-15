@@ -115,4 +115,9 @@ end
 root = only(ARGS)
 cfg = Titan.load_config(joinpath(root,"config.toml"))
 install_match(root,cfg,(;T_rad_outer=cfg.radiation.t_cmb,rad_outer=:cmb))
-Base.invokelatest(check_match)
+for kind in (:constant,:shape,:fit)
+    profile_match[] = kind
+    @testset "History $kind" begin
+        Base.invokelatest(check_match)
+    end
+end

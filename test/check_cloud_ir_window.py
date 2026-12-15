@@ -50,7 +50,7 @@ def midpoint_reference(previous,folder,key):
     return result[:n],result[n:],[0.]*n,[0.]*n
 
 
-def verify(root,manifest,folder,step,start_step,*,control=False,parent=None,proposal=False):
+def verify(root,manifest,folder,step,start_step,*,control=False,parent=None,proposal=False,kind="constant"):
     assert not proposal or parent is not None
     pins = sorted({0,*range(start_step,step+1)}) if parent is None else [0,step]
     pinned_provenance(root,manifest,pins)
@@ -108,7 +108,7 @@ def verify(root,manifest,folder,step,start_step,*,control=False,parent=None,prop
             expected=h if idx==last else None
             if proposal and idx==first+1:
                 expected=midpoint_reference(saved,folder,last)
-            record = check_stage(rows_now,old,link,expected=expected)
+            record = check_stage(rows_now,old,link,expected=expected,kind=kind)
             if expected is not None:
                 assert record["history_error"] < 1e-12
             records.append(record)

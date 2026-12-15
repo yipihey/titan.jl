@@ -107,17 +107,21 @@ if matching || be_control
     method = popfirst!(ARGS)
     include("cloud_ir_match.jl")
     distributed_match[] = method=="--distributed"
+    if distributed_match[] && !isempty(ARGS) && startswith(first(ARGS),"--history=")
+        profile_match[] = Symbol(split(popfirst!(ARGS),'=';limit=2)[2])
+        profile_match[] in (:shape,:fit) || error("Expected shape or fit")
+    end
 end
 opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
     (;start=parse(Int,split(popfirst!(ARGS),'=';limit=2)[2])) : (;)
 if matching && !isempty(ARGS) && startswith(first(ARGS),"--schedule=")
     opts = (;opts...,schedule=split(popfirst!(ARGS),'=';limit=2)[2])
 end
-if matching && !isempty(ARGS) && startswith(first(ARGS),r"^--(refine-trial|proposal)=")
+if matching && !isempty(ARGS) && startswith(first(ARGS),r"^--(refine-trial|proposal|restart-crossing)=")
     option,parent=split(popfirst!(ARGS),'=';limit=2)
-    opts = (;opts...,parent,proposal=option=="--proposal")
+    opts = (;opts...,parent,proposal=option=="--proposal",crossing=option=="--restart-crossing")
 end
-length(ARGS)>=6 || error("Expected [--continuity] [--match | --distributed | --be-control] [--start=N] [--schedule=CSV | --refine-trial=DIR | --proposal=DIR] TABLES RUN PIN OUTPUT STEP BINS...")
+length(ARGS)>=6 || error("Expected [--continuity] [--match | --distributed [--history=shape|fit] | --be-control] [--start=N] [--schedule=CSV | --refine-trial=DIR | --proposal=DIR | --restart-crossing=DIR] TABLES RUN PIN OUTPUT STEP BINS...")
 if matching
     let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
         install_match(ARGS[2],cfg,bc)

@@ -6,7 +6,9 @@ import Titan.TimeRays as Rays
 using Titan.Residuals: value, vefq, _radiation_face_energy, _work_pressure, _thin_work_pressure
 using Titan.MultigroupRad: flux_tie_weight
 using Titan.Constants: C_LIGHT
+include("ir_profile.jl")
 
+const profile_match = Ref(:constant)
 const match_hi = Ref(NaN)
 const match_lo = Ref(NaN)
 const distributed_match = Ref(false)
@@ -49,7 +51,15 @@ function illuminate!(w,stage,old,out,bath,h,chi,emit;distributed=distributed_mat
     geo = stage.grid
     g = geo.disk
     exits = similar(out.outward)
-    Rays.record_outgoing!(out,old,g,chi,emit,h,0.,exits)
+    if profile_match[]==:constant
+        Rays.record_outgoing!(out,old,g,chi,emit,h,0.,exits)
+    else
+        # Recover the old angular profile from history, independent
+        # of the current incident beam. Its homogeneous response is
+        # therefore the same exponential for either reconstruction.
+        fit = profile_match[]==:fit ? inferred_emission : nothing
+        shaped_sweep!(out,old,g,chi,emit,h,0.,bath,fit;exits)
+    end
     f = view(w.f_edd,1,:)
     Rays.factors!(f,geo,out,bath)
     # In distributed mode this index is used for reporting only.
@@ -161,7 +171,7 @@ end
 
 # A parent trial can have different numbering and state from the
 # archive. Only its final time must match the archived comparison time.
-function refine_trial(tables,root,pin,out,step,bins,start,parent;proposal=false)
+function refine_trial(tables,root,pin,out,step,bins,start,parent;proposal=false,crossing=false)
     distributed_match[] && first(bins)==1 && issorted(bins) && allunique(bins) &&
         all(ispow2,bins) || error("Expected distributed control followed by binary subdivisions")
     verify_cloud_inputs(root,pin,[0,step])
@@ -180,7 +190,12 @@ function refine_trial(tables,root,pin,out,step,bins,start,parent;proposal=false)
     else
         goal,b = load_checkpoint(last(files))
         duration,target=goal.dt,_clock(goal)
-        b==cfg && goal.step==start+1 && target==archive &&
+        if crossing
+            bins==[1] && _clock(s)<archive<target || error("Need a single archived clock crossing")
+        else
+            target==archive || error("Parent and archive do not end at the same clock")
+        end
+        b==cfg && goal.step==start+1 &&
             Titan.State.clock_after(_clock(s)...,duration)==target ||
             error("Parent trajectory does not match requested interval")
     end
@@ -209,10 +224,10 @@ function refine_trial(tables,root,pin,out,step,bins,start,parent;proposal=false)
     verify_cloud_inputs(root,pin,[0,step])
 end
 
-function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing,parent=nothing,proposal=false)
+function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing,parent=nothing,proposal=false,crossing=false)
     if !isnothing(parent)
         isnothing(schedule) || error("Use either a schedule or a parent trajectory")
-        return refine_trial(tables,root,pin,out,step,bins,start,parent;proposal)
+        return refine_trial(tables,root,pin,out,step,bins,start,parent;proposal,crossing)
     end
     n = only(bins)
     0<=start<step && n>=1 || error("Expected a valid interval and positive subdivision count")

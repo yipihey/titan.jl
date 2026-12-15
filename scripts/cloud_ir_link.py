@@ -9,10 +9,11 @@ import math
 from pathlib import Path
 import sys
 
+from cloud_ir_profile import sources
 from cloud_ir_chords import chords, integrate, power_limits, stages
 
 
-def directional(data,old,gains,*,expected=None,exit_face=None):
+def directional(data,old,gains,*,expected=None,exit_face=None,profile=None):
     """Reintegrate every prescribed ray and locate the worst total
     intensity at the stage endpoint. The BDF input can be fictitious."""
     n = len(data)
@@ -37,10 +38,16 @@ def directional(data,old,gains,*,expected=None,exit_face=None):
                 old_excess = old[first+i-j+direction]
                 a = x["chi"]+invh
                 depth = a*lengths[i-j]
-                S = bath+(x["emit"]+old_excess*invh)/a
                 weight = -math.expm1(-depth)
-                angle = S+(I-S)*(weight/depth)
-                I = I*math.exp(-depth)+S*weight
+                if profile is None:
+                    S = bath+(x["emit"]+old_excess*invh)/a
+                    angle = S+(I-S)*(weight/depth)
+                    exit_source = S*weight
+                else:
+                    src = profile[first+i-j+direction]
+                    angle = I*(weight/depth)+src.mean
+                    exit_source = src.exit
+                I = I*math.exp(-depth)+exit_source
                 if direction and exit_face is not None and i+1==exit_face[0]:
                     exit_face[1].append(I)
                 raw_min = min(raw_min,angle)
@@ -70,7 +77,8 @@ def directional(data,old,gains,*,expected=None,exit_face=None):
                 history_error=worst if expected is not None else None)
 
 
-def check_stage(data, old, link, *, expected=None):
+def check_stage(data, old, link, *, expected=None, kind="constant"):
+    profile = None if kind=="constant" else sources(data,old,chords,kind)
     # In a native control no face applies a gain. Locate the same
     # transition from the flux weights and leave the link gap empty.
     k = (int(link["j"])-1 if link is not None else
@@ -107,7 +115,7 @@ def check_stage(data, old, link, *, expected=None):
     for zone in range(k,min(len(data),k+2)+1):
         x,y = data[zone-2:zone]
         press = []
-        pin,pout,mean,_ = integrate(data,old,zone,0,boundary=gains,pressure=press)
+        pin,pout,mean,_ = integrate(data,old,zone,0,boundary=gains,pressure=press,profile=profile)
         inc = y.get("increment",float(link["increment"]) if link is not None and zone==k+1 else 0.)
         # In an isotropic bath the net face flux can vanish. Compare
         # against the sum of hemisphere scales, including background.
@@ -124,7 +132,7 @@ def check_stage(data, old, link, *, expected=None):
         raise ValueError(f"Inconsistent angular record {right['id']}, gap {peak}")
     if gap is not None and not gap<1e-12:
         raise ValueError(f"Unresolved pressure work at {link['id']}")
-    limits = [power_limits(data,old,z+1,outer_area=True) for z in range(len(data))]
+    limits = [power_limits(data,old,z+1,outer_area=True,profile=profile) for z in range(len(data))]
     def ratio(which):
         name = which+"_limit_c"
         if not all(b[name]>0 for b in limits):
@@ -135,6 +143,11 @@ def check_stage(data, old, link, *, expected=None):
     ratios = list(map(max,native,continuous))
     if not all(map(math.isfinite,ratios)):
         raise ValueError("Nonfinite power ratio")
+    limits_used={}
+    if profile is not None:
+        limits_used=dict(incident_limited=sum(x.binding=="incident" for x in profile),
+                         exit_limited=sum(x.binding=="exit" for x in profile),
+                         min_history=min(old)+right["bath"])
     return dict(id=int(right["id"]),step=int(right["step"]),dt=right["dt"],theta=right["theta"],
                 ok=right["ok"],bad=right["bad"],zone=k+1,gain=gain,
                 incident_c=left["lab_c"],unadjusted_c=left["ray_c"],
@@ -143,7 +156,8 @@ def check_stage(data, old, link, *, expected=None):
                 f=right["f"],lab_gap=gap,ray_error=peak,
                 native=native[k],continuous=continuous[k],
                 peak_zone=ratios.index(max(ratios))+1,peak_ratio=max(ratios),
-                violations=sum(q>1 for q in ratios),**directional(data,old,gains,expected=expected))
+                violations=sum(q>1 for q in ratios),**limits_used,
+                **directional(data,old,gains,expected=expected,profile=profile))
 
 
 def check(folder):

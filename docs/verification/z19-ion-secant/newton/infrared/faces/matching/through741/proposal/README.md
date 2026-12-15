@@ -174,6 +174,12 @@ stationary fields only addresses part of the problem. Test a
 spatially resolved history for moving signals, signed stage inputs,
 angular work and coupled restarts before adopting any change.
 
+The [coupled reconstruction trial](fit/README.md) now tests two
+profiles on this interval. Both reduce the outer energy sensitivity.
+The two-segment fit performs better on moving waves but exposes a
+large ambiguity in the escaping power and a growing discrepancy at
+the moment interface. The current production solver remains unchanged.
+
 ## Conservation, conditioning and cost
 
 The [energy ledger](ledger.csv) gives a sum of absolute step
