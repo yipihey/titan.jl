@@ -16,28 +16,32 @@ def fields(records, key):
     return [float(r[key]) for r in records]
 
 
-def check(path, trace, tol, lagged):
+def check(path, trace, tol, lagged, *, budget=8):
+    """Check every recorded update. Only original coordinates can use the native trace."""
     log = rows(path/"block.csv")
     data = iter(rows(path/"shells.csv"))
     last, resolved = {}, {}
     for key, group in groupby(log, lambda v: (v["step"], v["solve"], v["start"])):
         step, solve, start = key
         assert start in ("recorded", "midpoint") and key not in last
-        original = rows(trace/step/"lw.csv")
-        before = [r for r in original if r["solve"] == solve]
-        first = before if start == "recorded" else [r for r in original if r["theta"] == "0.5"]
-        n = len(before)
-        assert n == len(first) == 100
-        energy, flux = fields(first, "E"), fields(first, "flux")
+        n = 100
+        if trace is not None:
+            original = rows(trace/step/"lw.csv")
+            before = [r for r in original if r["solve"] == solve]
+            first = before if start == "recorded" else [r for r in original if r["theta"] == "0.5"]
+            assert n == len(first) == len(before)
+            energy, flux = fields(first, "E"), fields(first, "flux")
         for i, r in enumerate(group):
             assert i == int(r["iter"]) and r["lagged"] == lagged
             assert i == 0 or status == "update"
             cells = [next(data) for _ in range(n)]
             assert all((c["step"], c["solve"], c["start"]) == key and int(c["iter"]) == i
                        and int(c["k"]) == k for k, c in enumerate(cells, 1))
-            assert energy == fields(cells, "E") and flux == fields(cells, "F")
+            if i == 0 and trace is None:
+                energy, flux = fields(cells, "E"), fields(cells, "F")
+            assert i <= budget and energy == fields(cells, "E") and flux == fields(cells, "F")
             assert min(energy) > 0 and all(map(math.isfinite, energy+flux))
-            if i == 0 and start == "recorded":
+            if trace is not None and i == 0 and start == "recorded":
                 assert fields(cells, "energy") == fields(before, "energy")
                 assert fields(cells, "flux") == fields(before, "momentum")
             for col, scale in (("energy", "scale_E"), ("flux", "scale_F")):
@@ -53,7 +57,7 @@ def check(path, trace, tol, lagged):
             assert valid == (status == "resolved")
             if not valid:
                 assert status == ("infeasible_direction" if min(energy) <= 0
-                                  else "budget" if i == 8 else "update")
+                                  else "budget" if i == budget else "update")
         assert status != "update"
         last[key] = r
         if status == "resolved":

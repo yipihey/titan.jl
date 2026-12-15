@@ -41,8 +41,14 @@ including 126 had a smaller energy imbalance but a different LW
 profile. In the failing solve all 50 linear calls met their targets.
 The largest discrepancy in all 300 trial updates was the constrained
 LW energy equation in shell 6. The [coupled correction test](../characteristics/coupled/restart/through130/lw/solver/README.md)
-at 67 removes the thin flux violations at that step. Its applicability
-to 127 remains untested.
+at 67 removes the thin flux violations at that step. The
+[matched replay of 127](../characteristics/coupled/restart/through130/lw/solver/moments/README.md)
+takes the full proposal with 2,057 GMRES iterations, 36 additional
+restricted updates and six H₂ transfers. At 93 the same method
+proposes a negative central LW energy. A change to the angular
+source permits a positive solution at fixed material but still
+fails the coupled test. Keep these experiments separate from
+the timestep controller.
 
 In [Run 66 through 130](../characteristics/coupled/restart/through130/README.md)
 all 12 recoveries after a Newton retry were followed by successful

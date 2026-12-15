@@ -89,6 +89,10 @@ first stage. A more useful direction here is to include the
 constrained LW equation in the direction calculation, then require
 descent and recheck the [physical flux](../lw/solver/README.md).
 
+The [follow-up replay](../lw/solver/moments/README.md) instead
+alternates a restricted LW solve with full material solves. It
+clears this specific failure without changing the growth ceiling.
+
 ## Equal-time result
 
 **Keep the current defaults.** Both policies rejected the first

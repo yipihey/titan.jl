@@ -120,6 +120,14 @@ The reference had a warm transfer cache. The experiment tested a
 local consistency correction and does not establish the accuracy
 of an extended trajectory. No trial state enters Run 66.
 
+## Larger steps and a separate angular source test
+
+The [matched replay at 127](moments/README.md) takes the full
+proposal without a retry. The same approach fails at 93. A signed
+reconstruction and an independent angular integration test the
+reason for that difference. These experiments are separate from
+the reference trajectory.
+
 ## Reproduction
 
 Use the [pinned environment](../../../README.md#reproduce-the-solve)

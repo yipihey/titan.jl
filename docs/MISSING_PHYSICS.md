@@ -11,6 +11,25 @@ In accordance with the project standard (§0.4: *no invented fits; every rate, c
 | **Resonant Lyman-α momentum transfer / radiation pressure** (`LyaPressure.jl`, `cfg.radiation.lya_pressure`) | `lya_doppler_width`, `lya_sigma0_av`, exact Weideman (1994) Voigt `voigt_H`, and exact derived Irons (1979, JQSRT 22, 1, Eq. 6) Voigt single-flight escape probability `voigt_escape_prob` / `lya_escape_prob` are provided; the previous ad-hoc `M_F` / `f_band = 0.15` momentum multiplier has been removed. | Accurate resonant Lyα momentum deposition requires multi-frequency Fokker–Planck or Monte Carlo radiative transfer (e.g., Smith et al. 2017, MNRAS 464, 2963). | Implement frequency-resolved Lyα Fokker–Planck transport coupled to the momentum equation. |
 | **3D / isotropic H₂ Lyman–Werner column density** (`Residuals.jl`, `PrimordialNet.jl`) | `N_H2_col` is accumulated radially outward (`Σ_{m ≥ k} n_H2[m] Δr[m]`), a radial approximation to attenuation in an external field, using Wolcott-Green, Haiman & Bryan (2011) `f_sh(N_H2, T)` applied once in `PrimordialNet` with the actual LW group width `Δν_lw`. | 1D spherical geometry does not compute multi-ray/6-ray directional columns for internal LW sources. | Add angular tangent-ray LW column integration if modeling internal UV sources embedded in molecular clouds. |
 
+## Lyman–Werner angular source and Raman exchange
+
+In the [Run 66 audit](verification/z19-ion-secant/characteristics/coupled/restart/through130/lw/solver/moments/README.md),
+the angular sweep and the material energy exchange give different
+zeroth moments at the same radiation energy. The net atomic line
+term enters the energy equations. Its emission and absorption need
+to be accounted for consistently in the angular solution.
+
+[MultigroupOpacity](../src/opacity/MultigroupOpacity.jl) includes
+H(1s) Rayleigh and Raman extinction in the harmonic transport mean
+for this band. The tabulated Raman part does not drive a corresponding
+pair of group energy sources in the audited solver. The archived
+[v1 transport](../archive/julia/MGRad.jl) defines forward and reverse
+Raman pairs and adds opposite transfers to their two groups. Check the
+group edges, populations, detailed balance, photon energy partition
+and overlap with two-photon emission before recovering that treatment.
+Extinction alone does not establish the redistribution rate. The
+angular sensitivity experiment leaves those transfers absent.
+
 ## Unresolved convection during primordial collapse
 
 The z = 19 pilot stopped before protostar formation while the first

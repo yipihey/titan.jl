@@ -40,14 +40,18 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         contract=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
                                         "stream_lw_block.jl","stream_lw_response.jl"))
         contract["trial"]=Dict("iterate"=>true)
-        @assert start==target && length(records)==1
+        @assert start<=target && length(records)==1
         checks=energy_rows(joinpath(trial,"verification.csv"))
         @assert Set(parse(Float64,r.theta) for r in checks)==Set((0.5,1.0))
+        material=0
         for solve in unique(r.solve for r in checks)
             group=filter(r->r.solve==solve,checks)
             @assert last(group).status=="resolved"
-            @assert parse(Int,first(group).before)+sum(parse(Int,r.after) for r in group)<=cfg.solver.newton_max_iter
+            work=parse(Int,first(group).before)+sum(parse(Int,r.after) for r in group)
+            @assert work<=cfg.solver.newton_max_iter
+            material+=work
         end
+        @assert material==parse(Int,only(records).niters)
     else
         error("Expected growth or iterate")
     end
