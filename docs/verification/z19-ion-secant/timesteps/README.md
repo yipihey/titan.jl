@@ -38,8 +38,9 @@ states. The other changes act on different problems.
 The first trial removed six reversals in the freely chosen steps.
 The second altered only the proposal for 277. In both trials
 the summed absolute energy imbalance relative to escaped line
-energy increased. Resolving the difference in physical variables
-requires time refinement. None of these trials enters Run 63.
+energy increased. In the [quarter-step check near the shock](../newton/secant/surface/compression/refinement/README.md)
+the cap improves temperature and bulk velocity agreement but worsens
+density and convective speed agreement. None of these trials enters Run 63.
 
 ## Where the work went
 

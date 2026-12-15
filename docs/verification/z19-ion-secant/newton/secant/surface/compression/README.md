@@ -50,6 +50,10 @@ threshold or the full bundle of solver changes. The [older Run 60
 pair](../../../../../z19-gravity-time/candidate/controller/README.md)
 also includes a case that still required a retry.
 
+The [half- and quarter-step comparisons](refinement/README.md)
+show that the cap improves temperature and bulk velocity agreement
+but worsens density and convective speed agreement.
+
 ## What drove the rejections?
 
 The [original estimator trace](errors.csv) replays all accepted
