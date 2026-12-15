@@ -96,6 +96,29 @@ reversal](../turnover/README.md), rejection recovery, tighter coupling
 and time refinement. The trajectory after 220 is unconstrained by
 this comparison.
 
+## Across central H₂ destruction
+
+A second replay initialized the line workspace by reproducing step
+224 exactly and advanced through the [turnover](../turnover/README.md).
+Both trajectories took six accepted steps with no retries to span
+304,830,814.864 s. Totals exclude the control.
+
+| Measure | Managed | Two directions |
+|---|---:|---:|
+| Accepted Newton iterations | 299 | 275 |
+| GMRES iterations | 10,669 | 9,734 |
+| Line transfers | 97 | 88 |
+| Wall seconds | 547.5 | 517.1 |
+| Sum of absolute energy imbalances / escaped energy | 2.54 × 10⁻⁸ | 3.74 × 10⁻⁸ |
+
+The [exact common clocks](230/matched.csv) are 225–227 and 230.
+Through 227 the peak temperature and H₂ fraction differences are
+below 0.000282 K and 3.18 × 10⁻⁸. At 228 and 229 the clocks differ.
+At the shared endpoint the largest differences reach 0.02031 K and
+2.405 × 10⁻⁶. This includes time discretization. The [total
+work](230/summary.csv) again fell, with a higher absolute imbalance.
+The extra direction merits further tests with prescribed timesteps.
+
 ## Reproduction
 
 Use the [parent environment](../README.md) and a fresh OUT. The
@@ -135,5 +158,21 @@ done
 for name in line-work fields matched
 do
   cmp "$series/check/$name.csv" "$p/220/$name.csv"
+done
+late="$OUT/through230"
+series="$OUT/depth230"
+python3 -B scripts/cloud_prefix.py "$Y" 230 "$late" --extend
+cmp "$late/prefix.sha256" "$p/../turnover/prefix.sha256"
+"${j[@]}" scripts/cloud_line_depth.jl "$TABLES" "$Y" "$late/prefix.sha256" "$series" 224 230
+h5diff -q "$Y/ck/ck_000000224.h5" "$series/trial-224.h5"
+python3 -B scripts/compare_projection_window.py "$Y" "$late" "$series" 224 230 "$series/check"
+python3 -B scripts/cloud_line_work.py --forecast "$p/230" "$Y/config.toml" | cmp - "$p/230/line-work.csv"
+for name in depth defects radiation sequence
+do
+  cmp "$series/$name.csv" "$p/230/$name.csv"
+done
+for name in line-work fields matched
+do
+  cmp "$series/check/$name.csv" "$p/230/$name.csv"
 done
 ```
