@@ -2,6 +2,11 @@
 
 ## Decision on 5c940226
 
+The [extended comparison through 356](screen/README.md) includes
+the first 29 accepted steps after restart. Of 105 evaluable
+decisions, the proposed Newton limits would definitely shorten
+six. None of those six preceded a retry.
+
 Keep the solver unchanged while testing individual mechanisms.
 The most useful numerical idea in this interval is predicting rapid
 compression before an expensive retry. The new physical limits
