@@ -59,6 +59,40 @@ Their time error estimates on accepted attempts were all below
 0.011. The two stage retries account for both new rejections.
 There were no new time-error rejections.
 
+### Where the iterations went
+
+The [exact single-step replays](newton/verified.csv) reproduce
+the material states, profile datasets, angular digests and step
+rows. Their [stage records](newton/stages.csv) explain the difference
+between total linear iterations and the retained H₂ stages in the
+explorer's `?run=run66&view=steps` view.
+
+| Step | Failed stage | GMRES in failed attempt | GMRES in accepted attempt | Total |
+|---:|---|---:|---:|---:|
+| 133 | BDF | 2,652 | 1,940 | 4,592 |
+| 134 | TR | 1,991 | 1,224 | 3,215 |
+
+In the failed attempt at 133 the first stage passed, costing 969
+linear iterations. In each failed stage, the second gas solve after
+an H₂ field refresh exhausted all 25 iterations. All 50 linear calls
+in each of these two failed solves met their own targets. All 300
+line search trials per solve missed descent. The largest discrepancy
+from the predicted reduction was always in a constrained LW energy
+row, in shell 5 for 288 trials at 133 and shell 1 for all 300 at 134.
+The free rows alone would have met descent in 274 and 250 trials.
+The constrained rows are part of the physical system and remain
+in the acceptance test.
+
+The [Cauchy test](stall.csv) explains why small corrections and a
+small peak residual did not suffice. All 25 fallback steps in each
+failed solve decreased the Euclidean merit. The net decreases were
+only 0.86% and 0.79%. The final merits were 6.44 × 10⁻⁶ and
+2.19 × 10⁻⁶. Neither cleared the existing fallback gate of twice
+the configured tolerance (2 × 10⁻⁶), so a final max-row test
+could not establish convergence. The earlier [step 127 failure](../through130/growth/README.md)
+has the same signature. Requiring strictly decreasing merit alone
+would retain these fallback steps.
+
 The [ten step timers](history/cost.csv) sum to 2,096 s, including
 392 s of reported compilation. Total allocated memory was 68.6 GB,
 peak process RSS 7.06 GB. This is a single-threaded Julia experiment
@@ -110,8 +144,13 @@ cmp "$a/checked.csv" "$OUT/frames140/checked.csv"
 "${j[@]}" scripts/pack_ir_coupled.jl pack "$series" "$OUT/series140.h5" ray "$pin" 140
 h5diff -q "$a/cloud.h5" "$OUT/series140.h5"
 "${j[@]}" scripts/stream_lw.jl "${inputs[@]}" "$series" "$OUT/lw140"
+"${j[@]}" scripts/cloud_stream_newton.jl "${inputs[@]}" "$series" "$OUT/newton133" 133 134
+python3 -B test/check_stream_newton.py "$series" "$OUT/newton133" "$OUT/newton133/stages.csv"
+cmp "$a/newton/stages.csv" "$OUT/newton133/stages.csv"
+python3 -B test/check_stream_stall.py "$Y/config.toml" "$OUT/stall.csv" "$OUT/late" "$OUT/newton133"
+cmp "$a/stall.csv" "$OUT/stall.csv"
 python3 -B scripts/pack_stream_frames.py --lw="$OUT/lw140" "$series" "$OUT/frames140" \
-    "$OUT/view140" "$z" "$OUT/pair120" "$OUT/newton114" "$OUT/weak" "$OUT/late"
+    "$OUT/view140" "$z" "$OUT/pair120" "$OUT/newton114" "$OUT/weak" "$OUT/late" "$OUT/newton133"
 python3 -B test/check_stream_frames.py "$series" "$OUT/view140" "$OUT/lw140" "$OUT/lw140.csv"
 cmp "$a/lw/summary.csv" "$OUT/lw140.csv"
 ```
