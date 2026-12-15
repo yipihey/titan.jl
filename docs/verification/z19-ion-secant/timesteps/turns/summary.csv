@@ -1,0 +1,5 @@
+effect,decisions,retried,stage_failures,time_errors,original_turns,min_turns,max_turns
+unchanged,403,59,24,36,162,162,162
+uncertain,110,11,3,8,59,53,64
+longer,21,0,0,0,0,0,0
+shorter,107,22,22,0,2,55,55

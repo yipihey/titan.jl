@@ -2,6 +2,10 @@
 
 ## Decision on 5c940226
 
+The [combined comparison through 759](turns/README.md) finds
+223 turns in 641 eligible controller proposals. The suggested
+growth factors give 270–281 turns on those same states.
+
 The [later screen through 759](../newton/infrared/cliff/README.md)
 and [stage replay at 595](../newton/infrared/README.md) separate
 two distinct issues. Tracking actual use of the previous Newton

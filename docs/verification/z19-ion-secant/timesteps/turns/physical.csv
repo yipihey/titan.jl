@@ -1,0 +1,2 @@
+step,dt_s,mode,next_limiter,outgoing,capped,peak_w,peak_T,original,original_shell,temperature,temperature_shell,density,density_shell
+276,44481.276931962064,trbdf2,controller,0.9521891858615197,0.9092915589653352,95.64119464786448,5974.4294077948725,,,,,0.9092915589653352,1
