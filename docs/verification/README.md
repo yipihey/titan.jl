@@ -2,13 +2,14 @@
 
 The [Run 66 archive](z19-ion-secant/characteristics/coupled/restart/README.md)
 follows the z = 19 cloud with time-dependent infrared transport.
-The [step 170 analysis](z19-ion-secant/characteristics/coupled/restart/through170/README.md)
+The [step 180 analysis](z19-ion-secant/characteristics/coupled/restart/through180/README.md)
 links the checkpoints, energy and chemistry tables and explorer
 tests. The cloud is undergoing three-body H₂ formation. The
 [comparison with the ABN02 red curve](z19-ion-secant/characteristics/coupled/restart/continuation/README.md)
 shows an unresolved difference in collapse time and temperature.
-The [weak-band solver trials](z19-ion-secant/characteristics/coupled/restart/through160/retry/weak/partition.md)
-are independent numerical comparisons.
+The [solver comparison at fixed times](z19-ion-secant/characteristics/coupled/restart/through170/schedule/README.md)
+and the [brighter LW field test](z19-ion-secant/characteristics/coupled/restart/through180/response/README.md)
+are independent numerical experiments.
 
 The [red dotted profile](red/README.md) and [startup comparison](red/density/matched/README.md)
 follow an independent ABN02 start nine Myr after the z = 19 output.

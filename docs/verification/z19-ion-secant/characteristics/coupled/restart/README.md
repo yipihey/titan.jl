@@ -18,6 +18,10 @@ includes a shell-level energy audit and replay of the large imbalance
 at step 151. The [step 170 archive](through170/README.md)
 includes all ten new native checkpoints, chemical timescales
 and a comparison of three-body binding power with line cooling.
+The [step 180 archive](through180/README.md) continues through
+rapid H₂ formation. A [separate response test](through180/response/README.md)
+measures how a brighter LW field affects the coupled residual
+from the shielded centre to the outer cloud.
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on
