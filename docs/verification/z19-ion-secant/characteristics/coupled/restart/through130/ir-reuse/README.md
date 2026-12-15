@@ -23,6 +23,28 @@ bands match exactly for all 20 pairs. These measurements cover
 preconditioner assembly only. The active Run 66 continuation uses
 the unmodified solver.
 
+## Whole steps
+
+The [direct replay](step-direct/verified.csv) and the
+[reuse replay](step-reuse/verified.csv) both reproduced the native
+material state, angular digest, profile datasets and accepted step
+rows at 127 and 128. Both retried step 127 once after a Newton
+failure. Restarting at 126 cost both replays one extra H₂ transfer
+at 127 relative to the uninterrupted run.
+
+| Step | [Direct wall time (s)](step-direct/cost.csv) | [Reuse wall time (s)](step-reuse/cost.csv) |
+|---:|---:|---:|
+| 127, including compilation | 710.37 | 702.64 |
+| 128, warm | 141.12 | 137.70 |
+
+Of 5,800 requests across both steps, [615](step-reuse/sweeps.csv)
+could reuse the previous sweep. Peak process memory was 6.67 GB
+direct and 6.72 GB with reuse. The single warm comparison saved
+3.42 s (2.4%) under concurrent load. This is too little evidence
+to infer a repeatable speedup. The iteration counts were identical.
+For reducing solver work, investigate the repeated linear solves
+and rejected attempts before extending the cache.
+
 ## Lifetime and invalidation
 
 The pinned streaming experiment uses a separate scratch field per
