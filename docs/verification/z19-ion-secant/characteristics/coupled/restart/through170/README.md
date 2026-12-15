@@ -62,6 +62,10 @@ required +13.30 erg s⁻¹. Use `?run=run66&view=lw-centre` for this
 test and `?run=run66&view=lw-chemistry` for the largest local share
 of absolute net H₂ channel rates contributed by LW.
 
+The [independent solver comparison at 168](partition/README.md)
+separates the effect of the LW predictor from the change in the
+accepted duration. It retains all coupled checks.
+
 ## Work and storage
 
 [Accepted attempts](leg/steps.csv) used 600 Newton iterations.
