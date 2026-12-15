@@ -39,6 +39,32 @@ only cover startup. They establish no convergence of later shock
 heating or the stellar radius. Keep this run separate from the
 original calculation.
 
+## Common clocks through the restart
+
+The [continuation](34/solver.csv) adds eleven [verified checkpoints](34/extension.sha256).
+Both clocks still match exactly at 109,662.36 years, step 34.
+The [shared faces](34/shared.csv) show a growing difference in the
+velocity changes inside the fitted region. At step 34 the largest
+difference is 15.08 m/s at coarse face 80, measured relative to
+each grid's initial velocity. Central temperatures are 174.01 and
+173.05 K. Integrated H₂ escape [differs by 0.252%](34/totals.csv).
+Agreement of this integral can hide local differences in the
+[paired shells](34/shells.csv). The step 35 proposals differ, so
+later comparisons require synchronization in physical time.
+
+Steps 25–34 take [46.02 s](34/original.csv) and [150.24 s](34/cost.csv).
+Each run uses 80 Newton iterations and 30 line transfers with no
+retries. The 3.26-fold cost increase persists after excluding the
+restart and compilation step.
+
+The [public replay](public.json) and [mobile browser](mobile.jsonl)
+checked Run 65 across the restart. The browser retrieved the first
+2,540,832 profile bytes in 446,885 bytes of compressed payload and
+reused all earlier bytes at both updates. It transferred another
+37,773 and 62,297 profile bytes through steps 24 and 26. The full
+decoded profiles matched by SHA-256 and displayed central temperature
+and timestep matched the archived diagnostics at each check.
+
 ## Reproduction
 
 Use the [Run 63 shell environment](../README.md) and initial 100-shell
@@ -65,4 +91,20 @@ python3 -B scripts/cloud_prefix.py "$Y" 23 "$OUT/base23" --extend
 python3 -B scripts/cloud_cost.py "$OUT/base23" 0 1 23
 "$S/bin/titan" resume "$FINE" --h2-tables "$TABLES" --every 1 --snap 1 \
   --steps 1024 --wall 14400 --until 2.840184e14
+d="$OUT/fine34"
+python3 -B scripts/cloud_prefix.py "$FINE" 34 "$d" --extend
+head -28 "$d/prefix.sha256" | cmp - "$OUT/fine23/prefix.sha256"
+python3 -B test/check_supported_grid.py "$Y" 34 "$FINE" 34 "$d/paired" --history
+head -25 "$d/paired/shared.csv" | cmp - "$OUT/fine23/paired/shared.csv"
+python3 -B scripts/cloud_cost.py "$d" 23 24 34
+python3 -B scripts/cloud_prefix.py "$Y" 34 "$OUT/base34" --extend
+python3 -B scripts/cloud_cost.py "$OUT/base34" 23 24 34
+```
+
+For a live check set PUBLIC to the explorer root and run during
+continuation. The observed steps and byte counts depend on timing.
+
+```bash
+python3 -B scripts/explorer/verify.py "$PUBLIC" run65 "$FINE"
+node test/explorer_cloud_live.cjs "${PUBLIC}?run=run65" "$FINE"
 ```
