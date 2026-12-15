@@ -47,8 +47,11 @@ takes the full proposal with 2,057 GMRES iterations, 36 additional
 restricted updates and six H₂ transfers. At 93 the same method
 proposes a negative central LW energy. A change to the angular
 source permits a positive solution at fixed material but still
-fails the coupled test. Keep these experiments separate from
-the timestep controller.
+fails the coupled test when every full solve applies an update.
+The [incoming solution test](../characteristics/coupled/restart/through130/lw/solver/moments/incoming/README.md)
+passes that trial at 93. It also reduces linear work to 1,500 at
+127 using the original source. Keep these experiments separate
+from the timestep controller.
 
 In [Run 66 through 130](../characteristics/coupled/restart/through130/README.md)
 all 12 recoveries after a Newton retry were followed by successful

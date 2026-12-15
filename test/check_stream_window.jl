@@ -1,6 +1,41 @@
 # Check the first material state and the full history at a matched
 # final clock. One invocation for each independent trial.
 include("check_stream_energy.jl")
+include("../scripts/lw_moment_test.jl")
+using ForwardDiff: value
+
+function incoming_contract(contract,trial,cfg,mode)
+    c=method_contract(contract,("cloud_lw_certificate.jl","lw_moment_test.jl","lw_probe_source.jl"))
+    source=mode==:matched ? "matched" : "original"
+    c["trial"]=Dict("iterate"=>true,"incoming"=>true,"source"=>source)
+    incoming=energy_rows(joinpath(trial,"incoming.csv"))
+    repeat=energy_rows(joinpath(trial,"verification.csv"))
+    for (a,b) in zip(incoming,repeat)
+        @assert (a.step,a.solve,a.theta)==(b.step,b.solve,b.theta)
+        tol=cfg.solver.newton_tol
+        @assert parse(Float64,a.tol)==tol
+        peak=max(parse(Float64,a.norm),parse(Float64,a.trueres))
+        ok=parse(Bool,a.admissible) && max(peak,parse(Float64,a.dmax))<=tol
+        @assert ok==parse(Bool,a.ok)
+        if ok
+            @assert a.dmax==b.dmax && peak==parse(Float64,b.trueres)
+            @assert b.after=="1" && b.status=="resolved"
+        end
+    end
+    @assert length(incoming)==length(repeat)>0
+    c
+end
+
+function matched_snapshot(out,st,cfg,bc)
+    # The trial changes only the group's angular source. A snapshot
+    # evaluates the thin tie without advancing the IR field a second time.
+    file=joinpath(pkgdir(Titan),"src","hydro","ResidualAssembly.jl")
+    @assert Experiment.digest(file)=="d500000c65672243c8e7ca0d2ca4631f8f73311ecd67936f67097b4397bbba66"
+    src=read(file,String)
+    body=src[first(findfirst("function residual!(",src)):end]
+    Base.include_string(Titan.Residuals,adjust_moments(body),file)
+    Base.invokelatest(check_lw,out,st.step,:matched,st,cfg,bc)
+end
 
 function window(lit,root,pin,schedule,series,trial,out,mode,target)
     verify_cloud_inputs(root,pin,0,23)
@@ -36,10 +71,11 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         @assert all(isequal(ref.data[key],firststep.data[key]) for key in
                     ("h","χ","q","bath","angular_sha256"))
         @assert firststep.st.dt_next==firststep.st.dt*parse(Float64,first(decisions).factor)
-    elseif mode==:iterate
+    elseif mode in (:iterate,:incoming,:matched)
         contract=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
                                         "stream_lw_block.jl","stream_lw_response.jl"))
         contract["trial"]=Dict("iterate"=>true)
+        mode==:iterate || (contract=incoming_contract(contract,trial,cfg,mode))
         @assert start<=target && length(records)==1
         checks=energy_rows(joinpath(trial,"verification.csv"))
         @assert Set(parse(Float64,r.theta) for r in checks)==Set((0.5,1.0))
@@ -53,13 +89,16 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
         end
         @assert material==parse(Int,only(records).niters)
     else
-        error("Expected growth or iterate")
+        error("Expected growth, iterate, incoming or matched")
     end
     a=inspect_path(out,start,:original,series,base,seed,geo,target-start+1)
     b=inspect_path(out,start,mode,trial,contract,seed,geo,length(records))
     matched(out,start,:original,a,mode,b)
-    for (name,state) in ((:original,a.state),(mode,b.state))
-        check_lw(out,state.st.step,name,state.st,cfg,bc)
+    check_lw(out,a.state.st.step,:original,a.state.st,cfg,bc)
+    if mode==:matched
+        matched_snapshot(out,b.state.st,cfg,bc)
+    else
+        check_lw(out,b.state.st.step,mode,b.state.st,cfg,bc)
     end
     verify_cloud_inputs(root,pin,0,23)
 end

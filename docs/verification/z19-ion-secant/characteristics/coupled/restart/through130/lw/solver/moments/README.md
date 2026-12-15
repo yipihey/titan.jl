@@ -171,6 +171,10 @@ The [duration and adjoint follow-up](duration/README.md) compares
 actual halves and quarters with fixed-material tests. The first
 nonzero-radius LW flux row has the largest contribution to the
 predicted central energy correction on every recheck at 93.
+The [incoming solution test](incoming/README.md) then checks
+the full Newton direction before applying it. This passes both
+stages at 93 with the matched angular source and reduces work
+at 127 with the original source.
 
 ## Reproduction
 
