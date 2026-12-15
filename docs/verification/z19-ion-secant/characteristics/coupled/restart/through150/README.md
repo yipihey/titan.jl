@@ -71,7 +71,9 @@ The maximum accepted time error divided by tolerance was 0.01076.
 There were no time-error retries. Following two Newton retries at
 143, holding the accepted duration still led to another retry at
 144. The [recovery screen](recovery.csv) lists the alternative
-proposal in `5c940226` without assuming it would converge.
+proposal in `5c940226` without assuming it would converge. The
+[direct replay](growth/README.md) follows that proposal to the
+original step 148 clock.
 
 [Step timers](leg/cost.csv) sum to 1,692 s, excluding startup and
 the independent replay of 140. Cumulative allocation was 39.05 GB,
