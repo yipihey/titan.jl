@@ -157,6 +157,50 @@ The [Lyman–Werner energy difference](projected/lw.csv) was
 1.24 × 10⁻²³ erg cm⁻³, 32.6% of the original peak. The small global
 imbalance cannot establish accuracy of this radiation group.
 
+### Replaying and subdividing the projected trajectory
+
+A fresh process reproduced all three coarse trial checkpoints under
+`h5diff`. The [control](projected/parts-1/sequence.csv) now targets
+both accepted times individually. The target index and cap can
+therefore differ from the free trajectory. All search decisions,
+gas tests and radiation budgets matched. Finer runs use their own
+controller state and land on subdivisions of the coarse intervals.
+The table excludes the exact warmup at 96.
+
+| Requested subdivisions | Accepted steps | Newton retries | GMRES | Transfers | Failed gas checks | Absolute imbalance / H₂ escape (ppm) |
+|---|---:|---:|---:|---:|---:|---:|
+| [One](projected/parts-1/summary.csv) | 2 | 0 | 2,403 | 13 | 3 | 0.00565 |
+| [Two](projected/parts-2/summary.csv) | 4 | 0 | 5,451 | 26 | 6 | 0.00122 |
+| [Four](projected/parts-4/summary.csv) | 14 | 1 | 16,969 | 102 | 27 | 1.224 |
+
+On the finest schedule, the [first attempt at trial step 99](projected/parts-4/material.csv)
+reached line closure in the endpoint stage on iteration 2. All
+24 gas checks from iteration 2 through 25 failed. In shell 23
+the defect fell from 1.952378000 × 10⁻⁶ to 1.952377905 × 10⁻⁶.
+The relative and thermal line defects stayed at 6.58 × 10⁻¹⁴ and
+2.06 × 10⁻¹¹. The gas was almost stationary under repeated corrections
+while the line field was already converged. This stage was discarded.
+After halving, [step 99](projected/parts-4/sequence.csv) passed with
+a total of 3,278 GMRES iterations and 35 transfers including the
+discarded work. Its [25 failed checks](projected/parts-4/checked.csv)
+include one additional failure outside the stalled endpoint.
+
+At the final time the maximum temperature difference dropped from
+[0.0577 K](projected/parts-2/shared.csv) to [0.0164 K](projected/parts-4/successive.csv).
+H₂ differences dropped from 1.82 × 10⁻⁵ to 5.30 × 10⁻⁶. The
+Lyman–Werner energy differences remained 18.7% and 17.1% of each
+coarser peak. The finest schedule needed six extra steps, so
+there is no uniform ratio for estimating order.
+
+For the next solver experiment, evaluate the dimensional gas
+residual before declaring Newton convergence with the held field.
+Keep the independent line refresh test. A stalled gas correction
+needs a better search direction or a rejected stage. Repeating the
+same transfer after every such correction can spend the entire
+stage budget without improving energy balance. The projected search
+and gas check remain offline pending that test and a better resolved
+band profile.
+
 ## Do later steps justify reducing growth across the board?
 
 Across [steps 109–158](growth/solver.csv) Run 63 used 1,690 accepted
@@ -235,6 +279,17 @@ proj="$OUT/projected"
 "${j[@]}" scripts/cloud_projection_trial.jl "$TABLES" "$Y" "$d/prefix.sha256" "$proj" --decrease-window 96 100
 python3 -B scripts/compare_projection_window.py "$Y" "$d" "$proj" 96 100 "$OUT/checked-projection"
 python3 -B scripts/lw_budget.py --pair "$Y/ck/ck_000000100.h5" "$proj/trial-98.h5" | cmp - "$p/projected/lw.csv"
+series="$OUT/projected-series"
+"${j[@]}" scripts/cloud_projection_trial.jl "$TABLES" "$Y" "$d/prefix.sha256" "$series" --decrease-series 96 100 "$proj/sequence.csv"
+for parts in 1 2 4
+do
+  extra=()
+  if [ "$parts" = 4 ]; then extra=(--intermediate "$series/bins-2"); fi
+  python3 -B scripts/compare_projection_window.py "$Y" "$d" "$series/bins-$parts" \
+    96 100 "$OUT/checked-$parts" --refine "$proj" "$parts" "${extra[@]}"
+  cmp "$OUT/checked-$parts/shared.csv" "$p/projected/parts-$parts/shared.csv"
+done
+cmp "$OUT/checked-4/successive.csv" "$p/projected/parts-4/successive.csv"
 later="$OUT/ion-through158"
 python3 -B scripts/cloud_prefix.py "$Y" 158 "$later" --extend
 python3 -B scripts/cloud_step_limits.py "$Y" "$later" 109 158 > "$later/limits.csv"
