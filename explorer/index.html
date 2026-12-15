@@ -463,7 +463,8 @@ const PANELS = [
   { s: "struct", t: "Grey Rosseland optical depth τ_R", c: [["logtau", "", false, true]], log: true, ref: 2 / 3 },
   { s: "struct", t: "Eddington ratio |Γ|", c: [["Gamma"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Flux factor |F| / (cE)", c: [["FcE"]], log: true, abs: true, ref: 1 },
-  { s: "struct", t: "Inflow rate |Ṁ| (M☉ yr⁻¹)", c: [["Mdot"]], log: true, abs: true },
+  { s: "struct", t: "Mass flux at outer faces (M☉ yr⁻¹, inward +)", face: true, cur: true, ref: 0, c: [["Mdot_flux"]] },
+  { s: "struct", t: "Estimated inflow |Ṁ| (M☉ yr⁻¹)", c: [["Mdot"]], log: true, abs: true },
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
@@ -920,6 +921,8 @@ const couplingTracks = {
 };
 const transferNote = "Counts include all attempts at this step. A cache hit reuses a radiation field for identical transfer inputs. Counts exclude writing profiles. A restart begins with an empty cache.";
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote };
+couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selected surface from the continuity equation. The face can move between samples. Changes in the enclosed mass also include this change of radius.";
+couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
 function netFraction(f,j) {
   let scale = 0;
@@ -1183,6 +1186,8 @@ const SLAB = {
   core_viscosity_at_peak: ["Mach 0.1 core · artificial viscosity / |gravity| at peak imbalance", false],
   centre_h2_sum_ratio: ["Central H₂ · rounded channel sum / total", false],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Estimated inflow outside surface (M☉ yr⁻¹)", false],
+  Mdot_flux_surface: ["Mass flux at surface (M☉ yr⁻¹)", false],
+  Mdot_flux_outer: ["Mass flux outside surface (M☉ yr⁻¹)", false],
   has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Candidate shock radius (R☉)", true], M_enclosed_shock: ["Mass inside candidate shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
   T_c: ["Central temperature (K)", true], logn_c: ["log₁₀(ρ_c/m_H) in cm⁻³", false], dt_s: ["Time step (s)", true], u_min: ["Fastest infall (km s⁻¹)", false],
   L_ph: ["Luminosity at the photosphere (L☉)", true], Mdot_1e4: ["Inflow rate at 10⁴ R☉ (M☉ yr⁻¹)", true], L_nuc: ["Nuclear luminosity (L☉)", true], L_nu: ["Thermal neutrino luminosity L_ν (L☉)", true],

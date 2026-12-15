@@ -870,6 +870,15 @@ and inflow in solar masses per year.
   and shock selection. Check has_protostar. Mdot_surface samples two
   faces farther out using adjacent densities. Mdot_1e4 uses the first
   face at or beyond 10,000 solar radii and the exterior zone density.
+- When present, Mdot_flux is the signed instantaneous spherical Eulerian
+  mass flux through each outer face, positive inward. It uses the same
+  upstream reconstruction and boundary flux as the mass equation.
+  Mdot_flux_surface samples the selected face and Mdot_flux_outer
+  samples the same face as Mdot_surface, capped at the last interior
+  face. Both histories have gaps before surface detection. Changes in
+  enclosed mass also depend on face selection and time integration.
+  Older exports retain their original fields. Use a separate export
+  when replaying checkpoints with additional fields.
 - R_accretion_shock and M_enclosed_shock require the localized velocity
   jump. NaN means unresolved. r_ph is the separate Rosseland photosphere.
   L_ph, L_conv_ph and L_cond_ph are evaluated there.

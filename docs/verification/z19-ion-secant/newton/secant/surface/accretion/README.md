@@ -67,6 +67,24 @@ effects of advected momentum and changing face mass. Test finer
 radial resolution and the extent of viscous heating before
 interpreting the outer boundary as a stellar radius.
 
+## Check the inflow at a common radius
+
+The [six-frame replay](flux.csv) adds the signed continuity flux
+at the selected surface and at the sampling radius of Mdot_surface.
+At 423 the old estimate is 0.17935 M☉/yr. Using the mass equation
+at the same outer sampling face gives 0.12693 M☉/yr. Moving inward
+to the selected surface gives 0.10298 M☉/yr. These effects are
+distinct. All three histories are undefined at 270.
+
+The candidate export at `9f4d8dab` reads the mass flux directly
+from the residual workspace. Its separate recorder was reopened
+after the first frame. Each 100-zone profile adds 400 bytes to
+53,200. The previous 133 profiles match byte for byte and all 48
+old scalars agree on all six frames. The mobile export agrees with
+the original solver's [face replay](../README.md) for 180 face
+samples at Float32 precision and both new histories at Float64
+precision. Live Run 63 retains its original format.
+
 ## Reproduction
 
 Use the [Run 63 setup](../../../../README.md) and the same
@@ -93,4 +111,30 @@ python3 -B scripts/cloud_accretion_window.py "$o" 278 423 | cmp - "$p/total.csv"
 python3 -B scripts/cloud_accretion_window.py "$o" 278 327 356 399 414 415 418 419 423 | cmp - "$p/accretion.csv"
 python3 -B -m unittest discover -s test -p test_accretion_window.py
 node test/explorer_surface.cjs "${PUBLIC}?run=run63" "$o/surface.csv"
+```
+
+With R at `9f4d8dab` and the same shell variables, run the separate
+export below. Serve it with `bin/titan explore "$OUT/flux423"` and
+use the resulting URL in `node "$R/test/explorer_mass_flux.cjs" "$URL" "$o"`.
+
+```bash
+f="$OUT/flux423"
+julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$R" "$R/test/check_accretion_flux.jl" "$TABLES" "$Y" "$d/prefix.sha256" "$f" 270 278 340 415 419 423
+cmp "$f/track.csv" "$p/flux.csv"
+python3 -B - "$Y/export" "$f" <<'PY'
+import json, pathlib, sys
+a,b = map(pathlib.Path,sys.argv[1:])
+o,p = [json.loads((k/"frames.json").read_text()) for k in (a,b)]
+for k in ("fields","scalars"):
+    assert p[k][:len(o[k])] == o[k]
+with (a/"frames.f32").open("rb") as x, (b/"frames.f32").open("rb") as y:
+    for frame in p["frames"]:
+        ref = o["frames"][int(frame["s"][0])]
+        assert frame["n"] == ref["n"] and frame["s"][:-2] == ref["s"]
+        n = ref["n"] * 4 * len(o["fields"])
+        x.seek(ref["off"])
+        y.seek(frame["off"])
+        old = x.read(n)
+        assert len(old) == n and y.read(n) == old
+PY
 ```
