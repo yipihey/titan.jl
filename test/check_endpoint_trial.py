@@ -58,6 +58,28 @@ def repeat(trace, original, duplicate):
         same_rows(right, left, b-a, duplicate["gmres"])
 
 
+def check_shared_updates(trace, stages):
+    """Distinguish a stale final-call flag from no shared step in this pair."""
+    for stage in stages:
+        if stage["stage"] != "endpoint":
+            continue
+        first, last = stage["first"], stage["last"]
+        assert last > first
+        def initial(table, solve):
+            return [r for r in selected(trace[table],solve,solve) if r["iteration"]=="1"]
+        calls = initial("linear",first)
+        # Both accepted endpoints use the shared band. On the failed
+        # endpoint the initial correction is replaced before line search.
+        assert [flag(r,"reuse") for r in calls] == ([True] if stage["accepted"] else [True,False])
+        trial, = initial("trials",first)
+        assert trial["kind"]=="newton" and float(trial["after"])<=float(trial["threshold"])
+        # A shared-band line search requires at least a factor two
+        # reduction. The fresh Newton direction uses ordinary Armijo.
+        assert (float(trial["threshold"])==0.5*float(trial["before"])) == stage["accepted"]
+        for solve in range(first+1,last+1):
+            assert not flag(initial("linear",solve)[0],"reuse")
+
+
 def compare(root, prefix, base, trial, anchor):
     step = anchor+1
     pinned_provenance(root, prefix/"prefix.sha256", [anchor-1, anchor, step])
@@ -105,6 +127,7 @@ def compare(root, prefix, base, trial, anchor):
             cold = {"transfers":1,"reuses":-1}.get(field,0) if h==anchor else 0
             assert actual == int(logs[h][key])+cold
     list(material(root,base,stages))
+    check_shared_updates(trace,stages)
     original, duplicate = stages[3:5]
     repeat(trace,original,duplicate)
     if trial is not None:

@@ -44,6 +44,13 @@ matrix. For the H₂ solver, a flag reset on every Newton call can
 lose that information. Only the first gas solve is eligible, and
 later line refreshes call Newton again.
 
+Both successful endpoints illustrate the issue. In [solves 3 and
+13](control/trials.csv) the first shared direction passed the
+half-merit test. The subsequent gas solves 4 and 14 began with a
+fresh matrix. Looking only at the last call would miss both shared
+updates. In solve 7 the first line search uses a fresh direction.
+Neither successful endpoint tests recovery from a later failure.
+
 The [offline trial](../../../../../scripts/cloud_endpoint_trial.jl)
 records the decision across the entire endpoint. Retain a fresh
 fallback if a shared correction was accepted, a species was lifted
