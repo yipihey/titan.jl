@@ -64,6 +64,12 @@ linear work fell from 22,520 to 4,129 iterations. The largest
 final H₂ fraction difference was 9.40 × 10⁻⁵. This trial includes
 the effects of changing the time grid.
 
+With the [angular preconditioner over the same interval](preconditioner/interval/README.md)
+the work fell to 938 iterations. After excluding the first step
+to remove compilation, step timers improved by a factor of 3.38
+over Run 66. All nine saved trial states and stages matched the
+partition control exactly. These are separate experiments.
+
 The [energy audit](energy/closure.csv) gives 1.64 × 10⁻⁸ for the
 sum of absolute step defects divided by H₂ escape after correcting
 for the measured IR boundary flux. The maximum unexplained

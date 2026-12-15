@@ -58,6 +58,9 @@ timers are dominated by compilation. Subtracting compilation
 gives 75.38 and 58.17 s, a preliminary estimate from one step.
 This trial is separate from Run 66.
 
+The [nine-step comparison](interval/README.md) isolates the
+cost after compilation and checks every accepted state.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction) for the pinned
