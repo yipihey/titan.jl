@@ -14,6 +14,9 @@ gas solve must use an unmixed line field. No convergence threshold
 or physical input was changed.
 The [step 64 investigation](growth/README.md) isolates the first
 numerical difference and checks timestep proposals through 88.
+The [Newton replays](newton/README.md) distinguish the failures at
+98 and 105 from the high accepted count at 106. They also identify
+an unresolved gas energy defect despite converged line refreshes at 97.
 
 ## Startup through 1,370.415 years
 

@@ -136,6 +136,8 @@ def audit(root,pin,folder,anchor,*,detail=False):
                     if not all(0<=x<math.inf for x in defects):
                         raise ValueError("Nonfinite or negative closure defect")
                     defect = max(defects)
+                    if i==1:
+                        first_thermal = float(c["thermal"])
                     if (defect<=float(c["limit"]))!=(i==len(group)):
                         raise ValueError("Wrong closure decision")
                 success = flag(group[-1],"converged")
@@ -155,6 +157,14 @@ def audit(root,pin,folder,anchor,*,detail=False):
                     transfer_s=math.fsum(float(t["elapsed"]) for t in sweeps)))
                 if detail:
                     rows[-1].update(linear_summary(work,settings["gmres_max_iter"]))
+                if accepted and "predictions" in end:
+                    # This trace records full-field solves. A predicted field
+                    # can require a refresh even after a small defect.
+                    if int(end["predictions"]):
+                        raise ValueError("Need predictor-aware closure trace")
+                    if (any(int(end[key])!=rows[-1][key] for key in ("newton","gmres"))
+                            or first_thermal!=float(end["first_thermal"])):
+                        raise ValueError("Different accepted stage work or initial thermal defect")
                 if not success:
                     break
             if accepted!=success:

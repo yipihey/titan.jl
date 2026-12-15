@@ -66,7 +66,9 @@ function observe_stages(root;exits=false)
     transfer = "_transfer!(lines,sink,cfg,bc)"
     count(transfer,body)==2 || error("Unexpected transfer layout")
     body = replace(body,transfer=>"Main.observe_transfer(lines,sink,cfg,bc,st,dt,θ,0)";count=1)
-    balance = "balance = _line_balance(sink,lines.ws,dt,iteration)"
+    balance = occursin("balance, defect =",body) ?
+        "first_thermal = balance.first_thermal" : "balance = _line_balance(sink,lines.ws,dt,iteration)"
+    count(balance,body)==1 || error("Unexpected balance layout")
     body = replace(body,
         transfer=>"Main.observe_transfer(lines,sink,cfg,bc,st,dt,θ,iteration)",
         "result = newton_solve!"=>"before = nk.gmres_total\n        start = time_ns()\n        result = newton_solve!",

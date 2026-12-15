@@ -1,4 +1,4 @@
-# Controlled offline experiments on Run 60. Never resume the live run
+# Controlled offline experiments on Runs 60 and 63. Never resume the live run
 # from a trial. --window changes only the rescue direction. --gas-window
 # also checks the held gas residual before accepting a converged field.
 # --decrease-window adds a second search for excessive radiation
@@ -146,7 +146,10 @@ end
 
 function install_material_check(root,start)
     file,body = stage_source(root)
-    test = "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
+    # A rejected gas check must refresh from a transferred field. The
+    # secant branch predicts only for !small, so the repeat stays unmixed.
+    test = occursin("balance, defect =",body) ? "if small && !predicted" :
+        "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
     count(test,body)==1 || error("Unexpected stage acceptance")
     call = "Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance,st.step >= $start)"
     if native_retry

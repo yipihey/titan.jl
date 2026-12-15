@@ -1,10 +1,13 @@
-# Extract only the archived stage function for offline Run 60 experiments.
+# Both the observer and the gas check operate on the archived stage.
 function stage_source(root)
     path = "src/solver/H2Coupling.jl"
     file = joinpath(pkgdir(Titan),path)
-    Experiment.digest(file)==Experiment.digest(joinpath(root,"source",path))==
-        "0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b" ||
-        error("Expected Run 60 H₂ stage solver")
+    digest = Experiment.digest(file)
+    digest == Experiment.digest(joinpath(root,"source",path)) ||
+        error("Archived H₂ solver differs from active project")
+    digest == "0eb9152229aecf09f533ebd62363d19008ee703e6fc193397be4b54ac3a3640b" ||
+        digest == "c41d0df58ea8d2d8d25b31ad9d1528ed627b749b4b416abbdc05819208de0730" ||
+        error("Unsupported H₂ stage solver")
     src = read(file,String)
     start = first(findfirst("function _solve_stage!(lines::H2Coupling",src))
     body = src[start:last(findnext("\nend\n",src,start))]
