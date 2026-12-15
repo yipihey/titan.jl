@@ -1,0 +1,3 @@
+{"step": 23, "frames": 24, "status": "running", "provenance": "941324357492022524ae1fe754ffddabc70f88400827b37814c5dd632ac68b26", "bytes": 1276800, "sha256": "edf2aaca4fd77966780d239cc08dbb4871c8f79c99092ce7a3947c5e55831000", "reused": 0, "wire": 241378}
+{"step": 24, "frames": 25, "status": "running", "provenance": "941324357492022524ae1fe754ffddabc70f88400827b37814c5dd632ac68b26", "bytes": 1330000, "sha256": "9bc6d56ba8746c0ace66c65b825437e4dccc6e2030831daebd84557ae75849f8", "reused": 1276800, "wire": 20631}
+{"step": 25, "frames": 26, "status": "running", "provenance": "941324357492022524ae1fe754ffddabc70f88400827b37814c5dd632ac68b26", "bytes": 1383200, "sha256": "85b0aa86ff754e3602f636c7e37b5722b807145a6954cb4d9925478770e875e2", "reused": 1330000, "wire": 20612}

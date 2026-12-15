@@ -48,6 +48,26 @@ calculation is experimental. The [production checks](../z19-gravity-time/README.
 still have four open failures and the [hot-core kinetic audit](../z19-gravity-time/candidate/hot/helium/sources/README.md)
 shows why even a small global imbalance cannot validate net chemistry.
 
+## Continuation from checkpoint 23
+
+All 47 state and metadata groups through [step 46](continuation/prefix.sha256)
+match Run 60. The cloud advanced 655,195 years from initialization.
+The [restart cost](continuation/cost.csv) was 348 s on step 24 and
+101 s over the next 22 steps. The [cumulative comparison](continuation/paired.csv)
+includes both cold starts except for the first step in the timing column.
+
+The [public data requests](continuation/restart.jsonl) decoded the
+complete 24-frame startup, then reused the exact preceding bytes at
+steps 24 and 25. The two new 53,200 byte profiles required 20,631
+and 20,612 bytes on the wire. A [phone-sized browser](continuation/live.jsonl)
+also checked the complete profiles after two automatic refreshes.
+It first observed 33, then 39, then 46. The last update reused
+2,128,000 bytes and transferred 111,288 compressed profile bytes.
+The SHA-256 digest of each reconstructed binary stream matched the
+solver export through the corresponding frame. These measurements
+exclude HTTP headers. The browser record logs the other responses
+separately.
+
 ## Reproduction
 
 Use the [Run 60 environment](../z19-gravity-time/README.md), one
@@ -81,3 +101,8 @@ container hashes can change. The check uses numerical datasets,
 ledger identities and work counts. For a stationary explorer
 snapshot, use `node test/explorer_stages.cjs "$url" "$Y"` with a
 link selecting this run, Playwright and Chromium.
+During the continuation, use `node test/explorer_cloud_live.cjs "$url" "$Y"`
+to observe two automatic refreshes. Frame counts depend on when the
+monitor starts. For the second numerical comparison, repeat the
+prefix and core checks through 46 on both paths in fresh directories.
+Pass those two prefixes to `test/check_secant_cloud.py`.
