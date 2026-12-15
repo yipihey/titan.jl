@@ -23,7 +23,7 @@ from cloud_projection_compare import check_search, key
 from cloud_ray_balance import balance, history, ray_grid
 from cloud_retry_cost import C2, GAMMA, flag
 from compare_cloud_states import compare, read
-from compare_cloud_window import samples
+from compare_cloud_window import samples, proposal_log
 
 
 def save(path, rows):
@@ -390,13 +390,14 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=No
         if not matched or matched[-1]["reference_step"]!=stop or matched[-1]["trial_step"]!=last:
             raise ValueError("The final profiles must share both parts of the clock")
         results[1]["path"] = phases[1]["path"] = "depth2" if depth else "forecast" if adaptive else "secant"
-    if (trial/"collapse.csv").exists():
+    external = proposal_log(trial)
+    if external:
         if checks or attempts or refine or stages:
-            raise ValueError("Ambiguous collapse trial")
-        results[1]["path"] = phases[1]["path"] = "collapse"
+            raise ValueError("Ambiguous timestep trial")
+        results[1]["path"] = phases[1]["path"] = external.stem
         matched = list(matched_profiles(root,trial,original,runs))
         anchor_dt = float(next(records(trial/"sequence.csv"))["dt_s"])
-        limits = [float(row["limit"]) for row in records(trial/"collapse.csv")]
+        limits = [float(row["limit"]) for row in records(external)]
         results[0].update(timestep_variation(anchor_dt,original))
         results[1].update(timestep_variation(anchor_dt,runs,limits=limits[:-1]))
     inner=[]

@@ -1,8 +1,9 @@
 # Offline proposal experiment. Preserve the solver controller in every checkpoint.
 include("cloud_saved_stages.jl")
 include("cloud_window_steps.jl")
+include("cloud_h2_proposal.jl")
 
-function collapse_window(lit,root,pin,out,anchor,stop)
+function collapse_window(lit,root,pin,out,anchor,stop; molecular=false)
     1 <= anchor < stop || error("Expected anchor before final step")
     verify_cloud_inputs(root,pin,anchor-1,stop)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -26,11 +27,13 @@ function collapse_window(lit,root,pin,out,anchor,stop)
         Experiment.append_row(joinpath(out,"collapse.csv"),(;step=s.step,before,mid,after,core,limit))
         limit
     end
-    advance_window(lit,root,mkdir(out),state,cfg,bc,goals,==(1);allow_be=true,next_cap=predict)
+    proposal = molecular ? molecular_predictor(cfg,out) : predict
+    advance_window(lit,root,mkdir(out),state,cfg,bc,goals,==(1);allow_be=true,next_cap=proposal)
     verify_cloud_inputs(root,pin,anchor-1,stop)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)==6 || error("Expected TABLES RUN PIN NEW_DIR ANCHOR STOP")
-    collapse_window(ARGS[1:4]...,parse.(Int,ARGS[5:6])...)
+    molecular = length(ARGS)==7 && last(ARGS)=="--molecular"
+    length(ARGS)==6 || molecular || error("Expected TABLES RUN PIN NEW_DIR ANCHOR STOP [--molecular]")
+    collapse_window(ARGS[1:4]...,parse.(Int,ARGS[5:6])...;molecular)
 end

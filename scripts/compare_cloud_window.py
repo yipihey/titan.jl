@@ -124,6 +124,52 @@ def collapse_limit(trace,step,before,after,limits):
     return limit
 
 
+def proposal_log(trial):
+    logs = [trial/name for name in ("collapse.csv","molecular.csv") if (trial/name).exists()]
+    if len(logs)>1:
+        raise ValueError("Multiple external timestep rules")
+    return logs[0] if logs else None
+
+
+def molecular_terms(x0,xg,x1,rtol):
+    """Forecast for one shell, using the solver's H₂ log offset."""
+    if not (0<=x0<=1 and 0<=x1<=1 and (xg is None or 0<=xg<=1)):
+        raise ValueError("Invalid H₂ fraction")
+    relative = (x1-x0)/(x1+.05)
+    affine = .5*(relative*relative)
+    if xg is None:
+        # Endpoint-only screens have no TR sample to test acceleration.
+        return (1-GAMMA)/3*affine/rtol,affine,None
+    a,b,c = (math.log(x+.05) for x in (x0,xg,x1))
+    left,right = (b-a)/GAMMA,(c-b)/(1-GAMMA)
+    trend = 0.
+    if (left<0 and right<left) or (left>0 and right>left):
+        ratio = 1+(right-left)/(c-a)
+        trend = abs(right-left)*(ratio*ratio)
+    indicator = (1-GAMMA)/3*max(affine,trend)/rtol
+    return indicator,affine,trend
+
+
+def molecular_limit(trace,step,before,mid,after,limits):
+    if int(trace["step"])!=int(step["step"]) or step["mode"]!="trbdf2":
+        raise ValueError("Wrong molecular step")
+    profiles = zip(before,mid,after,strict=True)
+    def candidates():
+        for k,values in enumerate(profiles,1):
+            terms = molecular_terms(*values,limits["dterr_rtol"])
+            yield (*terms,k,*values)
+    peak = max(candidates(),key=lambda x:x[0])
+    for key,value in zip(("indicator","affine","trend","shell","before","mid","after"),peak,strict=True):
+        if float(trace[key])!=value:
+            raise ValueError(f"Wrong molecular {key} at step {step['step']}")
+    limit = math.inf
+    if peak[0]>0:
+        limit = max(limits["dt_min"],float(step["dt_s"])*(.9/math.sqrt(peak[0])))
+    if float(trace["limit"])!=limit:
+        raise ValueError("Wrong molecular cap")
+    return limit
+
+
 def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
     projected = bins==0
     if projected:
@@ -154,11 +200,12 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
     escaped,errors,rad_errors = [],[],[]
     tables = [records(trial/(name+".csv")) for name in ("sequence","radiation","cost")]
     limit = math.inf
-    prior_density = original["rho"][0]
-    if (trial/"collapse.csv").exists():
+    previous = original
+    log = proposal_log(trial)
+    if log:
         if not projected or refine:
-            raise ValueError("Expected an independent collapse trial")
-        tables.append(records(trial/"collapse.csv"))
+            raise ValueError("Expected an independent proposal trial")
+        tables.append(records(log))
     for step,(r,rad,cost,*trace) in enumerate(zip(*tables,strict=True),start+1):
         if j>=len(schedule) or int(r["goal"])!=j+1:
             raise ValueError("Wrong goal number")
@@ -187,8 +234,16 @@ def samples(root,pin,series,start,stop,bins,*,prefix=False,hd=None,refine=None):
         splits = check_proposals([record],proposal,following,(rn,re),base.config["solver"],free=True,
                                  external_cap=limit)
         if trace:
-            limit = collapse_limit(trace[0],r,prior_density,s["rho"][0],base.config["solver"])
-            prior_density = s["rho"][0]
+            if log.stem=="molecular":
+                # The TR scratch state retains the initial clock of the step.
+                model,stamp,mid = read(trial/f"midpoint-{step}.h5",precise=True)
+                if model!=config or stamp!=here or mid["r"]!=original["r"]:
+                    raise ValueError("Wrong molecular midpoint")
+                limit = molecular_limit(trace[0],r,previous["x_chem_2"],mid["x_chem_2"],
+                                        s["x_chem_2"],base.config["solver"])
+            else:
+                limit = collapse_limit(trace[0],r,previous["rho"][0],s["rho"][0],base.config["solver"])
+            previous = s
         prior,proposal = after,following
         if projected:
             left = fallback_count(left,r["mode"],rn,float(r["err_est"]))

@@ -2,10 +2,11 @@
 import math
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from compare_cloud_window import collapse_limit
+from compare_cloud_window import collapse_limit, molecular_limit, molecular_terms, proposal_log
 from compare_projection_window import timestep_variation
 from refinement_cost import check_proposals
 
@@ -30,6 +31,42 @@ class CollapseTest(unittest.TestCase):
         self.assertEqual(check(row|dict(limit=math.inf),self.step|dict(err_est=1.18)),math.inf)
         self.assertEqual(check(row|dict(limit=math.inf,core=math.nan,mid=math.nan),
                                self.step|dict(mode="be_fallback")),math.inf)
+
+    def test_molecular(self):
+        profiles = [[.1,.4,.4],[.1,.35,.35],[.1,.2,.2]]
+        terms = molecular_terms(.4,.35,.2,.005)
+        self.assertGreater(terms[2],terms[1])
+        estimated,affine,trend = molecular_terms(.4,None,.2,.005)
+        self.assertLess(estimated,terms[0])
+        self.assertEqual(affine,terms[1])
+        self.assertIsNone(trend)
+        limit = self.step["dt_s"]*(.9/math.sqrt(terms[0]))
+        row = dict(step=243,shell=2,before=.4,mid=.35,after=.2,
+                   indicator=terms[0],affine=terms[1],trend=terms[2],limit=limit)
+        def check(trace=row,step=self.step,data=profiles):
+            return molecular_limit(trace,step,*data,self.settings)
+        self.assertEqual(check(),limit)
+        for key in row:
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                check(row|{key:2*row[key]})
+        with self.assertRaises(ValueError):
+            check(step=self.step|dict(mode="be_fallback"))
+        with self.assertRaises(ValueError):
+            check(data=[*profiles[:2],[.1,.2]])
+        for x in (-1.,math.nan,math.inf,1.1):
+            with self.assertRaises(ValueError):
+                molecular_terms(.1,x,.2,.005)
+        self.assertEqual(molecular_terms(.1,.2,.1,.005),(0.,0.,0.))
+
+    def test_ambiguous_trial(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertIsNone(proposal_log(root))
+            (root/"molecular.csv").touch()
+            self.assertEqual(proposal_log(root),root/"molecular.csv")
+            (root/"collapse.csv").touch()
+            with self.assertRaises(ValueError):
+                proposal_log(root)
 
     def test_forced_target(self):
         row=dict(dt_s=5.,cap_s=5.,proposal_s=10.,rejected_newton=0,rejected_error=0,newton=3)
