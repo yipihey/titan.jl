@@ -1,4 +1,4 @@
-"""Check equal-time profiles at 1, 2 and 4 subdivisions of a Run 66 proposal.
+"""Check equal-time profiles on adaptive and subdivided Run 66 trials.
 
 Read the native states independently of the Julia angular and restart audit.
 Compare successive differences. No Richardson extrapolation is assumed.
@@ -72,7 +72,7 @@ def comparison(states):
     return records
 
 
-def coincidences(audit, paths, reference):
+def coincidences(audit, paths, reference, *, adaptive=False):
     """Match native solutions by both clock words, without time interpolation."""
     frames = rows(reference/"checked.csv")
     flux = {int(r["step"]):r for r in rows(reference/"lw/history.csv")}
@@ -82,9 +82,18 @@ def coincidences(audit, paths, reference):
     assert len(times)==len(frames)
     records = []
     centres = rows(audit/"centres.csv")
-    for n,directory in levels(paths):
-        line = [r for r in centres if r["mode"]==f"split{n}"]
-        assert len(line)==n and clock(line[-1]) in times
+    if adaptive:
+        assert len(paths)==1
+    for n,directory in ([(None,paths[0])] if adaptive else levels(paths)):
+        mode = "adaptive" if adaptive else f"split{n}"
+        line = [r for r in centres if r["mode"]==mode]
+        assert line and (adaptive or len(line)==n) and clock(line[-1]) in times
+        start = int(line[0]["step"])
+        previous = clock(next(x for x in frames if int(x["step"])==start-1))
+        for data, centre in zip(rows(directory/"steps.csv"),line,strict=True):
+            assert all(data[key]==centre[key] for key in ("step","time","time_lo","dt"))
+            assert clock_after(previous,float(centre["dt"]))==clock(centre)>previous
+            previous = clock(centre)
         for i,r in enumerate(line):
             if clock(r) not in times:
                 continue
@@ -96,9 +105,6 @@ def coincidences(audit, paths, reference):
             assert (a["rho"][0],a["T"][0])==(float(ref["centre_rho"]),float(ref["centre_T"]))
             assert b["E_3"][0]==float(r["E"]) and a["E_3"][0]>0
             first = i==0 and j==k and float(r["dt"])==float(ref["dt"])
-            if first:
-                parent = next(x for x in frames if int(x["step"])==k-1)
-                assert clock_after(clock(parent),float(r["dt"]))==t
             area = 4*math.pi*a["r"][1]*a["r"][1]
             assert area*a["F_3"][1]==float(flux[k]["flux_erg_s"])
             assert area*b["F_3"][1]==float(r["measured"])
@@ -112,6 +118,9 @@ def coincidences(audit, paths, reference):
                 volume_ratio=e["volume_ratio"],original_flux=flux[k]["flux_erg_s"],
                 original_required=flux[k]["target_erg_s"],trial_flux=r["measured"],
                 trial_required=r["required"]))
+            if adaptive:
+                records[-1].update(rho_rel=max(abs(y-x)/x for x,y in zip(a["rho"],b["rho"],strict=True)),
+                                   T_zone=delta["T"]["index"],H2_zone=delta["x_chem_2"]["index"])
     return records
 
 
@@ -127,7 +136,17 @@ def audit_profiles(audit, paths, out):
     save(out,changes)
 
 
-if __name__=="__main__":
+if __name__=="__main__" and sys.argv[1:2]==["--adaptive"]:
+    if not __debug__ or len(sys.argv)!=6:
+        raise SystemExit("Enable assertions and supply --adaptive AUDIT LEG REFERENCE MATCHES")
+    audit,trial,reference,out=map(Path,sys.argv[2:])
+    matches=coincidences(audit,[trial],reference,adaptive=True)
+    final,=rows(audit/"matched.csv")
+    assert final["mode"]=="adaptive" and final["reference"]=="original"
+    for col in ("T_K","hydrogen","rho_rel"):
+        assert matches[-1][col]==float(final[col])
+    save(out,matches)
+elif __name__=="__main__":
     if not __debug__ or len(sys.argv) not in (6,8):
         raise SystemExit("Enable assertions and supply AUDIT FULL HALF QUARTER|- OUTPUT [REFERENCE MATCHES]")
     audit = Path(sys.argv[1])

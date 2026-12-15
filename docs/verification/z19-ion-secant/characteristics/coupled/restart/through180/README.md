@@ -55,6 +55,12 @@ joint preconditioner reduced the trial's 340 GMRES iterations
 to 76 on step 171. The decoded solution and both stages matched
 the partition control exactly.
 
+An independent [adaptive trial](interval/README.md) held LW
+moments only in the predictor. Over the same 237.70 years the
+linear work fell from 22,520 to 4,129 iterations. The largest
+final H₂ fraction difference was 9.40 × 10⁻⁵. This trial includes
+the effects of changing the time grid.
+
 The [energy audit](energy/closure.csv) gives 1.64 × 10⁻⁸ for the
 sum of absolute step defects divided by H₂ escape after correcting
 for the measured IR boundary flux. The maximum unexplained
