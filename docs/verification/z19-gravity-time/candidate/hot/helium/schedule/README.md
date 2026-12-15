@@ -108,9 +108,42 @@ The quarter schedule took exactly four steps per interval through
 For example step 421 took 353.23 s, leaving only 29.34 s at 422.
 The next proposal fell to 35.21 s. This is a consequence of the
 requested cadence. It cannot account for the earlier discrepancy.
-An eighth interval trial requests balanced landings to reduce the
-cost of such short remainders. Check actual durations before drawing
-any inference about refinement.
+
+### Eighth intervals and measured temporal order
+
+The [eighth schedule](through357/8.csv) requests balanced landings.
+All three finer trajectories took exactly 2, 4 and 8 equal steps
+respectively in each interval from 336 through 355, without retries.
+At each shared time the [order check](through357/orders.csv) takes
+the base-two logarithm of the ratio of successive maximum absolute
+shell differences, using the same field at all three resolutions.
+It stops permanently at the first deviation from this nested schedule.
+
+| Field | Observed range through 355 | Half to quarter gap at 355 | Quarter to eighth gap at 355 |
+|---|---:|---:|---:|
+| Temperature (K) | 1.94–2.09 | 25.99 | 6.78 |
+| Density (g cm⁻³) | 1.91–2.00 | 1.454 × 10⁻⁴ | 3.747 × 10⁻⁵ |
+| H₂ fraction | 1.95–2.05 | 0.001580 | 0.000410 |
+| He⁺ fraction | 1.93–2.07 | 0.000237 | 0.0000619 |
+
+These four fields show close to second-order convergence over this
+time range on one spatial grid. He²⁺ is an exception at 336. Its
+successive gaps are around 10⁻²⁹ and the peak shifts from shell 1
+to 99, giving 0.13. The remaining values range from 1.87 to 2.09.
+This test cannot validate a shared error in the chemistry or resolve
+the shock spatially.
+
+The last two intervals each needed 16 steps on the finest path.
+At 357 the quarter to eighth differences reach 8.07 K in shell 9,
+0.0719% in density, 0.000417 in H₂ and 0.0000881 in He⁺. The final
+central temperature is 43,660.55 K and central He⁺ is 0.126167.
+The [192 steps](through357/work.csv) used 1,849 Newton iterations,
+6,954 GMRES iterations and 961 transfers with no retries. The
+[cost after the first step](through357/8-cost.csv) was 3,279 s.
+Peak process RSS including compilation was 6.31 GB. The absolute
+line mismatch decreased again while summed absolute step energy
+imbalance per H₂ escape rose to 16.33 ppm. This accumulation merits
+separate study even as the profiles converge.
 
 ## Reproduction
 
@@ -136,16 +169,15 @@ inputs=("$n" "$OUT/all-318" 335)
 "${solver[@]}" "${window[@]}" "$OUT/balanced" "${inputs[@]}" 357 1 --balanced
 "${solver[@]}" "${window[@]}" "$OUT/half" "${inputs[@]}" 357 2
 "${solver[@]}" "${window[@]}" "$OUT/quarter" "${inputs[@]}" 357 4
-python3 -B test/check_ion_window.py "$Z" "$d" "$n" 335 357 "$OUT/through357" "$OUT/balanced" "$OUT/half" "$OUT/quarter"
-for key in work intervals profiles
+"${solver[@]}" "${window[@]}" "$OUT/eighth" "${inputs[@]}" 357 8 --balanced
+python3 -B test/check_ion_window.py "$Z" "$d" "$n" 335 357 "$OUT/through357" "$OUT/balanced" "$OUT/half" "$OUT/quarter" "$OUT/eighth"
+for key in work intervals profiles orders
 do
   cmp "$OUT/through357/$key.csv" "$p/schedule/through357/$key.csv"
 done
 ```
 
-For a further refinement use `357 8 --balanced` and supply the eighth
-directory as the final additional argument to the check with a fresh
-output path. For a separate controller test, use `458 1 --final-only`.
+For a separate controller test, use `458 1 --final-only`.
 This last experiment imposes just the final clock. It does not
 provide all intermediate samples required by the interval check.
 Use the separate endpoint and work check after a complete landing.

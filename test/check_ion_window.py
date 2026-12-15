@@ -1,6 +1,7 @@
 """Compare continued native chemistry trials at each common Run 60 clock."""
 from pathlib import Path
 from itertools import groupby
+import math
 import sys
 
 from check_growth_window import trajectory
@@ -59,6 +60,28 @@ def intervals(log,parts,start,trial):
                       for key in ("gmres","transfers","rejected_newton","rejected_error")})
 
 
+def temporal_orders(original,history,profiles,finest):
+    """Compare adjacent sup norms only while all three grids are nested in time."""
+    intervals_by_key={(r["parts"],r["reference_step"]):r for r in history}
+    gaps={(r["parts"],r["reference_step"],r["field"]):r for r in profiles}
+    for ref in original:
+        k=int(ref["step"])
+        for n in (finest//4,finest//2,finest):
+            interval=intervals_by_key[n,k]
+            if (interval["steps"]!=n or interval["rejected_newton"] or interval["rejected_error"]
+                    or not float(interval["min_dt_s"])==interval["max_dt_s"]==float(ref["dt_s"])/n):
+                # Later states inherit the effect of this irregular interval.
+                return
+        for field in ("T","rho","x_chem_2","x_chem_3","x_chem_4"):
+            a,b=(gaps[n,k,field] for n in (finest//2,finest))
+            assert a["time_s"]==b["time_s"]==float(ref["time_s"])
+            assert a["entries"]==b["entries"] and a["trial_max_abs"]==b["reference_max_abs"]
+            x,y=a["max_abs"],b["max_abs"]
+            yield dict(reference_step=k,finest=finest,field=field,coarse_gap=x,fine_gap=y,
+                       coarse_shell=a["max_abs_index"],fine_shell=b["max_abs_index"],
+                       order=math.log2(x)-math.log2(y) if x and y else None)
+
+
 def check(root,prefix,native,start,stop,out,trials):
     pinned_provenance(root,prefix/"prefix.sha256",range(start,stop+1))
     anchor=native/f"trial-{start}.h5"
@@ -88,6 +111,10 @@ def check(root,prefix,native,start,stop,out,trials):
     save(out/"intervals.csv",history)
     if profiles:
         save(out/"profiles.csv",profiles)
+    if len(trials)>=3:
+        orders=list(temporal_orders(original,history,profiles,parts))
+        if orders:
+            save(out/"orders.csv",orders)
 
 
 if __name__=="__main__":
