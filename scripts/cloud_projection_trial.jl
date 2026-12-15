@@ -13,6 +13,11 @@ include("cloud_gas_rows.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
+const lw_rows = !isempty(ARGS) && ARGS[1]=="--lw-rows"
+if lw_rows
+    popfirst!(ARGS)
+    include("cloud_lw_rows.jl")
+end
 const gas_mode = !isempty(ARGS) && ARGS[1] in ("--gas-exit","--gas-merit") ? popfirst!(ARGS) : ""
 const gas_after = !isempty(ARGS) && startswith(ARGS[1],"--gas-after=") ?
     parse(Int,split(popfirst!(ARGS),'=';limit=2)[2]) : nothing
@@ -193,7 +198,8 @@ function projected_window(lit,root,pin,out,start,stop;clock_file=nothing,bins=1)
     verify_cloud_inputs(root,pin,start-1,stop)
 end
 
-function check_material(st,sink,L,cfg,dt,theta,iteration,balance,active)
+function check_material(st,sink,L,cfg,dt,theta,iteration,balance,active,old)
+    lw_rows && record_lw(st,sink,L,cfg,dt,theta,old)
     gas = stage_gas(st,sink,L,cfg,dt)
     isfinite(gas.ratio) || error("Invalid material defect")
     limit = cfg.solver.h2_coupling_tol
@@ -213,7 +219,7 @@ function install_material_check(root,start)
     test = occursin("balance, defect =",body) ? "if small && !predicted" :
         "if max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol"
     count(test,body)==1 || error("Unexpected stage acceptance")
-    call = "Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance,st.step >= $start)"
+    call = "Main.check_material(st,sink,L,cfg,dt,θ,iteration,balance,st.step >= $start,coupled)"
     if native_retry
         # Count stage solves without replacing Newton or instrumenting GMRES.
         entry = "result = newton_solve!"

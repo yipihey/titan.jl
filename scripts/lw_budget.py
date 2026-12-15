@@ -3,6 +3,7 @@
 python3 -B scripts/lw_budget.py RUN THIN_DIR/summary.csv > lw.csv
 Use one contiguous interval from scripts/thin_flux.jl on the managed run.
 With --pair REFERENCE.h5 TRIAL.h5 compare two exact simultaneous states.
+With --history RUN PIN FIRST LAST audit chemistry without a thin-face assumption.
 """
 from bisect import bisect_left
 import csv
@@ -59,6 +60,31 @@ def contribution(frame, k):
     return abs(values["lw"])/total if total else None
 
 
+def shares(frame, g):
+    parts = [contribution(frame,k) for k in range(len(frame[f"logE_{g}"]))]
+    active = [k for k,x in enumerate(parts) if x is not None]
+    worst = max(active,key=parts.__getitem__) if active else None
+    return dict(active_zones=len(active),max_lw_zone=None if worst is None else worst+1,
+                max_lw_share=None if worst is None else parts[worst],central_lw_share=parts[0])
+
+
+def history(root, pin, first, last):
+    from cloud_prefix import pinned_provenance
+    from compare_cloud_states import checkpoint_frames
+    pinned_provenance(root,pin,range(first,last+1))
+    edges = tomllib.loads((root/"config.toml").read_text())["radiation"]["edges_ev"]
+    g, factor = band(edges)
+    for frame, step, state in checkpoint_frames(root,first,last):
+        energy = state[f"E_{g}"]
+        for x,y in zip(energy,frame[f"logE_{g}"],strict=True):
+            if not (0<x<math.inf and struct.pack("<f",math.log10(x))==struct.pack("<f",y)):
+                raise ValueError(f"Different band profile at step {step['step']}")
+        peak = max(energy)
+        yield dict(step=step["step"],time_s=step["t_s"],dt_s=step["dt_s"],group=g,
+                   peak_zone=energy.index(peak)+1,peak=peak,forward_bound_s_inv=factor*peak,
+                   dt_forward_bound=factor*peak*float(step["dt_s"]),**shares(frame,g))
+
+
 def budgets(root, summary):
     edges = tomllib.loads((root/"config.toml").read_text())["radiation"]["edges_ev"]
     g, factor = band(edges)
@@ -83,22 +109,22 @@ def budgets(root, summary):
         if (len(energy)-1 != int(row["interior"]) or not 0 < peak < math.inf or
                 struct.pack("<f",math.log10(peak)) != struct.pack("<f",max(energy))):
             raise ValueError(f"Inconsistent band energy at step {i}")
-        parts = [contribution(frame,k) for k in range(len(energy))]
-        active = [k for k,x in enumerate(parts) if x is not None]
-        worst = max(active,key=parts.__getitem__) if active else None
         yield dict(step=i,time_s=t,dt_s=cost["dt_s"],gmres=cost["gmres"],
                    rejected_newton=cost["rejected_newton"],wall_s=cost["wall_s"],
                    group=g,peak=peak,thin=row["thin"],face=row["face"],
                    defect_over_peak=row["over_peak"],max_relative=row["max_relative"],
                    forward_bound_s_inv=factor*peak,dt_forward_bound=factor*peak*float(cost["dt_s"]),
-                   active_zones=len(active),max_lw_zone=None if worst is None else worst+1,
-                   max_lw_share=None if worst is None else parts[worst],central_lw_share=parts[0])
+                   **shares(frame,g))
 
 
 if __name__ == "__main__":
     writer = None
-    rows = ([paired_peaks(*map(Path,sys.argv[2:]))] if sys.argv[1:2]==["--pair"]
-            else budgets(*map(Path,sys.argv[1:])))
+    if sys.argv[1:2]==["--pair"]:
+        rows = [paired_peaks(*map(Path,sys.argv[2:]))]
+    elif sys.argv[1:2]==["--history"]:
+        rows = history(*map(Path,sys.argv[2:4]),*map(int,sys.argv[4:]))
+    else:
+        rows = budgets(*map(Path,sys.argv[1:]))
     for row in rows:
         if writer is None:
             writer = csv.DictWriter(sys.stdout,fieldnames=row,lineterminator="\n")

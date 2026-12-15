@@ -86,7 +86,9 @@ difference is 0.000533 K. The peak band energy changes from
 2.90 × 10⁻²³ to 3.52 × 10⁻²² erg cm⁻³. The latter corresponds to a
 maximum instantaneous unshielded forward H₂ dissociation rate of
 2.01 × 10⁻¹⁸ s⁻¹ in Titan. This does not bound the reverse rate or
-its integrated effect.
+its integrated effect. The [radiation audit](lw/README.md) separates
+the group energy and flux equations, tests the angular source and
+compares the channel with the other H₂ rates in the managed archive.
 
 ## Reproduction
 
