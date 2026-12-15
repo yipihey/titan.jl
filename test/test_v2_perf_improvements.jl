@@ -17,6 +17,8 @@ using Titan.ExplorerFrame
 
 @testset "v2-prod Solver, Exact Performance, Cold-Degenerate EOS/CR & Diagnostics Improvements" begin
     include("test_cauchy_descent.jl")
+    include("test_angular_preconditioner.jl")
+    include("test_angular_gmres.jl")
     include("test_simplex_rounding.jl")
 
     @testset "1. Scale-before-squaring GMRES & posmap E_g step dmax" begin

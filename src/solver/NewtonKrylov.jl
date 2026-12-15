@@ -23,7 +23,7 @@ using ..FreeEnergyEOS: EOSConvergenceError
 using ..NucNet: NS as NNUC_NS, I_P, I_D, I_HE3, I_HE4
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_softmax
 using ..LinearResponse: LRespCache
-using ..Residuals: fixed_radius, BoundarySpec, EqLayout, NewtonScales, OldStageData,
+using ..Residuals: fixed_radius, BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!
 
@@ -150,6 +150,7 @@ const _BAND_FAST_ZERO_P = ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(
 const _BAND_FAST_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_FAST_CHUNK))), Val(_BAND_FAST_CHUNK))
 
 include("BandAssembly.jl")
+include("AngularPreconditioner.jl")
 include("GMRES.jl")
 include("NewtonScaling.jl")
 # An already satisfied fixed-face equation has an exactly zero Newton
@@ -291,7 +292,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              u_grid_prescribed = nothing,
                              trace_x_weight::Float64 = 1e-8,
                              underflow_guard::Float64 = 1e-250,
-                             allow_cross_stage_reuse::Bool = false)
+                             allow_cross_stage_reuse::Bool = false,
+                             angular_response::Union{Nothing,AngularResponse} = nothing)
     cfg.microphysics.include_h2_ali && st.nh2lev > 0 && old.lines === nothing &&
         throw(ArgumentError("Newton requires the coupled H₂ radiation field"))
     tol    = cfg.solver.newton_tol
@@ -721,9 +723,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 end
                 rtol_gm_eff = (norm_gm2 > norm_mer2 && norm_gm2 > 0.0) ?
                     clamp(rtol_gm * sqrt(norm_mer2 / norm_gm2), 1.0e-9, cfg.solver.gmres_tol) : rtol_gm
+                # An optional derivative belongs to the incoming candidate.
+                # A lifted state, reused band or later iterate invalidates it.
+                response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
-                                    rtol_override = rtol_gm_eff,
+                                    rtol_override = rtol_gm_eff, angular_response = response,
                                     u_grid_prescribed, eos_nuc_pre)
                 if !gres.ok
                     used_reuse && continue

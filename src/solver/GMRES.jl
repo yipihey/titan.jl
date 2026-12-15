@@ -8,12 +8,34 @@ iteration).  GMRES builds its Krylov basis orthonormal in the `ω`-inner product
 search measures the step.  The Krylov space `K(J P, R0)` of the right-preconditioned operator is independent of `ω`
 (the basis vectors live in the unscaled residual space, so a row with `ω_i = 0` needs no division); only the
 minimized norm is `ω`.  `P = J_b⁻¹` is the band solve of the Ruiz-equilibrated `PentaSolver`; the Ruiz scales act
-only inside that factorisation.
+only inside that factorisation. With a supplied angular response we can
+correct this inverse on a fresh unscaled band. The original Jacobian
+still defines every product and the independent residual check.
 """
-function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
+function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
+                      angular_response::Union{Nothing,AngularResponse} = nothing,
+                      precond_scale = nothing, row_precond_scale = nothing, kwargs...)
+    extra = 0
+    if angular_response !== nothing && precond_scale === nothing && row_precond_scale === nothing
+        angular = _angular_factor(nk, L, angular_response)
+        if angular !== nothing
+            result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω; angular, kwargs...)
+            result.ok && return result
+            # Discard an unreliable direction and pay for the original
+            # solve. Both sets of iterations belong to this Newton step.
+            extra = result.iters
+        end
+    end
+    result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
+                           precond_scale, row_precond_scale, kwargs...)
+    return (; result..., iters = result.iters + extra)
+end
+
+function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       st::SimState, old::OldStageData, sc::NewtonScales,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                       dt::Float64, θ::Float64, ω::Vector{Float64};
+                      angular = nothing,
                       row_mer::Union{Nothing,Vector{Float64}} = nothing,
                       precond_scale::Union{Nothing,Vector{Float64}} = nothing,
                       row_precond_scale::Union{Nothing,Vector{Float64}} = nothing,
@@ -70,6 +92,7 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # Right precondition: z_k = D_s J_b^{-1} D_r v_k (with D_s = s_band ./ s_cur, D_r = cross-stage row ratio)
         if row_precond_scale === nothing
             solve!(view(Z, :, k), nk.penta, view(V, :, k))
+            angular === nothing || _correct_angular!(view(Z, :, k), nk, δ, angular)
         else
             @inbounds @simd for i in 1:n
                 w[i] = row_precond_scale[i] * V[i, k]
@@ -149,6 +172,13 @@ function gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         @inbounds @simd for i in 1:n
             δ[i] += yk * Z[i, k]
         end
+    end
+    if angular !== nothing && all(isfinite, δ)
+        jv_ad!(w, δ, st, old, sc, cfg, bc, L, dt, θ;
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
+        w .+= nk.R0
+        direct = sqrt(dotω(w, w)) / β
+        return (ok = isfinite(direct) && direct <= rtol, iters = k_used, relres = direct)
     end
     return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
 end

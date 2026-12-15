@@ -819,6 +819,40 @@ the line field fixed during the implicit operator measurements. Compare
 the full directional derivative to the GMRES path at the same input.
 The optional stacks sample the path used by GMRES.
 
+### Angular response in an individual Newton solve
+
+For callers that have already differentiated a single radiation
+group's angular sweep, `NewtonKrylov.newton_solve!` accepts the
+optional keyword `angular_response=NewtonKrylov.AngularResponse(g, D)`.
+The standard timestep driver leaves it unset. This changes how the
+linear system is solved and keeps the nonlinear equations, tolerances
+and timestep controller intact.
+
+Use an unscaled matrix with one column per **fractional** energy
+increment in group `g`. Rows contain that group's cell energy equations
+followed by its face flux equations, from the inner to the outer
+boundary. Include only derivatives through the nonlocal angular
+factors omitted from the band. Pass the derivative at the incoming
+candidate. Keep it unchanged during the call.
+
+The [reduced solve](../src/solver/AngularPreconditioner.jl) applies
+Woodbury using the existing band factors. For N cells and M variables
+per block, it stores an N by N factorization and linear scratch in
+addition to the supplied (2N + 1) by N derivative. Storing every
+band response would require M(N + 1) by N entries. For 100 cells
+and 43 variables per block the main temporary matrix shrinks from
+3,474,400 bytes to 80,000 bytes. The tradeoff is one extra band
+solve per Krylov vector. Building the factor requires N band solves.
+
+Only a fresh first iteration can use the correction. Reused scales,
+an active constraint on this group, or an unusable factor leave the
+ordinary preconditioner in place. A corrected direction must meet the
+requested linear tolerance on a fresh Jacobian product. Otherwise
+GMRES reruns with the ordinary band and counts both attempts.
+The factor belongs to that linear solve and never enters a checkpoint.
+Run `bin/titan test solver` for dense comparisons, allocation checks,
+and the grey radiation test that forces the retry path.
+
 ### Observable definitions
 
 Mass and radius are in solar units, luminosity in solar luminosities,
