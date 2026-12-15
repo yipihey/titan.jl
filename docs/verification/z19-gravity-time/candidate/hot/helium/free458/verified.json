@@ -1,0 +1,9 @@
+{
+  "prefix": "644c5511f528b02eb47beeadc6a52d93463bebb39cc58411e8c4d970060e1b9a",
+  "inputs": "58a82ee1a807581cc13b0bb45b45f3f17117cf009ee8a5fb3798b1429a292e3e",
+  "goal": 458,
+  "label": "Helium correction \u00b7 free evolution to 458",
+  "sequence": "c582bd8e6e496212f4bbb1a3938ea44b8e2f85d4919bd9bd0a23fc8f257aede0",
+  "cost": "df3449b1b82db98f6b2247484a48a590a23e0fc880ad891d5bfdc4c1fdc92d03",
+  "radiation": "289dbed4f81a56d272b5e2fdc67ee70f8cef297b8a43264cc4d40d86fdbf8242"
+}

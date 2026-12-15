@@ -16,6 +16,8 @@ large hot-core reaction residuals persist after helium is released
 and how accurately the net source can be recovered.
 The [explorer comparison](explorer/README.md) includes both corrected
 trajectories through the time of 357 and checks the downloadable data.
+The [free comparison through 458](free458/README.md) follows the
+coupled response without intermediate output times.
 
 ## Identifying the failure
 
