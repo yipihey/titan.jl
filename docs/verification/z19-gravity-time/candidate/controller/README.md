@@ -5,6 +5,8 @@ The comparison uses commit `5c940226` on `v2-prod-perf` and Run 60 at
 Newton directly in TR-BDF2. In the latter each stage can solve the gas
 equations many times as the H₂ field is refreshed. No part of this
 comparison changes the managed solver or the checkpoints.
+The [later screen](late/README.md) covers the remaining 307
+accepted steps through Run 60's stop at 664.
 
 ## Controller
 

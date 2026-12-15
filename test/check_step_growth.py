@@ -1,7 +1,7 @@
-"""Compare the high-work controller of 5c940226 with four traced Run 60 proposals.
+"""Compare 5c940226 growth proposals at archived Run 60 states.
 
-Only for the archived TR-BDF2 examples with no retries, positive errors
-and max stage work >=16. Does not apply to a changed trajectory.
+Use exact stage counts for four traced steps. Elsewhere report only
+bounds supported by the stage totals. No rule is fed back into a run.
 """
 import csv
 from pathlib import Path
@@ -16,6 +16,66 @@ from cloud_line_work import work
 def rows(path):
     with path.open() as f:
         return list(csv.DictReader(f))
+
+
+def growth_caps(n,cauchy,err):
+    """Return the two Newton work caps for a clean TR-BDF2 acceptance."""
+    assert n>=1 and err>0
+    small=err<.15
+    stiff=max(16/max(n,16),1. if err<.50 else .75)
+    if cauchy:
+        return (1.2 if small or (n<=10 and err<.25) else stiff,
+                1.05 if small and n<=8 else .90)
+    if n>=16:
+        return 1.35 if small else stiff,min(.95,max(.85,15/n))
+    old=(1.35 if small else 1.05) if n>=11 else (1.2 if n>=7 and not small else 1.5)
+    if n>=12:
+        return old,1.05 if small else 1.
+    if n>=9:
+        return old,1.20 if small else 1.10
+    return old,1.35 if small and n>=7 else old
+
+
+def growth_bounds(folder):
+    """Enclose the possible controller-only factors without inventing stage counts."""
+    solver={int(r["step"]):r for r in rows(folder/"solver.csv")}
+    limits=rows(folder/"limits.csv")
+    start,end=(int(limits[i]["step"]) for i in (0,-1))
+    for w,l in zip(work(folder,start,end),limits,strict=True):
+        k=int(l["step"])
+        r=solver[k]
+        assert k==w["step"] and float(l["dt_s"])==float(r["dt_s"])
+        if (k-1 not in solver or k+1 not in solver or w["mode"]!="trbdf2" or w["extra_calls"] or
+            r["next_limiter"]!="controller" or int(r["rejected_error"]) or int(r["rejected_newton"])):
+            continue
+        prev=solver[k-1]
+        if prev["mode"]!="trbdf2":
+            continue
+        dt,err,prior=float(r["dt_s"]),float(r["error_estimate"]),float(prev["error_estimate"])
+        if min(err,prior)<=0:
+            continue
+        assert dt>0
+        observed=float(l["outgoing"])
+        request=.9*err**(-.55)*prior**.20
+        ceiling=1.2 if dt<=1.001*float(prev["dt_s"]) else 1.5
+        def factor(cap):
+            return max(.5,min(cap,request,ceiling))
+        # Each successful gas solve uses >=1 iteration. Without extra
+        # transfers there is no discarded cross-stage retry in the sum.
+        candidates=[]
+        total=w["newton"]
+        for mid in range(w["midpoint"],total-w["endpoint"]+1):
+            n=max(mid,total-mid)
+            for flag in (False,True):
+                old,new=growth_caps(n,flag,err)
+                if math.isclose(factor(old),observed,rel_tol=8*sys.float_info.epsilon):
+                    candidates.append((n,factor(new)-factor(old)))
+        assert candidates,k
+        counts,changes=zip(*candidates)
+        yield dict(step=k,newton=total,min_peak=min(counts),max_peak=max(counts),
+                   outgoing=observed,min_change=min(changes),max_change=max(changes),
+                   next_newton_rejections=solver[k+1]["rejected_newton"],
+                   next_error_rejections=solver[k+1]["rejected_error"])
 
 
 def measure(folder):
@@ -38,11 +98,7 @@ def measure(folder):
         assert iterations>=16 and dt>0 and err>0 and prior>0
         request = .9*err**(-.55)*prior**.20
         ceiling = 1.2 if dt<=1.001*float(prev["dt_s"]) else 1.5
-        if err<.15:
-            original = 1.2 if cauchy else 1.35
-        else:
-            original = max(16/iterations,1. if err<.50 else .75)
-        proposed = .90 if cauchy else min(.95,max(.85,15/iterations))
+        original,proposed=growth_caps(iterations,cauchy,err)
         observed = float(limits[k]["outgoing"])
         # Allow rounding of the power evaluations and multiplication by dt.
         assert math.isclose(observed,max(.5,min(request,ceiling,original)),
@@ -81,9 +137,10 @@ def exposure(folder):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    if sys.argv[2:] not in ([],["--exposure"]):
-        raise ValueError("Expected PREFIX [--exposure]")
-    records = list((exposure if sys.argv[2:] else measure)(Path(sys.argv[1])))
+    if sys.argv[2:] not in ([],["--exposure"],["--bounds"]):
+        raise ValueError("Expected PREFIX [--exposure|--bounds]")
+    method={"--exposure":exposure,"--bounds":growth_bounds}.get(sys.argv[2] if len(sys.argv)>2 else None,measure)
+    records = list(method(Path(sys.argv[1])))
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
