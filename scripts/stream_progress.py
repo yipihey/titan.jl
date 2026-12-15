@@ -24,6 +24,8 @@ def complete_rows(root, name):
 
 
 def latest(root, base):
+    if not root.is_symlink() and not root.exists():
+        return None
     if root.is_symlink() or root.resolve(strict=True)!=root:
         raise ValueError("Changed stream location")
     commits = complete_rows(root,"writes.csv")

@@ -258,6 +258,9 @@ the saved profiles with the directory written by `cloud_ir_coupled.jl`.
 bin/titan explore --first-run 66 --stream-progress "$PACK" "$LEG" "$PACK"
 ```
 
+The parent directory of `$LEG` must exist. Leave the output path
+itself free for the driver to create. Until the first checkpoint
+is published, the explorer shows just the saved profiles.
 Refresh reads only completed log rows through the last checkpoint write.
 It checks consecutive step numbers and both words of the clock against
 the last saved frame, then checks the size and SHA-256 of the latest

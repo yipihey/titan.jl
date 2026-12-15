@@ -678,9 +678,11 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
         if (len(matches)!=1 or matches[0].progress is not None or
                 not (matches[0].snapshot or {}).get("transient_ir") or
-                leg.is_symlink() or not leg.is_dir()):
+                leg.is_symlink() or (leg.exists() and not leg.is_dir())):
             raise ValueError("Expected one selected packed IR snapshot and its continuation directory")
-        matches[0].progress = leg.resolve(strict=True)
+        # The driver creates a fresh output directory only after validating
+        # its parent checkpoint. A viewer may be started during this check.
+        matches[0].progress = leg.parent.resolve(strict=True)/leg.name
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 

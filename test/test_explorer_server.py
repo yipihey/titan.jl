@@ -269,6 +269,14 @@ class Explorer(unittest.TestCase):
         root = self.run_dir.resolve()
         # A short advance can change only the low part of the clock.
         base = dict(step=9,time_s=2.0**55,time_lo_s=0.0)
+        future = root/"next-leg"
+        self.assertIsNone(latest(future,base))
+        future.symlink_to(root,target_is_directory=True)
+        with self.assertRaises(ValueError):
+            latest(future,base)
+        future.unlink()
+        future.mkdir()
+        self.assertIsNone(latest(future,base))
         (root/"steps.csv").write_text(
             "step,time,time_lo,dt,niters,gmres\n10,36028797018963968,1,1,13,122\n11,")
         (root/"restart.csv").write_text(
