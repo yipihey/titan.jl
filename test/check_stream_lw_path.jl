@@ -3,9 +3,7 @@
 include("check_stream_window.jl")
 
 function path_contract(base,path,cfg,mode)
-    c=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
-                            "stream_lw_block.jl","stream_lw_response.jl"))
-    c=incoming_contract(c,path,cfg,mode)
+    c=lw_trial_contract(base,path,cfg,mode)
     extra=mode==:matched ? ("cloud_lw_predict.jl","lw_formal_guess.jl") : ("cloud_lw_window.jl",)
     method_contract(c,extra)
 end

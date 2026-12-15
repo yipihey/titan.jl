@@ -1,4 +1,5 @@
 """Check fixed-material corrections and the shared TR prefix of two LW experiments."""
+from collections import Counter
 from pathlib import Path
 import sys
 
@@ -7,6 +8,12 @@ from check_lw_moments import write_rows
 
 
 def verify(control,trial):
+    if control is not None:
+        same_first_stage(control,trial)
+    return corrections(trial)
+
+
+def same_first_stage(control,trial):
     assert not (control/"steps.csv").exists() and not list(control.glob("checkpoint-*"))
     for name in ("block","shells","incoming"):
         previous=rows(control/(name+".csv"))
@@ -16,8 +23,12 @@ def verify(control,trial):
     checks=rows(trial/"verification.csv")
     assert all(all(a[k]==b[k] for k in a if k not in ("time","bytes"))
                for a,b in zip(old,checks[:len(old)],strict=True))
+
+
+def corrections(trial):
+    checks=rows(trial/"verification.csv")
     final,solutions=solve_block(trial)
-    count=0
+    count=Counter()
     data=[]
     for n,(r,b,v) in enumerate(zip(rows(trial/"material.csv"),checks,
                                   rows(trial/"incoming.csv"),strict=True),1):
@@ -38,16 +49,18 @@ def verify(control,trial):
         assert recheck[root]["status"]==final[stage]["status"]=="resolved"
         for x,y in zip(solutions[stage],solved[root],strict=True):
             assert all(x[k]==y[k] for k in x if k not in ("start","iter"))
-        count+=int(r["niters"])+int(b["after"])
+        count[step]+=int(r["niters"])+int(b["after"])
         data.append(dict(step=step,solve=solve,theta=r["theta"],initial=predictor,
                          after=final[stage]["iter"],gas=r["niters"],check=b["after"],
                          gap=recheck[root]["gap"],bound=recheck[root]["bound"]))
-    accepted,=rows(trial/"steps.csv")
-    assert len(data)==len(final) and count==int(accepted["niters"])
+    totals={r["step"]:int(r["niters"]) for r in rows(trial/"steps.csv")}
+    assert totals and len(data)==len(final) and dict(count)==totals
     return data
 
 
 if __name__=="__main__":
     if not __debug__ or len(sys.argv)!=4:
-        raise SystemExit("Enable assertions and supply CONTROL TRIAL OUTPUT")
-    write_rows(Path(sys.argv[3]),verify(*map(Path,sys.argv[1:3])))
+        raise SystemExit("Enable assertions and supply CONTROL|- TRIAL OUTPUT")
+    # Only the full original proposal shares its first stage with CONTROL.
+    control=None if sys.argv[1]=="-" else Path(sys.argv[1])
+    write_rows(Path(sys.argv[3]),verify(control,Path(sys.argv[2])))

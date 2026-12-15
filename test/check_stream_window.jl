@@ -26,6 +26,17 @@ function incoming_contract(contract,trial,cfg,mode)
     c
 end
 
+function lw_trial_contract(base,trial,cfg,mode)
+    c=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
+                            "stream_lw_block.jl","stream_lw_response.jl"))
+    if mode==:iterate
+        c["trial"]=Dict("iterate"=>true)
+        return c
+    end
+    c=incoming_contract(c,trial,cfg,mode)
+    mode==:endpoint ? method_contract(c,("cloud_lw_endpoint.jl",)) : c
+end
+
 function install_matched_snapshot()
     # The trial changes only the group's angular source. A snapshot
     # evaluates the thin tie without advancing the IR field a second time.
@@ -71,15 +82,11 @@ function window(lit,root,pin,schedule,series,trial,out,mode,target)
                     ("h","χ","q","bath","angular_sha256"))
         @assert firststep.st.dt_next==firststep.st.dt*parse(Float64,first(decisions).factor)
     elseif mode in (:iterate,:incoming,:matched,:endpoint)
-        contract=method_contract(base,("cloud_stream_lw_trial.jl","cloud_gas_rows.jl",
-                                        "stream_lw_block.jl","stream_lw_response.jl"))
-        contract["trial"]=Dict("iterate"=>true)
-        mode==:iterate || (contract=incoming_contract(contract,trial,cfg,mode))
+        contract=lw_trial_contract(base,trial,cfg,mode)
         @assert start<=target && length(records)==1
         checks=energy_rows(joinpath(trial,"verification.csv"))
         @assert Set(parse(Float64,r.theta) for r in checks)==Set((0.5,1.0))
         if mode==:endpoint
-            contract=method_contract(contract,("cloud_lw_endpoint.jl",))
             log=energy_rows(joinpath(trial,"material.csv"))
             @assert getproperty.(log,:solve)==unique(r.solve for r in checks)
             for a in log

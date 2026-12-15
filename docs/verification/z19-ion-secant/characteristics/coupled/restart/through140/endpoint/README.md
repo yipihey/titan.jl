@@ -57,6 +57,20 @@ to 5.01 × 10⁻⁷. A smaller closure residual alone cannot establish
 temporal or thermal accuracy. The [earlier comparison](../../through130/lw/solver/moments/incoming/window/retry/chain/README.md)
 addresses a different physical interval.
 
+## Two half steps
+
+From native checkpoint 132 the [two half steps](refinement/half/steps.csv)
+reach the same two-word clock with zero retries, 83 Newton and 2,387
+GMRES iterations. The [adjusted imbalance](refinement/audit-half/checked.csv)
+falls from 5.01 × 10⁻⁷ to 1.36 × 10⁻⁷ of H₂ escape. The maximum
+[temperature difference](refinement/audit-half/matched.csv) from the
+single trial step is 0.00349 K. The maximum LW energy density change
+is 4.54 × 10⁻²⁷ erg cm⁻³, or 0.00288% of the finer peak. This is
+small compared with the 20.2% difference from the original solver.
+The shell of maximum energy density moves from 1 to 28, so peak
+location alone is a poor comparison. One halving cannot establish
+an order of accuracy or resolve the discrepancy with Run 66.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction). For the saved
@@ -85,4 +99,19 @@ python3 -B test/check_lw_endpoint.py "$OUT/control" "$OUT/endpoint" "$OUT/rechec
 cmp "$p/updates.csv" "$OUT/recheck.csv"
 "${j[@]}" test/check_stream_window.jl "${inputs[@]}" "$ref" "$OUT/endpoint" "$OUT/repeat" endpoint 135
 diff -r "$p/audit" "$OUT/repeat"
+```
+
+For subdivision, start again from the original checkpoint. To
+verify the archive, set `half="$p/refinement/half"` and omit the
+simulation command. The dash checks a trial without requiring the
+failed control to have the same timestep.
+
+```bash
+half="$OUT/half"
+"${j[@]}" scripts/cloud_lw_endpoint_refine.jl "${inputs[@]}" "$ref" "$half" 133 2
+python3 -B test/check_lw_endpoint.py - "$half" "$OUT/half.csv"
+cmp "$p/refinement/half.csv" "$OUT/half.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl "${inputs[@]}" "$ref" "$OUT/check-half" \
+    133 "$p/trial" "$half"
+diff -r "$p/refinement/audit-half" "$OUT/check-half"
 ```
