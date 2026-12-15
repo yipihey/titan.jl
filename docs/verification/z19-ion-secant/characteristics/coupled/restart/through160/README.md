@@ -48,6 +48,10 @@ payload uses 2,592,371 bytes for 9,338,000 bytes of Float32 data.
 The scientific restart requires a native checkpoint with angular
 history. Use [checkpoint 160](checkpoint-160/sha256) to continue.
 
+The [small optical depth experiment](short-sweep/README.md)
+compares a shorter series with this trajectory at every stage and
+measures the full solver on steps 151 and 152.
+
 ## Inspect the residual by shell
 
 Use `?run=run66&view=energy-h2&step=151` to see the signed ledger.
