@@ -154,6 +154,54 @@ end
     idx_of = zeros(Int, 1, 4)
     for i in 1:4; idx_of[1, i] = i; end
     m_sub = H2Model(sub_levs, trs, idx_of, [2, 4], [1, 3])
+    @testset "Whole-ray Doppler support" begin
+        # The hottest inner shell is invisible to the outer rays. Resolve
+        # exact endpoints and the bins a single Float64 spacing inside.
+        v = sort!(unique!(vcat(collect(-32.0:32.0),prevfloat(6.),nextfloat(-6.))))
+        widths = [4.,1.,0.5]
+        for points in (v,filter(>=(0),v))
+            grid = (;v=points,widths,weights=ones(length(points)))
+            for shift in ([0.,0.,0.],[0.,9.,-3.],[0.,-9.,3.]), first in 1:3
+                ray = (;first,shift)
+                active = H2Lines._ray_bins(ray,grid)
+                selected = findall(b->any(abs((b-leg*shift[k])/widths[k])<6
+                                          for k in first:3 for leg in (-1,1)),points)
+                @test all(in(active),selected)
+                # Production uses a one-sided grid only at rest. With
+                # motion a one-sided test can start inside the gap
+                # between the two legs and retain unused bins there.
+                if points === v || all(iszero,shift)
+                    @test active == minimum(selected):maximum(selected)
+                end
+            end
+        end
+        # Deliberately separated profiles with a gap. Compare both passes
+        # to transport on the entire grid including all continuum wings.
+        grid = (;v,widths,weights=ones(length(v)))
+        rays = H2Lines._rays([0.,1.,2.,3.],[0.,24.,-7.,2.],2)
+        volume = (4π/3).*diff([0.,1.,8.,27.])
+        coeff = H2Lines._coefficients(m_sub,ones(3),0.;spectral=true)
+        coeff.bg .= (1.,2.)
+        coeff.α .= [1.0,-0.04]
+        coeff.η .= [0.2,0.5]
+        continuum = H2Lines.SpectralContinuum([0.2 0.0 -0.04; -0.1 0.3 0.1],fill(0.4,2,3))
+        nb = length(v)
+        for diagnostics in (false,true)
+            work,full = H2ALIWorkspace(3,m_sub),H2ALIWorkspace(3,m_sub)
+            scratch = (;I=fill(NaN,nb,2),D=fill(NaN,nb,2),Ic=fill(NaN,2),profile=fill(NaN,nb))
+            H2Lines._formal!(work,coeff,m_sub,rays,grid,continuum,volume,scratch,diagnostics)
+            for ray in rays
+                I = repeat(transpose(coeff.bg),nb,1)
+                D,Ic = zeros(nb,2),copy(coeff.bg)
+                for leg in (-1,1)
+                    H2Lines._leg!(full,ray,grid,coeff,continuum,volume,m_sub,zeros(nb),I,D,Ic,leg,diagnostics)
+                end
+            end
+            for name in (:Jbar,:Lstar,:β_eff,:J_eff,:Λ_cont,:luminosity)
+                @test isequal(getproperty(work,name),getproperty(full,name))
+            end
+        end
+    end
     @testset "Doppler-shifted excess outside the local line profile" begin
         # One outward ray carrying excess at seven local Doppler widths.
         # The local line vanishes, but continuum absorption still removes

@@ -133,10 +133,12 @@ end
 # The omitted Gaussian tail beyond six thermal widths is < 3e-17.
 # At two samples per narrowest width, the first Gaussian trapezoid
 # alias is 2 exp(-4π²). Optically thick profiles still need refinement.
+const _PROFILE_WIDTHS = 6
+
 function _grid(T,u,samples)
     widths = sqrt.((K_BOLTZ/M_H) .* T)
     umax = u === nothing ? 0.0 : maximum(abs,u)
-    span = umax + 6maximum(widths)
+    span = umax + _PROFILE_WIDTHS*maximum(widths)
     n = ceil(Int,span/(minimum(widths)/samples))
     dv = span/n
     bins = (umax == 0 ? 0 : -n):n

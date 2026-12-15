@@ -145,19 +145,20 @@ end
 
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool)
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool,
+               active=eachindex(grid.v))
     # Construct literal tags at the call sites. Passing Val(diagnostics)
     # here boxes the ray and grid arguments for dynamic dispatch.
     if diagnostics
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true))
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),active)
     else
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false))
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),active)
     end
 end
 
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics}) where diagnostics
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},active) where diagnostics
     n = ws.nz
     inward = leg == -1
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
@@ -171,12 +172,11 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
         # One profile for all transitions, including their Doppler shifts.
         # The shifted Gaussian has contiguous support on the sorted
         # velocity grid. Find it once for the entire transition table.
-        nb = length(grid.v)
-        lo,hi = nb+1,nb
+        lo,hi = last(active)+1,last(active)
         peak = 0.0
-        for b in eachindex(grid.v)
+        for b in active
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
-            profile[b] = abs(x) < 6 ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
+            profile[b] = abs(x) < _PROFILE_WIDTHS ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
             if profile[b] != 0
                 if !diagnostics
                     peak = max(peak,profile[b])
@@ -197,7 +197,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             end
             base = Ic[i]
             absorption = power = 0.0
-            power,absorption = _wings!(I,D,i,1:lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
+            power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             if !diagnostics && _unit_profile(α,c,maxpath)
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true))
@@ -205,7 +205,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false))
             end
-            power,absorption = _wings!(I,D,i,hi+1:nb,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
+            power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.Jbar[i,k] += fraction*J
             ws.Lstar[i,k] += fraction*L
             ws.β_eff[i,k] += fraction*beta
@@ -227,6 +227,27 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
     end
 end
 
+# A bin outside every profile on both legs sees only continuum. Its
+# incident excess starts at zero and stays zero, so it contributes to
+# neither the line moments nor the excess energy sums. Keep the whole
+# interval between extremes, including gaps and local continuum wings.
+# Expand from both ends of the sorted grid using the exact arithmetic
+# of the profile test. Computing shift ± 6*width can round differently.
+function _ray_bins(ray,grid)
+    lo,hi = lastindex(grid.v)+1,firstindex(grid.v)-1
+    for k in ray.first:length(grid.widths)
+        shift = abs(ray.shift[k])
+        width = grid.widths[k]
+        while lo>firstindex(grid.v) && (grid.v[lo-1]+shift)/width > -_PROFILE_WIDTHS
+            lo -= 1
+        end
+        while hi<lastindex(grid.v) && (grid.v[hi+1]-shift)/width < _PROFILE_WIDTHS
+            hi += 1
+        end
+    end
+    lo:hi
+end
+
 function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     for x in (ws.Jbar,ws.Lstar,ws.β_eff,ws.J_eff)
         fill!(x,0.0)
@@ -237,15 +258,17 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     end
     (;I,D,Ic,profile) = scratch
     for ray in rays
+        active = _ray_bins(ray,grid)
+        isempty(active) && continue
         for i in eachindex(coeff.bg)
-            @views fill!(I[:,i],coeff.bg[i])
+            @views fill!(I[active,i],coeff.bg[i])
+            diagnostics && fill!(view(D,active,i),0.0)
         end
         if diagnostics
-            fill!(D,0.0)
             copyto!(Ic,coeff.bg)
         end
         for leg in (-1,1)
-            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics)
+            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,active)
         end
     end
     all(isfinite,ws.Jbar) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||
