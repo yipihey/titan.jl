@@ -141,7 +141,7 @@ function solver_file(root,name,expected)
     return file,read(file,String)
 end
 
-function install_probe(root;rescue=nothing)
+function install_probe(root;rescue=nothing,modify=identity)
     file,src = solver_file(root,"GMRES","e57bea8c4a64eae64d7d915761609d9ce15819387f89326cc7ffa9d5466de3d2")
     marker = "# Modified Gram-Schmidt"
     count(marker,src)==1 || error("Unknown basis construction")
@@ -173,7 +173,7 @@ function install_probe(root;rescue=nothing)
         count(site,body)==1 || error("Expected one rescue site")
         body = replace(body,site=>site*"\n"*rescue)
     end
-    Base.include_string(NK,body,file)
+    Base.include_string(NK,modify(body),file)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)

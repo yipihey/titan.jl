@@ -7,7 +7,8 @@ from unittest.mock import patch
 repo = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(repo/"scripts"))
 from compare_projection_window import searches, records, summary, material, restricted, key, successive_states
-from compare_projection_window import matched_profiles
+from compare_projection_window import matched_profiles,held_checks
+from compare_gas_windows import landings, contrast
 from compare_cloud_window import trial_targets
 from cloud_energy_compare import observations
 
@@ -32,6 +33,22 @@ class ProjectionTest(unittest.TestCase):
             self.assertEqual(rows,[dict(reference_step=2,trial_step=3,time_lo_s=0.001,field="T")])
             with self.assertRaises(ValueError):
                 list(matched_profiles(repo,repo,ref+ref,steps))
+
+    def test_replay_landings(self):
+        rows=[dict(goal=str(g),step=str(i),time_s="1e14",time_lo_s=str(t))
+              for i,(g,t) in enumerate([(1,0.),(2,.001),(2,.002),(3,.003)],96)]
+        with patch("compare_gas_windows.records",return_value=rows):
+            self.assertEqual(list(landings(repo)),[(96,1e14,0.),(98,1e14,.002),(99,1e14,.003)])
+        for damaged in (rows[1:],rows[:1]+rows[3:],rows+[rows[1]]):
+            with patch("compare_gas_windows.records",return_value=damaged):
+                with self.assertRaisesRegex(ValueError,"order"):
+                    list(landings(repo))
+        changed=rows[:2]+[dict(rows[2],time_lo_s=".004")]+rows[3:]
+        with patch("compare_gas_windows.records",side_effect=[rows,changed]), \
+             patch("compare_gas_windows.subprocess.run") as warmup:
+            with self.assertRaisesRegex(ValueError,"observation times"):
+                contrast(repo,repo,repo)
+            warmup.assert_called_once()
 
     def test_searches(self):
         decisions = list(searches(self.trials,173,183))
@@ -90,6 +107,25 @@ class ProjectionTest(unittest.TestCase):
                      [first,final|dict(solve=3)], [final|dict(thermal=1e-4)]):
             with self.assertRaises(ValueError):
                 check(*rows)
+
+    def test_held_gas(self):
+        settings=dict(h2_coupling_tol=1e-6,newton_max_iter=25)
+        first=dict(step=2,solve=3,it=2,dt="1.5",theta="0.5",site="correction",
+                   ratio=1.1e-6,limit=1e-6,gas_erg=-1.,thermalized=0,combined=-2.,
+                   peak=1,peak_erg=-1.,node=1,**{"pass":"false"})
+        ok=first|{"it":3,"ratio":1e-6,"pass":"true"}
+        closed=ok|dict(repeat_solve="false")
+        def check(calls,outer=closed):
+            return held_checks(calls,[outer],1,2,settings)
+        result,=check([first,ok])
+        self.assertEqual((result["refused"],result["max_pass"]),(1,1e-6))
+        for calls in ([],[ok,ok],[first],[first|dict(site="stalled"),ok],
+                      [first|dict(it=3),ok],[ok|dict(ratio="nan")],[ok|dict(ratio=1.1e-6)]):
+            with self.assertRaises(ValueError):
+                check(calls)
+        for change in (dict(node=2),dict(gas_erg=-2.),dict(solve=4),dict(repeat_solve="true")):
+            with self.assertRaises(ValueError):
+                check([ok],closed|change)
 
     def test_repeated_material_failures(self):
         p = repo/"docs/verification/z19-gravity-time/recovery/projection/repeats"

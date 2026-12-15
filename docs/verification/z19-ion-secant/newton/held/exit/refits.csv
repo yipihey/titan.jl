@@ -1,0 +1,2 @@
+step,solve,iteration,trials,passed,initial,predicted,minimum,dt,theta,k,masked,rounds,selected,gas_before,gas_after
+99,13,19,11,True,6.798833135931974e-09,5.800239960914493e-09,6.79873063665156e-09,1.9102942623514621e9,0.5,38,10,6,28,1.0507911975394025e34,-3.4438224965731473e34

@@ -13,9 +13,71 @@ include("cloud_gas_rows.jl")
 using Titan.EnergyLedger: check_trbdf2_energy
 
 const try_project = Ref(false)
+const gas_mode = !isempty(ARGS) && ARGS[1] in ("--gas-exit","--gas-merit") ? popfirst!(ARGS) : ""
+const gas_after = !isempty(ARGS) && startswith(ARGS[1],"--gas-after=") ?
+    parse(Int,split(popfirst!(ARGS),'=';limit=2)[2]) : nothing
+const subdivisions = !isempty(ARGS) && startswith(ARGS[1],"--parts=") ?
+    (parse(Int,split(popfirst!(ARGS),'=';limit=2)[2]),) : (1,2,4)
 const series = length(ARGS)==8 && ARGS[5]=="--decrease-series"
 const check_decreases = series || (length(ARGS)==7 && ARGS[5]=="--decrease-window")
 const native_retry = length(ARGS)==7 && ARGS[5]=="--native-retry"
+isempty(gas_mode) || check_decreases || error("Use gas probes with --decrease-window or --decrease-series")
+subdivisions==(1,2,4) || (series && only(subdivisions) in (1,2,4)) || error("Invalid series subdivision")
+isnothing(gas_after) || (series && !isempty(gas_mode) && gas_after>parse(Int,ARGS[6])) ||
+    error("A delayed switch requires a gas probe after the warmup in a series")
+
+inner_active(st) = try_project[] && (isnothing(gas_after) || st.step>=gas_after)
+
+# Recompute the physical stage rows with the very same held line field.
+# This costs an extra residual evaluation, never another line transfer.
+function check_held_gas(st,old,cfg,bc,L,dt,theta,grid,it,site)
+    inner_active(st) || return true
+    old.lines === nothing && error("Missing held field")
+    sink=Titan.Trbdf2._line_snapshot(st,old,cfg,bc,L,dt,theta,grid)
+    gas=stage_gas(st,sink,L,cfg,dt)
+    isfinite(gas.ratio) || error("Nonfinite held gas error")
+    limit=cfg.solver.h2_coupling_tol
+    pass=gas.ratio<=limit
+    Experiment.append_row(joinpath(dirname(tracefile[]),"held.csv"),
+        (;step=st.step+1,solve=solve_number[],dt,theta,it,site,gas...,limit,pass))
+    pass
+end
+
+# Keep the original scale if it is stricter. At a weighted residual
+# of newton_tol this scale corresponds to the acoustic energy test.
+# Freeze at this iterate for the line search. Combined energy rows
+# need the explicit decomposition in check_held_gas instead.
+function gas_merit!(scale,st,old,cfg,bc,L,dt,theta,grid,therm)
+    inner_active(st) || return
+    sink=Titan.Trbdf2._line_snapshot(st,old,cfg,bc,L,dt,theta,grid)
+    dm,cs=sink[:dm],sink[:cs]
+    ratio=cfg.solver.h2_coupling_tol/cfg.solver.newton_tol
+    for k in 1:st.nz
+        therm[k] && continue
+        j=(k-1)*L.neqn+L.it
+        rate=dm[k]*cs[k]^2/dt*ratio
+        0<rate<Inf || error("Invalid acoustic power scale")
+        scale[j]=min(scale[j]>0 ? scale[j] : 1.,rate)
+    end
+end
+
+function gas_hooks(body)
+    isempty(gas_mode) && return body
+    test="if _admissible_convection(st, L, cfg, sc_it, tol)"
+    count(test,body)==2 || error("Unexpected Newton exits")
+    sites=(:stalled,:correction)
+    for (site,r) in reverse(collect(zip(sites,findall(test,body))))
+        hook=" && Main.check_held_gas(st,old,cfg,bc,L,dt,θ,u_grid_prescribed,it,:$site)"
+        body=body[1:last(r)]*hook*body[nextind(body,last(r)):end]
+    end
+    if gas_mode=="--gas-merit"
+        marker="            trueres = 0.0"
+        count(marker,body)==1 || error("Unexpected residual scaling")
+        hook="            Main.gas_merit!(row_mer,st,old,cfg,bc,L,dt,θ,u_grid_prescribed,sc_it.rad_therm)\n"
+        body=replace(body,marker=>hook*marker)
+    end
+    body
+end
 
 function search_projection(args...)
     result = probe(args...)
@@ -169,12 +231,12 @@ window_trial = length(ARGS)==7 && ARGS[5] in windows
 length(ARGS)==5 || window_trial || series ||
     error("Expected TABLES RUN PIN OUTPUT TARGET_S or $(join(windows,'|')) START STOP or --decrease-series START STOP SEQUENCE")
 BLAS.get_num_threads()==1 && Threads.nthreads()==1 || error("Use one thread")
-native_retry || install_probe(ARGS[2];rescue)
+native_retry || install_probe(ARGS[2];rescue,modify=gas_hooks)
 if series
     start,stop = parse.(Int,ARGS[6:7])
     install_material_check(ARGS[2],start)
     mkdir(ARGS[4])
-    for bins in (1,2,4)
+    for bins in subdivisions
         # Only the target times come from the trial. Restart every path
         # at the archived control with fresh state, Newton and H₂ caches.
         folder = joinpath(ARGS[4],"bins-$bins")

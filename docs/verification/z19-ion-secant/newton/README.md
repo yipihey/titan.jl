@@ -197,9 +197,9 @@ residual before declaring Newton convergence with the held field.
 Keep the independent line refresh test. A stalled gas correction
 needs a better search direction or a rejected stage. Repeating the
 same transfer after every such correction can spend the entire
-stage budget without improving energy balance. The projected search
-and gas check remain offline pending that test and a better resolved
-band profile.
+stage budget without improving energy balance. The [held-field
+tests](held/README.md) now isolate this change through the failed
+step. The band profile remains sensitive.
 
 ## Do later steps justify reducing growth across the board?
 

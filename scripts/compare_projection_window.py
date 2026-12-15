@@ -122,6 +122,58 @@ def material(sequence,decisions,limit,*,reject=False):
                        gas_erg=math.fsum(gas),peak_ratio=max(float(r["ratio"]) for r in accepted))
 
 
+def held_checks(rows,outer,start,last,settings):
+    """Match Newton exits to independent post-transfer gas measurements."""
+    limit=settings["h2_coupling_tol"]
+    prev_solve=0
+    observed={}
+    totals=[]
+    for step,group in groupby(rows,lambda r:int(r["step"])):
+        if step!=start+1+len(totals):
+            raise ValueError("Missing held-field step")
+        passes,misses=[],[]
+        solves=0
+        for solve,calls in groupby(group,lambda r:int(r["solve"])):
+            if solve<=prev_solve:
+                raise ValueError("Out of order gas solve")
+            prev_solve=solve
+            solves+=1
+            previous=None
+            for r in calls:
+                ratio=float(r["ratio"])
+                if not (0<=ratio<math.inf and float(r["limit"])==limit
+                        and flag(r,"pass")==(ratio<=limit)
+                        and 0<int(r["it"])<=settings["newton_max_iter"]
+                        and r["site"] in ("correction","stalled")
+                        and float(r["theta"]) in (.5,1.) and 0<float(r["dt"])<math.inf):
+                    raise ValueError("Invalid Newton exit decision")
+                if previous and (flag(previous,"pass") or previous["site"]=="stalled"
+                                 or int(r["it"])<=int(previous["it"])
+                                 or (r["dt"],r["theta"])!=(previous["dt"],previous["theta"])):
+                    raise ValueError("Inconsistent Newton iteration")
+                previous=r
+                (passes if flag(r,"pass") else misses).append(ratio)
+                if flag(r,"pass"):
+                    observed[solve]=r
+        if not passes:
+            raise ValueError("No successful gas solves")
+        totals.append(dict(step=step,solves_checked=solves,passed=len(passes),
+                           refused=len(misses),max_pass=max(passes),max_refused=max(misses,default=None)))
+    if len(totals)!=last-start:
+        raise ValueError("Incomplete held-field history")
+    # A successful gas solve need not pass line closure. Conversely
+    # every post-closure sample must match a previously successful exit.
+    for r in outer:
+        if int(r["step"])<=start:
+            continue
+        check=observed.pop(int(r["solve"]),None)
+        if (not check or flag(r,"repeat_solve") or
+                any(r[k]!=check[k] for k in ("step","dt","theta","combined","thermalized",
+                                              "gas_erg","peak","peak_erg","node","ratio","limit"))):
+            raise ValueError("Unmatched post-transfer gas residual")
+    return totals
+
+
 def reference_window(prefix,start,stop):
     original = []
     for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
@@ -234,7 +286,7 @@ def successive_states(shared,half,half_log,quarter):
                        time_lo_s=clock[1],**diff)
 
 
-def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
+def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=None,held_after=None):
     if intermediate is not None and (refine is None or refine[1]!=4):
         raise ValueError("Use --intermediate only with --refine COARSE 4")
     pin = prefix/"prefix.sha256"
@@ -307,8 +359,29 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None):
             raise ValueError("The final profiles must share both parts of the clock")
         results[1]["path"] = "secant"
         phases[1]["path"] = "secant"
+    inner=[]
+    if held_after is not None and held is None:
+        raise ValueError("Delayed switch requires an inner gas probe")
+    if (trial/"held.csv").exists() != (held is not None):
+        raise ValueError("Specify --held exit or merit only for inner gas trials")
+    if held is not None:
+        if native or not checks:
+            raise ValueError("Missing independent post-transfer checks")
+        settings=tomllib.loads((root/"config.toml").read_text())["solver"]
+        switch=start
+        if held_after is not None:
+            switch,baseline=held_after
+            if not start<switch<last:
+                raise ValueError("Invalid gas switch step")
+            for k in range(start+1,switch+1):
+                filename=f"trial-{k}.h5"
+                subprocess.run(["h5diff","-q",baseline/filename,trial/filename],check=True)
+        inner=held_checks(records(trial/"held.csv"),records(decisions),switch,last,settings)
+        results[1]["path"]+="_held_"+held
+        if held_after is not None:
+            results[1]["path"]+=f"_after_{switch}"
     out.mkdir()
-    for name,rows in (("successive",successive),("shared",shared),("refits",refits),
+    for name,rows in (("inner",inner),("successive",successive),("shared",shared),("refits",refits),
                       ("checked",checks),("attempts",attempts),("line-work",stages),
                       ("matched",matched)):
         if rows:
@@ -326,7 +399,11 @@ if __name__=="__main__":
         parser.add_argument(arg,type=int if arg in ("start","stop") else Path)
     parser.add_argument("--refine",nargs=2,metavar=("COARSE","PARTS"))
     parser.add_argument("--intermediate",type=Path)
+    parser.add_argument("--held",choices=["exit","merit"],help="Gas probe used inside Newton")
+    parser.add_argument("--held-after",nargs=2,metavar=("STEP","BASELINE"))
     args = parser.parse_args()
     if args.refine:
         args.refine = Path(args.refine[0]),int(args.refine[1])
+    if args.held_after:
+        args.held_after = int(args.held_after[0]),Path(args.held_after[1])
     audit(**vars(args))
