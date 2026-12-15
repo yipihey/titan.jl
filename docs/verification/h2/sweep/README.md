@@ -1,5 +1,8 @@
 # Timing H₂ transfer on the same cloud states
 
+For a later test including full hydrodynamic steps, see the
+[Run 63 ray comparison](../../z19-ion-secant/ray-support/README.md).
+
 These are operator replays. The running simulations use their original
 solvers. Here each measurement is a complete solve from LTE, including
 statistical equilibrium, the iterations of the formal solution and the

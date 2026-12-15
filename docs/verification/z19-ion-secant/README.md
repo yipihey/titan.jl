@@ -22,6 +22,12 @@ The [timestep review through step 327](timesteps/README.md) covers
 the first candidate surface, chemistry and convection checks, and
 matched-time trials of compression and collapse-time proposals.
 
+The [H₂ ray benchmark](ray-support/README.md) checks a faster
+formal solution against the same profiles and coupled checkpoints.
+The [molecular controller study](newton/secant/molecular/README.md)
+compares work and timestep oscillations through the clock at 399,
+then screens additional proposals through 452.
+
 ## Startup through 1,370.415 years
 
 All 24 [checkpoints](startup/prefix.sha256) match Run 60 exactly

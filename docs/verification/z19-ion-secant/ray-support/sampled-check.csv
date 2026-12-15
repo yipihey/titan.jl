@@ -1,0 +1,3 @@
+label,matched,first_timed,last_timed,gmres,dual_calls,allocated_bytes,wall_s,gc_s,compile_s,peak_rss_bytes
+control,4,386,388,420,,1810428704,161.9654755,0.244685042,0.0,6837354496
+trial,4,386,388,420,142381,1810428704,142.246162875,0.09605233299999999,0.0,6313050112

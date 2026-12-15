@@ -2,9 +2,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from cloud_cost import intervals
+from compare_cloud_cost import compare
 
 
 class CloudCost(unittest.TestCase):
@@ -22,6 +24,32 @@ class CloudCost(unittest.TestCase):
             "step,time_s,dt_s,wall_s,newton,gmres,rejected_newton,rejected_error,h2_transfers,h2_reuses\n"
             "1,9007199254740992,9007199254740992,100,2,2,0,0,4,0\n"
             "2,9007199254740994,1.5,6,5,40,1,2,7,2\n3,9007199254740996,2,1,3,4,0,0,3,1\n4,")
+
+    def test_profiled_control(self):
+        trial = self.record/"trial"
+        trial.mkdir()
+        header = ("step,warmup,dt_s,newton,gmres,rejected_newton,rejected_error,transfers,"
+                  "reuses,wall_s,compile_s,gc_s,allocated_bytes,peak_rss_bytes")
+        warm = "2,true,1.5,5,40,1,2,8,1,100,90,1,2000,600"
+        timed = "3,false,2,3,4,0,0,3,1,1,0,0.1,200,500"
+        def write(row):
+            (self.record/"cost.csv").write_text(f"{header}\n{warm}\n{row}\n")
+            (trial/"cost.csv").write_text(f"{header},dual_calls\n{warm},55\n{row},11\n")
+        archive = self.record,self.manifest
+        with patch("compare_cloud_cost.pinned_provenance") as pinned, patch("subprocess.run") as diff:
+            write(timed)
+            a,b = compare(self.record,trial,archive)
+            self.assertEqual((a["dual_calls"],b["dual_calls"],b["wall_s"]),(None,11,1.0))
+            pinned.assert_called_once_with(*archive,range(1,4))
+            self.assertEqual(diff.call_count,2)
+            diff.assert_called_with(["h5diff","-q",self.record/"ck/ck_000000003.h5",
+                                     trial/"trial-3.h5"],check=True)
+            for col in (2,3,4,5,6,7,8):
+                data = timed.split(",")
+                data[col] = "9"
+                write(",".join(data))
+                with self.assertRaisesRegex(ValueError,"ledger"):
+                    list(compare(self.record,trial,archive))
 
     def test_half_open_windows_and_subtick_duration(self):
         first, last = intervals(self.record, [0, 1, 3])
