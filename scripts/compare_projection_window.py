@@ -350,15 +350,18 @@ def audit(root,prefix,trial,start,stop,out,refine=None,intermediate=None,held=No
         from cloud_line_work import window
         if checks or attempts or refine:
             raise ValueError("Ambiguous solver trial")
-        limit = tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
-        stages = list(window(trial,limit,predict=True))
+        solver = tomllib.loads((root/"config.toml").read_text())["solver"]
+        adaptive = "defer" in next(records(trial/"iterations.csv"))
+        if adaptive and solver.get("h2_iteration")!="secant":
+            raise ValueError("Expected secant reference")
+        stages = list(window(trial,solver["h2_coupling_tol"],predict=True,
+                             forecast=solver if adaptive else None))
         if len(stages)!=len(runs)+1:
             raise ValueError("Missing H₂ iteration work")
         matched = list(matched_profiles(root,trial,original,runs))
         if not matched or matched[-1]["reference_step"]!=stop or matched[-1]["trial_step"]!=last:
             raise ValueError("The final profiles must share both parts of the clock")
-        results[1]["path"] = "secant"
-        phases[1]["path"] = "secant"
+        results[1]["path"] = phases[1]["path"] = "forecast" if adaptive else "secant"
     inner=[]
     if held_after is not None and held is None:
         raise ValueError("Delayed switch requires an inner gas probe")

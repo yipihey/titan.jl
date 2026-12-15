@@ -98,7 +98,9 @@ This could guide which iterate to try when a fresh solve is likely
 to meet the existing tolerance. Neither the peak shell nor the
 contraction rate is fixed. The estimate must never authorize
 acceptance. Test it over continuous intervals before changing the
-solver. Run 63 still uses the original secant policy.
+solver. Run 63 still uses the original secant policy. The
+[forecast experiment](forecast/README.md) finds a large retry penalty
+and tests the original predictor again at 198 and 202.
 
 ## Mobile replay
 

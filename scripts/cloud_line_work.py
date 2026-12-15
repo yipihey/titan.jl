@@ -3,7 +3,8 @@
 Usage: cloud_line_work.py PREFIX FIRST LAST OUT [PAIRS CONFIG]
 The optional PAIRS directory is produced by cloud_line_iteration.jl on Run 60.
 Use --window TRIAL CONFIG to check a continuous sequence from
-cloud_line_window.jl, or --split TRIAL CONFIG for cloud_line_split.jl.
+cloud_line_window.jl, --forecast TRIAL CONFIG for cloud_line_forecast.jl,
+or --split TRIAL CONFIG for cloud_line_split.jl.
 """
 from collections import defaultdict
 from pathlib import Path
@@ -12,7 +13,8 @@ import sys
 
 from cloud_boundary_work import records
 from cloud_prefix import STAGES
-from cloud_retry_cost import GAMMA, C2
+from cloud_retry_cost import GAMMA, C2, flag
+from cloud_line_budget import line_energy
 
 
 def work(prefix,first,last):
@@ -63,7 +65,49 @@ def check_stage(group,limit):
             raise ValueError("Unexpected predicted field")
 
 
-def window(folder,limit,*,predict):
+def forecast_stage(stage,settings,active,*,discarded=False):
+    """Reconstruct each choice, including the verification after a prediction."""
+    limit=settings["h2_coupling_tol"]
+    maximum=settings["newton_max_iter"]
+    n=pr=gm=deferred=hits=0
+    previous=None
+    may_predict=last_deferred=False
+    for i,r in enumerate(stage,1):
+        if ((r["theta"],r["dt"])!=(stage[0]["theta"],stage[0]["dt"])
+                or not 0<float(r["dt"])<math.inf or float(r["theta"]) not in (.5,1.)):
+            raise ValueError("Changed stage clock")
+        predicted=flag(r,"predicted")
+        if predicted and not may_predict:
+            raise ValueError("Prediction after ineligible solve")
+        n+=int(r["niters"])
+        pr+=predicted
+        if (int(r["iteration"])!=i or not 1<=i<=maximum or not 1<=int(r["niters"])<=maximum
+                or int(r["newton"])!=n or int(r["predictions"])!=pr or int(r["gmres"])<gm):
+            raise ValueError("Inconsistent cumulative solve counts")
+        gm=int(r["gmres"])
+        defects=[float(r[k]) for k in ("thermal","relative")]
+        if (not all(0<=v<math.inf for v in defects) or float(r["limit"])!=limit
+                or not 0<=float(r["ratio"])<math.inf or int(r["node"])<1):
+            raise ValueError("Invalid line or gas diagnostic")
+        d=max(defects)
+        accepted=d<=limit and not predicted
+        eligible=d>limit and previous is not None and i+2<=maximum
+        estimate=d*(d/previous) if eligible and previous else math.inf
+        defer=active and eligible and estimate<=limit
+        if (flag(r,"accepted")!=accepted or (accepted and i!=len(stage))
+                or (not discarded and i==len(stage) and not accepted)
+                or flag(r,"eligible")!=eligible or float(r["estimate"])!=estimate
+                or flag(r,"defer")!=defer):
+            raise ValueError("Invalid forecast or closure")
+        hits+=last_deferred and accepted
+        deferred+=defer
+        last_deferred=defer
+        may_predict=eligible and not defer
+        previous=d
+    return deferred,hits
+
+
+def window(folder,limit,*,predict,forecast=None):
     """Locate the final accepted stages after any rejected attempts."""
     groups = defaultdict(list)
     for r in records(folder/"iterations.csv"):
@@ -81,24 +125,48 @@ def window(folder,limit,*,predict):
         stages = groups.pop(step)
         names = STAGES[mode]
         total = gmres = predictions = solves = 0
+        closures=[]
+        deferred=hits=0
         for name,stage in zip(names,stages[-len(names):],strict=True):
             theta = 0.5 if name=="midpoint" else 1.
             duration = dt*(GAMMA if theta==0.5 else C2 if mode=="trbdf2" else 1.)
-            check_stage(stage,limit)
+            if forecast is None:
+                check_stage(stage,limit)
+            else:
+                d,h=forecast_stage(stage,forecast,active=="true")
+                deferred+=d
+                hits+=h
+                closures.append(dict(stage[-1],stage=name))
+                gmres+=int(stage[-1]["gmres"])
             for r in stage:
-                if float(r["dt"])!=duration or float(r["theta"])!=theta or r["trial"]!=active:
+                if (float(r["dt"])!=duration or float(r["theta"])!=theta
+                        or (forecast is None and r["trial"]!=active)):
                     raise ValueError("Inconsistent step, stage or predictor")
                 total += int(r["niters"])
-                gmres += int(r["gmres"])
-                predictions += r["mixed_input"]=="true"
+                if forecast is None:
+                    gmres += int(r["gmres"])
+                predictions += flag(r,"mixed_input" if forecast is None else "predicted")
                 solves += 1
         extra_n = int(row["accepted_newton"])-total
         extra_g = int(row["gmres"])-gmres
         extra_calls = int(row["transfers"])+int(row["reuses"])-solves-len(names)
         if min(extra_n,extra_g,extra_calls)<0 or (not extra_calls and (extra_n or extra_g)):
             raise ValueError("Stage counts disagree with controller")
+        extra={}
+        if forecast is not None:
+            skipped=stages[:-len(names)]
+            for stage in skipped:
+                forecast_stage(stage,forecast,active=="true",discarded=True)
+            if (sum(int(stage[-1]["gmres"]) for stage in skipped)>extra_g or
+                    sum(1+len(stage) for stage in skipped)>extra_calls):
+                raise ValueError("Discarded work exceeds step counters")
+            for key in ("held","escaped"):
+                if line_energy(mode,dt,closures,key)!=float(row[key+"_erg"]):
+                    raise ValueError("Inconsistent line energy")
+            extra=dict(deferred=deferred,hits=hits,peak_final_gas=max(float(r["ratio"]) for r in closures),
+                       discarded_deferrals=sum(flag(r,"defer") for stage in skipped for r in stage))
         yield dict(step=step,gas_solves=solves,predictions=predictions,newton=total,
-                   gmres=gmres,extra_newton=extra_n,extra_gmres=extra_g,extra_calls=extra_calls)
+                   gmres=gmres,extra_newton=extra_n,extra_gmres=extra_g,extra_calls=extra_calls,**extra)
     if groups:
         raise ValueError("Unused stages")
 
@@ -147,11 +215,12 @@ def trace(pairs,history,limit):
 if __name__=="__main__":
     import tomllib
     from compare_projection_window import save
-    if sys.argv[1] in ("--window","--split"):
+    if sys.argv[1] in ("--window","--split","--forecast"):
         import csv
         directory,config = map(Path,sys.argv[2:])
-        limit = tomllib.loads(config.read_text())["solver"]["h2_coupling_tol"]
-        rows = list(window(directory,limit,predict=sys.argv[1]=="--window"))
+        settings = tomllib.loads(config.read_text())["solver"]
+        rows = list(window(directory,settings["h2_coupling_tol"],predict=sys.argv[1]!="--split",
+                           forecast=settings if sys.argv[1]=="--forecast" else None))
         writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

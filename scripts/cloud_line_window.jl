@@ -21,7 +21,9 @@ function line_window(lit,root,pin,out,anchor,stop)
     println("Reached step $stop clock at trial step $(s.step)")
 end
 
-length(ARGS)==6 || error("Expected TABLES RUN PIN NEW_DIR ANCHOR STOP")
-install_line_trial(ARGS[2])
-run60_hook[] || error("Expected Run 60 stage solver")
-Base.invokelatest(line_window,ARGS[1:4]...,parse.(Int,ARGS[5:6])...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS)==6 || error("Expected TABLES RUN PIN NEW_DIR ANCHOR STOP")
+    install_line_trial(ARGS[2])
+    run60_hook[] || error("Expected Run 60 stage solver")
+    Base.invokelatest(line_window,ARGS[1:4]...,parse.(Int,ARGS[5:6])...)
+end
