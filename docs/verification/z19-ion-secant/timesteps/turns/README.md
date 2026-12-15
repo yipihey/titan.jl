@@ -5,6 +5,11 @@ would reverse the direction of timestep changes **more often**. This
 is a screen of individual proposals. A sequence of different accepted
 steps changes the physics, errors and solver work at later times.
 
+The [coupled Run 66 experiment](../../characteristics/coupled/fluence/retries/README.md)
+directly tests the new growth factors over a short interval with six
+successive error retries. There the rule reduces linear work while
+increasing the maximum temperature difference from a refined solution.
+
 ## Controller comparison
 
 The [641 decisions](choices.csv) come from all 759 accepted steps.

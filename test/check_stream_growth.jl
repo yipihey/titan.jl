@@ -30,7 +30,7 @@ function replay(name,dir,contract,seed,geo,reference,out)
         @assert a.st.dt==parse(Float64,dt) && parse(Float64,err)<=1.2
         @assert parse(Float64,balance)<=seed.cfg.solver.h2_coupling_tol
         @assert max(a.data["1"]["depth"],a.data["2"]["depth"])<=seed.cfg.radiation.flux_tie_lo
-        if name=="halves"
+        if name in ("halves","quarters")
             coarse=reference[cld(step-73,2)+73]
             @assert 2*a.st.dt==parse(Float64,coarse[4])
             if iseven(step-73)
@@ -52,14 +52,21 @@ function replay(name,dir,contract,seed,geo,reference,out)
     end
     st=prev.st
     @assert fields_at(st)==Tuple(parse.(Float64,reference[maximum(keys(reference))][2:3]))
-    @assert name!="halves" || attempts==0
+    @assert !(name in ("halves","quarters")) || attempts==0
     Experiment.append_row(joinpath(out,"budget.csv"),(;name,st.step,st.time,st.time_lo,
         steps=st.step-73,retries=attempts,gmres=work,escaped_erg=lost,abs_imbalance_erg=errors,
         relative=errors/lost,central_K=st.T[1],central_rho=st.rho[1],central_H2=st.x_chem[I_H2,1]))
     prev
 end
 
-function audit_growth(root,pin,schedule,archive,control,variants,half,steps,target,out)
+function differences(path,name,fine,endpoint)
+    @assert fields_at(fine.st)==fields_at(endpoint.st)
+    t=maximum(abs,(endpoint.st.T.-fine.st.T)./fine.st.T)
+    ir=maximum(abs,endpoint.data["2"]["scalar"].-fine.data["2"]["scalar"])
+    Experiment.append_row(path,(;name,T_rel=t,scalar_excess=ir,compare_ends(fine,endpoint)...))
+end
+
+function audit_growth(root,pin,schedule,archive,control,variants,half,steps,target,out,quarter=nothing)
     verify_cloud_inputs(root,pin,0,23)
     base=stream_contract(root,pin,schedule,128,true)
     seed=native_trial(archive,73,base)
@@ -71,15 +78,22 @@ function audit_growth(root,pin,schedule,archive,control,variants,half,steps,targ
     run(name,path)=replay(name,path,name=="reference" ? base : trial_contract(base,name,steps,target),
                           seed,geo,reference,out)
     fine=run("halves",half)
+    path=joinpath(out,"vs_quarters.csv")
+    if quarter!==nothing
+        durations=joinpath(half,"steps.csv")
+        halfrows=Dict(parse(Int,r[1])=>r for r in
+            (split(s,',') for s in readlines(durations)[2:end]))
+        @assert length(halfrows)==2*length(reference)
+        contract=trial_contract(base,"halves",durations,fine.st.step)
+        finest=replay("quarters",quarter,contract,seed,geo,halfrows,out)
+        differences(path,"halves",finest,fine)
+    end
     for name in ("reference","growth","hold")
         endpoint=run(name,name=="reference" ? control : joinpath(variants,name))
-        @assert fields_at(fine.st)==fields_at(endpoint.st)
-        t=maximum(abs,(endpoint.st.T.-fine.st.T)./fine.st.T)
-        ir=maximum(abs,endpoint.data["2"]["scalar"].-fine.data["2"]["scalar"])
-        Experiment.append_row(joinpath(out,"differences.csv"),
-            (;name,T_rel=t,scalar_excess=ir,compare_ends(fine,endpoint)...))
+        differences(joinpath(out,"differences.csv"),name,fine,endpoint)
+        quarter===nothing || differences(path,name,finest,endpoint)
     end
 end
 
-length(ARGS)==10 || error("Expected RUN PIN SCHEDULE SEED CONTROL VARIANTS HALVES STEPS TARGET OUT")
-audit_growth(ARGS[1:8]...,parse(Int,ARGS[9]),ARGS[10])
+length(ARGS) in (10,11) || error("Expected RUN PIN SCHEDULE SEED CONTROL VARIANTS HALVES STEPS TARGET OUT [QUARTERS]")
+audit_growth(ARGS[1:8]...,parse(Int,ARGS[9]),ARGS[10:end]...)

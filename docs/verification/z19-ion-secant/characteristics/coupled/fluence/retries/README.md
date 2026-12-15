@@ -112,6 +112,42 @@ the proposed growth factors would increase the number of reversals
 on saved states. Neither study supports tuning a general controller
 to the sum of accepted Newton counts.
 
+## Second time refinement
+
+The [quarter-step trajectory](quarters/steps.csv) starts from the
+same step 73 bundle and halves each duration from the 12-step
+trajectory. Each pair of substeps reproduces both clock words at
+the end of its parent interval. All 24 steps passed on the first
+attempt. This cost 284 accepted Newton iterations, 2,541 linear
+iterations, 73 H₂ transfers and 4,421 infrared calls. The [energy
+audit](quarters/budget.csv) gives an adjusted sum of absolute
+imbalances of 1.70 × 10⁻⁷ of escaped H₂ energy.
+
+| Maximum difference from quarters | Temperature | Density | Face speed (cm/s) | H₂ fraction |
+|---|---:|---:|---:|---:|
+| Original | 0.313% | 0.297% | 64.5 | 9.96 × 10⁻⁶ |
+| Growth | 0.364% | 0.318% | 121.9 | 1.11 × 10⁻⁵ |
+| Hold | 0.461% | 0.424% | 125.7 | 1.33 × 10⁻⁵ |
+| Halves | 0.0640% | 0.0563% | 11.8 | 1.92 × 10⁻⁶ |
+
+Dividing the original-to-half differences by the [half-to-quarter
+differences](quarters/vs_quarters.csv) gives 3.89 for relative
+temperature, 4.27 for relative density, 4.56 for absolute velocity
+and 4.19 for absolute H₂ fraction. These ratios are consistent
+with approximately second-order time convergence over this short
+interval. The maximum change in angular IR energy falls by only
+a factor of 2.61. The turbulent speed and nuclear fractions have
+differences near roundoff and do not show this trend.
+
+The half-step path reduces GMRES work by 37% relative to the original
+and has the smallest differences from the finest solution in the table.
+This result supports testing an adaptive controller against both
+work per unit physical time and profile convergence, even when a
+looser time tolerance permits a longer step. The quarter-step
+trajectory is a numerical reference on the same mesh. Neither
+spatial convergence nor the accuracy of the physical model follows
+from these comparisons.
+
 ## Reproduction
 
 With a fresh OUT directory, check the versioned numerical records using
@@ -154,4 +190,18 @@ done
 for file in differences budget; do
     cmp "$OUT/compare/$file.csv" "$z/audit/$file.csv"
 done
+```
+
+For the additional refinement keep the same step 73 anchor and
+use the half-step durations. The new target number 85 labels the
+same physical time as original step 79.
+
+```bash
+"${j[@]}" scripts/cloud_stream_halves.jl "${inputs[@]}" "$OUT/quarters" "$seed/checkpoint-73" "$OUT/halves/steps.csv" 85
+"${j[@]}" test/check_stream_growth.jl "$Y" "$pin" "$OUT/schedule.csv" "$seed" "$OUT/control" \
+    "$OUT/limits" "$OUT/halves" "$steps" 79 "$OUT/refined" "$OUT/quarters"
+for file in vs_quarters budget; do
+    cmp "$OUT/refined/$file.csv" "$z/quarters/$file.csv"
+done
+cmp "$OUT/compare/differences.csv" "$OUT/refined/differences.csv"
 ```

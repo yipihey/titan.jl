@@ -3,6 +3,8 @@
 The [continuation through step 73](continuation/README.md)
 checks the cloud against the red ABN02 profiles. It uses this
 experiment's original step 40 bundle.
+The [step 96 archive](through96/README.md) includes the expanded
+explorer replay and diagnostics for rejected steps.
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on

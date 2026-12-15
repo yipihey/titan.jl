@@ -18,8 +18,10 @@ An [offline characteristic solution](characteristics/README.md)
 recovers the arrival signal from recorded sources on both schedules.
 The [coupled test](characteristics/coupled/README.md) advances the
 gas with bounded angular histories. [Run 66](characteristics/coupled/restart/README.md)
-extends this separate experiment to step 40 and tests a restart in
-the streaming regime.
+tests a restart in the streaming regime at step 40. Its [continued
+trajectory through 96](characteristics/coupled/restart/through96/README.md)
+includes the binary replay, two exact Newton failure traces and
+an [equal-time test of the growth rule from 5c940226](characteristics/coupled/fluence/retries/README.md).
 
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
