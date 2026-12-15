@@ -22,6 +22,15 @@ def verify(run,trial,anchor,prev,original,parts):
         assert t==stamp(r,"time")
     log,_=trajectory(run,trial,start,prev,original,anchor=anchor,targets=targets)
     endpoints={}
+    for r,path,epoch in ion_samples(trial,log):
+        i=int(r["goal"])
+        if i%parts==0 and epoch==targets[i-1]:
+            endpoints[start+i//parts]=path
+    assert list(endpoints)==[int(r["step"]) for r in original]
+    return log,endpoints
+
+
+def ion_samples(trial,log):
     for r,h in zip(log,rows(trial/"ions.csv"),strict=True):
         assert r["step"]==h["step"]
         path=trial/f'trial-{r["step"]}.h5'
@@ -29,11 +38,7 @@ def verify(run,trial,anchor,prev,original,parts):
         x,y=(state[k] for k in ("x_chem_3","x_chem_4"))
         assert x[0]==float(h["Heplus"]) and y[0]==float(h["Hepp"])
         assert all(min(a,b)>=0 and a+b<=1 for a,b in zip(x,y,strict=True))
-        i=int(r["goal"])
-        if i%parts==0 and epoch==targets[i-1]:
-            endpoints[start+i//parts]=path
-    assert list(endpoints)==[int(r["step"]) for r in original]
-    return log,endpoints
+        yield r,path,epoch
 
 
 def intervals(log,parts,start,trial):
@@ -65,7 +70,8 @@ def check(root,prefix,native,start,stop,out,trials):
     profiles=[]
     history=[]
     previous=None
-    for parts,path in zip([1,2,4][:len(trials)],trials,strict=True):
+    for level,path in enumerate(trials):
+        parts=2**level
         log,endpoints=verify(root,path,anchor,prev,original,parts)
         history.extend(intervals(log,parts,start,path))
         result=summary(str(parts),log)
@@ -85,6 +91,6 @@ def check(root,prefix,native,start,stop,out,trials):
 
 
 if __name__=="__main__":
-    if not __debug__ or not 8<=len(sys.argv)<=10:
-        raise RuntimeError("Expected RUN PREFIX NATIVE START STOP OUT FULL [HALF [QUARTER]] with assertions")
+    if not __debug__ or len(sys.argv)<8:
+        raise RuntimeError("Expected RUN PREFIX NATIVE START STOP OUT FULL [HALF QUARTER ...] with assertions")
     check(*map(Path,sys.argv[1:4]),*map(int,sys.argv[4:6]),Path(sys.argv[6]),list(map(Path,sys.argv[7:])))

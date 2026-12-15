@@ -4,7 +4,9 @@ include("cloud_density_cap.jl")
 using Titan.PrimordialNet: I_HEP, I_HEPP
 
 function ion_window(lit,root,pin,out,native,trial,start,stop,parts;balanced=false,final_only=false)
-    parts in (1,2,4) && 1<=start<stop || error("Expected increasing steps and binary subdivision")
+    # Divide the archived duration by a power of two without rounding
+    # its significand. The compensated endpoint is still checked below.
+    parts>0 && ispow2(parts) && 1<=start<stop || error("Expected increasing steps and binary subdivision")
     final_only && (parts!=1 || balanced) && error("Final-only uses the free controller")
     verify_cloud_inputs(root,pin,start,stop)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
