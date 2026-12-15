@@ -57,6 +57,18 @@ defect above 10⁻⁶ despite passing the H₂ tests. The largest is
 [separate gas test](../../held/README.md) as an accuracy diagnostic.
 Do not adopt the forecast on these data.
 
+## Second interval
+
+The [independent second start](197/summary.csv) reproduced 197 and
+advanced 8.47147 × 10⁹ seconds through 202. Both paths took five
+steps with no retries. Nine of the [14 deferrals](197/line-work.csv)
+closed on the next solve. The trial used 13,574 GMRES iterations
+and 62 transfers against 13,824 and 66 in the archive. The sum of
+absolute step imbalances divided by escaped energy increased from
+1.01 × 10⁻⁸ to 6.02 × 10⁻⁸. Maximum [endpoint changes](197/fields.csv)
+were 5.80 × 10⁻⁵ K and 2.04 × 10⁻⁸ in H₂ fraction. The modest
+saving here cannot compensate for the extra work at 190–194.
+
 ## Reproduce
 
 Use the [environment and Julia command](../README.md), a fresh OUT
@@ -87,14 +99,17 @@ python3 -B test/check_projection_window.py
 python3 -B scripts/cloud_line_work.py --forecast "$p/189" "$Y/config.toml" | cmp - "$p/189/line-work.csv"
 f="$OUT/forecast"
 "${j[@]}" scripts/cloud_line_forecast.jl "$TABLES" "$Y" "$d/prefix.sha256" "$f" 189 194 197 202
-h5diff -q "$Y/ck/ck_000000189.h5" "$f/189/trial-189.h5"
-python3 -B scripts/compare_projection_window.py "$Y" "$d" "$f/189" 189 194 "$f/check-189"
-for name in sequence radiation iterations
+for i in 189 197
 do
-  cmp "$f/189/$name.csv" "$p/189/$name.csv"
-done
-for name in line-work fields matched
-do
-  cmp "$f/check-189/$name.csv" "$p/189/$name.csv"
+  h5diff -q "$Y/ck/ck_000000$i.h5" "$f/$i/trial-$i.h5"
+  python3 -B scripts/compare_projection_window.py "$Y" "$d" "$f/$i" "$i" "$((i+5))" "$f/check-$i"
+  for name in sequence radiation iterations
+  do
+    cmp "$f/$i/$name.csv" "$p/$i/$name.csv"
+  done
+  for name in line-work fields matched
+  do
+    cmp "$f/check-$i/$name.csv" "$p/$i/$name.csv"
+  done
 done
 ```
