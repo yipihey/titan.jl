@@ -33,6 +33,12 @@ against the actual thin flux equation at 86 and 92.
 
 ## Decision on 5c940226
 
+In [Run 66 through 130](../characteristics/coupled/restart/through130/README.md)
+all 12 recoveries after a Newton retry were followed by successful
+steps at the unchanged duration. The proposed 10% reduction after
+recovery would shorten all 12 on those states. This branch cannot
+avoid a rejection that already occurred.
+
 The [combined comparison through 759](turns/README.md) finds
 223 turns in 641 eligible controller proposals. The suggested
 growth factors give 270–281 turns on those same states.

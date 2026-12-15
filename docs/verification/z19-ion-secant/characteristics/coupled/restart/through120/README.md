@@ -7,6 +7,8 @@ at 659.40 K and 7.028 × 10⁻¹⁵ g cm⁻³ with 0.05208 of the hydrogen nucle
 bound in H₂. The calculation still uses thin infrared transport.
 The earlier mismatch with ABN02 remains unresolved. The stop at
 120 is an output limit.
+The [next leg](../through130/README.md) continues to 130 and
+checks the proposed growth limit after a Newton rejection.
 
 ## Why the durations shrink
 

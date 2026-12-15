@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 infrared characteristics",
+    "source_id": "c73d9105c716baf9e4be7ef6f4d992778a0751d1f70750d147729272558a8097",
+    "provenance_id": "8464e929e42e14e30510e3e18f0c265aac3abc90492abef10021d86ca240770a",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. Steps 1, 41, 111, 121 start new processes and include compilation. H\u2082 stage counts from exact replay at steps 74\u201382, 86, 92, 114 only. LW diagnostics cover fully thin interior faces at accepted endpoints."
+  },
+  "raw_sha256": "58ac0a8f2b2a1bb55a619dfc8f41f7c13b55731979f805b7323585b6be8d410c",
+  "files": {
+    "frames.json": "7df3ad1e3fbc54311027fc116f2d9e0e61a2cfb3355b9e8eb4c18cbd706ebb4c",
+    "frames.b4.gz": "a283e9dd04ef5ffcc4ff735ea2525be4f2e42c808edede885048cb0be2ca5ddf",
+    "perf.csv": "e5d0b879f77fa54986b4524fbe862b60d7d8c4002d2072ebe27409663f981f53"
+  }
+}
