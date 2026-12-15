@@ -38,4 +38,6 @@ function exchange(root, probe, out)
     println(row)
 end
 
-exchange(ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    exchange(ARGS...)
+end

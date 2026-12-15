@@ -263,6 +263,10 @@ container metadata. None is a continuation of the public run.
 
 ## Refinement protocol
 
+The [32 clock targets](halves/README.md) test time refinement
+across the full interval through 599. A [restart experiment](through741/restart/README.md)
+also resolves the last 1.584 s before the comparison time of 741.
+
 Use the verified [coarse schedule](early/sequence.csv) to prescribe
 only clock targets, including the midpoint of **every** accepted
 interval. The original controller may take additional steps.

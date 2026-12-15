@@ -159,7 +159,50 @@ function install_match(root,cfg,bc)
         save=>save*"\n        sink[:match] = link"),file)
 end
 
-function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing)
+# A parent trial can have different numbering and state from the
+# archive. Only its final time must match the archived comparison time.
+function refine_trial(tables,root,pin,out,step,bins,start,parent)
+    distributed_match[] && first(bins)==1 && issorted(bins) && allunique(bins) &&
+        all(ispow2,bins) || error("Expected distributed control followed by binary subdivisions")
+    verify_cloud_inputs(root,pin,[0,step])
+    _,cfg,bc = Experiment.restore(root;exact_runtime=true)
+    files = [joinpath(parent,"trial-$i.h5") for i in start:start+1]
+    hashes = Experiment.digest.(files)
+    s,a = load_checkpoint(first(files))
+    goal,b = load_checkpoint(last(files))
+    a==b==cfg && s.step==start && goal.step==start+1 &&
+        _clock(goal)==_clock(archived_cloud_state(root,cfg,step)) &&
+        Titan.State.clock_after(_clock(s)...,goal.dt)==_clock(goal) ||
+        error("Parent trajectory does not match requested interval")
+    mkdir(out)
+    for n in bins
+        st = copy(s)
+        times = typeof(_clock(s))[]
+        t = _clock(s)
+        for _ in 1:n
+            t = Titan.State.clock_after(t...,goal.dt/n)
+            push!(times,t)
+        end
+        t==_clock(goal) || error("Inexact subdivision")
+        dir = mkdir(joinpath(out,"bins-$n"))
+        face_out[] = dir
+        stage_id[] = 0
+        observe = function(state,nk)
+            Experiment.append_row(joinpath(dir,"ends.csv"),(;step=state.step,last=stage_id[]))
+            state.step-start<=n || error("Extra steps in fixed-duration comparison")
+        end
+        advance_window(tables,root,dir,st,cfg,bc,times,i->false;observe)
+        n==1 && !isequal(st,goal) && error("Cold restart changed the parent state")
+    end
+    hashes==Experiment.digest.(files) || error("Parent checkpoints changed during replay")
+    verify_cloud_inputs(root,pin,[0,step])
+end
+
+function run_match(tables,root,pin,out,step,bins;start=step-1,schedule=nothing,parent=nothing)
+    if !isnothing(parent)
+        isnothing(schedule) || error("Use either a schedule or a parent trajectory")
+        return refine_trial(tables,root,pin,out,step,bins,start,parent)
+    end
     n = only(bins)
     0<=start<step && n>=1 || error("Expected a valid interval and positive subdivision count")
     verify_cloud_inputs(root,pin,start,step)

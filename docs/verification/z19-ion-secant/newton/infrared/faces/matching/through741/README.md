@@ -6,6 +6,8 @@ has a radiation failure at this time. The [distributed
 coupling](../README.md) reaches the comparison time with no
 solver rejections and five time error retries. It gives a different
 radiation field. No data from the trial enter Run 63.
+The [subsecond replay](restart/README.md) checks the saved
+history and identifies a remaining short-step energy problem.
 
 ## Work, conservation and the comparison clock
 

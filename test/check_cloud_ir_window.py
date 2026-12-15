@@ -2,6 +2,8 @@
 from decimal import localcontext
 import argparse
 from pathlib import Path
+import struct
+import subprocess
 import sys
 
 from check_radiation_trace import rows, save
@@ -9,17 +11,28 @@ from cloud_ir_chords import stages
 from cloud_ir_link import check_stage
 from cloud_prefix import clock_after, pinned_provenance
 from cloud_ray_balance import ray_grid, history, energy_pairs
+from cloud_retry_cost import GAMMA, C2
 from compare_cloud_states import read
 
 
-def verify(root,manifest,folder,step,start_step,*,control=False):
-    pins = sorted({0,*range(start_step,step+1)})
+def verify(root,manifest,folder,step,start_step,*,control=False,parent=None):
+    pins = sorted({0,*range(start_step,step+1)}) if parent is None else [0,step]
     pinned_provenance(root,manifest,pins)
     def ck(k):
         return root/"ck"/f"ck_{k:09d}.h5"
     cfg,r,bath,shells = ray_grid(ck(0))
-    start,prev,_ = read(ck(start_step),precise=True)
+    initial = ck(start_step) if parent is None else parent/f"trial-{start_step}.h5"
+    start,prev,_ = read(initial,precise=True)
     end,goal,base = read(ck(step),precise=True)
+    if parent is not None:
+        ref,target,base = read(parent/f"trial-{start_step+1}.h5",precise=True)
+        assert ref==cfg and target==goal
+        assert base["r"]==r and not control
+        # Both high and low parts of the incident history must come
+        # from the verified parent, including every direction.
+        saved = history(initial,len(shells))
+        assert (folder/"old-1.bin").read_bytes()==b"".join(
+            struct.pack(f"={len(part)}d",*part) for part in saved)
     assert cfg==start==end
     records,states = [],[]
     if control:
@@ -28,6 +41,11 @@ def verify(root,manifest,folder,step,start_step,*,control=False):
     else:
         trace = zip(stages(folder),rows(folder/"link.csv"),strict=True)
     for i,(s,e) in enumerate(zip(rows(folder/"sequence.csv"),rows(folder/"ends.csv"),strict=True),start_step+1):
+        if parent is not None:
+            # Fixed subdivisions prohibit BE. The strict writer omits
+            # mode, so independently require both stages below.
+            assert int(s["rejected_error"])==int(s["rejected_newton"])==0
+            assert s.setdefault("mode","trbdf2")=="trbdf2"
         assert int(s["step"])==int(e["step"])==i and s["mode"] in ("trbdf2","be","be_fallback")
         assert not control or s["mode"]=="be"
         path = folder/f"trial-{i}.h5"
@@ -47,6 +65,11 @@ def verify(root,manifest,folder,step,start_step,*,control=False):
             record = check_stage(rows_now,old,link,expected=h if idx==last else None)
             records.append(record)
         assert record["ok"] and record["theta"]==1.
+        if parent is not None:
+            midpoint,endpoint = records[first:last]
+            assert midpoint["ok"] and midpoint["theta"]==.5
+            assert midpoint["dt"]==GAMMA*float(s["dt_s"])
+            assert endpoint["dt"]==C2*float(s["dt_s"])
         # Direct ray integrals versus the solver's compensated excesses,
         # scaled by the larger of the total intensity and the bath.
         assert record["history_error"] < 1e-12
@@ -117,13 +140,26 @@ if __name__=="__main__":
                         help="Audit original transport and compare to a matched BE replay")
     mode.add_argument("--halves-of",type=Path,metavar="COARSE_WINDOW",
                       help="Check all half-step clocks and compare the common endpoints")
+    mode.add_argument("--refine-trial",type=Path,metavar="PARENT",
+                      help="Check one subdivision of the final parent interval")
     args = parser.parse_args()
     start = args.step-1 if args.start is None else args.start
     with localcontext() as ctx:
         ctx.prec = 80
         rec,states,changes = verify(args.root,args.pin,args.folder,args.step,start,
-                                   control=args.be_control is not None)
-        if args.be_control:
+                                   control=args.be_control is not None,parent=args.refine_trial)
+        if args.refine_trial:
+            parent = args.refine_trial
+            seq = list(rows(parent/"sequence.csv"))
+            assert int(seq[-1]["step"])==start+1
+            n = len(states)
+            assert n & (n-1)==0 and args.folder.name==f"bins-{n}"
+            assert all(s["mode"]=="trbdf2" and s["dt"]==float(seq[-1]["dt_s"])/n
+                       for s in states)
+            if n==1:
+                file = f"trial-{start+1}.h5"
+                subprocess.run(["h5diff","-q",parent/file,args.folder/file],check=True)
+        elif args.be_control:
             _,other,_ = verify(args.root,args.pin,args.be_control,args.step,start)
             assert [s["dt"] for s in states]==[s["dt"] for s in other]
             assert all(s["mode"] in ("be","be_fallback") for s in other)

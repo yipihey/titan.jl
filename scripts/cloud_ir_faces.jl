@@ -99,7 +99,10 @@ opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
 if matching && !isempty(ARGS) && startswith(first(ARGS),"--schedule=")
     opts = (;opts...,schedule=split(popfirst!(ARGS),'=';limit=2)[2])
 end
-length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] [--schedule=CSV] TABLES RUN PIN OUTPUT STEP BINS...")
+if matching && !isempty(ARGS) && startswith(first(ARGS),"--refine-trial=")
+    opts = (;opts...,parent=split(popfirst!(ARGS),'=';limit=2)[2])
+end
+length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] [--schedule=CSV | --refine-trial=DIR] TABLES RUN PIN OUTPUT STEP BINS...")
 if matching
     let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
         install_match(ARGS[2],cfg,bc)
