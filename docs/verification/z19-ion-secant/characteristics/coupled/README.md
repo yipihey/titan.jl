@@ -1,5 +1,8 @@
 # Coupling the infrared history to the Run 63 cloud
 
+The [40-step continuation and restart test](restart/README.md)
+adds an adaptive interval and a packed explorer replay as Run 66.
+
 This experiment starts from the original Run 63 initial condition on
 100 Eulerian shells. Both schedules solve the full gas, chemistry,
 convection, nuclear and radiation residual with the H₂ line solver.

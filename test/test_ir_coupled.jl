@@ -138,3 +138,57 @@ end
         end
     end
 end
+
+module StreamFixture
+include("../scripts/background_balance.jl")
+end
+
+@testset "Restart from accepted light sources" begin
+    (;st,cfg,E,radius)=StreamFixture.bath_state(4,0.01,0.,true;transient_ir=true)
+    initial=copy(st)
+    s=Stream(st.r,8)
+    history=LightSlab[]
+    mktempdir() do root
+        for file in ("config.toml","boundary.toml","pin","schedule")
+            write(joinpath(root,file),file)
+        end
+        contract=stream_contract(root,joinpath(root,"pin"),joinpath(root,"schedule"),8,true)
+        # Retain the entire history until the first single slab longer
+        # than the sphere diameter. The test state is a storage fixture.
+        for (step,h) in enumerate((0.1,0.2,0.3,3.,0.4))
+            empty!(s.stages)
+            for i in 1:2
+                old=s.old
+                out=CT.Field(old.grid)
+                a=(;h=(i==1 ? h : 0.1)*radius,χ=fill(1e-20,4),
+                   q=[1.,0.5,0.2,0.1].*(step*E/radius),bath=E)
+                CT.advance!(out,old,old.grid,a.χ,a.q,a.h,E;projection=Val(:moment))
+                CT.reduce_history!(out,s.capacity)
+                s.old=out
+                push!(s.stages,a)
+            end
+            st.step=step
+            project!(st.ir_history,s.old)
+            remember!(history,s.stages,radius)
+            @test length(history)==2*(step<4 ? step : step-3)
+            path=joinpath(root,string(step))
+            write_stream(path,st,cfg,s,history,contract)
+            @test_throws ErrorException write_stream(path,st,cfg,s,history,contract)
+            a,b,x=read_stream(path,cfg,initial,contract)
+            @test isequal(a,st) && isequal(s.old.pieces,b.old.pieces)
+            @test isequal(s.old.ends,b.old.ends) && isequal(s.old.energy,b.old.energy)
+            @test length(x)==length(history)
+            file=joinpath(path,"stream.h5")
+            @test_throws ErrorException load_checkpoint(file)
+            @test_throws ErrorException read_stream(path,cfg,initial,merge(contract,Dict("capacity"=>7)))
+            @test_throws ErrorException read_stream(path,cfg,initial,merge(contract,Dict("ray_rows"=>false)))
+            h5open(file,"r+") do f
+                f["q"][1,1]=0.
+            end
+            @test_throws ErrorException read_stream(path,cfg,initial,contract)
+            # A recomputed outer checksum must not mask a changed field.
+            write(joinpath(path,"sha256"),Experiment.digest(file))
+            @test_throws ErrorException read_stream(path,cfg,initial,contract)
+        end
+    end
+end

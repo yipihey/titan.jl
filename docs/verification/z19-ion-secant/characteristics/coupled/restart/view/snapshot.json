@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 infrared characteristics",
+    "source_id": "c73d9105c716baf9e4be7ef6f4d992778a0751d1f70750d147729272558a8097",
+    "provenance_id": "4a1c30edf2b0ee449e2673aca14f74e1a8af18666dbb1e800eb54852481fb4f5",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Experimental streaming trial from Run 63\u2019s initial state. Direct infrared power in energy rows. Imposed comparison clocks through 23, adaptive thereafter. First step includes compilation."
+  },
+  "raw_sha256": "8309a3c84191a9d51b836da65267592bd5fdca12013c787080802cee170be91b",
+  "files": {
+    "frames.json": "3cda2ca1e8b68719f8b26aa88a0cc7bf6a2910a6ce394a1175e8bbffafe2bdb0",
+    "frames.b4.gz": "d7289dfe1bd343d1f3c40daa816b6f9698a897cd35e9d5b5bbf3828ef15eaae9",
+    "perf.csv": "425926e4ddb65f63aeacb1b00aa76a88d4f68e4536bd13a2dbb70dea2fb2ea1b"
+  }
+}

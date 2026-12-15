@@ -16,8 +16,10 @@ error in the arrival of excess infrared radiation. Shortening the steps
 on the same grid increases that error near the first crossing.
 An [offline characteristic solution](characteristics/README.md)
 recovers the arrival signal from recorded sources on both schedules.
-It passes a fresh-process angular restart but still needs a bounded
-memory representation and coupling to the gas.
+The [coupled test](characteristics/coupled/README.md) advances the
+gas with bounded angular histories. [Run 66](characteristics/coupled/restart/README.md)
+extends this separate experiment to step 40 and tests a restart in
+the streaming regime.
 
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
@@ -40,6 +42,8 @@ an unresolved gas energy defect despite converged line refreshes at 97.
 The [timestep review through step 327](timesteps/README.md) covers
 the first candidate surface, chemistry and convection checks, and
 matched-time trials of compression and collapse-time proposals.
+The [combined growth review](timesteps/turns/README.md) compares
+641 controller decisions through step 759.
 The [longer screen](timesteps/late/README.md) checks 288 proposals
 through step 519 against the actual next attempt. All six steps
 that the Newton thresholds of `5c940226` would definitely have

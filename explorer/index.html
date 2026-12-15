@@ -485,6 +485,12 @@ const PANELS = [
     c: [["pressure_support", "pressure", false, false, "--run-a"], ["radiation_support", "radiation", false, false, "--run-b"]],
     none: "No nonzero support ratios here. Probe individual faces for zeros or missing values." },
   // multigroup
+  { s: "mg", t: "IR · |step-averaged luminosity| (erg s⁻¹)", face: true, log: true, abs: true, leg: true,
+    c: [["stream_ray", "ray integral", false, false, "--run-a"], ["stream_lab", "lab reconstruction", false, false, "--run-b"]] },
+  { s: "mg", t: "IR · |energy above bath| (erg cm⁻³)", log: true, abs: true, leg: true,
+    c: [["stream_energy", "angular", false, false, "--run-a"], ["stream_scalar", "scalar", false, false, "--run-b"]] },
+  { s: "mg", t: "IR · |scalar − angular energy| (erg cm⁻³)", log: true, abs: true, c: [["stream_difference"]] },
+  { s: "mg", t: "IR · net radiation source (erg cm⁻³ s⁻¹)", ref: 0, c: [["stream_source"]] },
   grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
     c: GC.map((c,g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, c]).concat([["logT", "gas T", 3, true, "--fg"]]), need: GC.map((_,g) => "logTrad_" + (g+1)) },
@@ -935,6 +941,16 @@ const transferNote = "Counts include all attempts at this step. A cache hit reus
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote,
   rejected_newton:$("retryNote").textContent, rejected_error:$("retryNote").textContent,
   newton:"Sum over the accepted attempt. Each H₂ field update can require another gas solve. See Run cost for the stage breakdown when recorded." };
+const streamNote = "Group 1 relative to the initial isotropic bath. Both TR-BDF2 intervals contribute. H₂ line transfer has its own escape budget.";
+for (const [name,title,log,detail] of [
+  ["stream_emission","Cumulative IR source (erg)",true,"Signed volume emission before attenuation, including work and scattering."],
+  ["stream_out","Cumulative IR escape (erg)",true,"Integral of the outward ray power at the outer boundary."],
+  ["stream_fraction","IR escape / emission",false,"Cumulative outward energy divided by cumulative source before attenuation. Light travel time delays escape."],
+  ["stream_storage","IR energy discrepancy / emission",true,"Volume integral of the absolute difference between scalar and angular endpoint energies, divided by cumulative source before attenuation."]
+]) {
+  couplingTracks[name] = [title,log];
+  couplingNotes[name] = detail+" "+streamNote;
+}
 couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selected surface from the continuity equation. The face can move between samples. Changes in the enclosed mass also include this change of radius.";
 couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);

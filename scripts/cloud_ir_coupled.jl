@@ -1,5 +1,5 @@
 # Process-local thin-cloud experiment. The scalar history alone is
-# insufficient to continue a trajectory. Never write a solver checkpoint.
+# insufficient to continue a trajectory. Only publish custom bundles.
 abspath(PROGRAM_FILE)==(@__FILE__) || error("Use a fresh Julia process")
 include("refine_cloud_step.jl")
 include("verified_cloud.jl")
@@ -200,7 +200,9 @@ function record!(dir,st,stage,before,L,r,s,measured,nlinear,cfg,bc)
     flush(stdout)
 end
 
-function run_cloud(lit,root,pin,schedule,dir,capacity)
+include("ir_stream_restart.jl")
+
+function run_cloud(lit,root,pin,schedule,dir,capacity,ray_rows,stop,resume)
     Threads.nthreads()==1 || error("Use one thread")
     verify_cloud_inputs(root,pin,0,23)
     for (file,digest) in (("hydro/ResidualAssembly.jl",ASSEMBLY_SHA),
@@ -211,27 +213,56 @@ function run_cloud(lit,root,pin,schedule,dir,capacity)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     cfg.radiation.transient_ir && cfg.convection.enabled && uses_cia(cfg) &&
         cfg.radiation.flux_tie_lo==0.1 && cfg.mesh.mode==:eulerian || error("Expected cloud")
-    st=archived_cloud_state(root,cfg,0)
+    initial=archived_cloud_state(root,cfg,0)
+    records=readlines(schedule)[2:end]
+    save=stop!==nothing
+    contract=save ? stream_contract(root,pin,schedule,capacity,ray_rows) : nothing
+    if isnothing(resume)
+        st,s,history=initial,Stream(initial.r,capacity),LightSlab[]
+    else
+        save || error("Resume requires a checkpoint destination step")
+        st,s,history=read_stream(resume,cfg,initial,contract)
+    end
+    runtime[]=s
     stage=copy(st)
     L=Experiment.check_layout(st,cfg)
     nk=NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines=H2Coupling(replay_tables(lit,cfg),st.nz)
-    s=runtime[]=Stream(st.r,capacity)
     mkdir(dir)
-    for rec in readlines(schedule)[2:end]
-        step,_,t,lo,dt=split(rec,',')[1:5]
+    last_step=save ? stop : length(records)
+    last_step>st.step || error("No steps to advance")
+    for step in st.step+1:last_step
+        cap=Inf
+        if step<=length(records)
+            n,_,t,lo,dt=split(records[step],',')[1:5]
+            parse(Int,n)==step || error("Nonsequential schedule")
+            cap=parse(Float64,dt)
+        end
         before=copy(st)
         gm=nk.gmres_total
+        transfers,reuses=lines.transfers,lines.reuses
         s.calls=0
-        measured=@timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=parse(Float64,dt),st_g_out=stage)
+        measured=@timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
         r=measured.value
-        r.ok && r.mode==:trbdf2 && s.calls>0 && st.step==parse(Int,step) &&
-            st.r==before.r && _clock(st)==(parse(Float64,t),parse(Float64,lo)) ||
+        r.ok && r.mode==:trbdf2 && s.calls>0 && st.step==step && st.r==before.r &&
+            (step>length(records) || _clock(st)==(parse(Float64,t),parse(Float64,lo))) ||
             error("Unmatched step $step at $(_clock(st)), mode $(r.mode)")
         record!(dir,st,stage,before,L,r,s,measured,nk.gmres_total-gm,cfg,bc)
         s.old=s.endpoint
         s.source=nothing
         s.dt1=NaN
+        if save
+            remember!(history,s.stages,last(st.r))
+            path=joinpath(dir,"checkpoint-$step")
+            cost=@timed write_stream(path,st,cfg,s,history,contract)
+            Experiment.append_row(joinpath(dir,"restart.csv"),(;step,st.dt_next,
+                transfers=lines.transfers-transfers,reuses=lines.reuses-reuses,
+                newton_rejections=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
+                error_rejections=st.ctrl.n_reject_err-before.ctrl.n_reject_err,
+                slabs=length(history),pieces=length(s.old.pieces),
+                angular=angular_digest(s.old),bytes=filesize(joinpath(path,"stream.h5"))))
+            Experiment.append_row(joinpath(dir,"writes.csv"),(;step,cost.time,cost.bytes))
+        end
     end
     verify_cloud_inputs(root,pin,0,23)
 end
@@ -265,10 +296,14 @@ end
 if ARGS==["--test"]
     include("../test/test_ir_coupled.jl")
 else
-    if length(ARGS)==7 && first(ARGS)=="--ray-rows"
-        popfirst!(ARGS)
-        use_ray_rows!(ARGS[2])
-    end
-    length(ARGS)==6 || error("Expected [--ray-rows] TABLES ROOT PIN SCHEDULE NEW_DIR CAPACITY")
-    Base.invokelatest(run_cloud,ARGS[1:5]...,parse(Int,ARGS[6]))
+    ray_rows=!isempty(ARGS) && first(ARGS)=="--ray-rows"
+    ray_rows && popfirst!(ARGS)
+    option(key)=!isempty(ARGS) && startswith(first(ARGS),key*"=") ?
+        split(popfirst!(ARGS),'=';limit=2)[2] : nothing
+    stop=option("--checkpoints")
+    resume=option("--resume")
+    length(ARGS)==6 || error("Expected [--ray-rows] [--checkpoints=LAST [--resume=BUNDLE]] TABLES ROOT PIN SCHEDULE NEW_DIR CAPACITY")
+    ray_rows && use_ray_rows!(ARGS[2])
+    Base.invokelatest(run_cloud,ARGS[1:5]...,parse(Int,ARGS[6]),ray_rows,
+                      isnothing(stop) ? nothing : parse(Int,stop),resume)
 end

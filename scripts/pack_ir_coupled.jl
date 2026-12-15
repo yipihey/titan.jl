@@ -19,14 +19,15 @@ function read_frames(dir,count)
     frames
 end
 
-function pack(dir,path,method,pin)
+function pack(dir,path,method,pin,expected=nothing)
     method in ("lab","ray") || error("Select lab or ray energy rows")
     ispath(path) && error("Expected fresh output file")
     csv=read(joinpath(dir,"steps.csv"),String)
     names,records=split(csv,'\n';limit=2)
     table=split.(split(chomp(records),'\n'),',')
     n=length(table)
-    n in (23,90) && all(i->parse(Int,table[i][1])==i,1:n) || error("Incomplete run")
+    complete=isnothing(expected) ? n in (23,90) : n==parse(Int,expected)
+    complete && n>0 && all(i->parse(Int,table[i][1])==i,1:n) || error("Incomplete run")
     frames=read_frames(dir,n)
     h5open(path,"w") do f
         f["format"]=FORMAT
@@ -95,10 +96,10 @@ function unpack(path,dir)
     end
 end
 
-if length(ARGS)==5 && ARGS[1]=="pack"
+if length(ARGS) in (5,6) && ARGS[1]=="pack"
     pack(ARGS[2:end]...)
 elseif length(ARGS)==3 && ARGS[1]=="unpack"
     unpack(ARGS[2:end]...)
 else
-    error("Use pack TRIAL OUTPUT.h5 lab|ray PIN or unpack PROFILES.h5 NEW_DIR")
+    error("Use pack TRIAL OUTPUT.h5 lab|ray PIN [COUNT] or unpack PROFILES.h5 NEW_DIR")
 end
