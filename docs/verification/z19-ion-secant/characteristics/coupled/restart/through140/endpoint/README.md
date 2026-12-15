@@ -57,7 +57,7 @@ to 5.01 × 10⁻⁷. A smaller closure residual alone cannot establish
 temporal or thermal accuracy. The [earlier comparison](../../through130/lw/solver/moments/incoming/window/retry/chain/README.md)
 addresses a different physical interval.
 
-## Two half steps
+## Timestep refinement
 
 From native checkpoint 132 the [two half steps](refinement/half/steps.csv)
 reach the same two-word clock with zero retries, 83 Newton and 2,387
@@ -68,8 +68,51 @@ single trial step is 0.00349 K. The maximum LW energy density change
 is 4.54 × 10⁻²⁷ erg cm⁻³, or 0.00288% of the finer peak. This is
 small compared with the 20.2% difference from the original solver.
 The shell of maximum energy density moves from 1 to 28, so peak
-location alone is a poor comparison. One halving cannot establish
-an order of accuracy or resolve the discrepancy with Run 66.
+location alone is a poor comparison.
+
+Four [quarter steps](refinement/quarter/steps.csv) also land at the
+two-word clock of reference step 135, from the same checkpoint at
+132. All 16 post-correction full-system checks passed. The
+[interval budget](refinement/audit/checked.csv) records 151 Newton
+iterations and 4,190 GMRES iterations with zero retries. The adjusted
+imbalance decreases again to 3.51 × 10⁻⁸ of H₂ escape.
+
+| Maximum absolute change over the grid | One to two steps | Two to four steps |
+|---|---:|---:|
+| Temperature (K) | 0.003491 | 0.000823 |
+| Density (g cm⁻³) | 2.429 × 10⁻¹⁹ | 6.124 × 10⁻²⁰ |
+| H₂ abundance | 5.019 × 10⁻⁶ | 1.249 × 10⁻⁶ |
+| LW energy density (erg cm⁻³) | 4.541 × 10⁻²⁷ | 3.495 × 10⁻²⁸ |
+| LW flux (erg cm⁻² s⁻¹) | 6.607 × 10⁻¹⁹ | 1.430 × 10⁻¹⁹ |
+
+Independent [profile comparisons](refinement/profiles.csv) use every
+shell for scalar quantities and every face for flux. The shell volume
+weighted absolute change in LW energy density divided by the finer
+solution’s total LW energy decreases from 8.45 × 10⁻⁹ to 4.38 × 10⁻⁹
+here. The earlier [step 92 test](../../through130/lw/solver/moments/incoming/window/retry/chain/README.md)
+showed a small increase in that measure. These short intervals do
+not establish convergence across the whole cloud evolution.
+
+### Separating solver error from timestep error
+
+The [coincident clocks](refinement/coincident.csv) give a particularly
+useful control. Starting at checkpoint 132, Run 66 accepted a half
+step after a rejected proposal. The trial took that very same duration
+as its first half step. At this first common endpoint, step 133,
+the maximum absolute temperature difference was 5.67 × 10⁻¹¹ K and
+the H₂ fraction differed by at most 2.64 × 10⁻¹⁶. Central LW energy
+density changed from 2.0374 × 10⁻²² to 1.5193 × 10⁻²² erg cm⁻³,
+a 25.43% decrease. The absolute difference summed over shell volumes
+was only 7.48 × 10⁻¹⁶ of the reference LW energy.
+
+The measured versus required powers on the first shell’s outer
+face were 0.475 versus 101.474 erg s⁻¹ in Run 66 and 0.483430018
+versus 0.483430016 erg s⁻¹ in the trial. Each requirement uses that
+solution’s own angular field and energy densities. The discrepancy
+survives identical accepted timing. Global energy closure can hide
+this local error. These tests leave spatial and angular resolution
+open and do not separate the effects of the predictor, the correction
+and the original retry.
 
 ## Reproduction
 
@@ -114,4 +157,22 @@ cmp "$p/refinement/half.csv" "$OUT/half.csv"
 "${j[@]}" test/check_lw_endpoint_series.jl "${inputs[@]}" "$ref" "$OUT/check-half" \
     133 "$p/trial" "$half"
 diff -r "$p/refinement/audit-half" "$OUT/check-half"
+```
+
+For the second halving use `quarter="$p/refinement/quarter"` for an
+archive check and omit the simulation command. The last comparison
+uses the stored reference bundles at steps 133 through 135.
+
+```bash
+quarter="$OUT/quarter"
+"${j[@]}" scripts/cloud_lw_endpoint_refine.jl "${inputs[@]}" "$ref" "$quarter" 133 4
+python3 -B test/check_lw_endpoint.py - "$quarter" "$OUT/quarter.csv"
+cmp "$p/refinement/quarter.csv" "$OUT/quarter.csv"
+"${j[@]}" test/check_lw_endpoint_series.jl "${inputs[@]}" "$ref" "$OUT/check-split" \
+    133 "$p/trial" "$half" "$quarter"
+diff -r "$p/refinement/audit" "$OUT/check-split"
+python3 -B test/check_lw_convergence.py "$OUT/check-split" "$p/trial" "$half" "$quarter" \
+    "$OUT/profiles.csv" "$a" "$OUT/coincident.csv"
+cmp "$p/refinement/profiles.csv" "$OUT/profiles.csv"
+cmp "$p/refinement/coincident.csv" "$OUT/coincident.csv"
 ```

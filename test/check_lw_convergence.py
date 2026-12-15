@@ -9,6 +9,7 @@ import sys
 
 from check_stream_lw_stage import native, rows, save
 from compare_cloud_states import shell_volume
+from cloud_prefix import clock_after
 
 
 def profiles(audit, paths):
@@ -66,6 +67,49 @@ def comparison(states):
     return records
 
 
+def coincidences(audit, paths, reference):
+    """Match native solutions by both clock words, without time interpolation."""
+    frames = rows(reference/"checked.csv")
+    flux = {int(r["step"]):r for r in rows(reference/"lw/history.csv")}
+    def clock(row):
+        return float(row["time"]),float(row["time_lo"])
+    times = {clock(r):r for r in frames}
+    assert len(times)==len(frames)
+    records = []
+    centres = rows(audit/"centres.csv")
+    for n,directory in zip((1,2,4),paths,strict=True):
+        line = [r for r in centres if r["mode"]==f"split{n}"]
+        assert len(line)==n and clock(line[-1]) in times
+        for i,r in enumerate(line):
+            if clock(r) not in times:
+                continue
+            ref = times[clock(r)]
+            k,j = int(ref["step"]),int(r["step"])
+            cfg,t,a = native(reference,k)
+            other,s,b = native(directory,j)
+            assert cfg==other and t==s==clock(r) and a["r"]==b["r"]
+            assert (a["rho"][0],a["T"][0])==(float(ref["centre_rho"]),float(ref["centre_T"]))
+            assert b["E_3"][0]==float(r["E"]) and a["E_3"][0]>0
+            first = i==0 and j==k and float(r["dt"])==float(ref["dt"])
+            if first:
+                parent = next(x for x in frames if int(x["step"])==k-1)
+                assert clock_after(clock(parent),float(r["dt"]))==t
+            area = 4*math.pi*a["r"][1]*a["r"][1]
+            assert area*a["F_3"][1]==float(flux[k]["flux_erg_s"])
+            assert area*b["F_3"][1]==float(r["measured"])
+            # Use the original solution as the denominator throughout.
+            delta = {d["field"]:d for d in comparison([b,a])}
+            e = delta["E_3"]
+            records.append(dict(reference=k,subdivisions=n,trial=j,
+                first_interval=first,original_centre_E=a["E_3"][0],trial_centre_E=b["E_3"][0],
+                T_K=delta["T"]["max_abs"],hydrogen=delta["x_chem_2"]["max_abs"],
+                E_max_abs=e["max_abs"],zone=e["index"],over_reference_peak=e["over_fine_peak"],
+                volume_ratio=e["volume_ratio"],original_flux=flux[k]["flux_erg_s"],
+                original_required=flux[k]["target_erg_s"],trial_flux=r["measured"],
+                trial_required=r["required"]))
+    return records
+
+
 def audit_profiles(audit, paths, out):
     states = profiles(audit,paths)
     changes = comparison(states)
@@ -79,6 +123,9 @@ def audit_profiles(audit, paths, out):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=6:
-        raise SystemExit("Enable assertions and supply AUDIT FULL HALF QUARTER OUTPUT")
-    audit_profiles(Path(sys.argv[1]),list(map(Path,sys.argv[2:5])),Path(sys.argv[5]))
+    if not __debug__ or len(sys.argv) not in (6,8):
+        raise SystemExit("Enable assertions and supply AUDIT FULL HALF QUARTER OUTPUT [REFERENCE MATCHES]")
+    audit,paths = Path(sys.argv[1]),list(map(Path,sys.argv[2:5]))
+    audit_profiles(audit,paths,Path(sys.argv[5]))
+    if len(sys.argv)==8:
+        save(Path(sys.argv[7]),coincidences(audit,paths,Path(sys.argv[6])))
