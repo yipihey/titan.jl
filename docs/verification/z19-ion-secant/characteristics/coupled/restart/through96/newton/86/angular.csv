@@ -1,0 +1,4 @@
+step,solve,dt,theta,shared,converged
+86,2,9.702120959539185e10,0.5,false,true
+86,5,4.851060479769592e10,0.5,false,true
+86,7,2.4255302398847973e10,1.0,false,true

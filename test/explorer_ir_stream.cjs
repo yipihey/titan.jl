@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
-const [url, data] = process.argv.slice(2);
+const [url, data, work] = process.argv.slice(2);
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
   const names = header.replaceAll('"',"").split(",");
@@ -53,6 +53,30 @@ async function verify(browser,mobile) {
   assert.equal(times.length,expected.length+1);
   assert.equal(+times[19].stream_fraction,+expected[18].escaped / +expected[18].raw);
   assert(times[19].provenance_sha256.includes(result.source));
+  if (work) {
+    const steps = new URL(url);
+    steps.searchParams.set("view","steps");
+    await page.goto(steps.toString());
+    await page.waitForFunction(()=>window.__ready && window.__ex.RUNS[window.__ex.ST.run].perf?.length);
+    const history = await page.evaluate(()=>{
+      const {RUNS,ST} = window.__ex;
+      return RUNS[ST.run].perf.map(r=>[r.step,r.gmres_h2,r.gmres_outside_h2]);
+    });
+    const audit = new Map(csv(work).map(r=>[+r.step,r]));
+    assert.equal(history.length,expected.length);
+    for (const [k,inside,outside] of history) {
+      const measured = audit.get(k);
+      if (measured) {
+        assert.equal(inside,+measured.accepted_gmres);
+        assert.equal(outside,+measured.discarded_gmres);
+        audit.delete(k);
+      } else {
+        assert(!Number.isFinite(inside) && !Number.isFinite(outside));
+      }
+    }
+    assert.equal(audit.size,0);
+    assert(await page.isVisible("#pf13") && await page.isVisible("#pf14"));
+  }
   assert.deepEqual(errors,[]);
   console.log({mobile,frames:times.length,fields:result.names.length,surface:result.probe});
   await page.close();

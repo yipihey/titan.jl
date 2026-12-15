@@ -9,9 +9,12 @@
 # before residual evaluation. Never read stale residuals in that case.
 using Titan, TOML
 using Titan.Trbdf2: H2Coupling, advance_step!
-include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
-include("replay_tables.jl")
-include("verified_cloud.jl")
+# The streaming driver loads these same interfaces before installing
+# observers. Replacing its Experiment module would invalidate its types.
+isdefined(@__MODULE__, :Experiment) ||
+    include(joinpath(dirname(Base.active_project()),"scripts","experiment.jl"))
+isdefined(@__MODULE__, :replay_tables) || include("replay_tables.jl")
+isdefined(@__MODULE__, :verify_cloud_inputs) || include("verified_cloud.jl")
 
 const tracefile = Ref("")
 const solve_number = Ref(0)

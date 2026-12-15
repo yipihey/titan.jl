@@ -1,5 +1,8 @@
 # Run 66 reaches the density of the ABN02 red cloud
 
+The [continued trajectory through 96](../through96/README.md)
+includes the later stage failures and an expanded binary replay.
+
 Starting from the [verified step 40 checkpoint](../checkpoint-40/sha256),
 the experimental cloud reaches 4.099 Myr at step 73. The baseline
 solver uses the detailed time-dependent infrared sweep for every
