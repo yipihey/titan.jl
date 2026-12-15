@@ -76,7 +76,7 @@ def retry_stop(root,status):
     return None
 
 
-STAGES = ("midpoint", "endpoint")
+STAGES = stream_progress.STAGES
 RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
                     "shell","group","relative","gross_erg","energy_erg")
 

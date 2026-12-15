@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
 from stream_series import restart_steps
+from stream_progress import FIELDS, stage_values
 
 
 def newton_pairs(folder, trial, steps, angular):
@@ -47,22 +48,14 @@ def newton_pairs(folder, trial, steps, angular):
         yield k,pair,v
 
 
-def recorded_pairs(path, steps, angular):
-    """Validate in-process measurements against the accepted clock and angular field."""
-    digest = sha(Path(__file__).with_name("cloud_stream_observe.jl").read_bytes())
+def recorded_pairs(path):
+    """Group consecutive direct stage measurements without dropping partial pairs."""
     data = rows(path)
     if not data or len(data)%2:
         raise ValueError("Incomplete stage recording")
     start = int(data[0]["step"])
     for k, pair in enumerate(zip(data[::2], data[1::2], strict=True), start):
-        if k not in steps or any(r["recorder"] != digest or r["angular"] != angular[k] or
-                any(r[name] != steps[k][name] for name in ("step","time","time_lo","dt")) for r in pair):
-            raise ValueError("Wrong recorder, clock or angular state")
-        for field, total in (("newton","niters"), ("gmres","gmres")):
-            other = int(steps[k][total])-sum(int(r[field]) for r in pair)
-            if other < 0 or any(int(r["other_"+field]) != other for r in pair):
-                raise ValueError("Inconsistent work outside retained stages")
-        yield k, pair
+        yield k,pair
 
 
 def join_stage_replay(index, trial, replay, *newton, recorded=()):
@@ -74,8 +67,7 @@ def join_stage_replay(index, trial, replay, *newton, recorded=()):
     fixed_steps = rows(fixed/"steps.csv")
     restarts = rows(fixed/"restart.csv")
     lines = rows(fixed/"lines.csv")
-    keys = ("solves","newton","gmres","relative","thermal")
-    columns = [f"h2_{stage}_{field}" for stage in serve.STAGES for field in keys]
+    columns = [f"h2_{stage}_{field}" for stage in serve.STAGES for field in FIELDS]
     frames = serve.extend_frames(index,columns)
     if not fixed_steps or len(lines)!=2*len(fixed_steps):
         raise ValueError("Incomplete H₂ replay")
@@ -103,32 +95,17 @@ def join_stage_replay(index, trial, replay, *newton, recorded=()):
     note = f" H₂ stage counts from exact replay at steps {coverage} only."
     replay_steps = set(pairs)
     for path in recorded:
-        observed = dict(recorded_pairs(path, steps, angular))
-        if pairs.keys() & observed.keys() or not observed.keys() <= frames.keys():
+        observed = dict(recorded_pairs(path))
+        if (pairs.keys() & observed.keys() or not observed.keys() <= frames.keys() or
+                not observed.keys() <= steps.keys() or not observed.keys() <= angular.keys()):
             raise ValueError("Overlapping or absent recorded step")
         pairs.update(observed)
-        stamp = identity([stamp, list(observed.values())])
+        stamp = identity([stamp,list(observed.values())])
         span = str(min(observed)) if len(observed)==1 else f"{min(observed)}–{max(observed)}"
         note += f" Recorded directly at {span}."
     for k,pair in pairs.items():
-        r = steps[k]
-        values = []
-        for x,stage in zip(pair,serve.STAGES,strict=True):
-            if x["stage"]!=stage or x["step"]!=r["step"]:
-                raise ValueError("Mismatched H₂ stage")
-            work = [int(x[j]) for j in keys[:3]]
-            errors = [float(x[j]) for j in keys[3:]]
-            if work[0]<1 or min(work)<0 or any(not 0<=e<=float(r["balance"]) for e in errors):
-                raise ValueError("Invalid stage record")
-            values.extend(work+errors)
-        # A failed shared endpoint may add work to the accepted attempt.
-        # Keep the strict equality check for historical exact replays.
-        retained = sum(int(x["newton"]) for x in pair)
-        if (retained>int(r["niters"]) or (k in replay_steps and retained!=int(r["niters"])) or
-            sum(int(x["gmres"]) for x in pair)>int(r["gmres"]) or
-            max(float(x[j]) for x in pair for j in keys[3:])!=float(r["balance"])):
-            raise ValueError("Inconsistent stage totals")
-        frames[k]["s"][-len(columns):] = values
+        digest = None if k in replay_steps else angular[k]
+        frames[k]["s"][-len(columns):] = stage_values(steps[k],pair,angular=digest)
     return stamp, note
 
 

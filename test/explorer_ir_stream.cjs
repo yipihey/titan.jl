@@ -25,6 +25,15 @@ async function verify(browser,mobile) {
     const message=await notice.textContent();
     for (const value of [`step ${live.step}`,`${live.newton} Newton`,`${live.gmres} GMRES`,
                          `profiles through step ${expected.length}`]) assert(message.includes(value));
+    if (live.stages) {
+      const {midpoint:a,endpoint:b}=live.stages;
+      assert.equal(a.gmres+b.gmres+live.outside_gmres,live.gmres);
+      assert(a.newton+b.newton<=live.newton);
+      assert(message.includes(`${a.newton} / ${b.newton} Newton`));
+      assert(message.includes(`${a.gmres} / ${b.gmres} GMRES`));
+      assert(message.includes(`${live.outside_gmres} GMRES outside`));
+    }
+    if (Number.isFinite(live.error_estimate)) assert(message.includes("Accepted time error / tolerance"));
     // Losing the provisional log must neither discard the selected
     // profile nor request another copy of immutable binary data.
     let binaries=0;
@@ -176,7 +185,8 @@ async function verify(browser,mobile) {
     await page.waitForFunction(()=>window.__ready && window.__ex.RUNS[window.__ex.ST.run].perf?.length);
     const history = await page.evaluate(()=>{
       const {RUNS,ST} = window.__ex;
-      return RUNS[ST.run].perf.map(r=>[r.step,r.gmres_h2,r.gmres_outside_h2]);
+      return RUNS[ST.run].perf.map(r=>[r.step,r.gmres_h2,r.gmres_outside_h2,
+          r.h2_midpoint_newton,r.h2_endpoint_newton,r.newton_iters]);
     });
     const audit = new Map(csv(work).map(r=>[+r.step,r]));
     for (const newton of traces) {
@@ -184,6 +194,23 @@ async function verify(browser,mobile) {
       for (const row of csv(newton)) {
         const step = +row.step;
         assert(!audit.has(step));
+        if (row.recorder) {
+          if (row.stage==="midpoint") {
+            assert(!totals.has(step));
+            totals.set(step,{accepted_gmres:+row.gmres,discarded_gmres:+row.other_gmres,
+                             midpoint:+row.newton,other:+row.other_newton});
+          } else {
+            assert.equal(row.stage,"endpoint");
+            const t=totals.get(step);
+            assert(t && t.endpoint===undefined);
+            t.endpoint=+row.newton;
+            t.accepted_gmres+=+row.gmres;
+            assert.equal(t.discarded_gmres,+row.other_gmres);
+            assert.equal(t.other,+row.other_newton);
+          }
+          continue;
+        }
+        assert(["0","1"].includes(row.retained));
         if (!totals.has(step)) totals.set(step,{accepted_gmres:0,discarded_gmres:0});
         const key = +row.retained ? "accepted_gmres" : "discarded_gmres";
         totals.get(step)[key] += +row.gmres;
@@ -191,11 +218,16 @@ async function verify(browser,mobile) {
       for (const [step,counts] of totals) audit.set(step,counts);
     }
     assert.equal(history.length,expected.length);
-    for (const [k,inside,outside] of history) {
+    for (const [k,inside,outside,mid,end,attempt] of history) {
       const measured = audit.get(k);
       if (measured) {
         assert.equal(inside,+measured.accepted_gmres);
         assert.equal(outside,+measured.discarded_gmres);
+        if (measured.midpoint!==undefined) {
+          assert.equal(mid,measured.midpoint);
+          assert.equal(end,measured.endpoint);
+          assert.equal(attempt,mid+end+measured.other);
+        }
         audit.delete(k);
       } else {
         assert(!Number.isFinite(inside) && !Number.isFinite(outside));

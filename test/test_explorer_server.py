@@ -310,6 +310,37 @@ class Explorer(unittest.TestCase):
             client.sendall(b"GET / HTTP/1.0\r\n")
             self.assertEqual(self.entry()["frames"],2)
 
+    def test_progress_retained_stage_counts(self):
+        root = self.run_dir.resolve()
+        base = dict(step=9,time_s=10.,time_lo_s=0.)
+        latest = viewer["stream_progress"].latest
+        digest = hashlib.sha256((ROOT/"scripts/cloud_stream_observe.jl").read_bytes()).hexdigest()
+        (root/"steps.csv").write_text(
+            "step,time,time_lo,dt,niters,gmres,balance,err_est\n10,11,0,1,13,122,2e-8,0.01\n")
+        (root/"restart.csv").write_text(
+            "step,newton_rejections,error_rejections,bytes,angular\n10,1,0,3,source\n")
+        (root/"writes.csv").write_text("step,time,bytes\n10,0.1,123\n")
+        bundle = root/"checkpoint-10"
+        bundle.mkdir()
+        (bundle/"stream.h5").write_bytes(b"abc")
+        (bundle/"sha256").write_text(hashlib.sha256(b"abc").hexdigest())
+        self.assertNotIn("stages",latest(root,base))
+        header = ("step,time,time_lo,dt,stage,solves,newton,gmres,relative,thermal,angular,"
+                  "recorder,other_newton,other_gmres\n")
+        tr = f"10,11,0,1,midpoint,2,6,48,1e-9,2e-8,source,{digest},1,30\n"
+        bdf = f"10,11,0,1,endpoint,2,6,44,1e-9,1e-8,source,{digest},1,30\n"
+        stages = root/"stages.csv"
+        stages.write_text(header+tr+bdf+tr.replace("10,11","11,12")+"11,")
+        report = latest(root,base)
+        self.assertEqual(report["stages"],dict(midpoint=dict(newton=6,gmres=48),
+                                               endpoint=dict(newton=6,gmres=44)))
+        self.assertEqual((report["outside_gmres"],report["error_estimate"]),(30,.01))
+        for bad in (bdf.rstrip(),tr,bdf.replace("source","changed"),bdf.replace("44","45"),
+                    bdf.replace("1e-8","nan"),bdf.replace("10,11","10,12")):
+            stages.write_text(header+tr+bad)
+            with self.assertRaises(ValueError):
+                latest(root,base)
+
     def test_shell_geometry_requires_checkpoint_input(self):
         config,latest = self.run_dir/"config.toml",self.run_dir/"latest.toml"
         self.assertFalse(self.entry()["regular_sphere"])

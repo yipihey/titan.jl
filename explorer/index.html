@@ -2942,12 +2942,16 @@ function updateStepGuides(R) {
 function showWarnings() {
   const selected = MAN.runs.find(r=>r.name===ST.run);
   const checkpoint = selected?.stream_progress, notice = $("streamProgress");
+  const stages = checkpoint?.stages;
   notice.hidden = !checkpoint;
   notice.textContent = !checkpoint ? "" : checkpoint.unavailable ?
     "Continuation log unavailable. Saved profiles are still available." :
     `Provisional checkpoint · step ${checkpoint.step} · Δt ${fmt(checkpoint.dt_s)} s · ` +
     `${checkpoint.newton} Newton · ${checkpoint.gmres} GMRES including retries · ` +
     `${checkpoint.newton_retries} Newton and ${checkpoint.error_retries} time error retries. ` +
+    (finite(checkpoint.error_estimate) ? `Accepted time error / tolerance ${fmt(checkpoint.error_estimate)}. ` : "") +
+    (stages ? `Retained stages (TR / BDF) · ${stages.midpoint.newton} / ${stages.endpoint.newton} Newton · ` +
+      `${stages.midpoint.gmres} / ${stages.endpoint.gmres} GMRES · ${checkpoint.outside_gmres} GMRES outside these stages. ` : "") +
     `Saved profiles through step ${selected.step}. Newer states await verification.`;
   const stop = selected?.clock_stop, retry = selected?.retry_stop, note = $("clockStop");
   note.hidden = !stop && !retry;

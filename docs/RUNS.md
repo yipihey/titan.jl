@@ -272,6 +272,13 @@ the new material and angular states. Keep the profile slider and exports
 on the saved history until the full replay audit passes. A missing
 or inconsistent log never replaces the snapshot.
 
+When the driver writes `stages.csv`, the live notice also shows the
+retained TR and BDF counts and the GMRES work outside them. The latter
+can include both discarded endpoint solves and failed attempts. Each
+pair is checked against the step clock, angular digest, observer version,
+closure errors and totals. The time error estimate is for the accepted
+duration only. It cannot explain a failure at a larger duration.
+
 The last two commands in the first example make and open a frozen, losslessly compressed
 snapshot. Choose a new directory outside the run. Use the managed
 directory as input to include its joined histories and provenance.
