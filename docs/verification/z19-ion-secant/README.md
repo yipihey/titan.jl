@@ -22,6 +22,8 @@ tests a restart in the streaming regime at step 40. Its [continued
 trajectory through 96](characteristics/coupled/restart/through96/README.md)
 includes the binary replay, two exact Newton failure traces and
 an [equal-time test of the growth rule from 5c940226](characteristics/coupled/fluence/retries/README.md).
+The [step 110 continuation](characteristics/coupled/restart/through110/README.md)
+advances the original solver to 4.35 Myr.
 
 This calculation starts at zero from the [Run 60](../z19-gravity-time/README.md)
 initial profile. It uses the same fitted core, 100 Eulerian shells,
