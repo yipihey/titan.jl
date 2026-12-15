@@ -21,6 +21,11 @@ an unresolved gas energy defect despite converged line refreshes at 97.
 The [timestep review through step 327](timesteps/README.md) covers
 the first candidate surface, chemistry and convection checks, and
 matched-time trials of compression and collapse-time proposals.
+The [longer screen](timesteps/late/README.md) checks 288 proposals
+through step 519 against the actual next attempt. All six steps
+that the Newton thresholds of `5c940226` would definitely have
+shortened passed on the first attempt. The Eulerian compression
+rule would have acted once, before the retry at step 277.
 
 The [H₂ ray benchmark](ray-support/README.md) checks a faster
 formal solution against the same profiles and coupled checkpoints.
@@ -31,7 +36,8 @@ The [shock heating audit](shock/README.md) checks the work of
 artificial viscosity in 46,000 shell samples and separates changing
 core membership from changes in pressure and gravity through 460.
 The [199-shell comparison](199/README.md) starts independently at
-z = 19 and tests all common faces through the first 23 steps.
+z = 19 and tests all common faces through the first 34 steps.
+Its compression wave at 463,500 years involves many shells.
 The [hot-core source checks](conditioning/README.md) use matched
 Newton traces and local chemistry at 128, 256 and 512 bits.
 At 460 the central raw H₂ source has the wrong sign relative to

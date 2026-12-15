@@ -2,6 +2,11 @@
 
 ## Decision on 5c940226
 
+The [combined set through 519](late/README.md) compares each
+proposed limit to the following attempt and its actual retry
+record. There are 40 error rejections and no Newton rejections
+in the 288-step sample.
+
 The [extended comparison through 356](screen/README.md) includes
 the first 29 accepted steps after restart. Of 105 evaluable
 decisions, the proposed Newton limits would definitely shorten

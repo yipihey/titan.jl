@@ -91,6 +91,35 @@ def growth_bounds(folder):
                    next_error_rejections=solver[k+1]["rejected_error"])
 
 
+def compare_proposals(folder):
+    """Compare outgoing limits and incoming retries at the same step.
+
+    limits.csv and the Newton counts refer to the preceding accepted
+    state. affine.csv already refers to the next attempted step.
+    """
+    limits = rows(folder/"limits.csv")
+    bounds = {r["step"]:r for r in growth_bounds(folder)}
+    incoming = rows(folder/"affine.csv")
+    solver = {int(r["step"]):r for r in rows(folder/"solver.csv")}
+    for prev,trial in zip(limits[:-1],incoming,strict=True):
+        k = int(prev["step"])
+        assert int(trial["step"])==k+1
+        assert math.isclose(float(prev["dt_s"])*float(prev["outgoing"]),
+                            float(trial["proposal_s"]),rel_tol=2*sys.float_info.epsilon)
+        s = solver[k+1]
+        assert s["rejected_error"]==trial["rejected_error"] and int(s["rejected_newton"])==0
+        change = "excluded"
+        if k in bounds:
+            b = bounds[k]
+            lo,hi = b["min_change"],b["max_change"]
+            assert lo<=hi
+            change = ("shorter" if hi<0 else "longer" if lo>0 else
+                      "same" if lo==hi==0 else "uncertain")
+        yield dict(step=k+1,newton=change,
+                   physical=int(float(prev["capped"])<float(prev["outgoing"])),
+                   molecular=int(trial["shorter"]),retried=int(int(s["rejected_error"])>0))
+
+
 def measure(folder,pair=None):
     solver = {int(r["step"]):r for r in rows(folder/"solver.csv")}
     limits = {int(r["step"]):r for r in rows(folder/"limits.csv")}
@@ -167,11 +196,12 @@ if __name__=="__main__":
     folder=Path(sys.argv[1])
     if len(sys.argv)==4 and sys.argv[2]=="--pair":
         records=list(measure(folder,Path(sys.argv[3])))
-    elif sys.argv[2:] in ([],["--exposure"],["--bounds"]):
-        method={"--exposure":exposure,"--bounds":growth_bounds}.get(sys.argv[2] if len(sys.argv)>2 else None,measure)
+    elif sys.argv[2:] in ([],["--exposure"],["--bounds"],["--compare"]):
+        method={"--exposure":exposure,"--bounds":growth_bounds,"--compare":compare_proposals}.get(
+            sys.argv[2] if len(sys.argv)>2 else None,measure)
         records=list(method(folder))
     else:
-        raise ValueError("Expected PREFIX [--exposure|--bounds|--pair TRACE/ANCHOR]")
+        raise ValueError("Expected PREFIX [--exposure|--bounds|--compare|--pair TRACE/ANCHOR]")
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
