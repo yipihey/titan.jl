@@ -1,5 +1,10 @@
 # Independent spatial refinement of Run 63
 
+**Diagnostic only.** The [step 83 cold shell](cold/README.md)
+loses energy by convection to a hotter neighbour even when the
+step is subdivided four ways. Treat subsequent evolution as
+unverified.
+
 The 199-shell comparison starts at z = 19 under the same solver
 `7dafa1ed`, physics, convergence tolerances and time controller as
 [Run 63](../README.md). It retains the central sphere from the

@@ -60,7 +60,7 @@ input[type=number]::placeholder { color: var(--faint) }
 .card .hd h3 { font-size: 12.5px; font-weight: 600; margin: 0 }
 .card .hd .val { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
   margin-top: 4px; height: 2lh; overflow: auto; overflow-wrap: anywhere }
-#coolingPeak { margin-top: 5px; min-height: 44px; width: 100%; white-space: pre-line; font-size: 12px }
+.profileJump { margin-top: 5px; min-height: 44px; width: 100%; white-space: pre-line; font-size: 12px }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 #sec_track .card .hd .val.formation { height: 4lh }
@@ -501,7 +501,7 @@ const PANELS = [
   { s: "cv", t: "Turbulent pressure P_turb / p_gas", c: [["cv_PtP", "P_t/P", false, false, "--run-a"]], log: true, cur: true, none: "P_t/P = 0 everywhere in the range shown." },
   { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
-  { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, need: ["cv_heat"] },
+  { s: "cv", t: "Gas heating by process (erg g⁻¹ s⁻¹)", c: [["cv_heat","convection",false,false,"--run-a"], ["line_heating","H₂ lines",false,false,"--run-b"]], log: true, abs: true, leg: true, cur: true, need: ["cv_heat"] },
   { s: "cv", face:true, t: "Parcel density deficit at the outer face", c: [["parcel_deficit","net",false,false,"--run-a"], ["parcel_drive","drive",false,false,"--run-b"], ["parcel_loss","loss",false,false,"--c3"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Linear parcel acceleration scales (cm s⁻²)", log:true, abs:true, leg:true, cur:true,
     c: [["parcel_pressure_scale","D × pressure acceleration",false,false,"--run-a"], ["parcel_gravity_scale","D × |gravity|",false,false,"--run-b"]] },
@@ -897,6 +897,16 @@ for (const [key,label,log] of [
 ]) {
   siteTracks[key] = {label:[label,log],fields:["hm_over_e"],
     note:"First maximum across all shells. An incomplete profile leaves a gap. " + hmNote};
+}
+const coldNote = "First shell at the minimum stored gas temperature across the full grid. The shell can change between snapshots. Missing temperatures leave a gap. ";
+for (const [key,label,field,note] of [
+  ["coldest_zone","Coldest shell number","logT",""],
+  ["coldest_T_K","Coldest shell · gas temperature (K)","logT","Computed from Float32 log temperatures."],
+  ["coldest_cv_heat","Coldest shell · convective heating (erg g⁻¹ s⁻¹)","cv_heat",convNote],
+  ["coldest_line_heating","Coldest shell · H₂ line heating (erg g⁻¹ s⁻¹)","line_heating",lineNote],
+  ["coldest_outer_flux","Coldest shell · outer heat flux toward cooler gas (erg cm⁻² s⁻¹)","parcel_to_cooler",parcelNotes.parcel_to_cooler]
+]) {
+  siteTracks[key] = {label:[label,key==="coldest_T_K"],fields:[field],note:coldNote+note};
 }
 function minimumZone(values) { return extremeZone(values,false); }
 function extremeZone(values,maximum) {
@@ -1463,6 +1473,7 @@ async function loadRun(e, retry=true) {
     const samples = Object.keys(siteTracks).filter(k => !meta.scalars.includes(k) &&
       (!k.endsWith("_xHD") || hdKnown) &&
       (!k.startsWith("cooling_") || deriveCooling) &&
+      (!k.startsWith("coldest_") || desc.logT?.includes("[K]")) &&
       (!k.startsWith("fastest_") || deriveLogs) &&
       (!k.startsWith("max_shell_u") || desc.u === shellVelocity) &&
       (!k.startsWith("peak_") || names.includes("logrho")) && siteTracks[k].fields.every(field => field in desc));
@@ -1540,12 +1551,15 @@ async function loadRun(e, retry=true) {
       const maxVelocity = desc.u === shellVelocity ? extremeZone(f.u,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
+      const coldest = f.logT ? minimumZone(f.logT) : NaN;
       for (const k of samples) {
         const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
+          k.startsWith("coldest_") ? coldest :
           k.startsWith("max_radial_mach") ? maxMach :
           k.startsWith("max_shell_u") ? maxVelocity :
           k.startsWith("max_hm_") ? maxHm : k.startsWith("min_") ? minimum : k.startsWith("fastest_") ? fastest : 0;
         s[k] = k.endsWith("_zone") ? zone+1 : profileAt(f, siteTracks[k].fields, zone);
+        if (k==="coldest_T_K") s[k] = 10**s[k];
       }
       for (const [key,term,label] of [
         ["pressure_support","mom_pressure","Gas and turbulent pressure"],
@@ -2012,22 +2026,33 @@ function sameBands(A,B) {
 }
 
 const touchProfiles = matchMedia("(pointer: coarse)");
+const profileJumps = {
+  h2_cooling_share: {id:"coolingPeak",zone:"cooling_zone",value:"cooling_share",label:"peak",format:v=>(100*v).toFixed(2)+"%"},
+  cv_heat: {id:"coldestShell",zone:"coldest_zone",value:"coldest_T_K",label:"coldest",format:v=>fmt(v)+" K"}
+};
 function buildProfiles() {
   PANELS.forEach((P, k) => {
     const box = $("profiles_" + P.s), c = document.createElement("div"); c.className = "card prof hid"; c.id = "pcard" + k;
     c.classList.toggle("pair", P.c.length === 2);
     c.classList.toggle("multi", P.c.length > 2);
     c.innerHTML = `<div class="hd"><h3>${P.t}</h3><div class="val" id="profileValue${k}"></div></div><div class="ydesc" id="pd${k}"></div>` + (P.leg ? `<div class="key leg" id="pl${k}"></div>` : "") + `<div class="plot"><canvas id="pc${k}"></canvas><div class="guide" id="guide${k}" hidden></div></div>`;
-    if (P.c[0][0] === "h2_cooling_share") {
+    const field = P.c[0][0], jump = profileJumps[field];
+    if (jump) {
       const peak = document.createElement("button");
       peak.type = "button";
-      peak.id = "coolingPeak";
+      peak.id = jump.id;
+      peak.className = "profileJump";
       peak.addEventListener("click", () => {
-        const zone = RUNS[ST.run]?.frames[ST.i]?.s.cooling_zone;
+        const zone = RUNS[ST.run]?.frames[ST.i]?.s[jump.zone];
         if (!Number.isInteger(zone)) return;
         $("zone").value = zone;
-        $("field").value = "h2_cooling_share";
+        $("field").value = field;
         selectZone();
+        const current = RUNS[ST.run];
+        if (field==="cv_heat" && current.heat && current.frames[ST.i].s.step===current.heat.interval.step) {
+          $("heatZone").value = zone;
+          drawHeatReplay();
+        }
       });
       c.querySelector("h3").after(peak);
     }
@@ -2146,11 +2171,13 @@ function drawProfiles() {
       ". Last plotted gas masses in M☉ are "+stops.join(", ")+
       (later ? ". No extrapolation of reference points." : ". Outside these outer limits Titan holds each endpoint.");
   }
-  const peak = $("coolingPeak"), {cooling_zone:zone, cooling_share:share} = fr.s;
-  peak.disabled = !Number.isInteger(zone) || !finite(share);
   const identity = ST.run + " · step " + fr.s.step;
-  peak.textContent = identity + (R.source.review ? " · ⚠ See review" : "") + "\n" + (peak.disabled ? "Peak unavailable" :
-    "Inspect peak zone " + zone + " (" + (100*share).toFixed(2) + "%)");
+  for (const jump of Object.values(profileJumps)) {
+    const button = $(jump.id), zone = fr.s[jump.zone], value = fr.s[jump.value];
+    button.disabled = !Number.isInteger(zone) || !finite(value);
+    button.textContent = identity + (R.source.review ? " · ⚠ See review" : "") + "\n" +
+      (button.disabled ? "Selection unavailable" : "Inspect "+jump.label+" zone "+zone+" ("+jump.format(value)+")");
+  }
   const auto = frameAutoX(ST.run, xk, fr);
   if (xk === "logm") [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { if (ST.xlim[xk][j] === null && auto && finite(auto[j])) $(id).placeholder = auto[j].toFixed(2) });
   const xl = xwin(xk, auto), zoom = xl !== auto;
