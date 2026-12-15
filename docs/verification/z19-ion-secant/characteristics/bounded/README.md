@@ -7,6 +7,10 @@ This experiment bounds the number of linear pieces on each directed
 half chord, adds pressure moments, and tests whether that reduction
 changes the physics inferred from the radiation.
 
+The [coupled cloud trial](../coupled/README.md) uses the bounded
+moment history for the optically thin startup and checks the scalar
+and angular budgets independently.
+
 **Scope.** The early cases use the recorded sources from both coupled
 replays through step 23. The long cases are prescribed material tests
 on the actual 759 accepted timestep durations. Re-evaluate extinction

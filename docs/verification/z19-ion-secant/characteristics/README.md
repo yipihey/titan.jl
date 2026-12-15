@@ -6,7 +6,9 @@ on the original 100-shell Eulerian grid. It uses the prescribed group
 [cloud trajectories](../newton/infrared/faces/matching/through741/proposal/fit/bath/README.md).
 The initial excess over the bath and incoming excess are zero. No gas
 variables, H₂ line solutions or solver checkpoints are changed. The
-radiation response has yet to be coupled back to the material.
+radiation response is coupled back to the material in a separate
+[streaming cloud trial](coupled/README.md). That trial reproduces
+the early arrival test while evolving gas and H₂ together.
 
 The [memory and pressure study](bounded/README.md) extends the
 prescribed test through the timestep drop at 741. It measures how
