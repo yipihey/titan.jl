@@ -1,7 +1,7 @@
 """Reproduce local error estimates and retry factors from a cloud trace.
 
 Add --split to distinguish the effect of the log coordinate from curvature
-of the recorded abundance when a chemical species controls the step.
+of the recorded abundance or temperature when it controls the step.
 """
 import argparse
 import csv
@@ -43,7 +43,7 @@ def coordinate(r,state):
     return state[field][int(r["k"])-1]
 
 
-def signed_abundance_error(row,offset,mid):
+def signed_log_error(row,offset,mid):
     a,b,c = (math.log(x+offset) for x in (float(row["before"]),mid,float(row["after"])))
     return (float(row["weight"])*((1-GAMMA)/3)*
             ((c-b)*(1/(1-GAMMA))-(b-a)*(1/GAMMA))/float(row["rtol"]))
@@ -51,19 +51,19 @@ def signed_abundance_error(row,offset,mid):
 
 def abundance_error(row,offset):
     """Vary only the log offset, holding all three sampled abundances fixed."""
-    return abs(signed_abundance_error(row,offset,float(row["mid"])))
+    return abs(signed_log_error(row,offset,float(row["mid"])))
 
 
 def split_winner(row):
     result = {k:row[k] for k in ("step","attempt","accepted","family","component","k","value")}
-    if row["family"]=="x":
+    if row["family"] in ("x","T"):
         start,mid,end,offset = (float(row[k]) for k in ("before","mid","after","scale"))
-        # A line in abundance is curved in log(abundance + offset).
+        # A linear temperature or abundance is curved in its log coordinate.
         # At fixed endpoints the stage displacement contributes the
         # remaining signed term. Opposite signs imply cancellation.
         line = start + GAMMA*(end-start)
-        signed = signed_abundance_error(row,offset,mid)
-        coordinate = signed_abundance_error(row,offset,line)
+        signed = signed_log_error(row,offset,mid)
+        coordinate = signed_log_error(row,offset,line)
         result.update(linear_mid=line,mid_delta=mid-line,log_term=coordinate,
                       stage_term=signed-coordinate,signed_total=signed)
     return result

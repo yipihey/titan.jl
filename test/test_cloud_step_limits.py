@@ -5,7 +5,28 @@ import sys
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_step_limits import limits
+from cloud_step_limits import GAMMA, cooling_error, cooling_forecast, limits
+
+
+class Cooling(unittest.TestCase):
+    def test_curvature(self):
+        for drop in (0., .25, .5, .75, 1 - 2**-40):
+            mid = math.log(1 - GAMMA*drop)
+            second = (math.log(1-drop) - mid)/(1-GAMMA)
+            value = abs(second-mid/GAMMA)*(1-GAMMA)/3/.005
+            self.assertAlmostEqual(cooling_error(drop,.005),value,places=11)
+        tiny = 2**-55
+        self.assertEqual(cooling_error(tiny,1.),(1-GAMMA)*tiny**2/6)
+
+    def test_largest_fractional_cooling(self):
+        a, b = dict(T=[100., 3.]), dict(T=[95., 2.])
+        row = cooling_forecast(a,b,2.,.005)
+        self.assertEqual(row,dict(cooling_shell=2,drop=1.,affine_error=None))
+        self.assertIsNone(cooling_error(1.1,.005))
+        self.assertIsNone(cooling_forecast(b,a,1.,.005)["cooling_shell"])
+        for args in ((-.1,.005),(.5,0.),(math.nan,.005)):
+            with self.assertRaises(ValueError):
+                cooling_error(*args)
 
 
 class Limits(unittest.TestCase):

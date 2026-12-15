@@ -3,6 +3,7 @@ import math
 import unittest
 
 from check_cloud_error import GAMMA, split_winner
+from cloud_step_limits import cooling_error
 
 
 def sample(a,b,c):
@@ -35,6 +36,14 @@ class AbundanceCurvature(unittest.TestCase):
     def test_other_family(self):
         r = split_winner(dict(step=2,attempt=1,accepted=0,family="rho",component=0,k=3,value=2.))
         self.assertNotIn("stage_term",r)
+
+    def test_linear_cooling(self):
+        for drop in (.125,.25,.5):
+            r = split_winner(dict(step=1,attempt=1,accepted=1,family="T",component=0,k=1,
+                                  value=0,weight=1.,rtol=.005,scale=0.,before=4.,
+                                  mid=4.-GAMMA*4*drop,after=4.-4*drop))
+            self.assertAlmostEqual(r["log_term"],-cooling_error(drop,.005),places=12)
+            self.assertEqual(r["stage_term"],0.)
 
 
 if __name__=="__main__":

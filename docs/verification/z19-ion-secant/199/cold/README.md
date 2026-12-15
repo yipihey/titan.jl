@@ -9,6 +9,10 @@ physics or initial data changed during the replay.
 The [parcel pressure test](pressure/README.md) identifies the
 hotter neighbour as the dominant contribution to the face heat
 capacity and tests the LTE assumption against the evolved stress.
+The [later decline](decline/README.md) separates the effect of each
+temperature on the face power and traces the retry at 98. The
+[two-grid replay](decline/shared/README.md) compares those shells
+with their parent at two exact clocks.
 
 ## Crossing the 54.5 K radiation bath
 
