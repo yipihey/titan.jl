@@ -102,6 +102,9 @@ solver. Run 63 still uses the original secant policy. The
 [forecast experiment](forecast/README.md) finds a large retry penalty
 and tests the original predictor again at 198 and 202.
 
+The [optical depth history](depth/README.md) locates the first
+sampled thick line and resolves the strongest line by shell.
+
 ## Mobile replay
 
 A phone-sized browser through the public read-only route verified

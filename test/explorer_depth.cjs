@@ -1,4 +1,5 @@
-// Run 60 mobile check. Pass URL, run ID and the checked --explorer CSV.
+// Pass URL, run ID and the checked --explorer CSV. The live run must
+// have at least one later frame without an attached optical depth.
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
@@ -27,11 +28,15 @@ const keys=["tau","abs_bound","above_one","possible_thick","line","bound_line","
     assert.equal(await p.inputValue("#ty"),"@depth");
     const end=ref.length-1;
     assert.equal(+await p.inputValue("#frame"),end);
-    assert.match(await p.textContent("#depthRange"),/τ ≥ 1 at step 216/);
+    const onset=ref.findIndex(row=>+row.above_one>0);
+    assert(onset>0);
+    const range=await p.textContent("#depthRange");
+    assert(range.includes("τ ≥ 1 at step "+onset+"."));
+    assert(range.includes("Verified through step "+end+"."));
     const plot=p.locator("#track");
     await plot.scrollIntoViewIfNeeded();
     const r=await plot.boundingBox();
-    for(const i of [0,210,211,215,216,end,end+1]) {
+    for(const i of new Set([0,Math.max(0,onset-6),Math.max(0,onset-5),onset-1,onset,end-1,end,end+1])) {
       const x=r.x+await plot.evaluate((cv,i)=>cv._map.A.X(i),i);
       await p.mouse.move(x,r.y+25);
       const text=await p.textContent("#trv");
@@ -39,17 +44,23 @@ const keys=["tau","abs_bound","above_one","possible_thick","line","bound_line","
       if (i<=end) {
         assert(text.includes("τ "+Number(ref[i].tau).toPrecision(6)),text);
         assert(text.includes("bound "+Number(ref[i].abs_bound).toPrecision(6)),text);
-        if (i>=210) assert.match(text,/9.6649 μm \(0,5\) → \(0,3\)/);
+        const {wavelength_um,vu,Ju,vl,Jl}=ref[i];
+        assert(text.includes(Number(wavelength_um).toPrecision(5)+" μm ("+
+          vu+","+Ju+") → ("+vl+","+Jl+")"),text);
       } else assert.match(text,/no H₂ depth replay/);
       assert.equal((await plot.boundingBox()).y,r.y);
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      if(i===216) {
+      if(i===onset) {
         await p.touchscreen.tap(x,r.y+25);
-        assert.equal(await p.inputValue("#frame"),"216");
+        assert.equal(await p.inputValue("#frame"),String(onset));
       }
     }
-    await p.tap("#irCompare");
-    assert.equal(await p.inputValue("#ty"),"@hd");
+    if(await p.locator("#irCompare").isVisible()) {
+      await p.tap("#irCompare");
+      assert.equal(await p.inputValue("#ty"),"@hd");
+    } else {
+      await p.selectOption("#ty","depth_replay_tau");
+    }
     await p.tap("#depthCompare");
     assert.equal(await p.inputValue("#ty"),"@depth");
     for(const key of keys) {
