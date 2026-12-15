@@ -29,17 +29,19 @@ def stages(folder):
             yield key,rows,[math.fsum((a,b)) for a,b in zip(raw[:2*size],raw[2*size:],strict=True)]
 
 
+def mean_height(a,b,R):
+    # Average sqrt(R²-p²) in p². Factor the difference of cubes.
+    u,v = math.sqrt((R-a)*(R+a)),math.sqrt((R-b)*(R+b))
+    return (2/3)*(u+v-u*v/(u+v))
+
+
 def chords(r, j, nodes):
     """Annulus j, impact parameter between r[j] and r[j+1]."""
     a,b = r[j:j+2]
     width2 = (b-a)*(b+a)
     area = math.pi*width2
     if nodes == 0:
-        # Integrate sqrt(R²-p²) in p². Factor the difference of cubes.
-        z = [0.]
-        for R in r[j+1:]:
-            u,v = math.sqrt((R-a)*(R+a)),math.sqrt((R-b)*(R+b))
-            z.append((2/3)*(u+v-u*v/(u+v)))
+        z = [0.] + [mean_height(a,b,R) for R in r[j+1:]]
         yield area,[right-left for left,right in zip(z,z[1:])]
     else:
         for m in range(nodes):
@@ -50,7 +52,9 @@ def chords(r, j, nodes):
 
 def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=None):
     """Optional boundary=(first exterior zone, gain) scales emerging
-    intensities once. Pressure weights use one mean per annulus."""
+    intensities once. A mapping gives a gain for each exterior zone.
+    Pressure weights use one mean per annulus."""
+    gains = {} if boundary is None else dict([boundary]) if isinstance(boundary,tuple) else boundary
     if pressure is not None and nodes:
         raise ValueError("Need annular means for pressure")
     n = len(rows)
@@ -72,8 +76,8 @@ def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=
             I = b
             for direction,indices in ((0,range(n-1,j-1,-1)),(count,range(j,k+1))):
                 for i in indices:
-                    if direction and boundary and i+1==boundary[0] and j<i:
-                        I *= boundary[1]
+                    if direction and i+1 in gains and j<i:
+                        I *= gains[i+1]
                     depth = a[i]*L[i-j]
                     frac = -math.expm1(-depth)
                     S = source(i,direction)
@@ -135,8 +139,12 @@ def power_limits(rows, old, zone):
         m = j*n-j*(j-1)//2+k-j
         qi,qo = (source+old[i]/y["h"] for i in (m,m+len(old)//2))
         q.extend((qi,qo))
-        (area,paths), = chords(r,j,0)
-        depth = a*paths[k-j]
+        # Only this shell is needed. Rebuilding every path at each
+        # shell would make a full stage check cubic in mesh size.
+        lo,hi = r[j:j+2]
+        area = math.pi*((hi-lo)*(hi+lo))
+        inner = mean_height(lo,hi,r[k]) if k>j else 0.
+        depth = a*(mean_height(lo,hi,r[k+1])-inner)
         weight = area*(-math.expm1(-depth))/a
         t = math.exp(-depth)
         outward.append(weight*qo)

@@ -9,21 +9,95 @@ import math
 from pathlib import Path
 import sys
 
-from cloud_ir_chords import integrate, power_limits, stages
+from cloud_ir_chords import chords, integrate, power_limits, stages
 
 
-def check_stage(data, old, link):
-    k = int(link["j"])-1
-    if not 0<k<len(data):
-        raise ValueError("Need at least one interior interface")
+def directional(data,old,gains,*,expected=None):
+    """Reintegrate every prescribed ray and locate the worst total
+    intensity at the stage endpoint. The BDF input can be fictitious."""
+    n = len(data)
+    r = [0.]+[s["r"] for s in data]
+    bath = data[0]["bath"]
+    theta = data[0]["theta"]
+    invh = 1/data[0]["h"]
+    half = len(old)//2
+    minimum = None
+    negative = 0
+    raw_min = math.inf
+    worst = 0.
+    for j in range(n):
+        (_,lengths), = chords(r,j,0)
+        first = j*n-j*(j-1)//2
+        I = bath
+        for direction,shells in ((0,range(n-1,j-1,-1)), (half,range(j,n))):
+            for i in shells:
+                if direction and i>j:
+                    I *= gains.get(i+1,1.)
+                x = data[i]
+                old_excess = old[first+i-j+direction]
+                a = x["chi"]+invh
+                depth = a*lengths[i-j]
+                S = bath+(x["emit"]+old_excess*invh)/a
+                weight = -math.expm1(-depth)
+                angle = S+(I-S)*(weight/depth)
+                I = I*math.exp(-depth)+S*weight
+                raw_min = min(raw_min,angle)
+                if x["bad"]:
+                    continue
+                corrected = angle*(1+x["shift"]/x["J"])
+                previous = bath+old_excess
+                new = (corrected-(1-theta)*previous)/theta
+                if not math.isfinite(new):
+                    raise ValueError("Nonfinite ray")
+                negative += new<0
+                if expected is not None:
+                    column = 1 if direction else 0
+                    idx = first+i-j
+                    saved = math.fsum([bath,float(expected[column][idx]),float(expected[column+2][idx])])
+                    worst = max(worst,abs(new-saved)/max(abs(saved),bath))
+                if minimum is None or new<minimum["min_I"]:
+                    minimum = dict(min_I=new,at_shell=i+1,annulus=j+1,
+                                   direction="out" if direction else "in",
+                                   previous=previous,angle=angle,corrected=corrected)
+    if bool(data[0]["ok"]) != (minimum is not None and negative==0):
+        raise ValueError("Independent positivity test differs from solver")
+    if minimum is None:
+        minimum = dict(min_I=None,at_shell=None,annulus=None,direction=None,
+                       previous=None,angle=None,corrected=None)
+    return dict(raw_min=raw_min,negative=negative,**minimum,
+                history_error=worst if expected is not None else None)
+
+
+def check_stage(data, old, link, *, expected=None):
+    # In a native control no face applies a gain. Locate the same
+    # transition from the flux weights and leave the link gap empty.
+    k = (int(link["j"])-1 if link is not None else
+         max(i+1 for i,x in enumerate(data[:-1]) if x["wt"]==0))
+    if not 1<k<len(data):
+        raise ValueError("Need a transition outside the central pair")
     left,right = data[k-1:k+1]
     if not (left["wt"]==0 and all(r["wt"]>0 for r in data[k:-1])):
         raise ValueError("Expected the outermost moment-only face")
-    if any(float(link[key])!=right[key] for key in ("id","step","theta","dt")):
-        raise ValueError("Unmatched link record")
-    gain = float(link["gain"])
-    if not gain>=0 or not float(link["minimum"])>=0:
-        raise ValueError("Negative boundary intensity")
+    gain,gap,gains = 1.,None,{}
+    if link is not None:
+        if any(float(link[key])!=right[key] for key in ("id","step","theta","dt")):
+            raise ValueError("Unmatched link record")
+        gain = float(link["gain"])
+        if not gain>=0 or not float(link["minimum"])>=0:
+            raise ValueError("Negative boundary intensity")
+        gains[k+1] = gain
+        gap = abs(float(link["gap"]))/(4*math.pi*left["r"]**2*left["J"])
+    elif "gain" in right:
+        raise ValueError("Cannot treat a distributed experiment as a control")
+    if "gain" in right:
+        for j in range(1,len(data)):
+            a,b = data[j-1:j+1]
+            if not b["gain"]>=0 or not b["minimum"]>=0:
+                raise ValueError(f"Negative outgoing value at {link['id']}, face {j}")
+            gains[j+1] = b["gain"]
+            target = (1-a["wt"])*(a["lab_c"]-a["ray_c"])
+            scale = 4*math.pi*a["r"]**2*a["J"]
+            gap = max(gap,abs(target-b["increment"])/scale)
     # Impose the recorded illumination directly, independent of the
     # incremental sweep used in Julia. Check J, the pressure integral,
     # both face powers and incorporation of the link only on the right.
@@ -31,8 +105,8 @@ def check_stage(data, old, link):
     for zone in range(k,min(len(data),k+2)+1):
         x,y = data[zone-2:zone]
         press = []
-        pin,pout,mean,_ = integrate(data,old,zone,0,boundary=(k+1,gain),pressure=press)
-        inc = float(link["increment"]) if zone==k+1 else 0.
+        pin,pout,mean,_ = integrate(data,old,zone,0,boundary=gains,pressure=press)
+        inc = y.get("increment",float(link["increment"]) if link is not None and zone==k+1 else 0.)
         # In an isotropic bath the net face flux can vanish. Compare
         # against the sum of hemisphere scales, including background.
         face = 4*math.pi*y["r"]**2*mean
@@ -45,10 +119,8 @@ def check_stage(data, old, link):
     # These are diagnostic roundoff checks on the near-transition
     # integrals. They do not participate in timestep or solver decisions.
     if peak>1e-12:
-        raise ValueError(f"Inconsistent angular record {link['id']}, gap {peak}")
-    scale = 4*math.pi*left["r"]**2*left["J"]
-    gap = abs(float(link["gap"]))/scale
-    if not gap<1e-12:
+        raise ValueError(f"Inconsistent angular record {right['id']}, gap {peak}")
+    if gap is not None and not gap<1e-12:
         raise ValueError(f"Unresolved pressure work at {link['id']}")
     limits = [power_limits(data,old,z+1) for z in range(len(data))]
     def ratio(which):
@@ -61,7 +133,7 @@ def check_stage(data, old, link):
     ratios = list(map(max,native,continuous))
     if not all(map(math.isfinite,ratios)):
         raise ValueError("Nonfinite power ratio")
-    return dict(id=int(link["id"]),step=int(link["step"]),dt=right["dt"],theta=right["theta"],
+    return dict(id=int(right["id"]),step=int(right["step"]),dt=right["dt"],theta=right["theta"],
                 ok=right["ok"],bad=right["bad"],zone=k+1,gain=gain,
                 incident_c=left["lab_c"],unadjusted_c=left["ray_c"],
                 ray_out_c=right["ray_c"],lab_out_c=right["lab_c"],
@@ -69,7 +141,7 @@ def check_stage(data, old, link):
                 f=right["f"],lab_gap=gap,ray_error=peak,
                 native=native[k],continuous=continuous[k],
                 peak_zone=ratios.index(max(ratios))+1,peak_ratio=max(ratios),
-                violations=sum(q>1 for q in ratios))
+                violations=sum(q>1 for q in ratios),**directional(data,old,gains,expected=expected))
 
 
 def check(folder):

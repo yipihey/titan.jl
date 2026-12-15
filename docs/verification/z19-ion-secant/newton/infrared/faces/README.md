@@ -146,12 +146,13 @@ power gives 0.07520–0.08935 erg cm⁻³ with those inward rays.
 These are conditional calculations. No intensity or flux in the
 coupled solver was replaced.
 
-The next numerical test should share the face power with the
-outgoing ray boundary **before** solving the transparent region.
-Check the angular pressure and work terms, the opaque diffusion
-limit, a static bath and time-dependent storage. A rule applied
-just to shell 28 would be grid dependent. A floor would conceal
-the inconsistency. Neither has been added.
+The [coupled experiment](matching/README.md) shares the face power
+with the outward rays during each residual evaluation. A matched
+backward Euler control separates the spatial change from the time
+integrator. Applying a correction only at the last moment face can
+produce a discontinuity as that face moves. Distributing it with
+the existing transition weights passes the opacity crossing test.
+Neither trial has been adopted in production.
 
 ## Live comparison
 

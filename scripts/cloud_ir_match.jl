@@ -1,12 +1,15 @@
 # Single-process numerical experiment for cloud_ir_faces.jl. Keep the
-# incoming intensity unchanged. At the last moment-only face prescribe
-# the NET lab power from the unknowns of the same Newton iteration.
+# incoming intensity unchanged. Couple outgoing rays to the NET lab
+# power of the same Newton iteration at one face or across the grid.
 include("cloud_window_steps.jl")
 import Titan.TimeRays as Rays
-using Titan.Residuals: value, vefq, _radiation_face_energy, _work_pressure
+using Titan.Residuals: value, vefq, _radiation_face_energy, _work_pressure, _thin_work_pressure
+using Titan.MultigroupRad: flux_tie_weight
 using Titan.Constants: C_LIGHT
 
 const match_hi = Ref(NaN)
+const match_lo = Ref(NaN)
+const distributed_match = Ref(false)
 const match_edge = Ref(NaN)
 
 function interface_index(w)
@@ -18,14 +21,16 @@ function interface_index(w)
     1  # Transparent to the centre. No correction.
 end
 
-# Same lab power/c as ResidualAssembly on a fixed sphere where wt=0.
+# Same lab power/c as ResidualAssembly on a fixed sphere.
 # The pressure uses the updated angular distribution to the right.
-function inner_power(w,j,fr)
+function inner_power(w,j,fr,wt=0.)
     r = w.rθ
     E = view(w.Eθ,1,:)
     fl = w.f_edd[1,j-1]
     qs = vefq(fl,fr,r[j-1],r[j],r[j+1],true)
-    pressure = _work_pressure(fl*E[j-1]/qs,qs*fr*E[j],w.dmθ[j-1],w.dmθ[j],zero(fl),0.)
+    Ew = _radiation_face_energy(E,r,w.rcθ,w.uθ[j],j,length(E))
+    thin = _thin_work_pressure(fl,fr,w.rcθ[j-1],r[j],w.rcθ[j],Ew)
+    pressure = _work_pressure(fl*E[j-1]/qs,qs*fr*E[j],w.dmθ[j-1],w.dmθ[j],thin,wt)
     adv = w.ur[j]*_radiation_face_energy(E,r,w.rcθ,w.ur[j],j,length(E))
     A = w.Aθ[j]
     (A*(w.Fθ[1,j]+w.uθ[j]*match_edge[])+A*adv+A*w.uθ[j]*pressure)/C_LIGHT
@@ -38,57 +43,78 @@ function attenuation(a,L)
     exp(-d),-expm1(-d)/d
 end
 
-function illuminate!(w,stage,old,out,bath,h,chi,emit)
-    j = interface_index(w)
+function illuminate!(w,stage,old,out,bath,h,chi,emit;distributed=distributed_match[])
     S = eltype(out.energy)
     n = length(chi)
     geo = stage.grid
     g = geo.disk
-    exit = zeros(S,j-1)
-    Rays.record_outgoing!(out,old,g,chi,emit,h,0.,j,exit)
+    exits = similar(out.outward)
+    Rays.record_outgoing!(out,old,g,chi,emit,h,0.,exits)
     f = view(w.f_edd,1,:)
     Rays.factors!(f,geo,out,bath)
-    j==1 && return (;j,increment=zero(S),gain=one(S),minimum=bath)
-    # First exterior shell. For a fractional change of one in the
-    # outward illumination, compute the response of J and K.
-    hemisphere = dJ = dK = zero(S)
-    for i in eachindex(exit)
-        exit[i] += bath
-        idx = (i-1)*n - (i-1)*(i-2)÷2 + j-i+1
-        _,mean = attenuation(chi[j]+inv(h),g.length[idx])
-        hemisphere += g.area[i]*exit[i]
-        dJ += g.area[i]*g.length[idx]*mean*exit[i]
-        dK += geo.weight[j,i]*mean*exit[i]
-    end
-    dJ /= g.volume[j]
-    dK /= g.volume[j]
-    J = bath+out.energy[j]
-    K = J*f[j]
-    # Scalar fixed point for pressure work (order u/c). In a frozen
-    # band assembly the whole nonlocal field has primal values only.
-    delta = zero(S)
+    # In distributed mode this index is used for reporting only.
+    j = interface_index(w)
+    change = zeros(S,n)
+    increments = zeros(S,n)
+    gain = ones(S,n)
+    floor = fill(S(bath),n)
     project(x) = S===Float64 ? value(x) : x
-    for iter in 1:8
-        fr = (K+delta*dK)/(J+delta*dJ)
-        delta = (project(inner_power(w,j,fr))-out.power_c[j])/hemisphere
-    end
-    for i in eachindex(exit)
-        change = delta*exit[i]
-        for k in j:n
+    depth(k) = w.dθ[k]*w.chi_m[1,k]*(w.rθ[k+1]-w.rθ[k])
+    for k in 2:n
+        !distributed && (j==1 || k<j) && continue
+        wt = flux_tie_weight((depth(k-1)+depth(k))/2,match_lo[],match_hi[])
+        weight = distributed ? project(1-wt) : S(k==j)
+        # Affine response to one fractional increase of the outward
+        # hemisphere. The previous shell already changed the incident
+        # beam by change[i], which contributes to both moments.
+        hemisphere = dJ = dK = oldJ = oldK = zero(S)
+        for i in 1:k-1
+            idx = (i-1)*n - (i-1)*(i-2)÷2 + k-i+1
+            _,mean = attenuation(chi[k]+inv(h),g.length[idx])
+            I = bath+exits[idx-1]+change[i]
+            floor[k] = i==1 ? I : min(floor[k],I)
+            hemisphere += g.area[i]*I
+            wJ = g.area[i]*g.length[idx]*mean
+            wK = geo.weight[k,i]*mean
+            oldJ += wJ*change[i]
+            oldK += wK*change[i]
+            dJ += wJ*I
+            dK += wK*I
+        end
+        V = g.volume[k]
+        dJ /= V
+        dK /= V
+        J = bath+out.energy[k]
+        K = J*f[k]+oldK/V
+        J += oldJ/V
+        # The pressure work is order u/c. Iterate its scalar feedback
+        # through f=K/J. Check the remaining gap at every traced exit.
+        delta = zero(S)
+        if !iszero(value(weight))
+            for iter in 1:8
+                fr = (K+delta*dK)/(J+delta*dJ)
+                delta = weight*(project(inner_power(w,k,fr,wt))-out.power_c[k])/hemisphere
+            end
+        end
+        increments[k] = delta*hemisphere
+        gain[k] += delta
+        for i in 1:k-1
             idx = (i-1)*n - (i-1)*(i-2)÷2 + k-i+1
             t,mean = attenuation(chi[k]+inv(h),g.length[idx])
-            increment = mean*change
+            change[i] += delta*(bath+exits[idx-1]+change[i])
+            increment = mean*change[i]
             out.outward[idx],out.out_lo[idx] =
                 Rays._store(out.outward[idx],out.out_lo[idx]+increment)
-            shell = g.area[i]*g.length[idx]*increment/g.volume[k]
+            shell = g.area[i]*g.length[idx]*increment/V
             out.energy[k] += shell
             out.change[k] += shell
-            change *= t
-            out.power_c[k+1] += g.area[i]*change
+            change[i] *= t
+            out.power_c[k+1] += g.area[i]*change[i]
         end
+        pressure = Rays.pressure_integral(g,out,geo.weight,k)/V
+        f[k] = (bath/3+pressure)/(bath+out.energy[k])
     end
-    Rays.factors!(f,geo,out,bath)
-    (;j,increment=delta*hemisphere,gain=one(S)+delta,minimum=minimum(exit))
+    (;j,increment=increments[j],gain=gain[j],minimum=floor[j],increments,gains=gain,minima=floor)
 end
 
 # Compile private copies from the verified run. Never modify the run's
@@ -98,6 +124,7 @@ function install_match(root,cfg,bc)
     cfg.radiation.transient_ir && cfg.mesh.mode==:eulerian && bc.rad_outer==:cmb ||
         error("Expected fixed sphere with CMB")
     match_hi[] = cfg.radiation.flux_tie_hi
+    match_lo[] = cfg.radiation.flux_tie_lo
     match_hi[]>cfg.radiation.flux_tie_lo>=0 || error("Need a flux transition")
     T = bc.T_rad_outer>=0 ? bc.T_rad_outer : cfg.radiation.t_cmb
     ng = cfg.radiation.ngroups
@@ -109,8 +136,8 @@ function install_match(root,cfg,bc)
     store = "out.power_c[k+1] += A*D"
     count(signature,body)==count(store,body)==1 || error("Unknown sweep")
     Base.include_string(Rays,replace(body,signature=>
-        "function record_outgoing!(out::Field,old::Field,g::Disk,chi,emit,h,boundary,face,exit;direct_c=nothing)",
-        store=>store*"\n            k+1==face && (exit[j]=I)"),file)
+        "function record_outgoing!(out::Field,old::Field,g::Disk,chi,emit,h,boundary,exit;direct_c=nothing)",
+        store=>store*"\n            exit[idx]=I"),file)
 
     file,body = source_function(root,"radiation/TimeRays.jl","split_streaming!")
     sig = "split_streaming!(field::Field,g::Disk,chi,h,lab_c,bath)"
@@ -121,7 +148,7 @@ function install_match(root,cfg,bc)
     # propagated the increment. Charge it only once.
     Base.include_string(Rays,replace(body,
         sig=>"matched_split!(field::Field,g::Disk,chi,h,lab_c,bath,link)",
-        diff=>"Δ(k+1)-(Δ(k)+(k==link.j ? link.increment : 0.))"),file)
+        diff=>"Δ(k+1)-(Δ(k)+link.increments[k])"),file)
 
     file,body = source_function(root,"hydro/ResidualAssembly.jl","_ir_advance!")
     sweep = "TimeRays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)\n    TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)"
@@ -132,20 +159,33 @@ function install_match(root,cfg,bc)
         save=>save*"\n        sink[:match] = link"),file)
 end
 
-function run_match(tables,root,pin,out,step,bins)
+function run_match(tables,root,pin,out,step,bins;start=step-1)
     n = only(bins)
-    n>=1 || error("Expected a positive subdivision count")
-    verify_cloud_inputs(root,pin,step-1,step)
+    0<=start<step && n>=1 || error("Expected a valid interval and positive subdivision count")
+    verify_cloud_inputs(root,pin,start,step)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    s = archived_cloud_state(root,cfg,step-1)
+    s = archived_cloud_state(root,cfg,start)
     goal = archived_cloud_state(root,cfg,step)
-    goals = [Titan.State.clock_after(_clock(s)...,goal.dt*(i/n)) for i in 1:n]
-    last(goals)==_clock(goal) || error("Need a free interval")
+    goals = if be_control
+        start==step-1 && n>1 || error("BE control requires subdivisions of one interval")
+        [_clock(goal)]
+    elseif start==step-1
+        points = [Titan.State.clock_after(_clock(s)...,goal.dt*(i/n)) for i in 1:n]
+        last(points)==_clock(goal) || error("Need a free interval")
+        points
+    else
+        n==1 || error("Use one final clock for the adaptive window")
+        [_clock(goal)]
+    end
     face_out[] = mkdir(out)
     observe = function(st,nk)
         Experiment.append_row(joinpath(out,"ends.csv"),(;step=st.step,last=stage_id[]))
-        st.step-step<32 || error("Trial work budget reached")
+        st.step-start<=max(32,4*(step-start)) || error("Trial work budget reached")
     end
-    advance_window(tables,root,out,s,cfg,bc,goals,i->false;observe,balanced=true)
-    verify_cloud_inputs(root,pin,step-1,step)
+    # A changed radiation field can undershoot when extrapolated from
+    # the inherited history. Record the native BE fallback and its
+    # energy ledger. Only the separate control forces BE.
+    caps = be_control ? (;initial_cap=goal.dt/n,next_cap=(a,b,c,d)->goal.dt/n) : (;balanced=true)
+    advance_window(tables,root,out,s,cfg,bc,goals,i->false;observe,allow_be=true,caps...)
+    verify_cloud_inputs(root,pin,start,step)
 end

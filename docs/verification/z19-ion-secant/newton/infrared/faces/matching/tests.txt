@@ -1,0 +1,12 @@
+Test Summary:                    | Pass  Total  Time
+Fixed medium, illuminated sphere |   61     61  0.4s
+Test Summary:                 | Pass  Total  Time
+Pressure work and derivatives |    7      7  0.9s
+(distributed = false, h = 0.001, jump = 0.009825719708093308, df = 0.003694159400708552, surface = 0.0392364185682183, direction = 0.06651040488020957, energy = 0.0015822643490763263)
+(distributed = false, h = 1.0e-6, jump = 0.009821964930563304, df = 0.0036927614538669884, surface = 0.0391893097099202, direction = 0.06647395992185624, energy = 0.0015803646174053234)
+(distributed = false, h = 1.0e-9, jump = 0.009821961176959078, df = 0.0036927600563518292, surface = 0.039189262629381924, direction = 0.06647392348498815, energy = 0.001580362718815698)
+(distributed = true, h = 0.001, jump = 7.5147214270848695e-6, df = 2.7978275982665224e-6, surface = 6.194901768969557e-6, direction = 6.201484464013474e-5, energy = 1.0931831902096303e-5)
+(distributed = true, h = 1.0e-6, jump = 7.514720821305554e-9, df = 2.7978273586803937e-9, surface = 6.194837538775477e-9, direction = 6.201483751522296e-8, energy = 1.0931829113811076e-8)
+(distributed = true, h = 1.0e-9, jump = 7.514719749246446e-12, df = 2.7978175332066257e-12, surface = 6.194839780038208e-12, direction = 6.201482383172419e-11, energy = 1.0931828359206364e-11)
+Test Summary:    | Pass  Total  Time
+Opacity crossing |   42     42  0.1s

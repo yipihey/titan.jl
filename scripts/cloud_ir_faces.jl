@@ -46,7 +46,7 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
         edge==match_edge[] || error("Unexpected background pressure work")
         gap = j==1 ? 0. : (ray[j]+link.increment)-lab[j]
         Experiment.append_row(joinpath(face_out[],"link.csv"),
-            (;id,step=st.step+1,dt,theta,ok,link...,gap))
+            (;id,step=st.step+1,dt,theta,ok,j,link.increment,link.gain,link.minimum,gap))
     end
     # Keep the unmodified, possibly extrapolated history for independent
     # transport checks. A stage history cannot be used as a restart.
@@ -57,7 +57,7 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
         r = st.r[j]
         V = disk.volume[k]
         J = bath + sink[:ir_excess][k]
-        extra = matching && k==link.j ? link.increment : 0.
+        extra = matching ? link.increments[k] : 0.
         shift = ((ray[j]-lab[j])-(ray[k]-lab[k]+extra))/V/(chi[k]+inv(h))
         bad = isnothing(sink[:ir_shift])
         bad || shift == sink[:ir_shift][k] || error("Mismatched shift")
@@ -68,6 +68,9 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
             ray_c=ray[j],lab_c=lab[j],F=w.Fθ[1,j],adv=adv[j],work=work[j],
             edge_flux=edge*w.uθ[j],energy_row=sink[:residual][(k-1)*L.neqn+idx_E(L,1)],
             flux_row=sink[:residual][k*L.neqn+idx_F(L,1)])
+        if matching && distributed_match[]
+            row = (;row...,increment=extra,gain=link.gains[k],minimum=link.minima[k])
+        end
         Experiment.append_row(joinpath(face_out[],"faces.csv"),row)
     end
 end
@@ -84,14 +87,28 @@ function run_faces(tables,root,pin,out,step,bins)
     verify_cloud_inputs(root,pin,step-1,step)
 end
 
-const matching = !isempty(ARGS) && first(ARGS)=="--match"
-if matching
-    popfirst!(ARGS)
+const matching = !isempty(ARGS) && first(ARGS) in ("--match","--distributed")
+const be_control = !isempty(ARGS) && first(ARGS)=="--be-control"
+if matching || be_control
+    method = popfirst!(ARGS)
     include("cloud_ir_match.jl")
+    distributed_match[] = method=="--distributed"
+end
+opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
+    (;start=parse(Int,split(popfirst!(ARGS),'=';limit=2)[2])) : (;)
+length(ARGS)>=6 || error("Expected [--match | --distributed | --be-control] [--start=N] TABLES RUN PIN OUTPUT STEP BINS...")
+if matching
     let (_,cfg,bc)=Experiment.restore(ARGS[2];exact_runtime=true)
         install_match(ARGS[2],cfg,bc)
     end
+elseif be_control
+    # Exercise the original BE path at the same durations as a fallback
+    # window, without changing config, clock, physical state or transport.
+    let (file,body)=source_function(ARGS[2],"solver/Trbdf2.jl","advance_step!")
+        line = "use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)"
+        count(line,body)==1 || error("Unknown BE selector")
+        Base.include_string(Titan.Trbdf2,replace(body,line=>"use_be = true"),file)
+    end
 end
-length(ARGS)>=6 || error("Expected [--match] TABLES RUN PIN OUTPUT STEP BINS...")
 install_faces(ARGS[2])
-Base.invokelatest(matching ? run_match : run_faces,ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]))
+Base.invokelatest(matching || be_control ? run_match : run_faces,ARGS[1:4]...,parse(Int,ARGS[5]),parse.(Int,ARGS[6:end]);opts...)

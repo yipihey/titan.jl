@@ -4,7 +4,7 @@ include("../scripts/experiment.jl")
 include("../scripts/cloud_gas_rows.jl")
 include("../scripts/cloud_ir_match.jl")
 
-function prescribed(x;speed=0.,opaque=true,cutoff=8.,warm=false)
+function prescribed(x;speed=0.,opaque=true,cutoff=8.,warm=false,distributed=false)
     S = eltype(x)
     r = [0.,1.,2.,3.,4.]
     geo = Rays.geometry(r)
@@ -24,12 +24,12 @@ function prescribed(x;speed=0.,opaque=true,cutoff=8.,warm=false)
     w = (;dθ=ones(S,4),chi_m=reshape(chi,1,:),rθ=r,rcθ=[.5,1.5,2.5,3.5],
           Eθ=ones(S,1,4),Aθ=4π.*r.^2,dmθ=g.volume,uθ=velocity,ur=velocity,Fθ=F,f_edd=f)
     h = 10.
-    link = illuminate!(w,stage,old,out,1.,h,chi,emit)
+    link = illuminate!(w,stage,old,out,1.,h,chi,emit;distributed)
     (;link,w,g,chi,emit,h,out,f)
 end
 
-function derivative_probe(x)
-    m = prescribed(x;speed=-1.e-4*C_LIGHT,warm=true)
+function derivative_probe(x,distributed)
+    m = prescribed(x;speed=-1.e-4*C_LIGHT,warm=true,distributed)
     vcat(m.link.gain,m.out.energy,m.out.power_c[3:end],vec(m.f))
 end
 
@@ -73,15 +73,41 @@ function check_match()
         x = [.2,.05,.12]
         p = prescribed(x;speed=-1.e-4*C_LIGHT,warm=true)
         @test abs(p.out.power_c[2]+p.link.increment-inner_power(p.w,2,p.f[2]))<16eps()*π
-        tangent = ForwardDiff.jacobian(derivative_probe,x)
-        # Central differences balance O(h²) truncation and O(eps/h)
-        # evaluation error at h = cbrt(eps) on these order-one inputs.
-        h = cbrt(eps())
-        for i in eachindex(x)
-            d = zero(x)
-            d[i] = h
-            fd = (derivative_probe(x+d)-derivative_probe(x-d))/(2h)
-            @test maximum(abs,fd-tangent[:,i]) < 64h^2
+        for distributed in (false,true)
+            probe(y) = derivative_probe(y,distributed)
+            tangent = ForwardDiff.jacobian(probe,x)
+            # Central differences balance O(h²) truncation and O(eps/h)
+            # evaluation error at h = cbrt(eps) on these order-one inputs.
+            h = cbrt(eps())
+            for i in eachindex(x)
+                d = zero(x)
+                d[i] = h
+                fd = (probe(x+d)-probe(x-d))/(2h)
+                @test maximum(abs,fd-tangent[:,i]) < 64h^2
+            end
+        end
+    end
+    @testset "Opacity crossing" begin
+        # Optical depth across face 3 is (0.15+x[2]+0.12)/2.
+        crossing = 2match_hi[]-.27
+        for distributed in (false,true), h in (1e-3,1e-6,1e-9)
+            a,b = (prescribed([.2,crossing+d,0.];distributed) for d in (-h,h))
+            @test (a.link.j,b.link.j)==(2,3)
+            jump = maximum(abs,a.out.energy-b.out.energy)
+            df = maximum(abs,a.f-b.f)
+            surface = abs(a.out.power_c[end]-b.out.power_c[end])
+            @test distributed ? jump<h : jump>.001
+            for s in (a,b)
+                lab = copy(s.out.power_c)
+                lab[2:4] .= 0.
+                lab[2] = π*.2
+                @test Rays.matched_split!(s.out,s.g,s.chi,s.h,lab,1.,s.link)!==nothing
+                @test all(k->abs(Rays.balance(s.g,s.out,s.chi,s.emit,s.h,k))<256eps()*s.h*π,1:4)
+            end
+            direction = maximum(abs,a.out.outward-b.out.outward)
+            energy = maximum(abs,a.out.energy-b.out.energy)
+            println((;distributed,h,jump,df,surface,direction,energy))
+            @test distributed ? max(df,surface,direction,energy)<h : min(df,surface,direction,energy)>h
         end
     end
 end
