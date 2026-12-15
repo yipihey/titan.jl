@@ -26,6 +26,8 @@ through step 519 against the actual next attempt. All six steps
 that the Newton thresholds of `5c940226` would definitely have
 shortened passed on the first attempt. The Eulerian compression
 rule would have acted once, before the retry at step 277.
+The [shock refinements](timesteps/late/refinement/README.md)
+resolve the effect of subdividing three chemistry-limited steps.
 
 The [H₂ ray benchmark](ray-support/README.md) checks a faster
 formal solution against the same profiles and coupled checkpoints.
@@ -38,6 +40,10 @@ core membership from changes in pressure and gravity through 460.
 The [199-shell comparison](199/README.md) starts independently at
 z = 19 and tests all common faces through the first 34 steps.
 Its compression wave at 463,500 years involves many shells.
+The later [cold shell](199/cold/README.md) and its
+[pressure test](199/cold/pressure/README.md) identify a problem
+with the equilibrium parcel assumption in diffuse gas.
+This finer run is a separate diagnostic.
 The [hot-core source checks](conditioning/README.md) use matched
 Newton traces and local chemistry at 128, 256 and 512 bits.
 At 460 the central raw H₂ source has the wrong sign relative to

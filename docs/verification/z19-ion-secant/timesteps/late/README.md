@@ -124,6 +124,11 @@ last abundance change as a predictor. Check temporal and spatial
 resolution of the moving chemical transition before changing weights
 or offsets. The split alone gives no estimate of the physical error.
 
+The [matched refinements](refinement/README.md) test 464, 468 and
+477 at the same physical times. Temperature and winning abundance
+differences shrink with subdivision. The H⁺ change at 477 is largest
+in fractional terms despite the smallest shifted log distance.
+
 ## Reproduction
 
 Use the [Run 63 environment](../../README.md) and fresh OUT.
