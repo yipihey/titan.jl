@@ -4,13 +4,20 @@ include("../scripts/cloud_stream_frames.jl")
 function from_anchor(seed,geo)
     st=seed.st
     saved=seed.data
-    # The chosen anchor ends with one complete chord crossing.
-    @assert length(saved["h"])==1 && only(saved["h"])>2last(st.r)
+    # A single slab longer than the diameter flushes all prior light.
+    # Otherwise the checkpoint must contain the entire history.
+    h=saved["h"]
+    @assert 0<length(h)<=2st.step
+    @assert length(h)==2st.step || first(h)>2last(st.r)
+    @assert size(saved["χ"])==size(saved["q"])==(st.nz,length(h))
     g=geo.disk
     a,b=CT.Field(g),CT.Field(g)
-    CT.advance!(a,b,g,saved["χ"][:,1],saved["q"][:,1],only(saved["h"]),saved["bath"];
-                projection=Val(:moment))
-    CT.reduce_history!(a,128)
+    for i in eachindex(h)
+        CT.advance!(b,a,g,saved["χ"][:,i],saved["q"][:,i],h[i],saved["bath"];
+                    projection=Val(:moment))
+        CT.reduce_history!(b,128)
+        a,b=b,a
+    end
     @assert angular_digest(a)==saved["angular_sha256"]
     (;st,old=a,new=b)
 end

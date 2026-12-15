@@ -24,6 +24,12 @@ The revised solver is still experimental.
 At [Run 66 step 114](../characteristics/coupled/restart/through120/README.md)
 the same constrained equation dominates the failed first stage.
 The endpoint retry guard cannot address this earlier failure.
+The [matched interval at 114–115](../characteristics/coupled/restart/through120/energy/README.md)
+shows that one projected search can avoid the retry and advance to
+the same clock. Four subdivisions reveal a larger difference in
+density and H₂ escape despite a smaller global energy imbalance.
+The same audit checks the weak-group proposal from `5c940226`
+against the actual thin flux equation at 86 and 92.
 
 ## Decision on 5c940226
 

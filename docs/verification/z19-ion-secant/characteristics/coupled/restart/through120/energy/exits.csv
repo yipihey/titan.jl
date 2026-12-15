@@ -1,0 +1,17 @@
+step,mode,checked,passes,corrections,stalled
+67,combined,2,2,0,0
+67,control,0,0,0,0
+86,combined,5,4,1,0
+86,control,0,0,0,0
+86,fixed,0,0,0,0
+86,free_combined,12,8,4,0
+86,held,4,4,0,0
+92,combined,6,4,2,0
+92,control,0,0,0,0
+92,fixed,0,0,0,0
+92,free_combined,14,8,6,0
+92,held,13,4,9,0
+93,combined,5,4,1,0
+93,control,0,0,0,0
+114,free,0,0,0,0
+114,free_combined,4,4,0,0

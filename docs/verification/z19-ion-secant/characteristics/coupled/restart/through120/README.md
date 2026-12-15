@@ -52,6 +52,12 @@ shows the cost and accuracy tradeoff at two earlier times. Neither
 change is part of the current trajectory. The cause of the other
 two failures in this interval has not been traced.
 
+The [gas energy and time refinement study](energy/README.md)
+replays 114 and 115 over the same physical interval. A projected
+search cuts linear iterations from 4,110 to 2,251. Against four
+subdivisions the difference in H₂ escape rises from 14 to 77 parts
+per million. The saved reference continues with the original solver.
+
 ## Cost and verification
 
 Ten [advances](leg/cost.csv) on one Julia thread took 1,798 s for
