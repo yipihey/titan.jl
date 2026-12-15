@@ -1,0 +1,7 @@
+step,retries,newton,accepted_gmres,discarded_gmres,calls,discarded_calls
+74,1,12,60,199,10,6
+75,1,13,84,182,10,6
+76,1,14,143,238,11,6
+77,1,17,197,116,12,6
+78,0,22,255,0,6,0
+79,0,15,150,0,5,0

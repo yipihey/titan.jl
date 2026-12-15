@@ -76,7 +76,9 @@ function check(root,pin,schedule,archive,control,fast,out,stop;fixed=false)
     end
 end
 
-fixed=!isempty(ARGS) && first(ARGS)=="--fixed"
-fixed && popfirst!(ARGS)
-length(ARGS)==8 || error("Expected [--fixed] RUN PIN SCHEDULE SEED_DIR CONTROL TRIAL OUT LAST")
-check(ARGS[1:7]...,parse(Int,ARGS[8]);fixed)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    fixed=!isempty(ARGS) && first(ARGS)=="--fixed"
+    fixed && popfirst!(ARGS)
+    length(ARGS)==8 || error("Expected [--fixed] RUN PIN SCHEDULE SEED_DIR CONTROL TRIAL OUT LAST")
+    check(ARGS[1:7]...,parse(Int,ARGS[8]);fixed)
+end
