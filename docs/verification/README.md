@@ -1,5 +1,15 @@
 # Science workflow verification
 
+The [Run 66 archive](z19-ion-secant/characteristics/coupled/restart/README.md)
+follows the z = 19 cloud with time-dependent infrared transport.
+The [step 170 analysis](z19-ion-secant/characteristics/coupled/restart/through170/README.md)
+links the checkpoints, energy and chemistry tables and explorer
+tests. The cloud is undergoing three-body H₂ formation. The
+[comparison with the ABN02 red curve](z19-ion-secant/characteristics/coupled/restart/continuation/README.md)
+shows an unresolved difference in collapse time and temperature.
+The [weak-band solver trials](z19-ion-secant/characteristics/coupled/restart/through160/retry/weak/partition.md)
+are independent numerical comparisons.
+
 The [red dotted profile](red/README.md) and [startup comparison](red/density/matched/README.md)
 follow an independent ABN02 start nine Myr after the z = 19 output.
 The [coupled energy audit](h2/exchange/cia/README.md) verifies the
@@ -17,8 +27,8 @@ threshold integration error and sensitivity to the unresolved spectrum
 in the first radiation group.
 
 The [z = 19 spectral cloud](continuum/gain/coupled/long/README.md)
-records the inputs, accepted checkpoints and force diagnostics for
-the current collapse study. Its time and step limits are computational
+records inputs, accepted checkpoints and force diagnostics for
+an earlier collapse study. Its time and step limits are computational
 budgets. The [thin-flux measurements](continuum/freefall/contraction/trace/flux/mask/scale/closure/README.md)
 quantify an unresolved weak-band error. The
 [mixing comparison](continuum/freefall/heating/mixing/README.md)
