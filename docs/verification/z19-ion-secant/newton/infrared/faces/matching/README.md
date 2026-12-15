@@ -7,6 +7,52 @@ this test. The [original inconsistency](../README.md) survives a
 switch to backward Euler alone. These are offline sensitivity tests.
 The original solution and production solver are unchanged.
 
+## Starting before the retries
+
+The [longer experiment](early/sequence.csv) begins at the archived
+580 checkpoint, switching only the spatial infrared coupling.
+Each step chooses its own duration. Only the final step is capped
+below its proposal to land on the exact two-part clock of archived
+599. That last duration is 24,922 s. The freely chosen proposal
+was 243,574 s. The interval spans 6,778,222.849 simulated seconds.
+
+| Work including retries except where noted | [Run 63](early/baseline.csv) | [Distributed](early/sequence.csv) |
+|---|---:|---:|
+| Accepted TR-BDF2 steps | 19 | 16 |
+| BE steps | 0 | 0 |
+| Solver rejections | 5 | 0 |
+| Error rejections | 5 | 5 |
+| Accepted Newton iterations | 225 | 193 |
+| GMRES iterations | 2,947 | 2,081 |
+| H₂ transfers | 152 | 111 |
+| Escaped H₂ energy (erg) | 1.296188 × 10⁴³ | 1.296183 × 10⁴³ |
+| Sum of absolute energy imbalances / escaped H₂ energy | 2.290 × 10⁻⁷ | 2.211 × 10⁻⁷ |
+
+The first replay step uses a cold line cache. Run 63 reuses
+one transfer there. [Replay timing](early/cost.csv) totals 1,214
+wall seconds including 372 s of compilation and a 6.47 GB peak
+resident size. The original steps took 1,140 s with warm code.
+Use the 29.4% reduction in linear iterations as evidence about
+work. A timing comparison requires matching cache and machine load.
+
+Across 42 [completed stages](early/coupling.csv) in 100 shells
+both power inequalities hold. All 161,600 directional means in
+the [16 saved states](early/states.csv) agree with the independent
+integration within 5.05 × 10⁻¹⁴ on the scale defined below. The
+maximum power ratio anywhere is 0.999801 rounded up. All stages
+remain angularly positive, including those later rejected for time
+error. At the [common endpoint](early/changes.csv), the energy in
+shell 28 changes from 0.0007502 to 0.080346 erg cm⁻³, the maximum
+temperature change is 40.65 K (0.90%) in shell 27 and the largest
+relative density change is 0.134% in shell 26. Shell 28's H₂
+fraction falls by 0.00305 relative to the original value of 0.89233.
+
+This comparison shows sensitivity to the transport discretization.
+The original history at 580 and the assumed angular shape both
+remain sources of uncertainty. Independently refine time, radial
+spacing and angular resolution before adopting the change. The
+cloud needs a fresh trajectory with verified initial data.
+
 ## Same time integration, different transport
 
 Both experiments begin with the same archived state at 594.
@@ -178,6 +224,15 @@ run_ir "$w" 595 1 --distributed
 python3 -B test/check_cloud_ir_window.py "$Y" "$pin" "$w" 595 "$w/check"
 run_ir "$bc" 595 4 --be-control
 python3 -B test/check_cloud_ir_window.py "$Y" "$pin" "$bc" 595 "$bc/check" --be-control "$w"
+run_ir "$l" 599 1 --distributed --start=580
+python3 -B test/check_cloud_ir_window.py "$Y" "$pin" "$l" 599 "$l/check" 580
+python3 -B scripts/cloud_cost.py "$OUT/through616" 580 599 | cmp - "$p/early/baseline.csv"
+for key in coupling states changes; do cmp "$l/check/$key.csv" "$p/early/$key.csv"; done
+awk -F, 'NR>1 {for (i=9;i<=14;i++) work[i]+=$i
+    abs+=sqrt($19*$19); loss+=$20}
+    END {for(i=9;i<=14;i++) print i,work[i];print loss,abs/loss}' "$l/sequence.csv"
+awk -F, '$1>580 && $1<=599 {abs+=sqrt($5*$5);loss+=$7}
+    END {print loss,abs/loss}' "$OUT/through616/conservation.csv"
 ```
 
 The [single-face pilot](single/link.csv) was made at `9fb9f457`
