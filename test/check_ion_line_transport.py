@@ -21,7 +21,9 @@ def passes(folder,n,N,data,cfg,allowance,*,moving=False,schedule=None):
     records=[]
     if schedule is None:
         schedule=[(i,N) for i in range(1,N+1)]
-    for serial,(i,N) in enumerate(schedule,1):
+    origin=n
+    for serial,key in enumerate(schedule,1):
+        n,i,N=key if len(key)==3 else (origin,*key)
         dt=data[n+1][1]/N
         work=0
         for j in range(1,cfg["solver"]["newton_max_iter"]+1):

@@ -1,5 +1,10 @@
 # What reverses the first mass shell?
 
+The [cooler starts](approach/README.md) test how much of the earlier
+infall can be followed with moving shells and an evolving ion inventory.
+They also measure exact H₂ transfer reuse and identify a loss of
+precision in radiation group 6.
+
 [Open the interactive replay](results/replay.html) · [Direction changes](results/turns.csv) ·
 [All 240 substeps](results/steps.csv) · [Matched times](results/comparison.csv) ·
 [Raw records and checkpoints](trials.tar.xz)

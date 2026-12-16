@@ -2,6 +2,7 @@
 import math
 import sys
 import tomllib
+from decimal import Decimal as D, localcontext
 from pathlib import Path
 from check_ion_transport import (C, GROUPS, EPS, SPECIES, KB, band, moment, material,
                                  shell_volume, table, initial_inventory, timeline, save, records)
@@ -9,6 +10,10 @@ from check_ion_line_transport import passes
 from check_ion_dynamics import audit, geometry
 
 TOL=1.e-8
+
+
+class GroupMismatch(AssertionError):
+    """A reconstructed radiation energy residual exceeds its budget."""
 
 
 def budget(folder,rate,allowance):
@@ -39,7 +44,23 @@ def budget(folder,rate,allowance):
     return used
 
 
-def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None):
+def work_divergence(a,left,k,area,v,mass,energy,dv,dt,volume):
+    """Rebuild pressure and force work before scaling to energy density.
+
+    Work terms of opposite sign can each exceed the flux by eight
+    decades. Keep 50 digits through the face products and subtraction.
+    """
+    with localcontext() as ctx:
+        ctx.prec=50
+        def force(x,j):
+            return D(mass)*D(v[j])*D(x["opacity"])*D(x["F"])/(2*D(C))
+        net=D(area[k+1])*D(a["F"])+D(a["work"])+force(a,k+1)
+        if left:
+            net+=-D(area[k])*D(left["F"])-D(left["work"])+force(left,k)
+        return float((net*D(dt)+D(energy)*D(mass)*D(dv))/D(volume))
+
+
+def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,precise=False):
     lines,summary=passes(folder,n,N,data,cfg,allowance,moving=True,schedule=schedule)
     used=budget(folder,rate,allowance)
     snap=data[n][0]
@@ -59,7 +80,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None):
     profile=[]
     old=base
     for serial,s in enumerate(summary,1):
-        i,N,dt=s["i"],s["N"],s["dt"]
+        n,i,N,dt=s["n"],s["i"],s["N"],s["dt"]
         _,held=lines[serial]
         def read(stream,k,g=None):
             a=next(stream)
@@ -116,8 +137,14 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None):
                 assert abs(math.fsum(terms)-a["div"])<=16*EPS*math.fsum(map(abs,terms))
                 exchange=[a["E"],-energy[g][k],a["absorption"],-a["emission"],-a["lines"]]
                 scale=math.fsum(map(abs,exchange))+abs(terms[0])+(abs(terms[3]) if left else 0.)
-                rel=abs(math.fsum(exchange+terms+[tail if g==1 else 0.]))/scale
-                assert rel<=(max(TOL,allowance) if g==3 else TOL)+32*EPS,(k,g,rel)
+                source=exchange+[tail if g==1 else 0.]
+                if precise:
+                    div=work_divergence(a,left,k,area,v,mass[k],energy[g][k],b["dv"],dt,V)
+                    rel=max(abs(math.fsum(source+[x])) for x in (div,a["div"]))/scale
+                else:
+                    rel=abs(math.fsum(source+terms))/scale
+                if not rel<=(max(TOL,allowance) if g==3 else TOL)+32*EPS:
+                    raise GroupMismatch(n,i,N,k+1,g,rel)
                 err.append(rel)
                 motion=(mass,old,area,v)
                 first.append(moment(r,k,new,field[g],flux[g][k],dt,bath[g],motion=motion))

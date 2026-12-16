@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [moving-shell audit](../primordial-cell/stages/transport/lines/moving/turn/approach/README.md)
+found only one candidate for a shorter solve in 1,490 accepted Newton
+corrections. Reusing an exactly repeated H₂ transfer saved 28% of the
+hot trial's mean elapsed time while preserving the full LW checks.
+
 In the [hot cloud comparison](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/turn/mass/README.md)
 the LW score never controls a step. Shell 14 loses 26.6% of its
 H₂ with very little modeled direct LW destruction. Continuum

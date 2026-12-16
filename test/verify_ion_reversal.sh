@@ -32,7 +32,13 @@ if [[ $# == 3 ]]; then
     mkdir "$f"
     "${checked[@]}" "$out/2f1c0751/test/test_ion_motion.jl"
     "${base[@]}" test/ion_reversal_guard.jl "$out/runs/full8/checkpoint-1"
-    job=("${base[@]}" test/ion_reversal.jl "$series" "$boundary" "$3")
+    # The checkpoint hashes the Julia drivers as well as the solver.
+    # Use the originals even after later moving-shell refactors.
+    driver="$out/driver"
+    mkdir "$driver"
+    git archive ae08729b1619d391ed6e0522b4b849ce6390751a -- test scripts | tar -xf - -C "$driver"
+    ln -s "$PWD/docs" "$driver/docs"
+    job=("${base[@]}" "$driver/test/ion_reversal.jl" "$series" "$boundary" "$3")
     "${job[@]}" "$f/full8" 8 48
     "${job[@]}" "$f/full16" 16 96
     "${job[@]}" "$f/split8" 8 8 "$f/full8/checkpoint-1"

@@ -32,7 +32,7 @@ def timeline(series,start):
     return data,cfg
 
 
-def schedule(rejected,n,N,duration):
+def schedule(rejected,n,N,duration,validate=None):
     # Reconstruct the binary subdivision tree from the failed proposals.
     stack=[(i,N) for i in range(N,0,-1)]
     while stack:
@@ -42,9 +42,13 @@ def schedule(rejected,n,N,duration):
         if failure is None:
             yield i,parts,dt
         else:
-            mechanics=failure["reason"].startswith("momentum ")
-            assert float(failure["dt"])==dt and 1<=int(failure["row"])<=(100 if mechanics else 11)
-            assert float(failure["error"])>(256 if mechanics else 64)*EPS
+            assert float(failure["dt"])==dt
+            if validate:
+                validate(failure)
+            else:
+                mechanics=failure["reason"].startswith("momentum ")
+                assert 1<=int(failure["row"])<=(100 if mechanics else 11)
+                assert float(failure["error"])>(256 if mechanics else 64)*EPS
             stack.extend([(2*i,2*parts),(2*i-1,2*parts)])
 
 
