@@ -16,8 +16,9 @@ def rows(path):
         return list(csv.DictReader(f))
 
 
-def native(series, step):
-    path = series/f"checkpoint-{step}"/"stream.h5"
+def native(series, step, *, synthetic=False):
+    prefix = "synthetic" if synthetic else "checkpoint"
+    path = series/f"{prefix}-{step}"/"stream.h5"
     assert sha256(path.read_bytes()).hexdigest() == (path.parent/"sha256").read_text().strip()
     with tempfile.TemporaryDirectory() as tmp:
         name = Path(tmp)/"native.h5"

@@ -1,4 +1,5 @@
-"""Check a single native LW experiment with no rejected attempts."""
+"""Check native LW experiments with no rejected attempts."""
+from itertools import groupby
 from pathlib import Path
 import sys
 import tomllib
@@ -9,27 +10,12 @@ from check_lw_moments import write_rows
 from cloud_retry_cost import GAMMA, C2
 
 
-def audit(config, original, trial):
-    step, = rows(trial/"steps.csv")
-    restart, = rows(trial/"restart.csv")
-    k = int(step["step"])
-    assert restart["step"] == step["step"]
-    assert restart["error_rejections"] == restart["newton_rejections"] == "0"
-    cfg, clock, state = native(trial,k)
-    other, end, ref = native(original,k)
-    assert cfg == other and clock == end and state["r"] == ref["r"]
-    assert clock == (float(step["time"]),float(step["time_lo"]))
-    solver = tomllib.loads(config.read_text())["solver"]
-    assert solver["newton_tol"] == 1e-6
-    budget = solver["newton_max_iter"]
-    final, _ = solve_block(trial,budget)
-    checks = iter(rows(trial/"verification.csv"))
-    material = rows(trial/"material.csv")
-    assert len(material) == len(final) > 1
+def check_step(trial, budget, step, state, material, final, checks):
     assert [r["theta"] for r in material] == sorted(r["theta"] for r in material)
     assert {r["theta"] for r in material} == {"0.5","1.0"}
     work, gmres = 0, 0
-    for i, m in enumerate(material,1):
+    for m in material:
+        i = int(m["solve"])
         stage = m["theta"]
         root = (step["step"],str(i),"recorded")
         assert (m["step"],m["solve"]) == root[:2]
@@ -61,11 +47,13 @@ def audit(config, original, trial):
         else:
             raise AssertionError("Unresolved full solve")
         work += count
-    assert next(checks,None) is None
     assert work == int(step["niters"]) and gmres == int(step["gmres"])
     # The last completed BDF check must describe the published state.
     assert [float(row["E"]) for row in cells[root]] == state["E_3"]
     assert [float(row["F"]) for row in cells[root]] == state["F_3"][1:]
+
+
+def differences(state, ref):
     return [dict(field=row["field"], index=row["index"], r_cm=row["r_cm"],
                  native=row["coarse_value"], original=row["fine_value"],
                  max_abs=row["max_abs"], over_reference_peak=row["over_fine_peak"],
@@ -73,7 +61,43 @@ def audit(config, original, trial):
             for row in comparison([state,ref])]
 
 
+def audit(config, original, trial, *, synthetic=False):
+    steps = rows(trial/"steps.csv")
+    if synthetic:
+        assert len(steps)==1 and steps[0]["step"]=="171"
+    restarts = rows(trial/"restart.csv")
+    solver = tomllib.loads(config.read_text())["solver"]
+    assert solver["newton_tol"] == 1e-6
+    budget = solver["newton_max_iter"]
+    final, _ = solve_block(trial,budget)
+    checks = iter(rows(trial/"verification.csv"))
+    material = rows(trial/"material.csv")
+    assert len(material) == len(final) > 1
+    assert [int(r["solve"]) for r in material] == list(range(1,len(material)+1))
+    groups = groupby(material,lambda r:r["step"])
+    records = []
+    first = int(steps[0]["step"])
+    for k,(step,restart,(number,group)) in enumerate(zip(steps,restarts,groups,strict=True),first):
+        assert restart["step"] == step["step"] == number == str(k)
+        assert restart["error_rejections"] == restart["newton_rejections"] == "0"
+        cfg, clock, state = native(trial,k,synthetic=synthetic)
+        assert clock == (float(step["time"]),float(step["time_lo"]))
+        check_step(trial,budget,step,state,list(group),final,checks)
+        other, end, ref = native(original,k,synthetic=synthetic)
+        assert cfg == other and state["r"] == ref["r"]
+        if k==first:
+            assert clock == end
+        if clock == end:
+            for row in differences(state,ref):
+                records.append(dict(step=k,**row) if len(steps)>1 else row)
+    assert next(checks,None) is None
+    return records
+
+
 if __name__=="__main__":
+    synthetic = sys.argv[1:2]==["--pulse"]
+    if synthetic:
+        del sys.argv[1]
     if not __debug__ or len(sys.argv)!=5:
-        raise SystemExit("Enable assertions and supply CONFIG ORIGINAL TRIAL OUTPUT")
-    write_rows(Path(sys.argv[4]),audit(*map(Path,sys.argv[1:4])))
+        raise SystemExit("Enable assertions and supply [--pulse] CONFIG ORIGINAL TRIAL OUTPUT")
+    write_rows(Path(sys.argv[4]),audit(*map(Path,sys.argv[1:4]),synthetic=synthetic))
