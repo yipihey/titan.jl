@@ -7,6 +7,10 @@ and numerical methods. It stores the extra angular energy change
 alongside the usual extinction and source history. A native Titan
 restart alone cannot reproduce this trial.
 
+The [continuation to 240](through240/README.md) follows the first
+faces past unit optical depth. It includes a clean restart from
+234 and a check of the LW sensitivity in all 100 shells.
+
 ## Four steps from the original 230
 
 The [recorded steps](leg/steps.csv) span 8,057,662 s to the nearest

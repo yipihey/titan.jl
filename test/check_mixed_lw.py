@@ -65,7 +65,9 @@ def peak(values):
 
 
 def measure(base,trial,parts):
-    initial,contract=mixed_contract(230,base,parts)
+    if parts==1:
+        assert trial.resolve()==base.resolve()
+    initial,contract=mixed_contract(230,base if parts>1 else None,parts)
     _,original=mixed_contract(230)
     targets=rows(base/"steps.csv")
     records=rows(trial/"steps.csv")
@@ -86,30 +88,36 @@ def measure(base,trial,parts):
             assert previous==clock(target)
             n=231+j//parts
             assert int(target["step"])==n
-            coarse=snapshot(base/f"checkpoint-{n}",original)
-            assert coarse.config==initial.config and coarse.state["r"]==initial.state["r"]
-            assert previous==(coarse.time,coarse.time_lo)
             h=float(target["dt"])
-            delta=[x-y for x,y in zip(coarse.state["E_3"],field,strict=True)]
             # Use the same final material and the entire coarse duration
             # for all three direct sensitivities. Isolate the energy effect.
             def exposure(diff):
                 return peak([h*k*e for k,e in zip(c,diff,strict=True)])
-            zone,change=peak(delta)
             k,direct=exposure(field)
-            m,error=exposure(delta)
             p,freeze=exposure([x-y for x,y in zip(held,field,strict=True)])
-            yield dict(step=n,trial=231+j,dt=h,peak_energy=max(field),
-                       energy_zone=zone,energy_delta_over_peak=change/max(field),
-                       direct_zone=k,direct=direct,difference_zone=m,difference=error,
-                       held_zone=p,held=freeze)
+            if parts==1:
+                yield dict(step=n,dt=h,peak_energy=max(field),direct_zone=k,direct=direct,
+                           centre=h*c[0]*field[0],held_zone=p,held=freeze)
+            else:
+                coarse=snapshot(base/f"checkpoint-{n}",original)
+                assert coarse.config==initial.config and coarse.state["r"]==initial.state["r"]
+                assert previous==(coarse.time,coarse.time_lo)
+                delta=[x-y for x,y in zip(coarse.state["E_3"],field,strict=True)]
+                zone,change=peak(delta)
+                m,error=exposure(delta)
+                yield dict(step=n,trial=231+j,dt=h,peak_energy=max(field),
+                           energy_zone=zone,energy_delta_over_peak=change/max(field),
+                           direct_zone=k,direct=direct,difference_zone=m,difference=error,
+                           held_zone=p,held=freeze)
             held=field
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=5:
-        raise SystemExit("Expected ORIGINAL REFINED PARTS NEW_CSV")
+    if not __debug__ or len(sys.argv) not in (3,5):
+        raise SystemExit("Expected ORIGINAL [REFINED PARTS] NEW_CSV")
     print("Peak relative control error",control())
-    out=Path(sys.argv[4])
+    out=Path(sys.argv[-1])
     assert not out.exists()
-    save(out,list(measure(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]))))
+    base=Path(sys.argv[1])
+    trial,parts=(base,1) if len(sys.argv)==3 else (Path(sys.argv[2]),int(sys.argv[3]))
+    save(out,list(measure(base,trial,parts)))
