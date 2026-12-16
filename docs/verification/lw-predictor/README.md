@@ -4,6 +4,8 @@
 omitting LW would leave every maximum unchanged. Limit work in the
 intermediate prediction with a [chemical and energy budget](stage/README.md).
 The [restart test](stage/restart.md) checks both counters across processes.
+The [fresh integrations](stage/integrated/README.md) reproduce both
+accepted steps after a restart with one additional H₂ line transfer.
 
 **Recommendation.** Keep [exact infrared reuse](reuse.md) available
 for the native LW predictor. Its three warmed steps took 12.4% less

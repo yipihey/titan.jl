@@ -1,5 +1,8 @@
 # Keeping the weak-field allowance across checkpoints
 
+The [new integrations](integrated/README.md) also check two nonlinear
+steps from a warm cloud restart against the uninterrupted trajectory.
+
 [Experimental driver](../../../../scripts/lw_budget_restart.jl) for the
 native warm cloud only. The [prediction tests](README.md) are unchanged.
 The input is either the original reference or an integrated checkpoint
