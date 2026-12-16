@@ -35,22 +35,25 @@ function balance(volume,gas,dt,held,ws)
 end
 ratio(a,b)=iszero(a) ? 0. : a/b
 
-function step(m,old,dt,lines,cfg,held;allowance=0.,report=identity,observe=identity)
+function step(m,old,dt,lines,cfg,held;allowance=0.,report=identity,observe=identity,solve=RT.step,reuse=false)
     @assert length(held)==length(m.cells)==lines.ws.nz && all(isfinite,held)
     @assert cfg.microphysics.include_h2_ali && cfg.microphysics.h2_tables_sha256==lines.tables.source_sha256
     ws=lines.ws
     tol=cfg.solver.h2_coupling_tol
+    guess=(;)
     for pass in 1:cfg.solver.newton_max_iter
-        # Keep step history fixed and solve again from the physical input.
-        # Reusing a converged trial can stall on the small source change.
-        result=RT.step(merge(m,(linepower=held,)),old,dt;polish=true,allowance,
-                       observer=row->observe((;pass,row...)))
-        x=background(m,result.t,cfg.microphysics.cia_tables_sha256)
+        # Keep step history fixed. Only seed-aware solves can opt in.
+        result=solve(merge(m,(linepower=held,)),old,dt;polish=true,allowance,
+                       observer=row->observe((;pass,row...)),guess...)
+        reuse && (guess=(seed=result.state,))
+        mesh=get(result,:m,m)
+        u=hasproperty(result.state,:u) ? result.state.u : zeros(length(mesh.r))
+        x=background(mesh,result.t,cfg.microphysics.cia_tables_sha256)
         continuum=_line_continuum(x,lines.tables.model.transitions)
-        stats=solve_h2_ali!(ws,m.r,x.T,x.n...,continuum;tables=lines.tables,u=zeros(length(m.r)),
+        stats=solve_h2_ali!(ws,mesh.r,x.T,x.n...,continuum;tables=lines.tables,u,
                             T_cmb=m.rad.t_cmb,tol=1e-12)
         stats.converged || error("Unresolved H₂ populations at pass $pass")
-        check=balance(m.volume,result.state.gas,dt,held,ws)
+        check=balance(mesh.volume,result.state.gas,dt,held,ws)
         report((;pass,result,stats,check,held,ws))
         check.closure<=tol || error("H₂ material and transport disagree by $(check.closure)")
         if max(check.relative,check.thermal)<=tol

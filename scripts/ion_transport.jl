@@ -1,4 +1,4 @@
-"""Spherical, static-medium six-group continuum and finite primordial chemistry.
+"""Spherical six-group continuum and finite primordial chemistry.
 One backward Euler solve. The two radiation moments use Titan's stationary
 angular closure, with time storage in the energy and thick flux equations.
 """
@@ -10,6 +10,7 @@ import ..PrimordialTR as TR
 import ..ReactingFlow as Flow
 using Titan.Constants: A_RAD, C_LIGHT
 using Titan.Residuals: _thin_flux_over_c, _outer_flux_over_c, _angular_coefficients, _ir_update
+using Titan.Residuals: _radiation_face_energy, _work_pressure, _thin_work_pressure, _force_work
 using Titan.MultigroupRad: vefq, interface_chi, flux_tie_weight, planck_group_fracs!
 using Titan.BezierVEF: bezier_eddfac!
 using Titan.MeshMotion: zone_volume
@@ -37,9 +38,13 @@ function forcing(model,old,dt)
     [begin
         x=model.cells[k]
         s=old.gas[k]
-        trial=merge(x,(T=s.T,E=old.E[:,k],d=TR.material(x.d,s.z)))
-        target=Cell.PressureWork(s.energy,s.totals[4]*s.rho,s.pressure,0.,true)
-        (;trial,target,history=s.z,dt,width=model.width[k],model.ot)
+        moving=hasproperty(model,:motion)
+        history=moving ? s.z*(x.rho/s.rho) : s.z
+        trial=merge(x,(T=s.T,E=old.E[:,k],d=TR.material(x.d,history)))
+        energy=moving ? s.energy+model.motion[k].heat/model.mass[k] : s.energy
+        dv=moving ? model.motion[k].dv : 0.
+        target=Cell.PressureWork(energy,s.totals[4]*x.rho,s.pressure,dv,true)
+        (;trial,target,history,dt,width=model.width[k],model.ot)
     end for k in eachindex(model.cells)]
 end
 
@@ -70,7 +75,7 @@ function closure(m,states)
     (;f,h,outer)
 end
 
-# Eliminate F/c exactly from Titan's static first moment, including its
+# Eliminate F/c exactly from Titan's first moment, including its
 # optical-depth blend with the upwind angular flux. One shared face power
 # enters the left and right gas+radiation equations with opposite signs.
 function flux(m,fac,old,dt,g,j,x)
@@ -86,14 +91,53 @@ function flux(m,fac,old,dt,g,j,x)
     q=vefq(fl,fr,r[j-1],r[j],r[j+1],true)
     inertia=(ml+mr)/((dl+dr)*C_LIGHT*dt)
     drag=(ml+mr)*chi/2
-    source=inertia*(old.F[g,j]/C_LIGHT)+area*(fl*el/q-q*fr*er)
-    numerator=(1-w)*source+w*area*_thin_flux_over_c(fac.h[g,j],el,er)
+    moving=hasproperty(m,:motion)
+    initial=moving ? (ml+mr)/((old.gas[j-1].rho+old.gas[j].rho)*C_LIGHT*dt) : inertia
+    source=initial*(old.F[g,j]/C_LIGHT)+area*(fl*el/q-q*fr*er)
+    drift=moving ? m.v[j]*m.dipole[g]/C_LIGHT : 0.
+    numerator=(1-w)*source+w*area*(_thin_flux_over_c(fac.h[g,j],el,er)-drift)
     denominator=(1-w)*(inertia+drag)+w*area
     C_LIGHT*numerator/denominator
 end
 
 edge(states,g,j)=SVector(states[j-1].E[g],states[j].E[g],
                           states[j-1].rates.χ[g],states[j].rates.χ[g])
+
+# Conservative Lagrangian work in the same convention as ResidualAssembly.
+# The power from a face enters its two neighbours with opposite signs.
+# The force term transfers the corresponding work to the face kinetic energy.
+function moving_work!(div,m,old,states,fac,F,dt)
+    n=length(states)
+    E=hcat(getproperty.(states,:E)...)
+    rc=(m.r[1:end-1].+m.r[2:end])./2
+    χ=zeros(size(F))
+    work=zeros(size(F))
+    for g in 1:NG
+        offset=m.dipole[g]-(4/3)*m.bath[g]
+        work[g,end]=m.area[end]*m.v[end]*(fac.f[g,end]*E[g,end]+offset)
+        for j in 2:n
+            el,er,cl,cr=edge(states,g,j)
+            ml,mr=m.mass[j-1],m.mass[j]
+            χ[g,j]=interface_chi(cl,cr,ml,mr,m.area[j],m.rad.slab_flux)
+            tau=(m.rho[j-1]*cl*m.width[j-1]+m.rho[j]*cr*m.width[j])/2
+            tie=flux_tie_weight(tau,m.rad.flux_tie_lo,m.rad.flux_tie_hi)
+            fl,fr=fac.f[g,j-1],fac.f[g,j]
+            q=vefq(fl,fr,m.r[j-1],m.r[j],m.r[j+1],true)
+            ew=_radiation_face_energy(view(E,g,:),m.r,rc,m.v[j],j,n)
+            thin=_thin_work_pressure(fl,fr,rc[j-1],m.r[j],rc[j],ew)
+            p=_work_pressure(fl*el/q,q*fr*er,ml,mr,thin,tie)
+            work[g,j]=m.area[j]*m.v[j]*(p+offset)
+        end
+        for k in 1:n
+            # The imposed surface velocity has no evolved half-cell momentum.
+            wk=_force_work(work[g,k+1]-work[g,k],k,n,m.mass,m.v,χ,F,g,(outer_kind=:imposed,))
+            # E_new-E_old is already in local_state. Use swept volume to
+            # keep slow envelope motion below the spacing of face radii.
+            div[g,k]+=(old.E[g,k]*m.mass[k]*m.motion[k].dv+dt*wk)/m.volume[k]
+        end
+    end
+    (;work,χ,accel=vec(sum(χ.*F,dims=1))./C_LIGHT)
+end
 
 function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
     n=length(a)
@@ -106,9 +150,11 @@ function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
             F[g,j]=flux(m,fac,old,dt,g,j,edge(states,g,j))
         end
         F[g,end]=C_LIGHT*_outer_flux_over_c(fac.outer[g],states[end].E[g],m.bath[g])
+        hasproperty(m,:motion) && (F[g,end]-=m.v[end]*m.dipole[g])
     end
     power=F.*transpose(m.area)
     div=diff(power,dims=2).*transpose(dt./m.volume)
+    motion=hasproperty(m,:motion) ? moving_work!(div,m,old,states,fac,F,dt) : nothing
     raw=zeros(N,n)
     scale=similar(raw)
     thermal=[r.d.nH_tot*Cell.K_BOLTZ*old.gas[k].T for (k,r) in enumerate(states)]
@@ -135,14 +181,14 @@ function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
     score,where=findmax(abs.(raw./scale))
     isfinite(score) || error("Invalid transported state")
     merit=max(score,maximum(k->abs(TR.helium_direction(states[k],a[k].history[10],dt).raw[10]),1:n))
-    (;states,fac,y,F,power,div,raw,scale,thermal,score,where,c,merit,ir_lo)
+    (;states,fac,y,F,power,div,raw,scale,thermal,score,where,c,merit,ir_lo,motion)
 end
 
 function derivative(a,c,y,helium)
     function f(v)
         s=local_state(a,c,v)
         d=helium ? TR.helium_direction(s,a.history[10],a.dt) : s
-        vcat(collect(d.raw),s.rates.χ)
+        vcat(collect(d.raw),s.rates.χ,s.pressure)
     end
     ForwardDiff.jacobian(f,collect(y)).*transpose(y)
 end
@@ -185,7 +231,7 @@ function blocks(m,old,dt,a,t,helium)
         v[11+g]=C_LIGHT*t.fac.outer[g]*t.states[n].E[g]
         add!(D[n],n,g,v,1)
     end
-    (;D,L,U,raw,scale)
+    (;D,L,U,raw,scale,J)
 end
 
 function correction(B)

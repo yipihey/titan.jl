@@ -49,8 +49,7 @@ end
 
 # For a trial pair of end velocities, return signed momentum impulses
 # (per mass only after assembling faces) and the corresponding gas work.
-function shell(model,old,k,ul,ur,field,column,dt)
-    x=model.cells[k]
+function deformation(model,old,k,ul,ur,dt)
     m=model.mass[k]
     s=old.gas[k]
     l,r=old.r[k],old.r[k+1]
@@ -73,6 +72,14 @@ function shell(model,old,k,ul,ur,field,column,dt)
     # Use the same velocity and area products here and in momentum.
     # Subtracting rounded radii loses work on the outer, slow shells.
     dv=dt*(right*vr-left*vl)/m
+    (;a,b,vl,vr,left,right,lo,hi,heat,dv,rho)
+end
+
+function shell(model,old,k,ul,ur,field,column,dt)
+    x=model.cells[k]
+    m=model.mass[k]
+    s=old.gas[k]
+    (;a,b,vl,vr,left,right,lo,hi,heat,dv,rho)=deformation(model,old,k,ul,ur,dt)
     # Signed outward line power per gram, held during one momentum solve.
     energy=s.energy+heat/m
     if hasproperty(model,:loss)
