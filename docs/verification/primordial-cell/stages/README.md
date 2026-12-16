@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [moving-shell experiment](motion/README.md) evolves the first
+interior face with pressure work, self-gravity and both molecular
+ions. It resolves multiple velocity reversals in one output interval
+of a driven two-shell calculation.
+
 The [gas energy experiment](energy/README.md) tests the pressure
 response and finds an internal temperature overshoot of 2,510 K
 that endpoint refinement alone misses.

@@ -4,7 +4,7 @@ import .PrimordialTR as TR
 using Titan.Trbdf2: GAMMA
 using LinearAlgebra: BLAS
 
-function stage_record(path,key,phase,part)
+function stage_fields(part)
     r=part.result
     check=flux_error(part.trial,part.prior,r)
     old=part.trial.d
@@ -16,8 +16,11 @@ function stage_record(path,key,phase,part)
     he1=Float64(abs(i-io-a+b+c-d)/(i+abs(io)+a+b+c+d))
     he2=Float64(abs(j-jo-c+d)/(j+abs(jo)+c+d))
     densities=NamedTuple{TR.SPECIES}(Tuple(part.z))
-    Experiment.append_row(joinpath(path,"stages.csv"),(;key...,phase,r.iter,r.trials,r.corrections,
-        defect=maximum(abs,r.defects),check...,he1,he2,densities...))
+    (;r.iter,r.trials,r.corrections,defect=maximum(abs,r.defects),check...,he1,he2,densities...)
+end
+
+function stage_record(path,key,phase,part)
+    Experiment.append_row(joinpath(path,"stages.csv"),(;key...,phase,stage_fields(part)...))
 end
 
 function sequence(path,source,mode,N)
