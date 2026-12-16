@@ -43,9 +43,12 @@ function exposure(lit,root,pin,schedule,series,out,first_step,last_step,parent=n
     contract=stream_contract(root,pin,schedule,128,true)
     previous=nothing
     if parent!==nothing
-        @assert first_step==231
-        start=native_trial(parent,230,contract)
-        @assert start.cfg==cfg && start.digest=="47f28a4151c9428b01c0122694e808020d78a4ead50fab615e5274dcb7f08611"
+        origin=first_step-1
+        trusted=Dict(200=>"a7d65ae7f33e419b4e445df2debd146ef223b6feecdb46a99084322e7d86740b",
+                     230=>"47f28a4151c9428b01c0122694e808020d78a4ead50fab615e5274dcb7f08611")
+        @assert haskey(trusted,origin)
+        start=native_trial(parent,origin,contract)
+        @assert start.cfg==cfg && start.digest==trusted[origin]
         previous=start.st
         contract["format"]="titan-mixed-characteristics-v1"
         contract["ancestor"]=start.digest

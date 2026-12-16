@@ -235,6 +235,10 @@ diff -r "$p/matched217/compared" "$OUT/compared"
 cmp "$p/matched217/lw.csv" "$OUT/from200-lw.csv"
 ```
 
+The [continuation through 254](early254/README.md) reaches
+4779 K with the original LW solve and all adaptive scattering
+intervals retained since 200.
+
 ## Nine warm steps at identical physical clocks
 
 The [timing comparison](timing210.csv) uses 202–210 inclusive.

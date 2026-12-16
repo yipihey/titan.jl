@@ -25,15 +25,17 @@ def planck(T, edges):
 
 
 def compare(series, native):
-    initial,contract=mixed_contract(230)
+    steps=rows(series/"steps.csv")
+    origin=int(steps[0]["step"])-1
+    assert origin in (200,230)
+    initial,contract=mixed_contract(origin)
     edges=initial.config["radiation"]["edges_ev"]
     group,factor=band(edges)
     assert group==3
     samples=rows(native/"shells.csv")
-    steps=rows(series/"steps.csv")
     assert len(samples)==100*len(steps)>0
     for j,step in enumerate(steps):
-        n=231+j
+        n=origin+1+j
         assert int(step["step"])==n
         packet=snapshot(series/f"checkpoint-{n}",contract)
         direct=response(packet)
