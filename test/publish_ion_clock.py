@@ -8,7 +8,7 @@ from check_ion_clock import read_clock,verify
 from clock_profiles import LEVELS,publish,signature
 
 
-def refresh(root,source,boundary,out):
+def refresh(root,source,boundary,out,*,report=None):
     out.mkdir(exist_ok=True)
     contracts=[tomllib.loads((root/f"level{i}/step-1/checkpoint/latest.toml").read_text())["contract"]
                for i in range(1,len(LEVELS)+1)]
@@ -21,10 +21,14 @@ def refresh(root,source,boundary,out):
     for i,limit in enumerate(LEVELS,1):
         run=root/f"level{i}"
         count=len(list(run.glob("step-*")))
-        history,rows,_,_,stop=verify(run,source,boundary,limit,count)
+        history,rows,costs,rejected,stop=verify(run,source,boundary,limit,count)
         meta=tomllib.loads((run/"step-1/checkpoint/latest.toml").read_text())
         contract=meta["contract"]
         assert target==stop and contract==contracts[i-1]
+        if report is not None:
+            assert (history[-1]["time"],history[-1]["time_lo"])==(target,0.)
+            assert contract==dict(contracts[0],limit=limit)
+            report(run,limit,history,rows,costs,rejected)
         publish(out/f"{i}.bin",contract,stop,history,rows)
         print(limit,count,history[-1]["time"],flush=True)
     if not file.exists():

@@ -30,6 +30,19 @@ def geometry(frame):
     return [0.]+[a["r"] for a in frame],[0.]+[a["u"] for a in frame]
 
 
+def tractions(hydro,L,R,low,high,rho,*,outer):
+    """Tensor viscosity at fixed geometry, with the imposed surface traction."""
+    div=(FOUR*R**2*high-FOUR*L**2*low)/shell_volume(L,R)
+    shear=(high-low)/(R-L)-.5*(high/R+(low/L if L else high/R))
+    q=0.
+    if div<0 and shear<0:
+        q=hydro["cqvis"]*rho*hydro["cq2"]*(hydro["av_zone"]*(R-L))**2*div*shear
+    moment=FOUR*((L+R)/2)**3*q
+    lo=moment/L if L else 0.
+    hi=FOUR*R**2*q if outer else moment/R
+    return lo,hi,div,shear
+
+
 def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None,observe_face=None):
     n=len(old)
     r0,u0=geometry(old)
@@ -55,16 +68,7 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None,observe_fac
         assert all(abs(b[key]/ref[key]-1)<=64*EPS for key in ("H","D","He"))
         L,R=mid[k:k+2]
         low,high=v[k:k+2]
-        # Independent contraction and tensor shear in spherical geometry.
-        div=(FOUR*R**2*high-FOUR*L**2*low)/shell_volume(L,R)
-        shear=(high-low)/(R-L)-.5*(high/R+(low/L if k else high/R))
-        q=0.
-        if div<0 and shear<0:
-            q=hydro["cqvis"]*.5*(a["rho"]+b["rho"])*hydro["cq2"]*(
-                hydro["av_zone"]*(R-L))**2*div*shear
-        moment=FOUR*((L+R)/2)**3*q
-        lo=moment/L if k else 0.
-        hi=moment/R if k+1<n else FOUR*R**2*q
+        lo,hi,div,shear=tractions(hydro,L,R,low,high,.5*(a["rho"]+b["rho"]),outer=k+1==n)
         for key,value in (("lo",lo),("hi",hi)):
             assert math.isclose(value,b[key],rel_tol=64*EPS),(k,key,value,b[key],div,shear,low,high)
         heat=dt*(b["lo"]*low-b["hi"]*high)

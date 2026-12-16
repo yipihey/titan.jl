@@ -7,10 +7,11 @@ import sys
 import tomllib
 
 from cloud_prefix import valid_advance
-from check_ion_early import BASE, MIXED, mixed_contract, snapshot, track
+from check_ion_dynamics import tractions
+from check_ion_early import BASE, mixed_contract, snapshot, track
 from check_ion_reversal import checkpoint,digest
 from check_ion_paired import Replay
-from check_ion_radhydro import EPS,band,case,records,save,shell_volume
+from check_ion_radhydro import EPS,band,case,records,save
 from check_ion_approach import lw_cost
 
 # Same mass as the prior fixed-clock study. It only enters reported quantities.
@@ -24,12 +25,8 @@ def controls(old,new,mass,hydro):
     largest=(0.,"steady",0)
     for k,(a,b,m) in enumerate(zip(old,new,mass,strict=True),1):
         y,v=a["r"],a["u"]
-        div=4*math.pi*(y*y*v-x*x*u)/shell_volume(x,y)
-        shear=(v-u)/(y-x)-.5*(v/y+(u/x if x else v/y))
-        heat=0.
-        if div<0 and shear<0:
-            q=hydro["cqvis"]*a["rho"]*hydro["cq2"]*(hydro["av_zone"]*(y-x))**2*div*shear
-            heat=4*math.pi*((x+y)/2)**3*q*((u/x if x else 0.)-v/y)
+        lo,hi,div,_=tractions(hydro,x,y,u,v,a["rho"],outer=k==len(old))
+        heat=lo*u-hi*v
         rate=abs(div)+heat*a["rho"]/(m*a["pressure"])
         if rate>rapid[0]:
             rapid=rate,k
@@ -83,6 +80,7 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260):
         h=headers[j]
         dt=s["dt"]
         assert h["n"]==j and h["accepted"]=="true" and h["target"]==target
+        assert h["attempt"].is_integer() and h["attempt"]>=1
         rapid,largest=controls(old,new,mass,cfg["hydro"])
         assert rapid[1]==h["estimated_shell"] and math.isclose(
             h["estimate"],rapid[0],rel_tol=64*EPS),(j,rapid,h)
@@ -106,6 +104,8 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260):
                 assert int(bad["n"])==j and float(bad["dt"])==proposed
                 reason=bad["reason"]
                 assert reason in ("limit","stalled")
+                last=list(records(failed,"newton"))[-1]
+                assert all(last[key]==float(bad[key]) for key in ("n","dt","row","k","score"))
             rejected.append(dict(step=j+1,attempt=attempt,dt=proposed,reason=reason))
             proposed/=2
         assert dt==proposed,(j,dt,proposed)
@@ -143,6 +143,9 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260):
     assert not used and next(powers,None) is None
     costs=[dict(**key,**val) for key,val in lw_cost(steps)]
     assert sum(s["work"] for s in history)==sum(x["corrections"] for x in costs)
+    # A live writer may already be retrying a later, unpublished step.
+    expected={f"rejected-{r['step']}-{r['attempt']}" for r in rejected}
+    assert {p.name for p in folder.glob("rejected-*") if int(p.name.split("-")[1])<=stop}==expected
     return history,front,costs,rejected,target
 
 
