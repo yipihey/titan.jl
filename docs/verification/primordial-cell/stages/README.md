@@ -1,5 +1,9 @@
 # Molecular inventories in both integration stages
 
+The [gas energy experiment](energy/README.md) tests the pressure
+response and finds an internal temperature overshoot of 2,510 K
+that endpoint refinement alone misses.
+
 The [retry and timestep study](refinement/README.md) recovers 16
 complete two-stage steps and all 29 failed backward Euler attempts.
 It also identifies a charge deficit in the remaining endpoint

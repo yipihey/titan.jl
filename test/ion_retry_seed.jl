@@ -1,7 +1,7 @@
 # A second initial guess only. Retain the actual time history in each row.
 include("ion_tr_cloud.jl")
 
-function ion_inputs(series,n,k)
+function ion_inputs(series,n,k;with_neutrons=false)
     base=mixed_trial_contract(TOML.parsefile(joinpath(RESTART,"contract.toml")),200)
     (;st,cfg)=native_trial(series,n,base)
     pt=Net.get_photo_table(st.ngroups,cfg.radiation.edges_ev)
@@ -14,6 +14,10 @@ function ion_inputs(series,n,k)
         outer+=x.interval[3]*d.nH2
     end
     x=inputs(st,cfg,pt,k,outer)
+    if with_neutrons
+        _,_,_,nn=_chem_comp_from_nuc(Float64,x.rho,cfg,view(st.Y_nuc,:,k))
+        return x,cols,nn
+    end
     x,cols
 end
 
