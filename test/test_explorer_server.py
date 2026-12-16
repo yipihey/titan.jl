@@ -93,6 +93,30 @@ class Explorer(unittest.TestCase):
                 http.shutdown()
                 thread.join()
 
+    def test_chemistry_replay_is_explicit_and_pinned(self):
+        with self.assertRaises(HTTPError) as err:
+            self.get("chemistry.html")
+        self.assertEqual(err.exception.code,404)
+        self.assertNotIn("chemistry_replay",json.loads(self.get("data/runs.json")))
+        root=ROOT/"docs/verification/lw-predictor/origin/chemistry"
+        page=viewer["chemistry_page"](root)
+        with patch.dict(server.__globals__,chemistry_page=lambda p: page+b"changed"):
+            with self.assertRaisesRegex(ValueError,"Changed chemistry"):
+                server([],0,info,cloud_chemistry=True)
+        with server([self.run_dir],0,info,prefix="/view",cloud_chemistry=True) as http:
+            thread=threading.Thread(target=http.serve_forever,args=(0.01,))
+            thread.start()
+            try:
+                url=f"http://127.0.0.1:{http.server_port}/view/"
+                self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["chemistry_replay"])
+                self.assertEqual(urlopen(url+"chemistry.html").read(),page)
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(url+"results/sources.csv")
+                self.assertEqual(missing.exception.code,404)
+            finally:
+                http.shutdown()
+                thread.join()
+
     def test_verified_mesh_profiles(self):
         cp=viewer["clock_profiles"]
         for kind in (cp.MeshBundle,cp.FrontBundle):

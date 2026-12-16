@@ -1,5 +1,9 @@
 # Weak Lyman–Werner radiation and surface precision at z = 19
 
+The [chemical timestep follow-up](../chemistry/README.md) measures the
+remaining electron bias and compares rate-based time proposals with
+finer versions of the same cloud.
+
 [Strict controls](results/controls.csv) · [Matched profiles](results/matched.csv)
 · [Timesteps](results/steps.csv) · [Retries](results/retries.csv)
 · [Work and conservation](results/summary.csv) · [Shell integrals](results/shells.csv)

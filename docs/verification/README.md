@@ -1,5 +1,10 @@
 # Science workflow verification
 
+The [cloud chemistry study](lw-predictor/origin/chemistry/README.md)
+compares three time resolutions with three adaptive schedules and
+reconstructs the charge balance. Run `bin/titan explore --cloud-chemistry`
+to inspect the central histories and final shells.
+
 The [LW refinement study](lw-predictor/origin/refine/README.md) separates
 LW stalls from loss of precision in the IR surface flux. It compares
 strict and guarded controls and replays a cold checkpoint.

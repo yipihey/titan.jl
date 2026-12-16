@@ -673,15 +673,35 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
     return runs
 
 
+def chemistry_page(root):
+    """Embed just the verified tables. Downloads retain the CSV precision."""
+    tables={}
+    for name in ("summary","history","shells","differences","sources"):
+        path=root/"results"/(name+".csv")
+        if path.resolve()!=path:
+            raise ValueError("Unexpected chemistry table path")
+        tables[name]=path.read_bytes().decode("utf8")
+    content=json.dumps(tables,separators=(",",":")).replace("<","\\u003c")
+    page=PAGE.with_name("chemistry.html").read_bytes()
+    return page.replace(b"__TITAN_CSV__",content.encode())
+
+
 def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
            reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None,
-           front_bundle=None, **attachments):
+           front_bundle=None, cloud_chemistry=False, **attachments):
     # Only explicitly pinned HTML files. No access to their parent
     # directories, checkpoints or other trial data.
     pages={}
     features={}
     metadata={}
     profiles_by_path={}
+    if cloud_chemistry:
+        root=PAGE.parents[1]/"docs/verification/lw-predictor/origin/chemistry"
+        page=chemistry_page(root)
+        if hashlib.sha256(page).hexdigest()!=(root/"replay.sha256").read_text().strip():
+            raise ValueError("Changed chemistry replay")
+        pages["/chemistry.html"]=page
+        features["chemistry_replay"]=True
     for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle),
                         (front_bundle,clock_profiles.FrontBundle)):
         if bundle is None:
@@ -709,9 +729,9 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         features[flag]=True
     runs = prepare_runs(paths, info, **attachments)
     standalone=None
-    if not runs and profiles_by_path:
+    if not runs and (profiles_by_path or cloud_chemistry):
         # There is no catalog to link back to in standalone replay.
-        for name in ("/clock.html","/mesh.html","/front.html"):
+        for name in ("/clock.html","/mesh.html","/front.html","/chemistry.html"):
             if name in pages:
                 pages[name]=pages[name].replace(b'<a href="./?run=run69">',b'<a hidden href="./">')
                 standalone=standalone or pages[name]

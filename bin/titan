@@ -384,6 +384,8 @@ def main():
     pack.add_argument("destination", type=Path)
     explore = commands.add_parser("explore", parents=[attachments], help="Inspect managed runs or saved exports on loopback")
     explore.add_argument("paths", type=Path, nargs="*")
+    explore.add_argument("--cloud-chemistry", action="store_true",
+                         help="Replay the verified z=19 chemistry timestep comparison")
     explore.add_argument("--cloud-mesh",type=Path,metavar="DIR",
                          help="Verified profiles on different cloud grids")
     explore.add_argument("--cloud-front",type=Path,metavar="DIR",
@@ -519,14 +521,14 @@ def main():
                 run, = viewer["prepare_runs"]([a.source], info, **attached)
                 viewer["profiles"].pack(run, a.destination)
             else:
-                if not a.paths and not (a.cloud_clock or a.cloud_mesh or a.cloud_front):
-                    raise ValueError("Expected a run, an export, --cloud-clock, --cloud-mesh or --cloud-front")
+                if not a.paths and not (a.cloud_clock or a.cloud_mesh or a.cloud_front or a.cloud_chemistry):
+                    raise ValueError("Expected a run, an export or a cloud replay")
                 bundle=viewer["clock_profiles"].Bundle.open(a.cloud_clock) if a.cloud_clock else None
                 mesh=viewer["clock_profiles"].MeshBundle.open(a.cloud_mesh) if a.cloud_mesh else None
                 front=viewer["clock_profiles"].FrontBundle.open(a.cloud_front) if a.cloud_front else None
                 viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run,
                                 stream_progress=a.stream_progress, clock_bundle=bundle, mesh_bundle=mesh,
-                                front_bundle=front, **attached)
+                                front_bundle=front, cloud_chemistry=a.cloud_chemistry, **attached)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

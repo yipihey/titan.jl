@@ -65,7 +65,8 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
     return verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe)
 
 
-def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None,*,targets=None):
+def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None,*,
+                   targets=None,measure=controls):
     """Replay a moving trajectory against a separately pinned initial state."""
     limit=expected["limit"]
     if stop is None:
@@ -99,7 +100,7 @@ def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=
             target=stops[index]
         assert h["n"]==j and h["accepted"]=="true" and h["target"]==target
         assert h["attempt"].is_integer() and h["attempt"]>=1
-        rapid,largest=controls(old,new,mass,cfg["hydro"])
+        rapid,largest=measure(old,new,mass,cfg["hydro"])
         assert rapid[1]==h["estimated_shell"] and math.isclose(
             h["estimate"],rapid[0],rel_tol=64*EPS),(j,rapid,h)
         assert largest[1:]==(h["kind"],h["zone"]) and math.isclose(

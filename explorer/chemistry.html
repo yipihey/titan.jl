@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Titan · Early cloud chemistry</title>
+<style>
+*{box-sizing:border-box}body{background:#10141b;color:#edf4fb;margin:0;font:16px/1.48 system-ui,sans-serif}
+main{width:min(960px,100%);margin:auto;padding:18px}header{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+a{color:#85e6cb;text-decoration:none}h1{font-size:clamp(26px,5vw,40px);margin:.65em 0 .15em;letter-spacing:-.03em}
+h2{font-size:18px;margin:0 0 12px}p{margin:8px 0 14px;color:#bac7d9}section{border:1px solid #323b49;background:#181e28;border-radius:12px;padding:16px;margin:16px 0}
+label,.muted,small,summary{font-size:14px;color:#b2c2d7}label{min-width:0;display:block}
+select,button{font:inherit;color:inherit;border:1px solid #475567;background:#101722;border-radius:7px;padding:9px;min-height:43px;cursor:pointer;max-width:100%}
+select{display:block;width:100%;margin-top:4px;color:#edf4fb;font-size:16px;text-overflow:ellipsis}button:focus-visible,select:focus-visible{outline:2px solid #fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}.a{color:#61e4c2}.b{color:#ffba6d}
+canvas{width:100%;height:290px;display:block;touch-action:pan-y}input{width:100%;margin:10px 0 8px;accent-color:#61e4c2}
+output{display:block;min-width:0}output b{font:600 15px/1.7 ui-monospace,monospace;display:block}
+output span{font:13px/1.5 ui-monospace,monospace;display:block;min-height:4.5em}#diff{min-height:2.9em;color:#c6d4e8;font-size:14px}
+#probe{display:flex;align-items:center;gap:12px}#probe label{flex:1}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;padding:9px 5px;border-bottom:1px solid #323b49}
+th{color:#b7c6db;font-size:14px}td:first-child,th:first-child{text-align:left}tr:last-child td{border:none}
+summary{cursor:pointer;color:#85e6cb}footer{display:flex;flex-wrap:wrap;gap:8px}footer a{border:1px solid #3d605c;border-radius:6px;padding:8px 12px}
+@media(max-width:540px){main{padding:12px}section{padding:12px}.row{gap:8px}canvas{height:244px}td,th{font-size:13px;padding:9px 2px}output b{font-size:13px}output span{font-size:12px;overflow-wrap:anywhere;min-height:6em}#diff{min-height:4.4em}select{padding:8px 4px}header{font-size:13px}}
+</style></head><body><main>
+<header><a href="./?run=run69">← Titan explorer</a><span>ABN02 · z = 19 · 100 shells</span></header>
+<h1>Early cloud chemistry</h1>
+<p>Compare the first 21,745 years of recombination and H₂ formation. These moving-shell tests start from the blue profile with a static halo. They omit convection and turbulence.</p>
+<section>
+<div class="row"><label class="a">A · Primary<select id="left"></select></label><label class="b">B · Comparison<select id="right"></select></label></div>
+<div class="row"><label>Samples<select id="mode"><option value="history">Time history</option><option value="shells">Final shells</option></select></label>
+<label>Quantity<select id="field"></select></label></div>
+<h2 id="title"></h2>
+<canvas id="chart" role="img" aria-labelledby="title"></canvas>
+<div id="probe"><button id="back" aria-label="Previous primary sample">−</button><label><span id="point"></span><input type="range" min="0" id="index" aria-label="Primary sample"></label><button id="next" aria-label="Next primary sample">+</button></div>
+<div class="row"><output class="a" id="valueA"></output><output class="b" id="valueB"></output></div>
+<div id="diff"></div><small id="definition"></small>
+</section>
+<section id="charge" hidden>
+<h2>Where the electrons went</h2>
+<p>Integrated change per H nucleus in the selected shell. Negative values remove free electrons. Source replay is available for the adaptive schedules.</p>
+<table><thead><tr><th>Contribution</th><th class="a">A</th><th class="b">B</th></tr></thead><tbody id="terms"></tbody></table>
+<small>H and D charge exchange cancels in the sum. Molecular reactions include mutual neutralization and dissociative recombination. The H⁻ term counts negative charge stored in H⁻.</small>
+</section>
+<section><h2>Central electron fraction at the endpoint</h2>
+<table><thead><tr><th>Schedule</th><th>Steps</th><th>Newton</th><th>Δ xₑ (%)</th></tr></thead><tbody id="summary"></tbody></table>
+<p id="reference"></p>
+<details><summary>How to read the comparison</summary>
+<p>F8, F16 and F32 subdivide each of two fixed intervals ending at 42,888,754,297.98951 and 686,220,068,767.8322 seconds. The adaptive schedules start with the original 2,000,000 s step. The cap applies to the largest absolute log change in electrons per H nucleus, H₂ fraction, temperature, pressure or density, the change in HD per D nucleus, and mechanical work in units of initial pressure times volume.</p>
+<p>Newton counts include all H₂ line passes. All runs use backward Euler with the same weak-LW guard. The central reference extrapolates the F16 and F32 endpoints assuming first-order convergence. The shift from extrapolating F8 and F16 gives a sensitivity check. Neither estimate is an exact solution.</p>
+<p>The prescribed surface speed and stationary angular closure with evolving continuum moments differ from the full stellar calculation. Solver 11f27233 supplied F8. The remaining runs use 12000331. Each run ends at the same two-word clock time. Line escape is distinct from the IR continuum.</p>
+</details></section>
+<h2>Download verified data</h2><footer id="downloads"></footer>
+<p class="muted">CSV exports retain seconds and the clock remainder in seconds. Shell indices increase outward. The innermost shell starts at zero radius.</p>
+</main>
+<script id="records" type="application/json">__TITAN_CSV__</script>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const files=JSON.parse($("records").textContent)
+function read(name){
+ const [head,...lines]=files[name].trim().split("\n")
+ const keys=head.split(",")
+ return lines.map(line=>{
+   const cells=line.split(",")
+   return Object.fromEntries(keys.map((k,i)=>[k,["run","kind"].includes(k)?cells[i]:Number(cells[i])]))
+ })
+}
+const data={history:read("history"),shells:read("shells")},summary=read("summary")
+const sources=new Map(read("sources").map(r=>[r.run+":"+r.k,r]))
+const labels={ir8:"F8",n16:"F16",n32:"F32",c20:"Cap 0.02",c10:"Cap 0.01",c5:"Cap 0.005"}
+const common={
+ e:["Electrons","Electrons per H nucleus","Free electrons divided by all hydrogen nuclei."],
+ h2:["H₂","H₂ fraction","Hydrogen nuclei bound in H₂ divided by all H nuclei."],
+ hd:["HD","HD per D nucleus","Fraction of all deuterium nuclei bound in HD."],
+ T:["Temperature","Gas temperature (K)","Temperature in kelvin."]}
+const fields={history:{...common,
+ dt:["Timestep","Accepted timestep (yr)","Duration in Julian years. The clock may take a tiny last step to match an output time."],
+ max_e:["Electron change","Peak |Δ ln xₑ|","Maximum absolute log change in electron fraction across shells."],
+ work:["Newton","Newton corrections","All corrections in the accepted attempt, including the line passes."],
+ L:["H₂ lines","H₂ line power (erg/s)","Total emergent line luminosity in the converged pass."],
+ whole:["Energy error","Energy imbalance","Signed material, mechanical and radiative energy balance divided by the initial thermal scale of that step."]},
+ shells:{...common,
+ rho:["Density","Gas density (g/cm³)","Mass divided by shell volume."],
+ u:["Velocity","Outer face speed (cm/s)","Positive velocities point outward."],
+ dp:["D⁺","Ionized D per D nucleus","Fraction of all deuterium in D⁺."],
+ lw:["LW energy","LW energy density (erg/cm³)","Group 3, from 11.2 to 13.58993546844375 eV."],
+ ir:["IR energy","IR energy density (erg/cm³)","Leading word of the first continuum group. The solver also retains the small remainder."],
+ forward:["LW loss","Cumulative LW loss","Sum of forward, shielded H₂ destruction in H₂ fraction units, before other formation and loss processes."],
+ defect:["LW defect","LW residual exposure","Sum of absolute integrated defects multiplied by duration and the unshielded rate conversion where LW used the guard. A local diagnostic only."],
+ proxy:["Recombination","Recombination error estimate","Relative electron bias predicted by holding the fitted quadratic loss coefficient fixed over each step. This diagnostic does not change the solution."]}}
+const year=31557600,fmt=x=>x.toExponential(6),pct=x=>(100*x).toPrecision(4)+"%"
+const mode=()=>$("mode").value, time=()=>mode()==="history", key=()=>$("field").value
+const val=row=>key()==="dt"?row.dt/year:row[key()]
+const xval=row=>time()?row.time/year:row.k
+let samples=[],other=[],width=0,span=0,xmin=0
+const margin=88
+for(const run of summary){
+ for(const id of ["left","right"])$(id).add(new Option(labels[run.run],run.run))
+ const tr=$("summary").insertRow()
+ for(const x of [labels[run.run],run.steps,run.work,(100*run.relative).toFixed(3)])tr.insertCell().textContent=x
+ tr.dataset.run=run.run
+}
+$("left").value=summary.at(-1).run
+$("right").value="n32"
+$("reference").textContent="Extrapolated xₑ = "+fmt(summary[0].reference)+". The preceding pair shifts this estimate by "+pct(summary[0].shift)+"."
+for(const [name,text] of Object.entries(files)){
+ const a=document.createElement("a")
+ a.href=URL.createObjectURL(new Blob([text],{type:"text/csv"}))
+ a.download="z19-"+name+".csv"
+ a.textContent=name+".csv"
+ $("downloads").append(a)
+}
+function populate(){
+ const last=key()
+ $("field").replaceChildren()
+ for(const [k,[name]] of Object.entries(fields[mode()]))$("field").add(new Option(name,k))
+ if(last in fields[mode()])$("field").value=last
+ select()
+}
+function select(){
+ const rows=data[mode()]
+ samples=rows.filter(r=>r.run===$("left").value)
+ other=rows.filter(r=>r.run===$("right").value)
+ $("index").max=samples.length-1
+ $("index").value=time()?samples.length-1:0
+ for(const row of $("summary").rows)row.className=row.dataset.run===$("left").value?"a":row.dataset.run===$("right").value?"b":""
+ draw()
+}
+function nearest(rows,x){
+ let i=0
+ for(let j=1;j<rows.length;j++)if(Math.abs(xval(rows[j])-x)<Math.abs(xval(rows[i])-x))i=j
+ return i
+}
+function readout(id,r){
+ const value=document.createElement("b"),pos=document.createElement("span")
+ value.textContent=id.at(-1)+"  "+fmt(val(r))
+ pos.textContent=time()?"Step "+r.step+" · "+xval(r).toPrecision(7)+" yr · "+r.kind+" · shell "+r.zone:
+    "Shell "+r.k+" · r "+r.r.toExponential(3)+" cm · M "+r.mass.toExponential(3)+" g"
+ $(id).replaceChildren(value,pos)
+}
+function draw(){
+ const primary=samples[+$("index").value]
+ const ref=other[nearest(other,xval(primary))]
+ const [,title,help]=fields[mode()][key()]
+ $("title").textContent=title
+ $("definition").textContent=help+(time()&&key() in common?" Values are for the central shell.":"")
+ $("point").textContent=(time()?"Step ":"Shell ")+(time()?primary.step:primary.k)+" of "+samples.length
+ readout("valueA",primary)
+ readout("valueB",ref)
+ $("charge").hidden=time()
+ if(!time()){
+   $("terms").replaceChildren()
+   for(const [k,label] of Object.entries({H:"Atomic H",D:"Atomic D",He:"Helium",ions:"Molecular",minus:"H⁻ storage",delta:"Total Δ xₑ",closure:"Residual"})){
+     const tr=$("terms").insertRow()
+     tr.insertCell().textContent=label
+     for(const row of [primary,ref]){
+       const term=sources.get(row.run+":"+row.k)
+       tr.insertCell().textContent=term?term[k].toExponential(3):"—"
+     }
+   }
+ }
+ const match=!time()||(primary.time===ref.time&&primary.lo===ref.lo)
+ $("diff").textContent=match?"A − B = "+fmt(val(primary)-val(ref))+(val(ref)?" · Δ / |B| = "+pct((val(primary)-val(ref))/Math.abs(val(ref))):""):
+   "B shows the nearest saved time. Differences require equal clock times."
+ const chart=$("chart"),c=chart.getContext("2d"),dpr=devicePixelRatio
+ width=chart.clientWidth
+ const height=chart.clientHeight
+ chart.width=Math.round(width*dpr)
+ chart.height=Math.round(height*dpr)
+ c.scale(dpr,dpr)
+ const values=[...samples,...other].map(val)
+ let lo=Math.min(...values),hi=Math.max(...values)
+ const pad=(hi-lo||Math.abs(hi)||1)*.06
+ lo-=pad; hi+=pad
+ xmin=time()?0:1
+ span=time()?xval(samples.at(-1)):samples.length-1
+ const left=margin,right=width-16,top=13,bottom=height-51
+ const X=x=>left+(x-xmin)/span*(right-left),Y=y=>bottom-(y-lo)/(hi-lo)*(bottom-top)
+ c.font="12px ui-monospace,monospace"; c.fillStyle="#bdcada"
+ for(let k=0;k<=4;k++){
+   const y=lo+(hi-lo)*k/4
+   c.textAlign="right";c.fillText(y.toExponential(3),left-7,Y(y)+4)
+   c.strokeStyle="#354151";c.beginPath();c.moveTo(left,Y(y));c.lineTo(right,Y(y));c.stroke()
+   const x=Math.round(xmin+span*k/4)
+   c.textAlign=k===4?"right":"center";c.fillText(x,X(x),bottom+19)
+ }
+ c.textAlign="center";c.fillText(time()?"Elapsed years":"Shell from centre",(left+right)/2,height-6)
+ for(const [rows,color,r,dash] of [[other,"#ffba6d",ref,[5,3]],[samples,"#61e4c2",primary,[]]]){
+   c.beginPath();c.strokeStyle=color;c.lineWidth=2;c.setLineDash(dash)
+   for(const a of rows)c.lineTo(X(xval(a)),Y(val(a)))
+   c.stroke();c.setLineDash([]);c.fillStyle=color
+   for(const a of rows)c.fillRect(X(xval(a))-1.25,Y(val(a))-1.25,2.5,2.5)
+   c.lineWidth=1;c.beginPath();c.moveTo(X(xval(r)),bottom);c.lineTo(X(xval(r)),Y(val(r)));c.stroke()
+   c.beginPath();c.arc(X(xval(r)),Y(val(r)),rows===other?6:3,0,2*Math.PI);c.fill()
+ }
+}
+function move(i){$("index").value=Math.max(0,Math.min(samples.length-1,i));draw()}
+function probe(event){
+ const x=(event.clientX-$("chart").getBoundingClientRect().left-margin)/(width-margin-16)
+ const i=nearest(samples,xmin+x*span)
+ if(i!==+$("index").value)move(i)
+}
+$("chart").onpointerdown=probe
+$("chart").onpointermove=probe
+$("back").onclick=()=>move(+$("index").value-1)
+$("next").onclick=()=>move(+$("index").value+1)
+$("index").oninput=draw
+$("mode").onchange=populate
+$("field").onchange=draw
+$("left").onchange=$("right").onchange=select
+populate()
+new ResizeObserver(draw).observe($("chart"))
+</script></body></html>
