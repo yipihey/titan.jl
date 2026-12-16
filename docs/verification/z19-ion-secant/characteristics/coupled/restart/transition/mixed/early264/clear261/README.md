@@ -47,6 +47,17 @@ radiation group. Changing its energy and flux also changes continuum
 heating. This single step cannot test cumulative errors, the validity
 of a local shielding prescription or the response to future starlight.
 
+## Cold restart control
+
+The original step reused one cached H₂ transfer. A separate
+[ordinary restart](control/restart.csv) from exactly the same
+260 checkpoint performed all six transfers, as did the shielding
+experiment. The [restart comparison](equality.csv) verifies identical
+profile and checkpoint values (including embedded native fields),
+angular history, clocks, iteration counts and error estimate against
+the original. HDF5 container bytes can differ. The cache hit therefore
+does not explain the measured shielding response.
+
 ## Reproduction
 
 Use the [original setup](../../README.md#reproduction). Use archived
@@ -56,6 +67,10 @@ files when comparing exact digests.
 d="$p/early264"
 v="$d/clear261/leg"
 h="$OUT/check-clear261"
+"${j[@]}" -L scripts/mixed_energy_observer.jl scripts/ir_mixed_trial.jl \
+    "${inputs[@]}" "$d/leg/checkpoint-260" 261 "$OUT/control261"
+python3 -B test/check_ir_restart.py "$d/leg" "$d/clear261/control" 261 "$OUT/control.csv"
+cmp "$OUT/control.csv" "$d/clear261/equality.csv"
 "${j[@]}" -L scripts/clear_lw_trial.jl -L scripts/mixed_energy_observer.jl \
     scripts/ir_mixed_trial.jl "${inputs[@]}" "$d/leg/checkpoint-260" 261 "$OUT/clear261"
 python3 -B test/check_ir_mixed_trial.py "$d/leg" "$v" 260 261 "$h" --clear-lw 200
