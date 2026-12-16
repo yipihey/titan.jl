@@ -27,8 +27,10 @@ Physical sources and validity ranges:
   - `2 H + H₂ → 2 H₂`: PSS83 k6 = `k4 / 8`.
   - `2 H + He → H₂ + He`: Walkauskas & Kaufman (1975) / GA08 k32 (`6.9e-32 T^-0.4`).
   - `H₂ + e⁻ → 2 H + e⁻`: Trevisan & Tennyson (2002a) / GA08 k8.
-- Lyman–Werner H₂ photodissociation: local LW-group `E_g` (self-shielding applied once in
-  the LW opacity via Wolcott-Green, Haiman & Bryan 2011, MNRAS 418, 838) + log-space DB reverse.
+- Lyman–Werner H₂ photodissociation uses local LW-group `E_g` and a log-space
+  detailed-balance reverse rate. The H₂ shielding factor (Wolcott-Green,
+  Haiman & Bryan 2011, MNRAS 418, 838) multiplies both directions of the H₂
+  and HD pairs here. The continuum opacity omits this molecular absorption.
 - Deuterium / HD network & cooling: Savin (2002) `k50–k51`, Gerlich (1982) / Galli & Palla
   (2002) `k52–k53`, Clark et al. (2011) `k54–k55`, Kreckel et al. (2010) `k56`, Coppola et al.
   (2011) `hd_lte` (`10–30000 K`), Wrathmall, Gusdorf & Flower (2007) `hd_low` (`10–6000 K`).

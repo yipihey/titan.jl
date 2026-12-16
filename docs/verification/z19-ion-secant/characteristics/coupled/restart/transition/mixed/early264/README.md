@@ -50,6 +50,9 @@ The earlier strict shielding test still rejects these states.
 The [missing direct LW exchange and distinction between local
 and incident light](../through254/README.md#does-the-chemistry-have-a-matching-photon-term)
 also limit interpretation within the stated temperature range.
+The [reaction comparison](competition/README.md) checks the
+column and temperature together against the published slab test
+and estimates the local response of the neutral reaction pair.
 
 ## Source response at fixed material state
 
@@ -119,6 +122,29 @@ gives 1.32 × 10⁻¹⁶ on the same scale. This large dependence on
 conditioning calls for a coupled replay and refinement. The small
 combined residual cannot certify the accuracy of each exchange.
 
+### Replaying 264 with integrated IR exchange
+
+Start a separate [one-step replay](integral/leg/steps.csv)
+at the identical 263 checkpoint. Both clock words match at 264.
+The [maximum absolute change](integral/checked/differences.csv)
+is 5.78 × 10⁻¹¹ K in temperature, 3.67 × 10⁻¹⁵ in H₂ fraction
+and 6.99 × 10⁻⁸ of the original IR energy peak. At fixed
+duration the two runs both take 14 Newton iterations. GMRES
+iterations decrease from 59 to 55 and full IR sweeps from
+432 to 399. The replay includes 383 s of compilation, so the
+step timers cannot quantify a runtime advantage.
+
+The integrated [IR residual](integral/checked/integral.csv)
+peaks at 3.57 × 10⁻⁹ in local radiation units. Evaluating the
+original absorption row at this new solution still gives a
+peak of 5.68 × 10⁵ in radiation units, or 0.00256 in the local
+gas comparison units. The [combined energy audit](integral/checked/closure.csv)
+leaves a remainder of −3.58 × 10⁻⁹ of the escaping H₂ energy.
+This is evidence of ill conditioning. It does not validate
+the physical opacity or the separate exchanges. The new equation
+increased linear work at [260](../early260/integral/README.md)
+and remains experimental.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction) and fresh output
@@ -156,4 +182,21 @@ do
 done
 "${j[@]}" test/check_lw_exchange.jl "${inputs[@]}" "$a" "$OUT/probe" 200 259 264 "$OUT/range264/coverage.csv"
 diff -r "$d/probe" "$OUT/probe"
+```
+
+For the integrated replay, use the original 263 checkpoint
+and the archived experimental leg for the hash checks.
+
+```bash
+h="$OUT/integral264-check"
+v="$d/integral/leg"
+"${j[@]}" -L scripts/ir_integral_trial.jl -L scripts/mixed_energy_observer.jl scripts/ir_mixed_trial.jl \
+    "${inputs[@]}" "$d/leg/checkpoint-263" 264 "$OUT/integral264"
+python3 -B test/check_ir_mixed_trial.py "$d/leg" "$v" 263 264 "$h" --integral 200
+python3 -B test/check_ir_restart.py --errors "$v" 264 "$h/errors.csv"
+python3 -B test/check_stream_closure.py --mixed "$v" "$v" "$h/closure.csv" --shells "$h/shells.csv"
+python3 -B test/check_ir_integrated.py --integral "$v" "$h" "$d/leg" "$h/integral.csv"
+python3 -B test/compare_ir_integral_trial.py "$d/leg" "$v" 200 "$h/differences.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$d/leg" "$v" 263 264 "$h/history.csv"
+diff -r "$d/integral/checked" "$h"
 ```
