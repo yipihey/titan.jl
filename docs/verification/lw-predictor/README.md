@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In [three fresh trials from 260](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/README.md),
+LW was largest before 956 of 2,638 Newton corrections in accepted
+steps. It was never the only remaining failed ordinary residual.
+All three temporal resolutions pass verification through 303, with
+substantial sensitivity to the resolution of compression and heating.
+
 The [moving-shell audit](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/README.md)
 found one candidate for a shorter solve in 3,679 Newton corrections
 on accepted substeps. Direct photodissociation in the shell with the

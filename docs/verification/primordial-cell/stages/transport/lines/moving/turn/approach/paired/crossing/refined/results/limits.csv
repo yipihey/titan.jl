@@ -1,0 +1,5 @@
+parts,log,above_target,lw_largest,lw_alone,min_other,max_lw_alone
+1,accepted,600,307,0,1.0168643511359166e-08,0.0
+1,rejected-272-1-1,65,60,0,0.8761419810847824,0.0
+2,accepted,783,288,0,1.0138526350614327e-08,0.0
+4,accepted,1255,361,0,1.0194820504943758e-08,0.0

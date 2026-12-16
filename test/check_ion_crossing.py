@@ -80,8 +80,9 @@ def timing(steps,heat):
     raise AssertionError("Unbracketed median")
 
 
-def study(runs,tail,series,boundary,out):
+def study(runs,series,boundary,out,*,legacy_tail=None):
     args=inputs(series,boundary)
+    end=293 if legacy_tail else 303
     thermal=[]
     detail=[]
     limits=[]
@@ -89,18 +90,20 @@ def study(runs,tail,series,boundary,out):
     history=[]
     previous=None
     with TemporaryDirectory() as tmp:
-        full=Path(tmp)/"complete"
-        continuation(runs/"260-4",tail,full,278)
+        full=runs/"260-4"
+        if legacy_tail:
+            full=Path(tmp)/"complete"
+            continuation(runs/"260-4",legacy_tail,full,278)
         for parts in (1,2,4):
             trial=full if parts==4 else runs/f"260-{parts}"
-            replay=Regression(args[3]) if parts==4 else Replay(args[3])
+            replay=Regression(args[3]) if legacy_tail and parts==4 else Replay(args[3])
             steps,profiles,cost=measure(trial,260,parts,303,*args,replay_work=replay)
-            if parts==4:
+            if isinstance(replay,Regression):
                 failed=replay.failed
                 assert [(r["n"],r["i"],r["g"]) for r in failed]==sorted(replay.expected)
             # Truncate every physical table to the last common verified clock.
-            profiles={j:x for j,x in profiles.items() if j<=293}
-            steps=[s for s in steps if s["n"]<293]
+            profiles={j:x for j,x in profiles.items() if j<=end}
+            steps=[s for s in steps if s["n"]<end]
             history.extend(dict(parts=parts,**s) for s in steps)
             limits.extend(dict(parts=parts,**r) for r in lw_limits(trial,cost))
             if previous is not None:
@@ -108,7 +111,7 @@ def study(runs,tail,series,boundary,out):
                                    for r in compare(260,previous,profiles))
             previous=profiles
             start=list(records(trial,"start"))
-            last=[a for a in records(trial,"gas") if a["n"]==292 and a["i"]==a["N"]]
+            last=[a for a in records(trial,"gas") if a["n"]==end-1 and a["i"]==a["N"]]
             assert len(last)==len(start)==len(replay.gains)
             for k in sorted(replay.gains):
                 gains=replay.gains[k][:len(steps)]
@@ -129,13 +132,15 @@ def study(runs,tail,series,boundary,out):
                                     until278=until(278),until292=until(292),
                                     **timing(steps,heat)))
     out.mkdir()
-    save(out/"failures.csv",failed)
+    if legacy_tail:
+        save(out/"failures.csv",failed)
     for name,rows in (("steps",history),("comparison",differences),("limits",limits),
                       ("heating",thermal),("front",detail)):
         save(out/(name+".csv"),rows)
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=6:
-        raise SystemExit("Expected RUNS CONTINUATION SERIES BOUNDARY NEW_OUT")
-    study(*map(Path,sys.argv[1:]))
+    if not __debug__ or len(sys.argv) not in (5,6):
+        raise SystemExit("Expected RUNS [LEGACY_CONTINUATION] SERIES BOUNDARY NEW_OUT")
+    root,*tail,series,boundary,out=map(Path,sys.argv[1:])
+    study(root,series,boundary,out,legacy_tail=tail[0] if tail else None)

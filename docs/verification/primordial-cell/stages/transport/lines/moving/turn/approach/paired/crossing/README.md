@@ -1,5 +1,8 @@
 # Does heating converge as the compression moves through shell 21?
 
+The [fresh runs with weighted work](refined/README.md) now pass the
+same checks through 303. This page preserves the original failure.
+
 [Heating by shell](results/heating.csv) · [Substeps in shells 19–23](results/front.csv) ·
 [Matched profiles](results/comparison.csv) · [All substeps](results/steps.csv) ·
 [LW checks](results/limits.csv) · [Continuation](continuation.tar.xz)
@@ -61,8 +64,7 @@ Compute both weights independently. This retains the smaller one
 when the other rounds to unity. The tied calculation is unchanged.
 On the seven recorded states the largest corrected error uses 2.01%
 of the original roundoff allowance. This is a frozen-state test.
-The changed kernel still needs a fresh integration from the original
-cloud before the physical comparison can be extended.
+The linked follow-up repeats all three resolutions from 260.
 
 ## Scope and diagnostics
 
