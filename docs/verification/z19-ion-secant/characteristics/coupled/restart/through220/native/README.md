@@ -31,6 +31,24 @@ comparing corresponding step numbers cannot test the reference
 sign reversals or establish a speedup. The [timing comparison
 through 210](../../through210/native/README.md) has matching clocks.
 
+## Isolated proposal from reference checkpoint 217
+
+Starting again from the reference state gives an [identical duration
+and clock](step218/audit/checked.csv) for step 218. Newton work
+falls from 40 to 33 iterations and GMRES work from 580 to 174.
+The cold replay used one additional H₂ transfer. The largest
+[H₂ fraction difference](step218/compare.csv) was 1.32 × 10⁻¹⁴.
+The largest LW energy difference was 5.42 × 10⁻⁴ of the peak.
+
+The [reference power](../lw/history.csv) at the first interior face
+was −2,859 erg s⁻¹ against a target of +526,311 erg s⁻¹.
+The [trial power](step218/audit/centres.csv) and its own target
+were both −1,152.12 erg s⁻¹, differing by 9.95 × 10⁻⁷ erg s⁻¹.
+All [37 thin faces](step218/audit/band.csv) passed the flux bound.
+The angular target depends on the solved field. This establishes
+better local consistency in the trial. It does not independently
+establish the physical direction of the flux.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction), the [native
@@ -53,4 +71,13 @@ julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
     -L scripts/native_lw_window.jl scripts/cloud_lw_native.jl \
     "${inputs[@]}" "$v" "$OUT/trial" 217 220
 cmp "$d/trial/steps.csv" "$OUT/trial/steps.csv"
+
+p="$d/step218"
+julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
+    scripts/cloud_lw_native.jl "${inputs[@]}" "$a" "$OUT/step218" 218
+cmp "$p/trial/steps.csv" "$OUT/step218/steps.csv"
+python3 -B test/check_lw_native.py "$Y/config.toml" "$a" "$p/trial" "$OUT/compare218.csv"
+cmp "$p/compare.csv" "$OUT/compare218.csv"
+"${j[@]}" test/check_lw_native.jl "${inputs[@]}" "$a" "$LW" "$p/trial" "$OUT/audit218" 218
+diff -r "$p/audit" "$OUT/audit218"
 ```
