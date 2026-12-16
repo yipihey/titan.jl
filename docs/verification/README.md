@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [LW and inner motion study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/README.md)
+compares four remaps through 100,000 s and checks which Newton corrections
+could end earlier by relaxing the LW energy equation alone.
+
 The [pressure and H₂ reconstruction study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/README.md)
 compares twelve equal-duration starts, checks the graded inner grid
 and follows the original fine mesh through 100,000 seconds.

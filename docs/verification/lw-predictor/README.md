@@ -1,5 +1,9 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [four remaps of the moving cloud](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/README.md)
+expose separate counts for the largest LW error and the cases where
+only LW failed. The explorer includes both accepted attempts and retries.
+
 In [two completed 115-shell histories](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/README.md),
 LW led 872 of 4,278 Newton corrections and never failed alone.
 The H₂ discrepancy in shell 22 exceeds the direct photodissociation

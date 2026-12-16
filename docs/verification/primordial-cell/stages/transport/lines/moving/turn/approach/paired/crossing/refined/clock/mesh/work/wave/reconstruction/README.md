@@ -1,5 +1,9 @@
 # Which part of the cloud remap excites the inner wave?
 
+The [follow-up comparison](motion/README.md) carries both molecular grids
+and both minmod controls through 100,000 s and tests each LW residual
+against the remaining equations, including rejected attempts.
+
 **The initial velocity response is sensitive to how neutral H and H₂
 are distributed inside a shell.** After 2,476.578184710289 s, the RMS
 velocity difference between the 145- and 205-shell grids is 93.15 m/s
@@ -180,7 +184,7 @@ falls from 5.50% to 2.95% with refinement, whereas velocity RMS
 changes from 181.6 to 185.6 m/s. Trying all four combinations of
 bracketing times gives 165.0–205.1 and 177.9–205.3 m/s respectively.
 The overlap precludes a claim of improvement in velocity at this
-time. The archived molecular calculation has not reached this interval.
+time. The molecular archive for this interval is in the follow-up study.
 
 ## Reproduction
 
