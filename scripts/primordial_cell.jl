@@ -17,7 +17,9 @@ ion_pair(a) = (;a.nHm,a.nH2p)
 
 # The supplied columns end at the shell's outer face. Include its
 # contribution once, evaluated at the trial composition.
-function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants)
+# The default uses the full shell, as in the evolution residual. An
+# offline quadrature can keep the overlying and local columns separate.
+function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+)
     (;T,E,b,pt,interval) = x
     dt,outer,width = interval
     old = x.d
@@ -28,7 +30,7 @@ function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants)
     stage = (;dt,prior.nHm,prior.nH2p)
     S = typeof(h)
     a = Net._molecular_intermediates(T,d,h,e,eq,E,b,pt,true,S,stage)
-    q = Net._neutral_h2(T,d,h,e,eq,E,pt,outer+width*m,a.Btot,S)
+    q = Net._neutral_h2(T,d,h,e,eq,E,pt,column(outer,width*m),a.Btot,S)
     columns = (cols[1],cols[2]+width*he,cols[3]+width*i)
     cr = HI.atom(T,d,E,pt,columns,width,h,e,m,p,eq,atoms)
     r = Net._deuterium_rates(T,D,dp,hd,d.nD_tot,a.k56_revden,h,p,m,e,
@@ -97,9 +99,9 @@ end
 ion densities in cm⁻³. Pass result.d and ion_pair(result.ions) to the
 next stage. Inputs are checked independently of the stopping tolerance.
 """
-function advance(x,cols,prior;start=densities(x.d),tol=64eps())
+function advance(x,cols,prior;start=densities(x.d),tol=64eps(),column=+)
     validate(x,cols,prior,tol)
-    MI.invert(y->residual(x,cols,prior,y),SVector{10}(start),tol)
+    MI.invert(y->residual(x,cols,prior,y;column),SVector{10}(start),tol)
 end
 
 end
