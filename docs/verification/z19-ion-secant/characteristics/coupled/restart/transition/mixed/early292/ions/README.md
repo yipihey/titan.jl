@@ -1,5 +1,8 @@
 # Molecular ions change the inferred central support
 
+The [coupled equilibrium check](equilibrium/README.md) repeats the force
+test with temperature, ionization and composition solved together.
+
 **Treat this lineage as a diagnostic.** Reproduce the velocity reversal
 with a conservative chemical inventory and thermodynamically consistent
 ion model before interpreting it as a physical event. No state in this
