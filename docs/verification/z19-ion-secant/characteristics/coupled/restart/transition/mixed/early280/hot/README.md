@@ -120,6 +120,44 @@ before considering general use. The new endpoint is one original
 half-step beyond the clock of 280. Comparing it directly to that
 checkpoint would confound numerical error and physical evolution.
 
+## Comparing equal elapsed time
+
+Use the [adaptive restart](../../early292/README.md) through 281.
+Its two half steps, the thermal step, and four and eight equal
+ordinary steps from the same checkpoint at 279 reach the same
+two-word clock. Both overlap checkpoints match the original run.
+
+| Absolute difference from eight steps | Thermal | Adaptive | Four steps |
+|---|---:|---:|---:|
+| Central temperature (K) | 1.686 | 0.402 | 0.080 |
+| Central density relative to reference | 1.57 × 10⁻⁴ | 3.80 × 10⁻⁵ | 7.57 × 10⁻⁶ |
+| First interior velocity (cm s⁻¹) | 39.78 | 10.05 | 2.06 |
+| Largest H₂ difference (fraction of hydrogen nuclei) | 7.70 × 10⁻⁵ | 2.89 × 10⁻⁵ | 3.72 × 10⁻⁶ |
+| Peak LW energy difference over reference peak | 1.69 × 10⁻⁴ | 4.04 × 10⁻⁵ | 7.98 × 10⁻⁶ |
+
+The [work counts](compared/work.csv) include 468 sweeps and six
+H₂ transfer requests in the thermal case against 954 and 15 with
+ordinary adaptation, including its retry. The iteration columns
+count accepted solves only. This test does not measure warmed
+runtime. The [profile differences](compared/differences.csv) show
+the cost in accuracy of taking one larger step. The ordinary
+two, four and eight steps give observed orders of 2.01 in density
+and 2.02 in LW energy. There is no matching convergence sequence
+for the thermal method yet. This comparison changes duration and
+interpolation together. Keep the original solver as the reference.
+
+For face fields the index in that table counts the wall as 1.
+Shell deltas use the outer face. The [flux screen](compared/flux.csv)
+divides the magnitude of each interior flux by c times the larger
+adjacent energy density. Its maximum stays below unity in each case.
+This necessary check cannot certify the reconstructed angular field.
+
+Across [all six replay branches](midpoints/) there are 58 first-stage
+attempts, including repeated clock intervals. In every shell the
+positive LW remainder is zero. Recomputing the maximum over shells
+without LW confirms the same decisions. These counts are distinct
+from the full-step estimates on the adaptive series.
+
 ## Reproduction
 
 Use the [mixed setup](../../README.md#reproduction) with the pinned
@@ -169,4 +207,32 @@ python3 -B test/compare_ir_phase.py "$b/check-x2/states.csv" "$b/check-x4/states
 python3 -B test/check_lw_temperature.py 200 "$v" "$b/x1" "$b/x2" "$b/x4" "$t/thermal.csv"
 python3 -B test/compare_hot_stages.py "$b/check-x1" "$b/check-x2" "$b/check-x4" "$t/central.csv"
 diff -r "$b/refinement" "$t"
+```
+
+Reproduce the additional runs after the thermal step. The adaptive
+comparison uses archived endpoints through 281. The per-group
+check also reproduces the tables from the ordinary verifier.
+
+```bash
+for n in 4 8
+do
+    "${j[@]}" -L scripts/ir_refine_restart.jl "${obs[@]}" scripts/ir_mixed_trial.jl \
+        "$b/thermal/steps.csv" "$n" "${inputs[@]}" "$v/checkpoint-279" "$((279+n))" "$OUT/matched$n"
+    bash test/verify_hot_steps.sh "matched$n" "$v" "$b" "$OUT/check-matched$n" "${j[@]}"
+    diff -r "$b/check-matched$n" "$OUT/check-matched$n"
+done
+python3 -B test/compare_thermal_trial.py "$v" "$p/early292/leg" "$b/thermal" \
+    "$b/matched4" "$b/matched8" "$OUT/compared"
+diff -r "$b/compared" "$OUT/compared"
+mkdir "$OUT/midpoints"
+for name in x1 x2 x4 thermal matched4 matched8
+do
+    mkdir "$OUT/again-$name"
+    python3 -B test/check_hot_stages.py "$v" "$b/$name" "$OUT/again-$name" "$OUT/midpoints/$name.csv"
+    for f in guard collapse shell14
+    do
+        cmp "$b/check-$name/$f.csv" "$OUT/again-$name/$f.csv"
+    done
+done
+diff -r "$b/midpoints" "$OUT/midpoints"
 ```

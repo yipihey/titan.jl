@@ -5,6 +5,9 @@ tests the change in central velocity, the reason the original
 group 5 midpoint fails and a different way to interpolate the
 first-stage energy in thermalized shells.
 
+The [continuation through 292](../early292/README.md) checks the
+same radiation decisions and the first reversal of central infall.
+
 ## Which accuracy requirement can slow the calculation?
 
 Use the existing weighted radiation error for the full step. In this

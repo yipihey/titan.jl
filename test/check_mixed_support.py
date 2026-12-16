@@ -143,8 +143,16 @@ def central_difference(faces):
         assert f["u_cm_s"]<0
         return f["u_cm_s"]**2/(-f["gravity"]*f["radius_cm"])
     a,b=ratios(f1),ratios(f2)
-    x,y=infall(f1),infall(f2)
     measured=a["pressure"]-b["pressure"]
+    # The analytic transport coefficients assume the inward stencil.
+    # Across a turnaround the outer donor switches, and division by
+    # u² is undefined at rest. Retain the actual force differences.
+    if max(f1["u_cm_s"],f2["u_cm_s"])>=0:
+        return dict(C1=None,C2=None,hydro1=h1,hydro2=h2,
+                    observed1=None,observed2=None,slope_ratio=None,
+                    pressure_gap=measured,predicted_gap=None,
+                    remainder=None,velocity_gap=a["velocity"]-b["velocity"])
+    x,y=infall(f1),infall(f2)
     estimate=c1*x-c2*y
     return dict(C1=c1,C2=c2,hydro1=h1,hydro2=h2,
                 observed1=-(a["advection"]+a["mass_term"])/x,

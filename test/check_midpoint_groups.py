@@ -26,7 +26,12 @@ def energies(dt,cell):
         assert 0<=opacity<math.inf and 0<=energy<math.inf and math.isfinite(residual)
         slope=v/tr+0.5*mass*(C_LIGHT*opacity)
         powers.append(max(0.,residual-slope*energy))
-    duration=tr*(1+B)
+    return group_budget(int(cell[0]["shell"]),tr*(1+B),acoustic,powers)
+
+
+def group_budget(shell,duration,acoustic,powers):
+    """Positive powers for groups 2–6 at fixed stage coefficients."""
+    assert len(powers)==5 and min(powers)>=0
     # Keep summation order and re-sum the retained groups from scratch.
     # Subtracting LW after the sum can erase the other groups.
     total=other=0.
@@ -36,7 +41,7 @@ def energies(dt,cell):
             other+=power
     leader=2+powers.index(max(powers)) if total else 0
     erg=duration*total
-    return dict(shell=int(cell[0]["shell"]),group=leader,erg=erg,acoustic=acoustic,
+    return dict(shell=shell,group=leader,erg=erg,acoustic=acoustic,
                 fraction=erg/acoustic,without_lw=duration*other/acoustic,
                 **{f"group_{g}":duration*p/acoustic for g,p in enumerate(powers,2)})
 
