@@ -196,8 +196,8 @@ telescopes to zero over the cloud. The local error survives that
 global conservation test.
 
 See the [accelerated scattering tests](acceleration/README.md).
-A continuous replay must preserve any inherited
-difference. No state or intensity is manually corrected.
+The [continuous replay](window/README.md) carries the inherited
+difference forward from step 200. No state or intensity is manually corrected.
 
 Use the unpacked series and commands above. Keep the output
 directories separate.
