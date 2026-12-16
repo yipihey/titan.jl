@@ -1,5 +1,9 @@
 # How much relative accuracy does the LW predictor need?
 
+The [coupled replay](../../../../../../../../../lw-predictor/README.md)
+now measures impulse and energy changes at each candidate, then
+compares accepted profiles, clocks and work with a full solve.
+
 Keep full accuracy in the joint solve and the final verification.
 For the intermediate radiation prediction, test the absolute effect
 of its next correction on molecular survival. A bright field with a

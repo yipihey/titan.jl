@@ -16,11 +16,12 @@ def fields(records, key):
     return [float(r[key]) for r in records]
 
 
-def check(path, trace, tol, lagged, *, budget=8):
+def check(path, trace, tol, lagged, *, budget=8, early=frozenset()):
     """Check every recorded update. Only original coordinates can use the native trace."""
     log = rows(path/"block.csv")
     data = iter(rows(path/"shells.csv"))
     last, resolved = {}, {}
+    accepted=set()
     for key, group in groupby(log, lambda v: (v["step"], v["solve"], v["start"])):
         step, solve, start = key
         assert start in ("recorded", "midpoint") and key not in last
@@ -53,6 +54,15 @@ def check(path, trace, tol, lagged, *, budget=8):
             assert sum(v <= 0 for v in energy) == int(r["negative"])
             small = max(float(r[k]) for k in ("energy", "flux", "gap", "delta")) <= tol
             valid = small and int(r["failures"]) == 0
+            # Only first-pass prediction records explicitly validated
+            # by the dose experiment may replace the column-update test.
+            decision=(*key,i)
+            if decision in early:
+                assert not small and float(r["delta"])>tol
+                assert max(float(r[k]) for k in ("energy","flux","gap"))<=tol
+                assert int(r["failures"])==0 and min(energy)>0
+                accepted.add(decision)
+                valid=True
             status = r["status"]
             assert valid == (status == "resolved")
             if not valid:
@@ -63,6 +73,7 @@ def check(path, trace, tol, lagged, *, budget=8):
         if status == "resolved":
             resolved[key] = cells
     assert next(data, None) is None
+    assert accepted==early
     return log, last, resolved
 
 

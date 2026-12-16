@@ -1,0 +1,2 @@
+Test Summary:                                     | Pass  Total  Time
+Frozen energy, gas response and staggered impulse |    8      8  0.7s

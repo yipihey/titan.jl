@@ -1,0 +1,2 @@
+Test Summary:                                    | Pass  Total  Time
+Frozen transport equality, lifetime and aliasing |   34     34  0.3s

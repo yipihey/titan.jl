@@ -144,5 +144,7 @@ function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=
     @info "Verified pulse inputs and available endpoints" endpoints=sort(collect(keys(results)))
     verify_cloud_inputs(root,pin,0,23)
 end
-length(ARGS) in (9,10,12,13) || error("Expected TABLES RUN PIN SCHEDULE SEED OUT REFERENCE ANGULAR WEAK [QUARTER [PROJECT NATIVE_QUARTER [NATIVE_FULL]]]")
-check_pulse(ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS) in (9,10,12,13) || error("Expected TABLES RUN PIN SCHEDULE SEED OUT REFERENCE ANGULAR WEAK [QUARTER [PROJECT NATIVE_QUARTER [NATIVE_FULL]]]")
+    check_pulse(ARGS...)
+end

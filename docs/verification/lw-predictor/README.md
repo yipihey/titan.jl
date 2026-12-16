@@ -1,0 +1,142 @@
+# Reducing the cost of weak Lyman–Werner radiation
+
+**Recommendation.** Start with [exact infrared reuse](reuse.md).
+The three warmed steps took 12.4% less time and every checkpoint
+matched the control in the four-step test.
+
+A weak field can have a large relative correction with little effect
+on the gas. In a separate Run 66 experiment, ending some intermediate
+predictions early changed the H₂ fraction by at most 1.23 × 10⁻¹⁵
+over three early cloud steps. All joint
+Newton solves and final verifications used the original tolerances.
+The strong pulse retained every iteration and reproduced the full
+material and angular state. Keep this an opt-in experiment. The data
+do not establish a safe setting for stellar illumination.
+
+## Effect on work and accuracy
+
+The [warm trial](warm-checks/cost.csv) evolves from the original step
+199 bundle, retaining the adaptive controller. All three steps matched
+both clock words and the step durations of the
+[unmodified predictor](../z19-ion-secant/characteristics/coupled/restart/through210/native/README.md).
+The first step includes compilation. Steps 201–202 cover 230,921,687 s.
+
+| Work over 201–202 | Original predictor | Guarded predictor |
+|---|---:|---:|
+| Local linear solves, including checks | 156 | 137 |
+| Newton iterations | 159 | 159 |
+| GMRES iterations | 609 | 570 |
+| Infrared transport calls | 3,234 | 3,005 |
+| H₂ transfer calls | 48 | 48 |
+| Cumulative allocation (GB) | 13.93 | 13.29 |
+| Elapsed time (s) | 295.19 | 280.31 |
+
+These two timers include diagnostics and reported zero compilation.
+The original times are archived measurements on the same shared
+machine. The 5.04% difference is one observation. The work counts
+are a stronger basis for choosing a method. Peak process RSS including
+startup was 6.82 and 6.72 GB. The difference in summed escaping H₂
+energy was 3.8 × 10⁻¹⁴ of the original or less.
+
+The [mixed trial](mixed-checks/cost.csv) restarted at 230. A fresh
+control reproduced all four steps of the
+[original experiment](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/lw-trial/README.md).
+At 231 the two predictions reached exactly the same physical time.
+Local solves fell from 27 to 25 and infrared calls from 753 to 743,
+but GMRES iterations rose from 281 to 286. Both timers include
+compilation. At 232 the low clock words differ by 2.36 × 10⁻⁷ s.
+Retain separate work records through 234. Do not compare those
+later profiles or claim a mixed regime timing improvement.
+
+In the [strong pulse](pulse-checks/cost.csv) injected at step 170,
+all four otherwise eligible predictions were vetoed by exposure.
+The first joint verification again required a second pass. Both
+versions used 30 Newton iterations, 202 GMRES iterations and 44
+local linear solves including that first failed verification. All
+[accepted arrays](pulse-checks/profiles.csv) and the angular history
+matched exactly. This synthetic problem uses the full duration.
+The shorter pulse in the [earlier screen](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/dose/stopping/README.md)
+was not integrated again.
+
+| Maximum difference over shells and matched clocks | [200–202](warm-checks/profiles.csv) | [231](mixed-checks/profiles.csv) |
+|---|---:|---:|
+| Temperature (K) | 1.65 × 10⁻¹⁰ | 3.50 × 10⁻¹¹ |
+| H₂ fraction of H nuclei | 1.22 × 10⁻¹⁵ | 2.00 × 10⁻¹⁵ |
+| Individual stored H₂ population | 6.82 × 10⁻¹⁴ | 5.02 × 10⁻¹⁵ |
+| Direct LW destruction rate (s⁻¹) | 2.09 × 10⁻³⁶ | 7.05 × 10⁻³⁸ |
+| LW energy density / reference peak | 8.39 × 10⁻¹³ | 1.30 × 10⁻¹³ |
+| LW flux / reference peak magnitude | 2.61 × 10⁻¹³ | 3.40 × 10⁻¹² |
+
+Reconstruct the shielding column, thermal width and forward destruction
+rate independently at each accepted endpoint. Profiles use maximum
+absolute differences and absolute reference peaks at the same time.
+The endpoint rates do not measure integrated fluence. Replaying the
+[early](warm-rays/band.csv), [mixed](mixed-rays/band.csv) and
+[pulse](pulse-rays/band.csv) endpoints gave no flux-bound violations
+in 345 thin-face samples. The independent [mixed ray replay](mixed-checks/history.csv)
+also recovered all four angular digests.
+
+## Stopping rule
+
+The [implementation](../../../scripts/lw_predictor_guard.jl) runs only
+in the original fixed-grid experiment with reflecting centre, 54.5 K
+outer radiation bath, prescribed velocity boundaries and the original
+band edges. The analytic attenuation factor is at most one. Let C
+convert group energy density to the unshielded dissociation rate,
+using the configured bandwidth. In this case C is 5,697.04 cm³ erg⁻¹
+s⁻¹. For each first-pass prediction after the material solve, use the
+full proposed physical step Δt, recovered from the TR or BDF stage
+coefficient. E is the current band energy and E′ the proposed update.
+
+1. Keep the usual early exit when already converged. Otherwise require
+   positive E′ and enforce the usual scaled energy, flux, thin closure
+   and flux-bound checks. Consider replacing only the relative update
+   check. Retain the complete check for initialization, repeated passes
+   and after every joint solve.
+2. Test both Δt C max(E,E′) and Δt C max |E′−E|. The first must be
+   below the H₂ coupling tolerance. Add the second to the cumulative
+   sum of previously skipped corrections and require that sum also
+   stay within the tolerance. Use the same 10⁻⁶ scale as in the
+   diagnostic. Veto the shortcut outside 10–10,000 K.
+3. Re-evaluate the coupled residual at the trial field including
+   its flux correction. Check the trial thin-face gap and flux bound.
+   For each shell sum absolute changes in absorption, emission and
+   line energy separately across groups. Multiply by Δt and divide
+   by the smaller squared sound speed before and after the correction.
+   Use the solver acoustic scale cₛ² = (5/3) P/ρ. For each interior
+   face, compare the per-group acceleration χ_mom F/c, sum absolute
+   changes, multiply by Δt and divide by the smallest adjacent sound
+   speed over both states.
+4. Also check the change in the complete energy and momentum rows,
+   scaled by Δt divided by shell mass times cₛ² or face mass times
+   cₛ respectively. Face mass is half the sum of the two neighbouring
+   shell masses. All four changes must meet the configured 10⁻⁶
+   Newton scale. If any test fails, continue the ordinary prediction.
+   Otherwise pass the current iterate to the full solver. No flux or
+   energy is projected into an accepted state.
+
+| Measured quantity | [Early](warm-checks/effects.csv) | [Mixed](mixed-checks/effects.csv) |
+|---|---:|---:|
+| Shortened predictions | 28 | 9 |
+| Sum of direct correction doses | 5.74 × 10⁻¹¹ | 2.65 × 10⁻¹² |
+| Largest scaled energy exchange change | 9.91 × 10⁻²¹ | 1.36 × 10⁻²¹ |
+| Largest scaled impulse | 1.19 × 10⁻²⁴ | 2.81 × 10⁻²⁶ |
+
+The sum counts intermediate estimates, including repeated material
+solves. It is a conservative screen for fixed gas and a single
+direct process, not a bound on the coupled evolution. The complete
+gas energy row difference rounded to zero in these samples. The
+separate exchange test still resolved nonzero changes. For a future
+restart of this experiment the accumulated prediction budget would
+need to be serialized or a new budget justified. These bundles are
+for replay, not continuation of the flagship.
+
+The [pulse veto](pulse-checks/effects.csv) protects a bright field
+even if its remaining correction is very small. It cannot establish
+accuracy at the onset of a sustained internal source. Internal
+illumination, changing columns, the existing H⁻ cross-section cutoff
+and the [missing direct molecular energy exchange](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/README.md)
+remain material limitations. Do not weaken the full-step controller
+or use an old-field threshold alone.
+
+[Reproduction instructions and data](reproduce.md)

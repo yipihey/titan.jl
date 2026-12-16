@@ -130,9 +130,15 @@ def mixed_contract(parent, reference=None, parts=1, *, restart=None, method=None
     return initial,contract
 
 
-def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None,method=None):
+def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None,method=None,
+          guarded=False, reuse=False):
+    assert not guarded or lw_project is not None
     restart_from = None if origin is None else (origin,series)
     initial,contract=mixed_contract(parent,reference,parts,restart=restart_from,method=method)
+    if reuse:
+        assert reference is None and method is None and not guarded
+        name="reuse_frozen_ir.jl"
+        contract["methods"][name]=digest(Path(__file__).resolve().parents[1]/"scripts"/name)
     if method=="thermal":
         assert last==parent+1
     if method=="clear-lw":
@@ -144,6 +150,9 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,
         for name in ("ir_mixed_lw","cloud_lw_native","cloud_gas_rows","stream_lw_block","stream_lw_response"):
             contract["methods"][name+".jl"]=digest(script/(name+".jl"))
         contract["trial"]=dict(native_lw=True,parent=contract["ancestor"])
+        if guarded:
+            contract["methods"]["lw_predictor_guard.jl"]=digest(script/"lw_predictor_guard.jl")
+            contract["trial"]["lw_prediction_dose"]=True
         # Only the native predictor and preconditioner sources may change.
         for name in ("ActiveSet","AngularPreconditioner","GMRES","NewtonKrylov","NewtonScaling"):
             file=f"src/solver/{name}.jl"

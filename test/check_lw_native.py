@@ -5,6 +5,7 @@ import sys
 import tomllib
 
 from check_lw_chain import rows, solve_block
+from check_stream_lw_blocks import check
 from check_lw_convergence import comparison, native
 from check_lw_moments import write_rows
 from cloud_retry_cost import GAMMA, C2
@@ -61,7 +62,7 @@ def differences(state, ref):
             for row in comparison([state,ref])]
 
 
-def audit(config, original, trial, *, synthetic=False):
+def audit(config, original, trial, *, synthetic=False, early=frozenset()):
     steps = rows(trial/"steps.csv")
     if synthetic:
         assert len(steps)==1 and steps[0]["step"]=="171"
@@ -69,7 +70,7 @@ def audit(config, original, trial, *, synthetic=False):
     solver = tomllib.loads(config.read_text())["solver"]
     assert solver["newton_tol"] == 1e-6
     budget = solver["newton_max_iter"]
-    final, _ = solve_block(trial,budget)
+    _,final,_ = check(trial,None,solver["newton_tol"],"Val{:response}()",budget=budget,early=early)
     checks = iter(rows(trial/"verification.csv"))
     material = rows(trial/"material.csv")
     assert len(material) == len(final) > 1
