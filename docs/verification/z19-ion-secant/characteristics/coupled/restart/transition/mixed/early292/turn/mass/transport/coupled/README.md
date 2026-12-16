@@ -100,6 +100,9 @@ and impulse tables, parts counts accepted intervals.
   A [local HD exchange comparison](../../../../../../../../../../../primordial-cell/stages/hd/README.md)
   finds substantial sensitivity of HD and little pressure response
   to reconciling the two exchange cycles at fixed gas energy.
+  The [finite inventory transport test](../../../../../../../../../../../primordial-cell/stages/flow/README.md)
+  carries both ions across all 100 shells and measures the pressure
+  response with and without a prescribed gas energy history.
 
 ## How accurately must we predict the LW band?
 

@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img">
+<title>Pressure substitutions at the first interior face of Run 69</title>
+<desc>Run 69 changes sign at step 301. Both pressure substitutions give inward acceleration at every sample.</desc>
+<rect width="800" height="450" fill="#fff"/>
+<g font-family="Helvetica, Arial, sans-serif" fill="#223951" font-size="15">
+<text x="42" y="36" font-size="22" font-weight="bold">How the central pressure gradient affects acceleration</text>
+<text x="42" y="64">First interior face · cm s⁻² · positive outward · recorded flow held fixed</text>
+<text x="62" y="369" text-anchor="end">-5</text>
+<path d="M78 364h680" stroke="#dfe6ec"/>
+<text x="62" y="331" text-anchor="end">-4</text>
+<path d="M78 326h680" stroke="#dfe6ec"/>
+<text x="62" y="293" text-anchor="end">-3</text>
+<path d="M78 288h680" stroke="#dfe6ec"/>
+<text x="62" y="255" text-anchor="end">-2</text>
+<path d="M78 250h680" stroke="#dfe6ec"/>
+<text x="62" y="217" text-anchor="end">-1</text>
+<path d="M78 212h680" stroke="#dfe6ec"/>
+<text x="62" y="179" text-anchor="end">0</text>
+<path d="M78 174h680" stroke="#8193a3"/>
+<text x="62" y="141" text-anchor="end">1</text>
+<path d="M78 136h680" stroke="#dfe6ec"/>
+<path d="M51 99h36" stroke="#1e6793" stroke-width="3"/>
+<text x="96" y="104">Run 69</text>
+<polyline points="78,152.787 146,153.651 214,154.482 282,155.363 350,156.669 418,158.395 486,161.898 554,167.639 622,177.968 690,192.712 758,208.192" fill="none" stroke="#1e6793" stroke-width="2.4"/>
+<circle cx="78" cy="152.787" r="3.3" fill="#1e6793"><title>Run 69, step 293, 0.55823 cm s⁻²</title></circle>
+<circle cx="146" cy="153.651" r="3.3" fill="#1e6793"><title>Run 69, step 294, 0.53550 cm s⁻²</title></circle>
+<circle cx="214" cy="154.482" r="3.3" fill="#1e6793"><title>Run 69, step 295, 0.51364 cm s⁻²</title></circle>
+<circle cx="282" cy="155.363" r="3.3" fill="#1e6793"><title>Run 69, step 296, 0.49044 cm s⁻²</title></circle>
+<circle cx="350" cy="156.669" r="3.3" fill="#1e6793"><title>Run 69, step 297, 0.45607 cm s⁻²</title></circle>
+<circle cx="418" cy="158.395" r="3.3" fill="#1e6793"><title>Run 69, step 298, 0.41065 cm s⁻²</title></circle>
+<circle cx="486" cy="161.898" r="3.3" fill="#1e6793"><title>Run 69, step 299, 0.31848 cm s⁻²</title></circle>
+<circle cx="554" cy="167.639" r="3.3" fill="#1e6793"><title>Run 69, step 300, 0.16739 cm s⁻²</title></circle>
+<circle cx="622" cy="177.968" r="3.3" fill="#1e6793"><title>Run 69, step 301, -0.10441 cm s⁻²</title></circle>
+<circle cx="690" cy="192.712" r="3.3" fill="#1e6793"><title>Run 69, step 302, -0.49242 cm s⁻²</title></circle>
+<circle cx="758" cy="208.192" r="3.3" fill="#1e6793"><title>Run 69, step 303, -0.89980 cm s⁻²</title></circle>
+<path d="M206 99h36" stroke="#ad4b18" stroke-width="3" stroke-dasharray="7 4"/>
+<text x="251" y="104">Same gas energy</text>
+<polyline points="78,280.036 146,279.362 214,278.819 282,278.392 350,277.967 418,278.114 486,279.587 554,283.102 622,290.558 690,302.001 758,314.010" fill="none" stroke="#ad4b18" stroke-width="2.4" stroke-dasharray="7 4"/>
+<circle cx="78" cy="280.036" r="3.3" fill="#ad4b18"><title>Same gas energy, step 293, -2.79042 cm s⁻²</title></circle>
+<circle cx="146" cy="279.362" r="3.3" fill="#ad4b18"><title>Same gas energy, step 294, -2.77269 cm s⁻²</title></circle>
+<circle cx="214" cy="278.819" r="3.3" fill="#ad4b18"><title>Same gas energy, step 295, -2.75839 cm s⁻²</title></circle>
+<circle cx="282" cy="278.392" r="3.3" fill="#ad4b18"><title>Same gas energy, step 296, -2.74715 cm s⁻²</title></circle>
+<circle cx="350" cy="277.967" r="3.3" fill="#ad4b18"><title>Same gas energy, step 297, -2.73597 cm s⁻²</title></circle>
+<circle cx="418" cy="278.114" r="3.3" fill="#ad4b18"><title>Same gas energy, step 298, -2.73983 cm s⁻²</title></circle>
+<circle cx="486" cy="279.587" r="3.3" fill="#ad4b18"><title>Same gas energy, step 299, -2.77861 cm s⁻²</title></circle>
+<circle cx="554" cy="283.102" r="3.3" fill="#ad4b18"><title>Same gas energy, step 300, -2.87111 cm s⁻²</title></circle>
+<circle cx="622" cy="290.558" r="3.3" fill="#ad4b18"><title>Same gas energy, step 301, -3.06732 cm s⁻²</title></circle>
+<circle cx="690" cy="302.001" r="3.3" fill="#ad4b18"><title>Same gas energy, step 302, -3.36844 cm s⁻²</title></circle>
+<circle cx="758" cy="314.010" r="3.3" fill="#ad4b18"><title>Same gas energy, step 303, -3.68448 cm s⁻²</title></circle>
+<path d="M475 99h36" stroke="#34735d" stroke-width="3"/>
+<text x="520" y="104">Transport and pressure work</text>
+<polyline points="78,282.155 146,283.486 214,284.710 282,285.941 350,287.676 418,289.724 486,293.506 554,299.367 622,309.576 690,323.909 758,338.895" fill="none" stroke="#34735d" stroke-width="2.4"/>
+<circle cx="78" cy="282.155" r="3.3" fill="#34735d"><title>Transport and pressure work, step 293, -2.84619 cm s⁻²</title></circle>
+<circle cx="146" cy="283.486" r="3.3" fill="#34735d"><title>Transport and pressure work, step 294, -2.88121 cm s⁻²</title></circle>
+<circle cx="214" cy="284.710" r="3.3" fill="#34735d"><title>Transport and pressure work, step 295, -2.91341 cm s⁻²</title></circle>
+<circle cx="282" cy="285.941" r="3.3" fill="#34735d"><title>Transport and pressure work, step 296, -2.94582 cm s⁻²</title></circle>
+<circle cx="350" cy="287.676" r="3.3" fill="#34735d"><title>Transport and pressure work, step 297, -2.99146 cm s⁻²</title></circle>
+<circle cx="418" cy="289.724" r="3.3" fill="#34735d"><title>Transport and pressure work, step 298, -3.04537 cm s⁻²</title></circle>
+<circle cx="486" cy="293.506" r="3.3" fill="#34735d"><title>Transport and pressure work, step 299, -3.14490 cm s⁻²</title></circle>
+<circle cx="554" cy="299.367" r="3.3" fill="#34735d"><title>Transport and pressure work, step 300, -3.29914 cm s⁻²</title></circle>
+<circle cx="622" cy="309.576" r="3.3" fill="#34735d"><title>Transport and pressure work, step 301, -3.56780 cm s⁻²</title></circle>
+<circle cx="690" cy="323.909" r="3.3" fill="#34735d"><title>Transport and pressure work, step 302, -3.94499 cm s⁻²</title></circle>
+<circle cx="758" cy="338.895" r="3.3" fill="#34735d"><title>Transport and pressure work, step 303, -4.33933 cm s⁻²</title></circle>
+<text x="78" y="389" text-anchor="middle">293</text>
+<text x="146" y="389" text-anchor="middle">294</text>
+<text x="214" y="389" text-anchor="middle">295</text>
+<text x="282" y="389" text-anchor="middle">296</text>
+<text x="350" y="389" text-anchor="middle">297</text>
+<text x="418" y="389" text-anchor="middle">298</text>
+<text x="486" y="389" text-anchor="middle">299</text>
+<text x="554" y="389" text-anchor="middle">300</text>
+<text x="622" y="389" text-anchor="middle">301</text>
+<text x="690" y="389" text-anchor="middle">302</text>
+<text x="758" y="389" text-anchor="middle">303</text>
+<text x="418" y="425" text-anchor="middle">Run 69 step · intervals vary in physical duration</text></g></svg>

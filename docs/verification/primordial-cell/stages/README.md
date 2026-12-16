@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [100-shell transport experiment](flow/README.md) follows both
+molecular ions through a converging flow on the Run 69 grid. At
+equal gas energy, replacing the gas pressure gradient changes the
+sign of the first interior acceleration at eight of eleven clocks.
+
 The [HD exchange test](hd/README.md) compares two choices of
 rate coefficients in 72 isolated cells from Run 69. HD changes
 by up to 69% while pressure changes by at most 1.55 parts per million.
