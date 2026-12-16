@@ -17,14 +17,14 @@ ion_pair(a) = (;a.nHm,a.nH2p)
 
 # The supplied columns end at the shell's outer face. Include its
 # contribution once, evaluated at the trial composition.
-function residual(x,cols,prior,y)
+function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants)
     (;T,E,b,pt,interval) = x
     dt,outer,width = interval
     old = x.d
     h,e,m,p,D,dp,hd,he,i,j = y
     d = merge(old,(;nH=h,ne=e,nH2=m,nHp=p,nD=D,nDp=dp,nHD=hd,
                     nHe=he,nHep=i,nHepp=j,xD=D/old.nD_tot,xH=h/old.nH_tot))
-    eq = Net.equilibrium_constants(T,m,h,p,he,i,j,e)
+    eq = equilibrium(T,m,h,p,he,i,j,e)
     stage = (;dt,prior.nHm,prior.nH2p)
     S = typeof(h)
     a = Net._molecular_intermediates(T,d,h,e,eq,E,b,pt,true,S,stage)
@@ -66,6 +66,10 @@ function residual(x,cols,prior,y)
     (;d,ions=a,raw,scales,scale=sm,defects=raw ./ scales,
       atomic=(H=cr.H.net_ion,He1=cr.He1.net_ion,He2=cr.He2.net_ion,
               D=cr.H.S_eff*D-cr.H.α_eff_ne*dp),
+      gross=(H=(cr.H.S_eff*h,cr.H.α_eff_ne*p),
+             He1=(cr.He1.S_eff*he,cr.He1.α_eff_ne*cr.He2.n_lev[1]),
+             He2=(cr.He2.S_eff*i,cr.He2.α_eff_ne*j),
+             D=(cr.H.S_eff*D,cr.H.α_eff_ne*dp)),
       excitation=cr.H.E_exc+cr.He1.E_exc+cr.He2.E_exc,
       unbounding=cr.H.P_ub+cr.He1.P_ub+cr.He2.P_ub)
 end
