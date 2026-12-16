@@ -69,7 +69,65 @@ finds density and population dependence. Neither establishes that
 the entire outward column is appropriate for a nearly thermal
 local field here. Validate photon removal, reverse exchange and
 the path from each source before inferring weak chemical coupling.
-No multiplier, column or solver tolerance has been changed.
+The integration uses the original column and solver tolerances.
+
+## Does the chemistry have a matching photon term?
+
+The [column perturbation](pair.csv) uses a separate process and
+three diagnostic evaluations per saved endpoint. Compute the
+ordinary residual, set only the H₂ column to zero during a
+second evaluation, then reproduce the ordinary result exactly.
+All material, radiation, geometry and step values stay fixed.
+The test checks that the net LW rate responds by the factor in
+the native shielding law. The comparison allows eight Float64
+spacings at unity for rearranging a small product of rate factors.
+
+At all 14 endpoints, 241–254, the H₂ abundance equation changed
+in every shell. The largest change in net LW production times
+step duration per molecule reaches 6.19 × 10⁻⁴ in shell 2 at
+254. At all 1,400 samples the temperature row, all six radiation
+energy rows, line source array, absorption, emissivity and
+extinction were unchanged. This is the endpoint preparation
+pass with the separate H₂ line solve held out. It tests direct
+dependence on this column. Evolving the changed chemistry would
+also affect binding energy, opacity and later transport.
+
+Together with the source trace above, this exposes a missing
+direct exchange term for the shielded LW reaction. The
+conservation tests below cannot detect an omitted exchange when
+both sides are absent. The size of the missing energy transfer
+cannot be inferred from the unshielded forward rate alone.
+
+### What v1 can test
+
+The archived implementation in `archive/julia/MGOpac.jl` uses
+`mg_fshJ` and `mg_h2lw!`. For a flat incident spectrum define
+J(N) as the integral of the shielding law from column N to
+infinity. The remaining field is proportional to J(N)/J(0).
+The effective cross section is f(N)/J(N) and the rate factor
+on the attenuated field is f(N) J(0)/J(N). This avoids applying
+the same attenuation twice. `archive/julia/MGRad.jl` transfers
+the fluorescent share to the group below LW.
+
+The [24 slab checks](slab.csv) evaluate the archived integral
+and gas fraction with the present group width. They differentiate
+J independently and check the attenuated and incident rate forms
+and the absorbed energy split to 32 machine epsilons for the
+short sequences of powers, exponentials and products. The largest
+relative error in −dJ/dN versus f is 3.65 × 10⁻¹⁶ or less.
+At 1000 K this model removes 59.62 eV of band energy per
+dissociation, 4.88 eV to the gas and 54.74 eV to fluorescence.
+This effective cost includes absorptions without dissociation.
+At zero column v1 evaluates the fit as 0.99997026 and v2
+returns unity explicitly. Positive columns agree to roundoff.
+
+These are algebra checks, including extrapolation to the
+largest trial column. The v1 model starts outside a photosphere
+and has no reverse H₂ emission in the LW group. Its limitations
+are explicit in `archive/docs/POPIII_MULTIGROUP.md` sections
+18.2 and 18.7. Direct substitution in the nearly thermal core
+would discard the reverse process. No new physical prescription
+has been applied to either integration.
 
 ## Local and global energy accounting
 
@@ -130,4 +188,8 @@ python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
 diff -r "$q/native" "$OUT/native254"
 python3 -B test/check_lw_shielding.py "$a" "$OUT/native254" "$b/shielding.csv"
 diff -r "$q/checked" "$b"
+"${j[@]}" test/check_lw_pair.jl "${inputs[@]}" "$a" "$OUT/pair254"
+"${j[@]}" test/check_lw_slab.jl "$OUT/slab.csv"
+cmp "$q/pair.csv" "$OUT/pair254/pair.csv"
+cmp "$q/slab.csv" "$OUT/slab.csv"
 ```
