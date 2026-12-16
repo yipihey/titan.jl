@@ -6,6 +6,9 @@ intermediate prediction with a [chemical and energy budget](stage/README.md).
 The [restart test](stage/restart.md) checks both counters across processes.
 The [fresh integrations](stage/integrated/README.md) reproduce both
 accepted steps after a restart with one additional H₂ line transfer.
+The [allowance test](stage/README.md#sensitivity-to-the-allowances)
+shows that tenfold tighter physical limits would keep all 37 early
+stops and all four bright vetoes in the recorded predictions.
 
 **Recommendation.** Keep [exact infrared reuse](reuse.md) available
 for the native LW predictor. Its three warmed steps took 12.4% less

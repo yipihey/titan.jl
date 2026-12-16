@@ -25,3 +25,5 @@ do
     python3 -B test/check_lw_stage_energy.py "$out/base/$name" "$live/$name" "$name" "$out/$name.csv"
     cmp "$out/$name.csv" "$d/stage/$name.csv"
 done
+python3 -B test/check_lw_margins.py "$live" "$out/margins.csv"
+cmp "$out/margins.csv" "$d/stage/margins.csv"

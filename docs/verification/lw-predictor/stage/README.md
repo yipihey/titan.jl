@@ -17,6 +17,36 @@ bright test was only 8.14 × 10⁻⁹ in energy units. The direct exposure
 of the field itself was 0.0804–0.0863. Keep the absolute exposure
 veto even when corrections are tiny.
 
+## Sensitivity to the allowances
+
+The [decision audit](margins.csv) asks how far the two additional
+allowances can be tightened before the first decision changes. Scale
+the exposure and accumulated chemical limit together with the separate
+per-shell absorption limit. Keep ordinary residuals, material checks,
+Newton convergence, verification and timestep control unchanged.
+
+| Largest quantity | 37 shortened predictions | 4 injected pulse candidates |
+|---|---:|---:|
+| Full-step unshielded exposure | 6.3514 × 10⁻⁸ | 0.08630 |
+| Chemical correction budget used or proposed | 5.7355 × 10⁻¹¹ | 7.3830 × 10⁻¹¹ |
+| Shell energy budget used or proposed | 1.3478 × 10⁻⁸ | 8.1407 × 10⁻⁹ |
+
+The [checker](../../../../test/check_lw_margins.py) reconstructs
+these three quantities from the individual shells, including the
+earlier accepted shortcuts in each run. Each pulse candidate is a
+proposal against empty budgets. Exposure vetoes it before the extra
+material solve, so no inference about that solve is possible.
+Every row is most restrictive in exposure. The maximum among faint
+cases occurs in the mixed run at step 234, solve 31. Even the weakest
+pulse has exposure 0.08039.
+
+At 10⁻⁷ all 41 decisions would be identical to those at 10⁻⁶.
+At 10⁻⁸ the decision sequence would change. This is a sensitivity
+test using the recorded inputs up to the first possible disagreement.
+It gives no timing prediction after divergence and does not establish
+a safe tolerance for a star turning on. Retain the existing tolerances
+and the [illumination history requirement](../onset/README.md).
+
 ## What the check covers
 
 Keep the existing cumulative chemical, material, momentum and
