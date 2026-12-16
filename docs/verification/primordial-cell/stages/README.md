@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [moving 100-shell calculation](dynamics/README.md) solves for
+the interior velocities. The first mass shell reverses three times
+at all seven time resolutions. A separate comparison restores
+nonlocal H₂ transfer and checks a cold restart across the first turn.
+
 The [100-shell transport experiment](flow/README.md) follows both
 molecular ions through a converging flow on the Run 69 grid. At
 equal gas energy, replacing the gas pressure gradient changes the

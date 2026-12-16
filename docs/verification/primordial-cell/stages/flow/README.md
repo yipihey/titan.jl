@@ -8,6 +8,9 @@ original calculation the acceleration was outward through 300.
 This test cannot predict whether the cloud will reverse its motion
 once the mass fluxes respond.
 
+The [moving-shell follow-up](../dynamics/README.md) evolves those
+velocities and measures the response to nonlocal H₂ line exchange.
+
 ![Effect of changing the central pressure gradient](results/acceleration.svg)
 
 ## Controlled comparisons
