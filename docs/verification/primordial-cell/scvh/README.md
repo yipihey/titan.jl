@@ -104,6 +104,10 @@ outside the inversion. No table is loaded into evolution.
   grid. Neither method supplies an error bound at native resolution.
   Even small pressure differences matter for the pressure gradient.
 
+The [population and energy comparison](components/README.md) separates
+the forces and checks both models against independent pure-hydrogen
+Monte Carlo data at the same density and gas energy.
+
 ## Reproduce
 
 Use the [Run 66 setup](../../z19-ion-secant/characteristics/coupled/restart/README.md#reproduce-the-solve)
