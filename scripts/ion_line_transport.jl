@@ -35,12 +35,28 @@ function balance(volume,gas,dt,held,ws)
 end
 ratio(a,b)=iszero(a) ? 0. : a/b
 
-function step(m,old,dt,lines,cfg,held;allowance=0.,report=identity,observe=identity,solve=RT.step,reuse=false)
+# Reuse is local to one step with fixed tables and solver settings. Store
+# a snapshot, since the next solve can return arrays with the same identity.
+same_input(input,previous)=!isnothing(previous) && isequal(input,previous.input)
+
+function transfer!(lines,input,previous)
+    if same_input(input,previous)
+        return previous.stats,true
+    end
+    (;r,u,x,T_cmb)=input
+    continuum=_line_continuum(x,lines.tables.model.transitions)
+    stats=solve_h2_ali!(lines.ws,r,x.T,x.n...,continuum;tables=lines.tables,u,T_cmb,tol=1e-12)
+    stats,false
+end
+
+function step(m,old,dt,lines,cfg,held;allowance=0.,report=identity,observe=identity,solve=RT.step,
+              reuse=false,reuse_lines=reuse)
     @assert length(held)==length(m.cells)==lines.ws.nz && all(isfinite,held)
     @assert cfg.microphysics.include_h2_ali && cfg.microphysics.h2_tables_sha256==lines.tables.source_sha256
     ws=lines.ws
     tol=cfg.solver.h2_coupling_tol
     guess=(;)
+    previous=nothing
     for pass in 1:cfg.solver.newton_max_iter
         # Keep step history fixed. Only seed-aware solves can opt in.
         result=solve(merge(m,(linepower=held,)),old,dt;polish=true,allowance,
@@ -49,17 +65,19 @@ function step(m,old,dt,lines,cfg,held;allowance=0.,report=identity,observe=ident
         mesh=get(result,:m,m)
         u=hasproperty(result.state,:u) ? result.state.u : zeros(length(mesh.r))
         x=background(mesh,result.t,cfg.microphysics.cia_tables_sha256)
-        continuum=_line_continuum(x,lines.tables.model.transitions)
-        stats=solve_h2_ali!(ws,mesh.r,x.T,x.n...,continuum;tables=lines.tables,u,
-                            T_cmb=m.rad.t_cmb,tol=1e-12)
+        input=(;mesh.r,u,x,T_cmb=m.rad.t_cmb)
+        stats,reused=transfer!(lines,input,previous)
         stats.converged || error("Unresolved H₂ populations at pass $pass")
         check=balance(mesh.volume,result.state.gas,dt,held,ws)
-        report((;pass,result,stats,check,held,ws))
+        # Report the statistics of the originating solve on a cache hit.
+        # Observers receive the live workspace and must treat it as read-only.
+        report((;pass,result,stats,check,held,ws,reused))
         check.closure<=tol || error("H₂ material and transport disagree by $(check.closure)")
         if max(check.relative,check.thermal)<=tol
             return (;result,power=check.power,pass)
         end
         held=check.power
+        reuse_lines && (previous=(;input=deepcopy(input),stats))
     end
     error("Unresolved H₂ and continuum feedback")
 end

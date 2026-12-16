@@ -2,6 +2,24 @@ include("test_ion_transport.jl")
 include("../scripts/ion_line_transport.jl")
 import .IonLineTransport as Lines
 
+@testset "One-step H₂ transfer reuse requires identical input" begin
+    x=(κ=ones(2,2),emiss=ones(2,2),n=ntuple(_->ones(2),5),ρ=ones(2),T=ones(2),
+       edges=[1.,2.,3.],cia_sha="table")
+    input=(;r=[0.,1.,2.],u=zeros(3),x,T_cmb=54.5)
+    previous=(input=deepcopy(input),stats=(converged=true,))
+    @test !Lines.same_input(input,nothing)
+    @test Lines.transfer!(nothing,input,previous)==(previous.stats,true)
+    @test !Lines.same_input(merge(input,(T_cmb=nextfloat(54.5),)),previous)
+    @test !Lines.same_input(merge(input,(x=merge(x,(cia_sha="new",)),)),previous)
+    for field in (input.r,input.u,x.κ,x.emiss,x.n...,x.ρ,x.T,x.edges)
+        a=field[end]
+        field[end]=nextfloat(a)
+        @test !Lines.same_input(input,previous)
+        field[end]=a
+    end
+    @test Lines.same_input(input,previous)
+end
+
 @testset "H₂ excess power, signs, and energy rows" begin
     volume=[2.,3.]
     gas=[(pressure=3.,),(pressure=6.,)]
