@@ -7,6 +7,21 @@ using Titan.Config: HydroConfig
 using Titan.Gravity: ExternalHalo
 using Titan.Constants: G_NEWTON
 
+@testset "Radiation energy on displaced spherical shells" begin
+    r=[0.,1.,2.,4.,7.]
+    E=[1. 2. 3. 20.; 6. 5. 4. 0.]
+    p=Dyn.RadiationProfile(r,E)
+    @test_throws ArgumentError Dyn.RadiationProfile([0.,1.,1.,4.,7.],E)
+    @test_throws ArgumentError Dyn.RadiationProfile(r,-E)
+    @test_throws ArgumentError Dyn.incident(p,2.,8.)
+    @test Dyn.incident(p,2.,4.)==E[:,3]
+    @test Dyn.incident(p,1.2,1.7)==E[:,2]
+    @test Dyn.incident(p,0.,2.)≈(E[:,1]+7E[:,2])/8
+    moved=[0.,0.25,1.8,5.3,7.]
+    q=hcat([Dyn.incident(p,a,b) for (a,b) in zip(moved,moved[2:end])]...)
+    @test isapprox(q*diff(moved.^3),E*diff(r.^3);rtol=8eps())
+end
+
 @testset "Spherical momentum and work with reacting gas" begin
     rho=1.e-22
     dt=1.e5
@@ -32,7 +47,7 @@ using Titan.Constants: G_NEWTON
     @test Dyn.evaluate(model,initial,copy(u),fields,dt,t).shells==t.shells
     a=Dyn.step(model,initial,fields,dt)
     @test a.error<=256eps() && a.builds>0
-    @test_throws ErrorException Dyn.step(model,initial,fields,dt;maxiter=0)
+    @test_throws Dyn.MomentumFailure Dyn.step(model,initial,fields,dt;maxiter=0)
     @test Dyn.step(merge(model,(loss=zeros(3),)),initial,fields,dt).state==a.state
     # Signed power belongs in the material budget exactly once.
     loss=[1.,-1.,0.]
