@@ -571,6 +571,8 @@ const PANELS = [
     c: [["h2_net_fraction","signed fraction"]] },
   { s: "struct", t: "LW share of H₂ chemistry", log: true, cur: true,
     c: [["h2_lw_share","absolute rate fraction"]] },
+  { s: "struct", t: "LW effect on H₂ per step", log: true, cur: true,
+    c: [["lw_fraction_per_step","Δt |R_LW| / n(H₂)"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
   { s: "struct", t: "H nuclei density (cm⁻³)", log: true, cur: true, c: [["nH_tot","H nuclei"]] },
   { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -735,6 +737,7 @@ function chemistryStep(s, n, x, rate) {
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
   return finite(ratio) ? ratio : NaN;
 }
+const lwStepNote = "Δt |R_LW| / n(H₂) estimates the magnitude of the fractional change in H₂ if the endpoint Lyman–Werner rate stayed fixed for the accepted step. It includes reverse reactions and excludes transport. Cancellation can hide fast reactions. This estimate cannot bound solver error. Missing data, zero H₂ and the initial frame leave gaps. " + chemicalPrecision;
 const G_CGS = 6.67430e-8, R_SUN_CM = 6.957e10, M_H_G = 1.6735575e-24;
 const contrastNote = "Δln is the natural log of inner over outer at each interior face. Positive means larger inside. Float32 profiles can hide small differences.";
 const contrastNotes = {
@@ -884,6 +887,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["nH_tot"], note:hDensityNote};
   siteTracks[site+"_dt_over_chem"] = {label:[label+" · step / H₂ chemical time",true],
     fields:["dt_over_chem"], note:hStepNote};
+  siteTracks[site+"_lw_fraction_per_step"] = {label:[label+" · LW effect on H₂ per step",true],
+    fields:["lw_fraction_per_step"], note:lwStepNote};
   siteTracks[site+"_h2_net_fraction"] = {label:[label+" · net H₂ rate / sum of absolute channel rates",false],
     fields:["h2_net_fraction"],note:netFractionNote};
   siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
@@ -1018,6 +1023,12 @@ couplingTracks.lw_peak_share = ["LW · largest H₂ rate share",true];
 couplingTracks.lw_centre_share = ["LW · central H₂ rate share",true];
 couplingNotes.lw_peak_share = "Maximum over shells with measured rates. " + lwShareNote;
 couplingNotes.lw_centre_share = "First shell. " + lwShareNote;
+couplingTracks.lw_peak_step = ["LW · largest fractional H₂ change per step",true];
+couplingTracks.lw_peak_shell = ["LW · shell with largest fractional effect",false];
+couplingTracks.lw_step_zones = ["LW · shells contributing to peak",false];
+couplingNotes.lw_peak_step = "Maximum over shells with a defined estimate. " + lwStepNote;
+couplingNotes.lw_peak_shell = "One-based shell at the largest positive estimate. Ties select the innermost shell. " + lwStepNote;
+couplingNotes.lw_step_zones = "Includes shells with zero net LW rate. " + lwStepNote;
 couplingTracks.max_dt_over_chem = ["H₂ · largest step / chemical time",true];
 couplingTracks.fastest_chem_zone = ["H₂ · shell with shortest chemical time",false];
 couplingTracks.chem_zones = ["H₂ · shells with a defined chemical time ratio",false];
@@ -1513,6 +1524,11 @@ async function loadRun(e, retry=true) {
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
     const chemKeys = ["max_dt_over_chem","fastest_chem_zone","chem_zones"];
     const deriveChemPeak = "dt_over_chem" in desc && chemKeys.every(k=>!meta.scalars.includes(k));
+    const lwStepKeys = ["lw_peak_step","lw_peak_shell","lw_step_zones"];
+    const deriveLWStep = !("lw_fraction_per_step" in desc) && meta.scalars.includes("dt_s") &&
+      ["nH_tot","xH2","h2_rate_lw"].every(k=>k in desc);
+    if (deriveLWStep) desc.lw_fraction_per_step = lwStepNote;
+    const deriveLWPeak = "lw_fraction_per_step" in desc && lwStepKeys.every(k=>!meta.scalars.includes(k));
     const deriveLogs = ["logrho","logT","logr_o"].every(k=>names.includes(k)) &&
       !("dlnrho" in desc || "dlnT" in desc);
     if (deriveLogs) Object.assign(desc,{dlnrho:"Δln ρ per step. "+changeNote,dlnT:"Δln T per step. "+changeNote});
@@ -1626,6 +1642,14 @@ async function loadRun(e, retry=true) {
       if (deriveChemStep) f.dt_over_chem = mapZones(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       if (deriveChemPeak) Object.assign(s,chemicalPeak(f.dt_over_chem));
+      if (deriveLWStep) f.lw_fraction_per_step = mapZones(f.nH_tot,(n,i) =>
+        chemistryStep(s,n,f.xH2[i],f.h2_rate_lw[i]));
+      if (deriveLWPeak) {
+        const peak = chemicalPeak(f.lw_fraction_per_step);
+        s.lw_peak_step = peak.max_dt_over_chem;
+        s.lw_peak_shell = peak.fastest_chem_zone;
+        s.lw_step_zones = peak.chem_zones;
+      }
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveWidths) {
@@ -1737,6 +1761,7 @@ async function loadRun(e, retry=true) {
     if (deriveLW) for (const key of ["lw_peak_share","lw_centre_share"])
       if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     if (deriveChemPeak && frames.some(fr=>fr.s.chem_zones>0)) derived.push(...chemKeys);
+    if (deriveLWPeak && frames.some(fr=>fr.s.lw_step_zones>0)) derived.push(...lwStepKeys);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
@@ -3643,6 +3668,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["lw-chemistry","lw_peak_share"],
     ["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"],
+    ["lw-step","lw_peak_step"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {

@@ -41,6 +41,24 @@ All 560 new thin faces met the flux bound. Over the whole evolution
 with the [angular solution](lw/history.csv). None of these sign
 disagreements arose in this leg.
 
+The [largest fractional change from LW alone](lw/lw-step.csv) at
+step 200 was 1.397 × 10⁻¹⁴ in shell 97. The central value was
+7.67 × 10⁻²¹. This uses Δt |R_LW| / n(H₂) with the net rate held
+at its endpoint value. All 100 shells had positive H₂. A channel
+can dominate a very slow network or have large opposing rates
+near equilibrium. Neither this estimate nor its share of the network
+measures the error caused by an approximate radiation field.
+
+The explorer link parameter `view=lw-step` selects this diagnostic.
+It shows the radial profile and exports time histories of the peak,
+its shell, the number of valid shells and the values at the centre
+and density maximum. The profile uses the existing binary fields.
+The step estimate is undefined for the initial frame or zero H₂.
+The independent table uses the same recorded rates with native
+checkpoint densities and abundances. The mobile and desktop checks
+compare all ten peaks and central values allowing for Float32 logs
+and abundances, and require the same peak shell.
+
 The [reference calculation](leg/stages.csv) used 799 Newton and
 23,901 GMRES iterations, 28,928 IR calls, 224 H₂ transfers and nine
 transfer reuses. There were no rejected attempts. [Step timers](leg/cost.csv)
@@ -117,6 +135,8 @@ gzip -cn "$OUT/lw200/faces.csv" > "$OUT/faces200.csv.gz"
 python3 -B test/check_stream_continuation.py "$series" "$OUT/frames200/checked.csv" \
     "$OUT/faces200.csv.gz" "$OUT/cont200"
 python3 -B test/archive_stream_leg.py "$OUT" 200 "$OUT/rebuilt200"
+python3 -B test/check_stream_chemistry.py --lw-step "$v" "$v" "$OUT/chem200"
+cmp "$v/lw/lw-step.csv" "$OUT/chem200/lw-step.csv"
 ```
 
 The archive builder selects the steps listed in the finished leg,
@@ -131,5 +151,5 @@ node test/explorer_ir_stream.cjs "$URL" "$v/checked.csv" "$z/fixed/check/work.cs
     "$OUT/late/stages.csv" "$OUT/newton133/stages.csv" "${stages[@]}" \
     --boundary="$OUT/boundary200.csv" --centre="$OUT/cont200/history.csv" \
     "${powers[@]/#/--energy=}" --rates="$OUT/summary200.csv" \
-    --chemistry="$OUT/rebuilt200/chemistry/integrated.csv"
+    --chemistry="$OUT/rebuilt200/chemistry/integrated.csv" --lw-step="$OUT/chem200/lw-step.csv"
 ```

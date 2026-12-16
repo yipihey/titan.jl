@@ -5,6 +5,7 @@ const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const audits = [];
+const lwSteps = traces.at(-1)?.startsWith("--lw-step=") ? csv(traces.pop().slice("--lw-step=".length)) : null;
 const chemistry = traces.at(-1)?.startsWith("--chemistry=") ? csv(traces.pop().slice("--chemistry=".length)) : null;
 const rates = traces.at(-1)?.startsWith("--rates=") ? csv(traces.pop().slice("--rates=".length)) : null;
 while (traces.at(-1)?.startsWith("--energy="))
@@ -184,6 +185,40 @@ async function verify(browser,mobile) {
     assert(result.lw);
     assert.equal(centre.length+1,times.length);
     assert.equal(times[0].lw_centre_mismatch,"");
+    if (lwSteps) {
+      assert(lwSteps.length);
+      for (const key of ["lw_peak_step","lw_peak_shell","centre_lw_fraction_per_step"])
+        assert.equal(times[0][key],"");
+      assert.equal(+times[0].lw_step_zones,0);
+      // Two Float32 log densities (absolute values <32) and xH₂.
+      const allowance=10**(2*2**-20)/(1-2**-24)-1;
+      for (const row of lwSteps) {
+        const sample=times[+row.step];
+        for (const key of ["lw_peak_step","centre_lw_fraction_per_step"]) {
+          if (row[key]==="") assert.equal(sample[key],"");
+          else {
+            assert.notEqual(sample[key],"");
+            assert(Math.abs(sample[key]-row[key])<=allowance*row[key]);
+          }
+        }
+        assert.equal(sample.lw_peak_shell,row.lw_peak_shell);
+        assert.equal(+sample.lw_step_zones,+row.lw_step_zones);
+      }
+      const k=+lwSteps.at(-1).step;
+      const link=new URL(url);
+      link.searchParams.set("view","lw-step");
+      link.searchParams.set("step",String(k));
+      await page.goto(link.toString());
+      await page.waitForFunction(i=>window.__ready && window.__ex.ST.i===i,k,{timeout:10000});
+      assert.equal(await page.inputValue("#ty"),"lw_peak_step");
+      assert.match(await page.textContent("#chemNote"),/cannot bound solver error/);
+      const exported=await download("profile");
+      assert.equal(+exported[+times[k].lw_peak_shell-1].lw_fraction_per_step,+times[k].lw_peak_step);
+      assert.equal(+exported[0].lw_fraction_per_step,+times[k].centre_lw_fraction_per_step);
+      const cases=await page.evaluate(()=>[0,1].flatMap(step=>[[-3,0.5],[0,0.5],[3,0],[3,NaN]].map(
+        ([rate,x])=>chemistryStep({step,dt_s:2},8,x,rate))));
+      assert.deepEqual(cases,[NaN,NaN,NaN,NaN,3,0,NaN,NaN]);
+    }
     if (chemistry) {
       assert(chemistry.length);
       assert.equal(times[0].max_dt_over_chem,"");
