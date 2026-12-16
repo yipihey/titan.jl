@@ -17,7 +17,7 @@ function bundle(folder,n)
     packet
 end
 
-function check(parent,folder,start,last,out)
+function replay_parent(parent,folder,start)
     packet=bundle(parent,start)
     # A later restart may already contain mixed angular increments.
     mixed=haskey(packet,"shift")
@@ -37,6 +37,11 @@ function check(parent,folder,start,last,out)
         push!(history,a)
     end
     @assert angular_digest(old)==packet["angular_sha256"]
+    (;old,next,bath,r,geo,history)
+end
+
+function check(parent,folder,start,last,out)
+    (;old,next,bath,r,geo,history)=replay_parent(parent,folder,start)
     lines=["step,slabs,pieces,angular"]
     for n in start+1:last
         data=h5open(read,joinpath(folder,"step-$n.h5"))

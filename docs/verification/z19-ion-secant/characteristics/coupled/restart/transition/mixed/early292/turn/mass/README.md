@@ -124,6 +124,9 @@ compilation was 6.46–7.31 GB. Each refined step used eight Newton
 iterations. Neither Newton nor the error test rejected a step.
 The 32-step warmed sample used 6,180 IR sweeps and 140 H₂ transfers.
 Operation counts do not establish the time spent in each kernel.
+The [coupled profiles and paired transfers](transport/README.md)
+attribute about 73% of solver samples to H₂ line transfer in the
+eight-step refinement. IR transport dominates cumulative allocations.
 Including cold startup, the 32-step process took 1,153 s.
 The packed profile payload is 280,656 bytes, down from 1,856,000
 bytes of Float32 arrays. Use the native checkpoints in
