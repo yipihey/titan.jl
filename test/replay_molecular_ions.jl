@@ -17,7 +17,7 @@ function inputs(st,cfg,pt,k,outer)
         xDp=st.x_chem[5,k],xHD=st.x_chem[6,k],include_D=true,d_over_h)
     b=zeros(pt.ng)
     planck_group_fracs!(b,T,pt.ng,cfg.radiation.edges_ev)
-    (;T,d,E=view(st.E,:,k),b,pt,interval=(st.dt,outer,st.r[k+1]-st.r[k]))
+    (;T,rho,d,E=view(st.E,:,k),b,pt,interval=(st.dt,outer,st.r[k+1]-st.r[k]))
 end
 
 function check_trace(x,row)

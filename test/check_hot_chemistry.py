@@ -16,9 +16,8 @@ from cloud_dissociation import (H_LEVELS, dissociation_constant, neutral_mode,
                                 partition, read_eos, read_states)
 
 
-def verify_inventory(state,i,r):
+def initial_inventory(state,i):
     rho=state["rho"][i]
-    assert rho==r["rho"] and state["T"][i]==r["T"]
     p,d,he3,he4=(state[f"Y_nuc_{j}"][i] for j in range(1,5))
     hp,h2,hep,hepp,dp,hd=(state[f"x_chem_{j}"][i] for j in range(1,7))
     assert p>0 and min(d,he3,he4,hp,h2,hep,hepp,dp,hd)>=0
@@ -29,11 +28,16 @@ def verify_inventory(state,i,r):
     n=rho*X/M_H
     he=rho*Y/M_HE
     D=ratio*n
-    assert (X,Y,ratio,n)==(r["X"],r["Y"],r["d_over_h"],r["nH_tot"])
     values=dict(nH=n*(1-hp-h2-ratio*hd),nHp=n*hp,nH2=n*h2/2,nHe=he*(1-hep-hepp),
                 nHep=he*hep,nHepp=he*hepp,nHD=D*hd,nDp=D*dp)
+    return dict(rho=rho,T=state["T"][i],X=X,Y=Y,d_over_h=ratio,nH_tot=n,
+                ne=n*hp+he*hep+2*(he*hepp)+D*dp,**values)
+
+
+def verify_inventory(state,i,r):
+    values=initial_inventory(state,i)
     assert all(x>=0 and x==r[k] for k,x in values.items())
-    assert r["ne"]==n*hp+he*hep+2*(he*hepp)+D*dp
+    n=values["nH_tot"]
     assert min(r["nHm"],r["nH2p"])>=0
     # The six rates are in molecules/volume/time and dxdt counts nuclei.
     rates=[r[k] for k in CHANNELS]

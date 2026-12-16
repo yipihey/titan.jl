@@ -1,5 +1,9 @@
 # How proton kinetics and thermal response affect the first face
 
+The [early cloud and relaxation tests](cloud/README.md) extend this
+comparison to the initial state and check the fast-ion assumption
+at 175 sampled clocks.
+
 The [fixed-proton test](../README.md) found a potentially large missing
 reaction rate. Its effect on the actual proton abundance depends on how
 the other reactions respond. At step 235, shell 1 the frozen rate over

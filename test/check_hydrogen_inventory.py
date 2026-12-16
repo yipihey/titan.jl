@@ -6,13 +6,13 @@ import sys
 from check_molecular_inventory import indexed, save
 
 
-def compare(native,experiment):
+def compare(native,experiment,steps=range(235,293)):
     original=indexed(native,"step","k")
     rows=indexed(experiment,"step","k","use")
-    expected={(str(n),str(k)) for n in range(235,293) for k in range(1,101)}
+    expected={(str(n),str(k)) for n in steps for k in range(1,101)}
     assert original.keys()==expected
     assert rows.keys()=={(*key,x) for key in expected for x in ("false","true")}
-    for n in range(235,293):
+    for n in steps:
         h_error=e_error=rate_error=0.
         pairs=[]
         for k in range(1,101):

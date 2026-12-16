@@ -2,11 +2,11 @@ include("compare_molecular_inventory.jl")
 include(joinpath(dirname(Base.active_project()),"scripts/hydrogen_inventory.jl"))
 import .HydrogenInventory as HI
 
-function study(path,series,steps)
+function study(path,series,steps; driver=replay)
     mkdir(path)
     columns=zeros(3)
     target=readlines(joinpath(IONS,"equilibrium/targets.csv"))[2:end]
-    replay(series) do n,k,x,trace
+    driver(series) do n,k,x,trace
         n in steps || return
         (;T,d,E,b,pt,interval)=x
         dt,outer,width=interval
