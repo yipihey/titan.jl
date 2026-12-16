@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [energy comparison](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/README.md)
+follows pressure work and viscous heating across the compression front.
+It includes the first 205-shell tests and the mass range explorer.
+
 The [four-grid endpoint](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/fine/README.md)
 checks all 8,820 Newton corrections for an LW bottleneck, replays
 the line search and compares pressure and H₂ at matching densities.

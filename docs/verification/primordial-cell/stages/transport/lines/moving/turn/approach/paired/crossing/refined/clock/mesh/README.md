@@ -1,5 +1,9 @@
 # Does the Lyman–Werner band determine the cost on finer grids?
 
+The [energy analysis](work/README.md) compares neighboring mass
+intervals, tests eight-way refinement and follows the two bounded
+van Leer grids through the next time bracket.
+
 The [van Leer comparison](limiter/README.md) tests how much the
 initial reconstruction influences velocities, pressure and H₂ on
 the same mass intervals around 100,000 s.

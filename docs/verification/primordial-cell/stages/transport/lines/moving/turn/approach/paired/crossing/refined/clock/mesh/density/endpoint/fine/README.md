@@ -1,5 +1,9 @@
 # What limits the solve on the 145-shell grid?
 
+The [local energy balance](../../../work/README.md) tests whether
+the differences in neighboring shells cancel and traces the work
+transferred across their shared face.
+
 The 145-shell minmod run reached **280,078.94998916204 s** after
 Run 69 checkpoint 260 without rejecting a step. All four grids have
 the same final time with zero low word. The Lyman–Werner (LW) group
