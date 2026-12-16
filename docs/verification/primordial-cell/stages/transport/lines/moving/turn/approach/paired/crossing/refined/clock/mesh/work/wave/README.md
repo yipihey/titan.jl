@@ -8,6 +8,7 @@ interval. The velocity reversal extends beyond that shell, with a
 measurable change in pressure support. Its origin remains unresolved.
 
 [Velocity extrema](peaks.csv) · [Per-step observations](history.csv) ·
+[All attempts](attempts.csv) · [Tighter clock](half/attempts.csv) ·
 [Energy across the compression front](../README.md)
 
 ## Which faces respond first?
@@ -60,6 +61,54 @@ Energy columns give changes per original shell in erg/g per step,
 weighted by mass. In the extrema table energy columns are totals
 through the last sample at or before the cutoff.
 
+## What sets the timestep?
+
+In the six runs, pressure had the largest measured mechanical change
+in all 180 accepted steps up to and including the first sample bracketing
+80,000 s. The three rejected attempts on the 205-shell grid also
+converged in Newton before exceeding the pressure change limit. The
+first was in shell 59. The next two were in shell 1. The proposed
+duration also depends on the preceding change rate and a prediction
+from the velocity divergence and viscous heating.
+
+Repeat the 115-shell minmod calculation with the same starting profile
+and halve the allowed mechanical change from 0.10 to 0.05. For pressure
+the measure is the absolute natural logarithm of the final to initial
+pressure ratio in each step. This changes the allowed step size while
+keeping the Newton tolerance at 10⁻⁸.
+
+| Grid and limit | Accepted | Rejected | Corrections in accepted steps | Corrections in rejected trials | LW largest across both | LW alone |
+|---|---:|---:|---:|---:|---:|---:|
+| 115 minmod, 0.10 | 28 | 0 | 230 | 0 | 60 | 0 |
+| 115 minmod, 0.05 | 58 | 1 | 438 | 12 | 129 | 0 |
+| 205 minmod, 0.10 | 37 | 3 | 297 | 29 | 83 | 0 |
+
+The first 0.05 trial reached 0.05095 in shell 22. The controller
+retried with half the duration. All ten inner faces continued to
+fall inward through 80,000 s on both 115-shell grids. The largest
+sampled velocity on face 1 changed from −0.07595 to −0.07559 km/s
+([tighter history](half/history.csv), [extrema](half/peaks.csv)).
+These extrema occur at different sample times. This check cannot
+establish temporal convergence on the 205-shell grid.
+
+Across all six runs and the tighter control, LW led 521 of 1,949
+corrections. Another equation still exceeded tolerance every time.
+These are overlapping prefixes of the [longer runs](../../density/endpoint/fine/README.md).
+Do not add the counts together across reports.
+
+Each attempts table records the trial endpoint in seconds, including
+its low word, duration, limiting quantity, native shell and size of
+the change. A rejected endpoint is never a physical sample.
+`above_target` counts residual evaluations above 10⁻⁸. Each led
+to a correction in these converged trials. For a failed Newton solve
+it can include a terminal observation as well. `lw_largest` counts
+those evaluations led by LW, `lw_alone` requires all other equations
+to pass, and `possible` also requires LW to pass at 10⁻⁶.
+`min_other` is the minimum over those above-target evaluations of
+the largest non-LW residual. `max_lw_alone` is zero when LW never
+failed alone. A [separate illumination test](../../../reuse/README.md)
+shows that LW can fail alone when the field is bright.
+
 ## Test of the inner resolution change
 
 The first split is at original shell 11. Just inside that radius
@@ -95,7 +144,13 @@ Use fresh output paths and the [parent environment](../README.md#reproduction).
 The suffix contains steps 11–37 and the rejected attempts on steps
 35 and 36. The first ten steps and initial rejection come from the
 preceding archive. The second command also replays step 37 from step
-36 and runs the graded initialization checks.
+36, repeats step 58 from 57 on the tighter clock, and runs the graded
+initialization checks. To regenerate the tighter run use the
+[original mesh command](../../README.md#reproduction) with the
+thermal driver and arguments `2 true 0.05 280078.94998916204`.
+The archive preserves the initial retry and first 58 steps. The
+verifier checks the initial profile byte for byte against the ordinary
+115-shell run and verifies the new bound on every attempt.
 
 To run the separate graded experiment, use the [original mesh
 command](../../README.md#reproduction) with the pinned solver,

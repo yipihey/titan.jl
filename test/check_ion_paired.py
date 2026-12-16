@@ -172,23 +172,27 @@ def cumulative(rows):
                        **totals,velocity=prior,error=error)
 
 
+def lw_blockers(log):
+    """Include the terminal observation even when a trial stalls."""
+    failing=[r for r in records(log,"newton") if r["score"]>TOL]
+    lw=[r for r in failing if r["row"]==14]
+    other=lambda r:max(r["other"],r["force"])
+    alone=[r for r in lw if other(r)<=TOL]
+    return dict(above_target=len(failing),lw_largest=len(lw),lw_alone=len(alone),
+                min_other=min(map(other,failing),default=None),
+                max_lw_alone=max((r["score"] for r in alone),default=0.),
+                possible=sum(r["score"]<=1.e-6 for r in alone))
+
+
 def lw_limits(folder, costs):
     """Count blockers even if the entire LW energy row were waived."""
     for log in [folder,*sorted(folder.glob("rejected-*"))]:
-        trials=list(records(log,"newton"))
-        failing=[r for r in trials if r["score"]>TOL]
-        lw=[r for r in failing if r["row"]==14]
-        other=lambda r:max(r["other"],r["force"])
-        alone=[r for r in lw if other(r)<=TOL]
+        counts=lw_blockers(log)
+        possible=counts.pop("possible")
         if log==folder:
-            assert len(lw)==sum(x["largest"] for x in costs)
-            assert sum(r["score"]<=1.e-6 for r in alone)==sum(x["possible"] for x in costs)
-        # Include the terminal observation of each rejected attempt.
-        # It did not lead to another correction.
-        yield dict(log="accepted" if log==folder else log.name,
-                   above_target=len(failing),lw_largest=len(lw),lw_alone=len(alone),
-                   min_other=min(map(other,failing)),
-                   max_lw_alone=max((r["score"] for r in alone),default=0.))
+            assert counts["lw_largest"]==sum(x["largest"] for x in costs)
+            assert possible==sum(x["possible"] for x in costs)
+        yield dict(log="accepted" if log==folder else log.name,**counts)
 
 
 def study(root,previous,series,boundary,out):

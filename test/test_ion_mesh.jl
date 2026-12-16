@@ -18,8 +18,8 @@ function check_seed(source,boundary,tables,root)
         (("v2",2,:vanleer),("v4",4,:vanleer))
     elseif ARGS[2]=="flat"
         (("flat",2,false),)
-    elseif ARGS[2]=="t8"
-        (("t8",8,true),)
+    elseif ARGS[2] in ("t2","t4","t8")
+        ((ARGS[2],parse(Int,ARGS[2][2:end]),true),)
     else
         (("t2",2,true),("t4",4,true))
     end
@@ -48,7 +48,9 @@ function check_seed(source,boundary,tables,root)
             for file in ("start.csv","bath.csv")
                 @test read(joinpath(tmp,name,file))==read(joinpath(root,name,"step-1",file))
             end
-            contract=clock_contract(source,boundary,260,0.1)
+            # The Python audit separately checks the requested limit on every step.
+            limit=meta["contract"]["limit"]
+            contract=clock_contract(source,boundary,260,limit)
             contract["driver"]["ion_mesh"]=Experiment.digest(joinpath(ARGS[1],"test/ion_mesh.jl"))
             contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
             linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
@@ -58,11 +60,11 @@ function check_seed(source,boundary,tables,root)
             @test old.start==n && old.mass==model.mass
             target=n==0 ? 2476.578184710289 : 280078.94998916204
             rate=IonClock.mechanical_rate(model,old.state)
-            dt=IonClock.propose(old.clock,rate.peak,0.1,target)
+            dt=IonClock.propose(old.clock,rate.peak,limit,target)
             lines=Lines.H2Coupling(data,length(model.mass))
             candidate,held=moving_attempt(tmp,(;n,i=1,N=1,dt),model,old.state,lines,cfg,old.held)
             change=IonClock.changes(model,old.state,candidate,dt)
-            @test change.peak<=0.1
+            @test change.peak<=limit
             clock=IonClock.advance(old.clock,dt,target,change.peak)
             expected=checkpoint(n+1)
             @test isequal((candidate,held,dt,clock),(expected.state,expected.held,expected.dt,expected.clock))
@@ -75,6 +77,6 @@ function check_seed(source,boundary,tables,root)
 end
 
 @testset "Rebuild refined thermal states from checkpoint 260" begin
-    @assert ARGS[2] in ("flat","thermal","vanleer","t8")
+    @assert ARGS[2] in ("flat","thermal","vanleer","t2","t4","t8")
     check_seed(ARGS[3:end]...)
 end

@@ -7,7 +7,8 @@ from pathlib import Path
 
 from check_ion_clock import read_clock,save,source_data,verify
 from check_ion_mesh import CASES,GRIDS,HARMONIC,LIMIT,check,lw_alone,subdivisions,table
-from check_ion_radhydro import EPS,TOL
+from check_ion_paired import lw_blockers
+from check_ion_radhydro import EPS
 from report_ion_clock import integrated,ranking
 
 def first_after(run,time):
@@ -101,9 +102,9 @@ def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None):
         alone=lw_alone(run,steps,costs)
         for rejection in rejected:
             sub=run/f"rejected-{rejection['step']}-{rejection['attempt']}"
-            failed=[r for r in table(sub,"newton") if r["score"]>TOL]
-            tables["retries"].append(dict(case=name,**rejection,above_target=len(failed),
-                lw_alone=sum(r["row"]==14 and max(r["force"],r["other"])<=TOL for r in failed)))
+            failed=lw_blockers(sub)
+            tables["retries"].append(dict(case=name,**rejection,above_target=failed["above_target"],
+                lw_alone=failed["lw_alone"]))
         heat=list(integrated(run,steps,rows,zones))
         tables["heating"].extend(dict(case=name,**r) for r in heat)
         brackets[name]=[]

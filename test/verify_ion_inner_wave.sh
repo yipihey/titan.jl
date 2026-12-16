@@ -16,8 +16,14 @@ done
 (cd "$d" && shasum -a 256 -c archive.sha256)
 xz -T1 -dc "$d/wave.tar.xz" | tar -xkf - -C "$out"
 python3 -B test/ion_inner_wave.py "$out" "$seed" "$boundary/boundary.toml" "$out/wave" 80000 base t2 t4 v2 v4 t8
-for file in history peaks; do
+mkdir "$out/half"
+xz -T1 -dc "$d/half/trial.tar.xz" | tar -xkf - -C "$out/half"
+ln -s ../level2 "$out/half/level2"
+cmp "$out/t2/step-1/start.csv" "$out/half/t2/step-1/start.csv"
+python3 -B test/ion_inner_wave.py "$out/half" "$seed" "$boundary/boundary.toml" "$out/half/wave" 80000 t2 --limit .05
+for file in history peaks attempts; do
     diff "$d/$file.csv" "$out/wave/$file.csv"
+    diff "$d/half/$file.csv" "$out/half/wave/$file.csv"
 done
 if [[ $# == 3 ]]; then
     project="$out/solver"
@@ -29,5 +35,6 @@ if [[ $# == 3 ]]; then
     ln -s "$PWD/docs" "$driver/docs"
     j=(julia --startup-file=no --compiled-modules=existing -O1 -t1 --project="$project")
     "${j[@]}" test/test_ion_mesh.jl "$driver" t8 "$seed" "$boundary" "$3" "$out"
+    "${j[@]}" test/test_ion_mesh.jl "$driver" t2 "$seed" "$boundary" "$3" "$out/half"
     "${j[@]}" test/test_ion_mesh_grade.jl "$seed" "$boundary" "$3" "$out/t8"
 fi

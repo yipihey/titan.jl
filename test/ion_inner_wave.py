@@ -1,14 +1,35 @@
 """Track the original ten moving faces inside the refined region of the cloud."""
+import argparse
 import math
 from pathlib import Path
 import sys
 
-from check_ion_clock import save, verify
+from check_ion_clock import read_clock, save, verify
 from check_ion_mesh import BAND, GRIDS, LIMIT, check, subdivisions
+from check_ion_paired import lw_blockers
 from report_ion_mesh import first_after
 
 
-def trace(run,name,reference,source,boundary,time):
+def attempts(run,name,steps,limit):
+    """Separate pressure cuts after convergence from unfinished Newton solves."""
+    for s in steps:
+        n=s["step"]
+        for i in range(1,s["attempt"]+1):
+            accepted=i==s["attempt"]
+            path=run/(f"step-{n}" if accepted else f"rejected-{n}-{i}")
+            clock=read_clock(path) if (path/"clock.csv").exists() else None
+            counts=lw_blockers(path)
+            if accepted:
+                assert counts["above_target"]==s["work"]
+            yield dict(case=name,limit=limit,step=n,attempt=i,accepted=accepted,
+                       time=clock["time"] if clock else None,
+                       time_lo=clock["time_lo"] if clock else None,
+                       dt=clock["dt"] if clock else None,kind=clock["kind"] if clock else "solver",
+                       zone=int(clock["zone"]) if clock else None,
+                       peak=clock["peak"] if clock else None,**counts)
+
+
+def trace(run,name,reference,source,boundary,time,limit):
     parts=1 if name=="base" else GRIDS[name][0]
     history={k:[] for k in range(1,BAND.start)}
     def record(step,old,new,mass,halo,gains):
@@ -28,21 +49,22 @@ def trace(run,name,reference,source,boundary,time):
             start=stop
     stop=first_after(run,time)
     if name=="base":
-        steps,_,_,bad,_=verify(run,source,boundary,LIMIT,stop,observe=record)
+        steps,_,_,bad,_=verify(run,source,boundary,limit,stop,observe=record)
     else:
-        _,steps,_,_,bad,_=check(run,name,reference,source,boundary,stop,observe=record)
+        _,steps,_,_,bad,_=check(run,name,reference,source,boundary,stop,observe=record,limit=limit)
     assert steps[-2]["time"]<time<=steps[-1]["time"]
     print(name,stop,len(bad),steps[-1]["time"],flush=True)
-    return history
+    return history,attempts(run,name,steps,limit)
 
 
-def study(root,source,boundary,out,time,grids):
+def study(root,source,boundary,out,time,grids,limit=LIMIT):
     reference=root/"level2"/"step-1"
-    data,peaks=[],[]
+    data,peaks,effort=[],[],[]
     masses={}
     for name in grids:
         run=root/("level2" if name=="base" else name)
-        history=trace(run,name,reference,source,boundary,time)
+        history,trials=trace(run,name,reference,source,boundary,time,limit)
+        effort.extend(trials)
         for k,rows in history.items():
             data.extend(rows)
             # The bracket sample beyond the requested time is published
@@ -60,9 +82,16 @@ def study(root,source,boundary,out,time,grids):
     out.mkdir()
     save(out/"history.csv",data)
     save(out/"peaks.csv",peaks)
+    save(out/"attempts.csv",effort)
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)<7:
-        raise SystemExit("Expected ROOT SOURCE BOUNDARY NEW_OUT TIME GRID...")
-    study(*map(Path,sys.argv[1:5]),float(sys.argv[5]),sys.argv[6:])
+    if not __debug__:
+        raise SystemExit("Verification requires assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ("root","source","boundary","out"):
+        parser.add_argument(arg,type=Path)
+    parser.add_argument("time",type=float)
+    parser.add_argument("grids",nargs="+",choices=("base",*GRIDS))
+    parser.add_argument("--limit",type=float,default=LIMIT,help="Expected mechanical change limit")
+    study(**vars(parser.parse_args()))
