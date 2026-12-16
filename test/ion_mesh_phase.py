@@ -56,16 +56,16 @@ def csv_rows(file):
         return list(csv.DictReader(f))
 
 
-def compare(view,audit):
+def compare(view,audit,*,reverse=False):
     bundle=MeshBundle.open(view)
     summary={r["case"]:r for r in csv_rows(audit/"summary.csv")}
     bracket={(r["case"],int(r["step"]),int(r["k"])):r for r in csv_rows(audit/"bracket.csv")}
     runs=profiles(bundle,summary,bracket)
-    # At the first fine sample on/after the chosen time, find the crossing
-    # on the other grid. Never look beyond the archived prefix or select
-    # between multiple compressions. A missing crossing remains missing.
+    # Use either endpoint as the reference. Never look beyond the
+    # archived prefix or select between multiple compressions.
     for name in ("base","flat","t2"):
-        for history,ref in zip(runs[name],runs["t4"],strict=True):
+        probe,target=("t4",name) if reverse else (name,"t4")
+        for history,ref in zip(runs[probe],runs[target],strict=True):
             b=ref[-1]
             assert math.isclose(b["mass"],history[-1]["mass"],rel_tol=64*sys.float_info.epsilon)
             crossings=[(a,c) for a,c in pairwise(history) if a["rho"]<b["rho"]<=c["rho"]]
@@ -75,12 +75,12 @@ def compare(view,audit):
                 row=dict(**common,side=side,step=None if r is None else r["step"],
                          dt=None if r is None else b["time"]-r["time"])
                 for k in ("rho","pressure","T","h2","u","compression","viscosity","group3","line"):
-                    row["fine_"+k]=b[k]
+                    row[("reference_" if reverse else "fine_")+k]=b[k]
                     row["delta_"+k]=None if r is None else (r[k]-b[k])/(b[k] if k in ("rho","pressure") else 1.)
                 yield row
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=4:
-        raise SystemExit("Expected VERIFIED_VIEW AUDIT NEW_CSV")
-    save(Path(sys.argv[3]),list(compare(*map(Path,sys.argv[1:3]))))
+    if not __debug__ or len(sys.argv)<4 or sys.argv[4:] not in ([],["--reverse"]):
+        raise SystemExit("Expected VERIFIED_VIEW AUDIT NEW_CSV [--reverse]")
+    save(Path(sys.argv[3]),list(compare(*map(Path,sys.argv[1:3]),reverse=len(sys.argv)==5)))

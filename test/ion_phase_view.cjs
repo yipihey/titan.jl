@@ -14,6 +14,12 @@ function parse(csv){
 function close(a,b,scale=1){
  assert(Math.abs(a-b)<=128*Number.EPSILON*Math.max(Math.abs(a),Math.abs(b),scale),[a,b])
 }
+function checkDisplay(text,value){
+ // The compact table shows two significant digits in scientific notation
+ // and three in fixed notation. The downloaded data keep both clock words.
+ const digits=Math.abs(value)>=1e4||Math.abs(value)<.01?2:3
+ assert.equal(+text,+value.toPrecision(digits))
+}
 const expected=parse(fs.readFileSync(process.argv[3],"utf8"))
 const children=process.argv[4]?parse(fs.readFileSync(process.argv[4],"utf8")):null
 const labels={base:"1×",flat:"2× flat",t2:"2× T"}
@@ -111,8 +117,11 @@ async function check(browser,width){
    const rec=t2.find(r=>r.role===side)
    const expectedRow=expected.find(r=>r.k==="19"&&r.case==="t2"&&r.side===(j?"high":"low"))
    assert.equal(+rec.step,+expectedRow.step)
-   assert.equal(+shown[2].split("\n")[j],+Number(expectedRow.dt).toPrecision(3))
-   assert.equal(+shown[3].split("\n")[j],+(100*expectedRow.delta_pressure).toPrecision(3))
+   assert.equal(+ref.time_s-Number(rec.time_s),+expectedRow.dt)
+   const pressure=+ref.pressure_dyn_cm2
+   close((+rec.pressure_dyn_cm2-pressure)/pressure,+expectedRow.delta_pressure)
+   checkDisplay(shown[2].split("\n")[j],+expectedRow.dt)
+   checkDisplay(shown[3].split("\n")[j],100*expectedRow.delta_pressure)
  }
  await page.evaluate(()=>jump(0))
  assert(await page.isDisabled("#exportPhase"))

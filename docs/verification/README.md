@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [four-grid endpoint](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/fine/README.md)
+checks all 8,820 Newton corrections for an LW bottleneck, replays
+the line search and compares pressure and H₂ at matching densities.
+
 The [initial pressure comparison](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/arrival/README.md)
 tests a bounded van Leer slope in the moving grid, compares five
 initializations over the same duration and checks the H₂ and HD

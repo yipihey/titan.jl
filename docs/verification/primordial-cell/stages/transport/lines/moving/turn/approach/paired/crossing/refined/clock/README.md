@@ -1,5 +1,9 @@
 # Which radiation band slows the adaptive collapse calculation?
 
+The [complete four-grid comparison](mesh/density/endpoint/fine/README.md)
+separates the largest residual from the reason a Newton update
+was shortened, including an offline test of the He²⁺ update.
+
 The [continuous reuse test](reuse/README.md) checks the same 0.20
 controller with fewer matrix builds. A bright LW pulse exposed a
 slowdown that the original dark cloud had missed.

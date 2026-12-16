@@ -1,5 +1,9 @@
 # What changed the molecular fraction at the same mass and time?
 
+The [145-shell comparison](fine/README.md) extends the study to
+the same endpoint, checks density crossings in both directions
+and replays rejected Newton updates.
+
 The [force and reaction comparison](arrival/README.md) attributes
 the difference to mass shares and the two child abundances. It also
 compares the pressure gradients and velocities at one shared duration.
