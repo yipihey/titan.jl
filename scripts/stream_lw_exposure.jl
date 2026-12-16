@@ -1,5 +1,5 @@
 # Offline direct LW sensitivity at accepted endpoints. Perturbing a copy
-# of group 3 tests the local chemistry only. No trial is advanced.
+# of group 3 tests local rates only. No trial is advanced.
 using HDF5
 include("cloud_energy.jl")
 include("verified_cloud.jl")
@@ -10,12 +10,50 @@ using Titan.AtomicData: h2_lw_shield
 using Titan.Constants: EV_ERG, H_PLANCK
 using Titan.PrimordialNet: I_H2, get_photo_table
 
-function exposure(lit,root,pin,schedule,series,out,first_step,last_step)
+function local_exchange(st,w)
+    # Keep terms separate. Subtracting total gas residuals loses the
+    # weak-band signal when other sources dominate.
+    @assert w.Fθ[3,:]==st.F[3,:] && all(>(0),w.csθ)
+    absorption=C_LIGHT .* w.kap_E .* w.Eθ
+    lines=w.Λ_line ./ reshape(st.rho,1,:)
+    force=w.chi_mom[:,2:st.nz] .* w.Fθ[:,2:st.nz] ./ C_LIGHT
+    (;absorption,emission=copy(w.emiss),lines,force,cs=copy(w.csθ))
+end
+
+function exchange_change(st,base,held,out)
+    a,b=base.exchange,held.exchange
+    @assert base.n==held.n && base.shield==held.shield && a.cs==b.cs
+    # Frozen endpoint exposure over dt, scaled to the local acoustic
+    # energy and the smaller adjacent sound speed at interior faces.
+    heat=(b.absorption.-a.absorption).-(b.emission.-a.emission).-(b.lines.-a.lines)
+    energy=st.dt .* vec(sum(abs,heat;dims=1)) ./ a.cs.^2
+    impulse=st.dt .* vec(sum(abs,b.force.-a.force;dims=1)) ./ min.(a.cs[1:end-1],a.cs[2:end])
+    @assert all(isfinite,energy) && all(isfinite,impulse)
+    thermal,shell=findmax(energy)
+    momentum,index=findmax(impulse)
+    Experiment.append_row(joinpath(out,"exchange.csv"),
+        (;st.step,st.dt,thermal,shell,momentum,face=index+1))
+end
+
+function exposure(lit,root,pin,schedule,series,out,first_step,last_step,parent=nothing)
     verify_cloud_inputs(root,pin,0,23)
     ref,cfg,bc=Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
     L=Experiment.check_layout(ref,cfg)
     contract=stream_contract(root,pin,schedule,128,true)
+    previous=nothing
+    if parent!==nothing
+        @assert first_step==231
+        start=native_trial(parent,230,contract)
+        @assert start.cfg==cfg && start.digest=="47f28a4151c9428b01c0122694e808020d78a4ead50fab615e5274dcb7f08611"
+        previous=start.st
+        contract["format"]="titan-mixed-characteristics-v1"
+        contract["ancestor"]=start.digest
+        for name in ("ir_mixed_trial","ir_mixed_increment","ir_mixed_response","ir_transport_power",
+                     "stream_scatter_adaptive","ir_scatter_acceleration","stream_mixed_probe")
+            contract["methods"][name*".jl"]=Experiment.digest(joinpath(@__DIR__,name*".jl"))
+        end
+    end
     edges=cfg.radiation.edges_ev
     @assert L.ng==6 && get_photo_table(L.ng,edges).g_lw==3
     @assert edges[2:3]==[11.2,13.58993546844375]
@@ -26,7 +64,8 @@ function exposure(lit,root,pin,schedule,series,out,first_step,last_step)
         @assert w.Eθ[3,:]==st.E[3,:] && w.Tθ==st.T
         n=0.5 .* sink[:nH_tot] .* w.xθ[I_H2,:]
         shield=h2_lw_shield.(w.N_H2_col,w.Tθ)
-        (;n,shield,rate=getproperty.(sink[:h2_sources],:lw))
+        exchange=isnothing(parent) ? nothing : local_exchange(st,w)
+        (;n,shield,rate=getproperty.(sink[:h2_sources],:lw),exchange)
     end
     @assert 0<first_step<=last_step
     mkdir(out)
@@ -35,6 +74,15 @@ function exposure(lit,root,pin,schedule,series,out,first_step,last_step)
         st=packet.st
         @assert st.step==step && packet.cfg==cfg && st.dt>0
         base=probe(st)
+        if previous!==nothing
+            @assert previous.step+1==step && previous.r==st.r
+            @assert Titan.State.clock_after(previous.time,previous.time_lo,st.dt)==(st.time,st.time_lo)
+            held=copy(st)
+            held.E[3,:]=previous.E[3,:]
+            held.F[3,:]=previous.F[3,:]
+            exchange_change(st,base,probe(held),out)
+            previous=st
+        end
         # Doubling is exact in binary and preserves nonnegative energies.
         # The forward term is linear in E at fixed material and column.
         bright=copy(st)
@@ -63,5 +111,5 @@ function exposure(lit,root,pin,schedule,series,out,first_step,last_step)
     verify_cloud_inputs(root,pin,0,23)
 end
 
-length(ARGS)==8 || error("Expected TABLES ROOT PIN SCHEDULE SERIES OUT FIRST LAST")
-exposure(ARGS[1:6]...,parse.(Int,ARGS[7:8])...)
+length(ARGS) in (8,9) || error("Expected TABLES ROOT PIN SCHEDULE SERIES OUT FIRST LAST [MIXED_PARENT_DIR]")
+exposure(ARGS[1:6]...,parse.(Int,ARGS[7:8])...,ARGS[9:end]...)

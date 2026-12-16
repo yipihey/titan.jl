@@ -44,6 +44,32 @@ per molecule over 516,538 s. The largest change on replacing that
 field by its previous value is 8.60 × 10⁻²⁴ in shell 17.
 These are frozen local rates multiplied by the accepted duration.
 
+## LW exchange with the gas
+
+The [native rate calculation](native/shells.csv) doubles group
+three energy on a copy. The [central values and shell maxima](native/peak.csv)
+agree with the independently reconstructed forward product to
+1.98 × 10⁻¹⁶ in relative terms or better. As a separate test,
+replace both group three energy and flux by the previous endpoint's
+values at fixed current gas state and recompute the coefficients.
+The [exchange comparison](native/exchange.csv) differences each
+source before summing to keep weak contributions visible. For
+each group g, use the native specific exchange and acceleration
+
+    Q_g = c κ_E,g E_g − emiss_g − Λ_line,g / ρ
+    a_g = χ_mom,g F_g / c
+
+The largest Δt Σ_g |δQ_g| / c_s² is 1.03 × 10⁻¹⁶ in shell 10
+at 240. The largest Δt Σ_g |δa_g| divided by the smaller neighboring
+sound speed is 1.35 × 10⁻²³ or less at interior face 30 at 233.
+Using the smaller speed reports the larger of the two normalized
+effects. The first face is the origin. This test uses the native
+local diagnostic pass with the H₂ line field held out. It measures
+changes to radiative exchange, excluding changes to chemical
+binding and subsequent transfer. Near machine precision the numbers
+indicate a scale only. A stage with a rising source must still
+refresh transport and recheck the coupled system.
+
 ## Cost and restart
 
 The [history replay](checked/history.csv) reconstructs all twenty
@@ -74,4 +100,6 @@ python3 -B test/check_ir_mixed_trial.py "$LEG" "$a" 230 240 "$OUT/checked"
 diff -r "$v/checked" "$OUT/checked"
 python3 -B test/check_mixed_lw.py "$a" "$OUT/lw.csv"
 cmp "$v/lw.csv" "$OUT/lw.csv"
+"${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native" 231 240 "$r/through230"
+diff -r "$v/native" "$OUT/native"
 ```
