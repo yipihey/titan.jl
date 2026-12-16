@@ -449,8 +449,19 @@ function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
                        hi::HeavyIons = empty_heavy_ions(promote_type(typeof(T), typeof(nH), Float64)),
                        pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                        par::HSPar = DEFAULT_HSPAR)
+    shifts, _ = _mixture_shifts(T, nH2, nH, nHp, nHe, nHep, nHepp, ne,
+                                zero(nHp), hi, pairs, coulomb, hs, par)
+    return shifts
+end
+
+# Follow f_nontrans_no_e: HD, D and D⁺ enter with H₂, H and H⁺
+# respectively (the caller combines them). H₂⁺ enters the singly
+# charged Coulomb sum only. Return its shift separately from H⁺,
+# which also contributes to the hard-sphere repulsive energy.
+function _mixture_shifts(T, nH2, nH, nHp, nHe, nHep, nHepp, ne,
+                         nH2p, hi, pairs, coulomb, hs, par)
     ET = promote_type(typeof(T), typeof(nH2), typeof(nH), typeof(nHp),
-                      typeof(nHe), typeof(nHep), typeof(nHepp), typeof(ne), typeof(hi.n_I), Float64)
+                      typeof(nHe), typeof(nHep), typeof(nHepp), typeof(ne), typeof(hi.n_I), typeof(nH2p), Float64)
     kT  = K_BOLTZ * T
     ikT = one(ET) / kT
     ne_pos = pval(ne) > 0.0 ? convert(ET, ne) : zero(ET)
@@ -482,13 +493,14 @@ function delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne;
     end
 
     # 3. Exact analytical SDual{1} Coulomb + BMCSL hard-sphere chemical potential shifts
+    cHp = zero(ET)
     if coulomb && pval(ne) > 1e-30
-        cHp, cHep, cHepp, cne, _, _, _ = _coulomb_dmu_kT(ne, nHp, nHep, nHepp, hi, T)
+        cHp, cHep, cHepp, cne, _, _, _ = _coulomb_dmu_kT(ne, nHp + nH2p, nHep, nHepp, hi, T)
         d3 += cHp; d5 += cHep; d6 += cHepp; d7 += cne
     end
     if hs
         h1, h2, h3, h4, h5, h6 = _hs_dmu_kT(nH2, nH, nHe, nHp, nHep, nHepp, T; par)
         d1 += h1; d2 += h2; d3 += h3; d4 += h4; d5 += h5; d6 += h6
     end
-    return (d1, d2, d3, d4, d5, d6, d7)
+    return (d1, d2, d3, d4, d5, d6, d7), cHp
 end

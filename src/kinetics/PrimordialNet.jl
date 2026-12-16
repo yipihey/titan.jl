@@ -40,7 +40,7 @@ using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, M_E, M_P, M_H, M_D
                    D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, V_H2_UNIT, DEFAULT_HSPAR, HSPar, HeavyIons, empty_heavy_ions,
-                       lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, equilibrate
+                       lnZ_atom, lnZ_H2, _lnZ_ideal, _lam3, delta_mu_ex_7, _mixture_shifts, equilibrate
 using ..MultigroupRad: planck_group_fracs!, planck_frac_scaled
 using ForwardDiff
 using ..AtomicData: sigma_hm_bf, sigma_hyd_bf, sigma_he1_bf, h2_lw_shield
@@ -222,8 +222,34 @@ end
        lnZH_id = _eqk_lift0(S, eq.lnZH_id), lnZHe_id = _eqk_lift0(S, eq.lnZHe_id), lnZHep_id = _eqk_lift0(S, eq.lnZHep_id),
        dμ = map(z -> _eqk_lift0(S, z), eq.dμ))
 
+"""
+    helmholtz_constants(T, d, ne, nH2p; log_partition=..., pairs=true, coulomb=true, hs=true)
+
+Thermal equilibrium constants from the same free energy as `f_total` for
+primordial H/He/D. Supply the actual free electron and neutral densities,
+including H⁻ and H₂⁺ in the inventory. All densities are in cm⁻³. The
+default H₂⁺ partition includes both the spin and rotor terms in that EOS.
+When using a different internal spectrum the caller must also include
+its energy and free-energy corrections. No trace dissolution terms are
+added to this path. The advancing solver still uses `equilibrium_constants`.
+"""
+function helmholtz_constants(T, d, ne, nH2p;
+                               log_partition=log(2 * max(T/42.7,one(T))),
+                               pairs::Bool=true, coulomb::Bool=true, hs::Bool=true,
+                               par::HSPar=DEFAULT_HSPAR)
+    values = promote(float(T), d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, ne,
+                     d.nD, d.nDp, d.nHD, nH2p, log_partition, 0.0)
+    t,m,h,p,he,i,j,e,D,dp,hd,mp,z,_ = values
+    isfinite(t) && t>0 && isfinite(z) && all(v->isfinite(v) && v>=0,(m,h,p,he,i,j,e,D,dp,hd,mp)) ||
+        throw(ArgumentError("Invalid primordial mixture, temperature or H₂⁺ partition"))
+    mixture = (;D,dp,hd,mp,z)
+    # The seven-density memo key omits both molecular ions and D.
+    _equilibrium_constants_core(t,m,h,p,he,i,j,e,pairs,coulomb,hs,par,mixture)
+end
+
 function _equilibrium_constants_core(T::S, nH2::S, nH::S, nHp::S, nHe::S, nHep::S, nHepp::S, ne::S,
-                                     pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {S}
+                                     pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar,
+                                     mixture=nothing) where {S}
     kT    = K_BOLTZ * T
     lH    = _lam3(M_H, T)
     lH2   = _lam3(2.0 * M_H, T)
@@ -239,7 +265,12 @@ function _equilibrium_constants_core(T::S, nH2::S, nH::S, nHp::S, nHe::S, nHep::
     lnZHe_id  = _lnZ_ideal(HEI_DATA, T)
     lnZHep_id = _lnZ_ideal(HEII_DATA, T)
 
-    dμ = delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
+    if mixture === nothing
+        dμ = delta_mu_ex_7(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
+    else
+        dμ, μmp = _mixture_shifts(T, nH2 + mixture.hd, nH + mixture.D, nHp + mixture.dp,
+            nHe, nHep, nHepp, ne, mixture.mp, empty_heavy_ions(S), pairs, coulomb, hs, par)
+    end
     dμ_H2, dμ_H, dμ_Hp, dμ_He, dμ_Hep, dμ_Hepp, dμ_e = dμ
 
     lnK_H2_noexp  = log(lH2 / (lH * lH)) + 2.0 * lnZH_id - lnZH2_id + (dμ_H2 - 2.0 * dμ_H)
@@ -262,22 +293,32 @@ function _equilibrium_constants_core(T::S, nH2::S, nH::S, nHp::S, nHe::S, nHep::
     lnK_He1 = lnK_He1_noexp - CHI_HE1_ERG / kT
     lnK_He2 = lnK_He2_noexp - CHI_HE2_ERG / kT
 
-    # Non-ideal Potekhin (1996) / Hummer–Mihalas (1988) unbounding + FreeEnergyEOS hard-sphere & Coulomb
-    # excess chemical potentials for trace bound ions H⁻ (1s² ¹S₀, |Z|=1, χ = 0.754 eV, r_orb = a₀√(χ_H/χ_Hm))
-    # and H₂⁺ (|Z|=1, D₀ = 2.65 eV). At low density (nc → 0) g_Hm, g_H2p → 0 and lnZ_H_ub → lnZH_id identically;
-    # in dense stellar interiors (ρ ≳ 1 g cm⁻³) this prevents unphysical e^{+dμ_H} pile-up of dissolved H⁻/H₂⁺
-    # while preserving exact machine-precision Kirchhoff & Saha detailed balance across all (ρ, T).
-    ne_pos   = pval(ne) > 0.0 ? ne : z0
-    nc_ub    = ne_pos + nH + nH2 + nHe + nHep
-    lnZ_H_ub = lnZ_atom(HI_DATA, T, nc_ub, par.α_ub_H^3)
-    g_Hm     = nc_ub * (par.α_ub_H^3 * ((CHI_H_ERG / CHI_HM_ERG)^1.5) * HI_DATA[1][3])
-    g_H2     = nc_ub * (par.α_ub_H2^3 * V_H2_UNIT)
-    g_H2p    = nc_ub * (par.α_ub_H2^3 * ((D0_H2_ERG / D0_H2P_ERG)^1.5) * V_H2_UNIT)
+    if mixture === nothing
+        # Trace approximation. The binding-energy-scaled volumes suppress
+        # dissolved ions at high density. These penalties are absent from
+        # f_total. Detailed balance of the rate pairs alone does not imply
+        # agreement with its composition derivatives.
+        ne_pos   = pval(ne) > 0.0 ? ne : z0
+        nc_ub    = ne_pos + nH + nH2 + nHe + nHep
+        lnZ_H_ub = lnZ_atom(HI_DATA, T, nc_ub, par.α_ub_H^3)
+        g_Hm     = nc_ub * (par.α_ub_H^3 * ((CHI_H_ERG / CHI_HM_ERG)^1.5) * HI_DATA[1][3])
+        g_H2     = nc_ub * (par.α_ub_H2^3 * V_H2_UNIT)
+        g_H2p    = nc_ub * (par.α_ub_H2^3 * ((D0_H2_ERG / D0_H2P_ERG)^1.5) * V_H2_UNIT)
 
-    lnK_Hm_noexp  = -log(le) + lnZ_H_ub + g_Hm + dμ_Hp - dμ_e
+        lnK_Hm_noexp  = -log(le) + lnZ_H_ub + g_Hm + dμ_Hp - dμ_e
+        lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) + (g_H2p - g_H2) + (dμ_H2 - dμ_H)
+    else
+        # In f_total H⁻ has no direct excess term. Its spin cancels
+        # that of the free electron. Keep the actual translational
+        # masses for both molecular ions, including the bound electron.
+        lm = _lam3(M_H + M_E, T)
+        lmp = _lam3(2.0 * M_H - M_E, T)
+        lnK_Hm_noexp = log(lm / (lH * le)) + lnZH_id - dμ_H - dμ_e
+        lnK_H2p_noexp = log(2.0 * lmp / (lH * lp)) + lnZH_id - mixture.z +
+                         μmp - dμ_H - dμ_Hp
+    end
     lnK_Hm1_noexp = lnK_Hm_noexp + ln_g1_H - lnZH_id
     lnK_Hm        = lnK_Hm_noexp - CHI_HM_ERG / kT
-    lnK_H2p_noexp = log(2.0 * lH2 / (lH * lp)) + lnZH_id - log(Zint_H2p(T)) + (g_H2p - g_H2) + (dμ_H2 - dμ_H)
     lnK_H2p       = lnK_H2p_noexp - D0_H2P_ERG / kT
     lnK_Li_noexp  = log(2.0 / (le * Z_Li_el(T))) - dμ_e
     lnK_Li        = lnK_Li_noexp - CHI_LI_ERG / kT
