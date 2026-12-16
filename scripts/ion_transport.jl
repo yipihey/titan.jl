@@ -1,0 +1,284 @@
+"""Spherical, static-medium six-group continuum and finite primordial chemistry.
+One backward Euler solve. The two radiation moments use Titan's stationary
+angular closure, with time storage in the energy and thick flux equations.
+"""
+module IonTransport
+
+import ..IonExchange as X
+import ..PrimordialCell as Cell
+import ..PrimordialTR as TR
+import ..ReactingFlow as Flow
+using Titan.Constants: A_RAD, C_LIGHT
+using Titan.Residuals: _thin_flux_over_c, _outer_flux_over_c, _angular_coefficients, _ir_update
+using Titan.MultigroupRad: vefq, interface_chi, flux_tie_weight, planck_group_fracs!
+using Titan.BezierVEF: bezier_eddfac!
+using Titan.MeshMotion: zone_volume
+using LinearAlgebra
+using StaticArrays
+using ForwardDiff
+
+const NG=6
+const N=11+NG
+
+function geometry(r,cells,ot,rad)
+    @assert rad.enabled && rad.ngroups==NG && !rad.compton && rad.outer_bc==:cmb
+    @assert all(c->c.pt.g_lw==3 && c.pt.edges_ev==rad.edges_ev,cells)
+    @assert r[1]==0 && all(diff(r).>0) && length(r)==length(cells)+1
+    volume=[zone_volume(r[k],r[k+1],true) for k in eachindex(cells)]
+    rho=getproperty.(cells,:rho)
+    mass=volume.*rho
+    bath=zeros(NG)
+    planck_group_fracs!(bath,rad.t_cmb,NG,rad.edges_ev)
+    bath .*= A_RAD*rad.t_cmb^4
+    (;r,cells,ot,rad,volume,rho,mass,bath,area=4π.*r.^2,width=diff(r))
+end
+
+function forcing(model,old,dt)
+    [begin
+        x=model.cells[k]
+        s=old.gas[k]
+        trial=merge(x,(T=s.T,E=old.E[:,k],d=TR.material(x.d,s.z)))
+        target=Cell.PressureWork(s.energy,s.totals[4]*s.rho,s.pressure,0.,true)
+        (;trial,target,history=s.z,dt,width=model.width[k],model.ot)
+    end for k in eachindex(model.cells)]
+end
+
+function local_state(a,c,y)
+    x=merge(a.trial,(interval=(a.dt,c[4],a.width),))
+    X.residual(x,c[1:3],a.history,a.target,a.ot,y,Val(NG))
+end
+
+function closure(m,states)
+    n=length(states)
+    f=zeros(NG,n)
+    h=zeros(NG,n+1)
+    outer=zeros(NG)
+    depth=zeros(n)
+    source=zeros(n)
+    for g in 1:NG
+        for k in 1:n
+            s=states[k]
+            a=s.rates
+            mol=g==m.cells[k].pt.g_ir ? a.mol : nothing
+            depth[k],source[k]=_angular_coefficients(m.rho[k],s.T,s.E[g],a.χ[g],
+                a.planck[g],a.emission[g],a.scattering[g],mol)
+        end
+        v=bezier_eddfac!(view(f,g,:),view(h,g,:),m.r,depth,source;
+                          I_out=m.bath[g]*C_LIGHT/(4π),inner_reflect=true,spherical=true)
+        outer[g]=v.g_out
+    end
+    (;f,h,outer)
+end
+
+# Eliminate F/c exactly from Titan's static first moment, including its
+# optical-depth blend with the upwind angular flux. One shared face power
+# enters the left and right gas+radiation equations with opposite signs.
+function flux(m,fac,old,dt,g,j,x)
+    el,er,cl,cr=x
+    r=m.r
+    area=m.area[j]
+    ml,mr=m.mass[j-1],m.mass[j]
+    dl,dr=m.rho[j-1],m.rho[j]
+    chi=interface_chi(cl,cr,ml,mr,area,m.rad.slab_flux)
+    tau=(dl*cl*m.width[j-1]+dr*cr*m.width[j])/2
+    w=flux_tie_weight(tau,m.rad.flux_tie_lo,m.rad.flux_tie_hi)
+    fl,fr=fac.f[g,j-1],fac.f[g,j]
+    q=vefq(fl,fr,r[j-1],r[j],r[j+1],true)
+    inertia=(ml+mr)/((dl+dr)*C_LIGHT*dt)
+    drag=(ml+mr)*chi/2
+    source=inertia*(old.F[g,j]/C_LIGHT)+area*(fl*el/q-q*fr*er)
+    numerator=(1-w)*source+w*area*_thin_flux_over_c(fac.h[g,j],el,er)
+    denominator=(1-w)*(inertia+drag)+w*area
+    C_LIGHT*numerator/denominator
+end
+
+edge(states,g,j)=SVector(states[j-1].E[g],states[j].E[g],
+                          states[j-1].rates.χ[g],states[j].rates.χ[g])
+
+function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
+    n=length(a)
+    c=isnothing(columns) ? Flow.columns([(;z=v) for v in y],m.width) : columns
+    states=[local_state(a[k],c[k],y[k]) for k in 1:n]
+    fac=isnothing(fixed) ? closure(m,states) : fixed
+    F=zeros(NG,n+1)
+    for g in 1:NG
+        for j in 2:n
+            F[g,j]=flux(m,fac,old,dt,g,j,edge(states,g,j))
+        end
+        F[g,end]=C_LIGHT*_outer_flux_over_c(fac.outer[g],states[end].E[g],m.bath[g])
+    end
+    power=F.*transpose(m.area)
+    div=diff(power,dims=2).*transpose(dt./m.volume)
+    raw=zeros(N,n)
+    scale=similar(raw)
+    thermal=[r.d.nH_tot*Cell.K_BOLTZ*old.gas[k].T for (k,r) in enumerate(states)]
+    for k in 1:n
+        s=states[k]
+        raw[:,k]=s.raw
+        scale[:,k]=s.scales
+        # The change in a cloud shell can be smaller than one ulp of
+        # the nearly uniform CMB. Carry Titan's IR remainder in storage
+        # on both sides of the matter+radiation exchange.
+        tail=ir_lo[k]-old.ir_lo[k]
+        raw[12,k]+=tail
+        raw[11,k]+=(sum(view(div,:,k))+tail)/thermal[k]
+        for g in 1:NG
+            raw[11+g,k]+=div[g,k]
+            scale[11+g,k]+=dt/m.volume[k]*(abs(power[g,k])+abs(power[g,k+1]))
+        end
+    end
+    score,where=findmax(abs.(raw./scale))
+    isfinite(score) || error("Invalid transported state")
+    merit=max(score,maximum(k->abs(TR.helium_direction(states[k],a[k].history[10],dt).raw[10]),1:n))
+    (;states,fac,y,F,power,div,raw,scale,thermal,score,where,c,merit,ir_lo)
+end
+
+function derivative(a,c,y,helium)
+    function f(v)
+        s=local_state(a,c,v)
+        d=helium ? TR.helium_direction(s,a.history[10],a.dt) : s
+        vcat(collect(d.raw),s.rates.χ)
+    end
+    ForwardDiff.jacobian(f,collect(y)).*transpose(y)
+end
+
+# Differentiate every local rate and both neighbouring opacities.
+# Hold angular factors and exterior columns fixed in the matrix only.
+function blocks(m,old,dt,a,t,helium)
+    n=length(a)
+    J=[derivative(a[k],t.c[k],t.y[k],helium) for k in 1:n]
+    raw=copy(t.raw)
+    scale=copy(t.scale)
+    if helium
+        for k in 1:n
+            raw[10,k]=TR.helium_direction(t.states[k],a[k].history[10],dt).raw[10]
+            scale[10,k]=1.
+        end
+    end
+    D=[A[1:N,:] for A in J]
+    L=[zeros(N,N) for _ in 2:n]
+    U=[zeros(N,N) for _ in 2:n]
+    function add!(block,k,g,v,sign)
+        w=sign*dt*m.area[sign>0 ? k+1 : k]/m.volume[k]
+        @views block[11+g,:].+=w.*v
+        @views block[11,:].+=(w/t.thermal[k]).*v
+    end
+    for g in 1:NG
+        for j in 2:n
+            x=edge(t.states,g,j)
+            grad=ForwardDiff.gradient(v->flux(m,t.fac,old,dt,g,j,v),x)
+            left=grad[3].*J[j-1][N+g,:]
+            right=grad[4].*J[j][N+g,:]
+            left[11+g]+=grad[1]*x[1]
+            right[11+g]+=grad[2]*x[2]
+            add!(D[j-1],j-1,g,left,1)
+            add!(U[j-1],j-1,g,right,1)
+            add!(L[j-1],j,g,left,-1)
+            add!(D[j],j,g,right,-1)
+        end
+        v=zeros(N)
+        v[11+g]=C_LIGHT*t.fac.outer[g]*t.states[n].E[g]
+        add!(D[n],n,g,v,1)
+    end
+    (;D,L,U,raw,scale)
+end
+
+function correction(B)
+    (;D,L,U)=B
+    n=length(D)
+    b=copy(B.raw)
+    for k in 1:n
+        s=view(B.scale,:,k)
+        D[k]./=s
+        @views b[:,k]./=s
+        k<n && (U[k]./=s)
+        if k>1
+            L[k-1]./=s
+            D[k].-=L[k-1]*U[k-1]
+            @views b[:,k].-=L[k-1]*b[:,k-1]
+        end
+        factor=lu!(D[k])
+        k<n && ldiv!(factor,U[k])
+        ldiv!(factor,view(b,:,k))
+    end
+    for k in n-1:-1:1
+        @views b[:,k].-=U[k]*b[:,k+1]
+    end
+    all(isfinite,b) || error("Invalid coupled correction")
+    b
+end
+
+# Positive increments are additive to avoid overshooting the Newton
+# target exponentially. Negative increments stay positive in log space.
+# The logarithmic helium balance uses a log update in both directions.
+function update(y,correction,factor,accelerated,ir_lo,k)
+    ir,ir_lo[k]=_ir_update(y[12],ir_lo[k],-factor*correction[12])
+    SVector{N}(ntuple(N) do i
+        i==12 && return ir
+        z=-factor*correction[i]
+        ratio=accelerated && i!=10 && z>=0 ? 1+z : exp(z)
+        y[i]*ratio
+    end)
+end
+
+# Estimate the unshielded dissociation exposure of a relative field
+# perturbation and of the integrated defect held over the entire step.
+# Neither is a bound on the error after propagation to another shell.
+function weak_lw(a,s,residual,thermal,tol,allowance)
+    x=a.trial
+    g=x.pt.g_lw
+    tol<allowance && 10<=x.T<=1e4 && 10<=s.T<=1e4 || return false
+    dose=X.lw_exposure(x.pt,a.dt)
+    dose*max(x.E[g],s.E[g])*allowance<=tol &&
+        abs(residual)<=min(tol*thermal,tol/dose)
+end
+
+function accepted(t,a,tol,allowance)
+    t.score<=tol && return true
+    t.score<=allowance && t.where[1]==14 || return false
+    for k in eachindex(a), i in 1:N
+        error=abs(t.raw[i,k]/t.scale[i,k])
+        error<=tol && continue
+        i==14 && weak_lw(a[k],t.states[k],t.raw[i,k],t.thermal[k],tol,allowance) || return false
+    end
+    true
+end
+
+function step(m,old,dt;tol=1e-8,limit=64,accelerated=true,allowance=0.,observer=identity)
+    @assert 0<=allowance<1
+    @assert 0<dt<Inf && 0<tol<1 && all(>(0),old.E)
+    a=forcing(m,old,dt)
+    y=[SVector{N}(Cell.densities(a[k].trial.d)...,s.T,old.E[:,k]...) for (k,s) in enumerate(old.gas)]
+    t=evaluate(m,old,dt,a,y)
+    for iter in 0:limit
+        k=t.where[2]
+        observer((;iter,t.score,t.merit,row=t.where[1],k,E=t.states[k].E[3],
+            residual=t.raw[14,k],thermal=t.thermal[k],
+            other=maximum(i->i[1]==14 ? 0. : abs(t.raw[i]/t.scale[i]),CartesianIndices(t.raw))))
+        if accepted(t,a,tol,allowance)
+            gas=map(enumerate(t.states)) do (k,s)
+                before=old.gas[k]
+                (;before.rho,s.T,s.energy,s.pressure,z=TR.inventory(s.d,s.ions),before.totals)
+            end
+            return (;state=(;gas,E=hcat(getproperty.(t.states,:E)...),t.F,t.ir_lo),iter,t)
+        end
+        iter==limit && break
+        change=correction(blocks(m,old,dt,a,t,accelerated))
+        factor=1.
+        while true
+            ir_lo=copy(t.ir_lo)
+            candidate=[update(v,view(change,:,k),factor,accelerated,ir_lo,k) for (k,v) in enumerate(t.y)]
+            candidate==t.y && ir_lo==t.ir_lo && error("No representable descent at $(t.where), $(t.score)")
+            if all(v->all(x->0<x<Inf,v),candidate)
+                trial=evaluate(m,old,dt,a,candidate;ir_lo)
+                if (accelerated ? trial.merit<t.merit : trial.score<t.score) || trial.score<=tol
+                    t=trial
+                    break
+                end
+            end
+            factor/=2
+        end
+    end
+    error("Unresolved transport at $(t.where), $(t.score)")
+end
+end

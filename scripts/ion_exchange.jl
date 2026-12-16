@@ -23,17 +23,20 @@ function emissivity(x,cols,d,ions,ot)
     dz=Net.lnZ_atom(Net.HI_DATA,T,nc,alpha)-eq.lnZH_id
     lnK_Hm1=eq.lnK_Hm1_noexp-dz-nc*alpha*Net.HI_DATA[1][3]
     κ=similar(b)
+    χ=similar(b)
+    planck=similar(b)
+    scattering=similar(b)
     emission=similar(b)
-    eval_multigroup_opacity!(similar(b),similar(b),κ,emission,
+    eval_multigroup_opacity!(χ,planck,κ,emission,
         rho,T,E,b,d.nH,d.nHp,d.nH2,d.nHe,d.nHep,d.nHepp,d.ne,ions.nHm,ot;
         X=d.nH_tot*Net.M_H/rho,Y=d.nHe_tot*Net.M_HE/rho,
-        N_H2_col=column+width*d.nH2,lnK_Hm1,cr_trip=cr)
+        N_H2_col=column+width*d.nH2,lnK_Hm1,cr_trip=cr,sig_s_out=scattering)
     # H2 is treated by a separate transfer. Only HD belongs here.
     g=pt.g_ir
-    hd,_=_molecular_ir(T,d,d.ne,E[g],b[g],false,true)
+    hd,mol=_molecular_ir(T,d,d.ne,E[g],b[g],false,true)
     bound=cr.H.Λ_bb_g.+cr.He1.Λ_bb_g.+cr.He2.Λ_bb_g
     bound[g]+=hd
-    (;emission,κ,bound)
+    (;emission,κ,bound,χ,planck,scattering,mol)
 end
 
 function residual(x,cols,history,target,ot,y,::Val{G}) where G
@@ -53,7 +56,7 @@ function residual(x,cols,history,target,ot,y,::Val{G}) where G
     all(t->0<t<Inf,scale) || throw(MI.InvalidKineticScale())
     raw=SVector(setindex(r.raw,total,11)...,rad...)
     scales=SVector(r.scales...,scale...)
-    (;r...,raw,scales,defects=raw./scales,E,emitted,absorbed,lines)
+    (;r...,raw,scales,defects=raw./scales,E,emitted,absorbed,lines,rates)
 end
 
 # Resolve positive sources and sinks separated by many orders of
@@ -72,12 +75,17 @@ function log_direction(r,old,history,dt)
     merge(h,(;raw))
 end
 
+function lw_exposure(pt,dt)
+    g=pt.g_lw
+    width=(pt.hi_ev[g]-pt.lo_ev[g])*EV_ERG/H_PLANCK
+    dt*1.38e-12*C_LIGHT/(4π*1e-21*width)
+end
+
 function lw_defect(r,x,budget,tol)
     budget>0 || return r
     g=x.pt.g_lw
     g>0 && 10<=x.T<=1e4 && 10<=r.T<=1e4 || return r
-    width=(x.pt.hi_ev[g]-x.pt.lo_ev[g])*EV_ERG/H_PLANCK
-    dose=x.interval[1]*1.38e-12*C_LIGHT/(4π*1e-21*width)
+    dose=lw_exposure(x.pt,x.interval[1])
     # The residual is energy per volume over the full interval. Count it
     # once against thermal storage and as an unshielded field error
     # persisting for the full step. Neither estimate bounds transport.
