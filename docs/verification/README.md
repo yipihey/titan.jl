@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [original z = 19 LW test](lw-predictor/origin/README.md) finds a
+regime where LW alone prevents convergence. It compares the existing
+guard at matched times, repeats a cold restart and tests a bright pulse.
+
 The [LW and inner motion study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/README.md)
 compares four remaps through 100,000 s and checks which Newton corrections
 could end earlier by relaxing the LW energy equation alone.

@@ -3,8 +3,8 @@ include("ion_reversal.jl")
 include(joinpath(dirname(Base.active_project()),"scripts/ion_clock.jl"))
 using Titan.State: before_target
 
-function clock_contract(source,boundary,start,limit)
-    c=reversal_contract(source,boundary,1;inputs=(start,))
+function clock_contract(source,boundary,start,limit;inputs=(start,))
+    c=reversal_contract(source,boundary,1;inputs)
     delete!(c,"parts")
     c["start"]=start
     c["limit"]=limit

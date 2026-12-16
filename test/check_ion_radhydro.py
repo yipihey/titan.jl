@@ -73,7 +73,10 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
         init=inventory(snap,k)
         assert x["k"]==k+1
         assert all(x[j]==init[j] for j in x.keys() & init.keys())
-        assert x["nHm"]==x["nH2p"]==0. and x["ir_lo"]==snap["ir_lo"][k]
+        # Legacy imports have zero intermediates. Only a verified initial
+        # inventory can supply nonzero values, checked against the CSV above.
+        assert all(x[j]==init.get(j,0.) for j in ("nHm","nH2p"))
+        assert x["ir_lo"]==snap["ir_lo"][k]
         x.update(material(x),r=snap["r"][k+1],u=snap["u"][k+1])
     mass=[s["rho"]*shell_volume(*snap["r"][k:k+2]) for k,s in enumerate(base)]
     bath={s["g"]:s["E"] for s in table(initial,"bath")}

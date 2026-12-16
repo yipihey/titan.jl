@@ -33,14 +33,18 @@ def attempts(folder,start,N,end,data):
     return keys
 
 
-def lw_cost(folder):
+def lw_cost(folder,*,allowance=0.):
     # A necessary condition for accepting early by changing LW alone.
     # We have no intermediate inventory or local exposure guarantee.
     def key(x):
         return tuple(int(x[j]) for j in ("n","i","N","pass"))
     for label,group in groupby(records(folder,"newton"),key):
         it=list(group)
-        assert it[-1]["score"]<=TOL
+        # A guarded history must already have passed the separate shell
+        # exposure and energy audit in check_ion_radhydro.budget.
+        end=it[-1]
+        assert end["score"]<=TOL or (end["row"]==14 and end["score"]<=allowance and
+                                     max(end["other"],end["force"])<=TOL)
         eligible=[s for s in it[:-1] if TOL<s["score"]<=1.e-6 and
                   s["row"]==14 and max(s["force"],s["other"])<=TOL]
         yield dict(zip(("n","i","N","pass"),label)),dict(

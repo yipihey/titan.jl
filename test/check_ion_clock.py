@@ -60,6 +60,14 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
     inventory=initial_inventory
     if refine is not None:
         initial,inventory=refine(initial)
+    expected=dict(source_contract=digest(BASE/"contract.toml"),boundary=digest(boundary),
+                  inputs=[digest(source/f"checkpoint-{start}"/"stream.h5")],start=start,limit=limit)
+    return verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe)
+
+
+def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None):
+    """Replay a moving trajectory against a separately pinned initial state."""
+    limit=expected["limit"]
     if stop is None:
         stop=len(list(folder.glob("step-*")))
     assert stop>0
@@ -120,10 +128,7 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
         meta=tomllib.loads((point/"latest.toml").read_text())
         if contract is None:
             contract=meta["contract"]
-            assert (contract["start"],contract["limit"])==(start,limit)
-            assert contract["source_contract"]==digest(BASE/"contract.toml")
-            assert contract["boundary"]==digest(boundary)
-            assert contract["inputs"]==[digest(source/f"checkpoint-{start}"/"stream.h5")]
+            assert all(contract[k]==v for k,v in expected.items())
         assert meta["contract"]==contract
         for _ in range(s["passes"]):
             lines=[next(powers) for _ in new]
@@ -143,10 +148,12 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
                               **replay.gains[k][-1],**replay.losses[k][-1]))
         if observe is not None:
             observe(s,old,new,mass,halo,front[-len(new):])
-    history,_,used=case(steps,0,1,data,cfg,halo,rate,0.,schedule=labels,inspect=inspect,
+    allowance=expected.get("allowance",0.)
+    history,_,used=case(steps,0,1,data,cfg,halo,rate,allowance,schedule=labels,inspect=inspect,
                         precise=True,replay_work=replay,inventory=inventory)
-    assert not used and next(powers,None) is None
-    costs=[dict(**key,**val) for key,val in lw_cost(steps)]
+    assert (allowance or not used) and next(powers,None) is None
+    assert contract.get("allowance",0.)==allowance
+    costs=[dict(**key,**val) for key,val in lw_cost(steps,allowance=allowance)]
     assert sum(s["work"] for s in history)==sum(x["corrections"] for x in costs)
     # A live writer may already be retrying a later, unpublished step.
     expected={f"rejected-{r['step']}-{r['attempt']}" for r in rejected}

@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [z = 19 startup](origin/README.md) exposes an LW bottleneck in
+the dilute cloud. At matched duration the existing guarded energy
+test cut corrections from 31 to 15, or from 46 to 25 in two half
+steps. It remains experimental. The denser trials below probe a
+different regime.
+
 The [four remaps of the moving cloud](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/README.md)
 expose separate counts for the largest LW error and the cases where
 only LW failed. The explorer includes both accepted attempts and retries.
