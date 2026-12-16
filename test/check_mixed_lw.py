@@ -72,16 +72,17 @@ def peak(values):
     return i+1,abs(values[i])
 
 
-def measure(base,trial,parts):
+def measure(base,trial,parts,*,restart=None):
     if parts==1:
         assert trial.resolve()==base.resolve()
     targets=rows(base/"steps.csv")
     records=rows(trial/"steps.csv")
     assert len(records)==parts*len(targets)>0
     parent=int(targets[0]["step"])-1
-    assert parent in (200,230)
-    initial,contract=mixed_contract(parent,base if parts>1 else None,parts)
-    _,original=mixed_contract(parent)
+    origin = parent if restart is None else restart[0]
+    assert origin in (200,230)
+    initial,contract=mixed_contract(parent,base if parts>1 else None,parts,restart=restart)
+    _,original=mixed_contract(origin)
     previous=(initial.time,initial.time_lo)
     held=initial.state["E_3"]
     for j,row in enumerate(records):
@@ -123,11 +124,12 @@ def measure(base,trial,parts):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv) not in (3,5):
-        raise SystemExit("Expected ORIGINAL [REFINED PARTS] NEW_CSV")
+    if not __debug__ or len(sys.argv) not in (3,5,7):
+        raise SystemExit("Expected ORIGINAL [REFINED PARTS [ORIGIN PARENT_DIR]] NEW_CSV")
     print("Peak relative control error",control())
     out=Path(sys.argv[-1])
     assert not out.exists()
     base=Path(sys.argv[1])
     trial,parts=(base,1) if len(sys.argv)==3 else (Path(sys.argv[2]),int(sys.argv[3]))
-    save(out,list(measure(base,trial,parts)))
+    restart = (int(sys.argv[4]),Path(sys.argv[5])) if len(sys.argv)==7 else None
+    save(out,list(measure(base,trial,parts,restart=restart)))

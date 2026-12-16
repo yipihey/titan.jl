@@ -185,6 +185,15 @@ Neither this global agreement nor the weak direct LW chemistry
 establishes time convergence of the collapse. The [47 warm
 steps](half/cost.csv) took 1,115 s. Peak process RSS was 6.82 GB.
 
+At [matched central density](half-check/phase.csv), the coarse
+trajectory reaches 6.566 × 10⁻⁵ g cm⁻³ about 20,450 seconds
+earlier. Interpolating linearly in density or inverse square root
+of density gives 23,320 or 19,070 s, respectively. These are
+interpolation sensitivities. With log density as the independent
+variable, the central temperature gap shrinks from 99.7 K to
+19.7 K and the H₂ fraction gap from −0.0182 to −0.00618. Much of
+the difference at this clock is associated with timing.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction). Run
@@ -225,6 +234,7 @@ h="$OUT/verify-half254"
 python3 -B test/check_ir_mixed_trial.py "$LEG" "$q/half" 230 278 "$h" "$a" 2
 python3 -B test/compare_ir_trials.py "$a" "$q/half" 2 24 "$h/compared"
 python3 -B test/check_mixed_lw.py "$a" "$q/half" 2 "$h/compared/lw.csv"
+python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" 2 "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$q/half" 230 278 "$h/history.csv"
 python3 -B test/check_ir_restart.py --half-prefix "$v/half" "$q/half" "$OUT/to240" "$a" "$h/half-prefix.csv"
 diff -r "$q/half-check" "$h"

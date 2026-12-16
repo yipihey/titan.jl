@@ -86,8 +86,9 @@ def interval(data, stage, row, scalar, stored, volumes, bath):
     return scalar,f["energy"],info,shells
 
 
-def mixed_contract(parent, reference=None, parts=1):
-    source=BASE/f"through{10*((parent+9)//10)}"/f"checkpoint-{parent}"
+def mixed_contract(parent, reference=None, parts=1, *, restart=None):
+    origin=parent if restart is None else restart[0]
+    source=BASE/f"through{10*((origin+9)//10)}"/f"checkpoint-{origin}"
     contract=tomllib.loads((BASE/"contract.toml").read_text())
     initial=snapshot(source,contract)
     script=Path(__file__).resolve().parents[1]/"scripts"
@@ -95,17 +96,32 @@ def mixed_contract(parent, reference=None, parts=1):
     for name in ("ir_mixed_trial","ir_mixed_increment","ir_mixed_response","ir_transport_power",
                  "stream_scatter_adaptive","ir_scatter_acceleration","stream_mixed_probe"):
         contract["methods"][name+".jl"]=digest(script/(name+".jl"))
+    if restart is not None:
+        assert origin<parent
+        path=restart[1]/f"checkpoint-{parent}"
+        resumed=snapshot(path,contract)
+        assert resumed.config==initial.config and resumed.state["r"]==initial.state["r"]
+        initial=resumed
+        restart_hash=digest(path/"stream.h5")
     if reference is not None:
         assert parts>1 and parts&(parts-1)==0
+        driver="ir_mixed_refine.jl" if restart is None else "ir_refine_restart.jl"
         contract["refinement"]=dict(reference=digest(reference/"steps.csv"),parts=parts,
-                                    driver=digest(script/"ir_mixed_refine.jl"))
+                                    driver=digest(script/driver))
+        if restart is not None:
+            contract["refinement"]["restart"]=restart_hash
     else:
         assert parts==1
+        if restart is not None:
+            for name in ("ir_integral_trial.jl","ir_integral_row.jl"):
+                contract["methods"][name]=digest(script/name)
+            contract["integral_parent"]=restart_hash
     return initial,contract
 
 
-def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None):
-    initial,contract=mixed_contract(parent,reference,parts)
+def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None):
+    restart_from = None if origin is None else (origin,series)
+    initial,contract=mixed_contract(parent,reference,parts,restart=restart_from)
     if lw_project is not None:
         assert reference is None
         script=Path(__file__).resolve().parents[1]/"scripts"
@@ -121,10 +137,11 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None)
     if reference is not None:
         targets=rows(reference/"steps.csv")
         assert last-parent<=len(targets)*parts
-    data=fields(series/f"step-{parent}.h5")
-    assert data["T"]==initial.state["T"]
+    data=fields(series/f"step-{parent}.h5",mixed=origin is not None)
+    assert all(data[k]==initial.state[k] for k in ("T","rho","r","u","w"))
     r=data["r"]
     bath=data["2/bath"]
+    assert data["2/scalar"]==[(e-bath)+lo for e,lo in zip(initial.state["E_1"],initial.state["ir_lo"],strict=True)]
     volumes=[shell_volume(x,y) for x,y in zip(r[:-1],r[1:],strict=True)]
     previous=(initial.time,initial.time_lo)
     scalar,stored=data["2/scalar"],data["2/energy"]
@@ -132,6 +149,10 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None)
     assert 0<last-parent<=min(map(len,(steps,restart,work)))
     summary,corrections,states=[],[],[]
     history=[]
+    if origin is not None:
+        entry, = (r for r in rows(series/"restart.csv") if int(r["step"])==parent)
+        history = saved_shift(series/f"checkpoint-{parent}/stream.h5",int(entry["slabs"]))
+        assert data["2/shift"] == history[-len(volumes):]
     for j in range(last-parent):
         k=parent+j+1
         row,bundle,cost=steps[j],restart[j],work[j]
@@ -162,7 +183,10 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None)
                 history.clear()
             history.extend(data[f"{i}/shift"])
         saved=saved_shift(checkpoint/"stream.h5",int(bundle["slabs"]))
-        assert saved[-len(history):]==history and not any(saved[:-len(history)])
+        if origin is None:
+            assert saved[-len(history):]==history and not any(saved[:-len(history)])
+        else:
+            assert saved == history
         states.append(dict(step=k,time=previous[0],low=previous[1],dt=float(row["dt"]),
             centre_T=data["T"][0],centre_rho=data["rho"][0],centre_h2=data["xH2"][0],
             checkpoint=digest(checkpoint/"stream.h5"),angular=bundle["angular"]))
@@ -174,12 +198,18 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None)
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv) not in (6,8):
-        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS | --lw-project PATH]")
+    if not __debug__ or len(sys.argv) not in (6,8,9):
+        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS [ORIGIN] | --lw-project PATH | --integral ORIGIN]")
     options={}
-    if len(sys.argv)==8:
-        if sys.argv[6]=="--lw-project":
+    if len(sys.argv)>=8:
+        if sys.argv[6]=="--integral":
+            assert len(sys.argv)==8
+            options=dict(origin=int(sys.argv[7]))
+        elif sys.argv[6]=="--lw-project":
+            assert len(sys.argv)==8
             options=dict(lw_project=Path(sys.argv[7]))
         else:
             options=dict(reference=Path(sys.argv[6]),parts=int(sys.argv[7]))
+            if len(sys.argv)==9:
+                options["origin"]=int(sys.argv[8])
     audit(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),Path(sys.argv[5]),**options)

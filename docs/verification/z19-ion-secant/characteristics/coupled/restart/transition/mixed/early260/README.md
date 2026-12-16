@@ -91,6 +91,41 @@ stays below 9.60 × 10⁻⁹ of escaped H₂ energy. This cancellation
 leaves the accuracy of individual exchanges unresolved. The
 [time refinement starting at 230](../through254/README.md#halving-every-step-from-230)
 also shows substantial evolution errors in the other branch.
+The [integral replay](integral/README.md) checks an equivalent
+form of the coupled IR equation at the final step. It substantially
+changes the scale of the residual while leaving the material
+solution almost unchanged. It costs additional linear work.
+
+## Local timestep refinement from 252
+
+The [half-step sequence](half/steps.csv) starts from the same
+verified parent as this leg. It retains all angular corrections
+already present at 252 and uses the original solver throughout.
+All 16 steps pass the independent [angular replay](half-check/history.csv).
+The two words of the time match at all eight coarse endpoints.
+The [profile comparison](half-check/compared/profiles.csv) at
+260 gives 7615.19 K and 0.19177 in the refined central shell.
+The coarse temperature is 0.480% higher and the fraction of H
+nuclei in H₂ is 2.17% lower. Density at the centre is 0.185%
+lower, with a maximum absolute relative density difference of
+0.438% in shell 14. The [LW group difference](half-check/lw.csv)
+reaches 9.02% of the refined peak energy.
+
+The [density comparison](half-check/phase.csv) reports coarse
+minus refined T and H₂ fraction at the lower of the two central
+densities at each shared clock. It interpolates only between
+saved points that bracket the target and omits unbracketed
+samples. The lag is refined minus coarse time of arrival. The
+default interpolation is linear in log density. The sensitivity
+is the larger absolute change from using density or its inverse
+square root instead. This tests interpolation choices and does
+not estimate the full uncertainty. At 260 the refined solution
+reaches the coarse central density about 147 s earlier. The
+temperature difference is +40.82 K at that density versus
++36.53 K at the same clock. The H₂ difference is −0.00442
+versus −0.00416. This part of the error persists after accounting
+for the timing offset. The earlier [longer test](../through254/README.md#halving-every-step-from-230)
+has a much larger timing component.
 
 ## Reproduction
 
@@ -125,4 +160,29 @@ python3 -B test/check_lw_shielding.py "$a" "$OUT/native260" "$b/shielding.csv"
 diff -r "$q/checked" "$b"
 "${j[@]}" test/check_lw_exchange.jl "${inputs[@]}" "$a" "$OUT/response260" 200 253 260
 cmp "$q/response.csv" "$OUT/response260/response.csv"
+```
+
+For the refinement, retain the same solver, parent, observer and
+reference steps. Set `parts=2` and `name=half`. Run the integration
+in a new directory. Verify the archived leg for matching hashes.
+
+```bash
+parts=2
+name=half
+stop=$((252+8*parts))
+d="$q/$name"
+h="$OUT/$name-check"
+"${j[@]}" -L scripts/ir_refine_restart.jl -L scripts/mixed_energy_observer.jl \
+    scripts/ir_mixed_trial.jl "$q/leg/steps.csv" "$parts" "${inputs[@]}" \
+    "$v/leg/checkpoint-252" "$stop" "$OUT/$name"
+python3 -B test/check_ir_mixed_trial.py "$v/leg" "$d" 252 "$stop" "$h" "$q/leg" "$parts" 200
+python3 -B test/check_ir_restart.py --errors "$d" "$stop" "$h/errors.csv"
+python3 -B test/check_stream_closure.py --mixed "$d" "$d" "$h/closure.csv" --shells "$h/shells.csv"
+python3 -B test/check_ir_stiff_exchange.py "$d" "$h" "$h/stiff.csv"
+python3 -B test/check_ir_integrated.py "$d" "$h" "$v/leg" "$h/integral.csv"
+python3 -B test/check_mixed_lw.py "$q/leg" "$d" "$parts" 200 "$v/leg" "$h/lw.csv"
+python3 -B test/compare_ir_trials.py "$q/leg" "$d" "$parts" 8 "$h/compared"
+python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" "$parts" "$h/phase.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$d" 252 "$stop" "$h/history.csv"
+diff -r "$q/$name-check" "$h"
 ```

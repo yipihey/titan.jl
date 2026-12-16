@@ -19,15 +19,19 @@ end
 
 function check(parent,folder,start,last,out)
     packet=bundle(parent,start)
-    @assert !haskey(packet,"shift")
+    # A later restart may already contain mixed angular increments.
+    mixed=haskey(packet,"shift")
+    @assert !mixed || size(packet["shift"])==size(packet["χ"])
     bath=packet["bath"]
     r=h5read(joinpath(folder,"step-$(start+1).h5"),"r")
     geo=Rays.geometry(r)
     old,next=CT.Field(geo.disk),CT.Field(geo.disk)
     history=NamedTuple[]
     for i in eachindex(packet["h"])
-        a=(;h=packet["h"][i],χ=packet["χ"][:,i],q=packet["q"][:,i],shift=zeros(length(r)-1))
+        shift=mixed ? packet["shift"][:,i] : zeros(length(r)-1)
+        a=(;h=packet["h"][i],χ=packet["χ"][:,i],q=packet["q"][:,i],shift)
         CT.advance!(next,old,geo.disk,a.χ,a.q,a.h,bath;projection=Val(:moment))
+        mixed && @assert project_increment!(next,a.shift,bath)
         CT.reduce_history!(next,128)
         old,next=next,old
         push!(history,a)
