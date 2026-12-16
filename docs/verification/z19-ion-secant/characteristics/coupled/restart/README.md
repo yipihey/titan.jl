@@ -40,6 +40,9 @@ is Δt |net LW molecule source| / n(H₂). At step 210 it peaks at
 at the endpoint. It cannot bound the error of a frozen field.
 Forward and reverse rates can cancel, a pulse can arrive during
 the step, and changes to flux can affect other shells.
+The [direct sensitivity test](lw-exposure/README.md) separates
+the two rates by doubling the LW energy on private copies of
+2,000 shell states from steps 211–230.
 
 The [step 67 example](through130/lw/solver/README.md) shows why
 further suppressing the contribution to a global norm is risky.
