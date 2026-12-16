@@ -149,6 +149,9 @@ and remains experimental.
 
 ## Halving the steps from 258
 
+The [velocity and pressure audit](support/README.md) separates
+spatial errors near the origin from these time refinement tests.
+
 The [12 half steps](half/steps.csv) start from the same verified
 258 checkpoint. The [history audit](half-check/history.csv)
 recovers 808,055 angular pieces at the last clock. Half steps
