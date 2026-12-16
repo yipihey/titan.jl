@@ -168,6 +168,34 @@ partly masks a material difference. At 261, before the documented
 temperature crossing, the corresponding gaps are 28.70 K at the
 same clock and 32.67 K at matched density.
 
+## What sets the LW accuracy at 264?
+
+Repeat from 258 with [24 quarter steps](quarter/steps.csv).
+The [history check](quarter-check/history.csv) recovers 887,756
+pieces at the final clock. Both time words match at each coarse
+endpoint. At the final clock the [central LW energy difference](refinement/thermal.csv)
+falls from 4.037% for full versus half steps to 0.957% for half
+versus quarter steps. Both use the quarter-step field maximum
+for normalization. The corresponding central temperature differences
+are 47.47 and 11.48 K. Integrating a Planck spectrum at the three
+computed temperatures reproduces the two normalized energy differences
+to within 2.7 × 10⁻⁹. Resolving the gas temperature matters for
+predicting this part of the spectrum even though the LW timestep
+score is tiny. This result is local to a nearly thermal core.
+
+The final [observed orders](refinement/order.csv) are 1.92 for
+density, 2.05 for temperature, 1.98 for H₂ and 1.90 for velocity.
+For turbulent speed the peak moves between shells and the order is
+1.33. The [matched density comparison](refinement/fine-phase.csv)
+between half and quarter steps gives a 23.90 K central difference
+and a 124 s lag in magnitude. These six clocks test temporal
+resolution on one grid with the same extrapolated shielding law.
+
+The [warmed timings](refinement/timing.csv) are 103, 163 and 284 s
+to advance the last 83,147 s of physical time. On quarter steps the
+peak process RSS including startup is 7.32 GB and the warmed steps
+allocate 11.46 GB cumulatively. These are different measures of memory.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction) and fresh output
@@ -242,4 +270,16 @@ python3 -B test/compare_ir_trials.py "$d/leg" "$c" 2 6 "$h/compared"
 python3 -B test/compare_ir_phase.py "$d/checked/states.csv" "$h/states.csv" 2 "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$c" 258 270 "$h/history.csv"
 diff -r "$d/half-check" "$h"
+```
+
+Repeat the last block replacing `half` by `quarter`, stop 270 by
+282 and the subdivision argument 2 by 4. Then compare the three runs.
+
+```bash
+t="$OUT/refinement264"
+python3 -B test/compare_ir_trials.py "$d/leg" "$d/half" 2 6 "$t" "$d/quarter"
+python3 -B test/compare_ir_trials.py --refinement-work "$d/leg" "$d/half" "$d/quarter" 2 "$t/timing.csv"
+python3 -B test/compare_ir_phase.py "$d/half-check/states.csv" "$d/quarter-check/states.csv" 2 "$t/fine-phase.csv"
+python3 -B test/check_lw_temperature.py 200 "$v/leg" "$d/leg" "$d/half" "$d/quarter" "$t/thermal.csv"
+diff -r "$d/refinement" "$t"
 ```
