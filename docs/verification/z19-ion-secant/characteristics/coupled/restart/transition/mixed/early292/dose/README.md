@@ -45,6 +45,35 @@ equivalence to the solver's scaled residual norms.
   reduced H₂ by 5.25% there. An old-field-only test misses this onset.
   This transient does not validate a sustained stellar source.
 
+## What the pulse tests in the molecular network
+
+At the initial gas conditions of checkpoint 170, a [second
+calculation](coverage.csv) reproduces all 100 added direct doses.
+At fixed gas state the entire conditional H⁻ and H₂⁺ result is
+bitwise unchanged when only the LW energy is raised. That is a
+limitation of the implemented rates.
+
+In `dffa362a`, both `src/opacity/AtomicData.jl` and the historical
+`archive/julia/ContinuumOpacity.jl` return zero below 0.125 μm
+(above 9.92 eV). Every quadrature node in the 11.2–13.59 eV LW
+group is outside the implemented H⁻ fit. The H₂⁺ reverse radiative
+rate uses group 2, and the group spectral temperature is fixed at
+the gas temperature. These choices explain the zero in this test.
+They cannot establish that the real photodetachment rate vanishes.
+Do not extrapolate the fit or use this result to waive a future
+H⁻ response check.
+
+As a positive control, deposit the same excess energy density
+(`change`, erg cm⁻³) in group 2 instead, with no other change to
+the initial state. In shell 99 the extra photodetachment rate times
+the proposed duration is 4.04 (`detach_opt`, compared to zero for
+`detach_lw`). The fractional change in the conditional steady H⁻
+density (`hm_opt`) is −0.948. The control tests the implemented
+band dependence. It does not evolve the ions or model a stellar
+spectrum. The [slowest relaxation time](../ions/kinetic/hydrogen/cloud/README.md)
+can exceed a timestep here. A direct dose alone cannot certify
+chemistry during illumination changes.
+
 ## Time resolution
 
 At each endpoint recover C f_sh independently from the stored grid
@@ -107,4 +136,13 @@ for f in steps pulse screen summary
 do
     cmp "$OUT/dose/$f.csv" "$p/early292/dose/$f.csv"
 done
+```
+
+For the additional band control use the [molecular inventory
+setup](../ions/kinetic/README.md#reproduction) with the solver
+checkout at `dffa362a`. Run from the verification checkout.
+
+```bash
+"${ij[@]}" test/lw_ion_pulse.jl "$OUT/coverage.csv"
+cmp "$OUT/coverage.csv" "$p/early292/dose/coverage.csv"
 ```
