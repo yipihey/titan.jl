@@ -1,5 +1,9 @@
 # Molecular ions change the inferred central support
 
+The [kinetic test](kinetic/README.md) recovers both inventories using
+the existing reaction rates and identifies a missing molecular term
+in the proton equation.
+
 The [coupled equilibrium check](equilibrium/README.md) repeats the force
 test with temperature, ionization and composition solved together.
 
