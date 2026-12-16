@@ -5,6 +5,7 @@
 [Velocity budgets](results/budget.csv) · [Individual impulses](results/impulses.csv) ·
 [Correction counts](results/cost.csv) · [LW limits](results/limits.csv) ·
 [H₂ photodissociation](results/dissociation.csv) ·
+[Gas energy by shell](results/heating.csv) ·
 [Process measurements](runtime.csv) · [Raw trials and checkpoints](trials.tar.xz)
 
 All 351 accepted substeps across five integrations pass the independent
@@ -77,6 +78,37 @@ check changes the cumulative loss by at most 1.75 × 10⁻⁶ in absolute
 fraction over these histories. Neither estimate includes the reverse
 reaction, changes to the field or indirect gas heating. These values
 cannot bound the response of the coupled system to removing LW.
+
+### Which terms explain the sensitivity in shell 21?
+
+The [gas energy budget](results/heating.csv) separates storage from
+the contributions to it. Positive contributions add specific energy
+to the gas. All entries are in erg/g from 260 through 278.
+
+| Parts | Change in gas energy | Pressure work | Artificial viscosity | LW group |
+|---:|---:|---:|---:|---:|
+| 1 | 1.0343 × 10¹² | 9.657 × 10¹¹ | 6.866 × 10¹⁰ | −0.45 |
+| 2 | 1.0711 × 10¹² | 9.562 × 10¹¹ | 1.148 × 10¹¹ | −0.84 |
+| 4 | 1.1479 × 10¹² | 9.503 × 10¹¹ | 1.977 × 10¹¹ | −2.00 |
+
+Halving the timestep from two to four parts adds 7.686 × 10¹⁰ erg/g
+to stored energy here. Viscous heating increases by 8.284 × 10¹⁰ erg/g
+while pressure work decreases by 5.982 × 10⁹ erg/g. The final interval
+from 277 to 278 supplies about 65% of the four-part viscous heat.
+The shock can reach this mass at different times in the three solutions.
+Test its timing, width and integrated heating over the entire passage
+under time and mesh refinement before changing any viscosity coefficient.
+
+Use the actual pressure work −(P_old + P_new) Δ(1/ρ)/2 and divide
+viscous work by shell mass. The `line` column uses the signed H₂
+luminosity difference applied to the gas solve. Each continuum group
+contributes −(ΔE + div)/ρ_new, including the low part of the IR energy
+and the moving volume correction in `div`. This measures the net energy
+assigned by the discrete joint balance. Directly subtracting gross
+emission and absorption can lose precision. `group3` denotes LW.
+The `error` column accumulates signed storage minus contributions.
+The solver tests the error on each substep relative to the local
+thermal scale. Small terms in this table can lie below that accuracy.
 
 ## Why the original group 6 check failed
 

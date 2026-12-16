@@ -56,12 +56,26 @@ def dissociation(new,old,r,lw,dt,rate):
         column+=dn
 
 
+def heating(k,new,old,mass,dt,field,energy,held):
+    """Specific energy gained by the gas, using the solved transport balance."""
+    a,b=old[k],new[k]
+    terms=dict(compression=-.5*(a["pressure"]+b["pressure"])*b["dv"],
+               viscosity=b["heat"]/mass[k],line=-dt*held[k]/mass[k])
+    for g in GROUPS:
+        group=field[g][k]
+        tail=b["ir_lo"]-a["ir_lo"] if g==1 else 0.
+        terms[f"group{g}"]=-math.fsum((group["E"],-energy[g][k],tail,group["div"]))/b["rho"]
+    stored=b["energy"]-a["energy"]
+    return dict(stored=stored,**terms,error=stored-math.fsum(terms.values()))
+
+
 class Replay:
     def __init__(self,rate=None):
         self.probes=[]
         self.impulses=defaultdict(list)
         self.rate=rate
         self.losses=defaultdict(list)
+        self.gains=defaultdict(list)
 
     def face(self,j,pressure,gravity,viscous,radiation):
         # At the 260 start, faces 7 and 8 bracket the comparison mass.
@@ -73,12 +87,13 @@ class Replay:
                      viscous=viscous,radiation=radiation,r=a["r"],T=a["T"],rho=a["rho"],h2=a["h2"])
             self.impulses[j].append(row)
 
-    def __call__(self,s,r,new,old,area,v,mass,dt,field,energy,flux,bath):
+    def __call__(self,s,r,new,old,area,v,mass,dt,field,energy,flux,bath,held):
         n=len(mass)
         self.s,self.new,self.old,self.mass=s,new,old,mass
         if self.rate is not None:
             for k,row in dissociation(new,old,r,field[3],dt,self.rate):
                 self.losses[k].append(row)
+                self.gains[k].append(heating(k-1,new,old,mass,dt,field,energy,held))
         for key,fn in (("temperature",lambda a,b:abs(math.log(b["T"]/a["T"]))),
                        ("density",lambda a,b:abs(math.log(b["rho"]/a["rho"]))),
                        ("molecular",lambda a,b:abs(b["h2"]-a["h2"])),
@@ -185,6 +200,7 @@ def study(root,previous,series,boundary,out):
     costs=[]
     limits=[]
     losses=[]
+    gains=[]
     profiles={}
     impulses=[]
     budget=[]
@@ -200,9 +216,10 @@ def study(root,previous,series,boundary,out):
         for k,rows in sorted(replay.losses.items()):
             assert len(rows)==len(s)
             for last in sorted({278,end}):
-                samples=[row for row,step in zip(rows,s,strict=True) if step["n"]<last]
-                totals={key:math.fsum(row[key] for row in samples) for key in rows[0]}
-                losses.append(dict(start=start,parts=parts,last=last,k=k,**totals))
+                for table,data in ((losses,rows),(gains,replay.gains[k])):
+                    samples=[row for row,step in zip(data,s,strict=True) if step["n"]<last]
+                    totals={key:math.fsum(row[key] for row in samples) for key in data[0]}
+                    table.append(dict(start=start,parts=parts,last=last,k=k,**totals))
         profiles[tag]=p
         history.extend(dict(start=start,parts=parts,**x) for x in s)
         costs.extend(dict(start=start,parts=parts,**x) for x in c)
@@ -222,6 +239,7 @@ def study(root,previous,series,boundary,out):
     save(out/"cost.csv",costs)
     save(out/"limits.csv",limits)
     save(out/"dissociation.csv",losses)
+    save(out/"heating.csv",gains)
     save(out/"comparison.csv",differences)
     save(out/"front.csv",probes)
     save(out/"impulses.csv",impulses)

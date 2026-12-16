@@ -108,7 +108,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
         v=[(a+b)/2 for a,b in zip(u0,u)]
         area=[4*math.pi/3*(a*a+a*b+b*b) for a,b in zip(r0,r)]
         if replay_work:
-            replay=replay_work(s,r,new,old,area,v,mass,dt,field,energy,flux,bath)
+            replay=replay_work(s,r,new,old,area,v,mass,dt,field,energy,flux,bath,held)
         loss=[]
         err=[]
         first=[]
