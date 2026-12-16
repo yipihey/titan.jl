@@ -22,6 +22,8 @@ function checkDisplay(text,value){
 }
 const expected=parse(fs.readFileSync(process.argv[3],"utf8"))
 const children=process.argv[4]?parse(fs.readFileSync(process.argv[4],"utf8")):null
+const work=process.argv[5]?parse(fs.readFileSync(process.argv[5],"utf8")):null
+const energyHistory=process.argv[6]?parse(fs.readFileSync(process.argv[6],"utf8")):null
 const labels={base:"1×",flat:"2× flat",t2:"2× T"}
 async function checkChildren(page){
  await page.selectOption("#parentPick","22")
@@ -63,6 +65,55 @@ async function checkChildren(page){
  await page.selectOption("#parentPick","26")
  assert.equal(await page.locator("#cells tr").count(),4)
  console.log("Verified 60 cells and exported shell 22",show)
+}
+async function checkWork(page,width){
+ const names={...labels,t4:"4× T"}
+ const measured=await page.evaluate(keys=>keys.map(({case:name,k,last,step})=>{
+   const s=series[["base","flat","t2","t4"].indexOf(name)]
+   const {rows,inner,outer}=rangeHistory(s,+k,+last)
+   const row=rows[step-1]
+   return {mass:outer-inner,time:row.time,time_lo:row.time_lo,
+     ...Object.fromEntries(components.map(([id],i)=>[id,row.values[i]]))}
+ }),work)
+ for(const [i,row] of work.entries()){
+   const got=measured[i]
+   for(const [key,value] of Object.entries(got)){
+     if(key==="time"||key==="time_lo")assert.equal(value,+row[key])
+     else close(value,+row[key])
+   }
+ }
+ await page.click("#pairEnd")
+ await page.selectOption("#loShell","21")
+ await page.selectOption("#hiShell","22")
+ assert((await page.textContent("#rangeNote")).includes("3.152%"))
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
+ const [download]=await Promise.all([page.waitForEvent("download"),page.click("#saveRange")])
+ const rows=parse(fs.readFileSync(await download.path(),"utf8"))
+ for(const [name,label] of Object.entries(names)){
+   const times=rows.filter(r=>r.grid===label)
+   const expected=(energyHistory||work).filter(r=>r.case===name&&r.k==="21"&&r.last==="22")
+   assert.equal(times.length,+expected.at(-1).step)
+   if(energyHistory)assert.equal(times.length,expected.length)
+   for(const r of expected){
+     const csv=times[r.step-1]
+     assert.equal(+csv.time_s,+r.time)
+     assert.equal(+csv.time_lo_s,+r.time_lo)
+     assert.equal(csv.contract.length,64)
+     close(csv.outer_g-csv.inner_g,+r.mass)
+     for(const k of ["compression","viscosity","stored","continuum","line","error"])
+       close(+csv[k+"_erg_g"],+r[k])
+   }
+ }
+ await page.selectOption("#parentPick","22")
+ await page.click("#oneShell")
+ assert((await page.textContent("#rangeNote")).includes("47.61%"))
+ await page.selectOption("#component","2")
+ assert((await page.textContent("#rangeNote")).includes("Viscous heat"))
+ await page.selectOption("#hiShell","19")
+ assert.equal(await page.inputValue("#loShell"),"19")
+ await page.evaluate(()=>jump(0))
+ assert((await page.textContent("#rangeNote")).includes("identical times"))
+ console.log(width,work.length,"energy comparisons and",rows.length,"exported steps")
 }
 async function check(browser,width){
  const page=await browser.newPage({viewport:{width,height:850},hasTouch:width<500})
@@ -126,6 +177,7 @@ async function check(browser,width){
  await page.evaluate(()=>jump(0))
  assert(await page.isDisabled("#exportPhase"))
  if(children)await checkChildren(page)
+ if(work)await checkWork(page,width)
  assert.deepEqual(errors,[])
  console.log(width,checked,"matched samples",shown)
  await page.close()

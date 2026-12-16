@@ -21,6 +21,8 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 #inside th:first-child{width:24%}#inside td:last-child{font-size:.94em}
 #cells .start td{border-top:2px solid #475064}
 #cellNote{min-height:4.4em;font-size:14px}#inside select{width:auto}
+#range .row select{width:auto}#range th{white-space:normal;vertical-align:bottom}
+#rangeNote{min-height:4.4em;font-size:14px}
 @media(max-width:550px){body{padding:10px}section,details{padding:10px}table{font-size:12px}canvas{height:224px}}
 </style>
 <main>
@@ -60,6 +62,22 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <p id="cellNote"></p>
 <small>The breakdown uses 2× flat minus 2× T at identical times. It separates differences in cell mass shares from differences in H₂ within each cell. The two inner cells may enclose different masses.</small>
 </section>
+<section id="range" hidden>
+<h2>Gas energy across a mass range</h2>
+<div class="row">
+<label>From shell <select id="loShell"></select></label>
+<label>Through <select id="hiShell"></select></label>
+<button id="oneShell">Use selected shell</button>
+</div>
+<p id="rangeMass"></p>
+<select id="component" aria-label="Accumulated energy term"></select>
+<canvas id="rangePlot" aria-label="Mass-averaged energy changes over time"></canvas>
+<small>Hours from step 260. Each curve follows the same original mass interval. Positive terms add gas energy. Drag to inspect a time.</small>
+<table><thead><tr><th>Grid</th><th>Hours</th><th>Pressure work</th><th>Viscous heat</th><th>Gas Δe</th></tr></thead><tbody id="rangeRows"></tbody></table>
+<p><small>All values in erg/g, averaged by mass and accumulated from the start. Gas Δe includes H₂ line exchange and all six continuum groups. The residual is Δe minus the signed contributions.</small></p>
+<p id="rangeNote"></p>
+<button id="saveRange">Export range history</button>
+</section>
 <section id="phase" hidden>
 <h2>When does the gas reach the same density?</h2>
 <p id="densityRef"></p>
@@ -87,7 +105,9 @@ const grids=["1×","2× flat","2× T","4× T"]
 if(mesh){
  $("phase").hidden=false
  $("inside").hidden=false
- for(let j=1;j<=100;j++)$("parentPick").add(new Option(j,j))
+ $("range").hidden=false
+ for(const id of ["parentPick","loShell","hiShell"])for(let j=1;j<=100;j++)$(id).add(new Option(j,j))
+ $("loShell").value=21;$("hiShell").value=22
  document.title="Grid refinement · Titan"
  document.querySelector("h1").textContent="Resolving the compression front"
  document.querySelector("main > p").textContent="Run 69 from step 260 · Same 0.10 change limit on four grids. Select a mass on the finest grid to compare the shells containing it."
@@ -122,6 +142,9 @@ const fmt=x=>x==null?"—":x===0?"0":Math.abs(x)<.001||Math.abs(x)>=1e4?x.toExpo
 function choices(node,list){list.forEach((f,i)=>node.add(new Option(f[1]+" · "+f[2],i)))}
 choices($("quantity"),shellFields)
 choices($("diagnostic"),traces)
+const components=[["stored","Gas energy change"],["compression","Pressure work"],["viscosity","Viscous heat"],
+                  ["line","H₂ line exchange"],["continuum","Continuum exchange"],["error","Gas energy residual"]]
+choices($("component"),components.map(([id,label])=>[id,label,"erg/g"]))
 async function fetchSeries(m,i,old){
  const headers={}
  if(old?.digest)headers["X-Titan-Prefix"]=old.bytes.byteLength+":"+old.digest
@@ -279,6 +302,58 @@ function inside(k,selected){
  }
  $("cellNote").textContent=text
 }
+// One range per immutable series. A replaced live series gets a new
+// cache entry, and changing the range releases the previous history.
+const rangeCache=new WeakMap()
+function rangeHistory(s,lo,hi){
+ const cached=rangeCache.get(s)
+ if(cached&&cached.lo===lo&&cached.hi===hi)return cached
+ const {start}=parentSpan(s,lo),end=parentSpan(s,hi)
+ const stop=end.start+end.count,grid=s.frames[0].zones
+ const lower=j=>grid[j-1]?.mass??0
+ const inner=lower(start),outer=lower(stop)
+ const weights=grid.slice(start,stop).map((z,j)=>(z.mass-lower(j+start))/(outer-inner))
+ const sums=new Float64Array(components.length)
+ const rows=s.frames.map(h=>{
+   for(let j=0;j<weights.length;j++){
+     const z=h.zones[start+j],w=weights[j]
+     sums[0]+=w*z.stored;sums[1]+=w*z.compression;sums[2]+=w*z.viscosity
+     sums[3]+=w*z.line;sums[4]+=w*(z.group1+z.group2+z.group3+z.group4+z.group5+z.group6)
+     sums[5]+=w*z.error
+   }
+   return {step:h.step,time:h.time,time_lo:h.time_lo,values:sums.slice()}
+ })
+ const item={lo,hi,inner,outer,rows}
+ rangeCache.set(s,item)
+ return item
+}
+function ranges(){
+ return series.map(s=>rangeHistory(s,+$("loShell").value,+$("hiShell").value))
+}
+function showRange(selected){
+ const all=ranges(),{inner,outer}=all[0]
+ $("rangeMass").textContent="Enclosed mass "+fmt(inner)+" to "+fmt(outer)+" g · "+fmt(outer-inner)+" g of gas"
+ const col=$("component").selectedIndex
+ const table=$("rangeRows")
+ table.replaceChildren()
+ const current=all.map(({rows},i)=>selected[i]?rows[selected[i].step-1]:null)
+ const point=row=>[row.time/3600,row.values[col]]
+ plot("rangePlot",all.map(a=>a.rows.map(point)),current.map(a=>a&&point(a)),[0,times.at(-1)/3600])
+ current.forEach((r,i)=>{
+   const row=table.insertRow(),label=row.insertCell()
+   label.style.color=colors[i];label.textContent=grids[i]
+   const values=r?[r.time/3600,r.values[1],r.values[2],r.values[0]]:[null,null,null,null]
+   values.forEach(v=>row.insertCell().textContent=fmt(v))
+ })
+ const [a,b]=current.slice(2)
+ let note="The 2× T and 4× T samples need identical times for a direct comparison."
+ if(a&&b&&a.time===b.time&&a.time_lo===b.time_lo){
+   const delta=b.values[col]-a.values[col]
+   note=components[col][1]+" · 4× T minus 2× T at the same time is "+fmt(delta)+" erg/g."
+   if(col===0&&a.values[col])note+=" Relative to the magnitude of the 2× T change, "+fmt(100*delta/Math.abs(a.values[col]))+"%."
+ }
+ $("rangeNote").textContent=note
+}
 function crossing(s,k,ref){
  let a=null,pair=[],count=0,at=null
  for(const h of s.frames){
@@ -375,6 +450,7 @@ function draw(){
  if(mesh){
    phase(indices[0]+1,selected.at(-1))
    inside(indices[0]+1,selected)
+   showRange(selected)
  }
  $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+midpoint(series.at(-1),k).toExponential(5)+" g":"")
  $("time").textContent=(selection/3600).toFixed(4)
@@ -421,8 +497,8 @@ $("shell").oninput=()=>{
  if($("axis").value==="local"&&(x<=11||x>30))$("axis").value="all"
  draw()
 }
-for(const id of ["quantity","axis","diagnostic"])$(id).onchange=draw
-for(const id of ["history","tracking","profile"]){
+for(const id of ["quantity","axis","diagnostic","component"])$(id).onchange=draw
+for(const id of ["history","tracking","profile","rangePlot"]){
  const canvas=$(id)
  function pick(e){canvas.pick?.(e.clientX-canvas.getBoundingClientRect().left)}
  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pick(e)}
@@ -456,6 +532,22 @@ $("parentPick").onchange=()=>{
  $("shell").oninput()
 }
 $("pairEnd").onclick=()=>{stop();$("follow").checked=false;choose(meta.target)}
+for(const id of ["loShell","hiShell"])$(id).onchange=()=>{
+ if(+$("loShell").value>+$("hiShell").value)$(id==="loShell"?"hiShell":"loShell").value=$(id).value
+ draw()
+}
+$("oneShell").onclick=()=>{
+ $("loShell").value=$("hiShell").value=$("parentPick").value
+ draw()
+}
+$("saveRange").onclick=()=>{
+ if(!series.length)return
+ const lines=[["grid","contract","first","last","inner_g","outer_g","step","time_s","time_lo_s",...components.map(([key])=>key+"_erg_g")].join(",")]
+ ranges().forEach(({lo,hi,inner,outer,rows},i)=>{
+   for(const h of rows)lines.push([grids[i],series[i].contract,lo,hi,inner,outer,h.step,h.time,h.time_lo,...h.values].join(","))
+ })
+ exportCSV(lines,"cloud-energy.csv")
+}
 $("exportCells").onclick=()=>exportCSV(["grid,contract,parent,step,time_s,time_lo_s,k,inner_g,outer_g,mass_share,rho_g_cm3,pressure_dyn_cm2,T_K,h2_H_fraction,compression_erg_g,viscosity_erg_g,direct_lw_loss_H_fraction",...cellRows],"cloud-cells.csv")
 $("exportPhase").onclick=()=>exportCSV(["grid,contract,parent,role,rises,step,time_s,time_lo_s,enclosed_g,rho_g_cm3,pressure_dyn_cm2,T_K,h2_H_fraction,u_cm_s",...phaseRows],"cloud-density.csv")
 $("refresh").onclick=refresh
