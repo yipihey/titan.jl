@@ -293,7 +293,9 @@ def launch(a):
             )
         (out / "failure.json").unlink(missing_ok=True)
         try:
+            startup = ["--compiled-modules=existing"] if a.existing_cache else []
             julia(
+                *startup,
                 ROOT / "scripts/experiment.jl",
                 a.command,
                 out,
@@ -392,6 +394,8 @@ def main():
     migrate.add_argument("destination", type=Path)
     for name in ("run", "resume", "branch", "replay"):
         cmd = commands.add_parser(name)
+        cmd.add_argument("--existing-cache", action="store_true",
+                         help="Use existing Julia module caches without building new package images")
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         if name == "run":

@@ -1,6 +1,7 @@
 """Fast process and lineage tests. Solver continuation lives in test_experiment.jl."""
 
 import importlib.machinery
+import io
 import json
 import sys
 import tempfile
@@ -20,6 +21,27 @@ class Supervisor(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
+
+    def test_existing_cache_only_changes_julia_startup(self):
+        out = self.root / "check"
+        argv = ["titan", "run", "eulerian", "--out", str(out), "--existing-cache"]
+        meta = {"files": {}, "git": "test", "args": argv[1:]}
+
+        def worker(flag, script, action, directory, problem, *args):
+            self.assertEqual(flag, "--compiled-modules=existing")
+            self.assertEqual(script, cli.ROOT / "scripts/experiment.jl")
+            self.assertEqual((action, directory, problem), ("run", out, "eulerian"))
+            self.assertNotIn(flag, args)
+            (out / "status.toml").write_text('step=1\nstate="target"\n')
+
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(cli, "provenance", return_value=(meta, b"")),
+            patch.object(cli, "julia", worker),
+            patch.object(sys, "stdout", io.StringIO()),
+        ):
+            cli.main()
+        self.assertIn("--existing-cache", json.loads((out / "events.jsonl").read_text())["args"])
 
     def test_line_iteration_requires_coupled_transfer(self):
         out = self.root / "unused"

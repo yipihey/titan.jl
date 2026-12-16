@@ -24,6 +24,16 @@ environment, status and list-problems need no Julia start. The launcher
 defaults to two Julia threads and one BLAS, precompile and image worker.
 The solver can still allocate substantial memory during compilation.
 
+For a short check on a cold checkout, use
+`bin/titan run eulerian --out runs/check --nz 12 --steps 2 --existing-cache`.
+This passes `--compiled-modules=existing` to Julia. It can load a matching
+package image and otherwise compiles code as needed in this process.
+It skips building a new package image. This can save memory during
+startup. Repeated launches without a matching image may each pay the
+compilation cost. The default still allows a reusable image to be built.
+The option also works on `branch`, `replay` and `resume`. Each invocation
+records the option in its event log. All source and restart checks apply.
+
 ## Choose a physical problem
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |
