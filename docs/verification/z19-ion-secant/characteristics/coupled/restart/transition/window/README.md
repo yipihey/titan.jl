@@ -60,6 +60,18 @@ lengths differ. Compare the outer checkpoint fields and the complete
 embedded HDF5 datasets separately. This comparison also requires
 equal next timestep, rejection counts, angular digest and step record.
 
+## Full six-pass window
+
+The [accepted sequence](check230/accepted.csv) reaches 230.
+A Newton failure at 211 caused one retry at half the duration.
+The two shorter steps 211 and 212 together reach the same clock
+as the original step 211. This is the last [matching endpoint](check230/matched.csv).
+The two schedules now differ, so the 0.0672% density difference
+and 0.575% scalar IR difference there include temporal errors.
+By 230 this trial is still at 2032 K in the centre, with maximum
+pair depth 0.00437. Equal step numbers cannot establish relative
+speed or accuracy after the split.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#commands). The trial requests
@@ -75,6 +87,9 @@ PYTHONPATH=test:scripts python3 -B test/check_scatter_window.py \
 PYTHONPATH=test:scripts python3 -B test/check_scatter_window.py \
     "$LEG" "$d/window/series" 6 203 "$OUT/verify203"
 diff -r "$d/window/check203" "$OUT/verify203"
+PYTHONPATH=test:scripts python3 -B test/check_scatter_window.py \
+    "$LEG" "$d/window/series" 6 230 "$OUT/verify230"
+diff -r "$d/window/check230" "$OUT/verify230"
 ```
 
 Run a cold restart independently once checkpoint 201 is available.
