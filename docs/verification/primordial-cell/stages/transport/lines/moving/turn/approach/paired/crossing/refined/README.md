@@ -1,5 +1,9 @@
 # Resolving energy exchange in the compressed gas
 
+The [adaptive follow-up](clock/README.md) starts from the same cloud,
+then chooses timesteps from pressure, compression and dissipation.
+It also identifies which radiation group limits the last Newton correction.
+
 [Step histories](results/steps.csv) · [Newton limits](results/limits.csv) ·
 [Matched refinements](results/comparison.csv) · [Heating and H₂ losses](results/heating.csv) ·
 [Individual increments](results/front.csv) · [Runtime](runtime.csv) ·

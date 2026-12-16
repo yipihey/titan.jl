@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [adaptive cloud study](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/README.md)
+found zero opportunities to stop on LW alone in 6,011 corrections.
+The band immediately below LW led 894 of 898 final corrections.
+Reusing the matrix factorization while refreshing the full radiation
+field saved 8–10% of elapsed time in two sets of nine paired step
+experiments with H₂ line transfer. This remains an offline test.
+
 In [three fresh trials from 260](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/README.md),
 LW was largest before 956 of 2,638 Newton corrections in accepted
 steps. It was never the only remaining failed ordinary residual.
