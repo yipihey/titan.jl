@@ -23,7 +23,7 @@ case "$name" in
         stop=280
         options=(--continuation 200)
         cmp "$leg/steps.csv" "$root/ref/steps.csv" ;;
-    x2|x4)
+    x2|x4|x8|x16|x32)
         parts=${name#x}
         # Reference windows may start at different checkpoints.
         read -r start count < <(awk -F, '

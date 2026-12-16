@@ -69,7 +69,7 @@ def append_faces(binary, raw, pos, keys, faces):
         binary.extend(struct.pack("<f",math.nan))  # No exterior dual volume.
 
 
-def profiles_at(data, samples, pairs):
+def ir_profiles(data):
     angular, scalar = data["2/energy"], data["2/scalar"]
     yield angular
     yield scalar
@@ -78,6 +78,10 @@ def profiles_at(data, samples, pairs):
     for key in ("power_c", "lab", "transport"):
         yield [C_LIGHT*((h*a+g*b)/(h+g)) for a,b in
                zip(data["1/"+key][1:], data["2/"+key][1:], strict=True)]
+
+
+def profiles_at(data, samples, pairs):
+    yield from ir_profiles(data)
     for key in ("shield", "unshielded", "direct", "net"):
         yield [abs(float(r[key])) for r in samples]
     if pairs:
@@ -244,6 +248,10 @@ def pack(series, frames, audit, dest, prefix_audit=None, competition=None, suppo
                           "Compare by physical clock. Steps "+", ".join(map(str,starts))+
                           " include compilation. LW shielding affects chemistry. Direct photon and gas "
                           "energy exchange for this reaction remains missing.")
+    finish_snapshot(index,binary,details,perf,solver,dest)
+
+
+def finish_snapshot(index,binary,details,perf,solver,dest):
     with TemporaryDirectory() as tmp:
         files = Path(tmp)
         write(files/"perf.csv", perf)

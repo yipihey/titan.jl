@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 core motion \u00d732",
+    "source_id": "612d0549a707e2ef7a2cfaa13e49ef5060c968e71e0e42d5342353d148963af3",
+    "provenance_id": "28437c3ca8e67157b897edca1ae499d2715c519584c36c36317ec181d6949cf9",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Time refinement of the experimental mixed IR branch from Run 66. The 32 steps span only the original interval 291\u2013292. The first includes compilation. Core tracks follow the mass inside face 1 at step 279. The active chemistry has no stored molecular ions. Hot cells extrapolate LW shielding. Band absorption uses continuum opacity. Direct energy exchange from LW dissociation is missing."
+  },
+  "raw_sha256": "f9e3e81f4e112e990830a9c6c28396818e7d1767aef60a3ac5074b2cfd8c1aa9",
+  "files": {
+    "frames.json": "f6767ead0ce43866a09335d69cc8559ae943bdb9ec6fc2821416aecaf9202dad",
+    "frames.b4.gz": "6b753532ee6fc76b7b537a6d1208b2ddea3a1cbb46b97b5580280f86f69b7319",
+    "perf.csv": "19824ea98ed3569e84a300f3491acdfd34d35539eb22b899f11497b0ba8573c6"
+  }
+}

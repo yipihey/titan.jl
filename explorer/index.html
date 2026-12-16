@@ -291,6 +291,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <button id="profileCSV">Profile CSV</button><button id="trackCSV">History CSV</button>
     </div>
     <p class="note" id="definition"></p>
+    <div class="bar" id="massControl" hidden>
+      <div class="ctl"><label for="massTarget">Enclosed mass (M☉)</label>
+        <input id="massTarget" type="number" min="0" step="any" style="width:10em" aria-describedby="massHint"></div>
+      <button id="trackMass" type="button">Track mass</button>
+      <span class="note" id="massHint">Leave blank to follow the selected zone’s current central mass coordinate.</span>
+    </div>
     <details class="hist"><summary>Data and definitions</summary>
       <p class="note" id="srcnote"></p>
       <p id="origin" style="overflow-wrap:anywhere"></p>
@@ -1013,6 +1019,8 @@ for (const [key,label,note] of [
   ["lw_held_heat","LW · heating sensitivity to previous field","Use the previous LW energy and flux. "+lwHeatNote],
   ["lw_perturb_heat","LW · heating sensitivity to ±0.5%","Scale LW energy and flux together and show the larger response. Blank outside the tested steps. "+lwHeatNote],
   ["lw_held_chem","LW · H₂ exposure change with previous field","Peak absolute change in shielded forward dissociation rate per molecule times Δt using previous LW energy at fixed endpoint material state. Excludes subsequent chemical changes."],
+  ["lw_cold_lag","LW · H₂ exposure change within temperature range","Peak Δt times the absolute change in shielded forward rate per molecule using previous LW energy with endpoint gas. Includes only shells between 10 and 10,000 K at the start, intermediate stage and end. Column and illumination assumptions still apply."],
+  ["lw_absorption_lag","LW · absorption change with previous field","Maximum over shells of Δt c κ₃ |E₃,end − E₃,start| / cₛ² at fixed endpoint opacity and sound speed. Measures stiffness. The coupled gas can relax during the step, so this is not its temperature error."],
   ["lw_held_impulse","LW · impulse sensitivity to previous field","Use previous LW energy and flux at fixed endpoint material state. Maximum over interior faces of Δt times the sum of absolute changes in radiative acceleration by group divided by the smaller adjacent sound speed."],
   ["mix_h2_score","Step error / tolerance · H₂ abundance","Peak normalized error in the accepted attempt, shown only when the fraction of hydrogen nuclei in H₂ sets the largest error. Acceptance limit 1.2."],
   ["lw_central_thermal","LW · central energy / thermal energy","Central band energy divided by the Planck integral over this group at the gas temperature. A value near one alone does not establish equilibrium."],
@@ -1031,6 +1039,17 @@ for (const [key,label,note] of [
 couplingNotes.lw_inner_depth = "Mean group 3 transport optical depth of the first two shells at the accepted endpoint. The first interior face uses the thin limit alone through 0.1 and the momentum equation alone from 1.";
 couplingNotes.lw_inner_weight = "Weight of the thin constraint at the first interior face. One means pure streaming and zero means the momentum equation alone. The thin mismatch is only defined at weight one.";
 couplingTracks.stream_lab_imbalance = ["Unadjusted step imbalance (erg)",false];
+for (const [key,label,definition] of [
+  ["mass_solar","Enclosed mass (M☉)","Gas initially inside the first interior face at step 279."],
+  ["radius","Radius (cm)","Radius enclosing this mass, with uniform density in each shell."],
+  ["velocity","Velocity (cm/s)","Gas velocity interpolated linearly in radius between faces. Outward positive."],
+  ["radius_rate","Radius rate (cm/s)","Motion of the mass coordinate inferred from the first cell’s mass flux. Can differ numerically from the interpolated gas velocity."],
+  ["accel","Acceleration (cm/s²)","Rate of change of the interpolated velocity. Includes the motion of the sampled radius through the fixed grid."],
+  ["face_u","Fixed face velocity (cm/s)","Velocity of the gas at the first interior grid face. Its enclosed mass changes with time."]
+]) {
+  couplingTracks["core_"+key] = ["Core · "+label,false];
+  couplingNotes["core_"+key] = definition+" Experimental cloud replay. The tracked mass stays inside zone 1. Values use native checkpoint precision. Select recent time in seconds to separate closely spaced outputs.";
+}
 couplingTracks.stream_boundary_shift = ["IR boundary correction (erg)",false];
 const gasTerms = {
   tr_gas_erg:["TR · gas residual (erg)","Trapezoidal stage, including the BDF history weight."],
@@ -2683,14 +2702,47 @@ const xdesc = (q, xk) => xk === "recent_s" ? fmt(q.recent_s) + " s" : xk === "t"
 
 // Keep the chosen index independent of the probe, which can move when
 // replaying an earlier frame with fewer zones. Sample only on demand.
+function hasMass(R) {
+  return R?.source.regular_sphere===true && R.desc.logm_o?.includes("[M_sun]") &&
+    R.desc.logm?.includes("[M_sun]") && R.desc.logr_o?.includes("[R_sun]");
+}
+function matchingTrack(R,track) {
+  return R?.desc[track.field]===track.definition && (!track.mass || hasMass(R));
+}
+// Sample by the first enclosing face. The input precision is the
+// stored Float32 log mass. Never bridge missing or degenerate shells.
+function massSample(fr,track) {
+  const m=fr.f.logm_o, r=fr.f.logr_o, q=fr.f[track.field];
+  if (!m || !r || !q) return null;
+  let inner=0;
+  for (let k=0;k<fr.n;k++) {
+    const outer=10**m[k];
+    if (!finite(outer) || !(outer>inner)) return null;
+    if (outer>=track.mass) {
+      const a=k ? 10**r[k-1] : 0, b=10**r[k];
+      if (!(b>a && finite(b) && finite(a))) return null;
+      const f=(track.mass-inner)/(outer-inner);
+      const radius=Math.cbrt((1-f)*a*a*a+f*b*b*b);
+      let value=q[k];
+      if (track.field==="u_outer") {
+        const left=k ? q[k-1] : 0;
+        value=f===1 ? q[k] : left+(q[k]-left)*(radius-a)/(b-a);
+      }
+      return {zone:k+1,radius,value:finite(value)?value:NaN};
+    }
+    inner=outer;
+  }
+  return null;
+}
 function zoneValue(fr, track) {
+  if (track.mass) return massSample(fr,track)?.value ?? NaN;
   const v = fr.f[track.field]?.[track.zone - 1];
   return finite(v) ? v : NaN;
 }
 function fillTrackSel() {
   const R = RUNS[ST.run], sel = $("ty"), cur = sel.value, keys = R && R.scalars ? R.scalars.filter(k => !["nz","t_yr","step","recent_s"].includes(k)) : [];
   const track = ST.zoneTrack;
-  if (track && R?.desc[track.field] === track.definition) keys.unshift("@zone");
+  if (track && matchingTrack(R,track)) keys.unshift("@zone");
   if (R?.formation) keys.unshift("@formation");
   if (R?.source?.depth_replay_id) keys.unshift("@depth");
   if (R?.scalars?.includes(hdLoss)) keys.unshift("@cooling");
@@ -2730,8 +2782,15 @@ function drawTrack() {
   const track = yk === "@zone" ? ST.zoneTrack : null;
   $("trh").textContent = track ? track.label : (SLAB[yk] || [yk])[0];
   $("zoneNote").hidden = !track;
-  if (track) $("zoneNote").textContent = track.definition +
-    ". The zone number stays fixed as the mesh changes. It may sample different gas and radii over time or across runs. Only matching field definitions are compared. Missing samples leave gaps. History CSV includes this series.";
+  if (track) {
+    const sampling = track.mass ? " Fixed enclosed mass. Radius assumes uniform density within each shell. " +
+      (track.field==="u_outer" ? "Velocity is linear in radius between faces, with zero velocity at the origin." :
+        "Values use the containing zone unchanged, including its outer face for face fields. A zone switch can cause a jump.") +
+      " Float32 log coordinates limit accuracy in narrow shells. Mixing can change which material is present." :
+      " The zone number stays fixed as the mesh changes. It may sample different gas and radii over time or across runs.";
+    $("zoneNote").textContent = track.definition + "." + sampling +
+      " Only matching field definitions are compared. Missing samples leave gaps. History CSV includes this series.";
+  }
   const siteTrack = Object.hasOwn(siteTracks, yk);
   const coupling = Object.hasOwn(couplingNotes, yk);
   const acoustic = Object.hasOwn(acousticLabels, yk);
@@ -2829,7 +2888,7 @@ function drawTrack() {
   const ylog = (SLAB[yk] || ["", false])[1], series = [];
   for (const key of RUNNAMES().slice().reverse()) {
     const R = RUNS[key]; if (!R || !R.frames.length || !onTrack(key)) continue;
-    if (track ? R.desc[track.field] !== track.definition : !R.scalars.includes(yk)) continue;
+    if (track ? !matchingTrack(R,track) : !R.scalars.includes(yk)) continue;
     series.push({ key, pts: R.frames.map(fr => { const x = trackX(fr), v = track ? zoneValue(fr, track) : fr.s[yk]; return [x, ylog ? lgp(v) : v] }) });
   }
   const xs = [], ys = []; series.forEach(S => S.pts.forEach(([x, y]) => { if (finite(x) && finite(y)) { xs.push(x); ys.push(y) } }));
@@ -2846,6 +2905,10 @@ function drawTrack() {
   historyMap(cv, cur ? { A, xs:cur.pts.map(([x,y]) => finite(y) ? x : NaN),
     label:(q,i) => {
       const value = xdesc(q, xk) + "  ·  " + fmt(track ? cur.pts[i][1] : q[yk]) + (xk !== "step" ? "  ·  step " + q.step : "");
+      if (track?.mass) {
+        const sample=massSample(RUNS[ST.run].frames[i],track);
+        return sample ? value+" · zone "+sample.zone+" · r "+fmt(sample.radius)+" R☉" : value;
+      }
       if (!lwCentre || !finite(q.lw_centre_power)) return value;
       const a = q.lw_centre_power, b = q.lw_centre_required;
       return value + (a*b<0 ? " · opposite directions" : "") +
@@ -3201,6 +3264,10 @@ function probe() {
   if (+zone.value > fr.n) zone.value = fr.n;
   const k = field.value, z = +zone.value;
   $("trackZone").disabled = !Number.isInteger(z) || z < 1 || z > fr.n;
+  $("massControl").hidden = !hasMass(R);
+  const centre = fr.f.logm?.[z-1];
+  $("massTarget").placeholder = finite(centre) ? fmt(10**centre) : "Zone centre";
+  $("trackMass").disabled = !(probeMass()>0);
   const v = fr.f[k][z - 1];
   $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
     finite(v) ? v.toPrecision(9) : "Unavailable";
@@ -3234,8 +3301,16 @@ function exportCSV(profile) {
   }
   if (!profile && $("ty").value === "@zone") {
     const track = ST.zoneTrack;
-    header.push("zone_" + track.zone + "_" + track.field);
-    rows.forEach((row,i) => row.push(zoneValue(R.frames[i], track)));
+    if (track.mass) {
+      header.push("target_mass_Msun","containing_zone","mass_radius_Rsun","mass_"+track.field);
+      rows.forEach((row,i) => {
+        const m=massSample(R.frames[i],track);
+        row.push(track.mass,m?.zone,m?.radius,m?.value);
+      });
+    } else {
+      header.push("zone_" + track.zone + "_" + track.field);
+      rows.forEach((row,i) => row.push(zoneValue(R.frames[i], track)));
+    }
   }
   downloadCSV(R,header,rows,profile ? "-step-" + fr.s.step : "-history");
 }
@@ -3276,14 +3351,24 @@ function selectZone() {
 }
 $("zone").addEventListener("input", selectZone);
 $("field").addEventListener("change", probe);
-$("trackZone").addEventListener("click", () => {
+function probeMass() {
+  const R=RUNS[ST.run], input=$("massTarget");
+  if (!hasMass(R) || input.validity.badInput) return NaN;
+  const mass=input.value==="" ? 10**R.frames[ST.i].f.logm?.[$("zone").valueAsNumber-1] : input.valueAsNumber;
+  return finite(mass) && mass>0 ? mass : NaN;
+}
+$("massTarget").addEventListener("input",()=>{ $("trackMass").disabled=!(probeMass()>0); });
+function startProbeTrack(mass) {
   const zone = $("zone").valueAsNumber, field = $("field").value;
-  ST.zoneTrack = { zone, field, definition:RUNS[ST.run].desc[field], label:"Zone " + zone + " · " + field };
+  const coordinate=mass ? fmt(mass)+" M☉" : "Zone "+zone;
+  ST.zoneTrack = { zone, mass, field, definition:RUNS[ST.run].desc[field], label:coordinate+" · "+field };
   fillTrackSel();
   $("ty").value = "@zone";
   drawTrack();
   $("sec_track").scrollIntoView();
-});
+}
+$("trackZone").addEventListener("click",()=>startProbeTrack(null));
+$("trackMass").addEventListener("click",()=>{ const m=probeMass(); if (m>0) startProbeTrack(m); });
 function replayComparison(depth=false) {
   const R = RUNS[ST.run];
   if (!R?.source?.[depth ? "depth_replay_id" : "ir_replay_id"]) return;

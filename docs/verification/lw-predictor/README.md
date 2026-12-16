@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In the [hot cloud comparison](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/turn/mass/README.md)
+the LW score never controls a step. Shell 14 loses 26.6% of its
+H₂ with very little modeled direct LW destruction. Continuum
+absorption still makes it unsafe to freeze this band.
+
 The [92-step exposure study](limits/README.md) separates the onset
 of the conservative exposure veto from sensitivity to gas energy.
 It finds that even very small shielded dissociation can coincide

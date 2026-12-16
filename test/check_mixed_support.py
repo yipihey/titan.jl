@@ -162,8 +162,12 @@ def central_difference(faces):
                 remainder=measured-estimate,velocity_gap=a["velocity"]-b["velocity"])
 
 
-def verified(origin,series,path,boundary):
-    initial,contract=mixed_contract(origin)
+def verified(origin,series,path,boundary,*,refinement=None):
+    if refinement is None:
+        initial,contract=mixed_contract(origin)
+    else:
+        parent,reference,parts,previous=refinement
+        initial,contract=mixed_contract(parent,reference,parts,restart=(origin,previous))
     manufactured(initial.state["r"])
     manufactured(list(range(33)))
     manufactured([0.,1.,1.1,1.3,2.5,4.,4.1,5.])

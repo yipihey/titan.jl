@@ -1,5 +1,9 @@
 # Does the central motion reverse with shorter steps?
 
+The [fixed enclosed mass test](mass/README.md) refines the last
+interval through 32 substeps starting at 291. It also separates
+LW timestep influence from gas absorption sensitivity.
+
 Yes, with the same chemistry and grid. The [molecular inventory
 test](../ions/README.md) shows why that result alone cannot establish
 a physical reversal. All three calculations share the original
