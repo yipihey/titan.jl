@@ -11,7 +11,7 @@ uses 525,307 bytes. The [history replay](checked/history.csv)
 matches all 715,638 retained angular pieces. The [centre at
 260](checked/states.csv) has T = 7651.72 K, ρ = 5.691 × 10⁻⁴
 g cm⁻³ and 18.76% of hydrogen nuclei in molecules. This is an
-experimental continuation. The [Run 67 replay](view/snapshot.json)
+experimental continuation. The [Run 67 replay](pair-view/snapshot.json)
 covers steps 201–260.
 
 ## Timestep and nonlinear accuracy
@@ -247,8 +247,8 @@ diff -r "$q/refinement" "$t"
 
 The [60 frames](frames.csv) retain every earlier radial profile.
 Steps 253 and 254 use the new replay's timers. Steps 201, 235
-and 253 include compilation. The binary profiles compress from
-3,432,000 to 979,365 bytes. Both browser sizes (375 and 1280 px)
+and 253 include compilation. The [initial binary profiles](view/snapshot.json)
+compress from 3,432,000 to 979,365 bytes. Both browser sizes (375 and 1280 px)
 reproduced all 60 clocks and 26 accepted error scores, including
 the overlapping restart. Run 66 still contains steps 0–230.
 
@@ -270,4 +270,34 @@ diff -r "$q/view" "$OUT/view260"
 bin/titan explore --first-run 66 "$r/through230/view" "$q/view"
 # In a second terminal, use the printed loopback URL including its trailing slash.
 NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$v"
+```
+
+### Shielding and chemical relaxation
+
+The [extended replay](pair-view/snapshot.json) adds outward H₂
+column and neutral relaxation time profiles. Its profile payload
+is 999,671 compressed bytes for 3,480,000 decoded bytes. The
+[source table](competition/pairs.csv) covers all 6,000 shell
+samples. The last 800 agree exactly with the [independent restart
+audit](../early264/competition/README.md). That report defines the
+frozen-coefficient perturbation and explains its limitations.
+
+In the [time histories](competition/summary.csv), compare the
+number of shells above the slab comparison column, central
+unshielded LW loss divided by neutral collisional loss, and the
+central fractional response of H₂ in this local test. Do not
+interpret the latter as the time evolution of the saved state.
+The phone and desktop checks verify all histories and the first
+and last radial exports against the native table.
+
+```bash
+"${j[@]}" test/check_lw_competition.jl "${inputs[@]}" "$a" "$OUT/pairs260" 200 201 260
+python3 -B test/check_lw_competition.py 200 "$a" "$OUT/pairs260/pairs.csv" "$OUT/pairs260/summary.csv"
+diff -r "$q/competition" "$OUT/pairs260"
+python3 -B test/build_mixed_replay.py --competition "$OUT/pairs260" --prefix-audit "$v" \
+    "$a" "$OUT/frames260" "$q" "$OUT/pair-view"
+diff -r "$q/pair-view" "$OUT/pair-view"
+bin/titan explore --first-run 66 "$r/through230/view" "$q/pair-view"
+# Use the new loopback URL in the second terminal.
+NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$v" "$q/competition"
 ```

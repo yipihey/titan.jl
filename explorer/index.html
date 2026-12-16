@@ -578,6 +578,8 @@ const PANELS = [
   { s: "struct", t: "LW forward rate × step duration", log: true, cur: true, leg: true,
     c: [["lw_unshielded","before shielding",false,false,"--run-b"], ["lw_direct","after shielding",false,false,"--run-a"]] },
   { s: "struct", t: "H₂ self-shielding factor", log: true, cur: true, c: [["lw_shield"]] },
+  { s: "struct", t: "Outward H₂ column (cm⁻²)", log: true, cur: true, c: [["lw_column"]] },
+  { s: "struct", t: "Neutral H₂ relaxation time (s)", log: true, cur: true, c: [["h2_neutral_s"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
   { s: "struct", t: "H nuclei density (cm⁻³)", log: true, cur: true, c: [["nH_tot","H nuclei"]] },
   { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -999,6 +1001,10 @@ for (const [tag,label,when] of [
 }
 couplingTracks.lw_inner_depth = ["LW · central pair optical depth",true];
 couplingTracks.lw_inner_weight = ["LW · central streaming weight",false];
+couplingTracks.lw_above_column = ["LW · shells above 10²⁰ cm⁻²",false];
+couplingNotes.lw_above_column = "Number of shells with outward H₂ column above the 2011 slab comparison range. This is a diagnostic only. Temperature, populations and the illumination geometry also affect validity.";
+couplingTracks.lw_central_implicit = ["LW · central H₂ response without shielding",false];
+couplingNotes.lw_central_implicit = "Offline estimate of the fractional change in central H₂ if both LW directions were unshielded. Positive means more H₂. Only the neutral three-body and LW pairs respond over Δt at fixed gas temperature, radiation field and collider coefficients.";
 const lwHeatNote = "Maximum over shells of Δt Σg |δQg| / cₛ². Qg is net specific gas heating in group g. All six groups are reevaluated at fixed endpoint material state. This measures source sensitivity, not a temperature error.";
 for (const [key,label,note] of [
   ["lw_held_heat","LW · heating sensitivity to previous field","Use the previous LW energy and flux. "+lwHeatNote],
@@ -1007,6 +1013,7 @@ for (const [key,label,note] of [
   ["lw_held_impulse","LW · impulse sensitivity to previous field","Use previous LW energy and flux at fixed endpoint material state. Maximum over interior faces of Δt times the sum of absolute changes in radiative acceleration by group divided by the smaller adjacent sound speed."],
   ["mix_h2_score","Step error / tolerance · H₂ abundance","Peak normalized error in the accepted attempt, shown only when the fraction of hydrogen nuclei in H₂ sets the largest error. Acceptance limit 1.2."],
   ["lw_central_thermal","LW · central energy / thermal energy","Central band energy divided by the Planck integral over this group at the gas temperature. A value near one alone does not establish equilibrium."],
+  ["lw_central_loss_ratio","LW · unshielded / collisional destruction","Central forward LW dissociation rate before shielding divided by gross neutral collisional dissociation. Both rates are evaluated at the endpoint. Excludes electrons and reverse reactions."],
   ["lw_direct_max","LW · peak forward rate × Δt","Maximum over shells after shielding, before the reverse reaction. Rates are evaluated at the endpoint and held fixed over Δt for this estimate."],
   ["ir_pair_depth","IR · maximum pair optical depth","Maximum transport depth over interior face pairs and both stages. The mixed solver can cross the thin limit."],
   ["ir_mismatch","IR · peak endpoint energy discrepancy","Largest absolute scalar minus corrected angular energy divided by local angular energy including the bath."],

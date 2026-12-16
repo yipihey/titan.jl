@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
-const [url, dir, prefix] = process.argv.slice(2);
+const [url, dir, prefix, competition] = process.argv.slice(2);
 
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").replaceAll('"',"").trim().split(/\r?\n/);
@@ -20,6 +20,10 @@ const trials = fs.existsSync(response) ? csv(response) : [];
 const heat = trials.length ? csv(path.join(dir,"native/exchange.csv")) : [];
 const chemistry = trials.length ? checked("lw") : [];
 const extra = trials.length ? ["mix_h2_score","lw_held_heat","lw_held_chem","lw_held_impulse","lw_perturb_heat"] : [];
+const pairs = competition ? csv(path.join(competition,"pairs.csv")) : [];
+const summary = competition ? csv(path.join(competition,"summary.csv")) : [];
+const pairTracks = competition ? ["above_column","central_loss_ratio","central_implicit"] : [];
+extra.push(...pairTracks.map(k=>"lw_"+k));
 
 async function verify(browser,mobile) {
   const page = await browser.newPage({viewport:{width:mobile?375:1280,height:812},isMobile:mobile,hasTouch:mobile});
@@ -37,6 +41,12 @@ async function verify(browser,mobile) {
     assert.equal(await page.locator(".prof:not(.hid) h3").filter({hasText:label}).count(),1);
   for (const k of ["lw_direct","lw_shield","lw_unshielded","stream_transport"])
     await page.selectOption("#field",k,{timeout:3000});
+  if (competition) {
+    for (const k of ["lw_column","h2_neutral_s"])
+      await page.selectOption("#field",k,{timeout:3000});
+    for (const title of ["Outward H₂ column","Neutral H₂ relaxation time"])
+      assert.equal(await page.locator(".prof:not(.hid) h3").filter({hasText:title}).count(),1);
+  }
   for (const k of ["mix_lw_score","mix_ir_score","mix_density_score","lw_central_thermal","lw_direct_max","ir_mismatch","ir_pair_depth",...extra])
     await page.selectOption("#ty",k,{timeout:3000});
   async function download(name) {
@@ -52,6 +62,11 @@ async function verify(browser,mobile) {
     assert.equal(+r.time_s,+states[j].time);
     assert.equal(+r.time_lo_s,+states[j].low);
     assert.equal(+r.lw_central_thermal,+thermal[j].over_planck);
+    for (const key of pairTracks) {
+      assert.equal(+summary[j].step,n);
+      assert.notEqual(r["lw_"+key],"");
+      assert.equal(+r["lw_"+key],+summary[j][key]);
+    }
     if (trials.length) {
       assert.equal(+r.lw_held_heat,+heat[j].thermal);
       assert.equal(+r.lw_held_impulse,+heat[j].momentum);
@@ -76,6 +91,13 @@ async function verify(browser,mobile) {
     assert.equal(shells.length,100);
     shells.forEach((r,i)=>{
       const ref=native[j*100+i];
+      if (competition) {
+        const pair=pairs[j*100+i];
+        assert.equal(+pair.k,i+1);
+        assert.equal(+pair.step,+r.step);
+        assert.equal(+r.lw_column,Math.fround(+pair.column));
+        assert.equal(+r.h2_neutral_s,Math.fround(+pair.neutral_s));
+      }
       assert.equal(+r.step,+ref.step);
       assert.equal(r.provenance_sha256,source);
       for(const [key,k] of [["lw_shield","shield"],["lw_unshielded","unshielded"],

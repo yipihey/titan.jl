@@ -9,6 +9,7 @@ import tomllib
 
 from check_ir_coupled import C_LIGHT, fields
 from check_lw_shielding import compare, mixed_contract
+from check_lw_competition import checked as pair_summary
 from check_scatter_window import clock, clock_after
 from pack_stream_frames import append_solver_step, restart_steps
 from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
@@ -28,9 +29,14 @@ EXTRA = {
 }
 TRACKS = ("lw_central_thermal", "lw_direct_max", "ir_pair_depth", "ir_mismatch",
           "mix_lw_score", "mix_ir_score", "mix_density_score")
+PAIR_FIELDS = {
+    "lw_column": "Outward H₂ column including the full current shell, cm⁻². The 2011 incident slab comparison reports factor-of-two agreement for 500 < T < 5000 K up to 10²⁰ cm⁻². Applying this fit to local thermal photons is unverified.",
+    "h2_neutral_s": "Local relaxation time in seconds for the neutral three-body pair alone. Linearize at fixed temperature, equilibrium constant and collider coefficient, exchanging two H atoms per H₂. Excludes transport and other channels.",
+}
+PAIR_TRACKS = ("above_column", "central_loss_ratio", "central_implicit")
 
 
-def profiles_at(data, samples):
+def profiles_at(data, samples, pairs):
     angular, scalar = data["2/energy"], data["2/scalar"]
     yield angular
     yield scalar
@@ -41,6 +47,9 @@ def profiles_at(data, samples):
                zip(data["1/"+key][1:], data["2/"+key][1:], strict=True)]
     for key in ("shield", "unshielded", "direct", "net"):
         yield [abs(float(r[key])) for r in samples]
+    if pairs:
+        for key in ("column","neutral_s"):
+            yield [float(r[key]) for r in pairs]
 
 
 def joined_errors(prefix, qa):
@@ -91,7 +100,7 @@ def add_response(index, audit, steps, scores):
     assert next(responses,None) is None
 
 
-def pack(series, frames, audit, dest, prefix_audit=None):
+def pack(series, frames, audit, dest, prefix_audit=None, competition=None):
     start, contract = mixed_contract(200)
     names = ("frames.json", "frames.f32", "contract.toml", "checked.csv")
     hashes = [dict(name=k, sha256=sha((frames/k).read_bytes())) for k in names]
@@ -101,10 +110,21 @@ def pack(series, frames, audit, dest, prefix_audit=None):
     raw = (frames/"frames.f32").read_bytes()
     assert profiles.frame_size(index) == len(raw)
     keys = [f[0] for f in index["fields"]]
-    assert not set(keys).intersection(EXTRA)
+    extra = EXTRA.copy()
+    if competition:
+        extra.update(PAIR_FIELDS)
+    assert not set(keys).intersection(extra)
     steps = rows(series/"steps.csv")
     qa, native = audit/"checked", audit/"native"
     shells = rows(native/"shells.csv")
+    pairs = []
+    if competition:
+        pairs = rows(competition/"pairs.csv")
+        assert len(pairs)==len(shells)
+        for a,b in zip(pairs,shells,strict=True):
+            assert all(a[k]==b[k] for k in ("step","k","dt","shield"))
+        summary = pair_summary(200,series,competition/"pairs.csv")
+        assert [{k:str(v) for k,v in r.items()} for r in summary]==rows(competition/"summary.csv")
     # Recompute the column, forward rates and local thermal field from the checkpoints.
     thermal = list(compare(series, native))
     assert [{k:str(v) for k,v in r.items()} for r in thermal] == rows(qa/"shielding.csv")
@@ -145,7 +165,7 @@ def pack(series, frames, audit, dest, prefix_audit=None):
         assert raw[x:x+400] == struct.pack("<100f", *data["xH2"])
         assert data["xH2"][0] == float(state["centre_h2"]) == float(check["centre_xH2"])
         samples = shells[100*j:100*(j+1)]
-        for name, values in zip(EXTRA, profiles_at(data,samples), strict=True):
+        for name, values in zip(extra, profiles_at(data,samples,pairs[100*j:100*(j+1)]), strict=True):
             payload = struct.pack("<100f", *values)
             assert all(math.isfinite(b) and (a == 0 or b != 0)
                        for a,b in zip(values,struct.unpack("<100f",payload),strict=True)), (n,name)
@@ -167,7 +187,12 @@ def pack(series, frames, audit, dest, prefix_audit=None):
         append_solver_step(perf, solver, n, r, c, check, restart)
     if (audit/"response.csv").is_file():
         add_response(index, audit, steps, scores)
-    index["fields"].extend(EXTRA.items())
+    if competition:
+        serve.extend_frames(index,["lw_"+k for k in PAIR_TRACKS])
+        for frame,r,t in zip(index["frames"],summary,thermal,strict=True):
+            assert r["step"]==t["step"] and r["column"]==t["column"]
+            frame["s"][-len(PAIR_TRACKS):]=[r[k] for k in PAIR_TRACKS]
+    index["fields"].extend(extra.items())
     assert profiles.frame_size(index) == len(binary)
     starts = [201]+[k+1 for k in restart_steps(series,200+len(steps))]
     stamp = dict(contract=contract, files=hashes, starts=starts, perf=perf, solver=solver,
@@ -197,6 +222,7 @@ if __name__ == "__main__":
         raise SystemExit("Verification requires assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix-audit",type=Path)
+    parser.add_argument("--competition",type=Path)
     for key in ("series","frames","audit","dest"):
         parser.add_argument(key,type=Path)
     pack(**vars(parser.parse_args()))
