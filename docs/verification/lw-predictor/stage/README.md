@@ -49,6 +49,9 @@ does not bound evolution over arbitrarily long times. These trial
 budgets cover one process from an authenticated parent and are not
 serialized for continuation.
 
+The [restart experiment](restart.md) stores both budgets and checks
+their recovery against these same recorded warm predictions.
+
 ## Accuracy and cost
 
 The [verifier](../../../../test/check_lw_stage_energy.py) reconstructs

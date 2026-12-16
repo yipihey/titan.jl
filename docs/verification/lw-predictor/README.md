@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+**Keep the existing timestep test.** Across [70 completed estimates](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/README.md#what-controls-the-steps)
+omitting LW would leave every maximum unchanged. Limit work in the
+intermediate prediction with a [chemical and energy budget](stage/README.md).
+The [restart test](stage/restart.md) checks both counters across processes.
+
 **Recommendation.** Keep [exact infrared reuse](reuse.md) available
 for the native LW predictor. Its three warmed steps took 12.4% less
 time and every checkpoint matched the control in the four-step test.
