@@ -81,3 +81,64 @@ The signed perturbation tests compare against an independent call
 to Titan's full backward Euler operator at half the interval.
 They also check automatic derivatives against source linearity and
 a centred difference of the opacity response. Timings vary on rerun.
+
+## Coupled proposals
+
+The [solver work](coupled/adaptive.csv) includes every IR evaluation,
+including automatic derivatives, preliminary states and rejected
+iterates. Across 585 requests the solver made 2,057 full characteristic
+sweeps and 2,976 inexpensive perturbation sweeps. No request needed
+more than four full sweeps. The [final stages](checked/compared.csv)
+each used four sweeps at the first interval and three at the endpoint.
+The largest scattering defect was 7.88 × 10⁻⁷ or less. Relative to the
+eight-pass trials at identical clocks the largest angular energy
+difference was 1.10 × 10⁻⁹ and the largest scalar energy difference was
+7.88 × 10⁻⁷. These tests still use original, independent checkpoints
+229 and 230. No restartable output is written.
+
+## Local response at a mixed face
+
+The [ledger](checked/ledger.csv) still gives a 9.00 × 10⁻⁵ new
+discrepancy at the 231 endpoint. To estimate the effect of true
+absorption on the extra divergence, let d be the difference in IR
+energy density, x the fraction of the interval elapsed, τ the true
+absorption coefficient times c Δt, and F the extra **convergence**
+of transport power integrated over the interval per volume. At
+fixed material and constant power the incremental balance is
+
+    d′(x) = F − τ d(x)
+    w = (1 − exp(−τ)) / τ
+    v = (1 − w) / τ
+    d(1) = exp(−τ) d(0) + w F
+    mean(d) = w d(0) + v F
+
+The limits at zero are w = 1 and v = 1/2. The [local calculation](checked/response.csv)
+uses zero initial change for this particular forcing. It leaves
+the actual inherited discrepancy in the separate ledger. Elastic
+scattering cancels from τ. This time interval can span many absorption
+times even when the spatial optical depth across a shell is small.
+
+In shell 29 the extra outgoing transport removes 5.238 × 10⁻⁶
+erg cm⁻³. With τ = 4,183 the predicted change in absorbed energy is
+−5.236 × 10⁻⁶ erg cm⁻³ and the endpoint change is −1.252 × 10⁻⁹
+erg cm⁻³. These are sensitivities at fixed coefficients. A change
+in absorption must enter gas and radiation with opposite signs.
+This estimate leaves open how to evolve the angular history when
+momentum transport and angular integration use different powers.
+
+The independent implicit check eliminates F, computes the interval
+mean from both endpoints and solves the scalar balance using its
+automatic derivative. The tests compare with high precision solutions
+and time subdivision for constant material. Reproduce as follows.
+
+```bash
+export PYTHONPATH=test:scripts
+o="$OUT/accelerated"
+"${j[@]}" -L scripts/stream_scatter_adaptive.jl scripts/stream_mixed_probe.jl \
+    "${inputs[@]}" "$LEG" "$o" 229 230
+diff -r "$d/acceleration/coupled" "$o"
+python3 -B test/check_scatter_adaptive.py "$LEG" "$d" "$o" "$OUT/checked"
+diff -r "$d/acceleration/checked" "$OUT/checked"
+python3 -B test/test_scatter_response.py
+"${j[@]}" test/test_ir_mixed_response.jl "$OUT/checked/response.csv"
+```
