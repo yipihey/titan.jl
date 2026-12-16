@@ -14,7 +14,7 @@ from check_line_depths import K, M_H
 from lw_budget import band
 
 
-def columns(snap):
+def columns(snap, *, extrapolate=False):
     """Yield shell, hydrogen density and inclusive outward H2 column."""
     s=snap.state
     r=s["r"]
@@ -23,18 +23,19 @@ def columns(snap):
     for i in reversed(range(100)):
         hydrogen=s["Y_nuc_1"][i]+2*s["Y_nuc_2"][i]
         temp=s["T"][i]
-        assert r[i+1]>r[i] and 0<hydrogen<=1 and 10<=temp<=1e4
+        assert r[i+1]>r[i] and 0<hydrogen<=1 and 10<=temp<math.inf
+        assert temp<=1e4 or extrapolate, "LW shielding above its documented temperature range"
         assert s["E_3"][i]>=0 and s["rho"][i]>0 and 0<s["x_chem_2"][i]<=1
         density=s["rho"][i]*hydrogen/M_H
         column+=0.5*density*s["x_chem_2"][i]*(r[i+1]-r[i])
         yield i,density,column
 
 
-def response(snap):
+def response(snap, *, extrapolate=False):
     group,factor=band(snap.config["radiation"]["edges_ev"])
     assert group==3
     sensitivity=[0.]*100
-    for i,_,column in columns(snap):
+    for i,_,column in columns(snap,extrapolate=extrapolate):
         temp=snap.state["T"][i]
         x=column/5e14
         b=math.sqrt(K*temp/M_H)*1e-5

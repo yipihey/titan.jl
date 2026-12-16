@@ -15,6 +15,10 @@ the published replay and the validated domain of the shielding fit.
 
 ## What controls the steps
 
+The [LW exposure and energy check](dose/README.md) compares direct
+chemical sensitivity with gas energy, timestep refinement and a strong
+incident perturbation.
+
 The [full-step audit](weak.csv) from 235 through 292 has 70 distinct
 completed estimates. Excluding LW from both the individual bands
 and the redundant maximum changes none of them. The peak LW score
