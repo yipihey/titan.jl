@@ -12,13 +12,14 @@ from check_ion_radhydro import TOL,table
 from report_ion_clock import integrated
 
 MOTION="5cc876617af8fefcc7b2dd0f08221ff606d36efbb7c8611b072e9bf0b3e0ac2b"
+NEARBY="553ed53074cc840f1fcfc1079ec31f07512d31388f3d55be452c2ea71786c60e"
 
 
 def checkpoint(folder):
     return tomllib.loads((folder/"checkpoint/state.toml").read_text())
 
 
-def contracts(control,run):
+def contracts(control,run,motion):
     def info(path):
         return tomllib.loads((path/"step-1/checkpoint/latest.toml").read_text())
     a,b=info(control),info(run)
@@ -34,7 +35,7 @@ def contracts(control,run):
             old["driver"].pop(name)
     key="scripts/ion_motion.jl"
     assert old["solver"].pop(key)=="044a06ccd6dc5318bc052a72310687b2cb1c5adcb04a2dad41d7735316d7b228"
-    assert new["solver"].pop(key)==MOTION
+    assert new["solver"].pop(key)==motion
     assert old==new
     for key in ("bath","start"):
         assert digest(control/f"step-1/{key}.csv")==digest(run/f"step-1/{key}.csv")
@@ -103,8 +104,8 @@ def differences(control,trial):
                 same_state=a==b)
 
 
-def study(control,run,source,boundary,out,stop=None):
-    limit=contracts(control,run)
+def study(control,run,source,boundary,out,stop=None,*,nearby=False):
+    limit=contracts(control,run,NEARBY if nearby else MOTION)
     history=[]
     comparisons=[]
     per_step=[]
@@ -155,6 +156,12 @@ def study(control,run,source,boundary,out,stop=None):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv) not in (6,7):
-        raise SystemExit("Expected CONTROL TRIAL SOURCE BOUNDARY NEW_OUT [FIRST_N]")
-    study(*map(Path,sys.argv[1:6]),int(sys.argv[6]) if len(sys.argv)==7 else None)
+    import argparse
+    if not __debug__:
+        raise SystemExit("Checks require assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ("control","run","source","boundary","out"):
+        parser.add_argument(arg,type=Path)
+    parser.add_argument("stop",type=int,nargs="?")
+    parser.add_argument("--nearby",action="store_true",help="Expect the radiation displacement check")
+    study(**vars(parser.parse_args()))

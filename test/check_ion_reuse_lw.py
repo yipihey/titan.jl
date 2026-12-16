@@ -6,7 +6,7 @@ import tomllib
 
 from check_ion_clock import digest,initial_inventory,save,source_data,verify
 from check_ion_radhydro import EPS,table
-from check_ion_reuse import MOTION,checkpoint,counted,differences
+from check_ion_reuse import MOTION,NEARBY,checkpoint,counted,differences
 
 
 def challenge(root,source,boundary,archive,out):
@@ -14,14 +14,15 @@ def challenge(root,source,boundary,archive,out):
     common=None
     summary=[]
     last={}
-    for label,reuse,exposure in (("dark",False,0.),("bright",False,.1),("held",True,.1)):
+    for label,reuse,exposure,driver in (("dark",False,0.,MOTION),("bright",False,.1,MOTION),
+            ("held",True,.1,MOTION),("near",True,.1,NEARBY),("near-dark",True,0.,NEARBY)):
         run=root/label
         point=run/"step-1/checkpoint/latest.toml"
         header=tomllib.loads(point.read_text())
         contract=header["contract"]
         assert contract["reuse_tangent"] is reuse
         del contract["reuse_tangent"]
-        assert contract["solver"]["scripts/ion_motion.jl"]==MOTION
+        assert contract["solver"].pop("scripts/ion_motion.jl")==driver
         for key in ("ion_reuse","ion_reuse_lw","ion_clock","ion_radhydro"):
             assert contract["driver"][key]==digest(Path(__file__).with_name(key+".jl"))
         flash=contract.pop("flash")
@@ -66,7 +67,8 @@ def challenge(root,source,boundary,archive,out):
                 whole=max(abs(r["whole"]) for r in steps)))
     out.mkdir()
     save(out/"illumination.csv",summary)
-    save(out/"difference.csv",[differences(last["bright"],last["held"])])
+    save(out/"difference.csv",[dict(reference=a,variant=b,**differences(last[a],last[b]))
+         for a,b in (("bright","held"),("bright","near"),("dark","near-dark"))])
 
 
 if __name__=="__main__":
