@@ -3,10 +3,15 @@ include(joinpath(dirname(Base.active_project()),"scripts/ion_transport.jl"))
 import .IonTransport as Transport
 
 function transport_initial(series,root,tables,n)
-    @assert Threads.nthreads()==BLAS.get_num_threads()==1
     contract=mixed_trial_contract(TOML.parsefile(joinpath(RESTART,"contract.toml")),200)
-    data=Experiment.H2Inputs.load(tables)
     a,b=[native_trial(early_segment(series,j),j,contract) for j in (n,n+1)]
+    m,initial,cfg,data,gasmodel,state=transport_seed(a,root,tables)
+    m,initial,b.st.dt,cfg,data,gasmodel,state
+end
+
+function transport_seed(a,root,tables)
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
+    data=Experiment.H2Inputs.load(tables)
     gasmodel,state=model_setup(root,a)
     cfg=a.cfg
     @assert cfg.microphysics.include_h2_ali && cfg.microphysics.h2_tables_sha256==data.source_sha256
@@ -14,7 +19,7 @@ function transport_initial(series,root,tables,n)
     ot=get_opacity_table(a.st.ngroups,cfg.radiation.edges_ev,cfg.microphysics.cia_tables_sha256)
     m=Transport.geometry(state.r,gasmodel.cells,ot,cfg.radiation)
     initial=(;state.gas,a.st.E,a.st.F,a.st.ir_lo)
-    m,initial,b.st.dt,cfg,data,gasmodel,state
+    m,initial,cfg,data,gasmodel,state
 end
 
 function save_transport(out,key,r)

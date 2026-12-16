@@ -1,7 +1,7 @@
 include("ion_radhydro.jl")
 include(joinpath(dirname(Base.active_project()),"scripts/ion_checkpoint.jl"))
 
-function reversal_contract(series,root,N)
+function reversal_contract(series,root,N;inputs=(292,293))
     dir=dirname(Base.active_project())
     files=["scripts/$s.jl" for s in ("reacting_dynamics","reacting_shells","reacting_flow",
            "primordial_trbdf2","primordial_cell","molecular_inventory","hydrogen_inventory",
@@ -14,7 +14,7 @@ function reversal_contract(series,root,N)
     Dict("parts"=>N,"boundary"=>Experiment.digest(joinpath(root,"boundary.toml")),
          "solver"=>Dict(s=>Experiment.digest(joinpath(dir,s)) for s in files),
          "driver"=>Dict(s=>Experiment.digest(joinpath(@__DIR__,s*".jl")) for s in drivers),
-         "inputs"=>[Experiment.digest(joinpath(series,"checkpoint-$n","stream.h5")) for n in (292,293)])
+         "inputs"=>[Experiment.digest(joinpath(series,"checkpoint-$n","stream.h5")) for n in inputs])
 end
 
 function reversal(series,root,tables,out,N,count,prior=nothing)

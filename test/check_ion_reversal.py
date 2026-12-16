@@ -15,11 +15,13 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
-def checkpoint(folder,summary,new,field,mass,held):
+def checkpoint(folder,summary,new,field,mass,held,*,clock=None):
     state=folder/"state.toml"
     identity=tomllib.loads((folder/"latest.toml").read_text())
-    assert identity["format"]=="moving-ions-1" and identity["sha256"]==digest(state)
+    expected="moving-ions-1" if clock is None else "moving-ions-clock-1"
+    assert identity["format"]==expected and identity["sha256"]==digest(state)
     values=tomllib.loads(state.read_text())
+    assert values.get("clock")==clock
     assert (values["step"],values["dt"])==(summary["i"],summary["dt"])
     assert values["line_power"]==held and len(values["mass"])==len(new)
     assert values["r"][0]==values["u"][0]==0. and values["F"][:6]==[0.]*6
