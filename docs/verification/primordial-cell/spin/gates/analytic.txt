@@ -1,0 +1,5 @@
+Test Summary:                                         | Pass  Total  Time
+Thermal ion affinities and their temperature response |  196    196  2.9s
+Verified both molecular ion densities and all six H2 production rates in 5800 shells
+Test Summary:                                     | Pass  Total  Time
+Implicit reaction derivatives at fixed gas energy |  936    936  9.2s

@@ -1,0 +1,5 @@
+step,k,method,median_us,bytes
+287,8,gradient,408.08,108416.0
+287,8,analytic,210.41459,88640.0
+292,1,gradient,431.78040999999996,108416.0
+292,1,analytic,234.67083,88640.0

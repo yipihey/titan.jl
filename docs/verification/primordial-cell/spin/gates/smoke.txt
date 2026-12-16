@@ -1,0 +1,52 @@
+Test Summary:                 | Pass  Total   Time
+Sub-spacing energy increments |   13     13  40.2s
+Test Summary:         | Pass  Total  Time
+Fixed grid directions |   26     26  0.1s
+Test Summary:                         | Pass  Total  Time
+Rosseland derivative at the Wien edge |   60     60  0.1s
+Test Summary:                                   | Pass  Total  Time
+Unscaled radiation residuals in a spectral step |   11     11  0.1s
+Test Summary:                    | Pass  Total  Time
+Turbulent transport coefficients |   27     27  0.1s
+Test Summary:                                                   | Pass  Total  Time
+Local eddy equilibrium and relaxation with no spatial transport |   40     40  0.0s
+Test Summary:                           | Pass  Total  Time
+Background radiation stress in buoyancy |    9      9  0.0s
+Test Summary:                                  | Pass  Total  Time
+First law for a parcel with delayed excitation |   36     36  0.0s
+Test Summary:                                                   | Pass  Total  Time
+Turbulent diffusion transports w² on the same dual volumes as w |   48     48  0.8s
+Test Summary:                                     | Pass  Total  Time
+Finite steps of turbulent diffusion and advection |   22     22  0.2s
+Test Summary:                      | Pass  Total  Time
+Turbulent power on staggered cells |  486    486  0.4s
+Test Summary:                                    | Pass  Total  Time
+Radiation pressure work through an interior face |   78     78  0.1s
+Test Summary:                         | Pass  Total  Time
+Pressure at a shared face and tangent |   13     13  0.1s
+Test Summary:                              | Pass  Total  Time
+Streaming pressure in both flow directions |   12     12  0.0s
+Test Summary:                      | Pass  Total  Time
+Bounded energy on a stretched grid |   10     10  0.1s
+Test Summary:                   | Pass  Total  Time
+Returning intensity at a mirror |    5      5  0.0s
+Test Summary:                                    | Pass  Total  Time
+Closed isotropic radiation and transparent cells |   48     48  0.0s
+Test Summary:                              | Pass  Total  Time
+One reflecting wall, one illuminating wall |   10     10  0.1s
+Test Summary:                 | Pass  Total  Time
+Nonuniform mirror derivatives |    8      8  0.3s
+Test Summary:                      | Pass  Total   Time
+Shielding by a reflecting boundary |   22     22  28.1s
+Test Summary:                                   | Pass  Total  Time
+Avoid a final interval below the solver minimum |   15     15  0.0s
+Test Summary:                       |  Pass  Total  Time
+Short physical steps at late epochs | 10013  10013  0.6s
+Test Summary:           | Pass  Total  Time
+Red dotted ABN02 inflow |   36     36  0.3s
+Test Summary:          | Pass  Total  Time
+Integrated red density | 1430   1430  0.4s
+Test Summary:    | Pass  Total  Time
+Science workflow |  311    311  6.4s
+Test Summary:                  | Pass  Total  Time
+Profile only identified states |    9      9  0.3s

@@ -1,5 +1,10 @@
 # What sets the sign of the central acceleration?
 
+**Update.** The [statistical weight and response comparison](spin/README.md)
+repeats these tests with the H⁻ proton spin restored. The pressure
+response grows and the conclusion about the sign survives. This page
+retains the earlier inputs and results for comparison.
+
 At steps 279–292 the archived first interior face accelerates outward.
 With the same chemical potentials in the rates and the gas free energy,
 both tested bound H₂⁺ spectra give inward acceleration at **all 14 clocks**.

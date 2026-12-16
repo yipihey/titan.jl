@@ -1,8 +1,8 @@
-# Independent finite differences of the thirteen-equation response.
-include("common_ion_potential.jl")
+# Independent finite differences of the full and reduced responses.
+include("analytic_ion_potential.jl")
 using Test
 
-function derivatives(series,levels,results)
+function derivatives(series,levels,results;response=material,coordinates=identity)
     models=spectra(levels)
     targets=readlines(joinpath(IONS,"equilibrium/targets.csv"))[2:end]
     header,data...=readlines(results)
@@ -28,14 +28,14 @@ function derivatives(series,levels,results)
                 # Use the actual Newton unknowns. The two conditional
                 # rate outputs agree with them only to solve tolerance.
                 row=NamedTuple{names}(Tuple(cells))
-                y=SVector{13}(parse.(Float64,(row.h,row.e,row.m,row.p,row.nD,row.nDp,row.nHD,
-                    row.nHe,row.nHep,row.nHepp,row.T,row.trial_hm,row.trial_mp)))
-                f(z)=material(x,columns,prior,ref,model,z)
+                y=coordinates(SVector{13}(parse.(Float64,(row.h,row.e,row.m,row.p,row.nD,row.nDp,row.nHD,
+                    row.nHe,row.nHep,row.nHepp,row.T,row.trial_hm,row.trial_mp))))
+                f(z)=response(x,columns,prior,ref,model,z)
                 r=f(y)
                 @test maximum(abs,r.defects)<=64eps()
                 @test maximum(abs,r.defects)==parse(Float64,row.err)
-                scales=SVector(r.scales...,1.,1.,1.)
-                v=SVector(1.,0.5,-0.75,-1.,0.3,-0.4,0.7,0.1,-0.9,0.2,0.4,-0.2,0.1)
+                scales=coordinates(SVector(r.scales...,1.,1.,1.))
+                v=coordinates(SVector(1.,0.5,-0.75,-1.,0.3,-0.4,0.7,0.1,-0.9,0.2,0.4,-0.2,0.1))
                 g(t)=f(y .* exp.(t .* v)).raw ./ scales
                 ad=ForwardDiff.derivative(g,0.)
                 tol=128cbrt(eps())^2
@@ -49,4 +49,10 @@ function derivatives(series,levels,results)
         end
     end
 end
-derivatives(ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    if length(ARGS)==4 && ARGS[4]=="analytic"
+        derivatives(ARGS[1:3]...;response=analytic_material,coordinates=reduced)
+    else
+        derivatives(ARGS...)
+    end
+end

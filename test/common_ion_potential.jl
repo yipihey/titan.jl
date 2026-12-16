@@ -38,7 +38,7 @@ function material(x,cols,prior,ref,model,y)
       trial_hm=y[12],trial_mp=y[13])
 end
 
-function consistency(series,levels,thermal,out)
+function consistency(series,levels,thermal,out;response=material,coordinates=identity)
     mkdir(out)
     models=spectra(levels)
     targets=readlines(joinpath(IONS,"equilibrium/targets.csv"))[2:end]
@@ -64,9 +64,9 @@ function consistency(series,levels,thermal,out)
             cells=split(data[65*(n-279)+5*(13-k)+j],',')
             @assert (n,k,model.name)==(parse(Int,cells[1]),parse(Int,cells[2]),Symbol(cells[3]))
             y=SVector{13}(parse.(Float64,cells[[10,11,12,13,16,17,18,19,20,21,7,14,15]]))
-            f(z)=material(x,columns,prior,ref,model,z)
+            f(z)=response(x,columns,prior,ref,model,z)
             try
-                r=MI.invert(f,y,64eps())
+                r=MI.invert(f,coordinates(y),64eps())
                 z=r.d
                 err=flux_error(merge(x,(;r.T)),prior,r,(_...)->r.eq)
                 mu=ForwardDiff.gradient(reaction_potential(r,ref,model),zero(SVector{6,Float64}))
@@ -83,7 +83,7 @@ function consistency(series,levels,thermal,out)
                 @assert line[1:4]==[string(n),string(k),string(model.name),"true"]
                 h,p0,m,hm,mp,he,i,j2,e=d.nH_tot .* parse.(Float64,line[11:19])
                 alt=SVector(h,e,m,p0,d.nD,d.nDp,d.nHD,he,i,j2,1.02*parse(Float64,line[8]),hm,mp)
-                second=MI.invert(f,alt,64eps())
+                second=MI.invert(f,coordinates(alt),64eps())
                 function state(q)
                     SVector(Cell.densities(q.d)...,q.T,q.ions.nHm,q.ions.nH2p,q.pressure)
                 end

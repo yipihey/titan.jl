@@ -2,25 +2,45 @@
 # radiation and temperature are prescribed throughout the interval.
 include("finite_ion_stage.jl")
 
-function expose(path,x,cols,initial,mode,N)
+function trace_step(y,cols,prior)
+    r=Cell.advance(y,cols,prior)
+    d=r.d
+    eq=MI.evaluate(y.T,d,y.E,y.b,y.pt,true,d.nH,d.ne)
+    r,flux_error(y,prior,r),eq.ions
+end
+
+function shared_step(y,cols,prior)
+    Cell.validate(y,cols,prior,64eps())
+    function response(z)
+        h,e,m,p,D,dp,hd,he,i,j,mp=z
+        d=(;nH=h,nH2=m,nHp=p,nD=D,nDp=dp,nHD=hd,nHe=he,nHep=i,nHepp=j)
+        eq=Net.helmholtz_constants(y.T,d,e,mp)
+        r=Cell.residual(y,cols,prior,z[SVector{10}(1:10)],(_...)->eq)
+        b=log(mp/r.ions.nH2p)
+        (;r...,raw=SVector(r.raw...,b),defects=SVector(r.defects...,b),eq)
+    end
+    r=MI.invert(response,SVector(Cell.densities(y.d)...,prior.nH2p),64eps())
+    d=r.d
+    steady=Net._molecular_intermediates(y.T,d,d.nH,d.ne,r.eq,y.E,y.b,y.pt,true,typeof(d.nH))
+    r,flux_error(y,prior,r,(_...)->r.eq),steady
+end
+
+function expose(path,x,cols,initial,mode,N,advance)
     dt,outer,width=x.interval
     y=merge(x,(;interval=(dt/N,outer,width)))
     prior=initial
     for step in 1:N
-        r=Cell.advance(y,cols,prior)
+        r,err,steady=advance(y,cols,prior)
         d=r.d
-        err=flux_error(y,prior,r)
-        # Instantaneous steady state conditional on the evolving partners.
-        eq=MI.evaluate(y.T,d,y.E,y.b,y.pt,true,d.nH,d.ne)
         Experiment.append_row(path,(;mode,N,step,time=step*(dt/N),d.nH,d.ne,d.nH2,d.nHp,
             d.nD,d.nDp,d.nHD,d.nHe,d.nHep,d.nHepp,r.ions.nHm,r.ions.nH2p,
-            hm_eq=eq.ions.nHm,mp_eq=eq.ions.nH2p,r.iter,err=maximum(abs,r.defects),err...))
+            hm_eq=steady.nHm,mp_eq=steady.nH2p,r.iter,err=maximum(abs,r.defects),err...))
         y=merge(y,(;d))
         prior=Cell.ion_pair(r.ions)
     end
 end
 
-function illumination(path)
+function illumination(path,advance=trace_step)
     mkdir(path)
     base=TOML.parsefile(joinpath(RESTART,"contract.toml"))
     (;st,cfg)=native_trial(joinpath(RESTART,"through170"),170,base)
@@ -51,11 +71,15 @@ function illumination(path)
         mode===:optical && (field[2]+=change)
         input=merge(x,(;d,E=field,interval=(dt,x.interval[2],x.interval[3])))
         for N in (1,2,4,8,16,32,64,128,256)
-            expose(joinpath(path,"results.csv"),input,cols,prior,mode,N)
+            expose(joinpath(path,"results.csv"),input,cols,prior,mode,N,advance)
         end
     end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    illumination(only(ARGS))
+    if length(ARGS)==2 && ARGS[2]=="shared"
+        illumination(first(ARGS),shared_step)
+    else
+        illumination(only(ARGS))
+    end
 end

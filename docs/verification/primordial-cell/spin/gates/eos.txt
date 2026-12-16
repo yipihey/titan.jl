@@ -1,0 +1,2 @@
+Test Summary:                                                            | Pass  Total     Time
+Unified EOS: metals in :primordial_coupled, EOS failure = step rejection |  148    148  3m58.8s
