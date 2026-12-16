@@ -1055,6 +1055,34 @@ end
     R_fr, R_nx
 end
 
+# Each term is linear in the D-bearing densities at fixed collision
+# partners and radiation. Evaluate in densities or per D nucleus. In
+# the latter case form the reverse HD product directly in fractions,
+# so it does not underflow before division by the D abundance.
+@inline function _deuterium_rates(T, nD, nDp, nHD, nD_tot, k56_revden, nH, nHp, nH2, ne,
+                                 eqk, ions, neutral, S_eff_H, α_eff_ne_H, E_g, pt, ::Type{S}) where {S}
+    (; nHm, k56, lnK_HD, lnK_HD_noexp, Btot) = ions
+    (; mol_t_gate, R_3b_neu, nH_mol, c_lw_eff) = neutral
+    ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
+    kT = K_BOLTZ * T
+    nD_saha    = _scx(-eqk.lnK_H, nDp, ne)
+    nD_mol_lim = 1.0e6 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
+    nD_mol     = _smooth_min4(nD, nD_mol_lim)
+    R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
+    R_fr, R_nx = _hd_exchange(T, nD, nDp, nHD, nH, nHp, nH2)
+    R_hd_hm = k56 * (nD * nHm - k56_revden)
+    R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
+    R_HD_3b = R_3b_neu * (nH_mol * nD_mol - _xexp(lnK_HD, nHD))
+    R_HD_lw = zero(S)
+    if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
+        xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+        xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
+        bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+        R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, nD_mol) - E_g[pt.g_lw] * nHD)
+    end
+    (; R_cx, R_fr, R_nx, dp=R_cx-R_fr+R_D_ion, hd=R_fr+R_nx+R_hd_hm+R_HD_3b+R_HD_lw)
+end
+
 """
     primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_g, b_g, pt;
                    X=0.75, Y=0.25, xDp=0, xHD=0, include_D=false, N_H2_col=0, ...)
@@ -1088,12 +1116,12 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     nH, nHp, nH2 = d.nH, d.nHp, d.nH2
     nHe, nHep, nHepp = d.nHe, d.nHep, d.nHepp
     ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
-    kT = K_BOLTZ * T
 
     # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
     # (off by default so ne matches FreeEnergyEOS.equilibrate to machine precision in LTE!)
     ne_base = hi.active ? (d.ne + hi.ne_I) : d.ne
     if include_Li
+        kT = K_BOLTZ * T
         nLi_tot   = LI_OVER_H * nH_tot
         lnK_Li_id = log(2.0 / (_lam3(M_E, T) * Z_Li_el(T))) - CHI_LI_ERG / kT
         K_Li_id   = _exp_safe(lnK_Li_id)
@@ -1112,12 +1140,10 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     # 1. Exact FreeEnergyEOS equilibrium constants (non-nested SDual7!)
     eqk = equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
 
-    (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p,
-       Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden) =
-        _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt, include_D, S)
-
-    (; mol_t_gate, nH_mol, R_3b_neu, R_H2_3b_neu, R_H2_e, R_H2_3b, R_H2_lw, c_lw_eff) =
-        _neutral_h2(T, d, nH, ne, eqk, E_g, pt, N_H2_col, Btot, S)
+    ions = _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt, include_D, S)
+    (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p) = ions
+    neutral = _neutral_h2(T, d, nH, ne, eqk, E_g, pt, N_H2_col, ions.Btot, S)
+    (; R_H2_3b_neu, R_H2_e, R_H2_3b, R_H2_lw) = neutral
 
     # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
     #        (runs identically for multigroup ng ≥ 1 AND zero-group ng == 0 — zero fallback!)
@@ -1177,47 +1203,20 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     if include_D
         nD_tot = d.nD_tot
         if pval(nD_tot) > 1.0e-80
-            nD, nDp, nHD = d.nD, d.nDp, d.nHD
-            nD_saha    = _scx(-eqk.lnK_H, nDp, ne)
-            nD_mol_lim = 1.0e6 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
-            nD_mol     = _smooth_min4(nD, nD_mol_lim)
-            R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
-            R_fr, R_nx = _hd_exchange(T, nD, nDp, nHD, nH, nHp, nH2)
-            R_hd_hm = k56 * (nD * nHm - k56_revden)
-            R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
-            R_HD_3b = R_3b_neu * (nH_mol * nD_mol - _xexp(lnK_HD, nHD))
-            R_HD_lw = zero(S)
-            if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
-                xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-                xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
-                bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-                R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, nD_mol) - E_g[pt.g_lw] * nHD)
-            end
-
-            dx_Dp = (R_cx - R_fr + R_D_ion) / nD_tot
-            dx_HD = (R_fr + R_nx + R_hd_hm + R_HD_3b + R_HD_lw) / nD_tot
+            rates = _deuterium_rates(T, d.nD, d.nDp, d.nHD, nD_tot, ions.k56_revden,
+                nH, nHp, nH2, ne, eqk, ions, neutral, S_eff_H, α_eff_ne_H, E_g, pt, S)
+            (; R_cx, R_fr, R_nx) = rates
+            dx_Dp = rates.dp / nD_tot
+            dx_HD = rates.hd / nD_tot
         else
-            xD = d.xD
-            xD_saha    = _scx(-eqk.lnK_H, xDp, ne)
-            xD_mol_lim = 1.0e6 * xD_saha + 1.0e3 * mol_t_gate
-            xD_mol     = _smooth_min4(xD, xD_mol_lim)
-            r_cx = hd_k50(T) * xD * nHp - hd_k51(T) * xDp * nH
-            r_fr, r_nx = _hd_exchange(T, xD, xDp, xHD, nH, nHp, nH2)
-            r_hd_hm = k56 * (xD * nHm - _scx(lnK_HD - eqk.lnK_Hm, xHD, ne))
-            r_D_ion = S_eff_H * xD - α_eff_ne_H * xDp
-            r_HD_3b = R_3b_neu * (nH_mol * xD_mol - _xexp(lnK_HD, xHD))
-            r_HD_lw = zero(S)
-            if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
-                xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-                xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
-                bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-                r_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, xD_mol) - E_g[pt.g_lw] * xHD)
-            end
-            R_cx  = nD_tot * r_cx
-            R_fr  = nD_tot * r_fr
-            R_nx  = nD_tot * r_nx
-            dx_Dp = r_cx - r_fr + r_D_ion
-            dx_HD = r_fr + r_nx + r_hd_hm + r_HD_3b + r_HD_lw
+            reverse = _scx(ions.lnK_HD - eqk.lnK_Hm, xHD, ne)
+            rates = _deuterium_rates(T, d.xD, xDp, xHD, one(nD_tot), reverse,
+                nH, nHp, nH2, ne, eqk, ions, neutral, S_eff_H, α_eff_ne_H, E_g, pt, S)
+            R_cx = nD_tot * rates.R_cx
+            R_fr = nD_tot * rates.R_fr
+            R_nx = nD_tot * rates.R_nx
+            dx_Dp = rates.dp
+            dx_HD = rates.hd
         end
     end
 
