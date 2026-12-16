@@ -27,6 +27,20 @@ import .IonTransport as RT
     y=[SVector{17}(Cell.densities(x.d)...,x.T,x.E...) for x in cells]
     t=RT.evaluate(m,old,dt,a,y)
     @test iszero(t.F[:,1])
+    # At isotropic equilibrium the high word is exactly the bath.
+    # Perturb only the surface IR low word, in both directions.
+    bath=copy(m.bath)
+    bath[1]=y[end][12]
+    outer=copy(t.fac.outer)
+    outer[1]=0.5
+    for tail in (-eps(bath[1])/4,0.,eps(bath[1])/4)
+        @test bath[1]+tail==bath[1]
+        p=RT.evaluate(merge(m,(;bath)),old,dt,a,y;
+                      fixed=merge(t.fac,(;outer)),ir_lo=[0.,0.,tail])
+        @test p.F[1,end]==RT.C_LIGHT*(tail/2)
+        @test p.F[2:end,end]==t.F[2:end,end]
+        @test p.F[:,1:end-1]==t.F[:,1:end-1]
+    end
     for g in 1:6
         terms=t.div[g,:].*m.volume
         @test abs(sum(terms)-dt*t.power[g,end])<=8eps()*sum(abs,terms)

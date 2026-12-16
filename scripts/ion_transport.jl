@@ -184,7 +184,13 @@ function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
         for j in 2:n
             F[g,j]=flux(m,fac,old,dt,g,j,edge(states,g,j))
         end
-        F[g,end]=C_LIGHT*_outer_flux_over_c(fac.outer[g],states[end].E[g],m.bath[g])
+        # The exterior flux is affine in E at fixed angular closure.
+        # Near the CMB a sub-ulp change in IR can dominate the energy
+        # residual of the dilute surface gas. Keep the same low word
+        # as storage and apply the existing boundary tangent to it.
+        escaped=_outer_flux_over_c(fac.outer[g],states[end].E[g],m.bath[g])
+        g==1 && (escaped+=fac.outer[g]*ir_lo[end])
+        F[g,end]=C_LIGHT*escaped
         hasproperty(m,:motion) && (F[g,end]-=m.v[end]*m.dipole[g])
     end
     power=F.*transpose(m.area)
