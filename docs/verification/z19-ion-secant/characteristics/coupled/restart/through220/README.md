@@ -82,6 +82,9 @@ There were no retries. The [step timers](leg/cost.csv) totalled
 Newton iterations, 7,774 GMRES iterations, 10,511 IR calls and
 115 H₂ transfers. The [accelerated comparison](../through210/native/README.md)
 is a separate trial and supplied no initial data to this leg.
+In a [later adaptive replay](native/README.md) a change in Newton
+counts altered the next timestep even with nearly identical time
+errors. The clocks agree only through step 217.
 
 The [binary replay](view) contains 221 frames and compresses
 12,818,000 decoded profile bytes to 3,598,825. The new verification

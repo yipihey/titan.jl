@@ -22,7 +22,9 @@ PYTHON = (sys.executable,"-B")
 
 
 def run(*cmd):
-    print("Running",next(str(v) for v in cmd if str(v).endswith((".jl",".py",".cjs"))),flush=True)
+    script = next(v for v in map(str,cmd)
+                  if not v.startswith("-") and v.endswith((".jl",".py",".cjs")))
+    print("Running",script,flush=True)
     subprocess.run(cmd,cwd=ROOT,check=True)
 
 

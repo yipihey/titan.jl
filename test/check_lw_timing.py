@@ -52,7 +52,10 @@ def compare(original, trial):
     reference = selected(original,"steps",window)
     for a,b in zip(reference,data,strict=True):
         assert a["step"]==b["step"]
-        assert all(float(a[k])==float(b[k]) for k in ("time","time_lo","dt"))
+        for key in ("dt","time","time_lo"):
+            if float(a[key])!=float(b[key]):
+                raise ValueError(f"Cannot compare timings at step {a['step']}. "
+                                 f"Reference {key}={a[key]}, trial {key}={b[key]}.")
     clock = (float(data[0]["time"]),float(data[0]["time_lo"]))
     warm = window[1:]
     return [measure("original",original,warm,clock),measure("native",trial,warm,clock)]
