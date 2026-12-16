@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 694 560" role="img" aria-labelledby="title desc">
+<title id="title">Acceleration at the first interior face</title>
+<desc id="desc">Archived acceleration is outward. Both shared free energy tests are inward at every sample. Dashed curves use the larger bound partition sum.</desc>
+<rect width="694" height="560" fill="#fff"/>
+<g fill="#142738" font-family="sans-serif" font-size="16">
+<text x="30" y="33" font-size="22" font-weight="bold">First interior face · acceleration (cm/s²)</text>
+<text x="30" y="60">Only the thermal pressure gradient changes in each test.</text>
+<path d="M78 120h546" stroke="#dce4e7"/>
+<text x="61" y="126" text-anchor="end">1</text>
+<path d="M78 210.0h546" stroke="#dce4e7"/>
+<text x="61" y="216.0" text-anchor="end">0.5</text>
+<path d="M78 300h546" stroke="#68808d"/>
+<text x="61" y="306" text-anchor="end">0</text>
+<path d="M78 390.0h546" stroke="#dce4e7"/>
+<text x="61" y="396.0" text-anchor="end">-0.5</text>
+<path d="M78 480h546" stroke="#dce4e7"/>
+<text x="61" y="486" text-anchor="end">-1</text>
+<text x="78" y="506" text-anchor="middle">279</text>
+<text x="204" y="506" text-anchor="middle">282</text>
+<text x="330" y="506" text-anchor="middle">285</text>
+<text x="456" y="506" text-anchor="middle">288</text>
+<text x="624" y="506" text-anchor="middle">292</text>
+<text x="351" y="536" text-anchor="middle">Saved step · positive is outward</text>
+<path d="M30 87h28" stroke="#374a5a" stroke-width="3"/>
+<text x="66" y="93" fill="#374a5a">Archived</text>
+<polyline fill="none" stroke="#374a5a" stroke-linejoin="round" stroke-width="3" points="78,280.64 120,276.44 162,272.16 204,267.63 246,262.44 288,258.84 330,251.68 372,226.47 414,193.70 456,176.03 498,172.73 540,177.21 582,184.94 624,194.09"/>
+<path d="M178 87h28" stroke="#af5404" stroke-width="3"/>
+<text x="214" y="93" fill="#af5404">Trace screening</text>
+<polyline fill="none" stroke="#af5404" stroke-linejoin="round" stroke-width="3" points="78,336.53 120,329.33 162,322.00 204,314.01 246,304.68 288,298.85 330,293.80 372,275.60 414,252.99 456,244.48 498,247.57 540,255.31 582,264.13 624,272.99"/>
+<polyline fill="none" stroke="#af5404" stroke-linejoin="round" stroke-width="3" stroke-dasharray="8 5" points="78,326.27 120,317.48 162,308.64 204,298.97 246,287.50 288,279.72 330,273.17 372,254.11 414,231.06 456,222.41 498,225.45 540,233.20 582,242.03 624,250.91"/>
+<path d="M395 87h28" stroke="#006697" stroke-width="3"/>
+<text x="431" y="93" fill="#006697">Shared free energy</text>
+<polyline fill="none" stroke="#006697" stroke-linejoin="round" stroke-width="3" points="78,456.01 120,451.18 162,445.94 204,440.25 246,434.41 288,433.79 330,437.77 372,432.26 414,424.86 456,429.44 498,441.55 540,453.91 582,464.23 624,472.58"/>
+<polyline fill="none" stroke="#006697" stroke-linejoin="round" stroke-width="3" stroke-dasharray="8 5" points="78,448.50 120,441.40 162,433.97 204,425.81 246,416.70 288,412.91 330,414.07 372,406.53 414,397.65 456,401.34 498,412.95 540,425.07 582,435.34 624,443.73"/>
+</g></svg>

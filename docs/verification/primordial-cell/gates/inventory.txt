@@ -1,0 +1,6 @@
+Test Summary:                                      | Pass  Total  Time
+Conserved molecular inventory at fixed temperature |   75     75  3.5s
+Test Summary:                       | Pass  Total  Time
+Local proton and molecular response |   72     72  8.3s
+Test Summary:                                 | Pass  Total   Time
+Coupled H, He, D and finite molecular storage |  165    165  12.3s

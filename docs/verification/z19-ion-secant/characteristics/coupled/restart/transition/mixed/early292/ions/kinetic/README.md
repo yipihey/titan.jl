@@ -1,5 +1,10 @@
 # Molecular ions in the kinetic network
 
+The [finite-time extension](../../../../../../../../../primordial-cell/README.md)
+carries the molecular ion history, evolves helium and deuterium and
+tests the consequences of using the same chemical potentials in the
+reaction rates and free energy.
+
 The [coupled hydrogen response](hydrogen/README.md) adds the proton
 equation and tests both treatments of molecular excitation at fixed
 gas energy.

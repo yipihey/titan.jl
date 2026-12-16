@@ -1,0 +1,40 @@
+Test Summary:                    | Pass  Total     Time
+Exact managed continuation (log) |   19     19  7m27.3s
+Test Summary:                     | Pass  Total  Time
+Exact managed continuation (sinh) |   19     19  0.9s
+Test Summary:                                 | Pass  Total  Time
+Time and error bounds hold for direct callers |   25     25  1.3s
+[ Info: nkcheck[i ABN02] neqn=43 max_rel_err=0.5002284295845774 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012429639177156 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(3, "u", 0.0001489975276320396), (6, "E_1", 1.583484913404274e-6), (9, "F_2", 0.0003456825447964963), (13, "F_4", 0.00011004383488628566), (43, "w(TDC FB)", 0.5002284295845774)] T_row_max=1.8893909923289554e-8 w_row_max=0.5002284295845774
+[ Info: nkcheck[i ABN02, cq2 = 0] neqn=43 max_rel_err=0.5002284295845774 (eq 43 = w(TDC FB), node 18) two_dec_err=0.5012429639177156 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(6, "E_1", 1.583484913404274e-6), (9, "F_2", 0.0003456825447964963), (13, "F_4", 0.00011004383488628566), (43, "w(TDC FB)", 0.5002284295845774)] T_row_max=1.8893915278599585e-8 w_row_max=0.5002284295845774
+[ Info: nkcheck[i ABN02, jittered + w=1e3] neqn=43 max_rel_err=1.5610559846768464e-7 (eq 34 = Y_nuc[11], node 26) two_dec_err=8.292474095783926e-7 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=4.903999521634623e-8 w_row_max=1.4148408112456664e-10
+[ Info: nkcheck[ii star] neqn=43 max_rel_err=3.6399699654978435e-7 (eq 20 = x_chem[3], node 12) two_dec_err=2.320272351479926e-6 plateau_ok=true ad_repeat_err=0.0 rows>=1e-6=Tuple{Int64, String, Float64}[] T_row_max=2.2068150679294624e-7 w_row_max=9.14771310492225e-9
+[ Info: nkcheck[iii ionfront] neqn=43 max_rel_err=5.277165441253531e-5 (eq 18 = x_chem[1], node 12) two_dec_err=0.00025745324887902887 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 5.277165441253531e-5), (22, "x_chem[5]", 1.3367539427716443e-5)] T_row_max=8.285309479083804e-9 w_row_max=3.171248401659481e-10
+[ Info: jv_gate[iii ionfront] T/w rows (fd5): max best=3.8000566449687834e-10 max pair=8.391738088455186e-10 (202 rows)
+[ Info: jv_gate[iii ionfront]: nonfinite AD entries=0, fd5 max best=2.865737981779808e-6, max pair=4.445186216837925e-6, flagged=2 relaxed(cancellation)=2 unexplained=0 masked=0
+[ Info: nkcheck[iii ionfront, convection off] neqn=42 max_rel_err=1.2004036515918884e-5 (eq 18 = x_chem[1], node 2) two_dec_err=0.00010975013497572061 plateau_ok=false ad_repeat_err=0.0 rows>=1e-6=[(18, "x_chem[1]", 1.2004036515918884e-5), (22, "x_chem[5]", 1.351221811442504e-6)] T_row_max=1.0357909208005191e-7 w_row_max=NaN
+[ Info: jv_gate[iii ionfront, convection off] T/w rows (fd5): max best=6.513000945531449e-9 max pair=7.945824772354136e-9 (101 rows)
+[ Info: jv_gate[iii ionfront, convection off]: nonfinite AD entries=0, fd5 max best=3.9868610120744607e-7, max pair=4.805652305978772e-6, flagged=0 relaxed(cancellation)=0 unexplained=0 masked=0
+[ Info: D3 nz=24 steps=3: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=1, max|phi|=8.598863809217835e-13, max|phi| over w>0 zones=8.598863809217835e-13
+[ Info: D3 nz=24 steps=8: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=1, max|phi|=3.614192278802964e-13, max|phi| over w>0 zones=3.614192278802964e-13
+[ Info: D3 nz=40 steps=5: most-negative w=0.0 (tol_w=9.999999999999999e-6), w>0 zones=2, max|phi|=2.9990853550917675e-13, max|phi| over w>0 zones=2.9990853550917675e-13
+(i) ABN02 IC + 2 steps: Test Failed at test/test_production_gates.jl:442
+  Expression: all((chk.per_eq_max[eq] < 1.0e-6 for eq = other))
+(i) ABN02 IC + 2 steps: Test Failed at test/test_production_gates.jl:472
+  Expression: chk.per_eq_max[9] < 0.001 && chk.per_eq_max[13] < 0.0001
+(iii) ionization front (partially ionized H, He): Test Failed at test/test_production_gates.jl:526
+  Expression: 4 <= length(g.relaxed) <= 5
+   Evaluated: 4 <= 2 <= 5
+(iii) ionization front (partially ionized H, He): Test Failed at test/test_production_gates.jl:532
+  Expression: g_nc.wT_best < 2.0e-9 && g_nc.wT_pair < 1.0e-8
+Test Summary:                                                                                                 | Pass  Fail  Total     Time
+Production gates (V2_PRODUCTION_PLAN D1-D4)                                                                   |  395     4    399  2m21.4s
+  D1 nkcheck, production config (6 groups, TDC, coupled kinetics + D, analytic H2 cooling, NucNet, neutrinos) |   35     4     39    51.3s
+    (i) ABN02 IC + 2 steps                                                                                    |   21     2     23    10.6s
+    (ii) hydrostatic convective protostar (w > 0)                                                             |    6            6     4.4s
+    (iii) ionization front (partially ionized H, He)                                                          |    8     2     10    36.4s
+  D1e non-throwing residual guards                                                                            |    9            9     0.0s
+  D2 restart bit-identity (zones, steps) = (6, 50)                                                            |  129          129     6.5s
+  D2 restart bit-identity (zones, steps) = (24, 50)                                                           |  132          132    37.8s
+  D3 semismooth exact-FB solve: no fallback, exact residual, complementarity                                  |   27           27     5.8s
+  TR-BDF2 turbulent drag with a fixed ideal-gas background                                                    |    6            6     0.6s
+  D4 TR-BDF2 observed order = 2.0 +- 0.2 (radiative relaxation, dt, dt/2, dt/4 vs dt/16)                      |   57           57    39.3s

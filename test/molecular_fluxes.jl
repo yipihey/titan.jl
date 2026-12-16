@@ -3,12 +3,12 @@
 # source differences. Evaluate reverse products in 256-bit arithmetic.
 
 
-function balances(x,r;loss=false)
+function balances(x,r;loss=false,history=nothing,equilibrium=Net.equilibrium_constants)
     (;d,E,T,pt,interval)=x
     dt,outer,width=interval
     h,e,m,hm,mp=BigFloat.((r.h,r.e,r.m,r.ions.nHm,r.ions.nH2p))
     p=BigFloat(d.nHp)
-    eq=Net.equilibrium_constants(T,r.m,r.h,d.nHp,d.nHe,d.nHep,d.nHepp,r.e)
+    eq=equilibrium(T,r.m,r.h,d.nHp,d.nHe,d.nHep,d.nHepp,r.e)
     kh,km,ka,kp=exp.(BigFloat.((eq.lnK_H,eq.lnK_H2,eq.lnK_Hm,eq.lnK_H2p)))
     kd=exp(BigFloat(eq.lnK_H2_noexp)-BigFloat(Net.D0_HD_ERG)/(Net.K_BOLTZ*T))
     function bath(g)
@@ -51,9 +51,37 @@ function balances(x,r;loss=false)
     lw=q.c_lw_eff .* (bath(pt.g_lw)*hmol^2/km,E[pt.g_lw]*m)
     fr=(Net.hd_k52(T)*d.nDp*m,Net.hd_k53(T)*d.nHD*p)
     nx=(Net.hd_k54(T)*d.nD*m,Net.hd_k55(T)*d.nHD*h)
-    time=(m/dt,BigFloat(d.nH2)/dt)
+    old=history===nothing ? d : history.d
+    time=(m/dt,BigFloat(old.nH2)/dt)
     molecular=sum(net,(ad,ct,three,impact,lw))-net(fr)-net(nx)-net(time)
     gas=norm(attach,ad,mn,ed,hd,conv,ra,ct,dr)
+    if history!==nothing
+        # Verify the individually evolved species, without cancellation
+        # of reactions between H⁺ and H₂⁺ or use of the charge constraint.
+        change(z,z0)=(z/dt,BigFloat(z0)/dt)
+        tm=change(hm,history.ions.nHm)
+        tp=change(mp,history.ions.nH2p)
+        th=change(p,old.nHp)
+        te=change(e,old.ne)
+        cx=(Net.hd_k50(T)*d.nD*p,Net.hd_k51(T)*d.nDp*h)
+        atom=history.atomic
+        hp=proton+atom.H-net(cx)+net(fr)-net(th)
+        el=electron+atom.H+atom.He1+atom.He2+atom.D-net(te)
+        # Also keep the earlier diagnostic which includes only the net
+        # atomic source in the denominator. Reconstruct all four ionization
+        # balances from the individual forward and reverse rates here.
+        gross=map(pair->BigFloat.(pair),history.gross)
+        hp_full=proton+net(gross.H)-net(cx)+net(fr)-net(th)
+        el_full=electron+sum(net,gross)-net(te)
+        err=(minus=abs(minus-net(tm))/norm(attach,ad,mn,ed,hd,conv,tm),
+             plus=abs(plus-net(tp))/norm(ra,conv,ct,dr,tp),
+             h2=abs(molecular)/norm(ad,ct,three,impact,lw,fr,nx,time),
+             hp_mixed=abs(hp)/(gas+abs(atom.H)+norm(cx,fr,th)),
+             electron_mixed=abs(el)/(gas+sum(abs,atom)+norm(te)),
+             hp=abs(hp_full)/(gas+norm(gross.H,cx,fr,th)),
+             electron=abs(el_full)/(gas+sum(sum,gross)+norm(te)))
+        return map(Float64,err)
+    end
     err=(minus=abs(minus)/norm(attach,ad,mn,ed,hd,conv),plus=abs(plus)/norm(ra,conv,ct,dr),
          h2=abs(molecular)/norm(ad,ct,three,impact,lw,fr,nx,time),
          hp=abs(proton-reduced)/gas,electron=abs(electron-reduced)/gas)

@@ -1,5 +1,10 @@
 # Science workflow verification
 
+The [finite molecular ion calculation](primordial-cell/README.md)
+compares the central pressure force at 14 clocks, tests the response
+to a sudden change in illumination and checks the chemical potentials
+against the gas free energy. All are local tests of the cloud physics.
+
 The [Run 66 archive](z19-ion-secant/characteristics/coupled/restart/README.md)
 follows the z = 19 cloud with time-dependent infrared transport.
 The [step 180 analysis](z19-ion-secant/characteristics/coupled/restart/through180/README.md)
