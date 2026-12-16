@@ -10,6 +10,60 @@ const FRONT_BAND=11:25
 # Integral of r dV / integral dV, avoiding subtraction of neighbouring powers.
 centroid(a,b)=0.75*(a+b)*(a*a+b*b)/(a*a+a*b+b*b)
 
+# Volume averages of x, x², x³ with x=(r-origin)/scale. Integrating
+# the cubic times r² is exact with a three-point Gauss rule. Evaluate
+# on the local interval to avoid differences of large radial powers.
+function radial_moments(a,b,origin,scale)
+    s=sqrt(3/5)
+    d=b-a
+    v=m1=m2=m3=0.
+    for (t,w) in (((1-s)/2,5.),(0.5,8.),((1+s)/2,5.))
+        q=w*(a+t*d)^2
+        x=((a-origin)+t*d)/scale
+        v+=q
+        m1+=q*x
+        m2+=q*x*x
+        m3+=q*x*x*x
+    end
+    (m1/v,m2/v,m3/v)
+end
+
+# Fit a cubic to the two volume averages on each side of the face.
+# Use a common face value unless monotonicity requires limiting it.
+function shared_face(r,y,j)
+    3<=j<=length(y)-1 || throw(ArgumentError("Need two cells on each side"))
+    A=Matrix{Float64}(undef,4,4)
+    for (row,k) in enumerate(j-2:j+1)
+        A[row,:].=(1.,radial_moments(r[k],r[k+1],r[j],r[j+1]-r[j-1])...)
+    end
+    ref=y[j-1]
+    fit=A\(y[j-2:j+1].-ref)
+    clamp(ref+fit[1],minmax(ref,y[j])...)
+end
+
+# p(x)=L+(R-L)x+C x(1-x). Its mean fixes C. The two endpoint
+# derivatives have the same sign if |C| ≤ |R-L|. Enforce this by
+# moving only the more distant endpoint, never clipping a child mean.
+function parabolic_means(r,y,k,edges)
+    a,b=r[k],r[k+1]
+    L,R=shared_face(r,y,k),shared_face(r,y,k+1)
+    avg=y[k]
+    low,high=minmax(L,R)
+    low<avg<high || return fill(avg,length(edges)-1)
+    x,xx,_=radial_moments(a,b,a,b-a)
+    t=(avg-L)/(R-L)
+    if t<xx
+        R=L+(avg-L)/xx
+    elseif t>2x-xx
+        L=R+(avg-R)/(1-2x+xx)
+    end
+    C=((avg-L)-(R-L)*x)/(x-xx)
+    map(1:length(edges)-1) do i
+        z,zz,_=radial_moments(edges[i],edges[i+1],a,b-a)
+        L+(R-L)*z+C*(z-zz)
+    end
+end
+
 function minmod_slope(r,x,k)
     l=(x[k]-x[k-1])/(r[k]-r[k-1])
     h=(x[k+1]-x[k])/(r[k+1]-r[k])
@@ -71,20 +125,28 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
         u[last(idx)+1]=state.u[k+1]
         F[:,last(idx)+1]=state.F[:,k+1]
         if count>1
-            c=[centroid(r[i],r[i+1]) for i in idx]
             vol=[RS.volume(r[i],r[i+1]) for i in idx]
-            drho=split_slope(linear,centers,density,k,l,h,centers[k])
-            rho=density[k].+drho.*(c.-centers[k])
+            if linear===:parabolic
+                edges=view(r,j:last(idx)+1)
+                rho=parabolic_means(state.r,density,k,edges)
+            else
+                c=[centroid(r[i],r[i+1]) for i in idx]
+                drho=split_slope(linear,centers,density,k,l,h,centers[k])
+                rho=density[k].+drho.*(c.-centers[k])
+            end
             mass=rho.*vol
             all(>(0.),mass) || error("Nonpositive child mass")
-            # A density slope averages to zero in volume. Temperature is
-            # centered in mass before imposing the parent energy below.
-            center=sum(mass.*c)/sum(mass)
-            dT=split_slope(linear,centers,temperature,k,l,h,center)
+            if linear===:parabolic
+                temp=parabolic_means(state.r,temperature,k,edges)
+            else
+                center=sum(mass.*c)/sum(mass)
+                dT=split_slope(linear,centers,temperature,k,l,h,center)
+                temp=temperature[k].+dT.*(c.-center)
+            end
             for (t,i) in enumerate(idx)
                 s=state.gas[k]
                 z=s.z*(rho[t]/s.rho)
-                gas[i]=merge(s,(rho=rho[t],z=z,T=s.T+dT*(c[t]-center)))
+                gas[i]=merge(s,(rho=rho[t],z=z,T=temp[t]))
                 if i<last(idx)
                     # Linear in mass preserves radial momentum under the
                     # dual-cell trapezoid. Interpolate luminosity in volume
@@ -138,7 +200,7 @@ function mesh_run(source,boundary,tables,out,parts,linear,limit,target,prior=not
     contract=clock_contract(source,boundary,260,limit)
     contract["driver"]["ion_mesh"]=Experiment.digest(@__FILE__)
     contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
-    linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
+    linear in (:vanleer,:parabolic) && (contract["grid"]["limiter"]=String(linear))
     linear===:graded && (contract["grid"]["inner_grading"]="dyadic")
     base,initial,cfg,data=clock_seed(source,boundary,tables,260)
     model,state=subdivide(base,initial,parts,linear)
@@ -147,6 +209,6 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS) in (8,9) || error("Expected SOURCE BOUNDARY TABLES NEW_OUT PARTS LINEAR LIMIT SECONDS [PRIOR]")
-    method=ARGS[6] in ("vanleer","graded") ? Symbol(ARGS[6]) : parse(Bool,ARGS[6])
+    method=ARGS[6] in ("vanleer","graded","parabolic") ? Symbol(ARGS[6]) : parse(Bool,ARGS[6])
     mesh_run(ARGS[1:4]...,parse(Int,ARGS[5]),method,parse.(Float64,ARGS[7:8])...,ARGS[9:end]...)
 end
