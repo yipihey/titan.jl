@@ -267,6 +267,11 @@ is below 1.2 × 10⁻¹⁴ of the local energy. This decomposition does
 not isolate whether the incident flux reflects source evolution,
 time stepping or angular history compression.
 
+The [direct ray test](retarded/README.md) isolates the duration
+assigned to the final emission and opacity. It also tests linear
+time reconstruction on the recorded material in all 100 shells at
+the final clock.
+
 The [LW field at the last clock](quarter-lw.csv) differs between
 full and quarter steps by 0.660% of the quarter-step peak. The
 largest direct chemical sensitivity to this difference remains

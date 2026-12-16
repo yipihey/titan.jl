@@ -69,5 +69,7 @@ function check(parent,folder,start,last,out)
     write(out,join(lines,'\n')*"\n")
 end
 
-length(ARGS)==5 || error("Expected ORIGINAL TRIAL PARENT LAST NEW_CSV")
-check(ARGS[1],ARGS[2],parse(Int,ARGS[3]),parse(Int,ARGS[4]),ARGS[5])
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS)==5 || error("Expected ORIGINAL TRIAL PARENT LAST NEW_CSV")
+    check(ARGS[1],ARGS[2],parse(Int,ARGS[3]),parse(Int,ARGS[4]),ARGS[5])
+end

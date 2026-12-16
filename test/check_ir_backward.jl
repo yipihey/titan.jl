@@ -7,20 +7,36 @@ include("../scripts/experiment.jl")
 
 # pos indexes a directed segment, x is distance from its upstream end.
 # elapsed is the length c*dt already elapsed within the current slab.
-function trace(χ,q,h,i,elapsed,zones,lengths,pos,x)
+function trace(χ,q,h,i,elapsed,zones,lengths,pos,x;slabs_per_column=2,projection=nothing,ramp=nothing)
     result=0.
     trans=1.
+    # An instantaneous rescaling at a time boundary acts once, before
+    # tracing through the preceding slab. Only terminal samples include
+    # the last rescaling. A face sampled inside the slab excludes it.
+    at_end=elapsed==h[i]
     while pos>=1 && i>=1 && trans>0
         k=zones[pos]
-        j=cld(i,2)
+        j=cld(i,slabs_per_column)
+        if projection!==nothing && at_end
+            ratio=projection.ratio[k,i]
+            result+=trans*projection.bath*ratio
+            trans*=1+ratio
+        end
         width=min(x,elapsed)
-        a=χ[k,j]
-        absorbed=-expm1(-a*width)
-        result+=trans*q[k,j]*(iszero(a) ? width : absorbed/a)
-        trans*=exp(-a*width)
+        if ramp===nothing || i<=ramp.start
+            a=χ[k,j]
+            absorbed=-expm1(-a*width)
+            result+=trans*q[k,j]*(iszero(a) ? width : absorbed/a)
+            trans*=exp(-a*width)
+        else
+            source,transmission=ramp(χ,q,h,i,k,elapsed,width)
+            result+=trans*source
+            trans*=transmission
+        end
         elapsed-=width
         x-=width
-        if elapsed==0
+        at_end=elapsed==0
+        if at_end
             i-=1
             i>0 && (elapsed=h[i])
         end
