@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [retry and timestep study](refinement/README.md) recovers 16
+complete two-stage steps and all 29 failed backward Euler attempts.
+It also identifies a charge deficit in the remaining endpoint
+failures and follows the most sensitive cells to 512 subdivisions.
+
 **Check the physical intermediate state before using it.** In 510
 of 17,500 local shell tests, the chemistry converged at the evaluation
 point but reconstructing the intermediate state gave at least one

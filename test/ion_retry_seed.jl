@@ -1,7 +1,7 @@
 # A second initial guess only. Retain the actual time history in each row.
 include("ion_tr_cloud.jl")
 
-function source_cell(series,n,k)
+function ion_inputs(series,n,k)
     base=mixed_trial_contract(TOML.parsefile(joinpath(RESTART,"contract.toml")),200)
     (;st,cfg)=native_trial(series,n,base)
     pt=Net.get_photo_table(st.ngroups,cfg.radiation.edges_ev)
@@ -14,6 +14,11 @@ function source_cell(series,n,k)
         outer+=x.interval[3]*d.nH2
     end
     x=inputs(st,cfg,pt,k,outer)
+    x,cols
+end
+
+function source_cell(series,n,k)
+    x,cols=ion_inputs(series,n,k)
     x,cols,local_cell(x,cols,true).initial
 end
 

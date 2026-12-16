@@ -1,14 +1,19 @@
 include("ion_trbdf2.jl")
 include("early_cloud_states.jl")
 
-function local_cell(x,cols,polish)
+function steady_ion_inventory(x)
     (;T,d,E,b,pt)=x
     # Reconstruct both ion inventories at the original temperature,
     # H₂, H⁺, HD, deuterium and helium abundances and continuum.
     # Reserve half of the inventory tolerance for assembling the original
     # elemental totals and re-summing charge with the two molecular ions.
     fixed=MI.solve(T,d,E,b,pt;include_D=true,tol=32eps())
-    initial=TR.inventory(merge(d,(nH=fixed.h,ne=fixed.e)),fixed.ions)
+    TR.inventory(merge(d,(nH=fixed.h,ne=fixed.e)),fixed.ions)
+end
+
+function local_cell(x,cols,polish)
+    initial=steady_ion_inventory(x)
+    E=x.E
     attempt=TR.attempt(x,cols,initial,E,E;polish)
     (;initial,attempt)
 end
