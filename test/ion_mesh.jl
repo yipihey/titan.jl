@@ -28,13 +28,31 @@ function split_slope(method,r,x,k,l,h,center)
     copysign(min(abs(slope),left,right),slope)
 end
 
+# In the graded comparison halve the subdivision count at each
+# successive parent toward the centre. Keep the entire front and
+# its outer interface unchanged so we can isolate the inner join.
+function split_counts(n,band,parts,graded)
+    parts>=1 && 1<first(band)<=last(band)<n || error("Invalid split")
+    counts=ones(Int,n)
+    counts[band].=parts
+    if graded
+        ispow2(parts) || throw(ArgumentError("Expected a power of two"))
+        for k in first(band)-1:-1:1
+            counts[k]=max(1,counts[k+1]÷2)
+        end
+        counts[1]==1 || throw(ArgumentError("Grading would split the central cell"))
+    end
+    counts
+end
+
 function subdivide(model,state,parts,linear;band=FRONT_BAND)
-    parts>=1 && 1<first(band)<=last(band)<length(model.mass) || error("Invalid split")
+    counts=split_counts(length(model.mass),band,parts,linear===:graded)
+    linear===:graded && (linear=true)
     parts==1 && return model,state
     centers=centroid.(state.r[1:end-1],state.r[2:end])
     temperature=getproperty.(state.gas,:T)
     density=getproperty.(state.gas,:rho)
-    parent=reduce(vcat,[fill(k,k in band ? parts : 1) for k in eachindex(model.mass)])
+    parent=reduce(vcat,[fill(k,counts[k]) for k in eachindex(model.mass)])
     n=length(parent)
     r=zeros(n+1)
     u=zeros(n+1)
@@ -45,7 +63,7 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
     j=1
     for k in eachindex(model.mass)
         l,h=state.r[k],state.r[k+1]
-        count=k in band ? parts : 1
+        count=counts[k]
         idx=j:j+count-1
         for i in idx
             r[i+1]=i==last(idx) ? h : l+(h-l)*((i-j+1)/count)
@@ -121,6 +139,7 @@ function mesh_run(source,boundary,tables,out,parts,linear,limit,target,prior=not
     contract["driver"]["ion_mesh"]=Experiment.digest(@__FILE__)
     contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
     linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
+    linear===:graded && (contract["grid"]["inner_grading"]="dyadic")
     base,initial,cfg,data=clock_seed(source,boundary,tables,260)
     model,state=subdivide(base,initial,parts,linear)
     evolve_clock(model,state,cfg,data,contract,out,target,prior)
@@ -128,6 +147,6 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS) in (8,9) || error("Expected SOURCE BOUNDARY TABLES NEW_OUT PARTS LINEAR LIMIT SECONDS [PRIOR]")
-    method=ARGS[6]=="vanleer" ? :vanleer : parse(Bool,ARGS[6])
+    method=ARGS[6] in ("vanleer","graded") ? Symbol(ARGS[6]) : parse(Bool,ARGS[6])
     mesh_run(ARGS[1:4]...,parse(Int,ARGS[5]),method,parse.(Float64,ARGS[7:8])...,ARGS[9:end]...)
 end

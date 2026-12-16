@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from check_ion_clock import save
-from check_ion_mesh import BAND,GRIDS
+from check_ion_mesh import BAND,GRIDS,subdivisions
 
 
 def distribution(bins):
@@ -33,13 +33,14 @@ def measure(folder):
     with (folder/"heating.csv").open() as file:
         for name,rows in groupby(csv.DictReader(file),key=lambda r:r["case"]):
             parts=1 if name=="base" else GRIDS[name][0]
-            stop=BAND.start-1+parts*len(BAND)
+            start=sum(subdivisions(k,parts,name=="g8") for k in range(1,BAND.start))
+            stop=start+parts*len(BAND)
             lo=0.
             bins=[]
             for k,row in enumerate(rows,1):
                 hi=float(row["mass"])
                 assert int(row["k"])==k and hi>lo
-                if BAND.start<=k<=stop:
+                if start<k<=stop:
                     bins.append((lo,hi,(hi-lo)*float(row["viscosity"])))
                 lo=hi
             assert len(bins)==parts*len(BAND)

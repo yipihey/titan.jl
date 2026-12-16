@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from check_ion_clock import read_clock,save,source_data,verify
-from check_ion_mesh import CASES,GRIDS,HARMONIC,LIMIT,check,lw_alone,table
+from check_ion_mesh import CASES,GRIDS,HARMONIC,LIMIT,check,lw_alone,subdivisions,table
 from check_ion_radhydro import EPS,TOL
 from report_ion_clock import integrated,ranking
 
@@ -17,12 +17,12 @@ def first_after(run,time):
     return n
 
 
-def parent_values(rows,parts):
+def parent_values(rows,parts,*,graded=False):
     """Use exactly matching mass intervals. Face data use the original outer boundary."""
     m0=0.
     j=0
     for k in range(1,101):
-        size=parts if 11<=k<=25 else 1
+        size=subdivisions(k,parts,graded)
         cells=rows[j:j+size]
         b=cells[-1]
         masses=[x["mass"]-y for x,y in zip(cells,[m0]+[x["mass"] for x in cells[:-1]])]
@@ -59,7 +59,7 @@ def bracket_rms(samples):
     return dict(after=values[-1],smallest=min(values),largest=max(values))
 
 
-def study(root,control,source,boundary,out,time,harmonic=None,t8=None):
+def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None):
     _,cfg,_,_=source_data(source,boundary,260)
     tables=defaultdict(list)
     brackets={}
@@ -72,11 +72,17 @@ def study(root,control,source,boundary,out,time,harmonic=None,t8=None):
     if t8 is not None:
         grids["t8"]=(t8,GRIDS["t8"][0])
         comparisons.append(("t4","t8"))
+    if g8 is not None:
+        if t8 is None:
+            raise ValueError("Compare graded runs with an ungraded --t8 control")
+        grids["g8"]=(g8,GRIDS["g8"][0])
+        comparisons.append(("t8","g8"))
     failures={"double":(root/"double",2),"quad":(root/"quad",4)}
     for name,(run,parts) in {**grids,**failures}.items():
         accepted=name in grids
         start=table(run/("step-1" if accepted else "rejected-1-1"),"start")
-        temps=[r["T"] for r in start[:10+15*parts]]
+        end=sum(subdivisions(k,parts,name=="g8") for k in range(1,26))
+        temps=[r["T"] for r in start[:end]]
         jumps=[b-a for a,b in zip(temps,temps[1:]) if b>a]
         tables["initial"].append(dict(case=name,zones=len(start),inversions=len(jumps),
                                        largest=max(jumps,default=0.)))
@@ -103,7 +109,7 @@ def study(root,control,source,boundary,out,time,harmonic=None,t8=None):
         brackets[name]=[]
         for s in steps[-2:]:
             t=s["step"]
-            parents=list(parent_values(rows[(t-1)*zones:t*zones],parts))
+            parents=list(parent_values(rows[(t-1)*zones:t*zones],parts,graded=name=="g8"))
             tables["bracket"].extend(dict(case=name,step=t,time=s["time"],**r) for r in parents)
             brackets[name].append(parents)
         result=dict(case=name,count=n,low=steps[-2]["time"],high=steps[-1]["time"],
@@ -152,4 +158,5 @@ if __name__=="__main__":
     parser.add_argument("time",type=float)
     parser.add_argument("harmonic",nargs="?",type=Path)
     parser.add_argument("--t8",type=Path,help="205-shell minmod run directory")
+    parser.add_argument("--g8",type=Path,help="209-shell graded minmod run directory")
     study(**vars(parser.parse_args()))

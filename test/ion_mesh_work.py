@@ -6,7 +6,7 @@ import sys
 
 from check_ion_clock import save, verify
 from check_ion_dynamics import FOUR, G, halo_mass
-from check_ion_mesh import BAND, GRIDS, LIMIT, check
+from check_ion_mesh import BAND, GRIDS, LIMIT, check, subdivisions
 from check_ion_radhydro import EPS, TOL
 from report_ion_mesh import first_after
 
@@ -67,16 +67,17 @@ class Work:
     def __init__(self, name, parts):
         self.name=name
         self.parts=parts
+        self.offset=sum(subdivisions(k,parts,name=="g8") for k in range(1,BAND.start))
         self.history=defaultdict(list)
         self.masses={}
         self.peak=0.
 
     def __call__(self, step, old, new, masses, halo, gains):
-        start=BAND.start-1
+        start=self.offset
         end=start+self.parts*len(BAND)
         faces={j:face(old,new,masses,halo,j,step["dt"]) for j in range(start,end+1)}
         for k,last in INTERVALS:
-            start=BAND.start-1+(k-BAND.start)*self.parts
+            start=self.offset+(k-BAND.start)*self.parts
             stop=start+(last-k+1)*self.parts
             mass=math.fsum(masses[start:stop])
             assert self.masses.setdefault((k,last),mass)==mass

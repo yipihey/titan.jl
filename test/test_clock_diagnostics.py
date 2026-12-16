@@ -5,13 +5,21 @@ import unittest
 from check_ion_clock import controls
 from check_ion_dynamics import tractions
 from report_ion_clock import quantiles
-from report_ion_mesh import bracket_rms
+from report_ion_mesh import bracket_rms, parent_values
 from ion_mesh_work import flux, interval
 from ion_mesh_deposition import distribution
 
 
 class ClockTests(unittest.TestCase):
     hydro=dict(cqvis=1.,cq2=1.,av_zone=1.)
+
+    def test_graded_intervals(self):
+        cells=[dict(mass=i,r=i,u=i,pressure=i,rho=1.,T=i,h2=0.) for i in range(1,210)]
+        rows=list(parent_values(cells,8,graded=True))
+        self.assertEqual([r["mass"] for r in rows[7:11]],[8,10,14,22])
+        self.assertEqual(rows[9]["T"],12.5)
+        self.assertEqual(rows[24]["mass"],134)
+        self.assertEqual(rows[-1]["mass"],209)
 
     def test_deposition_brackets(self):
         self.assertIsNone(distribution([(1,4,0.)])["m50_lo"])

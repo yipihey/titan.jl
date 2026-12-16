@@ -17,7 +17,8 @@ THERMAL="86690111a62d8a15ef4ed4781a3e29d905225b51411961d7b5a653a1b177fa63"
 CASES={"flat":(2,False,ENERGY),"t2":(2,True,THERMAL),"t4":(4,True,THERMAL)}
 VANLEER="bde2232805cd8d49feaad6ba6d76df7d83081136c708afa095afaf91a6753fe1"
 HARMONIC={"v2":(2,True,VANLEER),"v4":(4,True,VANLEER)}
-GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL)}
+GRADED="8f4cb40ec529fc8ccc53e7d12c067fc904c08a032babb014b2fa447fd58cf6ae"
+GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL),"g8":(8,True,GRADED)}
 LIMIT=.1
 
 
@@ -48,11 +49,17 @@ def limited(r,x,k,bounds=None):
                              abs(x[k+1]-x[k])/(b-r[k])),slope)
 
 
-def reconstruct(snap,reference,start,parts,linear,*,harmonic=False):
+def subdivisions(k,parts,graded=False):
+    if graded and k<BAND.start:
+        return max(1,parts//(2**(BAND.start-k)))
+    return parts if k in BAND else 1
+
+
+def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False):
     """Preserve cell averages and audit the discrete kinetic quadrature separately."""
     src=table(reference,"start")
     children=table(start,"start")
-    assert len(src)==100 and len(children)==len(src)+len(BAND)*(parts-1)
+    assert len(src)==100 and len(children)==sum(subdivisions(k,parts,graded) for k in range(1,101))
     old=snap["r"]
     centers=[centroid(a,b) for a,b in zip(old,old[1:])]
     new=dict(r=[0.],u=[0.],ir_lo=[])
@@ -70,7 +77,7 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False):
         if k==0:
             assert abs(low)<sys.float_info.min
             low=0.
-        count=parts if k+1 in BAND else 1
+        count=subdivisions(k+1,parts,graded)
         bounds=(l,h) if harmonic else None
         slope=limited(centers,snap["rho"],k,bounds) if linear and count>1 else 0.
         cells=children[j:j+count]
@@ -137,10 +144,12 @@ def check(run,name,reference,source,boundary,stop=None,*,observe=None,limit=LIMI
     grid=dict(parts=parts,linear=linear,band=list(BAND))
     if name in HARMONIC:
         grid["limiter"]="vanleer"
+    if name=="g8":
+        grid["inner_grading"]="dyadic"
     assert contract["grid"]==grid
     report=[]
     def prepare(snap):
-        new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC)
+        new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC,graded=name=="g8")
         report.extend(terms)
         return new,lambda _,k:children[k]
     steps,front,cost,rejected,target=verify(run,source,boundary,limit,stop,refine=prepare,observe=observe)
