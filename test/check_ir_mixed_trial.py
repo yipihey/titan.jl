@@ -86,7 +86,7 @@ def interval(data, stage, row, scalar, stored, volumes, bath):
     return scalar,f["energy"],info,shells
 
 
-def audit(series,trial,parent,last,out):
+def audit(series,trial,parent,last,out,*,reference=None,parts=1):
     source=BASE/f"through{10*((parent+9)//10)}"/f"checkpoint-{parent}"
     contract=tomllib.loads((BASE/"contract.toml").read_text())
     initial=snapshot(source,contract)
@@ -95,6 +95,12 @@ def audit(series,trial,parent,last,out):
     for name in ("ir_mixed_trial","ir_mixed_increment","ir_mixed_response","ir_transport_power",
                  "stream_scatter_adaptive","ir_scatter_acceleration","stream_mixed_probe"):
         contract["methods"][name+".jl"]=digest(script/(name+".jl"))
+    if reference is not None:
+        assert parts>1 and parts&(parts-1)==0
+        contract["refinement"]=dict(reference=digest(reference/"steps.csv"),parts=parts,
+                                    driver=digest(script/"ir_mixed_refine.jl"))
+        targets=rows(reference/"steps.csv")
+        assert last-parent<=len(targets)*parts
     data=fields(series/f"step-{parent}.h5")
     assert data["T"]==initial.state["T"]
     r=data["r"]
@@ -114,6 +120,11 @@ def audit(series,trial,parent,last,out):
         assert 2*int(cost["calls"])<=int(cost["sweeps"])<=int(cost["calls"])*int(cost["peak"])
         assert clock_after(previous,float(row["dt"]))==clock(row)
         previous=clock(row)
+        if reference is not None:
+            target=targets[j//parts]
+            assert float(row["dt"])==float(target["dt"])/parts
+            if (j+1)%parts==0:
+                assert previous==clock(target)
         checkpoint=trial/f"checkpoint-{k}"
         snap=snapshot(checkpoint,contract)
         assert initial.config==snap.config and (snap.time,snap.time_lo)==previous
@@ -143,6 +154,7 @@ def audit(series,trial,parent,last,out):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=6:
-        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR")
-    audit(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),Path(sys.argv[5]))
+    if not __debug__ or len(sys.argv) not in (6,8):
+        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS]")
+    options=dict(reference=Path(sys.argv[6]),parts=int(sys.argv[7])) if len(sys.argv)==8 else {}
+    audit(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),Path(sys.argv[5]),**options)

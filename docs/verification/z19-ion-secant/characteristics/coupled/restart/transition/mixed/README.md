@@ -43,6 +43,43 @@ RSS of 6.97 GB including compilation. The [IR work counts](leg/work.csv)
 include all requests during the nonlinear solves. These timings
 come from a shared host and a 100-shell verification calculation.
 
+## Restart across mixed faces
+
+A [fresh Julia process](replay/steps.csv) read the complete mixed
+checkpoint at 231. At [232](equality/232.csv), [233](equality/233.csv)
+and [234](equality/234.csv), all profile arrays, source histories,
+shifts, angular digests, material datasets and controller values
+were identical. The counts of Newton iterations, linear iterations,
+IR sweeps and H₂ transfer requests also matched. The first restarted
+step computed ten H₂ transfers. The uninterrupted process computed
+nine and reused one from its previous step. The comparison checks
+the data inside the native HDF5 bytes as well as the outer arrays.
+Container hashes identify each stored copy.
+
+## Earlier comparison from 200
+
+The [first two adaptive steps](from200/steps.csv) use the same
+starting checkpoint, accepted durations and both clock words as
+the [six-pass calculation](../window/series/steps.csv). Neither
+interval reached a mixed face. The [profile comparison](early-check/compared/profiles.csv)
+reports six passes minus adaptive, divided by the adaptive value
+for positive quantities. Velocity and turbulent speed use absolute
+units. Radiation fields include the incident bath. The maximum
+relative angular energy difference across both steps was
+7.45 × 10⁻¹¹ or less. For scalar radiation energy it was
+8.74 × 10⁻⁷ or less. The [interval comparison](early-check/compared/budgets.csv)
+integrates powers at each face before differencing the trials.
+
+Only 202 was warm in both processes. Its [adaptive cost](from200/cost.csv)
+was 252.76 s with 7,391 [full sweeps](from200/work.csv), compared with
+[412.89 s](../window/series/cost.csv) for 18,030 sweeps at six passes.
+This is a 38.8% time reduction in one observation. The older
+[two-pass calculation](../../through210/leg/cost.csv) took 232.31 s
+at this step. It used a different accuracy criterion. The adaptive
+step still cost 8.8% more than that observation. Peak process RSS
+was 7.10 GB including compilation. These timings do not establish
+a speedup over the full collapse.
+
 ## Local balance and angular shape
 
 The [isolated absorption test](../acceleration/README.md) evaluated
@@ -114,3 +151,52 @@ done
 File digests in `states.csv` identify the saved containers. HDF5
 metadata can differ across processes. To recheck these exact hashes
 use the archived `$d/mixed/leg` as `trial` with a new output folder.
+
+To repeat the restart and earlier comparison, use the following
+commands in the same environment. Set `p` to the archived mixed
+directory for the saved-data checks.
+
+```bash
+p="$d/mixed"
+"${j[@]}" scripts/ir_mixed_trial.jl "${inputs[@]}" "$p/leg/checkpoint-231" 234 "$OUT/replay"
+for n in 232 233 234; do
+    python3 -B test/check_ir_restart.py "$p/leg" "$OUT/replay" "$n" "$OUT/cold-$n.csv"
+    python3 -B test/check_ir_restart.py "$p/leg" "$p/replay" "$n" "$OUT/saved-$n.csv"
+    cmp "$p/equality/$n.csv" "$OUT/saved-$n.csv"
+done
+"${j[@]}" scripts/ir_mixed_trial.jl "${inputs[@]}" "$r/through200/checkpoint-200" 202 "$OUT/from200"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$p/from200" 200 202 "$OUT/early"
+python3 -B test/compare_ir_trials.py "$d/window/series" "$p/from200" 1 2 "$OUT/early/compared"
+"${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$p/from200" 200 202 "$OUT/early/history.csv"
+diff -r "$p/early-check" "$OUT/early"
+cmp "$p/from200/steps.csv" "$OUT/from200/steps.csv"
+cmp "$p/from200/work.csv" "$OUT/from200/work.csv"
+```
+
+## Timestep sensitivity across the first mixed faces
+
+Starting from 230, [eight half steps](half/steps.csv) reproduce both
+words of all four original clocks. The driver caps the proposals at
+the exact divisions and verifies every duration. The controller still
+checks each proposal. At the last clock its local estimate fell from
+1.19932 to 0.29922. These estimates concern a single step.
+
+At that clock the [largest relative gas differences](half-check/compared/profiles.csv)
+were central. The coarse solution has 1.053% higher density,
+0.139% higher temperature and 0.0935% lower H₂ fraction than the
+half-step solution. The velocity difference reaches −666.91 cm/s
+at index 31. Total angular IR energy differs by 0.446% in shell 60.
+The [integrated powers](half-check/compared/budgets.csv) compare each
+full step with the sum of its subdivisions. The final interval's
+largest IR transfer difference is 7.44 × 10³⁹ erg at face 72.
+A matched difference measures sensitivity to step size. It does
+not give an absolute error or resolve the inherited angular bias.
+
+```bash
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$p/leg/steps.csv" 2 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 238 "$OUT/half"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$OUT/half" 230 238 "$OUT/half-check" "$p/leg" 2
+python3 -B test/compare_ir_trials.py "$p/leg" "$OUT/half" 2 4 "$OUT/half-check/compared"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$OUT/half" 230 238 "$OUT/half-check/history.csv"
+diff -r "$p/half-check/compared" "$OUT/half-check/compared"
+```
