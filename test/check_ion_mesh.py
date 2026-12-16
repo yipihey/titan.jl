@@ -16,6 +16,7 @@ THERMAL="86690111a62d8a15ef4ed4781a3e29d905225b51411961d7b5a653a1b177fa63"
 CASES={"flat":(2,False,ENERGY),"t2":(2,True,THERMAL),"t4":(4,True,THERMAL)}
 VANLEER="bde2232805cd8d49feaad6ba6d76df7d83081136c708afa095afaf91a6753fe1"
 HARMONIC={"v2":(2,True,VANLEER),"v4":(4,True,VANLEER)}
+GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL)}
 LIMIT=.1
 
 
@@ -122,8 +123,8 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False):
     return new,children,report
 
 
-def check(run,name,reference,source,boundary,stop=None):
-    parts,linear,driver=(HARMONIC if name in HARMONIC else CASES)[name]
+def check(run,name,reference,source,boundary,stop=None,*,observe=None):
+    parts,linear,driver=GRIDS[name]
     first=run/"step-1"
     meta=tomllib.loads((first/"checkpoint/latest.toml").read_text())
     contract=meta["contract"]
@@ -137,7 +138,7 @@ def check(run,name,reference,source,boundary,stop=None):
         new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC)
         report.extend(terms)
         return new,lambda _,k:children[k]
-    steps,front,cost,rejected,target=verify(run,source,boundary,LIMIT,stop,refine=prepare)
+    steps,front,cost,rejected,target=verify(run,source,boundary,LIMIT,stop,refine=prepare,observe=observe)
     return report,steps,front,cost,rejected,target
 
 

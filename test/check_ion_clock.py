@@ -55,7 +55,7 @@ def source_data(source,boundary,start):
     return snap.state,snap.config,halo,rate
 
 
-def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None):
+def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observe=None):
     initial,cfg,halo,rate=source_data(source,boundary,start)
     inventory=initial_inventory
     if refine is not None:
@@ -141,6 +141,8 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None):
             front.append(dict(step=j+1,time=current[0],k=k,mass=enclosed[k],r=b["r"],u=b["u"],
                               T=b["T"],rho=b["rho"],pressure=b["pressure"],h2=b["h2"],mp=b["mp"],
                               **replay.gains[k][-1],**replay.losses[k][-1]))
+        if observe is not None:
+            observe(s,old,new,mass,halo,front[-len(new):])
     history,_,used=case(steps,0,1,data,cfg,halo,rate,0.,schedule=labels,inspect=inspect,
                         precise=True,replay_work=replay,inventory=inventory)
     assert not used and next(powers,None) is None

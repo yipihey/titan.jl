@@ -6,10 +6,34 @@ from check_ion_clock import controls
 from check_ion_dynamics import tractions
 from report_ion_clock import quantiles
 from report_ion_mesh import bracket_rms
+from ion_mesh_work import flux, interval
+from ion_mesh_deposition import distribution
 
 
 class ClockTests(unittest.TestCase):
     hydro=dict(cqvis=1.,cq2=1.,av_zone=1.)
+
+    def test_deposition_brackets(self):
+        self.assertIsNone(distribution([(1,4,0.)])["m50_lo"])
+        # Median at the shared edge belongs to the first bin reaching it.
+        d=distribution([(1,4,5.),(4,5,0.),(5,9,5.)])
+        self.assertEqual((d["total"],d["m50_lo"],d["m50_hi"],d["m90_lo"]),(10.,1,4,5))
+
+    def test_interface_power(self):
+        # Face speed 2 over a unit step. Tractions 7 and 3 act on
+        # half of each adjacent mass (1 and 3), so acceleration is 1.
+        # The inner shell loses 14 to work, gains 2 kinetic, net -12.
+        self.assertEqual(flux(7.,3.,2.,6.,2.),12.)
+        self.assertEqual(flux(3.,7.,6.,2.,-2.),-12.)
+        self.assertEqual(flux(7.,7.,1.,6.,0.),0.)
+        still=dict(pressure=0.,stress=0.,kinetic=0.,gravity=0.,radiation=0.,scale=0.)
+        faces=[still,dict(still,pressure=12.,kinetic=1.),still]
+        zero=dict(viscosity=0.,line=0.,error=0.,**{f"group{g}":0. for g in range(1,7)})
+        gains=[dict(zero,compression=q,stored=q) for q in (-7.,1.)]
+        for i,j in ((0,1),(1,2),(0,2)):
+            terms,_=interval(faces,gains,[2.,6.],i,j)
+            self.assertEqual(terms["mechanical_error"],0.)
+            self.assertEqual(terms["kinetic"],1.)
 
     def test_bracket_pairs(self):
         # Keep time samples together across the grid, even when different

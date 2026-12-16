@@ -1,12 +1,12 @@
 """Bracket a physical time on independent grids. Do not interpolate across shocks."""
+import argparse
 from collections import defaultdict
 import csv
 import math
 from pathlib import Path
-import sys
 
 from check_ion_clock import read_clock,save,source_data,verify
-from check_ion_mesh import CASES,HARMONIC,LIMIT,check,lw_alone,table
+from check_ion_mesh import CASES,GRIDS,HARMONIC,LIMIT,check,lw_alone,table
 from check_ion_radhydro import EPS,TOL
 from report_ion_clock import integrated,ranking
 
@@ -59,7 +59,7 @@ def bracket_rms(samples):
     return dict(after=values[-1],smallest=min(values),largest=max(values))
 
 
-def study(root,control,source,boundary,out,time,harmonic=None):
+def study(root,control,source,boundary,out,time,harmonic=None,t8=None):
     _,cfg,_,_=source_data(source,boundary,260)
     tables=defaultdict(list)
     brackets={}
@@ -69,6 +69,9 @@ def study(root,control,source,boundary,out,time,harmonic=None):
     if harmonic is not None:
         grids.update({name:(harmonic/name,v[0]) for name,v in HARMONIC.items()})
         comparisons.extend([("t2","v2"),("t4","v4"),("v2","v4")])
+    if t8 is not None:
+        grids["t8"]=(t8,GRIDS["t8"][0])
+        comparisons.append(("t4","t8"))
     failures={"double":(root/"double",2),"quad":(root/"quad",4)}
     for name,(run,parts) in {**grids,**failures}.items():
         accepted=name in grids
@@ -128,7 +131,7 @@ def study(root,control,source,boundary,out,time,harmonic=None):
                 pairs.append(dict(left=l,right=r,key=key,relative=relative,k=d["k"],mass=d["mass"],
                     after=distances[-1],smallest=min(distances),largest=max(distances)))
             tables["comparison"].append(max(pairs,key=lambda x:x["after"]))
-            if harmonic is not None:
+            if harmonic is not None or t8 is not None:
                 # Use the same original faces as the common-duration test.
                 # Measure sampling sensitivity by trying all four pairs
                 # of the two retained samples, without interpolating states.
@@ -141,6 +144,12 @@ def study(root,control,source,boundary,out,time,harmonic=None):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv) not in (7,8):
-        raise SystemExit("Expected ROOT CONTROL SOURCE BOUNDARY NEW_OUT SECONDS [HARMONIC_RUNS]")
-    study(*map(Path,sys.argv[1:6]),float(sys.argv[6]),*map(Path,sys.argv[7:]))
+    if not __debug__:
+        raise SystemExit("Verification requires assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ("root","control","source","boundary","out"):
+        parser.add_argument(arg,type=Path)
+    parser.add_argument("time",type=float)
+    parser.add_argument("harmonic",nargs="?",type=Path)
+    parser.add_argument("--t8",type=Path,help="205-shell minmod run directory")
+    study(**vars(parser.parse_args()))

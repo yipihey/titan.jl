@@ -18,6 +18,8 @@ function check_seed(source,boundary,tables,root)
         (("v2",2,:vanleer),("v4",4,:vanleer))
     elseif ARGS[2]=="flat"
         (("flat",2,false),)
+    elseif ARGS[2]=="t8"
+        (("t8",8,true),)
     else
         (("t2",2,true),("t4",4,true))
     end
@@ -73,6 +75,6 @@ function check_seed(source,boundary,tables,root)
 end
 
 @testset "Rebuild refined thermal states from checkpoint 260" begin
-    @assert ARGS[2] in ("flat","thermal","vanleer")
+    @assert ARGS[2] in ("flat","thermal","vanleer","t8")
     check_seed(ARGS[3:end]...)
 end
