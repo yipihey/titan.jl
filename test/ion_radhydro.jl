@@ -2,7 +2,7 @@ include("ion_line_transport.jl")
 include(joinpath(dirname(Base.active_project()),"scripts/ion_motion.jl"))
 import .IonMotion as Moving
 
-function moving_attempt(out,key,base,state,lines,cfg,held;allowance=0.,reuse=true)
+function moving_attempt(out,key,base,state,lines,cfg,held;allowance=0.,reuse=true,solve=Moving.step)
     dt=key.dt
     observe(a)=Experiment.append_row(joinpath(out,"newton.csv"),(;key...,a...))
     function report(a)
@@ -15,7 +15,7 @@ function moving_attempt(out,key,base,state,lines,cfg,held;allowance=0.,reuse=tru
                 E0=state.E[3,k],E=x.E[3],T0=state.gas[k].T,x.T,dose))
         end
     end
-    coupled=Lines.step(base,state,dt,lines,cfg,held;solve=Moving.step,observe,report,allowance,reuse)
+    coupled=Lines.step(base,state,dt,lines,cfg,held;solve,observe,report,allowance,reuse)
     result=coupled.result
     held=coupled.power
     save_transport(out,key,result)

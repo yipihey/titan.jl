@@ -39,7 +39,7 @@ function clock_seed(source,boundary,tables,start)
     Moving.model(hydro,continuum),merge(field,initial),cfg,data
 end
 
-function evolve_clock(model,state,cfg,data,contract,out,target,prior=nothing)
+function evolve_clock(model,state,cfg,data,contract,out,target,prior=nothing;solve_trial=moving_attempt)
     limit=contract["limit"]
     held=zeros(length(model.mass))
     lines=Lines.H2Coupling(data,length(held))
@@ -63,7 +63,7 @@ function evolve_clock(model,state,cfg,data,contract,out,target,prior=nothing)
             n==0 ? save_initial(stage,model,state) : mkdir(stage)
             key=(;n,i=1,N=1,dt)
             trial=try
-                moving_attempt(stage,key,model,state,lines,cfg,held)
+                solve_trial(stage,key,model,state,lines,cfg,held)
             catch e
                 e isa Moving.NoDescent || rethrow()
                 Experiment.append_row(joinpath(stage,"failure.csv"),(;key...,e.reason,
