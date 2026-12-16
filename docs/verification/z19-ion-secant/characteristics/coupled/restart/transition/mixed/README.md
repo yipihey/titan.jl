@@ -180,6 +180,40 @@ head -3 "$p/from200/steps.csv" | cmp - "$OUT/from200/steps.csv"
 head -3 "$p/from200/work.csv" | cmp - "$OUT/from200/work.csv"
 ```
 
+## Starting adaptive scattering earlier
+
+The [uninterrupted trial from 200](from200/steps.csv) reaches
+234 with three time error retries, at 226, 229 and 232. Its
+[angular history](early234/history.csv) replays from the original
+checkpoint. This experiment changes the scattering iteration from
+201 onward and retains the original weak-band solver.
+
+At the shared clock of 217 the original [scalar and angular
+energies](../../through230/coherence.csv) differ by up to 2.153%
+of the local angular energy. The corresponding [maximum mismatch
+with adaptive scattering](early234/intervals.csv) is 0.00238%.
+Both use a common denominator definition and include the bath.
+The original two-pass solution and the adaptive trial take
+different steps at 218. By the adaptive trial's own step 234,
+the mismatch is 2.57 × 10⁻⁶. The [central state](early234/states.csv)
+reaches 2381 K, 8.84 × 10⁻⁸ g cm⁻³ and 0.9139 of hydrogen
+nuclei in H₂. The 34 [step timers](from200/cost.csv) sum to
+3953 s including compilation. Peak process RSS was 7.10 GB.
+
+This test identifies a source of the inherited discrepancy in
+the later-starting branch. It does not resolve the separate
+[time discretization error](retarded/README.md). Starting earlier
+also avoids any need to reset the radiation variables by hand.
+
+```bash
+"${j[@]}" scripts/ir_mixed_trial.jl "${inputs[@]}" "$r/through200/checkpoint-200" 234 "$OUT/full"
+cmp "$p/from200/steps.csv" "$OUT/full/steps.csv"
+cmp "$p/from200/work.csv" "$OUT/full/work.csv"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$p/from200" 200 234 "$OUT/early234"
+"${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$p/from200" 200 234 "$OUT/early234/history.csv"
+diff -r "$p/early234" "$OUT/early234"
+```
+
 ## Nine warm steps at identical physical clocks
 
 The [timing comparison](timing210.csv) uses 202–210 inclusive.
