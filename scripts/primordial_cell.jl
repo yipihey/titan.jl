@@ -120,15 +120,31 @@ function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+,
       excitation=atomic_energy(cr),unbounding=atomic_pressure(cr))
 end
 
-# Constant-volume, prescribed gas energy. The reaction field is held
-# externally. Transport, work and radiative energy exchange are excluded.
+# For a shell of fixed mass carry out pressure work with exactly the
+# same mean pressure as in its face force. dv is the signed change
+# in specific volume. The fixed-volume tests omit both work fields.
+struct PressureWork
+    energy::Float64
+    nn::Float64
+    p0::Float64
+    dv::Float64
+end
+energy_balance(u,p,target::NamedTuple) = u-target.energy
+# Round the work-adjusted target once on the same energy lattice as
+# the EOS. The difference of two stored energies can otherwise miss a
+# nonrepresentable work increment even at a converged temperature.
+energy_balance(u,p,target::PressureWork) =
+    u-muladd(-(target.p0+p)/2,target.dv,target.energy)
+
+# The reaction field is held externally. Transport and radiative
+# energy exchange are excluded.
 # Use the input thermal scale, which stays positive even for bound gas
 # with zero or negative energy in the adopted reference convention.
 function thermal_residual(x,cols,prior,y,target)
     T=y[11]
     r=residual(at_temperature(x,T),cols,prior,y[SVector{10}(1:10)];both_endpoints=true)
     (;energy,pressure)=gas(x.rho,T,r.d,r.ions,target.nn,r.excitation,r.unbounding)
-    defect=(energy-target.energy)*x.rho/(r.d.nH_tot*K_BOLTZ*x.T)
+    defect=energy_balance(energy,pressure,target)*x.rho/(r.d.nH_tot*K_BOLTZ*x.T)
     (;r...,T,energy,pressure,raw=SVector(r.raw...,defect),
       scales=SVector(r.scales...,one(T)),defects=SVector(r.defects...,defect))
 end
