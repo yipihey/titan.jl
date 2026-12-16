@@ -1,0 +1,2 @@
+ok,mode,dt_used,niters,err_est,gmres,calls
+true,trbdf2,1.5258860471566066e8,25,0.001955801808924765,79,588

@@ -1,5 +1,5 @@
-# Synthetic initial-value problem. Load before cloud_ir_coupled.jl or
-# cloud_lw_partition.jl. Never create a Run 66 restart from this state.
+# Synthetic initial-value problem for the original, partitioned and
+# native LW drivers. Never create a Run 66 restart from this state.
 using Titan.Constants: EV_ERG, H_PLANCK
 using LinearAlgebra: BLAS
 
@@ -32,12 +32,15 @@ function run_cloud(lit,root,pin,schedule,dir::String,capacity,ray_rows,stop,pare
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
     @assert ray_rows && capacity==128 && stop==171
     driver=basename(PROGRAM_FILE)
-    @assert driver in ("cloud_ir_coupled.jl","cloud_lw_partition.jl")
+    @assert driver in ("cloud_ir_coupled.jl","cloud_lw_partition.jl","cloud_lw_native.jl")
     verify_cloud_inputs(root,pin,0,23)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     initial=archived_cloud_state(root,cfg,0)
     contract=stream_contract(root,pin,schedule,capacity,true)
-    seed,s,history=read_stream(parent,cfg,initial,contract)
+    # The native solver has its own source digests. Check the original
+    # checkpoint against the original contract before adding trial metadata.
+    reader=driver=="cloud_lw_native.jl" ? read_reference : read_stream
+    seed,s,history=reader(parent,cfg,initial,contract)
     @assert seed.step==170 && seed.r[1]==0 && bc.rad_outer==:cmb && bc.rad_inner==:reflect
     driver=="cloud_lw_partition.jl" && mark_lw!(contract)
     contract["methods"][basename(@__FILE__)]=Experiment.digest(@__FILE__)

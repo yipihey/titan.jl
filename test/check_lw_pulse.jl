@@ -1,5 +1,5 @@
 # Verify the synthetic pulse separately from every reference restart.
-include("check_stream_window.jl")
+include("check_lw_native.jl")
 using Titan.Constants: H_PLANCK, EV_ERG
 
 function pulse_seed(dir,seed,cfg,contract,mode,out)
@@ -71,7 +71,8 @@ function pulse_end(dir,mode,input,contract,seed,cfg,bc,out)
     (;state=(;st,z.old),escaped=parse(Float64,row.escaped_erg))
 end
 
-function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=nothing)
+function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=nothing,
+                     project=nothing,compact_quarter=nothing,compact_full=nothing)
     verify_cloud_inputs(root,pin,0,23)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
@@ -91,6 +92,11 @@ function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=
         contract["pulse"]=Dict("parent"=>seed.digest,"driver"=>driver,"exposure"=>0.1)
         if haskey(TOML.parsefile(joinpath(dir,"input.toml"))["pulse"],"parts")
             contract["pulse"]["parts"]=mode==:quarter ? 4 : 1
+            # The first capped run used the two-driver version in 9c2b94ae.
+            prev="710130238324fcd52439746c75d6ad02d9fd2198ce8d5dae0086731a078b7a12"
+            if TOML.parsefile(joinpath(dir,"input.toml"))["methods"]["lw_pulse.jl"]==prev
+                contract["methods"]["lw_pulse.jl"]=prev
+            end
         else
             # Original pulse driver in f0d283f1 had no timestep cap.
             @assert mode!=:quarter
@@ -98,6 +104,18 @@ function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=
         end
         inputs[mode]=pulse_seed(dir,seed,cfg,contract,mode,out)
         results[mode]=pulse_end(dir,mode,inputs[mode],contract,seed,cfg,bc,out)
+    end
+    for (mode,dir,n) in ((:native_quarter,compact_quarter,4),(:native_full,compact_full,1))
+        isnothing(dir) && continue
+        c=native_contract(base,project,joinpath(v,"checkpoint-170"))
+        contract=method_contract(c,("lw_pulse.jl",))
+        contract["pulse"]=Dict("parent"=>seed.digest,"driver"=>"cloud_lw_native.jl",
+                               "exposure"=>0.1,"parts"=>n)
+        inputs[mode]=pulse_seed(dir,seed,cfg,contract,mode,out)
+        results[mode]=pulse_end(dir,mode,inputs[mode],contract,seed,cfg,bc,out)
+        other=n==4 ? :reference : :angular
+        @assert results[mode].state.st.dt==seed.st.dt_next/n
+        matched(out,171,other,results[other],mode,results[mode])
     end
     @assert all(isequal(inputs[:reference]),values(inputs))
     test=results[:angular].state.st
@@ -126,5 +144,5 @@ function check_pulse(lit,root,pin,schedule,v,out,reference,angular,weak,quarter=
     @info "Verified pulse inputs and available endpoints" endpoints=sort(collect(keys(results)))
     verify_cloud_inputs(root,pin,0,23)
 end
-length(ARGS) in (9,10) || error("Expected TABLES RUN PIN SCHEDULE SEED OUT REFERENCE ANGULAR WEAK [QUARTER]")
+length(ARGS) in (9,10,12,13) || error("Expected TABLES RUN PIN SCHEDULE SEED OUT REFERENCE ANGULAR WEAK [QUARTER [PROJECT NATIVE_QUARTER [NATIVE_FULL]]]")
 check_pulse(ARGS...)

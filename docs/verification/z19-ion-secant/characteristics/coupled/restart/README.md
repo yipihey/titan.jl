@@ -56,11 +56,11 @@ work of solving the equations in the following order.
    H₂ line transfer separately. Never accept the predictor alone.
 
 The [native replay](through200/native/README.md) measures the work
-and errors at one fixed duration. An [earlier pulse experiment](through180/pulse/README.md)
-illustrates why a coupled correction is essential when the field
-brightens. Its result applies to that implementation. The native
-method still needs an equivalent strong-field test and a reliable
-fallback to the original solver on failure before production use.
+and errors at one fixed duration. The [ten-step comparison](through210/native/README.md)
+measures performance after warmup. In the [native pulse test](through210/pulse/README.md)
+the first coupled solve needed a further radiation correction when
+the field brightened. Sustained irradiation tests and a reliable
+fallback to the original solver on failure remain necessary before production use.
 These experiments leave Run 66 and its controller unchanged.
 
 ## Original replay
