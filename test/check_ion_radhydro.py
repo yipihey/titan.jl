@@ -16,7 +16,7 @@ class GroupMismatch(AssertionError):
     """A reconstructed radiation energy residual exceeds its budget."""
 
 
-def budget(folder,rate,allowance):
+def budget(folder,rate,allowance,zones):
     # Inspect every line iteration, including the discarded radiation fields.
     steps=table(folder,"newton")
     fields=records(folder,"lw")
@@ -25,7 +25,7 @@ def budget(folder,rate,allowance):
         if j+1<len(steps) and steps[j+1]["iter"]!=0:
             continue
         assert max(s["force"],s["other"])<=TOL
-        for k in range(1,101):
+        for k in range(1,zones+1):
             x=next(fields)
             assert x["k"]==k and all(s[i]==x[i] for i in ("n","i","N","dt","pass"))
             d=x["dt"]*rate
@@ -61,15 +61,17 @@ def work_divergence(a,left,k,area,v,mass,energy,dv,dt,volume):
 
 
 def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,precise=False,
-         replay_work=None):
+         replay_work=None,inventory=initial_inventory):
     lines,summary=passes(folder,n,N,data,cfg,allowance,moving=True,schedule=schedule)
-    used=budget(folder,rate,allowance)
     snap=data[n][0]
+    zones=len(snap["r"])-1
+    used=budget(folder,rate,allowance,zones)
     initial=folder[0] if isinstance(folder,tuple) else folder
     base=table(initial,"start")
-    assert len(base)==100 and snap["r"][0]==0. and abs(snap["u"][0])<sys.float_info.min
+    assert len(base)==zones and snap["r"][0]==0. and abs(snap["u"][0])<sys.float_info.min
     for k,x in enumerate(base):
-        init=initial_inventory(snap,k)
+        init=inventory(snap,k)
+        assert x["k"]==k+1
         assert all(x[j]==init[j] for j in x.keys() & init.keys())
         assert x["nHm"]==x["nH2p"]==0. and x["ir_lo"]==snap["ir_lo"][k]
         x.update(material(x),r=snap["r"][k+1],u=snap["u"][k+1])
@@ -90,7 +92,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
             return a
         new=[]
         field={g:[] for g in GROUPS}
-        for k in range(100):
+        for k in range(zones):
             b=read(gas,k)
             b.update(read(faces,k))
             assert b["r0"]==old[k]["r"] and b["u0"]==old[k]["u"]
@@ -122,7 +124,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
             V=mass[k]/b["rho"]
             motions=[field[g][k]["opacity"]*field[g][k]["F"]/C for g in GROUPS]
             assert abs(math.fsum(motions)-b["accel"])<=8*EPS*math.fsum(map(abs,motions))
-            assert k<99 or b["accel"]==0.
+            assert k<zones-1 or b["accel"]==0.
             thermal.append(mass[k]*base[k]["H"]*KB*old[k]["T"])
             tail=b["ir_lo"]-old[k]["ir_lo"]
             assert abs(b["ir_lo"])<=math.ulp(field[1][k]["E"])
@@ -167,7 +169,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
                 change=a["E"]-energy[g][k]
                 delta.extend([change,drift])
                 total.extend((change,div) if replay_work else (change,*terms))
-                if k==99:
+                if k==zones-1:
                     surface.extend([dt*t for t in face[:2]])
             storage.append(V*math.fsum(delta))
             loss.append(math.fsum(total)*V/(dt*mass[k]))
@@ -182,7 +184,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
         # Neither of these is a net rate. The first ignores shielding
         # and the second counts gross absorption before re-emission.
         for name,values in (("exposure",exposure),("absorption",absorption)):
-            for suffix,indices in (("",range(100)),("_cool",cool)):
+            for suffix,indices in (("",range(zones)),("_cool",cool)):
                 k=max(indices,key=values.__getitem__)
                 s[name+suffix]=values[k]
                 s[name+suffix+"_k"]=k+1

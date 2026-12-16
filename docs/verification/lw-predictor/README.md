@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [grid study](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/README.md)
+adds 1,008 Newton corrections across three refined histories through
+the first step past 100,000 s. LW led 264 times and was never the only
+failing equation. The group below LW led all 127 final corrections.
+
 The [adaptive cloud study](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/README.md)
 found zero opportunities to stop on LW alone in 6,011 corrections.
 The band immediately below LW led 894 of 898 final corrections.

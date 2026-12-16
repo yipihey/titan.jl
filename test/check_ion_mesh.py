@@ -1,0 +1,137 @@
+"""Independent mass-grid reconstruction and checks of the coupled evolution."""
+import math
+from itertools import accumulate,groupby
+from pathlib import Path
+import sys
+import tomllib
+
+from check_ion_clock import verify
+from check_ion_paired import lw_limits
+from check_ion_radhydro import EPS,GROUPS,SPECIES,initial_inventory,shell_volume,table
+
+BAND=range(11,26)
+# First scheme retained for the unsloped control and two failed starts.
+ENERGY="16fd108e70c7048c309f64c4fc283da46d8176928e71c080c7289453f7f8477b"
+THERMAL="86690111a62d8a15ef4ed4781a3e29d905225b51411961d7b5a653a1b177fa63"
+CASES={"flat":(2,False,ENERGY),"t2":(2,True,THERMAL),"t4":(4,True,THERMAL)}
+LIMIT=.1
+
+
+def lw_alone(run,steps,costs):
+    """Count corrections that would pass the other ordinary equation tests."""
+    total=0
+    for n,group in groupby(costs,key=lambda row:row["n"]):
+        item,=lw_limits(run/f"step-{n+1}",list(group))
+        assert item["above_target"]==steps[n]["work"]
+        total+=item["lw_alone"]
+    return total
+
+
+def centroid(a,b):
+    return .75*(a+b)*(a*a+b*b)/(a*a+a*b+b*b)
+
+
+def limited(r,x,k):
+    left=(x[k]-x[k-1])/(r[k]-r[k-1])
+    right=(x[k+1]-x[k])/(r[k+1]-r[k])
+    return math.copysign(min(abs(left),abs(right)),left) if left*right>0 else 0.
+
+
+def reconstruct(snap,reference,start,parts,linear):
+    """Preserve cell averages and audit the discrete kinetic quadrature separately."""
+    src=table(reference,"start")
+    children=table(start,"start")
+    assert len(src)==100 and len(children)==len(src)+len(BAND)*(parts-1)
+    old=snap["r"]
+    centers=[centroid(a,b) for a,b in zip(old,old[1:])]
+    new=dict(r=[0.],u=[0.],ir_lo=[])
+    for g in GROUPS:
+        new[f"E_{g}"]=[]
+        new[f"F_{g}"]=[0.]
+    report=[]
+    j=0
+    for k,a in enumerate(src):
+        inv=initial_inventory(snap,k)
+        assert a["k"]==k+1 and all(a[q]==inv[q] for q in a.keys() & inv.keys())
+        assert a["nHm"]==a["nH2p"]==0 and a["ir_lo"]==snap["ir_lo"][k]
+        l,h=old[k:k+2]
+        low,high=snap["u"][k:k+2]
+        if k==0:
+            assert abs(low)<sys.float_info.min
+            low=0.
+        count=parts if k+1 in BAND else 1
+        slope=limited(centers,snap["rho"],k) if linear and count>1 else 0.
+        cells=children[j:j+count]
+        radii=[l]+[l+(h-l)*(t/count) for t in range(1,count)]+[h]
+        vols=[shell_volume(x,y) for x,y in zip(radii,radii[1:])]
+        V=shell_volume(l,h)
+        m=V*a["rho"]
+        velocities=[low]
+        masses=[]
+        for t,b in enumerate(cells):
+            x,y=radii[t:t+2]
+            rho=a["rho"]+slope*(centroid(x,y)-centers[k])
+            assert b["rho"]==rho>0 and b["k"]==j+t+1 and min(b["T"],b["pressure"])>0
+            assert all(b[key]==a[key]*(rho/a["rho"]) for key in SPECIES)
+            assert b["ir_lo"]==a["ir_lo"]
+            masses.append(rho*vols[t])
+            new["r"].append(y)
+            new["ir_lo"].append(a["ir_lo"])
+            for g in GROUPS:
+                new[f"E_{g}"].append(snap[f"E_{g}"][k])
+                fl,fr=snap[f"F_{g}"][k:k+2]
+                f=shell_volume(l,y)/V
+                value=fr if y==h else ((1-f)*(l*l)*fl+f*(h*h)*fr)/(y*y)
+                new[f"F_{g}"].append(value)
+        # Use the solver's sequential sum for the face interpolation.
+        # Python 3.12 sum() compensates the rounding of these short vectors.
+        cum=list(accumulate(masses))
+        for t in range(count):
+            w=cum[t]/cum[-1]
+            velocities.append(high if t+1==count else low+w*(high-low))
+        new["u"].extend(velocities[1:])
+        pairs=list(zip(masses,velocities[:-1],velocities[1:],strict=True))
+        dm=math.fsum([*masses,-m])/m
+        dv=math.fsum([*vols,-V])/V
+        # Normalize thermal defects with the larger of internal energy and
+        # PV. Energy relative to neutral atoms can pass through zero.
+        de=math.fsum([b["energy"]*w for b,w in zip(cells,masses)]+[-m*a["energy"]])
+        de/=max(abs(m*a["energy"]),V*a["pressure"])
+        p=math.fsum([w*.5*(u+v) for w,u,v in pairs]+[-.5*m*(low+high)])
+        dp=p/(m*max(abs(low),abs(high))) if low or high else 0.
+        kinetic=.25*m*(low*low+high*high)
+        dk=math.fsum([.25*w*(u*u+v*v) for w,u,v in pairs]+[-kinetic])
+        # The trapezoidal rule for linear u(m) overestimates its squared
+        # integral. Subdivision removes a predictable fraction of that excess.
+        predicted=-m*(high-low)**2/12*(1-math.fsum((w/m)**3 for w in masses))
+        assert abs(dk-predicted)<=64*EPS*kinetic,(k,dk,predicted,kinetic)
+        assert max(map(abs,(dm,dv,de,dp)))<=64*EPS,(k,dm,dv,de,dp)
+        report.append(dict(k=k+1,first=j+1,last=j+count,mass=m,dm=dm,dv=dv,de=de,dp=dp,
+                           kinetic=kinetic,kinetic_change=dk,predicted=predicted,pv=V*a["pressure"]))
+        j+=count
+    return new,children,report
+
+
+def check(run,name,reference,source,boundary,stop=None):
+    parts,linear,driver=CASES[name]
+    first=run/"step-1"
+    meta=tomllib.loads((first/"checkpoint/latest.toml").read_text())
+    contract=meta["contract"]
+    assert contract["driver"]["ion_mesh"]==driver
+    assert contract["grid"]==dict(parts=parts,linear=linear,band=list(BAND))
+    report=[]
+    def prepare(snap):
+        new,children,terms=reconstruct(snap,reference,first,parts,linear)
+        report.extend(terms)
+        return new,lambda _,k:children[k]
+    steps,front,cost,rejected,target=verify(run,source,boundary,LIMIT,stop,refine=prepare)
+    return report,steps,front,cost,rejected,target
+
+
+if __name__=="__main__":
+    if not __debug__ or len(sys.argv) not in (6,7):
+        raise SystemExit("Expected ROOT CASE REFERENCE SOURCE BOUNDARY [COUNT]")
+    root,name,reference,source,boundary,*count=sys.argv[1:]
+    report,steps,_,_,rejected,_=check(Path(root)/name,name,*map(Path,(reference,source,boundary)),
+                                       int(count[0]) if count else None)
+    print(name,len(steps),len(rejected),steps[-1]["time"],max(abs(a["de"]) for a in report))

@@ -51,11 +51,11 @@ def quantiles(steps,increments):
     return result
 
 
-def integrated(run,steps,rows):
+def integrated(run,steps,rows,zones=ZONES):
     initial=records(run/"step-1","start")
     final=records(run/f"step-{len(steps)}","gas")
     for k,(a,b) in enumerate(zip(initial,final,strict=True),1):
-        series=rows[k-1::ZONES]
+        series=rows[k-1::zones]
         assert k==a["k"]==b["k"] and all(r["k"]==k for r in series)
         names=("stored","compression","viscosity","line",*(f"group{g}" for g in range(1,7)),
                "error","forward","cool","averaged","exposure","variation")

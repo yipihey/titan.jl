@@ -11,7 +11,7 @@ from check_ion_dynamics import tractions
 from check_ion_early import BASE, mixed_contract, snapshot, track
 from check_ion_reversal import checkpoint,digest
 from check_ion_paired import Replay
-from check_ion_radhydro import EPS,band,case,records,save
+from check_ion_radhydro import EPS,band,case,initial_inventory,records,save
 from check_ion_approach import lw_cost
 
 # Same mass as the prior fixed-clock study. It only enters reported quantities.
@@ -55,8 +55,11 @@ def source_data(source,boundary,start):
     return snap.state,snap.config,halo,rate
 
 
-def verify(folder,source,boundary,limit,stop=None,*,start=260):
+def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None):
     initial,cfg,halo,rate=source_data(source,boundary,start)
+    inventory=initial_inventory
+    if refine is not None:
+        initial,inventory=refine(initial)
     if stop is None:
         stop=len(list(folder.glob("step-*")))
     assert stop>0
@@ -139,7 +142,7 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260):
                               T=b["T"],rho=b["rho"],pressure=b["pressure"],h2=b["h2"],mp=b["mp"],
                               **replay.gains[k][-1],**replay.losses[k][-1]))
     history,_,used=case(steps,0,1,data,cfg,halo,rate,0.,schedule=labels,inspect=inspect,
-                        precise=True,replay_work=replay)
+                        precise=True,replay_work=replay,inventory=inventory)
     assert not used and next(powers,None) is None
     costs=[dict(**key,**val) for key,val in lw_cost(steps)]
     assert sum(s["work"] for s in history)==sum(x["corrections"] for x in costs)

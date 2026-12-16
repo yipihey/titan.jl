@@ -1,5 +1,9 @@
 # Which radiation band slows the adaptive collapse calculation?
 
+The [spatial study](mesh/README.md) repeats the LW check on 115 and
+145 shells, including separate tests of the initial reconstruction.
+The first time bracket shows appreciable sensitivity to the grid.
+
 [Summary](results/summary.csv) · [Newton corrections by shell](results/ranking.csv) ·
 [Physical histories](results/steps.csv) · [Endpoint comparison](results/comparison.csv) ·
 [Heating and photodissociation](results/heating.csv) · [Cost](runtime.csv)

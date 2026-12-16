@@ -1,0 +1,123 @@
+"""Bracket a physical time on independent grids. Do not interpolate across shocks."""
+from collections import defaultdict
+import csv
+import math
+from pathlib import Path
+import sys
+
+from check_ion_clock import read_clock,save,source_data,verify
+from check_ion_mesh import CASES,LIMIT,check,lw_alone,table
+from check_ion_radhydro import EPS,TOL
+from report_ion_clock import integrated,ranking
+
+def first_after(run,time):
+    n=1
+    while read_clock(run/f"step-{n}")["time"]<time:
+        n+=1
+    return n
+
+
+def parent_values(rows,parts):
+    """Use exactly matching mass intervals. Face data use the original outer boundary."""
+    m0=0.
+    j=0
+    for k in range(1,101):
+        size=parts if 11<=k<=25 else 1
+        cells=rows[j:j+size]
+        b=cells[-1]
+        masses=[x["mass"]-y for x,y in zip(cells,[m0]+[x["mass"] for x in cells[:-1]])]
+        m0=b["mass"]
+        volumes=[m/r["rho"] for m,r in zip(masses,cells)]
+        def mean(key,weights):
+            return math.fsum(w*c[key] for w,c in zip(weights,cells))/math.fsum(weights)
+        yield dict(k=k,mass=m0,r=b["r"],u=b["u"],pressure=mean("pressure",volumes),
+                   rho=math.fsum(masses)/math.fsum(volumes),T=mean("T",masses),h2=mean("h2",masses))
+        j+=size
+    assert j==len(rows)
+
+
+def check_failures(root):
+    for name,parts in (("double",2),("quad",4)):
+        for attempt in range(1,3 if parts==2 else 2):
+            path=root/name/f"rejected-1-{attempt}"
+            with (path/"failure.csv").open() as f:
+                failure,=csv.DictReader(f)
+            rows=table(path,"newton")
+            assert not (path/"checkpoint").exists()
+            assert failure["reason"]=="limit" and rows[-1]["row"]==10
+            assert all(float(failure[k])==rows[-1][k] for k in ("dt","score","k","row","n"))
+            assert len(rows)==65 and rows[-1]["iter"]==64
+            yield dict(case=name,attempt=attempt,dt=rows[0]["dt"],row=rows[-1]["row"],
+                       zone=rows[-1]["k"],initial=rows[0]["score"],final=rows[-1]["score"])
+
+
+def study(root,control,source,boundary,out,time):
+    _,cfg,_,_=source_data(source,boundary,260)
+    tables=defaultdict(list)
+    brackets={}
+    tables["failures"].extend(check_failures(root))
+    for name,parts in (("base",1),("flat",2),("t2",2),("t4",4),("double",2),("quad",4)):
+        run=control if name=="base" else root/name
+        accepted=name in CASES or name=="base"
+        start=table(run/("step-1" if accepted else "rejected-1-1"),"start")
+        temps=[r["T"] for r in start[:10+15*parts]]
+        jumps=[b-a for a,b in zip(temps,temps[1:]) if b>a]
+        tables["initial"].append(dict(case=name,zones=len(start),inversions=len(jumps),
+                                       largest=max(jumps,default=0.)))
+        if not accepted:
+            continue
+        n=first_after(run,time)
+        if name=="base":
+            steps,rows,costs,rejected,target=verify(run,source,boundary,LIMIT,n)
+        else:
+            report,steps,rows,costs,rejected,target=check(run,name,control/"step-1",source,boundary,n)
+            tables["remap"].extend(dict(case=name,**r) for r in report)
+        assert len(steps)==n and 1<n and steps[-2]["time"]<time<=steps[-1]["time"]<=target
+        zones=len(start)
+        counts=list(ranking(run,costs,cfg["radiation"]["edges_ev"]))
+        tables["ranking"].extend(dict(case=name,**r) for r in counts)
+        alone=lw_alone(run,steps,costs)
+        for rejection in rejected:
+            sub=run/f"rejected-{rejection['step']}-{rejection['attempt']}"
+            failed=[r for r in table(sub,"newton") if r["score"]>TOL]
+            tables["retries"].append(dict(case=name,**rejection,above_target=len(failed),
+                lw_alone=sum(r["row"]==14 and max(r["force"],r["other"])<=TOL for r in failed)))
+        heat=list(integrated(run,steps,rows,zones))
+        tables["heating"].extend(dict(case=name,**r) for r in heat)
+        brackets[name]=[]
+        for s in steps[-2:]:
+            t=s["step"]
+            parents=list(parent_values(rows[(t-1)*zones:t*zones],parts))
+            tables["bracket"].extend(dict(case=name,step=t,time=s["time"],**r) for r in parents)
+            brackets[name].append(parents)
+        result=dict(case=name,count=n,low=steps[-2]["time"],high=steps[-1]["time"],
+            rejected=len(rejected),corrections=sum(c["corrections"] for c in costs),
+            lw_largest=sum(c["largest"] for c in costs),lw_alone=alone,
+            group2_last=sum(c["last"] for c in counts if c["group"]==2),
+            last=sum(c["last"] for c in counts),velocity=steps[-1]["mass_velocity"],
+            **{key:max(r[key] for r in heat if r[key] is not None)
+               for key in ("forward","cool","lw_step_pv","lw_cool_pv")},
+            **{key:max(abs(s[key]) for s in steps)
+               for key in ("whole","energy","group","momentum","closure","absorption_cool")})
+        tables["summary"].append(result)
+        print(name,n,result["corrections"],result["lw_largest"],alone,flush=True)
+    for l,r in (("base","flat"),("base","t2"),("flat","t2"),("t2","t4")):
+        for key in ("pressure","rho","T","h2","u","r"):
+            relative=key in ("pressure","rho","r")
+            pairs=[]
+            for a,b,c,d in zip(*brackets[l],*brackets[r],strict=True):
+                assert all(math.isclose(z["mass"],a["mass"],rel_tol=64*EPS) for z in (b,c,d))
+                scale=d[key] if relative else 1.
+                distances=[abs(x[key]-y[key])/scale for x in (a,b) for y in (c,d)]
+                pairs.append(dict(left=l,right=r,key=key,relative=relative,k=d["k"],mass=d["mass"],
+                    after=distances[-1],smallest=min(distances),largest=max(distances)))
+            tables["comparison"].append(max(pairs,key=lambda x:x["after"]))
+    out.mkdir()
+    for key,rows in tables.items():
+        save(out/(key+".csv"),rows)
+
+
+if __name__=="__main__":
+    if not __debug__ or len(sys.argv)!=7:
+        raise SystemExit("Expected ROOT CONTROL SOURCE BOUNDARY NEW_OUT SECONDS")
+    study(*map(Path,sys.argv[1:6]),float(sys.argv[6]))
