@@ -1,5 +1,9 @@
 # Molecular inventories in both integration stages
 
+The [HD exchange test](hd/README.md) compares two choices of
+rate coefficients in 72 isolated cells from Run 69. HD changes
+by up to 69% while pressure changes by at most 1.55 parts per million.
+
 The [moving-shell experiment](motion/README.md) evolves the first
 interior face with pressure work, self-gravity and both molecular
 ions. It resolves multiple velocity reversals in one output interval

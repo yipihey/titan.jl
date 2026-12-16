@@ -97,6 +97,9 @@ and impulse tables, parts counts accepted intervals.
   ions to the stored solution. See the [inventory definitions](../../../../ions/README.md).
   Pressure is sensitive to this approximation. This calculation
   cannot establish a physical bounce or protostar.
+  A [local HD exchange comparison](../../../../../../../../../../../primordial-cell/stages/hd/README.md)
+  finds substantial sensitivity of HD and little pressure response
+  to reconciling the two exchange cycles at fixed gas energy.
 
 ## How accurately must we predict the LW band?
 
