@@ -4,7 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 from check_ion_transport import (C, GROUPS, EPS, SPECIES, KB, band, moment, material,
-                                 shell_volume, table, initial_inventory, timeline, save)
+                                 shell_volume, table, initial_inventory, timeline, save, records)
 from check_ion_line_transport import passes
 from check_ion_dynamics import audit, geometry
 
@@ -14,7 +14,7 @@ TOL=1.e-8
 def budget(folder,rate,allowance):
     # Inspect every line iteration, including the discarded radiation fields.
     steps=table(folder,"newton")
-    fields=iter(table(folder,"lw"))
+    fields=records(folder,"lw")
     used=[]
     for j,s in enumerate(steps):
         if j+1<len(steps) and steps[j+1]["iter"]!=0:
@@ -39,11 +39,12 @@ def budget(folder,rate,allowance):
     return used
 
 
-def case(folder,n,N,data,cfg,halo,rate,allowance):
-    lines,summary=passes(folder,n,N,data,cfg,allowance,moving=True)
+def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None):
+    lines,summary=passes(folder,n,N,data,cfg,allowance,moving=True,schedule=schedule)
     used=budget(folder,rate,allowance)
     snap=data[n][0]
-    base=table(folder,"start")
+    initial=folder[0] if isinstance(folder,tuple) else folder
+    base=table(initial,"start")
     assert len(base)==100 and snap["r"][0]==0. and abs(snap["u"][0])<sys.float_info.min
     for k,x in enumerate(base):
         init=initial_inventory(snap,k)
@@ -51,15 +52,15 @@ def case(folder,n,N,data,cfg,halo,rate,allowance):
         assert x["nHm"]==x["nH2p"]==0. and x["ir_lo"]==snap["ir_lo"][k]
         x.update(material(x),r=snap["r"][k+1],u=snap["u"][k+1])
     mass=[s["rho"]*shell_volume(*snap["r"][k:k+2]) for k,s in enumerate(base)]
-    bath={s["g"]:s["E"] for s in table(folder,"bath")}
+    bath={s["g"]:s["E"] for s in table(initial,"bath")}
     energy={g:snap[f"E_{g}"] for g in GROUPS}
     flux={g:snap[f"F_{g}"][1:] for g in GROUPS}
-    gas,faces,groups,forces=(iter(table(folder,name)) for name in ("gas","faces","groups","forces"))
+    gas,faces,groups,forces=(records(folder,name) for name in ("gas","faces","groups","forces"))
     profile=[]
     old=base
-    for s in summary:
-        i,dt=s["i"],s["dt"]
-        _,held=lines[i]
+    for serial,s in enumerate(summary,1):
+        i,N,dt=s["i"],s["N"],s["dt"]
+        _,held=lines[serial]
         def read(stream,k,g=None):
             a=next(stream)
             assert tuple(a[q] for q in ("n","N","i","dt","k"))==(n,N,i,dt,k+1)
@@ -145,6 +146,8 @@ def case(folder,n,N,data,cfg,halo,rate,allowance):
         s.update(check,group=max(err),moment=max(first),T=new[0]["T"],u=u[1],r=r[1],
                  radiation_erg=math.fsum(storage),surface_erg=math.fsum(surface),
                  lw_erg=dt*area[-1]*field[3][-1]["F"])
+        if inspect:
+            inspect(s,old,new,mass,field,held)
         old=new
         energy={g:[a["E"] for a in field[g]] for g in GROUPS}
         flux={g:[a["F"] for a in field[g]] for g in GROUPS}

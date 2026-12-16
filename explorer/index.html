@@ -165,6 +165,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <header>
     <h1>Titan.jl v2 · Pop III Run Explorer</h1>
     <p class="lede" id="lede">Radial structure, evolution and solver diagnostics. Missing measurements appear as gaps.</p>
+    <a id="movingReplay" href="./reversal.html" style="color:#80e0c3" hidden>Run 69 experiment · Compare the moving core at two timesteps →</a>
 
     <div id="warning" role="alert" class="err"></div>
   </header>
@@ -3653,6 +3654,7 @@ const isLive = r => ["running","starting"].includes(r.status);
 const hasWorker = r => isLive(r) || r.status === "paused";
 function applyManifest(man) {
   MAN = man;
+  $("movingReplay").hidden = man.moving_replay !== true;
   const available = new Set(man.runs.map(r => r.name));
   for (const k of CMP) if (!available.has(k)) CMP.delete(k);
   for (const k of Object.keys(RUNS)) if (!available.has(k)) delete RUNS[k];

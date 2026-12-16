@@ -1,5 +1,9 @@
 # Does weak Lyman–Werner radiation set the cost of a moving cloud?
 
+The [longer moving-shell calculation](turn/README.md) follows the
+first mass shell through three reversals and tests restart and
+refinement during the initial pressure change.
+
 **Keep the strict final checks.** The Lyman–Werner (LW) band sometimes
 had the largest residual, but increasing its relative allowance from
 10⁻⁸ to 10⁻⁶ in eligible shells saved zero Newton corrections in nine

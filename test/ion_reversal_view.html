@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Titan • Run 69 / Moving core</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1119;color:#e8edf4;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding:22px 16px}header,.unit,button,label{font-size:13px}
+header{letter-spacing:.13em;color:#80e0c3}h1{font-size:clamp(23px,4vw,34px);margin:9px 0}
+p{margin:6px 0 14px;color:#aebdce;max-width:85ch}h2{font-size:16px;margin:0}
+button,select{background:#192637;border:1px solid #3a4e65;color:inherit;padding:8px;border-radius:6px;font:inherit;max-width:100%}
+button{cursor:pointer}button:hover,select:hover{border-color:#80e0c3}input{accent-color:#80e0c3;max-width:100%;min-width:0;margin:0}
+section{border:1px solid #2b394a;border-radius:12px;padding:14px;min-width:0;background:#111b27}
+.controls,.labels{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+#q{flex:1 1 195px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#note{min-height:3em}.unit,label,small{color:#aebdce}canvas{display:block;width:100%;height:235px;touch-action:pan-y;cursor:crosshair}
+.row{display:flex;align-items:center;gap:10px}.row input{flex:1}
+output{display:block;color:#e6f2fb;font:14px/1.6 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+#legend{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+#legend output{border-left:3px solid currentColor;padding-left:9px}
+#fine{color:#80e0c3}#coarse{color:#ffc477}
+#clock,#cell{margin:8px 0 0}details{margin-top:18px;color:#b2c2d4}
+summary{cursor:pointer}#warning{color:#ffc477}
+@media(max-width:740px){.charts{grid-template-columns:1fr}main{padding:15px 12px}canvas{height:205px}
+section{padding:12px}#note{font-size:13px}output{font-size:13px}}
+</style></head><body>
+<main><header>TITAN &nbsp; / &nbsp; RUN 69 &nbsp; · &nbsp; COMPONENT TEST</header>
+<h1>Following the inner cloud</h1>
+<p>Compare two moving grids from the same state at step 292. Each shell keeps its gas mass. Time starts at the checkpoint.</p>
+<div id="warning">Reading the embedded shell data…</div>
+<div id="app" hidden>
+<div class="controls"><select id="q" aria-label="Quantity"></select>
+<label><input type="checkbox" id="log"> Log y</label>
+<button id="export">Export CSV</button></div>
+<p id="note"></p>
+<div id="legend"><output id="fine"></output><output id="coarse"></output></div>
+<div class="charts">
+<section><h2>Shell history</h2><output id="clock"></output>
+<canvas id="history" aria-label="Time history at selected shell"></canvas>
+<div class="row"><button id="play">Play</button><input id="time" type="range" min="1" max="48" value="22" aria-label="Shared time index"></div>
+</section>
+<section><h2>Radial profile</h2><output id="cell"></output>
+<canvas id="profile" aria-label="Profile at the selected common time"></canvas>
+<div class="row"><label for="shell">Shell</label><input id="shell" type="range" min="1" max="100" value="1">
+<select id="extent" aria-label="Shell range"><option value="16">Core</option><option value="100">All</option></select></div>
+</section></div>
+<p style="margin-top:12px">Tap or drag on either plot to probe both records. The curves connect saved samples. Readouts use only shared times.</p>
+<details><summary>Definitions and limitations</summary>
+<p>Each run starts with 100 mass shells. The first inner face stays at the origin. Shell 100 has an imposed outer velocity and no evolved momentum equation. Its acceleration terms are unavailable. Positive velocity is outward.</p>
+<p>State variables are endpoint values. Forces are averages over the preceding step. The gas and six continuum groups exchange energy while H₂ line power enters separately. Both molecular ions start at zero. The early pressure shift is sensitive to that initialization.</p>
+<p>These experiments omit convection and nuclear burning and use a stationary angular closure. The changes in direction alone do not establish a hydrostatic core. CSV contains both runs at their native time resolution in cgs units. Blank entries are unavailable.</p>
+</details></div></main>
+<script>
+"use strict";
+const columns=/*COLUMNS*/, trials=/*TRIALS*/;
+const by=id=>document.getElementById(id), fmt=x=>Number.isFinite(x)?x.toExponential(6):"unavailable";
+const colors=["#ffc477","#80e0c3"], fields=columns.length;
+let timer, charts={}, key=0;
+function val(j,i,k,c=key){
+  const a=trials[j];
+  return a.data[(c*a.count+i)*100+k];
+}
+async function unpack(a){
+  const bytes=Uint8Array.from(atob(a.encoded),c=>c.charCodeAt(0));
+  const input=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const raw=await new Response(input).arrayBuffer();
+  if(raw.byteLength!==8*fields*a.count*100)throw Error("Incomplete trajectory");
+  a.data=new Float64Array(raw);delete a.encoded;
+}
+function draw(id,series,n,selected,xname){
+  const canvas=by(id), w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1;
+  canvas.width=w*d;canvas.height=h*d;
+  const ctx=canvas.getContext("2d");ctx.scale(d,d);
+  const left=65,right=w-14,top=13,bottom=h-40;
+  const log=by("log").checked;
+  const scale=v=>log?(v>0?Math.log10(v):NaN):v;
+  const values=series.flat().map(p=>scale(p[1])).filter(Number.isFinite);
+  ctx.font="11px ui-monospace,monospace";ctx.lineWidth=1;
+  charts[id]={left,right,n};
+  if(!values.length){ctx.fillStyle="#b2c2d4";ctx.fillText("No evolved data for this shell",10,70);return}
+  let lo=Math.min(...values),hi=Math.max(...values);
+  const span=hi-lo || Math.abs(hi)*0.1 || 1;
+  lo-=span*.06;hi+=span*.06;
+  const X=x=>left+x*(right-left)/(n-1), Y=y=>top+(hi-y)*(bottom-top)/(hi-lo);
+  function line(x1,y1,x2,y2,color){
+    ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()
+  }
+  ctx.textAlign="right";ctx.fillStyle="#aebdce";
+  for(let j=0;j<=4;j++){
+    let a=lo+(hi-lo)*j/4;
+    line(left,Y(a),right,Y(a),"#293747");
+    ctx.fillText(log?a.toFixed(2):a.toExponential(1),left-6,Y(a)+4);
+  }
+  if(!log&&lo<=0&&hi>=0)line(left,Y(0),right,Y(0),"#a0adbf");
+  ctx.textAlign="center";
+  for(let j=0;j<=4;j++){
+    const k=Math.round((n-1)*j/4);
+    const label=id==="history"?Math.round((k+1)*trials[1].dt):k+1;
+    ctx.fillText(String(label),Math.min(w-19,X(k)),bottom+15)
+  }
+  ctx.fillText(xname,(right+left)/2,h-4);
+  line(X(selected),top,X(selected),bottom,"#9cacc0");
+  for(let j=0;j<2;j++){
+    ctx.strokeStyle=colors[j];ctx.fillStyle=colors[j];ctx.lineWidth=j?1.9:2.2;
+    ctx.setLineDash(j?[]:[5,3]);ctx.beginPath();let start=true;
+    for(const [x,v] of series[j]){
+      const a=scale(v);
+      if(!Number.isFinite(a)){start=true;continue}
+      if(start)ctx.moveTo(X(x),Y(a));else ctx.lineTo(X(x),Y(a));
+      start=false
+    }
+    ctx.stroke();ctx.setLineDash([]);
+    const point=series[j].find(p=>p[0]===selected);
+    if(point&&Number.isFinite(scale(point[1]))){
+      ctx.beginPath();ctx.arc(X(selected),Y(scale(point[1])),j?3:5,0,2*Math.PI);ctx.fill()
+    }
+  }
+}
+function render(){
+  key=+by("q").value;
+  const k=+by("shell").value-1,t=+by("time").value-1,n=+by("extent").value;
+  const [short,title,unit,desc]=columns[key];
+  by("note").textContent=desc+" "+(by("log").checked?"Vertical axis is log₁₀. Nonpositive samples are omitted. ":"")+"Units in "+unit+".";
+  by("clock").textContent=((t+1)*trials[0].dt).toFixed(2)+" s elapsed";
+  by("cell").textContent="Shell "+(k+1)+" · "+fmt(val(1,2*t+1,k,18))+" g";
+  for(const [j,id] of ["coarse","fine"].entries()){
+    const step=j?2*t+1:t;
+    const box=by(id);
+    box.replaceChildren((j?"Fine":"Coarse")+" · "+trials[j].dt.toFixed(1)+" s",
+      document.createElement("br"),fmt(val(j,step,k)));
+  }
+  draw("history",trials.map((a,j)=>Array.from({length:a.count},(_,i)=>[j?i:2*i+1,val(j,i,k)])),96,2*t+1,"elapsed time (s)");
+  draw("profile",trials.map((a,j)=>Array.from({length:n},(_,i)=>[i,val(j,j?2*t+1:t,i)])),n,k,"shell number");
+}
+function probe(id,e){
+  const {left,right,n}=charts[id];
+  const x=e.clientX-by(id).getBoundingClientRect().left;
+  const f=Math.max(0,Math.min(1,(x-left)/(right-left)));
+  if(id==="history")by("time").value=Math.round((1+f*(n-1))/2);
+  else by("shell").value=1+Math.round(f*(n-1));
+  render()
+}
+function download(){
+  const rows=[["dt_s","elapsed_s","shell",...columns.map(c=>c[0])].join(",")];
+  trials.forEach((a,j)=>{
+    for(let i=0;i<a.count;i++)for(let k=0;k<100;k++){
+      const data=columns.map((_,c)=>val(j,i,k,c)).map(v=>Object.is(v,-0)?"-0":Number.isFinite(v)?v:"");
+      rows.push([a.dt,a.dt*(i+1),k+1,...data].join(","))
+    }
+  });
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([rows.join("\n")+"\n"],{type:"text/csv"}));
+  a.download="titan-69-moving-shells.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+async function init(){
+  await Promise.all(trials.map(unpack));
+  columns.forEach((c,i)=>by("q").add(new Option(c[1],i)));
+  for(const id of ["profile","history"]){
+    by(id).onpointermove=e=>{if(e.pointerType==="mouse"||e.buttons)probe(id,e)};
+    by(id).onpointerdown=e=>probe(id,e)
+  }
+  by("shell").oninput=()=>{if(+by("shell").value>16)by("extent").value=100;render()};
+  by("extent").onchange=()=>{if(+by("shell").value>+by("extent").value)by("shell").value=1;render()};
+  by("time").oninput=by("log").onchange=render;
+  by("q").onchange=()=>{by("log").checked=[7,8,9,10,11,12,13,15,16,17,18].includes(+by("q").value);render()};
+  by("play").onclick=()=>{
+    if(timer){clearInterval(timer);timer=null;by("play").textContent="Play";return}
+    by("play").textContent="Pause";
+    timer=setInterval(()=>{by("time").value=+by("time").value%48+1;render()},250)
+  };
+  by("export").onclick=download;
+  by("app").hidden=false;by("warning").hidden=true;
+  window.onresize=render;render();
+}
+init().catch(e=>{by("warning").textContent="Data could not load. Try a browser with gzip stream support. "+e.message});
+</script></body></html>

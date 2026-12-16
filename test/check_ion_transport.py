@@ -1,4 +1,5 @@
 """Independently reconstruct spatial transport, inventories and integrated LW exposure."""
+import csv
 import math
 from pathlib import Path
 import sys
@@ -73,8 +74,15 @@ def moment(r,k,gas,group,prior,dt,bg,*,motion=None):
     return abs(math.fsum(terms))/math.fsum(map(abs,terms)) if any(terms) else 0.
 
 
+def records(folder,name):
+    """Read large shell tables one row at a time, including continuation segments."""
+    for path in folder if isinstance(folder,tuple) else (folder,):
+        with (path/(name+".csv")).open() as f:
+            yield from map(numeric,csv.DictReader(f))
+
+
 def table(folder,name):
-    return list(map(numeric,rows(folder/(name+".csv"))))
+    return list(records(folder,name))
 
 
 def audit(folder,data,rate,allowance=0.,line_steps=None):

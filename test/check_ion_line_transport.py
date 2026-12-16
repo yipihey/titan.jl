@@ -3,24 +3,26 @@ from pathlib import Path
 import json
 import sys
 import math
-from check_ion_transport import audit, band, table, save, shell_volume, timeline, EPS
+from check_ion_transport import audit, band, table, records as read_rows, save, shell_volume, timeline, EPS
 
 CASES={"one":(1,0.),"weak":(1,1e-6),"two":(2,0.),
        "half":(2,1e-6),"four":(4,0.),"quarter":(4,1e-6)}
 
 
-def passes(folder,n,N,data,cfg,allowance,*,moving=False):
+def passes(folder,n,N,data,cfg,allowance,*,moving=False,schedule=None):
     r=data[n][0]["r"]
     V=list(map(shell_volume,r[:-1],r[1:]))
-    dt=data[n+1][1]/N
     tol=cfg["solver"]["h2_coupling_tol"]
-    history=iter(table(folder,"newton"))
-    power=iter(table(folder,"power"))
-    iters=iter(table(folder,"iterations"))
+    history=read_rows(folder,"newton")
+    power=read_rows(folder,"power")
+    iters=read_rows(folder,"iterations")
     final={}
     held=[0.]*len(V)
     records=[]
-    for i in range(1,N+1):
+    if schedule is None:
+        schedule=[(i,N) for i in range(1,N+1)]
+    for serial,(i,N) in enumerate(schedule,1):
+        dt=data[n+1][1]/N
         work=0
         for j in range(1,cfg["solver"]["newton_max_iter"]+1):
             it=next(iters)
@@ -62,11 +64,11 @@ def passes(folder,n,N,data,cfg,allowance,*,moving=False):
                 assert math.isclose(it[field],value,rel_tol=32*EPS,abs_tol=rounding),(field,it[field],value)
             assert closure<=tol
             if max(relative,max(thermal))<=tol:
-                final[i]=(j,held)
+                final[serial]=(j,held)
                 held=fresh
                 records.append(dict(n=n,N=N,i=i,dt=dt,passes=j,work=work,
                          relative=relative,thermal=max(thermal),closure=closure,continuum=it["continuum"],
-                         L=flux,applied=math.fsum(final[i][1]),norm=norm,
+                         L=flux,applied=math.fsum(final[serial][1]),norm=norm,
                          peak=1+max(range(len(V)),key=lambda k:abs(fresh[k]))))
                 break
             held=fresh

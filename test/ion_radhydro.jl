@@ -2,15 +2,23 @@ include("ion_line_transport.jl")
 include(joinpath(dirname(Base.active_project()),"scripts/ion_motion.jl"))
 import .IonMotion as Moving
 
-function radhydro(series,root,tables,out,n,N,count,allowance;reuse=false)
+function radhydro(series,root,tables,out,n,N,count,allowance;reuse=false,resume=nothing,save=nothing)
     continuum,field,duration,cfg,data,hydro,initial=transport_initial(series,root,tables,n)
     base=Moving.model(hydro,continuum)
     state=merge(field,initial)
     lines=Lines.H2Coupling(data,length(base.mass))
-    save_initial(out,base,state)
     held=zeros(length(base.mass))
     dt=duration/N
-    for i in 1:count
+    start=0
+    if isnothing(resume)
+        save_initial(out,base,state)
+    else
+        resume.mass==base.mass && resume.dt==dt || error("Different mass grid or step")
+        (;state,held,start)=resume
+        mkdir(out)
+    end
+    0<=start<count || error("Empty or reversed interval")
+    for i in start+1:count
         key=(;n,i,N,dt)
         observe(a)=Experiment.append_row(joinpath(out,"newton.csv"),(;key...,a...))
         function report(a)
@@ -38,6 +46,7 @@ function radhydro(series,root,tables,out,n,N,count,allowance;reuse=false)
             end
         end
         state=result.state
+        isnothing(save) || save((;state,held,start=i,dt,mass=base.mass))
     end
 end
 

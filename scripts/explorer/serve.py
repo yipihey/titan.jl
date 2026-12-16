@@ -672,7 +672,19 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
     return runs
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(), **attachments):
+def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
+           reversal_sha256=None, **attachments):
+    # Optional, immutable component replay. Only the pinned HTML is
+    # public, never its containing directory, checkpoints or trial files.
+    reversal=None
+    if reversal_sha256 is not None:
+        folder=PAGE.parents[1]/"docs/verification/primordial-cell/stages/transport/lines/moving/turn"
+        source=folder/"results/replay.html"
+        if source.resolve()!=source:
+            raise ValueError("Unexpected reversal path")
+        reversal=source.read_bytes()
+        if hashlib.sha256(reversal).hexdigest()!=reversal_sha256:
+            raise ValueError("Changed reversal replay")
     runs = prepare_runs(paths, info, **attachments)
     for snapshot,leg in stream_progress:
         matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
@@ -734,8 +746,13 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
                 if path == "/":
                     data = PAGE.read_bytes()
                     mime = "text/html"
+                elif path == "/reversal.html" and reversal is not None:
+                    data = reversal
+                    mime = "text/html"
                 elif path == "/data/runs.json":
                     doc = dict(schema=2, updated=time.time(),runs=[r.describe() for r in runs])
+                    if reversal is not None:
+                        doc["moving_replay"]=True
                     data = json.dumps(doc,allow_nan=False).encode()
                     mime = "application/json"
                 elif path in routes:

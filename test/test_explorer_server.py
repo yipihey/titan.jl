@@ -60,6 +60,29 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_moving_replay_is_explicit_and_immutable(self):
+        page=ROOT/"docs/verification/primordial-cell/stages/transport/lines/moving/turn/results/replay.html"
+        raw=page.read_bytes()
+        with self.assertRaises(HTTPError) as err:
+            self.get("reversal.html")
+        self.assertEqual(err.exception.code,404)
+        self.assertNotIn("moving_replay",json.loads(self.get("data/runs.json")))
+        with self.assertRaisesRegex(ValueError,"Changed reversal"):
+            server([self.run_dir],0,info,reversal_sha256="0"*64)
+        with server([self.run_dir],0,info,prefix="/view",reversal_sha256=hashlib.sha256(raw).hexdigest()) as http:
+            thread=threading.Thread(target=http.serve_forever,args=(0.01,))
+            thread.start()
+            try:
+                url=f"http://127.0.0.1:{http.server_port}/view/"
+                self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["moving_replay"])
+                self.assertEqual(urlopen(url+"reversal.html").read(),raw)
+                with self.assertRaises(HTTPError) as err:
+                    urlopen(url+"trials.tar.xz")
+                self.assertEqual(err.exception.code,404)
+            finally:
+                http.shutdown()
+                thread.join()
+
     def test_retire_catalog_prefix(self):
         with self.assertRaises(ValueError):
             server([self.run_dir], 0, info, first_run=0)
