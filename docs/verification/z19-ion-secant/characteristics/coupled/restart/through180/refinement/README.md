@@ -55,6 +55,27 @@ summed over steps relative to integrated H₂ escape were
 3.35 × 10⁻⁸, 1.06 × 10⁻⁸ and 3.66 × 10⁻⁸ at the three resolutions.
 Conservation error did not fall monotonically.
 
+## Instantaneous heating and cooling
+
+The [endpoint replay](power.csv) uses the native states for Run 66
+(`parts=0`) and the three experiments. It checks the two central
+rates against the independent [binary export](../chemistry/power.csv)
+at its stored precision and the reference surface luminosity exactly.
+The column `centre` measures neutral net H₂ formation times the
+dissociation energy per unit gas mass. Both it and `cooling` are in
+erg g⁻¹ s⁻¹. The columns `binding`, `total` and `escape` are the
+volume integrals of the binding rate and net H₂ line loss, and the
+outer line luminosity, in erg s⁻¹. The binding diagnostic tracks a
+contribution already in the equation of state.
+
+With a single step both central rates agree with Run 66 to within
+6 × 10⁻¹⁴ in relative terms. Quartering the step raises binding
+by 0.0360% and lowers cooling by 0.0950% at the centre. Their
+ratio increases from 93.557% to 93.680%. The instantaneous
+luminosity falls by 0.00699%. Shell 56 accounts for 12.93% of
+the sum of positive shell losses at all resolutions. These numbers
+test time resolution on one mesh. They do not test grid convergence.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction) with a fresh output
@@ -78,6 +99,8 @@ python3 -B test/check_lw_convergence.py "$OUT/audit180" "$d"/split{1,2,4} \
     "$OUT/profiles.csv" "$v" "$OUT/coincidences.csv"
 cmp "$d/profiles.csv" "$OUT/profiles.csv"
 cmp "$d/coincidences.csv" "$OUT/coincidences.csv"
+"${j[@]}" test/check_h2_refinement.jl "${inputs[@]}" "$v" "$d" "$OUT/power180" 180
+cmp "$d/power.csv" "$OUT/power180/power.csv"
 ```
 
 To regenerate the three solutions, run the experiment once and
