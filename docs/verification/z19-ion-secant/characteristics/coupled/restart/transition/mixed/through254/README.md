@@ -158,6 +158,33 @@ The [inherited discrepancy](checked/intervals.csv) remains near
 1% and the time dependence of the radiation field still requires
 refinement. See the [earlier-starting experiment](../README.md#starting-adaptive-scattering-earlier).
 
+## Halving every step from 230
+
+The [48 substeps](half/steps.csv) reproduce both clock words at
+all 24 full endpoints. The first 20 reproduce the earlier
+[half-step calculation](half-check/half-prefix.csv), including
+the decoded checkpoint data. This test uses the branch starting
+at 230, separate from [Run 67](../early254/README.md).
+
+| Full step | Central density | Central temperature | Central H₂ fraction |
+|---|---:|---:|---:|
+| 240 | +1.65% | +0.236% | −0.265% |
+| 246 | +3.62% | +0.518% | −0.752% |
+| 250 | +6.29% | +0.950% | −1.54% |
+| 254 | +11.81% | +2.09% | −3.86% |
+
+These [differences](half-check/compared/profiles.csv) are full
+minus refined, divided by refined. At the last clock the centre
+has 4862.75 K versus 4763.02 K and molecular fractions of 0.45241
+versus 0.47057. The largest [LW energy difference](half-check/compared/lw.csv)
+is 79.0% of the refined peak. The change in the direct shielded
+forward product at fixed refined material is at most 3.71 × 10⁻¹⁶
+there. The [integrated H₂ line escape](half-check/compared/budgets.csv)
+differs by only 3.76 × 10⁻⁷ in relative terms over the 24 intervals.
+Neither this global agreement nor the weak direct LW chemistry
+establishes time convergence of the collapse. The [47 warm
+steps](half/cost.csv) took 1,115 s. Peak process RSS was 6.82 GB.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction). Run
@@ -192,4 +219,13 @@ diff -r "$q/checked" "$b"
 "${j[@]}" test/check_lw_slab.jl "$OUT/slab.csv"
 cmp "$q/pair.csv" "$OUT/pair254/pair.csv"
 cmp "$q/slab.csv" "$OUT/slab.csv"
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$a/steps.csv" 2 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 278 "$OUT/half254"
+h="$OUT/verify-half254"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$q/half" 230 278 "$h" "$a" 2
+python3 -B test/compare_ir_trials.py "$a" "$q/half" 2 24 "$h/compared"
+python3 -B test/check_mixed_lw.py "$a" "$q/half" 2 "$h/compared/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$q/half" 230 278 "$h/history.csv"
+python3 -B test/check_ir_restart.py --half-prefix "$v/half" "$q/half" "$OUT/to240" "$a" "$h/half-prefix.csv"
+diff -r "$q/half-check" "$h"
 ```

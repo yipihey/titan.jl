@@ -115,7 +115,7 @@ def measure(base,trial,parts):
                 delta=[x-y for x,y in zip(coarse.state["E_3"],field,strict=True)]
                 zone,change=peak(delta)
                 m,error=exposure(delta)
-                yield dict(step=n,trial=231+j,dt=h,peak_energy=max(field),
+                yield dict(step=n,trial=int(row["step"]),dt=h,peak_energy=max(field),
                            energy_zone=zone,energy_delta_over_peak=change/max(field),
                            direct_zone=k,direct=direct,difference_zone=m,difference=error,
                            held_zone=p,held=freeze)
