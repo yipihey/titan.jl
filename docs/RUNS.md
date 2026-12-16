@@ -34,6 +34,38 @@ compilation cost. The default still allows a reusable image to be built.
 The option also works on `branch`, `replay` and `resume`. Each invocation
 records the option in its event log. All source and restart checks apply.
 
+**For exact reproduction, preserve the package image environment.** The
+same flag can use a prebuilt image in one process and compile locally
+in another. The checkpoint runtime signature does not identify the
+loaded image. Compare the continued state against an uninterrupted
+control before relying on bitwise identity.
+
+For the two-step, 12-zone Eulerian check above, one Julia 1.12.6
+thread on Apple silicon advanced 5,000,000 s in each trial. Measurements
+span the launch event to the final status write. They include startup.
+
+| Package image at launch | Policy | Elapsed (s) | Resident memory observed |
+|---|---|---:|---:|
+| Missing | Default | 895 | ≥21.49 GB in the compiler process |
+| Missing | Use existing only | 413 | 6.40 GB peak in Julia |
+| Present | Use existing only | 64 | 3.11 GB peak in Julia |
+
+The cold tests used solver `4a8c9a74`. The second invocation added
+`--compiled-modules=existing` to Julia directly while the first was
+building its image. The warm test used the new launcher at `90c90f15`.
+The compiler figure is a lower bound from process samples. The other
+values use the maximum resident set reported by the system timer.
+These observations are specific to the checkout, cache and machine.
+
+The configuration and conservation files matched byte for byte.
+Comparing HDF5 datasets with `h5diff` gave identical initial states.
+Both cases using the built image matched at step 2. Against that
+control the cold existing-only trial differed in two step-2 values.
+Radiation energy differed by two Float64 spacings and flux by three.
+The largest relative difference was 4.54 × 10⁻¹⁶. Longer calculations
+can amplify small differences. Keep the original revision of the
+launcher for resumes because the source contract includes `bin/titan`.
+
 ## Choose a physical problem
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |
