@@ -899,8 +899,12 @@ end
 # ==============================================================================
 # Fast molecular intermediates conditional on the available atomic H
 # and free electrons. The caller supplies both densities explicitly.
+# By default set the time derivatives to zero. For a local implicit
+# stage with derivative (z - z_old)/dt, eliminate z = (H⁻, H₂⁺)
+# from the same two linear equations. The stage caller must also
+# carry the H₂⁺ increment in the total positive hydrogen ion balance.
 @inline function _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt,
-                                         include_D, ::Type{S}) where {S}
+                                         include_D, ::Type{S}, stage=nothing) where {S}
     nHp, nH2 = d.nHp, d.nH2
     ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
     kT = K_BOLTZ * T
@@ -972,6 +976,14 @@ end
     a21 = -k_h2p * nHp
     a22 = Γ_h2p_eff + k_ct * nH + k_dr * ne + k_h2p_rev * ne
     b2  = k_ra * nH * nHp + R_ctr + R_drr
+    if stage !== nothing
+        rate = inv(stage.dt)
+        isfinite(rate) && rate > 0 || throw(ArgumentError("Invalid molecular stage duration"))
+        a11 += rate
+        a22 += rate
+        b1 += rate * stage.nHm
+        b2 += rate * stage.nH2p
+    end
     # Cramer's rule on the row-equilibrated system (row scales s1, s2): identical solution, but det2 = a11 a22 - a12 a21
     # of the unscaled matrix is a product of two small rates (cold molecular gas: 1e-190 each) that underflows to
     # a denormal whose reciprocal overflows (1/4e-316 = Inf -> NaN in n_H-, n_H2+, dx_H2).
