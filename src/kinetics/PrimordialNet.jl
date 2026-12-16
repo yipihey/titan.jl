@@ -897,62 +897,13 @@ end
 # ==============================================================================
 # 5. Master Kinetic Right-Hand Side `primordial_rhs` (Exact Detailed Balance!)
 # ==============================================================================
-"""
-    primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_g, b_g, pt;
-                   X=0.75, Y=0.25, xDp=0, xHD=0, include_D=false, N_H2_col=0, ...)
-
-Compute exact coupled chemical rates `(dx_Hp/dt, dx_H2/dt, dx_Hep/dt, dx_Hepp/dt, [dx_Dp/dt, dx_HD/dt])`
-[s⁻¹] AND algebraic steady-state trace intermediate densities `(nHm, nH2p, nLip)` [cm⁻³].
-
-The optional write-only h2_sources receives the signed net production of
-H₂ molecules in each reaction channel [cm⁻³ s⁻¹]. Positive values form H₂.
-These local rates exclude bulk motion and turbulent mixing.
-"""
-function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
-                        E_g::AbstractVector, b_g::AbstractVector,
-                        pt::Union{Nothing,GroupPhotoTable} = nothing;
-                        X = 0.75, Y = 0.25,
-                        d_over_h = D_OVER_H,
-                        hi::HeavyIons = empty_heavy_ions(Float64),
-                        xDp = zero(xHp), xHD = zero(xHp), include_D::Bool = false,
-                        include_Li::Bool = false,
-                        N_H2_col = zero(ρ),
-                        pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
-                        par::HSPar = DEFAULT_HSPAR,
-                        cr_trip = nothing, dr = zero(ρ),
-                        N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
-                        straight_through::Bool = false, h2_sources = nothing)
-    S = promote_type(typeof(ρ), typeof(T), typeof(X), typeof(Y), typeof(d_over_h),
-                     typeof(xHp), eltype(E_g), typeof(hi.n_I), Float64)
-    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, d_over_h, straight_through)
-    nH_tot  = d.nH_tot
-    nHe_tot = d.nHe_tot
-    nH, nHp, nH2 = d.nH, d.nHp, d.nH2
-    nHe, nHep, nHepp = d.nHe, d.nHep, d.nHepp
+# Fast molecular intermediates conditional on the available atomic H
+# and free electrons. The caller supplies both densities explicitly.
+@inline function _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt,
+                                         include_D, ::Type{S}) where {S}
+    nHp, nH2 = d.nHp, d.nH2
     ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
     kT = K_BOLTZ * T
-
-    # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
-    # (off by default so ne matches FreeEnergyEOS.equilibrate to machine precision in LTE!)
-    ne_base = hi.active ? (d.ne + hi.ne_I) : d.ne
-    if include_Li
-        nLi_tot   = LI_OVER_H * nH_tot
-        lnK_Li_id = log(2.0 / (_lam3(M_E, T) * Z_Li_el(T))) - CHI_LI_ERG / kT
-        K_Li_id   = _exp_safe(lnK_Li_id)
-        ne = if pval(K_Li_id) > 0.0 && pval(nLi_tot) > 0.0
-            b_q = ne_base - K_Li_id
-            0.5 * (b_q + sqrt(b_q * b_q + 4.0 * K_Li_id * (ne_base + nLi_tot)))
-        else
-            ne_base
-        end
-        nLip = (pval(K_Li_id) > 0.0 && pval(K_Li_id + ne) > 0.0) ? (nLi_tot * K_Li_id / (K_Li_id + ne)) : zero(S)
-    else
-        ne   = ne_base
-        nLip = zero(S)
-    end
-
-    # 1. Exact FreeEnergyEOS equilibrium constants (non-nested SDual7!)
-    eqk = equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
 
     # 2. Multigroup H⁻ photodetachment rate & exact Milne radiative attachment
     Btot   = A_RAD * T^4
@@ -1041,6 +992,71 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
 
     R_H2_Hm  = k_ad * nHm * nH - R_da
     R_H2_H2p = k_ct * nH2p * nH - R_ctr
+
+    (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p,
+       Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden)
+end
+
+"""
+    primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp, E_g, b_g, pt;
+                   X=0.75, Y=0.25, xDp=0, xHD=0, include_D=false, N_H2_col=0, ...)
+
+Compute exact coupled chemical rates `(dx_Hp/dt, dx_H2/dt, dx_Hep/dt, dx_Hepp/dt, [dx_Dp/dt, dx_HD/dt])`
+[s⁻¹] AND algebraic steady-state trace intermediate densities `(nHm, nH2p, nLip)` [cm⁻³].
+
+The optional write-only h2_sources receives the signed net production of
+H₂ molecules in each reaction channel [cm⁻³ s⁻¹]. Positive values form H₂.
+These local rates exclude bulk motion and turbulent mixing.
+"""
+function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
+                        E_g::AbstractVector, b_g::AbstractVector,
+                        pt::Union{Nothing,GroupPhotoTable} = nothing;
+                        X = 0.75, Y = 0.25,
+                        d_over_h = D_OVER_H,
+                        hi::HeavyIons = empty_heavy_ions(Float64),
+                        xDp = zero(xHp), xHD = zero(xHp), include_D::Bool = false,
+                        include_Li::Bool = false,
+                        N_H2_col = zero(ρ),
+                        pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
+                        par::HSPar = DEFAULT_HSPAR,
+                        cr_trip = nothing, dr = zero(ρ),
+                        N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
+                        straight_through::Bool = false, h2_sources = nothing)
+    S = promote_type(typeof(ρ), typeof(T), typeof(X), typeof(Y), typeof(d_over_h),
+                     typeof(xHp), eltype(E_g), typeof(hi.n_I), Float64)
+    d = species_densities(ρ, X, Y, xHp, xH2, xHep, xHepp; xDp, xHD, include_D, d_over_h, straight_through)
+    nH_tot  = d.nH_tot
+    nHe_tot = d.nHe_tot
+    nH, nHp, nH2 = d.nH, d.nHp, d.nH2
+    nHe, nHep, nHepp = d.nHe, d.nHep, d.nHepp
+    ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
+    kT = K_BOLTZ * T
+
+    # Optional trace Li⁺ contribution to ne via exact closed-form positive quadratic root
+    # (off by default so ne matches FreeEnergyEOS.equilibrate to machine precision in LTE!)
+    ne_base = hi.active ? (d.ne + hi.ne_I) : d.ne
+    if include_Li
+        nLi_tot   = LI_OVER_H * nH_tot
+        lnK_Li_id = log(2.0 / (_lam3(M_E, T) * Z_Li_el(T))) - CHI_LI_ERG / kT
+        K_Li_id   = _exp_safe(lnK_Li_id)
+        ne = if pval(K_Li_id) > 0.0 && pval(nLi_tot) > 0.0
+            b_q = ne_base - K_Li_id
+            0.5 * (b_q + sqrt(b_q * b_q + 4.0 * K_Li_id * (ne_base + nLi_tot)))
+        else
+            ne_base
+        end
+        nLip = (pval(K_Li_id) > 0.0 && pval(K_Li_id + ne) > 0.0) ? (nLi_tot * K_Li_id / (K_Li_id + ne)) : zero(S)
+    else
+        ne   = ne_base
+        nLip = zero(S)
+    end
+
+    # 1. Exact FreeEnergyEOS equilibrium constants (non-nested SDual7!)
+    eqk = equilibrium_constants(T, nH2, nH, nHp, nHe, nHep, nHepp, ne; pairs, coulomb, hs, par)
+
+    (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p,
+       Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden) =
+        _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt, include_D, S)
 
     # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
     # Smooth C∞ guard against IEEE-754 Float64 `1 - x_Hp` mantissa-floor (≳ 5e-16) amplification by exp(-lnK_H2)
