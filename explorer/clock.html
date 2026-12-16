@@ -56,7 +56,22 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <script>
 "use strict"
 const $=id=>document.getElementById(id)
-const colors=["#ffc266","#75dccc","#c2a1ff"]
+const colors=["#ffc266","#75dccc","#c2a1ff","#ff8c96"]
+const study=document.querySelector("main").dataset.study||"clock",mesh=study==="mesh"
+const route="./data/"+study+"/"
+const grids=["1×","2× flat","2× T","4× T"]
+if(mesh){
+ document.title="Grid refinement · Titan"
+ document.querySelector("h1").textContent="Resolving the compression front"
+ document.querySelector("main > p").textContent="Run 69 from step 260 · Same 0.10 change limit on four grids. Select a mass on the finest grid to compare the shells containing it."
+ $("shell").max=145;$("shell").value=52
+ $("axis").options[0].text="Original shells 12–30"
+ $("axis").options[1].text="Original shell coordinate"
+ for(const id of ["readout","checks"])$(id).parentElement.querySelector("th").textContent=id==="readout"?"Grid · k":"Grid"
+ const note=document.createElement("p")
+ note.textContent="Each original shell from 11 to 25 is split in two or four. Flat starts with uniform density and specific gas energy within each parent. T uses limited density and temperature slopes with the same parent gas energy. Fractional shell coordinates mark the new outer faces. k is the native shell containing the selected mass. Face quantities use that shell’s outer edge. Each grid chooses its own steps. The comparisons include differences in time sampling and initial kinetic energy quadrature."
+ document.querySelector("details p").after(note)
+}
 const shellFields=[
  ["T","Gas temperature","K"],["rho","Log₁₀ density","g/cm³",Math.log10],
  ["pressure","Log₁₀ pressure","dyn/cm²",Math.log10],["u","Outer face velocity","km/s",x=>x/1e5],
@@ -83,8 +98,9 @@ choices($("diagnostic"),traces)
 async function fetchSeries(m,i,old){
  const headers={}
  if(old?.digest)headers["X-Titan-Prefix"]=old.bytes.byteLength+":"+old.digest
- const res=await fetch("./data/clock/"+(i+1)+".bin",{headers,cache:"no-store"})
- const stride=m.history.length+m.zones*m.shell.length
+ const res=await fetch(route+(i+1)+".bin",{headers,cache:"no-store"})
+ const count=mesh?m.zones[i]:m.zones
+ const stride=m.history.length+count*m.shell.length
  if(!res.ok||res.headers.get("X-Titan-Layout")!==m.layout||Number(res.headers.get("X-Titan-Stride"))!==8*stride)throw Error("Profile unavailable")
  const offset=Number(res.headers.get("X-Titan-Offset"))
  if(offset!==0&&offset!==old?.bytes.byteLength)throw Error("Profile changed")
@@ -109,29 +125,33 @@ async function fetchSeries(m,i,old){
  while(pos<bytes.length){
    const h=read(m.history)
    if(h.step!==frames.length+1||h.time<=(frames.at(-1)?.time??0))throw Error("Invalid time order")
-   const zones=Array.from({length:m.zones},(_,j)=>{
+   let previous=0
+   const zones=Array.from({length:count},(_,j)=>{
      const row=read(m.shell)
+     if(!(row.mass>previous)||frames.length&&row.mass!==frames[0].zones[j].mass)throw Error("Invalid mass grid")
+     previous=row.mass
      for(const [k,,,op] of shellFields)if(op==="sum")row[k+"Sum"]=row[k]+(frames.at(-1)?.zones[j][k+"Sum"]??0)
      return row
    })
    frames.push({...h,zones})
  }
  const digest=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join(""):null
- return {bytes,digest,frames,limit:m.limits[i],color:colors[i]}
+ return {bytes,digest,frames,limit:m.limits[i],label:mesh?grids[i]:m.limits[i],contract:m.contracts[i],parts:mesh?[1,2,2,4][i]:1}
 }
 async function refresh(){
  if(busy)return
  busy=true
  try{
-   const response=await fetch("./data/clock/meta.json",{cache:"no-store"})
+   const response=await fetch(route+"meta.json",{cache:"no-store"})
    const m=await response.json()
-   if(m.layout!=="cloud-f64-v1"||m.zones!==100||m.limits.length!==3)throw Error("Unsupported profile")
+   const valid=mesh?JSON.stringify(m.zones)==="[100,115,115,145]"&&m.limits.length===4&&m.limits.every(x=>x===.1):m.zones===100&&m.limits.length===3
+   if(m.layout!=="cloud-f64-v1"||!valid||m.contracts.length!==m.limits.length)throw Error("Unsupported profile")
    const data=await Promise.all(m.limits.map((_,i)=>fetchSeries(m,i,meta?.contracts[i]===m.contracts[i]?series[i]:null)))
    const last=data.map(s=>s.frames.at(-1).time)
    meta=m;series=data
    times=[...new Set(series.flatMap(s=>s.frames.map(h=>h.time)))].sort((x,y)=>x-y)
    $("clock").max=times.length-1
-   $("hashes").textContent=m.contracts.map((x,i)=>m.limits[i]+" · "+x).join("\n")
+   $("hashes").textContent=data.map(s=>s.label+" · "+s.contract).join("\n")
    $("status").textContent="Verified through "+last.map(x=>(x/3600).toFixed(2)).join(" / ")+" h of "+(m.target/3600).toFixed(2)+" h · "+(last.every(x=>x===m.target)?"complete interval":"checking every 45 s")
    choose($("follow").checked?Math.min(...last):selection)
  }catch(e){$("status").textContent="Update unavailable. "+(series.length?"Retaining last verified data. ":"")+e.message}
@@ -145,6 +165,16 @@ function choose(t){
  selection=times[j];$("clock").value=j;draw()
 }
 function snapshot(s){return selection>s.frames.at(-1).time?null:s.frames.findLast(h=>h.time<=selection)}
+function midpoint(s,j){
+ const cells=s.frames[0].zones
+ return ((cells[j-1]?.mass??0)+cells[j].mass)/2
+}
+function indexAt(s,mass){return s.frames[0].zones.findIndex(z=>z.mass>=mass)}
+function probe(s,k){return mesh?indexAt(s,midpoint(series.at(-1),k)):k}
+function coordinate(s,k){
+ const n=s.parts
+ return k<=10?k:k<=10+15*n?10+(k-10)/n:k-15*(n-1)
+}
 function value(row,field,h){
  if(!row)return null
  const [k,,,op]=field
@@ -197,26 +227,28 @@ function draw(){
  if(!series.length)return
  const k=Number($("shell").value)-1,field=shellFields[$("quantity").selectedIndex],trace=traces[$("diagnostic").selectedIndex]
  const selected=series.map(snapshot),axis=$("axis").value
- $("zone").textContent=(k+1)+" / 100"
+ const indices=series.map(s=>probe(s,k))
+ $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+midpoint(series.at(-1),k).toExponential(5)+" g":"")
  $("time").textContent=(selection/3600).toFixed(4)
  $("units").textContent=field[1]+" · "+field[2]
- $("historyTitle").textContent="Shell "+(k+1)+" · "+field[1]
+ $("historyTitle").textContent=(mesh?"Fine shell ":"Shell ")+(k+1)+" · "+field[1]+" · "+field[2]
  $("diagnosticNote").textContent=trace[1]+" · "+trace[2]+". The control column identifies the largest change on the accepted step."
- const radial=selected.map(h=>h?h.zones.map((z,j)=>[
-   axis==="mass"||axis==="r"?Math.log10(z[axis]):j+1,value(z,field,h),j+1
- ]).filter(p=>axis!=="local"||(p[2]>=12&&p[2]<=30)):[])
- plot("profile",radial,radial.map(line=>line.find(p=>p[2]===k+1)))
+ const radial=selected.map((h,i)=>h?h.zones.map((z,j)=>[
+   axis==="mass"||axis==="r"?Math.log10(z[axis]):coordinate(series[i],j+1),value(z,field,h),
+   mesh?indexAt(series.at(-1),midpoint(series[i],j))+1:j+1,j
+ ]).filter(p=>axis!=="local"||(p[0]>11&&p[0]<=30)):[])
+ plot("profile",radial,radial.map((line,i)=>line.find(p=>p[3]===indices[i])))
  for(const id of ["history","tracking"]){
-   const point=h=>[h.time/3600,id==="history"?value(h.zones[k],field,h):value(h,trace,h)]
-   plot(id,series.map(s=>s.frames.map(point)),selected.map(h=>h&&point(h)),[0,times.at(-1)/3600])
+   const point=(h,i)=>[h.time/3600,id==="history"?value(h.zones[indices[i]],field,h):value(h,trace,h)]
+   plot(id,series.map((s,i)=>s.frames.map(h=>point(h,i))),selected.map((h,i)=>h&&point(h,i)),[0,times.at(-1)/3600])
  }
  for(const id of ["readout","checks"]){
    const tbody=$(id);tbody.replaceChildren()
    series.forEach((s,i)=>{
      const h=selected[i],row=tbody.insertRow(),cell=row.insertCell()
-     cell.textContent=s.limit;cell.style.color=colors[i]
+     cell.textContent=s.label+(mesh&&id==="readout"?" · "+(indices[i]+1):"");cell.style.color=colors[i]
      const entries=!h?Array(4).fill("—"):id==="readout"?
-       [h.step,(h.time/3600).toFixed(3),fmt(h.dt),fmt(value(h.zones[k],field,h))]:
+       [h.step,(h.time/3600).toFixed(3),fmt(h.dt),fmt(value(h.zones[indices[i]],field,h))]:
        [fmt(h.change),h.zone,meta.criteria[h.criterion],fmt(value(h,trace,h))]
      entries.forEach(x=>row.insertCell().textContent=x)
    })
@@ -235,7 +267,12 @@ $("play").onclick=()=>{
  timer=setInterval(()=>{if(selection===times.at(-1))stop();else jump(+$("clock").value+1)},160)
 }
 $("follow").onchange=()=>{stop();if($("follow").checked&&series.length)choose(Math.min(...series.map(s=>s.frames.at(-1).time)))}
-$("shell").oninput=()=>{if($("axis").value==="local"&&(+$("shell").value<12||+$("shell").value>30))$("axis").value="all";draw()}
+$("shell").oninput=()=>{
+ if(!series.length)return
+ const x=coordinate(series.at(-1),+$("shell").value)
+ if($("axis").value==="local"&&(x<=11||x>30))$("axis").value="all"
+ draw()
+}
 for(const id of ["quantity","axis","diagnostic"])$(id).onchange=draw
 for(const id of ["history","tracking","profile"]){
  const canvas=$(id)
@@ -245,11 +282,16 @@ for(const id of ["history","tracking","profile"]){
 }
 function download(all){
  if(!series.length)return
- const lines=[["limit",...meta.history,"k",...meta.shell].join(",")]
- for(const s of series)for(const h of all?[snapshot(s)]:s.frames){
+ const lines=[[...(mesh?["grid","contract","probe_g"]:[]),"limit",...meta.history,"k",...meta.shell].join(",")]
+ const selected=+$("shell").value-1
+ for(const s of series){
+  const prefix=mesh?[s.label,s.contract,midpoint(series.at(-1),selected)]:[]
+  const j=probe(s,selected)
+  for(const h of all?[snapshot(s)]:s.frames){
    if(!h)continue
-   for(let k=0;k<meta.zones;k++)if(all||k+1===+$("shell").value)
-     lines.push([s.limit,...meta.history.map(x=>x==="criterion"?meta.criteria[h[x]]:h[x]),k+1,...meta.shell.map(x=>h.zones[k][x])].join(","))
+   for(let k=0;k<h.zones.length;k++)if(all||k===j)
+     lines.push([...prefix,s.limit,...meta.history.map(x=>x==="criterion"?meta.criteria[h[x]]:h[x]),k+1,...meta.shell.map(x=>h.zones[k][x])].join(","))
+  }
  }
  const url=URL.createObjectURL(new Blob([lines.join("\n")+"\n"],{type:"text/csv"}))
  const a=document.createElement("a");a.href=url;a.download=all?"cloud-profiles.csv":"cloud-shell.csv";a.click()

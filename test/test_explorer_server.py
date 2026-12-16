@@ -93,6 +93,38 @@ class Explorer(unittest.TestCase):
                 http.shutdown()
                 thread.join()
 
+    def test_verified_mesh_profiles(self):
+        cp=viewer["clock_profiles"]
+        contracts=[dict(limit=.1,id=i) for i in range(4)]
+        bundle=cp.MeshBundle(self.run_dir,list(map(cp.signature,contracts)),5.)
+        with server([],0,info,mesh_bundle=bundle) as http:
+            thread=threading.Thread(target=http.serve_forever)
+            thread.start()
+            try:
+                url=f"http://127.0.0.1:{http.server_port}/"
+                self.assertIn(b'data-study="mesh"',urlopen(url).read())
+                self.assertNotIn(b'?run=run69',urlopen(url+"mesh.html").read())
+                self.assertEqual(json.loads(urlopen(url+"data/mesh/meta.json").read())["zones"],[100,115,115,145])
+                for i,n in enumerate(cp.MESH_COUNTS,1):
+                    path=self.run_dir/f"{i}.bin"
+                    header=dict.fromkeys(cp.HISTORY,0.)
+                    header.update(step=1,time=1.,criterion="work")
+                    rows=[dict.fromkeys(cp.SHELL,0.)|dict(step=1,k=j+1,time=1.) for j in range(n)]
+                    cp.publish(path,contracts[i-1],5.,[header],rows,zones=n)
+                    with urlopen(url+f"data/mesh/{i}.bin") as response:
+                        expected=8*(len(cp.HISTORY)+n*len(cp.SHELL))
+                        self.assertEqual(int(response.headers["X-Titan-Stride"]),expected)
+                        self.assertEqual(len(response.read()),expected)
+                for data in (path.read_bytes()[:-1],(self.run_dir/"3.bin").read_bytes()):
+                    path.write_bytes(data)
+                    with self.assertRaises(HTTPError):
+                        urlopen(url+"data/mesh/4.bin")
+                with self.assertRaises(HTTPError):
+                    urlopen(url+"data/clock/1.bin")
+            finally:
+                http.shutdown()
+                thread.join()
+
     def test_verified_physical_clock_updates(self):
         cp=viewer["clock_profiles"]
         contracts=[{"limit":v} for v in cp.LEVELS]

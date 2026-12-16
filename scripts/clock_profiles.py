@@ -1,4 +1,4 @@
-"""Lossless, fixed-stride numeric replay for the 100-shell moving cloud."""
+"""Lossless numeric histories with a fixed record size per moving grid."""
 from array import array
 import hashlib
 import json
@@ -20,14 +20,15 @@ SHELL=("mass","r","u","rho","T","pressure","h2","mp","stored","compression","vis
 STRIDE=8*(len(HISTORY)+ZONES*len(SHELL))
 HEADER=struct.Struct("<8s32sdd")
 MAGIC=b"TITANc01"
+MESH_COUNTS=(100,115,115,145)
 
 
 def signature(contract):
     return hashlib.sha256(json.dumps(contract,sort_keys=True).encode()).hexdigest()
 
 
-def packed(steps,rows):
-    if not steps or len(rows)!=len(steps)*ZONES:
+def packed(steps,rows,zones=ZONES):
+    if not steps or len(rows)!=len(steps)*zones:
         raise ValueError("Incomplete cloud history")
     numbers=array("d")
     previous=(0.,0.)
@@ -37,7 +38,7 @@ def packed(steps,rows):
             raise ValueError("Invalid clock order")
         previous=now
         numbers.extend(CRITERIA.index(s[k]) if k=="criterion" else s[k] for k in HISTORY)
-        for k,row in enumerate(rows[(n-1)*ZONES:n*ZONES],1):
+        for k,row in enumerate(rows[(n-1)*zones:n*zones],1):
             if row["step"]!=n or row["k"]!=k or row["time"]!=now[0]:
                 raise ValueError("Invalid shell order")
             numbers.extend(row[key] for key in SHELL)
@@ -48,9 +49,15 @@ def packed(steps,rows):
     return numbers.tobytes()
 
 
-def publish(path,contract,target,steps,rows):
-    header=HEADER.pack(MAGIC,bytes.fromhex(signature(contract)),contract["limit"],target)
-    data=packed(steps,rows)
+def binary_header(sha,limit,target,zones):
+    if zones==ZONES:
+        return HEADER.pack(MAGIC,bytes.fromhex(sha),limit,target)
+    return HEADER.pack(b"TITANm01",bytes.fromhex(sha),limit,target)+struct.pack("<I",zones)
+
+
+def publish(path,contract,target,steps,rows,*,zones=ZONES):
+    header=binary_header(signature(contract),contract["limit"],target,zones)
+    data=packed(steps,rows,zones)
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
         try:
             f.write(header)
@@ -63,6 +70,10 @@ def publish(path,contract,target,steps,rows):
 
 class Bundle:
     """Expose only selected numeric records, never files from the model directory."""
+    name="clock"
+    limits=LEVELS
+    counts=(ZONES,)*len(LEVELS)
+
     @classmethod
     def open(cls,root):
         meta=json.loads((Path(root)/"bundle.json").read_text())
@@ -73,15 +84,19 @@ class Bundle:
 
     def __init__(self,root,signatures,target):
         self.root=Path(root).resolve(strict=True)
-        if not 0<target<math.inf or len(signatures)!=len(LEVELS):
-            raise ValueError("Expected three levels and a common target")
+        if not 0<target<math.inf or len(signatures)!=len(self.limits):
+            raise ValueError("Invalid level count or target")
         self.headers={}
-        for i,(limit,sha) in enumerate(zip(LEVELS,signatures),1):
+        self.strides={}
+        for i,(limit,sha,zones) in enumerate(zip(self.limits,signatures,self.counts,strict=True),1):
             if not isinstance(sha,str) or len(sha)!=64 or len(bytes.fromhex(sha))!=32:
                 raise ValueError("Expected a SHA-256 contract")
-            self.headers[f"/data/clock/{i}.bin"]=HEADER.pack(MAGIC,bytes.fromhex(sha),limit,target)
-        self.meta=json.dumps(dict(layout=LAYOUT,limits=LEVELS,target=target,history=HISTORY,
-                                  shell=SHELL,criteria=CRITERIA,zones=ZONES,contracts=signatures)).encode()
+            route=f"/data/{self.name}/{i}.bin"
+            self.headers[route]=binary_header(sha,limit,target,zones)
+            self.strides[route]=8*(len(HISTORY)+zones*len(SHELL))
+        self.meta=json.dumps(dict(layout=LAYOUT,limits=self.limits,target=target,history=HISTORY,
+                                  shell=SHELL,criteria=CRITERIA,zones=ZONES if self.name=="clock" else self.counts,
+                                  contracts=signatures)).encode()
 
     def read(self,route):
         header=self.headers[route]
@@ -89,9 +104,15 @@ class Bundle:
         if path.is_symlink() or not path.is_file():
             raise ValueError("Missing numeric profile")
         with path.open("rb") as f:
-            if f.read(HEADER.size)!=header:
+            if f.read(len(header))!=header:
                 raise ValueError("Changed clock experiment")
             data=f.read()
-        if not data or len(data)%STRIDE:
+        if not data or len(data)%self.strides[route]:
             raise ValueError("Truncated numeric profile")
         return data
+
+
+class MeshBundle(Bundle):
+    name="mesh"
+    limits=(.1,)*len(MESH_COUNTS)
+    counts=MESH_COUNTS

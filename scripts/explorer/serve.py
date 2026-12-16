@@ -674,16 +674,24 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
 
 
 def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
-           reversal_sha256=None, paired_sha256=None, clock_bundle=None, **attachments):
+           reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None, **attachments):
     # Only explicitly pinned HTML files. No access to their parent
     # directories, checkpoints or other trial data.
     pages={}
     features={}
-    if clock_bundle is not None:
-        if not isinstance(clock_bundle,clock_profiles.Bundle):
-            raise ValueError("Expected selected clock profiles")
-        pages["/clock.html"]=PAGE.with_name("clock.html").read_bytes()
-        features["clock_replay"]=True
+    metadata={}
+    profiles_by_path={}
+    for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle)):
+        if bundle is None:
+            continue
+        if type(bundle) is not kind:
+            raise ValueError("Unexpected cloud comparison")
+        name=bundle.name
+        page=PAGE.with_name("clock.html").read_bytes()
+        pages[f"/{name}.html"]=page.replace(b'<main>',f'<main data-study="{name}">'.encode())
+        metadata[f"/data/{name}/meta.json"]=bundle.meta
+        profiles_by_path.update(dict.fromkeys(bundle.headers,bundle))
+        features[name+"_replay"]=True
     folder=PAGE.parents[1]/"docs/verification/primordial-cell/stages/transport/lines/moving/turn"
     for page,flag,root,digest in (("reversal","moving_replay",folder,reversal_sha256),
                                   ("paired","paired_replay",folder/"approach/paired",paired_sha256)):
@@ -698,10 +706,13 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         pages[f"/{page}.html"]=raw
         features[flag]=True
     runs = prepare_runs(paths, info, **attachments)
-    if not runs and clock_bundle is not None:
+    standalone=None
+    if not runs and profiles_by_path:
         # There is no catalog to link back to in standalone replay.
-        pages["/clock.html"]=pages["/clock.html"].replace(
-            b'<a href="./?run=run69">',b'<a hidden href="./">')
+        for name in ("/clock.html","/mesh.html"):
+            if name in pages:
+                pages[name]=pages[name].replace(b'<a href="./?run=run69">',b'<a hidden href="./">')
+                standalone=standalone or pages[name]
     for snapshot,leg in stream_progress:
         matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
         if (len(matches)!=1 or matches[0].progress is not None or
@@ -760,18 +771,19 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
             encoded = False
             try:
                 if path == "/":
-                    data = pages["/clock.html"] if not runs and clock_bundle is not None else PAGE.read_bytes()
+                    data = standalone or PAGE.read_bytes()
                     mime = "text/html"
                 elif path in pages:
                     data = pages[path]
                     mime = "text/html"
-                elif clock_bundle is not None and path=="/data/clock/meta.json":
-                    data=clock_bundle.meta
+                elif path in metadata:
+                    data=metadata[path]
                     mime="application/json"
-                elif clock_bundle is not None and path in clock_bundle.headers:
-                    data=clock_bundle.read(path)
+                elif path in profiles_by_path:
+                    active=profiles_by_path[path]
+                    data=active.read(path)
                     layout=clock_profiles.LAYOUT
-                    stride=clock_profiles.STRIDE
+                    stride=active.strides[path]
                     start=profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=stride)
                     data=data[start:]
                     mime="application/octet-stream"
