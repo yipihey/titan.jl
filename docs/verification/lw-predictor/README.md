@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [local chemistry comparison](cell-lag/README.md) tests 5,800
+pairs of current and lagged fields. Within the shielding temperature
+range the peak absolute H₂ fraction change was 5.54 × 10⁻¹⁴.
+A separate bright pulse removed 5.56% of the H₂ relative to the
+lagged solution. Check for rising illumination before saving work.
+
 The [eleven-step cloud comparison](stage/lines/span/control/README.md)
 measures a reduction from 540 to 474 LW block solves over the nine
 warmed intervals. The two trajectories agreed at all eleven clocks
