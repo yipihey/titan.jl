@@ -231,3 +231,55 @@ acceptance of a frozen field.
 python3 -B test/check_mixed_lw.py "$p/leg" "$p/half" 2 "$OUT/half-lw.csv"
 cmp "$p/half-lw.csv" "$OUT/half-lw.csv"
 ```
+
+### Four subdivisions at each of the four original clocks
+
+All [16 quarter steps](quarter/steps.csv) passed the normal controller.
+The [independent angular replay](quarter-check/history.csv) matched
+each checkpoint. These timings include brief pauses for other checks
+on the same host and should not be used for benchmarking.
+
+The [observed order](quarter-check/compared/order.csv) is the base-two
+logarithm of the ratio of successive maximum differences on the fixed
+mesh. Both norms divide by the same local quarter-step values, except
+velocity and convection which use cm/s. A zero difference in both
+comparisons leaves the order undefined. At the clock of 234 we find
+
+| Field | Full vs half | Half vs quarter | Observed order |
+|---|---:|---:|---:|
+| Density | 1.056% | 0.250% | 2.08 |
+| Temperature | 0.139% | 0.0328% | 2.09 |
+| H₂ fraction | 0.0935% | 0.0218% | 2.10 |
+| Velocity | 666.91 cm/s | 162.09 cm/s | 2.04 |
+| Angular IR energy | 0.445% | 0.415% | 0.10 |
+
+The gas results are consistent with second order over these four
+steps. Angular energy has **no demonstrated convergence**. The
+largest difference increases upon refinement at the first three
+clocks. The [ray energy balance](quarter-check/compared/radiation.csv)
+uses the actual shell of each maximum and integrates over the same
+coarse interval for both solutions. At the first clock the difference
+is almost entirely from radiation crossing shell faces. At the last
+clock in shell 58, the incoming difference of +0.5940% and the
+transport difference of −0.1792% account for +0.4149%. The local
+mixed projection contributes zero there. The largest remainder
+is below 1.2 × 10⁻¹⁴ of the local energy. This decomposition does
+not isolate whether the incident flux reflects source evolution,
+time stepping or angular history compression.
+
+The [LW field at the last clock](quarter-lw.csv) differs between
+full and quarter steps by 0.660% of the quarter-step peak. The
+largest direct chemical sensitivity to this difference remains
+below 8.07 × 10⁻²⁵ over the original step.
+
+```bash
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$p/leg/steps.csv" 4 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 246 "$OUT/quarter"
+q="$OUT/quarter-check"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$OUT/quarter" 230 246 "$q" "$p/leg" 4
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$OUT/quarter" 230 246 "$q/history.csv"
+python3 -B test/compare_ir_trials.py "$p/leg" "$p/half" 2 4 "$q/compared" "$OUT/quarter"
+diff -r "$p/quarter-check/compared" "$q/compared"
+python3 -B test/check_mixed_lw.py "$p/leg" "$OUT/quarter" 4 "$OUT/quarter-lw.csv"
+cmp "$p/quarter-lw.csv" "$OUT/quarter-lw.csv"
+```

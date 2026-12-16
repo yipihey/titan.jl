@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 import sys
 
-from check_ir_coupled import fields, rows, save
+from check_ir_coupled import fields, rows, save, shell_volume
 from check_scatter_window import clock
 
 
@@ -32,6 +32,33 @@ def convergence(steps,field,x,y,z,absolute):
                 coarse_difference=first,fine_difference=second,observed_order=order)
 
 
+def radiation_difference(step,parts,left,right,index,scale):
+    """Split the peak angular difference using the integrated ray equation."""
+    k=index-1
+    a,b=left[0]["r"][k:k+2]
+    volume=shell_volume(a,b)
+    terms=[]
+    for sign,block in ((1,left),(-1,right)):
+        stored=block[0]["1/stored"][k]
+        terms.append((sign*stored,0.,0.,0.,0.))
+        for profile in block:
+            for i in ("1/","2/"):
+                assert profile[i+"stored"][k]==stored
+                h=profile[i+"h"]
+                face=profile[i+"power_c"]
+                terms.append((0.,sign*h*(face[k]-face[k+1])/volume,
+                              sign*h*profile[i+"q"][k],
+                              -sign*h*profile[i+"χ"][k]*profile[i+"average"][k],
+                              sign*profile[i+"shift"][k]))
+                stored=profile[i+"energy"][k]
+    values=[math.fsum(column)/scale for column in zip(*terms)]
+    diff=(left[-1]["2/energy"][k]-right[-1]["2/energy"][k])/scale
+    return dict(step=step,parts=parts,zone=index,inner_cm=a,outer_cm=b,
+                scale=scale,difference=diff,incoming=values[0],transport=values[1],
+                source=values[2],extinction=values[3],shift=values[4],
+                remainder=diff-math.fsum(values))
+
+
 def compare(left,right,parts,count,dest,quarter=None):
     base=rows(left/"steps.csv")
     fine=rows(right/"steps.csv")
@@ -44,6 +71,7 @@ def compare(left,right,parts,count,dest,quarter=None):
         finest=rows(quarter/"steps.csv")
         assert parts==2 and finest[0]["step"]==base[0]["step"] and len(finest)>=4*count
         orders=[]
+        radiation=[]
     for j,a in enumerate(base[:count]):
         block=fine[j*parts:(j+1)*parts]
         b=block[-1]
@@ -57,8 +85,9 @@ def compare(left,right,parts,count,dest,quarter=None):
             group=finest[j*4:(j+1)*4]
             assert all(float(r["dt"])==float(a["dt"])/4 for r in group)
             assert clock(group[1])==clock(block[0]) and clock(group[-1])==clock(a)
-            last=fields(quarter/f"step-{group[-1]['step']}.h5",mixed=True)
-            assert last["r"]==coarse["r"] and last["2/bath"]==coarse["2/bath"]
+            quarters=[fields(quarter/f"step-{r['step']}.h5",mixed=True) for r in group]
+            last=quarters[-1]
+            assert all(s["r"]==coarse["r"] and s["2/bath"]==coarse["2/bath"] for s in quarters)
         for key in ("rho","T","xH2","u","w","2/scalar","2/energy"):
             absolute=key in ("u","w")
             add=coarse["2/bath"] if key.startswith("2/") else 0.
@@ -69,6 +98,11 @@ def compare(left,right,parts,count,dest,quarter=None):
                 z=[v+add for v in last[key]]
                 assert absolute or min(z)>0
                 orders.append(convergence((a["step"],b["step"],group[-1]["step"]),key,x,y,z,absolute))
+                if key=="2/energy":
+                    for division,u,v,which in ((1,[coarse],substeps,"coarse_zone"),
+                                                (2,substeps,quarters,"fine_zone")):
+                        index=orders[-1][which]
+                        radiation.append(radiation_difference(a["step"],division,u,v,index,z[index-1]))
             diffs=[(p-q)/(1. if absolute else q) for p,q in zip(x,y,strict=True)]
             k=max(range(len(x)),key=lambda k:abs(diffs[k]))
             measurements.append(dict(step=a["step"],trial=b["step"],field=key,
@@ -88,6 +122,7 @@ def compare(left,right,parts,count,dest,quarter=None):
     save(dest/"budgets.csv",intervals)
     if quarter is not None:
         save(dest/"order.csv",orders)
+        save(dest/"radiation.csv",radiation)
 
 
 if __name__=="__main__":
