@@ -19,7 +19,7 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
     parts>=1 && 1<first(band)<=last(band)<length(model.mass) || error("Invalid split")
     parts==1 && return model,state
     centers=centroid.(state.r[1:end-1],state.r[2:end])
-    energy=getproperty.(state.gas,:energy)
+    temperature=getproperty.(state.gas,:T)
     density=getproperty.(state.gas,:rho)
     parent=reduce(vcat,[fill(k,k in band ? parts : 1) for k in eachindex(model.mass)])
     n=length(parent)
@@ -43,17 +43,17 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
             c=[centroid(r[i],r[i+1]) for i in idx]
             vol=[RS.volume(r[i],r[i+1]) for i in idx]
             drho=linear ? minmod_slope(centers,density,k) : 0.
-            de=linear ? minmod_slope(centers,energy,k) : 0.
+            dT=linear ? minmod_slope(centers,temperature,k) : 0.
             rho=density[k].+drho.*(c.-centers[k])
             mass=rho.*vol
             all(>(0.),mass) || error("Nonpositive child mass")
-            # A density slope must average to zero in volume. Specific
-            # energy must instead average to the parent value in mass.
+            # A density slope averages to zero in volume. Temperature is
+            # centered in mass before imposing the parent energy below.
             center=sum(mass.*c)/sum(mass)
             for (t,i) in enumerate(idx)
                 s=state.gas[k]
                 z=s.z*(rho[t]/s.rho)
-                gas[i]=merge(s,(rho=rho[t],z=z,energy=s.energy+de*(c[t]-center)))
+                gas[i]=merge(s,(rho=rho[t],z=z,T=s.T+dT*(c[t]-center)))
                 if i<last(idx)
                     # Linear in mass preserves radial momentum under the
                     # dual-cell trapezoid. Interpolate luminosity in volume
@@ -68,24 +68,36 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
         j+=count
     end
     cols=Flow.columns(gas,diff(r))
+    mass=[s.rho*RS.volume(r[i],r[i+1]) for (i,s) in enumerate(gas)]
     for i in eachindex(gas)
         parent[i]>last(band) && break
         s=gas[i]
         H,D,He,nn=s.totals*s.rho
         d=TR.material(merge(cells[i].d,(nH_tot=H,nD_tot=D,nHe_tot=He)),s.z)
         x=merge(cells[i],(;d,s.rho,E=view(E,:,i),interval=(0.,cols[i][4],r[i+1]-r[i])))
-        target=(;nn,s.energy)
         now=properties(x,cols[i][1:3],s.z,s.T,nn;neutral_reference=true)
-        if now.energy!=s.energy
-            g=internal_thermo(x,cols[i][1:3],s.z,target;neutral_reference=true)
-            gas[i]=merge(s,(;g.T,g.energy,g.pressure))
-        else
-            gas[i]=merge(s,now)
-        end
+        gas[i]=merge(s,now)
         cells[i]=Cell.at_temperature(x,gas[i].T)
     end
+    # A parent energy gradient includes changes in chemical binding.
+    # At fixed composition use the EOS at the reconstructed temperatures,
+    # then remove the parent-mean specific energy defect. Recover T again
+    # at fixed energy, including changes to overlying atomic columns.
+    for k in 1:last(band)
+        idx=searchsorted(parent,k)
+        original=state.gas[k].energy
+        mean=sum(mass[i]*gas[i].energy for i in idx)/sum(mass[idx])
+        for i in idx
+            s=gas[i]
+            energy=length(idx)==1 ? original : original+(s.energy-mean)
+            energy==s.energy && continue
+            target=(nn=s.totals[4]*s.rho,energy=energy)
+            g=internal_thermo(cells[i],cols[i][1:3],s.z,target;neutral_reference=true)
+            gas[i]=merge(s,(;g.T,g.energy,g.pressure))
+            cells[i]=Cell.at_temperature(cells[i],g.T)
+        end
+    end
     m=Transport.geometry(r,cells,model.ot,model.rad)
-    mass=[s.rho*RS.volume(r[i],r[i+1]) for (i,s) in enumerate(gas)]
     dual=(mass[1:end-1]+mass[2:end])/2
     refined=merge(model,m,(;mass,dual,enclosed=[0.;cumsum(mass)]))
     refined,(;gas,r,u,E,F,ir_lo=state.ir_lo[parent])
