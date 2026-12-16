@@ -128,6 +128,31 @@ on fractional H₂ destruction remains below 1.35 × 10⁻²⁴ at this
 endpoint. The [pair depth](half-check/intervals.csv) reaches
 12.12 compared with 12.45 in the original experiment.
 
+## Matched quarter steps
+
+The [40-step integration](quarter/steps.csv) matches every
+original clock. The [first sixteen subdivisions](quarter-prefix.csv)
+also reproduce the shorter quarter-step trial through the clock
+of 234. The [common reference norm](quarter-check/compared/order.csv)
+uses the quarter-step solution in both denominators.
+
+| Field at the clock of 240 | Full vs half | Half vs quarter | Observed order |
+|---|---:|---:|---:|
+| Density | 1.660% | 0.374% | 2.15 |
+| Temperature | 0.236% | 0.0541% | 2.13 |
+| H₂ fraction | 0.265% | 0.0608% | 2.12 |
+| Velocity | 1612 cm/s | 382 cm/s | 2.08 |
+| Angular IR energy | 0.561% | 0.128% | 2.13 |
+
+These are spatial maxima at one time. The angular error grows
+under refinement through 233. At 234 the largest half versus
+quarter difference is still in shell 58. By 238 the centre
+dominates both maxima. The later apparent second order does
+not clear the [earlier radiation error](../retarded/README.md).
+At 240 the [LW energy difference](quarter-check/compared/lw.csv)
+is 8.26% of the quarter-step peak. The direct effect on the
+frozen dissociation exposure is below 1.62 × 10⁻²⁴ there.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction) and set
@@ -164,4 +189,14 @@ python3 -B test/check_mixed_lw.py "$a" "$v/half" 2 "$h/compared/lw.csv"
 python3 -B test/check_ir_restart.py --half-prefix "$p/half" "$v/half" "$p/leg" "$a" "$OUT/half-prefix.csv"
 diff -r "$v/half-check" "$h"
 cmp "$OUT/half-prefix.csv" "$v/half-prefix.csv"
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$a/steps.csv" 4 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 270 "$OUT/quarter240"
+e="$OUT/quarter240-check"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$v/quarter" 230 270 "$e" "$a" 4
+python3 -B test/compare_ir_trials.py "$a" "$v/half" 2 10 "$e/compared" "$v/quarter"
+python3 -B test/check_mixed_lw.py "$a" "$v/quarter" 4 "$e/compared/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$v/quarter" 230 270 "$e/history.csv"
+python3 -B test/check_ir_restart.py --quarter-prefix "$p/quarter" "$v/quarter" "$p/leg" "$a" "$OUT/quarter-prefix.csv"
+diff -r "$v/quarter-check" "$e"
+cmp "$OUT/quarter-prefix.csv" "$v/quarter-prefix.csv"
 ```

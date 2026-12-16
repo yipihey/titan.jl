@@ -100,14 +100,14 @@ def compare(left, right, step, *, contracts=None):
     return records
 
 
-def half_prefix(left,right,short,extended):
+def refined_prefix(left,right,short,extended,parts):
     from check_ir_mixed_trial import mixed_contract
     old=rows(short/"steps.csv")
     new=rows(extended/"steps.csv")
     assert 0<len(old)<len(new) and new[:len(old)]==old and old[0]["step"]=="231"
-    contracts=[mixed_contract(230,path,2)[1] for path in (short,extended)]
-    assert len(rows(left/"steps.csv"))==2*len(old)
-    for step in range(231,231+2*len(old)):
+    contracts=[mixed_contract(230,path,parts)[1] for path in (short,extended)]
+    assert len(rows(left/"steps.csv"))==parts*len(old)
+    for step in range(231,231+parts*len(old)):
         yield from compare(left,right,step,contracts=contracts)
 
 
@@ -119,8 +119,9 @@ if __name__=="__main__":
         assert set(steps)=={int(r["step"]) for r in rows(folder/"errors.csv")}
         save(Path(sys.argv[4]),[r for k in steps for r in check_errors(folder,k)])
         sys.exit(0)
-    if __debug__ and sys.argv[1:2]==["--half-prefix"] and len(sys.argv)==7:
-        save(Path(sys.argv[6]),list(half_prefix(*map(Path,sys.argv[2:6]))))
+    parts={"--half-prefix":2,"--quarter-prefix":4}
+    if __debug__ and len(sys.argv)==7 and sys.argv[1] in parts:
+        save(Path(sys.argv[6]),list(refined_prefix(*map(Path,sys.argv[2:6]),parts[sys.argv[1]])))
         sys.exit(0)
     if not __debug__ or len(sys.argv)!=5:
         raise SystemExit("Expected UNINTERRUPTED RESTARTED STEP NEW_CSV")
