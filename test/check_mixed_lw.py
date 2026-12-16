@@ -14,20 +14,28 @@ from check_line_depths import K, M_H
 from lw_budget import band
 
 
-def response(snap):
-    """Reconstruct the inclusive outward H2 column on the native mesh."""
-    group,factor=band(snap.config["radiation"]["edges_ev"])
+def columns(snap):
+    """Yield shell, hydrogen density and inclusive outward H2 column."""
     s=snap.state
     r=s["r"]
-    assert group==3 and len(r)==101 and r[0]==0
+    assert len(r)==101 and r[0]==0
     column=0.
-    sensitivity=[0.]*100
     for i in reversed(range(100)):
         hydrogen=s["Y_nuc_1"][i]+2*s["Y_nuc_2"][i]
         temp=s["T"][i]
         assert r[i+1]>r[i] and 0<hydrogen<=1 and 10<=temp<=1e4
         assert s["E_3"][i]>=0 and s["rho"][i]>0 and 0<s["x_chem_2"][i]<=1
-        column+=0.5*(s["rho"][i]*hydrogen/M_H)*s["x_chem_2"][i]*(r[i+1]-r[i])
+        density=s["rho"][i]*hydrogen/M_H
+        column+=0.5*density*s["x_chem_2"][i]*(r[i+1]-r[i])
+        yield i,density,column
+
+
+def response(snap):
+    group,factor=band(snap.config["radiation"]["edges_ev"])
+    assert group==3
+    sensitivity=[0.]*100
+    for i,_,column in columns(snap):
+        temp=snap.state["T"][i]
         x=column/5e14
         b=math.sqrt(K*temp/M_H)*1e-5
         root=math.sqrt(1+x)
@@ -67,18 +75,20 @@ def peak(values):
 def measure(base,trial,parts):
     if parts==1:
         assert trial.resolve()==base.resolve()
-    initial,contract=mixed_contract(230,base if parts>1 else None,parts)
-    _,original=mixed_contract(230)
     targets=rows(base/"steps.csv")
     records=rows(trial/"steps.csv")
     assert len(records)==parts*len(targets)>0
+    parent=int(targets[0]["step"])-1
+    assert parent in (200,230)
+    initial,contract=mixed_contract(parent,base if parts>1 else None,parts)
+    _,original=mixed_contract(parent)
     previous=(initial.time,initial.time_lo)
     held=initial.state["E_3"]
     for j,row in enumerate(records):
         target=targets[j//parts]
         dt=float(row["dt"])
-        assert dt==float(target["dt"])/parts and dt>0 and int(row["step"])==231+j
-        fine=snapshot(trial/f"checkpoint-{231+j}",contract)
+        assert dt==float(target["dt"])/parts and dt>0 and int(row["step"])==parent+1+j
+        fine=snapshot(trial/f"checkpoint-{parent+1+j}",contract)
         assert fine.config==initial.config and fine.state["r"]==initial.state["r"]
         assert clock_after(previous,dt)==clock(row)==(fine.time,fine.time_lo)
         previous=clock(row)
@@ -86,7 +96,7 @@ def measure(base,trial,parts):
         c=response(fine)
         if (j+1)%parts==0:
             assert previous==clock(target)
-            n=231+j//parts
+            n=parent+1+j//parts
             assert int(target["step"])==n
             h=float(target["dt"])
             # Use the same final material and the entire coarse duration

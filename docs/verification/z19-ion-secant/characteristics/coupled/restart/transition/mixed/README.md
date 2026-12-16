@@ -12,6 +12,9 @@ faces past unit optical depth. It includes a clean restart from
 234 and a check of the LW sensitivity in all 100 shells.
 The [later experimental restart](through246/README.md) repeats
 238–240 independently and follows another 21.2 days of collapse.
+The [energy replay through 254](through254/README.md) follows
+the rapid rise of the LW field and measures the separate gas and
+radiation residuals in the opaque core.
 
 ## Four steps from the original 230
 
@@ -194,11 +197,17 @@ of the local angular energy. The corresponding [maximum mismatch
 with adaptive scattering](early234/intervals.csv) is 0.00238%.
 Both use a common denominator definition and include the bath.
 The original two-pass solution and the adaptive trial take
-different steps at 218. By the adaptive trial's own step 234,
+different steps at 218. At 217 the [matched profiles](matched217/compared/profiles.csv)
+show a 2.153% difference in scalar energy and only 9.16 × 10⁻⁷
+in relative angular energy. The temperature, density and H₂
+fraction differ by less than 1.61 × 10⁻¹¹ in relative terms.
+By the adaptive trial's own step 234,
 the mismatch is 2.57 × 10⁻⁶. The [central state](early234/states.csv)
 reaches 2381 K, 8.84 × 10⁻⁸ g cm⁻³ and 0.9139 of hydrogen
 nuclei in H₂. The 34 [step timers](from200/cost.csv) sum to
 3953 s including compilation. Peak process RSS was 7.10 GB.
+At that point the [largest direct LW exposure](matched217/lw.csv)
+is 1.65 × 10⁻¹⁶ in shell 97.
 
 This test identifies a source of the inherited discrepancy in
 the later-starting branch. It does not resolve the separate
@@ -212,6 +221,16 @@ cmp "$p/from200/work.csv" "$OUT/full/work.csv"
 python3 -B test/check_ir_mixed_trial.py "$LEG" "$p/from200" 200 234 "$OUT/early234"
 "${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$p/from200" 200 234 "$OUT/early234/history.csv"
 diff -r "$p/early234" "$OUT/early234"
+mkdir "$OUT/ref"
+awk -F, 'NR==1 || ($1>=201 && $1<=217)' "$LEG/steps.csv" > "$OUT/ref/steps.csv"
+for i in {201..217}
+do
+    cp "$LEG/step-$i.h5" "$OUT/ref/"
+done
+python3 -B test/compare_ir_trials.py "$OUT/ref" "$p/from200" 1 17 "$OUT/compared"
+python3 -B test/check_mixed_lw.py "$p/from200" "$OUT/from200-lw.csv"
+diff -r "$p/matched217/compared" "$OUT/compared"
+cmp "$p/matched217/lw.csv" "$OUT/from200-lw.csv"
 ```
 
 ## Nine warm steps at identical physical clocks

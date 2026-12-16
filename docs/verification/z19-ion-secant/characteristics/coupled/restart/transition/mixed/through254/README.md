@@ -1,0 +1,133 @@
+# Rising Lyman–Werner radiation and stiff IR exchange through 254
+
+A cold process resumed the experimental branch at [240](../through240/leg/checkpoint-240/sha256).
+The six repeated steps 241–246 match the earlier decoded checkpoints,
+profiles, angular histories, controller and solver work. See the
+[first](equality-241.csv) and [last](equality-246.csv) comparisons.
+The eight new steps advance 9.96 days. The [centre at 254](checked/states.csv)
+reaches 4863 K, 7.34 × 10⁻⁵ g cm⁻³ and 45.24% of hydrogen nuclei in H₂.
+This remains a numerical experiment with inherited transport errors.
+It has not established protostar formation.
+
+## What sets the clock?
+
+Density wins on all 19 [attempts](checked/errors.csv) across 14
+accepted steps. The five retries at 241, 244, 247, 250 and 253
+come from shells 14, 13, 11, 10 and 8 respectively. The largest
+LW error contribution is 6.64 × 10⁻¹³ against an acceptance limit
+of 1.2. None of these retries would be removed by relaxing it.
+The 13 [warm step timers](leg/cost.csv) sum to 341 s. The cold
+step included 403 s of compilation. Peak process RSS was 6.65 GB
+on a shared host with one thread per calculation.
+
+## Is the LW field still negligible?
+
+The answer depends on the shielding approximation. The largest
+[direct exposure](checked/lw.csv) moves from shell 97 at 250
+to shell 11 at 251 and shell 9 at 254. At 254 it is 8.15 × 10⁻¹⁶.
+Replacing the field with the previous endpoint at fixed gas
+changes that estimate by at most 6.62 × 10⁻¹⁶. In the
+[native exchange test](native/exchange.csv) the corresponding
+maximum change in the gas source over the step reaches 1.20 × 10⁻⁸
+in local sound speed squared units. The test uses the same
+[diagnostic definitions](../through240/README.md#lw-exchange-with-the-gas)
+as at 240. It excludes the later response of the gas.
+
+| Step | Central T (K) | LW energy / thermal value | Forward rate × Δt before shielding | After shielding |
+|---|---:|---:|---:|---:|
+| 251 | 4213 | 0.999944 | 0.297 | 2.51 × 10⁻¹⁷ |
+| 252 | 4410 | 0.999988 | 0.932 | 6.85 × 10⁻¹⁷ |
+| 253 | 4586 | 1.000000 | 2.15 | 1.42 × 10⁻¹⁶ |
+| 254 | 4863 | 1.000009 | 13.76 | 7.91 × 10⁻¹⁶ |
+
+The [thermal comparison](checked/shielding.csv) integrates the
+Planck distribution over the actual group edges by summing the
+exponential series to a tail bound of one floating point spacing.
+The rate products are dimensionless endpoint diagnostics. They
+are neither probabilities nor a time integration of the chemistry.
+The forward rate and its reverse nearly cancel. At 254 the signed
+central net production times Δt per H₂ molecule is +3.56 × 10⁻²⁰.
+Dividing out the common shielding factor with all fields fixed
+gives +6.19 × 10⁻⁴. This exercise cannot predict a solution with
+a different opacity or rate.
+
+At solver revision `7dafa1ed`, `hydro/ZoneResponse.jl` sums
+the H₂ column from the shell through the outer edge, including
+the entire shell. `kinetics/PrimordialNet.jl` multiplies both
+directions of the local LW pair by the same shielding factor.
+The module summary places this factor in opacity, but
+`opacity/MultigroupOpacity.jl` explicitly leaves the H₂ shielding
+factor to chemistry. The local energy does not distinguish
+incident from locally emitted photons. At the centre the
+column reaches 1.78 × 10³⁰ cm⁻² and the H nuclei density reaches
+3.29 × 10¹⁹ cm⁻³. The resulting factor is 5.74 × 10⁻¹⁷.
+
+The [original fit](https://arxiv.org/abs/1106.3523) and
+[non-LTE reassessment](https://academic.oup.com/mnras/article/484/2/2467/5289878)
+address shielding along paths from incident radiation. The latter
+finds density and population dependence. Neither establishes that
+the entire outward column is appropriate for a nearly thermal
+local field here. Validate photon removal, reverse exchange and
+the path from each source before inferring weak chemical coupling.
+No multiplier, column or solver tolerance has been changed.
+
+## Local and global energy accounting
+
+The [row reconstruction](checked/shells.csv) splits gas power
+out of the combined temperature row wherever the saved stage
+mask requires it. Integrate the rows using their TR-BDF2 weights.
+For both stages a common scale is the final number of hydrogen
+nuclei in the shell times kT at the final gas temperature. This
+is a local comparison scale, not an equation of state.
+
+At 254 stage one the largest IR residual occurs in shell 1.
+The [stiff response](checked/stiff.csv) has absorption depth
+5.55 × 10⁹ over the stage. A mean correction error of about
+4.03 × 10⁻¹¹ produces a row equal to 22.36% of the final local
+angular radiation energy. This is 4.82 × 10²⁷ erg and only
+5.73 × 10⁻⁹ of the gas comparison scale. The separate gas row is
+−4.82 × 10²⁷ erg. The combined gas and six continuum residuals
+sum to 1.31 × 10²² erg in that shell. Across the full step the
+largest absolute IR residual divided by the gas comparison scale
+is 5.96 × 10⁻⁹. The largest combined ratio is 1.68 × 10⁻¹³ or less.
+
+The [global balance](checked/closure.csv) includes the outer face
+transport correction, the H₂ source refresh, gas and six continuum
+rows. Across 241–254 the absolute remaining error never exceeds
+2.61 × 10⁻⁹ of escaped H₂ energy per step. A small combined energy
+error can coexist with a large individual radiation residual.
+The [inherited discrepancy](checked/intervals.csv) remains near
+1% and the time dependence of the radiation field still requires
+refinement. See the [earlier-starting experiment](../README.md#starting-adaptive-scattering-earlier).
+
+## Reproduction
+
+Use the [parent environment](../README.md#reproduction). Run
+the first Julia command to repeat the integration. The remaining
+commands check the saved files and their exact container hashes.
+
+```bash
+v="$p/through240"
+q="$p/through254"
+"${j[@]}" -L scripts/mixed_energy_observer.jl scripts/ir_mixed_trial.jl \
+    "${inputs[@]}" "$v/leg/checkpoint-240" 254 "$OUT/trial254"
+for n in {241..246}
+do
+    python3 -B test/check_ir_restart.py "$p/through246/leg" "$q/leg" "$n" "$OUT/equality-$n.csv"
+    cmp "$q/equality-$n.csv" "$OUT/equality-$n.csv"
+done
+python3 -B scripts/stream_series.py "$p/leg" "$v/leg" "$p/leg/checkpoint-234" 240 "$OUT/to240"
+a="$OUT/to254"
+b="$OUT/verify254"
+python3 -B scripts/stream_series.py "$OUT/to240" "$q/leg" "$v/leg/checkpoint-240" 254 "$a"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$a" 230 254 "$b"
+python3 -B test/check_ir_restart.py --errors "$q/leg" 254 "$b/errors.csv"
+python3 -B test/check_stream_closure.py --mixed "$a" "$q/leg" "$b/closure.csv" --shells "$b/shells.csv"
+python3 -B test/check_ir_stiff_exchange.py "$a" "$b" "$b/stiff.csv"
+python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$a" 230 254 "$b/history.csv"
+"${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native254" 231 254 "$r/through230"
+diff -r "$q/native" "$OUT/native254"
+python3 -B test/check_lw_shielding.py "$a" "$OUT/native254" "$b/shielding.csv"
+diff -r "$q/checked" "$b"
+```
