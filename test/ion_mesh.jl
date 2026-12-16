@@ -99,6 +99,15 @@ function split_counts(n,band,parts,graded)
     counts
 end
 
+# Redistribute neutral hydrogen only. The neutral atomic reservoir
+# supplies two nuclei per molecule. This leaves every ionic and
+# deuterium abundance per gram unchanged and preserves charge locally.
+function neutral_partition(z,molecules)
+    atoms=z[1]-2*(molecules-z[3])
+    atoms>0 && molecules>0 || throw(DomainError((atoms,molecules),"Nonpositive neutral inventory"))
+    setindex(setindex(z,atoms,1),molecules,3)
+end
+
 function subdivide(model,state,parts,linear;band=FRONT_BAND)
     counts=split_counts(length(model.mass),band,parts,linear===:graded)
     linear===:graded && (linear=true)
@@ -106,6 +115,9 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
     centers=centroid.(state.r[1:end-1],state.r[2:end])
     temperature=getproperty.(state.gas,:T)
     density=getproperty.(state.gas,:rho)
+    molecular=linear===:molecular
+    molecular && (linear=:parabolic)
+    molecules=molecular ? [s.z[3] for s in state.gas] : nothing
     parent=reduce(vcat,[fill(k,counts[k]) for k in eachindex(model.mass)])
     n=length(parent)
     r=zeros(n+1)
@@ -138,6 +150,9 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
             all(>(0.),mass) || error("Nonpositive child mass")
             if linear===:parabolic
                 temp=parabolic_means(state.r,temperature,k,edges)
+                if molecular
+                    h2=parabolic_means(state.r,molecules,k,edges)
+                end
             else
                 center=sum(mass.*c)/sum(mass)
                 dT=split_slope(linear,centers,temperature,k,l,h,center)
@@ -146,6 +161,7 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
             for (t,i) in enumerate(idx)
                 s=state.gas[k]
                 z=s.z*(rho[t]/s.rho)
+                molecular && (z=neutral_partition(z,h2[t]))
                 gas[i]=merge(s,(rho=rho[t],z=z,T=temp[t]))
                 if i<last(idx)
                     # Linear in mass preserves radial momentum under the
@@ -173,7 +189,7 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
         cells[i]=Cell.at_temperature(x,gas[i].T)
     end
     # A parent energy gradient includes changes in chemical binding.
-    # At fixed composition use the EOS at the reconstructed temperatures,
+    # At each reconstructed composition use the EOS at the preliminary temperatures,
     # then remove the parent-mean specific energy defect. Recover T again
     # at fixed energy, including changes to overlying atomic columns.
     for k in 1:last(band)
@@ -200,7 +216,7 @@ function mesh_run(source,boundary,tables,out,parts,linear,limit,target,prior=not
     contract=clock_contract(source,boundary,260,limit)
     contract["driver"]["ion_mesh"]=Experiment.digest(@__FILE__)
     contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
-    linear in (:vanleer,:parabolic) && (contract["grid"]["limiter"]=String(linear))
+    linear in (:vanleer,:parabolic,:molecular) && (contract["grid"]["limiter"]=String(linear))
     linear===:graded && (contract["grid"]["inner_grading"]="dyadic")
     base,initial,cfg,data=clock_seed(source,boundary,tables,260)
     model,state=subdivide(base,initial,parts,linear)
@@ -209,6 +225,6 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS) in (8,9) || error("Expected SOURCE BOUNDARY TABLES NEW_OUT PARTS LINEAR LIMIT SECONDS [PRIOR]")
-    method=ARGS[6] in ("vanleer","graded","parabolic") ? Symbol(ARGS[6]) : parse(Bool,ARGS[6])
+    method=ARGS[6] in ("vanleer","graded","parabolic","molecular") ? Symbol(ARGS[6]) : parse(Bool,ARGS[6])
     mesh_run(ARGS[1:4]...,parse(Int,ARGS[5]),method,parse.(Float64,ARGS[7:8])...,ARGS[9:end]...)
 end
