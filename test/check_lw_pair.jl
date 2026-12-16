@@ -42,13 +42,7 @@ function audit(lit,root,pin,schedule,series,out)
     verify_cloud_inputs(root,pin,0,23)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     replay_tables(lit,cfg)
-    contract=stream_contract(root,pin,schedule,128,true)
-    contract["format"]="titan-mixed-characteristics-v1"
-    contract["ancestor"]="47f28a4151c9428b01c0122694e808020d78a4ead50fab615e5274dcb7f08611"
-    for name in ("ir_mixed_trial","ir_mixed_increment","ir_mixed_response","ir_transport_power",
-                 "stream_scatter_adaptive","ir_scatter_acceleration","stream_mixed_probe")
-        contract["methods"][name*".jl"]=Experiment.digest(joinpath(@__DIR__,"..","scripts",name*".jl"))
-    end
+    contract=mixed_trial_contract(stream_contract(root,pin,schedule,128,true),230)
     mkdir(out)
     for k in 241:254
         packet=native_trial(series,k,contract)

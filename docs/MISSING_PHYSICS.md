@@ -13,6 +13,15 @@ In accordance with the project standard (§0.4: *no invented fits; every rate, c
 
 ## Lyman–Werner angular source and Raman exchange
 
+In the [shielding audit](verification/z19-ion-secant/characteristics/coupled/restart/transition/mixed/through254/README.md#does-the-chemistry-have-a-matching-photon-term),
+changing only the H₂ column changed all 1,400 molecular residuals.
+The gas and six radiation energy rows stayed fixed. The shielded
+reaction therefore lacks a matching direct energy transfer in this
+solver. The earlier exterior illumination treatment removes photons
+and accounts for fluorescence but lacks the inverse process needed
+in a thermal field. Verify the forward and reverse terms together
+before using this prescription for stellar irradiation.
+
 In the [Run 66 audit](verification/z19-ion-secant/characteristics/coupled/restart/through130/lw/solver/moments/README.md),
 the angular sweep and the material energy exchange give different
 zeroth moments at the same radiation energy. The net atomic line

@@ -1,0 +1,128 @@
+# When LW matters to the gas before it matters to H₂
+
+The [Run 67 branch](../early254/README.md) was independently
+resumed at step 252. Steps [253](equality-253.csv) and
+[254](equality-254.csv) reproduce the decoded states, angular
+histories, profiles, solver work and controller. The [next six
+steps](leg/steps.csv) cover 254,427 s in 141.45 s of solver
+timers with one thread. [Peak RSS](leg/cost.csv) including
+compilation was 6.50 GB. The final [restart](leg/restart.csv)
+uses 525,307 bytes. The [history replay](checked/history.csv)
+matches all 715,638 retained angular pieces. The [centre at
+260](checked/states.csv) has T = 7651.72 K, ρ = 5.691 × 10⁻⁴
+g cm⁻³ and 18.76% of hydrogen nuclei in molecules. This is an
+experimental continuation. The published replay ends at 254.
+
+## Timestep and nonlinear accuracy
+
+The [error trace](checked/errors.csv) shows that density limits
+the accepted steps through 258. The first attempt at 258 fails
+on H₂ abundance in shell 6, which also controls 259 and 260.
+The largest LW time error score is 1.463 × 10⁻⁹ against 1.2.
+The solver already weights radiation curvature by its importance
+and offsets the logarithm by 5% of the local total radiation energy.
+The [solver at the pinned revision](../../../through210/native/README.md)
+uses a separate weak-group weight for Newton. Lowering the
+timestep weight further would leave every recorded decision
+unchanged. These results say little about Newton cost on their own.
+
+The [controlled response](response.csv) compares the saved field
+with three alternatives on copies of each endpoint. Replace the
+group 3 energy and flux by their preceding values, or multiply
+both by 1 ± 0.005. The latter preserves the flux factor and uses
+the configured relative timestep tolerance as a perturbation
+amplitude only. Recompute native sources with density, temperature,
+composition and grid fixed, then require the unperturbed evaluation
+to repeat exactly. Use the [same source definitions](../through240/README.md#lw-exchange-with-the-gas)
+and the unperturbed sound speed throughout.
+
+| Step | Peak change in direct H₂ exposure with previous field | Peak Δt ∑₍g₎ abs(δQ_g) / cₛ² with previous field | Same energy ratio with +0.5% |
+|---|---:|---:|---:|
+| 254 | 4.41 × 10⁻¹⁶ | 7.54 × 10⁻⁹ | 4.70 × 10⁻¹¹ |
+| 258 | 9.31 × 10⁻¹⁴ | 6.15 × 10⁻⁵ | 4.01 × 10⁻⁷ |
+| 259 | 1.03 × 10⁻¹² | 4.09 × 10⁻³ | 2.32 × 10⁻⁵ |
+| 260 | 4.71 × 10⁻¹² | 8.77 × 10⁻² | 5.17 × 10⁻⁴ |
+
+At 260 the previous field changes the normalized central
+absorption term by −0.08758. The other five groups together
+contribute 7.22 × 10⁻⁵ in absolute magnitude. The largest
+normalized momentum response is 2.66 × 10⁻¹³ or less. The
+chemical response for ±0.5% peaks at 2.78 × 10⁻¹⁴. The three
+chemical differences agree with the [independent forward
+products](checked/lw.csv) to 5 × 10⁻¹⁴ relative or better
+over the eight steps. These are estimates using fixed endpoint
+rates. They exclude subsequent changes to chemistry, transport
+and the coupled material state. They cannot predict a temperature
+error or establish an acceptance tolerance.
+
+The original diagnostic stopped at 260 on an exact sound speed
+comparison. Atomic populations depend on group energies. Their
+unbounding pressure enters the non-LTE equation of state in
+`AtomSolve.jl` and `Residuals.jl`. At fixed material inputs the
+[pressure changed](native/pressure.csv) by one Float64 spacing in
+six shells, and the speed by one spacing in two. Each evaluation
+now checks cₛ = √(5P / 3ρ) using the solver's operation order.
+The earlier [exposure and exchange](native/exchange.csv) rows
+through 254 still reproduce exactly.
+
+The central [unshielded rate times duration](checked/shielding.csv)
+has reached 143,530. The outward column factor is 3.80 × 10⁻¹⁷
+and the local band energy is 0.99999937 of the thermal integral.
+The [open shielding and photon accounting questions](../through254/README.md#does-the-chemistry-have-a-matching-photon-term)
+make this a test of the current equations. Small direct chemical
+changes cannot justify freezing the LW field. Use a cheaper
+predictor only if measured work falls, then check the full coupled
+residuals and flux constraints. Any future inexact solve should
+bound the remaining correction projected onto species, heat and
+momentum, including the implicit response in stiff material.
+
+## Stiff IR exchange
+
+In [stage one at 260](checked/stiff.csv), shell 4 has true
+absorption depth 2.96 × 10¹³ over the interval. A normalized
+mean error of 1.85 × 10⁻⁹ produces an IR residual of 54,944
+times the local angular energy. The [separate IR and gas
+rows](checked/shells.csv) contribute +1.31514 × 10³⁴ and
+−1.31510 × 10³⁴ erg. The IR row is 2.33 × 10⁻⁴ of the local
+hydrogen nuclei count times kT. The combined gas and six
+continuum ratio is −2.73 × 10⁻¹⁵ there. Across all eight
+steps the [remaining global imbalance](checked/closure.csv)
+stays below 9.60 × 10⁻⁹ of escaped H₂ energy. This cancellation
+leaves the accuracy of individual exchanges unresolved. The
+[time refinement starting at 230](../through254/README.md#halving-every-step-from-230)
+also shows substantial evolution errors in the other branch.
+
+## Reproduction
+
+Use the [parent environment](../README.md#reproduction). The
+first command repeats the solver leg. Use the saved leg for
+container hash comparisons. Truncate the parent at the restart
+point before appending the new leg. No state is interpolated.
+
+```bash
+v="$p/early254"
+q="$p/early260"
+"${j[@]}" -L scripts/mixed_energy_observer.jl scripts/ir_mixed_trial.jl \
+    "${inputs[@]}" "$v/leg/checkpoint-252" 260 "$OUT/repeat260"
+for n in 253 254
+do
+    python3 -B test/check_ir_restart.py "$v/leg" "$q/leg" "$n" "$OUT/equality-$n.csv"
+    cmp "$q/equality-$n.csv" "$OUT/equality-$n.csv"
+done
+a="$OUT/series260"
+b="$OUT/verify260"
+python3 -B scripts/stream_series.py "$p/from200" "$v/leg" "$p/from200/checkpoint-234" 252 "$OUT/to252"
+python3 -B scripts/stream_series.py "$OUT/to252" "$q/leg" "$v/leg/checkpoint-252" 260 "$a"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$a" 200 260 "$b"
+python3 -B test/check_ir_restart.py --errors "$q/leg" 260 "$b/errors.csv"
+python3 -B test/check_stream_closure.py --mixed "$a" "$q/leg" "$b/closure.csv" --shells "$b/shells.csv"
+python3 -B test/check_ir_stiff_exchange.py "$a" "$b" "$b/stiff.csv"
+python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$a" 200 260 "$b/history.csv"
+"${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native260" 201 260 "$r/through200"
+diff -r "$q/native" "$OUT/native260"
+python3 -B test/check_lw_shielding.py "$a" "$OUT/native260" "$b/shielding.csv"
+diff -r "$q/checked" "$b"
+"${j[@]}" test/check_lw_exchange.jl "${inputs[@]}" "$a" "$OUT/response260" 200 253 260
+cmp "$q/response.csv" "$OUT/response260/response.csv"
+```

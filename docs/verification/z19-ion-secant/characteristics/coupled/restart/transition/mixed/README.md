@@ -237,7 +237,10 @@ cmp "$p/matched217/lw.csv" "$OUT/from200-lw.csv"
 
 The [continuation through 254](early254/README.md) reaches
 4779 K with the original LW solve and all adaptive scattering
-intervals retained since 200.
+intervals retained since 200. The [restart through 260](early260/README.md)
+reaches 7652 K. The timestep limit shifts to molecular abundance.
+LW energy now affects local gas exchange appreciably even while
+its direct shielded chemical response remains small.
 
 ## Nine warm steps at identical physical clocks
 
