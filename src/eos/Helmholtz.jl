@@ -255,7 +255,9 @@ function f_total(T, nH2, nH, nHp, nHe, nHep, nHepp;
         _fid_term(nHe,   M_HE,            T, 1.0) +
         _fid_term(nHep,  M_HE - M_E,      T, 1.0) +
         _fid_term(nHepp, M_HE - 2.0 * M_E, T, 1.0) +
-        _fid_term(nHm,   M_H + M_E,       T, 1.0) +
+        # The electron pair is a singlet. Retain the proton spin just
+        # as in HI_DATA, the H⁺ term and the v1 chemical partition sums.
+        _fid_term(nHm,   M_H + M_E,       T, 2.0) +
         _fid_term(nH2p,  2.0 * M_H - M_E, T, 2.0) +
         _fid_term(nLi,   6.941 * M_AMU,   T, 2.0) +
         _fid_term(nLip,  6.941 * M_AMU,   T, 1.0) +
