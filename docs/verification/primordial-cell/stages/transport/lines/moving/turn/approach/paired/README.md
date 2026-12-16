@@ -4,6 +4,7 @@
 [Front diagnostics](results/front.csv) · [Refinement](results/comparison.csv) ·
 [Velocity budgets](results/budget.csv) · [Individual impulses](results/impulses.csv) ·
 [Correction counts](results/cost.csv) · [LW limits](results/limits.csv) ·
+[H₂ photodissociation](results/dissociation.csv) ·
 [Process measurements](runtime.csv) · [Raw trials and checkpoints](trials.tar.xz)
 
 All 351 accepted substeps across five integrations pass the independent
@@ -39,6 +40,43 @@ prescribed clocks. They cannot measure the adaptive controller's
 response. For [intermediate predictions](../../../../../../../../lw-predictor/stage/README.md),
 bound both accumulated dissociation and energy errors per shell and
 veto the shortcut for rising illumination.
+
+### How much H₂ does LW destroy?
+
+From the 260 start through 278, shell 21 has the largest H₂ discrepancy
+at the final clock. Direct LW destruction is tiny there at all three
+resolutions. All entries below refer to fractions of hydrogen nuclei.
+Total variation adds the absolute changes in the H₂ fraction between
+successive accepted states.
+
+| Parts | Total variation | Forward LW loss | Loss with averaged shielding |
+|---:|---:|---:|---:|
+| 1 | 0.42665 | 1.17 × 10⁻¹³ | 1.62 × 10⁻¹³ |
+| 2 | 0.44175 | 9.42 × 10⁻¹⁴ | 1.33 × 10⁻¹³ |
+| 4 | 0.47258 | 1.17 × 10⁻¹³ | 1.61 × 10⁻¹³ |
+
+For each accepted substep, sum the H₂ column from the outer boundary
+through the current shell using its new radius and abundance. With
+Titan's band coefficient C_LW and shielding function f, the implicit
+forward contribution to the magnitude of the loss is
+
+    exposure = Δt C_LW E_LW f(N_H₂,T)
+    forward  = exposure × 2 n_H₂ / n_H,tot
+
+All inputs are evaluated at the end of that substep. In the table
+file, each row sums from the selected start through the given last
+clock. The two reporting periods overlap. The `cool` column counts
+only endpoints at 10–10,000 K. The largest cumulative cool loss
+across all shells and trials is 4.93 × 10⁻¹¹ or less. Including hotter
+states gives a maximum of 6.10 × 10⁻⁶ in shell 19 of the 254 two-part
+trial through 303. Values at high temperatures extrapolate the model.
+
+The `averaged` column integrates the same shielding law across the
+shell at fixed temperature and radiation density. This sensitivity
+check changes the cumulative loss by at most 1.75 × 10⁻⁶ in absolute
+fraction over these histories. Neither estimate includes the reverse
+reaction, changes to the field or indirect gas heating. These values
+cannot bound the response of the coupled system to removing LW.
 
 ## Why the original group 6 check failed
 

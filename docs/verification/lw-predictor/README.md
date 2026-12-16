@@ -1,9 +1,13 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
-The [moving-shell audit](../primordial-cell/stages/transport/lines/moving/turn/approach/README.md)
-found only one candidate for a shorter solve in 1,490 accepted Newton
-corrections. Reusing an exactly repeated H₂ transfer saved 28% of the
-hot trial's mean elapsed time while preserving the full LW checks.
+The [moving-shell audit](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/README.md)
+found one candidate for a shorter solve in 3,679 Newton corrections
+on accepted substeps. Direct photodissociation in the shell with the
+largest molecular discrepancy through clock 278 accounts for at most
+1.17 × 10⁻¹³ of hydrogen nuclei from the 260 start. Reusing an
+[exactly repeated H₂ transfer](../primordial-cell/stages/transport/lines/moving/turn/approach/README.md)
+saved 28% of the hot trial's mean elapsed time while preserving the
+full LW checks.
 
 In the [hot cloud comparison](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/turn/mass/README.md)
 the LW score never controls a step. Shell 14 loses 26.6% of its

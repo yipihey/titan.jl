@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from check_ion_approach import inputs, measure, compare, match_resume
 from check_ion_radhydro import C, GROUPS, TOL, GroupMismatch, records, save, work_divergence
+from check_lw_shells import K, M_H, shield, mean_shield
 
 
 def interior(a,b,ml,mr,rho,oldrho,r,area,v,dt,prior,bg):
@@ -35,10 +36,32 @@ def interior(a,b,ml,mr,rho,oldrho,r,area,v,dt,prior,bg):
     return work,force
 
 
+def dissociation(new,old,r,lw,dt,rate):
+    """Forward loss in the implicit abundance equation at its actual endpoint."""
+    column=0.
+    for k in reversed(range(len(new))):
+        cell=new[k]
+        width=r[k+1]-r[k]
+        dn=width*cell["nH2"]
+        b=math.sqrt(K*cell["T"]/M_H)*1.e-5
+        f=shield(column+dn,b)
+        mean=mean_shield(column,dn,b)
+        assert 0<f<=mean*(1+32*math.ulp(1.)) and mean<=1
+        dose=dt*rate*lw[k]["E"]
+        loss=cell["h2"]*dose
+        cool=10<=cell["T"]<=1.e4
+        yield k+1,dict(forward=loss*f,cool=loss*f if cool else 0.,
+                       averaged=loss*mean,exposure=dose*f,
+                       variation=abs(cell["h2"]-old[k]["h2"]))
+        column+=dn
+
+
 class Replay:
-    def __init__(self):
+    def __init__(self,rate=None):
         self.probes=[]
         self.impulses=defaultdict(list)
+        self.rate=rate
+        self.losses=defaultdict(list)
 
     def face(self,j,pressure,gravity,viscous,radiation):
         # At the 260 start, faces 7 and 8 bracket the comparison mass.
@@ -53,6 +76,9 @@ class Replay:
     def __call__(self,s,r,new,old,area,v,mass,dt,field,energy,flux,bath):
         n=len(mass)
         self.s,self.new,self.old,self.mass=s,new,old,mass
+        if self.rate is not None:
+            for k,row in dissociation(new,old,r,field[3],dt,self.rate):
+                self.losses[k].append(row)
         for key,fn in (("temperature",lambda a,b:abs(math.log(b["T"]/a["T"]))),
                        ("density",lambda a,b:abs(math.log(b["rho"]/a["rho"]))),
                        ("molecular",lambda a,b:abs(b["h2"]-a["h2"])),
@@ -158,6 +184,7 @@ def study(root,previous,series,boundary,out):
     history=[]
     costs=[]
     limits=[]
+    losses=[]
     profiles={}
     impulses=[]
     budget=[]
@@ -168,8 +195,14 @@ def study(root,previous,series,boundary,out):
                 probes.append(dict(start=start,run="original",**failed))
     for start,parts,end in ((254,1,303),(254,2,303),(260,1,303),(260,2,303),(260,4,278)):
         tag=f"{start}-{parts}"
-        replay=Replay()
+        replay=Replay(args[3])
         s,p,c=measure(root/tag,start,parts,end,*args,replay_work=replay)
+        for k,rows in sorted(replay.losses.items()):
+            assert len(rows)==len(s)
+            for last in sorted({278,end}):
+                samples=[row for row,step in zip(rows,s,strict=True) if step["n"]<last]
+                totals={key:math.fsum(row[key] for row in samples) for key in rows[0]}
+                losses.append(dict(start=start,parts=parts,last=last,k=k,**totals))
         profiles[tag]=p
         history.extend(dict(start=start,parts=parts,**x) for x in s)
         costs.extend(dict(start=start,parts=parts,**x) for x in c)
@@ -188,6 +221,7 @@ def study(root,previous,series,boundary,out):
     save(out/"steps.csv",history)
     save(out/"cost.csv",costs)
     save(out/"limits.csv",limits)
+    save(out/"dissociation.csv",losses)
     save(out/"comparison.csv",differences)
     save(out/"front.csv",probes)
     save(out/"impulses.csv",impulses)
