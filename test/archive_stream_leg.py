@@ -36,6 +36,11 @@ def stage(source, stop, out):
         copy(leg/f"rows-{step}.h5", f"energy/rows-{step}.h5")
     for name in ("line_work.csv", "radiation_budget.csv"):
         copy(leg/name, f"energy/{name}")
+    coverage = source/f"lw{stop}/coverage.csv"
+    if coverage.is_file():
+        copy(coverage, "lw/coverage.csv")
+    if (source/f"coherence{stop}.csv").is_file():
+        copy(source/f"coherence{stop}.csv", "coherence.csv")
 
     exports = {
         f"series{stop}.h5": "cloud.h5",

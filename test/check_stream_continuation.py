@@ -7,7 +7,7 @@ from cloud_prefix import clock_after
 from check_lw_duration import history, rows, write_rows
 
 
-def audit(series, checked, faces, out):
+def audit(series, checked, faces, out, coverage=None):
     steps, restart, cost = (rows(series/name) for name in ("steps.csv", "restart.csv", "cost.csv"))
     frames = rows(checked)
     assert len(steps) > 23
@@ -45,15 +45,16 @@ def audit(series, checked, faces, out):
                              original_s=dt, proposed_s=.90*dt, following_dt_s=c["dt"],
                              following_newton=restart[k]["newton_rejections"],
                              following_error=restart[k]["error_rejections"]))
-    flux = history(faces, [], expected=len(frames))
+    flux = history(faces, [], expected=len(frames),coverage=coverage)
     out.mkdir()
     write_rows(out/"history.csv", flux)
     write_rows(out/"recovery.csv", recovery)
     print(len(frames), "steps,", newton, "Newton and", errors, "error retries,",
-          sum(r["opposite"] for r in flux), "central flux sign disagreements")
+          sum(r["opposite"] is True for r in flux), "central flux sign disagreements,",
+          sum(r["opposite"] is None for r in flux), "outside the thin regime")
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 5:
-        raise SystemExit("Enable assertions and supply SERIES CHECKED FACES.gz OUT")
+    if not __debug__ or len(sys.argv) not in (5,6):
+        raise SystemExit("Enable assertions and supply SERIES CHECKED FACES.gz OUT [COVERAGE]")
     audit(*map(Path, sys.argv[1:]))

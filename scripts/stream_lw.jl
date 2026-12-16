@@ -19,7 +19,15 @@ function stream_lw(lit,root,pin,schedule,series,out)
         st=packet.st
         @assert packet.cfg==cfg && st.step==step==parse(Int,n)
         @assert (st.time,st.time_lo,st.dt)==parse.(Float64,(t,lo,dt))
-        faces=thin_faces(st,cfg,bc;groups=3:3)
+        # Retain evidence when the innermost face leaves the thin
+        # regime. Its momentum row then needs the previous stage.
+        function observe(group,face,tau,weight)
+            @assert group==3
+            face==2 || return
+            Experiment.append_row(joinpath(out,"coverage.csv"),
+                (;step,face,tau,weight,lo=cfg.radiation.flux_tie_lo,hi=cfg.radiation.flux_tie_hi))
+        end
+        faces=thin_faces(st,cfg,bc;groups=3:3,observe)
         Experiment.append_row(joinpath(out,"index.csv"),
             (;step,st.time,st.time_lo,st.nz,count=length(faces),packet.digest))
         for r in faces

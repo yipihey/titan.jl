@@ -269,7 +269,29 @@ def join_energy(index, raw, paths, steps, checked, hashes):
     return binary,identity(records),[records[k]["band"] for k in sorted(records)]
 
 
-def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None, energy=()):
+def join_transport(index, coherence, coverage):
+    """Keep relative energy errors in native precision, before profile rounding."""
+    keys = [f"ir_{stage}_{field}" for stage in ("first","end")
+            for field in ("gap","zone","depth")]+["lw_inner_depth","lw_inner_weight"]
+    index["scalars"].extend(keys)
+    index["frames"][0]["s"].extend([None]*len(keys))
+    samples = iter(rows(coherence))
+    depth = rows(coverage)
+    for k,(frame,lw) in enumerate(zip(index["frames"][1:],depth,strict=True),1):
+        if int(lw["step"])!=k or int(lw["face"])!=2:
+            raise ValueError("Unexpected central LW face")
+        for i in (1,2):
+            r = next(samples,None)
+            if not r or (int(r["step"]),int(r["stage"]))!=(k,i) or not 1<=int(r["zone"])<=frame["n"]:
+                raise ValueError("IR history out of sequence")
+            frame["s"].extend([abs(float(r["signed_fraction"])),int(r["zone"]),float(r["depth"])])
+        frame["s"].extend([float(lw["tau"]),float(lw["weight"])])
+    if next(samples,None) is not None:
+        raise ValueError("Unexpected extra IR stage")
+    return identity([sha(path.read_bytes()) for path in (coherence,coverage)])
+
+
+def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None, energy=(), coherence=None):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
         raise ValueError("Expected direct ray power rows")
@@ -335,6 +357,10 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
     if lw:
         raw,stamp["lw"] = join_lw(index,raw,hashes,lw)
         cost_note += " LW diagnostics cover fully thin interior faces at accepted endpoints."
+    if coherence:
+        if not lw:
+            raise ValueError("Transport histories require LW coverage")
+        stamp["transport"] = join_transport(index,coherence,lw/"coverage.csv")
     if boundary:
         stamp["boundary"] = join_boundary(index,trial,boundary)
         cost_note += " Signed imbalance uses direct IR ray power at the boundary. The unadjusted ledger is also available."
@@ -370,6 +396,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--boundary",type=Path)
     cli.add_argument("--lw",type=Path)
+    cli.add_argument("--coherence",type=Path)
     cli.add_argument("--recorded",action="append",type=Path,default=[])
     cli.add_argument("--energy",action="append",type=Path,default=[],
                      help="Audited step powers from check_stream_closure.py --export")
@@ -378,4 +405,4 @@ if __name__ == "__main__":
     cli.add_argument("replays",type=Path,nargs="*")
     args = cli.parse_args()
     pack(args.trial,args.frames,args.out,*args.replays,lw=args.lw,recorded=args.recorded,
-         boundary=args.boundary,energy=args.energy)
+         boundary=args.boundary,energy=args.energy,coherence=args.coherence)

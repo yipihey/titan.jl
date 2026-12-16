@@ -30,6 +30,10 @@ By [step 210](through210/README.md) the net chemistry in the inner
 The [step 220 audit](through220/README.md) checks the HD reaction
 cycle, reports the uncertainty in locating peak chemical changes,
 and documents the continuation and explorer verification commands.
+The [step 230 archive](through230/README.md) includes the reversal
+of the central H₂ rate, the loss of the fully thin LW constraint
+and a shell-by-shell check of IR energy at both integration stages.
+The [IR transition](transition/README.md) stopped the reference run.
 
 ## How much work should the Lyman–Werner group receive?
 

@@ -97,6 +97,13 @@ def check(trial, view, lw=None, destination=None):
     assert len(frames) > 1
     budget_keys = {"stream_lab_imbalance","stream_boundary_shift","imbalance","h2_escaped_erg"}
     budget_present = "stream_boundary_shift" in index["scalars"]
+    transport = "ir_first_gap" in index["scalars"]
+    if transport:
+        if lw:
+            coverage = rows(lw/"coverage.csv")
+            assert len(coverage)==len(frames)-1
+        initial = dict(zip(index["scalars"],frames[0]["s"],strict=True))
+        assert all(v is None for k,v in initial.items() if k.startswith(("ir_first_","ir_end_","lw_inner_")))
     if budget_present:
         initial = dict(zip(index["scalars"],frames[0]["s"],strict=True))
         assert all(initial[key] is None for key in budget_keys)
@@ -108,8 +115,14 @@ def check(trial, view, lw=None, destination=None):
         r = data["r"]
         vol = [shell_volume(a,b) for a,b in zip(r[:-1],r[1:],strict=True)]
         shift = []
+        s = dict(zip(index["scalars"],frame["s"],strict=True))
         for i in (1,2):
             old, angular, budget = stage(data,i,row,old,angular,vol,data["1/bath"],source,True)
+            if transport:
+                prefix = "ir_first_" if i==1 else "ir_end_"
+                gaps = [abs(a-b)/(data[f"{i}/bath"]+b) for a,b in zip(old,angular,strict=True)]
+                assert max(gaps)==s[prefix+"gap"] and gaps.index(max(gaps))+1==s[prefix+"zone"]
+                assert budget["depth"]==s[prefix+"depth"]
             escaped.append(budget["ray"])
             emitted.append(budget["raw"])
             errors.append(budget["shell"])
@@ -137,8 +150,11 @@ def check(trial, view, lw=None, destination=None):
         signed = math.fsum(emitted)
         out = math.fsum(escaped)
         storage = math.fsum(v*abs(d) for v,d in zip(vol,values["difference"],strict=True))
-        s = dict(zip(index["scalars"],frame["s"],strict=True))
         assert s["step"] == k
+        if transport and lw:
+            c = coverage[k-1]
+            assert int(c["step"])==k and float(c["tau"])==s["lw_inner_depth"]
+            assert float(c["weight"])==s["lw_inner_weight"]
         if budget_present:
             raw_balance = float(row["imbalance"])
             assert s["stream_lab_imbalance"]==raw_balance
@@ -149,7 +165,8 @@ def check(trial, view, lw=None, destination=None):
                            ("storage",storage/signed)):
             # Julia uses pairwise volume sums and sequential addition of step integrals.
             assert math.isclose(value,s["stream_"+name],rel_tol=(2*k+100)*math.ulp(1.)), (k,name)
-    print(f"{k} steps, {600*k} profile samples, {4*k} histories, max shell defect {max(errors):.4g}")
+    histories = 4+(6 if transport else 0)+(2 if transport and lw else 0)
+    print(f"{k} steps, {600*k} profile samples, {histories*k} histories, max shell defect {max(errors):.4g}")
     print(f"Sum of absolute adjusted step imbalances / H2 escape {math.fsum(adjusted)/math.fsum(lines):.6g}")
 
 

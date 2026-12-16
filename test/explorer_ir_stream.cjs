@@ -5,6 +5,7 @@ const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, data, work, ...traces] = process.argv.slice(2);
 const audits = [];
+const coherence = traces.at(-1)?.startsWith("--coherence=") ? csv(traces.pop().slice("--coherence=".length)) : null;
 const lwSteps = traces.at(-1)?.startsWith("--lw-step=") ? csv(traces.pop().slice("--lw-step=".length)) : null;
 const chemistry = traces.at(-1)?.startsWith("--chemistry=") ? csv(traces.pop().slice("--chemistry=".length)) : null;
 const rates = traces.at(-1)?.startsWith("--rates=") ? csv(traces.pop().slice("--rates=".length)) : null;
@@ -165,6 +166,26 @@ async function verify(browser,mobile) {
       assert.match(await page.inputValue("#field"),/^gas_(tr|bdf)_fraction$/);
     }
   }
+  if (coherence) {
+    assert.equal(coherence.length,2*(times.length-1));
+    for (const r of coherence) {
+      const key=+r.stage===1 ? "ir_first_" : "ir_end_";
+      const frame=times[+r.step];
+      for (const [field,value] of [["gap",Math.abs(+r.signed_fraction)],["zone",+r.zone],["depth",+r.depth]]) {
+        assert.equal(times[0][key+field],"");
+        assert.notEqual(frame[key+field],"");
+        assert.equal(+frame[key+field],value);
+      }
+    }
+    for (const [view,key] of [["ir-gap","ir_end_gap"],["ir-first","ir_first_gap"],["lw-weight","lw_inner_weight"]]) {
+      const track=new URL(url);
+      track.searchParams.set("view",view);
+      track.searchParams.set("step",expected.at(-1).step);
+      await page.goto(track.toString());
+      await page.waitForFunction(k=>window.__ready && window.__ex.ST.i===k,+expected.at(-1).step);
+      assert.equal(await page.inputValue("#ty"),key);
+    }
+  }
   if (centre) {
     assert.equal(times[0].centre_dt_over_ff,"");
     assert.equal(times[0].centre_growth_ff,"");
@@ -314,6 +335,17 @@ async function verify(browser,mobile) {
     }
     for (const row of centre) {
       const q=times[+row.step];
+      if (coherence) {
+        assert.notEqual(q.lw_inner_weight,"");
+        assert.equal(+q.lw_inner_weight===1,row.flux_erg_s!=="");
+      }
+      if (row.flux_erg_s==="") {
+        for (const key of ["lw_centre_power","lw_centre_required","lw_centre_mismatch"])
+          assert.equal(q[key],"");
+        assert.equal(row.target_erg_s,"");
+        assert.equal(row.opposite,"");
+        continue;
+      }
       const a=Math.fround(+row.flux_erg_s), b=Math.fround(+row.target_erg_s);
       assert.equal(+q.lw_centre_power,a);
       assert.equal(+q.lw_centre_required,b);

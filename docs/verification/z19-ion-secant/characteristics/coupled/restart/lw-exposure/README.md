@@ -67,6 +67,7 @@ continuation after 220 as `LEG`. Only checkpoint bundles are read.
 
 ```bash
 d="$r/lw-exposure"
+LEG="$r/through230"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$r/through220" "$OUT/220" 211 220
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$LEG" "$OUT/230" 221 230
 diff -r "$d/220" "$OUT/220"

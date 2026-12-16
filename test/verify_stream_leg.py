@@ -54,6 +54,7 @@ class Leg:
         self.cont = work/f"cont{stop}"
         self.summary = work/f"summary{stop}.csv"
         self.view = work/f"view{stop}"
+        self.coherence = work/f"coherence{stop}.csv"
 
     def evidence(self):
         # Measured stages start at the replay of 140, direct row budgets
@@ -79,18 +80,20 @@ class Leg:
 
     def pack(self,dest):
         retry,traces,stages,power = self.evidence()
-        run(*PYTHON,"scripts/pack_stream_frames.py",f"--boundary={self.boundary}",
+        extra = [f"--coherence={self.coherence}"] if self.coherence.is_file() else []
+        run(*PYTHON,"scripts/pack_stream_frames.py",f"--boundary={self.boundary}",*extra,
             *power,f"--lw={self.lw}",*(f"--recorded={s}" for s in stages),
             self.series,self.frames,dest,retry,*traces)
 
     def browser(self,url):
         retry,traces,stages,power = self.evidence()
         saved = self.history/f"through{self.stop}"
+        extra = [f"--coherence={self.coherence}"] if self.coherence.is_file() else []
         run("node","test/explorer_ir_stream.cjs",url,self.frames/"checked.csv",
             retry/"fixed/check/work.csv",*(p/"stages.csv" for p in traces),*stages,
             f"--boundary={self.boundary}",f"--centre={self.cont}/history.csv",*power,
             f"--rates={self.summary}",f"--chemistry={saved}/chemistry/integrated.csv",
-            f"--lw-step={saved}/lw/lw-step.csv")
+            f"--lw-step={saved}/lw/lw-step.csv",*extra)
 
     def verify(self,project,tables,root,pin,schedule):
         w,k,parent = self.work,self.stop,self.parent
@@ -113,6 +116,7 @@ class Leg:
         same_prefix(self.previous/"boundary.csv",self.boundary)
         run(*PYTHON,"test/check_stream_closure.py",self.series,self.leg,
             w/f"closure{k}.csv",f"--export={self.energy}")
+        run(*PYTHON,"test/check_ir_coherence.py",self.series,self.coherence)
         self.pack(self.view)
         run(*PYTHON,"test/check_stream_frames.py",self.series,self.view,self.lw,self.summary)
         faces = w/f"faces{k}.csv.gz"
@@ -120,7 +124,7 @@ class Leg:
             with gzip.GzipFile(filename="",fileobj=raw,mode="wb",mtime=0) as dst:
                 shutil.copyfileobj(src,dst)
         run(*PYTHON,"test/check_stream_continuation.py",self.series,self.frames/"checked.csv",
-            faces,self.cont)
+            faces,self.cont,self.lw/"coverage.csv")
         same_prefix(self.previous/"lw/history.csv",self.cont/"history.csv")
         same_prefix(self.previous/"lw/summary.csv",self.summary)
         archive(w,k,self.history/f"through{k}",ROOT)

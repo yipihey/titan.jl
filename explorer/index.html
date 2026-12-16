@@ -979,6 +979,23 @@ const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density
 couplingNotes.centre_dt_over_ff = "Accepted step duration divided by the central free-fall time. Large ratios warrant a time refinement check. "+ffNote;
 couplingNotes.centre_growth_ff = "Δln ρ divided by Δt / t_ff in the central shell, including transport. Positive means rising density. Requires consecutive steps, matching clocks and an unchanged stored outer radius for shell 1. "+ffNote;
 const streamNote = "Group 1 relative to the initial isotropic bath. Both TR-BDF2 intervals contribute. H₂ line transfer has its own escape budget.";
+for (const [tag,label,when] of [
+  ["first","first interval","At the end of the first angular interval, compared with the extrapolated BDF history."],
+  ["end","endpoint","At the accepted endpoint."]
+]) {
+  const key = "ir_"+tag+"_";
+  const gap = "Largest absolute difference between scalar and angular IR energy densities divided by total angular energy density including the bath. Computed before profile rounding. "+when;
+  couplingTracks[key+"gap"] = ["IR · peak fractional discrepancy · "+label,true];
+  couplingNotes[key+"gap"] = gap;
+  couplingTracks[key+"zone"] = ["IR · peak discrepancy shell · "+label,false];
+  couplingNotes[key+"zone"] = "One-based shell index. Ties select the innermost shell. "+gap;
+  couplingTracks[key+"depth"] = ["IR · maximum pair optical depth · "+label,true];
+  couplingNotes[key+"depth"] = "Maximum over interior faces of the mean continuum transport optical depth of adjacent shells. The streaming calculation requires a value at most 0.1. "+when;
+}
+couplingTracks.lw_inner_depth = ["LW · central pair optical depth",true];
+couplingTracks.lw_inner_weight = ["LW · central streaming weight",false];
+couplingNotes.lw_inner_depth = "Mean group 3 transport optical depth of the first two shells at the accepted endpoint. The first interior face uses the thin limit alone through 0.1 and the momentum equation alone from 1.";
+couplingNotes.lw_inner_weight = "Weight of the thin constraint at the first interior face. One means pure streaming and zero means the momentum equation alone. The thin mismatch is only defined at weight one.";
 couplingTracks.stream_lab_imbalance = ["Unadjusted step imbalance (erg)",false];
 couplingTracks.stream_boundary_shift = ["IR boundary correction (erg)",false];
 const gasTerms = {
@@ -1007,7 +1024,7 @@ for (const [name,title,log,detail] of [
   ["lw_face_count","LW · faces tested",false,"Number of interior faces where the flux equation uses the thin limit alone."],
   ["lw_centre_power","LW · central luminosity (erg s⁻¹)",false,"Measured luminosity through the first shell’s outer face. Positive is outward. Stored as Float32."],
   ["lw_centre_required","LW · central thin limit (erg s⁻¹)",false,"Luminosity required by the angular solution at the first shell’s outer face. Positive is outward. Stored as Float32."],
-  ["lw_centre_mismatch","LW · central flux mismatch",false,"First shell’s outer face. Measured minus required luminosity divided by the larger absolute value. Magnitudes above one indicate opposite directions. Gaps mark missing data or two zeros. Equal Float32 values can hide small differences."],
+  ["lw_centre_mismatch","LW · central flux mismatch",false,"First shell’s outer face. Measured minus required luminosity divided by the larger absolute value. Magnitudes above one indicate opposite directions. The thin comparison ends where diffusion contributes. Missing data and two zeros also leave gaps. Equal Float32 values can hide small differences."],
   ["lw_peak_relative","LW · peak scaled flux error",true,"Largest absolute flux residual divided locally by max(cE left, cE right, |flux|, |bath correction|)."],
   ["lw_peak_ratio","LW · peak |flux + bath| / (c Eₘₐₓ)",true,"Largest ratio to c times the greater of the neighboring energies. Above one violates a necessary condition for the thin flux equation. Zero denominators are excluded."],
   ["lw_peak_gap","LW · peak luminosity error (erg s⁻¹)",true,"Largest absolute difference between measured luminosity and the thin-limit requirement, computed before rounding."]
@@ -3721,6 +3738,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
       frames.findLastIndex(fr=>fr.f.gas_bdf_fraction?.some(finite)));
   }
   const historyKey = new Map([["lw-centre","lw_centre_mismatch"],["lw-chemistry","lw_peak_share"],
+    ["ir-gap","ir_end_gap"],["ir-first","ir_first_gap"],["lw-weight","lw_inner_weight"],
     ["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"],
     ["lw-step","lw_peak_step"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],

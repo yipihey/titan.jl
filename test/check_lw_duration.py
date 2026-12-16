@@ -105,16 +105,37 @@ def project_checks(directory, moments):
     return data
 
 
-def history(path, clouds, *, expected=130):
+def central_coverage(path, expected):
+    """Require a measured pair depth for each gap in the thin-face table."""
+    depths = {}
+    samples = rows(path)
+    assert len(samples)==expected
+    for k,r in enumerate(samples,1):
+        assert int(r["step"])==k and int(r["face"])==2
+        tau,weight,lo,hi = (float(r[name]) for name in ("tau","weight","lo","hi"))
+        assert 0<=tau<math.inf and (lo,hi)==(0.1,1.)
+        t = min(1.,max(0.,(tau-lo)/(hi-lo)))
+        assert weight==1-t*t*t*(10+t*(-15+6*t))
+        if weight==1:
+            depths[k]=tau
+    return depths
+
+
+def history(path, clouds, *, expected=130, coverage=None):
     """Compare the first live face to the exact sign of its local thin tie."""
     anchors = {int(c["step"]): c for c in clouds if c["mode"] in ("seed", "original")}
-    data = []
+    thin = (central_coverage(coverage,expected) if coverage is not None else
+            dict.fromkeys(range(1,expected+1)))
+    assert anchors.keys()<=thin.keys()
+    data = {}
     with gzip.open(path, "rt") as f:
         for row in csv.DictReader(f):
             if row["face"] != "2":
                 continue
             k = int(row["step"])
-            assert k == len(data) + 1 and float(row["bath"]) == 0
+            assert k in thin and k not in data and float(row["bath"])==0
+            if coverage is not None:
+                assert float(row["tau"])==thin[k]
             area, flux, h = (float(row[name]) for name in ("area", "flux", "h"))
             target = C * (h * float(row["left" if h >= 0 else "right"]))
             close(target, float(row["target"]))
@@ -123,11 +144,15 @@ def history(path, clouds, *, expected=130):
             if k in anchors:
                 close(area*gap, float(anchors[k]["defect_erg_s"]))
                 assert float(row["left"]) == anchors[k]["central"]
-            data.append(dict(step=k, flux_erg_s=area*flux, target_erg_s=area*target,
-                             defect_erg_s=area*gap, relative=row["relative"],
-                             opposite=flux*target < 0, exceeds_flux=abs(gap)>abs(flux)))
-    assert len(data) == expected
-    return data
+            data[k] = dict(step=k, flux_erg_s=area*flux, target_erg_s=area*target,
+                           defect_erg_s=area*gap, relative=row["relative"],
+                           opposite=flux*target < 0, exceeds_flux=abs(gap)>abs(flux))
+    assert list(data)==list(thin)
+    # Keep one row per clock. No direction or mismatch is defined
+    # once the thin equation requires a momentum contribution.
+    return [data.get(k,dict(step=k,flux_erg_s=None,target_erg_s=None,defect_erg_s=None,
+                            relative=None,opposite=None,exceeds_flux=None))
+            for k in range(1,expected+1)]
 
 
 def trajectories(directory, series):

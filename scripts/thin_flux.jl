@@ -38,7 +38,7 @@ function thin_snapshot(st, cfg, bc)
     (;L, R, h, χ, T, dipole)
 end
 
-function thin_faces(st, cfg, bc;groups=1:st.ngroups)
+function thin_faces(st, cfg, bc;groups=1:st.ngroups, observe=nothing)
     rad = cfg.radiation
     if hasproperty(rad,:transient_ir) && rad.transient_ir && 1 in groups
         error("Transient IR uses integrated ray power. Select non-transient groups.")
@@ -50,7 +50,9 @@ function thin_faces(st, cfg, bc;groups=1:st.ngroups)
         for j in 2:st.nz
             τ = (optical(j-1)+optical(j))/2
             isfinite(τ) || error("Invalid optical depth")
-            flux_tie_weight(τ,rad.flux_tie_lo,rad.flux_tie_hi) == 1 || continue
+            weight = flux_tie_weight(τ,rad.flux_tie_lo,rad.flux_tie_hi)
+            isnothing(observe) || observe(g,j,τ,weight)
+            weight == 1 || continue
             left,right = st.E[g,j-1],st.E[g,j]
             flux = st.F[g,j]
             bath = st.u[j]*dipole[g]

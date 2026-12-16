@@ -14,6 +14,7 @@ import check_stream_chemistry as chemistry
 import check_stream_closure as closure
 import check_stream_continuation as continuation
 import check_stream_frames as frames
+import check_ir_coherence as coherence
 from stream_progress import FIELDS, STAGES, stage_values
 from stream_series import checksum
 
@@ -79,7 +80,9 @@ def verify(archive, output, project):
         name = f"checkpoint-{int(item['step'])}"
         (series/name).symlink_to(archive/name,target_is_directory=True)
     frames.check(series,archive/"view",archive/"lw",output/"summary.csv")
-    continuation.audit(series,archive/"checked.csv",archive/"lw/faces.csv.gz",output/"tracking")
+    coverage = archive/"lw/coverage.csv"
+    continuation.audit(series,archive/"checked.csv",archive/"lw/faces.csv.gz",output/"tracking",
+                       coverage if coverage.is_file() else None)
     closure.audit(series,archive/"energy",output/"closure.csv",archive=True,
                   export=output/"verified.json")
     # Older archives predate the LW fractional change export.
@@ -93,6 +96,9 @@ def verify(archive, output, project):
         comparisons[name] = name
     if lw:
         comparisons["lw/lw-step.csv"] = "chemistry/lw-step.csv"
+    if "ir_first_gap" in json.loads((archive/"view/frames.json").read_bytes())["scalars"]:
+        coherence.save(output/"coherence.csv",coherence.trace(series))
+        comparisons["coherence.csv"] = "coherence.csv"
     for original,new in comparisons.items():
         if (archive/original).read_bytes() != (output/new).read_bytes():
             raise ValueError(f"Reconstruction differs from {original}")
