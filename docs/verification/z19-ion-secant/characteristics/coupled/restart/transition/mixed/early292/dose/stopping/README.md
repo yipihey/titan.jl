@@ -28,6 +28,15 @@ The [warm comparison](../../../../../through210/native/README.md)
 and [mixed comparison](../../../lw-trial/README.md) show why this
 distinction matters.
 
+The separation between these cases is large. Among predictions
+that passed the residual and chemical-change checks, the maximum
+unshielded exposure in the ordinary runs was 6.36 × 10⁻⁸ or less.
+The minimum in either pulse was 0.02286 or more. Moving the
+exposure veto alone from 10⁻⁶ to either 10⁻⁷ or 10⁻⁵ selects the
+same predictions. The data do not sample the transition between
+these limits. They cannot establish an optimal threshold for a
+gradually brightening star.
+
 ## Test
 
 For each recorded prediction with energy density E and proposed

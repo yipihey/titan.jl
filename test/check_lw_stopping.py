@@ -92,7 +92,8 @@ def summarize(name, data, chem, tol):
     assert updates
     # Conservative offline screen for the material predictor alone.
     # Never relax the final check or the recovery after a failed check.
-    weak=[r for r in candidates if r["phase"]=="prediction" and r["exposure"]<=chem]
+    predictions=[r for r in candidates if r["phase"]=="prediction"]
+    weak=[r for r in predictions if r["exposure"]<=chem]
     quiet=[r for r in weak if r["gas_bound"]<=tol]
     return dict(sample=name,blocks=len(groups),tests=len(data),updates=len(updates),
                 small_dose=sum(r["predicted"]<=chem for r in updates),
@@ -101,6 +102,8 @@ def summarize(name, data, chem, tol):
                 largest_remaining=max((r["remaining"] for r in candidates),default=0.),
                 sum_remaining=math.fsum(r["remaining"] for r in candidates),
                 weak_predictions=len(weak),quiet=len(quiet),
+                min_exposure=min((r["exposure"] for r in predictions),default=None),
+                max_exposure=max((r["exposure"] for r in predictions),default=None),
                 gas_max=max((r["gas_bound"] for r in weak),default=0.),
                 predicted_sum=math.fsum(r["predicted"] for r in quiet),
                 remaining_sum=math.fsum(r["remaining"] for r in quiet))
