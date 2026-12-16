@@ -18,7 +18,7 @@ def numeric(row, skip=()):
     return values
 
 
-def inventory(r, base):
+def check_conservation(r, base):
     h,e,m,p,hm,mp = (r[k] for k in ("nH","ne","nH2","nHp","nHm","nH2p"))
     he,i,j,D,dp,hd = (r[k] for k in ("nHe","nHep","nHepp","nD","nDp","nHD"))
     assert min(h,e,m,p,hm,mp,he,i,j,D,dp,hd)>0
@@ -27,6 +27,10 @@ def inventory(r, base):
                       ((e,hm,-p,-mp,-i,-2*j,-dp),0.)):
         scale = ref or (e+hm)
         assert abs(math.fsum((*terms,-ref))) <= 128*EPS*scale
+
+
+def inventory(r, base):
+    check_conservation(r,base)
     assert 0<=r["err"]<=64*EPS
     assert all(0<=r[k]<=128*EPS for k in ("minus","plus","h2","hp","electron"))
 

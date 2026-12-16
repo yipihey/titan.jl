@@ -13,6 +13,13 @@ The strong pulse retained every iteration and reproduced the full
 material and angular state. Keep this an opt-in experiment. The data
 do not establish a safe setting for stellar illumination.
 
+The [illumination history test](onset/README.md) finds that faint
+physical endpoints can conceal a flash. The current and proposed
+iterates in the prediction test sample a single stage. They cannot
+bound a changing source throughout a step. Require a bound on
+illumination over the interval or resolve the source before using
+any shortcut in a time-dependent problem.
+
 ## Effect on work and accuracy
 
 The [warm trial](warm-checks/cost.csv) evolves from the original step

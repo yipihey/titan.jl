@@ -49,8 +49,7 @@ function expose(path,x,cols,initial,mode,N,advance)
     end
 end
 
-function illumination(path,advance=trace_step)
-    mkdir(path)
+function illumination_input(path)
     base=TOML.parsefile(joinpath(RESTART,"contract.toml"))
     (;st,cfg)=native_trial(joinpath(RESTART,"through170"),170,base)
     pulse,c=load_checkpoint(joinpath(RESTART,"through180/pulse/angular/initial.h5"))
@@ -74,9 +73,15 @@ function illumination(path,advance=trace_step)
     @assert change>0
     Experiment.append_row(joinpath(path,"initial.csv"),(;T,dt,change,d.nH_tot,d.nHe_tot,
         d.nD_tot,d.nH,d.ne,d.nH2,d.nHp,d.nD,d.nDp,d.nHD,d.nHe,d.nHep,d.nHepp,prior...))
+    (;x,d,prior,dt,cols,tol=cfg.solver.h2_coupling_tol,change,pulse_lw=pulse.E[3,99])
+end
+
+function illumination(path,advance=trace_step)
+    mkdir(path)
+    (;x,d,prior,dt,cols,change,pulse_lw)=illumination_input(path)
     for mode in (:weak,:lw,:optical)
-        field=copy(E)
-        mode===:lw && (field[3]=pulse.E[3,99])
+        field=copy(x.E)
+        mode===:lw && (field[3]=pulse_lw)
         mode===:optical && (field[2]+=change)
         input=merge(x,(;d,E=field,interval=(dt,x.interval[2],x.interval[3])))
         for N in (1,2,4,8,16,32,64,128,256)
