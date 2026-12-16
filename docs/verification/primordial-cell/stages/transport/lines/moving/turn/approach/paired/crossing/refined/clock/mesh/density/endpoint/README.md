@@ -1,5 +1,9 @@
 # What changed the molecular fraction at the same mass and time?
 
+The [force and reaction comparison](arrival/README.md) attributes
+the difference to mass shares and the two child abundances. It also
+compares the pressure gradients and velocities at one shared duration.
+
 At 280,078.95 s after Run 69 checkpoint 260, the two 115-shell trials
 differ by **0.05363 in H₂ fraction in original shell 22**. Neither
 of its two children in either trial has accumulated even 6.43 × 10⁻⁹

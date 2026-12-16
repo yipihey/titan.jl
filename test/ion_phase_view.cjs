@@ -15,7 +15,49 @@ function close(a,b,scale=1){
  assert(Math.abs(a-b)<=128*Number.EPSILON*Math.max(Math.abs(a),Math.abs(b),scale),[a,b])
 }
 const expected=parse(fs.readFileSync(process.argv[3],"utf8"))
+const children=process.argv[4]?parse(fs.readFileSync(process.argv[4],"utf8")):null
 const labels={base:"1×",flat:"2× flat",t2:"2× T"}
+async function checkChildren(page){
+ await page.selectOption("#parentPick","22")
+ assert.equal(await page.inputValue("#shell"),"55")
+ await page.click("#pairEnd")
+ assert.equal(await page.isChecked("#follow"),false)
+ const show=await page.textContent("#cellNote")
+ assert(show.includes("5.363 percentage points"),show)
+ const [download]=await Promise.all([page.waitForEvent("download"),page.click("#exportCells")])
+ const rows=parse(fs.readFileSync(await download.path(),"utf8"))
+ const samples=await page.evaluate(()=>Array.from({length:15},(_,j)=>{
+   const pairs=series.slice(1,3).map(s=>members(s,snapshot(s),j+11))
+   return {cells:pairs.flat(),split:molecularSplit(...pairs)}
+ }))
+ for(const r of children){
+   const point=samples[+r.parent-11].cells.find((c,i)=>c.k===+r.k&&(r.case==="flat"?i<2:i>=2))
+   close(point.weight,+r.weight)
+   close(point.z.h2,+r.h2)
+   close(point.z.viscositySum,+r.viscosity)
+   close(point.z.compressionSum,+r.compression)
+   if(r.parent!=="22")continue
+   const c=rows.find(s=>s.grid===labels[r.case]&&s.k===r.k)
+   assert(c&&c.time_lo_s==="0"&&c.parent==="22"&&c.contract.length===64)
+   assert.equal(+c.time_s,+r.time)
+   close(+c.mass_share,+r.weight)
+   close(+c.T_K,+r.T)
+   close(+c.h2_H_fraction,+r.h2)
+   close(+c.viscosity_erg_g,+r.viscosity)
+   close(+c.direct_lw_loss_H_fraction,+r.forward,1e-25)
+ }
+ assert.equal(children.length,60)
+ const split=samples[11].split
+ close(split.weights,0.012962001420064312)
+ close(split.values[0],0.0003379251913713638)
+ close(split.values[1],0.040334298030131915)
+ await page.evaluate(()=>jump(0))
+ assert(!(await page.textContent("#cellNote")).includes("percentage points"))
+ assert.equal(await page.locator("#cells tr").count(),9)
+ await page.selectOption("#parentPick","26")
+ assert.equal(await page.locator("#cells tr").count(),4)
+ console.log("Verified 60 cells and exported shell 22",show)
+}
 async function check(browser,width){
  const page=await browser.newPage({viewport:{width,height:850},hasTouch:width<500})
  const errors=[]
@@ -74,6 +116,7 @@ async function check(browser,width){
  }
  await page.evaluate(()=>jump(0))
  assert(await page.isDisabled("#exportPhase"))
+ if(children)await checkChildren(page)
  assert.deepEqual(errors,[])
  console.log(width,checked,"matched samples",shown)
  await page.close()

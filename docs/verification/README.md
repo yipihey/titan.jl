@@ -1,5 +1,10 @@
 # Science workflow verification
 
+The [initial pressure comparison](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/arrival/README.md)
+tests a bounded van Leer slope in the moving grid, compares five
+initializations over the same duration and checks the H₂ and HD
+reaction totals against the stored shell abundances.
+
 The [LW cost study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/reuse/README.md)
 tests a cheaper Newton iteration in the moving cloud, including a
 separate pulse that destroys 7.2% of the outer shell's H₂.
