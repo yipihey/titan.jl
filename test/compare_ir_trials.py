@@ -40,6 +40,26 @@ def matched_work(original,six,adaptive,last):
         yield dict(**record,sweeps=sweeps,inner=inner)
 
 
+def refinement_work(base,half,quarter,skip):
+    """Include retries and all compilation inside the same physical window."""
+    from check_lw_timing import measure, selected
+    coarse=rows(base/"steps.csv")
+    assert 0<skip<len(coarse)
+    first=int(coarse[0]["step"])
+    for folder,parts in ((base,1),(half,2),(quarter,4)):
+        fine=rows(folder/"steps.csv")
+        assert len(fine)==parts*len(coarse)
+        for j,r in enumerate(coarse):
+            group=fine[parts*j:parts*(j+1)]
+            assert all(float(x["dt"])==float(r["dt"])/parts for x in group)
+            assert clock(group[-1])==clock(r)
+        steps=range(first+parts*skip,first+len(fine))
+        record=measure(f"x{parts}",folder,steps,clock(coarse[skip-1]),include_retries=True)
+        work=selected(folder,"work",steps)
+        assert record["ir_calls"]==sum(int(r["calls"]) for r in work)
+        yield dict(**record,sweeps=sum(int(r["sweeps"]) for r in work))
+
+
 def convergence(steps,field,x,y,z,absolute):
     """Observed order in a common norm, keeping the locations of both maxima."""
     def norm(a,b):
@@ -149,6 +169,9 @@ def compare(left,right,parts,count,dest,quarter=None):
 
 
 if __name__=="__main__":
+    if __debug__ and sys.argv[1:2]==["--refinement-work"] and len(sys.argv)==7:
+        save(Path(sys.argv[6]),list(refinement_work(*map(Path,sys.argv[2:5]),int(sys.argv[5]))))
+        sys.exit(0)
     if __debug__ and sys.argv[1:2]==["--work"] and len(sys.argv)==7:
         save(Path(sys.argv[6]),list(matched_work(*map(Path,sys.argv[2:5]),int(sys.argv[5]))))
         sys.exit(0)

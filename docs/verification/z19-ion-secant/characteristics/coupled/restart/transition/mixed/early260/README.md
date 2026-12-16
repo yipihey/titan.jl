@@ -127,6 +127,49 @@ versus −0.00416. This part of the error persists after accounting
 for the timing offset. The earlier [longer test](../through254/README.md#halving-every-step-from-230)
 has a much larger timing component.
 
+## Three resolutions
+
+The [32 quarter steps](quarter/steps.csv) also reproduced all
+eight physical clocks. The [observed orders](refinement/order.csv)
+use the ratio of successive maximum absolute differences, with
+the quarter solution in both denominators for relative errors.
+The largest difference can move between shells. These are local
+tests over the last eight steps with a common inherited state.
+
+| Field at 260 | Full to half | Half to quarter | Order |
+|---|---:|---:|---:|
+| Density | 0.438% | 0.0958% | 2.19 |
+| Temperature | 0.480% | 0.107% | 2.17 |
+| Hydrogen nuclei fraction in H₂ | 2.16% | 0.509% | 2.08 |
+| Velocity | 1444 cm s⁻¹ | 362 cm s⁻¹ | 2.00 |
+| IR angular energy | 0.711% | 0.158% | 2.17 |
+
+The [central LW comparison](refinement/thermal.csv) uses each
+solution's own temperature to integrate the Planck function over
+the group. The central temperatures are 7651.72, 7615.19 and
+7607.05 K. The corresponding LW energies at the final time are
+within 6.6 × 10⁻⁷ of their respective thermal values. The full
+to half LW difference is 9.19% of the quarter peak, and the half
+to quarter difference is 1.95%. The different denominator explains
+the 9.02% quoted above. Subtracting the two thermal predictions
+accounts for each of these differences to within 3.6 × 10⁻⁸ of
+the quarter peak. This explains the sensitivity of a weak band
+on the high-energy tail of the spectrum to timestep error in T.
+It does not test the transport of incident stellar light.
+
+The [matched timers](refinement/timing.csv) exclude the first
+two coarse intervals for all three runs, leaving 254,427 s of
+collapse with zero measured compilation inside those timers.
+The 6, 12 and 24 steps took 141, 212 and 411 s, respectively.
+Peak process RSS including startup was 6.50, 7.11 and 7.45 GB.
+The full sequence had one time error retry in this window.
+H₂ transfer counts were 36, 60 and 120. The small differences
+in escaping line energy coexist with much larger local abundance
+differences. The [angular budget](refinement/radiation.csv)
+also loses precision when subtracting gross IR emission and
+extinction at large depths. Use the measured endpoint differences
+for the convergence test.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction). The
@@ -185,4 +228,16 @@ python3 -B test/compare_ir_trials.py "$q/leg" "$d" "$parts" 8 "$h/compared"
 python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" "$parts" "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$d" 252 "$stop" "$h/history.csv"
 diff -r "$q/$name-check" "$h"
+```
+
+Repeat with `parts=4` and `name=quarter`. Then compare all three
+archived trajectories.
+
+```bash
+t="$OUT/refinement"
+python3 -B test/compare_ir_trials.py "$q/leg" "$q/half" 2 8 "$t" "$q/quarter"
+python3 -B test/compare_ir_trials.py --refinement-work "$q/leg" "$q/half" "$q/quarter" 2 "$t/timing.csv"
+python3 -B test/compare_ir_phase.py "$q/half-check/states.csv" "$q/quarter-check/states.csv" 2 "$t/fine-phase.csv"
+python3 -B test/check_lw_temperature.py 200 "$v/leg" "$q/leg" "$q/half" "$q/quarter" "$t/thermal.csv"
+diff -r "$q/refinement" "$t"
 ```

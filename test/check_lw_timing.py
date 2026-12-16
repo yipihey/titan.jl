@@ -18,7 +18,7 @@ def selected(folder, name, steps):
     return data
 
 
-def measure(label, folder, steps, clock):
+def measure(label, folder, steps, clock, *, include_retries=False):
     data = selected(folder,"steps",steps)
     timers = selected(folder,"cost",steps)
     restarts = selected(folder,"restart",steps)
@@ -28,10 +28,11 @@ def measure(label, folder, steps, clock):
         assert float(step["dt"])>0
         clock = clock_after(clock,float(step["dt"]))
         assert clock==(float(step["time"]),float(step["time_lo"]))
-        assert restart["error_rejections"]==restart["newton_rejections"]=="0"
+        if not include_retries:
+            assert restart["error_rejections"]==restart["newton_rejections"]=="0"
     def total(table,name):
         return math.fsum(float(r[name]) for r in table)
-    return dict(mode=label,first=steps.start,last=steps.stop-1,
+    summary=dict(mode=label,first=steps.start,last=steps.stop-1,
                 duration_s=total(data,"dt"),elapsed_s=total(timers,"time"),
                 compilation_s=total(timers,"compile"),
                 cumulative_bytes=sum(int(r["bytes"]) for r in timers),
@@ -42,6 +43,11 @@ def measure(label, folder, steps, clock):
                 transfers=sum(int(r["transfers"]) for r in restarts),
                 reuses=sum(int(r["reuses"]) for r in restarts),
                 escaped_erg=total(data,"escaped_erg"))
+    if include_retries:
+        for key in ("newton_rejections","error_rejections"):
+            assert all(int(r[key])>=0 for r in restarts)
+            summary[key]=sum(int(r[key]) for r in restarts)
+    return summary
 
 
 def compare(original, trial):
