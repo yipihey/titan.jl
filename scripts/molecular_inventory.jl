@@ -57,14 +57,14 @@ end
 
 # Differentiate the unscaled equations in log densities. The positive
 # scale for the molecular row is held constant within a Newton update.
-function invert(f,y,tol;polish=false)
+function invert(f,y,tol;polish=false,adjacent=false)
     all(x -> isfinite(x) && x>0,y) || throw(ArgumentError("Nonpositive initial density"))
     r = f(y)
-    trials=corrections=0
+    trials=corrections=neighbours=0
     for iter in 0:64
         err = magnitude(r)
         isfinite(err) || error("Invalid molecular steady state")
-        err<=tol && return (;r...,iter,trials,corrections)
+        err<=tol && return (;r...,iter,trials,corrections,neighbours)
         iter==64 && throw(NoConvergence("iteration limit",err,argmax(abs.(r.defects))))
         J = ForwardDiff.jacobian(z -> f(y .* exp.(z)).raw,zero(y))
         delta = direction(J,r.raw,err,r.defects)
@@ -90,8 +90,27 @@ function invert(f,y,tol;polish=false)
                 r,y=next
                 break
             end
-            trial==y &&
-                throw(NoConvergence("no descent",err,argmax(abs.(r.defects))))
+            if trial==y
+                # The damped log correction no longer moves any stored
+                # component. At a discrete minimum along that direction,
+                # test the immediately adjacent floats in each coordinate.
+                # Keep the same strict descent and full convergence tests.
+                adjacent || throw(NoConvergence("no descent",err,argmax(abs.(r.defects))))
+                best=nothing
+                bound=err
+                for i in eachindex(y), v in (prevfloat(y[i]),nextfloat(y[i]))
+                    candidate=trial_step(f,y,setindex(y,v,i),bound)
+                    trials+=1
+                    if candidate!==nothing
+                        best=candidate
+                        bound=magnitude(first(candidate))
+                    end
+                end
+                isnothing(best) && throw(NoConvergence("no descent",err,argmax(abs.(r.defects))))
+                r,y=best
+                neighbours+=1
+                break
+            end
             a/=2
         end
     end

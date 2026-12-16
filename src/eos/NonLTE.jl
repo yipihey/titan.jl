@@ -321,14 +321,22 @@ end
     return (E_heavy, p_ub, has_nD, nD_e1, nD_u1_kT, n_heavy_kT, Pe, Ee, has_ex, dp_ex, dE_ex)
 end
 
+"""Non-LTE specific internal energy and gas pressure in cgs.
+
+With neutral_reference=true, subtract E0_H per H or D nucleus
+before summation. Use only with conserved H and D inventories and
+the same convention on storage, boundary and transport terms.
+"""
 function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
                          nHm = zero(ρ), nH2p = zero(ρ), nLi = zero(ρ), nLip = zero(ρ),
                          nD = zero(ρ), nDp = zero(ρ), nHD = zero(ρ), n_n = zero(ρ),
                          hi::HeavyIons = empty_heavy_ions(promote_type(typeof(ρ), typeof(T), Float64)),
                          pairs::Bool = true, coulomb::Bool = true, hs::Bool = true,
                          par::HSPar = DEFAULT_HSPAR,
-                         cr_E_exc = nothing, cr_P_ub = nothing)
-    if cr_E_exc !== nothing && cr_P_ub !== nothing
+                         cr_E_exc = nothing, cr_P_ub = nothing,
+                         neutral_reference::Bool = false)
+    # The cached base terms use the original energy convention.
+    if !neutral_reference && cr_E_exc !== nothing && cr_P_ub !== nothing
         S_out = promote_type(typeof(ρ), typeof(T), typeof(nH2), typeof(nH), typeof(nHp), typeof(nHe),
                              typeof(nHep), typeof(nHepp), typeof(nHm), typeof(nH2p), typeof(nLi), typeof(nLip),
                              typeof(nD), typeof(nDp), typeof(nHD), typeof(n_n), typeof(hi.n_I),
@@ -391,10 +399,13 @@ function eos_nonlte_dens(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp;
     end
     kT = K_BOLTZ * T
     n_heavy = nH2 + nH + nHp + nHe + nHep + nHepp + nHm + nH2p + nLi + nLip + nD + nDp + nHD + n_n + hi.n_I
+    ref = neutral_reference ? E0_H : 0.0
     E_heavy = (1.5 * (n_heavy - nH2p) + 2.5 * nH2p) * kT +
-              nH2 * E0_H2 + nH * E0_H + nHp * E0_HP + nHm * E0_HM + nH2p * E0_H2P +
+              nH2 * (E0_H2 - 2ref) + nH * (E0_H - ref) + nHp * (E0_HP - ref) +
+              nHm * (E0_HM - ref) + nH2p * (E0_H2P - 2ref) +
               nHe * E0_HE + nHep * E0_HEP + nHepp * E0_HEPP +
-              nLi * E0_LI + nLip * E0_LIP + nD * E0_D + nDp * E0_DP + nHD * E0_HD +
+              nLi * E0_LI + nLip * E0_LIP + nD * (E0_D - ref) +
+              nDp * (E0_DP - ref) + nHD * (E0_HD - 2ref) +
               hi.e_ion_I
     n_extra1 = nH2p + nLip + nDp
     ne = nHp + nHep + 2.0 * nHepp + n_extra1 - nHm + hi.ne_I

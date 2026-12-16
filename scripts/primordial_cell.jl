@@ -27,19 +27,19 @@ atomic_energy(cr) = cr.H.E_exc+cr.He1.E_exc+cr.He2.E_exc
 atomic_pressure(cr) = cr.H.P_ub+cr.He1.P_ub+cr.He2.P_ub
 
 # Use the same explicit molecular inventories in the EOS and the rates.
-function gas(rho,T,d,ions,nn,excitation,unbounding)
+function gas(rho,T,d,ions,nn,excitation,unbounding;neutral_reference=false)
     energy,pressure=eos_nonlte_dens(rho,T,d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp;
         nHm=ions.nHm,nH2p=ions.nH2p,nD=d.nD,nDp=d.nDp,nHD=d.nHD,n_n=nn,
-        cr_E_exc=excitation,cr_P_ub=unbounding)
+        cr_E_exc=excitation,cr_P_ub=unbounding,neutral_reference)
     (;energy,pressure)
 end
 
 """Gas energy and pressure of a given inventory, independent of rate history."""
-function thermo(x,cols,d,ions,nn)
+function thermo(x,cols,d,ions,nn;neutral_reference=false)
     (;T,E,pt,rho)=x
     eq=Net.equilibrium_constants(T,d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp,d.ne)
     cr=atomic_state(T,d,E,pt,cols,x.interval[3],eq)
-    gas(rho,T,d,ions,nn,atomic_energy(cr),atomic_pressure(cr))
+    gas(rho,T,d,ions,nn,atomic_energy(cr),atomic_pressure(cr);neutral_reference)
 end
 
 function at_temperature(x,T)
@@ -128,7 +128,9 @@ struct PressureWork
     nn::Float64
     p0::Float64
     dv::Float64
+    neutral_reference::Bool
 end
+PressureWork(energy,nn,p0,dv)=PressureWork(energy,nn,p0,dv,false)
 energy_balance(u,p,target::NamedTuple) = u-target.energy
 # Round the work-adjusted target once on the same energy lattice as
 # the EOS. The difference of two stored energies can otherwise miss a
@@ -143,7 +145,8 @@ energy_balance(u,p,target::PressureWork) =
 function thermal_residual(x,cols,prior,y,target)
     T=y[11]
     r=residual(at_temperature(x,T),cols,prior,y[SVector{10}(1:10)];both_endpoints=true)
-    (;energy,pressure)=gas(x.rho,T,r.d,r.ions,target.nn,r.excitation,r.unbounding)
+    neutral_reference=target isa PressureWork && target.neutral_reference
+    (;energy,pressure)=gas(x.rho,T,r.d,r.ions,target.nn,r.excitation,r.unbounding;neutral_reference)
     defect=energy_balance(energy,pressure,target)*x.rho/(r.d.nH_tot*K_BOLTZ*x.T)
     (;r...,T,energy,pressure,raw=SVector(r.raw...,defect),
       scales=SVector(r.scales...,one(T)),defects=SVector(r.defects...,defect))

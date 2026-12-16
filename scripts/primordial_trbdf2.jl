@@ -40,20 +40,31 @@ end
 
 # In a fixed volume, the history is linear in every number density.
 # It is not a thermodynamic state. Only the trial state enters the rates.
-function stage(x,cols,history,guess,dt,E,tol;polish=true,retry_from=nothing,target=nothing)
+function stage(x,cols,history,guess,dt,E,tol;polish=true,retry_from=nothing,target=nothing,
+               adjacent=false,transport=false)
     trial=merge(x,(d=material(x.d,history),interval=(dt,x.interval[2:3]...),E=E))
     prior=ion_pair(history)
-    f(y)=isnothing(target) ? Cell.residual(trial,cols,prior,y;both_endpoints=true) :
-                             Cell.thermal_residual(trial,cols,prior,y,target)
+    function f(y)
+        r=isnothing(target) ? Cell.residual(trial,cols,prior,y;both_endpoints=true) :
+                              Cell.thermal_residual(trial,cols,prior,y,target)
+        transport || return r
+        # Reserve half the inventory tolerance for the next mass-weighted
+        # mixture and density conversion. No changes to the physical rows.
+        scales=r.scales
+        for i in (1,2,5,8)
+            scales=setindex(scales,scales[i]/2,i)
+        end
+        merge(r,(;scales,defects=r.raw ./ scales))
+    end
     seed(y)=isnothing(target) ? y : SVector(y...,x.T)
     retried=false
     result=try
-        MI.invert(f,seed(guess[SVector{10}(1:10)]),tol;polish)
+        MI.invert(f,seed(guess[SVector{10}(1:10)]),tol;polish,adjacent)
     catch err
         err isa MI.NoConvergence && retry_from!==nothing || rethrow()
         retried=true
         g=y->helium_direction(f(y),history[10],dt)
-        solved=MI.invert(g,seed(atomic_guess(retry_from)),tol;polish)
+        solved=MI.invert(g,seed(atomic_guess(retry_from)),tol;polish,adjacent)
         # Return the original equations, including the dimensional He²⁺ row.
         y=Cell.densities(solved.d)
         checked=f(isnothing(target) ? y : SVector(y...,solved.T))
