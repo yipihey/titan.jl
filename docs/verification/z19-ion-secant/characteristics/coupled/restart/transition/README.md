@@ -140,7 +140,8 @@ cmp "$d/two.csv" "$OUT/two.csv"
 
 ## Scattering iteration at fixed starting states
 
-The [two-pass](two.csv), [three-pass](three.csv) and [four-pass](four.csv)
+The [two](two.csv), [three](three.csv), [four](four.csv),
+[five](five.csv), [six](six.csv) and [eight](eight.csv) pass
 experiments start separately at 229 for the step 230 comparison and
 at 230 for the step 231 comparison. Each group of trials agrees on
 the starting checkpoint digest, proposed duration and both clock
@@ -163,6 +164,13 @@ reported than stored in the per-stage tables.
 | 231 | First | 14.621% | 6.775% | 0.4920% |
 | 231 | Endpoint | 11.103% | 2.806% | 0.0469% |
 
+| Proposal | Interval | Five passes | Six passes | Eight passes |
+|---|---|---:|---:|---:|
+| 230 | First | 0.01551% | 0.000706% | 0.00000151% |
+| 230 | Endpoint | 0.00154% | 0.0000786% | 0.000000203% |
+| 231 | First | 0.02420% | 0.00119% | 0.00000300% |
+| 231 | Endpoint | 0.01048% | 0.00901% | 0.00893% |
+
 The accumulated discrepancy is a different quantity. Even with
 four passes it reaches 1.387% in shell 37 at the [231 endpoint](four/step-231/budget.csv).
 With three passes the peak endpoint difference is actually larger
@@ -173,16 +181,29 @@ At [231 with four passes](four/step-231/proposal.csv) the central
 temperature changes by −9.35 × 10⁻⁵ K and the H₂ fraction by
 +3.05 × 10⁻⁸ relative to the two-pass proposal. These are
 comparisons of single proposals. They cannot validate a continued
-solution accumulated with two passes. The four-pass setting is experimental. Establish convergence
-against further iteration and start a continuous comparison before
-the discrepancy grows. A restart must preserve any inherited
+solution accumulated with two passes. Between six and eight passes the
+central temperature at 231 changes by 1.93 × 10⁻⁸ K. Even at eight
+passes the largest accumulated discrepancy remains 1.369% in shell 37.
+
+The [eight-pass endpoint ledger](eight/step-231/budget.csv) isolates
+another effect. In shell 29 divide each energy term by the local
+angular energy including the bath. The mixed transport divergence
+contributes 8.92689 × 10⁻⁵, the final scattering update contributes
+2.36 × 10⁻⁹ and the nonlinear residual contributes 1.07 × 10⁻¹².
+Increasing the scattering work alone cannot reconcile evolution
+with different powers. The extra power enters shells 28–30 and
+telescopes to zero over the cloud. The local error survives that
+global conservation test.
+
+See the [accelerated scattering tests](acceleration/README.md).
+A continuous replay must preserve any inherited
 difference. No state or intensity is manually corrected.
 
 Use the unpacked series and commands above. Keep the output
 directories separate.
 
 ```bash
-for item in 3:three 4:four; do
+for item in 3:three 4:four 5:five 6:six 8:eight; do
     n=${item%%:*}
     name=${item#*:}
     "${j[@]}" -L scripts/stream_scatter_probe.jl scripts/stream_mixed_probe.jl \
