@@ -10,6 +10,8 @@ three steps of the diagnostic Run 66 branch.
 The [typed solver and refinement test](native/README.md) compare
 both methods at a tenfold tighter tolerance on an independent Run 63
 checkpoint. This also exercises the new command-line setting.
+The [launcher and restart comparison](launch/README.md) checks
+package loading, exact continuation and binary explorer data.
 
 ## A change in the location of the error
 
