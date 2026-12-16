@@ -27,6 +27,9 @@ molecular abundance. The [step 200 archive](through200/README.md)
 includes a [time refinement study](through200/refinement/README.md).
 By [step 210](through210/README.md) the net chemistry in the inner
 43 shells destroys H₂ while the whole cloud still produces it.
+The [step 220 audit](through220/README.md) checks the HD reaction
+cycle, reports the uncertainty in locating peak chemical changes,
+and documents the continuation and explorer verification commands.
 
 ## How much work should the Lyman–Werner group receive?
 
