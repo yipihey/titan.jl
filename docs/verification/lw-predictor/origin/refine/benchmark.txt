@@ -1,0 +1,11 @@
+(dt = 2.1444377148994755e10, exposure = 0.0, allowance = 0.0, T = 174.81634078605055, u = -4.535738431142964e-7, seconds = 31.325927042, bytes = 8218910896)
+(key = "warm", output_bytes = 415201)
+(dt = 2.1444377148994755e10, exposure = 0.0, allowance = 0.0, T = 174.81634078605055, u = -4.535738431142964e-7, seconds = 16.971287, bytes = 4589406240)
+(key = "strict1", output_bytes = 415201)
+(dt = 2.1444377148994755e10, exposure = 0.0, allowance = 1.0e-6, T = 174.81634078820528, u = -4.53573043359533e-7, seconds = 6.611543666, bytes = 1193027856)
+(key = "guarded1", output_bytes = 409362)
+(dt = 2.1444377148994755e10, exposure = 0.0, allowance = 1.0e-6, T = 174.81634078820528, u = -4.53573043359533e-7, seconds = 6.659650208, bytes = 1193027920)
+(key = "guarded2", output_bytes = 409362)
+(dt = 2.1444377148994755e10, exposure = 0.0, allowance = 0.0, T = 174.81634078605055, u = -4.535738431142964e-7, seconds = 17.12961975, bytes = 4589406336)
+(key = "strict2", output_bytes = 415201)
+          1630289920  maximum resident set size

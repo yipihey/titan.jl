@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [LW refinement study](lw-predictor/origin/refine/README.md) separates
+LW stalls from loss of precision in the IR surface flux. It compares
+strict and guarded controls and replays a cold checkpoint.
+
 The [original z = 19 LW test](lw-predictor/origin/README.md) finds a
 regime where LW alone prevents convergence. It compares the existing
 guard at matched times, repeats a cold restart and tests a bright pulse.

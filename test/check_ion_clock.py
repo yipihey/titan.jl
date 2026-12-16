@@ -65,7 +65,7 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
     return verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe)
 
 
-def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None):
+def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None,*,targets=None):
     """Replay a moving trajectory against a separately pinned initial state."""
     limit=expected["limit"]
     if stop is None:
@@ -84,12 +84,19 @@ def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=
     powers=records(steps,"power")
     rejected=[]
     front=[]
-    target=headers[0]["target"]
+    stops=(headers[0]["target"],) if targets is None else tuple(targets)
+    assert stops and all(a<b<math.inf for a,b in zip((0.,)+stops,stops))
+    index=0
+    target=stops[index]
     def inspect(s,old,new,mass,field,held):
-        nonlocal prior,previous_rate,contract
+        nonlocal prior,previous_rate,contract,index,target
         j=s["n"]
         h=headers[j]
         dt=s["dt"]
+        if prior==(target,0.):
+            index+=1
+            assert index<len(stops)
+            target=stops[index]
         assert h["n"]==j and h["accepted"]=="true" and h["target"]==target
         assert h["attempt"].is_integer() and h["attempt"]>=1
         rapid,largest=controls(old,new,mass,cfg["hydro"])
@@ -153,6 +160,8 @@ def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=
                         precise=True,replay_work=replay,inventory=inventory)
     assert (allowance or not used) and next(powers,None) is None
     assert contract.get("allowance",0.)==allowance
+    if targets is not None:
+        assert index==len(stops)-1 and prior==(target,0.)
     costs=[dict(**key,**val) for key,val in lw_cost(steps,allowance=allowance)]
     assert sum(s["work"] for s in history)==sum(x["corrections"] for x in costs)
     # A live writer may already be retrying a later, unpublished step.

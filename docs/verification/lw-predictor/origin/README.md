@@ -1,5 +1,9 @@
 # When weak LW radiation slows the z = 19 cloud
 
+The [timestep and surface flux study](refine/README.md) repeats this
+experiment through 21,745 years with finer output intervals and checks
+the separate contribution of the outer IR flux to retries.
+
 The [dense remap tests](../../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/README.md)
 found no Newton correction where the Lyman–Werner (LW) energy
 equation failed alone. The original dilute cloud does have such
