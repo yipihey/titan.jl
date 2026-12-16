@@ -11,7 +11,7 @@ def compare(parent, trial, origin, *, clear_lw=False):
     control={int(row["step"]):row for row in rows(parent/"steps.csv")}
     steps=rows(trial/"steps.csv")
     start=int(steps[0]["step"])-1
-    initial,contract=mixed_contract(start,restart=(origin,parent),clear_lw=clear_lw)
+    initial,contract=mixed_contract(start,restart=(origin,parent),method="clear-lw" if clear_lw else "integral")
     _,original=mixed_contract(origin)
     previous=initial.time,initial.time_lo
     for n,r in enumerate(steps,start+1):

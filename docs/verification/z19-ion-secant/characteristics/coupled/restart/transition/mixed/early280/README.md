@@ -1,5 +1,10 @@
 # Weak Lyman–Werner radiation during collapse
 
+The [step refinement and time-centering study](hot/README.md)
+tests the change in central velocity, the reason the original
+group 5 midpoint fails and a different way to interpolate the
+first-stage energy in thermalized shells.
+
 ## Which accuracy requirement can slow the calculation?
 
 Use the existing weighted radiation error for the full step. In this

@@ -86,8 +86,16 @@ def interval(data, stage, row, scalar, stored, volumes, bath):
     return scalar,f["energy"],info,shells
 
 
-def mixed_contract(parent, reference=None, parts=1, *, restart=None, clear_lw=False):
-    if clear_lw:
+EXPERIMENTS={
+    "clear-lw": ("unshielded_pair_parent", ("clear_lw_trial.jl",)),
+    "thermal": ("thermal_parent", ("thermal_midpoint.jl","thermal_trial.jl")),
+    "integral": ("integral_parent", ("ir_integral_trial.jl","ir_integral_row.jl")),
+}
+
+
+def mixed_contract(parent, reference=None, parts=1, *, restart=None, method=None):
+    if method is not None:
+        assert method in EXPERIMENTS or method=="continuation"
         assert restart is not None and reference is None
     origin=parent if restart is None else restart[0]
     source=BASE/f"through{10*((origin+9)//10)}"/f"checkpoint-{origin}"
@@ -114,20 +122,20 @@ def mixed_contract(parent, reference=None, parts=1, *, restart=None, clear_lw=Fa
             contract["refinement"]["restart"]=restart_hash
     else:
         assert parts==1
-        if clear_lw:
-            contract["methods"]["clear_lw_trial.jl"]=digest(script/"clear_lw_trial.jl")
-            contract["unshielded_pair_parent"]=restart_hash
-        elif restart is not None:
-            for name in ("ir_integral_trial.jl","ir_integral_row.jl"):
+        if restart is not None and method!="continuation":
+            key,files=EXPERIMENTS[method or "integral"]
+            for name in files:
                 contract["methods"][name]=digest(script/name)
-            contract["integral_parent"]=restart_hash
+            contract[key]=restart_hash
     return initial,contract
 
 
-def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None,clear_lw=False):
+def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None,method=None):
     restart_from = None if origin is None else (origin,series)
-    initial,contract=mixed_contract(parent,reference,parts,restart=restart_from,clear_lw=clear_lw)
-    if clear_lw:
+    initial,contract=mixed_contract(parent,reference,parts,restart=restart_from,method=method)
+    if method=="thermal":
+        assert last==parent+1
+    if method=="clear-lw":
         probe,=rows(trial/"unshielded.csv")
         assert parent+1==last==int(probe["step"]) and int(probe["calls"])>int(probe["dual"])>0
     if lw_project is not None:
@@ -207,12 +215,12 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,
 
 if __name__=="__main__":
     if not __debug__ or len(sys.argv) not in (6,8,9):
-        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS [ORIGIN] | --lw-project PATH | --integral ORIGIN | --clear-lw ORIGIN]")
+        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS [ORIGIN] | --lw-project PATH | (--integral | --clear-lw | --continuation | --thermal) ORIGIN]")
     options={}
     if len(sys.argv)>=8:
-        if sys.argv[6] in ("--integral","--clear-lw"):
+        if sys.argv[6] in ("--integral","--clear-lw","--continuation","--thermal"):
             assert len(sys.argv)==8
-            options=dict(origin=int(sys.argv[7]),clear_lw=sys.argv[6]=="--clear-lw")
+            options=dict(origin=int(sys.argv[7]),method=sys.argv[6][2:])
         elif sys.argv[6]=="--lw-project":
             assert len(sys.argv)==8
             options=dict(lw_project=Path(sys.argv[7]))
