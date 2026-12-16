@@ -21,6 +21,7 @@ PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
 import explorer_profiles as profiles
+import clock_profiles
 import stream_progress
 # Reviews belong to a documented run, independent of menu order or directory name.
 REVIEWS = json.loads(Path(__file__).with_name("reviews.json").read_text())
@@ -673,11 +674,16 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
 
 
 def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
-           reversal_sha256=None, paired_sha256=None, **attachments):
+           reversal_sha256=None, paired_sha256=None, clock_bundle=None, **attachments):
     # Only explicitly pinned HTML files. No access to their parent
     # directories, checkpoints or other trial data.
     pages={}
     features={}
+    if clock_bundle is not None:
+        if not isinstance(clock_bundle,clock_profiles.Bundle):
+            raise ValueError("Expected selected clock profiles")
+        pages["/clock.html"]=PAGE.with_name("clock.html").read_bytes()
+        features["clock_replay"]=True
     folder=PAGE.parents[1]/"docs/verification/primordial-cell/stages/transport/lines/moving/turn"
     for page,flag,root,digest in (("reversal","moving_replay",folder,reversal_sha256),
                                   ("paired","paired_replay",folder/"approach/paired",paired_sha256)):
@@ -692,6 +698,10 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         pages[f"/{page}.html"]=raw
         features[flag]=True
     runs = prepare_runs(paths, info, **attachments)
+    if not runs and clock_bundle is not None:
+        # There is no catalog to link back to in standalone replay.
+        pages["/clock.html"]=pages["/clock.html"].replace(
+            b'<a href="./?run=run69">',b'<a hidden href="./">')
     for snapshot,leg in stream_progress:
         matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
         if (len(matches)!=1 or matches[0].progress is not None or
@@ -750,11 +760,21 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
             encoded = False
             try:
                 if path == "/":
-                    data = PAGE.read_bytes()
+                    data = pages["/clock.html"] if not runs and clock_bundle is not None else PAGE.read_bytes()
                     mime = "text/html"
                 elif path in pages:
                     data = pages[path]
                     mime = "text/html"
+                elif clock_bundle is not None and path=="/data/clock/meta.json":
+                    data=clock_bundle.meta
+                    mime="application/json"
+                elif clock_bundle is not None and path in clock_bundle.headers:
+                    data=clock_bundle.read(path)
+                    layout=clock_profiles.LAYOUT
+                    stride=clock_profiles.STRIDE
+                    start=profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=stride)
+                    data=data[start:]
+                    mime="application/octet-stream"
                 elif path == "/data/runs.json":
                     doc = dict(schema=2, updated=time.time(),runs=[r.describe() for r in runs])
                     doc.update(features)

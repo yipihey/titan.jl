@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compression and heating · Titan</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1100px;padding:16px;background:#0e1117;color:#e0e6ef;font:15px/1.45 system-ui}
+a{color:#7bdbc9}h1{font-size:clamp(23px,4vw,32px);margin:9px 0 3px}h2{font-size:16px;margin:0 0 8px}
+section,details{padding:14px;background:#171c25;border:1px solid #303844;border-radius:12px;margin:12px 0;min-width:0}
+p,small,#status{color:#a9b5c8}p{margin:5px 0 10px}button,select{color:inherit;font:inherit;border:1px solid #485568;background:#222b38;border-radius:6px;padding:6px;max-width:100%;min-height:38px}
+select{width:100%}button:hover,button:focus-visible{background:#304056}input{accent-color:#63cbb6;vertical-align:middle}input[type=range]{width:100%;margin:2px 0;height:28px}
+label{display:block;font-size:14px}summary{cursor:pointer}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pair{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}
+.pair section{margin:0}canvas{display:block;width:100%;height:260px;touch-action:pan-y}
+output,td,#status{font-variant-numeric:tabular-nums}output{color:#85e8d2;font-weight:600}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,th{text-align:right;padding:6px 2px;border-bottom:1px solid #303844;white-space:nowrap}td:first-child,th:first-child{text-align:left}th{color:#b3c1d4;font-size:12px}
+#status{font-size:13px;min-height:40px}#hashes{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
+@media(max-width:550px){body{padding:10px}section,details{padding:10px}table{font-size:12px}canvas{height:224px}}
+</style>
+<main>
+<a href="./?run=run69">← Run 69</a>
+<h1>Compression and heating</h1>
+<p>Three experiments starting at step 260. The gas determines each timestep. Smaller limits resolve smaller changes in each shell.</p>
+<div id="status" role="status">Loading verified steps…</div>
+<section>
+<div class="row"><button id="play">Play</button><button id="prev" aria-label="Previous time">−</button><button id="next" aria-label="Next time">+</button>
+<label><input type="checkbox" id="follow" checked>Latest common time</label></div>
+<label>Hours from start &nbsp;<output id="time"></output><input id="clock" type="range" min="0" max="0" value="0"></label>
+<label>Mass shell &nbsp;<output id="zone"></output><input id="shell" type="range" min="1" max="100" value="21"></label>
+<div class="pair">
+<label>Profile and shell history<select id="quantity"></select></label>
+<label>Radial coordinate<select id="axis"><option value="local">Shells 12–30</option><option value="all">All shells</option><option value="mass">Enclosed mass · log₁₀ g</option><option value="r">Outer radius · log₁₀ cm</option></select></label>
+</div>
+<table><thead><tr><th>Limit</th><th>Step</th><th>Hours</th><th>Δt (s)</th><th>Value</th></tr></thead><tbody id="readout"></tbody></table>
+<small id="units"></small>
+</section>
+<div class="pair">
+<section><h2 id="radialTitle">Radial profile</h2><canvas id="profile" aria-label="Radial profiles"></canvas><small>Drag to select a shell. Radial curves use the latest sample at or before the selected time.</small></section>
+<section><h2 id="historyTitle">Shell history</h2><canvas id="history" aria-label="Selected shell histories"></canvas><small>Hours since step 260. Drag to change time. No extrapolation beyond each verified interval.</small></section>
+</div>
+<section><h2>Evolution and numerical checks</h2>
+<select id="diagnostic" aria-label="Time history quantity"></select>
+<canvas id="tracking" aria-label="Physical clock and solver histories"></canvas>
+<table><thead><tr><th>Limit</th><th>Change</th><th>Shell</th><th>Control</th><th>Value</th></tr></thead><tbody id="checks"></tbody></table>
+<small id="diagnosticNote"></small>
+</section>
+<div class="row"><button id="export">Export selected shell</button><button id="snapshot">Export shown profiles</button><button id="refresh">Refresh</button></div>
+<details><summary>Definitions, provenance and limits</summary>
+<p>Gas shells move with fixed masses. Each run starts independently from the same 100-shell Run 69 profile with zero H⁻ and H₂⁺. The origin is fixed. The imposed outer velocity and static halo are retained. This is an experimental continuation with chemistry, H₂ line transfer and six continuum groups.</p>
+<p>The step limit applies to the largest of absolute log changes in pressure, temperature and density, and the sum of absolute pressure work and viscous heating divided by initial pressure times volume. It does not bound the physical solution error. The solver's equation tolerance remains 10⁻⁸. Ionization, compression and shock timing can be sensitive to both time and mesh resolution.</p>
+<p>All plotted samples passed the independent reconstruction through the displayed interval. Each table gives the actual sample at that resolution. A dash indicates missing data. Lines connect samples for readability. Time selection uses seconds rounded to Float64. Exports include the low part of the clock. A stopped feed alone cannot establish a physical endpoint.</p>
+<p>CSV uses seconds, g, cm, cm/s, K, g/cm³ and dyn/cm². Energy columns stored, compression, viscosity, line, group1–6 and error are per-step increments in erg/g. Positive terms heat the gas. The signed error is storage minus contributions. H₂ and H₂⁺ count fractions of hydrogen nuclei. Forward is the gross LW destruction increment. The luminosity L is in erg/s. Work counts accepted Newton corrections. Attempt counts include retries.</p>
+<p>SHA-256 of each input and solver contract</p><div id="hashes"></div>
+</details>
+</main>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const colors=["#ffc266","#75dccc","#c2a1ff"]
+const shellFields=[
+ ["T","Gas temperature","K"],["rho","Log₁₀ density","g/cm³",Math.log10],
+ ["pressure","Log₁₀ pressure","dyn/cm²",Math.log10],["u","Outer face velocity","km/s",x=>x/1e5],
+ ["r","Log₁₀ outer radius","cm",Math.log10],["h2","H₂ abundance","H nuclei fraction"],
+ ["mp","H₂⁺ abundance","H nuclei fraction"],["viscosity","Viscous heating","erg/g/s","rate"],
+ ["compression","Pressure work","erg/g/s","rate"],["line","H₂ line heating","erg/g/s","rate"],
+ ["group3","LW group heating","erg/g/s","rate"],["group1","IR group heating","erg/g/s","rate"],
+ ["stored","Gas energy change","erg/g/s","rate"],["forward","Direct LW destruction","H fraction/s","rate"],
+ ["viscosity","Integrated viscous heating","erg/g","sum"],["compression","Integrated pressure work","erg/g","sum"],
+ ["stored","Accumulated gas energy change","erg/g","sum"],["forward","Accumulated LW destruction","H fraction","sum"]
+]
+const traces=[
+ ["dt","Accepted timestep","s"],["change","Largest change","dimensionless"],
+ ["work","Newton corrections in accepted step","count"],["attempt","Attempts including acceptance","count"],
+ ["passes","H₂ coupling passes","count"],["mass_velocity","Speed at 3.36027 × 10²⁷ g","m/s",x=>x/100],
+ ["mass_radius","Radius at 3.36027 × 10²⁷ g","km",x=>x/1e5],["L","H₂ excess luminosity","erg/s"],
+ ["energy","Largest gas energy residual","scaled"],["group","Largest radiation residual","scaled"],
+ ["momentum","Largest momentum residual","scaled"],["closure","H₂ energy closure","relative"]]
+let meta,series=[],times=[],selection=0,timer=null,busy=false
+const fmt=x=>x==null?"—":x===0?"0":Math.abs(x)<.001||Math.abs(x)>=1e4?x.toExponential(2):String(+x.toPrecision(4))
+function choices(node,list){list.forEach((f,i)=>node.add(new Option(f[1]+" · "+f[2],i)))}
+choices($("quantity"),shellFields)
+choices($("diagnostic"),traces)
+async function fetchSeries(m,i,old){
+ const headers={}
+ if(old?.digest)headers["X-Titan-Prefix"]=old.bytes.byteLength+":"+old.digest
+ const res=await fetch("./data/clock/"+(i+1)+".bin",{headers,cache:"no-store"})
+ const stride=m.history.length+m.zones*m.shell.length
+ if(!res.ok||res.headers.get("X-Titan-Layout")!==m.layout||Number(res.headers.get("X-Titan-Stride"))!==8*stride)throw Error("Profile unavailable")
+ const offset=Number(res.headers.get("X-Titan-Offset"))
+ if(offset!==0&&offset!==old?.bytes.byteLength)throw Error("Profile changed")
+ const incoming=new Uint8Array(await res.arrayBuffer())
+ if(offset&&!incoming.length)return old
+ const bytes=new Uint8Array(offset+incoming.length)
+ if(offset)bytes.set(old.bytes)
+ bytes.set(incoming,offset)
+ if(!bytes.length||bytes.length%(8*stride))throw Error("Incomplete profile")
+ const raw=new DataView(bytes.buffer)
+ const frames=[]
+ let pos=0
+ function read(keys){
+   const row={}
+   for(const k of keys){
+     const x=raw.getFloat64(pos,true);pos+=8
+     if(!Number.isFinite(x))throw Error("Invalid numeric record")
+     row[k]=x
+   }
+   return row
+ }
+ while(pos<bytes.length){
+   const h=read(m.history)
+   if(h.step!==frames.length+1||h.time<=(frames.at(-1)?.time??0))throw Error("Invalid time order")
+   const zones=Array.from({length:m.zones},(_,j)=>{
+     const row=read(m.shell)
+     for(const [k,,,op] of shellFields)if(op==="sum")row[k+"Sum"]=row[k]+(frames.at(-1)?.zones[j][k+"Sum"]??0)
+     return row
+   })
+   frames.push({...h,zones})
+ }
+ const digest=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join(""):null
+ return {bytes,digest,frames,limit:m.limits[i],color:colors[i]}
+}
+async function refresh(){
+ if(busy)return
+ busy=true
+ try{
+   const response=await fetch("./data/clock/meta.json",{cache:"no-store"})
+   const m=await response.json()
+   if(m.layout!=="cloud-f64-v1"||m.zones!==100||m.limits.length!==3)throw Error("Unsupported profile")
+   const data=await Promise.all(m.limits.map((_,i)=>fetchSeries(m,i,meta?.contracts[i]===m.contracts[i]?series[i]:null)))
+   const last=data.map(s=>s.frames.at(-1).time)
+   meta=m;series=data
+   times=[...new Set(series.flatMap(s=>s.frames.map(h=>h.time)))].sort((x,y)=>x-y)
+   $("clock").max=times.length-1
+   $("hashes").textContent=m.contracts.map((x,i)=>m.limits[i]+" · "+x).join("\n")
+   $("status").textContent="Verified through "+last.map(x=>(x/3600).toFixed(2)).join(" / ")+" h of "+(m.target/3600).toFixed(2)+" h · "+(last.every(x=>x===m.target)?"complete interval":"checking every 45 s")
+   choose($("follow").checked?Math.min(...last):selection)
+ }catch(e){$("status").textContent="Update unavailable. "+(series.length?"Retaining last verified data. ":"")+e.message}
+ finally{busy=false}
+}
+function choose(t){
+ if(!times.length)return
+ let j=times.findIndex(v=>v>=t)
+ if(j<0)j=times.length-1
+ if(j>0&&t-times[j-1]<times[j]-t)j--
+ selection=times[j];$("clock").value=j;draw()
+}
+function snapshot(s){return selection>s.frames.at(-1).time?null:s.frames.findLast(h=>h.time<=selection)}
+function value(row,field,h){
+ if(!row)return null
+ const [k,,,op]=field
+ if(op==="rate")return row[k]/h.dt
+ if(op==="sum")return row[k+"Sum"]
+ return op?op(row[k]):row[k]
+}
+function plot(id,lines,marker,domain){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,ratio=window.devicePixelRatio||1
+ el.width=Math.round(w*ratio);el.height=Math.round(h*ratio)
+ const g=el.getContext("2d")
+ g.scale(ratio,ratio)
+ const l=68,b=h-28,r=w-12,t=13,points=lines.flat()
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
+ let [xmin,xmax]=domain||[Math.min(...xs),Math.max(...xs)]
+ let ymin=Math.min(...ys),ymax=Math.max(...ys)
+ if(!points.length)return
+ if(ymax===ymin){const d=Math.abs(ymin)*.1||1;ymin-=d;ymax+=d}
+ const X=x=>l+(r-l)*(x-xmin)/(xmax-xmin),Y=y=>b-(b-t)*(y-ymin)/(ymax-ymin)
+ g.font="11px ui-monospace,monospace";g.fillStyle="#b2bfce";g.lineWidth=1
+ for(let i=0;i<=4;i++){
+   const y=b-(b-t)*i/4
+   g.strokeStyle="#2c3543";g.beginPath();g.moveTo(l,y);g.lineTo(r,y);g.stroke()
+   g.textAlign="right";g.fillText(fmt(ymin+(ymax-ymin)*i/4),l-6,y+4)
+   g.textAlign=i===0?"left":i===4?"right":"center"
+   g.fillText(fmt(xmin+(xmax-xmin)*i/4),l+(r-l)*i/4,b+18)
+ }
+ lines.forEach((line,i)=>{
+   g.strokeStyle=g.fillStyle=colors[i];g.lineWidth=1.7;g.beginPath()
+   for(const [x,y] of line)g.lineTo(X(x),Y(y))
+   g.stroke()
+   const p=marker[i]
+   if(p&&p[0]>=xmin&&p[0]<=xmax){
+     g.beginPath();g.arc(X(p[0]),Y(p[1]),3.6,0,Math.PI*2);g.fill()
+   }
+ })
+ if(id!=="profile"){
+   g.strokeStyle="#b8c4d9";g.lineWidth=1;g.beginPath();g.moveTo(X(selection/3600),t);g.lineTo(X(selection/3600),b);g.stroke()
+ }
+ el.pick=px=>{
+   const x=xmin+(xmax-xmin)*Math.min(1,Math.max(0,(px-l)/(r-l)))
+   if(id==="profile"){
+     const line=lines.findLast(a=>a.length)
+     const nearest=line.reduce((a,b)=>Math.abs(b[0]-x)<Math.abs(a[0]-x)?b:a)
+     $("shell").value=nearest[2];draw()
+   }else{stop();$("follow").checked=false;choose(x*3600)}
+ }
+}
+function draw(){
+ if(!series.length)return
+ const k=Number($("shell").value)-1,field=shellFields[$("quantity").selectedIndex],trace=traces[$("diagnostic").selectedIndex]
+ const selected=series.map(snapshot),axis=$("axis").value
+ $("zone").textContent=(k+1)+" / 100"
+ $("time").textContent=(selection/3600).toFixed(4)
+ $("units").textContent=field[1]+" · "+field[2]
+ $("historyTitle").textContent="Shell "+(k+1)+" · "+field[1]
+ $("diagnosticNote").textContent=trace[1]+" · "+trace[2]+". The control column identifies the largest change on the accepted step."
+ const radial=selected.map(h=>h?h.zones.map((z,j)=>[
+   axis==="mass"||axis==="r"?Math.log10(z[axis]):j+1,value(z,field,h),j+1
+ ]).filter(p=>axis!=="local"||(p[2]>=12&&p[2]<=30)):[])
+ plot("profile",radial,radial.map(line=>line.find(p=>p[2]===k+1)))
+ for(const id of ["history","tracking"]){
+   const point=h=>[h.time/3600,id==="history"?value(h.zones[k],field,h):value(h,trace,h)]
+   plot(id,series.map(s=>s.frames.map(point)),selected.map(h=>h&&point(h)),[0,times.at(-1)/3600])
+ }
+ for(const id of ["readout","checks"]){
+   const tbody=$(id);tbody.replaceChildren()
+   series.forEach((s,i)=>{
+     const h=selected[i],row=tbody.insertRow(),cell=row.insertCell()
+     cell.textContent=s.limit;cell.style.color=colors[i]
+     const entries=!h?Array(4).fill("—"):id==="readout"?
+       [h.step,(h.time/3600).toFixed(3),fmt(h.dt),fmt(value(h.zones[k],field,h))]:
+       [fmt(h.change),h.zone,meta.criteria[h.criterion],fmt(value(h,trace,h))]
+     entries.forEach(x=>row.insertCell().textContent=x)
+   })
+ }
+}
+function stop(){clearInterval(timer);timer=null;$("play").textContent="Play"}
+function jump(i){$("follow").checked=false;choose(times[Math.min(times.length-1,Math.max(i,0))])}
+$("prev").onclick=()=>{stop();jump(+$("clock").value-1)}
+$("next").onclick=()=>{stop();jump(+$("clock").value+1)}
+$("clock").oninput=()=>{stop();jump(+$("clock").value)}
+$("play").onclick=()=>{
+ if(timer)return stop()
+ if(!series.length)return
+ if(selection===times.at(-1))jump(0)
+ $("play").textContent="Pause"
+ timer=setInterval(()=>{if(selection===times.at(-1))stop();else jump(+$("clock").value+1)},160)
+}
+$("follow").onchange=()=>{stop();if($("follow").checked&&series.length)choose(Math.min(...series.map(s=>s.frames.at(-1).time)))}
+$("shell").oninput=()=>{if($("axis").value==="local"&&(+$("shell").value<12||+$("shell").value>30))$("axis").value="all";draw()}
+for(const id of ["quantity","axis","diagnostic"])$(id).onchange=draw
+for(const id of ["history","tracking","profile"]){
+ const canvas=$(id)
+ function pick(e){canvas.pick?.(e.clientX-canvas.getBoundingClientRect().left)}
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pick(e)}
+ canvas.onpointermove=e=>{if(e.buttons||e.pointerType==="mouse")pick(e)}
+}
+function download(all){
+ if(!series.length)return
+ const lines=[["limit",...meta.history,"k",...meta.shell].join(",")]
+ for(const s of series)for(const h of all?[snapshot(s)]:s.frames){
+   if(!h)continue
+   for(let k=0;k<meta.zones;k++)if(all||k+1===+$("shell").value)
+     lines.push([s.limit,...meta.history.map(x=>x==="criterion"?meta.criteria[h[x]]:h[x]),k+1,...meta.shell.map(x=>h.zones[k][x])].join(","))
+ }
+ const url=URL.createObjectURL(new Blob([lines.join("\n")+"\n"],{type:"text/csv"}))
+ const a=document.createElement("a");a.href=url;a.download=all?"cloud-profiles.csv":"cloud-shell.csv";a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+$("export").onclick=()=>download(false)
+$("snapshot").onclick=()=>download(true)
+$("refresh").onclick=refresh
+window.addEventListener("resize",draw)
+setInterval(()=>{if(!document.hidden&&(!series.length||series.some(s=>s.frames.at(-1).time<meta.target)))refresh()},45000)
+refresh()
+</script>
+</html>

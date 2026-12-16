@@ -246,6 +246,16 @@ bin/titan pack-explorer runs/cloud runs/cloud-view
 bin/titan explore runs/cloud-view
 ```
 
+For the experimental moving cloud, `bin/titan explore --cloud-clock DIR`
+opens the three adaptive histories by themselves. Add a managed run or
+an existing export to show the link in the main explorer. Use the
+[physical clock verification](verification/primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/README.md)
+to generate DIR. The viewer pins the three source contracts and reads
+only their published numeric profiles. The live page checks for new
+verified frames every 45 seconds. A changed prefix forces a full
+reload. The profile CSV and shell history export retain both words
+of the elapsed time and the signed per-step energy terms.
+
 The third example publishes just `run66` and `run67`. When retiring the
 first 65 entries, keep the remaining paths in their original order so
 existing links still refer to the same data. Omitted runs have no data

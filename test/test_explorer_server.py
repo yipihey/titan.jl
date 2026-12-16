@@ -93,6 +93,62 @@ class Explorer(unittest.TestCase):
                 http.shutdown()
                 thread.join()
 
+    def test_verified_physical_clock_updates(self):
+        cp=viewer["clock_profiles"]
+        contracts=[{"limit":v} for v in cp.LEVELS]
+        bundle=cp.Bundle(self.run_dir,list(map(cp.signature,contracts)),5.)
+        path=self.run_dir/"1.bin"
+        def write(times,c=contracts[0]):
+            history=[]
+            rows=[]
+            for i,t in enumerate(times,1):
+                h=dict.fromkeys(cp.HISTORY,0.)
+                h.update(step=i,time=t,criterion="pressure")
+                history.append(h)
+                for k in range(1,101):
+                    a=dict.fromkeys(cp.SHELL,0.)
+                    a.update(step=i,time=t,k=k,T=1.+i/k)
+                    rows.append(a)
+            cp.publish(path,c,5.,history,rows)
+        write([1.])
+        with self.assertRaises(HTTPError):
+            self.get("clock.html")
+        with server([self.run_dir],0,info,clock_bundle=bundle,prefix="/view") as http:
+            thread=threading.Thread(target=http.serve_forever)
+            thread.start()
+            try:
+                url=f"http://127.0.0.1:{http.server_port}/view/"
+                self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["clock_replay"])
+                self.assertIn(b"Compression and heating",urlopen(url+"clock.html").read())
+                self.assertEqual(json.loads(urlopen(url+"data/clock/meta.json").read())["zones"],100)
+                request=url+"data/clock/1.bin"
+                first=urlopen(request).read()
+                self.assertEqual(len(first),cp.STRIDE)
+                self.assertEqual(struct.unpack_from("<d",first,8*(len(cp.HISTORY)+cp.SHELL.index("T")))[0],2.)
+                prefix=f"{len(first)}:{hashlib.sha256(first).hexdigest()}"
+                resume=Request(request,headers={"X-Titan-Prefix":prefix})
+                self.assertEqual(urlopen(resume).read(),b"")
+                write([1.,3.])
+                with urlopen(resume) as response:
+                    self.assertEqual(int(response.headers["X-Titan-Offset"]),len(first))
+                    self.assertEqual(first+response.read(),urlopen(request).read())
+                write([.5,3.])
+                self.assertEqual(urlopen(resume).read(),urlopen(request).read())
+                for bad in (b"bad",path.read_bytes()[:-1]):
+                    path.write_bytes(bad)
+                    with self.assertRaises(HTTPError) as err:
+                        urlopen(request)
+                    self.assertEqual(err.exception.code,409)
+                write([1.],contracts[1])
+                with self.assertRaises(HTTPError):
+                    urlopen(request)
+                with self.assertRaises(HTTPError) as err:
+                    urlopen(url+"data/clock/1.bin/../state.toml")
+                self.assertEqual(err.exception.code,404)
+            finally:
+                http.shutdown()
+                thread.join()
+
     def test_retire_catalog_prefix(self):
         with self.assertRaises(ValueError):
             server([self.run_dir], 0, info, first_run=0)
