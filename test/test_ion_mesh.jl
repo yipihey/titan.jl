@@ -20,8 +20,8 @@ function check_seed(source,boundary,tables,root)
         (("flat",2,false),)
     elseif ARGS[2]=="thermal"
         (("t2",2,true),("t4",4,true))
-    elseif occursin(r"^[tpv][248]$",ARGS[2]) || ARGS[2]=="g8"
-        method=Dict('t'=>true,'v'=>:vanleer,'p'=>:parabolic,'g'=>:graded)[first(ARGS[2])]
+    elseif occursin(r"^[tpvm][248]$",ARGS[2]) || ARGS[2]=="g8"
+        method=Dict('t'=>true,'v'=>:vanleer,'p'=>:parabolic,'m'=>:molecular,'g'=>:graded)[first(ARGS[2])]
         ((ARGS[2],parse(Int,ARGS[2][2:end]),method),)
     else
         throw(ArgumentError("Unknown mesh case"))
@@ -58,7 +58,7 @@ function check_seed(source,boundary,tables,root)
             contract=clock_contract(source,boundary,260,limit)
             contract["driver"]["ion_mesh"]=Experiment.digest(joinpath(ARGS[1],"test/ion_mesh.jl"))
             contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
-            linear in (:vanleer,:parabolic) && (contract["grid"]["limiter"]=String(linear))
+            linear in (:vanleer,:parabolic,:molecular) && (contract["grid"]["limiter"]=String(linear))
             linear===:graded && (contract["grid"]["inner_grading"]="dyadic")
             n=count(startswith("step-"),readdir(joinpath(root,name)))-1
             checkpoint(i)=IonCheckpoint.read_checkpoint(joinpath(root,name,"step-$i","checkpoint"),contract)

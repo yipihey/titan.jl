@@ -1,5 +1,10 @@
 # An inward disturbance in the 205-shell calculation
 
+The [graded comparison and neutral H₂ reconstruction](reconstruction/README.md)
+show a larger central reversal after grading alone. Conserving the
+neutral partition in the remap reduces the initial velocity differences
+between grids over a separate short test.
+
 In the eight-way minmod experiment, six interior faces move outward
 briefly, while the origin stays fixed at zero. The first moving face
 reaches +0.0923 km/s and falls to −0.3524 km/s by 79,939 s. The first
@@ -128,8 +133,8 @@ mass and radiation data, with the corresponding faces identical.
 The first eight masses and their face positions and velocities stay
 fixed between reconstructions. The changed overlying columns can
 affect the gas equation of state there. The test also reconstructs
-the ungraded start exactly. A comparison of evolved states is needed
-before drawing conclusions.
+the ungraded start exactly. The [evolved comparison](reconstruction/README.md#does-grading-alone-cure-the-reversal)
+uses the same mass intervals through 80,000 s.
 
 ## Reproduction
 

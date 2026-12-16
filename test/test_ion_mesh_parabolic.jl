@@ -43,7 +43,10 @@ end
     source,boundary,tables,archive,out=ARGS
     base,initial,_,_=clock_seed(source,boundary,tables,260)
     mkdir(out)
-    for n in (2,4,8), (tag,method) in (("t",true),("v",:vanleer),("p",:parabolic))
+    z=initial.gas[11].z
+    @test_throws DomainError neutral_partition(z,z[3]+z[1])
+    @test_throws DomainError neutral_partition(z,0.)
+    for n in (2,4,8), (tag,method) in (("t",true),("v",:vanleer),("p",:parabolic),("m",:molecular))
         name=tag*string(n)
         m,s=subdivide(base,initial,n,method)
         @test s.r[1]==s.u[1]==0
@@ -58,7 +61,20 @@ end
             a=initial.gas[k]
             @test sum(m.mass[idx])≈mass rtol=64eps()
             @test sum(m.mass[j]*s.gas[j].energy for j in idx)≈mass*a.energy atol=64eps()*mass*max(abs(a.energy),a.pressure/a.rho) rtol=0
-            @test all(s.gas[j].z==a.z*(s.gas[j].rho/a.rho) for j in idx)
+            if method===:molecular
+                for species in eachindex(a.z)
+                    original=mass*a.z[species]/a.rho
+                    total=sum(m.mass[j]*s.gas[j].z[species]/s.gas[j].rho for j in idx)
+                    @test total≈original rtol=64eps()
+                end
+                for j in idx
+                    b=s.gas[j]
+                    @test b.z[1]>0 && b.z[3]>0
+                    @test (b.z[1]+2b.z[3])/b.rho≈(a.z[1]+2a.z[3])/a.rho rtol=64eps()
+                end
+            else
+                @test all(s.gas[j].z==a.z*(s.gas[j].rho/a.rho) for j in idx)
+            end
             @test s.r[last(idx)+1]==initial.r[k+1] && s.u[last(idx)+1]==initial.u[k+1]
         end
         profile(joinpath(out,name),m,s,n)

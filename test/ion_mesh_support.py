@@ -7,6 +7,7 @@ import tomllib
 
 from check_ion_clock import save
 from check_ion_dynamics import FOUR, G, halo_mass, shell_volume
+from check_ion_flow import material
 from check_ion_mesh import BAND, CASES, GRIDS, HARMONIC, check, lw_alone
 from check_ion_radhydro import EPS, table
 
@@ -51,15 +52,29 @@ def variation(rows, field):
     return math.fsum(abs(a[field]-b[field]) for a,b in pairwise(rows))
 
 
+def jumps(run, name, faces):
+    """Exact pressure split. P/(rho T) includes all nonideal EOS effects."""
+    start=table(run/"step-1","start")
+    for k,face in enumerate(faces,BAND.start-1):
+        j=face["face"]
+        a,b=start[j-1:j+1]
+        dp,dr,dt=(math.log(a[key]/b[key]) for key in ("pressure","rho","T"))
+        yield dict(case=name,parent_face=k,face=j,log_pressure=dp,log_density=dr,
+                   log_temperature=dt,log_factor=math.fsum((dp,-dr,-dt)),
+                   h2_left=material(a)["h2"],h2_right=material(b)["h2"])
+
+
 def study(root, control, source, boundary, out, parabolic=False):
     halo = tomllib.loads(boundary.read_text())["ext_halo"]
     summaries, faces, parents = [], [], {}
+    changes=[]
     dt = None
     cases=CASES_IN_ORDER
     pairs=[("flat","t2"),("t2","t4"),("v2","v4")]
     if parabolic:
-        cases={tag+str(n):GRIDS[tag+str(n)] for tag in "tvp" for n in (2,4,8)}
-        pairs=[(tag+str(n),tag+str(2*n)) for tag in "tvp" for n in (2,4)]
+        tags="tvpm"
+        cases={tag+str(n):GRIDS[tag+str(n)] for tag in tags for n in (2,4,8)}
+        pairs=[(tag+str(n),tag+str(2*n)) for tag in tags for n in (2,4)]
     for name, (parts, _, _) in cases.items():
         run = root / name
         _, steps, _, costs, rejected, target = check(run, name, control/"step-1", source, boundary)
@@ -75,6 +90,7 @@ def study(root, control, source, boundary, out, parabolic=False):
         row = dict(case=name, duration=dt, parts=parts, corrections=step["work"],
                    max_error=max(abs(r["error"]) for r in grid))
         if parabolic:
+            changes.extend(jumps(run,name,original))
             row.update(minimum=min(r["support"] for r in grid),
                        maximum=max(r["support"] for r in grid),
                        lw_alone=lw_alone(run,steps,costs))
@@ -102,6 +118,7 @@ def study(root, control, source, boundary, out, parabolic=False):
         save(out/(file+".csv"), series)
     if parabolic:
         save(out/"rms.csv",rms)
+        save(out/"jumps.csv",changes)
 
 
 if __name__ == "__main__":
@@ -110,5 +127,5 @@ if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     for arg in ("root","control","source","boundary","out"):
         parser.add_argument(arg,type=Path)
-    parser.add_argument("--parabolic",action="store_true",help="Compare all three sloped methods on 2, 4 and 8 subdivisions")
+    parser.add_argument("--parabolic",action="store_true",help="Compare all sloped methods on 2, 4 and 8 subdivisions")
     study(**vars(parser.parse_args()))

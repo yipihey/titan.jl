@@ -60,7 +60,7 @@ def bracket_rms(samples):
     return dict(after=values[-1],smallest=min(values),largest=max(values))
 
 
-def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None):
+def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None,m8=None):
     _,cfg,_,_=source_data(source,boundary,260)
     tables=defaultdict(list)
     brackets={}
@@ -73,11 +73,13 @@ def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None):
     if t8 is not None:
         grids["t8"]=(t8,GRIDS["t8"][0])
         comparisons.append(("t4","t8"))
-    if g8 is not None:
+    for alternate,run in (("g8",g8),("m8",m8)):
+        if run is None:
+            continue
         if t8 is None:
-            raise ValueError("Compare graded runs with an ungraded --t8 control")
-        grids["g8"]=(g8,GRIDS["g8"][0])
-        comparisons.append(("t8","g8"))
+            raise ValueError("Provide the original --t8 control for the comparison")
+        grids[alternate]=(run,GRIDS[alternate][0])
+        comparisons.append(("t8",alternate))
     failures={"double":(root/"double",2),"quad":(root/"quad",4)}
     for name,(run,parts) in {**grids,**failures}.items():
         accepted=name in grids
@@ -160,4 +162,5 @@ if __name__=="__main__":
     parser.add_argument("harmonic",nargs="?",type=Path)
     parser.add_argument("--t8",type=Path,help="205-shell minmod run directory")
     parser.add_argument("--g8",type=Path,help="209-shell graded minmod run directory")
+    parser.add_argument("--m8",type=Path,help="205-shell run with reconstructed neutral H and H2")
     study(**vars(parser.parse_args()))

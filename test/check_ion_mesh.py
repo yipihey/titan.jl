@@ -20,8 +20,10 @@ VANLEER="bde2232805cd8d49feaad6ba6d76df7d83081136c708afa095afaf91a6753fe1"
 HARMONIC={"v2":(2,True,VANLEER),"v4":(4,True,VANLEER)}
 GRADED="8f4cb40ec529fc8ccc53e7d12c067fc904c08a032babb014b2fa447fd58cf6ae"
 PARABOLIC="c040d9fb9b6d2a7e40543063cebe7258331933aaf4ae4dba439ac7016fa2acc5"
+MOLECULAR="983a1e0aec93bcecf66e84cf40022785bda43590eb846c817febfcda84f03ff3"
 GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL),"g8":(8,True,GRADED),
-       "v8":(8,True,VANLEER),**{f"p{n}":(n,True,PARABOLIC) for n in (2,4,8)}}
+       "v8":(8,True,VANLEER),**{f"p{n}":(n,True,PARABOLIC) for n in (2,4,8)},
+       **{f"m{n}":(n,True,MOLECULAR) for n in (2,4,8)}}
 LIMIT=.1
 
 
@@ -100,7 +102,7 @@ def parabola(r,density,k,edges):
     return result
 
 
-def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,parabolic=False):
+def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,parabolic=False,molecular=False):
     """Preserve cell averages and audit the discrete kinetic quadrature separately."""
     src=table(reference,"start")
     children=table(start,"start")
@@ -128,6 +130,7 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,
         cells=children[j:j+count]
         radii=[l]+[l+(h-l)*(t/count) for t in range(1,count)]+[h]
         exact=parabola(old,snap["rho"],k,radii) if parabolic and count>1 else None
+        h2=parabola(old,[row["nH2"] for row in src],k,radii) if molecular and count>1 else None
         vols=[shell_volume(x,y) for x,y in zip(radii,radii[1:])]
         V=shell_volume(l,h)
         m=V*a["rho"]
@@ -143,7 +146,13 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,
                 # below, applied before cancellation between children.
                 assert math.isclose(rho,exact[t],rel_tol=64*EPS),(k,t,rho,exact[t])
             assert rho>0 and b["k"]==j+t+1 and min(b["T"],b["pressure"])>0
-            assert all(b[key]==a[key]*(rho/a["rho"]) for key in SPECIES)
+            factor=rho/a["rho"]
+            if h2 is None:
+                assert all(b[key]==a[key]*factor for key in SPECIES)
+            else:
+                assert all(b[key]==a[key]*factor for key in SPECIES if key not in ("nH","nH2"))
+                assert b["nH"]>0 and b["nH2"]>0 and math.isclose(b["nH2"],h2[t],rel_tol=64*EPS)
+                assert b["nH"]==a["nH"]*factor-2*(b["nH2"]-a["nH2"]*factor)
             assert b["ir_lo"]==a["ir_lo"]
             masses.append(rho*vols[t])
             new["r"].append(y)
@@ -154,6 +163,10 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,
                 f=shell_volume(l,y)/V
                 value=fr if y==h else ((1-f)*(l*l)*fl+f*(h*h)*fr)/(y*y)
                 new[f"F_{g}"].append(value)
+        if molecular:
+            for key in SPECIES:
+                total=math.fsum(b[key]*vol for b,vol in zip(cells,vols,strict=True))
+                assert math.isclose(total,V*a[key],rel_tol=64*EPS),(k,key,total,V*a[key])
         # Use the solver's sequential sum for the face interpolation.
         # Python 3.12 sum() compensates the rounding of these short vectors.
         cum=list(accumulate(masses))
@@ -198,13 +211,16 @@ def check(run,name,reference,source,boundary,stop=None,*,observe=None,limit=LIMI
         grid["limiter"]="vanleer"
     if driver==PARABOLIC:
         grid["limiter"]="parabolic"
+    if driver==MOLECULAR:
+        grid["limiter"]="molecular"
     if name=="g8":
         grid["inner_grading"]="dyadic"
     assert contract["grid"]==grid
     report=[]
     def prepare(snap):
         new,children,terms=reconstruct(snap,reference,first,parts,linear,
-            harmonic=driver==VANLEER,graded=name=="g8",parabolic=driver==PARABOLIC)
+            harmonic=driver==VANLEER,graded=name=="g8",parabolic=driver in (PARABOLIC,MOLECULAR),
+            molecular=driver==MOLECULAR)
         report.extend(terms)
         return new,lambda _,k:children[k]
     steps,front,cost,rejected,target=verify(run,source,boundary,limit,stop,refine=prepare,observe=observe)

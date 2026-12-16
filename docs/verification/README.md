@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [pressure and H₂ reconstruction study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/README.md)
+compares twelve equal-duration starts, checks the graded inner grid
+and follows the original fine mesh through 100,000 seconds.
+
 The [inner velocity trace](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/README.md)
 compares the first ten moving faces through 80,000 seconds across
 six grids and tests the initialization of a graded grid.
