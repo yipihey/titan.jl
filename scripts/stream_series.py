@@ -2,7 +2,9 @@
 
 Usage: stream_series.py FIRST LEG RESUMED_FROM LAST NEW_DIRECTORY
 FIRST must end at the exact checkpoint supplied to the second Julia process.
-This only collects data. Run cloud_stream_frames.jl before packing a replay.
+Run 66 starts at step 1. Experimental mixed histories include work.csv
+and may start at the step after a later reference checkpoint.
+This only collects data. Verify the full history before using it.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -34,22 +36,31 @@ def collect(first, leg, parent, stop, dest):
     k = int(parent.name.removeprefix("checkpoint-"))
     if not 0 < k < stop or checksum(first/f"checkpoint-{k}") != checksum(parent):
         raise ValueError("Wrong restart point")
+    tables = ["steps.csv","restart.csv","cost.csv","writes.csv"]
+    begin = 1
+    if (first/"work.csv").is_file() or (leg/"work.csv").is_file():
+        tables.append("work.csv")
+        with (first/"steps.csv").open("rb") as source:
+            source.readline()
+            begin = int(source.readline().split(b",",1)[0])
+        if not 1 <= begin <= k:
+            raise ValueError("Bad mixed history start")
     with TemporaryDirectory(dir=dest.parent) as tmp:
         out = Path(tmp)/"series"
         out.mkdir()
-        for name in ("steps.csv","restart.csv","cost.csv","writes.csv"):
+        for name in tables:
             header, *start = (first/name).read_bytes().splitlines(keepends=True)
             with (leg/name).open("rb") as source:
-                if header != source.readline() or len(start) != k:
+                if header != source.readline() or len(start) != k-begin+1:
                     raise ValueError(f"Inconsistent {name}")
                 records = start+[source.readline() for _ in range(k+1,stop+1)]
             with (out/name).open("xb") as f:
                 f.write(header)
-                for i,record in enumerate(records,1):
+                for i,record in enumerate(records,begin):
                     if not record.endswith(b"\n") or int(record.split(b",",1)[0]) != i:
                         raise ValueError(f"Missing step {i} in {name}")
                     f.write(record)
-        for i in range(1,stop+1):
+        for i in range(begin,stop+1):
             folder = first if i <= k else leg
             bundle = folder/f"checkpoint-{i}"
             target = out/bundle.name
@@ -59,6 +70,8 @@ def collect(first, leg, parent, stop, dest):
             checksum(target)
             shutil.copyfile(folder/f"step-{i}.h5",out/f"step-{i}.h5")
         history = restart_steps(first,k) + [k]
+        if min(history)<begin:
+            raise ValueError("Restart precedes the first retained step")
         (out/"resumed_at").write_text("".join(f"{step}\n" for step in history))
         out.rename(dest)
 

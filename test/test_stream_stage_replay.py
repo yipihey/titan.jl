@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from pack_stream_frames import join_boundary, join_energy, join_lw, join_stage_replay, newton_pairs, rows, sha, write
-from stream_series import restart_steps
+from stream_series import collect, restart_steps
 
 BASE = ROOT/"docs/verification/z19-ion-secant/characteristics/coupled/fluence"
 TRIAL = BASE/"reference/leg"
@@ -190,6 +190,36 @@ class StageReplay(unittest.TestCase):
                 path.write_text(invalid)
                 with self.assertRaises(ValueError):
                     restart_steps(folder,120)
+
+    def test_mixed_history_join(self):
+        source = SAVED.parent/"transition/mixed/leg"
+        with tempfile.TemporaryDirectory() as tmp:
+            first,leg,out = (Path(tmp)/key for key in ("first","leg","out"))
+            first.mkdir()
+            leg.mkdir()
+            for step in range(231,235):
+                target = first if step<=232 else leg
+                shutil.copy(source/f"step-{step}.h5",target)
+                shutil.copytree(source/f"checkpoint-{step}",target/f"checkpoint-{step}")
+            for name in ("steps.csv","restart.csv","cost.csv","writes.csv","work.csv"):
+                lines=(source/name).read_bytes().splitlines(keepends=True)
+                (first/name).write_bytes(b"".join(lines[:3]))
+                (leg/name).write_bytes(lines[0]+b"".join(lines[3:]))
+            parent=source/"checkpoint-232"
+            collect(first,leg,parent,234,out)
+            self.assertEqual(restart_steps(out,234),[232])
+            for file in source.rglob("*"):
+                if file.is_file():
+                    self.assertEqual((out/file.relative_to(source)).read_bytes(),file.read_bytes())
+            # Reusing a step number from another run must not pass.
+            invalid=Path(tmp)/"invalid"
+            shutil.copytree(source/"checkpoint-231",invalid/"checkpoint-232")
+            with self.assertRaisesRegex(ValueError,"Wrong restart"):
+                collect(first,leg,invalid/"checkpoint-232",234,invalid/"out")
+            (leg/"work.csv").write_text((leg/"work.csv").read_text().replace("233,","235,"))
+            with self.assertRaisesRegex(ValueError,"Missing step 233"):
+                collect(first,leg,parent,234,invalid/"out")
+            self.assertFalse((invalid/"out").exists())
 
     def test_sparse(self):
         meta = frames()
