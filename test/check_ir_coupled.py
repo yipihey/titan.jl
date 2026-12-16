@@ -14,12 +14,15 @@ from cloud_ray_balance import ray_grid
 from compare_cloud_states import read, shell_volume
 
 
-def fields(path):
+def fields(path, *, mixed=False):
     # The saved fields are all scalars and vectors. Ask for specific
     # datasets in a fixed order and round-trip the Float64 values.
     scalars = ("bath", "h", "depth", "pieces")
     vectors = ("lab", "χ", "q", "first", "scatter", "energy", "power_c",
                "average", "pressure", "stored", "residual", "scalar")
+    if mixed:
+        scalars += ("defect","pass")
+        vectors += ("transport","shift","change","ray")
     names = ["r", "T", "rho", "u", "w", "xH2", "flux"]
     names.extend(f"{i}/{name}" for i in (1, 2) for name in scalars + vectors)
     args = [arg for name in names for arg in ("-d", name)]
@@ -33,7 +36,7 @@ def fields(path):
         if key in scalars:
             data[name], = values
         else:
-            assert len(values) == (101 if key in ("r", "u", "w", "flux", "lab", "power_c") else 100)
+            assert len(values) == (101 if key in ("r", "u", "w", "flux", "lab", "power_c", "transport") else 100)
             data[name] = values
     return data
 

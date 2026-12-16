@@ -198,6 +198,8 @@ global conservation test.
 See the [accelerated scattering tests](acceleration/README.md).
 The [continuous replay](window/README.md) carries the inherited
 difference forward from step 200. No state or intensity is manually corrected.
+The [mixed transport experiment](mixed/README.md) tests the pressure
+and angular history updates over four steps from step 230.
 
 Use the unpacked series and commands above. Keep the output
 directories separate.
