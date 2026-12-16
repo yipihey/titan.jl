@@ -24,20 +24,41 @@ Radiation differences include the bath in their denominator.
 
 ## First accepted step
 
-The [verified prefix](through201/verified/accepted.csv) reaches
+The [verified prefix](first/accepted.csv) reaches
 the same two-part clock as step 201. The [maximum relative
-temperature difference](through201/verified/matched.csv) is
+temperature difference](first/matched.csv) is
 1.45 × 10⁻¹³ or less. Angular energy changes by at most
 8.38 × 10⁻¹¹ relative to the original, while scalar energy changes
-by up to 1.12 × 10⁻⁴. The [ledger](through201/verified/intervals.csv)
+by up to 1.12 × 10⁻⁴. The [ledger](first/intervals.csv)
 shows why. The largest new discrepancy is 7.14 × 10⁻¹² in the first
 interval and 2.94 × 10⁻¹² in the second. The largest accumulated
 endpoint difference is still 1.62 × 10⁻⁴.
 
-The [cold process measurement](through201/cost.csv) includes 383 s
+The [cold process measurement](series/cost.csv) includes 383 s
 of compilation in 771 s of step time with peak RSS of 6.67 GB.
-The [accepted step](through201/steps.csv) advanced 115,460,843 s
+The [accepted step](series/steps.csv) advanced 115,460,843 s
 without retries. The saved checkpoint is experimental.
+
+## Restart from 201
+
+The [uninterrupted trajectory](check203/accepted.csv) also matches the
+original two-part clocks at 202 and 203. At 203 the [maximum relative
+temperature difference](check203/matched.csv) reached 5.43 × 10⁻¹³
+or less. The scalar IR energy difference grew to 4.49 × 10⁻⁴
+relative to the original, while the angular energy difference was
+3.19 × 10⁻¹⁰. The [largest accumulated local discrepancy](check203/intervals.csv)
+within this trial decreased to 1.04 × 10⁻⁴ at the 203 endpoint.
+
+A fresh Julia process [resumed from 201](restart202/steps.csv) and
+reproduced every profile, material and angular dataset at 202.
+The first comparison of raw restart records flagged differences.
+The [restart check](equality.csv) accounts for all 26 H₂ transfer
+requests in both processes. The uninterrupted run reused its last
+transfer once. The cold process computed it again. The solver's
+`_transfer!` cache is process-local. File hashes and compressed
+lengths differ. Compare the outer checkpoint fields and the complete
+embedded HDF5 datasets separately. This comparison also requires
+equal next timestep, rejection counts, angular digest and step record.
 
 ## Reproduction
 
@@ -52,8 +73,8 @@ trial="$OUT/window200-6"
 PYTHONPATH=test:scripts python3 -B test/check_scatter_window.py \
     "$LEG" "$trial" 6 "$LAST" "$OUT/check-$LAST"
 PYTHONPATH=test:scripts python3 -B test/check_scatter_window.py \
-    "$LEG" "$d/window/through201" 6 201 "$OUT/verify201"
-diff -r "$d/window/through201/verified" "$OUT/verify201"
+    "$LEG" "$d/window/series" 6 203 "$OUT/verify203"
+diff -r "$d/window/check203" "$OUT/verify203"
 ```
 
 Run a cold restart independently once checkpoint 201 is available.
@@ -64,10 +85,8 @@ measurements can differ.
 resume="$OUT/resume201-6"
 "${j[@]}" scripts/stream_scatter_window.jl 6 "${inputs[@]}" \
     "$trial/checkpoint-201" 202 "$resume"
-for name in steps restart; do
-    grep '^202,' "$trial/$name.csv" > "$OUT/$name.control"
-    tail -1 "$resume/$name.csv" | cmp - "$OUT/$name.control"
-done
-h5diff -q "$resume/step-202.h5" "$trial/step-202.h5"
-h5diff -q "$resume/checkpoint-202/stream.h5" "$trial/checkpoint-202/stream.h5"
+export PYTHONPATH=test:scripts
+python3 -B test/check_ir_restart.py "$trial" "$resume" 202 "$OUT/new.csv"
+python3 -B test/check_ir_restart.py "$d/window/series" "$d/window/restart202" 202 "$OUT/saved.csv"
+cmp "$OUT/saved.csv" "$d/window/equality.csv"
 ```
