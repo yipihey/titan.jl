@@ -52,7 +52,8 @@ def stage(source, stop, out):
     }
     for name, dest in exports.items():
         copy(source/name, dest)
-    chemistry.check(out, out, out/"chemistry")
+    chemistry.check(out, out, out/"chemistry", include_lw=True)
+    (out/"chemistry/lw-step.csv").rename(out/"lw/lw-step.csv")
 
 
 def archive(source, stop, dest, project):

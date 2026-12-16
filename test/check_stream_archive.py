@@ -82,17 +82,21 @@ def verify(archive, output, project):
     continuation.audit(series,archive/"checked.csv",archive/"lw/faces.csv.gz",output/"tracking")
     closure.audit(series,archive/"energy",output/"closure.csv",archive=True,
                   export=output/"verified.json")
-    chemistry.check(archive,series,output/"chemistry")
+    # Older archives predate the LW fractional change export.
+    lw = (archive/"lw/lw-step.csv").is_file()
+    chemistry.check(archive,series,output/"chemistry",include_lw=lw)
     comparisons = {"boundary.csv":"boundary.csv", "lw/summary.csv":"summary.csv",
                    "lw/history.csv":"tracking/history.csv", "recovery.csv":"tracking/recovery.csv",
                    "energy/closure.csv":"closure.csv", "energy/verified.json":"verified.json"}
     for table in ("centre","integrated","power"):
         name = f"chemistry/{table}.csv"
         comparisons[name] = name
+    if lw:
+        comparisons["lw/lw-step.csv"] = "chemistry/lw-step.csv"
     for original,new in comparisons.items():
         if (archive/original).read_bytes() != (output/new).read_bytes():
             raise ValueError(f"Reconstruction differs from {original}")
-    print("Matched all nine tables and exports in",archive)
+    print("Matched",len(comparisons),"tables and exports in",archive)
 
 
 if __name__ == "__main__":
