@@ -108,6 +108,26 @@ range from 27.9 to 73.0 s after the cold start of the new process.
 Peak RSS including compilation was 7.08 GB. Each process shared
 the host with other calculations.
 
+## Matched half steps
+
+The [twenty-step trial](half/steps.csv) covers the same ten
+intervals from 230. Each accepted duration is exactly half the
+corresponding recorded duration. Both clock words match at every
+coarse endpoint. The [first eight steps](half-prefix.csv) also
+reproduce the earlier four-interval refinement. Check both full
+checkpoint contracts separately because the longer reference
+changes the digest of the schedule. All remaining fields including
+the native material data agree exactly.
+
+At the clock of 240 the [largest density difference](half-check/compared/profiles.csv)
+is +1.65% in shell 2. The original temperature is 0.236% higher
+at the centre and the H₂ fraction is 0.265% lower. Angular energy
+differs by 0.560%. The [peak LW energy difference](half-check/compared/lw.csv)
+is 6.79% of the refined field maximum. Its estimated direct effect
+on fractional H₂ destruction remains below 1.35 × 10⁻²⁴ at this
+endpoint. The [pair depth](half-check/intervals.csv) reaches
+12.12 compared with 12.45 in the original experiment.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction) and set
@@ -134,4 +154,14 @@ cmp "$OUT/retry235/errors.csv" "$v/retry235/errors.csv"
 python3 -B test/check_ir_restart.py "$v/leg" "$OUT/retry235" 235 "$OUT/repeat.csv"
 python3 -B test/check_ir_restart.py "$v/leg" "$v/retry235" 235 "$OUT/saved.csv"
 cmp "$OUT/saved.csv" "$v/equality.csv"
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$a/steps.csv" 2 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 250 "$OUT/half240"
+h="$OUT/half240-check"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$v/half" 230 250 "$h" "$a" 2
+python3 -B test/compare_ir_trials.py "$a" "$v/half" 2 10 "$h/compared"
+python3 -B test/check_mixed_lw.py "$a" "$v/half" 2 "$h/compared/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$v/half" 230 250 "$h/history.csv"
+python3 -B test/check_ir_restart.py --half-prefix "$p/half" "$v/half" "$p/leg" "$a" "$OUT/half-prefix.csv"
+diff -r "$v/half-check" "$h"
+cmp "$OUT/half-prefix.csv" "$v/half-prefix.csv"
 ```

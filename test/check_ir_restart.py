@@ -25,6 +25,7 @@ def check_errors(folder,step):
     attempts=[list(g) for _,g in groupby(data,key=lambda r:r["dt"])]
     assert len(attempts)==1+int(selected(folder,"restart",step)["error_rejections"])
     accepted=selected(folder,"steps",step)
+    summary=[]
     for i,terms in enumerate(attempts,1):
         groups={r["family"]:r for r in terms}
         bands={f"E{g}" for g in range(1,7)}
@@ -36,17 +37,23 @@ def check_errors(folder,step):
         assert all("E"+groups[k]["component"]==k for k in bands)
         assert float(groups["E"]["value"])==max(float(groups[k]["value"]) for k in bands)
         assert (peak<=1.2)==(i==len(attempts))
+        leader=max((r for r in terms if r["family"] not in bands),key=lambda r:float(r["value"]))
+        summary.append(dict(step=step,attempt=i,accepted=int(i==len(attempts)),dt=leader["dt"],
+                            family=leader["family"],index=leader["k"],component=leader["component"],
+                            peak=peak,IR=groups["E1"]["value"],LW=groups["E3"]["value"]))
     assert peak==float(accepted["err_est"]) and terms[0]["dt"]==accepted["dt"]
+    return summary
 
 
-def compare(left, right, step):
+def compare(left, right, step, *, contracts=None):
     def exact(a,b,*opts):
         subprocess.run(["h5diff","-q",*opts,a,b],check=True)
     assert left.resolve()!=right.resolve()
     snapshot=Path(f"step-{step}.h5")
     checkpoint=Path(f"checkpoint-{step}")/"stream.h5"
     records=[]
-    for label,folder in (("uninterrupted",left),("resumed",right)):
+    labels=("uninterrupted","resumed") if contracts is None else ("short","extended")
+    for label,folder in zip(labels,(left,right),strict=True):
         profile=folder/snapshot
         path=folder/checkpoint
         checksum=digest(path)
@@ -73,7 +80,16 @@ def compare(left, right, step):
     exact(left/snapshot,right/snapshot)
     with TemporaryDirectory() as tmp:
         inputs=[p/checkpoint for p in (left,right)]
-        exact(*inputs,"--exclude-path","/native")
+        exclude=["--exclude-path","/native"]
+        if contracts is not None:
+            # The schedule digest covers even the unused suffix.
+            # Require each full expected contract before comparing all
+            # other checkpoint fields and the embedded HDF5 data.
+            from check_stream_red import snapshot as checked_snapshot
+            for path,contract in zip(inputs,contracts,strict=True):
+                checked_snapshot(path.parent,contract)
+            exclude.extend(["--exclude-path","/contract"])
+        exact(*inputs,*exclude)
         files=[Path(tmp)/name for name in ("a.h5","b.h5")]
         for source,dest in zip(inputs,files,strict=True):
             subprocess.run(["h5dump","-d","/native","-b","NATIVE","-o",dest,source],
@@ -84,7 +100,28 @@ def compare(left, right, step):
     return records
 
 
+def half_prefix(left,right,short,extended):
+    from check_ir_mixed_trial import mixed_contract
+    old=rows(short/"steps.csv")
+    new=rows(extended/"steps.csv")
+    assert 0<len(old)<len(new) and new[:len(old)]==old and old[0]["step"]=="231"
+    contracts=[mixed_contract(230,path,2)[1] for path in (short,extended)]
+    assert len(rows(left/"steps.csv"))==2*len(old)
+    for step in range(231,231+2*len(old)):
+        yield from compare(left,right,step,contracts=contracts)
+
+
 if __name__=="__main__":
+    if __debug__ and sys.argv[1:2]==["--errors"] and len(sys.argv)==5:
+        folder=Path(sys.argv[2])
+        steps=[int(r["step"]) for r in rows(folder/"steps.csv")]
+        assert steps==list(range(steps[0],int(sys.argv[3])+1))
+        assert set(steps)=={int(r["step"]) for r in rows(folder/"errors.csv")}
+        save(Path(sys.argv[4]),[r for k in steps for r in check_errors(folder,k)])
+        sys.exit(0)
+    if __debug__ and sys.argv[1:2]==["--half-prefix"] and len(sys.argv)==7:
+        save(Path(sys.argv[6]),list(half_prefix(*map(Path,sys.argv[2:6]))))
+        sys.exit(0)
     if not __debug__ or len(sys.argv)!=5:
         raise SystemExit("Expected UNINTERRUPTED RESTARTED STEP NEW_CSV")
     save(Path(sys.argv[4]),compare(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3])))
