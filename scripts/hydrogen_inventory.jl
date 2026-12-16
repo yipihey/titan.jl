@@ -11,7 +11,7 @@ import Titan.PrimordialNet as Net
 using Titan.ModelAtom: solve_cr_triplet_thermo
 using StaticArrays
 
-function atom(T,d,E,pt,columns,width,h,e,m,p,eq)
+function atom(T,d,E,pt,columns,width,h,e,m,p,eq,solve_atoms=solve_cr_triplet_thermo)
     # The primordial branch of eval_eos_cr, with the supplied conserved
     # neutral and electron densities. Include the trial shell in N(H).
     outer,he1,he2 = columns
@@ -22,10 +22,21 @@ function atom(T,d,E,pt,columns,width,h,e,m,p,eq)
     dh = Net.lnZ_atom(Net.HI_DATA,T,nc,a)-eq.lnZH_id
     dhe = Net.lnZ_atom(Net.HEI_DATA,T,nc,b)-eq.lnZHe_id
     dhep = Net.lnZ_atom(Net.HEII_DATA,T,nc,b)-eq.lnZHep_id
-    solve_cr_triplet_thermo(T,e,h,p,d.nHe,d.nHep,d.nHepp,E,pt.ng,pt.edges_ev;
+    solve_atoms(T,e,h,p,d.nHe,d.nHep,d.nHepp,E,pt.ng,pt.edges_ev;
         dr=width,N_col_H=outer+h*width,N_col_He1=he1,N_col_He2=he2,nc,
         α3_H=a,α3_He=b,dmu_H=(μH+dh)-μp-μe,dmu_He2=(μHep+dhep)-μHepp-μe,
         dmu_He1=(μHe+dhe)-(μHep+dhep)-μe-nc*b*Net.HEII_DATA[1][3])
+end
+
+# The sum of H⁺ and H₂⁺ is unaffected by transfer between them.
+# Only mutual neutralization and dissociative recombination change
+# that sum through this part of the network.
+function ion_source(T,h,e,p,ions,eq)
+    mn = Net.k_hm_mutneut(T)
+    dr = Net.k_h2p_dr(T)
+    neutralize = mn*(ions.nHm*p-Net._scx(eq.lnK_H-eq.lnK_Hm,h,h))
+    recombine = dr*(ions.nH2p*e-Net._scx(eq.lnK_H-eq.lnK_H2p,h,h))
+    (;net=-neutralize-recombine,loss=mn*ions.nHm*p+dr*ions.nH2p*e)
 end
 
 function residual(x,cols,y,with_molecules)
@@ -38,16 +49,13 @@ function residual(x,cols,y,with_molecules)
     cr = atom(T,d,E,pt,cols,width,h,e,m,p,eq)
     # H₂⁺ stationarity cancels radiative association, H⁻ conversion
     # and charge transfer against dissociative recombination.
-    mn = Net.k_hm_mutneut(T)
-    dr = Net.k_h2p_dr(T)
-    neutralize = mn*(q.ions.nHm*p-Net._scx(eq.lnK_H-eq.lnK_Hm,h,h))
-    recombine = dr*(q.ions.nH2p*e-Net._scx(eq.lnK_H-eq.lnK_H2p,h,h))
-    molecular = -neutralize-recombine
+    ion = ion_source(T,h,e,p,q.ions,eq)
+    molecular = ion.net
     fr,_ = Net._hd_exchange(T,d.nD,d.nDp,d.nHD,h,p,m)
     cx = Net.hd_k50(T)*d.nD*p-Net.hd_k51(T)*d.nDp*h
     base = cr.net_ion_H-cx+fr
     net = with_molecules ? base+molecular : base
-    loss = with_molecules ? mn*q.ions.nHm*p+dr*q.ions.nH2p*e : zero(p)
+    loss = with_molecules ? ion.loss : zero(p)
     scale = d.nHp/dt + loss + cr.α_eff_ne_H*p +
             Net.hd_k50(T)*d.nD*p + Net.hd_k53(T)*d.nHD*p
     isfinite(scale) && scale>0 || error("Invalid proton loss scale")
