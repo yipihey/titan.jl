@@ -8,6 +8,7 @@ import ..IonExchange as X
 import ..PrimordialCell as Cell
 import ..PrimordialTR as TR
 import ..ReactingFlow as Flow
+using ..MolecularInventory: InvalidProposal
 using Titan.Constants: A_RAD, C_LIGHT
 using Titan.Residuals: _thin_flux_over_c, _outer_flux_over_c, _angular_coefficients, _ir_update
 using Titan.Residuals: _radiation_face_energy, _work_pressure, _thin_work_pressure, _force_work
@@ -20,6 +21,9 @@ using ForwardDiff
 
 const NG=6
 const N=11+NG
+struct InvalidTransport <: InvalidProposal
+    index::CartesianIndex{2}
+end
 
 function geometry(r,cells,ot,rad)
     @assert rad.enabled && rad.ngroups==NG && !rad.compton && rad.outer_bc==:cmb
@@ -179,7 +183,7 @@ function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
         end
     end
     score,where=findmax(abs.(raw./scale))
-    isfinite(score) || error("Invalid transported state")
+    isfinite(score) || throw(InvalidTransport(where))
     merit=max(score,maximum(k->abs(TR.helium_direction(states[k],a[k].history[10],dt).raw[10]),1:n))
     (;states,fac,y,F,power,div,raw,scale,thermal,score,where,c,merit,ir_lo,motion)
 end

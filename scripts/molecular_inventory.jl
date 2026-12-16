@@ -45,7 +45,8 @@ struct NoConvergence <: Exception
     error::Float64
     row::Int
 end
-struct InvalidKineticScale <: Exception end
+abstract type InvalidProposal <: Exception end
+struct InvalidKineticScale <: InvalidProposal end
 NoConvergence(reason,error)=NoConvergence(reason,error,0)
 
 function magnitude(r)
@@ -131,9 +132,9 @@ function kinetic_proposal(f,args...)
     try
         f(args...)
     catch ex
-        # A finite log-density proposal can overflow a reaction product.
+        # Positive trial densities can still overflow rates or fluxes.
         # Reject that proposal only. Errors at the initial state propagate.
-        ex isa InvalidKineticScale || rethrow()
+        ex isa InvalidProposal || rethrow()
         nothing
     end
 end

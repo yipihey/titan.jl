@@ -2,6 +2,15 @@ include("test_ion_line_transport.jl")
 include("../scripts/ion_motion.jl")
 import .IonMotion as Moving
 
+@testset "Only failed proposals can be discarded" begin
+    bad(x)=throw(RT.InvalidTransport(x))
+    ind=CartesianIndex(12,3)
+    @test isnothing(MI.kinetic_proposal(bad,ind))
+    @test_throws RT.InvalidTransport bad(ind)
+    @test_throws BoundsError MI.kinetic_proposal(first,Int[])
+    @test MI.kinetic_proposal(+,2,3)==5
+end
+
 @testset "Algebraic balances have their own inventory target" begin
     t=(raw=zeros(17,3),scale=fill(2.,17,3))
     t.raw[14,3]=1.e-9
