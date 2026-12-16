@@ -30,6 +30,14 @@ three adaptive retries. The fixed steps also match the original
 refinement. Adaptive step 292 reproduces the earlier continuation
 after one extra transfer to rebuild a cold cache.
 
+A [fresh process](results/restart.csv) reads the candidate checkpoint
+at 293. It repeats all seven attempts up to 297, including three
+rejections. All 7,000 records across 14 radiation stages agree after
+removing process-local call numbers. The accepted states, angular
+histories, errors and controller decisions agree exactly. Step 294
+requires 12 H₂ line transfers instead of 11 to rebuild the cache.
+The remaining transfer counts agree.
+
 The [step timers](results/steps.csv) cover the coupled solve
 including in-step observers. Compare each [warmed pair](results/timing.csv)
 from the second accepted step through the last on the same two-word
@@ -90,13 +98,52 @@ and impulse tables, parts counts accepted intervals.
   Pressure is sensitive to this approximation. This calculation
   cannot establish a physical bounce or protostar.
 
+## How accurately must we predict the LW band?
+
+Keep full prediction in this hot interval. The [shell comparison](results/lw-feedback.csv)
+estimates the direct effect of using the preceding LW energy density
+at fixed final gas, column and opacity. The same substitution has
+very different consequences for the two equations. At step 294 in
+shell 14 it changes the H₂ fraction source integrated over the step
+by 1.23 × 10⁻¹² and changes the continuum absorption term by 1.83
+in units of the gas specific sound speed squared. Even this shell
+still lies within the shielding temperature range at that step.
+The latter quantity measures stiffness. The coupled gas would respond
+to the radiation and this number cannot predict its temperature error.
+
+For each of 100 fixed shells, sum right-endpoint rates times the
+accepted durations. The H₂ fraction x₂ counts hydrogen nuclei.
+The forward loss is x₂ k Δt where k includes shielding. The absolute
+net contribution uses the native signed LW reaction including its
+reverse. The reverse is independent of the group energy at fixed
+material. The lag columns sum Δt |δk| with and without the x₂ factor.
+The energy column gives the maximum Δt c κ₃ |δE₃| / cₛ² and the last
+column gives the single-step fraction error estimate at that peak.
+These estimates omit feedback and advection. They are local
+sensitivities, not trajectories.
+
+* Across all 12 intervals the largest sum of absolute lag estimates
+  is 5.71 × 10⁻⁹ in x₂ (shell 7). Its summed forward loss is
+  5.83 × 10⁻⁷ and the absolute net contribution sums to 6.23 × 10⁻¹³.
+  Forward and reverse largely cancel. Shielding here is extrapolated.
+* The in-range subset keeps only intervals with 10–10,000 K at all
+  three sampled times. It contains just the first three intervals
+  for shell 14. The temperature selection alone cannot validate an
+  external shielding column for a source inside the cloud.
+
+For the cooler cloud, the [tested shortcut](../../../../../../../../../../../lw-predictor/stage/lines/span/control/README.md)
+relaxes only the relative correction check in an intermediate
+prediction. Restore full prediction if exposure, accumulated
+chemical or energy estimates, momentum or radiation checks fail.
+Retain final verification and resolve any changes of illumination.
+
 ## How to reproduce
 
 From this verification checkout, use [the same environment](../../README.md#reproduction),
 solver `7dafa1ed41e8c15c987782523e3d5d6bf12e268e` and Julia 1.12.6.
 The first command checks the [archived experiment](archive.sha256)
 and rebuilds the results and explorer snapshot. The second reruns
-the four calculations sequentially, regenerates native profiles and
+the four calculations and the cold restart, regenerates native profiles and
 recomputes the chemistry. Use fresh output paths.
 
 ```bash

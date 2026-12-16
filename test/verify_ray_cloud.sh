@@ -46,6 +46,8 @@ if [[ $# == 6 ]]; then
         "${j[@]}" --project="$project" "${opts[@]}" scripts/ir_mixed_trial.jl \
             ${args[@]+"${args[@]}"} "${inputs[@]}" "$v/leg/checkpoint-291" "$stop" "$work/$name"
     done
+    "${j[@]}" --project="$candidate" -L scripts/mixed_energy_observer.jl -L scripts/observe_hot_stages.jl \
+        -L scripts/ir_ray_trial.jl scripts/ir_mixed_trial.jl "${inputs[@]}" "$work/free/checkpoint-293" 297 "$work/resumed"
     "${j[@]}" --project="$solver" test/cloud_core_replay.jl "${inputs[@]}" \
         "$v/leg" "$work/profiles" 291 303 --series "$work/original"
     "${j[@]}" --project="$solver" scripts/hot_chemistry.jl "${inputs[@]}" \
@@ -53,8 +55,11 @@ if [[ $# == 6 ]]; then
 else
     (cd "$d" && shasum -a 256 -c archive.sha256)
     xz -T1 -dc "$d/pairs.tar.xz" | tar -xf - -C "$work"
+    xz -T1 -dc "$d/resumed.tar.xz" | tar -xf - -C "$work"
 fi
+"${j[@]}" --project="$solver" test/check_ir_mixed_history.jl "$work/free" "$work/resumed" 293 297 "$out/resumed.csv"
 bash test/verify_hot_steps.sh --lw original "$v/leg" "$work" "$work/audit" "${j[@]}" --project="$solver"
+{ head -1 "$work/audit/history.csv"; sed -n '4,7p' "$work/audit/history.csv"; } | cmp - "$out/resumed.csv"
 python3 -B test/check_ray_cloud.py "$work" "$out/prior/x8" "$out/results" "$root" "$out/view"
 cp "$work/audit/closure.csv" "$work/audit/lw-midpoints.csv" "$out/results/"
 if [[ $# == 3 ]]; then

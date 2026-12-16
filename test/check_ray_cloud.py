@@ -9,8 +9,8 @@ from check_core_lw import intervals as exposure
 from check_core_motion import evaluate, reference, summarize
 from check_hot_chemistry import inventories
 from cloud_chemistry import CHANNELS
-from check_ir_workspace import SCRIPTS, energy
-from check_ir_restart import compare, digest, rows, save, selected
+from check_ir_workspace import SCRIPTS, energy, stages
+from check_ir_restart import check_errors, compare, digest, rows, save, selected
 from check_ir_mixed_trial import mixed_contract
 from check_lw_control import study
 from check_lw_timing import measure
@@ -46,6 +46,31 @@ def matched(left,right,n,expected):
     energy(left,right,n)
     assert a["angular"]==b["angular"]
     return a,b
+
+
+def check_restart(folder):
+    """Cold restart before the three rejected H2 attempts, through recovery."""
+    warm,cold=folder/"free",folder/"resumed"
+    _,candidate=contracts()
+    assert [int(x["step"]) for x in rows(cold/"steps.csv")]==list(range(294,298))
+    # In this interval every attempt completes both stages and saves
+    # five non-IR groups in all 100 shells. stages() verifies the indices
+    # before removing the process-local call numbers.
+    skip=sum(len(check_errors(warm,n)) for n in (292,293))*2*5*100
+    observed=stages(cold)
+    assert len(observed)==7*2*5*100 and observed==stages(warm)[skip:skip+len(observed)]
+    parent=digest(warm/"checkpoint-293/stream.h5")
+    for n in range(294,298):
+        a,b=matched(warm,cold,n,(candidate,candidate))
+        assert a["reuses"]-b["reuses"]==b["transfers"]-a["transfers"]==int(n==294)
+        attempts=check_errors(cold,n)
+        assert len(attempts)==1+int(n<=296)
+        if n<=296:
+            first=attempts[0]
+            assert (first["family"],first["component"],first["index"])==("x","2","14")
+        yield dict(step=n,parent=parent,attempts=len(attempts),dt=attempts[-1]["dt"],
+                   warm_transfers=a["transfers"],cold_transfers=b["transfers"],
+                   warm=a["checkpoint"],cold=b["checkpoint"],angular=b["angular"])
 
 
 def check_pair(folder,archived,adaptive):
@@ -116,11 +141,48 @@ def molecular_budget(folder,history):
                    **{k:r[k] for k in CHANNELS})
 
 
+def lw_feedback(folder,history):
+    """Compare direct LW chemistry and continuum sensitivity in each fixed shell."""
+    species=iter(rows(folder/"chemistry/species.csv"))
+    samples={}
+    for score,cells in history:
+        for cell in cells:
+            s=next(species)
+            k=cell["zone"]
+            assert (int(s["step"]),int(s["k"]))==(score["step"],k)
+            # x2 counts hydrogen nuclei. At fixed material the reverse
+            # term is independent of E, so the lag error uses only loss.
+            x2=2*float(s["nH2"])/float(s["nH_tot"])
+            net=2*float(s["lw"])/float(s["nH_tot"])*score["dt"]
+            loss=x2*cell["direct"]
+            # The inverse contribution inferred from the signed channel
+            # can cancel to the rounding scale of the independent loss.
+            assert 0<=x2<=1 and loss+net>=-32*math.ulp(loss)
+            samples.setdefault(k,[]).append(dict(
+                step=score["step"],valid=cell["valid"],loss=loss,net=net,
+                lag=x2*cell["held"],log_lag=cell["held"],energy=cell["absorption"]))
+    assert next(species,None) is None and len(samples)==100
+    for k,series in samples.items():
+        assert len(series)==len(history)
+        for label,subset in (("all",series),("in_range",[s for s in series if s["valid"]])):
+            if not subset:
+                continue
+            peak=max(subset,key=lambda s:s["energy"])
+            yield dict(shell=k,window=label,steps=len(subset),
+                       loss=math.fsum(s["loss"] for s in subset),
+                       abs_net=math.fsum(abs(s["net"]) for s in subset),
+                       abs_lag=math.fsum(s["lag"] for s in subset),
+                       abs_log_lag=math.fsum(s["log_lag"] for s in subset),
+                       peak_step=peak["step"],peak_energy=peak["energy"],
+                       lag_at_peak=peak["lag"])
+
+
 def verify(folder,archived,out,root,view):
     pairs=[check_pair(folder,archived,adaptive) for adaptive in (False,True)]
     out.mkdir()
     for name,groups in zip(("steps","attempts","timing"),zip(*pairs,strict=True),strict=True):
         save(out/f"{name}.csv",groups[0]+groups[1])
+    save(out/"restart.csv",list(check_restart(folder)))
     count=len(pairs[1][0])
     series=evaluate(folder,count,reference(root),adaptive=True)
     save(out/"motion.csv",series)
@@ -131,6 +193,7 @@ def verify(folder,archived,out,root,view):
     save(out/"ions.csv",[dict(step=n,shell=k,**cell)
                          for n,cells in ions.items() for k,cell in enumerate(cells,1)])
     save(out/"shell14.csv",list(molecular_budget(folder,history)))
+    save(out/"lw-feedback.csv",list(lw_feedback(folder,history)))
     pack(folder,root,count,view,adaptive=True,inventories=ions)
 
 
