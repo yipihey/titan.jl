@@ -60,7 +60,8 @@ def work_divergence(a,left,k,area,v,mass,energy,dv,dt,volume):
         return float((net*D(dt)+D(energy)*D(mass)*D(dv))/D(volume))
 
 
-def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,precise=False):
+def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,precise=False,
+         replay_work=None):
     lines,summary=passes(folder,n,N,data,cfg,allowance,moving=True,schedule=schedule)
     used=budget(folder,rate,allowance)
     snap=data[n][0]
@@ -106,6 +107,8 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
         r,u=geometry(new)
         v=[(a+b)/2 for a,b in zip(u0,u)]
         area=[4*math.pi/3*(a*a+a*b+b*b) for a,b in zip(r0,r)]
+        if replay_work:
+            replay=replay_work(s,r,new,old,area,v,mass,dt,field,energy,flux,bath)
         loss=[]
         err=[]
         first=[]
@@ -138,7 +141,11 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
                 exchange=[a["E"],-energy[g][k],a["absorption"],-a["emission"],-a["lines"]]
                 scale=math.fsum(map(abs,exchange))+abs(terms[0])+(abs(terms[3]) if left else 0.)
                 source=exchange+[tail if g==1 else 0.]
-                if precise:
+                if replay_work:
+                    div=replay(k,g,source,scale)
+                    assert abs(div-a["div"])<=16*EPS*math.fsum(map(abs,terms))
+                    rel=max(abs(math.fsum(source+[x])) for x in (div,a["div"]))/scale
+                elif precise:
                     div=work_divergence(a,left,k,area,v,mass[k],energy[g][k],b["dv"],dt,V)
                     rel=max(abs(math.fsum(source+[x])) for x in (div,a["div"]))/scale
                 else:
@@ -151,7 +158,7 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
                 assert first[-1]<64*EPS,(k,g,first[-1])
                 change=a["E"]-energy[g][k]
                 delta.extend([change,drift])
-                total.extend([change,*terms])
+                total.extend((change,div) if replay_work else (change,*terms))
                 if k==99:
                     surface.extend([dt*t for t in face[:2]])
             storage.append(V*math.fsum(delta))
@@ -162,7 +169,8 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
                 cool.append(k)
             profile.append(dict(i=i,k=k+1,T=b["T"],r=b["r"],u=b["u"],h2=b["h2"],
                                 lw=field[3][k]["E"],exposure=field[3][k]["E"]*dt*rate))
-        check=audit(old,new,base,mass,halo,cfg["hydro"],dt,loss,coupled=TOL)
+        check=audit(old,new,base,mass,halo,cfg["hydro"],dt,loss,coupled=TOL,
+                    observe_face=replay_work.face if replay_work else None)
         # Neither of these is a net rate. The first ignores shielding
         # and the second counts gross absorption before re-emission.
         for name,values in (("exposure",exposure),("absorption",absorption)):

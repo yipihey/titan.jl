@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Titan • Run 69 / Timestep comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1119;color:#e8edf4;font:15px/1.5 system-ui,sans-serif}
+main{max-width:970px;margin:auto;padding:24px 15px}header{color:#82ebce;letter-spacing:.12em;font-size:12px}
+h1{font-size:clamp(23px,4vw,34px);margin:5px 0}p{margin:6px 0 14px;color:#b3c3d6;max-width:86ch}
+section{background:#111b27;border:1px solid #2b394a;border-radius:12px;padding:14px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+button,select{background:#192637;border:1px solid #3a4e65;color:inherit;padding:9px 8px;border-radius:6px;font:inherit;max-width:100%}
+button,select,input{cursor:pointer}button:hover,select:hover{border-color:#80e0c3}
+input{accent-color:#80e0c3;min-width:0;width:100%;flex:1}#quantity{flex:auto}
+#plot{display:block;width:100%;height:300px;touch-action:pan-y;cursor:crosshair}
+#clock{font:14px ui-monospace,monospace}table{font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse}
+th,td{padding:5px 0;border-bottom:1px solid #2b394a;text-align:right}
+th{font-size:12px;color:#b3c3d6;font-weight:500}td:first-child,th:first-child{text-align:left}td:last-child{font-family:ui-monospace,monospace}
+summary{cursor:pointer;margin:16px 0 8px}small{color:#98adc3}b{font-weight:600}
+@media(max-width:600px){main{padding:14px 10px}section{padding:10px}#plot{height:244px}table{font-size:13px}#clock{font-size:12px}.row{gap:6px}}
+</style></head><body><main>
+<header>TITAN &nbsp; / &nbsp; RUN 69 &nbsp; · &nbsp; NUMERICAL EXPERIMENT</header>
+<h1>Following the same gas mass</h1>
+<p>Compare two cloud starts at the mass inside Run 69’s first shell at checkpoint 292.</p>
+<section>
+<div class="row"><select id="quantity" aria-label="Quantity"></select>
+<select id="window" aria-label="Time range"><option value="260">After 260</option><option value="254">Full span</option><option value="278">Through 278</option><option value="292">From 292</option></select>
+<select id="origin" aria-label="Starting state"><option value="">Both starts</option><option>260</option><option>254</option></select></div>
+<p id="note"></p>
+<canvas id="plot" aria-label="History versus physical time"></canvas>
+<div id="clock"></div>
+<div class="row"><button id="play">Play</button><input id="time" type="range" aria-label="Checkpoint"><button id="download">Export CSV</button></div>
+<table><thead><tr><th>Start</th><th>Parts per interval</th><th id="units"></th></tr></thead><tbody id="values"></tbody></table>
+<small>Dots show accepted substeps. The cursor selects a recorded checkpoint. A dash means no sample at that clock.</small>
+</section>
+<section style="margin-top:12px">
+<b>What changed the velocity?</b>
+<div class="row"><select id="face" aria-label="Mass face"><option value="7">Face 7</option><option value="8" selected>Face 8</option><option value="19">Face 19</option><option value="20">Face 20</option></select>
+<button id="forces">Export budget</button></div>
+<p id="mass"></p>
+<table><thead><tr><th>m/s</th><th>1 part</th><th>2 parts</th><th>4 parts</th></tr></thead><tbody id="budget"></tbody></table>
+<small>Each column integrates acceleration from checkpoint 260 on that run’s accepted steps. Faces 7 and 8 bracket the marked mass. Faces 19 and 20 sample the compression region. Closure gives the final velocity minus the initial velocity and all four contributions. The export uses cm/s.</small>
+</section>
+<details open><summary>Reading the comparison</summary>
+<p>Time is in hours relative to checkpoint 292. Nominal parts give the number of equal steps proposed over each original interval. A failed attempt can split a step. The four-part study ends at 278. The archive supplies times and the original reference curve. Each trial evolves its own gas, radiation and chemistry.</p>
+<p>The marked mass is 3.36027 × 10²⁷ g. Radius assumes constant density within each shell. Velocity interpolates linearly in radius between faces. Central cells contain different masses at the two starts. Use the same start for a timestep comparison.</p>
+<p>Small equation residuals do not establish timestep convergence. These component trials do not demonstrate protostar formation. The export contains every accepted substep in cgs units. Column n gives the starting checkpoint and i/N the fraction of the interval completed. Time in the export is in seconds relative to 292.</p>
+</details>
+</main>
+<script type="text/plain" id="records">__HISTORY__</script>
+<script type="text/plain" id="forcesData">__BUDGET__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id)
+const source=$("records").textContent.trim()
+const forceSource=$("forcesData").textContent.trim()
+function parse(raw){
+ const [head,...lines]=raw.split("\n"),keys=head.split(",")
+ return lines.map(line=>Object.fromEntries(line.split(",").map((x,i)=>[keys[i],x===""?null:+x])))
+}
+const points=parse(source),forces=parse(forceSource)
+const quantities=[
+ ["mass_velocity","Velocity at marked mass","m/s","Positive means outward. Grey shows the archived Run 69.",0.01,"original_u"],
+ ["mass_radius","Radius at marked mass","km","Radius enclosing the marked gas mass. The grey curve follows the archive.",1e-5,"original_r"],
+ ["T","Central temperature","K","Temperature of the innermost gas shell.",1],
+ ["rho","Central density","g/cm³","Gas mass divided by the volume of the first shell.",1],
+ ["h2","Central H₂ fraction","fraction","Fraction of hydrogen nuclei in molecular hydrogen.",1],
+ ["mp","Central H₂⁺ fraction","fraction","Fraction of hydrogen nuclei in molecular hydrogen ions.",1],
+ ["net_accel","First face acceleration","cm/s²","Velocity change over the accepted step divided by its duration.",1],
+ ["group","Group energy error","relative","Largest normalized residual over all groups and shells. Both the stored and independently reconstructed equations must pass.",1],
+ ["roundoff","Work reconstruction difference","relative","Largest difference between recorded divergence and the 50-digit calculation, scaled by the radiation equation norm.",1],
+ ["rounded","Error from rounded face fields","relative","Recomputing work directly from rounded pressure and flux can lose precision. This curve shows the apparent group residual in that calculation.",1],
+ ["change_density","Density change per step","|Δ ln ρ|","Largest absolute logarithmic density change across the 100 shells.",1],
+ ["work","Newton corrections","count","Sum across all line coupling passes on the accepted attempt.",1]]
+for(const [key,label] of quantities)$("quantity").add(new Option(label,key))
+const traces=[[260,1,"#ffb160"],[260,2,"#68e6c9"],[260,4,"#c1a0ff"],[254,1,"#ff8494"],[254,2,"#69b8ff"]].map(([start,n,color])=>({
+ label:String(start),parts:n,color,rows:points.filter(d=>d.start===start&&d.parts===n)}))
+const reference=new Map()
+for(const x of points)if(x.i===x.N)reference.set(x.n+1,x)
+traces.push({label:"Archive",parts:"—",color:"#b2becd",rows:[...reference.values()].sort((a,b)=>a.seconds-b.seconds)})
+const plot=$("plot"),slider=$("time")
+let frame=273,timer,nearest
+function select(n){
+ frame=Math.max(+slider.min,Math.min(+slider.max,n))
+ slider.value=frame
+ draw()
+}
+function setRange(){
+ const mode=+$("window").value
+ slider.min=mode===278?261:mode===292?292:mode===254?255:261
+ slider.max=mode===278?278:303
+ select(frame)
+}
+function drawBudget(){
+ const j=+$("face").value
+ const mass=forces.find(x=>x.j===j).mass
+ $("mass").textContent="Step "+frame+" · "+mass.toExponential(4)+" g enclosed"
+ const values=[1,2,4].map(n=>forces.find(x=>x.step===frame&&x.j===j&&x.parts===n))
+ const labels={initial:"Initial",pressure:"Pressure",gravity:"Gravity",viscous:"Viscosity",radiation:"Radiation",velocity:"Final",error:"Closure"}
+ $("budget").innerHTML=Object.entries(labels).map(([key,label])=>"<tr><td>"+label+"</td>"+values.map(
+    r=>"<td>"+(r?Number((r[key]*.01).toPrecision(key==="error"?2:5)).toString():"—")+"</td>").join("")+"</tr>").join("")
+}
+function draw(){
+ drawBudget()
+ const [key,,unit,note,factor,original]=quantities.find(q=>q[0]===$("quantity").value)
+ $("note").textContent=note
+ $("units").textContent=unit
+ const time=n=>reference.get(n).seconds/3600
+ const start=time(+slider.min),end=time(+slider.max)
+ const startFilter=$("origin").value
+ const active=traces.filter(t=>!startFilter||t.label===startFilter||t.label==="Archive").map(t=>{
+   const name=t.label==="Archive"?original:key
+   return {...t,series:t.rows.filter(x=>name&&x.seconds/3600>=start&&x.seconds/3600<=end&&x[name]!=null)
+     .map(d=>[d.seconds/3600,d[name]*factor])}
+ })
+ const ys=active.flatMap(t=>t.series.map(x=>x[1]))
+ let lo=Math.min(...ys),hi=Math.max(...ys)
+ const pad=(hi-lo)*.08||1
+ lo-=pad;hi+=pad
+ const W=plot.clientWidth,H=plot.clientHeight,pixel=devicePixelRatio||1,c=plot.getContext("2d")
+ plot.width=W*pixel;plot.height=H*pixel;c.scale(pixel,pixel)
+ const x=a=>68+(W-82)*(a-start)/(end-start),y=b=>10+(H-51)*(hi-b)/(hi-lo)
+ nearest=px=>{
+   let best=+slider.min
+   for(let j=best+1;j<=+slider.max;j++)if(Math.abs(px-x(time(j)))<Math.abs(px-x(time(best))))best=j
+   return best
+ }
+ function line(x0,y0,x1,y1,color){
+   c.strokeStyle=color;c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke()
+ }
+ c.font="11px ui-monospace,monospace";c.fillStyle="#acbdd0"
+ for(let i=0;i<=4;i++){
+   const z=lo+(hi-lo)*i/4
+   line(68,y(z),W-14,y(z),"#273747")
+   c.textAlign="right";c.fillText(z&&Math.abs(z)<.001?z.toExponential(1):Number(z.toPrecision(3)).toString(),62,y(z)+4)
+   const h=start+(end-start)*i/4
+   c.textAlign=i===4?"right":"center";c.fillText(h.toFixed(1),x(h),H-23)
+ }
+ c.textAlign="center";c.fillText("Hours from 292",W/2,H-5)
+ if(lo<0&&hi>0)line(68,y(0),W-14,y(0),"#68788a")
+ line(x(time(frame)),10,x(time(frame)),H-41,"#eaf2ff")
+ const rows=[]
+ for(const t of active){
+   if(t.label==="Archive"&&!original)continue
+   c.strokeStyle=t.color;c.fillStyle=t.color;c.lineWidth=1.65;c.beginPath()
+   for(const [h,z] of t.series)c.lineTo(x(h),y(z))
+   c.stroke()
+   let current="—"
+   for(const [h,z] of t.series){
+     const selected=h===time(frame)
+     if(selected)current=Number(z.toPrecision(6)).toString()
+     c.beginPath();c.arc(x(h),y(z),selected?4:1.7,0,Math.PI*2);c.fill()
+   }
+   rows.push('<tr><td style="color:'+t.color+'">● '+t.label+'</td><td>'+t.parts+'</td><td>'+current+'</td></tr>')
+ }
+ $("values").innerHTML=rows.join("")
+ $("clock").textContent="Step "+frame+"  ·  "+time(frame).toFixed(5)+" h"
+}
+slider.oninput=()=>select(+slider.value)
+$("quantity").onchange=draw;$("window").onchange=setRange
+$("origin").onchange=draw
+plot.onpointermove=plot.onpointerdown=e=>{if(!timer)select(nearest(e.clientX-plot.getBoundingClientRect().left))}
+$("play").onclick=()=>{
+ if(timer){clearInterval(timer);timer=null;$("play").textContent="Play";return}
+ $("play").textContent="Pause"
+ timer=setInterval(()=>select(frame===+slider.max?+slider.min:frame+1),350)
+}
+$("face").onchange=drawBudget
+function download(raw,name){
+ const a=document.createElement("a")
+ a.href=URL.createObjectURL(new Blob([raw+"\n"],{type:"text/csv"}));a.download=name
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$("download").onclick=()=>download(source,"titan-moving-cloud.csv")
+$("forces").onclick=()=>download(forceSource,"titan-velocity-budget.csv")
+window.addEventListener("resize",draw);setRange()
+</script></body></html>

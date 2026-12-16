@@ -30,7 +30,7 @@ def geometry(frame):
     return [0.]+[a["r"] for a in frame],[0.]+[a["u"] for a in frame]
 
 
-def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None):
+def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None,observe_face=None):
     n=len(old)
     r0,u0=geometry(old)
     r1,u1=geometry(new)
@@ -109,6 +109,8 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None):
             norm+=dt*abs(accel)
         momentum.append(abs(defect)/norm)
         assert momentum[-1]<=320*EPS+(coupled or 0.),(j,defect,norm)
+        if observe_face:
+            observe_face(j,dt*dp/mu,-dt*g,dt*visc/mu,dt*accel if coupled else 0.)
         # The same norm also bounds both gross pressure tractions.
         # Allow 16 ulps for multiplying by the face displacement and
         # regrouping the pressure and stress work across the cut.

@@ -1,5 +1,13 @@
 # What limits the moving cloud before the hot start?
 
+**Revised verification limits.** The [momentum reconstruction](paired/README.md)
+recovers additional precision before evaluating pressure and force work.
+It identifies an earlier group 6 discrepancy after 272 in the finer
+260 run and one after 275 in the coarse 254 run. The final common
+verified clock in this original series is 272. The tables below preserve
+the results under the original CSV reconstruction for reproducibility.
+Use the [new comparison](paired/results/replay.html) for the corrected runs.
+
 **Keep the full Lyman–Werner (LW) checks.** Through the last common
 verified clock the largest residual belonged to LW before 768 of 1,490
 Newton corrections in accepted steps. Only one iterate could

@@ -48,7 +48,7 @@ def lw_cost(folder):
             possible=len(eligible),remaining=int(it[-1]["iter"]-eligible[0]["iter"]) if eligible else 0)
 
 
-def measure(folder,start,N,end,data,cfg,halo,rate,boundary,series):
+def measure(folder,start,N,end,data,cfg,halo,rate,boundary,series,*,replay_work=None):
     keys=attempts(folder,start,N,end,data)
     ref=data[292][0]
     target=ref["rho"][0]*shell_volume(0.,ref["r"][1])
@@ -94,7 +94,8 @@ def measure(folder,start,N,end,data,cfg,halo,rate,boundary,series):
         assert contract==previous
         profiles[j]=[dict(T=b["T"],r=b["r"],u=b["u"],h2=b["h2"],mp=b["mp"],
                           pressure=b["pressure"],lw=field[3][k]["E"]) for k,b in enumerate(new)]
-    steps,_,used=case(folder,start,N,data,cfg,halo,rate,0.,schedule=keys,inspect=inspect,precise=True)
+    steps,_,used=case(folder,start,N,data,cfg,halo,rate,0.,schedule=keys,inspect=inspect,precise=True,
+                      replay_work=replay_work)
     assert next(powers,None) is None and not used
     assert list(profiles)==list(range(start+1,end+1))
     costs=[dict(**key,**values) for key,values in lw_cost(folder)]

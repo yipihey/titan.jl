@@ -63,19 +63,29 @@ class Explorer(unittest.TestCase):
     def test_moving_replay_is_explicit_and_immutable(self):
         page=ROOT/"docs/verification/primordial-cell/stages/transport/lines/moving/turn/results/replay.html"
         raw=page.read_bytes()
+        paired=(page.parents[1]/"approach/paired/results/replay.html").read_bytes()
+        with self.assertRaises(HTTPError) as err:
+            self.get("paired.html")
+        self.assertEqual(err.exception.code,404)
+        self.assertNotIn("paired_replay",json.loads(self.get("data/runs.json")))
+        with self.assertRaisesRegex(ValueError,"Changed paired"):
+            server([self.run_dir],0,info,paired_sha256="0"*64)
         with self.assertRaises(HTTPError) as err:
             self.get("reversal.html")
         self.assertEqual(err.exception.code,404)
         self.assertNotIn("moving_replay",json.loads(self.get("data/runs.json")))
         with self.assertRaisesRegex(ValueError,"Changed reversal"):
             server([self.run_dir],0,info,reversal_sha256="0"*64)
-        with server([self.run_dir],0,info,prefix="/view",reversal_sha256=hashlib.sha256(raw).hexdigest()) as http:
+        with server([self.run_dir],0,info,prefix="/view",reversal_sha256=hashlib.sha256(raw).hexdigest(),
+                    paired_sha256=hashlib.sha256(paired).hexdigest()) as http:
             thread=threading.Thread(target=http.serve_forever,args=(0.01,))
             thread.start()
             try:
                 url=f"http://127.0.0.1:{http.server_port}/view/"
                 self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["moving_replay"])
                 self.assertEqual(urlopen(url+"reversal.html").read(),raw)
+                self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["paired_replay"])
+                self.assertEqual(urlopen(url+"paired.html").read(),paired)
                 with self.assertRaises(HTTPError) as err:
                     urlopen(url+"trials.tar.xz")
                 self.assertEqual(err.exception.code,404)
