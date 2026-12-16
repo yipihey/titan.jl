@@ -42,7 +42,8 @@ Forward and reverse rates can cancel, a pulse can arrive during
 the step, and changes to flux can affect other shells.
 The [direct sensitivity test](lw-exposure/README.md) separates
 the two rates by doubling the LW energy on private copies of
-2,000 shell states from steps 211–230.
+2,000 shell states from steps 211–230. The [step 226 retry](retry226/README.md)
+was controlled by the central density error.
 
 The [step 67 example](through130/lw/solver/README.md) shows why
 further suppressing the contribution to a global norm is risky.
