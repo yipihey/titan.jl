@@ -60,4 +60,4 @@ function slab(out)
     end
 end
 
-slab(only(ARGS))
+abspath(PROGRAM_FILE)==(@__FILE__) && slab(only(ARGS))

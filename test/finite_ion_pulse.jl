@@ -3,11 +3,11 @@
 include("finite_ion_stage.jl")
 include("dissolution_constants.jl")
 
-function trace_step(y,cols,prior)
-    r=Cell.advance(y,cols,prior)
+function trace_step(y,cols,prior;column=+)
+    r=Cell.advance(y,cols,prior;column)
     d=r.d
     eq=MI.evaluate(y.T,d,y.E,y.b,y.pt,true,d.nH,d.ne)
-    r,flux_error(y,prior,r),eq.ions
+    r,flux_error(y,prior,r;column),eq.ions
 end
 
 function shared_step(y,cols,prior;dissolve=false)

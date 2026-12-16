@@ -1,0 +1,2 @@
+Test Summary:                                 | Pass  Total   Time
+Coupled H, He, D and finite molecular storage |  165    165  11.8s

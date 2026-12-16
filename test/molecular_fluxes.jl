@@ -3,7 +3,7 @@
 # source differences. Evaluate reverse products in 256-bit arithmetic.
 
 
-function balances(x,r;loss=false,history=nothing,equilibrium=Net.equilibrium_constants)
+function balances(x,r;loss=false,history=nothing,equilibrium=Net.equilibrium_constants,column=+)
     (;d,E,T,pt,interval)=x
     dt,outer,width=interval
     h,e,m,hm,mp=BigFloat.((r.h,r.e,r.m,r.ions.nHm,r.ions.nH2p))
@@ -43,7 +43,7 @@ function balances(x,r;loss=false,history=nothing,equilibrium=Net.equilibrium_con
     reduced=-net(mn)-net(dr)
 
     # Use the exact guarded neutral density of the evolving code.
-    q=Net._neutral_h2(T,merge(d,(;nH2=r.m)),r.h,r.e,eq,E,pt,outer+width*r.m,
+    q=Net._neutral_h2(T,merge(d,(;nH2=r.m)),r.h,r.e,eq,E,pt,column(outer,width*r.m),
                       r.ions.Btot,Float64)
     hmol=BigFloat(q.nH_mol)
     three=q.R_3b_neu .* (hmol^2,km*m)

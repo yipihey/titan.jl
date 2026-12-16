@@ -8,10 +8,10 @@ using StaticArrays, ForwardDiff
 using Titan.FreeEnergyEOS: eos_nonlte_dens
 using Titan.Constants: K_BOLTZ
 
-function flux_error(x,prior,r,equilibrium=Net.equilibrium_constants)
+function flux_error(x,prior,r,equilibrium=Net.equilibrium_constants;column=+)
     d=r.d
     a=(;h=d.nH,e=d.ne,m=d.nH2,r.ions)
-    balances(merge(x,(;d)),a;history=(;x.d,ions=prior,r.atomic,r.gross),equilibrium)
+    balances(merge(x,(;d)),a;history=(;x.d,ions=prior,r.atomic,r.gross),equilibrium,column)
 end
 
 function thermal_stage(x,cols,prior,ref,y,excitation,equilibrium=Net.equilibrium_constants)
