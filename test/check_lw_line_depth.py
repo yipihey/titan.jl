@@ -78,14 +78,32 @@ def profiles(ref,run,steps,depth):
             for key in ("angular_sha256","bath","h","q","χ","step"):
                 subprocess.run(["h5diff","-q",ref/path,run/path,key,key],check=True)
             subprocess.run(["h5diff","-q",ref/f"step-{k}.h5",run/f"step-{k}.h5"],check=True)
-        for field,left in x.items():
-            delta=[abs(i-j) for i,j in zip(left,y[field],strict=True)]
-            assert all(map(math.isfinite,delta))
-            i=max(range(len(delta)),key=delta.__getitem__)
-            peak=max(map(abs,left))
-            yield dict(depth=depth,step=k,field=field,index=i+1,reference=left[i],
-                       trial=y[field][i],absolute=delta[i],peak=peak,
-                       relative=delta[i]/peak if peak else "")
+        yield from field_errors(x,y,k,depth)
+
+
+def field_errors(x,y,k,depth):
+    for field,left in x.items():
+        delta=[abs(i-j) for i,j in zip(left,y[field],strict=True)]
+        assert all(map(math.isfinite,delta))
+        i=max(range(len(delta)),key=delta.__getitem__)
+        peak=max(map(abs,left))
+        yield dict(depth=depth,step=k,field=field,index=i+1,reference=left[i],
+                   trial=y[field][i],absolute=delta[i],peak=peak,
+                   relative=delta[i]/peak if peak else "")
+
+
+def step_work(depth,t,c,pair):
+    dt=float(t["dt"])
+    escape=line_energy("trbdf2",dt,pair,"escaped")
+    assert escape==float(t["escaped_erg"])
+    held=line_energy("trbdf2",dt,pair,"held")
+    # The ledger adds the escaped luminosity. Replacing it by
+    # the power used by the gas gives a diagnostic remainder.
+    gap=escape-held
+    remainder=float(t["imbalance"])-gap
+    return dict(depth=depth,**c,dt=t["dt"],imbalance=t["imbalance"],
+                held_erg=held,escape_minus_held_erg=gap,remainder_erg=remainder,
+                error=t["err_est"])
 
 
 def check(ref,base,out):
@@ -108,17 +126,7 @@ def check(ref,base,out):
                 assert s==t
             pair=[next(pairs),next(pairs)]
             stages.extend(pair)
-            dt=float(t["dt"])
-            escape=line_energy("trbdf2",dt,pair,"escaped")
-            assert escape==float(t["escaped_erg"])
-            held=line_energy("trbdf2",dt,pair,"held")
-            # The ledger adds the escaped luminosity. Replacing it by
-            # the power used by the gas gives a diagnostic remainder.
-            gap=escape-held
-            remainder=float(t["imbalance"])-gap
-            work.append(dict(depth=depth,**c,dt=t["dt"],imbalance=t["imbalance"],
-                             held_erg=held,escape_minus_held_erg=gap,remainder_erg=remainder,
-                             error=t["err_est"]))
+            work.append(step_work(depth,t,c,pair))
         assert next(pairs,None) is None
         fields.extend(profiles(ref,run,steps,depth))
     assert any(x["two"] for x in stages)

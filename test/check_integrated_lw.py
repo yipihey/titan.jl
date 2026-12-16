@@ -9,11 +9,12 @@ from check_guarded_lw import contract, digest, native, rows, save
 SCRIPT=Path(__file__).resolve().parents[1]/"scripts/lw_budget_restart.jl"
 
 
-def accumulated(warm,step):
+def accumulated(warm,step,*,prior=None):
     # Independently reconstruct the budget to the accepted clock,
     # including the history before the second process started.
-    energy=[0.]*100
-    dose=0.
+    energy=[0.]*100 if prior is None else list(prior["energy"])
+    dose=0. if prior is None else prior["dose"]
+    assert prior is None or prior["step"]<step
     for r in rows(warm/"decisions.csv"):
         if int(r["step"])<=step and r["accepted"]=="true":
             dose+=float(r["dose"])

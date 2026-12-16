@@ -22,7 +22,7 @@ def close(x,y):
     assert math.isclose(x,y,rel_tol=16*math.ulp(1.)),(x,y)
 
 
-def permissions(path,cfg):
+def permissions(path,cfg,*,initial_dose=0.):
     solver=cfg["solver"]
     tol,chem=solver["newton_tol"],solver["h2_coupling_tol"]
     g,C=band(cfg["radiation"]["edges_ev"])
@@ -32,7 +32,8 @@ def permissions(path,cfg):
     durations={r["step"]:float(r["dt"]) for r in rows(path/"steps.csv")}
     cells=iter(rows(path/"shells.csv"))
     accepted=set()
-    total=0.
+    assert 0<=initial_dose<=chem
+    total=initial_dose
     summaries=[]
     for r in rows(path/"block.csv"):
         step,solve,start,it=(r[k] for k in ("step","solve","start","iter"))

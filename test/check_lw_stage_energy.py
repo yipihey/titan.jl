@@ -45,7 +45,7 @@ def compare(ref,run,case):
     return checkpoint_config(cfg)
 
 
-def inspect(run,case,cfg):
+def inspect(run,case,cfg,*,initial_energy=None):
     g,factor=band(cfg["radiation"]["edges_ev"])
     assert g==3
     tol=cfg["solver"]["newton_tol"]
@@ -55,7 +55,8 @@ def inspect(run,case,cfg):
     shells=indexed(run/"shells.csv","step","solve","iter","k")
     full={r["step"]:float(r["dt"]) for r in rows(run/"steps.csv")}
     energy=iter(rows(run/"stage-energy.csv"))
-    used=[0.]*100
+    used=[0.]*100 if initial_energy is None else list(initial_energy)
+    assert len(used)==100 and all(0<=a<=tol for a in used)
     for key,choice in decisions.items():
         step,solve,it=key
         theta=float(stages[step,solve]["theta"])

@@ -12,6 +12,9 @@ both methods at a tenfold tighter tolerance on an independent Run 63
 checkpoint. This also exercises the new command-line setting.
 The [launcher and restart comparison](launch/README.md) checks
 package loading, exact continuation and binary explorer data.
+The [longer test](span/README.md) follows each branch across
+the turnover of central H₂. The [angular replay](rays/README.md)
+compares trial and accepted transport at identical inputs.
 
 ## A change in the location of the error
 
