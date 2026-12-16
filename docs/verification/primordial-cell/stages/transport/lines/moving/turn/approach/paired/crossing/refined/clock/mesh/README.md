@@ -1,5 +1,9 @@
 # Does the Lyman–Werner band determine the cost on finer grids?
 
+The [van Leer comparison](limiter/README.md) tests how much the
+initial reconstruction influences velocities, pressure and H₂ on
+the same mass intervals around 100,000 s.
+
 The [200,000 s comparison](density/README.md) follows these runs into
 the front and distinguishes differences in compression timing from
 differences in pressure at comparable mean density.

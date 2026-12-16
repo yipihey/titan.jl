@@ -6,7 +6,8 @@ pressure to both children. The new face therefore feels no outward
 pressure acceleration. A bounded van Leer reconstruction reduces the
 variation in pressure support across the 15 split shells. The change
 also halves the first-step RMS velocity difference at the original
-faces. It remains a numerical experiment.
+faces. The [100,000 s comparison](../../../limiter/README.md)
+shows which differences persist at later times.
 
 At the [common final time](../README.md) the two original 115-shell
 trials have very little H₂ in the inner child of shell 22. The outer

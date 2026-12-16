@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from check_ion_clock import read_clock,save,source_data,verify
-from check_ion_mesh import CASES,LIMIT,check,lw_alone,table
+from check_ion_mesh import CASES,HARMONIC,LIMIT,check,lw_alone,table
 from check_ion_radhydro import EPS,TOL
 from report_ion_clock import integrated,ranking
 
@@ -51,14 +51,27 @@ def check_failures(root):
                        zone=rows[-1]["k"],initial=rows[0]["score"],final=rows[-1]["score"])
 
 
-def study(root,control,source,boundary,out,time):
+def bracket_rms(samples):
+    """RMS for each of the four time pairs, with fixed reference scales."""
+    values=[math.sqrt(math.fsum(d*d for d in col)/len(col))
+            for col in zip(*samples,strict=True)]
+    assert len(values)==4
+    return dict(after=values[-1],smallest=min(values),largest=max(values))
+
+
+def study(root,control,source,boundary,out,time,harmonic=None):
     _,cfg,_,_=source_data(source,boundary,260)
     tables=defaultdict(list)
     brackets={}
     tables["failures"].extend(check_failures(root))
-    for name,parts in (("base",1),("flat",2),("t2",2),("t4",4),("double",2),("quad",4)):
-        run=control if name=="base" else root/name
-        accepted=name in CASES or name=="base"
+    grids={"base":(control,1), **{name:(root/name,v[0]) for name,v in CASES.items()}}
+    comparisons=[("base","flat"),("base","t2"),("flat","t2"),("t2","t4")]
+    if harmonic is not None:
+        grids.update({name:(harmonic/name,v[0]) for name,v in HARMONIC.items()})
+        comparisons.extend([("t2","v2"),("t4","v4"),("v2","v4")])
+    failures={"double":(root/"double",2),"quad":(root/"quad",4)}
+    for name,(run,parts) in {**grids,**failures}.items():
+        accepted=name in grids
         start=table(run/("step-1" if accepted else "rejected-1-1"),"start")
         temps=[r["T"] for r in start[:10+15*parts]]
         jumps=[b-a for a,b in zip(temps,temps[1:]) if b>a]
@@ -101,23 +114,33 @@ def study(root,control,source,boundary,out,time):
                for key in ("whole","energy","group","momentum","closure","absorption_cool")})
         tables["summary"].append(result)
         print(name,n,result["corrections"],result["lw_largest"],alone,flush=True)
-    for l,r in (("base","flat"),("base","t2"),("flat","t2"),("t2","t4")):
+    for l,r in comparisons:
         for key in ("pressure","rho","T","h2","u","r"):
             relative=key in ("pressure","rho","r")
             pairs=[]
+            common=[]
             for a,b,c,d in zip(*brackets[l],*brackets[r],strict=True):
                 assert all(math.isclose(z["mass"],a["mass"],rel_tol=64*EPS) for z in (b,c,d))
                 scale=d[key] if relative else 1.
                 distances=[abs(x[key]-y[key])/scale for x in (a,b) for y in (c,d)]
+                if 10<=d["k"]<=25:
+                    common.append(distances)
                 pairs.append(dict(left=l,right=r,key=key,relative=relative,k=d["k"],mass=d["mass"],
                     after=distances[-1],smallest=min(distances),largest=max(distances)))
             tables["comparison"].append(max(pairs,key=lambda x:x["after"]))
+            if harmonic is not None:
+                # Use the same original faces as the common-duration test.
+                # Measure sampling sensitivity by trying all four pairs
+                # of the two retained samples, without interpolating states.
+                assert len(common)==16
+                tables["rms"].append(dict(left=l,right=r,key=key,relative=relative,
+                                          **bracket_rms(common)))
     out.mkdir()
     for key,rows in tables.items():
         save(out/(key+".csv"),rows)
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=7:
-        raise SystemExit("Expected ROOT CONTROL SOURCE BOUNDARY NEW_OUT SECONDS")
-    study(*map(Path,sys.argv[1:6]),float(sys.argv[6]))
+    if not __debug__ or len(sys.argv) not in (7,8):
+        raise SystemExit("Expected ROOT CONTROL SOURCE BOUNDARY NEW_OUT SECONDS [HARMONIC_RUNS]")
+    study(*map(Path,sys.argv[1:6]),float(sys.argv[6]),*map(Path,sys.argv[7:]))

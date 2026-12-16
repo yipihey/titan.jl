@@ -5,10 +5,18 @@ import unittest
 from check_ion_clock import controls
 from check_ion_dynamics import tractions
 from report_ion_clock import quantiles
+from report_ion_mesh import bracket_rms
 
 
 class ClockTests(unittest.TestCase):
     hydro=dict(cqvis=1.,cq2=1.,av_zone=1.)
+
+    def test_bracket_pairs(self):
+        # Keep time samples together across the grid, even when different
+        # faces have their minimum discrepancy at different samples.
+        rows=[[0.,5.,1.,4.],[5.,0.,1.,3.]]
+        self.assertEqual(bracket_rms(rows),
+                         dict(after=math.sqrt(12.5),smallest=1.,largest=math.sqrt(12.5)))
 
     def test_surface_compression(self):
         # Unit density and pressure. In the surface shell from 1 to 2,
