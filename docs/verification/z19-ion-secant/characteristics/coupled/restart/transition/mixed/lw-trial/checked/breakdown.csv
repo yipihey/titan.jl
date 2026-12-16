@@ -1,0 +1,5 @@
+step,matched,offset_s,material_newton,joint_newton,material_gmres,joint_gmres,calls,reference_newton,reference_gmres,reference_calls
+231,1,0.0,20,8,176,105,753,20,187,308
+232,0,2.353452146053314e-06,20,8,204,108,795,,,
+233,0,3.962311893701553e-06,22,8,251,114,849,,,
+234,0,-5.2127521485090256e-05,22,8,282,120,896,,,

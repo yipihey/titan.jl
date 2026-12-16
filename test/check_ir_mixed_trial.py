@@ -104,8 +104,20 @@ def mixed_contract(parent, reference=None, parts=1):
     return initial,contract
 
 
-def audit(series,trial,parent,last,out,*,reference=None,parts=1):
+def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None):
     initial,contract=mixed_contract(parent,reference,parts)
+    if lw_project is not None:
+        assert reference is None
+        script=Path(__file__).resolve().parents[1]/"scripts"
+        for name in ("ir_mixed_lw","cloud_lw_native","cloud_gas_rows","stream_lw_block","stream_lw_response"):
+            contract["methods"][name+".jl"]=digest(script/(name+".jl"))
+        contract["trial"]=dict(native_lw=True,parent=contract["ancestor"])
+        # Only the native predictor and preconditioner sources may change.
+        for name in ("ActiveSet","AngularPreconditioner","GMRES","NewtonKrylov","NewtonScaling"):
+            file=f"src/solver/{name}.jl"
+            actual=digest(lw_project/file)
+            assert contract["solver"].get(file)!=actual
+            contract["solver"][file]=actual
     if reference is not None:
         targets=rows(reference/"steps.csv")
         assert last-parent<=len(targets)*parts
@@ -163,6 +175,11 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1):
 
 if __name__=="__main__":
     if not __debug__ or len(sys.argv) not in (6,8):
-        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS]")
-    options=dict(reference=Path(sys.argv[6]),parts=int(sys.argv[7])) if len(sys.argv)==8 else {}
+        raise SystemExit("Expected SERIES TRIAL PARENT LAST NEW_DIR [REFERENCE PARTS | --lw-project PATH]")
+    options={}
+    if len(sys.argv)==8:
+        if sys.argv[6]=="--lw-project":
+            options=dict(lw_project=Path(sys.argv[7]))
+        else:
+            options=dict(reference=Path(sys.argv[6]),parts=int(sys.argv[7]))
     audit(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),Path(sys.argv[5]),**options)

@@ -15,6 +15,8 @@ The [later experimental restart](through246/README.md) repeats
 The [energy replay through 254](through254/README.md) follows
 the rapid rise of the LW field and measures the separate gas and
 radiation residuals in the opaque core.
+The [combined solver test](lw-trial/README.md) measures the cost
+of the LW predictor at the first mixed faces.
 
 ## Four steps from the original 230
 

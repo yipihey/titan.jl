@@ -97,7 +97,39 @@ def corrections(trial, first, last):
                    beyond_one=sum(max(0,n-1) for n in counts))
 
 
+def breakdown(original,trial):
+    """Keep operation counts even on cold starts. Never compare unequal clocks."""
+    steps=rows(trial/"steps.csv")
+    window=range(int(steps[0]["step"]),int(steps[-1]["step"])+1)
+    reference=selected(original,"steps",window)
+    predictions=rows(trial/"material.csv")
+    checks=rows(trial/"verification.csv")
+    for k,r,a in zip(window,reference,steps,strict=True):
+        assert int(a["step"])==k
+        def count(table,key):
+            return sum(int(row[key]) for row in table if int(row["step"])==k)
+        it=count(predictions,"niters")
+        joint=count(checks,"after")
+        gm=count(predictions,"gmres")
+        verify=count(checks,"gmres")
+        assert it+joint==int(a["niters"]) and gm+verify==int(a["gmres"])
+        matched=all(float(r[key])==float(a[key]) for key in ("dt","time","time_lo"))
+        delta=math.fsum(sign*float(row[key]) for row,sign in ((r,-1),(a,1)) for key in ("time","time_lo"))
+        yield dict(step=k,matched=int(matched),offset_s=delta,material_newton=it,joint_newton=joint,
+                   material_gmres=gm,joint_gmres=verify,calls=a["calls"],
+                   reference_newton=r["niters"] if matched else None,
+                   reference_gmres=r["gmres"] if matched else None,
+                   reference_calls=r["calls"] if matched else None)
+
+
 if __name__=="__main__":
+    if __debug__ and len(sys.argv)==6 and sys.argv[1]=="--breakdown":
+        original,trial,out,blocks=map(Path,sys.argv[2:])
+        data=list(breakdown(original,trial))
+        counts=list(corrections(trial,data[0]["step"],data[-1]["step"]))
+        write_rows(out,data)
+        write_rows(blocks,counts)
+        sys.exit(0)
     if not __debug__ or len(sys.argv) not in (4,5):
         raise SystemExit("Enable assertions and supply SERIES TRIAL OUTPUT [BLOCK_COUNTS]")
     trial=Path(sys.argv[2])
