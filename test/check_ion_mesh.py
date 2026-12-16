@@ -1,4 +1,5 @@
 """Independent mass-grid reconstruction and checks of the coupled evolution."""
+import argparse
 import math
 from itertools import accumulate,groupby
 from pathlib import Path
@@ -123,11 +124,15 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False):
     return new,children,report
 
 
-def check(run,name,reference,source,boundary,stop=None,*,observe=None):
+def check(run,name,reference,source,boundary,stop=None,*,observe=None,limit=LIMIT):
+    if not 0<limit<math.inf:
+        raise ValueError("Expected a finite positive mechanical change limit")
     parts,linear,driver=GRIDS[name]
     first=run/"step-1"
     meta=tomllib.loads((first/"checkpoint/latest.toml").read_text())
     contract=meta["contract"]
+    if contract["limit"]!=limit:
+        raise ValueError(f"Expected change limit {limit}, checkpoint records {contract['limit']}")
     assert contract["driver"]["ion_mesh"]==driver
     grid=dict(parts=parts,linear=linear,band=list(BAND))
     if name in HARMONIC:
@@ -138,14 +143,21 @@ def check(run,name,reference,source,boundary,stop=None,*,observe=None):
         new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC)
         report.extend(terms)
         return new,lambda _,k:children[k]
-    steps,front,cost,rejected,target=verify(run,source,boundary,LIMIT,stop,refine=prepare,observe=observe)
+    steps,front,cost,rejected,target=verify(run,source,boundary,limit,stop,refine=prepare,observe=observe)
     return report,steps,front,cost,rejected,target
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv) not in (6,7):
-        raise SystemExit("Expected ROOT CASE REFERENCE SOURCE BOUNDARY [COUNT]")
-    root,name,reference,source,boundary,*count=sys.argv[1:]
-    report,steps,_,_,rejected,_=check(Path(root)/name,name,*map(Path,(reference,source,boundary)),
-                                       int(count[0]) if count else None)
-    print(name,len(steps),len(rejected),steps[-1]["time"],max(abs(a["de"]) for a in report))
+    if not __debug__:
+        raise SystemExit("Verification requires assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",type=Path)
+    parser.add_argument("name",choices=GRIDS)
+    for arg in ("reference","source","boundary"):
+        parser.add_argument(arg,type=Path)
+    parser.add_argument("stop",type=int,nargs="?")
+    parser.add_argument("--limit",type=float,default=LIMIT,help="Expected mechanical change limit")
+    args=parser.parse_args()
+    report,steps,_,_,rejected,_=check(args.root/args.name,args.name,args.reference,args.source,
+                                       args.boundary,args.stop,limit=args.limit)
+    print(args.name,len(steps),len(rejected),steps[-1]["time"],max(abs(a["de"]) for a in report))
