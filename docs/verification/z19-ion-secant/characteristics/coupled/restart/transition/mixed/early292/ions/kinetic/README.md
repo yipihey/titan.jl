@@ -4,6 +4,10 @@ The [coupled hydrogen response](hydrogen/README.md) adds the proton
 equation and tests both treatments of molecular excitation at fixed
 gas energy.
 
+The [solver verification](gates/README.md) reproduces four existing
+production test failures with the same derivative reports as before
+the rate extraction.
+
 The six existing H₂ source terms can be used in a local implicit
 solve with H⁻ and H₂⁺ in both the hydrogen and charge budgets. Holding
 H₂ fixed failed in 15 of 5,800 shells. With H₂ responding all 5,800
