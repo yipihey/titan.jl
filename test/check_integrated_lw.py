@@ -9,7 +9,7 @@ from check_guarded_lw import contract, digest, native, rows, save
 SCRIPT=Path(__file__).resolve().parents[1]/"scripts/lw_budget_restart.jl"
 
 
-def expected(warm,step):
+def accumulated(warm,step):
     # Independently reconstruct the budget to the accepted clock,
     # including the history before the second process started.
     energy=[0.]*100
@@ -20,11 +20,15 @@ def expected(warm,step):
     for r in rows(warm/"stage-energy.csv"):
         if int(r["step"])<=step and r["accepted"]=="true":
             energy[int(r["k"])-1]+=float(r["increment"])
+    return dict(step=step,dose=dose,energy=energy)
+
+
+def expected(warm,step):
     c=contract(warm,step,False)
     del c["methods"]["native_lw_window.jl"],c["trial"]["last_step"]
     c["methods"][SCRIPT.name]=digest(SCRIPT)
     c["trial"]["lw_budget_source"]="integrated"
-    c["lw_budget"]=dict(step=step,dose=dose,energy=energy)
+    c["lw_budget"]=accumulated(warm,step)
     return c
 
 

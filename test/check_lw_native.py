@@ -63,11 +63,15 @@ def differences(state, ref):
 
 
 def audit(config, original, trial, *, synthetic=False, early=frozenset()):
+    return audit_solver(tomllib.loads(config.read_text())["solver"],original,trial,
+                        synthetic=synthetic,early=early)
+
+
+def audit_solver(solver, original, trial, *, synthetic=False, early=frozenset()):
     steps = rows(trial/"steps.csv")
     if synthetic:
         assert len(steps)==1 and steps[0]["step"]=="171"
     restarts = rows(trial/"restart.csv")
-    solver = tomllib.loads(config.read_text())["solver"]
     assert solver["newton_tol"] == 1e-6
     budget = solver["newton_max_iter"]
     _,final,_ = check(trial,None,solver["newton_tol"],"Val{:response}()",budget=budget,early=early)

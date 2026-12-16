@@ -1,0 +1,522 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 804" role="img" aria-labelledby="title desc">
+<title id="title">H₂ line convergence in coupled Run 66 replays</title>
+<desc id="desc">Maximum of thermal and relative line defects after each gas solve versus cumulative Newton iterations. Filled squares show the final unmodified transfer checks.</desc>
+<rect width="100%" height="100%" fill="#fff"/>
+<g font-family="Helvetica,Arial,sans-serif" font-size="13" fill="#183247">
+<text x="20" y="26" font-size="20" font-weight="bold">H₂ line closure after each gas solve</text>
+<path d="M20 48h27" stroke="#2563aa" stroke-width="3"/>
+<text x="54" y="53">One direction</text>
+<path d="M193 48h27" stroke="#c34a16" stroke-width="3"/>
+<text x="227" y="53">Two directions</text>
+<path d="M373 48h28" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="409" y="53">Closure limit</text>
+<rect x="552" y="43" width="10" height="10"/>
+<text x="570" y="53">Accepted with fresh transfer</text>
+<text x="60" y="86" font-weight="bold">Step 200 · TR midpoint</text>
+<path d="M60 256.00h327" stroke="#dfe8ef"/>
+<text x="52" y="260.00" text-anchor="end">1e-8</text>
+<path d="M60 233.71h327" stroke="#dfe8ef"/>
+<text x="52" y="237.71" text-anchor="end">1e-7</text>
+<path d="M60 211.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="52" y="215.43" text-anchor="end">1e-6</text>
+<path d="M60 189.14h327" stroke="#dfe8ef"/>
+<text x="52" y="193.14" text-anchor="end">1e-5</text>
+<path d="M60 166.86h327" stroke="#dfe8ef"/>
+<text x="52" y="170.86" text-anchor="end">1e-4</text>
+<path d="M60 144.57h327" stroke="#dfe8ef"/>
+<text x="52" y="148.57" text-anchor="end">1e-3</text>
+<path d="M60 122.29h327" stroke="#dfe8ef"/>
+<text x="52" y="126.29" text-anchor="end">1e-2</text>
+<path d="M60 100.00h327" stroke="#dfe8ef"/>
+<text x="52" y="104.00" text-anchor="end">1e-1</text>
+<text x="60.00" y="275" text-anchor="middle">0</text>
+<text x="125.40" y="275" text-anchor="middle">10</text>
+<text x="190.80" y="275" text-anchor="middle">20</text>
+<text x="256.20" y="275" text-anchor="middle">30</text>
+<text x="321.60" y="275" text-anchor="middle">40</text>
+<text x="387.00" y="275" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="92.70,117.67 118.86,121.65 145.02,135.56 164.64,146.90 184.26,165.99 203.88,178.22 223.50,195.52 243.12,203.79 256.20,212.22 269.28,217.65"/>
+<g transform="translate(92.70 117.67)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(118.86 121.65)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(145.02 135.56)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(164.64 146.90)"><title>Gas solve 4 · 16 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(184.26 165.99)"><title>Gas solve 5 · 19 Newton iterations · peak thermal error in shell 44</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(203.88 178.22)"><title>Gas solve 6 · 22 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(223.50 195.52)"><title>Gas solve 7 · 25 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(243.12 203.79)"><title>Gas solve 8 · 28 Newton iterations · peak thermal error in shell 3</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(256.20 212.22)"><title>Gas solve 9 · 30 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(269.28 217.65)"><title>Gas solve 10 · 32 Newton iterations · peak thermal error in shell 2</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="92.70,117.67 118.86,121.65 145.02,135.56 171.18,164.16 190.80,177.41 210.42,196.04 230.04,216.84 243.12,227.59"/>
+<g transform="translate(92.70 117.67)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(118.86 121.65)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(145.02 135.56)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(171.18 164.16)"><title>Gas solve 4 · 17 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(190.80 177.41)"><title>Gas solve 5 · 20 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(210.42 196.04)"><title>Gas solve 6 · 23 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(230.04 216.84)"><title>Gas solve 7 · 26 Newton iterations · peak thermal error in shell 46</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(243.12 227.59)"><title>Gas solve 8 · 28 Newton iterations · peak thermal error in shell 45</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="468" y="86" font-weight="bold">Step 200 · BDF endpoint</text>
+<path d="M468 256.00h327" stroke="#dfe8ef"/>
+<text x="460" y="260.00" text-anchor="end">1e-8</text>
+<path d="M468 233.71h327" stroke="#dfe8ef"/>
+<text x="460" y="237.71" text-anchor="end">1e-7</text>
+<path d="M468 211.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="460" y="215.43" text-anchor="end">1e-6</text>
+<path d="M468 189.14h327" stroke="#dfe8ef"/>
+<text x="460" y="193.14" text-anchor="end">1e-5</text>
+<path d="M468 166.86h327" stroke="#dfe8ef"/>
+<text x="460" y="170.86" text-anchor="end">1e-4</text>
+<path d="M468 144.57h327" stroke="#dfe8ef"/>
+<text x="460" y="148.57" text-anchor="end">1e-3</text>
+<path d="M468 122.29h327" stroke="#dfe8ef"/>
+<text x="460" y="126.29" text-anchor="end">1e-2</text>
+<path d="M468 100.00h327" stroke="#dfe8ef"/>
+<text x="460" y="104.00" text-anchor="end">1e-1</text>
+<text x="468.00" y="275" text-anchor="middle">0</text>
+<text x="533.40" y="275" text-anchor="middle">10</text>
+<text x="598.80" y="275" text-anchor="middle">20</text>
+<text x="664.20" y="275" text-anchor="middle">30</text>
+<text x="729.60" y="275" text-anchor="middle">40</text>
+<text x="795.00" y="275" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="500.70,120.69 526.86,124.28 553.02,134.35 579.18,148.28 598.80,161.42 618.42,175.01 638.04,191.26 657.66,196.66 677.28,207.22 690.36,217.91 703.44,222.42"/>
+<g transform="translate(500.70 120.69)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(526.86 124.28)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(553.02 134.35)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(579.18 148.28)"><title>Gas solve 4 · 17 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(598.80 161.42)"><title>Gas solve 5 · 20 Newton iterations · peak thermal error in shell 44</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(618.42 175.01)"><title>Gas solve 6 · 23 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(638.04 191.26)"><title>Gas solve 7 · 26 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(657.66 196.66)"><title>Gas solve 8 · 29 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(677.28 207.22)"><title>Gas solve 9 · 32 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(690.36 217.91)"><title>Gas solve 10 · 34 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(703.44 222.42)"><title>Gas solve 11 · 36 Newton iterations · peak thermal error in shell 3</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="500.70,120.69 526.86,124.28 553.02,134.35 579.18,160.24 598.80,171.60 618.42,194.12 638.04,207.13 651.12,228.21 664.20,238.27"/>
+<g transform="translate(500.70 120.69)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(526.86 124.28)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(553.02 134.35)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(579.18 160.24)"><title>Gas solve 4 · 17 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(598.80 171.60)"><title>Gas solve 5 · 20 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(618.42 194.12)"><title>Gas solve 6 · 23 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(638.04 207.13)"><title>Gas solve 7 · 26 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(651.12 228.21)"><title>Gas solve 8 · 28 Newton iterations · peak thermal error in shell 44</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(664.20 238.27)"><title>Gas solve 9 · 30 Newton iterations · peak thermal error in shell 42</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="60" y="310" font-weight="bold">Step 201 · TR midpoint</text>
+<path d="M60 480.00h327" stroke="#dfe8ef"/>
+<text x="52" y="484.00" text-anchor="end">1e-8</text>
+<path d="M60 457.71h327" stroke="#dfe8ef"/>
+<text x="52" y="461.71" text-anchor="end">1e-7</text>
+<path d="M60 435.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="52" y="439.43" text-anchor="end">1e-6</text>
+<path d="M60 413.14h327" stroke="#dfe8ef"/>
+<text x="52" y="417.14" text-anchor="end">1e-5</text>
+<path d="M60 390.86h327" stroke="#dfe8ef"/>
+<text x="52" y="394.86" text-anchor="end">1e-4</text>
+<path d="M60 368.57h327" stroke="#dfe8ef"/>
+<text x="52" y="372.57" text-anchor="end">1e-3</text>
+<path d="M60 346.29h327" stroke="#dfe8ef"/>
+<text x="52" y="350.29" text-anchor="end">1e-2</text>
+<path d="M60 324.00h327" stroke="#dfe8ef"/>
+<text x="52" y="328.00" text-anchor="end">1e-1</text>
+<text x="60.00" y="499" text-anchor="middle">0</text>
+<text x="125.40" y="499" text-anchor="middle">10</text>
+<text x="190.80" y="499" text-anchor="middle">20</text>
+<text x="256.20" y="499" text-anchor="middle">30</text>
+<text x="321.60" y="499" text-anchor="middle">40</text>
+<text x="387.00" y="499" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="92.70,340.04 118.86,343.80 145.02,357.29 171.18,368.41 190.80,387.03 210.42,398.90 230.04,414.42 249.66,421.51 269.28,430.89 282.36,440.19 295.44,444.67"/>
+<g transform="translate(92.70 340.04)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(118.86 343.80)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(145.02 357.29)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(171.18 368.41)"><title>Gas solve 4 · 17 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(190.80 387.03)"><title>Gas solve 5 · 20 Newton iterations · peak thermal error in shell 44</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(210.42 398.90)"><title>Gas solve 6 · 23 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(230.04 414.42)"><title>Gas solve 7 · 26 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(249.66 421.51)"><title>Gas solve 8 · 29 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(269.28 430.89)"><title>Gas solve 9 · 32 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(282.36 440.19)"><title>Gas solve 10 · 34 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(295.44 444.67)"><title>Gas solve 11 · 36 Newton iterations · peak thermal error in shell 4</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="92.70,340.04 118.86,343.80 145.02,357.29 171.18,385.44 190.80,398.77 210.42,417.52 230.04,437.46 243.12,447.50"/>
+<g transform="translate(92.70 340.04)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(118.86 343.80)"><title>Gas solve 2 · 9 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(145.02 357.29)"><title>Gas solve 3 · 13 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(171.18 385.44)"><title>Gas solve 4 · 17 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(190.80 398.77)"><title>Gas solve 5 · 20 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(210.42 417.52)"><title>Gas solve 6 · 23 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(230.04 437.46)"><title>Gas solve 7 · 26 Newton iterations · peak thermal error in shell 45</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(243.12 447.50)"><title>Gas solve 8 · 28 Newton iterations · peak thermal error in shell 45</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="468" y="310" font-weight="bold">Step 201 · BDF endpoint</text>
+<path d="M468 480.00h327" stroke="#dfe8ef"/>
+<text x="460" y="484.00" text-anchor="end">1e-8</text>
+<path d="M468 457.71h327" stroke="#dfe8ef"/>
+<text x="460" y="461.71" text-anchor="end">1e-7</text>
+<path d="M468 435.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="460" y="439.43" text-anchor="end">1e-6</text>
+<path d="M468 413.14h327" stroke="#dfe8ef"/>
+<text x="460" y="417.14" text-anchor="end">1e-5</text>
+<path d="M468 390.86h327" stroke="#dfe8ef"/>
+<text x="460" y="394.86" text-anchor="end">1e-4</text>
+<path d="M468 368.57h327" stroke="#dfe8ef"/>
+<text x="460" y="372.57" text-anchor="end">1e-3</text>
+<path d="M468 346.29h327" stroke="#dfe8ef"/>
+<text x="460" y="350.29" text-anchor="end">1e-2</text>
+<path d="M468 324.00h327" stroke="#dfe8ef"/>
+<text x="460" y="328.00" text-anchor="end">1e-1</text>
+<text x="468.00" y="499" text-anchor="middle">0</text>
+<text x="533.40" y="499" text-anchor="middle">10</text>
+<text x="598.80" y="499" text-anchor="middle">20</text>
+<text x="664.20" y="499" text-anchor="middle">30</text>
+<text x="729.60" y="499" text-anchor="middle">40</text>
+<text x="795.00" y="499" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="500.70,343.04 533.40,346.38 559.56,357.07 585.72,369.57 605.34,383.30 624.96,396.48 644.58,409.44 664.20,413.15 683.82,424.75 703.44,436.92 716.52,441.37"/>
+<g transform="translate(500.70 343.04)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(533.40 346.38)"><title>Gas solve 2 · 10 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(559.56 357.07)"><title>Gas solve 3 · 14 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(585.72 369.57)"><title>Gas solve 4 · 18 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(605.34 383.30)"><title>Gas solve 5 · 21 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(624.96 396.48)"><title>Gas solve 6 · 24 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(644.58 409.44)"><title>Gas solve 7 · 27 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(664.20 413.15)"><title>Gas solve 8 · 30 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(683.82 424.75)"><title>Gas solve 9 · 33 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(703.44 436.92)"><title>Gas solve 10 · 36 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(716.52 441.37)"><title>Gas solve 11 · 38 Newton iterations · peak thermal error in shell 1</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="500.70,343.04 533.40,346.38 559.56,357.07 585.72,382.83 605.34,393.71 624.96,416.24 644.58,428.37 657.66,449.67 670.74,457.92"/>
+<g transform="translate(500.70 343.04)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(533.40 346.38)"><title>Gas solve 2 · 10 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(559.56 357.07)"><title>Gas solve 3 · 14 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(585.72 382.83)"><title>Gas solve 4 · 18 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(605.34 393.71)"><title>Gas solve 5 · 21 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(624.96 416.24)"><title>Gas solve 6 · 24 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(644.58 428.37)"><title>Gas solve 7 · 27 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(657.66 449.67)"><title>Gas solve 8 · 29 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(670.74 457.92)"><title>Gas solve 9 · 31 Newton iterations · peak thermal error in shell 42</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="60" y="534" font-weight="bold">Step 202 · TR midpoint</text>
+<path d="M60 704.00h327" stroke="#dfe8ef"/>
+<text x="52" y="708.00" text-anchor="end">1e-8</text>
+<path d="M60 681.71h327" stroke="#dfe8ef"/>
+<text x="52" y="685.71" text-anchor="end">1e-7</text>
+<path d="M60 659.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="52" y="663.43" text-anchor="end">1e-6</text>
+<path d="M60 637.14h327" stroke="#dfe8ef"/>
+<text x="52" y="641.14" text-anchor="end">1e-5</text>
+<path d="M60 614.86h327" stroke="#dfe8ef"/>
+<text x="52" y="618.86" text-anchor="end">1e-4</text>
+<path d="M60 592.57h327" stroke="#dfe8ef"/>
+<text x="52" y="596.57" text-anchor="end">1e-3</text>
+<path d="M60 570.29h327" stroke="#dfe8ef"/>
+<text x="52" y="574.29" text-anchor="end">1e-2</text>
+<path d="M60 548.00h327" stroke="#dfe8ef"/>
+<text x="52" y="552.00" text-anchor="end">1e-1</text>
+<text x="60.00" y="723" text-anchor="middle">0</text>
+<text x="125.40" y="723" text-anchor="middle">10</text>
+<text x="190.80" y="723" text-anchor="middle">20</text>
+<text x="256.20" y="723" text-anchor="middle">30</text>
+<text x="321.60" y="723" text-anchor="middle">40</text>
+<text x="387.00" y="723" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="92.70,562.26 125.40,565.78 158.10,578.76 184.26,589.66 203.88,607.59 223.50,619.05 243.12,632.49 262.74,637.99 282.36,648.59 301.98,659.11 315.06,680.84 328.14,687.06"/>
+<g transform="translate(92.70 562.26)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(125.40 565.78)"><title>Gas solve 2 · 10 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(158.10 578.76)"><title>Gas solve 3 · 15 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(184.26 589.66)"><title>Gas solve 4 · 19 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(203.88 607.59)"><title>Gas solve 5 · 22 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(223.50 619.05)"><title>Gas solve 6 · 25 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(243.12 632.49)"><title>Gas solve 7 · 28 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(262.74 637.99)"><title>Gas solve 8 · 31 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(282.36 648.59)"><title>Gas solve 9 · 34 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(301.98 659.11)"><title>Gas solve 10 · 37 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(315.06 680.84)"><title>Gas solve 11 · 39 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(328.14 687.06)"><title>Gas solve 12 · 41 Newton iterations · peak thermal error in shell 36</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="92.70,562.26 125.40,565.78 158.10,578.76 184.26,606.49 203.88,619.64 223.50,638.21 243.12,657.56 256.20,670.33 269.28,678.51"/>
+<g transform="translate(92.70 562.26)"><title>Gas solve 1 · 5 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(125.40 565.78)"><title>Gas solve 2 · 10 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(158.10 578.76)"><title>Gas solve 3 · 15 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(184.26 606.49)"><title>Gas solve 4 · 19 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(203.88 619.64)"><title>Gas solve 5 · 22 Newton iterations · peak thermal error in shell 36</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(223.50 638.21)"><title>Gas solve 6 · 25 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(243.12 657.56)"><title>Gas solve 7 · 28 Newton iterations · peak thermal error in shell 45</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(256.20 670.33)"><title>Gas solve 8 · 30 Newton iterations · peak thermal error in shell 43</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(269.28 678.51)"><title>Gas solve 9 · 32 Newton iterations · peak thermal error in shell 42</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="468" y="534" font-weight="bold">Step 202 · BDF endpoint</text>
+<path d="M468 704.00h327" stroke="#dfe8ef"/>
+<text x="460" y="708.00" text-anchor="end">1e-8</text>
+<path d="M468 681.71h327" stroke="#dfe8ef"/>
+<text x="460" y="685.71" text-anchor="end">1e-7</text>
+<path d="M468 659.43h327" stroke="#53685c" stroke-dasharray="4 3"/>
+<text x="460" y="663.43" text-anchor="end">1e-6</text>
+<path d="M468 637.14h327" stroke="#dfe8ef"/>
+<text x="460" y="641.14" text-anchor="end">1e-5</text>
+<path d="M468 614.86h327" stroke="#dfe8ef"/>
+<text x="460" y="618.86" text-anchor="end">1e-4</text>
+<path d="M468 592.57h327" stroke="#dfe8ef"/>
+<text x="460" y="596.57" text-anchor="end">1e-3</text>
+<path d="M468 570.29h327" stroke="#dfe8ef"/>
+<text x="460" y="574.29" text-anchor="end">1e-2</text>
+<path d="M468 548.00h327" stroke="#dfe8ef"/>
+<text x="460" y="552.00" text-anchor="end">1e-1</text>
+<text x="468.00" y="723" text-anchor="middle">0</text>
+<text x="533.40" y="723" text-anchor="middle">10</text>
+<text x="598.80" y="723" text-anchor="middle">20</text>
+<text x="664.20" y="723" text-anchor="middle">30</text>
+<text x="729.60" y="723" text-anchor="middle">40</text>
+<text x="795.00" y="723" text-anchor="middle">50</text>
+<polyline fill="none" stroke="#2563aa" stroke-width="2.2" points="507.24,565.18 539.94,568.25 572.64,579.74 598.80,590.66 624.96,605.25 644.58,617.97 664.20,627.68 683.82,629.99 703.44,642.17 723.06,655.88 742.68,673.10 755.76,678.93"/>
+<g transform="translate(507.24 565.18)"><title>Gas solve 1 · 6 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(539.94 568.25)"><title>Gas solve 2 · 11 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(572.64 579.74)"><title>Gas solve 3 · 16 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(598.80 590.66)"><title>Gas solve 4 · 20 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(624.96 605.25)"><title>Gas solve 5 · 24 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(644.58 617.97)"><title>Gas solve 6 · 27 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(664.20 627.68)"><title>Gas solve 7 · 30 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(683.82 629.99)"><title>Gas solve 8 · 33 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(703.44 642.17)"><title>Gas solve 9 · 36 Newton iterations · peak thermal error in shell 38</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(723.06 655.88)"><title>Gas solve 10 · 39 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(742.68 673.10)"><title>Gas solve 11 · 42 Newton iterations · peak thermal error in shell 40</title>
+<circle r="3" fill="#fff" stroke="#2563aa" stroke-width="1.7"/>
+</g>
+<g transform="translate(755.76 678.93)"><title>Gas solve 12 · 44 Newton iterations · peak thermal error in shell 37</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#2563aa"/>
+</g>
+<polyline fill="none" stroke="#c34a16" stroke-width="2.2" points="507.24,565.18 539.94,568.25 572.64,579.74 598.80,605.43 618.42,615.86 638.04,638.00 657.66,650.32 677.28,667.99 690.36,676.41"/>
+<g transform="translate(507.24 565.18)"><title>Gas solve 1 · 6 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(539.94 568.25)"><title>Gas solve 2 · 11 Newton iterations · peak thermal error in shell 2</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(572.64 579.74)"><title>Gas solve 3 · 16 Newton iterations · peak thermal error in shell 41</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(598.80 605.43)"><title>Gas solve 4 · 20 Newton iterations · peak thermal error in shell 37</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(618.42 615.86)"><title>Gas solve 5 · 23 Newton iterations · peak thermal error in shell 36</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(638.04 638.00)"><title>Gas solve 6 · 26 Newton iterations · peak thermal error in shell 39</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(657.66 650.32)"><title>Gas solve 7 · 29 Newton iterations · peak thermal error in shell 45</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(677.28 667.99)"><title>Gas solve 8 · 32 Newton iterations · peak thermal error in shell 42</title>
+<circle r="3" fill="#fff" stroke="#c34a16" stroke-width="1.7"/>
+</g>
+<g transform="translate(690.36 676.41)"><title>Gas solve 9 · 34 Newton iterations · peak thermal error in shell 41</title>
+<rect x="-4" y="-4" width="8" height="8" fill="#c34a16"/>
+</g>
+<text x="410" text-anchor="middle" y="787">Cumulative Newton iterations within each stage</text></g></svg>

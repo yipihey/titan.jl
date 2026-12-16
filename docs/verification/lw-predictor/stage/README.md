@@ -1,5 +1,10 @@
 # Checking the LW energy budget inside the coupled solver
 
+The [paired H₂ line comparison](lines/README.md) keeps these checks
+and tests the cost of repeated gas solves. The two-direction line
+predictor cuts Newton iterations by 19% in three steps, with a larger
+integrated energy imbalance.
+
 The [additional check](../../../../scripts/lw_stage_energy.jl) preserved
 all 37 abbreviated predictions and the four bright vetoes in these
 three Run 66 experiments. Every accepted gas and radiation state, angular
