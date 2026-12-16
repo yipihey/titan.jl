@@ -45,3 +45,95 @@ grep -F '_trial_merit!' "$o.log"
 test ! -e "$o/checkpoint-231"
 cmp "$o/ir-guard.csv" "$r/transition/ir-guard.csv"
 ```
+
+## Refinement and a mixed-row diagnostic
+
+The [first half of the proposal](split/steps.csv) was accepted
+at 1,267,690.13 s. Its maximum depths were 0.067215 and 0.080025.
+The [second half](split/ir-guard.csv) stopped at face 29 at
+0.10245225, again during the endpoint line search. Both experiments
+replayed the parent. The extra checkpoint from the half-step trial
+is excluded from the reference chain.
+
+For a single [diagnostic proposal](two/step-231/proposal.csv),
+retain the pinned momentum equation at each interior face. Let L
+be lab power divided by c and P the corresponding ray power
+divided by c. Let M denote the first-moment residual and w the
+configured streaming weight. The original face residual is
+
+    R = (1 − w) M + w (L − P).
+
+Use the same power divided by c in the adjacent energy rows,
+
+    L − w R = (1 − w) [(1 + w) L − w M] + w² P.
+
+The weight removes the full face residual at unit streaming weight
+and leaves the original lab expression unchanged in the diffusion
+limit. At intermediate depths this is a row operation with unit
+coefficient on the energy equation. It changes the residual away
+from convergence and preserves its roots. It keeps the comoving
+flux in force work and uses one power with opposite signs on
+the shared face. The expanded expression avoids reconstructing a
+tiny signal by subtraction from a large background at w = 1.
+The original momentum row and the outer characteristic constraint
+are unchanged. The probe cannot write checkpoint bundles.
+
+As a control the probe reproduced the reference step 230 clock,
+central state, Newton and GMRES counts, time error, depths and
+all lab and ray powers. At 231, starting again from the original
+230, the full proposed duration converged in 21 Newton and 312
+linear iterations. The time error was 1.17826 against 1.2.
+The endpoint depth reached 0.10418427. The [effective powers](two/step-231/faces.csv)
+differed from pure streaming only on faces 29 and 30. The [sum
+of absolute shell corrections](two.csv) to transported energy
+was 6.30 × 10³² erg at the endpoint. This accounts for the
+mixed-row algebra. It does not reconcile the angular history
+with a different transported power.
+
+### Local energy audit
+
+Let D be volume times the scalar minus angular energy density.
+For each interval of light-travel length h the change in D
+has three contributions up to floating-point errors.
+
+- `residual_erg` is the scalar row residual multiplied by h/c.
+- Subtract `div_erg`, the difference in integrated power divergences
+  between the energy and characteristic equations.
+- Subtract `scatter_erg`, the excess energy from using the previous
+  sweep's mean for the elastic-scattering source.
+
+The [per-shell budget](two/step-231/budget.csv) includes the
+incoming D. In the summary, `max_fraction` uses absolute D divided
+by the total angular energy in that shell. `max_new_fraction`
+replaces D by its change during the interval. Both maxima are
+taken independently. The first interval ends at the extrapolated
+BDF history. The second ends at the proposed endpoint.
+
+### Commands
+
+Prepare the complete original series from the [step 230 archive](../through230/README.md).
+The shortened proposal and the mixed diagnostic use fresh Julia
+processes. The first command below unpacks profiles. The original
+checkpoint bundles and restart records are needed as well.
+
+```bash
+export PYTHONPATH=test:scripts
+v="$r/through230"
+d="$r/transition"
+LEG="$OUT/series"
+"${j[@]}" scripts/pack_ir_coupled.jl unpack "$v/cloud.h5" "$LEG"
+cp "$v/history/restart.csv" "$LEG/"
+cp -R "$v"/checkpoint-{229,230} "$LEG/"
+if "${j[@]}" -L scripts/stream_guard_observer.jl -L scripts/stream_energy_observer.jl \
+    -L scripts/stream_split_proposal.jl scripts/cloud_stream_observe.jl \
+    "${inputs[@]}" "$LEG" "$OUT/split" 230 232 > "$OUT/split.log" 2>&1; then exit 1; fi
+grep -F 'Ray substitution requires pure streaming' "$OUT/split.log"
+cmp "$d/split/ir-guard.csv" "$OUT/split/ir-guard.csv"
+cmp "$d/split/steps.csv" "$OUT/split/steps.csv"
+h5diff -q "$d/split/step-231.h5" "$OUT/split/step-231.h5"
+"${j[@]}" test/test_ir_transport_power.jl
+"${j[@]}" scripts/stream_mixed_probe.jl "${inputs[@]}" "$LEG" "$OUT/two" 229 230
+diff -r "$d/two" "$OUT/two"
+python3 -B test/check_stream_transition.py "$LEG" "$d" "$OUT/two" "$OUT/two.csv"
+cmp "$d/two.csv" "$OUT/two.csv"
+```
