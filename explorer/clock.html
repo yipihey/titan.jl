@@ -15,6 +15,8 @@ label{display:block;font-size:14px}summary{cursor:pointer}.row{display:flex;flex
 output,td,#status{font-variant-numeric:tabular-nums}output{color:#85e8d2;font-weight:600}
 table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,th{text-align:right;padding:6px 2px;border-bottom:1px solid #303844;white-space:nowrap}td:first-child,th:first-child{text-align:left}th{color:#b3c1d4;font-size:12px}
 #status{font-size:13px;min-height:40px}#hashes{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
+#phase td{white-space:pre-line;font-variant-numeric:tabular-nums;height:4.1em}#phase th{white-space:normal;vertical-align:bottom}
+#densityRef{min-height:3em;font-size:13px}#phase button{margin-top:8px}
 @media(max-width:550px){body{padding:10px}section,details{padding:10px}table{font-size:12px}canvas{height:224px}}
 </style>
 <main>
@@ -44,6 +46,14 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <table><thead><tr><th>Limit</th><th>Change</th><th>Shell</th><th>Control</th><th>Value</th></tr></thead><tbody id="checks"></tbody></table>
 <small id="diagnosticNote"></small>
 </section>
+<section id="phase" hidden>
+<h2>When does the gas reach the same density?</h2>
+<p id="densityRef"></p>
+<table><thead><tr><th>Grid</th><th>At time<br>ΔP (%)</th><th>Lead<br>(s)</th><th>At ρ<br>ΔP (%)</th><th>At ρ<br>Δu (km/s)</th></tr></thead><tbody id="arrivals"></tbody></table>
+<small>Each comparison covers the same original shell. Pressure is volume averaged. Density is mass divided by volume. Velocity is at the outer face. Differences are relative to 4× T, with velocity shown as a signed subtraction.</small>
+<p><small>At time uses the first sample at or after the 4× T sample. The last three columns give both samples bracketing a rise through the reference density up to that point. A positive lead means earlier compression. A dash marks an unavailable comparison. Multiple crossings are reported separately by count.</small></p>
+<button id="exportPhase" disabled>Export density comparison</button>
+</section>
 <div class="row"><button id="export">Export selected shell</button><button id="snapshot">Export shown profiles</button><button id="refresh">Refresh</button></div>
 <details><summary>Definitions, provenance and limits</summary>
 <p>Gas shells move with fixed masses. Each run starts independently from the same 100-shell Run 69 profile with zero H⁻ and H₂⁺. The origin is fixed. The imposed outer velocity and static halo are retained. This is an experimental continuation with chemistry, H₂ line transfer and six continuum groups.</p>
@@ -61,6 +71,7 @@ const study=document.querySelector("main").dataset.study||"clock",mesh=study==="
 const route="./data/"+study+"/"
 const grids=["1×","2× flat","2× T","4× T"]
 if(mesh){
+ $("phase").hidden=false
  document.title="Grid refinement · Titan"
  document.querySelector("h1").textContent="Resolving the compression front"
  document.querySelector("main > p").textContent="Run 69 from step 260 · Same 0.10 change limit on four grids. Select a mass on the finest grid to compare the shells containing it."
@@ -175,6 +186,58 @@ function coordinate(s,k){
  const n=s.parts
  return k<=10?k:k<=10+15*n?10+(k-10)/n:k-15*(n-1)
 }
+function parentSample(s,h,k){
+ const start=k-1+Math.min(15,Math.max(0,k-11))*(s.parts-1)
+ const count=k>=11&&k<=25?s.parts:1
+ const outer=h.zones[start+count-1]
+ let mass=0,volume=0,pressure=0,temperature=0,h2=0
+ for(let j=start;j<start+count;j++){
+   const z=h.zones[j],dm=z.mass-(h.zones[j-1]?.mass??0),dv=dm/z.rho
+   mass+=dm;volume+=dv;pressure+=z.pressure*dv;temperature+=z.T*dm;h2+=z.h2*dm
+ }
+ return {step:h.step,time:h.time,time_lo:h.time_lo,mass:outer.mass,rho:mass/volume,
+         pressure:pressure/volume,T:temperature/mass,h2:h2/mass,u:outer.u}
+}
+function crossing(s,k,ref){
+ let a=null,pair=[],count=0,at=null
+ for(const h of s.frames){
+   const b=parentSample(s,h,k)
+   if(a&&a.rho<ref.rho&&ref.rho<=b.rho){count++;pair=[a,b]}
+   if(b.time>=ref.time){at=b;break}
+   a=b
+ }
+ return {count,at,pair:count===1?pair:[]}
+}
+let phaseRows=[]
+function phase(k,frame){
+ const table=$("arrivals")
+ table.replaceChildren()
+ phaseRows=[]
+ const fine=series.at(-1)
+ const ref=frame&&parentSample(fine,frame,k)
+ $("densityRef").textContent=ref?"Original shell "+k+" · 4× T at "+ref.time.toFixed(1)+" s · ρ = "+ref.rho.toExponential(5)+" g/cm³":"Select a time covered by the 4× T grid."
+ $("exportPhase").disabled=!ref
+ function note(s,role,r,count){
+   const keys=["step","time","time_lo","mass","rho","pressure","T","h2","u"]
+   phaseRows.push([s.label,s.contract,k,role,count,...keys.map(key=>r?.[key]??"")].join(","))
+ }
+ if(ref)note(fine,"reference",ref,"")
+ const num=v=>v===0?"0":Math.abs(v)<.01||Math.abs(v)>=1e4?v.toExponential(1):String(+v.toPrecision(3))
+ const dp=b=>100*(b.pressure-ref.pressure)/ref.pressure
+ series.slice(0,-1).forEach((s,i)=>{
+   const row=table.insertRow(),first=row.insertCell()
+   first.style.color=colors[i];first.textContent=s.label
+   const {at,count,pair}=ref?crossing(s,k,ref):{at:null,count:0,pair:[]}
+   if(ref){
+     note(s,"at_time",at,count)
+     pair.forEach((r,j)=>note(s,j?"upper":"lower",r,count))
+   }
+   row.insertCell().textContent=at?num(dp(at)):"—"
+   for(const calc of [b=>ref.time-b.time,dp,b=>(b.u-ref.u)/1e5]){
+     row.insertCell().textContent=pair.length?pair.map(b=>num(calc(b))).join("\n"):count>1?count+" rises":"—"
+   }
+ })
+}
 function value(row,field,h){
  if(!row)return null
  const [k,,,op]=field
@@ -228,6 +291,7 @@ function draw(){
  const k=Number($("shell").value)-1,field=shellFields[$("quantity").selectedIndex],trace=traces[$("diagnostic").selectedIndex]
  const selected=series.map(snapshot),axis=$("axis").value
  const indices=series.map(s=>probe(s,k))
+ if(mesh)phase(indices[0]+1,selected.at(-1))
  $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+midpoint(series.at(-1),k).toExponential(5)+" g":"")
  $("time").textContent=(selection/3600).toFixed(4)
  $("units").textContent=field[1]+" · "+field[2]
@@ -293,12 +357,16 @@ function download(all){
      lines.push([...prefix,s.limit,...meta.history.map(x=>x==="criterion"?meta.criteria[h[x]]:h[x]),k+1,...meta.shell.map(x=>h.zones[k][x])].join(","))
   }
  }
+ exportCSV(lines,all?"cloud-profiles.csv":"cloud-shell.csv")
+}
+function exportCSV(lines,name){
  const url=URL.createObjectURL(new Blob([lines.join("\n")+"\n"],{type:"text/csv"}))
- const a=document.createElement("a");a.href=url;a.download=all?"cloud-profiles.csv":"cloud-shell.csv";a.click()
+ const a=document.createElement("a");a.href=url;a.download=name;a.click()
  setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 $("export").onclick=()=>download(false)
 $("snapshot").onclick=()=>download(true)
+$("exportPhase").onclick=()=>exportCSV(["grid,contract,parent,role,rises,step,time_s,time_lo_s,enclosed_g,rho_g_cm3,pressure_dyn_cm2,T_K,h2_H_fraction,u_cm_s",...phaseRows],"cloud-density.csv")
 $("refresh").onclick=refresh
 window.addEventListener("resize",draw)
 setInterval(()=>{if(!document.hidden&&(!series.length||series.some(s=>s.frames.at(-1).time<meta.target)))refresh()},45000)

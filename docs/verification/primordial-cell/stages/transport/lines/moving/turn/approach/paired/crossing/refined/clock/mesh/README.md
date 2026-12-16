@@ -1,5 +1,9 @@
 # Does the Lyman–Werner band determine the cost on finer grids?
 
+The [200,000 s comparison](density/README.md) follows these runs into
+the front and distinguishes differences in compression timing from
+differences in pressure at comparable mean density.
+
 **No isolated LW failure appeared in 1,008 Newton corrections across
 the three refined grids.** The LW energy equation led 264 times. In
 every case another equation or the momentum test still exceeded 10⁻⁸.
