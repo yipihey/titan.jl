@@ -145,6 +145,24 @@ the physical opacity or the separate exchanges. The new equation
 increased linear work at [260](../early260/integral/README.md)
 and remains experimental.
 
+## Halving the steps from 258
+
+The [12 half steps](half/steps.csv) start from the same verified
+258 checkpoint. The [history audit](half-check/history.csv)
+recovers 808,055 angular pieces at the last clock. Half steps
+263–270 span the same 83,147 s as full steps 261–264 and
+use 163 s of [warmed timers](half/cost.csv).
+
+At the last clock the [full-step centre](half-check/compared/profiles.csv)
+is 47.47 K hotter, 0.786% less dense and lower by 0.001232 in
+the fraction of hydrogen nuclei in H₂. At the same density the
+[temperature gap](half-check/phase.csv) grows to 94.28 K with
+2.89 K sensitivity to the interpolation choice. The half-step
+run reaches this density about 474 s earlier. The timing offset
+partly masks a material difference. At 261, before the documented
+temperature crossing, the corresponding gaps are 28.70 K at the
+same clock and 32.67 K at matched density.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction) and fresh output
@@ -199,4 +217,24 @@ python3 -B test/check_ir_integrated.py --integral "$v" "$h" "$d/leg" "$h/integra
 python3 -B test/compare_ir_integral_trial.py "$d/leg" "$v" 200 "$h/differences.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$d/leg" "$v" 263 264 "$h/history.csv"
 diff -r "$d/integral/checked" "$h"
+```
+
+For the refinement, compare all six coarse clocks without
+interpolation. Density interpolation is a separate diagnostic.
+
+```bash
+v="$p/early260"
+h="$OUT/half264-check"
+c="$d/half"
+"${j[@]}" -L scripts/ir_refine_restart.jl -L scripts/mixed_energy_observer.jl \
+    scripts/ir_mixed_trial.jl "$d/leg/steps.csv" 2 "${inputs[@]}" "$parent" 270 "$OUT/half264"
+python3 -B test/check_ir_mixed_trial.py "$v/leg" "$c" 258 270 "$h" "$d/leg" 2 200
+python3 -B test/check_ir_restart.py --errors "$c" 270 "$h/errors.csv"
+python3 -B test/check_stream_closure.py --mixed "$c" "$c" "$h/closure.csv" --shells "$h/shells.csv"
+python3 -B test/check_ir_stiff_exchange.py "$c" "$h" "$h/stiff.csv"
+python3 -B test/check_ir_integrated.py "$c" "$h" "$v/leg" "$h/integral.csv"
+python3 -B test/compare_ir_trials.py "$d/leg" "$c" 2 6 "$h/compared"
+python3 -B test/compare_ir_phase.py "$d/checked/states.csv" "$h/states.csv" 2 "$h/phase.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$c" 258 270 "$h/history.csv"
+diff -r "$d/half-check" "$h"
 ```
