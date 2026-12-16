@@ -1,5 +1,10 @@
 # When does another Newton solve help?
 
+The [local timestep comparison](adaptive/README.md) follows the same
+five difficult shells on adaptive and graded time grids. It measures
+errors in the integrated reaction rates and the work needed to
+resolve trace He²⁺.
+
 An optional second Newton solve recovered **16 complete TR-BDF2
 steps** in the [local cloud comparison](../README.md). In three
 other shells it converged to a midpoint that implies a nonpositive
