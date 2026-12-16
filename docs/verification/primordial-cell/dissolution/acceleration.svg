@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 694 560" role="img" aria-labelledby="title desc">
+<title id="title">Acceleration at the first interior face</title>
+<desc id="desc">The added ion pressure and composition response give outward acceleration late in the test. Without dissolution the acceleration stays inward. Dashed curves use the larger bound partition sum.</desc>
+<rect width="694" height="560" fill="#fff"/>
+<g fill="#142738" font-family="sans-serif" font-size="16">
+<text x="30" y="33" font-size="22" font-weight="bold">First interior face · acceleration (cm/s²)</text>
+<text x="30" y="60">Only the thermal pressure gradient changes in each test.</text>
+<path d="M78 120h546" stroke="#dce4e7"/>
+<text x="61" y="126" text-anchor="end">1</text>
+<path d="M78 192.0h546" stroke="#dce4e7"/>
+<text x="61" y="198.0" text-anchor="end">0.5</text>
+<path d="M78 264h546" stroke="#68808d"/>
+<text x="61" y="270" text-anchor="end">0</text>
+<path d="M78 336.0h546" stroke="#dce4e7"/>
+<text x="61" y="342.0" text-anchor="end">-0.5</text>
+<path d="M78 408h546" stroke="#dce4e7"/>
+<text x="61" y="414" text-anchor="end">-1</text>
+<path d="M78 480.0h546" stroke="#dce4e7"/>
+<text x="61" y="486.0" text-anchor="end">-1.5</text>
+<text x="78" y="506" text-anchor="middle">279</text>
+<text x="204" y="506" text-anchor="middle">282</text>
+<text x="330" y="506" text-anchor="middle">285</text>
+<text x="456" y="506" text-anchor="middle">288</text>
+<text x="624" y="506" text-anchor="middle">292</text>
+<text x="351" y="536" text-anchor="middle">Saved step · positive is outward</text>
+<path d="M30 87h28" stroke="#374a5a" stroke-width="3"/>
+<text x="66" y="93" fill="#374a5a">Archived</text>
+<polyline fill="none" stroke="#374a5a" stroke-linejoin="round" stroke-width="3" points="78,248.51 120,245.15 162,241.73 204,238.11 246,233.95 288,231.07 330,225.34 372,205.17 414,178.96 456,164.82 498,162.18 540,165.77 582,171.95 624,179.27"/>
+<path d="M178 87h28" stroke="#af5404" stroke-width="3"/>
+<text x="214" y="93" fill="#af5404">With dissolution</text>
+<polyline fill="none" stroke="#af5404" stroke-linejoin="round" stroke-width="3" points="78,337.41 120,328.81 162,319.35 204,307.73 246,290.88 288,273.21 330,252.08 372,219.80 414,184.56 456,164.80 498,158.94 540,161.04 582,166.76 624,174.19"/>
+<polyline fill="none" stroke="#af5404" stroke-linejoin="round" stroke-width="3" stroke-dasharray="8 5" points="78,329.83 120,319.33 162,308.03 204,294.30 246,274.63 288,254.16 330,230.44 372,196.18 414,159.42 456,138.68 498,132.25 540,134.09 582,139.73 624,147.21"/>
+<path d="M395 87h28" stroke="#006697" stroke-width="3"/>
+<text x="431" y="93" fill="#006697">Without dissolution</text>
+<polyline fill="none" stroke="#006697" stroke-linejoin="round" stroke-width="3" points="78,404.81 120,401.96 162,398.95 204,396.02 246,394.31 288,398.22 330,407.94 372,411.30 414,413.65 456,423.92 498,437.97 540,450.02 582,458.98 624,465.46"/>
+<polyline fill="none" stroke="#006697" stroke-linejoin="round" stroke-width="3" stroke-dasharray="8 5" points="78,398.44 120,393.82 162,389.08 204,384.21 246,379.92 288,381.32 330,388.80 372,390.51 414,391.65 456,401.17 498,414.81 540,426.67 582,435.58 624,442.09"/>
+</g></svg>

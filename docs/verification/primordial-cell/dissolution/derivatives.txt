@@ -1,0 +1,3 @@
+Verified both molecular ion densities and all six H2 production rates in 5800 shells
+Test Summary:                                     | Pass  Total  Time
+Implicit reaction derivatives at fixed gas energy | 1008   1008  8.2s

@@ -3,6 +3,7 @@
 # Pair interactions are additive in the Helmholtz density at this state.
 include("analytic_ion_potential.jl")
 using Titan.Constants: M_H, M_E
+include("ion_volumes.jl")
 
 function shifts(model,t,d,mp)
     m,h,p,he,i,j,e=d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp,d.ne
@@ -22,11 +23,9 @@ function shifts(model,t,d,mp)
     # masses. All four species have matched spin conventions here.
     mass=-1.5 .* SVector(log1p(M_E/M_H),log1p(-M_E/(2*M_H)),0.,0.)
     nc=e+h+m+he+i
-    par=Net.DEFAULT_HSPAR
     # Isolate the explicit loss of bound-ion statistical weight.
     # The remaining density derivatives stay in the occupation term.
-    gh=nc*par.α_ub_H^3*Net.HI_DATA[1][3]*(Net.CHI_H_ERG/Net.CHI_HM_ERG)^1.5
-    gm=nc*par.α_ub_H2^3*Net.V_H2_UNIT*(Net.D0_H2_ERG/Net.D0_H2P_ERG)^1.5
+    gh,gm=ion_penalties(nc)
     penalty=SVector(-gh,-gm,0.,0.)
     occupation=base-mass-penalty
     closure=maximum(abs,occupation+mass+penalty+coul+hard-delta)

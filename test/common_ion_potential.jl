@@ -27,8 +27,7 @@ function common_constants(x,y,ref,model)
     corrected
 end
 
-function material(x,cols,prior,ref,model,y)
-    eq=common_constants(x,y,ref,model)
+function material(x,cols,prior,ref,model,y,eq=common_constants(x,y,ref,model))
     r=thermal_stage(x,cols,prior,ref,y,t->excitation(t,model),(_...)->eq)
     # Bring the ion densities used by the EOS derivatives into the
     # same solve as the ion densities returned by the rate equations.
@@ -38,7 +37,8 @@ function material(x,cols,prior,ref,model,y)
       trial_hm=y[12],trial_mp=y[13])
 end
 
-function consistency(series,levels,thermal,out;response=material,coordinates=identity)
+function consistency(series,levels,thermal,out;response=material,coordinates=identity,
+                     potential=reaction_potential,diagnostics=(_->NamedTuple()))
     mkdir(out)
     models=spectra(levels)
     targets=readlines(joinpath(IONS,"equilibrium/targets.csv"))[2:end]
@@ -69,12 +69,12 @@ function consistency(series,levels,thermal,out;response=material,coordinates=ide
                 r=MI.invert(f,coordinates(y),64eps())
                 z=r.d
                 err=flux_error(merge(x,(;r.T)),prior,r,(_...)->r.eq)
-                mu=ForwardDiff.gradient(reaction_potential(r,ref,model),zero(SVector{6,Float64}))
+                mu=ForwardDiff.gradient(potential(r,ref,model),zero(SVector{6,Float64}))
                 delta=maximum(abs,mu-kinetic_affinity(r,r.eq))
                 row=(;step=n,k,case=model.name,T0=x.T,p0=p,u0=u,r.T,r.pressure,r.energy,
                      h=z.nH,e=z.ne,m=z.nH2,p=z.nHp,hm=r.ions.nHm,mp=r.ions.nH2p,
                      z.nD,z.nDp,z.nHD,z.nHe,z.nHep,z.nHepp,r.extra,r.iter,
-                     err=maximum(abs,r.defects),err...,delta,r.trial_hm,r.trial_mp)
+                     err=maximum(abs,r.defects),err...,delta,r.trial_hm,r.trial_mp,diagnostics(r)...)
                 Experiment.append_row(joinpath(out,"results.csv"),row)
                 # Independent initialization from the thermal equilibrium
                 # calculation, with all H and He species in units per H

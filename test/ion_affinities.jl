@@ -16,7 +16,7 @@ end
 excitation(T,model)=model.name===:legacy ? zero(T) :
     T*ForwardDiff.derivative(t->IE.logratio(t,model),T)
 
-function reaction_potential(r,ref,model)
+function reaction_potential(r,ref,model;excess=nothing)
     T=r.T
     (;nH2,nH,nHp,nHe,nHep,nHepp,ne,nD,nDp,nHD,nH_tot)=r.d
     (;nHm,nH2p)=r.ions
@@ -27,6 +27,13 @@ function reaction_potential(r,ref,model)
         mp=nH2p+d
         g=f_total(T,nH2+a,nH-2a-b-c-d,nHp+b-d,nHe-e,nHep+e-f,nHepp+f;
             nHm=nHm+c,nH2p=mp,nD,nDp,nHD,n_n=ref.nn)
+        if excess!==nothing
+            # Reconstruct the free electrons from the displaced charge,
+            # independently of the Newton electron coordinate.
+            ne_trial=nHp+b-d+nHep+e-f+2*(nHepp+f)+mp+nDp-(nHm+c)
+            nc=ne_trial+(nH-2a-b-c-d)+(nH2+a)+(nHe-e)+(nHep+e-f)+nD+nHD
+            g+=excess(T,nc,nHm+c,mp)
+        end
         (g/(K_BOLTZ*T)-mp*logz)/nH_tot
     end
     energy

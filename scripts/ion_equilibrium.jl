@@ -44,8 +44,8 @@ function inventory(x,r)
     (;h,hp,m,hm,mp,he,hep,hepp,e)
 end
 
-function potential(x,r,model)
-    (;h,hp,m,hm,mp,he,hep,hepp)=inventory(x,r)
+function potential(x,r,model,volumes=nothing)
+    (;h,hp,m,hm,mp,he,hep,hepp,e)=inventory(x,r)
     T=r.T*exp(x[7])
     scale=exp(x[8])
     n=r.nH_tot*scale
@@ -54,18 +54,27 @@ function potential(x,r,model)
               nHD=scale*r.nHD,n_n=scale*r.nn)
     # The saved specific energy is fixed under the density derivative.
     # The log-T gradient is (U_target - U)/(n kT), log-n gives P/(n kT).
-    (f/n-r.u*r.rho/r.nH_tot)/(K_BOLTZ*T)-mp*logratio(T,model)
+    value=(f/n-r.u*r.rho/r.nH_tot)/(K_BOLTZ*T)-mp*logratio(T,model)
+    volumes===nothing && return value
+    # Dimensionless per H nucleus. Retain the density dependence
+    # when differentiating with respect to the log compression.
+    nc=n*(e+h+m+he+hep)+scale*(r.nD+r.nHD)
+    value+nc*(hm*volumes[1]+mp*volumes[2])
 end
 
 # Cross-check the differentiated free energy against Titan's separate
 # pressure and energy evaluation, including the excitation correction.
-function material(x,r,model)
-    (;h,hp,m,hm,mp,he,hep,hepp)=inventory(x,r)
+function material(x,r,model,volumes=nothing)
+    (;h,hp,m,hm,mp,he,hep,hepp,e)=inventory(x,r)
     T=r.T*exp(x[7])
     @assert iszero(x[8]) && T>42.7
     n=r.nH_tot
     u,p=eos_nonlte_dens(r.rho,T,n*m,n*h,n*hp,n*he,n*hep,n*hepp;
         nHm=n*hm,nH2p=n*mp,nD=r.nD,nDp=r.nDp,nHD=r.nHD,n_n=r.nn)
+    if volumes!==nothing
+        nc=n*e+n*h+n*m+n*he+n*hep+r.nD+r.nHD
+        p+=K_BOLTZ*T*nc*(n*hm*volumes[1]+n*mp*volumes[2])
+    end
     extra=T*ForwardDiff.derivative(t->logratio(t,model),T)
     (;T,p,u=u+n*mp*K_BOLTZ*T*extra/r.rho,extra)
 end
@@ -84,14 +93,14 @@ function admissible(x,r,active)
     min(h,he,e)>0 && isfinite(x[7]) && isfinite(exp(x[7])) && exp(x[7])>0
 end
 
-function solve(r,model; helium=true, initial=seed(r,model), tol=1e-11)
+function solve(r,model; helium=true, initial=seed(r,model), tol=1e-11, volumes=nothing)
     x=copy(initial)
     active=model.name===:omitted ? [1,2] : [1,2,3,4]
     helium && append!(active,(5,6))
     vars=[active;7]
     @assert iszero(x[8]) && admissible(x,r,active)
     @assert model.name!==:omitted || iszero(x[3]) && iszero(x[4])
-    f=y->potential(y,r,model)
+    f=y->potential(y,r,model,volumes)
     for iter in 0:60
         g=ForwardDiff.gradient(f,x)
         err=norm(g[vars],Inf)
@@ -103,7 +112,7 @@ function solve(r,model; helium=true, initial=seed(r,model), tol=1e-11)
             c=cholesky(Symmetric(H[active,active]))
             v=H[active,7]
             cv=dot(v,c\v)-H[7,7]
-            state=material(x,r,model)
+            state=material(x,r,model,volumes)
             scale=r.nH_tot*K_BOLTZ*state.T
             @assert cv>0 && state.p>0
             return (;x,iter,err,cv,gas=inventory(x,r),state...,

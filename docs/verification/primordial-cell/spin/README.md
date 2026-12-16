@@ -1,5 +1,9 @@
 # H⁻ statistical weight and a reduced molecular response
 
+The [follow-up dissolution test](../dissolution/README.md) keeps
+this spin correction and checks the sensitivity to density penalties
+for both ions. Their inclusion changes the sign at the last sample.
+
 At the last stored clock, updating the H⁻ spin convention moves the
 inferred first interior acceleration by another −0.44 cm s⁻² for both
 bound H₂⁺ spectra. The [previous test](../README.md) used weight 1.

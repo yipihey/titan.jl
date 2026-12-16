@@ -1,6 +1,7 @@
 # Illuminate the same gas as the transfer test, locally. Here the
 # radiation and temperature are prescribed throughout the interval.
 include("finite_ion_stage.jl")
+include("dissolution_constants.jl")
 
 function trace_step(y,cols,prior)
     r=Cell.advance(y,cols,prior)
@@ -9,17 +10,25 @@ function trace_step(y,cols,prior)
     r,flux_error(y,prior,r),eq.ions
 end
 
-function shared_step(y,cols,prior)
+function shared_step(y,cols,prior;dissolve=false)
     Cell.validate(y,cols,prior,64eps())
+    rotor=IE.Spectrum(:original)
     function response(z)
-        h,e,m,p,D,dp,hd,he,i,j,mp=z
-        d=(;nH=h,nH2=m,nHp=p,nD=D,nDp=dp,nHD=hd,nHe=he,nHep=i,nHepp=j)
-        eq=Net.helmholtz_constants(y.T,d,e,mp)
-        r=Cell.residual(y,cols,prior,z[SVector{10}(1:10)],(_...)->eq)
-        b=log(mp/r.ions.nH2p)
-        (;r...,raw=SVector(r.raw...,b),defects=SVector(r.defects...,b),eq)
+        gas=z[SVector{10}(1:10)]
+        if dissolve
+            eq=dissolved_constants(rotor,SVector(gas...,y.T,z[11],z[12]))
+        else
+            h,e,m,p,D,dp,hd,he,i,j=gas
+            d=(;nH=h,nH2=m,nHp=p,nD=D,nDp=dp,nHD=hd,nHe=he,nHep=i,nHepp=j)
+            eq=Net.helmholtz_constants(y.T,d,e,z[11])
+        end
+        r=Cell.residual(y,cols,prior,gas,(_...)->eq)
+        b=log(last(z)/r.ions.nH2p)
+        extra=dissolve ? (log(z[11]/r.ions.nHm),b) : (b,)
+        (;r...,raw=SVector(r.raw...,extra...),defects=SVector(r.defects...,extra...),eq)
     end
-    r=MI.invert(response,SVector(Cell.densities(y.d)...,prior.nH2p),64eps())
+    ions=dissolve ? (prior.nHm,prior.nH2p) : (prior.nH2p,)
+    r=MI.invert(response,SVector(Cell.densities(y.d)...,ions...),64eps())
     d=r.d
     steady=Net._molecular_intermediates(y.T,d,d.nH,d.ne,r.eq,y.E,y.b,y.pt,true,typeof(d.nH))
     r,flux_error(y,prior,r,(_...)->r.eq),steady
@@ -79,6 +88,8 @@ end
 if abspath(PROGRAM_FILE)==(@__FILE__)
     if length(ARGS)==2 && ARGS[2]=="shared"
         illumination(first(ARGS),shared_step)
+    elseif length(ARGS)==2 && ARGS[2]=="dissolution"
+        illumination(first(ARGS),(args...)->shared_step(args...;dissolve=true))
     else
         illumination(only(ARGS))
     end
