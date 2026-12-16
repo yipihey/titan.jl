@@ -994,7 +994,53 @@ end
     R_H2_H2p = k_ct * nH2p * nH - R_ctr
 
     (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p,
-       Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden)
+       Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden, R_da, R_ctr)
+end
+
+# H₂ formation and destruction channels independent of the atomic CR solve.
+@inline function _neutral_h2(T, d, nH, ne, eqk, E_g, pt, N_H2_col, Btot, ::Type{S}) where {S}
+    (; nHp, nH2, nHe, nH_tot) = d
+    ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
+    kT = K_BOLTZ * T
+    # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
+    # Smooth C∞ guard against IEEE-754 Float64 `1 - x_Hp` mantissa-floor (≳ 5e-16) amplification by exp(-lnK_H2)
+    # in ultra-hot, ultra-dense fully ionized stellar interiors (T ≫ 10⁶ K, ρ ≳ 30 g cm⁻³ where x_H,Saha ≪ 10⁻¹⁶).
+    # At exact LTE (nH == nH_saha) and for all T ≲ 3×10⁵ K, nH / nH_mol_lim ≤ 10⁻⁶ so nH_mol === nH bit-identically.
+    t6_sq      = (T * 1.0e-6)^2
+    mol_t_gate = pval(t6_sq) > 30.0 ? zero(S) : exp(-25.0 * t6_sq)
+    nH_saha    = _scx(-eqk.lnK_H, nHp, ne)
+    nH_mol_lim = 1.0e6 * nH_saha + 1.0e3 * nH_tot * mol_t_gate
+    nH_mol     = _smooth_min4(nH, nH_mol_lim)
+
+    k4 = k4_pss(T)
+    R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
+    R_H2_3b_neu = R_3b_neu * ((nH_mol * nH_mol) - _xexp(eqk.lnK_H2, nH2))
+    _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
+    # electron-impact formation by detailed balance: ke_form nH² = ke_d exp(-lnK_H2) nH²
+    R_H2_e  = pval(ke_d) > 0.0 ? ne * ke_d * (_scx(-eqk.lnK_H2, nH_mol, nH_mol) - nH2) : -ne * ke_d * nH2
+    R_H2_3b = R_H2_3b_neu + R_H2_e
+
+    # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1; f_sh applied ONCE here!)
+    R_H2_lw = zero(S)
+    c_lw_eff = zero(S)
+    if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
+        f_sh = h2_lw_shield(N_H2_col, T)
+        Δν_lw = (pt.hi_ev[pt.g_lw] - pt.lo_ev[pt.g_lw]) * EV_ERG / H_PLANCK
+        c_lw_eff = f_sh * (1.38e-12 * C_LIGHT / (4.0 * π * 1.0e-21 * Δν_lw))
+        E_lw = E_g[pt.g_lw]
+        xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
+        xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
+        bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
+        R_H2_lw  = c_lw_eff * ((Btot * bs_lw) * _scx(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT, nH_mol, nH_mol) - E_lw * nH2)
+    end
+
+    (; mol_t_gate, nH_mol, R_3b_neu, R_H2_3b_neu, R_H2_e, R_H2_3b, R_H2_lw, c_lw_eff, ke_d)
+end
+
+@inline function _hd_exchange(T, nD, nDp, nHD, nH, nHp, nH2)
+    R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
+    R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
+    R_fr, R_nx
 end
 
 """
@@ -1058,37 +1104,8 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
        Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden) =
         _molecular_intermediates(T, d, nH, ne, eqk, E_g, b_g, pt, include_D, S)
 
-    # 4. Three-body H₂ formation ⇌ collisional dissociation (exact DB!)
-    # Smooth C∞ guard against IEEE-754 Float64 `1 - x_Hp` mantissa-floor (≳ 5e-16) amplification by exp(-lnK_H2)
-    # in ultra-hot, ultra-dense fully ionized stellar interiors (T ≫ 10⁶ K, ρ ≳ 30 g cm⁻³ where x_H,Saha ≪ 10⁻¹⁶).
-    # At exact LTE (nH == nH_saha) and for all T ≲ 3×10⁵ K, nH / nH_mol_lim ≤ 10⁻⁶ so nH_mol === nH bit-identically.
-    t6_sq      = (T * 1.0e-6)^2
-    mol_t_gate = pval(t6_sq) > 30.0 ? zero(S) : exp(-25.0 * t6_sq)
-    nH_saha    = _scx(-eqk.lnK_H, nHp, ne)
-    nH_mol_lim = 1.0e6 * nH_saha + 1.0e3 * nH_tot * mol_t_gate
-    nH_mol     = _smooth_min4(nH, nH_mol_lim)
-
-    k4 = k4_pss(T)
-    R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
-    R_H2_3b_neu = R_3b_neu * ((nH_mol * nH_mol) - _xexp(eqk.lnK_H2, nH2))
-    _, _, _, ke_d = h2_kdiss_analytic(T, nH, nH2, nHe, ne)
-    # electron-impact formation by detailed balance: ke_form nH² = ke_d exp(-lnK_H2) nH²
-    R_H2_e  = pval(ke_d) > 0.0 ? ne * ke_d * (_scx(-eqk.lnK_H2, nH_mol, nH_mol) - nH2) : -ne * ke_d * nH2
-    R_H2_3b = R_H2_3b_neu + R_H2_e
-
-    # 5. Lyman–Werner H₂ photodissociation (WHB11 eq. 1; f_sh applied ONCE here!)
-    R_H2_lw = zero(S)
-    c_lw_eff = zero(S)
-    if ng > 0 && pt.g_lw > 0 && isfinite(pt.hi_ev[pt.g_lw])
-        f_sh = h2_lw_shield(N_H2_col, T)
-        Δν_lw = (pt.hi_ev[pt.g_lw] - pt.lo_ev[pt.g_lw]) * EV_ERG / H_PLANCK
-        c_lw_eff = f_sh * (1.38e-12 * C_LIGHT / (4.0 * π * 1.0e-21 * Δν_lw))
-        E_lw = E_g[pt.g_lw]
-        xlo_lw = pt.lo_ev[pt.g_lw] * EV_ERG / kT
-        xhi_lw = pt.hi_ev[pt.g_lw] * EV_ERG / kT
-        bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
-        R_H2_lw  = c_lw_eff * ((Btot * bs_lw) * _scx(-eqk.lnK_H2_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_H2_ERG) / kT, nH_mol, nH_mol) - E_lw * nH2)
-    end
+    (; mol_t_gate, nH_mol, R_3b_neu, R_H2_3b_neu, R_H2_e, R_H2_3b, R_H2_lw, c_lw_eff) =
+        _neutral_h2(T, d, nH, ne, eqk, E_g, pt, N_H2_col, Btot, S)
 
     # 6 & 7. H I, He I, He II ionization/recombination via the ONE Unified Multilevel CR Atom
     #        (runs identically for multigroup ng ≥ 1 AND zero-group ng == 0 — zero fallback!)
@@ -1153,8 +1170,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
             nD_mol_lim = 1.0e6 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
             nD_mol     = _smooth_min4(nD, nD_mol_lim)
             R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
-            R_fr = hd_k52(T) * nDp * nH2 - hd_k53(T) * nHD * nHp
-            R_nx = hd_k54(T) * nD * nH2 - hd_k55(T) * nHD * nH
+            R_fr, R_nx = _hd_exchange(T, nD, nDp, nHD, nH, nHp, nH2)
             R_hd_hm = k56 * (nD * nHm - k56_revden)
             R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
             R_HD_3b = R_3b_neu * (nH_mol * nD_mol - _xexp(lnK_HD, nHD))
@@ -1174,8 +1190,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
             xD_mol_lim = 1.0e6 * xD_saha + 1.0e3 * mol_t_gate
             xD_mol     = _smooth_min4(xD, xD_mol_lim)
             r_cx = hd_k50(T) * xD * nHp - hd_k51(T) * xDp * nH
-            r_fr = hd_k52(T) * xDp * nH2 - hd_k53(T) * xHD * nHp
-            r_nx = hd_k54(T) * xD * nH2 - hd_k55(T) * xHD * nH
+            r_fr, r_nx = _hd_exchange(T, xD, xDp, xHD, nH, nHp, nH2)
             r_hd_hm = k56 * (xD * nHm - _scx(lnK_HD - eqk.lnK_Hm, xHD, ne))
             r_D_ion = S_eff_H * xD - α_eff_ne_H * xDp
             r_HD_3b = R_3b_neu * (nH_mol * xD_mol - _xexp(lnK_HD, xHD))
