@@ -194,6 +194,55 @@ variable, the central temperature gap shrinks from 99.7 K to
 19.7 K and the H₂ fraction gap from −0.0182 to −0.00618. Much of
 the difference at this clock is associated with timing.
 
+## Quarter steps from 230
+
+The [96-step calculation](quarter/steps.csv) repeats the
+[first 40 substeps](quarter-check/quarter-prefix.csv) of the
+shorter experiment. The [angular replay](quarter-check/history.csv)
+reconstructs 874,135 pieces at the last of 24 matched clocks.
+The final [central state](quarter-check/states.csv) is 4740.79 K,
+6.39834 × 10⁻⁵ g cm⁻³ and 0.47466 of hydrogen nuclei in H₂.
+
+The [maximum spatial differences](quarter-check/compared/order.csv)
+at the final clock use the quarter-step state in both denominators.
+Velocity differences are absolute. The observed order is the base
+two logarithm of the ratio between successive differences.
+
+| Field | Full to half | Half to quarter | Order |
+|---|---:|---:|---:|
+| Density | 12.12% | 2.62% | 2.21 |
+| Temperature | 2.10% | 0.469% | 2.17 |
+| Hydrogen nuclei fraction in H₂ | 3.82% | 0.862% | 2.15 |
+| Velocity | 20417 cm s⁻¹ | 4669 cm s⁻¹ | 2.13 |
+| Angular IR energy | 3.80% | 0.845% | 2.17 |
+
+At the [quarter-step central density](quarter-check/phase.csv)
+the original run leads by about 25,179 s. The [half-step run](quarter-check/fine-phase.csv)
+leads by 4,760 s. Linear interpolation in density and in inverse
+square root of density give 5,164 and 4,565 s for the latter.
+Comparing half and quarter steps at matching central density
+(log interpolation), the temperature gap falls from 22.23 K to
+4.06 K and the H₂ fraction gap from −0.00409 to −0.00138.
+The two other interpolation choices change the temperature result by
+up to 1.54 K. The relative importance of timing changes in the
+[hotter interval on the other branch](../early260/README.md#local-timestep-refinement-from-252).
+
+At the last clock, LW energy differences are 90.21% and 14.23%
+of the quarter-step peak. Independent integration of the
+[thermal bands](quarter-check/thermal.csv) at the central temperatures
+reproduces both differences within 1.21 × 10⁻⁵ of the peak. This
+explains how a six-group calculation can show very different LW
+intensities even when the gas temperature is converging. It leaves
+incident stellar illumination untested.
+
+The [timing comparison](quarter-check/timing.csv) starts after
+244, the final coarse step with compilation. Across the same
+1,339,070 s, the three runs used 255, 352 and 726 solver seconds
+and 5,262, 7,065 and 14,412 angular sweeps. The coarse run
+retried three times. Neither refined run retried in this window.
+Peak process RSS including startup was 6.65–6.82 GB. Timers on
+a shared machine include diagnostic work.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction). Run
@@ -238,4 +287,25 @@ python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" 2 "$
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$q/half" 230 278 "$h/history.csv"
 python3 -B test/check_ir_restart.py --half-prefix "$v/half" "$q/half" "$OUT/to240" "$a" "$h/half-prefix.csv"
 diff -r "$q/half-check" "$h"
+```
+
+Repeat the longer refinement with the saved step schedule. The
+first line runs a new experiment. Use the archived data for the
+comparisons with container hashes.
+
+```bash
+"${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$a/steps.csv" 4 \
+    "${inputs[@]}" "$LEG/checkpoint-230" 326 "$OUT/quarter254"
+h="$OUT/verify-quarter254"
+c="$q/quarter"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$c" 230 326 "$h" "$a" 4
+python3 -B test/compare_ir_trials.py "$a" "$q/half" 2 24 "$h/compared" "$c"
+python3 -B test/check_mixed_lw.py "$a" "$c" 4 "$h/compared/lw.csv"
+"${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$c" 230 326 "$h/history.csv"
+python3 -B test/check_ir_restart.py --quarter-prefix "$v/quarter" "$c" "$OUT/to240" "$a" "$h/quarter-prefix.csv"
+python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" 4 "$h/phase.csv"
+python3 -B test/compare_ir_phase.py "$q/half-check/states.csv" "$h/states.csv" 2 "$h/fine-phase.csv"
+python3 -B test/compare_ir_trials.py --refinement-work "$a" "$q/half" "$c" 14 "$h/timing.csv"
+python3 -B test/check_lw_temperature.py 230 "$LEG" "$a" "$q/half" "$c" "$h/thermal.csv"
+diff -r "$q/quarter-check" "$h"
 ```

@@ -4,20 +4,24 @@ import sys
 
 from check_lw_shielding import planck
 from check_ir_mixed_trial import mixed_contract
-from check_scatter_window import clock, clock_after, rows, save, snapshot
+from check_scatter_window import clock, clock_after, digest, rows, save, snapshot
 
 
 def contrast(origin, parent, reference, half, quarter):
     steps=rows(reference/"steps.csv")
     start=int(steps[0]["step"])-1
-    _,original=mixed_contract(origin)
+    seed,original=mixed_contract(origin)
+    assert start>=origin
+    restart=None if start==origin else (origin,parent)
+    if restart is None:
+        assert digest(parent/f"checkpoint-{start}/stream.h5")==original["ancestor"]
     records=[]
     for parts,folder in ((1,reference),(2,half),(4,quarter)):
         if parts==1:
-            initial=snapshot(parent/f"checkpoint-{start}",original)
+            initial=seed if restart is None else snapshot(parent/f"checkpoint-{start}",original)
             contract=original
         else:
-            initial,contract=mixed_contract(start,reference,parts,restart=(origin,parent))
+            initial,contract=mixed_contract(start,reference,parts,restart=restart)
         prior=initial.time,initial.time_lo
         edges=initial.config["radiation"]["edges_ev"]
         assert edges[1:3]==[11.2,13.58993546844375]
