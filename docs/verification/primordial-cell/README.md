@@ -1,5 +1,10 @@
 # What sets the sign of the central acceleration?
 
+The [pressure response tests](sound/README.md) use the published
+H₂⁺ partition sums and find negative adiabatic compressibility in
+denser, cooler pure hydrogen. All sampled core shells pass that
+local sign check. The central force remains sensitive to dissolution.
+
 The [independent SCVH benchmark](scvh/README.md) gives inward
 acceleration at all 14 central samples when gas energy is held
 fixed. At the archived temperature, the same table gives outward
