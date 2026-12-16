@@ -28,11 +28,19 @@ end
 
 function physical_run(source,boundary,tables,out,start,limit,target,prior=nothing)
     contract=clock_contract(source,boundary,start,limit)
+    model,state,cfg,data=clock_seed(source,boundary,tables,start)
+    evolve_clock(model,state,cfg,data,contract,out,target,prior)
+end
+
+function clock_seed(source,boundary,tables,start)
     seed=mixed_trial_contract(TOML.parsefile(joinpath(RESTART,"contract.toml")),200)
     sample=native_trial(source,start,seed)
     continuum,field,cfg,data,hydro,initial=transport_seed(sample,boundary,tables)
-    model=Moving.model(hydro,continuum)
-    state=merge(field,initial)
+    Moving.model(hydro,continuum),merge(field,initial),cfg,data
+end
+
+function evolve_clock(model,state,cfg,data,contract,out,target,prior=nothing)
+    limit=contract["limit"]
     held=zeros(length(model.mass))
     lines=Lines.H2Coupling(data,length(held))
     n=0

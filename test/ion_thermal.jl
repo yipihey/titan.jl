@@ -2,15 +2,15 @@
 # stages. No radiation energy, hydrodynamic work or material transport.
 include("ion_adaptive.jl")
 
-function properties(x,cols,z,T,nn)
-    Cell.thermo(merge(x,(;T)),cols,TR.material(x.d,z),TR.ion_pair(z),nn)
+function properties(x,cols,z,T,nn;neutral_reference=false)
+    Cell.thermo(merge(x,(;T)),cols,TR.material(x.d,z),TR.ion_pair(z),nn;neutral_reference)
 end
 
 # Check that an independent positive T exists at the reconstructed
 # internal composition. This state is distinct from the rate midpoint.
 # Use the same factor-two search window as check_ion_pressure.jl.
-function internal_thermo(x,cols,z,target)
-    f(T)=properties(x,cols,z,T,target.nn)
+function internal_thermo(x,cols,z,target;neutral_reference=false)
+    f(T)=properties(x,cols,z,T,target.nn;neutral_reference)
     lo,hi=x.T/2,2x.T
     left,right=f(lo),f(hi)
     @assert left.energy<target.energy<right.energy
