@@ -1,6 +1,7 @@
 """Relate the actual Newton exit weights to unscaled Run 66 LW equations."""
 from collections import defaultdict
 import csv
+import re
 from hashlib import sha256
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ def rows(path):
         return list(csv.DictReader(f))
 
 
-def native(series, step, *, synthetic=False):
+def native(series, step, *, synthetic=False, controller=None):
     prefix = "synthetic" if synthetic else "checkpoint"
     path = series/f"{prefix}-{step}"/"stream.h5"
     assert sha256(path.read_bytes()).hexdigest() == (path.parent/"sha256").read_text().strip()
@@ -24,6 +25,15 @@ def native(series, step, *, synthetic=False):
         name = Path(tmp)/"native.h5"
         subprocess.run(["h5dump", "-b", "NATIVE", "-d", "/native", "-o", name, path],
                        check=True, stdout=subprocess.DEVNULL)
+        if controller is not None:
+            data = subprocess.check_output(
+                ["h5dump", "-y", "-m", "%.17g", "-g", "/meta", "-g", "/controller", name],
+                text=True)
+            keys = re.findall(r'^ *ATTRIBUTE "([^"]+)"', data, re.M)
+            values = re.findall(r"DATA \{\n(.*?)\n\s*\}", data, re.S)
+            assert not controller and len(set(keys)) == len(keys)
+            controller.update(zip(keys, map(float, values), strict=True))
+            assert controller["step"] == step
         return read(name, precise=True)
 
 

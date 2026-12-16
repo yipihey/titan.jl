@@ -1,5 +1,10 @@
 # H₂ line convergence through central molecular turnover
 
+The [follow-up controller experiment](control/README.md) separates
+the cost of weak LW prediction from the timestep response to H₂
+line iterations. It includes a temporal refinement and a rejected
+attempt.
+
 **Keep the second direction optional.** The two predictors reached
 the same physical clocks from step 200 through 213. The speedup was
 smaller in the second leg. It came with a larger summed absolute

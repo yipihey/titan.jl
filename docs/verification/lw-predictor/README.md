@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [eleven-step cloud comparison](stage/lines/span/control/README.md)
+measures a reduction from 540 to 474 LW block solves over the nine
+warmed intervals. The two trajectories agreed at all eleven clocks
+to within 5.67 × 10⁻¹⁵ in H₂ fraction. A separate attempt to relax
+the timestep work ceiling led to a rejection and larger differences
+from a half-step calculation. Keep the original controller.
+
 **Keep the existing timestep test.** Across [70 completed estimates](../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/README.md#what-controls-the-steps)
 omitting LW would leave every maximum unchanged. Limit work in the
 intermediate prediction with a [chemical and energy budget](stage/README.md).

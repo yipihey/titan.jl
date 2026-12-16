@@ -22,7 +22,7 @@ def close(x,y):
     assert math.isclose(x,y,rel_tol=16*math.ulp(1.)),(x,y)
 
 
-def permissions(path,cfg,*,initial_dose=0.):
+def permissions(path,cfg,*,initial_dose=0.,solve_dt=None):
     solver=cfg["solver"]
     tol,chem=solver["newton_tol"],solver["h2_coupling_tol"]
     g,C=band(cfg["radiation"]["edges_ev"])
@@ -45,7 +45,7 @@ def permissions(path,cfg,*,initial_dose=0.):
             continue
         d=next(decisions)
         assert (d["step"],d["solve"],d["iter"])==(step,solve,it)
-        dt=durations[step]
+        dt=durations[step] if solve_dt is None else solve_dt[step,solve]
         exposure=dt*C*max(max(a,b) for a,b in vals)
         dose=dt*C*max(abs(a-b) for a,b in vals)
         for name,x in (("dt",dt),("delta",delta),("exposure",exposure),("dose",dose)):
@@ -117,7 +117,7 @@ def profiles(base,trial,steps,pulse):
                        absolute=error[i],peak=peak,relative=error[i]/peak if peak else "")
 
 
-def costs(path,steps):
+def costs(path,steps,*,attempts=None):
     tests=Counter()
     for block in path.rglob("block.csv"):
         tests.update(int(r["step"]) for r in rows(block))
@@ -136,7 +136,15 @@ def costs(path,steps):
         r=data[k]
         assert checked[k] and tests[k]>0
         assert all(0<=float(v[z])<=1e-6 for v in checked[k] for z in ("trueres","dmax"))
-        assert int(r["newton_rejections"])==int(r["error_rejections"])==0
+        assert int(r["newton_rejections"])==0
+        if attempts is None:
+            assert int(r["error_rejections"])==0
+        else:
+            tries=attempts[str(k)]
+            assert int(r["error_rejections"])==len(tries)-1
+            # The ordinary log publishes the accepted Newton work and
+            # inclusive GMRES work. Charge failed Newton work here too.
+            r["niters"]=str(sum(t["niters"] for t in tries))
         assert 0<=float(r["balance"])<=1e-6
         assert float(r["compile"])>=0 and float(r["time"])>0
         yield dict(step=k,blocks=tests[k],joint=len(checked[k]),

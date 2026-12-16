@@ -89,29 +89,36 @@ def at_turnover(root):
                        one_to_two=halves["max_abs"],two_to_four=quarters["max_abs"])
 
 def check_leg(depth,parent,root,steps,results):
-    run=root/f"d{depth}"
     start=steps[0]-1
-    config,previous,state=native(parent,start)
-    cfg=checkpoint_config(config)
     base=contract(parent,start,False)
     assert base["trial"]["lw_budget_source"]["depth"]==depth
     prior=base.pop("lw_budget")
     assert prior==accumulated(parent,start)
+    audit_leg(depth,parent,root/f"d{depth}",root/"d1",steps,results,base,prior)
+
+
+def audit_leg(depth,parent,run,reference,steps,results,base,prior,*,attempts=None):
+    """Validate one continuation against an independently constructed contract."""
+    start=steps[0]-1
+    config,previous,state=native(parent,start)
+    cfg=checkpoint_config(config)
     before=fields(parent/f"step-{start}.h5")
     r=state["r"]
     assert before["r"]==r
     v=[shell_volume(a,b) for a,b in zip(r[:-1],r[1:],strict=True)]
     bath=before["2/bath"]
     source=Emission(len(v))
-    early,decisions=permissions(run,cfg,initial_dose=prior["dose"])
+    solve_dt=None if attempts is None else {(k,str(i)):float(a["dt"])
+        for k,group in attempts.items() for a in group for i in range(a["first"],a["last"]+1)}
+    early,decisions=permissions(run,cfg,initial_dose=prior["dose"],solve_dt=solve_dt)
     with localcontext() as ctx:
         ctx.prec=60
-        audit=list(inspect(run,"span",cfg,initial_energy=prior["energy"]))
+        audit=list(inspect(run,"span",cfg,initial_energy=prior["energy"],solve_dt=solve_dt))
     assert len(early)==len(decisions)==len(audit)
     results["allowances"].extend(dict(depth=depth,**item) for item in audit)
-    assert audit_solver(cfg["solver"],root/"d1",run,early=early)
-    pairs=iter(closure(run,cfg["solver"],depth))
-    for k,row,cost in zip(steps,rows(run/"steps.csv"),costs(run,steps),strict=True):
+    assert audit_solver(cfg["solver"],reference,run,early=early,attempts=attempts)
+    pairs=iter(closure(run,cfg["solver"],depth,attempts=attempts))
+    for k,row,cost in zip(steps,rows(run/"steps.csv"),costs(run,steps,attempts=attempts),strict=True):
         assert int(row["step"])==k
         t=clock_after(previous,float(row["dt"]))
         conf,end,gas=native(run,k)

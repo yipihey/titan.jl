@@ -1,4 +1,4 @@
-"""Check native LW experiments with no rejected attempts."""
+"""Check native LW experiments, including fully logged temporal retries."""
 from itertools import groupby
 from pathlib import Path
 import sys
@@ -50,8 +50,9 @@ def check_step(trial, budget, step, state, material, final, checks):
         work += count
     assert work == int(step["niters"]) and gmres == int(step["gmres"])
     # The last completed BDF check must describe the published state.
-    assert [float(row["E"]) for row in cells[root]] == state["E_3"]
-    assert [float(row["F"]) for row in cells[root]] == state["F_3"][1:]
+    if state is not None:
+        assert [float(row["E"]) for row in cells[root]] == state["E_3"]
+        assert [float(row["F"]) for row in cells[root]] == state["F_3"][1:]
 
 
 def differences(state, ref):
@@ -67,7 +68,7 @@ def audit(config, original, trial, *, synthetic=False, early=frozenset()):
                         synthetic=synthetic,early=early)
 
 
-def audit_solver(solver, original, trial, *, synthetic=False, early=frozenset()):
+def audit_solver(solver, original, trial, *, synthetic=False, early=frozenset(), attempts=None):
     steps = rows(trial/"steps.csv")
     if synthetic:
         assert len(steps)==1 and steps[0]["step"]=="171"
@@ -84,10 +85,20 @@ def audit_solver(solver, original, trial, *, synthetic=False, early=frozenset())
     first = int(steps[0]["step"])
     for k,(step,restart,(number,group)) in enumerate(zip(steps,restarts,groups,strict=True),first):
         assert restart["step"] == step["step"] == number == str(k)
-        assert restart["error_rejections"] == restart["newton_rejections"] == "0"
+        assert restart["newton_rejections"] == "0"
         cfg, clock, state = native(trial,k,synthetic=synthetic)
         assert clock == (float(step["time"]),float(step["time_lo"]))
-        check_step(trial,budget,step,state,list(group),final,checks)
+        if attempts is None:
+            assert restart["error_rejections"] == "0"
+            check_step(trial,budget,step,state,list(group),final,checks)
+        else:
+            tries=attempts[number]
+            assert int(restart["error_rejections"]) == len(tries)-1
+            for attempt in tries:
+                part=[next(group) for _ in range(attempt["solves"])]
+                check_step(trial,budget,attempt,state if attempt["accepted"] else None,
+                           part,final,checks)
+            assert next(group,None) is None
         other, end, ref = native(original,k,synthetic=synthetic)
         assert cfg == other and state["r"] == ref["r"]
         if k==first:

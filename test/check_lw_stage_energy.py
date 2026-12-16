@@ -45,7 +45,7 @@ def compare(ref,run,case):
     return checkpoint_config(cfg)
 
 
-def inspect(run,case,cfg,*,initial_energy=None):
+def inspect(run,case,cfg,*,initial_energy=None,solve_dt=None):
     g,factor=band(cfg["radiation"]["edges_ev"])
     assert g==3
     tol=cfg["solver"]["newton_tol"]
@@ -60,7 +60,7 @@ def inspect(run,case,cfg,*,initial_energy=None):
     for key,choice in decisions.items():
         step,solve,it=key
         theta=float(stages[step,solve]["theta"])
-        dt=full[step]
+        dt=full[step] if solve_dt is None else solve_dt[step,solve]
         ok=choice["accepted"]=="true"
         proposed=[]
         exposure=[]

@@ -16,13 +16,16 @@ from cloud_retry_cost import GAMMA, C2
 SCRIPTS=Path(__file__).resolve().parents[1]/"scripts"
 
 
-def closure(run,solver,depth):
+def closure(run,solver,depth,*,attempts=None):
     # Each row describes one complete gas solve and its fresh line sweep.
-    # This test is for accepted steps without retries.
     hist=iter(depth_rows(run))
     work=iter(rows(run/"material.csv"))
     checks=iter(rows(run/"verification.csv"))
-    for s,restart in zip(rows(run/"steps.csv"),rows(run/"restart.csv"),strict=True):
+    pairs=zip(rows(run/"steps.csv"),rows(run/"restart.csv"),strict=True)
+    if attempts is not None:
+        # The per-step transfer total is verified across all attempts.
+        pairs=((s,None) for group in attempts.values() for s in group)
+    for s,restart in pairs:
         k=s["step"]
         dt=float(s["dt"])
         nt=ng=count=0
@@ -48,6 +51,8 @@ def closure(run,solver,depth):
             nt+=int(z["newton"])
             ng+=int(z["gmres"])
             count+=len(stage)
+            if restart is None and not s["accepted"]:
+                continue
             yield dict(depth=depth,step=k,stage=name,solves=len(stage),
                        newton=z["newton"],gmres=z["gmres"],
                        one=sum(a["depth"]=="1" for a in stage),
@@ -56,7 +61,10 @@ def closure(run,solver,depth):
                        thermal=z["thermal"],relative=z["relative"],gas=z["ratio"],
                        held=z["held"],escaped=z["escaped"])
         assert nt==int(s["niters"]) and ng==int(s["gmres"])
-        assert count+2==int(restart["transfers"])+int(restart["reuses"])
+        if restart is None:
+            assert count==s["solves"]
+        else:
+            assert count+2==int(restart["transfers"])+int(restart["reuses"])
         assert max(float(z[key]) for z in last for key in ("relative","thermal"))==float(s["balance"])
     assert next(hist,None) is next(work,None) is next(checks,None) is None
 
