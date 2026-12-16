@@ -185,8 +185,39 @@ async function verify(browser,mobile) {
     assert(result.lw);
     assert.equal(centre.length+1,times.length);
     assert.equal(times[0].lw_centre_mismatch,"");
+    async function checkPeaks(rows,stem,ratio,zone,reference) {
+      const peakKey=stem+"_peak_candidates", flag=stem+"_peak_possible";
+      assert.equal(+times[0][peakKey],0);
+      const selected=await page.evaluate(({steps,flag,ratio})=>{
+        const {ST,RUNS}=window.__ex;
+        return steps.map(k=>{
+          const f=RUNS[ST.run].frames[k].f;
+          const values=Array.from(f[ratio]);
+          const peak=Math.max(...values.filter(Number.isFinite));
+          return {zone:peak>0 ? values.indexOf(peak)+1 : 0,
+                  candidates:Array.from(f[flag],(v,i)=>v===1 ? i+1 : 0).filter(Boolean)};
+        });
+      },{steps:rows.map(r=>+r.step),flag,ratio});
+      let ambiguous=0;
+      for (const [i,r] of rows.entries()) {
+        const s=times[+r.step],p=selected[i];
+        assert.equal(+s[zone],p.zone);
+        assert.equal(+s[peakKey],p.candidates.length);
+        if (!p.zone) {
+          assert.equal(+r[reference],0);
+          assert.equal(p.candidates.length,0);
+          continue;
+        }
+        assert(p.candidates.includes(p.zone));
+        assert(p.candidates.includes(+r[reference]),"Native maximum excluded at step "+r.step);
+        if (p.candidates.length===1) assert.equal(p.zone,+r[reference]);
+        else ambiguous++;
+      }
+      console.log(stem,"ambiguous peaks",ambiguous,"of",rows.length);
+    }
     if (lwSteps) {
       assert(lwSteps.length);
+      await checkPeaks(lwSteps,"lw","lw_fraction_per_step","lw_peak_shell","lw_peak_shell");
       for (const key of ["lw_peak_step","lw_peak_shell","centre_lw_fraction_per_step"])
         assert.equal(times[0][key],"");
       assert.equal(+times[0].lw_step_zones,0);
@@ -201,7 +232,6 @@ async function verify(browser,mobile) {
             assert(Math.abs(sample[key]-row[key])<=allowance*row[key]);
           }
         }
-        assert.equal(sample.lw_peak_shell,row.lw_peak_shell);
         assert.equal(+sample.lw_step_zones,+row.lw_step_zones);
       }
       const k=+lwSteps.at(-1).step;
@@ -213,6 +243,7 @@ async function verify(browser,mobile) {
       assert.equal(await page.inputValue("#ty"),"lw_peak_step");
       assert.match(await page.textContent("#chemNote"),/cannot bound solver error/);
       const exported=await download("profile");
+      assert.equal(exported.filter(r=>+r.lw_peak_possible===1).length,+times[k].lw_peak_candidates);
       assert.equal(+exported[+times[k].lw_peak_shell-1].lw_fraction_per_step,+times[k].lw_peak_step);
       assert.equal(+exported[0].lw_fraction_per_step,+times[k].centre_lw_fraction_per_step);
       const cases=await page.evaluate(()=>[0,1].flatMap(step=>[[-3,0.5],[0,0.5],[3,0],[3,NaN]].map(
@@ -221,13 +252,13 @@ async function verify(browser,mobile) {
     }
     if (chemistry) {
       assert(chemistry.length);
+      await checkPeaks(chemistry,"chem","dt_over_chem","fastest_chem_zone","fastest_zone");
       assert.equal(times[0].max_dt_over_chem,"");
       assert.equal(times[0].fastest_chem_zone,"");
       assert.equal(+times[0].chem_zones,0);
       for (const row of chemistry) {
         const sample=times[+row.step];
         assert.equal(+sample.chem_zones,+row.defined_timescales);
-        assert.equal(+sample.fastest_chem_zone,+row.fastest_zone);
         // Float32 log densities and elemental mass fractions in these
         // clouds have |log10| below 32. Half an ulp there is 2^-20.
         // Include both logarithms and the rounded molecular abundance.
@@ -244,6 +275,12 @@ async function verify(browser,mobile) {
         assert.equal(await page.inputValue("#ty"),key);
       }
       const atEnd=await download("profile");
+      assert.equal(atEnd.filter(r=>+r.chem_peak_possible===1).length,+times[k].chem_peak_candidates);
+      const candidates=await page.evaluate(()=>{
+        const bounds={lo:[1,1,1],hi:[1.1,1.1,1.1]};
+        return [[1,1.05,.2],[0,2,0],[0,0,NaN]].map(r=>Array.from(peakCandidates(r,bounds).flags));
+      });
+      assert.deepEqual(candidates,[[1,1,0],[0,1,0],[NaN,NaN,NaN]]);
       const zone=+times[k].fastest_chem_zone;
       assert.equal(+atEnd[zone-1].dt_over_chem,+times[k].max_dt_over_chem);
       const peaks=await page.evaluate(()=>[[NaN,0,NaN],[NaN,2,2],[NaN]].map(chemicalPeak));

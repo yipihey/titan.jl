@@ -1027,13 +1027,19 @@ couplingTracks.lw_peak_step = ["LW · largest fractional H₂ change per step",t
 couplingTracks.lw_peak_shell = ["LW · shell with largest fractional effect",false];
 couplingTracks.lw_step_zones = ["LW · shells contributing to peak",false];
 couplingNotes.lw_peak_step = "Maximum over shells with a defined estimate. " + lwStepNote;
-couplingNotes.lw_peak_shell = "One-based shell at the largest positive estimate. Ties select the innermost shell. " + lwStepNote;
+const peakPrecision = "The reported shell maximizes the displayed profile. Exact ties select the innermost shell. Several shells can be consistent with the peak after Float32 rounding. ";
+const candidateNote = "A shell is a candidate if its upper estimate reaches the largest lower estimate. Bounds include Float32 rounding of log density, the two log hydrogen mass fractions and xH₂. They hold the stored reaction rate fixed and exclude solver error.";
+couplingNotes.lw_peak_shell = peakPrecision + lwStepNote;
+couplingTracks.lw_peak_candidates = ["LW · possible peak shells",false];
+couplingNotes.lw_peak_candidates = "Number of possible peak shells for fractional LW change. " + candidateNote;
 couplingNotes.lw_step_zones = "Includes shells with zero net LW rate. " + lwStepNote;
 couplingTracks.max_dt_over_chem = ["H₂ · largest step / chemical time",true];
 couplingTracks.fastest_chem_zone = ["H₂ · shell with shortest chemical time",false];
 couplingTracks.chem_zones = ["H₂ · shells with a defined chemical time ratio",false];
 couplingNotes.max_dt_over_chem = "Maximum over shells with a defined ratio. " + hStepNote;
-couplingNotes.fastest_chem_zone = "One-based shell number at the largest positive ratio. Ties use the innermost shell. Rounding can change which shell is selected. " + hStepNote;
+couplingNotes.fastest_chem_zone = peakPrecision + hStepNote;
+couplingTracks.chem_peak_candidates = ["H₂ · possible fastest shells",false];
+couplingNotes.chem_peak_candidates = "Number of possible shells with the shortest chemical time. " + candidateNote;
 couplingNotes.chem_zones = "Number of shells contributing to the maximum, including those with zero net rate. " + hStepNote;
 function chemicalPeak(ratios) {
   let peak = -Infinity, zone = NaN, count = 0;
@@ -1043,6 +1049,34 @@ function chemicalPeak(ratios) {
     if (value>peak) { peak=value; zone=i+1; }
   });
   return {max_dt_over_chem:count ? peak : NaN, fastest_chem_zone:peak>0 ? zone : NaN, chem_zones:count};
+}
+// Half a Float32 spacing, using the wider side at powers of two.
+function halfSpacing(x) {
+  return 2**Math.max(-150,Math.floor(Math.log2(Math.abs(x)))-24);
+}
+function moleculeBounds(f) {
+  const density = (i,sign) => {
+    const shift = v => v+sign*halfSpacing(v);
+    return hydrogenDensity(shift(f.logrho[i]),shift(f.logXH[i]),shift(f.logXD[i]))*
+      shift(f.xH2[i])/2;
+  };
+  return {lo:mapZones(f.xH2,(_,i)=>density(i,-1)),hi:mapZones(f.xH2,(_,i)=>density(i,1))};
+}
+function peakCandidates(rates, {lo,hi}) {
+  // The positive step duration is common to every shell.
+  let floor = 0;
+  for (let i=0; i<rates.length; i++) {
+    if (finite(rates[i]) && lo[i]>0 && finite(hi[i]))
+      floor = Math.max(floor,Math.abs(rates[i])/hi[i]);
+  }
+  let count = 0;
+  const flags = mapZones(rates,(r,i)=>{
+    if (!(floor>0 && finite(r) && lo[i]>0 && finite(hi[i]))) return NaN;
+    if (Math.abs(r)/lo[i] < floor) return 0;
+    count++;
+    return 1;
+  });
+  return {flags,count};
 }
 function netFraction(f,j,net=f.h2_rate_net?.[j]) {
   let scale = 0;
@@ -1529,6 +1563,16 @@ async function loadRun(e, retry=true) {
       ["nH_tot","xH2","h2_rate_lw"].every(k=>k in desc);
     if (deriveLWStep) desc.lw_fraction_per_step = lwStepNote;
     const deriveLWPeak = "lw_fraction_per_step" in desc && lwStepKeys.every(k=>!meta.scalars.includes(k));
+    const peaks = [];
+    function addCandidates(derive,rate,stem) {
+      const key=stem+"_peak_candidates", flag=stem+"_peak_possible";
+      if (!deriveH || !derive || flag in desc || meta.scalars.includes(key)) return;
+      desc[flag]=(stem==="chem" ? "Shortest H₂ chemical time" : "Largest LW fractional change")+
+        " · 1 if possible, 0 if excluded. " + candidateNote;
+      peaks.push({key,flag,rate});
+    }
+    addCandidates(deriveChemStep && deriveChemPeak,"h2_rate_net","chem");
+    addCandidates(deriveLWStep && deriveLWPeak,"h2_rate_lw","lw");
     const deriveLogs = ["logrho","logT","logr_o"].every(k=>names.includes(k)) &&
       !("dlnrho" in desc || "dlnT" in desc);
     if (deriveLogs) Object.assign(desc,{dlnrho:"Δln ρ per step. "+changeNote,dlnT:"Δln T per step. "+changeNote});
@@ -1650,6 +1694,15 @@ async function loadRun(e, retry=true) {
         s.lw_peak_shell = peak.fastest_chem_zone;
         s.lw_step_zones = peak.chem_zones;
       }
+      if (peaks.length) {
+        const bounds = moleculeBounds(f);
+        for (const {rate,key,flag} of peaks) {
+          const candidates=s.step>0 && finite(s.dt_s) && s.dt_s>0 ? peakCandidates(f[rate],bounds) :
+            {flags:mapZones(f[rate],()=>NaN),count:0};
+          f[flag]=candidates.flags;
+          s[key]=candidates.count;
+        }
+      }
       const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
       if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
       if (deriveWidths) {
@@ -1762,6 +1815,7 @@ async function loadRun(e, retry=true) {
       if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     if (deriveChemPeak && frames.some(fr=>fr.s.chem_zones>0)) derived.push(...chemKeys);
     if (deriveLWPeak && frames.some(fr=>fr.s.lw_step_zones>0)) derived.push(...lwStepKeys);
+    for (const {key} of peaks) if (frames.some(fr=>fr.s[key]>0)) derived.push(key);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
