@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [92-step exposure study](limits/README.md) separates the onset
+of the conservative exposure veto from sensitivity to gas energy.
+It finds that even very small shielded dissociation can coincide
+with strong thermal coupling.
+
 The [local chemistry comparison](cell-lag/README.md) tests 5,800
 pairs of current and lagged fields. Within the shielding temperature
 range the peak absolute H₂ fraction change was 5.54 × 10⁻¹⁴.

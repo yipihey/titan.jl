@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 846 496" role="img">
+<title>LW exposure and sensitivity to lagging the radiation in the cloud</title>
+<rect width="846" height="496" fill="white"/>
+<g font-family="Helvetica, sans-serif" font-size="15" fill="#253449">
+<text x="26" y="35" font-size="23" font-weight="bold">When does the weak-field assumption fail?</text>
+<text x="26" y="61">Largest dimensionless responses over 100 shells · experimental collapse</text>
+<text x="65" y="416" text-anchor="end">1e-18</text>
+<path d="M80 411h728" stroke="#dfe6ee"/>
+<text x="65" y="368" text-anchor="end">1e-14</text>
+<path d="M80 363h728" stroke="#dfe6ee"/>
+<text x="65" y="320" text-anchor="end">1e-10</text>
+<path d="M80 315h728" stroke="#dfe6ee"/>
+<text x="65" y="272" text-anchor="end">1e-6</text>
+<path d="M80 267h728" stroke="#55647a" stroke-dasharray="5 4"/>
+<text x="65" y="224" text-anchor="end">1e-2</text>
+<path d="M80 219h728" stroke="#dfe6ee"/>
+<text x="65" y="176" text-anchor="end">1e2</text>
+<path d="M80 171h728" stroke="#dfe6ee"/>
+<text x="65" y="128" text-anchor="end">1e6</text>
+<path d="M80 123h728" stroke="#dfe6ee"/>
+<text x="80" y="436" text-anchor="middle">235</text>
+<text x="192" y="436" text-anchor="middle">239</text>
+<text x="304" y="436" text-anchor="middle">243</text>
+<text x="416" y="436" text-anchor="middle">247</text>
+<text x="528" y="436" text-anchor="middle">251</text>
+<text x="640" y="436" text-anchor="middle">255</text>
+<text x="696" y="436" text-anchor="middle">257</text>
+<text x="808" y="436" text-anchor="middle">261</text>
+<text x="444" y="459" text-anchor="middle">Accepted step</text>
+<text x="26" y="485" font-size="14">The dashed line marks 10⁻⁶. The curves measure different effects and use separate shell maxima.</text>
+<path d="M80 88h21" stroke="#bd531c" stroke-width="3"/>
+<text x="107" y="93" fill="#bd531c">Unshielded H₂ exposure</text>
+<polyline fill="none" stroke="#bd531c" stroke-width="2.6" points="80,283.18 108,281.72 136,283.14 164,284.97 192,283.84 220,284.02 248,282.64 276,273.77 304,264.94 332,256.84 360,242.76 388,235.90 416,231.65 444,222.42 472,216.74 500,212.69 528,203.45 556,197.55 584,193.24 612,183.63 640,177.12 668,167.15 696,158.80 724,153.33 752,141.29 780,133.12 808,120.02"/>
+<circle cx="80" cy="283.18" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 235 = 4.485e-08</title></circle>
+<circle cx="108" cy="281.72" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 236 = 5.939e-08</title></circle>
+<circle cx="136" cy="283.14" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 237 = 4.516e-08</title></circle>
+<circle cx="164" cy="284.97" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 238 = 3.181e-08</title></circle>
+<circle cx="192" cy="283.84" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 239 = 3.948e-08</title></circle>
+<circle cx="220" cy="284.02" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 240 = 3.814e-08</title></circle>
+<circle cx="248" cy="282.64" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 241 = 4.977e-08</title></circle>
+<circle cx="276" cy="273.77" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 242 = 2.726e-07</title></circle>
+<circle cx="304" cy="264.94" r="5" fill="#bd531c"><title>Unshielded H₂ exposure at 243 = 1.485e-06</title></circle>
+<circle cx="332" cy="256.84" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 244 = 7.021e-06</title></circle>
+<circle cx="360" cy="242.76" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 245 = 0.0001046</title></circle>
+<circle cx="388" cy="235.90" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 246 = 0.0003904</title></circle>
+<circle cx="416" cy="231.65" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 247 = 0.0008833</title></circle>
+<circle cx="444" cy="222.42" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 248 = 0.00519</title></circle>
+<circle cx="472" cy="216.74" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 249 = 0.01542</title></circle>
+<circle cx="500" cy="212.69" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 250 = 0.03357</title></circle>
+<circle cx="528" cy="203.45" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 251 = 0.1975</title></circle>
+<circle cx="556" cy="197.55" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 252 = 0.6129</title></circle>
+<circle cx="584" cy="193.24" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 253 = 1.401</title></circle>
+<circle cx="612" cy="183.63" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 254 = 8.864</title></circle>
+<circle cx="640" cy="177.12" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 255 = 30.92</title></circle>
+<circle cx="668" cy="167.15" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 256 = 209.3</title></circle>
+<circle cx="696" cy="158.80" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 257 = 1040</title></circle>
+<circle cx="724" cy="153.33" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 258 = 2969</title></circle>
+<circle cx="752" cy="141.29" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 259 = 2.992e+04</title></circle>
+<circle cx="780" cy="133.12" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 260 = 1.435e+05</title></circle>
+<circle cx="808" cy="120.02" r="2.5" fill="#bd531c"><title>Unshielded H₂ exposure at 261 = 1.771e+06</title></circle>
+<path d="M332 88h21" stroke="#00746e" stroke-width="3"/>
+<text x="359" y="93" fill="#00746e">Shielded H₂ exposure</text>
+<polyline fill="none" stroke="#00746e" stroke-width="2.6" points="80,386.22 108,385.27 136,386.78 164,388.62 192,387.67 220,389.18 248,391.01 276,390.06 304,391.62 332,393.43 360,392.48 388,394.03 416,395.83 444,394.88 472,396.41 500,398.21 528,395.93 556,390.76 584,387.02 612,378.16 640,372.27 668,362.97 696,355.13 724,349.98 752,338.20 780,330.06 808,316.72"/>
+<circle cx="80" cy="386.22" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 235 = 1.162e-16</title></circle>
+<circle cx="108" cy="385.27" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 236 = 1.394e-16</title></circle>
+<circle cx="136" cy="386.78" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 237 = 1.043e-16</title></circle>
+<circle cx="164" cy="388.62" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 238 = 7.331e-17</title></circle>
+<circle cx="192" cy="387.67" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 239 = 8.798e-17</title></circle>
+<circle cx="220" cy="389.18" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 240 = 6.58e-17</title></circle>
+<circle cx="248" cy="391.01" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 241 = 4.633e-17</title></circle>
+<circle cx="276" cy="390.06" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 242 = 5.559e-17</title></circle>
+<circle cx="304" cy="391.62" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 243 = 4.12e-17</title></circle>
+<circle cx="332" cy="393.43" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 244 = 2.914e-17</title></circle>
+<circle cx="360" cy="392.48" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 245 = 3.497e-17</title></circle>
+<circle cx="388" cy="394.03" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 246 = 2.595e-17</title></circle>
+<circle cx="416" cy="395.83" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 247 = 1.837e-17</title></circle>
+<circle cx="444" cy="394.88" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 248 = 2.204e-17</title></circle>
+<circle cx="472" cy="396.41" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 249 = 1.643e-17</title></circle>
+<circle cx="500" cy="398.21" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 250 = 1.163e-17</title></circle>
+<circle cx="528" cy="395.93" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 251 = 1.802e-17</title></circle>
+<circle cx="556" cy="390.76" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 252 = 4.863e-17</title></circle>
+<circle cx="584" cy="387.02" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 253 = 9.97e-17</title></circle>
+<circle cx="612" cy="378.16" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 254 = 5.457e-16</title></circle>
+<circle cx="640" cy="372.27" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 255 = 1.69e-15</title></circle>
+<circle cx="668" cy="362.97" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 256 = 1.006e-14</title></circle>
+<circle cx="696" cy="355.13" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 257 = 4.523e-14</title></circle>
+<circle cx="724" cy="349.98" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 258 = 1.217e-13</title></circle>
+<circle cx="752" cy="338.20" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 259 = 1.166e-12</title></circle>
+<circle cx="780" cy="330.06" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 260 = 5.561e-12</title></circle>
+<circle cx="808" cy="316.72" r="2.5" fill="#00746e"><title>Shielded H₂ exposure at 261 = 7.186e-11</title></circle>
+<path d="M572 88h21" stroke="#5845ad" stroke-width="3"/>
+<text x="599" y="93" fill="#5845ad">Energy response to lag</text>
+<polyline fill="none" stroke="#5845ad" stroke-width="2.6" points="80,393.93 108,391.90 136,395.44 164,399.47 192,392.94 220,392.05 248,389.52 276,380.00 304,370.75 332,362.56 360,348.55 388,342.66 416,339.39 444,329.73 472,324.73 500,321.57 528,312.06 556,306.57 584,302.89 612,292.47 640,285.45 668,271.43 696,256.58 724,245.54 752,223.66 780,207.68 808,184.02"/>
+<circle cx="80" cy="393.93" r="2.5" fill="#5845ad"><title>Energy response to lag at 235 = 2.645e-17</title></circle>
+<circle cx="108" cy="391.90" r="2.5" fill="#5845ad"><title>Energy response to lag at 236 = 3.906e-17</title></circle>
+<circle cx="136" cy="395.44" r="2.5" fill="#5845ad"><title>Energy response to lag at 237 = 1.982e-17</title></circle>
+<circle cx="164" cy="399.47" r="2.5" fill="#5845ad"><title>Energy response to lag at 238 = 9.143e-18</title></circle>
+<circle cx="192" cy="392.94" r="2.5" fill="#5845ad"><title>Energy response to lag at 239 = 3.199e-17</title></circle>
+<circle cx="220" cy="392.05" r="2.5" fill="#5845ad"><title>Energy response to lag at 240 = 3.796e-17</title></circle>
+<circle cx="248" cy="389.52" r="2.5" fill="#5845ad"><title>Energy response to lag at 241 = 6.167e-17</title></circle>
+<circle cx="276" cy="380.00" r="2.5" fill="#5845ad"><title>Energy response to lag at 242 = 3.831e-16</title></circle>
+<circle cx="304" cy="370.75" r="2.5" fill="#5845ad"><title>Energy response to lag at 243 = 2.259e-15</title></circle>
+<circle cx="332" cy="362.56" r="2.5" fill="#5845ad"><title>Energy response to lag at 244 = 1.089e-14</title></circle>
+<circle cx="360" cy="348.55" r="2.5" fill="#5845ad"><title>Energy response to lag at 245 = 1.6e-13</title></circle>
+<circle cx="388" cy="342.66" r="2.5" fill="#5845ad"><title>Energy response to lag at 246 = 4.951e-13</title></circle>
+<circle cx="416" cy="339.39" r="2.5" fill="#5845ad"><title>Energy response to lag at 247 = 9.273e-13</title></circle>
+<circle cx="444" cy="329.73" r="2.5" fill="#5845ad"><title>Energy response to lag at 248 = 5.926e-12</title></circle>
+<circle cx="472" cy="324.73" r="2.5" fill="#5845ad"><title>Energy response to lag at 249 = 1.547e-11</title></circle>
+<circle cx="500" cy="321.57" r="2.5" fill="#5845ad"><title>Energy response to lag at 250 = 2.833e-11</title></circle>
+<circle cx="528" cy="312.06" r="2.5" fill="#5845ad"><title>Energy response to lag at 251 = 1.759e-10</title></circle>
+<circle cx="556" cy="306.57" r="2.5" fill="#5845ad"><title>Energy response to lag at 252 = 5.044e-10</title></circle>
+<circle cx="584" cy="302.89" r="2.5" fill="#5845ad"><title>Energy response to lag at 253 = 1.022e-09</title></circle>
+<circle cx="612" cy="292.47" r="2.5" fill="#5845ad"><title>Energy response to lag at 254 = 7.543e-09</title></circle>
+<circle cx="640" cy="285.45" r="2.5" fill="#5845ad"><title>Energy response to lag at 255 = 2.9e-08</title></circle>
+<circle cx="668" cy="271.43" r="2.5" fill="#5845ad"><title>Energy response to lag at 256 = 4.275e-07</title></circle>
+<circle cx="696" cy="256.58" r="5" fill="#5845ad"><title>Energy response to lag at 257 = 7.389e-06</title></circle>
+<circle cx="724" cy="245.54" r="2.5" fill="#5845ad"><title>Energy response to lag at 258 = 6.147e-05</title></circle>
+<circle cx="752" cy="223.66" r="2.5" fill="#5845ad"><title>Energy response to lag at 259 = 0.004086</title></circle>
+<circle cx="780" cy="207.68" r="2.5" fill="#5845ad"><title>Energy response to lag at 260 = 0.08769</title></circle>
+<circle cx="808" cy="184.02" r="2.5" fill="#5845ad"><title>Energy response to lag at 261 = 8.224</title></circle>
+</g></svg>
