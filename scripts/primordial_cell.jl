@@ -19,7 +19,7 @@ ion_pair(a) = (;a.nHm,a.nH2p)
 # contribution once, evaluated at the trial composition.
 # The default uses the full shell, as in the evolution residual. An
 # offline quadrature can keep the overlying and local columns separate.
-function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+)
+function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+,both_endpoints=false)
     (;T,E,b,pt,interval) = x
     dt,outer,width = interval
     old = x.d
@@ -52,19 +52,32 @@ function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+)
                   he+i+j-d.nHe_tot,
                   (i-old.nHep)/dt-(cr.He1.net_ion-cr.He2.net_ion),
                   (j-old.nHepp)/dt-cr.He2.net_ion)
-    # Compare backward error with each reservoir and its gross losses.
-    # Rates can have large, nearly cancelling forward and reverse parts.
-    sm = old.nH2/dt + a.R_da+a.R_ctr+q.R_3b_neu*q.nH_mol^2+q.ke_d*e*m+
+    # Use magnitudes of the history terms and gross losses to measure
+    # backward error. A BDF history can be negative even for positive
+    # physical states. Its signed value belongs in raw above.
+    sm = abs(old.nH2)/dt + a.R_da+a.R_ctr+q.R_3b_neu*q.nH_mol^2+q.ke_d*e*m+
          (q.c_lw_eff*E[pt.g_lw]+Net.hd_k52(T)*dp+Net.hd_k54(T)*D)*m
-    sp = (old.nHp+prior.nH2p)/dt + ions.loss + cr.H.α_eff_ne*p +
+    sp = (abs(old.nHp)+abs(prior.nH2p))/dt + ions.loss + cr.H.α_eff_ne*p +
          Net.hd_k50(T)*D*p + Net.hd_k53(T)*hd*p
-    sdp = old.nDp/dt + (Net.hd_k51(T)*h+Net.hd_k52(T)*m+cr.H.α_eff_ne)*dp
-    shd = old.nHD/dt + (Net.hd_k53(T)*p+Net.hd_k55(T)*h+q.c_lw_eff*E[pt.g_lw])*hd +
+    sdp = abs(old.nDp)/dt + (Net.hd_k51(T)*h+Net.hd_k52(T)*m+cr.H.α_eff_ne)*dp
+    shd = abs(old.nHD)/dt + (Net.hd_k53(T)*p+Net.hd_k55(T)*h+q.c_lw_eff*E[pt.g_lw])*hd +
           a.k56*a.k56_revden + q.R_3b_neu*Net._xexp(a.lnK_HD,hd)
-    si = old.nHep/dt + cr.He1.α_eff_ne*cr.He2.n_lev[1] + cr.He2.S_eff*i
-    sj = old.nHepp/dt + cr.He2.α_eff_ne*j
+    si = abs(old.nHep)/dt + cr.He1.α_eff_ne*cr.He2.n_lev[1] + cr.He2.S_eff*i
+    sj = abs(old.nHepp)/dt + cr.He2.α_eff_ne*j
+    # In a forming species the new abundance can be many orders larger
+    # than the history. Include its storage term when measuring the
+    # componentwise backward error of a two-stage solve. Retain the
+    # original one-sided norm for archived backward Euler comparisons.
+    if both_endpoints
+        sm += m/dt
+        sp += (p+a.nH2p)/dt
+        sdp += dp/dt
+        shd += hd/dt
+        si += i/dt
+        sj += j/dt
+    end
     scales = SVector(d.nH_tot,e+a.nHm,sm,sp,d.nD_tot,sdp,shd,d.nHe_tot,si,sj)
-    all(v->isfinite(v) && v>0,scales) || error("Invalid local kinetic scales")
+    all(v->isfinite(v) && v>0,scales) || throw(MI.InvalidKineticScale())
     (;d,ions=a,raw,scales,scale=sm,defects=raw ./ scales,
       atomic=(H=cr.H.net_ion,He1=cr.He1.net_ion,He2=cr.He2.net_ion,
               D=cr.H.S_eff*D-cr.H.α_eff_ne*dp),

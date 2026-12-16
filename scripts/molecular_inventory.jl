@@ -8,6 +8,7 @@ module MolecularInventory
 
 import Titan.PrimordialNet as Net
 using ForwardDiff, StaticArrays
+using LinearAlgebra: SingularException
 
 # d.nH and d.ne are the neutral and charge budgets before removing
 # intermediates. Recompute the nonideal constants at each trial point.
@@ -42,7 +43,10 @@ end
 struct NoConvergence <: Exception
     reason::String
     error::Float64
+    row::Int
 end
+struct InvalidKineticScale <: Exception end
+NoConvergence(reason,error)=NoConvergence(reason,error,0)
 
 function magnitude(r)
     (;nHm,nH2p) = r.ions
@@ -53,31 +57,68 @@ end
 
 # Differentiate the unscaled equations in log densities. The positive
 # scale for the molecular row is held constant within a Newton update.
-function invert(f,y,tol)
+function invert(f,y,tol;polish=false)
     all(x -> isfinite(x) && x>0,y) || throw(ArgumentError("Nonpositive initial density"))
     r = f(y)
+    trials=corrections=0
     for iter in 0:64
         err = magnitude(r)
         isfinite(err) || error("Invalid molecular steady state")
-        err<=tol && return (;r...,iter)
-        iter==64 && throw(NoConvergence("iteration limit",err))
+        err<=tol && return (;r...,iter,trials,corrections)
+        iter==64 && throw(NoConvergence("iteration limit",err,argmax(abs.(r.defects))))
         J = ForwardDiff.jacobian(z -> f(y .* exp.(z)).raw,zero(y))
-        delta = J \ r.raw
-        all(isfinite,delta) || throw(NoConvergence("singular Jacobian",err))
-        a = 1.
+        delta = direction(J,r.raw,err,r.defects)
+        a=1.
         while true
-            trial = y .* exp.(-a .* delta)
-            trial==y && throw(NoConvergence("no descent",err))
-            if all(isfinite,trial) && minimum(trial)>0
-                candidate = f(trial)
-                if magnitude(candidate)<err
-                    r,y = candidate,trial
-                    break
+            trial=y .* exp.(-a .* delta)
+            next=trial_step(f,y,trial,err)
+            trials+=1
+            if next===nothing && polish && a==1.
+                # A tiny residual in a fast equation can dominate the update
+                # of a slow species. Before backtracking, ask for zero linear
+                # change in already resolved rows. Keep all Jacobian rows
+                # and require the full nonlinear residual to decrease.
+                rhs=ifelse.(abs.(r.defects) .<= tol,zero(eltype(y)),r.raw)
+                if rhs!=r.raw
+                    alt=direction(J,rhs,err,r.defects)
+                    next=trial_step(f,y,y .* exp.(-alt),err)
+                    trials+=1
+                    corrections+=next!==nothing
                 end
             end
-            a /= 2
+            if next!==nothing
+                r,y=next
+                break
+            end
+            trial==y &&
+                throw(NoConvergence("no descent",err,argmax(abs.(r.defects))))
+            a/=2
         end
     end
+end
+
+function direction(J,rhs,err,defects)
+    delta = try
+        J \ rhs
+    catch ex
+        ex isa SingularException || rethrow()
+        throw(NoConvergence("singular Jacobian",err,argmax(abs.(defects))))
+    end
+    all(isfinite,delta) || throw(NoConvergence("singular Jacobian",err,argmax(abs.(defects))))
+    delta
+end
+
+function trial_step(f,y,trial,err)
+    trial!=y && all(isfinite,trial) && minimum(trial)>0 || return nothing
+    candidate=try
+        f(trial)
+    catch ex
+        # A finite log-density proposal can overflow a reaction product.
+        # Reject that proposal only. Errors at the initial state propagate.
+        ex isa InvalidKineticScale || rethrow()
+        return nothing
+    end
+    magnitude(candidate)<err ? (candidate,trial) : nothing
 end
 
 """Recover free H and electrons in cm⁻³, optionally advancing H₂ locally.
