@@ -1,4 +1,4 @@
-"""Compare conditioned and original equations at identical accepted clocks."""
+"""Compare one experimental restart with the original at identical accepted clocks."""
 from pathlib import Path
 import sys
 
@@ -7,11 +7,11 @@ from check_scatter_window import clock, clock_after, rows, save, snapshot
 from compare_cloud_states import differences
 
 
-def compare(parent, trial, origin):
+def compare(parent, trial, origin, *, clear_lw=False):
     control={int(row["step"]):row for row in rows(parent/"steps.csv")}
     steps=rows(trial/"steps.csv")
     start=int(steps[0]["step"])-1
-    initial,contract=mixed_contract(start,restart=(origin,parent))
+    initial,contract=mixed_contract(start,restart=(origin,parent),clear_lw=clear_lw)
     _,original=mixed_contract(origin)
     previous=initial.time,initial.time_lo
     for n,r in enumerate(steps,start+1):
@@ -33,8 +33,10 @@ def compare(parent, trial, origin):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=5:
-        raise SystemExit("Expected REFERENCE TRIAL ORIGIN NEW_CSV")
-    out=Path(sys.argv[4])
+    clear_lw=sys.argv[1:2]==["--clear-lw"]
+    args=sys.argv[2:] if clear_lw else sys.argv[1:]
+    if not __debug__ or len(args)!=4:
+        raise SystemExit("Expected [--clear-lw] REFERENCE TRIAL ORIGIN NEW_CSV")
+    out=Path(args[3])
     assert not out.exists()
-    save(out,list(compare(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]))))
+    save(out,list(compare(Path(args[0]),Path(args[1]),int(args[2]),clear_lw=clear_lw)))

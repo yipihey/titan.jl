@@ -53,6 +53,8 @@ also limit interpretation within the stated temperature range.
 The [reaction comparison](competition/README.md) checks the
 column and temperature together against the published slab test
 and estimates the local response of the neutral reaction pair.
+The [coupled sensitivity test](clear261/README.md) changes
+the shielding factor for one step only, in a separate process.
 
 ## Source response at fixed material state
 
