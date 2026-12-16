@@ -9,7 +9,7 @@ CASES={"one":(1,0.),"weak":(1,1e-6),"two":(2,0.),
        "half":(2,1e-6),"four":(4,0.),"quarter":(4,1e-6)}
 
 
-def passes(folder,n,N,data,cfg,allowance):
+def passes(folder,n,N,data,cfg,allowance,*,moving=False):
     r=data[n][0]["r"]
     V=list(map(shell_volume,r[:-1],r[1:]))
     dt=data[n+1][1]/N
@@ -42,6 +42,9 @@ def passes(folder,n,N,data,cfg,allowance):
             for k,v in enumerate(V):
                 p=next(power)
                 check(p)
+                if moving:
+                    v=p["volume"]
+                    assert v>0
                 assert p["k"]==k+1 and p["held"]==held[k] and p["inner"]==flux
                 flux=p["outer"]
                 f=flux-p["inner"]

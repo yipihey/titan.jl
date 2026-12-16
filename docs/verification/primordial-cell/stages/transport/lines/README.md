@@ -1,5 +1,8 @@
 # H₂ line cooling with a six-group continuum
 
+The [moving-shell follow-up](moving/README.md) tests the LW allowance
+and reuses the coupled solution between H₂ line updates.
+
 [Open the shell replay](results/replay.html) · [Matched controls](results/comparisons.csv) ·
 [Energy and solver records](results/steps.csv) · [Precision tests](results/levels.csv)
 

@@ -30,7 +30,7 @@ def geometry(frame):
     return [0.]+[a["r"] for a in frame],[0.]+[a["u"] for a in frame]
 
 
-def audit(old,new,base,masses,halo,hydro,dt,loss=None):
+def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None):
     n=len(old)
     r0,u0=geometry(old)
     r1,u1=geometry(new)
@@ -80,6 +80,8 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None):
         rad=0. if loss is None else m*dt*loss[k]
         radiation.append(rad)
         bound=64*EPS*scale+2*m*(math.ulp(a["energy"])+math.ulp(b["energy"]))+4*EPS*(abs(work)+abs(heat)+abs(rad))
+        if coupled:
+            bound+=coupled*scale
         defect=abs(math.fsum((de,work,-heat,rad)))
         assert defect<=bound,(k,de,work,heat,rad,bound)
         local_bounds.append(bound)
@@ -99,12 +101,18 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None):
         defect=math.fsum((u1[j],-u0[j],dt*g,-dt*dp/mu,-dt*visc/mu))
         norm=abs(u1[j])+abs(u0[j])+dt*(g+(area[j]*(pressure[j-1]+pressure[j])
               +stress[j-1][1]+stress[j][0])/mu)
+        if coupled:
+            accel=new[j-1]["accel"]
+            if j==1:
+                first["radiation_accel"]=accel
+            defect-=dt*accel
+            norm+=dt*abs(accel)
         momentum.append(abs(defect)/norm)
-        assert momentum[-1]<=320*EPS,(j,defect,norm)
+        assert momentum[-1]<=320*EPS+(coupled or 0.),(j,defect,norm)
         # The same norm also bounds both gross pressure tractions.
         # Allow 16 ulps for multiplying by the face displacement and
         # regrouping the pressure and stress work across the cut.
-        face_bounds.append(336*EPS*mu*abs(v[j])*norm)
+        face_bounds.append((336*EPS+(coupled or 0.))*mu*abs(v[j])*norm)
         # Discrete gravitational work on a dual face mass.
         gravity.append(mu*g*v[j]*dt)
         kinetic.append(mu*.5*(u1[j]-u0[j])*(u1[j]+u0[j]))
@@ -113,6 +121,11 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None):
     def ledger(end):
         boundary=dt*v[end]*(area[end]*pressure[end-1]+stress[end-1][1])
         terms=storage[:end]+kinetic[:end-1]+gravity[:end-1]+radiation[:end]+[boundary]
+        if coupled:
+            # The gas energy equation contains the radiation force work
+            # from both faces. Remove the share already in kinetic energy.
+            terms.extend(-dt*v[j]*new[j-1]["accel"]*.5*(masses[j-1]+masses[j])
+                         for j in range(1,end))
         net=math.fsum(terms)
         bound=math.fsum(local_bounds[:end]+face_bounds[:end-1])+16*EPS*abs(boundary)
         assert abs(net)<=bound,(end,net,bound)

@@ -14,7 +14,7 @@ function transport_initial(series,root,tables,n)
     ot=get_opacity_table(a.st.ngroups,cfg.radiation.edges_ev,cfg.microphysics.cia_tables_sha256)
     m=Transport.geometry(state.r,gasmodel.cells,ot,cfg.radiation)
     initial=(;state.gas,a.st.E,a.st.F,a.st.ir_lo)
-    m,initial,b.st.dt,cfg,data
+    m,initial,b.st.dt,cfg,data,gasmodel,state
 end
 
 function save_transport(out,key,r)

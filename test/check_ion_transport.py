@@ -11,18 +11,39 @@ C=2.99792458e10
 GROUPS=range(1,7)
 
 
-def moment(r,k,gas,group,prior,dt,bg):
+def reconstructed(r,group,k,v):
+    """Bounded van Leer energy at the outer face of shell k."""
+    j=k if v>=0 else k+1
+    center=lambda i:(r[i]+r[i+1])/2
+    value=group[j]["E"]
+    if 0<j<len(group)-1:
+        l=(value-group[j-1]["E"])/(center(j)-center(j-1))
+        h=(group[j+1]["E"]-value)/(center(j+1)-center(j))
+        if min(l,h)>0 or max(l,h)<0:
+            value+=2*l*(h/(l+h))*(r[k+1]-center(j))
+    lo,hi=sorted((group[k]["E"],group[k+1]["E"]))
+    return min(hi,max(lo,value))
+
+
+def moment(r,k,gas,group,prior,dt,bg,*,motion=None):
     a=group[k]
     flux=a["F"]/C
+    drift=0.
+    if motion:
+        mass,old,areas,v=motion
+        area=areas[k+1]
+        drift=v[k+1]*a["dipole"]/C
     if k==len(group)-1:
         b=a["surface"]
-        terms=[flux,-b*a["E"],.5*b*bg,.25*bg]
+        terms=[flux,-b*a["E"],.5*b*bg,.25*bg,drift]
+        pressure=a["f"]*a["E"]
     else:
         b=group[k+1]
         l,x,h=r[k:k+3]
-        area=4*math.pi*x*x
+        if not motion:
+            area=4*math.pi*x*x
         dl,dr=gas[k]["rho"],gas[k+1]["rho"]
-        ml,mr=dl*shell_volume(l,x),dr*shell_volume(x,h)
+        ml,mr=mass[k:k+2] if motion else (dl*shell_volume(l,x),dr*shell_volume(x,h))
         cl,cr=a["chi"],b["chi"]
         avg=(cl*ml+cr*mr)/(ml+mr)
         z=(cl*ml+cr*mr)/(2*area)
@@ -33,11 +54,22 @@ def moment(r,k,gas,group,prior,dt,bg):
         t=min(1.,max(0.,(tau-.1)/.9))
         w=1-t**3*(10+t*(-15+6*t))
         u=(ml+mr)/((dl+dr)*C*dt)
+        previous=(ml+mr)/((old[k]["rho"]+old[k+1]["rho"])*C*dt) if motion else u
+        if motion:
+            assert math.isclose(chi,a["opacity"],rel_tol=32*EPS)
+            face=reconstructed(r,group,k,v[k+1])
+            fl,fr=a["f"],b["f"]
+            thin=face*(fl+(fr-fl)*((x-(l+x)/2)/((x+h)/2-(l+x)/2)))
+            thick=(mr*fl*a["E"]/q+ml*q*fr*b["E"])/(ml+mr)
+            pressure=w*thin+(1-w)*thick
         drag=(ml+mr)*chi/2
         upwind=a if a["h"]>=0 else b
-        terms=[(1-w)*s for s in (u*flux,-u*prior/C,drag*flux,
+        terms=[(1-w)*s for s in (u*flux,-previous*prior/C,drag*flux,
             area*q*b["f"]*b["E"],-area*a["f"]*a["E"]/q)]
-        terms.extend([w*area*flux,-w*area*a["h"]*upwind["E"]])
+        terms.extend([w*area*flux,-w*area*a["h"]*upwind["E"],w*area*drift])
+    if motion:
+        work=area*v[k+1]*(pressure+(a["dipole"]-4/3*bg))
+        assert math.isclose(work,a["work"],rel_tol=64*EPS),(k,work,a["work"])
     return abs(math.fsum(terms))/math.fsum(map(abs,terms)) if any(terms) else 0.
 
 
