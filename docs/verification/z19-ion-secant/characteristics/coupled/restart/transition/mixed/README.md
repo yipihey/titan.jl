@@ -200,3 +200,30 @@ python3 -B test/compare_ir_trials.py "$p/leg" "$OUT/half" 2 4 "$OUT/half-check/c
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$OUT/half" 230 238 "$OUT/half-check/history.csv"
 diff -r "$p/half-check/compared" "$OUT/half-check/compared"
 ```
+
+### Is the LW energy change important to H₂?
+
+The [matched LW comparison](half-lw.csv) reconstructs the outward
+H₂ column and the forward rate in all 100 shells from the native
+checkpoints. The implementation first reproduces all 1,000 [Julia
+control products](../../lw-exposure/230/shells.csv) at 221–230 with
+peak relative difference 3.94 × 10⁻¹⁶. At each matched endpoint it
+uses the refined gas, shielding and full coarse duration h. For an
+energy perturbation δE the local magnitude of the direct change in
+fractional destruction is h C f_sh |δE|. The reverse rate cancels.
+
+At the step 234 clock the largest energy difference, in shell 6,
+is 0.5304% of the fine solution's peak. The largest direct chemical
+change from that field difference is 6.33 × 10⁻²⁵ in shell 28.
+Replacing the refined field with its previous coarse-clock value
+gives a maximum change of 3.87 × 10⁻²³ in shell 26. The largest
+exposure itself is 1.88 × 10⁻¹⁶ in shell 97. These maxima occur
+in different places. The values estimate endpoint sensitivities
+only. They exclude evolution within the step, changes to shielding,
+gas heating and propagation to other shells. They cannot justify
+acceptance of a frozen field.
+
+```bash
+python3 -B test/check_mixed_lw.py "$p/leg" "$p/half" 2 "$OUT/half-lw.csv"
+cmp "$p/half-lw.csv" "$OUT/half-lw.csv"
+```

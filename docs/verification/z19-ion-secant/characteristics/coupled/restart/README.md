@@ -65,7 +65,11 @@ work of solving the equations in the following order.
 
 The [native replay](through200/native/README.md) measures the work
 and errors at one fixed duration. The [ten-step comparison](through210/native/README.md)
-measures performance after warmup. In the [native pulse test](through210/pulse/README.md)
+measures performance after warmup. Only [eight local solves out
+of 610](through210/native/block-counts.csv) followed an update beyond
+the first in a block. The [mixed IR refinement](transition/mixed/README.md#is-the-lw-energy-change-important-to-h₂)
+tests how strongly the field changes affect direct H₂ destruction
+at later matched clocks. In the [native pulse test](through210/pulse/README.md)
 the first coupled solve needed a further radiation correction when
 the field brightened. Sustained irradiation tests and a reliable
 fallback to the original solver on failure remain necessary before production use.

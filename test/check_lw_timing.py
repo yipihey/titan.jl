@@ -7,7 +7,7 @@ in-step compilation and diagnostic costs in elapsed time.
 import math
 from pathlib import Path
 import sys
-from check_lw_chain import rows
+from check_lw_chain import rows, solve_block
 from check_lw_moments import write_rows
 from cloud_prefix import clock_after
 
@@ -61,7 +61,48 @@ def compare(original, trial):
     return [measure("original",original,warm,clock),measure("native",trial,warm,clock)]
 
 
+def corrections(trial, first, last):
+    """Count solves beyond a single update, without altering any tolerances.
+
+    Each recorded iteration solves a linear system, even the final
+    verification when its proposed correction is never applied.
+    """
+    final,_=solve_block(trial)
+    groups={phase:[] for phase in ("initial","prediction","verification")}
+    checks=rows(trial/"verification.csv")
+    assert len(final)==len(checks)
+    for i,row in enumerate(checks,1):
+        step,solve=row["step"],row["solve"]
+        assert int(solve)==i and row["pass"]=="1" and row["status"]=="resolved"
+        if not first<=int(step)<=last:
+            continue
+        key=step,solve,"recorded"
+        start="recorded"
+        if row["theta"]=="1.0":
+            start="midpoint"
+            initial,_=solve_block(trial/f"initial-{solve}")
+            assert list(initial)==[key]
+            groups["initial"].append(initial[key])
+        groups["prediction"].append(final[step,solve,start])
+        verified,_=solve_block(trial/f"check-{solve}",0)
+        assert list(verified)==[key]
+        groups["verification"].append(verified[key])
+    for phase,records in groups.items():
+        assert {int(r["step"]) for r in records}==set(range(first,last+1))
+        assert all(r["status"]=="resolved" for r in records)
+        counts=[int(r["iter"]) for r in records]
+        yield dict(first=first,last=last,phase=phase,blocks=len(counts),
+                   zero=counts.count(0),one=counts.count(1),more=sum(n>1 for n in counts),
+                   updates=sum(counts),linear_solves=sum(counts)+len(counts),
+                   beyond_one=sum(max(0,n-1) for n in counts))
+
+
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=4:
-        raise SystemExit("Enable assertions and supply SERIES TRIAL OUTPUT")
-    write_rows(Path(sys.argv[3]),compare(Path(sys.argv[1]),Path(sys.argv[2])))
+    if not __debug__ or len(sys.argv) not in (4,5):
+        raise SystemExit("Enable assertions and supply SERIES TRIAL OUTPUT [BLOCK_COUNTS]")
+    trial=Path(sys.argv[2])
+    timing=compare(Path(sys.argv[1]),trial)
+    if len(sys.argv)==5:
+        counts=list(corrections(trial,timing[1]["first"],timing[1]["last"]))
+        write_rows(Path(sys.argv[4]),counts)
+    write_rows(Path(sys.argv[3]),timing)

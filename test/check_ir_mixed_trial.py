@@ -86,7 +86,7 @@ def interval(data, stage, row, scalar, stored, volumes, bath):
     return scalar,f["energy"],info,shells
 
 
-def audit(series,trial,parent,last,out,*,reference=None,parts=1):
+def mixed_contract(parent, reference=None, parts=1):
     source=BASE/f"through{10*((parent+9)//10)}"/f"checkpoint-{parent}"
     contract=tomllib.loads((BASE/"contract.toml").read_text())
     initial=snapshot(source,contract)
@@ -99,6 +99,14 @@ def audit(series,trial,parent,last,out,*,reference=None,parts=1):
         assert parts>1 and parts&(parts-1)==0
         contract["refinement"]=dict(reference=digest(reference/"steps.csv"),parts=parts,
                                     driver=digest(script/"ir_mixed_refine.jl"))
+    else:
+        assert parts==1
+    return initial,contract
+
+
+def audit(series,trial,parent,last,out,*,reference=None,parts=1):
+    initial,contract=mixed_contract(parent,reference,parts)
+    if reference is not None:
         targets=rows(reference/"steps.csv")
         assert last-parent<=len(targets)*parts
     data=fields(series/f"step-{parent}.h5")

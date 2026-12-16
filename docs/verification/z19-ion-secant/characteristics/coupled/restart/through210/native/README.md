@@ -30,6 +30,23 @@ improvement is established. The original solver used the pinned
 project at `7dafa1ed`. The experiment used `436ed0f4` and the
 process-local cloud driver. The accelerated path remains experimental.
 
+## How many corrections could be saved?
+
+The [block counts](block-counts.csv) cover exactly the warmed steps.
+One local linear solve estimates a correction at every test, including
+the last test that applies no update. There were 99 such solves before
+the BDF gas predictions, 334 after the gas predictions in both stages
+and 177 after the joint Newton solves. These are separate from GMRES.
+
+Only eight of the 610 local solves arose from applying more than
+one correction per block. Skipping those updates and their subsequent
+tests could remove 1.31% of this work by count if the rest of the
+path stayed identical. This is not a measured time saving. A different
+predictor can change subsequent joint work, the timestep and the
+number of retries. All 177 final tests passed without additional
+updates here. The [irradiated case](../pulse/README.md) needed another
+correction. Retain those checks.
+
 ## Accuracy
 
 All [198 joint solves](trial/verification.csv) took one joint Newton
@@ -64,8 +81,9 @@ single="$r/through200/native/trial"
 "${j[@]}" scripts/pack_ir_coupled.jl unpack "$v/cloud.h5" "$a"
 cp "$v/history/"{restart,cost}.csv "$a/"
 cp -R "$r/through200"/checkpoint-{199,200} "$v"/checkpoint-2{01,02,03,04,05,06,07,08,09,10} "$a/"
-python3 -B test/check_lw_timing.py "$a" "$d/trial" "$OUT/timing.csv"
+python3 -B test/check_lw_timing.py "$a" "$d/trial" "$OUT/timing.csv" "$OUT/block-counts.csv"
 cmp "$OUT/timing.csv" "$d/timing.csv"
+cmp "$OUT/block-counts.csv" "$d/block-counts.csv"
 python3 -B test/check_lw_native.py "$Y/config.toml" "$a" "$d/trial" "$OUT/compare.csv"
 cmp "$OUT/compare.csv" "$d/compare.csv"
 "${j[@]}" test/check_lw_native.jl "${inputs[@]}" "$a" "$LW" "$d/trial" "$OUT/audit" 200 210 "$single"
