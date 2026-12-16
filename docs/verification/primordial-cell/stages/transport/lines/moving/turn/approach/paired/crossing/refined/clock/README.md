@@ -1,5 +1,9 @@
 # Which radiation band slows the adaptive collapse calculation?
 
+The [continuous reuse test](reuse/README.md) checks the same 0.20
+controller with fewer matrix builds. A bright LW pulse exposed a
+slowdown that the original dark cloud had missed.
+
 The [spatial study](mesh/README.md) repeats the LW check on 115 and
 145 shells, including separate tests of the initial reconstruction.
 The first time bracket shows appreciable sensitivity to the grid.
@@ -151,10 +155,10 @@ solver archive reproduced all three diagnostic tables byte for byte.
 The [first-pass repeat](chord_repeat.csv) saved 27.6% in elapsed time
 and the [full-step repeat](feedback_repeat.csv) saved 8.3%. The two
 full-step measurements both saved 29.5% in allocations.
-The clock series themselves
-use the original numerical solver. Before adopting reuse, test a
-continuous evolution with automatic fallback to the fresh tangent
-on a failed proposal, including strong illumination and restart.
+The original clock series use the original numerical solver.
+The [follow-up](reuse/README.md) tests a continuous evolution with
+automatic fallback to the fresh tangent, a separate strong illumination
+trial and cold restart.
 
 ## What the experiment measures
 

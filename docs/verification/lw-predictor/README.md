@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [adaptive reuse experiment](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/reuse/README.md)
+keeps the full residual test. Rebuilding the matrix when group
+energies move too far preserved the response to a strong LW pulse.
+Two timings of four paired cases saved 6.1% and 8.6% of elapsed
+time and about 19% of allocation.
+
 The [grid study](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/README.md)
 adds 1,008 Newton corrections across three refined histories through
 the first step past 100,000 s. LW led 264 times and was never the only

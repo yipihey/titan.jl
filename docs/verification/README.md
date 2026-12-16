@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [LW cost study](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/reuse/README.md)
+tests a cheaper Newton iteration in the moving cloud, including a
+separate pulse that destroys 7.2% of the outer shell's H₂.
+
 The [finite molecular ion calculation](primordial-cell/README.md)
 compares the central pressure force at 14 clocks, tests the response
 to a sudden change in illumination and checks the chemical potentials
