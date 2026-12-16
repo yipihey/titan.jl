@@ -1,5 +1,9 @@
 # Where did the extra energy in shell 22 come from?
 
+The [inner velocity trace](wave/README.md) follows the 205-shell run
+through the brief reversal of the first six moving faces. It tests
+for direct central viscous heating and defines a graded comparison.
+
 At [the shared endpoint](../density/endpoint/fine/README.md) the
 145-shell calculation gained 47.61% more gas energy per gram in
 original shell 22 than the corresponding 115-shell calculation.

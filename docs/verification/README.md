@@ -1,5 +1,9 @@
 # Science workflow verification
 
+The [inner velocity trace](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/README.md)
+compares the first ten moving faces through 80,000 seconds across
+six grids and tests the initialization of a graded grid.
+
 The [energy comparison](primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/README.md)
 follows pressure work and viscous heating across the compression front.
 It includes the first 205-shell tests and the mass range explorer.
