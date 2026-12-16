@@ -17,6 +17,11 @@ the rapid rise of the LW field and measures the separate gas and
 radiation residuals in the opaque core.
 The [combined solver test](lw-trial/README.md) measures the cost
 of the LW predictor at the first mixed faces.
+The [adaptive Run 67 replay](early260/README.md) includes
+source sensitivities and three local timestep resolutions.
+The [controller test](early264/README.md) separates LW timestep
+cost from absorption stiffness and flags shielding extrapolation
+in a later experimental continuation.
 
 ## Four steps from the original 230
 
