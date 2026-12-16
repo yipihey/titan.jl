@@ -18,10 +18,13 @@ function check_seed(source,boundary,tables,root)
         (("v2",2,:vanleer),("v4",4,:vanleer))
     elseif ARGS[2]=="flat"
         (("flat",2,false),)
-    elseif ARGS[2] in ("t2","t4","t8")
-        ((ARGS[2],parse(Int,ARGS[2][2:end]),true),)
-    else
+    elseif ARGS[2]=="thermal"
         (("t2",2,true),("t4",4,true))
+    elseif occursin(r"^[tpv][248]$",ARGS[2]) || ARGS[2]=="g8"
+        method=Dict('t'=>true,'v'=>:vanleer,'p'=>:parabolic,'g'=>:graded)[first(ARGS[2])]
+        ((ARGS[2],parse(Int,ARGS[2][2:end]),method),)
+    else
+        throw(ArgumentError("Unknown mesh case"))
     end
     for (name,parts,linear) in cases
         meta=TOML.parsefile(joinpath(root,name,"step-1/checkpoint/latest.toml"))
@@ -29,8 +32,10 @@ function check_seed(source,boundary,tables,root)
         model,state=subdivide(base,initial,parts,linear)
         @test state.r[1]==state.u[1]==0
         @test all(>(0),diff(state.r))
-        @test length(model.mass)==100+15*(parts-1)
-        @test issorted(getproperty.(state.gas[1:10+15parts],:T);rev=true)
+        # Two extra split parents in the graded grid, adding 1+3 cells.
+        extra=linear===:graded ? 4 : 0
+        @test length(model.mass)==100+15*(parts-1)+extra
+        @test issorted(getproperty.(state.gas[1:10+15parts+extra],:T);rev=true)
         cols=Flow.columns(state.gas,diff(state.r))
         for (k,s) in enumerate(state.gas)
             x=model.cells[k]
@@ -53,7 +58,8 @@ function check_seed(source,boundary,tables,root)
             contract=clock_contract(source,boundary,260,limit)
             contract["driver"]["ion_mesh"]=Experiment.digest(joinpath(ARGS[1],"test/ion_mesh.jl"))
             contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
-            linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
+            linear in (:vanleer,:parabolic) && (contract["grid"]["limiter"]=String(linear))
+            linear===:graded && (contract["grid"]["inner_grading"]="dyadic")
             n=count(startswith("step-"),readdir(joinpath(root,name)))-1
             checkpoint(i)=IonCheckpoint.read_checkpoint(joinpath(root,name,"step-$i","checkpoint"),contract)
             old=n==0 ? (;state,held=zeros(length(model.mass)),mass=model.mass,start=0,clock=IonClock.initial) : checkpoint(n)
@@ -77,6 +83,5 @@ function check_seed(source,boundary,tables,root)
 end
 
 @testset "Rebuild refined thermal states from checkpoint 260" begin
-    @assert ARGS[2] in ("flat","thermal","vanleer","t2","t4","t8")
     check_seed(ARGS[3:end]...)
 end

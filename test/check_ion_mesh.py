@@ -1,5 +1,6 @@
 """Independent mass-grid reconstruction and checks of the coupled evolution."""
 import argparse
+from fractions import Fraction
 import math
 from itertools import accumulate,groupby
 from pathlib import Path
@@ -18,7 +19,9 @@ CASES={"flat":(2,False,ENERGY),"t2":(2,True,THERMAL),"t4":(4,True,THERMAL)}
 VANLEER="bde2232805cd8d49feaad6ba6d76df7d83081136c708afa095afaf91a6753fe1"
 HARMONIC={"v2":(2,True,VANLEER),"v4":(4,True,VANLEER)}
 GRADED="8f4cb40ec529fc8ccc53e7d12c067fc904c08a032babb014b2fa447fd58cf6ae"
-GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL),"g8":(8,True,GRADED)}
+PARABOLIC="c040d9fb9b6d2a7e40543063cebe7258331933aaf4ae4dba439ac7016fa2acc5"
+GRIDS={**CASES,**HARMONIC,"t8":(8,True,THERMAL),"g8":(8,True,GRADED),
+       "v8":(8,True,VANLEER),**{f"p{n}":(n,True,PARABOLIC) for n in (2,4,8)}}
 LIMIT=.1
 
 
@@ -55,7 +58,49 @@ def subdivisions(k,parts,graded=False):
     return parts if k in BAND else 1
 
 
-def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False):
+def parabola(r,density,k,edges):
+    """Independent exact volume integration in powers of physical radius."""
+    def moment(a,b,n):
+        return 3*(b**(3+n)-a**(3+n))/((3+n)*(b**3-a**3))
+    def face(j):
+        # With rational arithmetic the primary solver's local scaling
+        # and Gauss nodes are both unnecessary.
+        matrix=[]
+        for i in range(j-2,j+2):
+            a,b=map(Fraction,r[i:i+2])
+            matrix.append([moment(a,b,n) for n in range(4)]+[Fraction(density[i])])
+        for c in range(4):
+            pivot=matrix[c]
+            pivot=[v/pivot[c] for v in pivot]
+            for i,row in enumerate(matrix):
+                matrix[i]=pivot if i==c else [v-row[c]*w for v,w in zip(row,pivot)]
+        value=sum(row[-1]*Fraction(r[j])**n for n,row in enumerate(matrix))
+        lo,hi=sorted(map(Fraction,density[j-1:j+1]))
+        return max(lo,min(hi,value))
+    a,b=map(Fraction,r[k:k+2])
+    def means(l,h):
+        m=moment(l,h,1)
+        return (m-a)/(b-a),(moment(l,h,2)-2*a*m+a*a)/(b-a)**2
+    left,right=face(k),face(k+1)
+    mean=Fraction(density[k])
+    if not min(left,right)<mean<max(left,right):
+        return [float(mean)]*(len(edges)-1)
+    x,xx=means(a,b)
+    t=(mean-left)/(right-left)
+    if t<xx:
+        right=left+(mean-left)/xx
+    elif t>2*x-xx:
+        left=right+(mean-right)/(1-2*x+xx)
+    curve=(mean-left-(right-left)*x)/(x-xx)
+    assert abs(curve)<=abs(right-left)
+    result=[]
+    for l,h in zip(edges,edges[1:]):
+        z,zz=means(Fraction(l),Fraction(h))
+        result.append(float(left+(right-left)*z+curve*(z-zz)))
+    return result
+
+
+def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False,parabolic=False):
     """Preserve cell averages and audit the discrete kinetic quadrature separately."""
     src=table(reference,"start")
     children=table(start,"start")
@@ -79,9 +124,10 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False)
             low=0.
         count=subdivisions(k+1,parts,graded)
         bounds=(l,h) if harmonic else None
-        slope=limited(centers,snap["rho"],k,bounds) if linear and count>1 else 0.
+        slope=limited(centers,snap["rho"],k,bounds) if linear and count>1 and not parabolic else 0.
         cells=children[j:j+count]
         radii=[l]+[l+(h-l)*(t/count) for t in range(1,count)]+[h]
+        exact=parabola(old,snap["rho"],k,radii) if parabolic and count>1 else None
         vols=[shell_volume(x,y) for x,y in zip(radii,radii[1:])]
         V=shell_volume(l,h)
         m=V*a["rho"]
@@ -89,8 +135,14 @@ def reconstruct(snap,reference,start,parts,linear,*,harmonic=False,graded=False)
         masses=[]
         for t,b in enumerate(cells):
             x,y=radii[t:t+2]
-            rho=a["rho"]+slope*(centroid(x,y)-centers[k])
-            assert b["rho"]==rho>0 and b["k"]==j+t+1 and min(b["T"],b["pressure"])>0
+            rho=b["rho"]
+            if exact is None:
+                assert rho==a["rho"]+slope*(centroid(x,y)-centers[k])
+            else:
+                # The same relative roundoff budget as the mass integral
+                # below, applied before cancellation between children.
+                assert math.isclose(rho,exact[t],rel_tol=64*EPS),(k,t,rho,exact[t])
+            assert rho>0 and b["k"]==j+t+1 and min(b["T"],b["pressure"])>0
             assert all(b[key]==a[key]*(rho/a["rho"]) for key in SPECIES)
             assert b["ir_lo"]==a["ir_lo"]
             masses.append(rho*vols[t])
@@ -142,14 +194,17 @@ def check(run,name,reference,source,boundary,stop=None,*,observe=None,limit=LIMI
         raise ValueError(f"Expected change limit {limit}, checkpoint records {contract['limit']}")
     assert contract["driver"]["ion_mesh"]==driver
     grid=dict(parts=parts,linear=linear,band=list(BAND))
-    if name in HARMONIC:
+    if driver==VANLEER:
         grid["limiter"]="vanleer"
+    if driver==PARABOLIC:
+        grid["limiter"]="parabolic"
     if name=="g8":
         grid["inner_grading"]="dyadic"
     assert contract["grid"]==grid
     report=[]
     def prepare(snap):
-        new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC,graded=name=="g8")
+        new,children,terms=reconstruct(snap,reference,first,parts,linear,
+            harmonic=driver==VANLEER,graded=name=="g8",parabolic=driver==PARABOLIC)
         report.extend(terms)
         return new,lambda _,k:children[k]
     steps,front,cost,rejected,target=verify(run,source,boundary,limit,stop,refine=prepare,observe=observe)

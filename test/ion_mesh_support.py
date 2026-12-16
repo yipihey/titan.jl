@@ -1,13 +1,13 @@
 """Compare the force stencil after splitting a shell at the same initial time and duration."""
+import argparse
 from itertools import pairwise
 import math
 from pathlib import Path
-import sys
 import tomllib
 
 from check_ion_clock import save
 from check_ion_dynamics import FOUR, G, halo_mass, shell_volume
-from check_ion_mesh import BAND, CASES, HARMONIC, check
+from check_ion_mesh import BAND, CASES, GRIDS, HARMONIC, check, lw_alone
 from check_ion_radhydro import EPS, table
 
 CASES_IN_ORDER = {**CASES, **HARMONIC}
@@ -19,7 +19,7 @@ def forces(root, name, halo, dt):
     start, end = table(folder, "start"), table(folder, "gas")
     radii = [0.] + [f["r0"] for f in faces]
     masses = [a["rho"] * shell_volume(x, y) for a, (x, y) in zip(start, pairwise(radii), strict=True)]
-    parts = CASES_IN_ORDER[name][0]
+    parts = GRIDS[name][0]
     # Include each bounding face once and all the new faces between them.
     for j in range(BAND.start-1, BAND.start+parts*len(BAND)):
         f = faces[j-1]
@@ -51,13 +51,18 @@ def variation(rows, field):
     return math.fsum(abs(a[field]-b[field]) for a,b in pairwise(rows))
 
 
-def study(root, control, source, boundary, out):
+def study(root, control, source, boundary, out, parabolic=False):
     halo = tomllib.loads(boundary.read_text())["ext_halo"]
     summaries, faces, parents = [], [], {}
     dt = None
-    for name, (parts, _, _) in CASES_IN_ORDER.items():
+    cases=CASES_IN_ORDER
+    pairs=[("flat","t2"),("t2","t4"),("v2","v4")]
+    if parabolic:
+        cases={tag+str(n):GRIDS[tag+str(n)] for tag in "tvp" for n in (2,4,8)}
+        pairs=[(tag+str(n),tag+str(2*n)) for tag in "tvp" for n in (2,4)]
+    for name, (parts, _, _) in cases.items():
         run = root / name
-        _, steps, _, _, rejected, target = check(run, name, control/"step-1", source, boundary)
+        _, steps, _, costs, rejected, target = check(run, name, control/"step-1", source, boundary)
         step, = steps
         if dt is None:
             dt = step["dt"]
@@ -69,24 +74,41 @@ def study(root, control, source, boundary, out):
         faces.extend(grid)
         row = dict(case=name, duration=dt, parts=parts, corrections=step["work"],
                    max_error=max(abs(r["error"]) for r in grid))
+        if parabolic:
+            row.update(minimum=min(r["support"] for r in grid),
+                       maximum=max(r["support"] for r in grid),
+                       lw_alone=lw_alone(run,steps,costs))
         for key in ("support", "relative_net"):
             row[key] = variation(grid, key)
             row[key+"_excess"] = row[key] - variation(original, key)
         summaries.append(row)
     paired = []
-    for left, right in (("flat", "t2"), ("t2", "t4"), ("v2", "v4")):
+    rms=[]
+    for left, right in pairs:
+        start=len(paired)
         for k, (a, b) in enumerate(zip(parents[left], parents[right], strict=True), BAND.start-1):
             assert math.isclose(a["mass"], b["mass"], rel_tol=64*EPS)
             assert a["radius"] == b["radius"] and a["velocity0"] == b["velocity0"]
             paired.append(dict(left=left, right=right, parent_face=k, mass=b["mass"],
                                support=a["support"]-b["support"], net=a["net"]-b["net"],
                                velocity=a["velocity"]-b["velocity"]))
+        if parabolic:
+            rows=paired[start:]
+            rms.append(dict(left=left,right=right,faces=len(rows),
+                **{key:math.sqrt(math.fsum(row[key]**2 for row in rows)/len(rows))
+                   for key in ("support","net","velocity")}))
     out.mkdir()
     for file, series in (("summary", summaries), ("faces", faces), ("matched", paired)):
         save(out/(file+".csv"), series)
+    if parabolic:
+        save(out/"rms.csv",rms)
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 6:
-        raise SystemExit("Expected FIRST_STEPS CONTROL SOURCE BOUNDARY NEW_OUT")
-    study(*map(Path, sys.argv[1:]))
+    if not __debug__:
+        raise SystemExit("Verification requires assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ("root","control","source","boundary","out"):
+        parser.add_argument(arg,type=Path)
+    parser.add_argument("--parabolic",action="store_true",help="Compare all three sloped methods on 2, 4 and 8 subdivisions")
+    study(**vars(parser.parse_args()))

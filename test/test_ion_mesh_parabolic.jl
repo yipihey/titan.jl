@@ -62,10 +62,8 @@ end
             @test s.r[last(idx)+1]==initial.r[k+1] && s.u[last(idx)+1]==initial.u[k+1]
         end
         profile(joinpath(out,name),m,s,n)
-        if method!==:parabolic && name!="v8"
-            for file in ("start.csv","bath.csv")
-                @test read(joinpath(out,name,file))==read(joinpath(archive,name,"step-1",file))
-            end
+        for file in ("start.csv","bath.csv")
+            @test read(joinpath(out,name,file))==read(joinpath(archive,name,"step-1",file))
         end
     end
 end
