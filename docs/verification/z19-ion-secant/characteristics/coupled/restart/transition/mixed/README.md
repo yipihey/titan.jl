@@ -10,6 +10,8 @@ restart alone cannot reproduce this trial.
 The [continuation to 240](through240/README.md) follows the first
 faces past unit optical depth. It includes a clean restart from
 234 and a check of the LW sensitivity in all 100 shells.
+The [later experimental restart](through246/README.md) repeats
+238–240 independently and follows another 21.2 days of collapse.
 
 ## Four steps from the original 230
 
@@ -74,7 +76,8 @@ relative angular energy difference across both steps was
 8.74 × 10⁻⁷ or less. The [interval comparison](early-check/compared/budgets.csv)
 integrates powers at each face before differencing the trials.
 
-Only 202 was warm in both processes. Its [adaptive cost](from200/cost.csv)
+Of the first two steps only 202 was warm in both processes.
+Its [adaptive cost](from200/cost.csv)
 was 252.76 s with 7,391 [full sweeps](from200/work.csv), compared with
 [412.89 s](../window/series/cost.csv) for 18,030 sweeps at six passes.
 This is a 38.8% time reduction in one observation. The older
@@ -173,8 +176,50 @@ python3 -B test/check_ir_mixed_trial.py "$LEG" "$p/from200" 200 202 "$OUT/early"
 python3 -B test/compare_ir_trials.py "$d/window/series" "$p/from200" 1 2 "$OUT/early/compared"
 "${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$p/from200" 200 202 "$OUT/early/history.csv"
 diff -r "$p/early-check" "$OUT/early"
-cmp "$p/from200/steps.csv" "$OUT/from200/steps.csv"
-cmp "$p/from200/work.csv" "$OUT/from200/work.csv"
+head -3 "$p/from200/steps.csv" | cmp - "$OUT/from200/steps.csv"
+head -3 "$p/from200/work.csv" | cmp - "$OUT/from200/work.csv"
+```
+
+## Nine warm steps at identical physical clocks
+
+The [timing comparison](timing210.csv) uses 202–210 inclusive.
+All three drivers reached each of the same clocks with identical
+accepted durations and no retries. These are single measurements
+on a shared machine. All have 164 new H₂ transfers and 9 reuses.
+
+| Method | Time (s) | Full angular sweeps | GMRES iterations | Peak RSS (GB) |
+|---|---:|---:|---:|---:|
+| Original two passes | 1482.03 | 40,484 | 16,461 | 6.68 |
+| Six passes | 2551.26 | 118,104 | 15,988 | 6.67 |
+| Adaptive | 1677.47 | 53,460 | 15,959 | 7.10 |
+
+Adaptive scattering took 34.2% less time than six passes and
+13.2% more time than two. The adaptive path performed an additional
+18,215 inner iterations. The [six-pass comparison to the original](../window/check210/matched.csv)
+shows a 0.434% difference in scalar IR energy by 210. Across
+201–210 the [adaptive and six-pass profiles](early210/compared/profiles.csv)
+differ by at most 2.25 × 10⁻⁶ in relative scalar energy,
+1.42 × 10⁻¹⁰ in relative angular energy and 4.25 × 10⁻¹³
+in relative temperature. At 211 the six-pass path retried with
+half the duration and lost the clock match. The comparison ends
+before this split. None of these three runs uses the accelerated
+LW predictor.
+
+To check the stored copies, use the same setup as above. The
+reference timing directory combines the unpacked step table and
+the original archived cost and restart tables through 210.
+
+```bash
+mkdir "$OUT/timing-reference"
+cp "$LEG/steps.csv" "$r/through210/history/"{cost,restart}.csv "$OUT/timing-reference/"
+python3 -B test/check_scatter_window.py "$LEG" "$d/window/series" 6 210 "$OUT/six"
+python3 -B test/check_ir_mixed_trial.py "$LEG" "$p/from200" 200 210 "$OUT/adaptive"
+python3 -B test/compare_ir_trials.py "$d/window/series" "$p/from200" 1 10 "$OUT/adaptive/compared"
+"${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$p/from200" 200 210 "$OUT/adaptive/history.csv"
+python3 -B test/compare_ir_trials.py --work "$OUT/timing-reference" "$d/window/series" "$p/from200" 210 "$OUT/timing.csv"
+diff -r "$d/window/check210" "$OUT/six"
+diff -r "$p/early210" "$OUT/adaptive"
+cmp "$p/timing210.csv" "$OUT/timing.csv"
 ```
 
 ## Timestep sensitivity across the first mixed faces

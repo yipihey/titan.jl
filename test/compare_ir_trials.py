@@ -17,6 +17,29 @@ def transport(data,mixed):
     return [math.fsum(data[f"{i}/h"]*data[f"{i}/{key}"][k] for i in (1,2)) for k in range(101)]
 
 
+def matched_work(original,six,adaptive,last):
+    """Use only the common warm prefix of the two verified step-200 trials."""
+    from check_lw_timing import measure, selected
+    assert last>201
+    window=range(201,last+1)
+    reference=selected(original,"steps",window)
+    expected=[(clock(r),float(r["dt"])) for r in reference]
+    for name,folder,passes in (("original",original,2),("six",six,6),("adaptive",adaptive,None)):
+        data=selected(folder,"steps",window)
+        assert [(clock(r),float(r["dt"])) for r in data]==expected
+        warm=window[1:]
+        record=measure(name,folder,warm,clock(data[0]))
+        if passes is None:
+            work=selected(folder,"work",warm)
+            assert all(a["calls"]==b["calls"] for a,b in zip(data[1:],work,strict=True))
+            sweeps=sum(int(r["sweeps"]) for r in work)
+            inner=sum(int(r["inner"]) for r in work)
+        else:
+            sweeps=passes*record["ir_calls"]
+            inner=0
+        yield dict(**record,sweeps=sweeps,inner=inner)
+
+
 def convergence(steps,field,x,y,z,absolute):
     """Observed order in a common norm, keeping the locations of both maxima."""
     def norm(a,b):
@@ -126,6 +149,9 @@ def compare(left,right,parts,count,dest,quarter=None):
 
 
 if __name__=="__main__":
+    if __debug__ and sys.argv[1:2]==["--work"] and len(sys.argv)==7:
+        save(Path(sys.argv[6]),list(matched_work(*map(Path,sys.argv[2:5]),int(sys.argv[5]))))
+        sys.exit(0)
     if not __debug__ or len(sys.argv) not in (6,7):
         raise SystemExit("Expected LEFT RIGHT SUBSTEPS COUNT NEW_DIR [QUARTER]")
     compare(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),Path(sys.argv[5]),
