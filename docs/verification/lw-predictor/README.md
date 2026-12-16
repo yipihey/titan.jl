@@ -27,6 +27,13 @@ Spatial sampling matters once the source becomes bright. In the
 [local illumination test](columns/README.md), integrating shielding
 through the shell changes the H₂ loss from 5.69% to 6.37%.
 
+The [energy and chemistry test](exchange/README.md) then lets
+H₂ deplete the added field. At the proposed exposure limit this
+changes H₂ by 0.686 parts per million relative to the original
+field. The bright pulse removes 6.368%. The archived corrections
+also show why a chemical tolerance alone cannot guarantee energy
+accuracy. Include a separate limit on energy removed from LW.
+
 ## Effect on work and accuracy
 
 The [warm trial](warm-checks/cost.csv) evolves from the original step
