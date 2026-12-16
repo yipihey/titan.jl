@@ -10,6 +10,12 @@ using LinearAlgebra, SparseArrays, StaticArrays, ForwardDiff
 const N=RT.N
 const B=N+1
 
+struct NoDescent <: Exception
+    reason::Symbol
+    index::CartesianIndex{2}
+    score::Float64
+end
+
 function model(hydro,continuum)
     @assert hydro.hydro.cq1==0 && hydro.hydro.gravity==:newtonian && !hydro.hydro.hydrostatic
     dipole=zeros(RT.NG)
@@ -188,7 +194,7 @@ function step(base,old,dt;tol=1e-8,limit=64,observer=identity,polish=true,allowa
             @views v[2:end-1].-=factor.*change[B,1:end-1]
             lo=copy(t.ir_lo)
             z=[RT.update(g,view(change,:,k),factor,true,lo,k) for (k,g) in enumerate(t.y)]
-            z==t.y && lo==t.ir_lo && v==u && error("No moving descent at $(s.where), $(s.score)")
+            z==t.y && lo==t.ir_lo && v==u && throw(NoDescent(:stalled,s.where,s.score))
             if all(g->all(x->0<x<Inf,g),z) && all(>(0.),diff(old.r.+dt.*((old.u.+v)./2)))
                 next=trial(base,old,dt,v,z,lo,m.rho)
                 if polish && factor==1. && !converged(next) &&
@@ -213,6 +219,6 @@ function step(base,old,dt;tol=1e-8,limit=64,observer=identity,polish=true,allowa
             factor/=2
         end
     end
-    error("Moving solve stalled at $(s.where), $(s.score)")
+    throw(NoDescent(:limit,s.where,s.score))
 end
 end
