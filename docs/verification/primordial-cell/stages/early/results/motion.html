@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Titan · Matched-mass replay</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101822;color:#f1f6fc;max-width:870px;margin:0 auto;padding:18px;font:16px/1.4 system-ui,sans-serif}
+h1{font-size:clamp(20px,4vw,29px);margin:0}
+p,small{color:#b4c5d8;margin:8px 0 12px}
+small{font-weight:600;letter-spacing:.07em}
+button,select,a{font:inherit;border:1px solid #476078;background:#17293a;color:#e5efff;border-radius:7px;padding:7px 9px;text-decoration:none}
+select{width:100%}
+svg{display:block;width:100%;touch-action:pan-y}
+nav{display:flex;gap:10px;align-items:center;margin:10px 0}
+input{min-width:50px;flex:1;accent-color:#4ce0c2}
+output,table{font-variant-numeric:tabular-nums}
+output{display:block;height:2em;white-space:nowrap;font-size:clamp(13px,3.6vw,16px)}
+table{border-collapse:collapse;width:100%}td,th{padding:5px;text-align:left;border-bottom:1px solid #33465b}
+td:last-child,th:last-child{text-align:right}
+#play{width:76px}
+</style></head><body>
+<small>TITAN · ABN02 / DIAGNOSTIC</small>
+<h1>Velocity at fixed enclosed mass</h1>
+<p>3.36027 × 10²⁷ g of gas · m/s · positive outward</p>
+<select aria-label="Comparison" id="mode">
+<option>Vary timestep · start at 260</option>
+<option>Vary start · 16 parts per interval</option>
+<option>All five diagnostic runs</option>
+</select>
+<svg id="plot" role="img" aria-label="Velocity at 25 comparison times"></svg>
+<output id="time"></output>
+<nav><button id="play">Play</button><input type="range" aria-label="Source step" min="279" max="303" step="1" value="303" id="step"><a id="csv" download="velocity.csv">CSV</a></nav>
+<table><thead><tr><th>Start · parts</th><th>Velocity (m/s)</th></tr></thead><tbody id="values"></tbody></table>
+<p>Source points follow the original cloud. Each colored curve connects samples at those same clocks. Timing is relative to checkpoint 292. Touch the chart or use the slider to probe a sample.</p>
+<p>These moving shells use prescribed continuum fields and omit radiation forces and direct radiation energy exchange. The comparison tests initialization and time resolution. A physical bounce remains unconfirmed.</p>
+<script>
+const data={"labels": ["Source", "254 \u00b7 16", "260 \u00b7 4", "260 \u00b7 8", "260 \u00b7 16", "278 \u00b7 4"], "points": [[279, -46081.96769946338, -245.46033493822696, -231.164233233129, -222.1184431316741, -233.4980229102018, -228.98757825522483, -286.48320314250105], [280, -44179.521575414125, -238.3294757689009, -209.75203051946465, -187.38276461708264, -158.42434417192064, -156.87925394668085, -296.74509264583895], [281, -42277.07545136487, -230.8584198276793, -99.97277663940436, -155.7346325421478, -175.8566732042314, -178.2029556267728, -294.80849951722047], [282, -39994.140102505815, -221.48439270617058, 80.70877751080815, -164.94613077024653, -158.59960358610056, -158.31121549628358, -289.06168491573015], [283, -36569.73707921723, -206.75734155287122, 218.69371528947065, -133.826218388584, -114.53595359720698, -109.32072500392538, -291.72944461514913], [284, -32460.45345127084, -188.88204707841436, -20.193782539068852, 43.32776465940528, 177.58371105685907, 221.13392109378864, -281.07123432808135], [285, -27529.313097735245, -167.31606919282132, -46.95377069510239, 211.41850276192915, 120.73682476991605, 111.53885934167745, -258.2502323089964], [286, -22584.357268166514, -142.82313586691762, -88.11453020108645, 80.53343914441662, 114.40565681004708, 125.18180253922587, -212.1408268713512], [287, -17538.434197097336, -111.20285220340226, 5.533899635945871, 201.33825659724616, 183.38618590311472, 181.97180361847327, -166.36370818979356], [288, -12962.11225733929, -78.3493472084095, 175.29108996405415, 159.23378038459182, 126.38174956420517, 110.97109333437915, -161.68841789134586], [289, -8852.681738045005, -48.16757456396026, 91.15496574216232, 72.08218110591544, 47.60032973335697, 55.86284268080206, -105.59802397353427], [290, -5404.111979107136, -23.80146434545769, 71.01148393356141, 14.379397133075845, 50.91515003227076, 61.05538190536352, -0.7802263937358117], [291, -2484.718924699701, -4.450175972001943, 39.61338126924097, 42.50337583488555, 45.06229671150841, 32.081099858897254, 118.06572716015054], [292, 3.70391717297025e-10, 10.819843291707048, 104.439605396254, 19.495598203263214, -7.9896052515565215, -17.917343750547303, 202.6600462993509], [293, 2305.3759119571246, 24.078619410934124, 62.21758333192015, -16.515679052831057, -52.29926582702693, -55.98483099391742, 167.30362666384863], [294, 3709.946858010399, 31.84075306440679, 8.25419315042254, -41.54030165704385, -66.04724429745036, -55.49769028576341, 61.73865421956033], [295, 4735.926668904717, 37.311884186832884, -27.832689849092947, -61.406789780827495, -65.34236778959, -45.06004004970997, -33.85454974666723], [296, 5597.749710055937, 41.733783712685955, -48.28323588117979, -76.23735291471783, -54.785312950407224, -37.137731927813256, -96.88236608277046], [297, 6625.737335946668, 46.744772672458275, -59.209037694352716, -81.20131061406597, -32.18635469528037, -29.69137830194084, -115.97010641089747], [298, 7474.687362002001, 50.56956561946531, -58.84123225507497, -78.98479496235764, -14.52610081350763, -21.936987265967264, -77.38741250983158], [299, 8464.914290922059, 54.38077342762937, -41.18145120031898, -65.66595158686832, -3.895754326354735, -9.960969000879636, 0.8783178536685018], [300, 9455.215002314804, 57.00149025302263, -1.2761790796082992, -33.8026939226511, -2.1000093536793285, 1.4079198857796047, 66.81392008187996], [301, 10643.575855986104, 57.621300432148885, 54.59911396615713, 3.1134971137052467, -1.8594863921846627, 7.627288375350106, 95.63044470226367], [302, 12004.448423150467, 53.693676612856464, 82.31461911622671, 16.772840111854723, -0.36354480165648473, 3.1272022459979776, 89.30246812939518], [303, 13728.325831812666, 41.40242732286456, 67.16484349416936, 9.898624001033552, -13.93816685012133, -21.912776133992992, 113.0804330743227]]}, {points,labels}=data
+const el=id=>document.getElementById(id)
+const colors=["#e3eaf3","#c2a2ff","#ffa66e","#73b9ff","#47dfc1","#ed87ad"]
+const plot=el("plot"), step=el("step"), mode=el("mode")
+const active=()=>[[0,2,3,4],[0,1,4],[0,1,2,3,4,5]][mode.selectedIndex]
+const y=v=>128-v*.34
+let x, timer
+function draw(){
+  const w=plot.clientWidth
+  plot.setAttribute("viewBox","0 0 "+w+" 291")
+  x=t=>46+(t+50000)/65000*(w-57)
+  let html=""
+  for(let v=-300;v<=300;v+=100){
+    html+='<path d="M44 '+y(v)+' H'+(w-7)+'" stroke="'+(v?"#324356":"#8b9db1")+'"/><text x="38" y="'+(y(v)+4)+'" font-size="12" fill="#bbccdc" text-anchor="end">'+v+'</text>'
+  }
+  for(let t=-40;t<=10;t+=10)html+='<text x="'+x(t*1000)+'" y="256" text-anchor="middle" font-size="12" fill="#bbccdc">'+t+'</text>'
+  html+='<text x="'+w/2+'" y="280" fill="#c5d3df" font-size="13" text-anchor="middle">Thousands of seconds from 292</text>'
+  for(const id of active().slice(1)){
+    const coords=points.map(p=>x(p[1])+","+y(p[id+2])).join(" ")
+    html+='<polyline fill="none" stroke-width="2.2" stroke="'+colors[id]+'" points="'+coords+'"/>'
+  }
+  for(const p of points)html+='<circle cx="'+x(p[1])+'" cy="'+y(p[2])+'" r="2.6" fill="'+colors[0]+'"/>'
+  plot.innerHTML=html+'<g id="cursor"></g>'
+  update()
+}
+function update(){
+  const p=points[Number(step.value)-279]
+  el("time").textContent="Step "+p[0]+"  ·  "+p[1].toFixed(1)+" s from 292"
+  let cursor='<path d="M'+x(p[1])+' 15v225" stroke="#b5cbe1" stroke-dasharray="3 4"/>'
+  let table=""
+  for(const i of active()){
+    cursor+='<circle cx="'+x(p[1])+'" cy="'+y(p[i+2])+'" r="4.4" fill="'+colors[i]+'" stroke="#101822"/>'
+    table+='<tr style="color:'+colors[i]+'"><td>'+labels[i]+'</td><td>'+p[i+2].toFixed(3)+'</td></tr>'
+  }
+  el("cursor").innerHTML=cursor
+  el("values").innerHTML=table
+}
+function stop(){clearInterval(timer);timer=null;el("play").textContent="Play"}
+el("play").onclick=()=>{
+  if(timer)return stop()
+  if(step.value==="303")step.value=279
+  update()
+  el("play").textContent="Pause"
+  timer=setInterval(()=>{step.stepUp(); update(); if(step.value==="303")stop()},420)
+}
+function probe(e){
+  if(timer)return
+  const a=e.clientX-plot.getBoundingClientRect().left
+  const p=points.reduce((u,v)=>Math.abs(x(u[1])-a)<Math.abs(x(v[1])-a)?u:v)
+  step.value=p[0];update()
+}
+plot.onpointerdown=probe
+plot.onpointermove=e=>{if(e.pointerType==="mouse"||e.buttons)probe(e)}
+step.oninput=()=>{stop();update()}
+mode.onchange=draw
+el("csv").href=URL.createObjectURL(new Blob([["step,seconds_from_292,"+labels.map(v=>v.replace(" · ","_")+"_m_s").join(","),...points.map(p=>p.join(","))].join("\n")+"\n"],{type:"text/csv"}))
+window.onresize=draw
+draw()
+</script></body></html>

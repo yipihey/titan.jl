@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Titan · Matched-mass replay</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101822;color:#f1f6fc;max-width:870px;margin:0 auto;padding:18px;font:16px/1.4 system-ui,sans-serif}
+h1{font-size:clamp(20px,4vw,29px);margin:0}
+p,small{color:#b4c5d8;margin:8px 0 12px}
+small{font-weight:600;letter-spacing:.07em}
+button,select,a{font:inherit;border:1px solid #476078;background:#17293a;color:#e5efff;border-radius:7px;padding:7px 9px;text-decoration:none}
+select{width:100%}
+svg{display:block;width:100%;touch-action:pan-y}
+nav{display:flex;gap:10px;align-items:center;margin:10px 0}
+input{min-width:50px;flex:1;accent-color:#4ce0c2}
+output,table{font-variant-numeric:tabular-nums}
+output{display:block;height:2em;white-space:nowrap;font-size:clamp(13px,3.6vw,16px)}
+table{border-collapse:collapse;width:100%}td,th{padding:5px;text-align:left;border-bottom:1px solid #33465b}
+td:last-child,th:last-child{text-align:right}
+#play{width:76px}
+</style></head><body>
+<small>TITAN · ABN02 / DIAGNOSTIC</small>
+<h1>Velocity at fixed enclosed mass</h1>
+<p>3.36027 × 10²⁷ g of gas · m/s · positive outward</p>
+<select aria-label="Comparison" id="mode">
+<option>Vary timestep · start at 260</option>
+<option>Vary start · 16 parts per interval</option>
+<option>All five diagnostic runs</option>
+</select>
+<svg id="plot" role="img" aria-label="Velocity at 25 comparison times"></svg>
+<output id="time"></output>
+<nav><button id="play">Play</button><input type="range" aria-label="Source step" min="279" max="303" step="1" value="303" id="step"><a id="csv" download="velocity.csv">CSV</a></nav>
+<table><thead><tr><th>Start · parts</th><th>Velocity (m/s)</th></tr></thead><tbody id="values"></tbody></table>
+<p>Source points follow the original cloud. Each colored curve connects samples at those same clocks. Timing is relative to checkpoint 292. Touch the chart or use the slider to probe a sample.</p>
+<p>These moving shells use prescribed continuum fields and omit radiation forces and direct radiation energy exchange. The comparison tests initialization and time resolution. A physical bounce remains unconfirmed.</p>
+<script>
+const data=/*DATA*/, {points,labels}=data
+const el=id=>document.getElementById(id)
+const colors=["#e3eaf3","#c2a2ff","#ffa66e","#73b9ff","#47dfc1","#ed87ad"]
+const plot=el("plot"), step=el("step"), mode=el("mode")
+const active=()=>[[0,2,3,4],[0,1,4],[0,1,2,3,4,5]][mode.selectedIndex]
+const y=v=>128-v*.34
+let x, timer
+function draw(){
+  const w=plot.clientWidth
+  plot.setAttribute("viewBox","0 0 "+w+" 291")
+  x=t=>46+(t+50000)/65000*(w-57)
+  let html=""
+  for(let v=-300;v<=300;v+=100){
+    html+='<path d="M44 '+y(v)+' H'+(w-7)+'" stroke="'+(v?"#324356":"#8b9db1")+'"/><text x="38" y="'+(y(v)+4)+'" font-size="12" fill="#bbccdc" text-anchor="end">'+v+'</text>'
+  }
+  for(let t=-40;t<=10;t+=10)html+='<text x="'+x(t*1000)+'" y="256" text-anchor="middle" font-size="12" fill="#bbccdc">'+t+'</text>'
+  html+='<text x="'+w/2+'" y="280" fill="#c5d3df" font-size="13" text-anchor="middle">Thousands of seconds from 292</text>'
+  for(const id of active().slice(1)){
+    const coords=points.map(p=>x(p[1])+","+y(p[id+2])).join(" ")
+    html+='<polyline fill="none" stroke-width="2.2" stroke="'+colors[id]+'" points="'+coords+'"/>'
+  }
+  for(const p of points)html+='<circle cx="'+x(p[1])+'" cy="'+y(p[2])+'" r="2.6" fill="'+colors[0]+'"/>'
+  plot.innerHTML=html+'<g id="cursor"></g>'
+  update()
+}
+function update(){
+  const p=points[Number(step.value)-279]
+  el("time").textContent="Step "+p[0]+"  ·  "+p[1].toFixed(1)+" s from 292"
+  let cursor='<path d="M'+x(p[1])+' 15v225" stroke="#b5cbe1" stroke-dasharray="3 4"/>'
+  let table=""
+  for(const i of active()){
+    cursor+='<circle cx="'+x(p[1])+'" cy="'+y(p[i+2])+'" r="4.4" fill="'+colors[i]+'" stroke="#101822"/>'
+    table+='<tr style="color:'+colors[i]+'"><td>'+labels[i]+'</td><td>'+p[i+2].toFixed(3)+'</td></tr>'
+  }
+  el("cursor").innerHTML=cursor
+  el("values").innerHTML=table
+}
+function stop(){clearInterval(timer);timer=null;el("play").textContent="Play"}
+el("play").onclick=()=>{
+  if(timer)return stop()
+  if(step.value==="303")step.value=279
+  update()
+  el("play").textContent="Pause"
+  timer=setInterval(()=>{step.stepUp(); update(); if(step.value==="303")stop()},420)
+}
+function probe(e){
+  if(timer)return
+  const a=e.clientX-plot.getBoundingClientRect().left
+  const p=points.reduce((u,v)=>Math.abs(x(u[1])-a)<Math.abs(x(v[1])-a)?u:v)
+  step.value=p[0];update()
+}
+plot.onpointerdown=probe
+plot.onpointermove=e=>{if(e.pointerType==="mouse"||e.buttons)probe(e)}
+step.oninput=()=>{stop();update()}
+mode.onchange=draw
+el("csv").href=URL.createObjectURL(new Blob([["step,seconds_from_292,"+labels.map(v=>v.replace(" · ","_")+"_m_s").join(","),...points.map(p=>p.join(","))].join("\n")+"\n"],{type:"text/csv"}))
+window.onresize=draw
+draw()
+</script></body></html>

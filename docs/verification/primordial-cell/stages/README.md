@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [earlier cloud starts and six-group exchange tests](early/README.md)
+measure sensitivity to the initial ion populations, time resolution
+and LW accuracy. [Replay the velocities](early/results/motion.html)
+at the same mass over 25 shared clocks.
+
 The [moving 100-shell calculation](dynamics/README.md) solves for
 the interior velocities. The first mass shell reverses three times
 at all seven time resolutions. A separate comparison restores
