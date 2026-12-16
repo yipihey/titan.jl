@@ -2,6 +2,38 @@ include("test_ion_line_transport.jl")
 include("../scripts/ion_motion.jl")
 import .IonMotion as Moving
 
+@testset "Face work at an opaque radiation front" begin
+    # Compare both sides against separately formed pressure and force
+    # in high precision. Do not drop transient flux storage in the dark gas.
+    setprecision(BigFloat,256) do
+        for (ml,mr) in ((1.,17.),(9.,1.)), v in (-3.,2.),
+            (left,right) in ((1.e-30,1.),(1.,1.e-30)), prior in (0.,0.25)
+            A=4.
+            chi=1.e22
+            c=(;w=0.,chi,initial=0.25,inertia=0.125,left,right)
+            drag=(ml+mr)*chi/2
+            F0=prior*RT.C_LIGHT
+            F=RT.C_LIGHT*(c.initial*(F0/RT.C_LIGHT)+A*(left-right))/(drag+c.inertia)
+            p=(mr*left+ml*right)/(ml+mr)
+            work=A*v*p
+            l,r=RT.shell_work(c,ml,mr,A,v,F,F0,0.,work)
+            L,R=BigFloat(left),BigFloat(right)
+            force=(c.initial*BigFloat(F0)/RT.C_LIGHT+A*(L-R))/
+                  ((ml+mr)*BigFloat(chi)/2+c.inertia)*chi*v/2
+            W=A*v*(mr*L+ml*R)/(ml+mr)
+            @test isapprox(l,W+ml*force;rtol=8eps())
+            @test isapprox(r,-W+mr*force;rtol=8eps())
+            @test isapprox(l+r,(ml+mr)*force;rtol=8eps())
+        end
+    end
+    # A tied face does not obey the pure diffusion equation. Its
+    # radiative force must still use the actual solved flux.
+    for w in (0.2,1.)
+        c=(;w,chi=2.)
+        @test RT.shell_work(c,1.,4.,3.,2.,RT.C_LIGHT,0.,0.,7.)==(9.,1.)
+    end
+end
+
 @testset "Only failed proposals can be discarded" begin
     bad(x)=throw(RT.InvalidTransport(x))
     ind=CartesianIndex(12,3)

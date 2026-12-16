@@ -11,7 +11,7 @@ import ..ReactingFlow as Flow
 using ..MolecularInventory: InvalidProposal
 using Titan.Constants: A_RAD, C_LIGHT
 using Titan.Residuals: _thin_flux_over_c, _outer_flux_over_c, _angular_coefficients, _ir_update
-using Titan.Residuals: _radiation_face_energy, _work_pressure, _thin_work_pressure, _force_work
+using Titan.Residuals: _radiation_face_energy, _work_pressure, _thin_work_pressure
 using Titan.MultigroupRad: vefq, interface_chi, flux_tie_weight, planck_group_fracs!
 using Titan.BezierVEF: bezier_eddfac!
 using Titan.MeshMotion: zone_volume
@@ -82,7 +82,7 @@ end
 # Eliminate F/c exactly from Titan's first moment, including its
 # optical-depth blend with the upwind angular flux. One shared face power
 # enters the left and right gas+radiation equations with opposite signs.
-function flux(m,fac,old,dt,g,j,x)
+function moment_coefficients(m,fac,old,dt,g,j,x)
     el,er,cl,cr=x
     r=m.r
     area=m.area[j]
@@ -97,7 +97,15 @@ function flux(m,fac,old,dt,g,j,x)
     drag=(ml+mr)*chi/2
     moving=hasproperty(m,:motion)
     initial=moving ? (ml+mr)/((old.gas[j-1].rho+old.gas[j].rho)*C_LIGHT*dt) : inertia
-    source=initial*(old.F[g,j]/C_LIGHT)+area*(fl*el/q-q*fr*er)
+    (;chi,w,inertia,initial,drag,left=fl*el/q,right=q*fr*er)
+end
+
+function flux(m,fac,old,dt,g,j,x)
+    (;w,inertia,initial,drag,left,right)=moment_coefficients(m,fac,old,dt,g,j,x)
+    area=m.area[j]
+    el,er=x
+    moving=hasproperty(m,:motion)
+    source=initial*(old.F[g,j]/C_LIGHT)+area*(left-right)
     drift=moving ? m.v[j]*m.dipole[g]/C_LIGHT : 0.
     numerator=(1-w)*source+w*area*(_thin_flux_over_c(fac.h[g,j],el,er)-drift)
     denominator=(1-w)*(inertia+drag)+w*area
@@ -106,6 +114,21 @@ end
 
 edge(states,g,j)=SVector(states[j-1].E[g],states[j].E[g],
                           states[j-1].rates.χ[g],states[j].rates.χ[g])
+
+# For an untied face the solved first moment gives
+#   drag F/c = A (P_left - P_right) + initial F_old/c - inertia F/c.
+# Combine each shell's share of that force with the shared centred
+# pressure before subtraction. On a bright to dark interface this avoids
+# losing the dark shell's work. Keep the transient and bath terms.
+@inline function shell_work(c,ml,mr,A,v,F,Fold,offset,work)
+    if iszero(c.w)
+        memory=(c.initial*(Fold/C_LIGHT)-c.inertia*(F/C_LIGHT))/(ml+mr)
+        return v*(A*(c.left+offset)+ml*memory), v*(-A*(c.right+offset)+mr*memory)
+    end
+    # Tied flux contains a separate angular constraint.
+    force=v*c.chi*F/(2C_LIGHT)
+    work+ml*force, -work+mr*force
+end
 
 # Conservative Lagrangian work in the same convention as ResidualAssembly.
 # The power from a face enters its two neighbours with opposite signs.
@@ -116,28 +139,30 @@ function moving_work!(div,m,old,states,fac,F,dt)
     rc=(m.r[1:end-1].+m.r[2:end])./2
     χ=zeros(size(F))
     work=zeros(size(F))
+    net=zeros(n)
     for g in 1:NG
+        fill!(net,0.)
         offset=m.dipole[g]-(4/3)*m.bath[g]
         work[g,end]=m.area[end]*m.v[end]*(fac.f[g,end]*E[g,end]+offset)
+        net[end]=work[g,end]
         for j in 2:n
-            el,er,cl,cr=edge(states,g,j)
+            c=moment_coefficients(m,fac,old,dt,g,j,edge(states,g,j))
             ml,mr=m.mass[j-1],m.mass[j]
-            χ[g,j]=interface_chi(cl,cr,ml,mr,m.area[j],m.rad.slab_flux)
-            tau=(m.rho[j-1]*cl*m.width[j-1]+m.rho[j]*cr*m.width[j])/2
-            tie=flux_tie_weight(tau,m.rad.flux_tie_lo,m.rad.flux_tie_hi)
+            χ[g,j]=c.chi
             fl,fr=fac.f[g,j-1],fac.f[g,j]
-            q=vefq(fl,fr,m.r[j-1],m.r[j],m.r[j+1],true)
             ew=_radiation_face_energy(view(E,g,:),m.r,rc,m.v[j],j,n)
             thin=_thin_work_pressure(fl,fr,rc[j-1],m.r[j],rc[j],ew)
-            p=_work_pressure(fl*el/q,q*fr*er,ml,mr,thin,tie)
+            p=_work_pressure(c.left,c.right,ml,mr,thin,c.w)
             work[g,j]=m.area[j]*m.v[j]*(p+offset)
+            l,r=shell_work(c,ml,mr,m.area[j],m.v[j],F[g,j],old.F[g,j],offset,work[g,j])
+            net[j-1]+=l
+            net[j]+=r
         end
         for k in 1:n
             # The imposed surface velocity has no evolved half-cell momentum.
-            wk=_force_work(work[g,k+1]-work[g,k],k,n,m.mass,m.v,χ,F,g,(outer_kind=:imposed,))
             # E_new-E_old is already in local_state. Use swept volume to
             # keep slow envelope motion below the spacing of face radii.
-            div[g,k]+=(old.E[g,k]*m.mass[k]*m.motion[k].dv+dt*wk)/m.volume[k]
+            div[g,k]+=(old.E[g,k]*m.mass[k]*m.motion[k].dv+dt*net[k])/m.volume[k]
         end
     end
     (;work,χ,accel=vec(sum(χ.*F,dims=1))./C_LIGHT)
