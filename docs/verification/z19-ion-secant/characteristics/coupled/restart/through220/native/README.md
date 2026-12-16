@@ -58,6 +58,15 @@ interior face agree to 1.98 × 10⁻⁶ erg s⁻¹ at −783.53 erg s⁻¹.
 The reference power was +179,258 erg s⁻¹ against a target of
 −40,385,071 erg s⁻¹. All 36 thin trial faces passed the flux bound.
 
+The [step 220 replay](step220/audit/checked.csv) from 219 used
+28 Newton and 155 GMRES iterations, compared with 31 and 435.
+All [35 thin faces](step220/audit/band.csv) passed the flux bound.
+The [largest LW energy change](step220/compare.csv) in shell 3
+was 6.26% of the reference peak across shells. The largest H₂
+fraction change was 2.40 × 10⁻¹³. The gas agreement cannot validate
+either radiation solution. These are cold, independent proposals,
+so only the work counts and equal-clock states are compared.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction), the [native
@@ -81,7 +90,7 @@ julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
     "${inputs[@]}" "$v" "$OUT/trial" 217 220
 cmp "$d/trial/steps.csv" "$OUT/trial/steps.csv"
 
-for k in 218 219; do
+for k in 218 219 220; do
 p="$d/step$k"
 julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
     scripts/cloud_lw_native.jl "${inputs[@]}" "$a" "$OUT/step$k" "$k"
