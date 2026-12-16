@@ -45,7 +45,7 @@ def table(folder,name):
     return list(map(numeric,rows(folder/(name+".csv"))))
 
 
-def audit(folder,data,rate,allowance=0.):
+def audit(folder,data,rate,allowance=0.,line_steps=None):
     history=table(folder,"newton")
     n,N,dt=(history[0][s] for s in ("n","N","dt"))
     n,N=int(n),int(N)
@@ -74,6 +74,9 @@ def audit(folder,data,rate,allowance=0.):
     escape=[0.]*6
     for i in range(1,N+1):
         iters=[a for a in history if a["i"]==i]
+        if line_steps is not None:
+            last,held=line_steps[i]
+            iters=[a for a in iters if a["pass"]==last]
         assert [a["iter"] for a in iters]==list(range(len(iters)))
         assert all(a["score"]>b["score"] or a["merit"]>b["merit"] for a,b in zip(iters,iters[1:]))
         tol=1e-8
@@ -141,7 +144,8 @@ def audit(folder,data,rate,allowance=0.):
                     lw_error=abs(math.fsum(values))
                     dose[k]+=dt*rate*a["E"]
             stored.extend(V*x for x in delta)
-            closure=abs(math.fsum(delta+divs+[tail]))/scale
+            line=0. if line_steps is None else dt*held[k]/V
+            closure=abs(math.fsum(delta+divs+[tail,line]))/scale
             local.append(dict(n=n,N=N,i=i,k=k+1,T=s["T"],pressure=s["pressure"],
                 h2=s["h2"],mp=s["mp"],e=s["e"],lw=current[3][k]["E"],dose=dose[k],
                 relaxed=any(j==k+1 for j,_,_ in changed),lw_relative=errors[2],
@@ -149,6 +153,8 @@ def audit(folder,data,rate,allowance=0.):
                 lw_error=lw_error,lw_thermal=lw_error/scale,lw_dose_error=lw_error*dt*rate,
                 group=max(errors),moment=max(moments),total=closure,flux_ratio=max(streaming)))
         profile.extend(local)
+        if line_steps is not None:
+            emitted.append(dt*math.fsum(held))
         error=abs(math.fsum(stored+emitted+tails))
         assert abs(max(iters[-1]["other"],max(a["group"] for a in local))
                    -iters[-1]["score"])<=32*EPS

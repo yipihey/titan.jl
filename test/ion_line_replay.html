@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Titan · H₂ line transport</title>
+<style>
+*{box-sizing:border-box}body{background:#101722;color:#eff6fc;font:16px/1.45 system-ui;margin:0}
+main{max-width:920px;margin:auto;padding:18px}h1{font-size:clamp(22px,4vw,32px);margin:6px 0}
+section{border:1px solid #374758;background:#16202e;padding:14px;border-radius:12px;margin:12px 0}
+header{color:#79dbbd;letter-spacing:.1em;font-size:12px;font-weight:bold}
+label,p,small{color:#b5c5d6;font-size:14px}p{margin:6px 0}select,button{font:inherit;color:#eef6ff;background:#223249;padding:8px;border-radius:6px;border:1px solid #435770;max-width:100%}
+select{display:block;width:100%}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(127px,1fr));gap:10px}
+canvas{display:block;width:100%;height:280px;touch-action:pan-y}
+input{width:100%;accent-color:#79dbbd;margin:12px 0}
+output{display:block;font:14px/1.6 ui-monospace,monospace;white-space:pre;min-height:5em;color:#79dbbd}
+</style>
+<main>
+<header>TITAN  /  RUN 69  ·  COMPONENT TEST</header>
+<h1>Where does the H₂ radiation escape?</h1>
+<p>Each starting snapshot evolves independently at fixed density and radius. Compare matched states with and without H₂ lines. Both solve all six radiation groups.</p>
+<section>
+<div class="row">
+<label>Starting step<select id="start"><option>254</option><option>260</option><option>292</option></select></label>
+<label>Substeps<select id="parts"><option>1</option><option>2</option><option selected>4</option></select></label>
+<label>LW check<select id="policy"><option value="0">Strict</option><option value="0.000001">Guarded</option></select></label>
+<label>End of substep<select id="time"></select></label>
+</div>
+<p id="clock"></p>
+</section>
+<section>
+<label>Quantity<select id="quantity"></select></label>
+<canvas id="plot" aria-label="Profile across the 100 shells"></canvas>
+<label>Probe shell<input id="shell" type="range" min="1" max="100" value="53"></label>
+<output id="read"></output>
+<p id="note"></p>
+<button id="csv">Download this profile · CSV</button>
+</section>
+<small>The inner boundary is at the origin. Positive line power cools the gas. Differences subtract the continuum-only control. Shell powers use the final refreshed angular solution. A small energy residual does not establish convergence in time or space.</small>
+</main>
+<script>
+const frames=/*DATA*/
+const el=id=>document.getElementById(id)
+const names=["Shell","Outer radius · cm","H₂ power per shell · erg/s","H₂ luminosity · erg/s","Temperature · K","Control temperature · K","Temperature change · K","H₂ fraction","Control H₂ fraction","H₂ fraction change","LW energy density · erg/cm³","Total energy residual"]
+const fields=["shell","outer_cm","shell_erg_s","luminosity_erg_s","T_K","ref_T_K","delta_T_K","h2","ref_h2","delta_h2","LW_erg_cm3","energy_residual"]
+for(let j=2;j<names.length;++j)el("quantity").add(new Option(names[j],j))
+const plot=el("plot"),ctx=plot.getContext("2d")
+function number(x){return x===0?"0":x.toExponential(5)}
+function active(){return frames.find(f=>f.n==el("start").value && f.N==el("parts").value && f.i==el("time").value && f.allowance==el("policy").value)}
+function render(){
+ const f=active(),j=+el("quantity").value,k=el("shell").value-1,r=f.data[k]
+ el("clock").textContent="Elapsed "+f.seconds.toPrecision(7)+" s · "+f.i+" of "+f.N
+ el("read").textContent="Shell "+r[0]+" · "+number(r[1])+" cm\nValue  "+number(r[j])+"\nT      "+r[4].toPrecision(7)+" K"
+ el("note").textContent=j===11?"Absolute local energy imbalance divided by the initial hydrogen thermal energy.":j===10?"Base-10 logarithmic vertical scale. Values above are linear.":j>=7&&j<=9?"H₂ fraction counts hydrogen nuclei in molecular hydrogen.":"Linear scale. Shells are ordered from the centre outward."
+ const w=plot.clientWidth,h=plot.clientHeight,d=devicePixelRatio||1
+ plot.width=w*d;plot.height=h*d;ctx.scale(d,d)
+ const v=f.data.map(a=>j===10?Math.log10(a[j]):a[j])
+ const lo=Math.min(...v,0),hi=Math.max(...v,0),x=i=>70+(w-86)*i/99,y=a=>16+(h-58)*(hi-a)/(hi-lo||1)
+ ctx.font="11px monospace";ctx.fillStyle="#bed0e3"
+ for(let i=0;i<=4;i++){
+   let a=lo+(hi-lo)*i/4
+   ctx.fillText(j===10?"10^"+a.toFixed(0):a.toExponential(1),0,y(a)+4)
+   ctx.fillStyle="#344758";ctx.fillRect(70,y(a),w-86,1);ctx.fillStyle="#bed0e3"
+ }
+ ctx.textAlign="center"
+ for(let i of [0,24,49,74,99])ctx.fillText(i+1,x(i),h-24)
+ ctx.fillText("Shell",w/2+24,h-6)
+ ctx.beginPath();v.forEach((a,i)=>ctx.lineTo(x(i),y(a)))
+ ctx.lineWidth=2;ctx.strokeStyle="#79dbbd";ctx.stroke()
+ ctx.fillStyle="#ffc564";ctx.fillRect(x(k),12,1,h-50)
+ ctx.beginPath();ctx.arc(x(k),y(v[k]),4,0,2*Math.PI);ctx.fill()
+}
+function times(){el("time").replaceChildren();for(let i=1;i<=+el("parts").value;i++)el("time").add(new Option(i,i));el("time").value=el("parts").value;render()}
+function probe(e){
+ const x=e.clientX-plot.getBoundingClientRect().left
+ el("shell").value=1+Math.round((x-70)*99/(plot.clientWidth-86));render()
+}
+plot.onpointermove=probe;plot.onpointerdown=probe
+el("parts").onchange=times
+for(const id of ["start","policy","quantity","time","shell"])el(id).oninput=render
+el("csv").onclick=()=>{
+ const f=active(),key=[f.n,f.N,f.i,f.seconds,f.allowance]
+ const rows=[["start","parts","substep","elapsed_s","lw_allowance",...fields],...f.data.map(r=>key.concat(r))]
+ const a=document.createElement("a")
+ a.href=URL.createObjectURL(new Blob([rows.map(r=>r.join(",")).join("\n")+"\n"],{type:"text/csv"}))
+ a.download="h2-"+key.join("-")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+window.onresize=render;times()
+</script></html>

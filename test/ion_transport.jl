@@ -14,7 +14,7 @@ function transport_initial(series,root,tables,n)
     ot=get_opacity_table(a.st.ngroups,cfg.radiation.edges_ev,cfg.microphysics.cia_tables_sha256)
     m=Transport.geometry(state.r,gasmodel.cells,ot,cfg.radiation)
     initial=(;state.gas,a.st.E,a.st.F,a.st.ir_lo)
-    m,initial,b.st.dt
+    m,initial,b.st.dt,cfg,data
 end
 
 function save_transport(out,key,r)
@@ -32,16 +32,9 @@ function save_transport(out,key,r)
     end
 end
 
-function transport(series,root,tables,out,n,dt,N;tol=1e-8,accelerated=true,allowance=0.,limit=64)
+function transport(series,root,tables,out,n,dt,N;tol=1e-8,accelerated=true,allowance=0.,limit=64,polish=false)
     m,state,duration=transport_initial(series,root,tables,n)
-    mkdir(out)
-    for (k,s) in enumerate(state.gas)
-        Experiment.append_row(joinpath(out,"start.csv"),(;k,s.rho,s.T,s.energy,s.pressure,ir_lo=state.ir_lo[k],
-            NamedTuple{TR.SPECIES}(Tuple(s.z))...))
-    end
-    for g in 1:Transport.NG
-        Experiment.append_row(joinpath(out,"bath.csv"),(;g,E=m.bath[g]))
-    end
+    save_initial(out,m,state)
     dt=iszero(dt) ? duration/N : dt
     for i in 1:N
         key=(;n,i,N,dt)
@@ -50,11 +43,22 @@ function transport(series,root,tables,out,n,dt,N;tol=1e-8,accelerated=true,allow
             flush(stdout)
             Experiment.append_row(joinpath(out,"newton.csv"),(;key...,a...))
         end
-        t=@elapsed result=Transport.step(m,state,dt;tol,observer=observe,accelerated,allowance,limit)
+        t=@elapsed result=Transport.step(m,state,dt;tol,observer=observe,accelerated,allowance,limit,polish)
         save_transport(out,key,result)
         state=result.state
         println((;t,central=state.gas[1].T,escape=sum(result.t.power[:,end])))
         flush(stdout)
+    end
+end
+
+function save_initial(out,m,state)
+    mkdir(out)
+    for (k,s) in enumerate(state.gas)
+        Experiment.append_row(joinpath(out,"start.csv"),(;k,s.rho,s.T,s.energy,s.pressure,ir_lo=state.ir_lo[k],
+            NamedTuple{TR.SPECIES}(Tuple(s.z))...))
+    end
+    for g in 1:Transport.NG
+        Experiment.append_row(joinpath(out,"bath.csv"),(;g,E=m.bath[g]))
     end
 end
 if abspath(PROGRAM_FILE)==(@__FILE__)

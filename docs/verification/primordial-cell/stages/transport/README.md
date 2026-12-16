@@ -1,5 +1,10 @@
 # When does LW accuracy cost a Newton iteration?
 
+The [follow-up calculation with H₂ lines](lines/README.md) adds a
+local radiation correction. With that change, strict and guarded LW
+checks took the same number of Newton iterations in all nine pairs.
+The results below retain the original continuum-only comparison.
+
 **Start with the search direction.** In the three full intervals from Run 69,
 a change of variables and line search cut 86 iterations to 29 at the same
 acceptance tolerance. A guarded Lyman–Werner (LW) allowance saved another
