@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 728 570" role="img" aria-labelledby="title desc">
+<title id="title">First interior face · acceleration in cm/s²</title>
+<desc id="desc">Both table interpolations accelerate outward at fixed temperature and inward at fixed gas energy. These are instantaneous force estimates.</desc>
+<rect width="728" height="570" fill="#fff"/>
+<g fill="#12283d" font-family="sans-serif" font-size="16">
+<text x="32" y="35" font-size="23" font-weight="bold">First interior face · acceleration (cm/s²)</text>
+<text x="32" y="64">Fixed density. Positive is outward. Only the gas pressure gradient changes.</text>
+<path d="M36 94h29" stroke="#45596c" stroke-width="3"/>
+<text x="74" y="100" fill="#45596c">Stored</text>
+<path d="M177 94h29" stroke="#00765b" stroke-width="3"/>
+<text x="215" y="100" fill="#00765b">SCVH at fixed T</text>
+<path d="M410 94h29" stroke="#993848" stroke-width="3"/>
+<text x="448" y="100" fill="#993848">SCVH at fixed gas energy</text>
+<path d="M64 480H684" stroke="#dae2e8"/>
+<text x="51" y="486" text-anchor="end">-3</text>
+<path d="M64 420H684" stroke="#dae2e8"/>
+<text x="51" y="426" text-anchor="end">-2</text>
+<path d="M64 360H684" stroke="#dae2e8"/>
+<text x="51" y="366" text-anchor="end">-1</text>
+<path d="M64 300H684" stroke="#495a70"/>
+<text x="51" y="306" text-anchor="end">0</text>
+<path d="M64 240H684" stroke="#dae2e8"/>
+<text x="51" y="246" text-anchor="end">1</text>
+<path d="M64 180H684" stroke="#dae2e8"/>
+<text x="51" y="186" text-anchor="end">2</text>
+<text x="74" y="520" text-anchor="middle">279</text>
+<text x="212" y="520" text-anchor="middle">282</text>
+<text x="350" y="520" text-anchor="middle">285</text>
+<text x="488" y="520" text-anchor="middle">288</text>
+<text x="672" y="520" text-anchor="middle">292</text>
+<polyline fill="none" stroke="#45596c" stroke-width="3" stroke-linejoin="round" points="74,293.55 120,292.15 166,290.72 212,289.21 258,287.48 304,286.28 350,283.89 396,275.49 442,264.57 488,258.68 534,257.58 580,259.07 626,261.65 672,264.70"/>
+<polyline fill="none" stroke="#00765b" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 5" points="74,290.41 120,294.64 166,267.01 212,270.57 258,229.44 304,242.83 350,271.90 396,157.28 442,172.27 488,193.51 534,212.99 580,225.54 626,231.99 672,234.30"/>
+<polyline fill="none" stroke="#00765b" stroke-width="3" stroke-linejoin="round" points="74,290.28 120,286.56 166,278.69 212,274.33 258,256.85 304,250.34 350,243.34 396,203.08 442,186.03 488,181.46 534,182.62 580,185.35 626,188.39 672,191.43"/>
+<polyline fill="none" stroke="#993848" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 5" points="74,391.99 120,402.59 166,414.88 212,432.20 258,411.99 304,392.61 350,437.46 396,486.98 442,345.71 488,375.26 534,399.17 580,413.59 626,420.50 672,422.51"/>
+<polyline fill="none" stroke="#993848" stroke-width="3" stroke-linejoin="round" points="74,399.07 120,404.10 166,409.03 212,414.72 258,422.28 304,422.39 350,432.23 396,434.05 442,408.58 488,403.24 534,403.43 580,405.75 626,408.53 672,411.37"/>
+<text x="364" y="551" text-anchor="middle">Saved step · dashed lines use bilinear interpolation, solid table curves use cubic</text>
+</g></svg>

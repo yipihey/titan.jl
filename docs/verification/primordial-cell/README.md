@@ -1,5 +1,10 @@
 # What sets the sign of the central acceleration?
 
+The [independent SCVH benchmark](scvh/README.md) gives inward
+acceleration at all 14 central samples when gas energy is held
+fixed. At the archived temperature, the same table gives outward
+acceleration. The two constraints lead to different pressure gradients.
+
 **Update.** The [statistical weight comparison](spin/README.md)
 restored H⁻ proton spin. The subsequent [dissolution test](dissolution/README.md)
 found that two internally consistent treatments can give opposite
