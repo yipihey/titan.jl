@@ -1,5 +1,8 @@
 # When can the LW prediction be cheaper?
 
+The [correction replay](stopping/README.md) counts the work that a
+change of the local stopping rule could avoid and tests both pulse durations.
+
 Use the consequences of the **remaining correction** to judge the
 quality of an LW prediction. Keep solving transport at both stages.
 The [timestep audit](../README.md#what-controls-the-steps) found no
