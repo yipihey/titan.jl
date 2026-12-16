@@ -2,6 +2,17 @@ include("test_ion_line_transport.jl")
 include("../scripts/ion_motion.jl")
 import .IonMotion as Moving
 
+@testset "Algebraic balances have their own inventory target" begin
+    t=(raw=zeros(17,3),scale=fill(2.,17,3))
+    t.raw[14,3]=1.e-9
+    @test iszero(Moving.inventory_error(t))
+    for j in (1,2,5,8)
+        t.raw[j,2]=-512eps()
+        @test Moving.inventory_error(t)==256eps()
+        t.raw[j,2]=0.
+    end
+end
+
 @testset "Moving radiation moments and gas work" begin
     rho=1.e-6
     dt=10.

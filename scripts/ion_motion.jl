@@ -156,10 +156,17 @@ function initial_trial(base,old,dt,seed)
     trial(base,old,dt,copy(seed.u),y,seed.ir_lo,getproperty.(seed.gas,:rho))
 end
 
+# Hydrogen, charge, deuterium and helium are algebraic constraints.
+# Use the inventory solver's 64-epsilon target. Leave another 64 for
+# independent summation and converting between density and mass units.
+function inventory_error(t)
+    maximum(abs(t.raw[j,k]/t.scale[j,k]) for j in (1,2,5,8), k in axes(t.raw,2))
+end
+
 function step(base,old,dt;tol=1e-8,limit=64,observer=identity,polish=true,allowance=0.,seed=old)
     @assert iszero(old.r[1]) && iszero(old.u[1]) && old.u[end]==base.outer && 0<dt<Inf
     @assert 0<=allowance<1
-    converged(x)=x.force<=tol && RT.accepted(x.t,x.a,tol,allowance)
+    converged(x)=x.force<=tol && RT.accepted(x.t,x.a,tol,allowance) && inventory_error(x.t)<=64eps()
     s=initial_trial(base,old,dt,seed)
     for iter in 0:limit
         (;m,t,u,a)=s
