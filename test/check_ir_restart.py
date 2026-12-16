@@ -85,7 +85,7 @@ def check_errors(folder,step):
     return summary
 
 
-def compare(left, right, step, *, contracts=None):
+def compare(left, right, step, *, contracts=None, avoided=None):
     def exact(a,b,*opts):
         subprocess.run(["h5diff","-q",*opts,a,b],check=True)
     assert left.resolve()!=right.resolve()
@@ -114,7 +114,14 @@ def compare(left, right, step, *, contracts=None):
     for name in ("steps","work"):
         if name=="work" and not any((p/"work.csv").exists() for p in (left,right)):
             continue
-        assert selected(left,name,step)==selected(right,name,step)
+        a,b=selected(left,name,step),selected(right,name,step)
+        if avoided is not None:
+            assert int(avoided["step"])==step and contracts is not None
+            for field in (("calls",) if name=="steps" else ("calls","sweeps","inner")):
+                saved=int(avoided["hits" if field=="calls" else field])
+                assert saved>=0
+                b[field]=str(int(b[field])+saved)
+        assert a==b
     if (right/"errors.csv").is_file() and (right/"work.csv").is_file():
         check_errors(right,step)
     exact(left/snapshot,right/snapshot)

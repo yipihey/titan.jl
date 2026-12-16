@@ -1,8 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
-**Recommendation.** Start with [exact infrared reuse](reuse.md).
-The three warmed steps took 12.4% less time and every checkpoint
-matched the control in the four-step test.
+**Recommendation.** Keep [exact infrared reuse](reuse.md) available
+for the native LW predictor. Its three warmed steps took 12.4% less
+time and every checkpoint matched the control in the four-step test.
+In the [denser cloud with the ordinary solver](workspace/README.md),
+35% fewer infrared calls did not produce a measured speedup. Keep
+this optimization optional.
 
 A weak field can have a large relative correction with little effect
 on the gas. In a separate Run 66 experiment, ending some intermediate
@@ -19,6 +22,10 @@ iterates in the prediction test sample a single stage. They cannot
 bound a changing source throughout a step. Require a bound on
 illumination over the interval or resolve the source before using
 any shortcut in a time-dependent problem.
+
+Spatial sampling matters once the source becomes bright. In the
+[local illumination test](columns/README.md), integrating shielding
+through the shell changes the H₂ loss from 5.69% to 6.37%.
 
 ## Effect on work and accuracy
 

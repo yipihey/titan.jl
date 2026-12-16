@@ -1,5 +1,9 @@
 # Reusing identical infrared transport inputs
 
+The [workspace continuation](workspace/README.md) tests the same
+idea without the native LW predictor at greater optical depth. It
+also verifies restart across a rejected step.
+
 The mixed radiation solver repeatedly needs the same infrared
 response while forming derivatives, including those used for the
 Lyman–Werner prediction. Reuse those results first. This experiment

@@ -61,7 +61,7 @@ ion terms in those two routines.
 
 The current trace rates in `src/kinetics/PrimordialNet.jl` include
 direct log dissociation penalties proportional to the density of
-perturbers. Use [the same two coefficients](../../../test/ion_volumes.jl)
+perturbers. Use [the same two coefficients](../../../../test/ion_volumes.jl)
 v₋ and v₊ in cm³. This test asks what follows if those terms arise
 from a free energy bilinear in perturber and ion densities. It retains
 the [shared mixture](../spin/README.md) for every other term.

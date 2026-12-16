@@ -30,7 +30,7 @@ dN the local H₂ column, both in cm⁻². The original rate samples the
 shielding f(N+dN) at the far edge. The mean per molecule along the
 ray is [J(N) − J(N+dN)] / dN where J is the integral of f from its
 argument to infinity. This is the [v1 slab integral](../../z19-ion-secant/characteristics/coupled/restart/transition/mixed/through254/README.md#what-v1-can-test).
-The [implementation](../../../scripts/lw_shell_mean.jl) evaluates
+The [implementation](../../../../scripts/lw_shell_mean.jl) evaluates
 the loss of each of its two terms using log1p and expm1, so thin
 shells do not require subtracting nearly equal integrals.
 

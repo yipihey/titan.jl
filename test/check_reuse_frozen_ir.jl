@@ -4,9 +4,8 @@ using Titan, HDF5, TOML
 include("../scripts/experiment.jl")
 include("../scripts/stream_checkpoint.jl")
 
-function compare_states(control,trial)
-    extra="reuse_frozen_ir.jl"
-    for k in 231:234
+function compare_states(control,trial,steps=231:234,extra="reuse_frozen_ir.jl")
+    for k in steps
         input=joinpath(control,"checkpoint-$k","stream.h5")
         config=TOML.parse(h5read(input,"contract"))
         a=native_trial(control,k,config)
@@ -22,4 +21,12 @@ function compare_states(control,trial)
     end
 end
 
-compare_states(ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    if length(ARGS)==3
+        control,trial,resumed=ARGS
+        compare_states(control,trial,257:259,"mixed_ir_workspace.jl")
+        compare_states(control,resumed,258:259,"mixed_ir_workspace.jl")
+    else
+        compare_states(ARGS...)
+    end
+end

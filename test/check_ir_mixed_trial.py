@@ -131,10 +131,14 @@ def mixed_contract(parent, reference=None, parts=1, *, restart=None, method=None
 
 
 def audit(series,trial,parent,last,out,*,reference=None,parts=1,lw_project=None,origin=None,method=None,
-          guarded=False, reuse=False):
+          guarded=False, reuse=False, workspace=False):
     assert not guarded or lw_project is not None
     restart_from = None if origin is None else (origin,series)
     initial,contract=mixed_contract(parent,reference,parts,restart=restart_from,method=method)
+    if workspace:
+        assert method=="continuation" and not reuse and lw_project is None
+        name="mixed_ir_workspace.jl"
+        contract["methods"][name]=digest(Path(__file__).resolve().parents[1]/"scripts"/name)
     if reuse:
         assert reference is None and method is None and not guarded
         name="reuse_frozen_ir.jl"
