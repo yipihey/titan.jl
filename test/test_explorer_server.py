@@ -95,35 +95,64 @@ class Explorer(unittest.TestCase):
 
     def test_verified_mesh_profiles(self):
         cp=viewer["clock_profiles"]
+        for kind in (cp.MeshBundle,cp.FrontBundle):
+            with self.subTest(view=kind.name):
+                self.check_mesh_profiles(kind)
+
+    def check_mesh_profiles(self,kind):
+        cp=viewer["clock_profiles"]
+        name=kind.name
         contracts=[dict(limit=.1,id=i) for i in range(4)]
-        bundle=cp.MeshBundle(self.run_dir,list(map(cp.signature,contracts)),5.)
-        with server([],0,info,mesh_bundle=bundle) as http:
+        bundle=kind(self.run_dir,list(map(cp.signature,contracts)),5.)
+        with server([],0,info,**{name+"_bundle":bundle}) as http:
             thread=threading.Thread(target=http.serve_forever)
             thread.start()
             try:
                 url=f"http://127.0.0.1:{http.server_port}/"
-                self.assertIn(b'data-study="mesh"',urlopen(url).read())
-                self.assertNotIn(b'?run=run69',urlopen(url+"mesh.html").read())
-                self.assertEqual(json.loads(urlopen(url+"data/mesh/meta.json").read())["zones"],[100,115,115,145])
-                for i,n in enumerate(cp.MESH_COUNTS,1):
+                self.assertIn(f'data-study="{name}"'.encode(),urlopen(url).read())
+                self.assertNotIn(b'?run=run69',urlopen(url+name+".html").read())
+                self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())[name+"_replay"])
+                self.assertEqual(json.loads(urlopen(url+f"data/{name}/meta.json").read())["zones"],list(kind.counts))
+                for i,n in enumerate(kind.counts,1):
                     path=self.run_dir/f"{i}.bin"
-                    header=dict.fromkeys(cp.HISTORY,0.)
+                    header=dict.fromkeys(kind.history,0.)
                     header.update(step=1,time=1.,criterion="work")
                     rows=[dict.fromkeys(cp.SHELL,0.)|dict(step=1,k=j+1,time=1.) for j in range(n)]
-                    cp.publish(path,contracts[i-1],5.,[header],rows,zones=n)
-                    with urlopen(url+f"data/mesh/{i}.bin") as response:
-                        expected=8*(len(cp.HISTORY)+n*len(cp.SHELL))
+                    cp.publish(path,contracts[i-1],5.,[header],rows,zones=n,history=kind.history)
+                    with urlopen(url+f"data/{name}/{i}.bin") as response:
+                        expected=8*(len(kind.history)+n*len(cp.SHELL))
                         self.assertEqual(int(response.headers["X-Titan-Stride"]),expected)
                         self.assertEqual(len(response.read()),expected)
                 for data in (path.read_bytes()[:-1],(self.run_dir/"3.bin").read_bytes()):
                     path.write_bytes(data)
                     with self.assertRaises(HTTPError):
-                        urlopen(url+"data/mesh/4.bin")
+                        urlopen(url+f"data/{name}/4.bin")
                 with self.assertRaises(HTTPError):
                     urlopen(url+"data/clock/1.bin")
             finally:
                 http.shutdown()
                 thread.join()
+
+    def test_extend_verified_profile(self):
+        cp=viewer["clock_profiles"]
+        path=self.run_dir/"front.bin"
+        header=dict.fromkeys(cp.HISTORY,0.)|dict(criterion="pressure")
+        row=dict.fromkeys(cp.SHELL,0.)
+        def write(times,**extra):
+            steps=[header|dict(step=i,time=t) for i,t in enumerate(times,1)]
+            rows=[row|dict(step=i,time=t,k=k) for i,t in enumerate(times,1) for k in range(1,206)]
+            cp.publish(path,dict(limit=.1,**extra),5.,steps,rows,zones=205,extend=True)
+        write([1.])
+        first=path.read_bytes()
+        write([1.,2.])
+        saved=path.read_bytes()
+        self.assertTrue(saved.startswith(first))
+        for times in ([1.],[1.,3.]):
+            with self.assertRaisesRegex(ValueError,"history"):
+                write(times)
+        with self.assertRaisesRegex(ValueError,"contract"):
+            write([1.,2.],driver="other")
+        self.assertEqual(saved,path.read_bytes())
 
     def test_verified_physical_clock_updates(self):
         cp=viewer["clock_profiles"]

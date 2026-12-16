@@ -23,6 +23,11 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 #cellNote{min-height:4.4em;font-size:14px}#inside select{width:auto}
 #range .row select{width:auto}#range th{white-space:normal;vertical-align:bottom}
 #rangeNote{min-height:4.4em;font-size:14px}
+#motion th{white-space:normal;vertical-align:bottom}
+#motion input{background:#0e1117;color:inherit;border:1px solid #485568;border-radius:5px;padding:6px;width:9em;font:inherit}
+#motion p{font-size:14px}
+main[data-study="front"] #status{min-height:3.1em}
+main[data-study="front"] #units{display:block;min-height:3em}
 @media(max-width:550px){body{padding:10px}section,details{padding:10px}table{font-size:12px}canvas{height:224px}}
 </style>
 <main>
@@ -46,6 +51,16 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <section><h2 id="radialTitle">Radial profile</h2><canvas id="profile" aria-label="Radial profiles"></canvas><small>Drag to select a shell. Radial curves use the latest sample at or before the selected time.</small></section>
 <section><h2 id="historyTitle">Shell history</h2><canvas id="history" aria-label="Selected shell histories"></canvas><small>Hours since step 260. Drag to change time. No extrapolation beyond each verified interval.</small></section>
 </div>
+<section id="motion" hidden>
+<h2 id="motionTitle">Motion at fixed enclosed mass</h2>
+<div class="row">
+<label>Through <input id="cutoff" type="number" value="80000" min="0" step="any" inputmode="decimal"> s</label>
+<button id="commonEnd">Latest common time</button>
+</div>
+<table><thead><tr><th>Grid</th><th>Min<br>m/s</th><th>Max<br>m/s</th><th>Peak at<br>s</th><th>Outward<br>samples</th></tr></thead><tbody id="extrema"></tbody></table>
+<p>Each row follows the outer face of the original shell from the first accepted step through this cutoff, independent of playback. Peak time refers to the largest signed velocity. A dash means the window is unavailable.</p>
+<button id="exportMotion" disabled>Export face histories</button>
+</section>
 <section><h2>Evolution and numerical checks</h2>
 <select id="diagnostic" aria-label="Time history quantity"></select>
 <canvas id="tracking" aria-label="Physical clock and solver histories"></canvas>
@@ -60,7 +75,7 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <table><thead><tr><th>Grid · cell</th><th>Mass<br>%</th><th>T<br>K</th><th>H₂<br>%</th><th>Heat<br>erg/g</th></tr></thead><tbody id="cells"></tbody></table>
 <p id="cellTimes"></p>
 <p id="cellNote"></p>
-<small>The breakdown uses 2× flat minus 2× T at identical times. It separates differences in cell mass shares from differences in H₂ within each cell. The two inner cells may enclose different masses.</small>
+<small id="breakdown">The breakdown uses 2× flat minus 2× T at identical times. It separates differences in cell mass shares from differences in H₂ within each cell. The two inner cells may enclose different masses.</small>
 </section>
 <section id="range" hidden>
 <h2>Gas energy across a mass range</h2>
@@ -82,13 +97,13 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 <h2>When does the gas reach the same density?</h2>
 <p id="densityRef"></p>
 <table><thead><tr><th>Grid</th><th>At time<br>ΔP (%)</th><th>Lead<br>(s)</th><th>At ρ<br>ΔP (%)</th><th>At ρ<br>Δu (km/s)</th></tr></thead><tbody id="arrivals"></tbody></table>
-<small>Each comparison covers the same original shell. Pressure is volume averaged. Density is mass divided by volume. Velocity is at the outer face. Differences are relative to 4× T, with velocity shown as a signed subtraction.</small>
-<p><small>At time uses the first sample at or after the 4× T sample. The last three columns give both samples bracketing a rise through the reference density up to that point. A positive lead means earlier compression. A dash marks an unavailable comparison. Multiple crossings are reported separately by count.</small></p>
+<small>Each comparison covers the same original shell. Pressure is volume averaged. Density is mass divided by volume. Velocity is at the outer face. Differences are relative to <span id="referenceName">4× T</span>, with velocity shown as a signed subtraction.</small>
+<p><small>At time uses the first sample at or after the reference sample. The last three columns give both samples bracketing a rise through the reference density up to that point. A positive lead means earlier compression. A dash marks an unavailable comparison. Multiple crossings are reported separately by count.</small></p>
 <button id="exportPhase" disabled>Export density comparison</button>
 </section>
 <div class="row"><button id="export">Export selected shell</button><button id="snapshot">Export shown profiles</button><button id="refresh">Refresh</button></div>
 <details><summary>Definitions, provenance and limits</summary>
-<p>Gas shells move with fixed masses. Each run starts independently from the same 100-shell Run 69 profile with zero H⁻ and H₂⁺. The origin is fixed. The imposed outer velocity and static halo are retained. This is an experimental continuation with chemistry, H₂ line transfer and six continuum groups.</p>
+<p>Gas shells move with fixed masses. Each run starts independently from the same 100-shell Run 69 profile with zero H⁻ and H₂⁺. The origin is fixed. The imposed outer velocity and static halo are retained. These component trials include chemistry, H₂ line transfer and six continuum groups. They omit convection and turbulence.</p>
 <p>The step limit applies to the largest of absolute log changes in pressure, temperature and density, and the sum of absolute pressure work and viscous heating divided by initial pressure times volume. It does not bound the physical solution error. The solver's equation tolerance remains 10⁻⁸. Ionization, compression and shock timing can be sensitive to both time and mesh resolution.</p>
 <p>All plotted samples passed the independent reconstruction through the displayed interval. Each table gives the actual sample at that resolution. A dash indicates missing data. Lines connect samples for readability. Time selection uses seconds rounded to Float64. Exports include the low part of the clock. A stopped feed alone cannot establish a physical endpoint.</p>
 <p>CSV uses seconds, g, cm, cm/s, K, g/cm³ and dyn/cm². Energy columns stored, compression, viscosity, line, group1–6 and error are per-step increments in erg/g. Positive terms heat the gas. The signed error is storage minus contributions. H₂ and H₂⁺ count fractions of hydrogen nuclei. Forward is the gross LW destruction increment. The luminosity L is in erg/s. Work counts accepted Newton corrections. Attempt counts include retries.</p>
@@ -99,9 +114,10 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,t
 "use strict"
 const $=id=>document.getElementById(id)
 const colors=["#ffc266","#75dccc","#c2a1ff","#ff8c96"]
-const study=document.querySelector("main").dataset.study||"clock",mesh=study==="mesh"
+const study=document.querySelector("main").dataset.study||"clock",front=study==="front",mesh=front||study==="mesh"
 const route="./data/"+study+"/"
-const grids=["1×","2× flat","2× T","4× T"]
+const grids=front?["8× T","8× G","4× H₂","8× H₂"]:["1×","2× flat","2× T","4× T"]
+const counts=front?[205,209,145,205]:[100,115,115,145]
 if(mesh){
  $("phase").hidden=false
  $("inside").hidden=false
@@ -111,13 +127,27 @@ if(mesh){
  document.title="Grid refinement · Titan"
  document.querySelector("h1").textContent="Resolving the compression front"
  document.querySelector("main > p").textContent="Run 69 from step 260 · Same 0.10 change limit on four grids. Select a mass on the finest grid to compare the shells containing it."
- $("shell").max=145;$("shell").value=52
+ $("shell").max=counts.at(-1);$("shell").value=52
  $("axis").options[0].text="Original shells 12–30"
  $("axis").options[1].text="Original shell coordinate"
  for(const id of ["readout","checks"])$(id).parentElement.querySelector("th").textContent=id==="readout"?"Grid · k":"Grid"
  const note=document.createElement("p")
  note.textContent="Each original shell from 11 to 25 is split in two or four. Flat starts with uniform density and specific gas energy within each parent. T uses limited density and temperature slopes with the same parent gas energy. Fractional shell coordinates mark the new outer faces. k is the native shell containing the selected mass. Face quantities use that shell’s outer edge. Each grid chooses its own steps. The comparisons include differences in time sampling and initial kinetic energy quadrature."
  document.querySelector("details p").after(note)
+ if(front){
+   document.title="Inner motion · Titan"
+   document.querySelector("h1").textContent="Inner motion and H₂ reconstruction"
+   document.querySelector("main > p").textContent="Run 69 from step 260 · T uses minmod. G adds a graded inner grid. Both H₂ runs reconstruct density, temperature and neutral H₂ together. Positive velocity means outward motion."
+   note.textContent="The multiplier is the number of cells per original shell from 11 to 25. G also splits shell 9 in two and shell 10 in four. Both H₂ starts conserve each shell’s species inventories and gas energy. All runs use the same 0.10 mechanical change limit and choose independent timesteps. The shell slider follows the 8× H₂ grid. At original boundaries velocity and radius use the same outer face on every grid. Other probes select the cell containing the reference mass midpoint. Fractional coordinates mark subdivided outer faces."
+   $("shell").value=1
+   $("loShell").value=1;$("hiShell").value=10
+   $("axis").add(new Option("Original shells 1–10","inner"))
+   $("axis").value="inner"
+   $("referenceName").textContent=grids.at(-1)
+   $("motion").hidden=false
+   $("pairEnd").hidden=true
+   $("breakdown").textContent="Gas cells are listed by enclosed mass. H₂ means count hydrogen nuclei and include all children of the selected original shell."
+ }
 }
 const shellFields=[
  ["T","Gas temperature","K"],["rho","Log₁₀ density","g/cm³",Math.log10],
@@ -137,10 +167,16 @@ const traces=[
  ["mass_radius","Radius at 3.36027 × 10²⁷ g","km",x=>x/1e5],["L","H₂ excess luminosity","erg/s"],
  ["energy","Largest gas energy residual","scaled"],["group","Largest radiation residual","scaled"],
  ["momentum","Largest momentum residual","scaled"],["closure","H₂ energy closure","relative"]]
+if(front)traces.push(
+ ["lw_largest","LW energy largest · accepted attempt","count"],
+ ["lw_alone","Only LW energy failed · accepted attempt","count"],
+ ["retry_above","Above tolerance · rejected attempts","count"],
+ ["retry_lw_alone","Only LW energy failed · rejected attempts","count"])
 let meta,series=[],times=[],selection=0,timer=null,busy=false
 const fmt=x=>x==null?"—":x===0?"0":Math.abs(x)<.001||Math.abs(x)>=1e4?x.toExponential(2):String(+x.toPrecision(4))
 function choices(node,list){list.forEach((f,i)=>node.add(new Option(f[1]+" · "+f[2],i)))}
 choices($("quantity"),shellFields)
+if(front)$("quantity").selectedIndex=shellFields.findIndex(f=>f[0]==="u")
 choices($("diagnostic"),traces)
 const components=[["stored","Gas energy change"],["compression","Pressure work"],["viscosity","Viscous heat"],
                   ["line","H₂ line exchange"],["continuum","Continuum exchange"],["error","Gas energy residual"]]
@@ -161,8 +197,10 @@ async function fetchSeries(m,i,old){
  bytes.set(incoming,offset)
  if(!bytes.length||bytes.length%(8*stride))throw Error("Incomplete profile")
  const raw=new DataView(bytes.buffer)
- const frames=[]
- let pos=0
+ // The server verified the digest of the complete prior records. Decode
+ // only the appended frames, preserving their cumulative energy history.
+ const frames=offset?old.frames.slice():[]
+ let pos=offset
  function read(keys){
    const row={}
    for(const k of keys){
@@ -186,7 +224,15 @@ async function fetchSeries(m,i,old){
    frames.push({...h,zones})
  }
  const digest=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join(""):null
- return {bytes,digest,frames,limit:m.limits[i],label:mesh?grids[i]:m.limits[i],contract:m.contracts[i],parts:mesh?[1,2,2,4][i]:1}
+ const parts=front?[8,8,4,8][i]:mesh?[1,2,2,4][i]:1
+ const spans=[],coordinates=[]
+ for(let k=1;k<=100;k++){
+   const count=k>=11&&k<=25?parts:front&&i===1&&k===9?2:front&&i===1&&k===10?4:1
+   spans.push({start:coordinates.length,count})
+   for(let j=1;j<=count;j++)coordinates.push(k-1+j/count)
+ }
+ if(coordinates.length!==count)throw Error("Inconsistent shell map")
+ return {bytes,digest,frames,limit:m.limits[i],label:mesh?grids[i]:m.limits[i],contract:m.contracts[i],spans,coordinates}
 }
 async function refresh(){
  if(busy)return
@@ -194,9 +240,17 @@ async function refresh(){
  try{
    const response=await fetch(route+"meta.json",{cache:"no-store"})
    const m=await response.json()
-   const valid=mesh?JSON.stringify(m.zones)==="[100,115,115,145]"&&m.limits.length===4&&m.limits.every(x=>x===.1):m.zones===100&&m.limits.length===3
+   const valid=mesh?JSON.stringify(m.zones)===JSON.stringify(counts)&&m.limits.length===grids.length&&m.limits.every(x=>x===.1):m.zones===100&&m.limits.length===3
    if(m.layout!=="cloud-f64-v1"||!valid||m.contracts.length!==m.limits.length)throw Error("Unsupported profile")
    const data=await Promise.all(m.limits.map((_,i)=>fetchSeries(m,i,meta?.contracts[i]===m.contracts[i]?series[i]:null)))
+   if(front)for(let k=1;k<=100;k++){
+     const masses=data.map(s=>{
+       const {start,count}=parentSpan(s,k)
+       return s.frames[0].zones[start+count-1].mass
+     })
+     // Same mass agreement required by the independent mesh audit.
+     if(masses.some(m=>Math.abs(m-masses[0])>64*Number.EPSILON*Math.max(m,masses[0])))throw Error("Inconsistent enclosed mass")
+   }
    const last=data.map(s=>s.frames.at(-1).time)
    meta=m;series=data
    times=[...new Set(series.flatMap(s=>s.frames.map(h=>h.time)))].sort((x,y)=>x-y)
@@ -220,16 +274,21 @@ function midpoint(s,j){
  return ((cells[j-1]?.mass??0)+cells[j].mass)/2
 }
 function indexAt(s,mass){return s.frames[0].zones.findIndex(z=>z.mass>=mass)}
-function probe(s,k){return mesh?indexAt(s,midpoint(series.at(-1),k)):k}
-function coordinate(s,k){
- const n=s.parts
- return k<=10?k:k<=10+15*n?10+(k-10)/n:k-15*(n-1)
+function boundaryProbe(k){
+ return front&&["u","r"].includes(shellFields[$("quantity").selectedIndex][0])&&Number.isInteger(coordinate(series.at(-1),k+1))
 }
-function parentSpan(s,k){
- const start=k-1+Math.min(15,Math.max(0,k-11))*(s.parts-1)
- const count=k>=11&&k<=25?s.parts:1
- return {start,count}
+function probeMass(k){
+ const ref=series.at(-1)
+ return boundaryProbe(k)?ref.frames[0].zones[k].mass:midpoint(ref,k)
 }
+function probe(s,k){
+ if(!mesh)return k
+ if(!boundaryProbe(k))return indexAt(s,probeMass(k))
+ const {start,count}=parentSpan(s,coordinate(series.at(-1),k+1))
+ return start+count-1
+}
+function coordinate(s,k){return s.coordinates[k-1]}
+function parentSpan(s,k){return s.spans[k-1]}
 function parentSample(s,h,k){
  const {start,count}=parentSpan(s,k)
  const outer=h.zones[start+count-1]
@@ -249,6 +308,35 @@ function members(s,h,k){
  return h.zones.slice(start,start+count).map((z,i)=>{
    const inner=lower(start+i)
    return {k:start+i+1,inner,weight:(z.mass-inner)/total,z}
+ })
+}
+function faceHistory(s,k,end){
+ const {start,count}=parentSpan(s,k),face=start+count
+ if(!Number.isFinite(end)||end<=0||end>s.frames.at(-1).time)return []
+ return s.frames.filter(h=>h.time<=end).map(h=>({h,face,z:h.zones[face-1]}))
+}
+function motion(k){
+ const end=$("cutoff").valueAsNumber
+ $("motionTitle").textContent="Original face "+k+" · motion at fixed mass"
+ const table=$("extrema")
+ table.replaceChildren()
+ $("exportMotion").disabled=true
+ series.forEach((s,i)=>{
+   const row=table.insertRow(),label=row.insertCell()
+   label.style.color=colors[i];label.textContent=s.label
+   const points=faceHistory(s,k,end)
+   if(!points.length){for(let j=0;j<4;j++)row.insertCell().textContent="—";return}
+   $("exportMotion").disabled=false
+   let lo=points[0],hi=lo,out=0
+   for(const point of points){
+     if(point.z.u<lo.z.u)lo=point
+     if(point.z.u>hi.z.u)hi=point
+     if(point.z.u>0)out++
+   }
+   row.insertCell().textContent=fmt(lo.z.u/100)
+   row.insertCell().textContent=fmt(hi.z.u/100)
+   row.insertCell().textContent=Math.round(hi.h.time)
+   row.insertCell().textContent=out+"/"+points.length
  })
 }
 function molecularSplit(a,b){
@@ -291,6 +379,13 @@ function inside(k,selected){
  })
  $("cellTimes").textContent=selected.map((h,i)=>grids[i]+" "+(h?(h.time/3600).toFixed(3)+" h":"—")).join(" · ")
  $("exportCells").disabled=!cellRows.length
+ if(front){
+   $("cellNote").textContent="Mass-weighted H₂ · "+series.map((s,i)=>{
+     const h=selected[i]
+     return s.label+" "+(h?fmt(100*parentSample(s,h,k).h2)+"%":"—")
+   }).join(" · ")
+   return
+ }
  $("pairEnd").disabled=!series.slice(1,3).every(s=>s.frames.at(-1).time===meta.target&&s.frames.at(-1).time_lo===0)
  const [a,b]=selected.slice(1,3)
  let text="Select a common time for both 2× grids to compare H₂."
@@ -346,11 +441,12 @@ function showRange(selected){
    values.forEach(v=>row.insertCell().textContent=fmt(v))
  })
  const [a,b]=current.slice(2)
- let note="The 2× T and 4× T samples need identical times for a direct comparison."
+ const [coarse,fine]=grids.slice(2)
+ let note="The "+coarse+" and "+fine+" samples need identical times for a direct comparison."
  if(a&&b&&a.time===b.time&&a.time_lo===b.time_lo){
    const delta=b.values[col]-a.values[col]
-   note=components[col][1]+" · 4× T minus 2× T at the same time is "+fmt(delta)+" erg/g."
-   if(col===0&&a.values[col])note+=" Relative to the magnitude of the 2× T change, "+fmt(100*delta/Math.abs(a.values[col]))+"%."
+   note=components[col][1]+" · "+fine+" minus "+coarse+" at the same time is "+fmt(delta)+" erg/g."
+   if(col===0&&a.values[col])note+=" Relative to the magnitude of the "+coarse+" change, "+fmt(100*delta/Math.abs(a.values[col]))+"%."
  }
  $("rangeNote").textContent=note
 }
@@ -371,7 +467,7 @@ function phase(k,frame){
  phaseRows=[]
  const fine=series.at(-1)
  const ref=frame&&parentSample(fine,frame,k)
- $("densityRef").textContent=ref?"Original shell "+k+" · 4× T at "+ref.time.toFixed(1)+" s · ρ = "+ref.rho.toExponential(5)+" g/cm³":"Select a time covered by the 4× T grid."
+ $("densityRef").textContent=ref?"Original shell "+k+" · "+fine.label+" at "+ref.time.toFixed(1)+" s · ρ = "+ref.rho.toExponential(5)+" g/cm³":"Select a time covered by the "+fine.label+" grid."
  $("exportPhase").disabled=!ref
  function note(s,role,r,count){
    const keys=["step","time","time_lo","mass","rho","pressure","T","h2","u"]
@@ -448,19 +544,24 @@ function draw(){
  const selected=series.map(snapshot),axis=$("axis").value
  const indices=series.map(s=>probe(s,k))
  if(mesh){
-   phase(indices[0]+1,selected.at(-1))
-   inside(indices[0]+1,selected)
+   const parent=Math.ceil(coordinate(series.at(-1),k+1))
+   if(front)motion(parent)
+   phase(parent,selected.at(-1))
+   inside(parent,selected)
    showRange(selected)
  }
- $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+midpoint(series.at(-1),k).toExponential(5)+" g":"")
+ $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+probeMass(k).toExponential(5)+" g":"")
  $("time").textContent=(selection/3600).toFixed(4)
- $("units").textContent=field[1]+" · "+field[2]
+ $("units").textContent=field[1]+" · "+field[2]+(front?(boundaryProbe(k)?" · matched outer face":" · mass midpoint"):"")
  $("historyTitle").textContent=(mesh?"Fine shell ":"Shell ")+(k+1)+" · "+field[1]+" · "+field[2]
  $("diagnosticNote").textContent=trace[1]+" · "+trace[2]+". The control column identifies the largest change on the accepted step."
+ if(front&&/^(lw_|retry_)/.test(trace[0])){
+   $("diagnosticNote").textContent+=" Counts cover all coupling passes. Only LW means all other equations and force balance met 10⁻⁸. Rejections are grouped with the next accepted step and include any final failing observation."
+ }
  const radial=selected.map((h,i)=>h?h.zones.map((z,j)=>[
    axis==="mass"||axis==="r"?Math.log10(z[axis]):coordinate(series[i],j+1),value(z,field,h),
    mesh?indexAt(series.at(-1),midpoint(series[i],j))+1:j+1,j
- ]).filter(p=>axis!=="local"||(p[0]>11&&p[0]<=30)):[])
+ ]).filter(p=>axis==="inner"?p[0]<=10:axis!=="local"||(p[0]>11&&p[0]<=30)):[])
  plot("profile",radial,radial.map((line,i)=>line.find(p=>p[3]===indices[i])))
  for(const id of ["history","tracking"]){
    const point=(h,i)=>[h.time/3600,id==="history"?value(h.zones[indices[i]],field,h):value(h,trace,h)]
@@ -494,7 +595,8 @@ $("follow").onchange=()=>{stop();if($("follow").checked&&series.length)choose(Ma
 $("shell").oninput=()=>{
  if(!series.length)return
  const x=coordinate(series.at(-1),+$("shell").value)
- if($("axis").value==="local"&&(x<=11||x>30))$("axis").value="all"
+ const axis=$("axis").value
+ if(axis==="local"&&(x<=11||x>30)||axis==="inner"&&x>10)$("axis").value=front&&x<=10?"inner":"all"
  draw()
 }
 for(const id of ["quantity","axis","diagnostic","component"])$(id).onchange=draw
@@ -509,7 +611,7 @@ function download(all){
  const lines=[[...(mesh?["grid","contract","probe_g"]:[]),"limit",...meta.history,"k",...meta.shell].join(",")]
  const selected=+$("shell").value-1
  for(const s of series){
-  const prefix=mesh?[s.label,s.contract,midpoint(series.at(-1),selected)]:[]
+  const prefix=mesh?[s.label,s.contract,probeMass(selected)]:[]
   const j=probe(s,selected)
   for(const h of all?[snapshot(s)]:s.frames){
    if(!h)continue
@@ -526,9 +628,24 @@ function exportCSV(lines,name){
 }
 $("export").onclick=()=>download(false)
 $("snapshot").onclick=()=>download(true)
+$("cutoff").oninput=draw
+$("commonEnd").onclick=()=>{
+ if(!series.length)return
+ $("cutoff").value=Math.min(...series.map(s=>s.frames.at(-1).time))
+ draw()
+}
+$("exportMotion").onclick=()=>{
+ const k=+$("parentPick").value,end=$("cutoff").valueAsNumber
+ const rows=["grid,contract,parent,face,step,time_s,time_lo_s,enclosed_g,r_cm,u_cm_s,p_in_dyn_cm2,p_out_dyn_cm2"]
+ for(const s of series)for(const {h,face,z} of faceHistory(s,k,end)){
+   rows.push([s.label,s.contract,k,face,h.step,h.time,h.time_lo,z.mass,z.r,z.u,z.pressure,h.zones[face]?.pressure??""].join(","))
+ }
+ exportCSV(rows,"cloud-faces.csv")
+}
 $("parentPick").onchange=()=>{
  if(!series.length)return
- $("shell").value=parentSpan(series.at(-1),+$("parentPick").value).start+1
+ const {start,count}=parentSpan(series.at(-1),+$("parentPick").value)
+ $("shell").value=start+(front?count:1)
  $("shell").oninput()
 }
 $("pairEnd").onclick=()=>{stop();$("follow").checked=false;choose(meta.target)}

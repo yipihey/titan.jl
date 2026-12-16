@@ -386,6 +386,8 @@ def main():
     explore.add_argument("paths", type=Path, nargs="*")
     explore.add_argument("--cloud-mesh",type=Path,metavar="DIR",
                          help="Verified profiles on different cloud grids")
+    explore.add_argument("--cloud-front",type=Path,metavar="DIR",
+                         help="Verified inner motion and neutral hydrogen reconstruction trials")
     explore.add_argument("--cloud-clock",type=Path,metavar="DIR",
                          help="Include verified adaptive Run 69 profiles, or serve them alone")
     explore.add_argument("--stream-progress", type=Path, nargs=2, action="append", default=[],
@@ -517,12 +519,14 @@ def main():
                 run, = viewer["prepare_runs"]([a.source], info, **attached)
                 viewer["profiles"].pack(run, a.destination)
             else:
-                if not a.paths and not (a.cloud_clock or a.cloud_mesh):
-                    raise ValueError("Expected a run, an export, --cloud-clock DIR or --cloud-mesh DIR")
+                if not a.paths and not (a.cloud_clock or a.cloud_mesh or a.cloud_front):
+                    raise ValueError("Expected a run, an export, --cloud-clock, --cloud-mesh or --cloud-front")
                 bundle=viewer["clock_profiles"].Bundle.open(a.cloud_clock) if a.cloud_clock else None
                 mesh=viewer["clock_profiles"].MeshBundle.open(a.cloud_mesh) if a.cloud_mesh else None
+                front=viewer["clock_profiles"].FrontBundle.open(a.cloud_front) if a.cloud_front else None
                 viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run,
-                                stream_progress=a.stream_progress, clock_bundle=bundle, mesh_bundle=mesh, **attached)
+                                stream_progress=a.stream_progress, clock_bundle=bundle, mesh_bundle=mesh,
+                                front_bundle=front, **attached)
         case "status":
             print(json.dumps(info(a.directory), indent=2))
         case "study":

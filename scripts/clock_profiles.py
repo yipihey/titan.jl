@@ -15,6 +15,7 @@ ZONES=100
 CRITERIA=("steady","work","pressure","density","temperature")
 HISTORY=("step","time","time_lo","dt","change","criterion","zone","attempt","work","passes",
          "energy","group","momentum","closure","L","mass_velocity","mass_radius")
+FRONT_HISTORY=HISTORY+("lw_largest","lw_alone","retry_above","retry_lw_alone")
 SHELL=("mass","r","u","rho","T","pressure","h2","mp","stored","compression","viscosity",
        "line","group1","group2","group3","group4","group5","group6","forward","error")
 STRIDE=8*(len(HISTORY)+ZONES*len(SHELL))
@@ -27,7 +28,7 @@ def signature(contract):
     return hashlib.sha256(json.dumps(contract,sort_keys=True).encode()).hexdigest()
 
 
-def packed(steps,rows,zones=ZONES):
+def packed(steps,rows,zones=ZONES,history=HISTORY):
     if not steps or len(rows)!=len(steps)*zones:
         raise ValueError("Incomplete cloud history")
     numbers=array("d")
@@ -37,7 +38,7 @@ def packed(steps,rows,zones=ZONES):
         if s["step"]!=n or not previous<now:
             raise ValueError("Invalid clock order")
         previous=now
-        numbers.extend(CRITERIA.index(s[k]) if k=="criterion" else s[k] for k in HISTORY)
+        numbers.extend(CRITERIA.index(s[k]) if k=="criterion" else s[k] for k in history)
         for k,row in enumerate(rows[(n-1)*zones:n*zones],1):
             if row["step"]!=n or row["k"]!=k or row["time"]!=now[0]:
                 raise ValueError("Invalid shell order")
@@ -49,15 +50,31 @@ def packed(steps,rows,zones=ZONES):
     return numbers.tobytes()
 
 
-def binary_header(sha,limit,target,zones):
+def binary_header(sha,limit,target,zones,history=HISTORY):
+    if history==FRONT_HISTORY:
+        return HEADER.pack(b"TITANf01",bytes.fromhex(sha),limit,target)+struct.pack("<I",zones)
+    if history!=HISTORY:
+        raise ValueError("Unknown history schema")
     if zones==ZONES:
         return HEADER.pack(MAGIC,bytes.fromhex(sha),limit,target)
     return HEADER.pack(b"TITANm01",bytes.fromhex(sha),limit,target)+struct.pack("<I",zones)
 
 
-def publish(path,contract,target,steps,rows,*,zones=ZONES):
-    header=binary_header(signature(contract),contract["limit"],target,zones)
-    data=packed(steps,rows,zones)
+def publish(path,contract,target,steps,rows,*,zones=ZONES,extend=False,history=HISTORY):
+    header=binary_header(signature(contract),contract["limit"],target,zones,history)
+    data=packed(steps,rows,zones,history)
+    if extend and path.exists():
+        # Previously displayed samples must still match a fresh audit.
+        # Do not replace a longer history with a shorter restart.
+        with path.open("rb") as f:
+            if f.read(len(header))!=header:
+                raise ValueError("Different profile contract")
+            prior=f.read()
+        stride=8*(len(history)+zones*len(SHELL))
+        if not prior or len(prior)%stride or not data.startswith(prior):
+            raise ValueError("Changed profile history")
+        if len(data)==len(prior):
+            return
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
         try:
             f.write(header)
@@ -69,6 +86,7 @@ def publish(path,contract,target,steps,rows,*,zones=ZONES):
 
 
 class Bundle:
+    history=HISTORY
     """Expose only selected numeric records, never files from the model directory."""
     name="clock"
     limits=LEVELS
@@ -92,9 +110,9 @@ class Bundle:
             if not isinstance(sha,str) or len(sha)!=64 or len(bytes.fromhex(sha))!=32:
                 raise ValueError("Expected a SHA-256 contract")
             route=f"/data/{self.name}/{i}.bin"
-            self.headers[route]=binary_header(sha,limit,target,zones)
-            self.strides[route]=8*(len(HISTORY)+zones*len(SHELL))
-        self.meta=json.dumps(dict(layout=LAYOUT,limits=self.limits,target=target,history=HISTORY,
+            self.headers[route]=binary_header(sha,limit,target,zones,self.history)
+            self.strides[route]=8*(len(self.history)+zones*len(SHELL))
+        self.meta=json.dumps(dict(layout=LAYOUT,limits=self.limits,target=target,history=self.history,
                                   shell=SHELL,criteria=CRITERIA,zones=ZONES if self.name=="clock" else self.counts,
                                   contracts=signatures)).encode()
 
@@ -116,3 +134,12 @@ class MeshBundle(Bundle):
     name="mesh"
     limits=(.1,)*len(MESH_COUNTS)
     counts=MESH_COUNTS
+
+
+class FrontBundle(Bundle):
+    """Native grids in fixed order, with the molecular reference last."""
+    name="front"
+    history=FRONT_HISTORY
+    cases=("t8","g8","m4","m8")
+    limits=(.1,)*len(cases)
+    counts=(205,209,145,205)

@@ -674,14 +674,16 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
 
 
 def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
-           reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None, **attachments):
+           reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None,
+           front_bundle=None, **attachments):
     # Only explicitly pinned HTML files. No access to their parent
     # directories, checkpoints or other trial data.
     pages={}
     features={}
     metadata={}
     profiles_by_path={}
-    for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle)):
+    for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle),
+                        (front_bundle,clock_profiles.FrontBundle)):
         if bundle is None:
             continue
         if type(bundle) is not kind:
@@ -709,7 +711,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
     standalone=None
     if not runs and profiles_by_path:
         # There is no catalog to link back to in standalone replay.
-        for name in ("/clock.html","/mesh.html"):
+        for name in ("/clock.html","/mesh.html","/front.html"):
             if name in pages:
                 pages[name]=pages[name].replace(b'<a href="./?run=run69">',b'<a hidden href="./">')
                 standalone=standalone or pages[name]

@@ -169,6 +169,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <a id="pairedReplay" href="./paired.html" style="color:#80e0c3" hidden>Run 69 experiment · Compare collapse at a fixed gas mass →</a>
     <a id="clockReplay" href="./clock.html" style="color:#80e0c3" hidden>Run 69 experiment · Follow compression and heating on adaptive timesteps →</a>
     <a id="meshReplay" href="./mesh.html" style="color:#80e0c3" hidden>Run 69 experiment · Compare grids through the compression front →</a>
+    <a id="frontReplay" href="./front.html" style="color:#80e0c3" hidden>Run 69 experiment · Inner motion and H₂ reconstruction →</a>
 
     <div id="warning" role="alert" class="err"></div>
   </header>
@@ -3661,6 +3662,7 @@ function applyManifest(man) {
   $("pairedReplay").hidden = man.paired_replay !== true;
   $("clockReplay").hidden = man.clock_replay !== true;
   $("meshReplay").hidden = man.mesh_replay !== true;
+  $("frontReplay").hidden = man.front_replay !== true;
   const available = new Set(man.runs.map(r => r.name));
   for (const k of CMP) if (!available.has(k)) CMP.delete(k);
   for (const k of Object.keys(RUNS)) if (!available.has(k)) delete RUNS[k];
