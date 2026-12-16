@@ -10,9 +10,8 @@ from check_scatter_window import BASE, digest, rows, snapshot
 from compare_cloud_states import checkpoint_config, read
 
 
-def check(root,series,study):
+def check_states(root,series,study,*,last=235):
     old=indexed(study/"original.csv","step","k")
-    result=indexed(study/"results.csv","step","k","use")
     sources=rows(study/"sources.csv")
     steps=[int(r["step"]) for r in sources]
     paths={}
@@ -21,7 +20,8 @@ def check(root,series,study):
             n=int(path.name.split("-")[1])
             assert n not in paths
             paths[n]=path
-    assert steps==[0,*sorted(paths),*range(201,236)]
+    assert steps==[0,*sorted(paths),*range(201,last+1)]
+    assert len(old)==100*len(steps)
     original=tomllib.loads((BASE/"contract.toml").read_text())
     start,mixed=mixed_contract(200)
     previous=-1.
@@ -47,8 +47,17 @@ def check(root,series,study):
             for k,v in old[key].items():
                 if k not in ("step","k"):
                     assert initial[k]==float(v)
+    return sources,old
+
+
+def check(root,series,study):
+    sources,old=check_states(root,series,study)
+    steps=[int(r["step"]) for r in sources]
+    result=indexed(study/"results.csv","step","k","use")
+    for row in sources:
+        for i in range(100):
             for mode in ("false","true"):
-                assert result[(*key,mode)]["dt"]==row["dt"]
+                assert result[row["step"],str(i+1),mode]["dt"]==row["dt"]
     return list(compare(study/"original.csv",study/"results.csv",steps))
 
 

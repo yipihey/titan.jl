@@ -1,5 +1,11 @@
 # What sets the sign of the central acceleration?
 
+The [two-stage kinetics test](stages/README.md) carries both
+molecular ions through the same time integration stages as the
+gas. It resolves 241 additional shell problems at the original
+Newton tolerance and identifies 510 nonpositive internal states.
+The calculations remain local to each shell.
+
 The [pressure response tests](sound/README.md) use the published
 H₂⁺ partition sums and find negative adiabatic compressibility in
 denser, cooler pure hydrogen. All sampled core shells pass that
