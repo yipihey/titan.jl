@@ -137,3 +137,58 @@ diff -r "$d/two" "$OUT/two"
 python3 -B test/check_stream_transition.py "$LEG" "$d" "$OUT/two" "$OUT/two.csv"
 cmp "$d/two.csv" "$OUT/two.csv"
 ```
+
+## Scattering iteration at fixed starting states
+
+The [two-pass](two.csv), [three-pass](three.csv) and [four-pass](four.csv)
+experiments start separately at 229 for the step 230 comparison and
+at 230 for the step 231 comparison. Each group of trials agrees on
+the starting checkpoint digest, proposed duration and both clock
+words at the endpoint. Only the number of times the existing
+scattering source is updated changes. For each additional sweep,
+the previous sweep supplies the source mean at fixed material and
+fixed incoming history. The nonlinear solve includes the derivatives
+of these additional passes.
+
+The following percentages are the largest **new** scalar versus
+angular discrepancy over shells, normalized by the outgoing
+state's local angular energy including the bath. They subtract
+the discrepancy carried into that interval. Fewer digits are
+reported than stored in the per-stage tables.
+
+| Proposal | Interval | Two passes | Three passes | Four passes |
+|---|---|---:|---:|---:|
+| 230 | First | 15.715% | 5.755% | 0.3432% |
+| 230 | Endpoint | 11.391% | 2.047% | 0.0355% |
+| 231 | First | 14.621% | 6.775% | 0.4920% |
+| 231 | Endpoint | 11.103% | 2.806% | 0.0469% |
+
+The accumulated discrepancy is a different quantity. Even with
+four passes it reaches 1.387% in shell 37 at the [231 endpoint](four/step-231/budget.csv).
+With three passes the peak endpoint difference is actually larger
+than with two, because signed differences from the two intervals
+partly cancel. Checking only the final state can be misleading.
+
+At [231 with four passes](four/step-231/proposal.csv) the central
+temperature changes by −9.35 × 10⁻⁵ K and the H₂ fraction by
++3.05 × 10⁻⁸ relative to the two-pass proposal. These are
+comparisons of single proposals. They cannot validate a continued
+solution accumulated with two passes. The four-pass setting is experimental. Establish convergence
+against further iteration and start a continuous comparison before
+the discrepancy grows. A restart must preserve any inherited
+difference. No state or intensity is manually corrected.
+
+Use the unpacked series and commands above. Keep the output
+directories separate.
+
+```bash
+for item in 3:three 4:four; do
+    n=${item%%:*}
+    name=${item#*:}
+    "${j[@]}" -L scripts/stream_scatter_probe.jl scripts/stream_mixed_probe.jl \
+        "$n" "${inputs[@]}" "$LEG" "$OUT/$name" 229 230
+    diff -r "$d/$name" "$OUT/$name"
+    python3 -B test/check_stream_transition.py "$LEG" "$d" "$OUT/$name" "$OUT/$name.csv"
+    cmp "$d/$name.csv" "$OUT/$name.csv"
+done
+```
