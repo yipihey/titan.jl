@@ -44,6 +44,37 @@ controller error above. Check the [shell terms](checked/mixed.csv)
 and the energy exchanged with the gas before interpreting this
 branch as a physical solution.
 
+## Origin of the large local residual
+
+The [stage decomposition](stiff.csv) uses the shell with the
+largest absolute residual among those with a mixed correction.
+For fixed face powers let F be the extra energy convergence per
+volume integrated over the stage, and τ the true absorption
+coefficient per length times the light travel distance. This τ
+can far exceed the optical depth across a pair of shells.
+The constant-source increment has endpoint w F and mean v F,
+where w = (1 − exp(−τ))/τ and w + τ v = 1.
+
+Subtract those increments from the recorded ones. Divide by
+the final angular energy density including the incident bath.
+The scalar row then consists of the new storage discrepancy,
+the scattering defect, the error in the endpoint shift and
+τ times the error in the mean correction. The table retains
+the unassigned remainder and both signed and absolute row
+energies. Its mean error column uses the local mean as the
+denominator, as in the original interval audit.
+
+At 246 stage one, shell 3 has τ = 2.634 × 10⁷. The absorption
+term contributes 3.43884 × 10⁻⁴ against a row of 3.43876 × 10⁻⁴.
+The remainder is −7.12 × 10⁻⁹. Holding everything else fixed,
+the endpoint correction inferred from the row is −w times the
+residual, or −1.31 × 10⁻¹¹ in this shell. No correction is applied.
+Summing absolute mixed row energies over shells and both stages
+gives 8.34 × 10³⁰ erg, 2.15 × 10⁻¹¹ of the escaped H₂ line energy
+in the step. This ratio measures the scale of one set of residuals.
+It does not test gas energy conservation or bound local errors in
+the time dependence of the intensity.
+
 ## Reproduction
 
 Use the [parent environment](../README.md#reproduction) and
@@ -67,4 +98,6 @@ python3 -B test/check_mixed_lw.py "$OUT/to246" "$OUT/verify246/lw.csv"
 python3 -B test/check_ir_restart.py --errors "$q/leg" 246 "$OUT/verify246/errors.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$OUT/to246" 230 246 "$OUT/verify246/history.csv"
 diff -r "$q/checked" "$OUT/verify246"
+python3 -B test/check_ir_stiff_exchange.py "$OUT/to246" "$OUT/verify246" "$OUT/stiff.csv"
+cmp "$q/stiff.csv" "$OUT/stiff.csv"
 ```
