@@ -49,6 +49,15 @@ The angular target depends on the solved field. This establishes
 better local consistency in the trial. It does not independently
 establish the physical direction of the flux.
 
+The [independent proposal at 219](step219/audit/checked.csv)
+starts from reference checkpoint 218. Newton iterations fall from
+43 to 32 and GMRES iterations from 536 to 176. The [maximum H₂
+fraction difference](step219/audit/matched.csv) is 7.66 × 10⁻¹⁴.
+The [trial power](step219/audit/centres.csv) and target at the first
+interior face agree to 1.98 × 10⁻⁶ erg s⁻¹ at −783.53 erg s⁻¹.
+The reference power was +179,258 erg s⁻¹ against a target of
+−40,385,071 erg s⁻¹. All 36 thin trial faces passed the flux bound.
+
 ## Reproduction
 
 Use the [parent setup](../README.md#reproduction), the [native
@@ -72,12 +81,14 @@ julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
     "${inputs[@]}" "$v" "$OUT/trial" 217 220
 cmp "$d/trial/steps.csv" "$OUT/trial/steps.csv"
 
-p="$d/step218"
+for k in 218 219; do
+p="$d/step$k"
 julia --project="$LW" --startup-file=no --compiled-modules=existing -t1 -O2 \
-    scripts/cloud_lw_native.jl "${inputs[@]}" "$a" "$OUT/step218" 218
-cmp "$p/trial/steps.csv" "$OUT/step218/steps.csv"
-python3 -B test/check_lw_native.py "$Y/config.toml" "$a" "$p/trial" "$OUT/compare218.csv"
-cmp "$p/compare.csv" "$OUT/compare218.csv"
-"${j[@]}" test/check_lw_native.jl "${inputs[@]}" "$a" "$LW" "$p/trial" "$OUT/audit218" 218
-diff -r "$p/audit" "$OUT/audit218"
+    scripts/cloud_lw_native.jl "${inputs[@]}" "$a" "$OUT/step$k" "$k"
+cmp "$p/trial/steps.csv" "$OUT/step$k/steps.csv"
+python3 -B test/check_lw_native.py "$Y/config.toml" "$a" "$p/trial" "$OUT/compare$k.csv"
+cmp "$p/compare.csv" "$OUT/compare$k.csv"
+"${j[@]}" test/check_lw_native.jl "${inputs[@]}" "$a" "$LW" "$p/trial" "$OUT/audit$k" "$k"
+diff -r "$p/audit" "$OUT/audit$k"
+done
 ```
