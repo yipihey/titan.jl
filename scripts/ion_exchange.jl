@@ -12,7 +12,7 @@ using Titan.Constants: C_LIGHT, K_BOLTZ, EV_ERG, H_PLANCK
 using Titan.MultigroupOpacity: eval_multigroup_opacity!
 using StaticArrays
 
-function emissivity(x,cols,d,ions,ot)
+function emissivity(x,cols,d,ions,ot;line_background=nothing)
     (;T,rho,E,b,pt)=x
     dt,column,width=x.interval
     eq=Net.equilibrium_constants(T,d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp,d.ne)
@@ -30,7 +30,7 @@ function emissivity(x,cols,d,ions,ot)
     eval_multigroup_opacity!(χ,planck,κ,emission,
         rho,T,E,b,d.nH,d.nHp,d.nH2,d.nHe,d.nHep,d.nHepp,d.ne,ions.nHm,ot;
         X=d.nH_tot*Net.M_H/rho,Y=d.nHe_tot*Net.M_HE/rho,
-        N_H2_col=column+width*d.nH2,lnK_Hm1,cr_trip=cr,sig_s_out=scattering)
+        N_H2_col=column+width*d.nH2,lnK_Hm1,cr_trip=cr,sig_s_out=scattering,line_background)
     # H2 is treated by a separate transfer. Only HD belongs here.
     g=pt.g_ir
     hd,mol=_molecular_ir(T,d,d.ne,E[g],b[g],false,true)

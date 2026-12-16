@@ -122,6 +122,11 @@ function evaluate(m,old,dt,a,y;fixed=nothing,columns=nothing,ir_lo=old.ir_lo)
         tail=ir_lo[k]-old.ir_lo[k]
         raw[12,k]+=tail
         raw[11,k]+=(sum(view(div,:,k))+tail)/thermal[k]
+        # H₂ lines are a separate spectrum. Their signed face power
+        # leaves matter exactly once and never enters a group source.
+        if hasproperty(m,:linepower)
+            raw[11,k]+=dt*m.linepower[k]/m.volume[k]/thermal[k]
+        end
         for g in 1:NG
             raw[11+g,k]+=div[g,k]
             scale[11+g,k]+=dt/m.volume[k]*(abs(power[g,k])+abs(power[g,k+1]))
@@ -244,7 +249,49 @@ function accepted(t,a,tol,allowance)
     true
 end
 
-function step(m,old,dt;tol=1e-8,limit=64,accelerated=true,allowance=0.,observer=identity)
+# Near detailed balance the full Newton step can alternate between
+# two different roundings of a net atomic line rate. Try a scalar
+# bisection within a relative neighbourhood of sqrt(tol) so that
+# second-order terms in smooth dependencies are of order tol. Keep
+# the face powers fixed in this proposal, then rebuild the entire
+# radiation field, columns, and all material balances before use.
+function polish_groups(m,old,dt,a,t,tol)
+    y=copy(t.y)
+    for k in eachindex(y), g in 1:NG
+        row=11+g
+        scale=t.scale[row,k]
+        value=t.raw[row,k]
+        abs(value)<=tol*scale && continue
+        E=y[k][row]
+        tail=g==1 ? t.ir_lo[k]-old.ir_lo[k] : 0.
+        function residual(e)
+            s=local_state(a[k],t.c[k],setindex(y[k],e,row))
+            s.raw[row]+t.div[g,k]+tail
+        end
+        l,r=E*(1-sqrt(tol)),E*(1+sqrt(tol))
+        0<l<r<Inf || continue
+        left,right=residual(l),residual(r)
+        signbit(left)==signbit(right) && continue
+        best=E
+        while nextfloat(l)<r
+            e=l+(r-l)/2
+            v=residual(e)
+            if abs(v)<abs(value)
+                best,value=e,v
+                abs(v)<=tol*scale && break
+            end
+            if signbit(v)==signbit(left)
+                l=e
+            else
+                r=e
+            end
+        end
+        y[k]=setindex(y[k],best,row)
+    end
+    y==t.y ? t : evaluate(m,old,dt,a,y;ir_lo=t.ir_lo)
+end
+
+function step(m,old,dt;tol=1e-8,limit=64,accelerated=true,allowance=0.,observer=identity,polish=false)
     @assert 0<=allowance<1
     @assert 0<dt<Inf && 0<tol<1 && all(>(0),old.E)
     a=forcing(m,old,dt)
@@ -271,6 +318,11 @@ function step(m,old,dt;tol=1e-8,limit=64,accelerated=true,allowance=0.,observer=
             candidate==t.y && ir_lo==t.ir_lo && error("No representable descent at $(t.where), $(t.score)")
             if all(v->all(x->0<x<Inf,v),candidate)
                 trial=evaluate(m,old,dt,a,candidate;ir_lo)
+                if polish && factor==1. && !accepted(trial,a,tol,allowance) &&
+                        all(i->abs(trial.raw[i]/trial.scale[i])<=tol,CartesianIndices((11,length(a))))
+                    better=polish_groups(m,old,dt,a,trial,tol)
+                    better.merit<trial.merit && (trial=better)
+                end
                 if (accelerated ? trial.merit<t.merit : trial.score<t.score) || trial.score<=tol
                     t=trial
                     break
