@@ -73,6 +73,14 @@ group arrays to static vectors before forming the residual and scales
 saved about 1% of guarded allocations and did not improve elapsed time.
 That variant was discarded.
 
+Solver `12000331` moves the matrix insertion loop into a function that
+specializes on the block type. The [repeat benchmark](benchmark-block.txt)
+reduced average allocation traffic by 6.9% in the guarded solve and
+5.8% in the strict solve. Mean elapsed times of 6.68 and 16.92 s show
+no clear additional speed gain. All four ir2 states and numerical tables
+match the archive. The solver digest changes, so this comparison starts
+from the native input under each solver's own restart contract.
+
 ## A different cause of retries
 
 The original moving solver `e3a5612a` tracks infrared energy as a
@@ -170,8 +178,9 @@ bash test/verify_ion_origin_refine.sh "$COLD" "$IR" "$TABLES"
 
 The first checks the parent archive and [refinements](refine.tar.xz),
 then replays the equations and compares the tables. The second also
-extracts solver `11f27233` from the given Git repository and repeats
-the last ir2 step from a cold checkpoint. Use the external Run 63 H₂
+extracts solver `11f27233` from the given Git repository, repeats
+the last ir2 step from a cold checkpoint and reruns all of ir2 with
+`12000331`. Use the external Run 63 H₂
 and CIA tables. For fresh runs use the one-thread settings in the script
 and repeat with the respective solver and manifest. Run the controls
 only on the corrected solver.
@@ -186,4 +195,6 @@ done
 "${j[@]}" test/ion_surface_lw.jl "${args[@]}" "$NEW/controls" 4.288875429798951e10
 /usr/bin/time -l "${j[@]}" test/benchmark_ion_surface_lw.jl "${args[@]}" "$COLD" "$NEW/bench"
 "${j[@]}" test/profile_ion_surface_lw.jl "${args[@]}" "$NEW/profile" 2.1444377148994755e10
+/usr/bin/time -l julia --startup-file=no --compiled-modules=existing -O1 -t1 --project="$COLD/block" \
+    test/benchmark_ion_surface_lw.jl "${args[@]}" "$COLD" "$NEW/bench-block"
 ```
