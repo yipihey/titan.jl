@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In [two completed 115-shell histories](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/density/endpoint/README.md),
+LW led 872 of 4,278 Newton corrections and never failed alone.
+The H₂ discrepancy in shell 22 exceeds the direct photodissociation
+there by more than six orders of magnitude.
+
 The [adaptive reuse experiment](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/reuse/README.md)
 keeps the full residual test. Rebuilding the matrix when group
 energies move too far preserved the response to a strong LW pulse.

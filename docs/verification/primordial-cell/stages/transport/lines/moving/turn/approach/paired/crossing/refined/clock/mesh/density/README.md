@@ -1,5 +1,9 @@
 # When does the compression reach the same gas?
 
+At a [shared endpoint](endpoint/README.md) the two 115-shell trials
+still differ in molecular abundance by 0.05363 in original shell 22.
+The accumulated direct LW loss there is below 6.43 × 10⁻⁹.
+
 The [first grid comparison](../README.md) showed why the H₂ and pressure
 profiles needed more spatial resolution. By 200,000 s, the two grids with
 temperature reconstruction differ by **37.6% in pressure at original
