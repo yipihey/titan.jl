@@ -6,6 +6,11 @@ a temperature interval where pressure falls during adiabatic
 compression. A chemically stable stationary point and positive
 heat capacity did not guarantee mechanical stability.
 
+The [Coulomb decomposition and v1 comparison](coulomb/README.md)
+identify a large pressure response to molecular ionization. The v1
+ion sum restores a positive derivative on this grid while worsening
+the comparison with molecular abundances.
+
 This is a property of these **offline** closures. The 182 saved
 hydrogen–helium shells in the [core comparison](../README.md) are
 elsewhere in density and temperature. They all have positive

@@ -9,18 +9,26 @@ from check_mixed_lw import save
 HASH="908762b2b238425824ebbc9bdc4520feacb9a520143ec0e74bbd505bab4b1333"
 
 
-def samples(pdf):
+def samples(pdf,*,clusters=False):
     assert hashlib.sha256(pdf.read_bytes()).hexdigest()==HASH
     page=subprocess.check_output(["pdftotext","-layout","-f","8","-l","8",pdf,"-"],text=True)
     text=page.replace("–","-").replace("−","-").replace("∗"," ")
     row=re.compile(r"\b(\d+\.\d)\s+(\d{1,3})\s+(\d{3})\s+"
-                   r"(\d+\.\d+)\s+\((\d+)\)\s+(-?\d+\.\d+)\s+\((\d+)\)")
+                   r"(\d+\.\d+)\s+\((\d+)\)\s+(-?\d+\.\d+)\s+\((\d+)\)"
+                   r"(?:\s+([01]\.\d\d)\s+([01]\.\d\d)\s+([01]\.\d\d)\s+\d\.\d{3})?")
     def uncertainty(value,digits):
         return int(digits)/10**len(value.split(".")[1])
     # One energy value wraps to a second line below a superscript.
-    for rs,a,b,p,sp,e,se in row.findall(text):
-        yield dict(rs=float(rs),T=int(a+b),P=float(p),sP=uncertainty(p,sp),
+    for rs,a,b,p,sp,e,se,hp,h,m in row.findall(text):
+        state=dict(rs=float(rs),T=int(a+b),P=float(p),sP=uncertainty(p,sp),
                    E=float(e),sE=uncertainty(e,se))
+        if clusters:
+            # The highest T has no cluster probabilities. Do not
+            # interpret blanks or the unlisted fraction as H₂⁺.
+            assert bool(hp)==(state["T"]!=250000)
+            if hp:
+                state.update(Hp=float(hp),H=float(h),H2=float(m))
+        yield state
 
 
 if __name__=="__main__":
