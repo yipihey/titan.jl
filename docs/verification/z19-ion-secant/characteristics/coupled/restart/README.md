@@ -22,6 +22,45 @@ The [step 180 archive](through180/README.md) continues through
 rapid H₂ formation. A [separate response test](through180/response/README.md)
 measures how a brighter LW field affects the coupled residual
 from the shielded centre to the outer cloud.
+The [step 190 archive](through190/README.md) follows the rising
+molecular abundance. The [step 200 archive](through200/README.md)
+includes a [time refinement study](through200/refinement/README.md).
+By [step 210](through210/README.md) the net chemistry in the inner
+43 shells destroys H₂ while the whole cloud still produces it.
+
+## How much work should the Lyman–Werner group receive?
+
+Keep the LW field in both stages of the time integration. The
+[fractional effect](through210/lw/lw-step.csv) displayed by the explorer
+is Δt |net LW molecule source| / n(H₂). At step 210 it peaks at
+4.42 × 10⁻¹⁵. It estimates the importance of the local chemistry
+at the endpoint. It cannot bound the error of a frozen field.
+Forward and reverse rates can cancel, a pulse can arrive during
+the step, and changes to flux can affect other shells.
+
+The [step 67 example](through130/lw/solver/README.md) shows why
+further suppressing the contribution to a global norm is risky.
+One thin face exceeded its flux bound by a factor of 355 even
+though the global residual passed. The current trials reduce the
+work of solving the equations in the following order.
+
+1. Predict the material state on a copy with LW energy and flux
+   held fixed. Keep their coupling terms in the material equations.
+2. Correct the LW field at that predicted state, including the
+   angular response. Scale the radiation equations locally.
+3. Solve the coupled system to the original tolerance and recheck
+   the radiation equations with the updated material state. Verify
+   H₂ line transfer separately. Never accept the predictor alone.
+
+The [native replay](through200/native/README.md) measures the work
+and errors at one fixed duration. An [earlier pulse experiment](through180/pulse/README.md)
+illustrates why a coupled correction is essential when the field
+brightens. Its result applies to that implementation. The native
+method still needs an equivalent strong-field test and a reliable
+fallback to the original solver on failure before production use.
+These experiments leave Run 66 and its controller unchanged.
+
+## Original replay
 
 This is a separate experiment starting at the Run 63 initial state.
 It uses [direct ray power](../README.md) in the energy equations on
