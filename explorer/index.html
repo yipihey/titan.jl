@@ -587,6 +587,8 @@ const PANELS = [
   { s: "struct", t: "LW forward rate × step duration", log: true, cur: true, leg: true,
     c: [["lw_unshielded","before shielding",false,false,"--run-b"], ["lw_direct","after shielding",false,false,"--run-a"]] },
   { s: "struct", t: "H₂ self-shielding factor", log: true, cur: true, c: [["lw_shield"]] },
+  { s: "struct", t: "H nuclei omitted in H⁻ and H₂⁺ (fraction)", log: true, cur: true, c: [["omitted_trace"]] },
+  { s: "struct", t: "Omitted molecular ion charge / electron density", cur: true, c: [["omitted_charge"]] },
   { s: "struct", t: "Outward H₂ column (cm⁻²)", log: true, cur: true, c: [["lw_column"]] },
   { s: "struct", t: "Neutral H₂ relaxation time (s)", log: true, cur: true, c: [["h2_neutral_s"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
@@ -1009,6 +1011,10 @@ for (const [tag,label,when] of [
   couplingNotes[key+"depth"] = "Maximum over interior faces of the mean continuum transport optical depth of adjacent shells. The streaming calculation requires a value at most 0.1. "+when;
 }
 couplingTracks.lw_inner_depth = ["LW · central pair optical depth",true];
+couplingTracks.central_omitted_trace = ["Chemistry · omitted H nuclei at centre",true];
+couplingNotes.central_omitted_trace = "Inferred [n(H⁻) + 2 n(H₂⁺)] / n(H nuclei) in shell 1. These steady-state ions participate in rates but are missing from the hydrogen inventory. Large fractions invalidate the trace approximation.";
+couplingTracks.central_omitted_charge = ["Chemistry · omitted charge at centre",false];
+couplingNotes.central_omitted_charge = "Inferred [n(H₂⁺) − n(H⁻)] / n(e) in shell 1. A negative value means H⁻ dominates the missing charge. This diagnostic does not alter the state.";
 couplingTracks.lw_inner_weight = ["LW · central streaming weight",false];
 couplingTracks.lw_above_column = ["LW · shells above 10²⁰ cm⁻²",false];
 couplingNotes.lw_above_column = "Number of shells with outward H₂ column above the 2011 slab comparison range. This is a diagnostic only. Temperature, populations and the illumination geometry also affect validity.";

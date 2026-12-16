@@ -1,5 +1,4 @@
 """LW timestep influence and direct reaction sensitivity at identical cloud clocks."""
-from collections import deque
 import math
 
 from check_hot_stages import stages
@@ -12,35 +11,55 @@ CLOUD = BASE/"transition/mixed/early292"
 PARENT = CLOUD/"leg"
 
 
-def intervals(folder,parts):
+def accepted_stages(leg,qa):
+    # Consume every attempted midpoint, including retries which have no
+    # second stage. The luminosity exposure uses accepted pairs only.
+    blocks=iter(stages(leg/"stages.csv"))
+    scores=iter(study([leg]))
+    for g in rows(qa/"lw-midpoints.csv"):
+        tr_call,tr=next(blocks)
+        assert float(tr[0]["theta"])==.5 and float(tr[0]["dt"])==float(g["dt"])*GAMMA
+        if int(g["retry"]):
+            assert g["accepted"]=="0"
+            continue
+        bdf_call,bdf=next(blocks)
+        assert bdf_call==tr_call+1 and float(bdf[0]["theta"])==1.
+        e=next(scores)
+        assert (e["step"],e["attempt"],e["accepted"])==tuple(int(g[k]) for k in ("step","attempt","accepted"))
+        assert float(g["dt"])==float(e["dt"])
+        if e["accepted"]:
+            yield e,g,tr,bdf
+    assert next(blocks,None) is None and next(scores,None) is None
+
+
+def intervals(folder,parts,*,adaptive=False):
     _,base = mixed_contract(200)
     previous = snapshot(PARENT/"checkpoint-291",base)
     ref, = rows(folder/"ref/steps.csv")
-    if parts==1:
+    if adaptive:
+        leg,contract,qa=folder/"original",base,folder/"audit"
+    elif parts==1:
         leg,contract,qa = PARENT,base,PARENT.parent/"checked"
     else:
         leg,qa = folder/f"x{parts}",folder/f"check-x{parts}"
         _,contract = mixed_contract(291,folder/"ref",parts,restart=(200,PARENT))
-    # Original leg includes an earlier retry. The selected tail has none.
     steps = rows(leg/"steps.csv")[-parts:]
-    scores = list(study([leg]))[-parts:]
-    guard = rows(qa/"lw-midpoints.csv")[-parts:]
-    blocks = iter(deque(stages(leg/"stages.csv"),maxlen=2*parts))
+    accepted = (r for r in accepted_stages(leg,qa) if r[0]["step"]>291)
     group,factor = band(previous.config["radiation"]["edges_ev"])
     assert group==3 and len(steps)==parts
-    for n,(step,e,g) in enumerate(zip(steps,scores,guard,strict=True),292):
+    for n,(step,(e,g,tr,bdf)) in enumerate(zip(steps,accepted,strict=True),292):
         now = snapshot(leg/f"checkpoint-{n}",contract)
         dt = float(step["dt"])
         assert n==int(step["step"])==e["step"]==int(g["step"])
-        assert (e["attempt"],e["accepted"],g["attempt"],g["accepted"])==(1,1,"1","1")
-        assert dt==float(ref["dt"])/parts==float(e["dt"])==float(g["dt"])
+        assert dt==float(e["dt"])==float(g["dt"])
+        if not adaptive:
+            assert e["attempt"]==1 and dt==float(ref["dt"])/parts
+        elif n==292:
+            assert clock(step)==clock(ref) and dt==float(ref["dt"])
         assert clock_after((previous.time,previous.time_lo),dt)==clock(step)==(now.time,now.time_lo)
         assert previous.config==now.config and previous.state["r"]==now.state["r"]
         assert e["peak"]==float(step["err_est"]) and g["retry"]=="0"
         before,after = previous.state,now.state
-        tr_call,tr = next(blocks)
-        bdf_call,bdf = next(blocks)
-        assert bdf_call==tr_call+1 and float(tr[0]["theta"])==.5 and float(bdf[0]["theta"])==1.
         post = response(now,extrapolate=True)
         data = []
         for i,k in enumerate(post):
@@ -73,7 +92,8 @@ def intervals(folder,parts):
                 result[prefix+key+"_zone"]=worst["zone"]
         yield result,data
         previous = now
-    assert clock(steps[-1])==clock(ref) and next(blocks,None) is None
+    if not adaptive:
+        assert clock(steps[-1])==clock(ref)
 
 
 def audit_lw(folder,out,levels):

@@ -18,6 +18,10 @@ shift 4
 export PYTHONPATH=test:scripts
 leg="$root/$name"
 case "$name" in
+    original)
+        start=291
+        stop=303
+        options=(--continuation 200) ;;
     x1)
         start=274
         stop=280

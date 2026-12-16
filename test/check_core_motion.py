@@ -53,7 +53,7 @@ def sample(parts,n,elapsed,dt,s,mass,f):
                 T=s["T"][0],h2=s["x_chem_2"][0],w=s["w"][1])
 
 
-def evaluate(folder,parts,source):
+def evaluate(folder,parts,source,*,adaptive=False):
     mass,old,face,boundary = source
     ref = folder/"ref"
     target, = rows(ref/"steps.csv")
@@ -61,9 +61,9 @@ def evaluate(folder,parts,source):
     time = old.time,old.time_lo
     duration = float(target["dt"])
     assert clock_after(time,duration)==clock(target)
-    if parts==1:
-        leg = PARENT
-        frames = folder/"original/x1"
+    if adaptive or parts==1:
+        leg = folder/"original" if adaptive else PARENT
+        frames = folder/"profiles/x1" if adaptive else folder/"original/x1"
         refinement = None
         _,contract = mixed_contract(200)
     else:
@@ -75,17 +75,25 @@ def evaluate(folder,parts,source):
     steps = {int(x["step"]):x for x in rows(leg/"steps.csv")}
     records = verified(200,leg,frames,boundary,refinement=refinement)
     series = [sample(parts,291,0.,0.,old.state,mass,face)]
+    durations = []
     for i,(summary,faces) in enumerate(records,1):
         n = 291+i
         snap = snapshot(leg/f"checkpoint-{n}",contract)
         dt = float(steps[n]["dt"])
-        assert dt==duration/parts and summary["step"]==n
+        assert summary["step"]==n and dt>0
+        if not adaptive:
+            assert dt==duration/parts
+        durations.append(dt)
         # Match the solver's compensated additions. A single rounded
         # product i*dt loses low bits for some intermediate outputs.
         time = clock_after(time,dt)
         assert time==clock(steps[n])==(snap.time,snap.time_lo)
-        series.append(sample(parts,n,i*dt,dt,snap.state,mass,faces[0]))
-    assert len(series)==parts+1 and series[-1]["elapsed"]==duration and time==clock(target)
+        series.append(sample(parts,n,math.fsum(durations),dt,snap.state,mass,faces[0]))
+    assert len(series)==parts+1
+    if adaptive:
+        assert durations[0]==duration and clock(steps[292])==clock(target)
+    else:
+        assert series[-1]["elapsed"]==duration and time==clock(target)
     return series
 
 

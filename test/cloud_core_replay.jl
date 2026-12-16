@@ -5,7 +5,7 @@ using Titan.Trbdf2: H2Coupling
 using Titan.ExplorerFrame: recorder_open, explorer_frame, record_frame!
 using Titan.Gravity: halo_mass
 
-function replay_core(lit,root,pin,schedule,parent,out,start,stop,legs)
+function replay_core(lit,root,pin,schedule,parent,out,start,stop,legs;continuation=parent)
     verify_cloud_inputs(root,pin,0,23)
     _,cfg,bc=Experiment.restore(root;exact_runtime=true)
     base=mixed_trial_contract(stream_contract(root,pin,schedule,128,true),200)
@@ -15,7 +15,7 @@ function replay_core(lit,root,pin,schedule,parent,out,start,stop,legs)
     mkdir(out)
     for parts in legs
         contract=deepcopy(base)
-        dir=parts==1 ? parent : joinpath(out,"..","x$parts")
+        dir=parts==1 ? continuation : joinpath(out,"..","x$parts")
         if parts>1
             ref=joinpath(out,"..","ref","steps.csv")
             contract["refinement"]=Dict("reference"=>Experiment.digest(ref),"parts"=>parts,
@@ -48,6 +48,11 @@ function replay_core(lit,root,pin,schedule,parent,out,start,stop,legs)
     verify_cloud_inputs(root,pin,0,23)
 end
 if abspath(PROGRAM_FILE)==(@__FILE__)
-    length(ARGS)>=9 || error("Expected TABLES ROOT PIN SCHEDULE PARENT NEW_DIR START STOP PARTS...")
-    replay_core(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),parse.(Int,ARGS[9:end]))
+    length(ARGS)>=9 || error("Expected TABLES ROOT PIN SCHEDULE PARENT NEW_DIR START STOP PARTS... or --series LEG")
+    if ARGS[9]=="--series"
+        length(ARGS)==10 || error("Expected --series LEG")
+        replay_core(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),[1];continuation=ARGS[10])
+    else
+        replay_core(ARGS[1:6]...,parse(Int,ARGS[7]),parse(Int,ARGS[8]),parse.(Int,ARGS[9:end]))
+    end
 end

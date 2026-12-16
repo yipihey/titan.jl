@@ -70,7 +70,7 @@ def neutral(r,levels,reference):
                 hm_log_ratio=math.log(h*r["ne"]/r["nHm"])-r["lnK_Hm"],
                 h2p_log_ratio=math.log(h*r["nHp"]/r["nH2p"])-r["lnK_H2p"])
 
-def audit(series,parent,origin,lo,hi,levels,reference):
+def inventories(series,parent,origin,lo,hi):
     seed,contract=mixed_contract(origin)
     steps={int(r["step"]):r for r in rows(series/"steps.csv")}
     groups=groupby(rows(parent/"species.csv"),key=lambda r:int(r["step"]))
@@ -91,7 +91,14 @@ def audit(series,parent,origin,lo,hi,levels,reference):
             fractions=verify_inventory(packet.state,k-1,r)
             composition.append(fractions)
             if k==1:
-                centre=neutral(r,levels,reference)
+                central_row=r
+        yield n,dt,central_row,composition
+
+
+def audit(series,parent,origin,lo,hi,levels,reference):
+    for n,dt,central_row,composition in inventories(series,parent,origin,lo,hi):
+        centre=neutral(central_row,levels,reference)
+        ngas=len(composition)
         result=dict(step=n,dt=dt,**centre,**composition[0])
         for key in ("trace","charge"):
             i=max(range(ngas),key=lambda i:abs(composition[i][key]))

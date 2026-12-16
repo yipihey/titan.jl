@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 adaptive core",
+    "source_id": "612d0549a707e2ef7a2cfaa13e49ef5060c968e71e0e42d5342353d148963af3",
+    "provenance_id": "3c463865040ff397d8f96df4cb62d967d9a8cbc745ef100f0b8fb7dd9fc65209",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Adaptive continuation of the experimental mixed IR branch from checkpoint 291 through 303. Reference solver timings. The whole-ray comparison matched these states. The first includes compilation. Core tracks follow the mass inside face 1 at step 279. The active chemistry has no stored molecular ions. Hot cells extrapolate LW shielding. Band absorption uses continuum opacity. Direct energy exchange from LW dissociation is missing."
+  },
+  "raw_sha256": "2cc8d2a3d045792a1be3c2dfc28ccae006af56e2cb7fbd50dfd6a97d58492b59",
+  "files": {
+    "frames.json": "ea2274b494c837714ec2102acc516972011cd196208580f98551af95ba7d531c",
+    "frames.b4.gz": "48596c6057f6ec8846a10c9d38523c48916548cbbace477672eae24a7449b3da",
+    "perf.csv": "634461b317951f99637e5ec2bf3afc1392e3c6be3620dcdd05e3a6bf812d4870"
+  }
+}

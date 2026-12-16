@@ -21,33 +21,54 @@ LW = ("shield","unshielded","direct")
 TRACKS = ["core_"+k for k in CORE]+["ir_pair_depth","ir_mismatch","mix_lw_score","mix_ir_score",
            "lw_direct_max","lw_held_chem","lw_absorption_lag","lw_cold_lag"]
 FACE_SPEED = "Outer face velocity in km/s, positive outward"
+ION_FIELDS = {
+    "trace": "Hydrogen nuclei required by the inferred H⁻ and H₂⁺, divided by all H nuclei. The gas inventory omits them. This measures a model inconsistency.",
+    "charge": "Inferred (n(H₂⁺) − n(H⁻)) / n(e). Signed missing charge relative to the electron density. Positive values mean net positive ionic charge was omitted.",
+}
 
 
-def pack(folder,root,parts,dest):
+def pack(folder,root,parts,dest,*,adaptive=False,inventories=None):
     source = reference(root)
-    motion = evaluate(folder,parts,source)[1:]
-    leg = folder/f"x{parts}"
-    frames = folder/"profiles"/leg.name
-    audit = folder/f"check-x{parts}"
+    motion = evaluate(folder,parts,source,adaptive=adaptive)[1:]
+    leg = folder/"original" if adaptive else folder/f"x{parts}"
+    frames = folder/"profiles"/("x1" if adaptive else leg.name)
+    audit = folder/"audit" if adaptive else folder/f"check-x{parts}"
     index = json.loads((frames/"frames.json").read_bytes())
     raw = (frames/"frames.f32").read_bytes()
     assert len(raw)==profiles.frame_size(index)
     contract = tomllib.loads((frames/"contract.toml").read_text())
-    refinement = 291,folder/"ref",parts,PARENT
-    assert contract==mixed_contract(291,folder/"ref",parts,restart=(200,PARENT))[1]
+    if adaptive:
+        refinement = None
+        assert contract==mixed_contract(200)[1]
+        label = "ABN02 · adaptive core"
+        note = (f"Adaptive continuation of the experimental mixed IR branch from checkpoint 291 "
+                f"through {291+parts}. Reference solver timings. The whole-ray comparison "
+                "matched these states. ")
+    else:
+        refinement = 291,folder/"ref",parts,PARENT
+        assert contract==mixed_contract(291,folder/"ref",parts,restart=(200,PARENT))[1]
+        label = f"ABN02 · core motion ×{parts}"
+        note = (f"Time refinement of the experimental mixed IR branch from Run 66. The {parts} steps "
+                "span only the original interval 291–292. ")
     reviews = verified(200,leg,frames,source[-1],refinement=refinement)
     keys = [k for k,_ in index["fields"]]
     lw_fields = {"lw_"+k:EXTRA["lw_"+k]+" Hot shells above 10,000 K extrapolate the shielding fit." for k in LW}
     extra = dict(IR,**FACE_FIELDS,u_outer=FACE_SPEED,**lw_fields)
     assert not set(keys).intersection(extra)
-    serve.extend_frames(index,TRACKS)
+    tracks=TRACKS.copy()
+    if inventories is not None:
+        assert adaptive and len(inventories)==parts
+        extra.update(("omitted_"+key,note) for key,note in ION_FIELDS.items())
+        tracks.extend("central_omitted_"+key for key in ION_FIELDS)
+    serve.extend_frames(index,tracks)
     perf,solver,binary = [],[],bytearray()
     stamps = rows(frames/"sources.csv")
     intervals = rows(audit/"intervals.csv")
     assert len(intervals)==2*parts
     entries = zip(index["frames"],motion,stamps,reviews,rows(leg/"steps.csv"),rows(leg/"cost.csv"),
                   rows(leg/"restart.csv"),rows(audit/"states.csv"),rows(audit/"history.csv"),strict=True)
-    for i,(entry,(score,cells)) in enumerate(zip(entries,lw_intervals(folder,parts),strict=True)):
+    exposure = lw_intervals(folder,parts,adaptive=adaptive)
+    for i,(entry,(score,cells)) in enumerate(zip(entries,exposure,strict=True)):
         frame,q,stamp,(record,faces),step,cost,restart,state,history = entry
         n = 292+i
         scalars = dict(zip(index["scalars"],frame["s"],strict=True))
@@ -83,16 +104,24 @@ def pack(folder,root,parts,dest):
             assert int(a["step"])==n and int(a["stage"])==stage and float(a["depth"])==data[f"{stage}/depth"]
         gap = max(abs(x-y)/(data["2/bath"]+y) for x,y in zip(data["2/scalar"],data["2/energy"],strict=True))
         assert gap==float(stages[1]["accumulated"])
-        frame["s"][-len(TRACKS):] = [q[k] for k in CORE]+[max(float(r["depth"]) for r in stages),gap,
+        values = [q[k] for k in CORE]+[max(float(r["depth"]) for r in stages),gap,
             score["lw"],score["ir"],score["direct"],score["held"],score["absorption"],score["valid_held"]]
+        if inventories is not None:
+            ions=inventories[n]
+            for key in ION_FIELDS:
+                payload=struct.pack("<100f",*(r[key] for r in ions))
+                assert all(math.isfinite(x) and (x or not r[key]) for x,r in zip(struct.unpack("<100f",payload),ions,strict=True))
+                binary.extend(payload)
+                values.append(ions[0][key])
+        assert len(values)==len(tracks)
+        frame["s"][-len(tracks):]=values
         append_solver_step(perf,solver,n,step,cost,state,restart)
     index["fields"].extend(extra.items())
     assert profiles.frame_size(index)==len(binary)
     stamp = dict(contract=contract,inputs=stamps,profiles=sha(binary),index=identity(index),perf=perf,solver=solver)
-    details = dict(label=f"ABN02 · core motion ×{parts}",regular_sphere=True,h2_cia=True,transient_ir=True,
+    details = dict(label=label,regular_sphere=True,h2_cia=True,transient_ir=True,
                    source_id=identity({k:contract[k] for k in ("solver","methods")}),provenance_id=identity(stamp),
-                   review=f"Time refinement of the experimental mixed IR branch from Run 66. The {parts} steps "
-                          "span only the original interval 291–292. The first includes compilation. "
+                   review=note+"The first includes compilation. "
                           "Core tracks follow the mass inside face 1 at step 279. The active chemistry has "
                           "no stored molecular ions. Hot cells extrapolate LW shielding. Band absorption "
                           "uses continuum opacity. Direct energy exchange from LW dissociation is missing.")

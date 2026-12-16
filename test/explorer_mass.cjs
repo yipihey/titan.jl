@@ -3,7 +3,7 @@
 const assert=require("node:assert/strict");
 const {chromium}=require("playwright");
 const {download,read}=require("./explorer_numeric_csv.cjs");
-const [url,table,parts,lwTable]=process.argv.slice(2);
+const [url,table,parts,lwTable,ionsTable]=process.argv.slice(2);
 async function check(browser,width) {
   const page=await browser.newPage({viewport:{width,height:840},isMobile:width<500,hasTouch:width<500});
   const errors=[];
@@ -77,6 +77,32 @@ async function check(browser,width) {
           assert.equal(row.step,steps[i].step);
           assert.equal(row[key],steps[i][column]);
         }
+      }
+    }
+  }
+  if (ionsTable) {
+    const chemistry=read(ionsTable);
+    for (const name of ["trace","charge"]) {
+      const key="central_omitted_"+name;
+      await page.selectOption("#ty",key,{timeout:3000});
+      const exported=await download(page,"#trackCSV");
+      const centre=chemistry.filter(r=>r.shell===1);
+      assert.equal(centre.length,exported.length);
+      for (const [i,r] of centre.entries()) {
+        assert.equal(exported[i].step,r.step);
+        assert.equal(exported[i][key],r[name]);
+      }
+    }
+    await page.selectOption("#field","omitted_charge",{timeout:3000});
+    for (const [i,s] of expected.entries()) {
+      if (i%8===0) await page.waitForTimeout(1000);
+      await page.evaluate(i=>window.__ex.seek(i),i);
+      const profile=await download(page,"#profileCSV");
+      const native=chemistry.filter(r=>r.step===s.step);
+      assert.equal(native.length,profile.length);
+      for (const r of native) {
+        for (const key of ["trace","charge"])
+          assert.equal(profile[r.shell-1]["omitted_"+key],Math.fround(r[key]));
       }
     }
   }

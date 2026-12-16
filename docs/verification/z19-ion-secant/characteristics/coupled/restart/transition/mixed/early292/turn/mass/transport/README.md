@@ -63,8 +63,10 @@ The populations also matched each archived state exactly.
 
 Multiplying the measured line fraction by the paired savings
 suggests roughly 14% less step time if the same speedup holds
-for all stage transfers and everything else costs the same. This
-estimate needs a coupled trial here. A [different coupled window](../../../../../../../../../ray-support/README.md#coupled-replays)
+for all stage transfers and everything else costs the same.
+The [coupled trial](coupled/README.md) measured 14.0% here and
+11.1% with adaptive steps and three retries.
+A [different coupled window](../../../../../../../../../ray-support/README.md#coupled-replays)
 on Run 63 saved 6.54%. The candidate's [prior production checks](../../../../../../../../../ray-support/README.md#additional-regression-checks-on-the-candidate)
 also record four outstanding D1 failures.
 Exact agreement tests the implementation
