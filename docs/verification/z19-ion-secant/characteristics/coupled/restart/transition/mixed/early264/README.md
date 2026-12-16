@@ -1,5 +1,9 @@
 # Does relaxing LW accuracy save steps?
 
+The [extension through 280](../early280/README.md) tests strict
+relative accuracy, checks the midpoint retry separately and identifies
+which band forced the shorter step.
+
 ## Timestep decisions
 
 No recorded attempt from 235 through 264 changes its maximum

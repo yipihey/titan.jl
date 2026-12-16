@@ -4,9 +4,11 @@ The controller experiment keeps each attempted state fixed. Temperature
 coverage refers to the accepted endpoint only. No rate is evaluated here.
 """
 from itertools import groupby
+import math
 from pathlib import Path
 import sys
 
+from check_cloud_error import signed_log_error
 from check_ir_restart import check_errors
 from check_lw_shielding import mixed_contract, planck
 from check_scatter_window import clock, rows, save, snapshot
@@ -25,6 +27,37 @@ def controls(leg):
             assert dt == result["dt"] and max(peak,float(result["LW"])) == result["peak"]
             yield dict(**result,other=other["family"],without_lw=peak,
                        accepted_without_lw=int(peak <= float(other["limit"])))
+
+
+def study(legs):
+    """Bound additional retries under a strict relative LW criterion.
+
+    Only the shell that maximized the actual LW score was recorded.
+    An alternative score there can prove a failure, never a pass.
+    """
+    seen={}
+    for leg in legs:
+        records=[r for r in rows(leg/"errors.csv") if r["family"]=="E3"]
+        for attempt,r in zip(controls(leg),records,strict=True):
+            n=attempt["step"]
+            assert int(r["step"])==n and r["dt"]==attempt["dt"]
+            assert r["value"]==attempt["LW"] and float(r["emax"])==attempt["peak"]
+            key=n,attempt["attempt"]
+            # Compare the full saved witness before dropping a replay overlap.
+            if key in seen:
+                assert seen[key]==(attempt,r)
+                continue
+            seen[key]=attempt,r
+            assert min(float(r[k]) for k in ("before","mid","after"))>0
+            mid=float(r["mid"])
+            unit=dict(r,weight="1")
+            relative=abs(signed_log_error(unit,0.,mid))
+            offset=abs(signed_log_error(unit,float(r["scale"]),mid))
+            limit=float(r["limit"])
+            yield dict(**attempt,lw_shell=r["k"],weight=r["weight"],floor=r["scale"],
+                       rtol=r["rtol"],limit=limit,relative=relative,offset_only=offset,
+                       extra_rejection=int(attempt["accepted"] and relative>limit),
+                       offset_rejection=int(attempt["accepted"] and offset>limit))
 
 
 def coverage(origin,leg):
@@ -48,6 +81,12 @@ def coverage(origin,leg):
 
 
 if __name__ == "__main__":
+    if __debug__ and len(sys.argv)>=4 and sys.argv[1]=="--study":
+        report=list(study(map(Path,sys.argv[3:])))
+        accepted=[r["step"] for r in report if r["accepted"]]
+        assert accepted==list(range(accepted[0],accepted[-1]+1))
+        save(Path(sys.argv[2]),report)
+        sys.exit(0)
     if not __debug__ or len(sys.argv)!=4:
         raise SystemExit("Expected ORIGIN LEG NEW_DIRECTORY")
     origin,leg,dest = int(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3])

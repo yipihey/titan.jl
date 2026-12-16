@@ -5,6 +5,7 @@ material HDF5 nested in the restart. Cache hits and container sizes are
 recorded separately and must reconcile with total requests and file sizes.
 """
 from itertools import groupby
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
@@ -19,11 +20,50 @@ def selected(folder,table,k):
     return result
 
 
+def complete_attempts(folder,step,attempts):
+    """Match every rejection to an estimator evaluation or a midpoint retry."""
+    from check_radiation_trace import GAMMA
+    restart=selected(folder,"restart",step)
+    count=1+int(restart["error_rejections"])
+    trace=folder/"midpoints.csv"
+    if not trace.exists() and len(attempts)!=count:
+        # Older drivers did not save early radiation checks. Require
+        # a matched replay before using its trace to explain the gap.
+        replay=folder/"midpoint-replay"
+        trace=replay/"midpoints.csv"
+        assert trace.exists(), f"Missing midpoint evidence for step {step}"
+        compare(folder,replay,step)
+        assert [r for r in rows(folder/"errors.csv") if int(r["step"])==step]==[
+            r for r in rows(replay/"errors.csv") if int(r["step"])==step]
+    if not trace.exists():
+        return list(range(1,count+1))
+    checks=[r for r in rows(trace) if int(r["step"])==step]
+    assert len(checks)==count and int(restart["newton_rejections"])==0
+    completed=[]
+    previous=None
+    for i,r in enumerate(checks,1):
+        dt=float(r["dt_s"])
+        assert int(r["attempt"])==i and 0<dt<math.inf and float(r["tr_dt"])==GAMMA*dt
+        if previous is not None:
+            assert dt==previous/2  # Interior bisection, away from dt_min.
+        erg,acoustic,frac,limit=map(float,(r["erg"],r["acoustic"],r["fraction"],r["limit"]))
+        assert 0<=erg<math.inf and 0<acoustic<math.inf and erg/acoustic==frac
+        assert limit==float(attempts[0][0]["rtol"]) and r["retry"]==str(frac>limit).lower()
+        if frac>limit:
+            previous=dt
+        else:
+            assert dt==float(attempts[len(completed)][0]["dt"])
+            completed.append(i)
+            previous=None
+    assert len(completed)==len(attempts) and completed[-1]==count
+    return completed
+
+
 def check_errors(folder,step):
     from check_cloud_error import estimate
     data=[r for r in rows(folder/"errors.csv") if int(r["step"])==step]
     attempts=[list(g) for _,g in groupby(data,key=lambda r:r["dt"])]
-    assert len(attempts)==1+int(selected(folder,"restart",step)["error_rejections"])
+    numbers=complete_attempts(folder,step,attempts)
     accepted=selected(folder,"steps",step)
     summary=[]
     for i,terms in enumerate(attempts,1):
@@ -38,7 +78,7 @@ def check_errors(folder,step):
         assert float(groups["E"]["value"])==max(float(groups[k]["value"]) for k in bands)
         assert (peak<=1.2)==(i==len(attempts))
         leader=max((r for r in terms if r["family"] not in bands),key=lambda r:float(r["value"]))
-        summary.append(dict(step=step,attempt=i,accepted=int(i==len(attempts)),dt=leader["dt"],
+        summary.append(dict(step=step,attempt=numbers[i-1],accepted=int(i==len(attempts)),dt=leader["dt"],
                             family=leader["family"],index=leader["k"],component=leader["component"],
                             peak=peak,IR=groups["E1"]["value"],LW=groups["E3"]["value"]))
     assert peak==float(accepted["err_est"]) and terms[0]["dt"]==accepted["dt"]
