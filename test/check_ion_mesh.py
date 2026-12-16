@@ -14,6 +14,8 @@ BAND=range(11,26)
 ENERGY="16fd108e70c7048c309f64c4fc283da46d8176928e71c080c7289453f7f8477b"
 THERMAL="86690111a62d8a15ef4ed4781a3e29d905225b51411961d7b5a653a1b177fa63"
 CASES={"flat":(2,False,ENERGY),"t2":(2,True,THERMAL),"t4":(4,True,THERMAL)}
+VANLEER="bde2232805cd8d49feaad6ba6d76df7d83081136c708afa095afaf91a6753fe1"
+HARMONIC={"v2":(2,True,VANLEER),"v4":(4,True,VANLEER)}
 LIMIT=.1
 
 
@@ -31,13 +33,20 @@ def centroid(a,b):
     return .75*(a+b)*(a*a+b*b)/(a*a+a*b+b*b)
 
 
-def limited(r,x,k):
+def limited(r,x,k,bounds=None):
     left=(x[k]-x[k-1])/(r[k]-r[k-1])
     right=(x[k+1]-x[k])/(r[k+1]-r[k])
-    return math.copysign(min(abs(left),abs(right)),left) if left*right>0 else 0.
+    if left*right<=0:
+        return 0.
+    if bounds is None:
+        return math.copysign(min(abs(left),abs(right)),left)
+    a,b=bounds
+    slope=2*left*right/(left+right)
+    return math.copysign(min(abs(slope),abs(x[k]-x[k-1])/(r[k]-a),
+                             abs(x[k+1]-x[k])/(b-r[k])),slope)
 
 
-def reconstruct(snap,reference,start,parts,linear):
+def reconstruct(snap,reference,start,parts,linear,*,harmonic=False):
     """Preserve cell averages and audit the discrete kinetic quadrature separately."""
     src=table(reference,"start")
     children=table(start,"start")
@@ -60,7 +69,8 @@ def reconstruct(snap,reference,start,parts,linear):
             assert abs(low)<sys.float_info.min
             low=0.
         count=parts if k+1 in BAND else 1
-        slope=limited(centers,snap["rho"],k) if linear and count>1 else 0.
+        bounds=(l,h) if harmonic else None
+        slope=limited(centers,snap["rho"],k,bounds) if linear and count>1 else 0.
         cells=children[j:j+count]
         radii=[l]+[l+(h-l)*(t/count) for t in range(1,count)]+[h]
         vols=[shell_volume(x,y) for x,y in zip(radii,radii[1:])]
@@ -113,15 +123,18 @@ def reconstruct(snap,reference,start,parts,linear):
 
 
 def check(run,name,reference,source,boundary,stop=None):
-    parts,linear,driver=CASES[name]
+    parts,linear,driver=(HARMONIC if name in HARMONIC else CASES)[name]
     first=run/"step-1"
     meta=tomllib.loads((first/"checkpoint/latest.toml").read_text())
     contract=meta["contract"]
     assert contract["driver"]["ion_mesh"]==driver
-    assert contract["grid"]==dict(parts=parts,linear=linear,band=list(BAND))
+    grid=dict(parts=parts,linear=linear,band=list(BAND))
+    if name in HARMONIC:
+        grid["limiter"]="vanleer"
+    assert contract["grid"]==grid
     report=[]
     def prepare(snap):
-        new,children,terms=reconstruct(snap,reference,first,parts,linear)
+        new,children,terms=reconstruct(snap,reference,first,parts,linear,harmonic=name in HARMONIC)
         report.extend(terms)
         return new,lambda _,k:children[k]
     steps,front,cost,rejected,target=verify(run,source,boundary,LIMIT,stop,refine=prepare)

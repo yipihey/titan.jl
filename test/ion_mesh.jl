@@ -1,6 +1,7 @@
 # Local spatial refinement of the Run 69 moving cloud. Reconstruct only
 # the initial data. There is no remap or mass exchange during evolution.
 include("ion_clock.jl")
+using Titan.MeshMotion: vanleer_slope
 
 # All limiting shells in the 100-zone time study, plus the three-shell
 # reach of the moving work flux on either side.
@@ -13,6 +14,18 @@ function minmod_slope(r,x,k)
     l=(x[k]-x[k-1])/(r[k]-r[k-1])
     h=(x[k+1]-x[k])/(r[k+1]-r[k])
     signbit(l)==signbit(h) ? copysign(min(abs(l),abs(h)),l) : 0.
+end
+
+# Use the existing advection limiter. On stretched grids constrain the
+# whole slope (not individual children) to keep the mean unchanged.
+function split_slope(method,r,x,k,l,h,center)
+    method===false && return 0.
+    method===true && return minmod_slope(r,x,k)
+    method===:vanleer || throw(ArgumentError("Unknown reconstruction"))
+    slope=vanleer_slope(x,r,k,length(x))
+    left=abs(x[k]-x[k-1])/(center-l)
+    right=abs(x[k+1]-x[k])/(h-center)
+    copysign(min(abs(slope),left,right),slope)
 end
 
 function subdivide(model,state,parts,linear;band=FRONT_BAND)
@@ -42,14 +55,14 @@ function subdivide(model,state,parts,linear;band=FRONT_BAND)
         if count>1
             c=[centroid(r[i],r[i+1]) for i in idx]
             vol=[RS.volume(r[i],r[i+1]) for i in idx]
-            drho=linear ? minmod_slope(centers,density,k) : 0.
-            dT=linear ? minmod_slope(centers,temperature,k) : 0.
+            drho=split_slope(linear,centers,density,k,l,h,centers[k])
             rho=density[k].+drho.*(c.-centers[k])
             mass=rho.*vol
             all(>(0.),mass) || error("Nonpositive child mass")
             # A density slope averages to zero in volume. Temperature is
             # centered in mass before imposing the parent energy below.
             center=sum(mass.*c)/sum(mass)
+            dT=split_slope(linear,centers,temperature,k,l,h,center)
             for (t,i) in enumerate(idx)
                 s=state.gas[k]
                 z=s.z*(rho[t]/s.rho)
@@ -106,7 +119,8 @@ end
 function mesh_run(source,boundary,tables,out,parts,linear,limit,target,prior=nothing)
     contract=clock_contract(source,boundary,260,limit)
     contract["driver"]["ion_mesh"]=Experiment.digest(@__FILE__)
-    contract["grid"]=Dict("parts"=>parts,"linear"=>linear,"band"=>collect(FRONT_BAND))
+    contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
+    linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
     base,initial,cfg,data=clock_seed(source,boundary,tables,260)
     model,state=subdivide(base,initial,parts,linear)
     evolve_clock(model,state,cfg,data,contract,out,target,prior)
@@ -114,5 +128,6 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     length(ARGS) in (8,9) || error("Expected SOURCE BOUNDARY TABLES NEW_OUT PARTS LINEAR LIMIT SECONDS [PRIOR]")
-    mesh_run(ARGS[1:4]...,parse(Int,ARGS[5]),parse(Bool,ARGS[6]),parse.(Float64,ARGS[7:8])...,ARGS[9:end]...)
+    method=ARGS[6]=="vanleer" ? :vanleer : parse(Bool,ARGS[6])
+    mesh_run(ARGS[1:4]...,parse(Int,ARGS[5]),method,parse.(Float64,ARGS[7:8])...,ARGS[9:end]...)
 end

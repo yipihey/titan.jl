@@ -8,7 +8,19 @@ function check_seed(source,boundary,tables,root)
     @test subdivide(base,initial,1,true)===(base,initial)
     @test_throws ErrorException subdivide(base,initial,0,true)
     @test_throws ErrorException subdivide(base,initial,2,true;band=1:12)
-    cases=ARGS[2]=="flat" ? (("flat",2,false),) : (("t2",2,true),("t4",4,true))
+    cases=if ARGS[2]=="vanleer"
+        r=[0.,1.,3.]
+        @test split_slope(:vanleer,r,[1.,2.,4.],2,.5,1.5,1.)==1.
+        @test split_slope(:vanleer,r,[1.,4.,2.],2,.5,1.5,1.)==0.
+        @test split_slope(:vanleer,r,[1.,2.,10.],2,0.,1.5,1.)==1.
+        @test split_slope(:vanleer,r,[10.,2.,1.],2,.5,3.,1.)==-.5
+        @test_throws ArgumentError split_slope(:unknown,r,[1.,2.,4.],2,.5,1.5,1.)
+        (("v2",2,:vanleer),("v4",4,:vanleer))
+    elseif ARGS[2]=="flat"
+        (("flat",2,false),)
+    else
+        (("t2",2,true),("t4",4,true))
+    end
     for (name,parts,linear) in cases
         meta=TOML.parsefile(joinpath(root,name,"step-1/checkpoint/latest.toml"))
         @test meta["contract"]["driver"]["ion_mesh"]==Experiment.digest(joinpath(ARGS[1],"test/ion_mesh.jl"))
@@ -36,12 +48,13 @@ function check_seed(source,boundary,tables,root)
             end
             contract=clock_contract(source,boundary,260,0.1)
             contract["driver"]["ion_mesh"]=Experiment.digest(joinpath(ARGS[1],"test/ion_mesh.jl"))
-            contract["grid"]=Dict("parts"=>parts,"linear"=>linear,"band"=>collect(FRONT_BAND))
+            contract["grid"]=Dict("parts"=>parts,"linear"=>linear!==false,"band"=>collect(FRONT_BAND))
+            linear===:vanleer && (contract["grid"]["limiter"]="vanleer")
             n=count(startswith("step-"),readdir(joinpath(root,name)))-1
             checkpoint(i)=IonCheckpoint.read_checkpoint(joinpath(root,name,"step-$i","checkpoint"),contract)
-            old=checkpoint(n)
+            old=n==0 ? (;state,held=zeros(length(model.mass)),mass=model.mass,start=0,clock=IonClock.initial) : checkpoint(n)
             @test old.start==n && old.mass==model.mass
-            target=280078.94998916204
+            target=n==0 ? 2476.578184710289 : 280078.94998916204
             rate=IonClock.mechanical_rate(model,old.state)
             dt=IonClock.propose(old.clock,rate.peak,0.1,target)
             lines=Lines.H2Coupling(data,length(model.mass))
@@ -60,6 +73,6 @@ function check_seed(source,boundary,tables,root)
 end
 
 @testset "Rebuild refined thermal states from checkpoint 260" begin
-    @assert ARGS[2] in ("flat","thermal")
+    @assert ARGS[2] in ("flat","thermal","vanleer")
     check_seed(ARGS[3:end]...)
 end
