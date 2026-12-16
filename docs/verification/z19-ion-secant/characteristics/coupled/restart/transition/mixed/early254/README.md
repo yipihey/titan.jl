@@ -69,7 +69,9 @@ diff -r "$q/checked" "$b"
 
 ## Run 67 in the explorer
 
-The [snapshot](view/snapshot.json) contains 54 frames. Its first
+The [earlier snapshot](view/snapshot.json) contains 54 frames.
+The [extended replay](../early260/README.md#run-67-in-the-explorer)
+adds six more and the LW response histories. The earlier first
 frame is 201. Run 66 retains the reference prefix and its own
 continuation. The [frame audit](frames.csv) records the two clock
 words, checkpoint, angular history and stage file hashes. The Julia

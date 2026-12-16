@@ -999,7 +999,13 @@ for (const [tag,label,when] of [
 }
 couplingTracks.lw_inner_depth = ["LW · central pair optical depth",true];
 couplingTracks.lw_inner_weight = ["LW · central streaming weight",false];
+const lwHeatNote = "Maximum over shells of Δt Σg |δQg| / cₛ². Qg is net specific gas heating in group g. All six groups are reevaluated at fixed endpoint material state. This measures source sensitivity, not a temperature error.";
 for (const [key,label,note] of [
+  ["lw_held_heat","LW · heating sensitivity to previous field","Use the previous LW energy and flux. "+lwHeatNote],
+  ["lw_perturb_heat","LW · heating sensitivity to ±0.5%","Scale LW energy and flux together and show the larger response. Blank outside the tested steps. "+lwHeatNote],
+  ["lw_held_chem","LW · H₂ exposure change with previous field","Peak absolute change in shielded forward dissociation rate per molecule times Δt using previous LW energy at fixed endpoint material state. Excludes subsequent chemical changes."],
+  ["lw_held_impulse","LW · impulse sensitivity to previous field","Use previous LW energy and flux at fixed endpoint material state. Maximum over interior faces of Δt times the sum of absolute changes in radiative acceleration by group divided by the smaller adjacent sound speed."],
+  ["mix_h2_score","Step error / tolerance · H₂ abundance","Peak normalized error in the accepted attempt, shown only when the fraction of hydrogen nuclei in H₂ sets the largest error. Acceptance limit 1.2."],
   ["lw_central_thermal","LW · central energy / thermal energy","Central band energy divided by the Planck integral over this group at the gas temperature. A value near one alone does not establish equilibrium."],
   ["lw_direct_max","LW · peak forward rate × Δt","Maximum over shells after shielding, before the reverse reaction. Rates are evaluated at the endpoint and held fixed over Δt for this estimate."],
   ["ir_pair_depth","IR · maximum pair optical depth","Maximum transport depth over interior face pairs and both stages. The mixed solver can cross the thin limit."],

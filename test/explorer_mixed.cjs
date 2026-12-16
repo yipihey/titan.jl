@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
-const [url, dir] = process.argv.slice(2);
+const [url, dir, prefix] = process.argv.slice(2);
 
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").replaceAll('"',"").trim().split(/\r?\n/);
@@ -12,8 +12,14 @@ function csv(file) {
 }
 const checked = name=>csv(path.join(dir,"checked",name+".csv"));
 const states = checked("states"), stages = checked("intervals"), thermal = checked("shielding");
-const errors = new Map(checked("errors").filter(r=>+r.accepted).map(r=>[+r.step,r]));
+const earlier = prefix ? csv(path.join(prefix,"checked/errors.csv")) : [];
+const errors = new Map([...earlier,...checked("errors")].filter(r=>+r.accepted).map(r=>[+r.step,r]));
 const native = csv(path.join(dir,"native/shells.csv"));
+const response = path.join(dir,"response.csv");
+const trials = fs.existsSync(response) ? csv(response) : [];
+const heat = trials.length ? csv(path.join(dir,"native/exchange.csv")) : [];
+const chemistry = trials.length ? checked("lw") : [];
+const extra = trials.length ? ["mix_h2_score","lw_held_heat","lw_held_chem","lw_held_impulse","lw_perturb_heat"] : [];
 
 async function verify(browser,mobile) {
   const page = await browser.newPage({viewport:{width:mobile?375:1280,height:812},isMobile:mobile,hasTouch:mobile});
@@ -31,7 +37,7 @@ async function verify(browser,mobile) {
     assert.equal(await page.locator(".prof:not(.hid) h3").filter({hasText:label}).count(),1);
   for (const k of ["lw_direct","lw_shield","lw_unshielded","stream_transport"])
     await page.selectOption("#field",k,{timeout:3000});
-  for (const k of ["mix_lw_score","mix_ir_score","mix_density_score","lw_central_thermal","lw_direct_max","ir_mismatch","ir_pair_depth"])
+  for (const k of ["mix_lw_score","mix_ir_score","mix_density_score","lw_central_thermal","lw_direct_max","ir_mismatch","ir_pair_depth",...extra])
     await page.selectOption("#ty",k,{timeout:3000});
   async function download(name) {
     const [d]=await Promise.all([page.waitForEvent("download"),page.click("#"+name+"CSV")]);
@@ -46,6 +52,16 @@ async function verify(browser,mobile) {
     assert.equal(+r.time_s,+states[j].time);
     assert.equal(+r.time_lo_s,+states[j].low);
     assert.equal(+r.lw_central_thermal,+thermal[j].over_planck);
+    if (trials.length) {
+      assert.equal(+r.lw_held_heat,+heat[j].thermal);
+      assert.equal(+r.lw_held_impulse,+heat[j].momentum);
+      assert.equal(+r.lw_held_chem,+chemistry[j].held);
+      const pair=trials.filter(x=>+x.step===n && x.change!=="previous");
+      if (pair.length) assert.equal(+r.lw_perturb_heat,Math.max(...pair.map(x=>+x.thermal)));
+      else assert.equal(r.lw_perturb_heat,"");
+      if (e?.family==="x" && e.component==="2") assert.equal(+r.mix_h2_score,+e.peak);
+      else assert.equal(r.mix_h2_score,"");
+    }
     assert.equal(+r.ir_mismatch,+stages[2*j+1].accumulated);
     assert.equal(+r.ir_pair_depth,Math.max(+stages[2*j].depth,+stages[2*j+1].depth));
     assert.equal(+r.lw_direct_max,Math.max(...native.slice(j*100,(j+1)*100).map(s=>+s.direct)));
@@ -67,16 +83,16 @@ async function verify(browser,mobile) {
         assert.equal(+r[key],Math.fround(Math.abs(+ref[k])));
     });
   }
-  await page.evaluate(async ()=>{
+  await page.evaluate(async total=>{
     const {RUNS,ST,selectRun}=window.__ex;
-    for (const [name,count] of [["run66",231],["run67",54]]) {
+    for (const [name,count] of [["run66",231],["run67",total]]) {
       document.getElementById("run").value=name;
       await selectRun();
       const r=RUNS[ST.run];
       if (r.frames.length!==count || ("lw_shield" in r.desc)!==(name==="run67"))
         throw Error("Wrong branch on switching");
     }
-  });
+  },states.length);
   assert.deepEqual(failures,[]);
   console.log({mobile,frames:history.length,scores:errors.size});
   await page.close();

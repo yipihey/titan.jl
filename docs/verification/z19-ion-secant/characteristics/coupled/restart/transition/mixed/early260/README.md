@@ -11,7 +11,8 @@ uses 525,307 bytes. The [history replay](checked/history.csv)
 matches all 715,638 retained angular pieces. The [centre at
 260](checked/states.csv) has T = 7651.72 K, ρ = 5.691 × 10⁻⁴
 g cm⁻³ and 18.76% of hydrogen nuclei in molecules. This is an
-experimental continuation. The published replay ends at 254.
+experimental continuation. The [Run 67 replay](view/snapshot.json)
+covers steps 201–260.
 
 ## Timestep and nonlinear accuracy
 
@@ -240,4 +241,33 @@ python3 -B test/compare_ir_trials.py --refinement-work "$q/leg" "$q/half" "$q/qu
 python3 -B test/compare_ir_phase.py "$q/half-check/states.csv" "$q/quarter-check/states.csv" 2 "$t/fine-phase.csv"
 python3 -B test/check_lw_temperature.py 200 "$v/leg" "$q/leg" "$q/half" "$q/quarter" "$t/thermal.csv"
 diff -r "$q/refinement" "$t"
+```
+
+## Run 67 in the explorer
+
+The [60 frames](frames.csv) retain every earlier radial profile.
+Steps 253 and 254 use the new replay's timers. Steps 201, 235
+and 253 include compilation. The binary profiles compress from
+3,432,000 to 979,365 bytes. Both browser sizes (375 and 1280 px)
+reproduced all 60 clocks and 26 accepted error scores, including
+the overlapping restart. Run 66 still contains steps 0–230.
+
+Compare the histories of LW heating, impulse and direct H₂ exposure
+for the previous field. Their peaks can occur in different zones.
+The ±0.5% test shows the larger heating response of the two signs
+for steps 253–260. Earlier entries are blank. The density and H₂
+error scores appear only when that variable controls the accepted
+attempt. These measurements do not change any solver decisions.
+
+Use the joined `a`, `v` and `q` from the first reproduction block.
+
+```bash
+"${j[@]}" scripts/cloud_mixed_frames.jl "${inputs[@]}" "$r/through200" \
+    "$a" "$OUT/frames260" 200 260
+cmp "$q/frames.csv" "$OUT/frames260/checked.csv"
+python3 -B test/build_mixed_replay.py --prefix-audit "$v" "$a" "$OUT/frames260" "$q" "$OUT/view260"
+diff -r "$q/view" "$OUT/view260"
+bin/titan explore --first-run 66 "$r/through230/view" "$q/view"
+# In a second terminal, use the printed loopback URL including its trailing slash.
+NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$v"
 ```

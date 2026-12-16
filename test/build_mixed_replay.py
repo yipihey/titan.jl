@@ -1,9 +1,9 @@
 """Verify a mixed IR branch and build a read-only explorer snapshot."""
+import argparse
 import json
 import math
 from pathlib import Path
 import struct
-import sys
 from tempfile import TemporaryDirectory
 import tomllib
 
@@ -43,7 +43,55 @@ def profiles_at(data, samples):
         yield [abs(float(r[key])) for r in samples]
 
 
-def pack(series, frames, audit, dest):
+def joined_errors(prefix, qa):
+    errors = rows(qa/"errors.csv")
+    if prefix is None:
+        return errors
+    prev = prefix/"checked"
+    states = rows(qa/"states.csv")
+    older = rows(prev/"states.csv")
+    cut = int(errors[0]["step"])
+    assert int(older[-1]["step"]) >= cut-1
+    for a,b in zip(older, states[:len(older)], strict=True):
+        # A fresh restart can change container bytes. Compare the decoded
+        # state summaries and angular digest in the replayed overlap.
+        if int(a["step"]) >= cut:
+            del a["checkpoint"], b["checkpoint"]
+        assert a == b
+    old = rows(prev/"errors.csv")
+    overlap = [r for r in old if int(r["step"]) >= cut]
+    assert overlap == errors[:len(overlap)]
+    return [r for r in old if int(r["step"]) < cut] + errors
+
+
+def add_response(index, audit, steps, scores):
+    """Compare fixed-state effects, keeping unevaluated perturbations blank."""
+    tracks = ("mix_h2_score", "lw_held_chem", "lw_held_heat", "lw_held_impulse", "lw_perturb_heat")
+    serve.extend_frames(index, tracks)
+    responses = iter(rows(audit/"response.csv"))
+    first = int(rows(audit/"checked/errors.csv")[0]["step"])
+    for frame,r,a,b in zip(index["frames"], steps, rows(audit/"native/exchange.csv"),
+                           rows(audit/"checked/lw.csv"), strict=True):
+        n = int(r["step"])
+        assert all(int(x["step"]) == n and float(x["dt"]) == float(r["dt"]) for x in (a,b))
+        e = scores.get(n)
+        h2 = float(e["peak"]) if e and (e["family"],e["component"]) == ("x","2") else None
+        held, heat, impulse = float(b["held"]), float(a["thermal"]), float(a["momentum"])
+        perturbed = None
+        if n >= first:
+            prev, minus, plus = (next(responses) for _ in range(3))
+            for name,x in zip(("previous","minus","plus"), (prev,minus,plus)):
+                assert int(x["step"]) == n and float(x["dt"]) == float(r["dt"])
+                assert x["change"] == name and float(x["tol"]) == 0.005
+            assert float(prev["thermal"]) == heat and float(prev["momentum"]) == impulse
+            # Independent forward products and differenced native rates round differently.
+            assert math.isclose(float(prev["chemical"]),held,rel_tol=5e-14)
+            perturbed = max(float(minus["thermal"]),float(plus["thermal"]))
+        frame["s"][-len(tracks):] = [h2,held,heat,impulse,perturbed]
+    assert next(responses,None) is None
+
+
+def pack(series, frames, audit, dest, prefix_audit=None):
     start, contract = mixed_contract(200)
     names = ("frames.json", "frames.f32", "contract.toml", "checked.csv")
     hashes = [dict(name=k, sha256=sha((frames/k).read_bytes())) for k in names]
@@ -60,7 +108,7 @@ def pack(series, frames, audit, dest):
     # Recompute the column, forward rates and local thermal field from the checkpoints.
     thermal = list(compare(series, native))
     assert [{k:str(v) for k,v in r.items()} for r in thermal] == rows(qa/"shielding.csv")
-    errors = [r for r in rows(qa/"errors.csv") if int(r["accepted"])]
+    errors = [r for r in joined_errors(prefix_audit, qa) if int(r["accepted"])]
     scores = {int(r["step"]):r for r in errors}
     assert len(errors) == len(scores) and scores.keys() <= {int(r["step"]) for r in steps}
     stages = rows(qa/"intervals.csv")
@@ -117,6 +165,8 @@ def pack(series, frames, audit, dest):
             values.extend([float(e["LW"]),float(e["IR"]),float(e["peak"]) if e["family"]=="rho" else None])
         frame["s"][-len(TRACKS):] = values+[None]*(len(TRACKS)-len(values))
         append_solver_step(perf, solver, n, r, c, check, restart)
+    if (audit/"response.csv").is_file():
+        add_response(index, audit, steps, scores)
     index["fields"].extend(EXTRA.items())
     assert profiles.frame_size(index) == len(binary)
     starts = [201]+[k+1 for k in restart_steps(series,200+len(steps))]
@@ -143,6 +193,10 @@ def pack(series, frames, audit, dest):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 5:
-        raise SystemExit("Expected SERIES FRAMES AUDIT NEW_SNAPSHOT")
-    pack(*map(Path,sys.argv[1:]))
+    if not __debug__:
+        raise SystemExit("Verification requires assertions")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prefix-audit",type=Path)
+    for key in ("series","frames","audit","dest"):
+        parser.add_argument(key,type=Path)
+    pack(**vars(parser.parse_args()))
