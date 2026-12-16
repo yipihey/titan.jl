@@ -291,6 +291,17 @@ def join_transport(index, coherence, coverage):
     return identity([sha(path.read_bytes()) for path in (coherence,coverage)])
 
 
+def append_solver_step(perf, solver, k, r, c, check, restart):
+    perf.append(dict(step=k,t_s=r["time"],dt_s=r["dt"],wall_s=c["time"],mode="trbdf2",
+                     newton_iters=r["niters"],err_est=r["err_est"],rej_newton=restart["newton_rejections"],
+                     rej_err=restart["error_rejections"],rho_c=check["centre_rho"],T_c=check["centre_T"],
+                     time_lo_s=r["time_lo"]))
+    solver.append(dict(step=k,time_s=r["time"],dt_s=r["dt"],time_lo_s=r["time_lo"],mode="trbdf2",
+                       newton=r["niters"],gmres=r["gmres"],error_estimate=r["err_est"],
+                       rejected_newton=restart["newton_rejections"],rejected_error=restart["error_rejections"],
+                       h2_transfers=restart["transfers"],h2_reuses=restart["reuses"]))
+
+
 def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), boundary=None, energy=(), coherence=None):
     contract = tomllib.loads((frames/"contract.toml").read_text())
     if contract["format"] != "titan-stream-restart-v1" or not contract["ray_rows"]:
@@ -329,14 +340,7 @@ def pack(trial, frames, dest, replay=None, *newton, lw=None, recorded=(), bounda
         pos = frame["off"]+4*names.index("xH2")*frame["n"]
         if raw[pos:pos+4] != struct.pack("<f",float(check["centre_xH2"])):
             raise ValueError("Mismatched profile")
-        perf.append(dict(step=k,t_s=r["time"],dt_s=r["dt"],wall_s=c["time"],mode="trbdf2",
-                         newton_iters=r["niters"],err_est=r["err_est"],rej_newton=restart["newton_rejections"],
-                         rej_err=restart["error_rejections"],rho_c=check["centre_rho"],T_c=check["centre_T"],
-                         time_lo_s=r["time_lo"]))
-        solver.append(dict(step=k,time_s=r["time"],dt_s=r["dt"],time_lo_s=r["time_lo"],mode="trbdf2",
-                           newton=r["niters"],gmres=r["gmres"],error_estimate=r["err_est"],
-                           rejected_newton=restart["newton_rejections"],rejected_error=restart["error_rejections"],
-                           h2_transfers=restart["transfers"],h2_reuses=restart["reuses"]))
+        append_solver_step(perf, solver, k, r, c, check, restart)
     stamp = dict(checkpoints=hashes, checked=sha((frames/"checked.csv").read_bytes()),
                  frame_data=sha(raw), steps=identity(solver), performance=identity(perf))
     cost_note = "First step includes compilation."

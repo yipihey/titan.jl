@@ -1,0 +1,18 @@
+{
+  "layout": "frame-delta-v1",
+  "source": {
+    "label": "ABN02 \u00b7 adaptive IR",
+    "source_id": "612d0549a707e2ef7a2cfaa13e49ef5060c968e71e0e42d5342353d148963af3",
+    "provenance_id": "1b60a627d6658ef0d5ea300c7dab6d5aa6a0eb42c6076d280244ad566f21e93f",
+    "transient_ir": true,
+    "h2_cia": true,
+    "regular_sphere": true,
+    "review": "Experimental branch from Run 66 at step 200. Steps 201\u2013254. Compare by physical clock. Steps 201, 235 include compilation. LW shielding affects chemistry. Direct photon and gas energy exchange for this reaction remains missing."
+  },
+  "raw_sha256": "8a1e1571cadf777d8228da53ec86ed92bf1561a067a51ebce59d40951456edc2",
+  "files": {
+    "frames.json": "37a7648bbb49a6a8974bae6d2f580438420adc5242cffc04a51d2afad86d09c3",
+    "frames.b4.gz": "4fba5b805ee7ac1e70ff11963132d5e95093a95ade3cfd9e48977ddf8d42bf94",
+    "perf.csv": "bb1a60d2a0824038d85bb1a8a2b41b0fb5f43bb355af6f30adc084167c04ffa9"
+  }
+}

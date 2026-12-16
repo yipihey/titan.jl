@@ -1,0 +1,148 @@
+"""Verify a mixed IR branch and build a read-only explorer snapshot."""
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+
+from check_ir_coupled import C_LIGHT, fields
+from check_lw_shielding import compare, mixed_contract
+from check_scatter_window import clock, clock_after
+from pack_stream_frames import append_solver_step, restart_steps
+from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
+
+
+EXTRA = {
+    "stream_energy": "Group 1 angular excess including the transport correction at the endpoint, erg cm⁻³.",
+    "stream_scalar": "Group 1 scalar excess above the bath including the low word, erg cm⁻³.",
+    "stream_difference": "Scalar minus corrected angular energy, erg cm⁻³. Subtracted before Float32 export.",
+    "stream_ray": "Mean uncorrected IR ray power through the outer face, erg s⁻¹. Positive outward.",
+    "stream_lab": "Mean IR power from comoving flux and motion, erg s⁻¹. Subject to cancellation against the bath.",
+    "stream_transport": "Mean IR power in the energy equation through the outer face, erg s⁻¹. Positive outward.",
+    "lw_shield": "Multiplier on the LW forward rate from the inclusive outward H₂ column and thermal line width.",
+    "lw_unshielded": "Forward LW rate per molecule times Δt before shielding. A frozen endpoint estimate, which can exceed one.",
+    "lw_direct": "Forward LW rate per molecule times Δt after shielding, before the reverse reaction.",
+    "lw_fraction_per_step": "Absolute net LW rate times Δt divided by n(H₂). Frozen endpoint estimate.",
+}
+TRACKS = ("lw_central_thermal", "lw_direct_max", "ir_pair_depth", "ir_mismatch",
+          "mix_lw_score", "mix_ir_score", "mix_density_score")
+
+
+def profiles_at(data, samples):
+    angular, scalar = data["2/energy"], data["2/scalar"]
+    yield angular
+    yield scalar
+    yield [a-b for a,b in zip(scalar, angular, strict=True)]
+    h, g = data["1/h"], data["2/h"]
+    for key in ("power_c", "lab", "transport"):
+        yield [C_LIGHT*((h*a+g*b)/(h+g)) for a,b in
+               zip(data["1/"+key][1:], data["2/"+key][1:], strict=True)]
+    for key in ("shield", "unshielded", "direct", "net"):
+        yield [abs(float(r[key])) for r in samples]
+
+
+def pack(series, frames, audit, dest):
+    start, contract = mixed_contract(200)
+    names = ("frames.json", "frames.f32", "contract.toml", "checked.csv")
+    hashes = [dict(name=k, sha256=sha((frames/k).read_bytes())) for k in names]
+    assert hashes == rows(frames/"files.csv")
+    assert tomllib.loads((frames/"contract.toml").read_text()) == contract
+    index = json.loads((frames/"frames.json").read_bytes())
+    raw = (frames/"frames.f32").read_bytes()
+    assert profiles.frame_size(index) == len(raw)
+    keys = [f[0] for f in index["fields"]]
+    assert not set(keys).intersection(EXTRA)
+    steps = rows(series/"steps.csv")
+    qa, native = audit/"checked", audit/"native"
+    shells = rows(native/"shells.csv")
+    # Recompute the column, forward rates and local thermal field from the checkpoints.
+    thermal = list(compare(series, native))
+    assert [{k:str(v) for k,v in r.items()} for r in thermal] == rows(qa/"shielding.csv")
+    errors = [r for r in rows(qa/"errors.csv") if int(r["accepted"])]
+    scores = {int(r["step"]):r for r in errors}
+    assert len(errors) == len(scores) and scores.keys() <= {int(r["step"]) for r in steps}
+    stages = rows(qa/"intervals.csv")
+    assert len(stages) == 2*len(steps)
+    previous = start.time, start.time_lo
+    binary = bytearray()
+    perf, solver = [], []
+    serve.extend_frames(index, TRACKS)
+    combined = zip(index["frames"], steps, rows(series/"cost.csv"), rows(series/"restart.csv"),
+                   rows(frames/"checked.csv"), rows(qa/"states.csv"), rows(qa/"history.csv"),
+                   thermal, strict=True)
+    for j,(frame,r,c,restart,check,state,history,t) in enumerate(combined):
+        n = j+201
+        s = dict(zip(index["scalars"], frame["s"], strict=True))
+        assert frame["n"] == 100 and s["step"] == n and 0 < float(c["time"]) < math.inf
+        assert all(int(x["step"]) == n for x in (r,c,restart,check,state,history,t))
+        dt = float(r["dt"])
+        assert dt == float(check["dt"]) == float(state["dt"]) == s["dt_s"]
+        previous = clock_after(previous, dt)
+        assert previous == clock(r) == clock(check) == (s["time_s"], s["time_lo_s"])
+        assert previous == (float(state["time"]), float(state["low"]))
+        assert float(state["centre_T"]) == float(check["centre_T"]) == s["T_c"] == t["T"]
+        assert float(state["centre_rho"]) == float(check["centre_rho"])
+        assert restart["angular"] == history["angular"] == state["angular"] == check["angular"]
+        assert history["pieces"] == restart["pieces"] and history["slabs"] == restart["slabs"]
+        bundle, path = series/f"checkpoint-{n}", series/f"step-{n}.h5"
+        assert sha((bundle/"stream.h5").read_bytes()) == state["checkpoint"] == check["checkpoint"]
+        assert sha(path.read_bytes()) == check["profile"]
+        data = fields(path, mixed=True)
+        pos = frame["off"]
+        frame["off"] = len(binary)
+        binary.extend(raw[pos:pos+400*len(keys)])
+        x = pos+400*keys.index("xH2")
+        assert raw[x:x+400] == struct.pack("<100f", *data["xH2"])
+        assert data["xH2"][0] == float(state["centre_h2"]) == float(check["centre_xH2"])
+        samples = shells[100*j:100*(j+1)]
+        for name, values in zip(EXTRA, profiles_at(data,samples), strict=True):
+            payload = struct.pack("<100f", *values)
+            assert all(math.isfinite(b) and (a == 0 or b != 0)
+                       for a,b in zip(values,struct.unpack("<100f",payload),strict=True)), (n,name)
+            binary.extend(payload)
+        a,b = stages[2*j:2*j+2]
+        for i,row in enumerate((a,b),1):
+            assert (int(row["step"]),int(row["stage"])) == (n,i)
+            assert float(row["depth"]) == data[f"{i}/depth"]
+        gap = max(abs(x-y)/(data["2/bath"]+y) for x,y in
+                  zip(data["2/scalar"], data["2/energy"], strict=True))
+        assert gap == float(b["accumulated"])
+        values = [t["over_planck"], max(float(r["direct"]) for r in samples),
+                  max(float(a["depth"]),float(b["depth"])), gap]
+        e = scores.get(n)
+        if e:
+            assert float(e["dt"]) == dt and float(e["peak"]) == float(r["err_est"])
+            values.extend([float(e["LW"]),float(e["IR"]),float(e["peak"]) if e["family"]=="rho" else None])
+        frame["s"][-len(TRACKS):] = values+[None]*(len(TRACKS)-len(values))
+        append_solver_step(perf, solver, n, r, c, check, restart)
+    index["fields"].extend(EXTRA.items())
+    assert profiles.frame_size(index) == len(binary)
+    starts = [201]+[k+1 for k in restart_steps(series,200+len(steps))]
+    stamp = dict(contract=contract, files=hashes, starts=starts, perf=perf, solver=solver,
+                 profiles=sha(binary), index=identity(index), scores=scores)
+    details = dict(label="ABN02 · adaptive IR", regular_sphere=True, h2_cia=True, transient_ir=True,
+                   source_id=identity({k:contract[k] for k in ("solver","methods")}),
+                   provenance_id=identity(stamp),
+                   review=f"Experimental branch from Run 66 at step 200. Steps 201–{200+len(steps)}. "
+                          "Compare by physical clock. Steps "+", ".join(map(str,starts))+
+                          " include compilation. LW shielding affects chemistry. Direct photon and gas "
+                          "energy exchange for this reaction remains missing.")
+    with TemporaryDirectory() as tmp:
+        files = Path(tmp)
+        write(files/"perf.csv", perf)
+        write(files/"solver.csv", solver)
+        serve.join_steps(index, files/"solver.csv", serve.LEDGERS["solver.csv"])
+        export = files/"export"
+        export.mkdir()
+        (export/"frames.json").write_text(json.dumps(index,allow_nan=False))
+        (export/"frames.f32").write_bytes(binary)
+        profiles.pack(Trial(export,index,details,files/"perf.csv"),dest)
+    profiles.inspect_snapshot(dest)
+
+
+if __name__ == "__main__":
+    if not __debug__ or len(sys.argv) != 5:
+        raise SystemExit("Expected SERIES FRAMES AUDIT NEW_SNAPSHOT")
+    pack(*map(Path,sys.argv[1:]))

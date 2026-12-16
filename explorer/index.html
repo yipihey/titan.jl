@@ -505,6 +505,8 @@ const PANELS = [
     none: "No gas residuals recorded at this step or H₂ escape is zero." },
   { s: "mg", t: "IR · |step-averaged luminosity| (erg s⁻¹)", face: true, log: true, abs: true, leg: true,
     c: [["stream_ray", "ray integral", false, false, "--run-a"], ["stream_lab", "lab reconstruction", false, false, "--run-b"]] },
+  { s: "mg", t: "IR · |luminosity in the energy equation| (erg s⁻¹)", face: true, log: true, abs: true,
+    c: [["stream_transport"]] },
   { s: "mg", t: "IR · |energy above bath| (erg cm⁻³)", log: true, abs: true, leg: true,
     c: [["stream_energy", "angular", false, false, "--run-a"], ["stream_scalar", "scalar", false, false, "--run-b"]] },
   { s: "mg", t: "IR · |scalar − angular energy| (erg cm⁻³)", log: true, abs: true, c: [["stream_difference"]] },
@@ -573,6 +575,9 @@ const PANELS = [
     c: [["h2_lw_share","absolute rate fraction"]] },
   { s: "struct", t: "LW effect on H₂ per step", log: true, cur: true,
     c: [["lw_fraction_per_step","Δt |R_LW| / n(H₂)"]] },
+  { s: "struct", t: "LW forward rate × step duration", log: true, cur: true, leg: true,
+    c: [["lw_unshielded","before shielding",false,false,"--run-b"], ["lw_direct","after shielding",false,false,"--run-a"]] },
+  { s: "struct", t: "H₂ self-shielding factor", log: true, cur: true, c: [["lw_shield"]] },
   { s: "struct", t: "Step / H₂ chemical time", log: true, cur: true, c: [["dt_over_chem","Δt |R| / n(H₂)"]] },
   { s: "struct", t: "H nuclei density (cm⁻³)", log: true, cur: true, c: [["nH_tot","H nuclei"]] },
   { s: "struct", t: "Other H₂ channels (cm⁻³ s⁻¹)", log: true, abs: true, cur: true, leg: true,
@@ -994,6 +999,19 @@ for (const [tag,label,when] of [
 }
 couplingTracks.lw_inner_depth = ["LW · central pair optical depth",true];
 couplingTracks.lw_inner_weight = ["LW · central streaming weight",false];
+for (const [key,label,note] of [
+  ["lw_central_thermal","LW · central energy / thermal energy","Central band energy divided by the Planck integral over this group at the gas temperature. A value near one alone does not establish equilibrium."],
+  ["lw_direct_max","LW · peak forward rate × Δt","Maximum over shells after shielding, before the reverse reaction. Rates are evaluated at the endpoint and held fixed over Δt for this estimate."],
+  ["ir_pair_depth","IR · maximum pair optical depth","Maximum transport depth over interior face pairs and both stages. The mixed solver can cross the thin limit."],
+  ["ir_mismatch","IR · peak endpoint energy discrepancy","Largest absolute scalar minus corrected angular energy divided by local angular energy including the bath."],
+  ...[["lw","LW"],["ir","IR"],["density","density"]].map(([key,label]) => [
+    "mix_"+key+"_score", "Step error / tolerance · "+label,
+    "Peak normalized "+label+" error in the accepted attempt. Acceptance limit 1.2. Missing outside the recorded interval."+
+    (key==="density" ? " Shown only when density sets the largest error." : "")])
+]) {
+  couplingTracks[key] = [label,true];
+  couplingNotes[key] = note;
+}
 couplingNotes.lw_inner_depth = "Mean group 3 transport optical depth of the first two shells at the accepted endpoint. The first interior face uses the thin limit alone through 0.1 and the momentum equation alone from 1.";
 couplingNotes.lw_inner_weight = "Weight of the thin constraint at the first interior face. One means pure streaming and zero means the momentum equation alone. The thin mismatch is only defined at weight one.";
 couplingTracks.stream_lab_imbalance = ["Unadjusted step imbalance (erg)",false];

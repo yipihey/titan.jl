@@ -1,0 +1,92 @@
+// Check both branches and compare the browser's CSVs with native solver output.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const {chromium} = require("playwright");
+const [url, dir] = process.argv.slice(2);
+
+function csv(file) {
+  const [header,...rows] = fs.readFileSync(file,"utf8").replaceAll('"',"").trim().split(/\r?\n/);
+  const names = header.split(",");
+  return rows.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[names[i],v])));
+}
+const checked = name=>csv(path.join(dir,"checked",name+".csv"));
+const states = checked("states"), stages = checked("intervals"), thermal = checked("shielding");
+const errors = new Map(checked("errors").filter(r=>+r.accepted).map(r=>[+r.step,r]));
+const native = csv(path.join(dir,"native/shells.csv"));
+
+async function verify(browser,mobile) {
+  const page = await browser.newPage({viewport:{width:mobile?375:1280,height:812},isMobile:mobile,hasTouch:mobile});
+  const failures = [];
+  page.on("pageerror",err=>failures.push(String(err)));
+  await page.goto(url);
+  await page.waitForFunction(()=>window.__ready);
+  const source = await page.evaluate(()=>{
+    const {ST,MAN,RUNS}=window.__ex;
+    if (ST.run!=="run67" || MAN.runs.map(r=>r.name).join()!=="run66,run67") throw Error("Unexpected runs");
+    return RUNS[ST.run].source.provenance_id;
+  });
+  assert.match(source,/^[a-f0-9]{64}$/);
+  for (const label of ["LW forward rate","H₂ self-shielding","luminosity in the energy equation"])
+    assert.equal(await page.locator(".prof:not(.hid) h3").filter({hasText:label}).count(),1);
+  for (const k of ["lw_direct","lw_shield","lw_unshielded","stream_transport"])
+    await page.selectOption("#field",k,{timeout:3000});
+  for (const k of ["mix_lw_score","mix_ir_score","mix_density_score","lw_central_thermal","lw_direct_max","ir_mismatch","ir_pair_depth"])
+    await page.selectOption("#ty",k,{timeout:3000});
+  async function download(name) {
+    const [d]=await Promise.all([page.waitForEvent("download"),page.click("#"+name+"CSV")]);
+    return csv(await d.path());
+  }
+  const history=await download("track");
+  assert.equal(history.length,states.length);
+  history.forEach((r,j)=>{
+    const n=+states[j].step, e=errors.get(n);
+    assert.equal(r.provenance_sha256,source);
+    assert.equal(+r.step,n);
+    assert.equal(+r.time_s,+states[j].time);
+    assert.equal(+r.time_lo_s,+states[j].low);
+    assert.equal(+r.lw_central_thermal,+thermal[j].over_planck);
+    assert.equal(+r.ir_mismatch,+stages[2*j+1].accumulated);
+    assert.equal(+r.ir_pair_depth,Math.max(+stages[2*j].depth,+stages[2*j+1].depth));
+    assert.equal(+r.lw_direct_max,Math.max(...native.slice(j*100,(j+1)*100).map(s=>+s.direct)));
+    for (const [name,key] of [["mix_lw_score","LW"],["mix_ir_score","IR"],["mix_density_score","peak"]]) {
+      if (!e || (key==="peak" && e.family!=="rho")) assert.equal(r[name],"");
+      else assert.equal(+r[name],+e[key]);
+    }
+  });
+  for(const j of [0,states.length-1]) {
+    await page.evaluate(i=>window.__ex.seek(i),j);
+    const shells=await download("profile");
+    assert.equal(shells.length,100);
+    shells.forEach((r,i)=>{
+      const ref=native[j*100+i];
+      assert.equal(+r.step,+ref.step);
+      assert.equal(r.provenance_sha256,source);
+      for(const [key,k] of [["lw_shield","shield"],["lw_unshielded","unshielded"],
+                             ["lw_direct","direct"],["lw_fraction_per_step","net"]])
+        assert.equal(+r[key],Math.fround(Math.abs(+ref[k])));
+    });
+  }
+  await page.evaluate(async ()=>{
+    const {RUNS,ST,selectRun}=window.__ex;
+    for (const [name,count] of [["run66",231],["run67",54]]) {
+      document.getElementById("run").value=name;
+      await selectRun();
+      const r=RUNS[ST.run];
+      if (r.frames.length!==count || ("lw_shield" in r.desc)!==(name==="run67"))
+        throw Error("Wrong branch on switching");
+    }
+  });
+  assert.deepEqual(failures,[]);
+  console.log({mobile,frames:history.length,scores:errors.size});
+  await page.close();
+}
+
+(async()=>{
+  const browser=await chromium.launch({headless:true,args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
+  try {
+    for (const mobile of [true,false]) await verify(browser,mobile);
+  } finally {
+    await browser.close();
+  }
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -66,3 +66,40 @@ diff -r "$q/native" "$OUT/early-native"
 python3 -B test/check_lw_shielding.py "$a" "$OUT/early-native" "$b/shielding.csv"
 diff -r "$q/checked" "$b"
 ```
+
+## Run 67 in the explorer
+
+The [snapshot](view/snapshot.json) contains 54 frames. Its first
+frame is 201. Run 66 retains the reference prefix and its own
+continuation. The [frame audit](frames.csv) records the two clock
+words, checkpoint, angular history and stage file hashes. The Julia
+reader reconstructs the H₂ populations for each saved state.
+The packer checks the full H₂ abundance profile, both stage depths,
+the endpoint mismatch and the native shielding products. The profile
+payload compresses from 3,088,800 to 887,624 bytes after Float32
+conversion. Use the native files for precision work.
+
+Under structure, compare the forward LW products before and after
+shielding with the magnitude of the net LW term. The latter includes
+the reverse reaction. None is an integrated abundance change. Under
+radiation, compare the corrected IR power used in the energy equation
+with the ray and reconstructed lab powers. Histories of the accepted
+error scores cover 235–254. Blank entries mean no recorded score.
+The [attempt table](checked/errors.csv) also contains rejected steps.
+
+Rebuild from the joined series above or serve the two archived views
+directly. The two full browser checks passed on desktop and a 375 px
+phone viewport. The mixed test checks both run selections, 54 clocks,
+the recorded score history and all 100 shells in the first and last
+profile exports.
+
+```bash
+"${j[@]}" scripts/cloud_mixed_frames.jl "${inputs[@]}" "$r/through200" \
+    "$a" "$OUT/frames67" 200 254
+cmp "$q/frames.csv" "$OUT/frames67/checked.csv"
+python3 -B test/build_mixed_replay.py "$a" "$OUT/frames67" "$q" "$OUT/view67"
+diff -r "$q/view" "$OUT/view67"
+bin/titan explore --first-run 66 "$r/through230/view" "$q/view"
+# Use the printed loopback URL including its trailing slash in a second terminal.
+NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q"
+```

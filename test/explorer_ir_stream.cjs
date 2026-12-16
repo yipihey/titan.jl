@@ -83,7 +83,7 @@ async function verify(browser,mobile) {
     return {n:frames[19].n,names,lw,probe:frames[19].f.stream_ray.at(-1),source:run.source.provenance_id};
   },{expected,signals});
   assert.equal(result.n,100);
-  assert.equal(await page.locator("#sec_mg h3").filter({hasText:"IR ·"}).count(),4);
+  assert.equal(await page.locator("#sec_mg .prof:not(.hid) h3").filter({hasText:"IR ·"}).count(),4);
   for(const k of signals) await page.selectOption("#ty",k,{timeout:3000});
   for(const k of result.names) await page.selectOption("#field",k,{timeout:3000});
   await page.evaluate(()=>window.__ex.seek(19));
