@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Run from the repository root with the pinned Julia command as trailing args.
 set -euo pipefail
+report=false
+if [[ ${1:-} == --lw ]]; then
+    shift
+    report=true
+fi
 if (( $# < 5 )); then
     echo 'Expected CASE PARENT ROOT NEW_CHECK_DIR JULIA_COMMAND...' >&2
     exit 2
@@ -12,15 +17,21 @@ out=$4
 shift 4
 export PYTHONPATH=test:scripts
 leg="$root/$name"
-start=274
 case "$name" in
     x1)
+        start=274
         stop=280
         options=(--continuation 200)
         cmp "$leg/steps.csv" "$root/ref/steps.csv" ;;
     x2|x4)
         parts=${name#x}
-        stop=$((start+6*parts))
+        # Reference windows may start at different checkpoints.
+        read -r start count < <(awk -F, '
+            NR==2 { first=$1 }
+            NR>1 && $1!=first+NR-2 { bad=1 }
+            END { if (!bad && NR>1) print first-1,NR-1 }
+        ' "$root/ref/steps.csv")
+        stop=$((start+count*parts))
         options=("$root/ref" "$parts" 200) ;;
     thermal)
         start=279
@@ -44,4 +55,8 @@ if [[ "$name" == x1 ]]; then
     done
 fi
 "$@" test/check_ir_mixed_history.jl "$parent" "$leg" "$start" "$stop" "$out/history.csv"
-python3 -B test/check_hot_stages.py "$parent" "$leg" "$out"
+set -- "$parent" "$leg" "$out"
+if [[ "$report" == true ]]; then
+    set -- "$@" "$out/lw-midpoints.csv"
+fi
+python3 -B test/check_hot_stages.py "$@"

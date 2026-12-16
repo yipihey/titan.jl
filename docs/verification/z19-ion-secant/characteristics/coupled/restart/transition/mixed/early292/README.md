@@ -1,5 +1,10 @@
 # A first central reversal in the diagnostic collapse
 
+The [molecular ion test](ions/README.md) finds that the trace H₂⁺
+assumption breaks down. Restoring particle accounting offline changes
+the sign of the instantaneous velocity rate at the first face. This
+limits the physical interpretation of the [timestep study](turn/README.md).
+
 The [adaptive continuation](leg/steps.csv) restarts at 278 and repeats
 [279](equality-279.csv) and [280](equality-280.csv) with matching
 decoded states, clock and angular history. It uses the same solver
