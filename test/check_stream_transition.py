@@ -52,7 +52,7 @@ def subdivision(series, split):
     return dt
 
 
-def audit(folder, series, step, control=False):
+def audit(folder, series, step, control=False, *, absorbed=None):
     p, = rows(folder/"proposal.csv")
     scripts = Path(__file__).resolve().parents[1]/"scripts"
     assert p["observer"]==digest(scripts/"stream_mixed_probe.jl")
@@ -107,6 +107,8 @@ def audit(folder, series, step, control=False):
             a = [v*r["angular"],-v*r["stored"],h*ray[k+1],-h*ray[k],*source]
             b = [v*r["scalar"],-v*r["prior"],h*transport[k+1],-h*transport[k],
                  *source,r["scatter_erg"],-r["residual_erg"]]
+            if absorbed is not None:
+                b.append(absorbed.get((step,i,k+1),0.))
             # Same gross-fluence roundoff test as the independent ray audit.
             assert abs(math.fsum(a))<=64*math.ulp(1.)*math.fsum(map(abs,a))
             ray_gap.append(math.fsum(a))

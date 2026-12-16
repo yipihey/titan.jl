@@ -32,12 +32,26 @@ def diagnosis(d, s):
                 mean_fraction=mean/(d["bath"]+d["mean"]))
 
 
-def check(series, parent, candidate, out):
+def absorption_table(candidate, scripts):
+    data = rows(candidate/"absorbed.csv")
+    assert len(data)==3
+    assert all(r["driver"]==digest(scripts/"stream_mixed_absorption.jl") for r in data)
+    table = {(int(r["step"]),int(r["i"]),int(r["k"])):float(r["erg"]) for r in data}
+    assert sorted(table)==[(231,2,k) for k in (28,29,30)]
+    return table
+
+
+def check(series, parent, candidate, out, *, absorption=False):
     scripts = Path(__file__).resolve().parents[1]/"scripts"
     work = rows(candidate/"adaptive.csv")
     assert [int(r["step"]) for r in work]==[230,231]
     extra = numeric(candidate/"scatter.csv")
     assert len(extra)==400
+    assert (candidate/"absorbed.csv").exists()==absorption
+    absorbed = absorption_table(candidate,scripts) if absorption else None
+    if absorption:
+        for name in ("budget.csv","faces.csv","proposal.csv"):
+            assert digest(candidate/"step-230"/name)==digest(parent/"acceleration/coupled/step-230"/name)
     summary,ledger,probe = [],[],[]
     for m in work:
         step = int(m["step"])
@@ -47,8 +61,9 @@ def check(series, parent, candidate, out):
         assert 2<=int(m["peak"])<=int(m["limit"])
         assert 2*int(m["calls"])<=int(m["sweeps"])<=int(m["calls"])*int(m["peak"])
         tag = f"step-{step}"
-        ref, trial = parent/"eight"/tag, candidate/tag
-        ledger.extend(audit(trial,series,step))
+        ref = parent/("acceleration/coupled" if absorption else "eight")/tag
+        trial = candidate/tag
+        ledger.extend(audit(trial,series,step,absorbed=absorbed))
         base, = rows(ref/"proposal.csv")
         result, = rows(trial/"proposal.csv")
         assert all(base[key]==result[key] for key in ("time","time_lo","dt","parent","requested"))
@@ -70,7 +85,17 @@ def check(series, parent, candidate, out):
                 assert a["scatter_erg"]==a["h"]*a["volume"]*c["scatter"]*delta
                 worst=max(worst,a["h"]*c["scatter"]*abs(delta)/(a["bath"]+a["angular"]))
                 if a["div_erg"]!=0:
-                    probe.append(diagnosis(a,c))
+                    estimate=diagnosis(a,c)
+                    if absorption:
+                        actual=absorbed[step,stage,k]
+                        assert math.isclose(actual,a["volume"]*estimate["absorption"],
+                                            rel_tol=32*math.ulp(1.))
+                        total=a["bath"]+a["angular"]
+                        new=(a["scalar"]-a["angular"])-(a["prior"]-a["stored"])
+                        estimate.update(applied_erg=actual,new_fraction=new/total,
+                            excess_fraction=(new-estimate["endpoint"])/total,
+                            scattering_fraction=-a["scatter_erg"]/(a["volume"]*total))
+                    probe.append(estimate)
             assert worst==s[0]["defect"]<=float(m["tol"])
             assert 2<=s[0]["pass"]<=int(m["peak"])
             def distance(key):
@@ -85,6 +110,8 @@ def check(series, parent, candidate, out):
 
 
 if __name__=="__main__":
-    if not __debug__ or len(sys.argv)!=5:
-        raise SystemExit("Expected SERIES TRANSITION_DIR ADAPTIVE NEW_DIR")
-    check(*map(Path,sys.argv[1:]))
+    absorption = sys.argv[1:2]==["--absorption"]
+    args = sys.argv[2:] if absorption else sys.argv[1:]
+    if not __debug__ or len(args)!=4:
+        raise SystemExit("Expected [--absorption] SERIES TRANSITION_DIR ADAPTIVE NEW_DIR")
+    check(*map(Path,args),absorption=absorption)

@@ -142,3 +142,46 @@ diff -r "$d/acceleration/checked" "$OUT/checked"
 python3 -B test/test_scatter_response.py
 "${j[@]}" test/test_ir_mixed_response.jl "$OUT/checked/response.csv"
 ```
+
+## Coupled absorption test
+
+This experiment changes the energy exchange during the nonlinear
+solve. For an extra outward divergence D in erg s⁻¹, add
+−(1 − w) D to the IR residual and its opposite to the gas
+residual. In cells where the temperature row represents total
+thermal energy, the exchange cancels in that row. The absorption
+coefficient comes from the continuum and molecular absorption
+already in the material equations. The extra divergence is evaluated
+at each trial state. This test leaves the angular intensities and
+the pressure closure unadjusted. It produces no continuation state.
+
+The [step 230 control](absorption/step-230/proposal.csv), its two
+energy budgets and face records were byte-identical to the adaptive
+proposal above. The first interval at 231 also gave identical scalar
+and angular energies. At the [endpoint](checkedAbsorption/ledger.csv),
+the maximum new discrepancy fell from 9.005 × 10⁻⁵ to 8.019 × 10⁻⁷.
+Shell 29 remains the largest local contributor. Its [signed
+change](checkedAbsorption/response.csv) is −8.019 × 10⁻⁷ of the local
+angular energy. The frozen absorption response accounts for
+−2.134 × 10⁻⁸ and the last scattering update for −7.806 × 10⁻⁷.
+The accumulated discrepancy remains 1.369% in shell 37.
+
+The [three affected shells](absorption/absorbed.csv) lose or gain
+absorbed energy in opposite directions. The independent coefficient
+check uses χ minus the scattering coefficient. It reproduces the
+recorded transfers to roundoff. A separate test evaluates the actual
+exchange fragment and the pinned final row assembly on known inputs
+in both thermal row forms, including derivatives and the three measured
+forcings. This checks the algebra and signs. It does not reconstruct
+the full material state of either proposal.
+
+```bash
+o="$OUT/absorption"
+"${j[@]}" -L scripts/stream_scatter_adaptive.jl -L scripts/stream_mixed_absorption.jl \
+    scripts/stream_mixed_probe.jl "${inputs[@]}" "$LEG" "$o" 229 230
+diff -r "$d/acceleration/absorption" "$o"
+python3 -B test/check_scatter_adaptive.py --absorption "$LEG" "$d" "$o" "$OUT/checkedAbsorption"
+diff -r "$d/acceleration/checkedAbsorption" "$OUT/checkedAbsorption"
+"${j[@]}" test/test_ir_exchange_pair.jl "$OUT/checkedAbsorption/response.csv"
+"${j[@]}" test/test_ir_mixed_response.jl "$OUT/checkedAbsorption/response.csv"
+```
