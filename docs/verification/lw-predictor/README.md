@@ -33,6 +33,9 @@ changes H₂ by 0.686 parts per million relative to the original
 field. The bright pulse removes 6.368%. The archived corrections
 also show why a chemical tolerance alone cannot guarantee energy
 accuracy. Include a separate limit on energy removed from LW.
+The [live stage check](stage/README.md) preserved all 37 shortened
+predictions and all four bright vetoes. The largest cumulative
+estimate was 1.35 × 10⁻⁸ of the hydrogen thermal scale.
 
 ## Effect on work and accuracy
 
