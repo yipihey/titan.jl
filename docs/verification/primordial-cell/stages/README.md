@@ -1,5 +1,10 @@
 # Molecular inventories in both integration stages
 
+The [six-group transport test](transport/README.md) couples radiation
+between 100 static shells. A new Newton direction saved more work
+than relaxing the Lyman–Werner residual. The audit measures both
+effects separately and retains the infrared energy remainder.
+
 The [earlier cloud starts and six-group exchange tests](early/README.md)
 measure sensitivity to the initial ion populations, time resolution
 and LW accuracy. [Replay the velocities](early/results/motion.html)
