@@ -1,5 +1,10 @@
 # Radiation work across the moving compression region
 
+The [longer four-part trial](crossing/README.md) measures how viscous
+heating changes across the passage and finds an independent precision
+limit after 293 in the outer cloud. It records seven failures and tests
+the next algebraic form of the work on the same inputs.
+
 [Compare the histories](results/replay.html) · [All accepted steps](results/steps.csv) ·
 [Front diagnostics](results/front.csv) · [Refinement](results/comparison.csv) ·
 [Velocity budgets](results/budget.csv) · [Individual impulses](results/impulses.csv) ·

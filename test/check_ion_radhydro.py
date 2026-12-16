@@ -137,19 +137,27 @@ def case(folder,n,N,data,cfg,halo,rate,allowance,*,schedule=None,inspect=None,pr
                     face.extend([-area[k]*left["F"],-left["work"],
                                  .5*mass[k]*v[k]*left["opacity"]*left["F"]/C])
                 terms=[dt*term/V for term in face]+[drift]
-                assert abs(math.fsum(terms)-a["div"])<=16*EPS*math.fsum(map(abs,terms))
+                bound=16*EPS*math.fsum(map(abs,terms))
+                gross_error=abs(math.fsum(terms)-a["div"])
                 exchange=[a["E"],-energy[g][k],a["absorption"],-a["emission"],-a["lines"]]
                 scale=math.fsum(map(abs,exchange))+abs(terms[0])+(abs(terms[3]) if left else 0.)
                 source=exchange+[tail if g==1 else 0.]
                 if replay_work:
                     div=replay(k,g,source,scale)
-                    assert abs(div-a["div"])<=16*EPS*math.fsum(map(abs,terms))
+                    gross_error=max(gross_error,abs(div-a["div"]))
                     rel=max(abs(math.fsum(source+[x])) for x in (div,a["div"]))/scale
                 elif precise:
                     div=work_divergence(a,left,k,area,v,mass[k],energy[g][k],b["dv"],dt,V)
                     rel=max(abs(math.fsum(source+[x])) for x in (div,a["div"]))/scale
                 else:
                     rel=abs(math.fsum(source+terms))/scale
+                if not gross_error<=bound:
+                    # A regression archive may specify exact expected failures.
+                    # Ordinary verification stops immediately.
+                    report=getattr(replay_work,"record_failure",None)
+                    if report is None:
+                        raise AssertionError((n,i,N,k+1,g,gross_error,bound))
+                    report(s,k,g,gross_error,bound,div,field,flux,energy,area,v,old,new,mass)
                 if not rel<=(max(TOL,allowance) if g==3 else TOL)+32*EPS:
                     raise GroupMismatch(n,i,N,k+1,g,rel)
                 err.append(rel)
