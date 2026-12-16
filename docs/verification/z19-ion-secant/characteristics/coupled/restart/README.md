@@ -47,7 +47,10 @@ the step, and changes to flux can affect other shells.
 The [direct sensitivity test](lw-exposure/README.md) separates
 the two rates by doubling the LW energy on private copies of
 2,000 shell states from steps 211–230. The [step 226 retry](retry226/README.md)
-was controlled by the central density error.
+was controlled by the central density error. The [mixed step 235
+replay](transition/mixed/through240/README.md#which-term-caused-the-retry-at-235)
+found the same cause with an LW score below 10⁻¹⁷ on the rejected
+proposal.
 
 The [step 67 example](through130/lw/solver/README.md) shows why
 further suppressing the contribution to a global norm is risky.

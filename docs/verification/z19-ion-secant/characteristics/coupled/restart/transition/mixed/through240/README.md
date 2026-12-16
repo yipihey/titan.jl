@@ -70,6 +70,32 @@ binding and subsequent transfer. Near machine precision the numbers
 indicate a scale only. A stage with a rising source must still
 refresh transport and recheck the coupled system.
 
+## Which term caused the retry at 235?
+
+The [diagnostic replay](retry235/errors.csv) traced the pinned
+estimator on a copy starting at 234. Each value is the maximum
+dimensionless error estimate over the relevant cells or faces.
+The acceptance limit is 1.2.
+
+| Proposal (s) | Density | Velocity | H₂ | IR | LW |
+|---:|---:|---:|---:|---:|---:|
+| 1,307,605 | 1.24757 | 0.47075 | 0.10222 | 0.08384 | 9.17 × 10⁻¹⁸ |
+| 915,324 | 0.53401 | 0.20633 | 0.04097 | 0.09001 | 6.37 × 10⁻¹⁷ |
+
+Central density controlled both attempts. At the first LW maximum
+in shell 5 the existing log offset was 0.01157 erg cm⁻³ compared
+with 8.85 × 10⁻¹⁸ erg cm⁻³ of LW energy. The radiation weight
+was 0.000219. This controller already discounts this weak field.
+The small score cannot validate the field's relative accuracy.
+Relaxing that score would have left this rejection unchanged.
+
+An independent calculation checks the weighted differences for
+each family and each radiation group against the recorded input
+triples. The [comparison](equality.csv) requires identical material
+data, controller, profiles, angular history and solver work. Both
+copies started cold from 234. The file hashes differ because the
+HDF5 containers differ. Their decoded values match.
+
 ## Cost and restart
 
 The [history replay](checked/history.csv) reconstructs all twenty
@@ -102,4 +128,10 @@ python3 -B test/check_mixed_lw.py "$a" "$OUT/lw.csv"
 cmp "$v/lw.csv" "$OUT/lw.csv"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native" 231 240 "$r/through230"
 diff -r "$v/native" "$OUT/native"
+"${j[@]}" -L scripts/stream_error_observer.jl scripts/ir_mixed_trial.jl \
+    "${inputs[@]}" "$p/leg/checkpoint-234" 235 "$OUT/retry235"
+cmp "$OUT/retry235/errors.csv" "$v/retry235/errors.csv"
+python3 -B test/check_ir_restart.py "$v/leg" "$OUT/retry235" 235 "$OUT/repeat.csv"
+python3 -B test/check_ir_restart.py "$v/leg" "$v/retry235" 235 "$OUT/saved.csv"
+cmp "$OUT/saved.csv" "$v/equality.csv"
 ```
