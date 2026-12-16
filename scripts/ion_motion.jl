@@ -106,6 +106,14 @@ function velocity_columns(base,old,dt,s,raw,add)
     end
 end
 
+# Specialize the insertion loop on the concrete matrix type once
+# per block. Dynamic indexing here otherwise boxes individual entries.
+function add_block!(add,k,j,block)
+    for col in 1:N, row in 1:N
+        add(k,row,j,col,block[row,col])
+    end
+end
+
 # Use the established block Jacobian for the static exchange and flux
 # part. Add the exact material derivatives of pressure and radiation
 # acceleration. The matrix lags changes in the radiation work flux
@@ -126,9 +134,7 @@ function tangent(base,old,dt,s)
     for k in 1:n
         for j in max(1,k-1):min(k+1,n)
             block=j==k ? b.D[k] : j<k ? b.L[j] : b.U[k]
-            for col in 1:N, row in 1:N
-                add(k,row,j,col,block[row,col])
-            end
+            add_block!(add,k,j,block)
         end
         k==n && continue
         j=k+1
