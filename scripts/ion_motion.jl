@@ -3,6 +3,7 @@ module IonMotion
 import ..ReactingDynamics as Dyn
 import ..IonTransport as RT
 import ..PrimordialTR as TR
+using ..MolecularInventory: kinetic_proposal
 using Titan.MultigroupRad: planck_dB_group_fracs!, interface_chi
 using Titan.Constants: A_RAD,C_LIGHT
 using LinearAlgebra, SparseArrays, StaticArrays, ForwardDiff
@@ -196,7 +197,11 @@ function step(base,old,dt;tol=1e-8,limit=64,observer=identity,polish=true,allowa
             z=[RT.update(g,view(change,:,k),factor,true,lo,k) for (k,g) in enumerate(t.y)]
             z==t.y && lo==t.ir_lo && v==u && throw(NoDescent(:stalled,s.where,s.score))
             if all(g->all(x->0<x<Inf,g),z) && all(>(0.),diff(old.r.+dt.*((old.u.+v)./2)))
-                next=trial(base,old,dt,v,z,lo,m.rho)
+                next=kinetic_proposal(trial,base,old,dt,v,z,lo,m.rho)
+                if isnothing(next)
+                    factor/=2
+                    continue
+                end
                 if polish && factor==1. && !converged(next) &&
                         all(i->abs(next.t.raw[i]/next.t.scale[i])<=tol,CartesianIndices((11,length(a))))
                     p=RT.polish_groups(next.m,old,dt,next.a,next.t,tol)

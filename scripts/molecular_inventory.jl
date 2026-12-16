@@ -127,16 +127,21 @@ function direction(J,rhs,err,defects)
     delta
 end
 
-function trial_step(f,y,trial,err)
-    trial!=y && all(isfinite,trial) && minimum(trial)>0 || return nothing
-    candidate=try
-        f(trial)
+function kinetic_proposal(f,args...)
+    try
+        f(args...)
     catch ex
         # A finite log-density proposal can overflow a reaction product.
         # Reject that proposal only. Errors at the initial state propagate.
         ex isa InvalidKineticScale || rethrow()
-        return nothing
+        nothing
     end
+end
+
+function trial_step(f,y,trial,err)
+    trial!=y && all(isfinite,trial) && minimum(trial)>0 || return nothing
+    candidate=kinetic_proposal(f,trial)
+    isnothing(candidate) && return nothing
     magnitude(candidate)<err ? (candidate,trial) : nothing
 end
 
