@@ -7,6 +7,10 @@ the gas equations as the line radiation field changes. In the
 factor of three. **Keep this method opt-in.** The comparison spans
 three steps of the diagnostic Run 66 branch.
 
+The [typed solver and refinement test](native/README.md) compare
+both methods at a tenfold tighter tolerance on an independent Run 63
+checkpoint. This also exercises the new command-line setting.
+
 ## A change in the location of the error
 
 At the first midpoint, shells 2, 2 and 42 have the largest absolute
