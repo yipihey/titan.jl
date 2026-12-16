@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {chromium} = require("playwright");
-const [url, dir, prefix, competition] = process.argv.slice(2);
+const [url, dir, prefix, competition, support] = process.argv.slice(2);
 
 function csv(file) {
   const [header,...rows] = fs.readFileSync(file,"utf8").replaceAll('"',"").trim().split(/\r?\n/);
@@ -21,6 +21,7 @@ const heat = trials.length ? csv(path.join(dir,"native/exchange.csv")) : [];
 const chemistry = trials.length ? checked("lw") : [];
 const extra = trials.length ? ["mix_h2_score","lw_held_heat","lw_held_chem","lw_held_impulse","lw_perturb_heat"] : [];
 const pairs = competition ? csv(path.join(competition,"pairs.csv")) : [];
+const faces = support ? csv(path.join(support,"faces.csv")) : [];
 const summary = competition ? csv(path.join(competition,"summary.csv")) : [];
 const pairTracks = competition ? ["above_column","central_loss_ratio","central_implicit"] : [];
 extra.push(...pairTracks.map(k=>"lw_"+k));
@@ -85,12 +86,30 @@ async function verify(browser,mobile) {
       else assert.equal(+r[name],+e[key]);
     }
   });
+  if (support) {
+    for (const k of ["mom_mass_term","mom_du_dt"])
+      await page.selectOption("#field",k,{timeout:3000});
+    assert.equal(await page.locator(".prof:not(.hid) h3").filter({hasText:"Velocity rate at fixed radius"}).count(),1);
+  }
   for(const j of [0,states.length-1]) {
     await page.evaluate(i=>window.__ex.seek(i),j);
     const shells=await download("profile");
     assert.equal(shells.length,100);
     shells.forEach((r,i)=>{
       const ref=native[j*100+i];
+      if (support) {
+        if (i===99) {
+          assert.equal(r.mom_mass_term,"");
+          assert.equal(r.mom_du_dt,"");
+        } else {
+          const face=faces[j*99+i];
+          assert.equal(+face.step,+r.step);
+          assert.equal(+face.face,i+1);
+          assert.equal(+r.mom_mass_term,Math.fround(+face.mass_term));
+          assert.equal(+r.mom_du_dt,Math.fround(+face.du_dt));
+          assert.equal(+r.mom_net,Math.fround(+face.momentum_per_mass));
+        }
+      }
       if (competition) {
         const pair=pairs[j*100+i];
         assert.equal(+pair.k,i+1);

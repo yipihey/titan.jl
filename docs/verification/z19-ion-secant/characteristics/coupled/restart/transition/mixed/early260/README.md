@@ -301,3 +301,28 @@ bin/titan explore --first-run 66 "$r/through230/view" "$q/pair-view"
 # Use the new loopback URL in the second terminal.
 NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$v" "$q/competition"
 ```
+
+### Fixed-radius velocity
+
+The [phone replay](force-view/snapshot.json) adds the mass correction
+and instantaneous velocity rate to the above profiles. The two new
+fields add 24,891 compressed bytes across 60 frames. The
+[momentum audit](../early264/support/README.md) supplies the native
+values before Float32 rounding. Only 201–260 appear here. The build
+compares the six existing momentum fields at every interior face,
+checks the decoded overlap of the two restarts and leaves the
+exterior boundary blank. Browser checks on phone and desktop compare
+the first and last CSV exports against the native face table.
+
+Build both joined series from archived checkpoints, then run
+
+```bash
+f="$p/early264/support"
+python3 -B test/build_mixed_replay.py --support "$f" "$OUT/series264" "$Y/boundary.toml" \
+    --competition "$q/competition" --prefix-audit "$p/early254" \
+    "$OUT/series260" "$OUT/frames260" "$p/early260" "$OUT/force-view"
+diff -r "$q/force-view" "$OUT/force-view"
+bin/titan explore --first-run 66 "$r/through230/view" "$q/force-view"
+# Use the new loopback URL in the second terminal.
+NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$p/early254" "$q/competition" "$f"
+```

@@ -34,6 +34,39 @@ PAIR_FIELDS = {
     "h2_neutral_s": "Local relaxation time in seconds for the neutral three-body pair alone. Linearize at fixed temperature, equilibrium constant and collider coefficient, exchanging two H atoms per H₂. Excludes transport and other channels.",
 }
 PAIR_TRACKS = ("above_column", "central_loss_ratio", "central_implicit")
+FACE_FIELDS = {
+    "mom_mass_term": "−u (dM/dt) / M at the fixed outer face, cm s⁻². M is half the sum of the adjacent shell masses.",
+    "mom_du_dt": "Eulerian velocity rate at the fixed outer face, cm s⁻². Includes the changing face mass. Outward positive. Calculated before Float32 export.",
+}
+
+
+def checked_faces(series, support, steps):
+    from check_mixed_support import verified
+    from check_ir_restart import compare as same_step
+    path, source, boundary = support
+    results = list(verified(200,source,path,tomllib.loads(boundary.read_text())))
+    assert len(results) >= len(steps)
+    for (record,faces),step in zip(results[:len(steps)],steps,strict=True):
+        n = int(step["step"])
+        assert record["step"] == n and len(faces) == 99
+        bundle = f"checkpoint-{n}/stream.h5"
+        if sha((series/bundle).read_bytes()) != sha((source/bundle).read_bytes()):
+            # Overlapping restarts can have distinct HDF5 containers.
+            same_step(series, source, n)
+    return [faces for _,faces in results[:len(steps)]]
+
+
+def append_faces(binary, raw, pos, keys, faces):
+    for key in ("gravity","pressure","viscosity","radiation","advection","net"):
+        start = pos+400*keys.index("mom_"+key)
+        name = "momentum_per_mass" if key=="net" else key
+        assert raw[start:start+396] == struct.pack("<99f",*(r[name] for r in faces))
+        assert math.isnan(struct.unpack_from("<f",raw,start+396)[0])
+    for key in FACE_FIELDS:
+        payload = struct.pack("<99f", *(r[key.removeprefix("mom_")] for r in faces))
+        assert all(map(math.isfinite,struct.unpack("<99f",payload)))
+        binary.extend(payload)
+        binary.extend(struct.pack("<f",math.nan))  # No exterior dual volume.
 
 
 def profiles_at(data, samples, pairs):
@@ -100,7 +133,7 @@ def add_response(index, audit, steps, scores):
     assert next(responses,None) is None
 
 
-def pack(series, frames, audit, dest, prefix_audit=None, competition=None):
+def pack(series, frames, audit, dest, prefix_audit=None, competition=None, support=None):
     start, contract = mixed_contract(200)
     names = ("frames.json", "frames.f32", "contract.toml", "checked.csv")
     hashes = [dict(name=k, sha256=sha((frames/k).read_bytes())) for k in names]
@@ -115,6 +148,9 @@ def pack(series, frames, audit, dest, prefix_audit=None, competition=None):
         extra.update(PAIR_FIELDS)
     assert not set(keys).intersection(extra)
     steps = rows(series/"steps.csv")
+    if support:
+        assert not set(keys).intersection(FACE_FIELDS)
+        faces = checked_faces(series,support,steps)
     qa, native = audit/"checked", audit/"native"
     shells = rows(native/"shells.csv")
     pairs = []
@@ -170,6 +206,8 @@ def pack(series, frames, audit, dest, prefix_audit=None, competition=None):
             assert all(math.isfinite(b) and (a == 0 or b != 0)
                        for a,b in zip(values,struct.unpack("<100f",payload),strict=True)), (n,name)
             binary.extend(payload)
+        if support:
+            append_faces(binary,raw,pos,keys,faces[j])
         a,b = stages[2*j:2*j+2]
         for i,row in enumerate((a,b),1):
             assert (int(row["step"]),int(row["stage"])) == (n,i)
@@ -193,6 +231,8 @@ def pack(series, frames, audit, dest, prefix_audit=None, competition=None):
             assert r["step"]==t["step"] and r["column"]==t["column"]
             frame["s"][-len(PAIR_TRACKS):]=[r[k] for k in PAIR_TRACKS]
     index["fields"].extend(extra.items())
+    if support:
+        index["fields"].extend(FACE_FIELDS.items())
     assert profiles.frame_size(index) == len(binary)
     starts = [201]+[k+1 for k in restart_steps(series,200+len(steps))]
     stamp = dict(contract=contract, files=hashes, starts=starts, perf=perf, solver=solver,
@@ -223,6 +263,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prefix-audit",type=Path)
     parser.add_argument("--competition",type=Path)
+    parser.add_argument("--support",type=Path,nargs=3,metavar=("TABLES","SERIES","BOUNDARY"))
     for key in ("series","frames","audit","dest"):
         parser.add_argument(key,type=Path)
     pack(**vars(parser.parse_args()))
