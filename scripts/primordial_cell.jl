@@ -8,12 +8,45 @@ import ..HydrogenInventory as HI
 import ..MolecularInventory as MI
 import Titan.PrimordialNet as Net
 using Titan.ModelAtom: solve_cr_triplet
+using Titan.Constants: K_BOLTZ
+using Titan.FreeEnergyEOS: eos_nonlte_dens
+using Titan.Residuals: planck_group_fracs!
 using StaticArrays
 
 # The two positive helium stages need their individual gross losses.
 atoms(args...;kw...) = solve_cr_triplet(args...;kw...,need_opac=false)
 densities(d) = SVector(d.nH,d.ne,d.nH2,d.nHp,d.nD,d.nDp,d.nHD,d.nHe,d.nHep,d.nHepp)
 ion_pair(a) = (;a.nHm,a.nH2p)
+
+function atomic_state(T,d,E,pt,cols,width,eq)
+    columns = (cols[1],cols[2]+width*d.nHe,cols[3]+width*d.nHep)
+    HI.atom(T,d,E,pt,columns,width,d.nH,d.ne,d.nH2,d.nHp,eq,atoms)
+end
+
+atomic_energy(cr) = cr.H.E_exc+cr.He1.E_exc+cr.He2.E_exc
+atomic_pressure(cr) = cr.H.P_ub+cr.He1.P_ub+cr.He2.P_ub
+
+# Use the same explicit molecular inventories in the EOS and the rates.
+function gas(rho,T,d,ions,nn,excitation,unbounding)
+    energy,pressure=eos_nonlte_dens(rho,T,d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp;
+        nHm=ions.nHm,nH2p=ions.nH2p,nD=d.nD,nDp=d.nDp,nHD=d.nHD,n_n=nn,
+        cr_E_exc=excitation,cr_P_ub=unbounding)
+    (;energy,pressure)
+end
+
+"""Gas energy and pressure of a given inventory, independent of rate history."""
+function thermo(x,cols,d,ions,nn)
+    (;T,E,pt,rho)=x
+    eq=Net.equilibrium_constants(T,d.nH2,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp,d.ne)
+    cr=atomic_state(T,d,E,pt,cols,x.interval[3],eq)
+    gas(rho,T,d,ions,nn,atomic_energy(cr),atomic_pressure(cr))
+end
+
+function at_temperature(x,T)
+    b=similar(x.b,typeof(T))
+    planck_group_fracs!(b,T,x.pt.ng,x.pt.edges_ev)
+    merge(x,(;T,b))
+end
 
 # The supplied columns end at the shell's outer face. Include its
 # contribution once, evaluated at the trial composition.
@@ -31,8 +64,7 @@ function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+,
     S = typeof(h)
     a = Net._molecular_intermediates(T,d,h,e,eq,E,b,pt,true,S,stage)
     q = Net._neutral_h2(T,d,h,e,eq,E,pt,column(outer,width*m),a.Btot,S)
-    columns = (cols[1],cols[2]+width*he,cols[3]+width*i)
-    cr = HI.atom(T,d,E,pt,columns,width,h,e,m,p,eq,atoms)
+    cr = atomic_state(T,d,E,pt,cols,width,eq)
     r = Net._deuterium_rates(T,D,dp,hd,d.nD_tot,a.k56_revden,h,p,m,e,
                               eq,a,q,cr.H.S_eff,cr.H.α_eff_ne,E,pt,S)
     ions = HI.ion_source(T,h,e,p,a,eq)
@@ -85,8 +117,20 @@ function residual(x,cols,prior,y,equilibrium=Net.equilibrium_constants;column=+,
              He1=(cr.He1.S_eff*he,cr.He1.α_eff_ne*cr.He2.n_lev[1]),
              He2=(cr.He2.S_eff*i,cr.He2.α_eff_ne*j),
              D=(cr.H.S_eff*D,cr.H.α_eff_ne*dp)),
-      excitation=cr.H.E_exc+cr.He1.E_exc+cr.He2.E_exc,
-      unbounding=cr.H.P_ub+cr.He1.P_ub+cr.He2.P_ub)
+      excitation=atomic_energy(cr),unbounding=atomic_pressure(cr))
+end
+
+# Constant-volume, prescribed gas energy. The reaction field is held
+# externally. Transport, work and radiative energy exchange are excluded.
+# Use the input thermal scale, which stays positive even for bound gas
+# with zero or negative energy in the adopted reference convention.
+function thermal_residual(x,cols,prior,y,target)
+    T=y[11]
+    r=residual(at_temperature(x,T),cols,prior,y[SVector{10}(1:10)];both_endpoints=true)
+    (;energy,pressure)=gas(x.rho,T,r.d,r.ions,target.nn,r.excitation,r.unbounding)
+    defect=(energy-target.energy)*x.rho/(r.d.nH_tot*K_BOLTZ*x.T)
+    (;r...,T,energy,pressure,raw=SVector(r.raw...,defect),
+      scales=SVector(r.scales...,one(T)),defects=SVector(r.defects...,defect))
 end
 
 function validate(x,cols,prior,tol)

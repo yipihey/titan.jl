@@ -40,25 +40,29 @@ end
 
 # In a fixed volume, the history is linear in every number density.
 # It is not a thermodynamic state. Only the trial state enters the rates.
-function stage(x,cols,history,guess,dt,E,tol;polish=true,retry_from=nothing)
+function stage(x,cols,history,guess,dt,E,tol;polish=true,retry_from=nothing,target=nothing)
     trial=merge(x,(d=material(x.d,history),interval=(dt,x.interval[2:3]...),E=E))
     prior=ion_pair(history)
-    f=y->Cell.residual(trial,cols,prior,y;both_endpoints=true)
+    f(y)=isnothing(target) ? Cell.residual(trial,cols,prior,y;both_endpoints=true) :
+                             Cell.thermal_residual(trial,cols,prior,y,target)
+    seed(y)=isnothing(target) ? y : SVector(y...,x.T)
     retried=false
     result=try
-        MI.invert(f,guess[SVector{10}(1:10)],tol;polish)
+        MI.invert(f,seed(guess[SVector{10}(1:10)]),tol;polish)
     catch err
         err isa MI.NoConvergence && retry_from!==nothing || rethrow()
         retried=true
         g=y->helium_direction(f(y),history[10],dt)
-        solved=MI.invert(g,atomic_guess(retry_from),tol;polish)
+        solved=MI.invert(g,seed(atomic_guess(retry_from)),tol;polish)
         # Return the original equations, including the dimensional He²⁺ row.
-        checked=f(Cell.densities(solved.d))
+        y=Cell.densities(solved.d)
+        checked=f(isnothing(target) ? y : SVector(y...,solved.T))
         MI.magnitude(checked)<=tol || throw(MI.NoConvergence(
             "retry verification",MI.magnitude(checked),argmax(abs.(checked.defects))))
         merge(solved,checked)
     end
-    (;trial,prior,result,z=inventory(result.d,result.ions),retried)
+    actual=isnothing(target) ? trial : Cell.at_temperature(trial,result.T)
+    (;trial=actual,prior,result,z=inventory(result.d,result.ions),retried)
 end
 
 """Attempt one step from z. Return a failed TR state separately so the
@@ -66,10 +70,16 @@ caller can reject a nonphysical reconstruction without changing any density.
 Eγ and E₁ are prescribed at the internal and final integration clocks.
 Set retry=true to retry a failed Newton solve once from the original
 step inventory. This never retries a nonpositive reconstructed state.
+With target=(energy=...,nn=...), constrain specific gas energy at both
+rate states and solve for their temperatures. Temperature is algebraic.
 """
-function attempt(x,cols,z,Eγ,E₁;tol=64eps(),polish=true,retry=false)
+function attempt(x,cols,z,Eγ,E₁;tol=64eps(),polish=true,retry=false,target=nothing)
     dt=x.interval[1]
     Cell.validate(merge(x,(d=material(x.d,z),)),cols,ion_pair(z),tol)
+    if !isnothing(target)
+        0<x.rho<Inf && 0<=target.nn<Inf && isfinite(target.energy) ||
+            throw(ArgumentError("Invalid thermodynamic input"))
+    end
     for field in (Eγ,E₁)
         length(field)==x.pt.ng && all(a->isfinite(a) && a>=0,field) ||
             throw(ArgumentError("Invalid incident field"))
@@ -78,7 +88,7 @@ function attempt(x,cols,z,Eγ,E₁;tol=64eps(),polish=true,retry=false)
     # of the rates using the existing implicit cell equations.
     retry_from=retry ? z : nothing
     tr=try
-        stage(x,cols,z,z,GAMMA*dt/2,(x.E.+Eγ)./2,tol;polish,retry_from)
+        stage(x,cols,z,z,GAMMA*dt/2,(x.E.+Eγ)./2,tol;polish,retry_from,target)
     catch err
         err isa MI.NoConvergence || rethrow()
         return (;tr=nothing,internal=nothing,history=nothing,bdf=nothing,failure=err)
@@ -89,7 +99,7 @@ function attempt(x,cols,z,Eγ,E₁;tol=64eps(),polish=true,retry=false)
     end
     history=_cb.(internal,z)
     bdf=try
-        stage(x,cols,history,internal,C2*dt,E₁,tol;polish,retry_from)
+        stage(x,cols,history,internal,C2*dt,E₁,tol;polish,retry_from,target)
     catch err
         err isa MI.NoConvergence || rethrow()
         return (;tr,internal,history,bdf=nothing,failure=err)

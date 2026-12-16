@@ -7,7 +7,12 @@ import .LocalSubsteps as LS
     x=example(900.,1.e-22,1.e-4,1.e-3,1.e-7,1.e-13,1.e6)
     z=TR.inventory(x.d,(nHm=0.,nH2p=0.))
     @test_throws ArgumentError LS.advance(x,cols,z;tolerance=0.,maxdepth=3)
-    @test_throws ArgumentError LS.advance(x,cols,z;tolerance=nothing,maxdepth=54)
+    @test_throws ArgumentError LS.advance(x,cols,z;tolerance=nothing,maxdepth=-1)
+    @test_throws ArgumentError LS.advance(x,cols,z;tolerance=nothing,maxdepth=54,check_internal=true)
+    @test LS.check_split(0.,2.0^-60)==2.0^-61
+    @test_throws LS.Unresolved LS.check_split(0.5,2.0^-53)
+    q(t)=SVector(t^2,t,1.)
+    @test LS.at_internal(q(0.),q(0.5),q(1.)) ≈ q(TR.GAMMA)
     @test_throws LS.Unresolved LS.advance(x,cols,z;tolerance=1.,maxdepth=0)
     input=copy(x.E)
     whole=LS.advance(x,cols,z;tolerance=nothing,maxdepth=0)
