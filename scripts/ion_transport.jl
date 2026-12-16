@@ -116,14 +116,20 @@ edge(states,g,j)=SVector(states[j-1].E[g],states[j].E[g],
                           states[j-1].rates.χ[g],states[j].rates.χ[g])
 
 # For an untied face the solved first moment gives
-#   drag F/c = A (P_left - P_right) + initial F_old/c - inertia F/c.
-# Combine each shell's share of that force with the shared centred
-# pressure before subtraction. On a bright to dark interface this avoids
-# losing the dark shell's work. Keep the transient and bath terms.
+#   (drag + inertia) F/c = A (P_left - P_right) + initial F_old/c.
+# The drag fraction of the shared pressure combines with the pressure
+# difference to give each shell its own pressure. Retain the complementary
+# fraction of shared work explicitly. This avoids subtracting both large
+# opposite pressure terms at a dark front and almost equal flux histories
+# on short steps. Compute both weights directly to retain the smaller one.
 @inline function shell_work(c,ml,mr,A,v,F,Fold,offset,work)
     if iszero(c.w)
-        memory=(c.initial*(Fold/C_LIGHT)-c.inertia*(F/C_LIGHT))/(ml+mr)
-        return v*(A*(c.left+offset)+ml*memory), v*(-A*(c.right+offset)+mr*memory)
+        total=c.inertia+c.drag
+        shared=(c.inertia/total)*work
+        local_speed=(c.drag/total)*v
+        previous=c.initial*(Fold/C_LIGHT)/(ml+mr)
+        return shared+local_speed*(A*(c.left+offset)+ml*previous),
+              -shared+local_speed*(-A*(c.right+offset)+mr*previous)
     end
     # Tied flux contains a separate angular constraint.
     force=v*c.chi*F/(2C_LIGHT)

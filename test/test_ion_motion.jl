@@ -10,8 +10,8 @@ import .IonMotion as Moving
             (left,right) in ((1.e-30,1.),(1.,1.e-30)), prior in (0.,0.25)
             A=4.
             chi=1.e22
-            c=(;w=0.,chi,initial=0.25,inertia=0.125,left,right)
             drag=(ml+mr)*chi/2
+            c=(;w=0.,chi,drag,initial=0.25,inertia=0.125,left,right)
             F0=prior*RT.C_LIGHT
             F=RT.C_LIGHT*(c.initial*(F0/RT.C_LIGHT)+A*(left-right))/(drag+c.inertia)
             p=(mr*left+ml*right)/(ml+mr)
@@ -24,6 +24,23 @@ import .IonMotion as Moving
             @test isapprox(l,W+ml*force;rtol=8eps())
             @test isapprox(r,-W+mr*force;rtol=8eps())
             @test isapprox(l+r,(ml+mr)*force;rtol=8eps())
+        end
+    end
+    # Short intervals can make the flux inertia much larger than drag
+    # even at large optical depth. The old and new stored fluxes then
+    # nearly cancel. Compare with pressure plus force before rounding.
+    setprecision(BigFloat,256) do
+        for ratio in (1.e-10,1.,7.35e5,1.e20), v in (-2.,3.), prior in (-1.,1.)
+            ml,mr,A=1.,3.,4.
+            B=0.25
+            c=(;w=0.,chi=0.5,drag=1.,initial=ratio,inertia=ratio,left=1.,right=2.)
+            F0=prior*RT.C_LIGHT
+            F=RT.C_LIGHT*(ratio*prior-A)/(1+ratio)
+            W=A*v*(1.25+B)
+            l,r=RT.shell_work(c,ml,mr,A,v,F,F0,B,W)
+            force=v*(BigFloat(ratio)*prior-A)/(1+BigFloat(ratio))/4
+            @test isapprox(l,W+ml*force;rtol=8eps())
+            @test isapprox(r,-W+mr*force;rtol=8eps())
         end
     end
     # A tied face does not obey the pure diffusion equation. Its
