@@ -17,6 +17,13 @@ counting both nuclei. HD fractions per D nucleus are 0.00473–0.00519
 versus 0.00429–0.00459. These correlated changes warrant a further
 time refinement before assigning a cause.
 
+Run 95 repeats the [Run 93 command](../../../../exchange/surface/heat/closure/integrated/README.md)
+with `--rtol 0.0003125` and a fresh output directory named
+`quarter`. The initial state and metadata match by h5diff. The
+provenance agrees after excluding these two arguments. The paired
+comparison here uses only Runs 93 and 94. For the next pair, use
+Runs 94 and 95 as control and trial in the final command below.
+
 By 10¹¹ cm⁻³ the temperature pairs overlap at the centre and in the
 shared sphere. Run 94 reaches this density between 1,872 and 1,909
 Julian years later, allowing for both time brackets. This offset matters

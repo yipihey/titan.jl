@@ -43,6 +43,29 @@ def check_trace(events,stages,tol,depth):
     return methods
 
 
+def initial(source,run,base,first,refine):
+    tol=base["solver"]["h2_coupling_tol"]/refine
+    cfg=tomllib.loads((run/"config.toml").read_text())
+    require(cfg==dict(base,solver=dict(base["solver"],h2_coupling_tol=tol)) and
+            (source/"boundary.toml").read_bytes()==(run/"boundary.toml").read_bytes(),
+            "Different inputs")
+    # A tighter test stores the changed tolerance in the initial configuration.
+    subprocess.run(["h5diff","-q",source/first,run/first,"/state","/state"],check=True)
+    raw,_,_=checkpoint(run/first,precise=True)
+    require(checkpoint_config(raw)==cfg and clock(source/first,precise=True)==clock(run/first,precise=True)
+            and proposed(source/first)==proposed(run/first),"Initial checkpoint differs")
+    return cfg,tol
+
+
+def check_estimate(attempt,m,dt):
+    require(float(attempt["dt"])==dt and float(attempt["emax"])==float(m["error"]),"Estimate mismatch")
+    fields=("rho","temperature","radiation","chemistry","nuclear","velocity","convection")
+    label=("rho","T","E","x","y","u","w")
+    values=[float(attempt[k]) for k in fields]
+    require(max(values)==float(m["error"]) and attempt["limiter"]==label[values.index(max(values))]
+            and 0<=float(attempt["lw"])<=values[2],"Invalid error attribution")
+
+
 def check(source,pin,root,step,arms):
     require(arms[0]=="1x1" and len(set(arms))==len(arms),"First replay must be the control")
     pinned_provenance(source,pin,[step-1,step])
@@ -58,16 +81,7 @@ def check(source,pin,root,step,arms):
         depth,refine=map(int,arm.split("x"))
         require(min(depth,refine)>0,"Only positive depth and refinement factors")
         run=root/arm
-        tol=base["solver"]["h2_coupling_tol"]/refine
-        cfg=tomllib.loads((run/"config.toml").read_text())
-        require(cfg==dict(base,solver=dict(base["solver"],h2_coupling_tol=tol)) and
-                (source/"boundary.toml").read_bytes()==(run/"boundary.toml").read_bytes(),
-                "Different inputs")
-        # A tighter test stores the changed tolerance in the initial configuration.
-        subprocess.run(["h5diff","-q",source/first,run/first,"/state","/state"],check=True)
-        raw,_,_=checkpoint(run/first,precise=True)
-        require(checkpoint_config(raw)==cfg and clock(source/first,precise=True)==clock(run/first,precise=True)
-                and proposed(source/first)==proposed(run/first),"Initial checkpoint differs")
+        cfg,tol=initial(source,run,base,first,refine)
         if arm=="1x1":
             subprocess.run(["h5diff","-q",source/end,run/end],check=True)
         now,state,m=measure(run,step,cfg)
@@ -78,13 +92,8 @@ def check(source,pin,root,step,arms):
         rad,=read(run/"radiation_budget.csv")
         stages=read(run/"h2_stages.csv")
         require(all(int(row["step"])==step for row in (event,attempt,energy,rad,*stages))
-                and event["mode"]=="trbdf2" and float(attempt["dt"])==dt
-                and float(attempt["emax"])==float(m["error"]),"Unmatched ledgers")
-        fields=("rho","temperature","radiation","chemistry","nuclear","velocity","convection")
-        label=("rho","T","E","x","y","u","w")
-        values=[float(attempt[k]) for k in fields]
-        require(max(values)==float(m["error"]) and attempt["limiter"]==label[values.index(max(values))]
-                and 0<=float(attempt["lw"])<=values[2],"Invalid error attribution")
+                and event["mode"]=="trbdf2","Unmatched ledgers")
+        check_estimate(attempt,m,dt)
         verify_lines(stages,energy,dt,tol)
         events=read(run/"iterations.csv")
         count=check_trace(events,stages,tol,depth)

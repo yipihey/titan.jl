@@ -1,5 +1,9 @@
 # H₂ line iteration and the weak LW band at Run 93 step 126
 
+The [six-step test](window/README.md) follows the tighter three-field
+predictor without resetting the gas and compares the total energy
+imbalance and work counts.
+
 [Results](results.csv) · [Tight comparison by field](tight.csv) · [Inputs, checkpoints and logs](line-step.tar.xz)
 
 ## Which equation sets the time error?

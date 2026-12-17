@@ -32,6 +32,18 @@ function install_history()
     Base.include_string(Titan.Trbdf2,body,file)
 end
 
+function line_config(base,arm)
+    # A suffix x10 tightens only the two existing H₂ coupling checks.
+    depth,refine=parse.(Int,split(arm,"x"))
+    @assert depth>0 && refine>=1
+    memory[]=depth
+    params=Titan.Config.config_to_dict(base)
+    params["solver"]["h2_coupling_tol"]=base.solver.h2_coupling_tol/refine
+    cfg=Titan.Config.config_from_dict(params)
+    @assert refine!=1 || cfg==base
+    cfg
+end
+
 function line_trial(run,lit,pin,out,k,arms...)
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
     verify_cloud_inputs(run,pin,k-1,k)
@@ -43,14 +55,7 @@ function line_trial(run,lit,pin,out,k,arms...)
     @assert base.solver.h2_iteration==:secant && base.solver.correct_thermal_groups
     mkdir(out)
     for arm in arms
-        # A suffix x10 tightens only the two existing H₂ coupling checks.
-        depth,refine=parse.(Int,split(arm,"x"))
-        @assert depth>0 && refine>=1
-        memory[]=depth
-        params=Titan.Config.config_to_dict(base)
-        params["solver"]["h2_coupling_tol"]=base.solver.h2_coupling_tol/refine
-        cfg=Titan.Config.config_from_dict(params)
-        @assert refine!=1 || cfg==base
+        cfg=line_config(base,arm)
         empty!(trace)
         empty!(attempts)
         st=archived_cloud_state(run,base,k-1)

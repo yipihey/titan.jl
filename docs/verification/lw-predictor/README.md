@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+Across [33 saved profiles](../pressure-precision/growth/acceleration/stages/history/window/exposure/README.md)
+the largest frozen net LW effect is 8.79 × 10⁻¹⁴ of local H₂ per
+step. The [six-step replay](../pressure-precision/growth/acceleration/stages/history/window/README.md)
+saves 500 linear iterations while retaining full LW checks.
+
 On [Run 93 step 126](../pressure-precision/growth/acceleration/stages/history/README.md)
 the normalized timestep error from LW is 1.67 × 10⁻¹³. Central density
 sets the maximum at 0.578. Using three previous H₂ fields reduces the
