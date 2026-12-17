@@ -4,12 +4,16 @@ using Titan.Constants: H_PLANCK, C_LIGHT, K_BOLTZ
 using Titan.FreeEnergyEOS: lnZ_H2, H2_BOUND_LEVELS
 using SHA, TOML
 
-function check_partition(root,out)
+function racppk_states(root)
     name = "H2lines/1H2__RACPPK.states"
     hashes = TOML.parsefile(joinpath(@__DIR__,"..","docs","verification","h2","tables.toml"))
     bytes = read(joinpath(root,name))
     bytes2hex(sha256(bytes)) == hashes[name] || error("H₂ level table digest mismatch")
-    levels = [parse.(Float64,split(line)[2:3]) for line in eachline(IOBuffer(bytes))]
+    [parse.(Float64,split(line)[2:3]) for line in eachline(IOBuffer(bytes))]
+end
+
+function check_partition(root,out)
+    levels = racppk_states(root)
     mkdir(out)
     open(joinpath(out,"dunham.csv"),"w") do io
         println(io,"energy_erg,g")

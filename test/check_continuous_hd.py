@@ -23,7 +23,7 @@ def audit(root,run):
     cloud,probe = root/f"r{run}",root/f"cycle{run}"
     pin = cloud/"pin"
     first,last = recorded_span(pin,1)
-    assert first==422 and last>first
+    assert last>first
     assert json.loads((cloud/"provenance.json").read_text())["git"]==SOLVERS[run]
     steps = list(records(pin/"solver.csv"))
     states = list(samples(cloud,pin))
@@ -57,7 +57,6 @@ def audit(root,run):
             h2_rounding=float(err["original_error"]),gmres=sample["gmres"],
             rejected_gmres=sample["rejected_gmres"],transfers=sample["transfers"]))
     check_rows(history,central,first,last)
-    assert rows[0]["T_K"]<=JOIN<rows[1]["T_K"]
     def count(k):
         return sum(int(s[k]) for s in steps)
     work = dict(run=run,first=first,last=last,seconds=math.fsum(float(s["dt_s"]) for s in steps),
@@ -73,6 +72,8 @@ def verify(root,out):
         assert (root/"r95"/key).read_bytes()==(root/"r96"/key).read_bytes()
     left,a = audit(root,95)
     right,b = audit(root,96)
+    for rows in (left,right):
+        assert rows[0]["step"]==422 and rows[0]["T_K"]<=JOIN<rows[1]["T_K"]
     # Verify that the early history and the crossing slice actually
     # share their input files, handoff state and two-word clock.
     pin = root/"prefix96"

@@ -1,5 +1,9 @@
 # Crossing 2,000 K in the continuous z = 19 calculation
 
+The [next 57 steps](dissociation/README.md) show why the central H₂
+fraction rises briefly during heating. The same interval tests the
+molecular energy levels against thermochemical data and coupled replays.
+
 [Chemistry by step](chemistry.csv) · [Work and energy](work.csv) · [Run 96 early record](early.tar.xz) · [Run 95 crossing attempt](r95.tar.xz) · [Run 96 crossing](r96.tar.xz)
 
 Run 96 first exceeded 2,000 K at the centre on step 437. The

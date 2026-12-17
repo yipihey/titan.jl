@@ -1,0 +1,2 @@
+run,first,last,seconds,gmres,accepted_newton,transfers,stage_retries,time_retries,be,steps,time_s,time_lo_s,abs_escape_erg,imbalance_erg,abs_imbalance_per_escape,refresh_erg,abs_refresh_per_escape,remainder_erg,abs_remainder_per_escape
+96,439,496,44066853.34083618,6651,707,319,0,0,0,57,137410709991071.75,0.0007068451668601483,8.647101437974507e+43,1.378205507483309e+37,1.6046848826027284e-07,1.2346041978213456e+37,1.4277665257857072e-07,1.4360130966196352e+36,1.9921514987275738e-08

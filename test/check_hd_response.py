@@ -12,42 +12,54 @@ from compare_projection_window import records, save, summary
 from refinement_cost import stamp
 
 
-def verify(root,trial,out):
+def measure_trials(root,trial,target,cases,driver,*,solver=None):
+    """Compare each branch with coarser time grids and earlier cases.
+
+    The first case must reproduce the managed checkpoint exactly.
+    """
     pin = root/"pin/prefix.sha256"
-    pinned_provenance(root,pin,[436,437])
-    before,stop = [r for r in records(root/"pin/solver.csv") if int(r["step"]) in (436,437)]
+    start = target-1
+    pinned_provenance(root,pin,[start,target])
+    before,stop = [r for r in records(root/"pin/solver.csv") if int(r["step"]) in (start,target)]
     dt = float(stop["dt_s"])
     endpoints,measurements,profiles = {},[],[]
-    for case in ("control","association","shared"):
+    for index,case in enumerate(cases):
         folder = trial/case
-        assert tomllib.loads((folder/"branch.toml").read_text())==dict(
-            model=case,driver=file_digest(Path(__file__).with_name("hd_response.jl")),
-            prefix=file_digest(pin))
+        expected = dict(model=case,driver=file_digest(Path(__file__).with_name(driver)),prefix=file_digest(pin))
+        if solver is not None:
+            expected["solver"] = solver
+        assert tomllib.loads((folder/"branch.toml").read_text())==expected
         for parts in (1,2,4):
-            targets = [clock_after(stamp(before,"time"),dt*(j/parts)) for j in range(1,parts+1)]
-            rows,final = trajectory(root,folder/str(parts),436,before,[stop],targets=targets)
-            assert len(rows)==parts and all(float(r["dt_s"])==dt/parts for r in rows)
+            # Julia constructs each target from the initial time. The
+            # rounded 3/4 offset can move the last two durations by one ulp.
+            offsets = [dt*(j/parts) for j in range(parts+1)]
+            targets = [clock_after(stamp(before,"time"),x) for x in offsets[1:]]
+            rows,final = trajectory(root,folder/str(parts),start,before,[stop],targets=targets)
+            assert [float(r["dt_s"]) for r in rows]==[y-x for x,y in zip(offsets,offsets[1:])]
+            assert [stamp(r,"time") for r in rows]==targets
             label = f"{case}-{parts}"
             cost = summary(label,rows)
             assert cost["duration_s"]==dt and cost["rejected_newton"]==cost["rejected_error"]==0
-            if label=="control-1":
-                subprocess.run(["h5diff","-q",root/"ck/ck_000000437.h5",final],check=True)
+            if index==0 and parts==1:
+                subprocess.run(["h5diff","-q",root/"ck"/f"ck_{target:09d}.h5",final],check=True)
                 assert cost["gmres"]==int(stop["gmres"])
                 assert cost["transfers"]==int(stop["h2_transfers"])+int(stop["h2_reuses"])
             endpoints[label] = final
             metrics = describe(label,final)
-            assert metrics["centre_K"]>2000
             measurements.append(dict(**metrics,**cost,newton=sum(int(r["accepted_newton"]) for r in rows)))
             refs = []
             if parts>1:
                 refs.append(f"{case}-{parts//2}")
-            if case!="control":
-                refs.append(f"control-{parts}")
-            if case=="shared":
-                refs.append(f"association-{parts}")
+            refs.extend(f"{earlier}-{parts}" for earlier in cases[:index])
             for ref in refs:
                 for diff in compare(endpoints[ref],final):
                     profiles.append(dict(reference=ref,case=label,**diff))
+    return measurements,profiles
+
+
+def verify(root,trial,out):
+    measurements,profiles = measure_trials(root,trial,437,("control","association","shared"),"hd_response.jl")
+    assert all(r["centre_K"]>2000 for r in measurements)
     out.mkdir()
     save(out/"profiles.csv",profiles)
     save(out/"response.csv",measurements)
