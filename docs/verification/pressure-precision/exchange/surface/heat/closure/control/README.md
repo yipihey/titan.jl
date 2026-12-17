@@ -12,6 +12,10 @@ They contain 6.54e-6 of the cloud H₂ at the last sample.
 
 ## What the LW field affects
 
+The [opacity decomposition and v1 slab test](absorption/README.md)
+separate sustained heating errors from a freely relaxing perturbation
+and examine the molecular photon budget.
+
 Repeat the [frozen gas experiment](../../../../lw/README.md) at
 all 65 endpoints. Scale the group energy and flux together. Evaluate
 the change in local heating over one step in units of cₛ² and the

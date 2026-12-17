@@ -5,7 +5,7 @@ import Titan.PrimordialNet as Net
 using Titan.Residuals: _chem_comp_from_nuc, planck_group_fracs!
 using Titan.FreeEnergyEOS: lnZ_H2
 
-function molecule_row(st,cfg,w,sink,pt,k)
+function endpoint_chemistry(st,cfg,w,sink,pt,k)
     rho,T=st.rho[k],st.T[k]
     X,Y,d_over_h,_=_chem_comp_from_nuc(Float64,rho,cfg,view(w.Yθ,:,k))
     x=view(st.x_chem,:,k)
@@ -14,7 +14,6 @@ function molecule_row(st,cfg,w,sink,pt,k)
     sp=Net.species_densities(rho,X,Y,comp...;args...)
     (;nH,nH2,nHp,ne,nHe,nHep,nHepp,nH_tot)=sp
     @assert nH_tot==sink[:nH_tot][k] && ne==sink[:ne][k]
-    eq=Net.equilibrium_constants(T,nH2,nH,nHp,nHe,nHep,nHepp,ne)
     b=zeros(pt.ng)
     planck_group_fracs!(b,T,pt.ng,cfg.radiation.edges_ev)
     sources=Ref{Any}()
@@ -26,11 +25,18 @@ function molecule_row(st,cfg,w,sink,pt,k)
     # sources, the net rate and H- to match before trusting this replay.
     @assert rhs.nHm==sink[:nHm][k] && rhs.dx_H2==sink[:dxH2_dt][k]
     @assert sources[]==sink[:h2_sources][k]
+    (;rho,T,X,Y,d_over_h,sp,rhs,b,sources=sources[])
+end
+
+function molecule_row(st,cfg,w,sink,pt,k)
+    (;rho,T,X,Y,d_over_h,sp,rhs,sources)=endpoint_chemistry(st,cfg,w,sink,pt,k)
+    (;nH,nH2,nHp,ne,nHe,nHep,nHepp,nH_tot)=sp
+    eq=Net.equilibrium_constants(T,nH2,nH,nHp,nHe,nHep,nHepp,ne)
     row=(;step=st.step,k,T,rho,X,Y,d_over_h,nH_tot,nH,nHp,nH2,nHe,nHep,nHepp,
          ne,nHD=sp.nHD,nDp=sp.nDp,nHm=rhs.nHm,nH2p=rhs.nH2p,
          lnK=eq.lnK_H2,lnK_H=eq.lnK_H,lnK_Hm=eq.lnK_Hm,lnK_H2p=eq.lnK_H2p,
          muH2=eq.dμ[1],muH=eq.dμ[2],lnZH=eq.lnZH_id,lnZH2=lnZ_H2(T,0.),
-         dxdt=rhs.dx_H2,sources[]...)
+         dxdt=rhs.dx_H2,sources...)
     @assert all(isfinite,values(row))
     row
 end
