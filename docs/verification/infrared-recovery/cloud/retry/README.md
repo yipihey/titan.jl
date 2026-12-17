@@ -1,5 +1,8 @@
 # Why Run 97 cut its step from 529 s to 13 s
 
+The [additional timing schedules](refinement/README.md) test the
+sensitivity of the infrared flux to the requested comparison clocks.
+
 Keep the coupled Lyman–Werner (LW) accuracy tests. The direct
 photodissociation rate is small under the current shielding prescription,
 but the timestep cut came from the infrared (IR) group. The existing

@@ -141,6 +141,16 @@ need for more accurate exchange arithmetic at higher optical depth.
 
 ## Verification
 
+The [live explorer check](explorer.json) matched all 689 published
+frames (37,021,348 profile bytes) to the Run 98 export through
+Tailscale Funnel. For checkpoints 648–668, independently compare
+both clock words, central temperature and log number density, radial
+profiles of density, temperature, outer radius, enclosed mass and
+six species at publication precision. Repeat on a later publication
+with `python3 -B scripts/explorer/verify.py "$URL" run98 "$R98" --checkpoints 648 668`.
+The fixture archives hold selected intervals only. This command
+needs the managed run and the matching service.
+
 Use Bash, Python 3.11, HDF5 tools and the verification checkout.
 The original three Run 98 inputs are in adjacent archives. The
 new archive holds the raw timing logs, flattened sampling reports,
