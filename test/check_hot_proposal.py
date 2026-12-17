@@ -40,7 +40,11 @@ def capture(run,out):
             break
     else:
         raise ValueError("Need the upper checkpoint bracketing the proposal")
-    archive(run,START,step,out)
+    capture_interval(run,START,step,out)
+
+
+def capture_interval(run,start,stop,out):
+    archive(run,start,stop,out)
     for name in SOURCES:
         path=Path("source/src/solver")/name
         (out/path).parent.mkdir(parents=True,exist_ok=True)
@@ -287,12 +291,14 @@ if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=["capture","trace","compare","refine"])
+    parser.add_argument("mode",choices=["capture","recovery","trace","compare","refine"])
     parser.add_argument("source",type=Path)
     parser.add_argument("out",type=Path)
     args=parser.parse_args()
     if args.mode=="capture":
         capture(args.source,args.out)
+    elif args.mode=="recovery":
+        capture_interval(args.source,660,668,args.out)
     else:
         args.out.mkdir()
         observed_case=explain(args.source,args.out)

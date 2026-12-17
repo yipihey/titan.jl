@@ -24,7 +24,7 @@ function verify_cloud_inputs(root,manifest,steps)
     return hashes
 end
 
-function verified_replay_context(root,manifest,steps)
+function verified_replay_context(root,manifest,steps;exact_runtime=false)
     verify_cloud_inputs(root,manifest,steps)
     # A cloud_slice has no mutable writer state. Use its last requested
     # checkpoint for the grid check after verifying every requested digest.
@@ -32,7 +32,7 @@ function verified_replay_context(root,manifest,steps)
         cfg = Titan.load_config(joinpath(root,"config.toml"))
         return archived_cloud_state(root,cfg,last(steps)),cfg,Experiment.read_boundary(joinpath(root,"boundary.toml"))
     end
-    Experiment.restore(root)
+    exact_runtime ? Experiment.restore(root;exact_runtime=true) : Experiment.restore(root)
 end
 
 # Trial solvers can change the heat flux. Recompute the endpoint residual

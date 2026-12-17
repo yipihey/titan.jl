@@ -8,7 +8,7 @@ include("../scripts/verified_cloud.jl")
 include("../scripts/cloud_refinement.jl")
 include("../scripts/cloud_window_steps.jl")
 
-function control_window(lit,root,out,step)
+function control_window(lit,root,out,step;land=true)
     cfg=load_config(joinpath(root,"config.toml"))
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
     st=archived_cloud_state(root,cfg,step)
@@ -25,6 +25,7 @@ function control_window(lit,root,out,step)
         end
     end
 
+    land || return
     # Use the last archived sample strictly below the comparison time.
     @assert _clock(st)<target
     while true
@@ -38,8 +39,10 @@ function control_window(lit,root,out,step)
     @assert _clock(st)==target
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-@assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
-install_observer(ARGS[2];transform=trace)
-observe_gates(ARGS[2])
-Base.invokelatest(control_window,ARGS[1:3]...,parse(Int,ARGS[4]))
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
+    install_observer(ARGS[2];transform=trace)
+    observe_gates(ARGS[2])
+    Base.invokelatest(control_window,ARGS[1:3]...,parse(Int,ARGS[4]))
+end

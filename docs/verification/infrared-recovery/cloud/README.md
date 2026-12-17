@@ -1,5 +1,9 @@
 # Run 98 from z = 19
 
+The [hot line transfer and gas balance study](transfer/README.md)
+measures the cost of H₂ transfer and tests how rounding of individual
+radiation energies affects the coupled gas equation at step 666.
+
 The [Run 97 timestep investigation](retry/README.md) compares both
 continuous runs near 34,000 K and traces the gas and radiation tests
 that forced the older solver to take much shorter steps.

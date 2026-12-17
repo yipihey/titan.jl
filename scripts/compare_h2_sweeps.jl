@@ -1,9 +1,12 @@
 # Compare two implementations of the H₂ formal solution in one process.
 # BASE is a trusted local solver checkout. Both solvers use the candidate's
 # gas state extraction, collision data, quadrature controls and tolerance.
-# Arguments: BASE TABLES NEW_OUT PAIRS RUN STEP [RUN STEP ...]
-include("experiment.jl")
+# By default the active project is the candidate. With --candidate,
+# keep the active solver for input preparation and load only the candidate
+# line module from the supplied checkout.
+# Arguments: [--candidate] CHECKOUT TABLES NEW_OUT PAIRS RUN STEP [RUN STEP ...]
 using Titan, SHA
+include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 using Titan.Trbdf2: _line_snapshot, _transfer_inputs, _line_continuum
 using Titan.Residuals: build_old_stage, EqLayout
 
@@ -40,9 +43,32 @@ end
 const FIELDS = (:pops,:Jbar,:Lstar,:β_eff,:J_eff,:Λ_net,:Λ_coll,:Λ_cont,:luminosity)
 bits(a) = reinterpret(UInt64,vec(a))
 
-function compare_runs(out,root,k,tables,reps,table_root)
+# Count velocity samples per transition in one formal sweep. Verify the
+# optimized interval against every shell on each leg independently.
+function ray_work(code,x,stats)
+    grid = Titan.H2Lines._grid(x.T,x.u,2)
+    rays = Titan.H2Lines._rays(x.r,x.u,1)
+    length(grid.v)==stats.bins && length(rays)==stats.rays || error("Unexpected quadrature")
+    total = active = local_bins = 0
+    for ray in rays
+        bins = code._ray_bins(ray,grid)
+        for leg in (-1,1), k in ray.first:length(x.T)
+            total += stats.bins
+            active += length(bins)
+            for b in eachindex(grid.v)
+                if abs((grid.v[b]-leg*ray.shift[k])/grid.widths[k]) < 6
+                    b in bins || error("Omitted a nonzero profile")
+                    local_bins += 1
+                end
+            end
+        end
+    end
+    (;total,active,local_bins)
+end
+
+function compare_runs(out,root,k,tables,reps,table_root,implementations)
     input = inputs(root,k,tables,table_root)
-    a,b = (runner(code,tables,input) for code in (Reference.H2Lines,Titan.H2Lines))
+    a,b = (runner(code,tables,input) for code in implementations)
     for i in 0:reps
         # Warm both implementations before sampling, alternating the order
         # to reduce systematic temperature and scheduling bias.
@@ -66,6 +92,10 @@ function compare_runs(out,root,k,tables,reps,table_root)
         end
         id = (;run=basename(root),step=k)
         if i==0
+            if isdefined(last(implementations),:_ray_bins)
+                counts = ray_work(last(implementations),input.x,stats)
+                Experiment.append_row(joinpath(out,"support.csv"),(;id...,counts...))
+            end
             for name in FIELDS
                 x = getproperty(a.ws,name)
                 sha = bytes2hex(sha256(reinterpret(UInt8,vec(x))))
@@ -83,19 +113,23 @@ function compare_runs(out,root,k,tables,reps,table_root)
     end
 end
 
-function main(args)
+function main(args;candidate=false)
     base,root,out = args[1:3]
     reps = parse(Int,args[4])
     length(args)>=6 && iseven(length(args)) && reps>0 || error("Expected BASE TABLES NEW_OUT PAIRS RUN STEP [RUN STEP ...]")
     Threads.nthreads()==1 && Experiment.BLAS.get_num_threads()==1 || error("Expected a single CPU")
     tables = Experiment.H2Inputs.load(root)
+    implementations = (Reference.H2Lines,Titan.H2Lines)
+    candidate && (implementations=reverse(implementations))
     mkdir(out)
     for i in 5:2:length(args)
-        compare_runs(out,args[i],parse(Int,args[i+1]),tables,reps,root)
+        compare_runs(out,args[i],parse(Int,args[i+1]),tables,reps,root,implementations)
     end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    candidate = first(ARGS)=="--candidate"
+    candidate && popfirst!(ARGS)
     Base.include(Reference,abspath(ARGS[1],"src","kinetics","H2Lines.jl"))
-    Base.invokelatest(main,ARGS)
+    Base.invokelatest(main,ARGS;candidate)
 end
