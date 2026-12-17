@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [hot Run 84 endpoints](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/README.md)
+show why an H₂-only test is unsafe. A one-part-per-million perturbation
+in the band can affect gas heating even when the direct dissociation
+rate is negligible. Keep the coupled gas and radiation tests active.
+
 The [native Eulerian cloud through one million years](origin/chemistry/span/native/README.md)
 includes two grids and a verified continuation. LW never determined the
 maximum in 88 timestep estimates or exceeded the ordinary Newton update

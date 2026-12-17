@@ -1,5 +1,8 @@
 # Native infrared power matching
 
+See the [Run 84 analysis](density/README.md) for the later collapse,
+LW heating sensitivity, thermal replays and the 101-shell comparison.
+
 The solver is on `science-ir-power` at
 `f3655f905a305c94740e5b13b1698f3f278908e5`. The verification
 scripts run from this checkout with Julia's project set to that

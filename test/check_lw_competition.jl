@@ -80,5 +80,7 @@ function competition(lit,root,pin,schedule,series,out,origin,first_step,last_ste
     verify_cloud_inputs(root,pin,0,23)
 end
 
-length(ARGS)==9 || error("Expected TABLES ROOT PIN SCHEDULE SERIES OUT ORIGIN FIRST LAST")
-competition(ARGS[1:6]...,parse.(Int,ARGS[7:9])...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    length(ARGS)==9 || error("Expected TABLES ROOT PIN SCHEDULE SERIES OUT ORIGIN FIRST LAST")
+    competition(ARGS[1:6]...,parse.(Int,ARGS[7:9])...)
+end

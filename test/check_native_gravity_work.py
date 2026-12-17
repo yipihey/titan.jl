@@ -7,13 +7,18 @@ import tomllib
 from check_native_cloud_lw import read, require
 
 
-def summary(run, table, rates):
+def summary(run, table, rates, *, refined=False):
     status = tomllib.loads((run/"status.toml").read_text())
-    require(status["state"]=="failed" and status["step"]==190 and
-            status["attempt_dt_s"] < tomllib.loads((run/"config.toml").read_text())["solver"]["dt_min"],
-            "Expected the failed step after 190")
+    if refined:
+        require(status["state"]=="wall_budget" and status["nz"]==86 and
+                status["step"]==status["snapshot_step"]==234,
+                "Expected Run 84 through its wall budget")
+    else:
+        require(status["state"]=="failed" and status["step"]==190 and
+                status["attempt_dt_s"] < tomllib.loads((run/"config.toml").read_text())["solver"]["dt_min"],
+                "Expected the failed step after 190")
     steps = read(table)
-    require([int(r["step"]) for r in steps]==list(range(1,191)), "Incomplete trajectory")
+    require([int(r["step"]) for r in steps]==list(range(1,status["step"]+1)), "Incomplete trajectory")
     core = [r for r in read(rates/"energy.csv") if r["zone"]=="1"]
     for i,(step,heat,row) in enumerate(zip(steps[154:],core,read(rates/"gravity.csv"),strict=True),155):
         require(int(step["step"])==int(heat["step"])==int(row["step"])==i and
@@ -33,7 +38,9 @@ def summary(run, table, rates):
 
 
 if __name__=="__main__":
-    rows = list(summary(*map(Path,sys.argv[1:])))
+    args = sys.argv[1:]
+    refined = args[:1]==["--refined"]
+    rows = list(summary(*map(Path,args[1:] if refined else args),refined=refined))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

@@ -1,4 +1,4 @@
-"""Compare central cloud states at matched clocks on the 71 and 86 shell meshes."""
+"""Compare central cloud states at matched clocks after refining the first sphere."""
 import csv
 import math
 from pathlib import Path
@@ -15,7 +15,8 @@ def comparison(coarse, fine, histories):
             raise ValueError("Expected an initial cloud with regular origin")
         states.append(state)
     a, b = states
-    if len(a["r"]) != 72 or len(b["r"]) != 87 or a["r"][1] != b["r"][16]:
+    sizes = (len(a["r"])-1,len(b["r"])-1)
+    if sizes not in ((71,86),(86,101)) or a["r"][1] != b["r"][16]:
         raise ValueError("Unexpected first sphere")
     # The two log meshes are constructed separately. Report their actual offsets.
     offsets = {}
@@ -23,7 +24,7 @@ def comparison(coarse, fine, histories):
         pairs = zip(a[key][1:], b[key][16:], strict=True)
         offsets["initial_rel_"+key] = max(abs(x-y)/max(abs(x),abs(y)) if x != y else 0.
                                           for x, y in pairs)
-    for nz, table in zip((71, 86), histories, strict=True):
+    for nz, table in zip(sizes, histories, strict=True):
         with table.open() as stream:
             records = list(csv.DictReader(stream))
         for target in (100000, 1000000, 3000000):

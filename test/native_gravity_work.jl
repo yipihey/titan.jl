@@ -34,14 +34,15 @@ function centre(st,cfg,bc,w)
         nuclear=w.eps_n_z[1],jeans=w.csθ[1]*sqrt(π/(G_NEWTON*st.rho[1]))/r[2])
 end
 
-function history80(lit,root,out)
+function gravity_history(lit,root,out,first=155,last=190)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     replay_tables(lit,root)
     rates=NamedTuple[]
-    energy_history(root,out,155,190,3;observe=(args...)->push!(rates,centre(args...)))
+    energy_history(root,out,first,last,3;observe=(args...)->push!(rates,centre(args...)))
     for row in rates
         Experiment.append_row(joinpath(out,"gravity.csv"),row)
     end
 end
 
-history80(ARGS...)
+length(ARGS) in (3,5) || error("Expected LIT RUN OUTPUT [FIRST LAST]")
+gravity_history(ARGS[1:3]...,parse.(Int,ARGS[4:end])...)
