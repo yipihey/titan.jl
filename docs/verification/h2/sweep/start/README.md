@@ -7,6 +7,10 @@ show that the midpoint predictor accounts for most of the difference
 from the control. This is a one-step experiment on a cold collapsing
 cloud. The production runs continue independently.
 
+The [integrated solver check](restart/README.md) separates the effect of
+the infrared thermal correction from the population starting guess and
+tests continuation through the next saved clock.
+
 ## Which work is avoided?
 
 One transfer repeatedly traces all rays to update populations by

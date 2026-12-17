@@ -10,9 +10,9 @@ const TR = Titan.Trbdf2
 const accelerated = Ref(false)
 const calls = NamedTuple[]
 
-function install_trial(root)
+function install_trial(root;source=source_function)
     h2 = ("c0b821a6b40d93c573dcd0a8b81ecafd4ed82ce43271195b89c793939a77f947",)
-    file,body = source_function(root,"kinetics/H2Material.jl","material_field!";
+    file,body = source(root,"kinetics/H2Material.jl","material_field!";
         supported=("d1559c303db228f6273915e26cd2fc2eb8b009210bcf687b057b3a916475d9ca",))
     key = "stats.converged ||"
     @assert count(key,body)==1
@@ -20,7 +20,7 @@ function install_trial(root)
         push!(Main.calls,(;warm=get(kwargs,:warm_start,false),stats.niters,stats.max_dp,
                            formal=stats.niters+1,stats.bins,stats.rays))
         """*key),file)
-    file,body = source_function(root,"solver/H2Coupling.jl","_transfer!";supported=h2)
+    file,body = source(root,"solver/H2Coupling.jl","_transfer!";supported=h2)
     for (old,new) in (
          "sink,cfg,bc)\n    input"=>"sink,cfg,bc;guess=nothing)\n    input",
          "    field = material_field!"=>"    guess===nothing || Main.local_guess!(lines.ws,input,guess)\n    field = material_field!",
@@ -31,7 +31,7 @@ function install_trial(root)
         body=replace(body,old=>new)
     end
     Base.include_string(TR,body,file)
-    file,body = source_function(root,"solver/H2Coupling.jl","_solve_stage!";
+    file,body = source(root,"solver/H2Coupling.jl","_solve_stage!";
                                 arguments="lines::H2Coupling",supported=h2)
     # A predicted solve cannot close the endpoint. Never warm-start a
     # refresh that can become a checkpoint or enter the replay cache.
@@ -80,6 +80,8 @@ function trial(lit,root,out,number,modes...)
     end
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-install_trial(ARGS[2])
-Base.invokelatest(trial,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    install_trial(ARGS[2])
+    Base.invokelatest(trial,ARGS...)
+end

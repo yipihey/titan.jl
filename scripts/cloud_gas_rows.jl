@@ -5,6 +5,12 @@ function source_function(root,path,name;arguments="",supported=nothing)
     digest = Experiment.digest(file)
     digest == Experiment.digest(joinpath(root,"source","src",path)) ||
         error("Archived $path differs from active project")
+    pinned_method(file,name;arguments,supported)
+end
+
+function pinned_method(file,name;arguments="",supported)
+    path = basename(file)
+    digest = Experiment.digest(file)
     isnothing(supported) || digest in supported || error("Unsupported $path")
     src = read(file,String)
     signature = "function "*name*"("*arguments
