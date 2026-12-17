@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [Run 88 stopping experiment](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/weak/README.md)
+reduced linear iterations from 820 to 159 at step 109, but increased
+peak LW energy twentyfold. A second test matching the original state
+saved no work. Both experiments remain offline.
+
 The [Run 88 retry study](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/retry/README.md)
 finds costly stalls in LW flux and infrared energy. Shortening failed
 attempts saved 42.6% of linear iterations across three selected steps
