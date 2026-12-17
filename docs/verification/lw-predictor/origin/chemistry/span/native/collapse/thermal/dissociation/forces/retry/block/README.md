@@ -2,6 +2,10 @@
 
 [Results](summary.csv) · [Archived probes](block.tar.xz) · [Original failure](../README.md)
 
+The [TR-BDF2 experiment](collocation/README.md) tests a positive
+midpoint variable and matches the original solver's physical duration
+including its rejected attempts in the work comparison.
+
 The first sphere extends from zero to 0.03 solar radii. All trials
 start from the same 100-shell state at step 133. These are separate
 replays with the original source, opacity tables, dark matter, inflow,
