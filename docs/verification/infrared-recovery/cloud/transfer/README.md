@@ -1,7 +1,8 @@
 # Run 98 at the start of accretion
 
 [Transfer comparisons](operators.csv) · [Whole-step profiles](samples.csv) ·
-[Gas tests](recovery.csv) · [Replay data](results.tar.xz)
+[Gas tests](recovery.csv) · [Replay data](results.tar.xz) ·
+[Matched timestep tests](grid/README.md)
 
 ## Where the time goes
 
