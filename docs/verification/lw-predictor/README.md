@@ -1,9 +1,9 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
-[Run 89](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/managed/README.md)
-starts at z = 19 with the angular correction. It reaches 100,000 years
-in 34 steps with no retries. Warm steps cost 24.7% more in this easy
-interval. In a separate [cold collapse test](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/cold77/README.md)
+[Runs 89 and 90](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/managed/README.md)
+start at z = 19 with the angular correction and reach one million years
+in 52 steps. Warm steps cost 23.4% more in this early interval.
+In a separate [cold collapse test](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/cold77/README.md)
 time refinement improves the gas and H₂ results while the very weak
 LW profile remains unresolved.
 

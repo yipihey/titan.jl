@@ -1,4 +1,4 @@
-# Run 89 from the z = 19 cloud
+# Runs 89–90 from the z = 19 cloud
 
 [Costs and endpoint comparisons](costs.csv) · [Per-step audit](history.csv) · [Mobile test](live.jsonl) · [Run archive](managed.tar.xz)
 
@@ -52,6 +52,21 @@ chemistry diagnostic is 4.51e-6 or less. These numbers describe this
 early segment. They do not establish spectral accuracy, as the
 [cold step 77 study](../cold77/README.md) demonstrates.
 
+## One million years
+
+[Cumulative work table](costs-1M.csv) · [History through 1 Myr](history-1M.csv) · [Run 90 archive](managed-1M.tar.xz)
+
+Run 90 continues Run 89 from step 34 and reaches exactly 3.15576e13 s
+at step 52. The central gas is at 186.53 K and 6.3382e-21 g cm⁻³.
+The maximum differences across all shells from the gas-checked
+control are 4.63e-8 K in temperature and 6.54e-15 in H₂ fraction or
+less. Over both segments each solver took 405 accepted Newton iterations,
+164 H₂ transfers and two time error retries. Neither rejected a Newton
+solve. The corrected solver reduced total GMRES work from 970 to 869
+iterations. Step time excluding the first step of each process rose
+from 254.57 to 314.07 s. The large savings at selected high-density
+steps therefore cannot be applied to the whole cloud history.
+
 ## Restart test
 
 [Work and energy at the restart](restart.csv)
@@ -96,6 +111,12 @@ python3 -B test/check_thermal_mesh.py --precond-lw --segments 1 \
 python3 -B scripts/native_collapse.py --lw --central --mass-closure \
     "$root/managed/z101" | cmp - "$here/history.csv"
 python3 -B test/check_cloud_restart.py "$root/managed/z101" "$here/restart.csv" 14
+(cd "$here" && shasum -a 256 -c 1M.sha256)
+tar -xf "$here/managed-1M.tar.xz" -C "$root"
+python3 -B test/check_thermal_mesh.py --precond-lw --segments 2 \
+    "$root/checked" "$root/managed" | cmp - "$here/costs-1M.csv"
+python3 -B scripts/native_collapse.py --lw --central --mass-closure \
+    "$root/managed"/{z101,z101-1M} | cmp - "$here/history-1M.csv"
 ```
 
 To repeat the fresh workspace experiment, keep all numerical libraries
