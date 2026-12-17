@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In [later Run 88 replays](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/later/README.md)
+the corrected solver accepted the full step 151 proposal. Run 88
+rejected twice and advanced one quarter as far. The
+[time refinement study](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/refined/README.md)
+found about fourfold smaller differences in temperature, density,
+H₂ fraction and escaped H₂ energy on the final halving.
+
 The [integrated solver](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/integrated/README.md)
 reproduces the prototype's iteration counts, gas temperature, chemistry
 and H₂ stage records on three selected steps. Warm steps took 9.65–10.03 s.

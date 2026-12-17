@@ -1,5 +1,8 @@
 # Can the original time proposal be accepted?
 
+The [time refinement study](../refined/README.md) checks the full
+proposal against two, four and eight equal steps.
+
 [Results](results.csv) · [Inputs, checkpoints and outputs](later.tar.xz) · [Solver integration](../integrated/README.md)
 
 The first experiment selected steps 108, 109 and 114. This check takes
