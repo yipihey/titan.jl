@@ -2,6 +2,8 @@
 
 The [molecular core study](molecular/README.md) continues Run 92 to
 the first saved central H₂ fraction above one half.
+The [timestep study](growth/README.md) identifies the equations
+responsible for retries and compares two controllers at the same clock.
 
 [Force measurements](moments.csv) · [Checkpoints and profiles](pressure.tar.xz) · [Mobile checks](mobile.jsonl)
 
