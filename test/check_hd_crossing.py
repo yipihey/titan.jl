@@ -17,7 +17,7 @@ def describe(name, path):
                 centre_HD=data["x_chem_6"][0])
 
 
-def check(root, trial, out):
+def check(root, trial, out, *, match_only=False):
     if not __debug__:
         raise ValueError("Assertions required for trajectory checks")
     pin = root/"pin"
@@ -30,22 +30,27 @@ def check(root, trial, out):
     last = stamp(original[-1],"time")
     extension = clock_after(last, clock(ck(436),precise=True)[2])
     # trajectory needs only the last clock for a prescribed sequence.
-    target = dict(time_s=extension[0], time_lo_s=extension[1])
-    log, end = trajectory(root, trial, 422, start, [target], targets=[last,extension])
+    goals = [last] if match_only else [last,extension]
+    target = dict(time_s=goals[-1][0], time_lo_s=goals[-1][1])
+    log, end = trajectory(root, trial, 422, start, [target], targets=goals)
     shared = [r for r in log if r["goal"]=="1"]
     extra = [r for r in log if r["goal"]=="2"]
     match = trial/f'trial-{shared[-1]["step"]}.h5'
     assert stamp(shared[-1],"time")==last
-    results = [summary("original", original), summary("intersection", shared),
-               summary("extension", extra)]
+    results = [summary("original", original), summary("intersection", shared)]
+    if not match_only:
+        results.append(summary("extension", extra))
     assert results[0]["duration_s"]==results[1]["duration_s"]
     states = [describe(name,path) for name,path in (("initial",ck(422)),("original",ck(451)),
-                                                   ("intersection",match),("extension",end))]
+                                                   ("intersection",match))]
+    if not match_only:
+        states.append(describe("extension",end))
     assert states[0]["peak_K"] < 1862.606660650243 and states[-1]["centre_K"] > 2000
     out.mkdir()
     save(out/"work.csv", results)
     save(out/"states.csv", states)
     save(out/"profiles.csv", compare(ck(451),match))
+    return log,match,end
 
 
 if __name__ == "__main__":

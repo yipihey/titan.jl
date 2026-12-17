@@ -1,5 +1,9 @@
 # Neutral HD formation at the later intersection
 
+The [matched crossing and refinement](results/README.md) isolate
+the rate switch in the Run 95 solver and check restart, conservation,
+and the original controller proposal on the experimental branch.
+
 [Rate balance](rates.csv) · [LW analysis](lw.md) · [Original discontinuity](../README.md)
 
 The experimental solver commit `6607545c565d626c57a2536a90d3b4e5048c1388`
