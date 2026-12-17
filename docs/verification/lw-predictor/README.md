@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+Across [eleven matched Run 96 steps](control/collapse/history/hot/README.md)
+lower LW weights saved 12 of 1,431 linear iterations and no Newton updates
+or H₂ transfers. The hottest controller checks at 10,115 and 13,070 K
+were limited by H₂ abundance. Even weak forward photodissociation can
+coexist with strong gas heating sensitivity. Keep full coupling.
+
 Across [eight matched Run 96 probes](control/collapse/history/dense/README.md)
 lower LW weights inside GMRES saved two of 1,146 linear iterations.
 Keep the normal convergence checks. Central density set the time
