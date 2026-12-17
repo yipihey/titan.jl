@@ -9,13 +9,13 @@ using Titan.Trbdf2: C2, _line_snapshot
 using Titan.Residuals: build_old_stage, _resid_ws
 
 function inspect_spacing(tables,root,pin,out,first,last)
-    verify_cloud_inputs(root,pin,first,last)
-    latest,cfg,bc = Experiment.restore(root)
+    latest,cfg,bc = verified_replay_context(root,pin,first:last)
     replay_tables(tables,cfg)
     L = Experiment.check_layout(latest,cfg)
     ispath(out) && error("Need a fresh output")
     for step in first:last
         st = archived_cloud_state(root,cfg,step)
+        st.r==latest.r || error("Expected a fixed grid")
         old = build_old_stage(st,cfg;ir_snapshot=true)
         sink = _line_snapshot(st,old,cfg,bc,L,st.dt_next,1.,nothing)
         w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)

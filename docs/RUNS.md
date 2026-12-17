@@ -379,6 +379,11 @@ A numerical stop carries no implication for stellar death.
   net heating to the neutral three-body term alone. Separate Float32
   rounding can give a magnitude slightly above unity. The same quantity
   is available in Structure, at the density peak and in CSV exports.
+- Use `?run=run92&view=lw-range&step=194` to count shells outside the
+  10–10,000 K temperature range documented for H₂ self-shielding.
+  Structure and profile CSVs give the individual flags. The count is
+  a lower bound when Float32 rounding hides which side of a boundary
+  the temperature lies on. This diagnostic leaves the rates unchanged.
 - Use `?run=run92&view=hd-exchange&step=151` for the signed HD
   exchange rate divided by that same sum of absolute rates. Negative
   values indicate loss of H₂. The [stationary comparison](verification/pressure-precision/exchange/pool/README.md)

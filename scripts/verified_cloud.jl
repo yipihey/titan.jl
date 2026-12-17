@@ -24,21 +24,23 @@ function verify_cloud_inputs(root,manifest,steps)
     return hashes
 end
 
-# Trial solvers can change the heat flux. Recompute the endpoint residual
-# without requiring an exact match to the original explorer heat profile.
-trial_replay(observe,root,manifest,out,first,last,n) =
-    trial_replay(observe,root,manifest,out,first:last,n)
-function trial_replay(observe,root,manifest,out,steps,n;ir_snapshot=false)
+function verified_replay_context(root,manifest,steps)
     verify_cloud_inputs(root,manifest,steps)
     # A cloud_slice has no mutable writer state. Use its last requested
     # checkpoint for the grid check after verifying every requested digest.
     if !isfile(joinpath(root,"latest.toml")) && isfile(joinpath(root,"pin","prefix.sha256"))
         cfg = Titan.load_config(joinpath(root,"config.toml"))
-        latest = archived_cloud_state(root,cfg,last(steps))
-        bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
-    else
-        latest,cfg,bc = Experiment.restore(root)
+        return archived_cloud_state(root,cfg,last(steps)),cfg,Experiment.read_boundary(joinpath(root,"boundary.toml"))
     end
+    Experiment.restore(root)
+end
+
+# Trial solvers can change the heat flux. Recompute the endpoint residual
+# without requiring an exact match to the original explorer heat profile.
+trial_replay(observe,root,manifest,out,first,last,n) =
+    trial_replay(observe,root,manifest,out,first:last,n)
+function trial_replay(observe,root,manifest,out,steps,n;ir_snapshot=false)
+    latest,cfg,bc = verified_replay_context(root,manifest,steps)
     L = Experiment.check_layout(latest,cfg)
     !isempty(steps) && all(i -> 1 <= i <= latest.step,steps) && 1 <= n < latest.nz && L.ng > 0 &&
         cfg.convection.enabled && cfg.mesh.regular_centre && cfg.mesh.mode === :eulerian ||

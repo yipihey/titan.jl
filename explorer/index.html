@@ -609,6 +609,8 @@ const PANELS = [
   { s: "struct", t: "LW forward rate × step duration", log: true, cur: true, leg: true,
     c: [["lw_unshielded","before shielding",false,false,"--run-b"], ["lw_direct","after shielding",false,false,"--run-a"]] },
   { s: "struct", t: "H₂ self-shielding factor", log: true, cur: true, c: [["lw_shield"]] },
+  { s: "struct", t: "Temperature outside LW shielding fit", cur: true, ref: 0,
+    c: [["lw_outside_fit","outside = 1"]] },
   { s: "struct", t: "H nuclei omitted in H⁻ and H₂⁺ (fraction)", log: true, cur: true, c: [["omitted_trace"]] },
   { s: "struct", t: "Omitted molecular ion charge / electron density", cur: true, c: [["omitted_charge"]] },
   { s: "struct", t: "Outward H₂ column (cm⁻²)", log: true, cur: true, c: [["lw_column"]] },
@@ -1179,6 +1181,12 @@ couplingNotes.lw_peak_shell = peakPrecision + lwStepNote;
 couplingTracks.lw_peak_candidates = ["LW · possible peak shells",false];
 couplingNotes.lw_peak_candidates = "Number of possible peak shells for fractional LW change. " + candidateNote;
 couplingNotes.lw_step_zones = "Includes shells with zero net LW rate. " + lwStepNote;
+const lwFitNote = "Titan documents its H₂ self-shielding fit for 10 to 10,000 K. One marks a shell outside that range, zero a shell inside. Missing temperatures and Float32 log temperatures rounded exactly to a boundary leave gaps. This checks temperature only. It does not certify the molecular column or the LW flux.";
+couplingTracks.lw_outside_zones = ["LW · shells outside shielding fit",false];
+couplingNotes.lw_outside_zones = "Count of shells definitely outside the fit in each saved profile. Gaps in individual shells make this a lower bound. " + lwFitNote;
+function lwOutsideFit(logT) {
+  return !finite(logT) || logT===1 || logT===4 ? NaN : Number(logT<1 || logT>4);
+}
 couplingTracks.max_dt_over_chem = ["H₂ · largest step / chemical time",true];
 couplingTracks.fastest_chem_zone = ["H₂ · shell with shortest chemical time",false];
 couplingTracks.chem_zones = ["H₂ · shells with a defined chemical time ratio",false];
@@ -1693,6 +1701,9 @@ async function loadRun(e, retry=true) {
     if (deriveHDShare) desc.h2_hd_share = hdShareNote;
     const deriveLW = checkRates && !("h2_lw_share" in desc);
     if (deriveLW) desc.h2_lw_share = lwShareNote;
+    const checkLWFit = checkRates && desc.logE_3?.includes("(LW)") && desc.logT?.includes("T_gas [K]") &&
+      !("lw_outside_fit" in desc) && !meta.scalars.includes("lw_outside_zones");
+    if (checkLWFit) desc.lw_outside_fit = lwFitNote;
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
@@ -1828,6 +1839,10 @@ async function loadRun(e, retry=true) {
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
       if (deriveFraction) f.h2_net_fraction = mapZones(f.h2_rate_net,(_,j)=>netFraction(f,j));
       if (deriveHDShare) f.h2_hd_share = mapZones(f.h2_rate_hd,(rate,j)=>netFraction(f,j,rate));
+      if (checkLWFit) {
+        const flags = f.lw_outside_fit = mapZones(f.logT,lwOutsideFit);
+        s.lw_outside_zones = flags.some(finite) ? flags.reduce((n,x)=>n+Number(x===1),0) : NaN;
+      }
       if (deriveLW) {
         f.h2_lw_share = mapZones(f.h2_rate_lw,(rate,j)=>netFraction(f,j,Math.abs(rate)));
         let peak = -Infinity;
@@ -1979,6 +1994,7 @@ async function loadRun(e, retry=true) {
       if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     if (deriveChemPeak && frames.some(fr=>fr.s.chem_zones>0)) derived.push(...chemKeys);
     if (deriveLWPeak && frames.some(fr=>fr.s.lw_step_zones>0)) derived.push(...lwStepKeys);
+    if (checkLWFit) derived.push("lw_outside_zones");
     for (const {key} of peaks) if (frames.some(fr=>fr.s[key]>0)) derived.push(key);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
@@ -2746,6 +2762,10 @@ function chips() {
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
   if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+  if (finite(s.lw_outside_zones)) {
+    const uncertain = RUNS[ST.run].frames[ST.i].f.lw_outside_fit?.some(Number.isNaN);
+    add("Outside LW fit · 10–10,000 K", (uncertain ? "≥" : "") + s.lw_outside_zones + (s.lw_outside_zones===1 ? " shell" : " shells"));
+  }
   if (finite(s.M_star)) add("Mach 0.1 core mass", fmt(s.M_star) + " M☉"); if (finite(s.R_star)) add("Core radius", fmt(s.R_star) + " R☉");
   if (finite(s.r_ph)) { add("r_ph", fmt(s.r_ph) + " R☉"); add("T_eff", fmt(s.T_eff_lum) + " K"); add("L_ph", fmt(s.L_ph) + " L☉") }
   if (finite(s.L_nuc) && s.L_nuc > 0) add("L_nuc", fmt(s.L_nuc) + " L☉");
@@ -4020,6 +4040,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["ir-gap","ir_end_gap"],["ir-first","ir_first_gap"],["lw-weight","lw_inner_weight"],
     ["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"],
     ["lw-step","lw_peak_step"],
+    ["lw-range","lw_outside_zones"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],

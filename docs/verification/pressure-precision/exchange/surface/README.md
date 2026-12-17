@@ -75,6 +75,8 @@ the true error of the converged field. The probe stops at step 193
 because the next central temperature, 11,085 K, exceeds the 10,000 K
 range documented for `h2_lw_shield` in the solver's AtomicData.jl.
 The continuing run extrapolates that function. No switch was added.
+The [next interval](heat/README.md) quantifies the molecular inventory
+outside this range and checks the continuum energy residuals.
 
 ## Reproduce
 
