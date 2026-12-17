@@ -40,7 +40,7 @@ def schedule(source,folder,window,last):
         if arm=="control":
             require(cap==proposal and all(v==originals[i][k] for k,v in e.items() if k!="wall_s"),
                     "Original solver decisions differ")
-        elif pieces>1:
+        elif arm in ("matched","half","quarter"):
             require(cap==float(originals[i//pieces]["dt_s"])/pieces==float(e["dt_s"])<=proposal
                     and len(trial)==1,"Failed exact subdivision")
             if (i+1)%pieces==0:
@@ -85,11 +85,11 @@ def audit(source,study,first,last,arms):
         yield from compare_work(samples)
 
 
-def orders(study,first,last):
+def orders(study,first,last,coarse="control"):
     """Localize differences in the nested sequence, excluding the free predictor."""
     for n in range(first+1,last+1):
         paths=[path(study/arm,first+(n-first)*pieces)
-               for arm,pieces in (("control",1),("half",2),("quarter",4))]
+               for arm,pieces in ((coarse,1),("half",2),("quarter",4))]
         pairs=[{d["field"]:d for d in compare(a,b)} for a,b in zip(paths,paths[1:])]
         for field in ("rho","T","u","x_chem_2","x_chem_6","E_1","E_2","E_3"):
             a,b=(p[field] for p in pairs)

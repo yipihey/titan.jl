@@ -49,11 +49,9 @@ step or residual test. The accepted time error is 0.2075 from
 chemistry in shell 16, with LW energy contributing 5.26 × 10⁻⁸
 to the maximum test. The discarded stage never reaches this test.
 
-The useful next check is whether the residuals arise from cancellation
-in the gas and radiation exchange or from an incomplete diagonal
-correction. Re-evaluate the stage terms at higher precision and check
-the local response to representable changes in each energy. Keep the
-gas and transfer checks. This trace alone gives no guarantee that
+The [exchange arithmetic experiment](spacing/README.md) separates
+rounding in the energy sum, absorption and stage average. It retains
+the gas and transfer checks. This trace alone gives no guarantee that
 relaxing the LW solve is safe. The [hot shielding limitation](../hot93/README.md)
 also applies.
 

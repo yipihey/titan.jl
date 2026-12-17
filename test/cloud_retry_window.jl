@@ -15,7 +15,7 @@ function retry_window(root,lit,out,first,last,arms...)
     goal=_clock(archived_cloud_state(root,cfg,last))
     mkdir(out)
     for arm in arms
-        @assert arm in ("control","predict","half","quarter")
+        @assert arm in ("control","predict","matched","half","quarter")
         predict_curvature[]=arm=="predict"
         pieces=arm=="half" ? 2 : arm=="quarter" ? 4 : 1
         st=archived_cloud_state(root,cfg,first)
@@ -28,7 +28,7 @@ function retry_window(root,lit,out,first,last,arms...)
             empty!(attempts)
             before=st.step
             proposal=st.dt_next
-            if pieces==1
+            if arm in ("control","predict")
                 cap=arm=="control" ? proposal :
                     refinement_cap(_clock(st),goal,proposal,cfg.solver.dt_min,true)
             else
@@ -47,7 +47,7 @@ function retry_window(root,lit,out,first,last,arms...)
             @assert isequal(archived_cloud_state(dir,cfg,st.step),st)
             if arm=="control"
                 @assert isequal(st,archived_cloud_state(root,cfg,st.step))
-            elseif pieces>1
+            elseif arm!="predict"
                 @assert st.dt==cap
                 if (st.step-first)%pieces==0
                     @assert _clock(st)==_clock(archived_cloud_state(root,cfg,ref))
@@ -62,6 +62,12 @@ function retry_window(root,lit,out,first,last,arms...)
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    if first(ARGS)=="--exchange"
+        popfirst!(ARGS)
+        @assert all(arm in ("matched","half","quarter") for arm in ARGS[6:end])
+        include("trial_exchange.jl")
+        ExchangeTrial.install()
+    end
     instrument(false)
     Base.invokelatest(retry_window,ARGS[1:3]...,parse.(Int,ARGS[4:5])...,ARGS[6:end]...)
 end

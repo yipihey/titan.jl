@@ -1,7 +1,16 @@
 # Measure the raw energy rows before and after the existing diagonal correction.
 include("native_retry_trace.jl")
 using LinearAlgebra: BLAS
+using Serialization: serialize
 const gates=NamedTuple[]
+const cache=Ref(false)
+
+function store_trial(st,trial,old,cfg,bc,L,dt,theta,before,after,mask,status,check)
+    # Temporary process-local input for residual probes, never a restart.
+    serialize(joinpath(ARGS[3],"call-$(calls[]).jls"),
+              (;st,trial,old,cfg,bc,L,dt,theta,mask,status,check,
+               raw=before[:residual],corrected=after[:residual]))
+end
 
 function measure_gate(st,s,L,dt,theta,tol,phase,change)
     @assert L.ng==6
@@ -30,6 +39,11 @@ function observe_gates(root)
         @assert count(marker,src)==1
         src=replace(src,marker=>"Main.measure_gate("*point*")\n    "*marker)
     end
+    if cache[]
+        point="after[:rad_therm]=="
+        @assert count(point,src)==1
+        src=replace(src,point=>"Main.store_trial(st,trial,old,cfg,bc,L,dt,θ,before,after,nk.floor_mask,status,check)\n    "*point)
+    end
     Base.include_string(Titan.Trbdf2,src,file)
 end
 
@@ -44,6 +58,8 @@ function capture(root,lit,out,step)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
+cache[]=first(ARGS)=="--store-trials"
+cache[] && popfirst!(ARGS)
 install_observer(ARGS[1];transform=trace)
 observe_gates(ARGS[1])
 Base.invokelatest(capture,ARGS...)
