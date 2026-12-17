@@ -1,3 +1,5 @@
+import Titan
+
 # Each standalone process has an empty opacity registry. The active
 # solver can predate CIA or the shared prepare() helper. Never attach
 # newer tables to an old solver that did not request them.

@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [matched 572-second experiment](../infrared-recovery/README.md)
+traces the error to the angular field in shell 32 and tests an
+opt-in infrared correction. At the same time the correction took
+32 GMRES iterations versus 730 in the control. Fluxes still differ
+by 3.44% of the control peak. Keep full LW coupling.
+
 At [Run 96 step 674](control/collapse/history/hot/retry/span/README.md)
 IR energy in shell 32 caused all four time-error rejections. The largest
 LW error was 5.86e-9 against a limit of 1.2. In a separate replay from
