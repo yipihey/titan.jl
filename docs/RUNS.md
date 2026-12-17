@@ -365,6 +365,19 @@ A numerical stop carries no implication for stellar death.
   interpolation. A warning marks a target outside the comparison run’s
   saved range. A large offset or repeated density can put the selected
   frame in a different physical phase.
+- Choose **central nH crossing** to compare collapse stages. For example,
+  `?run=run93&compare=run94&nh=1e8` shows each run's first saved frame
+  at or above 10⁸ cm⁻³. Append `&side=before` to see both preceding
+  profiles. Use the Before and After buttons to move between the pairs.
+  Scrubbing away from the crossing hides the overlay. The table and
+  CSV keep the two endpoint times, age offsets, temperature, H₂ and HD.
+  The milestone uses Xₚρ_c/m_H with Xₚ from the verified initial
+  configuration. Density is reconstructed from the logged central
+  value. Check the HDF5 state for a value indistinguishable from the
+  threshold at this precision. Missing composition, gaps or changes
+  in the first shell can prevent a comparison. The mass density
+  alternative `&density=1e-14` takes g cm⁻³ and uses nearest-density
+  overlays. See the [checkpoint comparison](verification/pressure-precision/growth/acceleration/stages/brackets/README.md).
 - Use `?run=run56&view=binding` to compare the instantaneous power
   from net neutral three-body H₂ formation with H₂ line cooling.
   The radial profiles and time histories report signed binding power

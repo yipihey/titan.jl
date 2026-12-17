@@ -191,7 +191,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="ctl"><label for="ovr">Overlay</label>
       <select id="ovr"><option value="none" selected>none</option></select></div>
     <div class="ctl"><label for="mtch">Match frames by</label>
-      <select id="mtch"><option value="step">exact step</option><option value="time_s">exact elapsed time</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
+      <select id="mtch"><option value="step">exact step</option><option value="time_s">exact elapsed time</option><option value="time">nearest time</option><option value="logn_c">nearest log₁₀(ρ_c/m_H)</option><option value="nH">central nH crossing</option><option value="peak_rho">nearest log₁₀ peak density</option><option value="M_star">nearest Mach 0.1 core mass</option></select></div>
     <div class="ctl"><label for="xax">Profiles against</label>
       <select id="xax"><option value="logr">radius</option><option value="logm">enclosed mass</option><option value="zone">zone number</option></select></div>
     <div class="ctl xr" role="group" aria-label="Range of the x axis of the profiles">
@@ -222,12 +222,16 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
   <section id="densityCrossings" hidden>
     <div class="bar">
-      <label>Central ρ (g cm⁻³) <input id="crossRho" type="number" step="any" min="0" value="1e-14"></label>
+      <label id="rhoTarget">Central ρ (g cm⁻³) <input id="crossRho" type="number" step="any" min="0" value="1e-14"></label>
+      <label id="hydrogenTarget" hidden>Central nH (cm⁻³) <input id="crossNH" type="number" step="any" min="0" value="1e8"></label>
+      <button type="button" id="crossBefore">Before crossing</button>
+      <button type="button" id="crossAfter">After crossing</button>
       <button id="crossCSV" type="button">Crossing CSV</button>
     </div>
-    <p class="note">First upward crossing in each loaded segment. Arrows join consecutive saved steps. Δ age spans all endpoint differences from the first run. No interpolation. Profile overlays still follow the selected frame. CSV includes both parts of the clock in seconds and the saved H₂ fraction at Float32 precision.</p>
+    <p class="note">First upward crossing in each loaded segment. Arrows join consecutive saved steps. Δ age spans all endpoint differences from the first run. No interpolation. CSV includes both parts of the clock in seconds and the saved H₂ and HD fractions at Float32 precision.</p>
+    <p class="note" id="crossNote"></p>
     <div class="tablewrap" tabindex="0" aria-label="Central density crossing endpoints">
-      <table><thead><tr><th>Run</th><th>Steps</th><th>Δ age (yr)</th><th>Age (yr)</th><th>ρ (g cm⁻³)</th><th>T (K)</th><th>H nuclei in H₂</th></tr></thead>
+      <table><thead><tr><th>Run</th><th>Steps</th><th>Δ age (yr)</th><th>Age (yr)</th><th>ρ (g cm⁻³)</th><th>T (K)</th><th>H nuclei in H₂</th><th>D nuclei in HD</th><th>nH (cm⁻³)</th></tr></thead>
       <tbody id="crossRows"></tbody></table>
     </div>
   </section>
@@ -2030,7 +2034,7 @@ async function loadRun(e, retry=true) {
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
     const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
-    RUNS[key] = { frames, buf, meta, textBytes, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source };
+    RUNS[key] = { frames, buf, meta, textBytes, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source, xp:e.x_primordial };
   } catch (err) {
     // A new step can land between requests. Restart the whole read once,
     // only for an identified run whose inputs and attached replays still match.
@@ -2323,6 +2327,12 @@ const RUNNAMES = () => MAN ? MAN.runs.map(r => r.name) : Object.keys(RUNS);
 const onTrack = key => key === ST.run || (CMP.size ? CMP.has(key) : $("ovr").value === key);
 function match(key, s) {
   const mode = $("mtch").value;
+  if (mode==="nH") {
+    const side = crossing(ST.run).pair?.findIndex(x=>x.fr.s===s);
+    const other = crossing(key);
+    return {k:key, fr:other.pair?.[side]?.fr, label:other.error ||
+      (side===0 ? "before nH crossing" : side===1 ? "after nH crossing" : "select a crossing endpoint")};
+  }
   if (mode === "time_s" || mode === "step") {
     // Rounded years cannot distinguish all steps near the clock limit.
     const fr = finite(s[mode]) && RUNS[key].frames.find(f =>
@@ -2373,36 +2383,61 @@ function densityBracket(frames,target) {
   }
   return {error:"Below target so far"};
 }
+function crossing(key) {
+  const run = RUNS[key], hydrogen = $("mtch").value==="nH";
+  if (hydrogen && !(finite(run.xp) && run.xp>0 && run.xp<=1))
+    return {error:"Initial hydrogen fraction unavailable"};
+  const target = hydrogen ? $("crossNH").valueAsNumber*M_H_G/run.xp : $("crossRho").valueAsNumber;
+  return {target,...densityBracket(run.frames,target)};
+}
+function jumpCrossing(side) {
+  const frame = crossing(ST.run).pair?.[side]?.fr;
+  if (!frame) return;
+  if (ST.playing) $("play").click();
+  seek(RUNS[ST.run].frames.indexOf(frame));
+}
 function drawCrossings(keys) {
   const panel = $("densityCrossings");
-  panel.hidden = $("mtch").value !== "logn_c" || keys.length<2;
+  const hydrogen = $("mtch").value==="nH";
+  panel.hidden = !hydrogen && ($("mtch").value !== "logn_c" || keys.length<2);
   if (panel.hidden) return;
-  const target = $("crossRho").valueAsNumber;
+  $("rhoTarget").hidden = hydrogen;
+  $("hydrogenTarget").hidden = !hydrogen;
+  $("crossNote").textContent = hydrogen ?
+    "nH = Xₚ ρ / m_H uses each run’s initial hydrogen mass fraction, as in the collapse milestones. Density is reconstructed from its saved logarithm. Use Before or After to overlay the same side of the crossing in each run. Other frames have no crossing overlay." :
+    "Overlays follow the nearest saved central density. The nH column uses the initial hydrogen mass fraction where available.";
   const records = [], year = 31557600;
   let base;
   $("crossRows").innerHTML = keys.map((key,i)=>{
-    const {pair,error} = densityBracket(RUNS[key].frames,target);
+    const {pair,error,target} = crossing(key);
+    const xp = RUNS[key].xp;
     const title = "<tr><th>"+esc(key)+"</th>";
-    if (error) return title+'<td colspan="6">'+error+'</td></tr>';
+    if (error) return title+'<td colspan="8">'+error+'</td></tr>';
     if (!i) base = pair;
     const gap = i && base ? pair.map(({fr},j)=>clockDifference(fr.s,base[1-j].fr.s)) : [];
     const delta = !i ? "reference" : gap.length ? gap.map(x=>fmt(x/year)).join(" to ") : "—";
     const values = pair.map(({fr:{s,f},rho})=>{
-      const x = f.xH2?.[0];
-      records.push([key,[target,s.step,epoch(s),residual(s),rho,s.T_c,x,gap[0],gap[1]]]);
-      return [s.step,(epoch(s)/year).toPrecision(9),rho.toExponential(4),fmt(s.T_c),fmt(x)];
+      const x = f.xH2?.[0], hd = f.xHD?.[0], nh = xp*rho/M_H_G;
+      records.push([key,[target,s.step,epoch(s),residual(s),rho,s.T_c,x,gap[0],gap[1],
+        hd,xp,nh,hydrogen ? $("crossNH").valueAsNumber : NaN]]);
+      return [s.step,(epoch(s)/year).toPrecision(9),rho.toExponential(4),fmt(s.T_c),fmt(x),fmt(hd),fmt(nh)];
     });
     const cells = values[0].map((x,j)=>x+" → "+values[1][j]);
     cells.splice(1,0,delta);
     return title+cells.map(x=>"<td>"+x+"</td>").join("")+"</tr>";
   }).join("");
   $("crossCSV").disabled = !records.length;
+  $("crossBefore").disabled = $("crossAfter").disabled = !base;
   $("crossCSV").onclick = ()=>downloadCSV(RUNS[ST.run],
     ["run","source_id","provenance_id","target_g_cm3","step","time_s","time_lo_s",
-     "rho_c_g_cm3","T_c_K","H_in_H2","delta_min_s","delta_max_s"],
+     "rho_c_g_cm3","T_c_K","H_in_H2","delta_min_s","delta_max_s",
+     "D_in_HD","x_primordial","nH_c_cm3","target_nH_cm3"],
     records.map(r=>r[1]),"-crossings",records.map(r=>r[0]));
 }
 $("crossRho").addEventListener("input",drawProfiles);
+$("crossNH").addEventListener("input",drawProfiles);
+$("crossBefore").addEventListener("click",()=>jumpCrossing(0));
+$("crossAfter").addEventListener("click",()=>jumpCrossing(1));
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
   if (ST.pin != null) list.push({k:ST.run,fr:RUNS[ST.run].frames.find(f => f.s.step === ST.pin),label:"pinned"});
@@ -2726,7 +2761,7 @@ function drawProfiles() {
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => {
       const mode = $("mtch").value;
-      if (!o.fr) return `<span>${esc(o.k)}: ${mode === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`;
+      if (!o.fr) return `<span>${esc(o.k)}: ${mode === "nH" ? esc(o.label) : mode === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`;
       const offset = o.k === ST.run || mode !== "time_s" && mode !== "time" ? elapsedOffset(o.fr.s,fr.s) : "";
       return `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})${esc(offset)}</span>`;
     }).join("") +
@@ -4026,6 +4061,13 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("linkWarning").hidden = valid;
   }
   cmpUI(); await selectRun();
+  const targetNH = Number(QS.get("nh"));
+  if (requested===ST.run && finite(targetNH) && targetNH>0 && RUNS[ST.run]?.frames.length) {
+    $("crossNH").value = String(targetNH);
+    $("mtch").value = "nH";
+    drawProfiles();
+    jumpCrossing(QS.get("side")==="before" ? 0 : 1);
+  }
   if (requested===ST.run && !$("abnPanel").hidden) {
     if (QS.get("view")==="abn02") figureView();
     if (QS.get("view")==="abn02-density") figureView(true);

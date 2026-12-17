@@ -575,6 +575,11 @@ class Run:
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
             _, config = inputs
+            # Match the fixed initial hydrogen mass fraction in milestones.jl.
+            # A replay without its verified configuration cannot supply this.
+            xp = config.get("microphysics",{}).get("x_primordial")
+            if type(xp) in (float,int) and math.isfinite(xp) and 0<xp<=1:
+                entry["x_primordial"] = xp
             solver = config.get("solver",{})
             rtol = solver.get("dterr_rtol")
             if type(rtol) in (float,int) and math.isfinite(rtol) and rtol>0:

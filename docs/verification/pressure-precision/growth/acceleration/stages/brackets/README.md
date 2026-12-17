@@ -41,6 +41,14 @@ halo. The peak relative cumulative gas mass discrepancy is below
 
 ## Reproduce
 
+The mobile explorer test reads this table and the live run catalog.
+With Playwright and Chromium available, run
+`node test/explorer_hydrogen_crossings.cjs "$VIEWER" "$d/profiles.csv" run93 run94`.
+At 375 pixels all 24 steps, temperatures and rounded H₂ and HD
+fractions matched, with a maximum relative error of 2.0 × 10⁻¹⁵ in
+the reconstructed hydrogen density. The older mass density test
+`node test/explorer_crossings.cjs "$VIEWER" run74 run75` also passed.
+
 Use Python 3.11+ and HDF5 utilities from the verification checkout.
 Set work to an empty directory. The optional final command checks
 every original checkpoint and milestone before selecting the profiles.
