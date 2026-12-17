@@ -56,6 +56,10 @@ replays start from saved pre-failure states in the old calculation
 and are separate experiments. None of these tests establishes a
 resolved protostar or a continuous result through dissociation.
 
+[Run 80](centre/README.md) continues this grid to a numerical failure
+after step 190. The first sphere is then wider than the central Jeans
+length. Its energy budget shows strong cooling from gravity work.
+
 ## Archive verification
 
 Use the parent extraction with `root` and `p` as in the parent guide.
@@ -125,7 +129,7 @@ at the much later dissociation epoch.
 "$M/bin/titan" branch "$trials/z71-1M" --out "$trials/z71-3M" --existing-cache \
     --h2-tables "$LIT" --every 1 --snap 1 --steps 512 --wall 5400 --until 9.46728e13
 python3 -B test/check_native_power_prefix.py "$root" "$trials"
-# Run 80 continues the same solution beyond the verified prefix.
+# Run 80 reproduces a numerical failure after step 190.
 "$M/bin/titan" branch "$trials/z71-3M" --out "$trials/z71-collapse" --existing-cache \
     --h2-tables "$LIT" --every 1 --snap 1 --steps 512 --wall 5400 --until 3.15576e14
 ```
