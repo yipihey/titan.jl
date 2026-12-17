@@ -186,6 +186,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <button type="button" id="irCompare" hidden>Compare shell 2 infrared energy</button>
   <button type="button" id="depthCompare" hidden>H₂ optical depth</button>
   <button type="button" id="formationCompare" hidden>Compare H₂ formation in the centre and cloud</button>
+  <button type="button" id="accretionCompare" hidden>Separate inflow from surface motion</button>
   <div class="bar" role="group" aria-label="Run and frame">
     <div class="ctl"><label for="run">Run</label><select id="run"></select></div>
     <div class="ctl"><label for="ovr">Overlay</label>
@@ -374,6 +375,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
         <div>Total imbalance<output data-term="imbalance"></output></div>
       </div>
       <p class="note">The first four terms sum to the signed step imbalance. The remainder includes other unresolved terms and roundoff. A dash means the value is unavailable.</p>
+    </div>
+    <div id="accretionInfo" hidden>
+      <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Net inflow</span>
+        <span><i class="sw" style="background:var(--run-b)"></i>Change of face</span>
+        <span><i class="sw" style="background:var(--c3)"></i>Enclosed mass change</span>
+        <span id="fixedMassKey"><i class="sw" style="background:var(--c6)"></i>Change inside initial radius</span></div>
     </div>
     <div id="formationInfo" hidden>
       <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Centre · shell 1</span>
@@ -928,16 +935,20 @@ const cloudLabels = {
   cloud_net_roundoff_s:["Cloud · net H₂ export uncertainty (molecules s⁻¹)",true]
 };
 const cloudNote = "Rates include reverse reactions and exclude transport. The cloud ratio divides two signed volume integrals over the entire spherical grid starting at zero. The neutral three-body channel includes reverse dissociation. Ratios can exceed one or be negative. A gap marks missing data, unresolved shells or a net rate indistinguishable from zero at export precision. The uncertainty estimates Float32 rounding of log radii and rate mantissas only.";
+// Round-to-nearest Float32, expressed in terms of the stored value.
+const float32Relative = 2**-24 / (1-2**-24);
+function logExportError(log,power=1) {
+  return power*Math.LN10*(Math.abs(log)*float32Relative + 2**-150);
+}
 function cloudChemistry(f) {
   const missing = Object.fromEntries(Object.keys(cloudLabels).map(k=>[k,NaN]));
   let a = 0, da = 0, neutral = 0, hm = 0, net = 0, error = 0;
-  // Round-to-nearest Float32, including half a subnormal spacing at zero.
-  const u = 2**-24 / (1-2**-24);
+  const u = float32Relative;
   for (let i=0; i<f.logr_o.length; ++i) {
     const r = f.logr_o[i], b = R_SUN_CM * 10**r, volume = shellVolume(a,b);
     if (!finite(volume)) return missing;
     // Propagate rounding through r³, allowing the two faces to err oppositely.
-    const db = (4*Math.PI/3)*b**3*Math.expm1(3*Math.LN10*(Math.abs(r)*u + 2**-150));
+    const db = (4*Math.PI/3)*b**3*Math.expm1(logExportError(r,3));
     const rate = f.h2_rate_net[i], dv = da+db;
     error += Math.abs(rate)*(dv + u*(volume+dv));
     neutral += volume*f.h2_rate_neutral[i];
@@ -1322,6 +1333,79 @@ for (const key of ["M_surface","R_surface"]) couplingNotes[key] = surfaceNote;
 for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] = shockNote;
 couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. " + surfaceNote;
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
+// Compare full precision enclosed masses at a radius measured at both
+// ends of a step. A one-face retreat puts the old surface at today's
+// candidate shock. For an advance use the earlier shock instead.
+const surfaceLabels = {
+  surface_fixed_change: ["Mass change inside initial radius (M☉)",false],
+  surface_fixed_error: ["Initial radius · mass export uncertainty (M☉)",false],
+  surface_fixed_radius: ["Initial surface radius (R☉)",true],
+  surface_flow: ["Surface · cumulative net inflow (M☉)",false],
+  surface_shift: ["Surface · cumulative effect of face changes (M☉)",false],
+  surface_growth: ["Surface · change in enclosed mass (M☉)",false],
+  surface_inflow_rate: ["Surface · mean net inflow over step (M☉ yr⁻¹)",false],
+  surface_flow_radius: ["Surface · shared radius for inflow (R☉)",true],
+  surface_start_step: ["Surface · start of continuous mass budget",false]
+};
+function surfaceInterval(a,b) {
+  if (a.has_protostar!==1 || b.has_protostar!==1 || b.step!==a.step+1 ||
+      !validAdvance(a,b,b.dt_s) || ![a.M_surface,b.M_surface,a.R_surface,b.R_surface]
+        .every(v=>finite(v) && v>0)) return;
+  const radius = Math.max(a.R_surface,b.R_surface);
+  function mass(s) {
+    if (s.R_surface===radius) return s.M_surface;
+    if (s.R_accretion_shock===radius && finite(s.M_enclosed_shock) &&
+        s.M_enclosed_shock>=s.M_surface) return s.M_enclosed_shock;
+    return NaN;
+  }
+  const left = mass(a), right = mass(b);
+  const shift = (b.M_surface-right) - (a.M_surface-left);
+  const rate = (right-left)*31557600/b.dt_s;
+  if (finite(rate) && finite(shift)) return {radius,rate,shift};
+}
+function fixedSurfaceChange(start,{s,f}) {
+  // j_surface includes the origin. Array index zero is shell one's outer face.
+  const j = start.j_surface-2, r = start.R_surface;
+  if (!Number.isInteger(j) || j<0 || f.logr_o[j]!==Math.fround(Math.log10(r))) return;
+  const log = f.logm_o[j];
+  if (!finite(log)) return;
+  const mass = 10**log, error = mass*Math.expm1(logExportError(log));
+  if (!(mass>0 && finite(error))) return;
+  const change = mass-start.M_surface;
+  s.surface_fixed_radius = r;
+  s.surface_fixed_error = error;
+  if (Math.abs(change)>error) s.surface_fixed_change = change;
+}
+function surfaceHistory(frames,fixed=false) {
+  let start, shift = 0, found = false;
+  const keys = Object.keys(surfaceLabels);
+  for (let i=0; i<frames.length; ++i) {
+    const a = frames[i-1]?.s, b = frames[i].s;
+    for (const key of keys) b[key] = NaN;
+    const interval = a && surfaceInterval(a,b);
+    if (!interval) {
+      start = undefined;
+      shift = 0;
+      continue;
+    }
+    found = true;
+    start ??= a;
+    shift += interval.shift;
+    b.surface_start_step = start.step;
+    b.surface_growth = b.M_surface-start.M_surface;
+    b.surface_shift = shift;
+    b.surface_flow = b.surface_growth-shift;
+    b.surface_flow_radius = interval.radius;
+    b.surface_inflow_rate = interval.rate;
+    if (fixed) fixedSurfaceChange(start,frames[i]);
+  }
+  return found;
+}
+const surfaceBudgetNote = "Each step compares enclosed mass at the larger of the two selected surface radii. When the surface moves, the other snapshot must report a shock at exactly that radius. Positive inflow means mass accumulated inside this fixed radius during the step. The radius can differ between steps. The remaining change comes from selecting a different face. Gaps restart the sums.";
+for (const key of ["@accretion",...Object.keys(surfaceLabels)]) couplingNotes[key] = surfaceBudgetNote;
+const fixedMassNote = "The fixed-radius comparison follows the starting surface radius for the entire segment. It uses Float32 log mass at that face. A gap marks a missing or unresolved change. The export uncertainty estimates rounding of log mass only.";
+for (const key of ["surface_fixed_change","surface_fixed_error","surface_fixed_radius"]) couplingNotes[key] = fixedMassNote;
+couplingNotes.surface_inflow_rate = "This rate uses the mass difference divided by the accepted step duration. Mdot_surface uses instantaneous flow farther out. " + surfaceBudgetNote;
 const irTrack = "ir_replay_evolved_over_replay";
 const depthKey = "depth_replay_tau", depthBound = "depth_replay_abs_bound";
 const depthNote = "Each snapshot uses saved H₂ populations. The central curve gives signed τ at systemic velocity for the line with largest |τ| along the diameter. The upper bound covers every ray and frequency for any single line. A bound above one alone does not establish trapping. Neither includes continuum opacity or overlap. Gaps mark unverified steps.";
@@ -1500,6 +1584,8 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
   return finite(scale) && scale > 0 ? imbalance/scale : NaN;
 }
 const SLAB = {
+  "@accretion":["Surface mass budget · cumulative (M☉)",false],
+  ...surfaceLabels,
   "@formation":["Three-body / net H₂ formation · selected run",false],
   "@depth":["H₂ optical depth · selected run",false],
   ...acousticLabels,
@@ -2020,6 +2106,11 @@ async function loadRun(e, retry=true) {
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.core_previous_extent))) derived.push("core_previous_extent");
+    if (e.regular_sphere===true && frames.some(fr=>fr.s.has_protostar===1) &&
+        Object.keys(surfaceLabels).every(k=>!meta.scalars.includes(k)) &&
+        surfaceHistory(frames,e.central_work && desc.logm_o?.includes("[M_sun]") && desc.logr_o?.includes("[R_sun]"))) {
+      for (const key of Object.keys(surfaceLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    }
     if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
     if (deriveLW) for (const key of ["lw_peak_share","lw_centre_share"])
       if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
@@ -2917,6 +3008,7 @@ function frameLine(g, A, h, x) { if (finite(x)) { g.strokeStyle = tok("--fg"); g
 function scalarChart(cv, ser, opt) {
   const { g, w, h } = setup(cv), R = RUNS[ST.run], xs = R.frames.map(trackX);
   const Y = ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return opt.log ? (opt.abs ? (v > 0 ? Math.log10(v) : NaN) : lgp(v)) : v }));
+  if (opt.trim) for (let i=0; i<xs.length; i++) if (!Y.some(row=>finite(row[i]))) xs[i]=NaN;
   const Yn = opt.abs ? ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return v < 0 ? Math.log10(-v) : NaN })) : [];
   const fx = xs.filter(finite), fy = [...Y,...Yn].flatMap(row => row.filter((v,i) => finite(xs[i]) && finite(v)));
   cv._map = null;
@@ -2978,6 +3070,7 @@ function fillTrackSel() {
   const track = ST.zoneTrack;
   if (track && matchingTrack(R,track)) keys.unshift("@zone");
   if (R?.formation) keys.unshift("@formation");
+  if (R?.scalars?.includes("surface_flow")) keys.unshift("@accretion");
   if (R?.source?.depth_replay_id) keys.unshift("@depth");
   if (R?.scalars?.includes(hdLoss)) keys.unshift("@cooling");
   if (R?.scalars?.includes(hdTrack)) keys.unshift(...Object.keys(hdPairs));
@@ -3030,6 +3123,8 @@ function drawTrack() {
   const acoustic = Object.hasOwn(acousticLabels, yk);
   const formation = yk==="@formation", cloud = Object.hasOwn(cloudLabels,yk);
   $("formationInfo").hidden = !formation;
+  const accretion = yk==="@accretion";
+  $("accretionInfo").hidden = !accretion;
   const cooling = yk==="@cooling";
   const hdPair = Object.hasOwn(hdPairs,yk);
   const depth = yk==="@depth";
@@ -3037,7 +3132,7 @@ function drawTrack() {
   $("hdPairInfo").hidden = !hdPair;
   $("coolingInfo").hidden = !cooling;
   const lwCentre = yk==="lw_centre_mismatch";
-  $("trv").classList.toggle("formation",formation || cooling || hdPair || depth || lwCentre);
+  $("trv").classList.toggle("formation",formation || cooling || hdPair || depth || lwCentre || accretion);
   if (formation) $("formationBracket").textContent = formationBracket(RUNS[ST.run].frames);
   const destruction = Object.hasOwn(destructionLabels,yk);
   const molecular = Object.hasOwn(molecularLabels,yk);
@@ -3107,6 +3202,25 @@ function drawTrack() {
     historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q[hdLoss]) ?
       " · HD "+fmt(q[hdLoss])+" · H₂ "+fmt(q[h2Loss])+" · work "+fmt(q[compression]) :
       " · no cooling replay at this step")});
+    return;
+  }
+  if (accretion) {
+    const series = [
+      {k:"surface_flow",c:tok("--run-a")},{k:"surface_shift",c:tok("--run-b")},
+      {k:"surface_growth",c:tok("--c3"),dash:1}
+    ];
+    const fixed = RUNS[ST.run].scalars.includes("surface_fixed_change");
+    $("fixedMassKey").hidden = !fixed;
+    if (fixed) {
+      series.push({k:"surface_fixed_change",c:tok("--c6"),dash:2});
+      $("chemNote").textContent += " " + fixedMassNote;
+    }
+    const chart = scalarChart(cv,series,{trim:true,reference:0,none:"No consecutive surface measurements."});
+    historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q.surface_flow) ?
+      " · since step "+q.surface_start_step+" · inflow "+fmt(q.surface_flow)+
+      " · face "+fmt(q.surface_shift)+" · total "+fmt(q.surface_growth)+
+      (fixed ? " · fixed "+fmt(q.surface_fixed_change) : "")+" M☉" :
+      " · no surface interval")});
     return;
   }
   if (formation) {
@@ -3687,6 +3801,14 @@ function formationComparison() {
   if (RUNS[ST.run]?.formation) openStepTrack("@formation");
 }
 $("formationCompare").addEventListener("click",formationComparison);
+function openAccretion() {
+  const R = RUNS[ST.run];
+  if (!R?.scalars.includes("surface_flow")) return;
+  const i = R.frames.findIndex(f=>finite(f.s.surface_shift) && f.s.surface_shift!==0);
+  seek(i<0 ? R.frames.findLastIndex(f=>finite(f.s.surface_flow)) : i);
+  openStepTrack("@accretion");
+}
+$("accretionCompare").addEventListener("click",openAccretion);
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
@@ -3866,6 +3988,7 @@ function drawAll() {
   $("depthCompare").hidden = !lastDepth;
   if (lastDepth) $("depthCompare").textContent = "H₂ optical depth through step "+lastDepth.s.step;
   $("formationCompare").hidden = !R?.formation;
+  $("accretionCompare").hidden = !R?.scalars?.includes("surface_flow");
   if (lastIR) $("irCompare").textContent = irLabel+" through step "+lastIR.s.step;
   const review = R?.source?.review;
   $("runReview").hidden = !review;
@@ -4124,6 +4247,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("sec_track").scrollIntoView();
   }
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
+  if (requested===ST.run && QS.get("view")==="accretion") openAccretion();
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
   if (requested===ST.run && QS.get("view")==="gas-residual") {

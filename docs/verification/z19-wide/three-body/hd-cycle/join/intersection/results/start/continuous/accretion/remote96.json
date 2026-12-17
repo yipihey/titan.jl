@@ -1,0 +1,11 @@
+{
+  "run": "run96",
+  "frames": 1018,
+  "profile_bytes": 54699176,
+  "provenance_id": "840620a3494b83eca3779db49b43d0b64e65f7f2c3cd2e18b211aebdddb1a2a3",
+  "version": "0d67514b9efecf826c85d07f9443ebbd5bda6539263ff175a7ca7a8c007bbce0",
+  "checkpoint_interval": [
+    576,
+    1000
+  ]
+}

@@ -198,6 +198,7 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_repla
 def check_cloud_frame(scalars, fields, state, clock):
     """Reconstruct selected fixed-grid primordial fields at publication precision."""
     from cloud_chemistry import M_H
+    from cloud_centre import M_SUN
     from compare_cloud_forces import R_SUN
     step = scalars["step"]
     if clock != (scalars["time_s"],scalars.get("time_lo_s",0)):
@@ -209,11 +210,12 @@ def check_cloud_frame(scalars, fields, state, clock):
         raise ValueError(f"Central state differs at step {step}")
     record = struct.Struct(f"<{len(state['T'])}f")
     def compare(name, values):
-        if record.pack(*values)!=fields[name]:
+        if record.pack(*values)!=fields.get(name):
             raise ValueError(f"Checkpoint differs in {name} at step {step}")
     compare("logT",map(math.log10,state["T"]))
     compare("logrho",map(math.log10,state["rho"]))
     compare("logr_o",(math.log10(r/R_SUN) for r in state["r"][1:]))
+    compare("logm_o",(math.log10(m/M_SUN) for m in state["m"][1:]))
     for i,name in enumerate(("xHp","xH2","xHep","xHepp","xDp","xHD"),1):
         compare(name,state[f"x_chem_{i}"])
 
@@ -282,7 +284,7 @@ if __name__ == "__main__":
     parser.add_argument("name")
     parser.add_argument("root", type=Path)
     parser.add_argument("--checkpoints",type=int,nargs=2,metavar=("FIRST","LAST"),
-                        help="Verify central scalars, radii, density, temperature and six species "
+                        help="Verify central scalars, radii, enclosed mass, density, temperature and six species "
                              "in this inclusive range against primordial cloud HDF5 checkpoints")
     parser.add_argument("--ir-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
     parser.add_argument("--depth-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))

@@ -1,5 +1,9 @@
 # Crossing 2,000 K in the continuous z = 19 calculation
 
+The later [accretion budget](accretion/README.md) follows the first
+423 steps after the protostar criterion and separates gas inflow
+from changes in which face marks the surface.
+
 The [next 57 steps](dissociation/README.md) show why the central H₂
 fraction rises briefly during heating. The same interval tests the
 molecular energy levels against thermochemical data and coupled replays.
