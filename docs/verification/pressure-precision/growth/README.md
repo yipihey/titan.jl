@@ -1,5 +1,8 @@
 # What limited the timesteps after Run 92 step 77?
 
+The [acceleration replay](acceleration/README.md) measures a second
+growth rule and compares milestone timing with Run 93.
+
 [Control attempts](control.csv) · [Hold attempts](hold.csv) · [Work and differences](results.csv) · [Replay checkpoints](growth.tar.xz)
 
 The control retried five times. Temperature in shells 66, 65 and 64

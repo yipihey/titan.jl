@@ -3,6 +3,7 @@ using Titan, LinearAlgebra
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 
 const hold_after_error = Ref(false)
+const predict_curvature = Ref(false)
 const attempts = NamedTuple[]
 const calls = NamedTuple[]
 const individual = Ref(false)
@@ -68,7 +69,17 @@ function instrument(study)
     end
     key="fac = if err > 0.0"
     @assert count(key,body)==1
-    hook="if Main.hold_after_error[] && nrej_err>0; fac_max=min(1.0,fac_max); end\n"
+    hook="""
+    if Main.hold_after_error[] && nrej_err>0
+        fac_max=min(1.0,fac_max)
+    end
+    # If err ≈ A h², extrapolate A geometrically by one step. Only
+    # restrict a proposal, retaining the native safety and shrink limit.
+    if Main.predict_curvature[] && min(st.ctrl.dt_prev,st.ctrl.err_prev,err)>0
+        ratio=(dt/st.ctrl.dt_prev)*sqrt(st.ctrl.err_prev/err)
+        fac_max=min(fac_max,max(0.5,0.9*ratio/sqrt(err)))
+    end
+    """
     Base.include_string(Titan.Trbdf2,replace(body,key=>hook*key),file)
 end
 
@@ -84,11 +95,12 @@ function replay(study,root,lit,out,arms...)
     target=study ? 1.373186e14 : 1.35e14
     for arm in arms
         @assert arm in (study ? ("warm","control","individual","ref8","ref16") :
-                                ("warm","control","hold","ref16","ref32"))
+                                ("warm","control","hold","predict","ref16","ref32"))
         st,cfg=Experiment.load_checkpoint(start)
         @assert cfg==Titan.load_config(joinpath(root,"config.toml")) && cfg.solver.precond_lw
         Experiment.CIAInputs.prepare(lit,cfg,tables)
         hold_after_error[]=arm=="hold"
+        predict_curvature[]=arm=="predict"
         individual[]=arm=="individual"
         empty!(calls)
         empty!(attempts)

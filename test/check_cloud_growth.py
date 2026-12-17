@@ -1,7 +1,7 @@
 """Check timestep experiments against refined solutions at matched clocks."""
 from collections import Counter
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import subprocess
@@ -13,6 +13,7 @@ from cloud_prefix import clock, file_digest, pinned_provenance, valid_advance
 from cloud_retry_cost import GAMMA, C2
 from compare_cloud_states import compare
 from native_collapse import verify_lines
+from check_cloud_acceleration import curvature_limit
 
 @dataclass(frozen=True)
 class Window:
@@ -153,9 +154,16 @@ def work(source,folder,window=GROWTH):
         **(call_summary(read(folder/"calls.csv"),estimates,solver,stages) if window.trace else {}))
 
 
-def report(source,base,window=GROWTH):
+def report(source,base,window=GROWTH,*,prediction=None):
     work(source,base/"warm",window)
-    samples = [work(source,base/name,window) for name in window.cases]
+    if prediction is not None:
+        require(window==GROWTH,"Prediction requires the original growth interval")
+        work(source,prediction/"warm",window)
+        window = replace(window,cases=("control","hold","predict","ref16","ref32"))
+    samples = [work(source,(prediction if name=="predict" else base)/name,window)
+               for name in window.cases]
+    if prediction is not None:
+        verify_prediction(source,base,prediction)
     if window.trace:
         # At the first accepted step the policy affects only the next
         # proposal. Verify identical physics before comparing the paths.
@@ -171,6 +179,28 @@ def report(source,base,window=GROWTH):
             rho_rel=diffs["rho"]["max_fractional"],xH2=diffs["x_chem_2"]["max_abs"],
             velocity_cm_s=diffs["u"]["max_abs"],lw_rel=diffs["E_3"]["relative_sup"],
             escaped_rel=abs(cost["escaped_erg"]/reference["escaped_erg"]-1))
+
+
+def verify_prediction(source,base,prediction):
+    """Verify the measured first step and the proposed caps, independently of the solver."""
+    initial = "ck/ck_000000078.h5"
+    trial = prediction/"predict"
+    a,b = base/"control"/initial,trial/initial
+    require(all(d["changed"]==0 for d in compare(a,b)) and proposed(b)<proposed(a),
+            "Expected identical fields and a smaller initial proposal")
+    old, = (r for r in read(source/"pin/solver.csv") if int(r["step"])==GROWTH.start)
+    active = 0
+    for row in read(trial/"solver.csv"):
+        dt,error = float(row["dt_s"]),float(row["error_estimate"])
+        bound = curvature_limit(dt,error,float(old["dt_s"]),float(old["error_estimate"]))
+        actual = proposed(trial/"ck"/f'ck_{int(row["step"]):09d}.h5')/dt
+        # Power and square root evaluation in Julia and Python, followed
+        # by multiply/divide round trips through the saved proposal.
+        close = math.isclose(actual,bound,rel_tol=8*math.ulp(1.))
+        require(actual<=bound or close,"Exceeded predicted growth")
+        active += int(close)
+        old = row
+    require(active>0,"Predictor never engaged")
 
 
 def stage_limits(root):
@@ -217,6 +247,8 @@ if __name__=="__main__":
         rows = list(stage_limits(Path(sys.argv[2])))
     elif sys.argv[1:2]==["--coupling"]:
         rows = list(report(*map(Path,sys.argv[2:]),window=COUPLING))
+    elif sys.argv[1:2]==["--predict"]:
+        rows = list(report(*map(Path,sys.argv[2:4]),prediction=Path(sys.argv[4])))
     else:
         rows = list(report(*map(Path,sys.argv[1:])))
     output = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
