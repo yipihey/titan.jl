@@ -13,6 +13,8 @@ parent solver, before integration into the candidate.
 The [longer adaptive replay](span/README.md) tests work and drift over
 40 original steps. The [fixed gas test](infrared/README.md) isolates
 the effect of storing only the mean intensity along each half chord.
+The [step 245 fallback](fallback/README.md) checks why 458 linear
+iterations were discarded before a backward Euler step succeeded.
 
 ## What is lost to rounding?
 
