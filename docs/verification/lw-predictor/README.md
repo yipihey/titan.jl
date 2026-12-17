@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [central pressure precision audit](../pressure-precision/README.md)
+compares three 101-shell solver histories. At three million years the
+first-face pressure force is unresolved, while pressure moments through
+face 31 agree to 0.002% of the gravitational moment.
+
 Use the [physical effects](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/README.md)
 of an LW error to judge whether it matters. Avoid insisting on high
 relative accuracy in a nearly empty band solely for the purpose of

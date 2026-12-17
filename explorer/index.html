@@ -525,6 +525,8 @@ const PANELS = [
   { s: "struct", t: "Pressure and radiation / |gravity|", face: true, log: true, abs: true, leg: true, ref: 1,
     c: [["pressure_support", "pressure", false, false, "--run-a"], ["radiation_support", "radiation", false, false, "--run-b"]],
     none: "No nonzero support ratios here. Probe individual faces for zeros or missing values." },
+  { s: "struct", t: "Pressure precision / |gravity|", face: true, log: true, ref: 1,
+    c: [["pressure_precision","roundoff scale"]] },
   // multigroup
   { s: "mg", t: "Gas residual by shell / |escaping H₂ energy|", leg: true, cur: true, ref: 0,
     c: [["gas_tr_fraction","TR",false,false,"--run-a"],["gas_bdf_fraction","BDF",false,false,"--run-b"]],
@@ -796,6 +798,25 @@ function gasSoundSpeed(f,i) {
   const u = Math.abs(f.u[i])*1e5, mach = f.cv_mach[i];
   return positiveRatio(u,mach);
 }
+const pressurePrecisionNote = "Pressure acceleration from a relative change of 2⁻⁵² in the larger adjacent pressure, divided by |gravity|. Near or above one, rounding can obscure support. This is a scale estimate, not a measured force error. Uses P = 3ρcₛ²/5 plus turbulent pressure, shell volumes and half the two shell masses. Float32 profiles limit precision. Missing sound speed, zero gravity and unresolved widths leave gaps.";
+function pressurePrecision(f) {
+  // Store one result per outer face. The last boundary has no second shell.
+  // Cancel 4π between area and volume and factor the volume difference.
+  let previousR=0, previousMass=NaN, previousP=NaN;
+  const out=new Float64Array(f.logrho.length).fill(NaN);
+  for (let i=0;i<out.length;i++) {
+    const r=R_SUN_CM*10**f.logr_o[i], rho=10**f.logrho[i], cs=gasSoundSpeed(f,i);
+    const p=0.6*rho*cs*cs*(1+f.cv_PtP[i]);
+    const m=rho*(r-previousR)*(r*r+previousR*r+previousR*previousR)/3;
+    if (i && m>0 && previousMass>0 && p>0 && previousP>0 && previousR>0) {
+      const change=Number.EPSILON*Math.max(p,previousP);
+      const ratio=2*previousR*previousR*change/(m+previousMass)/Math.abs(f.mom_gravity[i-1]);
+      if (finite(ratio) && ratio>0) out[i-1]=ratio;
+    }
+    previousR=r; previousMass=m; previousP=p;
+  }
+  return out;
+}
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
 // radii and densities to avoid multiplying large volume and power terms.
 function centralWork(f,core) {
@@ -1020,6 +1041,7 @@ function profileAt(f, fields, i) {
   return finite(ratio) ? ratio : NaN;
 }
 const couplingTracks = {
+  centre_pressure_precision: ["Centre · pressure precision / |gravity|",true],
   centre_gravity_drain: ["Centre · gravity drain / compression",false],
   centre_gravity_release: ["Centre · binding release / gravity power",false],
   centre_dt_over_ff: ["Centre · step / free-fall time",true],
@@ -1031,6 +1053,7 @@ const transferNote = "Counts include all attempts at this step. A cache hit reus
 const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote,
   rejected_newton:$("retryNote").textContent, rejected_error:$("retryNote").textContent,
   newton:"Sum over the accepted attempt. Each H₂ field update can require another gas solve. See Run cost for the stage breakdown when recorded." };
+couplingNotes.centre_pressure_precision = "First interior face. " + pressurePrecisionNote;
 const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density at the end of the step. It omits dark matter and pressure.";
 const workNote = " Estimated at the first interior face during infall from three Float32 shell profiles, van Leer mass transport, nodal gravity and the central sound speed. Gaps include stationary or outward flow, missing Mach data and faces beyond the constant-density halo core.";
 couplingNotes.centre_gravity_drain = "Positive means the gravity correction cools shell 1. Above one it removes more energy than gas compression supplies. This tests spatial resolution even when total energy balances." + workNote;
@@ -1747,6 +1770,10 @@ async function loadRun(e, retry=true) {
     const workKeys = ["centre_gravity_drain","centre_gravity_release"];
     const work = e.regular_sphere === true && e.central_work && hasSound &&
       desc.logrho?.includes("[g cm^-3]") && workKeys.every(k=>!meta.scalars.includes(k));
+    const precision = work && desc.cv_PtP?.includes("P_turb / p_gas") &&
+      desc.mom_gravity?.includes("[cm s^-2] at zone outer face") &&
+      !("pressure_precision" in desc) && !meta.scalars.includes("centre_pressure_precision");
+    if (precision) desc.pressure_precision = pressurePrecisionNote;
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
@@ -1852,6 +1879,10 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
+      if (precision) {
+        f.pressure_precision = pressurePrecision(f);
+        s.centre_pressure_precision = f.pressure_precision[0];
+      }
       if (cloud) Object.assign(s,cloudChemistry(f));
       if (destruction) Object.assign(s,destructionCore(f));
       if (molecular) Object.assign(s,molecularCore(f));
@@ -1929,6 +1960,7 @@ async function loadRun(e, retry=true) {
         if (!meta.scalars.includes(key) && frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     }
     if (work && frames.some(fr=>finite(fr.s.centre_gravity_drain))) derived.push(...workKeys);
+    if (precision && frames.some(fr=>finite(fr.s.centre_pressure_precision))) derived.push("centre_pressure_precision");
     if (cloud) derived.push(...Object.keys(cloudLabels));
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
@@ -3975,6 +4007,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["lw-step","lw_peak_step"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
+    ["pressure-precision","centre_pressure_precision"],
     ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
