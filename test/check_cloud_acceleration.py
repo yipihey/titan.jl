@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import tomllib
 
 from check_later_cloud_steps import proposed, read, require
 from cloud_prefix import clock, pinned_provenance, valid_advance
@@ -63,8 +64,44 @@ def history(root):
             and len(stages)==2*len(solver),"Extra ledger rows")
 
 
+def coupling(root,first,last):
+    """Separate stage count, Newton work and Krylov cost in the line solve."""
+    tol=tomllib.loads((root/"config.toml").read_text())["solver"]["h2_coupling_tol"]
+    def records(name):
+        with (root/(name+".csv")).open() as stream:
+            for r in csv.DictReader(stream):
+                n=int(r["step"])
+                if first<=n<=last:
+                    yield r
+                if n>last:
+                    return
+    stages=records("h2_stages")
+    for n,r in zip(range(first,last+1),records("solver"),strict=True):
+        pair=next(stages),next(stages)
+        require(int(r["step"])==n and r["mode"]=="trbdf2" and
+                [(int(x["step"]),x["stage"]) for x in pair]==[(n,"midpoint"),(n,"endpoint")],
+                "Stage order differs")
+        def total(key):
+            return sum(int(x[key]) for x in pair)
+        solves,newton,gmres=map(total,("solves","newton","gmres"))
+        other=int(r["gmres"])-gmres
+        rejected=int(r["rejected_error"])+int(r["rejected_newton"])
+        require(solves>0 and newton==int(r["newton"])>0 and other>=0 and (rejected or not other),
+                "Inconsistent iteration counts")
+        require(all(0<=float(x[k])<=tol for x in pair for k in ("thermal","relative")),
+                "H2 transfer did not close")
+        yield dict(step=n,solves=solves,predictions=total("predictions"),newton=newton,gmres=gmres,
+                   per_solve=newton/solves,per_newton=gmres/newton,rejected=rejected,
+                   other_gmres=other,wall_s=r["wall_s"])
+    require(next(stages,None) is None,"Extra stage")
+
+
 if __name__=="__main__":
-    rows = list(history(Path(sys.argv[1])))
+    if sys.argv[1:2]==["--coupling"]:
+        _,_,root,first,last=sys.argv
+        rows=list(coupling(Path(root),int(first),int(last)))
+    else:
+        rows = list(history(Path(sys.argv[1])))
     output = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     output.writeheader()
     output.writerows(rows)

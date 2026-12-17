@@ -90,6 +90,57 @@ state, controller and metadata agree. Only dterr_rtol changes in
 the saved configuration. Neither of these runs uses the offline
 predictor.
 
+### First three crossings in the matched refinement
+
+The [two-part clock comparison](stages/refinement.csv) checks every
+checkpoint from the initial state to the first 10⁸ cm⁻³ crossing on
+each path. It verifies identical initial fields, boundary, provenance
+and launch arguments except for the output directory and tolerance.
+Each milestone file must match the complete checkpoint byte for byte.
+
+| nH (cm⁻³) | Run 93 step | Run 94 step | Run 94 minus Run 93 (yr, rounded) |
+| --- | ---: | ---: | ---: |
+| 10⁶ | 69 | 100 | −62,526 to +59,456 |
+| 10⁷ | 74 | 110 | +3,182 to +59,966 |
+| 10⁸ | 86 | 127 | +2,237 to +8,638 |
+
+The latter two intervals exclude zero. The tighter run crosses later.
+These are sampling intervals. Two tolerances do not establish the
+converged age or the order of the error.
+
+### Cost of the H₂ line iteration in Run 93
+
+[Stage records](stages/h2_stages.csv) · [Step totals](stages/solver.csv) ·
+[Work breakdown](stages/work.csv)
+
+| Step | Coupling solves | Newton | Newton per solve | GMRES per Newton | Wall s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 105 | 10 | 27 | 2.70 | 3.89 | 29.17 |
+| 126 | 24 | 62 | 2.58 | 10.39 | 91.82 |
+
+Both steps accepted on the first attempt. Each count combines the
+midpoint and endpoint. Each solve uses held H₂ line coefficients
+while Newton updates the coupled state. At step 126 there were 18
+predictions across the two stages. Acceptance requires freshly evaluated
+transport and the original 10⁻⁶ limits on relative line power mismatch
+and local energy mismatch in units of shell mass times sound speed
+squared. The separate LW continuum equation is inside each gas solve.
+The totals identify two costs, repeated line updates and rising Krylov
+work per Newton correction. They cannot isolate the continuum group's
+share. Step 106 had the only retry over steps 105–126. Its 116 extra
+linear iterations are recorded separately. Wall time includes retries.
+
+Reproduce the stage comparison from these saved records and the
+density comparison from the two complete run directories. The live
+directories remain outside Git.
+
+```bash
+export PYTHONPATH=test:scripts
+d=docs/verification/pressure-precision/growth/acceleration
+python3 -B test/check_cloud_acceleration.py --coupling "$d/stages" 105 126 | cmp - "$d/stages/work.csv"
+python3 -B test/check_density_clock.py --refine-time "$RUN93" "$RUN94" 8 | cmp - "$d/stages/refinement.csv"
+```
+
 ## Reproduction
 
 Restore the [original control and refinements](../README.md) as
