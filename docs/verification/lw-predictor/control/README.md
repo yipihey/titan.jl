@@ -1,5 +1,8 @@
 # When can LW accuracy be relaxed?
 
+The [continuous Run 98 trial](../../infrared-recovery/cloud/infall/window/README.md)
+reduces linear work in dense collapse while keeping all LW error checks.
+
 The [accretion check](accretion/README.md) measures the LW energy
 share and separates the chemical response inside the shielding
 fit range from the extrapolated response in the hot core.

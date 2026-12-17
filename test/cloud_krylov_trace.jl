@@ -123,9 +123,11 @@ function replay(mode,lit,root,out,steps...)
     end
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-mode=first(ARGS)=="--group2" ? :second : first(ARGS)=="--choose" ? :choose : :control
-mode==:control || popfirst!(ARGS)
-install_trace(ARGS[2])
-mode==:control || test_second_group(ARGS[2])
-Base.invokelatest(replay,mode,ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    mode=first(ARGS)=="--group2" ? :second : first(ARGS)=="--choose" ? :choose : :control
+    mode==:control || popfirst!(ARGS)
+    install_trace(ARGS[2])
+    mode==:control || test_second_group(ARGS[2])
+    Base.invokelatest(replay,mode,ARGS...)
+end

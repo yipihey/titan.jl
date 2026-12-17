@@ -1,0 +1,2 @@
+step,first,fraction,requested,builds2,builds3,gmres2,gmres3,solves,dt_s,proposal_s,cap_s,capped,max_direct_ratio,exact,transfers,reuses
+496,F2,0.9203725870206567,2,14,1,69,9,16,197978.738118705,197978.738118705,1.0760250594334977e6,False,0.8680546073116787,True,6,0

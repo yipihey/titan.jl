@@ -1,5 +1,8 @@
 # Does reconstruction change the early collapse?
 
+The [continuous linear solver trial](window/README.md) follows the
+conditional choice below over steps 490–501 and checks a restart.
+
 [Density brackets](brackets.csv) · [Central values](phases.csv) ·
 [Radial differences](spatial.csv) · [Work](cost.csv) · [Energy](energy.csv)
 
