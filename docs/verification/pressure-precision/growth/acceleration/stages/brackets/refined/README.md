@@ -1,5 +1,9 @@
 # Third time resolution through 10⁹ cm⁻³
 
+The [dense collapse comparison](dense/README.md) extends the same
+checks through 10¹⁴ cm⁻³. The finer calculation reaches that density
+379.3–379.9 years later.
+
 [Crossings](phase.csv) · [Shell measurements](profiles.csv) · [Checkpoints and frames](pair8.tar.xz)
 
 Repeat the [paired comparison](../README.md) with Run 94 as control and

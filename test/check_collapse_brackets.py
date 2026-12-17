@@ -18,9 +18,10 @@ from compare_cloud_forces import snapshot,through_radius
 from compare_cloud_states import check_control
 
 
-def save(control,trial,last,dest):
+def save(control,trial,last,dest,*,first=6):
     """Check the full prefixes first, retaining only the bracketing records."""
-    rows=list(refinement(control,trial,last))
+    require(6<=first<=last,"Invalid density range")
+    rows=[r for r in refinement(control,trial,last) if r["power"]>=first]
     dest.mkdir()
     with (dest/"phase.csv").open("x") as f:
         writer=csv.DictWriter(f,fieldnames=rows[0],lineterminator="\n")
@@ -99,8 +100,9 @@ def report(source):
 
 if __name__=="__main__":
     if sys.argv[1]=="--save":
-        _,_,control,trial,last,dest=sys.argv
-        save(Path(control),Path(trial),int(last),Path(dest))
+        _,_,control,trial,last,dest,*start=sys.argv
+        first, = start or ["6"]
+        save(Path(control),Path(trial),int(last),Path(dest),first=int(first))
     else:
         _,dest=sys.argv
     rows=list(report(Path(dest)))
