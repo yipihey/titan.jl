@@ -4,10 +4,32 @@ include("../scripts/refine_cloud_step.jl")
 include("../scripts/verified_cloud.jl")
 include("../scripts/cloud_window_steps.jl")
 include("../scripts/cloud_gas_rows.jl")
+include("lw_error_terms.jl")
 using LinearAlgebra: BLAS
 const NK = Titan.NewtonKrylov
 const relaxed = Ref(false)
 const reductions = Int[]
+const setup_ns = UInt64[]
+const transfer_ns = UInt64[]
+
+# Measure only the extra angular preconditioner and the molecular line
+# sweeps. The other work in a step includes radiation residuals and Jv.
+function install_timers(root)
+    file,code = source_function(root,"solver/GMRES.jl","gmres_solve!";
+        supported=("e331490899eeee2c8832d0b5d9a9e50e910c46ca5f3795a5c8b00b31cf2b7995",))
+    first = "response = _lw_response("
+    last = "nk.lw_factor = _angular_factor(nk,L,response)"
+    @assert count(first,code)==count(last,code)==1
+    Base.include_string(NK,replace(code,first=>"start_ns = time_ns()\n"*first,
+        last=>last*"\npush!(Main.setup_ns,time_ns()-start_ns)"),file)
+    file,code = source_function(root,"solver/H2Coupling.jl","_transfer!";
+        supported=("c0b821a6b40d93c573dcd0a8b81ecafd4ed82ce43271195b89c793939a77f947",))
+    first = "continuum = _line_continuum("
+    last = "lines.last = _LastTransfer("
+    @assert count(first,code)==count(last,code)==1
+    Base.include_string(Titan.Trbdf2,replace(code,first=>"start_ns = time_ns()\n"*first,
+        last=>"push!(Main.transfer_ns,time_ns()-start_ns)\n"*last),file)
+end
 
 function linear_weights(st,L,trace,original)
     relaxed[] || return original
@@ -53,8 +75,21 @@ function run_linear(lit,root,out,numbers...)
             state=archived_cloud_state(root,cfg,i-1)
             relaxed[]=mode=="linear"
             empty!(reductions)
+            empty!(setup_ns)
+            empty!(transfer_ns)
+            empty!(history)
             advance_window(lit,root,dir,state,cfg,bc,[_clock(expected)],k->!relaxed[];balanced=true)
             @assert _clock(state)==_clock(expected)
+            if timed_setup
+                @assert !isempty(setup_ns) && !isempty(transfer_ns)
+                @assert !isempty(history)
+                for row in history
+                    Experiment.append_row(joinpath(dir,"errors.csv"),row)
+                end
+                Experiment.append_row(joinpath(out,"timers.csv"),(;step=i,mode,
+                    assemblies=length(setup_ns),setup_s=sum(setup_ns)*1e-9,
+                    transfers=length(transfer_ns),transfer_s=sum(transfer_ns)*1e-9))
+            end
             if relaxed[]
                 @assert minimum(reductions)>0
                 Experiment.append_row(joinpath(out,"weights.csv"),
@@ -66,5 +101,11 @@ function run_linear(lit,root,out,numbers...)
     end
 end
 @assert Base.isprecompiled(Base.PkgId(Titan))
+const timed_setup = first(ARGS)=="--time-setup"
+if timed_setup
+    popfirst!(ARGS)
+    install_timers(ARGS[2])
+    install_error_trace()
+end
 install_linear(ARGS[2])
 Base.invokelatest(run_linear,ARGS...)

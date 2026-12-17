@@ -1,16 +1,8 @@
 # Offline observer for the two z19 grids. No installed solver files are changed.
 using Titan
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
-include("../scripts/cloud_error_terms.jl")
+include("lw_error_terms.jl")
 include("../scripts/cloud_gas_rows.jl")
-
-function track(family::Symbol,k,component,value,weight,scale,before,mid,after)
-    args=(k,component,value,weight,scale,before,mid,after)
-    invoke(track,NTuple{9,Any},family,args...)
-    if family===:E
-        invoke(track,NTuple{9,Any},Symbol("E",component),args...)
-    end
-end
 
 const corrections = NamedTuple[]
 const NK = Titan.NewtonKrylov

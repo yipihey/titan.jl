@@ -32,7 +32,8 @@ def match_history(root, steps, history):
 
 def verify(root, folder, out, history=None):
     provenance = json.loads((root/"provenance.json").read_text())
-    assert provenance["git"]=="6607545c565d626c57a2536a90d3b4e5048c1388"
+    assert provenance["git"] in ("6607545c565d626c57a2536a90d3b4e5048c1388",
+                                 "829094450a96063e1a686579ca0192a8c74091a2")
     assert provenance["threads"]=="1" and not (root/"changes.patch").stat().st_size
     work, profiles, exposure = [], [], []
     # The first replay is warmed up. Its order can differ from the
@@ -83,6 +84,15 @@ def verify(root, folder, out, history=None):
             exposure.append(dict(step=i,**peaks,dt_s=dt,unshielded_gap=dt*factor*peaks["max_abs"],
                                  shielded_gap=dt*rate))
     assert not rows, "Missing linear trials"
+    if (folder/"timers.csv").exists():
+        for timing, result in zip(records(folder/"timers.csv"),work,strict=True):
+            assert int(timing["step"])==result["step"] and timing["mode"]==result["path"]
+            assert int(timing["transfers"])==result["transfers"] and int(timing["assemblies"])>0
+            for name in ("setup_s","transfer_s"):
+                result[name]=float(timing[name])
+                assert 0<result[name]<float("inf")
+            result["assemblies"]=int(timing["assemblies"])
+            assert result["setup_s"]+result["transfer_s"]<=result["wall_s"]
     out.mkdir()
     save(out/"work.csv",work)
     save(out/"profiles.csv",profiles)

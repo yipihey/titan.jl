@@ -46,7 +46,7 @@ def verify_replay(run, replay, start, end):
         subprocess.run(["h5diff", "-q", run/name, replay/name], check=True)
 
 
-def summarize(errors, corrections, dt, tol):
+def time_terms(errors, dt):
     # The observer stores separate peaks for each group as well as their maximum.
     families = {r["family"]:float(r["value"]) for r in errors}
     bands = {f"E{g}" for g in range(1,7)}
@@ -59,9 +59,13 @@ def summarize(errors, corrections, dt, tol):
     winner = max(families, key=families.get)
     component = next(int(r["component"]) for r in errors if r["family"]==winner)
     lw = families.pop("E3")
-    require({float(r["theta"]) for r in corrections}=={0.5,1.}, "Incomplete Newton trace")
     return dict(winner=winner, component=component, error=peak, lw_error=lw,
-                without_lw=max(families.values()), newton=len(corrections),
+                without_lw=max(families.values()))
+
+
+def summarize(errors, corrections, dt, tol):
+    require({float(r["theta"]) for r in corrections}=={0.5,1.}, "Incomplete Newton trace")
+    return dict(**time_terms(errors,dt), newton=len(corrections),
                 **stopping_counts(corrections,tol))
 
 

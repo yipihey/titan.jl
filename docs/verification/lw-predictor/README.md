@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In the [Run 97 timing comparison and Run 96 retry cycle](control/collapse/history/hot/cycle/README.md)
+weaker LW weights took 191 linear iterations versus 190 originally.
+Molecular line sweeps consumed 62% of the warmed Run 97 replay.
+Infrared energy in shell 32 caused the Run 96 rejection at step 819.
+An independent heating check shows why weak photodissociation alone
+cannot justify holding the LW field fixed.
+
 The [matched 572-second experiment](../infrared-recovery/README.md)
 traces the error to the angular field in shell 32 and tests an
 opt-in infrared correction. At the same time the correction took
