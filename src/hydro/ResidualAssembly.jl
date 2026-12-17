@@ -1,3 +1,30 @@
+# In LTE, rounding cκE and then subtracting the emissivity can leave
+# a spurious heat source of order one gas tolerance per shell. Recover
+# the low part of the stage average for the explicit product only.
+# Other material coefficients still use the represented stage state.
+@inline function _exchange_value(κ, mean, η, current, prior, θ)
+    low = 0.0
+    if θ != 1.0
+        a, b = θ*current, (1.0-θ)*prior
+        d = mean - a
+        low = (a - (mean - d)) + (b - d)  # TwoSum
+        if θ != 0.5  # halving the normal input energies is exact
+            low += fma(θ,current,-a) + fma(1.0-θ,prior,-b)
+        end
+    end
+    p = C_LIGHT*κ
+    fma(p,mean,-η) + fma(fma(C_LIGHT,κ,-p),mean,p*low)
+end
+
+@inline function _continuum_exchange(κ, mean, η, current, prior, θ)
+    y = _exchange_value(value(κ),value(mean),value(η),value(current),prior,θ)
+    mean isa Float64 && return y
+    # As for gas storage, preserve the derivatives of the physical
+    # expression. Differentiating the rounding error is inappropriate.
+    x = C_LIGHT*κ*mean - η
+    (x - value(x)) + y
+end
+
 # Radiation force work in the energy row, shared with the formal solver.
 @inline function _force_work(wk,k,nz,dm,u,χ,F,g,bc)
     if k > 1
@@ -1076,7 +1103,7 @@ end
         if lrad
             if !use_rad_therm
                 for g in 1:ng
-                    rad_xch += (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
+                    rad_xch += _continuum_exchange(kap_E[g,k],Eθ[g,k],emiss[g,k],En[g,k],old.E[g,k],θ) * dmθ[k] -
                                Λ_line[g, k] * dVθ[k]
                 end
             end
@@ -1204,7 +1231,7 @@ end
                 wk = work_f[k+1] - work_f[k]
                 wk = _force_work(wk,k,nz,dmθ,uθ,chi_mom,Fθ,g,bc)
 
-                xch_g = (C_LIGHT * kap_E[g, k] * Eθ[g, k] - emiss[g, k]) * dmθ[k] -
+                xch_g = _continuum_exchange(kap_E[g,k],Eθ[g,k],emiss[g,k],En[g,k],old.E[g,k],θ) * dmθ[k] -
                         Λ_line[g, k] * dVθ[k]
 
                 edge_div = edge * (Aθ[k+1]*uθ[k+1] - Aθ[k]*uθ[k])

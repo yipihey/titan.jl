@@ -7,6 +7,7 @@ include(joinpath(@__DIR__,"..","scripts","refine.jl"))
 
 include("inflow_ledger.jl")
 include("test_ledger_precision.jl")
+include("test_exchange_precision.jl")
 include("fixed_faces.jl")
 include("test_rosseland_tail.jl")
 include("test_radiation_budget.jl")
