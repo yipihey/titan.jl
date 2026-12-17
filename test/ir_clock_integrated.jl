@@ -12,6 +12,7 @@ function integrated_clock(lit,root,trial,cases,out)
     @assert !cfg.radiation.reconstruct_ir
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
     mkdir(out)
+    matches=Bool[]
     for method in ("constant","shape")
         d=config_to_dict(cfg)
         @assert !haskey(d["radiation"],"reconstruct_ir")
@@ -24,14 +25,17 @@ function integrated_clock(lit,root,trial,cases,out)
         advance_window(lit,root,dir,s,c,bc,[target],i->false;balanced=true,through=500)
         ref=joinpath(cases,method,"free")
         expected,base=Titan.load_checkpoint(joinpath(ref,"trial-500.h5"))
-        @assert cfg==base && isequal(s,expected)
-        for file in ("sequence.csv","radiation.csv")
-            @assert read(joinpath(dir,file))==read(joinpath(ref,file))
-        end
+        @assert cfg==base
+        exact=isequal(s,expected)
+        ledger=all(file->read(joinpath(dir,file))==read(joinpath(ref,file)),("sequence.csv","radiation.csv"))
         restored,saved=Titan.load_checkpoint(joinpath(dir,"trial-500.h5"))
         @assert saved==c && isequal(s,restored)
-        println(method," matches")
+        push!(matches,exact && ledger)
+        println((;method,exact,ledger))
+        flush(stdout)
     end
+    @assert all(matches) "Compare the saved states and ledgers in both methods"
 end
 
+@assert Base.isprecompiled(Base.PkgId(Titan))
 integrated_clock(ARGS...)

@@ -94,8 +94,8 @@ test does not address the later hot stages. Keep the change opt-in.
 ## Reproduce the measurements
 
 Use the verification checkout with Python 3.11+, HDF5 tools and xz.
-The two archives contain experimental data. Neither is a restart
-directory for the ongoing calculation.
+The archives contain experimental data, separate from continuous
+runs. Preserve directory names when extracting the comparisons.
 
 ```bash
 set -eo pipefail
@@ -109,8 +109,10 @@ work=$(mktemp -d)
 (cd "$p" && shasum -a 256 -c archive.sha256)
 tar -xJf "$lw/inputs.tar.xz" -C "$work"
 tar -xJf "$p/clock.tar.xz" -C "$work"
+tar -xJf "$p/installed.tar.xz" -C "$work"
 hot="$work/lw-limits/r94"
 python3 -B -m unittest test_ir_schedule
+python3 -B test/check_ir_installed.py "$work"
 python3 -B test/check_ir_clock.py "$cloud" "$hot" "$work" "$work/check"
 diff -r "$p/check" "$work/check"
 ```
@@ -139,11 +141,47 @@ python3 -B test/check_ir_clock.py "$cloud" "$hot" "$fresh" "$fresh/check"
 
 ### Integrated solver check
 
+The [test summaries](tests.txt) cover the smoke, workflow, solver and
+production gates plus the matched IR, transient IR and time-dependent
+ray tests. All passed. The solver and production gates are regression
+checks on the default configuration. The dedicated tests exercise both
+history methods, including a fresh workspace after checkpoint reload.
+
 Use the solver checkout at `38fccc25dcdc53e7c8a3b9dd99b9bcdfe6c7d646`
 as IP. The integration test changes only the radiation configuration
 for a new offline trial starting at 499. It requires exact state and
 ledger equality with the process-local trials. Only the integrated
 version records the reconstruction in the saved configuration.
+The solver and reproduction scripts must use precompiled images.
+Run `julia --startup-file=no -t1 --project="$IP" -e 'using Titan'`
+once if this checkout has no image. Use the same preparation for X
+and J before generating new prototype data.
+
+Both methods matched their respective uncapped prototypes exactly
+with the package image loaded, including the full state and the
+radiation and step ledgers. A managed 12-shell test advanced two
+steps, resumed for a third step at 9,500,000 s, and retained all
+three IR settings through checkpoint reload. The prototype test
+starts at a prescribed state. Only the small launcher test starts
+from fresh cloud data here.
+
+The [integration archive](installed.tar.xz) also preserves a failed
+first comparison. The first run used `--compiled-modules=existing`
+while the new package image was unavailable. It reproduced the
+constant method's step CSV and every saved field except 32 group 3
+fluxes. The maximum difference was 6.51 × 10⁻³⁰ erg cm⁻² s⁻¹,
+5.02 × 10⁻¹⁹ of peak LW flux or less. The unscaled radiation
+ledger also differed in low bits. This trial stopped before the
+second method. The exact check remains in place. The different
+compilation paths are associated with this difference. Its first
+arithmetic origin was not isolated.
+
+Building the 563 MiB package image took about 15 minutes on one
+core, with the compiler process observed above 19 GB RSS. Compilation
+accounted for 370.35 s of the initial 405.81 s step timer without the
+image. With the image those times were 60.30 s of 96.28 s. The
+steady running cost is much smaller. Managed simulation timings
+during these tests may include time paused for the four-core limit.
 
 ```bash
 "${jl[@]}" --project="$IP" test/ir_clock_integrated.jl "$LIT" "$work/steps" "$cloud" "$work" "$fresh/integrated"
