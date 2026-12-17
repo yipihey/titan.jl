@@ -22,7 +22,8 @@ summary{cursor:pointer;color:#85e6cb}footer{display:flex;flex-wrap:wrap;gap:8px}
 </style></head><body><main>
 <header><a href="./?run=run69">← Titan explorer</a><span>ABN02 · z = 19 · 100 shells</span></header>
 <h1>Early cloud chemistry</h1>
-<p>Compare the first 21,745 years of recombination and H₂ formation. These moving-shell tests start from the blue profile with a static halo. They omit convection and turbulence.</p>
+<p>Compare the first <span id="duration">21,745</span> years of recombination and H₂ formation. These moving-shell tests start from the blue profile with a static halo. They omit convection and turbulence.</p>
+<p><a id="alternate" href="./cloud-100k.html">Follow two schedules to 100,000 years →</a></p>
 <section>
 <div class="row"><label class="a">A · Primary<select id="left"></select></label><label class="b">B · Comparison<select id="right"></select></label></div>
 <div class="row"><label>Samples<select id="mode"><option value="history">Time history</option><option value="shells">Final shells</option></select></label>
@@ -40,10 +41,10 @@ summary{cursor:pointer;color:#85e6cb}footer{display:flex;flex-wrap:wrap;gap:8px}
 <small>H and D charge exchange cancels in the sum. Molecular reactions include mutual neutralization and dissociative recombination. The H⁻ term counts negative charge stored in H⁻.</small>
 </section>
 <section><h2>Central electron fraction at the endpoint</h2>
-<table><thead><tr><th>Schedule</th><th>Steps</th><th>Newton</th><th>Δ xₑ (%)</th></tr></thead><tbody id="summary"></tbody></table>
+<table><thead><tr><th>Schedule</th><th>Steps</th><th>Newton</th><th id="result">Δ xₑ (%)</th></tr></thead><tbody id="summary"></tbody></table>
 <p id="reference"></p>
 <details><summary>How to read the comparison</summary>
-<p>F8, F16 and F32 subdivide each of two fixed intervals ending at 42,888,754,297.98951 and 686,220,068,767.8322 seconds. The adaptive schedules start with the original 2,000,000 s step. The cap applies to the largest absolute log change in electrons per H nucleus, H₂ fraction, temperature, pressure or density, the change in HD per D nucleus, and mechanical work in units of initial pressure times volume.</p>
+<p><span id="fixed">F8, F16 and F32 subdivide each of two fixed intervals ending at 42,888,754,297.98951 and 686,220,068,767.8322 seconds. </span>The adaptive schedules start with the original 2,000,000 s step. The cap applies to the largest absolute log change in electrons per H nucleus, H₂ fraction, temperature, pressure or density, the change in HD per D nucleus, and mechanical work in units of initial pressure times volume.</p>
 <p>Newton counts include all H₂ line passes. All runs use backward Euler with the same weak-LW guard. The central reference extrapolates the F16 and F32 endpoints assuming first-order convergence. The shift from extrapolating F8 and F16 gives a sensitivity check. Neither estimate is an exact solution.</p>
 <p>The prescribed surface speed and stationary angular closure with evolving continuum moments differ from the full stellar calculation. Solver 11f27233 supplied F8. The remaining runs use 12000331. Each run ends at the same two-word clock time. Line escape is distinct from the IR continuum.</p>
 </details></section>
@@ -64,6 +65,7 @@ function read(name){
  })
 }
 const data={history:read("history"),shells:read("shells")},summary=read("summary")
+const extended="transport" in files
 const sources=new Map(read("sources").map(r=>[r.run+":"+r.k,r]))
 const labels={ir8:"F8",n16:"F16",n32:"F32",c20:"Cap 0.02",c10:"Cap 0.01",c5:"Cap 0.005"}
 const common={
@@ -92,19 +94,46 @@ const val=row=>key()==="dt"?row.dt/year:row[key()]
 const xval=row=>time()?row.time/year:row.k
 let samples=[],other=[],width=0,span=0,xmin=0
 const margin=88
+if(extended){
+ $("alternate").href="./chemistry.html"
+ $("alternate").textContent="Compare six schedules at 21,745 years →"
+ $("duration").textContent="100,000"
+ $("result").textContent="xₑ"
+ const [,reference,solver]=document.querySelectorAll("details p")
+ $("fixed").hidden=true
+ reference.textContent="Each schedule continues from its own checkpoint at 21,745 years. Compare the same final time directly. No extrapolation is used. Newton counts include all H₂ passes."
+ solver.textContent="Both runs use solver 12000331, backward Euler, a prescribed surface speed and stationary angular closure. The weak LW test checks exposure and thermal impact. The transport replay freezes gas, angular factors, emissivities and mechanical powers. It measures sensitivity within that approximation."
+ for(const [kind,file,id] of [["history","balances","step"],["shells","transport","k"]]){
+   const extra=read(file)
+   if(extra.length!==data[kind].length)throw Error("Missing diagnostic samples")
+   data[kind].forEach((row,i)=>{
+     if(row.run!==extra[i].run||row[id]!==extra[i][id])throw Error("Misaligned diagnostic samples")
+     Object.assign(row,extra[i])
+   })
+ }
+ Object.assign(fields.history,{
+   relaxed:["LW guard","Shells using the LW guard","Number of shells above the ordinary LW tolerance in the final line pass of each accepted step."],
+   tau:["LW opacity","Maximum LW optical depth","Largest adjacent half-shell optical depth in this group. The optically thin flux relation applies below 0.1."],
+   mismatch:["Central force","First-face mismatch / gravity","Pressure acceleration minus the value inferred from the velocity change and all other forces, divided by gravity magnitude. The gravity-balancing pressure drop here is smaller than one Float64 spacing. Large values flag unresolved pressure differences."],
+   gravity_spacings:["Pressure precision","Gravity in pressure spacings","Required first-face pressure drop to balance gravity alone, in units of the larger local Float64 pressure spacing. Below one spacing, the saved pressures cannot reliably resolve this force."]})
+ Object.assign(fields.shells,{
+   shielded:["LW sensitivity","Change in shielded H₂ loss","Cumulative unsigned response of the forward loss to relaxed LW residuals propagated across shells and steps at fixed gas and angular factors. This is a conditional estimate in H₂ fraction units."],
+   unshielded:["LW exposure","Change in unshielded exposure","Unsigned response of the unshielded dose to propagated relaxed LW residuals with gas and angular factors fixed."],
+   peak:["LW field response","Peak relative LW response","Largest propagated unsigned energy perturbation divided by the local LW energy. Gas, angular factors and mechanical powers stay fixed in this diagnostic."]})
+}
 for(const run of summary){
  for(const id of ["left","right"])$(id).add(new Option(labels[run.run],run.run))
  const tr=$("summary").insertRow()
- for(const x of [labels[run.run],run.steps,run.work,(100*run.relative).toFixed(3)])tr.insertCell().textContent=x
+ for(const x of [labels[run.run],run.steps,run.work,extended?run.e.toExponential(4):(100*run.relative).toFixed(3)])tr.insertCell().textContent=x
  tr.dataset.run=run.run
 }
 $("left").value=summary.at(-1).run
-$("right").value="n32"
-$("reference").textContent="Extrapolated xₑ = "+fmt(summary[0].reference)+". The preceding pair shifts this estimate by "+pct(summary[0].shift)+"."
+$("right").value=extended?"c10":"n32"
+$("reference").textContent=extended?"Cap 0.01 differs from cap 0.005 by "+pct(summary[0].e/summary[1].e-1)+" at 100,000 years.":"Extrapolated xₑ = "+fmt(summary[0].reference)+". The preceding pair shifts this estimate by "+pct(summary[0].shift)+"."
 for(const [name,text] of Object.entries(files)){
  const a=document.createElement("a")
  a.href=URL.createObjectURL(new Blob([text],{type:"text/csv"}))
- a.download="z19-"+name+".csv"
+ a.download=(extended?"z19-100k-":"z19-")+name+".csv"
  a.textContent=name+".csv"
  $("downloads").append(a)
 }
@@ -175,10 +204,15 @@ function draw(){
  const left=margin,right=width-16,top=13,bottom=height-51
  const X=x=>left+(x-xmin)/span*(right-left),Y=y=>bottom-(y-lo)/(hi-lo)*(bottom-top)
  c.font="12px ui-monospace,monospace"; c.fillStyle="#bdcada"
+ // The last label is right aligned. Its full width and half of its
+ // neighbour must fit between ticks, with one digit of breathing room.
+ const digit=c.measureText("0").width
+ const ticks=(right-left)/4>=1.5*c.measureText(String(Math.round(xmin+span))).width+digit?4:2
  for(let k=0;k<=4;k++){
    const y=lo+(hi-lo)*k/4
    c.textAlign="right";c.fillText(y.toExponential(3),left-7,Y(y)+4)
    c.strokeStyle="#354151";c.beginPath();c.moveTo(left,Y(y));c.lineTo(right,Y(y));c.stroke()
+   if(k%(4/ticks))continue
    const x=Math.round(xmin+span*k/4)
    c.textAlign=k===4?"right":"center";c.fillText(x,X(x),bottom+19)
  }

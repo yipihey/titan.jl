@@ -66,12 +66,18 @@ def verify(folder,source,boundary,limit,stop=None,*,start=260,refine=None,observ
 
 
 def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=None,*,
-                   targets=None,measure=controls):
+                   targets=None,measure=controls,branch=None):
     """Replay a moving trajectory against a separately pinned initial state."""
     limit=expected["limit"]
     if stop is None:
         stop=len(list(folder.glob("step-*")))
     assert stop>0
+    if branch is not None:
+        first,updated=branch
+        assert 1<first<=stop and updated["limit"]==limit
+        assert updated["allowance"]==expected["allowance"]
+        assert updated["branch"]==dict(step=first-1,sha256=digest(
+            folder/f"step-{first-1}/checkpoint/state.toml"))
     steps=tuple(folder/f"step-{j}" for j in range(1,stop+1))
     headers=list(map(read_clock,steps))
     data={0:(initial,0.)}
@@ -137,6 +143,8 @@ def verify_history(folder,stop,initial,cfg,halo,rate,expected,inventory,observe=
         if contract is None:
             contract=meta["contract"]
             assert all(contract[k]==v for k,v in expected.items())
+        if branch is not None and j+1==first:
+            contract=updated
         assert meta["contract"]==contract
         for _ in range(s["passes"]):
             lines=[next(powers) for _ in new]

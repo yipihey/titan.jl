@@ -1,5 +1,8 @@
 # Chemical timescales in the first 21,745 years
 
+The [100,000-year continuation](span/README.md) compares two adaptive
+schedules and tests a faster LW predictor and first-face force resolution.
+
 [Summary](results/summary.csv) · [History](results/history.csv) ·
 [Final shells](results/shells.csv) · [Differences](results/differences.csv) ·
 [Electron sources](results/sources.csv)

@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [100,000-year cloud test](origin/chemistry/span/README.md) uses
+outward LW sweeps to improve the joint solver's starting guess. On
+the same 28-step interval, full corrections fell from 637 to 204 with
+the final physical checks unchanged. This is an experiment in the
+moving component solver.
+
 The [z = 19 startup](origin/README.md) exposes an LW bottleneck in
 the dilute cloud. At matched duration the existing guarded energy
 test cut corrections from 31 to 15, or from 46 to 25 in two half

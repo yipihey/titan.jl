@@ -673,10 +673,13 @@ def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), trace
     return runs
 
 
-def chemistry_page(root):
+def chemistry_page(root,*,extended=False):
     """Embed just the verified tables. Downloads retain the CSV precision."""
     tables={}
-    for name in ("summary","history","shells","differences","sources"):
+    names=("summary","history","shells","differences","sources")
+    if extended:
+        names+=("balances","transport")
+    for name in names:
         path=root/"results"/(name+".csv")
         if path.resolve()!=path:
             raise ValueError("Unexpected chemistry table path")
@@ -701,6 +704,11 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         if hashlib.sha256(page).hexdigest()!=(root/"replay.sha256").read_text().strip():
             raise ValueError("Changed chemistry replay")
         pages["/chemistry.html"]=page
+        root=root/"span"
+        page=chemistry_page(root,extended=True)
+        if hashlib.sha256(page).hexdigest()!=(root/"replay.sha256").read_text().strip():
+            raise ValueError("Changed chemistry extension")
+        pages["/cloud-100k.html"]=page
         features["chemistry_replay"]=True
     for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle),
                         (front_bundle,clock_profiles.FrontBundle)):

@@ -98,8 +98,14 @@ class Explorer(unittest.TestCase):
             self.get("chemistry.html")
         self.assertEqual(err.exception.code,404)
         self.assertNotIn("chemistry_replay",json.loads(self.get("data/runs.json")))
+        with self.assertRaises(HTTPError):
+            self.get("cloud-100k.html")
         root=ROOT/"docs/verification/lw-predictor/origin/chemistry"
         page=viewer["chemistry_page"](root)
+        extended=viewer["chemistry_page"](root/"span",extended=True)
+        with patch.dict(server.__globals__,chemistry_page=lambda p,**kw: extended+b"x" if kw else page):
+            with self.assertRaisesRegex(ValueError,"Changed chemistry extension"):
+                server([],0,info,cloud_chemistry=True)
         with patch.dict(server.__globals__,chemistry_page=lambda p: page+b"changed"):
             with self.assertRaisesRegex(ValueError,"Changed chemistry"):
                 server([],0,info,cloud_chemistry=True)
@@ -110,6 +116,7 @@ class Explorer(unittest.TestCase):
                 url=f"http://127.0.0.1:{http.server_port}/view/"
                 self.assertTrue(json.loads(urlopen(url+"data/runs.json").read())["chemistry_replay"])
                 self.assertEqual(urlopen(url+"chemistry.html").read(),page)
+                self.assertEqual(urlopen(url+"cloud-100k.html").read(),extended)
                 with self.assertRaises(HTTPError) as missing:
                     urlopen(url+"results/sources.csv")
                 self.assertEqual(missing.exception.code,404)

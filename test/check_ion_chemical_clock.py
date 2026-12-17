@@ -45,7 +45,8 @@ def charge_terms(row,s,k,a,b):
     return {key:row[key] for key in (*terms,"delta","gain","loss","closure")}
 
 
-def verify_run(base,run,name,parts,cap,reference):
+def verify_run(base,run,name,parts,cap,reference,*,end=END,observe=None):
+    assert end==END or (not parts and END<end<math.inf)
     initial,cfg,halo,rate,dt=original(base/"initial")
     start=table(base/"first/balanced-1","start")
     assert table(run/"step-1","start")==start
@@ -62,7 +63,7 @@ def verify_run(base,run,name,parts,cap,reference):
         del expected["driver"]["ion_origin_refine"]
         expected["driver"]["ion_chemical_clock"]=digest(Path("test/ion_chemical_clock.jl"))
         expected["limit"]=cap
-        targets=(dt,END)
+        targets=(dt,END) if end==END else (dt,END,end)
         measure=chemical_controls
     actual=tomllib.loads((run/"step-1/checkpoint/latest.toml").read_text())["contract"]
     assert actual==expected
@@ -76,6 +77,8 @@ def verify_run(base,run,name,parts,cap,reference):
         groups={(g["k"],g["g"]):g for g in table(path,"groups")}
         surface(path,groups[len(new),1],old,new,mass,bath,True)
         used=budget(path,rate,allowance,len(new))
+        if observe is not None:
+            observe(path,s,old,new,mass,groups,rows,used)
         for r in used:
             if r["iteration"]==s["passes"]:
                 totals[r["k"]-1]["defect"]+=r["exposure"]
@@ -95,7 +98,7 @@ def verify_run(base,run,name,parts,cap,reference):
             v["max_e"]=max(v["max_e"],delta)
             v["max_h2"]=max(v["max_h2"],abs(math.log(b["h2"]/a["h2"])))
             v["max_hd"]=max(v["max_hd"],abs(b["hd"]-a["hd"]))
-            if s["time"]==END and s["time_lo"]==0:
+            if s["time"]==end and s["time_lo"]==0:
                 endpoint.append(dict(**b,r=y["r"],mass=row["mass"],
                                      lw=groups[k,3]["E"],ir=groups[k,1]["E"]))
             changes.append(delta)
@@ -105,7 +108,7 @@ def verify_run(base,run,name,parts,cap,reference):
             max_e=max(changes),whole=s["whole"],L=s["L"],applied=s["applied"]))
     steps,_,_,failed,target=verify_history(run,None,initial,cfg,halo,rate,expected,conditional(start),
                                           capture,targets=targets,measure=measure)
-    assert not failed and len(endpoint)==len(start) and target==END
+    assert not failed and len(endpoint)==len(start) and target==end
     assert sources is None or next(sources,None) is None
     def peak(key):
         return max(v[key] for v in totals)
@@ -113,7 +116,7 @@ def verify_run(base,run,name,parts,cap,reference):
                  defect=v["defect"],thermal=v["thermal"])
             for k,(b,v) in enumerate(zip(endpoint,totals,strict=True),1)]
     result=dict(run=name,limit=expected["limit"],steps=len(steps),work=sum(s["work"] for s in steps),
-        dt_max=max(s["dt"] for s in steps),dt_weighted=math.fsum(s["dt"]**2 for s in steps)/END,
+        dt_max=max(s["dt"] for s in steps),dt_weighted=math.fsum(s["dt"]**2 for s in steps)/end,
         electron_steps=sum(s["criterion"]=="electrons" for s in steps),
         max_e=peak("max_e"),max_h2=peak("max_h2"),max_hd=peak("max_hd"),
         e=endpoint[0]["e"],h2=endpoint[0]["h2"],T=endpoint[0]["T"],proxy=shells[0]["proxy"],
