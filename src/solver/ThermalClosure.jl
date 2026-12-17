@@ -4,7 +4,8 @@ using ..NewtonKrylov: StepCheck, _final_merit, _admissible_convection
 
 _group_slope(storage,θ,dm,κ) = storage+θ*dm*(C_LIGHT*κ)
 
-function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room)
+function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
+                            include_ir=!isempty(trial.ir_lo))
     change = 0.0
     for k in 1:trial.nz
         # Preserve the combined-row correction. For a separate equation
@@ -14,21 +15,31 @@ function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room)
             continue
         end
         storage = zone_volume(trial.r[k],trial.r[k+1],true)/dt
-        # Group 1 has its own angular history and compensated storage.
         # The slope holds emissivity, opacity, transport and work fixed.
-        for g in 2:L.ng
+        for g in (include_ir ? 1 : 2):L.ng
             i = (k-1)*L.neqn+idx_E(L,g)
             mask[i] && continue
             slope = _group_slope(storage,θ,dm[k],κ[g,k])
             isfinite(slope) && slope>0 || continue
             energy = trial.E[g,k]
             energy>0 || continue
-            root = energy-rows[i]/slope
-            isfinite(root) && root>0 || continue
-            relative = abs(root-energy)/energy
-            relative<=room || continue
+            shift = -rows[i]/slope
+            if g==1
+                # In transient IR the low word contributes to storage.
+                # A shift below one ulp can still close the gas equation.
+                relative = abs(shift)/energy
+                relative<=room || continue
+                result = Base.TwicePrecision{Float64}(energy,trial.ir_lo[k])+shift
+                isfinite(result.hi) && result.hi>0 && result.hi+result.lo==result.hi || continue
+                trial.E[g,k],trial.ir_lo[k] = result.hi,result.lo
+            else
+                root = energy+shift
+                isfinite(root) && root>0 || continue
+                relative = abs(root-energy)/energy
+                relative<=room || continue
+                trial.E[g,k] = root
+            end
             change = max(change,relative)
-            trial.E[g,k] = root
         end
     end
     change
@@ -48,8 +59,23 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     tol = cfg.solver.newton_tol
     check.combined==before[:rad_therm] || return nothing
     trial = copy(st)
-    change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:cs],
-                                before[:kap_E],check.combined,nk.floor_mask,tol,tol-status.dmax)
+    # Reuse the trial storage if the IR-inclusive update fails. Only
+    # retry when the original proposal would actually differ.
+    for include_ir in (isempty(st.ir_lo) ? (false,) : (true,false))
+        change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:cs],
+                                    before[:kap_E],check.combined,nk.floor_mask,tol,tol-status.dmax;
+                                    include_ir)
+        result = _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,check,change)
+        (result !== nothing || !include_ir) && return result
+        trial.ir_lo==st.ir_lo && view(trial.E,1,:)==view(st.E,1,:) && return nothing
+        copyto!(trial.E,st.E)
+        copyto!(trial.ir_lo,st.ir_lo)
+    end
+    return nothing
+end
+
+function _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,check,change)
+    tol = cfg.solver.newton_tol
     change>0 && status.dmax+change<=tol || return nothing
     after = _line_snapshot(trial,old,cfg,bc,L,dt,θ,nothing)
     after[:rad_therm]==check.combined || return nothing
@@ -61,6 +87,7 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     merit<=check.cap || return nothing
     _admissible_convection(trial,L,cfg,compute_scales(trial,cfg;dt),tol) || return nothing
     copyto!(st.E,trial.E)
+    copyto!(st.ir_lo,trial.ir_lo)
     copyto!(nk.R_try,rows)
     after,(;status...,dmax=status.dmax+change,trueres=merit)
 end

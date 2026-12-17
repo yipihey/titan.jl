@@ -861,22 +861,29 @@ In thermalized shells Titan solves a combined gas and radiation
 energy equation. The gas check subtracts the radiation rows before
 the next H₂ transfer. A small weighted Newton residual can leave a
 large residual in this subtraction. When the gas check fails after
-ordinary step convergence, the solver tries one diagonal Newton
-correction for groups 2 and above in combined shells and in shells
+ordinary step convergence, the solver tries a diagonal Newton
+correction in combined shells and in shells
 whose separate gas equation fails the same check. The choice of
 equation depends on the stage duration. A shorter stage can switch
 to a separate gas equation while absorption still makes the gas
 sensitive to small group errors. Separate gas rows passing the check
-are left alone. The first group has a separate IR history. Its
-energy stays fixed. The slope uses
+are left alone. The slope uses
 the existing storage and absorption terms with frozen transport and
 opacity. Masked entries and nonpositive roots are skipped.
 
 The correction must fit in the remaining Newton update tolerance,
 decrease the sum of absolute radiation energy residuals and pass
 the original full weighted residual, convection and gas checks.
-It cannot change the set of combined thermal rows. A failed trial
-leaves the preceding Newton state intact for the next gas solve.
+It cannot change the set of combined thermal rows.
+
+With transient IR the proposal includes group 1. Its correction
+can be smaller than the spacing of double precision energies, so
+both stored words are updated and the full shift counts against
+the update budget. A new transport sweep supplies the trial rays.
+Only stage acceptance updates the angular history. If this proposal
+fails and changed IR, Titan retries from the original state with
+groups 2 and above. Runs without transient IR use only this latter
+proposal. Failed proposals leave the Newton state intact.
 H₂ transfer, stage acceptance and time error checks still apply.
 
 In `status.toml`, `thermal_trials_this_process` counts attempted

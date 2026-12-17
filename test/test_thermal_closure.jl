@@ -59,4 +59,46 @@ using Titan.State: SimState
     rows[L.neqn+L.it] = 2.
     @test TR._held_gas_closed(rows,combined,dm,cs,L,1.,0.5)
     @test TR._thermal_proposal!(copy(st),L,1.,1.,rows,dm,cs,κ,combined,mask,0.5,0.25)==0
+
+    @testset "Transient infrared energy and rollback" begin
+        options = config_to_dict(cfg)
+        options["radiation"]["transient_ir"] = true
+        state = SimState(2,validate_config(config_from_dict(options)))
+        state.r .= st.r
+        state.E .= 1.
+        state.ir_lo[1] = 2.0^-56
+        fill!(rows,0.)
+        i = idx_E(L,1)
+        function propose(shift; room=0.25, include_ir=true)
+            test = copy(state)
+            rows[i] = -2shift
+            delta = TR._thermal_proposal!(test,L,h,1.,rows,dm,cs,κ,[true,false],
+                                          mask,0.5,room;include_ir)
+            @test test.ir_history == state.ir_history
+            delta,test
+        end
+        tiny = 2.0^-55
+        delta,test = propose(-tiny)
+        @test delta == tiny
+        @test test.E == state.E
+        @test test.ir_lo[1] == -state.ir_lo[1]
+        @test state.ir_lo[1] == 2.0^-56
+        delta,test = propose(-0.25)
+        @test delta == 0.25
+        @test test.E[1,1] == 0.75
+        @test test.ir_lo == state.ir_lo
+        for shift in (-2.,-Inf,Inf,NaN,nextfloat(0.25))
+            @test isequal(propose(shift),(0.,state))
+        end
+        @test isequal(propose(tiny;room=0.),(0.,state))
+        mask[i] = true
+        @test isequal(propose(-tiny),(0.,state))
+        mask[i] = false
+        # The fallback still corrects an eligible non-IR row.
+        rows[idx_E(L,2)] = 0.375
+        delta,test = propose(-0.25;include_ir=false)
+        @test delta == 0.1875
+        @test test.E[2,1] == 1-delta
+        @test test.E[1,:] == state.E[1,:] && test.ir_lo == state.ir_lo
+    end
 end
