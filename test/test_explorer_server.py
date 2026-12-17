@@ -4,6 +4,7 @@ import gzip
 import socket
 import json
 import hashlib
+import math
 import os
 import runpy
 import signal
@@ -950,6 +951,33 @@ kinetics="primordial_coupled"
             with self.assertRaises(HTTPError) as conflict:
                 sample()
             self.assertEqual(conflict.exception.code,409)
+
+    def test_cloud_checkpoint_interval(self):
+        check = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["check_profiles"]
+        names = ["logT","logrho","logr_o","xHp","xH2","xHep","xHepp","xDp","xHD"]
+        abundances = [i/16 for i in range(1,7)]
+        state = dict(T=[1000.],rho=[1.6735575e-24],r=[0.,6.957e10])
+        state.update({f"x_chem_{i}":[v] for i,v in enumerate(abundances,1)})
+        raw = struct.pack("<9f",3.,math.log10(state["rho"][0]),0.,*abundances)
+        t = 137410661507674.42
+        data = bytes(len(raw))+raw+bytes(len(raw))
+        (self.export/"frames.f32").write_bytes(data)
+        meta = dict(scalars=["step","time_s","time_lo_s","T_c","logn_c"],
+                    fields=[[k,""] for k in names],
+                    frames=[dict(n=1,off=i*len(raw),s=[i+10,t,i*.001,1000.,0.]) for i in range(3)])
+        def verify(clock=(t,.001),snapshot=state,span=(11,11)):
+            with patch("compare_cloud_states.read",return_value=("cfg",clock,snapshot)) as read:
+                check(self.run_dir,BytesIO(data),len(data),meta=meta,checkpoints=span)
+                read.assert_called_once_with(self.run_dir/"ck/ck_000000011.h5",precise=True)
+        verify()
+        with self.assertRaisesRegex(ValueError,"clock"):
+            verify(clock=(t,.002))
+        with self.assertRaisesRegex(ValueError,"xHD"):
+            verify(snapshot=dict(state,x_chem_6=[0.]))
+        with self.assertRaisesRegex(ValueError,"Central"):
+            verify(snapshot=dict(state,T=[1000.00001]))
+        with self.assertRaisesRegex(ValueError,"outside"):
+            verify(span=(10,13))
 
     def test_stage_energy_quadrature(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["check_stage_energy"]

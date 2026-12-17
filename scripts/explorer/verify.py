@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import struct
 import sys
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -194,19 +195,64 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_repla
     return offset
 
 
-def check_profiles(root, stream, size):
+def check_cloud_frame(scalars, fields, state, clock):
+    """Reconstruct selected fixed-grid primordial fields at publication precision."""
+    from cloud_chemistry import M_H
+    from compare_cloud_forces import R_SUN
+    step = scalars["step"]
+    if clock != (scalars["time_s"],scalars.get("time_lo_s",0)):
+        raise ValueError(f"Checkpoint clock differs at step {step}")
+    # The log10 implementations can differ in the final binary64 bit.
+    logn = math.log10(state["rho"][0]/M_H)
+    if (scalars["T_c"]!=state["T"][0] or
+            not math.isclose(scalars["logn_c"],logn,rel_tol=0.,abs_tol=math.ulp(logn))):
+        raise ValueError(f"Central state differs at step {step}")
+    record = struct.Struct(f"<{len(state['T'])}f")
+    def compare(name, values):
+        if record.pack(*values)!=fields[name]:
+            raise ValueError(f"Checkpoint differs in {name} at step {step}")
+    compare("logT",map(math.log10,state["T"]))
+    compare("logrho",map(math.log10,state["rho"]))
+    compare("logr_o",(math.log10(r/R_SUN) for r in state["r"][1:]))
+    for i,name in enumerate(("xHp","xH2","xHep","xHepp","xDp","xHD"),1):
+        compare(name,state[f"x_chem_{i}"])
+
+
+def check_profiles(root, stream, size, *, meta=None, checkpoints=None):
     with (root / "export/frames.f32").open("rb") as local:
-        remaining = size
-        while remaining:
-            data = stream.read(min(remaining, 1 << 20))
-            if not data or data != local.read(len(data)):
-                raise ValueError(f"Profile mismatch in chunk starting at byte {size-remaining}")
-            remaining -= len(data)
+        def matched_bytes(n):
+            offset = local.tell()
+            data = stream.read(n)
+            if len(data)!=n or data!=local.read(n):
+                raise ValueError(f"Profile mismatch in chunk starting at byte {offset}")
+            return data
+
+        def advance_to(offset):
+            while local.tell()<offset:
+                matched_bytes(min(offset-local.tell(),1<<20))
+
+        if checkpoints is not None:
+            from compare_cloud_states import read
+            first,last = checkpoints
+            keys = meta["scalars"]
+            origin = int(meta["frames"][0]["s"][keys.index("step")])
+            if not origin<=first<=last<origin+len(meta["frames"]):
+                raise ValueError("Checkpoint range outside published frames")
+            advance_to(meta["frames"][first-origin]["off"])
+            for step in range(first,last+1):
+                frame = meta["frames"][step-origin]
+                scalars = dict(zip(keys,frame["s"],strict=True))
+                n = 4*frame["n"]
+                raw = memoryview(matched_bytes(n*len(meta["fields"])))
+                fields = {k:raw[j*n:(j+1)*n] for j,(k,_) in enumerate(meta["fields"])}
+                _,clock,state = read(root/f"ck/ck_{step:09d}.h5",precise=True)
+                check_cloud_frame(scalars,fields,state,clock)
+        advance_to(size)
         if stream.read(1):
             raise ValueError("Profile bytes beyond published frames")
 
 
-def verify(url, name, root, tracer_path=None, ir_replay=None, depth_replay=None):
+def verify(url, name, root, tracer_path=None, ir_replay=None, depth_replay=None, checkpoints=None):
     base = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/data/"
     with urlopen(base + "runs.json", timeout=30) as response:
         entry, = [r for r in json.load(response)["runs"] if r["name"] == name]
@@ -219,11 +265,15 @@ def verify(url, name, root, tracer_path=None, ir_replay=None, depth_replay=None)
         return urlopen(f"{base}{name}/{key}?v={entry['version']}", timeout=30)
 
     with fetch("frames.json") as response:
-        size = check_index(root, json.load(response), entry, tracer_path, ir_replay, depth_replay)
+        meta = json.load(response)
+        size = check_index(root, meta, entry, tracer_path, ir_replay, depth_replay)
     with fetch("frames.f32") as response:
-        check_profiles(root, response, size)
-    return dict(run=name, frames=entry["frames"], profile_bytes=size,
-                provenance_id=digest, version=entry["version"])
+        check_profiles(root, response, size, meta=meta, checkpoints=checkpoints)
+    result = dict(run=name, frames=entry["frames"], profile_bytes=size,
+                  provenance_id=digest, version=entry["version"])
+    if checkpoints is not None:
+        result["checkpoint_interval"] = list(checkpoints)
+    return result
 
 
 if __name__ == "__main__":
@@ -231,6 +281,9 @@ if __name__ == "__main__":
     parser.add_argument("url")
     parser.add_argument("name")
     parser.add_argument("root", type=Path)
+    parser.add_argument("--checkpoints",type=int,nargs=2,metavar=("FIRST","LAST"),
+                        help="Verify central scalars, radii, density, temperature and six species "
+                             "in this inclusive range against primordial cloud HDF5 checkpoints")
     parser.add_argument("--ir-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
     parser.add_argument("--depth-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
     parser.add_argument("--tracer", dest="tracer_path", type=Path,

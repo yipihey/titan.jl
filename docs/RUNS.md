@@ -761,13 +761,21 @@ local directory. Select the run number from this viewer session.
 python3 -B scripts/explorer/verify.py "$URL" run1 "$RUN"
 ```
 
+For a primordial cloud, add `--checkpoints FIRST LAST` to compare an
+inclusive interval directly against local HDF5 checkpoints with h5dump.
+The check uses both clock words, the central temperature and log₁₀(ρ/m_H),
+and the profile bytes for outer radii, gas temperatures, densities and
+all six chemical fractions. The binary profiles must match after Float32
+conversion. This check reads one complete frame at a time in the selected
+interval. Choose completed checkpoints even if later frames are visible.
+
 The check reads the versioned index and profiles and uploads no local
 files. It verifies the provenance digest, labels and units of each field,
 all diagnostic scalars, solver statistics, energy terms and the layout
 and bytes of every profile. It recomputes cumulative imbalance and
 absolute escaped energy as exact rational sums of the CSV decimals
-before comparing the displayed numbers. It streams profile bytes in
-chunks of at most 1 MiB. An HTTP 409 means the selected version changed
+before comparing the displayed numbers. The default streams profile bytes
+in chunks of at most 1 MiB. An HTTP 409 means the selected version changed
 or is unavailable. Retry with the current index after publication.
 Sparse recordings, branch starts and standalone exports have different
 history coverage and are outside the scope of this check.
