@@ -4,6 +4,8 @@ The [molecular core study](molecular/README.md) continues Run 92 to
 the first saved central H₂ fraction above one half.
 The [timestep study](growth/README.md) identifies the equations
 responsible for retries and compares two controllers at the same clock.
+The [exchange study](exchange/README.md) follows the first maximum
+in molecular fraction, tests the reverse rates and checks HD exchange.
 
 [Force measurements](moments.csv) · [Checkpoints and profiles](pressure.tar.xz) · [Mobile checks](mobile.jsonl)
 
