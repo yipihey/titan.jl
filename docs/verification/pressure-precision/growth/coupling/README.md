@@ -44,6 +44,28 @@ measure sensitivity to the policy. Accuracy needs the two independent
 refinements, especially given the larger normalized error estimate.
 The production timestep rule is unchanged.
 
+## First refinement
+
+Limit the native controller to one eighth of the interval. It takes
+nine steps, including two shorter ones to hit the same target. All
+122 gas solves converge in five Newton iterations or fewer. The
+accepted curvature estimate stays below 0.152. This comparison is
+independent of the choice between the two coarser solutions.
+
+| Maximum difference from the first refinement | Control | Individual |
+| --- | ---: | ---: |
+| Temperature (K) | 0.1904 | 0.3960 |
+| Density, pointwise relative | 0.280% | 0.595% |
+| H₂ fraction, absolute | 0.001043 | 0.002168 |
+| Radial velocity, absolute (cm s⁻¹) | 65.80 | 135.09 |
+| Integrated escaped line energy, relative | 0.0503% | 0.0974% |
+
+The 15.7% reduction in linear work accompanies approximately twice
+the measured differences. The individual policy exceeds 0.5% in
+density. That is the nominal local time error scale, not a global
+accuracy guarantee. Keep the stage rule for now. The finer of the
+two capped replays must check how close this reference is to convergence.
+
 Run the commands in the [parent report](../README.md) to repeat the
 experiment. The checker reconciles calls with both stage ledgers and
 the per-step GMRES count, checks the line energy integral and verifies
