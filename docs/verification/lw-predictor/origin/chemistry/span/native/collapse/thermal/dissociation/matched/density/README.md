@@ -88,6 +88,8 @@ molecular fraction of 0.998 are unreliable.
 agree within 8.25e-15 relative. At 3 Myr both meshes have taken
 65 steps and 203 H₂ transfers. Run 88 continues this comparison.
 Both sequences use the original gas convergence policy.
+The [independent checked run](checked/README.md) repeats the 101-shell
+calculation with the gas check from its initial condition.
 
 ## What changed under thermal refinement?
 

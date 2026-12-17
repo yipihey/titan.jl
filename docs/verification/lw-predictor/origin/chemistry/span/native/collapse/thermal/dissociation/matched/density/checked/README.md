@@ -1,0 +1,64 @@
+# One million years with the gas check
+
+[Costs and endpoint differences](costs.csv) · [Step records](checked.csv) · [Data](checked.tar.xz)
+
+The checked calculation starts again at z = 19. Its grid, boundary
+conditions, solver settings, manifest and initial HDF5 state match the
+parent 101-shell calculation. In each calculation the second segment
+starts from the first segment's final checkpoint, including angular
+histories. No states pass between the two solver revisions.
+
+| Solver | Newton iterations on accepted attempts | GMRES including retries | H₂ transfers | Step time excluding first call in each process (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Original f3655f90 | 404 | 991 | 164 | 251.36 |
+| Gas check 204d15a4 | 405 | 970 | 164 | 254.57 |
+
+Both calculations took 52 steps with two error retries. At one million
+years, the largest differences across all 101 shells were 1.64e-9 K,
+8.53e-32 g cm⁻³, 3.35e-16 in molecular fraction and 6.05e-28 erg cm⁻³
+in LW energy density. The match is at the same two-part time. The
+agreement here does not establish accuracy during rapid dissociation.
+
+Both launchers used the existing-cache option. The first measured
+steps in the two processes took 60.4 and 58.7 s on the original and
+314.5 and 315.4 s with the gas check. Peak RSS in the second process
+was 3.23 and 6.70 GB respectively. These figures include compilation
+and cannot isolate the cost of the correction. Recorded step times
+omit initialization outside the steps. Package images were not pinned.
+
+## Live transfer
+
+The [phone-sized browser test](live-1M.jsonl) ran on a private loopback
+viewer with only the second segment loaded. Local ID run1 denotes that
+segment. At steps 35, 39 and 44, the profile buffer grew from 107,464
+to 322,392 to 591,052 bytes. Each digest matched the published binary
+prefix. The last two updates transferred 67,270 and 84,240 compressed
+profile bytes. Independently fetched full metadata and performance
+histories matched the incrementally reconstructed text. Earlier checks
+on the short first segment encountered a stale-version response to an
+independent request, then ran out of new frames after its target.
+
+## Reproduce
+
+Use the [parent environment](../README.md). For a fresh calculation use
+the same 101-shell recipe and new output paths with the G checkout in
+place of M. The archive retains the first two completed segments. Obtain
+the checked source from Git at 204d15a431fc3f8ffcfcfba7ed44514495c27b09.
+
+```sh
+set -eo pipefail
+export PYTHONPATH=scripts
+here="$d/checked"
+(cd "$here" && shasum -a 256 -c archive.sha256)
+tar -xf "$here/checked.tar.xz" -C "$root"
+python3 -B test/check_thermal_mesh.py "$root/density" "$root/checked" | cmp - "$here/costs.csv"
+python3 -B scripts/native_collapse.py --lw --central --mass-closure \
+    "$root/checked"/{z101,z101-1M} | cmp - "$here/checked.csv"
+```
+
+To test live appends again, serve the newly running second segment
+privately and start the test early enough to see two automatic refreshes.
+
+```sh
+node test/explorer_cloud_live.cjs "$URL/?run=run1" "$checked/z101-1M"
+```
