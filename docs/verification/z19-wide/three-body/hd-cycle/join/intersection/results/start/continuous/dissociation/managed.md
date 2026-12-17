@@ -45,3 +45,60 @@ julia --startup-file=no --compiled-modules=existing --project="$B" -t1 -e \
   'using Titan; @assert Base.isprecompiled(Base.PkgId(Titan));include("test/check_spectrum_replay.jl")' \
   "$LIT" "$w" "$w/check"
 ```
+
+## Verified continuation from the cloud
+
+[Checkpoints and ledgers](continuation.tar.xz) · [Digest](continuation.sha256)
+
+The first three checkpoints of the independent Run 97 comparison
+(`third` in this archive) match both an uninterrupted two-step run
+and a run stopped after one step and resumed in a fresh Julia process.
+The initial state starts at time zero on 101 shells. Accepted durations
+are 2 and 3 million seconds. Both clocks, the controller, fields,
+chemistry, line populations and angular history agree exactly. The
+radiation and line budgets, diagnostics and conservation ledgers
+match byte for byte between the two short runs. The second step uses
+three transfers and one cache reuse in the uninterrupted calculation
+and four transfers in the restarted one. Exclude those two counts
+and wall time when comparing the solver ledgers. The cold process
+spent 91.3 s on step 1 including compilation and 6.88 s on step 2.
+Peak resident memory for the uninterrupted process was 3.39 GB.
+This is a startup check only.
+
+The solver build passed all 12,691 solver checks, 63 workflow
+checks, 28 level and derivative checks and 19 supervisor checks. At
+reduced optimization without the package image, six allocation tests
+reported 128 bytes instead of zero. All six passed at normal optimization.
+Use one Julia thread with single-threaded libraries as above.
+
+```bash
+(cd "$p" && shasum -a 256 -c continuation.sha256)
+v=$(mktemp -d)
+tar -xJf "$p/continuation.tar.xz" -C "$v"
+for name in split142 third; do
+    cmp "$v/two142/config.toml" "$v/$name/config.toml"
+    for n in 0 1 2; do
+        file="ck/ck_00000000$n.h5"
+        h5diff -q "$v/two142/$file" "$v/$name/$file"
+    done
+done
+for f in diagnostics conservation h2_stages radiation_budget radiation_midpoints; do
+    cmp "$v/two142/$f.csv" "$v/split142/$f.csv"
+done
+cut -d, -f1-10,14 "$v/two142/solver.csv" > "$v/control.csv"
+cut -d, -f1-10,14 "$v/split142/solver.csv" | cmp - "$v/control.csv"
+```
+
+To repeat the short runs in the clean solver checkout use the full
+argument lists from each `provenance.json`. Substitute local directories
+for `--out` and `--h2-tables`. After the one-step run use
+
+```bash
+bin/titan resume "$SPLIT" --existing-cache --steps 1 --every 1 --snap 1 \
+  --until 3.15576e14 --h2-tables "$LIT"
+```
+
+Run 97 uses the same cloud settings as Run 96 with `--h2-spectrum racppk`
+on the later solver build. Its provenance records that build and every
+input. The full thermodynamic spectrum is set before initialization.
+No checkpoint from a different physical model was used.
