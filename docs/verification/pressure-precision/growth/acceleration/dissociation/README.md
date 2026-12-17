@@ -9,6 +9,9 @@ and spatial errors.
 
 ## When does the LW field matter?
 
+The [step 155–160 replay](retries/README.md) separates the cost of
+density-driven retries from the LW contribution to the time error.
+
 [Direct exposure](screen.csv) · [Numerical heating experiment](birth93/thermal.csv) · [Checkpoint chemistry](history.csv)
 
 The [earlier sample](../stages/history/window/exposure/README.md) ends

@@ -22,6 +22,7 @@ class Window:
     target: float
     cases: tuple[str, ...]
     trace: bool = False
+    target_lo: float = 0.
 
     @property
     def checkpoint(self):
@@ -131,11 +132,11 @@ def work(source,folder,window=GROWTH):
             require(proposed(last)<=m["dt_s"],"Grew immediately after error rejection")
         # A replay target can shorten the final step. Compare the entire
         # original prefix before the forced endpoint, including proposals.
-        if arm in ("control","warm") and now!=(window.target,0.):
+        if arm in ("control","warm") and now!=(window.target,window.target_lo):
             subprocess.run(["h5diff","-q",source/"ck"/last.name,last],check=True)
         verify_lines(stages[2*i:2*i+2],energy[i],m["dt_s"],cfg["solver"]["h2_coupling_tol"])
         cost.append(m)
-    require(offset==len(estimates) and (len(cost)==1 if arm=="warm" else previous==(window.target,0.)),
+    require(offset==len(estimates) and (len(cost)==1 if arm=="warm" else previous==(window.target,window.target_lo)),
             "Unmatched time")
     def total(name):
         return math.fsum(float(row[name]) for row in energy)
@@ -171,6 +172,11 @@ def report(source,base,window=GROWTH,*,prediction=None):
         a,b = [base/case/initial for case in window.cases[:2]]
         require(all(d["changed"]==0 for d in compare(a,b)) and proposed(a)<proposed(b),
                 "Expected identical initial solves and a larger individual proposal")
+    yield from compare_work(samples)
+
+
+def compare_work(samples):
+    """Compare work and terminal profiles against the last, finest sample."""
     fine,reference = samples[-1]
     for path,cost in samples:
         diffs = {d["field"]:d for d in compare(fine,path)}
@@ -189,6 +195,10 @@ def verify_prediction(source,base,prediction):
     require(all(d["changed"]==0 for d in compare(a,b)) and proposed(b)<proposed(a),
             "Expected identical fields and a smaller initial proposal")
     old, = (r for r in read(source/"pin/solver.csv") if int(r["step"])==GROWTH.start)
+    return verify_caps(trial,old)
+
+
+def verify_caps(trial,old):
     active = 0
     for row in read(trial/"solver.csv"):
         dt,error = float(row["dt_s"]),float(row["error_estimate"])
@@ -201,6 +211,7 @@ def verify_prediction(source,base,prediction):
         active += int(close)
         old = row
     require(active>0,"Predictor never engaged")
+    return active
 
 
 def stage_limits(root):
