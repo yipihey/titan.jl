@@ -361,7 +361,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=25) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=26) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -370,7 +370,8 @@ function main(args)
     support_msun = length(args)>=20 && !isempty(args[20]) ? parse(Float64,args[20]) : nothing
     cia = length(args)>=21 && parse(Bool,args[21])
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
-    transient_ir = length(args)>=24 && parse(Bool,args[24])
+    matched_ir = length(args)>=26 && parse(Bool,args[26])
+    transient_ir = matched_ir || (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
     isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
@@ -395,7 +396,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,support_msun,include_convection=!no_convection,
             h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

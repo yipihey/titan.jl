@@ -119,8 +119,10 @@ chi is extinction per cm and emit has units of 4πI/c per cm.
 The boundary value is the incoming intensity on the exterior sphere.
 Input and output angular fields must be distinct. Optional direct_c
 receives the naive face differences for a rounding-error comparison.
+Optional exits stores the outward intensity at the end of each half chord
+in the same convention as the incoming boundary (excess for an IR bath).
 """
-function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=nothing)
+function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=nothing,exits=nothing)
     n = length(g.volume)
     0<h<Inf && isfinite(boundary) && length(chi)==length(emit)==n &&
         all(x->0<=x<Inf,chi) && all(isfinite,emit) || throw(ArgumentError("Invalid inputs"))
@@ -128,6 +130,9 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
     for f in (old,out)
         length(f.inward)==length(f.outward)==length(f.in_lo)==length(f.out_lo)==length(g.length) &&
             length(f.energy)==length(f.change)==n && length(f.power_c)==n+1 || throw(DimensionMismatch())
+    end
+    if exits !== nothing
+        axes(exits)==axes(out.outward) || throw(DimensionMismatch("IR exits"))
     end
     fill!(out.energy,0.)
     fill!(out.change,0.)
@@ -168,6 +173,7 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
             Sin = (emit[k]+old.inward[idx]*invh)/a
             D = paired_difference(D,incoming,Sin,S,ex,weight)
             out.power_c[k+1] += A*D
+            exits === nothing || (exits[idx] = I)
             if direct_c !== nothing
                 direct_c[k+1] += A*(I-incoming)
             end
@@ -304,13 +310,16 @@ end
 # intensity I/J, including the incident bath. This leaves K/J unchanged.
 # A nonpositive mean has no usable normalized angular distribution.
 # Report it to the stage rejection path without modifying the trial.
-function split_streaming!(field::Field,g::Disk,chi,h,lab_c,bath)
+# The next shell has already propagated its incident increment. Only
+# the unpropagated part of the lab correction belongs to its mean.
+function split_streaming!(field::Field,g::Disk,chi,h,lab_c,bath,increments=nothing)
     n = length(g.volume)
     length(chi)==n && length(lab_c)==n+1 || throw(DimensionMismatch())
     shift = similar(field.energy)
     for k in 1:n
         Δ(j) = field.power_c[j]-lab_c[j]
-        shift[k] = (Δ(k+1)-Δ(k))/g.volume[k]/(chi[k]+inv(h))
+        extra = increments === nothing ? zero(eltype(field.energy)) : increments[k]
+        shift[k] = (Δ(k+1)-(Δ(k)+extra))/g.volume[k]/(chi[k]+inv(h))
         J = bath + field.energy[k]
         0 < J < Inf && 0 < J+shift[k] < Inf || return nothing
     end

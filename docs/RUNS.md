@@ -1267,6 +1267,54 @@ before summing. This ledger describes accepted steps only.
 Inspect this local measure alongside the global energy budget. Neither
 tests the physical closure or provides a discretization error estimate.
 
+### Experimental power matching for time-dependent infrared transfer
+
+For a fresh fixed spherical `z19` or `eulerian` cloud, `--transient-ir`
+evolves group 1 half-chord means. Use `--matched-ir` to enable this
+solver with additional coupling of the outgoing rays to the face power.
+The saved radiation configuration has both `transient_ir = true` and
+`matched_ir = true`. Branches and resumes inherit both choices. Missing
+keys mean false. Neither option changes the chemistry, H₂ line transfer,
+other groups or the timestep controller.
+
+The implicit energy row uses lab-frame face power including advection,
+pressure work and the correction for a moving gas in the incident bath.
+Its first moment equation blends a thin ray constraint (weight w) and
+the thick momentum equation (weight 1 − w). A correction to a stored
+shell mean alone cannot propagate changed illumination to outer shells.
+Use the same optical-depth weights to transfer a fraction of the power
+difference into the outward hemisphere at each interior face.
+
+In power divided by c, let P be the net ray power there, L the lab
+power, and H the outward hemisphere contribution including the bath.
+The incident intensity of each outward beam is multiplied by
+
+    1 + δ = 1 + (1 − w) (L − P) / H.
+
+P already includes the response to earlier faces. Incoming rays and
+the tangent condition at the origin are unchanged. Over a half chord of
+effective depth d = (χ + 1/(c θ Δt)) ℓ the change in the incident beam
+contributes exp(−d) times that change to the exit and
+(1 − exp(−d))/d times it to the stored mean. Recompute the pressure
+ratio K/J. Its feedback through pressure work is iterated eight times,
+including in Newton products. This is sufficient to reduce a contraction
+factor of 0.01 to roundoff. The actual absolute error in δ must meet
+`newton_tol` before accepting the stage. A negative incident intensity,
+negative gain or missing positive H at a required match also triggers
+rollback. No intensity floor is applied.
+
+Keep P on the inner shell's side. The outer shell already received
+δH through the rays, so subtract this term once when reconciling its
+stored mean with the energy row. This also applies to backward Euler.
+The method assumes a common fractional change across outgoing directions.
+It cannot recover missing angular structure from one moment. Check
+spatial and angular resolution, amplification and the power available
+from each shell before interpreting a new trajectory.
+
+Run `julia --project=. test/test_matched_ir.jl` for a prescribed
+hemispheric pulse, derivative checks, shell balance, and checkpoint
+continuation with both integrators.
+
 ### Experimental midpoint check on a fixed illuminated sphere
 
 With transient IR and multiple groups, the TR-BDF2 solver also checks

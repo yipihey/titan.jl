@@ -206,8 +206,8 @@ def launch(a):
         raise ValueError("--alpha-t must be finite and nonnegative")
     if a.no_convection and (source != "z19" or a.alpha_t is not None):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
-    if a.transient_ir and (a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")):
-        raise ValueError("--transient-ir requires a fresh fixed eulerian or z19 cloud")
+    if (a.transient_ir or a.matched_ir) and (a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")):
+        raise ValueError("--transient-ir or --matched-ir requires a fresh fixed eulerian or z19 cloud")
     if a.red_density and (a.command != "run" or source != "eulerian" or a.cloud_msun is None):
         raise ValueError("--red-density requires a fresh eulerian cloud and explicit --cloud-msun (e.g. 20000)")
     if a.cloud_msun is not None and (source not in ("z19", "eulerian") or
@@ -322,6 +322,7 @@ def launch(a):
                 str(a.red_density).lower(),
                 str(a.transient_ir).lower(),
                 a.h2_iteration or "",
+                str(a.matched_ir).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -396,7 +397,7 @@ def main():
         cmd = commands.add_parser(name)
         cmd.add_argument("--existing-cache", action="store_true",
                          help="Use existing Julia module caches without building new package images")
-        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False)
+        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         if name == "run":
             cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
@@ -407,6 +408,8 @@ def main():
         elif name == "run":
             cmd.add_argument("problem", choices=PROBLEMS)
             cmd.add_argument("--nz", type=int)
+            cmd.add_argument("--matched-ir", action="store_true",
+                             help="Experimental transient IR with outward rays matched to face power")
             cmd.add_argument("--transient-ir", action="store_true",
                              help="Experimental time-dependent group 1 transfer in an illuminated fixed sphere")
             cmd.add_argument("--red-density", action="store_true",

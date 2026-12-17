@@ -29,7 +29,7 @@ end
 
 # Freeze only for the band preconditioner. Newton products differentiate
 # the full formal sweep through every shell, without changing old history.
-function _ir_sweep!(w,stage,bc,bath,dt,θ,molecular,freeze,sink)
+function _ir_sweep!(w,stage,bc,bath,dt,θ,molecular,freeze,sink,edge,cfg)
     n = length(w.dθ)
     grid = stage.grid.disk
     old = TimeRays.field(grid,stage.old)
@@ -40,16 +40,22 @@ function _ir_sweep!(w,stage,bc,bath,dt,θ,molecular,freeze,sink)
     end
     χ,emit = similar(w.dθ),similar(w.dθ)
     _ir_coefficients!(χ,emit,w,bc,bath,molecular)
-    return freeze ? _ir_advance!(w,stage,old,bath,dt,θ,value.(χ),value.(emit),nothing) :
-                     _ir_advance!(w,stage,old,bath,dt,θ,χ,emit,sink)
+    return freeze ? _ir_advance!(w,stage,old,bath,dt,θ,value.(χ),value.(emit),nothing,edge,cfg) :
+                     _ir_advance!(w,stage,old,bath,dt,θ,χ,emit,sink,edge,cfg)
 end
 
-function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink) where S
+function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink,edge,cfg) where S
     trial = similar(stage.old,S)
     grid = stage.grid.disk
     out = TimeRays.field(grid,trial)
-    TimeRays.advance!(out,old,grid,χ,emit,C_LIGHT*θ*dt,0.)
+    exits = cfg.radiation.matched_ir ? similar(out.outward) : nothing
+    h = C_LIGHT*θ*dt
+    TimeRays.advance!(out,old,grid,χ,emit,h,0.;exits)
     TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)
+    if exits !== nothing
+        match = _match_ir!(w,stage.grid,out,exits,bath,h,χ,edge,cfg)
+        sink === nothing || (sink[:ir_match] = match)
+    end
     if sink !== nothing
         sink[:ir_trial] = trial
         sink[:ir_bath] = bath
@@ -69,7 +75,14 @@ function _ir_history!(sink,stage,w,edge,adv,work,h)
     end
     sink[:ir_power_c] = copy(out.power_c)
     sink[:ir_excess] = copy(out.energy)
-    sink[:ir_shift] = TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab,sink[:ir_bath])
+    match = get(sink,:ir_match,nothing)
+    if match !== nothing && !match.valid
+        # Use the existing stage rollback, never clip a negative ray gain.
+        sink[:ir_shift] = nothing
+        return
+    end
+    sink[:ir_shift] = TimeRays.split_streaming!(out,stage.grid.disk,sink[:ir_chi],h,lab,
+        sink[:ir_bath],match === nothing ? nothing : match.increments)
 end
 
 # Only the angular closure needs the extra coefficients. Do not modify
@@ -806,7 +819,8 @@ end
     ir_power = if old.ir !== nothing
         bc.rad_inner == :reflect && bc.rad_outer == :cmb && E_cmb[1]>0 &&
             u_grid_prescribed === nothing || throw(ArgumentError("Transient IR needs a fixed sphere and incident bath"))
-        _ir_sweep!(rws,old.ir,bc,E_cmb[1],dt,θ,g_ir==1,freeze_nonlocal,diag_out)
+        ir_edge = bath_dipole[1] - (4/3)*E_cmb[1]
+        _ir_sweep!(rws,old.ir,bc,E_cmb[1],dt,θ,g_ir==1,freeze_nonlocal,diag_out,ir_edge,cfg)
     end
 
     if lrad
@@ -1155,9 +1169,7 @@ end
                             Aθ[j] * (right - left) +
                             Mj_θ * avchi[g, j] * Fθ[g, j] / C_LIGHT
 
-                tau_pair = 0.5 * (dθ[j - 1] * chi_m[g, j - 1] * (rθ[j] - rθ[j - 1]) +
-                                  dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j]))
-                wt = flux_tie_weight(tau_pair, cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi)
+                wt = _face_tie(rws,g,j,cfg.radiation)
                 # A moving mesh can give advection and pressure work
                 # different donors. Reuse the face state when they agree.
                 Ew = _radiation_face_energy(Eg_row, rθ, rcθ, uθ[j], j, nz)
@@ -1168,9 +1180,7 @@ end
                     Ea = same ? Ew : _radiation_face_energy(Eg_row, rθ, rcθ, ur[j], j, nz)
                     E_adv_f[j] = Aθ[j] * ur[j] * Ea
                 end
-                thin = _thin_work_pressure(f_edd[g,j-1], f_edd[g,j], rcθ[j-1], rθ[j], rcθ[j], Ew)
-                pressure = _work_pressure(left, right, dmθ[j-1], dmθ[j], thin, wt)
-                work_f[j] = Aθ[j] * uθ[j] * pressure
+                work_f[j] = _face_work(rws,j,f_edd[g,j-1],f_edd[g,j],left,right,Ew,wt)
                 if value(wt) > 0.0
                     # Both closures use the comoving first moment in opaque
                     # gas. A constant-source sweep across opaque cells gives

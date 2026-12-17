@@ -1139,6 +1139,7 @@ function _eval_eos_up_derivs(ρ::D, T::D, cfg::TitanConfig, Yk, lte_tab::Union{N
 end
 
 include("ZoneResponse.jl")
+include("IRPower.jl")
 include("ResidualAssembly.jl")
 """
     conduction_table_diagnostic(st, cfg; xHp_max = 0.99) -> Vector{NamedTuple}
