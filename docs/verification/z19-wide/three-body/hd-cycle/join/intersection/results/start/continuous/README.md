@@ -75,7 +75,9 @@ Holding the logged equilibrium coefficient fixed, the largest
 absolute three-body arithmetic discrepancy from the 256-bit
 calculation in either interval is below 10⁻⁴ molecules cm⁻³ s⁻¹.
 
-The [physical balance problem](../../../README.md) remains. At Run 96
+The [thermal benchmark and nine coupled replays](balance/README.md)
+quantify the effect of the [physical balance problem](../../../README.md).
+At Run 96
 step 437 the neutral exchange equilibrium ratio is 3.185 times the
 value required by the two neutral association reactions. The archived
 tau_s is the relaxation time of the two neutral D and HD pairs with
