@@ -28,7 +28,9 @@ shielding. Each step starts from the actual solution. No held field
 is fed back into a subsequent step.
 
 The [matched replays](../README.md) independently check steps 312 and
-328 and show no speed gain from downweighting LW. Preserve fully coupled
+328. [Three additional comparisons](linear/README.md) cover peak
+exposure and high solver cost. Reducing the weight of LW inside GMRES
+saved no iterations in any of the five trials. Preserve fully coupled
 transport, especially because the [heating response](../../README.md)
 can be large in hot gas even when the forward exposure is small.
 
