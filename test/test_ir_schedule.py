@@ -3,6 +3,7 @@ from decimal import Decimal as D, localcontext
 import unittest
 
 from check_ir_schedule import C, attenuation, backtrack, profile, reference
+from check_ir_paths import average
 
 
 class Characteristics(unittest.TestCase):
@@ -13,6 +14,30 @@ class Characteristics(unittest.TestCase):
         self.assertEqual(backtrack(ray,2,D(1),D(0)),(7,7))
         self.assertEqual(backtrack(ray,2,D(3),D(0)),(5,5))
         self.assertEqual(backtrack(ray,2,D(5),D(0)),(0,0))
+        # Two length units at 7, two at 5, then dark.
+        self.assertEqual(average(ray,2,D(5),D(0)),(D(24)/5,)*2)
+
+    def test_mean_absorption(self):
+        with localcontext() as ctx:
+            ctx.prec=64
+            ray=[(D(3),D(2),D(4),D(5),*attenuation(D(2),D(3)))]*2
+            for distance in map(D,(1,3,4,6,7)):
+                length=min(distance,D(6))
+                # Before the far boundary arrives the exit is 2+3 exp(-2s).
+                # Later it stays at 2(1-exp(-12)).
+                energy=2*length+3*(1-(-2*length).exp())/2
+                energy+=2*(1-D(-12).exp())*(distance-length)
+                self.assertEqual(float(average(ray,2,distance,D(0))[0]),float(energy/distance))
+
+    def test_mean_steady_and_limited_profile(self):
+        # At chi=0, length 4, q=1 and mean 4, the steady ramp
+        # has exit 6. The constant solution rises from 4 at unit rate.
+        def segment(mean,source):
+            return (D(4),D(0),D(source),D(mean),D(1),D(4))
+        self.assertEqual(average([segment(4,1)],1,D(2),D(0)),(5,6))
+        # Only the old profile limits q to 0.5 to avoid a negative
+        # incident intensity. The evolving profile still uses q=3.
+        self.assertEqual(average([segment(0,3)],1,D(2),D(1)),(3,D("3.5")))
 
     def test_absorption_plus_source(self):
         with localcontext() as ctx:
@@ -46,6 +71,9 @@ class Characteristics(unittest.TestCase):
                 flux=reference(gas,columns,D("0.25"))[-1]
                 self.assertEqual(flux[0],float(3*C/16))
                 self.assertEqual(flux[1],flux[0])
+                early=reference(gas,columns,D("0.25"),average)[-1]
+                self.assertEqual(early[0],float(3*C/32))
+                self.assertEqual(early[1],early[0])
 
 
 if __name__=="__main__":

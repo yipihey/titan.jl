@@ -18,7 +18,7 @@ function durations(folder,first,last,initial,cfg,target)
     times
 end
 
-function schedules(lit,root,out)
+function schedule_inputs(lit,root)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     dir=joinpath(root,"to270")
     window=joinpath(dir,"window")
@@ -38,6 +38,14 @@ function schedules(lit,root,out)
     _ir_coefficients!(χ,q,w,bc,bath,true)
     @assert χ==sink[:ir_chi]
     geo=old.ir.grid
+    control=durations(joinpath(dir,"direct"),247,251,s,cfg,target)
+    paired=durations(joinpath(root,"match270"),247,249,s,cfg,target)
+    trial=durations(joinpath(dir,"both"),247,248,s,cfg,target)
+    (;s,cfg,w,geo,χ,q,bath,control,paired,trial)
+end
+
+function schedules(lit,root,out)
+    (;s,cfg,w,geo,χ,q,bath,control,paired,trial)=schedule_inputs(lit,root)
     exact=steady_disk(geo.disk,χ,q)
     mkdir(out)
     for k in eachindex(χ)
@@ -45,9 +53,6 @@ function schedules(lit,root,out)
         Experiment.append_row(joinpath(out,"medium.csv"),(;k,r=s.r[k+1],chi=χ[k],q=q[k],bath,
             tie=wt,flux=s.F[1,k+1],steady=C_LIGHT*exact.power[k+1]/face_area(s.r[k+1],true)))
     end
-    control=durations(joinpath(dir,"direct"),247,251,s,cfg,target)
-    paired=durations(joinpath(root,"match270"),247,249,s,cfg,target)
-    trial=durations(joinpath(dir,"both"),247,248,s,cfg,target)
     for (schedule,grid) in ((:direct,control),(:matched,paired),(:both,trial)),
         (method,sweep) in ((:constant,Rays.advance!),(:shape,shaped(bath))),
         bins in (1,2,4,8,16,32)

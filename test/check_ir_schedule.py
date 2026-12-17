@@ -19,15 +19,21 @@ def attenuation(chi,distance):
     return t,(1-t)/chi
 
 
-def profile(mean,bath,chi,q,length,position):
-    """Infer the initial intensity at the foot from its half-chord average."""
+def initial_profile(mean,bath,chi,q,length):
+    """Return the incident value and allowed emission in excess units."""
     _,effective=attenuation(chi,length)
     w=effective/length
     ramp=(1-w)/chi if chi else length/2
     source=min(q+chi*bath,(mean+bath)/ramp)
     incident=(mean+bath-ramp*source)/w
+    return incident-bath,source-chi*bath
+
+
+def profile(mean,bath,chi,q,length,position):
+    """Infer the initial intensity at the foot from its half-chord average."""
+    incident,source=initial_profile(mean,bath,chi,q,length)
     t,v=attenuation(chi,position)
-    return t*incident+v*source-bath
+    return t*incident+v*source
 
 
 def backtrack(ray,face,distance,bath):
@@ -53,7 +59,7 @@ def backtrack(ray,face,distance,bath):
     return emitted,emitted
 
 
-def reference(medium,columns,distance):
+def reference(medium,columns,distance,integrate=backtrack):
     n=len(medium)
     r=[D(0)]+[s["r"] for s in medium]
     bath=medium[0]["bath"]
@@ -74,13 +80,13 @@ def reference(medium,columns,distance):
                 steady.append(steady[-1]*t+v*q)
         for k in range(j,n):
             for face,sign in ((n-1-k,-1),(n-j+k-j+1,1)):
-                values=(*backtrack(ray,face,distance,bath),steady[face])
+                values=(*integrate(ray,face,distance,bath),steady[face])
                 for i,val in enumerate(values):
                     flux[k][i]+=sign*area*val
     return [tuple(float(x*C/(4*r[k+1]**2)) for x in row) for k,row in enumerate(flux)]
 
 
-def trace(root,frozen):
+def trace(root,frozen,integrate=backtrack):
     start=root/"to270/direct/bins-1/step-246.h5"
     _,a,st=read(start,precise=True)
     _,b,_=read(root/"to270/window/ck/ck_000000270.h5",precise=True)
@@ -91,7 +97,7 @@ def trace(root,frozen):
             [float(m["flux"]) for m in medium]==st["F_1"][1:] and
             all(m["chi"]>0 and m["bath"]==medium[0]["bath"] and 0<=m["tie"]<=1 for m in medium),
             "Changed medium or entry state")
-    exact=reference(medium,history(start,len(medium)),distance)
+    exact=reference(medium,history(start,len(medium)),distance,integrate)
     return [dict(face=k,tie=float(m["tie"]),constant=c,shape=s,steady=q,
                  steady_julia=float(m["steady"])) for k,(m,(c,s,q)) in
             enumerate(zip(medium,exact,strict=True),1)]

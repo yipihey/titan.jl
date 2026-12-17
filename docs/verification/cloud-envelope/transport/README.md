@@ -1,5 +1,8 @@
 # Separating IR flux error from timestep selection
 
+The [path refinement tests](paths/README.md) compare terminal and
+time-averaged fluxes and measure the cost of retaining ray histories.
+
 [Coupled work](coupled/work.csv) · [State comparisons](coupled/profiles.csv) · [Angular consistency](coupled/angles.csv) · [Independent ray solutions](fixed/reference.csv) · [Time refinement](fixed/refinement.csv) · [Replay archive](rays270.tar.xz)
 
 The [previous comparison](../README.md) found a final IR flux difference
