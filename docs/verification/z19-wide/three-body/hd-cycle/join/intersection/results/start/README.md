@@ -1,5 +1,8 @@
 # Run 96 starts from the z = 19 gas
 
+The [stage comparison](coupling/README.md) extends the work counts
+through step 312 and preserves the final checkpoint pair.
+
 [Verified first ten steps](start.tar.xz) · [Absolute differences by step](differences.csv)
 
 This is a new continuous experiment with
