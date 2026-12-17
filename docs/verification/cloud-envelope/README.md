@@ -1,5 +1,10 @@
 # Run 93 envelope conservation and solver work
 
+The [follow-up ray tests](transport/README.md) isolate the timestep
+effect at identical accepted times. Reconstructing the initial intensity
+within each ray segment reduces the maximum IR flux discrepancy between
+schedules by a factor of 113 in the coupled test.
+
 [Fixed times](check/steps.csv) · [Radiation by group](check/spectra.csv) · [Field differences](check/differences.csv) · [Adaptive work](adaptive/check/cost.csv) · [Adaptive balances](adaptive/check/balances.csv) · [Final profiles](adaptive/check/profiles.csv)
 
 The [step 245 fallback](../pressure-precision/growth/acceleration/dissociation/newton/spacing/fallback/README.md)

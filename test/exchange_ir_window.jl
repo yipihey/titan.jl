@@ -1,8 +1,6 @@
 # Replay with the pinned exchange solver. Only substitute the treatment
 # of the previous intensity on the half chord. Keep the flux matching,
 # history update, gas equations, acceptance checks and controller intact.
-include("cloud_retry_window.jl")
-
 module HistoryTrial
 using Titan
 import Titan.TimeRays as Rays
@@ -23,6 +21,7 @@ end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    include("cloud_retry_window.jl")
     HistoryTrial.install(ARGS[1])
     instrument(false)
     Base.invokelatest(retry_window,ARGS[2:4]...,194,196,"matched","half","quarter")
