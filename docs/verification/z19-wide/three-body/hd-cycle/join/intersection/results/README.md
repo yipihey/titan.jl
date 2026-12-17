@@ -1,5 +1,9 @@
 # Crossing 2,000 K with neutral HD exchange continuous
 
+[Run 96](start/README.md) starts from z = 19. The
+[IR retry replay](after/README.md) investigates an artificial
+output clock on a different branch.
+
 [Matched profiles](report/rate/profiles.csv) · [Radiation control](report/controls.csv) · [Time refinement](report/native/refinement.csv) · [Restart, trials and ledgers](capture.tar.xz)
 
 ## Controlled comparison
