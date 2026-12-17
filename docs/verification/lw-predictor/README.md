@@ -1,5 +1,9 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+Across [375 consecutive Run 96 steps](control/collapse/history/README.md)
+the sum of peak shielded exposures was 2.45 × 10⁻⁸ per molecule under
+endpoint interpolation. The largest single step contributed 3.96 × 10⁻¹⁰.
+
 At [Run 96 steps 312 and 328](control/collapse/README.md) central
 density determined both timestep estimates. Reducing all 203 LW
 weights inside GMRES left the totals unchanged at 298 linear
