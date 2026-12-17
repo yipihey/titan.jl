@@ -1,5 +1,10 @@
 # Infrared timestep sensitivity in two 101-shell clouds
 
+The [coupled hot-core comparison](hot/README.md) repeats the Run 93
+retry with the original HD rate and tests both IR representations.
+The updated solver avoids the retry. Flux differences between
+representations remain appreciable at four substeps.
+
 [Time refinement](check/cost.csv) · [Profile differences](check/profiles.csv) · [Angular balance](check/angles.csv) · [Cold gas](check/cloud/fixed.csv) · [Hot core](check/hot/fixed.csv) · [Trial data](clock.tar.xz)
 
 The transient transport solver keeps an inward and outward mean on
