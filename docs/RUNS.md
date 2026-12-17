@@ -660,10 +660,20 @@ at every saved frame. The two transfer counters, when available, include
 rejected attempts. A cache hit reuses an identical transfer input.
 Counts exclude profile generation. A cold restart can reduce cache hits.
 
+Before refreshing H₂, the coupled solver checks every shell's gas
+energy residual at fixed line coefficients. It subtracts the continuum
+equations where the temperature row includes them. The absolute gas
+power times stage duration must be at most `solver.newton_tol` times
+the shell mass times sound speed squared. Otherwise the solver retries
+with the same field, spending one of the existing gas solves. Exhaustion
+rejects the stage. This catches a short backtracked step or a fallback
+that passes the scaled Newton test with a large gas energy defect.
+
 Each completed row of `h2_stages.csv` records work within that accepted
 stage. The `solves` column counts gas solves. The `newton` and `gmres`
 columns sum their nonlinear and linear iterations. The `predictions`
-column counts gas solves with a predicted field. The final solve always
+column counts predicted fields generated. A retry with the same field
+adds a gas solve without another prediction. The final solve always
 uses the unmodified transfer. The stage counters omit any earlier
 discarded stage, even an endpoint retried at the same timestep.
 Whole-step GMRES and transfer counts include discarded attempts.

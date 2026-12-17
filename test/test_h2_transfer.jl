@@ -55,6 +55,9 @@ end
     @test b.relative ≈ 2/3
     @test b.thermal == 0.5
     @test b.thermal_zone == 1 && b.first_thermal == b.thermal
+    # A held gas retry can precede the first radiation refresh.
+    retried,_ = solver._line_balance(sink,ws,2.,2;counts...)
+    @test retried.solves == 2 && retried.first_thermal == retried.thermal == b.thermal
     updated,_ = solver._line_balance(sink,ws,1.,3;newton=7,gmres=91,predictions=1,
                                      first_thermal=b.thermal)
     @test updated.first_thermal == 0.5 && updated.thermal == 0.25

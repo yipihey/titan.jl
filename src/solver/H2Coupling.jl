@@ -90,10 +90,29 @@ function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
     δ = zeros((st.nz+1)*L.neqn)
     sink = Dict{Symbol,Any}()
     rows = similar(δ)
-    residual!(rows,δ,st,old,compute_scales(st,cfg;dt),cfg,bc,L,dt,θ;
+    scales = compute_scales(st,cfg;dt)
+    residual!(rows,δ,st,old,scales,cfg,bc,L,dt,θ;
               diag_out=sink,u_grid_prescribed,prepare_h2=old.lines === nothing)
     sink[:residual] = rows
+    sink[:rad_therm] = scales.rad_therm
     sink
+end
+
+# Backtracking can make a correction arbitrarily small while the gas
+# still fails its energy equation. Check the held-field residual on
+# the same local energy scale as the subsequent H₂ transfer defect.
+function _held_gas_closed(rows,combined,dm,cs,L,dt,tol)
+    for k in eachindex(dm)
+        offset = (k-1)*L.neqn
+        gas = rows[offset+L.it]
+        if combined[k]
+            # In LTE the temperature equation includes the continuum.
+            gas -= sum(rows[offset+idx_E(L,g)] for g in 1:L.ng)
+        end
+        energy = dm[k]*cs[k]^2
+        isfinite(energy) && energy > 0 && abs(gas)*dt <= tol*energy || return false
+    end
+    true
 end
 
 function _transfer_inputs(sink,cfg,bc)
@@ -192,7 +211,7 @@ function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_therm
     thermal,zone = findmax(abs,defect)
     balance = H2Balance(sum(held),last(ws.luminosity),relative,thermal,
                         iteration,sink[:rad_pressure_erg_s],newton,gmres,predictions,
-                        iteration==1 ? thermal : first_thermal,zone)
+                        isnothing(first_thermal) ? thermal : first_thermal,zone)
     balance, defect
 end
 
@@ -307,6 +326,10 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         status = (;result...,niters,ncauchy)
         result.converged || return status
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
+        # Count the solve against the existing budget. Retry with this
+        # same field before spending another transfer or updating secants.
+        _held_gas_closed(sink[:residual],sink[:rad_therm],sink[:dm],sink[:cs],
+                         L,dt,cfg.solver.newton_tol) || continue
         field = _transfer!(lines,sink,cfg,bc)
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
             gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)

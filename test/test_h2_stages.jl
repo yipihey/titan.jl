@@ -20,6 +20,29 @@ end
     cfg = controls(base;integrator="be")
     initialize_h2!(initial,cfg,bc,lines)
     L = EqLayout(cfg)
+    @testset "Held gas energy before radiation refresh" begin
+        # Synthetic powers in erg/s. At dt=2 s and energy 8 erg the
+        # allowed power is four times the dimensionless tolerance.
+        rows = zeros(2L.neqn)
+        tol = cfg.solver.newton_tol
+        closed(combined; m=2.,cs=2.) = Trbdf2._held_gas_closed(
+            rows,[false,combined],[2.,m],[2.,cs],L,2.,tol)
+        rows[L.neqn+L.it] = 4tol
+        @test closed(false)
+        rows[L.neqn+L.it] = nextfloat(4tol)
+        @test !closed(false)
+        @test closed(false; m=3.)
+        @test closed(false; cs=3.)
+        rows[L.neqn+idx_E(L,1)] = rows[L.neqn+L.it]
+        @test closed(true)
+        rows[L.neqn+L.it] = 0
+        @test !closed(true)
+        @test closed(false)
+        @test !closed(false; cs=Inf)
+        @test !closed(false; m=0.)
+        rows[L.it] = NaN
+        @test !closed(false)
+    end
     workspace() = NKWorkspace(L.neqn,initial.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     st = copy(initial)
     @test_throws ArgumentError advance_step!(st,workspace(),cfg,bc,L)
@@ -45,13 +68,23 @@ end
     @test_throws ArgumentError check_trbdf2_energy(initial,initial,st,cfg,bc,st.dt;h2=accepted.h2)
     rebuilt = Titan.EnergyLedger._radiation_pressure_work(initial,st,cfg,bc,st.dt,1.,nothing,nothing)
     @test rebuilt == accepted.h2.endpoint.rad_pressure_erg_s
-    file = joinpath(@__DIR__,"..","docs","verification","h2","material","compatible.csv")
-    rows = readlines(file)
-    ref = Dict(zip(split(first(rows),','),split(first(filter(s->startswith(s,"true,true,1,"),rows)),',')))
-    @test st.dt == parse(Float64,ref["dt"])
-    # Cross-check solved quantities to the requested Newton accuracy.
-    @test st.T[1] ≈ parse(Float64,ref["Tc"]) rtol=cfg.solver.newton_tol
-    @test accepted.h2.endpoint.escaped ≈ parse(Float64,ref["escaped"]) rtol=cfg.solver.newton_tol
+    # Repeat the first held-field BE solve from h2_stage_check.jl directly.
+    # material/compatible.csv used an earlier ABN02 initial profile. Build
+    # both solutions from the same cloud and bypass advance_step! for this
+    # reference. At this short interval a single field refresh must suffice.
+    @test st.dt == initial.dt_next == 2e6
+    reference = copy(initial)
+    fresh = H2Coupling(tables,initial.nz)
+    initialize_h2!(reference,cfg,bc,fresh)
+    old = build_old_stage(reference,cfg;h2_field=fresh.last.field)
+    direct = newton_solve!(reference,old,workspace(),cfg,bc,L,st.dt,1.0)
+    @test direct.converged
+    sink = Trbdf2._line_snapshot(reference,old,cfg,bc,L,st.dt,1.0,nothing)
+    Trbdf2._transfer!(fresh,sink,cfg,bc)
+    escaped = last(fresh.ws.luminosity)
+    @test accepted.h2.endpoint.solves == 1
+    @test all(isapprox.(st.T,reference.T;rtol=cfg.solver.newton_tol))
+    @test accepted.h2.endpoint.escaped ≈ escaped rtol=cfg.solver.newton_tol
     # Exercise an already scheduled BE recovery from TR-BDF2 with cold scratch.
     recovery = copy(initial)
     recovery.ctrl.be_fallback_left = 1
