@@ -22,6 +22,7 @@ using Titan.State: SimState
     n = 3*L.neqn
     rows,mask = zeros(n),falses(n)
     dm = ones(2)
+    cs = ones(2)
     κ = fill(1/Titan.Constants.C_LIGHT,L.ng,2)
     mask[idx_E(L,3)] = true
     # With h=V and cκ=1 the TR slope is 1.5 and the BDF slope is 2.
@@ -34,12 +35,28 @@ using Titan.State: SimState
     rows[idx_E(L,6)] = Inf
     for (θ,expected) in ((0.5,0.25),(1.,0.1875))
         trial = copy(st)
-        delta = TR._thermal_proposal!(trial,L,h,θ,rows,dm,κ,[true,false],mask,0.25)
+        delta = TR._thermal_proposal!(trial,L,h,θ,rows,dm,cs,κ,[true,false],mask,0.5,0.25)
         @test delta==expected
         @test trial.E[2,1]==1-expected
         @test all(==(1.),trial.E[[1,3,4,5,6],1])
         @test all(==(1.),trial.E[:,2])
         @test all(==(1.),st.E)
-        @test TR._thermal_proposal!(trial,L,h,θ,rows,dm,κ,[true,false],mask,0.)==0
+        @test TR._thermal_proposal!(trial,L,h,θ,rows,dm,cs,κ,[true,false],mask,0.5,0.)==0
     end
+    # The separate gas check uses the full tolerance, while the
+    # correction may spend only the remaining update budget.
+    combined = falses(2)
+    cs[2] = 2.
+    rows[L.it] = -0.5
+    rows[L.neqn+L.it] = nextfloat(2.)
+    @test !TR._held_gas_closed(rows,combined,dm,cs,L,1.,0.5)
+    trial = copy(st)
+    @test TR._thermal_proposal!(trial,L,1.,1.,rows,dm,cs,κ,combined,mask,0.5,0.25)>0
+    @test trial.E[:,1] == st.E[:,1]
+    @test trial.E[1,2] == st.E[1,2]
+    @test trial.E[2,2] < st.E[2,2]
+    @test !any(combined)
+    rows[L.neqn+L.it] = 2.
+    @test TR._held_gas_closed(rows,combined,dm,cs,L,1.,0.5)
+    @test TR._thermal_proposal!(copy(st),L,1.,1.,rows,dm,cs,κ,combined,mask,0.5,0.25)==0
 end

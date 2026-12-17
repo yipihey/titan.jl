@@ -832,8 +832,13 @@ energy equation. The gas check subtracts the radiation rows before
 the next H₂ transfer. A small weighted Newton residual can leave a
 large residual in this subtraction. When the gas check fails after
 ordinary step convergence, the solver tries one diagonal Newton
-correction for groups 2 and above in those shells. The first group
-has a separate IR history. Its energy stays fixed. The slope uses
+correction for groups 2 and above in combined shells and in shells
+whose separate gas equation fails the same check. The choice of
+equation depends on the stage duration. A shorter stage can switch
+to a separate gas equation while absorption still makes the gas
+sensitive to small group errors. Separate gas rows passing the check
+are left alone. The first group has a separate IR history. Its
+energy stays fixed. The slope uses
 the existing storage and absorption terms with frozen transport and
 opacity. Masked entries and nonpositive roots are skipped.
 

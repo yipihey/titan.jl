@@ -103,6 +103,11 @@ end
 # Backtracking can make a correction arbitrarily small while the gas
 # still fails its energy equation. Check the held-field residual on
 # the same local energy scale as the subsequent H₂ transfer defect.
+function _gas_row_closed(gas,dm,cs,dt,tol)
+    energy = dm*cs^2
+    isfinite(energy) && energy > 0 && abs(gas)*dt <= tol*energy
+end
+
 function _held_gas_closed(rows,combined,dm,cs,L,dt,tol)
     for k in eachindex(dm)
         offset = (k-1)*L.neqn
@@ -111,8 +116,7 @@ function _held_gas_closed(rows,combined,dm,cs,L,dt,tol)
             # In LTE the temperature equation includes the continuum.
             gas -= sum(rows[offset+idx_E(L,g)] for g in 1:L.ng)
         end
-        energy = dm[k]*cs[k]^2
-        isfinite(energy) && energy > 0 && abs(gas)*dt <= tol*energy || return false
+        _gas_row_closed(gas,dm[k],cs[k],dt,tol) || return false
     end
     true
 end

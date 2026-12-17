@@ -1,14 +1,18 @@
-# In a combined thermal row, small weighted radiation residuals can
-# dominate the gas balance when the group equations are subtracted.
-# Attempt one diagonal Newton correction of those energies only.
+# Small weighted radiation residuals can dominate the gas balance on
+# either side of the switch between combined and separate equations.
 using ..NewtonKrylov: StepCheck, _final_merit, _admissible_convection
 
 _group_slope(storage,θ,dm,κ) = storage+θ*dm*(C_LIGHT*κ)
 
-function _thermal_proposal!(trial,L,dt,θ,rows,dm,κ,combined,mask,room)
+function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room)
     change = 0.0
     for k in 1:trial.nz
-        combined[k] || continue
+        # Preserve the combined-row correction. For a separate equation
+        # the temperature row already holds the gas residual. Leave a
+        # passing separate row alone, even if another shell failed.
+        if !combined[k] && _gas_row_closed(rows[(k-1)*L.neqn+L.it],dm[k],cs[k],dt,tol)
+            continue
+        end
         storage = zone_volume(trial.r[k],trial.r[k+1],true)/dt
         # Group 1 has its own angular history and compensated storage.
         # The slope holds emissivity, opacity, transport and work fixed.
@@ -44,8 +48,8 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     tol = cfg.solver.newton_tol
     check.combined==before[:rad_therm] || return nothing
     trial = copy(st)
-    change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:kap_E],
-                                check.combined,nk.floor_mask,tol-status.dmax)
+    change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:cs],
+                                before[:kap_E],check.combined,nk.floor_mask,tol,tol-status.dmax)
     change>0 && status.dmax+change<=tol || return nothing
     after = _line_snapshot(trial,old,cfg,bc,L,dt,θ,nothing)
     after[:rad_therm]==check.combined || return nothing
