@@ -59,6 +59,8 @@ resolved protostar or a continuous result through dissociation.
 [Run 80](centre/README.md) continues this grid to a numerical failure
 after step 190. The first sphere is then wider than the central Jeans
 length. Its energy budget shows strong cooling from gravity work.
+The [refined cloud](spatial/README.md) subdivides this first sphere
+and tests the same three early target times.
 
 ## Archive verification
 
