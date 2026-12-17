@@ -64,6 +64,10 @@ of the boundary work. The two runs land at **different times**.
 Their work counts test the cost of this proposal. They cannot measure
 the accuracy of the state or predict the overall speedup.
 
+The [shorter proposal](half/README.md) exposes a separate failure
+in shells where the temperature equation represents gas energy directly.
+It also compares uninstrumented runs with this trace.
+
 ## Reproduction
 
 Use the [parent setup](../README.md), a fresh work directory and the

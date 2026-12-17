@@ -1,5 +1,6 @@
 # Measure the raw energy rows before and after the existing diagonal correction.
 include("native_retry_trace.jl")
+include("direct_thermal.jl")
 using LinearAlgebra: BLAS
 using Serialization: serialize
 const gates=NamedTuple[]
@@ -31,9 +32,10 @@ function measure_gate(st,s,L,dt,theta,tol,phase,change)
     end
 end
 
-function observe_gates(root)
+function observe_gates(root;direct=false)
     file,src=source_function(root,"solver/ThermalClosure.jl","_correct_thermal_groups!";
         supported=("8e0efd59af4eb7fd03f04ce775999258caee0338d82ed0072536bfc63a9dbcad",))
+    direct && ((file,src)=direct_thermal_source())
     for (marker,point) in (("check.combined==before","st,before,L,dt,θ,tol,:before,0."),
                            ("after[:rad_therm]==","trial,after,L,dt,θ,tol,:after,change"))
         @assert count(marker,src)==1
@@ -47,8 +49,8 @@ function observe_gates(root)
     Base.include_string(Titan.Trbdf2,src,file)
 end
 
-function capture(root,lit,out,step)
-    execute(root,lit,out,step)
+function capture(root,lit,out,step,cap="Inf")
+    execute(root,lit,out,step,cap)
     open(joinpath(out,"gates.csv"),"w") do io
         println(io,join(keys(first(gates)),","))
         for row in gates
@@ -58,8 +60,10 @@ function capture(root,lit,out,step)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
+direct=first(ARGS)=="--direct"
+direct && popfirst!(ARGS)
 cache[]=first(ARGS)=="--store-trials"
 cache[] && popfirst!(ARGS)
 install_observer(ARGS[1];transform=trace)
-observe_gates(ARGS[1])
+observe_gates(ARGS[1];direct)
 Base.invokelatest(capture,ARGS...)
