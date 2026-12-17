@@ -43,6 +43,27 @@ the shell acoustic energy and the actual implicit stage duration. The
 five gas successes and six stage starts account for eight transfers
 and three cache hits.
 
+## Revised exchange arithmetic
+
+[Candidate trace](candidate/candidate245.tar.xz) · [Comparison](candidate/cost.csv)
+
+Start at the identical step 244 state with the integrated exchange
+arithmetic at `2054d8d70e367c8b9e58eea68afe8d6aa780eb51`.
+The candidate takes the full 513.541605 s proposal with TR-BDF2.
+It uses 44 GMRES iterations across seven converged Newton calls,
+three failed gas checks, five line transfers and one cache reuse.
+Neither the original nor the candidate has an update or residual
+failure specific to the LW group. In the candidate the largest
+curvature estimate is 0.02881 from IR in shell 41. The LW maximum
+is 3.43 × 10⁻¹⁰ in shell 15.
+
+The candidate's maximum integrated shell radiation residual relative
+to stored radiation energy is still 23.82 in shell 5, group 1.
+The total energy imbalance is 2.65 × 10³⁴ erg, about 2.32 × 10⁻⁵
+of the boundary work. The two runs land at **different times**.
+Their work counts test the cost of this proposal. They cannot measure
+the accuracy of the state or predict the overall speedup.
+
 ## Reproduction
 
 Use the [parent setup](../README.md), a fresh work directory and the
@@ -63,4 +84,13 @@ for t in "$a/replay" "$work/trace245"; do
     python3 -B test/check_native_retry_work.py --newton "$a/original" "$t" | cmp - "$d/solves.csv"
     python3 -B test/check_thermal_fallback.py "$a/original" "$t" | cmp - "$d/gas.csv"
 done
+(cd "$d/candidate" && shasum -a 256 -c archive.sha256)
+tar -xkf "$d/candidate/candidate245.tar.xz" -C "$work"
+# Use the integrated X candidate with the original J manifest.
+julia --startup-file=no -t1 --compiled-modules=existing --project="$X" \
+    test/thermal_retry_trace.jl "$a/original" "$LIT" "$work/new245" 245
+for t in "$work/candidate245" "$work/new245"; do
+    python3 -B test/check_exchange_fallback.py "$a" "$t" | cmp - "$d/candidate/cost.csv"
+done
+h5diff -q "$work/candidate245/ck/ck_000000245.h5" "$work/new245/ck/ck_000000245.h5"
 ```

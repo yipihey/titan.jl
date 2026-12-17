@@ -1,0 +1,3 @@
+case,mode,duration_s,calls,newton_retained,linear,gas_failures,lw_update_only,lw_residual_only,transfers,error,lw_error
+original,be_fallback,128.38540118095227,105,4,474,100,0,0,8,,
+exchange,trbdf2,513.5416047238091,7,11,44,3,0,0,5,0.028814069261492655,3.4344417410283866e-10

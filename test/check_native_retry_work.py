@@ -29,6 +29,11 @@ def work(control,trial,*,newton_only=False,compare_retries=False):
         file = f"ck/ck_{k:09d}.h5"
         subprocess.run(["h5diff","-q",control/file,trial/file],check=True)
     cfg = tomllib.loads((control/"config.toml").read_text())
+    yield from account(trial,cost,cfg,newton_only=newton_only)
+
+
+def account(trial,cost,cfg,*,newton_only=False):
+    """Check the trace internally even when testing a different solver."""
     require(cfg["radiation"]["ngroups"]==6 and cfg["radiation"]["edges_ev"][1:3]==
             [11.2,13.58993546844375],"Unexpected LW group")
     starts = read(trial/"residuals.csv")

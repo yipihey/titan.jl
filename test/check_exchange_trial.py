@@ -99,6 +99,12 @@ def audit(source,trial):
             float(event["dt_s"])==duration and new["lost"]==0,
             "Unexpected trial schedule")
     require(now==base,"Different endpoint")
+    _,gates=accepted_trial(trial,event,cfg,duration)
+    return [dict(case="original",end=last,**old),dict(case="experiment",end=last,**new)],gates
+
+
+def accepted_trial(trial,event,cfg,duration):
+    """Verify error terms and coupling checks on a single accepted proposal."""
     estimates=read(trial/"errors.csv")
     errors={r["family"]:float(r["value"]) for r in estimates}
     require(set(errors)=={"E","rho","T","u","w","x","y",*(f"E{i}" for i in range(1,7))}
@@ -116,7 +122,7 @@ def audit(source,trial):
         start=end
     require(start==len(gates) and sum(not r["failures"] for r in gates)+2==
             int(event["h2_transfers"])+int(event["h2_reuses"]),"Missing line request")
-    return [dict(case="original",end=last,**old),dict(case="experiment",end=last,**new)],gates
+    return errors,gates
 
 
 def refined(source,study):
