@@ -540,6 +540,46 @@ class Explorer(unittest.TestCase):
         latest.write_text("invalid")
         self.assertFalse(self.entry()["regular_sphere"])
 
+    def test_central_work_requires_pinned_fixed_sphere_and_halo(self):
+        config = self.run_dir/"config.toml"
+        boundary = self.run_dir/"boundary.toml"
+        config.write_text("""[mesh]
+geometry="spherical"
+regular_centre=true
+mode="eulerian"
+inner_mass=0.0
+[hydro]
+compatible_gravity_work=true
+hydrostatic=false
+gravity="newtonian"
+[microphysics]
+eos="free_energy"
+kinetics="primordial_coupled"
+""")
+        boundary.write_text('inner_kind="wall"\n[ext_halo]\nr_tab=[2e17]\nrho_tab=[3e-20]\n')
+        def pin():
+            (self.run_dir/"latest.toml").write_text(
+                f'config="{hashlib.sha256(config.read_bytes()).hexdigest()}"\n'
+                f'boundary="{hashlib.sha256(boundary.read_bytes()).hexdigest()}"\n')
+        pin()
+        entry = self.entry()
+        self.assertEqual(entry["central_work"],{"r":2e17,"rho":3e-20})
+        with tempfile.TemporaryDirectory() as tmp:
+            frozen = Path(tmp)/"saved"
+            viewer["profiles"].pack(viewer["Run"](self.run_dir,1,info),frozen)
+            saved = viewer["Run"](frozen,1,info).describe()
+            self.assertEqual(saved["central_work"],entry["central_work"])
+        boundary.write_text('inner_kind="wall"\n')
+        changed = self.entry()
+        self.assertNotIn("central_work",changed)
+        self.assertNotEqual(changed["version"],entry["version"])
+        self.assertEqual(changed["binary_version"],entry["binary_version"])
+        pin()
+        self.assertEqual(self.entry()["central_work"],{"rho":0})
+        config.write_text(config.read_text().replace("eulerian","adaptive"))
+        pin()
+        self.assertNotIn("central_work",self.entry())
+
     def test_review_follows_provenance_independently_of_status(self):
         original = self.entry()
         with patch.dict(viewer["REVIEWS"], {original["provenance_id"]: "Review text"}):

@@ -1,5 +1,8 @@
 # Run 84, thermal closure and LW sensitivity
 
+The [first-face study](work/README.md) separates the radius spacing
+and density effects on central heating and tests v1 shell gravity.
+
 [History](history.csv) · [Data](density.tar.xz) · [Energy checks](thermal.csv) · [LW response](hot.csv)
 
 ## When can a relative LW correction be ignored?

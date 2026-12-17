@@ -59,6 +59,38 @@ def checkpoint_config(root):
     return {}, {}
 
 
+def central_work_inputs(root,checkpoint,config):
+    """Expose only the halo core used by the fixed-grid work estimate."""
+    mesh,hydro,micro = (config.get(k,{}) for k in ("mesh","hydro","microphysics"))
+    if not (all(isinstance(x,dict) for x in (mesh,hydro,micro)) and
+            mesh.get("mode")=="eulerian" and mesh.get("inner_mass")==0 and
+            hydro.get("compatible_gravity_work") is True and
+            hydro.get("gravity")=="newtonian" and hydro.get("gravity_weight","node")=="node" and
+            hydro.get("hydrostatic") is False and micro.get("eos")=="free_energy" and
+            micro.get("kinetics")=="primordial_coupled"):
+        return None
+    path = root/"boundary.toml"
+    if path.is_symlink():
+        return None
+    try:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=checkpoint.get("boundary"):
+            return None
+        bc = tomllib.loads(data.decode())
+        if bc.get("inner_kind")!="wall":
+            return None
+        if "ext_halo" not in bc:
+            return {"rho":0}
+        halo = bc["ext_halo"]
+        r,rho = halo["r_tab"][0],halo["rho_tab"][0]
+        if (type(r) in (int,float) and type(rho) in (int,float)
+                and 0<r<math.inf and 0<=rho<math.inf):
+            return {"r":r,"rho":rho}
+    except (OSError,ValueError,KeyError,TypeError,IndexError):
+        pass
+    return None
+
+
 def retry_stop(root,status):
     """The generic :failed return stores the next proposed half step."""
     if status.get("state")!="failed" or status.get("failure_mode")!="failed":
@@ -466,24 +498,26 @@ class Run:
             self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
             self.frozen_version = self.version()
 
-    def regular_sphere(self):
+    def geometry(self):
         if self.snapshot is not None:
-            return self.snapshot.get("regular_sphere",False)
+            return self.snapshot.get("regular_sphere",False), self.snapshot.get("central_work")
         if not (self.managed or self.julia_output):
-            return False
-        mesh = checkpoint_config(self.root)[1].get("mesh")
-        return (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
-                and mesh.get("regular_centre") is True)
+            return False,None
+        checkpoint,config = checkpoint_config(self.root)
+        mesh = config.get("mesh")
+        sphere = (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
+                  and mesh.get("regular_centre") is True)
+        return sphere,central_work_inputs(self.root,checkpoint,config) if sphere else None
 
     def attachments(self):
         return (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),
                 ("ir",self.ir),("depth",self.depth))
 
-    def version(self, binary_only=False, sphere=None):
+    def version(self, binary_only=False, geometry=None):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         if not binary_only:
-            stats.append(("regular_sphere",self.regular_sphere() if sphere is None else sphere))
+            stats.append(("geometry",self.geometry() if geometry is None else geometry))
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
             for kind,entry in self.attachments():
@@ -502,13 +536,16 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
-        sphere = self.regular_sphere()
+        geometry = self.geometry()
+        sphere,work = geometry
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
                      profile_layout=profiles.LAYOUT, text_layout=profiles.TEXT_LAYOUT,
-                     regular_sphere=sphere, version=self.version(sphere=sphere),
+                     regular_sphere=sphere, version=self.version(geometry=geometry),
                      binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
+        if work is not None:
+            entry["central_work"] = work
         if self.snapshot is not None:
             if entry["version"] != self.frozen_version:
                 raise ValueError("Changed packed snapshot")

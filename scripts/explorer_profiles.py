@@ -116,7 +116,7 @@ def frame_size(meta):
 # Only the public provenance and physical interpretation of a run travel
 # with the snapshot. Never reuse a worker status, filesystem path or version.
 PUBLIC = ("label","commit","source_id","provenance_id","gas_epoch","red_density",
-          "transient_ir","h2_cia","regular_sphere","julia_output","review","clock_stop","retry_stop",
+          "transient_ir","matched_ir","h2_cia","regular_sphere","central_work","julia_output","review","clock_stop","retry_stop",
           "radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id")
 
 
