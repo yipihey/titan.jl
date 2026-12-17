@@ -7,7 +7,7 @@ import sys
 from check_radiation_trace import rows, save
 from check_step_growth import growth_bounds,measure
 from cloud_prefix import clock_after, pinned_provenance
-from compare_cloud_states import compare, read
+from compare_cloud_states import check_enabled, checkpoint_config, compare, read
 from compare_projection_window import reference_window, summary, timestep_variation
 from refinement_cost import attributes, counts, stamp
 
@@ -69,7 +69,7 @@ def recorded_window(root,prefix,trial,start,out,*,density=False):
     save(out/"profiles.csv",fields)
 
 
-def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targets=None):
+def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targets=None,reconstruct_ir=False):
     path = root/"ck"/f"ck_{start:09d}.h5" if anchor is None else anchor
     config,t,state = read(path,precise=True)
     count = counts(path)
@@ -94,6 +94,9 @@ def trajectory(root,trial,start,previous,original,warm=False,*,anchor=None,targe
         proposal = float(attributes(path,"/meta/dt_next")[0])
         assert float(r["next_s"]) == proposal
         cfg,epoch,fields = read(path,precise=True)
+        if reconstruct_ir and k==start+1:
+            check_enabled(checkpoint_config(config),checkpoint_config(cfg),"radiation","reconstruct_ir")
+            config=cfg
         assert cfg==config and fields["r"]==state["r"]
         assert min(fields["T"])>0 and min(fields["rho"])>0 and min(fields["E"])>=0
         assert epoch == clock_after(t,float(r["dt_s"])) == stamp(r,"time") and epoch>t

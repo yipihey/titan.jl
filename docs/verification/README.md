@@ -1,5 +1,27 @@
 # Science workflow verification
 
+## Continuous ABN02 runs from z = 19
+
+The calculations have reached the first candidate protostellar surface
+and early accretion. The stellar endpoint remains open. Follow a single
+run ID for a physical history. Every changed solver option in a replay
+starts a separate comparison.
+
+| Run | Solver | What the data establish |
+|---|---|---|
+| 96 | `6607545c` | [Surface motion and gas inflow](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/accretion/README.md) after the first flag. The [LW response](lw-predictor/control/accretion/README.md) separates photodissociation from continuum heating. |
+| 97 | `82909445` | [Dissociation with 302 molecular levels](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/spectrum/README.md) compared at equal density and molecular fraction against Run 96. |
+| 98 | `c65077b5` | [Independent start](infrared-recovery/cloud/README.md) with the Run 97 physical inputs, IR reconstruction and thermal recovery. |
+
+For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
+and the [first recovery test](infrared-recovery/README.md). Check
+[known gaps](../MISSING_PHYSICS.md) before drawing conclusions about
+stellar irradiation. The linked reports include solver hashes and
+commands. The verification checkout contains the analysis tools and
+can differ from the simulation source.
+
+## Earlier experiments
+
 The [cloud chemistry study](lw-predictor/origin/chemistry/README.md)
 compares three time resolutions with three adaptive schedules and
 reconstructs the charge balance. Run `bin/titan explore --cloud-chemistry`

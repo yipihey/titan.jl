@@ -9,6 +9,8 @@ A clean, pure-Julia 1D implicit spherical/planar multigroup radiation-hydrodynam
 ## Running and developing v2
 
 Start with the [run guide](docs/RUNS.md) and [development map](AGENTS.md).
+The [ABN02 verification index](docs/verification/README.md)
+links the continuous runs, solver revisions and reproducible comparisons.
 See the [ABN02 convection investigation](docs/verification/cloud-convection.md)
 for the current limits of the low-density collapse experiments.
 Use `bin/titan test smoke` for quick checks and `bin/titan run eulerian --out runs/cloud --steps 1`

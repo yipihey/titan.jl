@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [early accretion tests](control/accretion/README.md) measure both
+molecular loss and gas heating. In the [later IR cycle](../infrared-recovery/cycle/README.md)
+the LW band leaves all 23 timestep estimates unchanged when omitted
+from the maximum at fixed stages. Retain the coupled LW solve.
+
 In the [Run 97 timing comparison and Run 96 retry cycle](control/collapse/history/hot/cycle/README.md)
 weaker LW weights took 191 linear iterations versus 190 originally.
 Molecular line sweeps consumed 62% of the warmed Run 97 replay.

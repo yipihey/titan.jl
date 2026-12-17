@@ -1,5 +1,9 @@
 # Infrared recovery at the Run 96 timestep drop
 
+The [later cycle test](cycle/README.md) follows 57 repetitions of
+the six-step pattern and compares reconstructed histories at the
+same physical time.
+
 [Run 98](cloud/README.md) tests both options from the original cloud.
 The [stellar benchmark investigation](../stellar-quadrature/README.md)
 records separate limits on interpreting a later stellar outcome.
