@@ -55,7 +55,8 @@ end
 
 function replay(root,lit,out,mode="initial",step="0",cap="Inf")
     nz = Experiment.TOML.parsefile(joinpath(root,"status.toml"))["nz"]
-    @assert nz in (71,100)
+    # A step replay takes the grid directly from the checkpoint.
+    @assert mode=="step" || nz in (71,100)
     inner = nz==71 ? "53.855921754125774" : "0.03"
     mkdir(out)
     mkdir(joinpath(out,"ck"))

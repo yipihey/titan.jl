@@ -1,5 +1,8 @@
 # Run 84, thermal closure and LW sensitivity
 
+The [Run 88 retry study](retry/README.md) compares three expensive
+and ordinary steps and checks the individual LW time and Newton errors.
+
 The [first-face study](work/README.md) separates the radius spacing
 and density effects on central heating and tests v1 shell gravity.
 

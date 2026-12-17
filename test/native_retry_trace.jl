@@ -110,7 +110,13 @@ function execute(root,lit,out,step)
     end
 end
 
-install_observer(ARGS[1];transform=trace)
-install_rays(ARGS[1])
-install_split(ARGS[1])
-Base.invokelatest(execute,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    newton_only = first(ARGS)=="--newton"
+    newton_only && popfirst!(ARGS)
+    install_observer(ARGS[1];transform=trace)
+    if !newton_only
+        install_rays(ARGS[1])
+        install_split(ARGS[1])
+    end
+    Base.invokelatest(execute,ARGS...)
+end

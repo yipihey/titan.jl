@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [Run 88 retry study](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/retry/README.md)
+finds costly stalls in LW flux and infrared energy. Shortening failed
+attempts saved 42.6% of linear iterations across three selected steps
+with unchanged checkpoint values. The experiment retains every acceptance
+test. The timestep estimator was already insensitive to weak LW energy.
+
 The [hot Run 84 endpoints](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/README.md)
 show why an H₂-only test is unsafe. A one-part-per-million perturbation
 in the band can affect gas heating even when the direct dissociation
