@@ -1,5 +1,9 @@
 # A neutral H₂–HD cycle fails detailed balance
 
+The [Run 95 branch comparison](join/README.md) isolates the separate
+effect of the 2,000 K jump in neutral HD formation on the cost of a
+coupled step.
+
 **Keep Run 56 as a diagnostic.** The kinetic model assigns two
 different equilibrium ratios to the same combination of species.
 The difference matters when interpreting a small net H₂ source
