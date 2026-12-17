@@ -139,6 +139,11 @@ def attributes(path, *names):
     return values
 
 
+def performance_clock(row):
+    """Explorer perf.csv used one time word before compensated clocks."""
+    return float(row["t_s"]), float(row.get("time_lo_s",0))
+
+
 def clock(path, *, precise=False):
     names = ["/meta/step","/meta/time","/meta/dt"]
     if precise:

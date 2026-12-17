@@ -10,7 +10,7 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 
-from cloud_prefix import INPUTS, collect, continuation_step, history, pinned_provenance
+from cloud_prefix import INPUTS, collect, continuation_step, history, performance_clock, pinned_provenance
 
 
 def slice_frames(source, dest, first, last, clocks):
@@ -79,7 +79,7 @@ def archive(run,first,last,dest,parent=None):
         # collect already compared the diagnostic clocks against each HDF5 file.
         clocks = {float(r["step"]):(float(r["time_s"]),float(r.get("time_lo_s",0)))
                   for r in csv.DictReader(files["diagnostics.csv"].decode().splitlines())}
-        if any((float(r["t_s"]),float(r.get("time_lo_s",0)))!=clocks[int(r["step"])] for r in rows):
+        if any(performance_clock(r)!=clocks[int(r["step"])] for r in rows):
             raise ValueError("Step and checkpoint clocks differ")
         slice_frames(run/"export",out/"export",first,last,clocks)
         files["perf.csv"] = perf

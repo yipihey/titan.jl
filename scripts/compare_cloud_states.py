@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tomllib
 
+from cloud_prefix import performance_clock
 from force_window import frames_for_steps
 
 FIELDS = ("r", "m", "rho", "T", "u", "w", "E", "F", "x_chem", "Y_nuc", "h2_pops")
@@ -102,8 +103,8 @@ def checkpoint_frames(root, first, last):
     """Pair accepted records and profiles with the exact same checkpoint clock."""
     config = None
     for frame, step in frames_for_steps(root, first, last):
-        saved, clock, state = read(root/"ck"/f"ck_{int(step['step']):09d}.h5")
-        if clock != float(step["t_s"]) or config is not None and saved != config:
+        saved, clock, state = read(root/"ck"/f"ck_{int(step['step']):09d}.h5",precise=True)
+        if clock != performance_clock(step) or config is not None and saved != config:
             raise ValueError("Mismatched clock or configuration")
         config = saved
         yield frame, step, state

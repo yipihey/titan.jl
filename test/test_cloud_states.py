@@ -1,14 +1,37 @@
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from compare_cloud_states import check_control, compare, differences, checkpoint_time
+from compare_cloud_states import check_control, compare, differences, checkpoint_time, checkpoint_frames
 
 
 class CloudStates(unittest.TestCase):
+    def test_profile_performance_checkpoint_clock(self):
+        # In Run 95 a new state can share the previous high word.
+        t, lo = 137410661507674.42, 0.002112527509561076
+        self.assertEqual(t+lo,t)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/"export").mkdir()
+            def pair(frame,perf,checkpoint):
+                header, value = ("","") if perf is None else (",time_lo_s",f",{perf}")
+                (root/"export/perf.csv").write_text(f"step,t_s{header}\n1,{t}{value}\n")
+                with patch("force_window.saved_frames",return_value=[(1,(t,frame),{})]) as frames, \
+                     patch("compare_cloud_states.read",return_value=("cfg",(t,checkpoint),{})) as read:
+                    data = list(checkpoint_frames(root,1,1))
+                    frames.assert_called_once_with(root,1,1,precise=True)
+                    read.assert_called_once_with(root/"ck/ck_000000001.h5",precise=True)
+                    return data
+            self.assertEqual(len(pair(lo,lo,lo)),1)
+            self.assertEqual(len(pair(0.,None,0.)),1)
+            for args in ((0.,lo,lo),(lo,0.,lo),(lo,lo,0.),(lo,None,lo)):
+                with self.assertRaises(ValueError):
+                    pair(*args)
+
     def test_checkpoint_time(self):
         meta = dict(time="1")
         self.assertEqual(checkpoint_time('"titan-v2.0"',meta),(1.,0.))

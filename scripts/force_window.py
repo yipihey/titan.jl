@@ -10,6 +10,8 @@ from pathlib import Path
 import struct
 import sys
 
+from cloud_prefix import performance_clock
+
 G = 6.67430e-8  # cm^3 g^-1 s^-2, src/Constants.jl
 TERMS = ("gravity", "pressure", "radiation", "viscosity", "advection", "net")
 
@@ -99,8 +101,8 @@ def frames_for_steps(path, start, stop):
     root = path/"export"
     with (root/"perf.csv").open() as perf:
         steps = {int(s["step"]): s for s in csv.DictReader(line for line in perf if line.endswith("\n"))}
-    for i, t, fields in saved_frames(path, start, stop):
-        if t != float(steps[i]["t_s"]):
+    for i, t, fields in saved_frames(path, start, stop, precise=True):
+        if t != performance_clock(steps[i]):
             raise ValueError("Inconsistent step time")
         yield fields, steps[i]
 
