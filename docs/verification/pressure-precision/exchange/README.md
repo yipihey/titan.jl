@@ -81,6 +81,8 @@ step 151 and measures the current when all three paths share a common
 equilibrium ratio at fixed temperature and hydrogen composition.
 The [LW response](lw/README.md) tests the sensitivity of dissociation,
 heating and force through step 171.
+The [accepted stage budget](stages/README.md) separates the six
+chemical channels from advection and mixing in steps 138–151.
 
 ## Work and memory
 

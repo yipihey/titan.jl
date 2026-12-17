@@ -7,11 +7,13 @@ import sys
 from central_h2_budget import tracer_change, GAMMA, C2, B
 from check_cloud_momentum import balance, records
 from check_weak_cloud_step import same_state, require, state
+from cloud_stage_sources import contributions
 
 
 def verify(reference, replay):
     rows = records(replay/"solver.csv")
-    original = {int(row["step"]):row for row in records(reference/"solver.csv")}
+    ledger = reference/"pin" if (reference/"pin/prefix.sha256").is_file() else reference
+    original = {int(row["step"]):row for row in records(ledger/"solver.csv")}
     n = int(rows[0]["step"])-1
     same_state(reference,replay,n)
     def physical(i):
@@ -52,8 +54,17 @@ def verify(reference, replay):
     require(next(faces,None) is None,"Extra momentum stages")
 
 
+def checked_budget(reference,replay):
+    rows = list(verify(reference,replay))
+    if (replay/"rates.csv").is_file():
+        for row,chem in zip(rows,contributions(reference,replay),strict=True):
+            require(row["step"]==chem["step"] and row["chemistry_x"]==chem["net_x"],
+                    "Integrated chemistry disagrees with the tracer")
+    return rows
+
+
 if __name__=="__main__":
-    rows = list(verify(*map(Path,sys.argv[1:])))
+    rows = checked_budget(*map(Path,sys.argv[1:]))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
