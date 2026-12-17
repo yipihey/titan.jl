@@ -19,7 +19,7 @@ def snapshot(path):
     return SimpleNamespace(config=checkpoint_config(config), state=state)
 
 
-def inspect(trial, mode, anchor, previous, stop, goals):
+def inspect(trial, mode, anchor, previous, stop, goals, *, warmup=0):
     start = int(previous["step"])
     steps, end = trajectory(None, trial, start, previous, [stop], anchor=anchor, targets=goals)
     assert len(steps) == len(goals)
@@ -41,6 +41,9 @@ def inspect(trial, mode, anchor, previous, stop, goals):
     assert all(start < int(r["step"]) <= start+len(steps) for r in starts+events)
     assert all(r["hot"] == 0 for r in dose)
     cost = list(records(trial/"cost.csv"))
+    assert 0 <= warmup < len(steps)
+    steps, cost, dose = steps[warmup:], cost[warmup:], dose[warmup:]
+    starts = [r for r in starts if int(r["step"]) > start+warmup]
     return dict(**summary(f"{mode}-{len(steps)}", steps),
                 newton=sum(int(r["accepted_newton"]) for r in steps),
                 allocated=sum(int(r["bytes"]) for r in cost),

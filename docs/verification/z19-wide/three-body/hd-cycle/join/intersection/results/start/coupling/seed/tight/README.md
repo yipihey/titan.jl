@@ -1,5 +1,8 @@
 # Tightening H₂ closure during time refinement
 
+The [multi-step experiment](series/README.md) extends both calculations
+to the time of Run 96 step 316 and checks accumulated energy error.
+
 [Cost](refinement.csv) · [Shell changes](profiles.csv) · [Trials](tight.tar.xz)
 
 The [previous predictor test](../README.md) had a signed error at
