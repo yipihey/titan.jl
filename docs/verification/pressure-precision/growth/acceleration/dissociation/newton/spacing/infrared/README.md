@@ -13,6 +13,9 @@ and a stationary solution integrated at 256-bit precision along each
 of the same chords. Its maximum scaled steady shell balance defect
 is 1.51 × 10⁻¹⁶ rounded up.
 
+The [coupled replay](coupled/README.md) finds smaller flux differences
+with the one-segment reconstruction. They still grow on refinement.
+
 ## Prescribed results
 
 Flux is the formal net power per area at the outer face of shell 33

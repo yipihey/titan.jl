@@ -1,4 +1,5 @@
 """Check directional IR and the face of largest flux change on nested time grids."""
+import argparse
 import csv
 from decimal import Decimal,localcontext
 from pathlib import Path
@@ -10,7 +11,7 @@ from cloud_ray_balance import ray_grid,history,energy_pairs
 from compare_cloud_states import read
 
 
-def report(initial,proposed,nested):
+def report(initial,proposed,nested,face=None):
     cfg,r,bath,grid=ray_grid(path(initial,0))
     def state(root,step):
         file=path(root,step)
@@ -23,10 +24,11 @@ def report(initial,proposed,nested):
              ("full",state(proposed/"trial",195))]
     for name,steps in (("matched",2),("half",4),("quarter",8)):
         records.append((name,state(nested/name,194+steps)))
-    # Choose the maximum change between the finest two calculations
-    # and track the same face across all resolutions.
-    a,b=[x[1][1]["F_1"] for x in records[-2:]]
-    face=max(range(len(a)),key=lambda j:abs(a[j]-b[j]))
+    # Pin the same physical face for cross-method comparisons. Otherwise
+    # select the peak change between the two finest time grids.
+    if face is None:
+        a,b=[x[1][1]["F_1"] for x in records[-2:]]
+        face=max(range(len(a)),key=lambda j:abs(a[j]-b[j]))
     require(0<face<len(grid),"Expected interior flux difference")
     for label,(t,x,c,pairs,low) in records:
         require(t==records[0][1][0],"Different endpoint")
@@ -42,9 +44,15 @@ def report(initial,proposed,nested):
 
 
 if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("initial",type=Path)
+    parser.add_argument("proposed",type=Path)
+    parser.add_argument("nested",type=Path)
+    parser.add_argument("--face",type=int,help="Interior face, counting the origin as zero")
+    args=parser.parse_args()
     with localcontext() as context:
         context.prec=80
-        rows=list(report(*map(Path,sys.argv[1:])))
+        rows=list(report(**vars(args)))
     writer=csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
