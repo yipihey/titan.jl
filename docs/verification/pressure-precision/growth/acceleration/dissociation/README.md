@@ -36,6 +36,8 @@ sensitivity at fixed gas state. It cannot infer the actual radiation
 error. The [Run 92 test](../../../exchange/surface/README.md) found
 the same constraint at a different step number. All 101 temperatures
 remained inside the documented shielding temperature range through 186.
+The [next eight steps](hot93/README.md) cross that limit and test the
+sensitivity of the central chemical rate to one floating point spacing.
 
 ## Reaction precision and central inventory
 
