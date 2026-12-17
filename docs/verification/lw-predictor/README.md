@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At the [Run 95 HD transition](../z19-wide/three-body/hd-cycle/join/intersection/lw.md)
+the unshielded exposure summed over 29 accepted steps was 3.11 × 10⁻⁸
+under endpoint interpolation. The largest endpoint LW Newton weight
+was below 0.0003. The report derives the intermediate radiation
+energy required to set the timestep and gives a replayable screen.
+
 At [Run 93 step 426](protostar/README.md) a one part per million
 field change strongly affects heating despite weak shielded
 photodissociation. The rejected attempt spent 103 linear iterations

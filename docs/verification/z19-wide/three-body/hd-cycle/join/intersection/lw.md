@@ -1,0 +1,76 @@
+# Lyman–Werner sensitivity at the Run 95 HD transition
+
+[Step measurements](lw.csv) · [Input archive](steps.tar.xz) · [SHA-256](steps.sha256) · [HD retry study](../README.md)
+
+Use the 30 consecutive 101-shell checkpoints from step 422 through
+451. They span 48,549,329.42 s. The 29 accepted steps cost 7,301
+linear iterations including retries. The archived solver revision
+is `5cca66b4375fc5eb9ce5d0da346754240602c9fc`.
+
+## How important is the field here?
+
+At each pair of saved endpoints, evaluate the largest forward
+H₂ photodissociation coefficient in any shell, times the accepted
+step duration. Summing these maxima gives 3.1104 × 10⁻⁸ per molecule
+without shielding and 5.8746 × 10⁻¹⁵ with Titan's inclusive outward
+column. The sum of the largest absolute changes in shielded exposure
+from holding the old field at the new gas state is 3.0665 × 10⁻²².
+All gas temperatures lie in the shielding fit's 10–10,000 K interval.
+These are frozen rate estimates. They bound interpolated rates with
+no interior overshoot. Rapid unresolved changes, reverse reactions,
+and the feedback of gas temperature and columns require the coupled
+calculation.
+
+## What is already relaxed?
+
+The largest group 3 energy fraction at accepted endpoints is
+2.958 × 10⁻¹⁴. NewtonScaling.jl gives maximum endpoint row weights
+0.000296 in energy and 0.000290 in flux, including the flux scale
+at both boundaries. Internal Newton iterates can have different
+weights. The largest weighted row alone cannot diagnose a stalled solve.
+
+ErrorControl.jl applies the same offset B = 0.05 max(ΣE₁, 10⁻³⁰)
+to the radiation energy at all three stages in a shell. Here 1 denotes
+the endpoint and the sum covers all groups. Set both optional
+weights to their upper bound of one. Write L(E) = log(1 + E/B),
+p = 1/γ, q = 1/(1−γ), A = (1−γ)/(3 rtol) with rtol = 0.0003125.
+For a fixed pair of group energies the upper estimate is
+
+    A |p L(E₀) + q L(E₁) − (p + q) L(Eγ)|.
+
+At zero midpoint energy this is below unity in every shell. Solving
+for the smallest positive midpoint giving unity requires at least
+9.2859 × 10⁸ times the larger endpoint, taking the minimum over all
+steps and shells with positive endpoint scale. This is an analytic
+threshold for the stored endpoints. It gives no bound on a rejected
+proposal or on the time spent in linear algebra.
+
+## Recommendation
+
+Keep the present tolerances. Test a cheaper approximation first as a
+predictor or preconditioner, followed by the original residual checks.
+If testing a relaxed field solve, compare predicted and corrected
+fields at the same stage. In each shell, convert their difference to
+an H₂ abundance change, heat increment and impulse using that stage's
+duration and material response. Charge these against the remaining
+local errors in abundance, gas energy and velocity. Reject the shortcut
+if a bound is missing, a budget is exhausted, or positivity, transport,
+photon exposure or energy closure fails. Verify cumulative escaping
+flux and onset of irradiation under time and mesh refinement.
+A fixed stellar age or a dissociation-only threshold misses
+[strong continuum exchange](../../../../../lw-predictor/protostar/README.md).
+
+## Reproduce
+
+Run from the verification checkout with Python 3.11+ and h5dump.
+
+```sh
+export PYTHONPATH=test:scripts
+p=docs/verification/z19-wide/three-body/hd-cycle/join/intersection
+tmp=$(mktemp -d)
+(cd "$p" && shasum -a 256 -c steps.sha256)
+tar -xJf "$p/steps.tar.xz" -C "$tmp"
+python3 -B test/test_lw_slice.py
+python3 -B test/lw_slice.py "$tmp/steps" "$tmp/lw.csv"
+cmp "$p/lw.csv" "$tmp/lw.csv"
+```

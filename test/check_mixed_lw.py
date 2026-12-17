@@ -34,8 +34,9 @@ def columns(snap, *, extrapolate=False, zones=100):
 def response(snap, *, extrapolate=False):
     group,factor=band(snap.config["radiation"]["edges_ev"])
     assert group==3
-    sensitivity=[0.]*100
-    for i,_,column in columns(snap,extrapolate=extrapolate):
+    zones=len(snap.state["T"])
+    sensitivity=[0.]*zones
+    for i,_,column in columns(snap,extrapolate=extrapolate,zones=zones):
         temp=snap.state["T"][i]
         x=column/5e14
         b=math.sqrt(K*temp/M_H)*1e-5
