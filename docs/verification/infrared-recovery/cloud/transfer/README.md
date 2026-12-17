@@ -2,7 +2,7 @@
 
 [Transfer comparisons](operators.csv) · [Whole-step profiles](samples.csv) ·
 [Gas tests](recovery.csv) · [Replay data](results.tar.xz) ·
-[Matched timestep tests](grid/README.md)
+[Matched timestep tests](grid/README.md) · [Timed replay](timing/README.md)
 
 ## Where the time goes
 
@@ -55,7 +55,9 @@ both sides and changes only the line module.
 The 15.5% saving at 650 is for a transfer alone. The small difference
 at 490 could be timing noise. The development solver at
 `a586c5563a8cf702f1f69d593960c66a7e139ea6` incorporates the
-tested kernel. Neither managed calculation changes solver mid-run.
+tested kernel. A separate [whole-step replay](timing/README.md) saved
+7.33% of elapsed time over three warmed steps and reproduced all four
+saved states exactly. Neither managed calculation changes solver mid-run.
 
 ## Why the controller cuts the step again
 

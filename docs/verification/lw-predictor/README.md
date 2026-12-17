@@ -1,5 +1,13 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [Run 98 matched clocks](../infrared-recovery/cloud/transfer/grid/README.md)
+show five steps limited by H₂ abundance and two by IR energy. The
+largest LW time error was 2.11 × 10⁻⁸ against a limit of 1.2.
+Removing the LW term at fixed fields clears none of the 24 failed
+[gas checks](../infrared-recovery/cloud/transfer/README.md).
+The [Run 97 comparison](../infrared-recovery/cloud/retry/README.md)
+also identifies the risks of relying on the shielding fit alone.
+
 The [early accretion tests](control/accretion/README.md) measure both
 molecular loss and gas heating. In the [later IR cycle](../infrared-recovery/cycle/README.md)
 the LW band leaves all 23 timestep estimates unchanged when omitted
