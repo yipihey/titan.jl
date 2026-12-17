@@ -1,5 +1,9 @@
 # Separating IR flux error from timestep selection
 
+The [short-step study](reconstruct/README.md) repeats the steady and
+time-dependent checks at 2,000 K and in the hot core. It also measures
+the effect of ray reconstruction on a coupled controller retry.
+
 The [path refinement tests](paths/README.md) compare terminal and
 time-averaged fluxes and measure the cost of retaining ray histories.
 

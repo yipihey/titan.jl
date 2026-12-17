@@ -27,6 +27,14 @@ function schedule_inputs(lit,root)
     s,c=Titan.load_checkpoint(joinpath(dir,"direct/bins-1/step-246.h5"))
     m,mc=Titan.load_checkpoint(joinpath(root,"match270/bins-1/step-246.h5"))
     @assert c==mc==cfg && isequal(s,m) && s.step==246 && s.r==target.r
+    medium=frozen_medium(s,cfg,bc)
+    control=durations(joinpath(dir,"direct"),247,251,s,cfg,target)
+    paired=durations(joinpath(root,"match270"),247,249,s,cfg,target)
+    trial=durations(joinpath(dir,"both"),247,248,s,cfg,target)
+    (;s,cfg,medium...,control,paired,trial)
+end
+
+function frozen_medium(s,cfg,bc)
     @assert cfg.mesh.mode==:eulerian && cfg.radiation.matched_ir && bc.rad_outer==:cmb
     L=Experiment.check_layout(s,cfg)
     old=build_old_stage(s,cfg)
@@ -38,14 +46,10 @@ function schedule_inputs(lit,root)
     _ir_coefficients!(χ,q,w,bc,bath,true)
     @assert χ==sink[:ir_chi]
     geo=old.ir.grid
-    control=durations(joinpath(dir,"direct"),247,251,s,cfg,target)
-    paired=durations(joinpath(root,"match270"),247,249,s,cfg,target)
-    trial=durations(joinpath(dir,"both"),247,248,s,cfg,target)
-    (;s,cfg,w,geo,χ,q,bath,control,paired,trial)
+    (;w,geo,χ,q,bath)
 end
 
-function schedules(lit,root,out)
-    (;s,cfg,w,geo,χ,q,bath,control,paired,trial)=schedule_inputs(lit,root)
+function record_medium(s,cfg,out,w,geo,χ,q,bath)
     exact=steady_disk(geo.disk,χ,q)
     mkdir(out)
     for k in eachindex(χ)
@@ -53,6 +57,12 @@ function schedules(lit,root,out)
         Experiment.append_row(joinpath(out,"medium.csv"),(;k,r=s.r[k+1],chi=χ[k],q=q[k],bath,
             tie=wt,flux=s.F[1,k+1],steady=C_LIGHT*exact.power[k+1]/face_area(s.r[k+1],true)))
     end
+    exact
+end
+
+function schedules(lit,root,out)
+    (;s,cfg,w,geo,χ,q,bath,control,paired,trial)=schedule_inputs(lit,root)
+    record_medium(s,cfg,out,w,geo,χ,q,bath)
     for (schedule,grid) in ((:direct,control),(:matched,paired),(:both,trial)),
         (method,sweep) in ((:constant,Rays.advance!),(:shape,shaped(bath))),
         bins in (1,2,4,8,16,32)
