@@ -14,7 +14,9 @@ starts a separate comparison.
 | 98 | `c65077b5` | [Independent start](infrared-recovery/cloud/README.md) with the Run 97 physical inputs, IR reconstruction and thermal recovery. |
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
-and the [first recovery test](infrared-recovery/README.md). Check
+and the [first recovery test](infrared-recovery/README.md). The
+[exterior transport check](infrared-recovery/cycle/boundary/README.md)
+traces the outgoing radiation at fixed physical times. Check
 [known gaps](../MISSING_PHYSICS.md) before drawing conclusions about
 stellar irradiation. The linked reports include solver hashes and
 commands. The verification checkout contains the analysis tools and

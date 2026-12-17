@@ -1,5 +1,10 @@
 # Infrared flux oscillations in the accreting cloud
 
+The [time-dependent comparison](boundary/README.md) uses all 44
+accepted stages to separate the emerging radiation at face 32 from
+transport farther out. Reconstruction reduces the discrepancy at the
+first common time for both tested initial profiles.
+
 [Inputs and stage data](cases.tar.xz) · [Retry counts](cycle.csv) ·
 [Detrended swings](amplitudes.csv) · [Stationary test](stationary.csv) ·
 [Time estimates](estimates.csv) · [Angular contributions](curvature.csv) ·
@@ -118,8 +123,7 @@ and outward rays. In the reconstruction the leading shell moves
 from 31 to 38 over 583.97 s. Radial light travel from face 32 to
 the edges of shell 38 takes 464–638 s in vacuum. This comparison
 does not establish the propagation speed or physical origin of
-the disturbance. The flux difference still requires a transient
-accuracy test. The [independent Run 98](../cloud/README.md) avoids
+the disturbance. The [independent Run 98](../cloud/README.md) avoids
 the abrupt switch of representation at step 1042.
 
 The first solve in each process includes compilation. Peak process
