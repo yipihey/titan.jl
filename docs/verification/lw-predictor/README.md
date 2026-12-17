@@ -1,5 +1,14 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+Use the [physical effects](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/README.md)
+of an LW error to judge whether it matters. Avoid insisting on high
+relative accuracy in a nearly empty band solely for the purpose of
+advancing the gas. In [30 cold stages](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/stages/README.md)
+the accepted LW profiles were sensitive to the stopping criterion.
+Solving the endpoint transport equations on copies reduced the final
+four versus eight step difference from 43.8% to 0.00463% of peak.
+The first stage often resisted a positive correction.
+
 [Runs 89–91](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/managed/README.md)
 start at z = 19 with the angular correction and reach three million years
 in 65 steps. Warm steps cost 22.8% more in this early interval.
