@@ -1,4 +1,5 @@
-"""Refine the full step 151 proposal without overwriting either endpoint."""
+"""Compare time subdivisions of the same saved proposal and initial state."""
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -10,15 +11,15 @@ from check_later_cloud_steps import measure, proposed, read, require
 from compare_cloud_states import compare
 
 
-def interval(root,run,count):
-    start = "ck/ck_000000150.h5"
+def interval(root,run,count,step=151):
+    start = f"ck/ck_{step-1:09d}.h5"
     for group in ("/state","/meta"):
         subprocess.run(["h5diff","-q",root/start,run/start,group,group],check=True)
     cfg = tomllib.loads((root/"config.toml").read_text())
     require(cfg["solver"]["precond_lw"],"Missing angular correction")
     for filename in ("config.toml","boundary.toml"):
         require((root/filename).read_bytes()==(run/filename).read_bytes(),"Different "+filename)
-    indices = list(range(151,151+count))
+    indices = list(range(step,step+count))
     require([int(r["step"]) for r in read(run/"solver.csv")]==indices,"Wrong interval length")
     steps = [measure(run,n,cfg)[2] for n in indices]
     duration = proposed(root/start)
@@ -57,14 +58,28 @@ def repeat(root,runs):
             yield {k:row[k] for k in ("field","max_abs","relative_sup")}
 
 
-def checks(root,runs):
-    base = root/"3-free-151"
+def checks(root,runs,step=None):
+    # The first archive stores the full proposal in a separate experiment.
+    # New sequences include the full step ahead of its own subdivisions.
+    if step is None:
+        step,base,offset = 151,root/"3-free-151",0
+    else:
+        base,offset = runs/f"1-free-{step}",1
+        start = f"ck/ck_{step-1:09d}.h5"
+        for group in ("/state","/meta"):
+            subprocess.run(["h5diff","-q",root/start,base/start,group,group],check=True)
+        require((root/"boundary.toml").read_bytes()==(base/"boundary.toml").read_bytes(),
+                "Different boundary conditions")
+        name = f"ck/ck_{step:09d}.h5"
+        # Includes both clock components. Only the preconditioner may change.
+        list(compare(root/name,base/name,precond_lw=True))
     coarser = {}
     for i,count in enumerate((1,2,4,8)):
-        folder = runs/f"{i}-split-151-{count}" if i else base
-        record = interval(base,folder,count)
-        end = folder/f"ck/ck_{150+count:09d}.h5"
-        for parts in ([4,1] if count==8 else [count//2] if i else []):
+        folder = runs/f"{i+offset}-split-{step}-{count}" if i else base
+        record = interval(base,folder,count,step)
+        end = folder/f"ck/ck_{step-1+count:09d}.h5"
+        comparisons = {1:(), 2:(1,), 4:(2,), 8:(4,1)}
+        for parts in comparisons[count]:
             previous,last = coarser[parts]
             # compare() requires equal configuration, grid and both clock parts.
             gaps = {r["field"]:r for r in compare(end,previous)}
@@ -77,8 +92,14 @@ def checks(root,runs):
 
 
 if __name__=="__main__":
-    audit = repeat if sys.argv[1:2]==["--repeat"] else checks
-    records = list(audit(*map(Path,sys.argv[2:] if audit==repeat else sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--repeat",action="store_true")
+    mode.add_argument("--step",type=int,help="Saved proposal replayed in the same sequence as the subdivisions")
+    parser.add_argument("root",type=Path)
+    parser.add_argument("runs",type=Path)
+    args = parser.parse_args()
+    records = list(repeat(args.root,args.runs) if args.repeat else checks(args.root,args.runs,args.step))
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
