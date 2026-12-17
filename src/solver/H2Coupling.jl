@@ -46,6 +46,8 @@ mutable struct H2Coupling
     transfers::Int
     reuses::Int
     predictions::Int
+    thermal_trials::Int
+    thermal_accepted::Int
     # Raw continuum rows from the converged refresh. The driver reads
     # these only for the stages of a successful step, before the next solve.
     midpoint_rows::Vector{Float64}
@@ -53,7 +55,7 @@ mutable struct H2Coupling
 end
 
 H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
-    nothing,nothing,nothing,0,0,0,Float64[],Float64[])
+    nothing,nothing,nothing,0,0,0,0,0,Float64[],Float64[])
 
 function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
     m = cfg.microphysics
@@ -114,6 +116,11 @@ function _held_gas_closed(rows,combined,dm,cs,L,dt,tol)
     end
     true
 end
+
+_held_gas_closed(s,L,dt,tol) =
+    _held_gas_closed(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt,tol)
+
+include("ThermalClosure.jl")
 
 function _transfer_inputs(sink,cfg,bc)
     bc.inner_kind === :wall || throw(ArgumentError("H₂ transfer needs a closed centre"))
@@ -267,7 +274,7 @@ function _midpoint_defect(st,L,dt,rows,dm,cs,kap)
         power = largest = 0.0
         group = 0
         for g in 2:L.ng
-            slope = volume/dt + 0.5*dm[k]*(C_LIGHT*kap[g,k])
+            slope = _group_slope(volume/dt,0.5,dm[k],kap[g,k])
             excess = rows[(k-1)*L.neqn+idx_E(L,g)] - slope*st.E[g,k]
             if !(0 < acoustic < Inf && slope > 0 && isfinite(excess))
                 return (;shell=k,group=g,erg=Inf,acoustic,fraction=Inf)
@@ -328,8 +335,15 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         # Count the solve against the existing budget. Retry with this
         # same field before spending another transfer or updating secants.
-        _held_gas_closed(sink[:residual],sink[:rad_therm],sink[:dm],sink[:cs],
-                         L,dt,cfg.solver.newton_tol) || continue
+        if !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
+            check = nk.step_check
+            check === nothing && continue
+            lines.thermal_trials += 1
+            corrected = _correct_thermal_groups!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status,check)
+            corrected === nothing && continue
+            sink,status = corrected
+            lines.thermal_accepted += 1
+        end
         field = _transfer!(lines,sink,cfg,bc)
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
             gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)

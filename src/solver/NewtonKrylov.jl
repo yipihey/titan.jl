@@ -36,6 +36,15 @@ const _NKJvDual       = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
 const _NKBandDual     = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
 const _NKBandFastDual = Dual{ForwardDiff.Tag{_NKBandFastTag,Float64},Float64,_BAND_FAST_CHUNK}
 
+# Only an ordinary step convergence exit can spend the remaining update
+# budget on a thermal correction. Keep the actual scales of this solve.
+struct StepCheck
+    scale::Vector{Float64}
+    combined::Vector{Bool}
+    trace_weight::Float64
+    cap::Float64
+end
+
 """Preallocated workspace for colored ForwardDiff Jacobian assembly and GMRES."""
 mutable struct NKWorkspace
     neqn::Int
@@ -94,6 +103,7 @@ mutable struct NKWorkspace
     next_limiter::Symbol
     # Saved with the band, never with a physical checkpoint.
     lw_factor::Union{Nothing,NamedTuple}
+    step_check::Union{Nothing,StepCheck}
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -117,7 +127,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, nothing,
+        false, 0.0, 0.0, 0, 0, 0, :initial, nothing, nothing,
     )
 end
 
@@ -289,6 +299,18 @@ function _admissible_convection(st, L, cfg, sc, tol)
     return all(j -> st.w[j] >= -limit * sc.s_w[j], eachindex(st.w))
 end
 
+function _final_merit(st,L,trace_weight,rows,scale)
+    weight = _row_weights(st,L,trace_weight)
+    peak = 0.0
+    @inbounds for i in eachindex(rows,scale,weight)
+        s = scale[i]
+        v = (s > 0.0 ? abs(rows[i])/s : abs(rows[i])) * weight[i]
+        isfinite(v) || return Inf
+        peak = max(peak,v)
+    end
+    peak
+end
+
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
@@ -297,6 +319,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              underflow_guard::Float64 = 1e-250,
                              allow_cross_stage_reuse::Bool = false,
                              angular_response::Union{Nothing,AngularResponse} = nothing)
+    nk.step_check = nothing
     cfg.microphysics.include_h2_ali && st.nh2lev > 0 && old.lines === nothing &&
         throw(ArgumentError("Newton requires the coupled H₂ radiation field"))
     tol    = cfg.solver.newton_tol
@@ -1158,18 +1181,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         qs_conv   = (!is_rescue_step && it >= 2 && dmax_qs_acc <= tol && merit1_acc <= max(2.0 * tol, 1.0e-9))
         res_conv  = (is_rescue_step && merit1_acc <= max(2.0 * tol, 1.0e-9))
         if step_conv || qs_conv || res_conv
-            w_fin = _row_weights(st, L, trace_x_weight)
-            tr_f = 0.0
-            @inbounds for idx in 1:n
-                s = row_mer[idx]
-                v = (s > 0.0 ? abs(nk.R_try[idx]) / s : abs(nk.R_try[idx])) * w_fin[idx]
-                isfinite(v) || (tr_f = Inf; break)
-                v > tr_f && (tr_f = v)
-            end
+            tr_f = _final_merit(st,L,trace_x_weight,nk.R_try,row_mer)
             tr_cap = step_conv ? max(10.0 * tol, 1.0e-8) :
                      (qs_conv  ? max(0.25 * tol, 1.0e-12) : max(0.5 * tol, 1.0e-10))
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)
+                    if step_conv && cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
+                        nk.step_check = StepCheck(row_mer,sc_it.rad_therm,trace_x_weight,tr_cap)
+                    end
                     return (converged = true, niters = it, dmax = (qs_conv && !step_conv ? dmax_qs_acc : dmax_acc), trueres = tr_f, ncauchy = ncauchy)
                 end
             end

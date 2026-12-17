@@ -819,6 +819,38 @@ the line field fixed during the implicit operator measurements. Compare
 the full directional derivative to the GMRES path at the same input.
 The optional stacks sample the path used by GMRES.
 
+### Thermal radiation correction in a coupled cloud
+
+Use `--correct-thermal-groups` with `--h2-tables` on a fresh fixed
+`eulerian` or `z19` run to test a correction for repeated gas solves.
+The solver key is `correct_thermal_groups`. It defaults to false and
+is omitted from older configurations. Branches and restarts inherit
+the original choice. The option can be combined with `--precond-lw`.
+
+In thermalized shells Titan solves a combined gas and radiation
+energy equation. The gas check subtracts the radiation rows before
+the next H₂ transfer. A small weighted Newton residual can leave a
+large residual in this subtraction. When the gas check fails after
+ordinary step convergence, the solver tries one diagonal Newton
+correction for groups 2 and above in those shells. The first group
+has a separate IR history. Its energy stays fixed. The slope uses
+the existing storage and absorption terms with frozen transport and
+opacity. Masked entries and nonpositive roots are skipped.
+
+The correction must fit in the remaining Newton update tolerance,
+decrease the sum of absolute radiation energy residuals and pass
+the original full weighted residual, convection and gas checks.
+It cannot change the set of combined thermal rows. A failed trial
+leaves the preceding Newton state intact for the next gas solve.
+H₂ transfer, stage acceptance and time error checks still apply.
+
+In `status.toml`, `thermal_trials_this_process` counts attempted
+corrections and `thermal_accepted_this_process` counts those applied.
+Both include work on discarded steps and reset with a new process.
+Compare profiles at common physical times and repeat with shorter
+steps before interpreting a speedup. Removing stage rejections can
+let the timestep grow appreciably.
+
 ### LW response in an Eulerian cloud
 
 Use `--precond-lw` on a fresh `bin/titan run eulerian` or

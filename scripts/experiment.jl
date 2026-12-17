@@ -251,6 +251,10 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             status["h2_reuses_this_process"] = lines.reuses
             status["h2_iteration"] = string(cfg.solver.h2_iteration)
             status["h2_predictions_this_process"] = lines.predictions
+            if cfg.solver.correct_thermal_groups
+                status["thermal_trials_this_process"] = lines.thermal_trials
+                status["thermal_accepted_this_process"] = lines.thermal_accepted
+            end
         end
         merge!(status,Dict("state"=>reason,"step"=>st.step,"time_s"=>st.time,"time_lo_s"=>st.time_lo,"dt_next_s"=>st.dt_next,
             "checkpoint"=>ck,"updated"=>time(),"T_c"=>st.T[1],"rho_c"=>st.rho[1]))
@@ -361,7 +365,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=27) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=28) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -372,6 +376,10 @@ function main(args)
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
     matched_ir = length(args)>=26 && parse(Bool,args[26])
     precond_lw = length(args)>=27 && parse(Bool,args[27])
+    correct_groups = length(args)>=28 && parse(Bool,args[28])
+    correct_groups && (isempty(path) || action!="run" || !(source in ("eulerian","z19")) ||
+                       !(mode in ("default","eulerian"))) &&
+        error("Thermal group correction requires a fresh fixed cloud with H₂ tables")
     precond_lw && !(action=="run" && source in ("eulerian","z19") && mode in ("default","eulerian")) &&
         error("LW preconditioning requires a fresh fixed cloud")
     transient_ir = matched_ir || (length(args)>=24 && parse(Bool,args[24]))
@@ -404,10 +412,11 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw
+    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
+        correct_groups && (d["solver"]["correct_thermal_groups"] = true)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
         isempty(iteration) || (d["solver"]["h2_iteration"] = iteration)
