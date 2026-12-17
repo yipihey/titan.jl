@@ -575,9 +575,18 @@ class Run:
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
             _, config = inputs
-            if config.get("solver",{}).get("precond_lw") is True:
-                entry["precond_lw"] = True
-                recipe += " · LW angular preconditioner"
+            for key,label in (("precond_lw","LW angular preconditioner"),
+                              ("correct_thermal_groups","thermal group correction")):
+                if config.get("solver",{}).get(key) is True:
+                    entry[key] = True
+                    recipe += " · " + label
+            if entry.get("correct_thermal_groups"):
+                accepted = status.get("thermal_accepted_this_process")
+                trials = status.get("thermal_trials_this_process")
+                if type(accepted) is int and type(trials) is int and 0<=accepted<=trials:
+                    entry["thermal_accepted_this_process"] = accepted
+                    entry["thermal_trials_this_process"] = trials
+                    recipe += f" ({accepted}/{trials} accepted this process)"
             transient_ir = matched_ir = False
             if args[0]=="branch" and isinstance(source.get("parent"),dict):
                 parent = source["parent"]

@@ -1071,7 +1071,8 @@ kinetics="primordial_coupled"
                     parent=dict(step=3,file=file,sha256=hashlib.sha256(b"checkpoint").hexdigest()))
         (child/"provenance.json").write_text(json.dumps(meta))
         (child/"status.toml").write_text('state = "running"\nstep = 4\n')
-        config = b"[radiation]\ntransient_ir = true\nmatched_ir = true\n[solver]\nprecond_lw = true\n"
+        config = (b"[radiation]\ntransient_ir = true\nmatched_ir = true\n"
+                  b"[solver]\nprecond_lw = true\ncorrect_thermal_groups = true\n")
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
         a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
@@ -1082,6 +1083,19 @@ kinetics="primordial_coupled"
         self.assertTrue(entry["matched_ir"])
         self.assertTrue(entry["precond_lw"])
         self.assertIn("LW angular preconditioner",entry["label"])
+        self.assertTrue(entry["correct_thermal_groups"])
+        self.assertIn("thermal group correction",entry["label"])
+        self.assertNotIn("thermal_trials_this_process",entry)
+        status = child/"status.toml"
+        initial = status.read_text()
+        for n in (-1,4,True,2):
+            status.write_text(initial+f"thermal_trials_this_process = 3\nthermal_accepted_this_process = {str(n).lower()}\n")
+            current = catalog([a,b])[1]
+            if n==2:
+                self.assertEqual(current["thermal_accepted_this_process"],2)
+                self.assertIn("2/3 accepted this process",current["label"])
+            else:
+                self.assertNotIn("thermal_trials_this_process",current)
         self.assertNotIn("/private",json.dumps(entry))
         self.assertNotIn("_branch",entry)
         for selection in ([b],[a,a,b]):
@@ -1094,6 +1108,8 @@ kinetics="primordial_coupled"
         self.assertNotIn("transient_ir",catalog([a,b])[1])
         self.assertNotIn("matched_ir",catalog([a,b])[1])
         self.assertNotIn("precond_lw",catalog([a,b])[1])
+        self.assertNotIn("correct_thermal_groups",catalog([a,b])[1])
+        self.assertNotIn("thermal_trials_this_process",catalog([a,b])[1])
         meta["parent"]["file"] = "../"+file
         (child/"provenance.json").write_text(json.dumps(meta))
         self.assertNotIn("parent_run",catalog([a,b])[1])
