@@ -1,4 +1,4 @@
-# Runs 89–90 from the z = 19 cloud
+# Runs 89–91 from the z = 19 cloud
 
 [Costs and endpoint comparisons](costs.csv) · [Per-step audit](history.csv) · [Mobile test](live.jsonl) · [Run archive](managed.tar.xz)
 
@@ -67,6 +67,28 @@ iterations. Step time excluding the first step of each process rose
 from 254.57 to 314.07 s. The large savings at selected high-density
 steps therefore cannot be applied to the whole cloud history.
 
+## Three million years
+
+[Cumulative work table](costs-3M.csv) · [History through 3 Myr](history-3M.csv) · [Run 91 archive](managed-3M.tar.xz)
+
+The step 52 checkpoint matches exactly across the join. Run 91 reaches
+9.46728e13 s at step 65 with central temperature 124.23 K and density
+9.6635e-20 g cm⁻³. At this clock the maximum differences from the
+control across the mesh are 4.06e-8 K and 2.95e-14 in H₂ fraction.
+Through all three segments both solvers take 505 accepted Newton
+iterations, 203 H₂ transfers and two time error retries. The angular
+correction reduces linear iterations from 1,246 to 1,135. Time excluding
+the first step of each process increases from 315.57 to 387.52 s.
+The first steps alone cost another 945.71 and 1,020.06 s respectively,
+including compilation. Peak reported process RSS is 6.71 GB with the
+correction.
+
+Summing the largest instantaneous unshielded dissociation rate in
+each endpoint profile times its step duration gives 7.06e-6 or less
+over 3 Myr. This uses the most exposed shell at each sample and omits
+changes between samples. A small exposure alone cannot validate a
+heating or transport error. See the [hot shell tests](../README.md).
+
 ## Restart test
 
 [Work and energy at the restart](restart.csv)
@@ -117,6 +139,12 @@ python3 -B test/check_thermal_mesh.py --precond-lw --segments 2 \
     "$root/checked" "$root/managed" | cmp - "$here/costs-1M.csv"
 python3 -B scripts/native_collapse.py --lw --central --mass-closure \
     "$root/managed"/{z101,z101-1M} | cmp - "$here/history-1M.csv"
+(cd "$here" && shasum -a 256 -c 3M.sha256)
+tar -xf "$here/managed-3M.tar.xz" -C "$root"
+python3 -B test/check_thermal_mesh.py --precond-lw --segments 3 \
+    "$root/checked" "$root/managed" | cmp - "$here/costs-3M.csv"
+python3 -B scripts/native_collapse.py --lw --central --mass-closure \
+    "$root/managed"/{z101,z101-1M,z101-3M} | cmp - "$here/history-3M.csv"
 ```
 
 To repeat the fresh workspace experiment, keep all numerical libraries
