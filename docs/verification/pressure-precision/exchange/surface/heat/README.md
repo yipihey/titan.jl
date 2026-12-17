@@ -69,6 +69,8 @@ bounds errors in the selected surface or individual groups.
 The [retry trace](retries/README.md) separates individual Newton
 convergence from the subsequent gas check. Two complete midpoint
 attempts spent their entire budget on that check.
+The [longer interval](work/README.md) tracks repeated gas solves
+and the distribution of work through step 245.
 
 ## Reproduce
 
