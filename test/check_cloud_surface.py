@@ -11,7 +11,7 @@ def rows(path):
             yield {k: float(v) if v != "missing" else math.nan for k,v in row.items()}
 
 
-def selection(face, nz):
+def surface_criteria(face, nz):
     # Reconstruct Titan's diagnostic from replayed fields. Face numbers
     # count shell outer edges, so the first interior face is 1 here.
     sub = 0
@@ -31,9 +31,15 @@ def selection(face, nz):
                 break
     jump = sonic > 1 and face(sonic)["u_cm_s"]-face(sub)["u_cm_s"] < -.5*sound
     atomic = rho >= 1e-3 or (rho >= 1e-4 and face(1)["xH2"] < .25)
-    if atomic and (jump or (rho >= 1e-2 and sub >= 2)):
-        return (sonic-1 if sonic else sub), (sonic if jump else 0)
-    return 0,0
+    formed = atomic and (jump or (rho >= 1e-2 and sub >= 2))
+    edge = (sonic-1 if sonic else sub) if formed else 0
+    shock = sonic if formed and jump else 0
+    return dict(sub=sub,sonic=sonic,jump=jump,atomic=atomic,edge=edge,shock=shock)
+
+
+def selection(face, nz):
+    result = surface_criteria(face,nz)
+    return result["edge"],result["shock"]
 
 
 def check(path, diagnostic, balance=False):

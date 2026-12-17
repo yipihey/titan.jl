@@ -1,5 +1,9 @@
 # Crossing 2,000 K in the continuous z = 19 calculation
 
+The [two continuous spectra](spectrum/README.md) compare dissociation
+at the same density and molecular fraction, including the first surface
+flag in both calculations.
+
 The later [accretion budget](accretion/README.md) follows the first
 423 steps after the protostar criterion and separates gas inflow
 from changes in which face marks the surface.
