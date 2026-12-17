@@ -19,6 +19,8 @@ end
 
 function finish_row(result,line,dt,theta,gmres)
     push!(endings,(;call=calls[],dt,theta,line,gmres,result...))
+    println(last(endings))
+    flush(stdout)
     result
 end
 

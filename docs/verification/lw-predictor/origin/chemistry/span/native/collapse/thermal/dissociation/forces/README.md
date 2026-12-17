@@ -16,6 +16,9 @@ The first pressure and gravity accelerations are +2.443 × 10⁻¹² and
 cm s⁻². A large iteration count persists. Step 106 required 3,650
 GMRES iterations. These measurements alone do not identify that cost.
 
+The [step 134 replay](retry/README.md) examines a later spike in work
+and traces a rejected Newton direction to the central LW energy balance.
+
 ## Two independent tests
 
 On a fixed radial grid Titan solves for the enclosed mass m at faces
