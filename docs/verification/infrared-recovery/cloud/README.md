@@ -1,5 +1,9 @@
 # Run 98 from z = 19
 
+The [Run 97 timestep investigation](retry/README.md) compares both
+continuous runs near 34,000 K and traces the gas and radiation tests
+that forced the older solver to take much shorter steps.
+
 The [comparison through 10¹⁸ cm⁻³](infall/README.md) follows
 both runs through step 520. It includes radial force checks and
 five individual restarts testing a choice of angular preconditioner.

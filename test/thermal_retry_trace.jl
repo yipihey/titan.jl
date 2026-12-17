@@ -64,11 +64,13 @@ function capture(root,lit,out,step,cap="Inf")
     end
 end
 
-@assert BLAS.get_num_threads()==Threads.nthreads()==1
-direct=first(ARGS)=="--direct"
-direct && popfirst!(ARGS)
-cache[]=first(ARGS)=="--store-trials"
-cache[] && popfirst!(ARGS)
-install_observer(ARGS[1];transform=trace)
-observe_gates(ARGS[1];direct)
-Base.invokelatest(capture,ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1
+    direct=first(ARGS)=="--direct"
+    direct && popfirst!(ARGS)
+    cache[]=first(ARGS)=="--store-trials"
+    cache[] && popfirst!(ARGS)
+    install_observer(ARGS[1];transform=trace)
+    observe_gates(ARGS[1];direct)
+    Base.invokelatest(capture,ARGS...)
+end

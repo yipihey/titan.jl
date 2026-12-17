@@ -5,7 +5,7 @@ using Titan.PrimordialNet: I_H2
 
 function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
                         through=nothing,allow_be=false,observe=nothing,initial_cap=Inf,balanced=false,
-                        next_cap=nothing)
+                        next_cap=nothing,record_thermal=false)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
@@ -18,6 +18,9 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
         while _clock(s) < goal
             prev = copy(s)
             gm,tr,re = nk.gmres_total,lines.transfers,lines.reuses
+            if record_thermal
+                proposals,accepted = lines.thermal_trials,lines.thermal_accepted
+            end
             cap = control ? Inf : min(limit,refinement_cap(_clock(s),goal,min(limit,s.dt_next),
                                                             cfg.solver.dt_min,true;balanced))
             if s.step == start && initial_cap != Inf
@@ -51,6 +54,10 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
                 centre_K=s.T[1],centre_rho=s.rho[1],centre_xH2=s.x_chem[I_H2,1])
             if allow_be
                 record = (;record...,res.mode)
+            end
+            if record_thermal
+                record = (;record...,thermal_trials=lines.thermal_trials-proposals,
+                          thermal_accepted=lines.thermal_accepted-accepted)
             end
             Experiment.append_row(joinpath(out,"sequence.csv"),record)
             Experiment.append_row(joinpath(out,"cost.csv"),(;step=s.step,wall_s=timing.time,
