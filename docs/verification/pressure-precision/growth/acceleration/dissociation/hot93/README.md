@@ -1,5 +1,8 @@
 # Extrapolation beyond 10,000 K
 
+The [following step](../newton/README.md) shows why a large count
+of LW residual maxima can coexist with a separate gas-energy failure.
+
 [Stored steps](hot93.tar.xz) · [Radiation budget](heating.csv) · [LW perturbations](extrapolated.csv) · [Central rates](late.csv) · [One-spacing response](spacing.csv)
 
 Run 93 continues from the [same step 186](../README.md). The centre

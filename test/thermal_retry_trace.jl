@@ -1,0 +1,49 @@
+# Measure the raw energy rows before and after the existing diagonal correction.
+include("native_retry_trace.jl")
+using LinearAlgebra: BLAS
+const gates=NamedTuple[]
+
+function measure_gate(st,s,L,dt,theta,tol,phase,change)
+    @assert L.ng==6
+    rows=s[:residual]
+    for k in 1:st.nz
+        off=(k-1)*L.neqn
+        group(g)=rows[off+Titan.Residuals.idx_E(L,g)]
+        combined=s[:rad_therm][k]
+        gas=rows[off+L.it]
+        if combined
+            gas-=sum(group(g) for g in 1:L.ng)
+        end
+        acoustic=s[:dm][k]*s[:cs][k]^2
+        push!(gates,(;call=calls[],dt,theta,tol,phase,change,k,combined,acoustic,
+                       temperature=rows[off+L.it],gas,closed=abs(gas)*dt<=tol*acoustic,
+                       (Symbol("row",g)=>group(g) for g in 1:L.ng)...,
+                       (Symbol("E",g)=>st.E[g,k] for g in 1:L.ng)...))
+    end
+end
+
+function observe_gates(root)
+    file,src=source_function(root,"solver/ThermalClosure.jl","_correct_thermal_groups!";
+        supported=("8e0efd59af4eb7fd03f04ce775999258caee0338d82ed0072536bfc63a9dbcad",))
+    for (marker,point) in (("check.combined==before","st,before,L,dt,θ,tol,:before,0."),
+                           ("after[:rad_therm]==","trial,after,L,dt,θ,tol,:after,change"))
+        @assert count(marker,src)==1
+        src=replace(src,marker=>"Main.measure_gate("*point*")\n    "*marker)
+    end
+    Base.include_string(Titan.Trbdf2,src,file)
+end
+
+function capture(root,lit,out,step)
+    execute(root,lit,out,step)
+    open(joinpath(out,"gates.csv"),"w") do io
+        println(io,join(keys(first(gates)),","))
+        for row in gates
+            println(io,join(values(row),","))
+        end
+    end
+end
+
+@assert BLAS.get_num_threads()==Threads.nthreads()==1
+install_observer(ARGS[1];transform=trace)
+observe_gates(ARGS[1])
+Base.invokelatest(capture,ARGS...)

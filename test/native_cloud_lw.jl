@@ -42,7 +42,8 @@ end
 
 function install_observer(root; transform=identity)
     file,body = source_function(root,"solver/NewtonKrylov.jl","newton_solve!";
-        supported=("a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7",))
+        supported=("a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7",
+                   "1ee9b634beacd23ba899952cb1fb763b973551356c14737204903f22ce25d9f8"))
     marker="copyto!(st, st_try)"
     @assert count(marker,body)==4
     body=replace(body,marker=>"Main.observe(st,st_try,nk,L,cfg,dt,θ,it,w_row,row_mer,trace_x_weight,α,sc_it,dmax_acc)\n"*marker)

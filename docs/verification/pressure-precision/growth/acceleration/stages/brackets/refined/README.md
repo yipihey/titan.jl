@@ -22,7 +22,7 @@ temperature samples span 606.72–615.52 K and 616.16–620.15 K.
 The mass-weighted temperatures inside face 61 span 684–694 K and
 690–695 K. Run 95 reaches this density [156–672 years later](time9.csv).
 This additional crossing uses the original runs. The compact archive
-ends at 10⁸ cm⁻³.
+ends at 10⁸ cm⁻³. All sixteen states passed the mobile check.
 
 Follow the parent setup for work, VIEWER and PYTHONPATH. All twelve
 saved states also passed the mobile comparison and download check.
@@ -41,4 +41,5 @@ python3 -B test/check_collapse_brackets.py --save "$RUN94" "$RUN95" 9 "$work/thr
 head -13 "$work/all.csv" | cmp - "$d/profiles.csv"
 { head -1 "$work/all.csv"; tail -4 "$work/all.csv"; } | cmp - "$d/crossing9.csv"
 { head -1 "$work/through9/phase.csv"; tail -1 "$work/through9/phase.csv"; } | cmp - "$d/time9.csv"
+node test/explorer_hydrogen_crossings.cjs "$VIEWER" "$work/all.csv" run94 run95
 ```
