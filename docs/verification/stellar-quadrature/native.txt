@@ -1,0 +1,18 @@
+native (n = 100, f1 = 0.3333333333333333, max_f_error = 1.1102230246251565e-16, first_flux_ratio = 1.0000000000000029, max_h_error = 2.220446049250313e-16, surface_ratio = 1.0000000000000004)
+native (n = 200, f1 = 0.33333333333333326, max_f_error = 2.220446049250313e-16, first_flux_ratio = 0.9999999999999934, max_h_error = 3.885780586188048e-16, surface_ratio = 1.0000000000000004)
+native (n = 400, f1 = 0.33333333333333326, max_f_error = 3.3306690738754696e-16, first_flux_ratio = 1.0000000000000246, max_h_error = 5.551115123125783e-16, surface_ratio = 1.000000000000005)
+┌ Info: 8.5b SMS GR vs Newtonian: t(ρc/ρc0=1.5) [s]
+│   t_newt = NaN
+│   t_gr = NaN
+│   rel_lead = NaN
+│   umin_newt = -119621.21315306576
+│   umin_gr = -1.2040463303956965e7
+│   fac_newt = 1.0054222500343966
+└   fac_gr = 1.0567699817544087
+┌ Info: 8.6 PISN at t_end
+│   st.time = 3.0
+│   nstep = 9
+│   rho_c_ratio = 1.0046150646062129
+│   T_c_ratio = 1.0013838013454595
+│   u_min_seen = -477767.2597945295
+└   X_O16_ratio = 0.9999570850341011

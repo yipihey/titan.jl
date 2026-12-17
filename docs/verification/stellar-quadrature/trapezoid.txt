@@ -1,0 +1,18 @@
+trapezoid (n = 100, f1 = 0.41666666666666663, max_f_error = 0.08333333333333331, first_flux_ratio = 1.0000000000000029, max_h_error = 2.220446049250313e-16, surface_ratio = 1.0000000000000004)
+trapezoid (n = 200, f1 = 0.41666666666666663, max_f_error = 0.08333333333333331, first_flux_ratio = 0.9999999999999934, max_h_error = 3.885780586188048e-16, surface_ratio = 1.0000000000000004)
+trapezoid (n = 400, f1 = 0.41666666666666663, max_f_error = 0.08333333333333331, first_flux_ratio = 1.0000000000000246, max_h_error = 5.551115123125783e-16, surface_ratio = 1.000000000000005)
+┌ Info: 8.5b SMS GR vs Newtonian: t(ρc/ρc0=1.5) [s]
+│   t_newt = 167.36986842131546
+│   t_gr = 167.3652038650315
+│   rel_lead = 2.7869749363809222e-5
+│   umin_newt = -2.683615517883417e6
+│   umin_gr = -1.3488492635485135e7
+│   fac_newt = 2.4670394451613373
+└   fac_gr = 2.5988228556981317
+┌ Info: 8.6 PISN at t_end
+│   st.time = 3.0
+│   nstep = 28
+│   rho_c_ratio = 1.9087541135492319
+│   T_c_ratio = 1.2083906190441518
+│   u_min_seen = -1.1587970835855705e8
+└   X_O16_ratio = 0.9879917738510731
