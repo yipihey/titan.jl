@@ -2,6 +2,10 @@
 
 [Accepted stages](steps.csv) · [Logs and checkpoints 311 and 312](stages.tar.xz)
 
+[Endpoint prediction and refinement](seed/README.md) recovered the full
+step, reduced transfers at all three time resolutions and exposed a
+systematic energy discrepancy in the fastest four-step trial.
+
 These are the continuous Runs 95 and 96, with the same inputs as
 the [startup comparison](../README.md). Both use constant IR history
 on each half chord. Neither uses the [reconstructed ray trial](../../../../../../../../cloud-envelope/transport/reconstruct/README.md).
