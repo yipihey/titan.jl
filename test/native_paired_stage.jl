@@ -53,5 +53,7 @@ function run_probe(root,lit,out)
     end
 end
 
-install_observer(ARGS[1];transform=paired_search)
-Base.invokelatest(run_probe,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    install_observer(ARGS[1];transform=paired_search)
+    Base.invokelatest(run_probe,ARGS...)
+end

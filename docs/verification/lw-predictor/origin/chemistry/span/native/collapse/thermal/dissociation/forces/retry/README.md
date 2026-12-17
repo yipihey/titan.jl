@@ -2,6 +2,10 @@
 
 [Work by solve](work.csv) · [Archive](step134.tar.xz) · [Gravity audit](../README.md)
 
+The [follow-up experiment](block/README.md) solves the coupled LW
+equations and compares endpoint positivity and gas errors under
+timestep refinement.
+
 This is the older 100-shell calculation at 638.64 K and 4.34946 Myr.
 The first shell extends from zero to 0.03 solar radii. These probes use
 120003318eaebd428f903c4f692fac9b82441a35. They are independent of
