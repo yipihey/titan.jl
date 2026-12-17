@@ -410,6 +410,37 @@ def join_scalar_history(meta,replay,kind="ir"):
     meta[kind+"_replay_id"] = replay["sha256"]
 
 
+def run_catalog(runs):
+    """Identify a selected parent only when both copies of its checkpoint match."""
+    entries = [run.describe() for run in runs]
+    for child,entry in zip(runs,entries):
+        ref = entry.pop("_branch", None)
+        if ref is None:
+            continue
+        digest,step,checksum = ref
+        parents = [run for run,e in zip(runs,entries) if run is not child and
+                   run.managed and e.get("provenance_id")==digest]
+        if len(parents)!=1:
+            continue
+        parent, = parents
+        name = f"ck_{step:09d}.h5"
+        # Never open the original path or filename supplied by provenance.
+        paths = (parent.root/"ck"/name, child.root/"parent"/"ck"/name)
+        try:
+            if any(p.resolve()!=p or not p.is_file() for p in paths):
+                continue
+            for path in paths:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream,"sha256").hexdigest()!=checksum:
+                        break
+            else:
+                entry.update(parent_run=parent.name,parent_step=step,parent_checkpoint_id=checksum)
+                entry["label"] += f" · from {parent.name} step {step}"
+        except (OSError,RuntimeError):
+            continue
+    return entries
+
+
 class Run:
     def __init__(self, path, index, info):
         self.root = path.resolve(strict=True)
@@ -505,6 +536,17 @@ class Run:
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
+            if args[0]=="branch" and isinstance(source.get("parent"),dict):
+                parent = source["parent"]
+                step = parent.get("step")
+                digest = source.get("parent_provenance_sha256")
+                if (type(step) is int and step>=0 and isinstance(digest,str) and len(digest)==64
+                        and parent.get("file")==f"ck_{step:09d}.h5" and isinstance(parent.get("sha256"),str)):
+                    entry["_branch"] = digest,step,parent["sha256"]
+                _, config = checkpoint_config(self.root)
+                if config.get("radiation",{}).get("transient_ir") is True:
+                    entry["transient_ir"] = True
+                    recipe += " · experimental time-dependent IR"
             if args[0] == "run" and args[1] in ("z19", "eulerian", "abn02"):
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
@@ -818,7 +860,7 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
                     data=data[start:]
                     mime="application/octet-stream"
                 elif path == "/data/runs.json":
-                    doc = dict(schema=2, updated=time.time(),runs=[r.describe() for r in runs])
+                    doc = dict(schema=2, updated=time.time(),runs=run_catalog(runs))
                     doc.update(features)
                     data = json.dumps(doc,allow_nan=False).encode()
                     mime = "application/json"

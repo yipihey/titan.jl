@@ -1019,6 +1019,40 @@ class Explorer(unittest.TestCase):
             self.assertEqual(entry["gas_epoch"], epoch)
             self.assertIn(epoch, entry["label"])
 
+    def test_branch_requires_selected_parent_and_matching_pinned_checkpoint(self):
+        parent = self.run_dir
+        child = parent/"child"
+        file = "ck_000000003.h5"
+        for folder in (parent/"ck",child/"parent"/"ck"):
+            folder.mkdir(parents=True)
+            (folder/file).write_bytes(b"checkpoint")
+        meta = dict(git="a"*40, args=["branch","/private/location"], files={},
+                    parent_provenance_sha256=self.entry()["provenance_id"],
+                    parent=dict(step=3,file=file,sha256=hashlib.sha256(b"checkpoint").hexdigest()))
+        (child/"provenance.json").write_text(json.dumps(meta))
+        (child/"status.toml").write_text('state = "running"\nstep = 4\n')
+        config = b"[radiation]\ntransient_ir = true\n"
+        (child/"config.toml").write_bytes(config)
+        (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
+        a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
+        catalog = viewer["run_catalog"]
+        entry = catalog([b,a])[0]
+        self.assertEqual((entry["parent_run"],entry["parent_step"]),("run11",3))
+        self.assertTrue(entry["transient_ir"])
+        self.assertNotIn("/private",json.dumps(entry))
+        self.assertNotIn("_branch",entry)
+        for selection in ([b],[a,a,b]):
+            self.assertNotIn("parent_run",catalog(selection)[-1])
+        for path in (parent/"ck"/file,child/"parent"/"ck"/file):
+            path.write_bytes(b"changed")
+            self.assertNotIn("parent_run",catalog([a,b])[1])
+            path.write_bytes(b"checkpoint")
+        (child/"config.toml").write_bytes(config+b"# changed")
+        self.assertNotIn("transient_ir",catalog([a,b])[1])
+        meta["parent"]["file"] = "../"+file
+        (child/"provenance.json").write_text(json.dumps(meta))
+        self.assertNotIn("parent_run",catalog([a,b])[1])
+
     def test_transient_label_is_explicit(self):
         path = self.run_dir/"provenance.json"
         meta = json.loads(path.read_bytes())
