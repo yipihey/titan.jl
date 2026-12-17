@@ -1,5 +1,9 @@
 # Testing a radiation correction when gas closure fails
 
+The [integrated solver](integrated/README.md) reproduces the matched
+trajectories and restarts. The [original control](control/README.md)
+continued independently through step 395.
+
 [Matched states and work](comparison.csv) · [Correction decisions](proposals.csv) · [Checkpoints and stage logs](closure.tar.xz)
 
 This experiment starts each trajectory at Run 92 step 201 and

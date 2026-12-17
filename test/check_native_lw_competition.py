@@ -1,4 +1,5 @@
 """Reconstruct LW exposure from Run 84 or a pinned cloud slice and both clocks."""
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -10,13 +11,15 @@ from compare_cloud_states import read as state, checkpoint_config
 from lw_budget import band
 
 
-def verify(root,sensitivity=None):
+def verify(root,sensitivity=None,*,report_extrapolation=False):
     if sensitivity is not None:
         pin = root/"pin"
         first,last = recorded_span(pin,1)
         pinned_provenance(root,pin/"prefix.sha256",range(first,last+1))
-        yield from inspect_interval(root,root,pin,sensitivity,range(first+1,last+1))
+        yield from inspect_interval(root,root,pin,sensitivity,range(first+1,last+1),
+                                    report_extrapolation=report_extrapolation)
         return
+    require(not report_extrapolation,"Extrapolation reports require a pinned slice")
     steps = range(178,201)
     run = root/"hot200"
     parent = root/"z86-collapse"
@@ -25,7 +28,7 @@ def verify(root,sensitivity=None):
     yield from inspect_interval(run,parent,parent,root/"sensitivity",steps,86)
 
 
-def inspect_interval(run,parent,ledger,sensitivity,steps,nz=None):
+def inspect_interval(run,parent,ledger,sensitivity,steps,nz=None,*,report_extrapolation=False):
     costs = {int(r["step"]):r for r in read(ledger/"solver.csv")}
     responses = read(sensitivity/"response.csv")
     pairs = iter(read(sensitivity/"pairs.csv"))
@@ -44,13 +47,15 @@ def inspect_interval(run,parent,ledger,sensitivity,steps,nz=None):
                 "Broken continuation")
         previous,start = header,clock
         rows = [{k:float(v) for k,v in next(pairs).items()} for _ in s["T"]]
+        outside = [not 10<=t<=1e4 for t in s["T"]]
+        require(report_extrapolation or not any(outside),"Outside LW shielding range")
         column = 0.
         for i in reversed(range(len(rows))):
             q = rows[i]
             T,E = s["T"][i],s["E_3"][i]
             require(all(math.isfinite(v) for v in q.values()) and
                     (q["step"],q["k"],q["dt"],q["T"],q["E"])==(n,i+1,dt,T,E)
-                    and 10<=T<=1e4 and E>=0,"Wrong shell, energy or temperature range")
+                    and T>0 and E>=0,"Wrong shell, energy or temperature")
             nh = s["rho"][i]*(s["Y_nuc_1"][i]+2*s["Y_nuc_2"][i])/1.6735575e-24
             nh2 = .5*nh*s["x_chem_2"][i]
             column += nh2*(s["r"][i+1]-s["r"][i])
@@ -70,16 +75,29 @@ def inspect_interval(run,parent,ledger,sensitivity,steps,nz=None):
                 and all(math.isfinite(float(v)) for v in response.values()),"Bad response")
         for key in ("thermal","small_heat","momentum","small_force","pressure"):
             require(float(response[key])>=0,"Invalid sensitivity")
+        extra = {}
+        if report_extrapolation:
+            shell = int(response["small_shell"])
+            require(1<=shell<=nz,"Invalid heating shell")
+            extra = dict(outside=sum(outside),direct_shell=int(peak["k"]),direct_T=peak["T"],
+                         heat_shell=shell,heat_T=s["T"][shell-1],
+                         direct_in_range=max((q["direct"] for q,out in zip(rows,outside)
+                                              if not out),default=None))
         yield dict(step=n,T_c=s["T"][0],rho_c=s["rho"][0],ratio=s["rho"][0]/s["rho"][1],
                    x_c=s["x_chem_2"][0],max_free=max(q["unshielded"] for q in rows),
                    max_direct=peak["direct"],max_implicit=max(abs(q["implicit"]) for q in rows),
                    max_dx=max(abs(q["dx"]) for q in rows),heat=response["thermal"],
-                   small_heat=response["small_heat"],small_force=response["small_force"])
+                   small_heat=response["small_heat"],small_force=response["small_force"],**extra)
     require(next(pairs,None) is None,"Unexpected shells")
 
 
 if __name__=="__main__":
-    data = list(verify(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root",type=Path)
+    parser.add_argument("sensitivity",type=Path,nargs="?")
+    parser.add_argument("--report-extrapolation",action="store_true",
+                        help="Include out-of-range diagnostics with shell counts and peak temperatures")
+    data = list(verify(**vars(parser.parse_args())))
     out = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     out.writeheader()
     out.writerows(data)
