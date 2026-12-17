@@ -220,6 +220,17 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="key" id="key"></div>
   <p id="linkWarning" class="err" role="alert" hidden>The requested comparison needs two different runs in the catalog. This link opened without an overlay.</p>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
+  <section id="densityCrossings" hidden>
+    <div class="bar">
+      <label>Central ρ (g cm⁻³) <input id="crossRho" type="number" step="any" min="0" value="1e-14"></label>
+      <button id="crossCSV" type="button">Crossing CSV</button>
+    </div>
+    <p class="note">First upward crossing in each loaded segment. Arrows join consecutive saved steps. Δ age spans all endpoint differences from the first run. No interpolation. Profile overlays still follow the selected frame. CSV includes both parts of the clock in seconds and the saved H₂ fraction at Float32 precision.</p>
+    <div class="tablewrap" tabindex="0" aria-label="Central density crossing endpoints">
+      <table><thead><tr><th>Run</th><th>Steps</th><th>Δ age (yr)</th><th>Age (yr)</th><th>ρ (g cm⁻³)</th><th>T (K)</th><th>H nuclei in H₂</th></tr></thead>
+      <tbody id="crossRows"></tbody></table>
+    </div>
+  </section>
   <section id="continuumBudget" hidden>
     <div class="bar">
       <h2>Continuum radiation residuals</h2>
@@ -2248,6 +2259,49 @@ function elapsedOffset(overlay, selected) {
   return " · " + (span>=31557600 ? fmt(span/31557600)+" yr" : fmt(span)+" s") +
     (seconds<0 ? " earlier" : " later");
 }
+function densityBracket(frames,target) {
+  if (!(finite(target) && target>0)) return {error:"Enter a positive density"};
+  let last;
+  for (const fr of frames) {
+    const rho = M_H_G * 10**fr.s.logn_c;
+    if (!(finite(rho) && rho>0)) return {error:"Missing central density"};
+    if (last && (!fr.f.logr_o || !last.fr.f.logr_o || !sameCentre(last.fr,fr.s,fr.f)))
+      return {error:"Gap or changed central shell"};
+    if (rho>=target) return last ? {pair:[last,{fr,rho}]} : {error:"Starts at or above target"};
+    last = {fr,rho};
+  }
+  return {error:"Below target so far"};
+}
+function drawCrossings(keys) {
+  const panel = $("densityCrossings");
+  panel.hidden = $("mtch").value !== "logn_c" || keys.length<2;
+  if (panel.hidden) return;
+  const target = $("crossRho").valueAsNumber;
+  const records = [], year = 31557600;
+  let base;
+  $("crossRows").innerHTML = keys.map((key,i)=>{
+    const {pair,error} = densityBracket(RUNS[key].frames,target);
+    const title = "<tr><th>"+esc(key)+"</th>";
+    if (error) return title+'<td colspan="6">'+error+'</td></tr>';
+    if (!i) base = pair;
+    const gap = i && base ? pair.map(({fr},j)=>clockDifference(fr.s,base[1-j].fr.s)) : [];
+    const delta = !i ? "reference" : gap.length ? gap.map(x=>fmt(x/year)).join(" to ") : "—";
+    const values = pair.map(({fr:{s,f},rho})=>{
+      const x = f.xH2?.[0];
+      records.push([key,[target,s.step,epoch(s),residual(s),rho,s.T_c,x,gap[0],gap[1]]]);
+      return [s.step,(epoch(s)/year).toPrecision(9),rho.toExponential(4),fmt(s.T_c),fmt(x)];
+    });
+    const cells = values[0].map((x,j)=>x+" → "+values[1][j]);
+    cells.splice(1,0,delta);
+    return title+cells.map(x=>"<td>"+x+"</td>").join("")+"</tr>";
+  }).join("");
+  $("crossCSV").disabled = !records.length;
+  $("crossCSV").onclick = ()=>downloadCSV(RUNS[ST.run],
+    ["run","source_id","provenance_id","target_g_cm3","step","time_s","time_lo_s",
+     "rho_c_g_cm3","T_c_K","H_in_H2","delta_min_s","delta_max_s"],
+    records.map(r=>r[1]),"-crossings",records.map(r=>r[0]));
+}
+$("crossRho").addEventListener("input",drawProfiles);
 function overlayList(s) {
   const list = RUNNAMES().filter(k => k !== ST.run && onTrack(k) && RUNS[k]?.frames.length).map(k => match(k,s));
   if (ST.pin != null) list.push({k:ST.run,fr:RUNS[ST.run].frames.find(f => f.s.step === ST.pin),label:"pinned"});
@@ -2441,6 +2495,7 @@ function drawProfiles() {
   const R = RUNS[ST.run];
   if (!R || !R.frames.length) {
     $("matchPeakNote").hidden = true;
+    $("densityCrossings").hidden = true;
     $("key").innerHTML = `<span>${esc(ST.run || "")}: ${R && R.err ? "frames could not be loaded (" + esc(R.err) + ")" : R ? "no frames published for this run yet" : "loading…"}</span>`;
     for (const cv of document.querySelectorAll(".prof canvas")) { const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height) }
     return;
@@ -2564,6 +2619,7 @@ function drawProfiles() {
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy bands differ.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
+  drawCrossings([ST.run,...OV.map(o=>o.k).filter(k=>k!==ST.run)]);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
     OV.map(o => {
       const mode = $("mtch").value;
@@ -3326,14 +3382,16 @@ function exportCSV(profile) {
   }
   downloadCSV(R,header,rows,profile ? "-step-" + fr.s.step : "-history");
 }
-function downloadCSV(R,header,rows,suffix) {
+function downloadCSV(R,header,rows,suffix,keys) {
   const quote = x => '"' + String(x).replaceAll('"', '""') + '"';
-  const id = [quote(ST.run), quote(R.source.source_id || ""), quote(R.source.provenance_id || "")];
+  const identity = (key,run)=>[key,run.source.source_id || "",run.source.provenance_id || ""].map(quote);
+  const id = identity(ST.run,R);
   function cell(x) {
     if (typeof x === "string") return /^[A-Za-z][A-Za-z0-9_]*$/.test(x) ? quote(x) : "";
     return Object.is(x,-0) ? "-0" : finite(x) ? x : "";
   }
-  const lines = [header.map(quote).join(","), ...rows.map(row => [...id,...row.map(cell)].join(","))];
+  const lines = [header.map(quote).join(","), ...rows.map((row,i) =>
+    [...(keys ? identity(keys[i],RUNS[keys[i]]) : id),...row.map(cell)].join(","))];
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], {type:"text/csv"}));
   a.download = ST.run + suffix + ".csv";
@@ -3834,6 +3892,11 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     const valid = requested === $("run").value && other !== requested && MAN.runs.some(r => r.name === other);
     $("ovr").value = valid ? other : "none";
     $("mtch").value = "time_s";
+    const density = Number(QS.get("density"));
+    if (valid && finite(density) && density>0) {
+      $("crossRho").value = String(density);
+      $("mtch").value = "logn_c";
+    }
     $("linkWarning").hidden = valid;
   }
   cmpUI(); await selectRun();

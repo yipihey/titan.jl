@@ -68,6 +68,17 @@ def shares(frame, g):
                 max_lw_share=None if worst is None else parts[worst],central_lw_share=parts[0])
 
 
+def endpoint(frame, state, dt, g, factor):
+    """Unshielded rate at a saved endpoint. No claim about the stage interior."""
+    energy = state[f"E_{g}"]
+    for x,y in zip(energy,frame[f"logE_{g}"],strict=True):
+        if not (0<x<math.inf and struct.pack("<f",math.log10(x))==struct.pack("<f",y)):
+            raise ValueError("Different band profile")
+    peak = max(energy)
+    return dict(group=g,peak_zone=energy.index(peak)+1,peak=peak,
+                forward_bound_s_inv=factor*peak,dt_forward_bound=factor*peak*dt)
+
+
 def history(root, pin, first, last):
     from cloud_prefix import pinned_provenance
     from compare_cloud_states import checkpoint_frames
@@ -75,14 +86,8 @@ def history(root, pin, first, last):
     edges = tomllib.loads((root/"config.toml").read_text())["radiation"]["edges_ev"]
     g, factor = band(edges)
     for frame, step, state in checkpoint_frames(root,first,last):
-        energy = state[f"E_{g}"]
-        for x,y in zip(energy,frame[f"logE_{g}"],strict=True):
-            if not (0<x<math.inf and struct.pack("<f",math.log10(x))==struct.pack("<f",y)):
-                raise ValueError(f"Different band profile at step {step['step']}")
-        peak = max(energy)
-        yield dict(step=step["step"],time_s=step["t_s"],dt_s=step["dt_s"],group=g,
-                   peak_zone=energy.index(peak)+1,peak=peak,forward_bound_s_inv=factor*peak,
-                   dt_forward_bound=factor*peak*float(step["dt_s"]),**shares(frame,g))
+        yield dict(step=step["step"],time_s=step["t_s"],dt_s=step["dt_s"],
+                   **endpoint(frame,state,float(step["dt_s"]),g,factor),**shares(frame,g))
 
 
 def budgets(root, summary):

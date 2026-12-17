@@ -12,6 +12,9 @@ stellar endpoint has been identified.
 [Central chemistry](chemistry.csv) · [Binding and line loss](binding.csv) ·
 [LW work](steps.csv) · [Checkpoint archive](collapse.tar.xz)
 
+The [later collapse audit](thermal/README.md) follows central H₂ formation
+past 99% and compares provisional LW solves with H₂ line acceleration.
+
 ## Evidence and limits
 
 The [history audit](../../../../../../../../scripts/native_collapse.py) uses

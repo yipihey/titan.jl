@@ -18,7 +18,7 @@ from cloud_resolution import resolution
 from compare_cloud_forces import check_gravity, snapshot, through_radius
 from compare_cloud_states import shell_volume
 from force_window import G
-from lw_budget import band, shares
+from lw_budget import band, endpoint, shares
 
 
 def verify_lines(stages, energy, dt, tol):
@@ -75,13 +75,13 @@ def measures(snap, step, dt, bc, m0, face, group):
                 peak_h2_zone=loss.index(max(loss))+1 if cooling else None)
 
 
-def audit(runs,stop=None):
+def audit(runs,stop=None,*,lw=False):
     origin = runs[0]
     initial = snapshot(origin,0)
     bc = tomllib.loads((origin/"boundary.toml").read_text())
     if bc["outer_kind"]!="inflow" or bc["inner_kind"]!="wall" or initial.time or initial.time_lo:
         raise ValueError("Expected a new cloud with a wall centre and inflow exterior")
-    group,_ = band(initial.config["radiation"]["edges_ev"])
+    group,factor = band(initial.config["radiation"]["edges_ev"])
     # The pressure fit covers complete shells through the first face
     # enclosing the requested mass. Follow this *radius* as mass flows in.
     args = json.loads((origin/"provenance.json").read_text())["args"]
@@ -114,6 +114,9 @@ def audit(runs,stop=None):
             pair = stages[2*(i-start-1):2*(i-start)]
             defect = verify_lines(pair,energy,dt,snap.config["solver"]["h2_coupling_tol"])
             measurements = measures(snap,i,dt,bc,math.fsum(initial.mass),face,group)
+            if lw:
+                values = endpoint(snap.frame,snap.state,dt,group,factor)
+                measurements.update({"lw_"+k:v for k,v in values.items()})
             yield dict(segment=leg,**row,**measurements,h2_defect=defect,
                        h2_solves=sum(int(r["solves"]) for r in pair),
                        h2_escaped_erg=energy["h2_escaped_erg"],h2_held_erg=energy["h2_held_erg"],
@@ -125,8 +128,9 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs",nargs="+",type=Path)
     parser.add_argument("--stop",type=int)
+    parser.add_argument("--lw",action="store_true",help="Include endpoint LW energy and unshielded rate")
     args = parser.parse_args()
-    data = list(audit(args.runs,args.stop))
+    data = list(audit(args.runs,args.stop,lw=args.lw))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

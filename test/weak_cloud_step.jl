@@ -56,9 +56,11 @@ function trial(body)
     replace(body,marker=>hook*marker)
 end
 
-@assert ARGS[4]=="step"
-install_observer(ARGS[1];transform=trial)
-Base.invokelatest(replay,ARGS...)
-for row in decisions
-    Experiment.append_row(joinpath(ARGS[3],"decisions.csv"),row)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert ARGS[4]=="step"
+    install_observer(ARGS[1];transform=trial)
+    Base.invokelatest(replay,ARGS...)
+    for row in decisions
+        Experiment.append_row(joinpath(ARGS[3],"decisions.csv"),row)
+    end
 end

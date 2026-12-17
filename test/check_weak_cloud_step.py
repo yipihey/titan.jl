@@ -19,7 +19,7 @@ def same_state(control, trial, step):
     subprocess.run(["h5diff","-q",control/name,trial/name],check=True)
 
 
-def compare(root, name, step):
+def compare(root, name, step, *, provisional=False, control_replay=False, report_estimator=False):
     control = root/"z71-collapse"
     replay = root/name
     same_state(control,replay,step-1)
@@ -33,7 +33,7 @@ def compare(root, name, step):
     cost, = read(replay/"solver.csv")
     require(int(cost["step"])==step and trial_clock==(float(cost["time_s"]),float(cost["time_lo_s"])),
             "Different replay clock")
-    if name=="replay83":
+    if name=="replay83" or (control_replay and original["rejected_error"]=="0"):
         same_state(control,replay,step)
         require(all(v==original[k] for k,v in cost.items() if k!="wall_s"),"Changed decisions")
     if name!="weak83":
@@ -47,7 +47,7 @@ def compare(root, name, step):
     original_energy, = [r for r in read(control/"conservation.csv") if int(r["step"])==step]
     decisions = replay/"decisions.csv"
     gates = read(decisions) if decisions.exists() else []
-    require(bool(gates)==name.startswith(("weak","fixed")), "Missing guard decisions")
+    require(provisional or bool(gates)==name.startswith(("weak","fixed")), "Unexpected guard decisions")
     kept = 0
     for gate in gates:
         c = corrections[int(gate["correction"])-1]
@@ -63,6 +63,8 @@ def compare(root, name, step):
                   transfers=cost["h2_transfers"],retries=len(checks)-1,wall_s=cost["wall_s"],
                   lw_only=sum(r["lw_only_update"] for r in checks),passed=kept,vetoes=len(gates)-kept)
     # Compare spatial differences only for equal clocks.
+    if control_replay:
+        require(reference==trial,"Different physical state after capping the retry")
     for k in ("rho","T","u","x_chem_2","x_chem_6","E_1",f"E_{group}",f"F_{group}"):
         delta = max(abs(x-y) for x,y in zip(reference[k],trial[k],strict=True))
         record[k+"_max_abs"] = delta if clock==trial_clock else None
@@ -71,6 +73,8 @@ def compare(root, name, step):
                                   if clock==trial_clock else None)
     record["escaped_relative"] = (float(ledger["h2_escaped_erg"])/float(original_energy["h2_escaped_erg"])-1
                                    if clock==trial_clock else None)
+    if report_estimator:
+        record.update({k:checks[-1][k] for k in ("winner","component","error","lw_error")})
     return record
 
 
