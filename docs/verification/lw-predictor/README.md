@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At [Run 96 steps 312 and 328](control/collapse/README.md) central
+density determined both timestep estimates. Reducing all 203 LW
+weights inside GMRES left the totals unchanged at 298 linear
+iterations and 66 Newton corrections. Keep the current accuracy
+settings in this regime.
+
 In [seven exact replays of Runs 93, 94 and 96](control/README.md),
 density and infrared radiation set all ten completed timestep estimates.
 LW led 55 of 151 Newton updates but never exceeded the ordinary update

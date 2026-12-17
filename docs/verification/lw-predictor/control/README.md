@@ -1,5 +1,8 @@
 # When can LW accuracy be relaxed?
 
+The [dense cloud replays](collapse/README.md) directly test reduced
+linear solver weights in Run 96. The cost stayed the same.
+
 [Step totals](steps.csv) · [Timestep decisions](estimates.csv) · [Cold field test](cold/hold.csv) · [Hot field test](hot/hold.csv) · [Checkpoints](inputs.tar.xz)
 
 Keep the production tolerances for these states. They already allow
