@@ -106,6 +106,16 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse(out.exists())
 
+    def test_population_start_requires_tables_and_fixed_grid(self):
+        out = self.root / "unused"
+        argv = ["titan","run","z19","--out",str(out),"--h2-local-start"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+            cli.main()
+        args = argv+["--mesh","adaptive","--h2-tables",str(self.root)]
+        with patch.object(sys,"argv",args), self.assertRaisesRegex(ValueError,"fixed"):
+            cli.main()
+        self.assertFalse(out.exists())
+
     def test_core_requires_a_fresh_log_grid(self):
         for problem,n in (("z19",0),("eulerian",12),("abn02",2)):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),

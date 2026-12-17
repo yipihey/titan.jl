@@ -197,6 +197,18 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
+On a fresh fixed Eulerian cloud with line tables, `--h2-local-start`
+uses the local level populations at the updated gas state as the first
+iterate of intermediate transfer solves. It works independently of the
+choice of H₂ iteration. The full ray sweep, spin and population checks,
+and both energy checks are unchanged. An unconverged ALI start gets
+another solve from the usual LTE populations. No estimated start enters
+the transfer cache. Every refresh eligible to close the endpoint starts
+from LTE, so a fresh explorer can reproduce its populations. This is
+an experimental change to the numerical trajectory. Check energy,
+profiles and work over the same physical interval before using it for
+science. The default is off.
+
 On a fresh Eulerian cloud, `--h2-iteration midpoint_secant` also
 estimates the first endpoint field from the start and converged
 trapezoidal midpoint of this attempt. The time fraction of the latter

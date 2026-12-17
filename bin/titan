@@ -209,7 +209,7 @@ def launch(a):
     if a.correct_thermal_groups and not a.h2_tables:
         raise ValueError("--correct-thermal-groups requires --h2-tables")
     if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.precond_lw or
-        a.correct_thermal_groups or a.h2_iteration == "midpoint_secant") and (
+        a.correct_thermal_groups or a.h2_local_start or a.h2_iteration == "midpoint_secant") and (
         a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
     ):
         raise ValueError("These radiation solver options require a fresh fixed eulerian or z19 cloud")
@@ -225,6 +225,8 @@ def launch(a):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
     if a.h2_iteration and not a.h2_tables:
         raise ValueError("--h2-iteration requires --h2-tables")
+    if a.h2_local_start and not a.h2_tables:
+        raise ValueError("--h2-local-start requires --h2-tables")
     if a.h2_spectrum and not a.h2_tables:
         raise ValueError("--h2-spectrum requires --h2-tables")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
@@ -334,6 +336,7 @@ def launch(a):
                 str(a.correct_thermal_groups).lower(),
                 str(a.reconstruct_ir).lower(),
                 a.h2_spectrum or "",
+                str(a.h2_local_start).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -410,7 +413,7 @@ def main():
                          help="Use existing Julia module caches without building new package images")
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
-        cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None)
+        cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False)
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")
@@ -443,6 +446,8 @@ def main():
             cmd.add_argument("--no-convection", action="store_true",
                              help="Diagnostic z19 control without stellar convection for the entire run")
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
+            cmd.add_argument("--h2-local-start", action="store_true",
+                             help="Seed intermediate H2 transfer from local populations on fixed grids")
             cmd.add_argument("--h2-iteration", choices=["picard", "secant", "midpoint_secant"],
                              help="Line iteration on fresh clouds. Experimental midpoint_secant uses "
                                   "the TR midpoint to estimate the endpoint on fixed grids.")

@@ -182,7 +182,7 @@ function _line_continuum(x,transitions)
     SpectralContinuum(χ,jν)
 end
 
-function _transfer!(lines::H2Coupling,sink,cfg,bc)
+function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing)
     input = _transfer_inputs(sink,cfg,bc)
     last = lines.last
     if last !== nothing && isequal(input,last.inputs)
@@ -196,8 +196,10 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc)
     lines.transfers += 1
     (;r,u,ρ,T,n,T_cmb) = input
     continuum = _line_continuum(input,lines.tables.model.transitions)
-    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12)
-    lines.last = _LastTransfer(input,field)
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12,guess)
+    # Cache only fields that an explorer or a restart can reconstruct
+    # from the input alone, down to the last bit of each population.
+    guess === nothing && (lines.last = _LastTransfer(input,field))
     field
 end
 
@@ -363,7 +365,10 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
             sink,status = corrected
             lines.thermal_accepted += 1
         end
-        field = _transfer!(lines,sink,cfg,bc)
+        # A predicted iteration cannot close the endpoint. Keep every
+        # potential checkpoint on the ordinary, reproducible LTE start.
+        guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing
+        field = _transfer!(lines,sink,cfg,bc;guess)
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
             gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)
         first_thermal = balance.first_thermal

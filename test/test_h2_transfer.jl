@@ -44,6 +44,7 @@ end
 @testset "Implicit stage power and thermal scales" begin
     solver = Titan.Trbdf2
     @test_throws ArgumentError Titan.Config.validate_config(TitanConfig(solver=SolverConfig(h2_iteration=:secant)))
+    @test_throws ArgumentError Titan.Config.validate_config(TitanConfig(solver=SolverConfig(h2_local_start=true)))
     # Deliberately equal integrated energies with opposite local errors.
     sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.],:rad_pressure_erg_s=>-7.)
     ws = (;luminosity=[0.,2.,1.])

@@ -87,6 +87,7 @@ Base.@kwdef struct SolverConfig
     newton_max_iter::Int   = 25
     h2_coupling_tol::Float64 = 1e-6         # default matches the production Newton tolerance
     h2_iteration::Symbol   = :picard       # :picard, :secant or :midpoint_secant
+    h2_local_start::Bool   = false         # seed intermediate ALI solves with the held-field populations
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
     use_krylov::Bool       = true          # matrix-free GMRES with Ruiz-equilibrated band precond
@@ -147,15 +148,15 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.solver.h2_iteration in (:picard,:secant,:midpoint_secant) ||
         throw(ArgumentError("Invalid H₂ iteration"))
-    if cfg.solver.h2_iteration === :midpoint_secant
+    if cfg.solver.h2_iteration === :midpoint_secant || cfg.solver.h2_local_start
         cfg.mesh.mode === :eulerian && cfg.solver.integrator === :trbdf2 ||
-            throw(ArgumentError("H₂ midpoint prediction requires Eulerian TR-BDF2"))
+            throw(ArgumentError("H₂ stage prediction requires Eulerian TR-BDF2"))
     end
     if !isempty(cfg.microphysics.h2_tables_sha256)
         cfg.microphysics.include_h2_ali && occursin(r"^[a-f0-9]{64}$",cfg.microphysics.h2_tables_sha256) ||
             throw(ArgumentError("Expected H₂ ALI and a SHA-256 table manifest"))
         0 < cfg.solver.h2_coupling_tol < 1 || throw(ArgumentError("Invalid H₂ coupling tolerance"))
-    elseif cfg.solver.h2_iteration !== :picard
+    elseif cfg.solver.h2_iteration !== :picard || cfg.solver.h2_local_start
         throw(ArgumentError("H₂ acceleration requires coupled line transfer"))
     end
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
@@ -214,7 +215,7 @@ function _struct_to_dict(s)
         # Preserve the canonical bytes and hashes of historical inputs.
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir) && !getfield(s,f) && continue
-        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups) && !getfield(s,f) && continue
+        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:h2_local_start) && !getfield(s,f) && continue
         d[String(f)] = _toml_val(getfield(s, f))
     end
     return d

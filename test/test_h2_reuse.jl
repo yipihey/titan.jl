@@ -11,6 +11,28 @@ include("../scripts/h2_inputs.jl")
     sink = Trbdf2._line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),
                                  st.dt_next,1.0,nothing)
     baseline = lines.last
+    @testset "Intermediate population starts and canonical replay" begin
+        options = Titan.Config.config_to_dict(cfg)
+        @test !haskey(options["solver"],"h2_local_start")
+        options["solver"]["h2_local_start"] = true
+        trial = Titan.Config.config_from_dict(options)
+        @test trial.solver.h2_local_start
+        @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(trial)) == trial
+        options["solver"]["integrator"] = "be"
+        @test_throws ArgumentError Titan.Config.config_from_dict(options)
+        warm = H2Coupling(tables,st.nz)
+        Trbdf2._transfer!(warm,sink,trial,bc;guess=baseline.field)
+        @test isnothing(warm.last)
+        # The preliminary populations can differ in the last bits.
+        # The public ALI tolerance applies to fractional populations.
+        @test maximum(abs,warm.ws.pops-st.h2_pops) <= 1e-12
+        restored = Trbdf2._transfer!(warm,sink,trial,bc)
+        @test (warm.transfers,warm.reuses) == (2,0)
+        @test isequal(warm.ws.pops,st.h2_pops)
+        @test isequal(warm.ws.luminosity,lines.ws.luminosity)
+        @test Trbdf2._transfer!(warm,sink,trial,bc) === restored
+        @test warm.reuses == 1
+    end
     @testset "Secant material predictors preserve the formal field" begin
         d = Titan.Config.config_to_dict(cfg)
         @test pop!(d["solver"],"h2_iteration") == "picard"

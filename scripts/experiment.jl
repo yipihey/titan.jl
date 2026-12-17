@@ -251,6 +251,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             status["h2_transfers_this_process"] = lines.transfers
             status["h2_reuses_this_process"] = lines.reuses
             status["h2_iteration"] = string(cfg.solver.h2_iteration)
+            status["h2_local_start"] = cfg.solver.h2_local_start
             status["h2_predictions_this_process"] = lines.predictions
             if cfg.solver.correct_thermal_groups
                 status["thermal_trials_this_process"] = lines.thermal_trials
@@ -366,7 +367,8 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=30) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=31) || error("Unexpected experiment inputs")
+    local_start = length(args)>=31 && parse(Bool,args[31])
     h2_spectrum = length(args)>=30 && !isempty(args[30]) ? Symbol(args[30]) : nothing
     isnothing(h2_spectrum) || (action=="run" && !isempty(args[13])) ||
         error("H₂ spectrum selection requires a fresh cloud and H₂ tables")
@@ -417,10 +419,11 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups
+    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups || local_start
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
+        local_start && (d["solver"]["h2_local_start"] = true)
         correct_groups && (d["solver"]["correct_thermal_groups"] = true)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))

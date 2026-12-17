@@ -14,9 +14,19 @@ struct H2MaterialField
 end
 
 """Solve transfer and retain independent per-shell coefficients only on convergence."""
-function material_field!(ws::H2ALIWorkspace,tables::H2Tables,r,ρ,T,nH,nH2,nHe,nHp,ne,χ;kwargs...)
+function material_field!(ws::H2ALIWorkspace,tables::H2Tables,r,ρ,T,nH,nH2,nHe,nHp,ne,χ;
+                         guess=nothing,warm_start=false,kwargs...)
     length(ρ) == ws.nz && all(x->0 < x < Inf,ρ) || throw(ArgumentError("Invalid shell densities"))
-    stats = solve_h2_ali!(ws,r,T,nH,nH2,nHe,nHp,ne,χ;tables,kwargs...)
+    if guess !== nothing
+        guess.tables === tables || throw(ArgumentError("H₂ guess uses different tables"))
+        _seed_local!(ws,guess,T,nH,nH2,nHe,nHp)
+        warm_start = true
+    end
+    stats = solve_h2_ali!(ws,r,T,nH,nH2,nHe,nHp,ne,χ;tables,warm_start,kwargs...)
+    # A slow local guess must not consume the ordinary LTE iteration budget.
+    if guess !== nothing && !stats.converged
+        stats = solve_h2_ali!(ws,r,T,nH,nH2,nHe,nHp,ne,χ;tables,kwargs...)
+    end
     stats.converged || error("H₂ transfer did not converge in $(stats.niters) iterations (change $(stats.max_dp))")
     xo = [_ortho(view(ws.pops,:,k),tables.model) for k in 1:ws.nz]
     H2MaterialField(tables,copy(ws.β_eff),copy(ws.J_eff),xo,collect(ρ),copy(ws.Λ_cont))
@@ -85,6 +95,21 @@ end
 # Jacobian direction at the same base state can reuse the same five partials.
 const _SPIN_TOL = 1e-12
 const _SPIN_ITERS = 50
+
+# Re-evaluate the local equilibrium used by the gas solve, now retaining
+# each population vector for the first ray sweep. No radiation history
+# from another iteration or another step is required.
+function _seed_local!(ws,field,T,nH,nH2,nHe,nHp)
+    size(field.β)==size(field.J)==(ws.ntrans,ws.nz) &&
+        all(v -> length(v)==ws.nz,(field.ortho,T,nH,nH2,nHe,nHp)) ||
+        throw(DimensionMismatch("H₂ guess and transfer grid differ"))
+    work = _LocalLevels(field.tables.model,Float64)
+    for k in 1:ws.nz
+        gas = (T[k],nH[k],nH2[k],nHe[k],nHp[k])
+        _local_solution!(work,field,k,gas,_SPIN_TOL,_SPIN_ITERS)
+        copyto!(view(ws.pops,:,k),work.p)
+    end
+end
 
 struct _LineResponse
     gas::NTuple{5,Float64}
