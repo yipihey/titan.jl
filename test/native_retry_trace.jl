@@ -102,8 +102,8 @@ function install_rays(root)
     Base.include_string(Titan.Trbdf2,replace(src,marker=>"Main.ray_check(st,old,sink,θ,dt,"*marker*")"),file)
 end
 
-function execute(root,lit,out,step)
-    replay(root,lit,out,"step",step)
+function execute(root,lit,out,step,cap="Inf")
+    replay(root,lit,out,"step",step,cap)
     @assert calls[]==length(endings)>0
     for (file,rows) in (("residuals",starts),("returns",endings),("rays",radiation)),row in rows
         Experiment.append_row(joinpath(out,file*".csv"),row)

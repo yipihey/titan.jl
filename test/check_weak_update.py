@@ -64,6 +64,11 @@ def verify(suite, pair, mode):
         print(folder.name,cost["newton"],cost["gmres"],cost["error_estimate"],imbalance,file=sys.stderr)
     end = f"ck/ck_{n:09d}.h5"
     print(paired_peaks(control/end,weak/end),file=sys.stderr)
+    return compare_fields(control,weak,n,old)
+
+
+def compare_fields(control,weak,n,old):
+    end = f"ck/ck_{n:09d}.h5"
     fields = list(compare(control/end,weak/end))
     fields.append(differences(float(old["time_s"]),"F_3_over_cE_donor",
                               donor_flux(control/end),donor_flux(weak/end)))

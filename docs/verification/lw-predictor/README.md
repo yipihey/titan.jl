@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [angular response experiment](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/angles/README.md)
+retains native convergence criteria. Reusing the angular correction
+with the local matrix cut linear iterations from 3,406 to 79 across
+three accepted attempts. All six additional LW stage checks passed.
+
 The [Run 88 stopping experiment](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/weak/README.md)
 reduced linear iterations from 820 to 159 at step 109, but increased
 peak LW energy twentyfold. A second test matching the original state

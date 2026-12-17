@@ -1,5 +1,9 @@
 # Run 84, thermal closure and LW sensitivity
 
+Restoring the [angular response](angles/README.md) in the linear
+solver reduces work while improving the measured LW equations in
+three independent fixed-duration replays of Run 88.
+
 The [Run 88 retry study](retry/README.md) compares two expensive steps
 with an ordinary one. The [LW update experiment](weak/README.md) tests
 two changes to the Newton stopping condition on the ordinary step.
