@@ -1139,8 +1139,11 @@ const gasTerms = {
 };
 for (const [name,[title,note]] of Object.entries(gasTerms)) {
   couplingTracks[name] = [title,false];
-  couplingNotes[name] = note+" Signed energy over the accepted step. Only audited steps have values.";
+  couplingNotes[name] = note+" Signed energy over the accepted step."+
+    (name==="h2_refresh_erg" ? " The difference can lose precision when the two recorded energies nearly agree." : " Only audited steps have values.");
 }
+couplingTracks.after_h2_per_work = ["Imbalance after subtracting H₂ refresh / |boundary work|",false];
+couplingNotes.after_h2_per_work = "Subtract fresh H₂ escape minus held gas loss from the signed step imbalance, then divide by the magnitude of boundary work including escaping lines. Other gas and radiation residuals and roundoff remain. Missing inputs or zero work leave a gap.";
 couplingNotes.stream_lab_imbalance = "Signed step imbalance in the standard ledger, which reconstructs the IR boundary power in the lab frame. Add the IR boundary correction to compare with the energy equation actually solved.";
 couplingNotes.stream_boundary_shift = "Integrated outward IR ray energy minus reconstructed lab energy at the outer boundary. Both TR-BDF2 stages contribute. This correction changes the energy accounting only. H₂ line escape remains separate.";
 for (const [name,title,log,detail] of [
@@ -2005,6 +2008,7 @@ async function loadRun(e, retry=true) {
       for (const {s} of frames) s.step_imbalance_fraction = stepImbalance(s);
       if (frames.some(({s})=>finite(s.step_imbalance_fraction))) derived.push("step_imbalance_fraction");
     }
+    addLineEnergy(meta.scalars,frames,derived);
     for (const [key,value] of [["step_imbalance_per_h2","imbalance"],
                                ["radiation_gross_per_h2","radiation_absolute_erg"]]) {
       if (meta.scalars.includes(key) || ![value,"h2_escaped_erg"].every(k=>meta.scalars.includes(k))) continue;
@@ -3148,6 +3152,21 @@ function energyRatio(value,scale) {
   const ratio=value/scale;
   return finite(value) && finite(scale) && scale>0 && finite(ratio) ? ratio : NaN;
 }
+function addLineEnergy(keys,frames,derived) {
+  // Preserve audited transfers and their gaps. A plain run can supply
+  // the same integral from its two signed energy ledger columns.
+  const derive = (key,inputs,compute) => {
+    if (keys.includes(key) || !inputs.every(k=>keys.includes(k)||derived.includes(k))) return;
+    for (const {s} of frames) {
+      const v=inputs.every(k=>finite(s[k])) ? compute(s) : NaN;
+      s[key]=finite(v) ? v : NaN;
+    }
+    if (frames.some(({s})=>finite(s[key]))) derived.push(key);
+  };
+  derive("h2_refresh_erg",["h2_escaped_erg","h2_held_erg"],s=>s.h2_escaped_erg-s.h2_held_erg);
+  derive("after_h2_per_work",["imbalance","h2_refresh_erg","flux_work"],
+         s=>energyRatio(s.imbalance-s.h2_refresh_erg,Math.abs(s.flux_work)));
+}
 // Sum directly over the selected steps. Subtracting large rounded
 // cumulative totals can erase a small or sign-changing interval.
 function intervalEnergy(rows,start,n) {
@@ -4059,7 +4078,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["hd-exchange","centre_h2_hd_share"],
     ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],
     ["radiation-scale","radiation_gross_per_h2"],
-    ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
+    ["energy-h2","step_imbalance_per_h2"],["line-refresh","h2_refresh_erg"],
+    ["after-h2","after_h2_per_work"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
     if (index>=0) seek(index);

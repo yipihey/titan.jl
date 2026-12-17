@@ -9,11 +9,22 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_enthalpy import measure
 from cloud_heat import L_SUN
 from cloud_boundary_work import audit, compare_budget, records, stage_precision
-from cloud_line_budget import budgets, line_energy
+from cloud_line_budget import budgets, line_energy, summary
 from trace_work import GAMMA, solve_work
 
 
 class Flux(unittest.TestCase):
+    def test_line_refresh_sign_cancellation_and_zero_escape(self):
+        rows=[dict(time_s=i,time_lo_s=0.,escaped_erg=x,imbalance_erg=y,held_minus_escaped_erg=z)
+              for i,(x,y,z) in enumerate(((8.,2.,-3.),(-2.,-2.,1.)),1)]
+        r=summary(rows)
+        self.assertEqual((r["imbalance_erg"],r["refresh_erg"],r["remainder_erg"]),(0.,2.,-2.))
+        self.assertEqual(r["abs_escape_erg"],10.)
+        self.assertEqual(r["abs_imbalance_per_escape"],.4)
+        self.assertEqual(r["abs_refresh_per_escape"],.4)
+        self.assertEqual(r["abs_remainder_per_escape"],.2)
+        self.assertIsNone(summary([dict(rows[0],escaped_erg=0.)])["abs_remainder_per_escape"])
+
     def test_wide_cloud_stage_totals_and_clock(self):
         base = Path(__file__).resolve().parents[1]/"docs/verification/z19-wide/first"
         totals = list(budgets([base]))

@@ -65,12 +65,36 @@ def budgets(prefixes):
             raise ValueError("Unused stage records")
 
 
+def summary(rows):
+    """Separate the H₂ transfer mismatch from the reported step imbalances."""
+    if not rows:
+        raise ValueError("No accepted steps")
+    refresh=[-r["held_minus_escaped_erg"] for r in rows]
+    imbalance=[r["imbalance_erg"] for r in rows]
+    remainder=[a-b for a,b in zip(imbalance,refresh)]
+    def gross(seq):
+        return math.fsum(map(abs,seq))
+    scale=gross(r["escaped_erg"] for r in rows)
+    # Each numerator uses absolute values per step. Opposite signs can
+    # still cancel within a step, so these three ratios need not add up.
+    result=dict(steps=len(rows),time_s=rows[-1]["time_s"],time_lo_s=rows[-1]["time_lo_s"],
+                abs_escape_erg=scale)
+    for key,values in (("imbalance",imbalance),("refresh",refresh),("remainder",remainder)):
+        result[key+"_erg"]=math.fsum(values)
+        result["abs_"+key+"_per_escape"]=gross(values)/scale if scale else None
+    return result
+
+
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prefixes",type=Path,nargs="+")
-    rows = list(budgets(parser.parse_args().prefixes))
+    parser.add_argument("--summary",action="store_true",help="Report interval sums and absolute errors relative to escape")
+    args=parser.parse_args()
+    rows = list(budgets(args.prefixes))
     if not rows:
         parser.error("No accepted steps")
+    if args.summary:
+        rows=[summary(rows)]
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
