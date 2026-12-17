@@ -30,8 +30,7 @@ function trace_calls(solver;measure=false)
     Base.include_string(Titan.Trbdf2,replace(body,key=>hook*key),file)
 end
 
-function instrument(study)
-    solver = joinpath(pkgdir(Titan),"src","solver")
+function instrument_error(solver)
     file = joinpath(solver,"ErrorControl.jl")
     @assert Experiment.digest(file)=="bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b"
     # Record the actual normalized terms, including rejected attempts.
@@ -53,6 +52,11 @@ function instrument(study)
         return emax
     """)
     Base.include_string(Titan.Trbdf2,body,file)
+end
+
+function instrument(study)
+    solver = joinpath(pkgdir(Titan),"src","solver")
+    instrument_error(solver)
     file=joinpath(solver,"Trbdf2.jl")
     @assert Experiment.digest(file)=="7782985b424509e18fb6bdcc173a4928458abb74e37beb85528c386fb496537d"
     src=read(file,String)

@@ -153,6 +153,10 @@ node test/explorer_line_energy.cjs "$URL?run=run93" "$RUN93/conservation.csv" 12
 
 ### Cost of the H₂ line iteration in Run 93
 
+The [fixed-duration replay at step 126](stages/history/README.md)
+evaluates a predictor with three prior fields and repeats the
+comparison with tighter line closure.
+
 [Stage records](stages/h2_stages.csv) · [Step totals](stages/solver.csv) ·
 [Work breakdown](stages/work.csv)
 

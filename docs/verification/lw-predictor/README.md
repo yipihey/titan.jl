@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+On [Run 93 step 126](../pressure-precision/growth/acceleration/stages/history/README.md)
+the normalized timestep error from LW is 1.67 × 10⁻¹³. Central density
+sets the maximum at 0.578. Using three previous H₂ fields reduces the
+gas solves from 24 to 16 while increasing the signed energy imbalance
+in magnitude. The line predictor remains an offline test.
+
 In [four moving-grid tests](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/late/README.md)
 LW led 1,304 of 6,684 accepted-attempt corrections through the
 200,000 s bracket. It never failed alone, including in retries.
