@@ -119,6 +119,42 @@ transport error. Both trials still inherit the coarse central shell
 and previous history. Spatial, angular and independently initialized
 tests remain necessary.
 
+## Independent repeat with tighter time integration
+
+Run 75 starts at z = 19 with the same 71 shells and one quarter of
+the original embedded error tolerance. Its [unmodified replay](tight.csv)
+reproduced the eight checkpoints after step 277 and their solver decisions.
+In that window, shell 2 first exceeds the annular bound by 5.86% at the
+end of step 280. The continuous-angle bound fails by 0.91% at step 282.
+Both failures precede the first retry in the window. At the accepted
+endpoint of step 285 the excesses are 38.9% and 12.9%.
+
+Restart the comparison from 279 and target the step 285 clock, an
+interval of 3,339,502.714422189 s. The [shared-power trial](tight-matched/coupling.csv)
+passed both power checks in all 18 stages. The maximum angular history
+error on the audit scale was below 4.11 × 10⁻¹⁴. There were five retries
+in the control and none in the trial. The exact clock caps increased
+the accepted count from 6 to 9 and accepted Newton iterations from
+68 to 87. Total GMRES iterations fell from 1,252 to 757 and H₂ transfers
+from 58 to 46. Counts use the replay sequences including cold starts.
+
+At that clock the [largest temperature change](tight-matched/changes.csv)
+was +17.36 K in shell 2. Its infrared energy increased from 0.000169
+to 0.05095 erg cm⁻³ and its H₂ fraction fell by 0.00485. The two
+comparisons use different physical intervals. Both inherit the
+unresolved center. Neither supplies a converged stellar initial state.
+
+The Lyman–Werner field changed much less. At the comparison clocks the
+maximum absolute difference divided by the original peak was 2.40%
+in [Run 74](lw74.csv) and 2.25% in [Run 75](lw75.csv). For Run 75
+the endpoint unshielded forward rate changed from 2.542 × 10⁻¹³ to
+2.485 × 10⁻¹³ s⁻¹. Holding that rate difference fixed for the entire
+comparison interval gives a destruction probability difference of
+about 1.9 × 10⁻⁸ in the weak-field limit. This is a scale estimate.
+It cannot exclude a transient pulse or establish an integrated dose.
+Retain the [strict final solve](../README.md) and test any provisional
+LW relaxation against the gas response at each stage.
+
 ## Reproduction
 
 Use the environment and line tables in the [parent guide](../README.md).
@@ -154,6 +190,18 @@ python3 -B test/check_cloud_ir_window.py "$run" "$root/seed-full.sha256" \
     "$root/half" 200 "$root/check-half" 164 --halves-of "$root/shared"
 diff -r "$p/shared" "$root/check-shared"
 diff -r "$p/half" "$root/check-half"
+tar -xf "$p/tight.tar.xz" -C "$root"
+repeat="$root/repeat"
+control="$repeat/control"
+(cd "$control" && shasum -a 256 -c "$repeat/tight.sha256")
+python3 -B test/check_native_transition.py "$control" "$repeat/tight" | cmp - "$p/tight.csv"
+python3 -B test/check_cloud_ir_window.py "$control" "$repeat/tight-matched-full.sha256" \
+    "$repeat/tight-matched" 285 "$root/check-tight" 279
+diff -r "$p/tight-matched" "$root/check-tight"
+python3 -B scripts/lw_budget.py --pair "$run/ck/ck_000000200.h5" \
+    "$root/shared/trial-173.h5" | cmp - "$p/lw74.csv"
+python3 -B scripts/lw_budget.py --pair "$repeat/tight/trial-285.h5" \
+    "$repeat/tight-matched/trial-288.h5" | cmp - "$p/lw75.csv"
 ```
 
 For fresh replays restore the archived source, preserve every input
@@ -174,11 +222,22 @@ faces=("${j[@]}" scripts/cloud_ir_faces.jl)
 "${faces[@]}" --distributed --start=164 "$LIT" "$run" "$root/seed.sha256" "$trial/shared" 200 1
 "${faces[@]}" --distributed --start=164 --schedule="$trial/shared/sequence.csv" \
     "$LIT" "$run" "$root/seed.sha256" "$trial/half" 200 2
+# The repeat archive contains a selected window only. Supply the
+# original runtime record and its pinned state for restore(). Each
+# replay loads the indicated later initial state separately.
+base75="$root/z71-fine-collapse"
+cp "$base75/latest.toml" "$control/"
+cp "$base75/ck/ck_000000189.h5" "$control/ck/"
+cp -R "$root/z71/source" "$control/source"
+"${faces[@]}" --start=277 "$LIT" "$control" "$repeat/tight.sha256" "$trial/tight" 285 1
+"${faces[@]}" --distributed --start=279 "$LIT" "$control" "$repeat/tight-matched.sha256" \
+    "$trial/tight-matched" 285 1
 ```
 
 To regenerate the continuous runs, use the parent 71-shell instructions
 with 135 additional steps on the last branch, retaining the 10 Myr
-target. Branch the independently evolved 100-shell run at 100,000
+target. Use 196 additional steps after step 89 for Run 75.
+Branch the independently evolved 100-shell run at 100,000
 years to 1 Myr and then 3 Myr with the same branch commands and 512
 step budget. Earlier guides describe those inputs. Real-time counters
 vary. Do not install an offline trial checkpoint as a production restart.
