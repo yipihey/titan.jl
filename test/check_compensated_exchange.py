@@ -33,14 +33,40 @@ def radiation(steps,folder):
         yield dict(path=folder.name,**r)
 
 
-def verify(data,out,label,root,window):
+def check_control(root,folder,steps,original):
+    for s,r in zip(steps,original,strict=True):
+        k=int(r["step"])
+        subprocess.run(["h5diff","-q",checkpoint(root,k),folder/f"trial-{k}.h5"],check=True)
+        check(all(s[key]==r[key] for key in ("step","gmres","rejected_newton","rejected_error","dt_s"))
+              and s["err_est"]==r["error_estimate"] and s["accepted_newton"]==r["newton"],
+              "Control decisions changed")
+
+
+def interval(root,window):
     first,last,n=window
     prev,step,_=reference(root,window=window)
     pin=root/"pin"
     clock=stamp(next(iter(records(pin/"diagnostics.csv"))),"time")
     original=reference_window(pin,first,last,slice_clock=clock)[n-first:n-first+2]
     check(step==original[0] and original[0]["dt_s"]==original[1]["dt_s"],"Missing half step")
-    dt=2*float(step["dt_s"])
+    return prev,original,2*float(step["dt_s"])
+
+
+def parent(data,root,window):
+    prev,original,dt=interval(root,window)
+    n=window[2]
+    name=f"parent{n+1}"
+    folder=data/name/"control"
+    steps,_=trajectory(root,folder,n,prev,original,targets=targets(stamp(prev,"time"),dt,2))
+    check_control(root,folder,steps,original)
+    row=summary(name,steps)
+    del row["wall_s"]
+    return row
+
+
+def verify(data,out,label,root,window):
+    n=window[2]
+    prev,original,dt=interval(root,window)
     case=data/label
     initial=case/"initial.h5"
     verify_same_start(checkpoint(root,n),initial,compensated_exchange=True)
@@ -56,11 +82,7 @@ def verify(data,out,label,root,window):
         steps,end=trajectory(root,folder,n,prev,original,targets=grid,
                              anchor=None if control else initial)
         if control:
-            for k,(s,r) in enumerate(zip(steps,original,strict=True),n+1):
-                subprocess.run(["h5diff","-q",checkpoint(root,k),folder/f"trial-{k}.h5"],check=True)
-                check(all(s[key]==r[key] for key in ("gmres","rejected_newton","rejected_error","dt_s"))
-                      and s["err_est"]==r["error_estimate"] and s["accepted_newton"]==r["newton"],
-                      "Control decisions changed")
+            check_control(root,folder,steps,original)
         elif parts==2:
             # Reload the first half with an empty Newton and line workspace.
             half=folder/f"trial-{n+1}.h5"
@@ -88,9 +110,14 @@ def verify(data,out,label,root,window):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable checkpoint assertions")
-    data,out=map(Path,sys.argv[1:])
+    controls=sys.argv[1:2]==["--controls"]
+    data,out=map(Path,sys.argv[2:] if controls else sys.argv[1:])
     out.mkdir()
     late=(700,709,706)
-    save(out/"recovery.csv",audit(data,source="cloud",window=late))
-    verify(data,out/"late","late",data/"cloud",late)
-    verify(data,out/"early","early",data/"retry",(660,668,665))
+    early=(660,668,665)
+    if controls:
+        save(out/"recovery.csv",audit(data,source="cloud",window=late))
+        save(out/"work.csv",[parent(data,data/"retry",early),parent(data,data/"cloud",late)])
+    else:
+        verify(data,out/"late","late",data/"cloud",late)
+        verify(data,out/"early","early",data/"retry",early)

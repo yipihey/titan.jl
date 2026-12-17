@@ -2,7 +2,8 @@
 
 [Transfer comparisons](operators.csv) · [Whole-step profiles](samples.csv) ·
 [Gas tests](recovery.csv) · [Replay data](results.tar.xz) ·
-[Matched timestep tests](grid/README.md) · [Timed replay](timing/README.md)
+[Matched timestep tests](grid/README.md) · [Timed replay](timing/README.md) ·
+[Group 2 and gas closure at step 707](precision/README.md)
 
 ## Where the time goes
 
