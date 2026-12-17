@@ -10,6 +10,10 @@ also recovers the two weighted product remainders. The stored replay
 results below use the process-local TR-BDF2 experiment at the pinned
 parent solver, before integration into the candidate.
 
+The [longer adaptive replay](span/README.md) tests work and drift over
+40 original steps. The [fixed gas test](infrared/README.md) isolates
+the effect of storing only the mean intensity along each half chord.
+
 ## What is lost to rounding?
 
 Replay the [original retry](../README.md) with all 30 gas corrections.
