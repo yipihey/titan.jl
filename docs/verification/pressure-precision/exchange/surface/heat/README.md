@@ -66,6 +66,10 @@ H₂ line energy. The sum of absolute global energy imbalances is
 3.64e35 erg. The H₂ energy gives a scale only. Neither figure
 bounds errors in the selected surface or individual groups.
 
+The [retry trace](retries/README.md) separates individual Newton
+convergence from the subsequent gas check. Two complete midpoint
+attempts spent their entire budget on that check.
+
 ## Reproduce
 
 Use the [previous archive](../README.md) with its environment and

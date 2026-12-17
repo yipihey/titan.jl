@@ -8,7 +8,7 @@ const calls = NamedTuple[]
 const individual = Ref(false)
 const peak = Ref(0)
 
-function trace_calls(solver)
+function trace_calls(solver;measure=false)
     file=joinpath(solver,"H2Coupling.jl")
     @assert Experiment.digest(file)=="f080bfca4137029618db4932ac0448f2a424352206373e6a31bd80db398f60ce"
     src=read(file,String)
@@ -21,6 +21,11 @@ function trace_calls(solver)
             iteration,predicted,result.niters,result.ncauchy,result.converged,
             gmres_stage=nk.gmres_total-gm_start))
     """
+    if measure
+        gate = "_held_gas_closed(sink[:residual]"
+        @assert count(gate,body)==1
+        body=replace(body,gate=>"Main.thermal_rows(sink,L,dt,cfg.solver.newton_tol)\n        "*gate)
+    end
     Base.include_string(Titan.Trbdf2,replace(body,key=>hook*key),file)
 end
 
@@ -106,6 +111,8 @@ function replay(study,root,lit,out,arms...)
     end
 end
 
-study=first(ARGS)=="--stages"
-instrument(study)
-Base.invokelatest(replay,study,(study ? ARGS[2:end] : ARGS)...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    study=first(ARGS)=="--stages"
+    instrument(study)
+    Base.invokelatest(replay,study,(study ? ARGS[2:end] : ARGS)...)
+end
