@@ -111,3 +111,44 @@ for mode in native mid; do
         test/line_seed_integrated.jl "$LIT" "$work" "$work/integrated-$mode" "$mode"
 done
 ```
+
+## Cold start and managed restart
+
+In a 12-zone cloud the first three steps converge on the first
+refresh at both stages, so the optional predictor stays inactive.
+The uninterrupted and resumed runs agree across all four checkpoint
+files and both physics ledgers. Resuming costs one extra formal sweep
+on step 3 because a new process starts without a cache. Compare states
+and budgets directly. The work counters depend on the cache.
+
+Run in the same shell with the integrated solver and verified tables.
+
+```bash
+cd "$IP"
+args=(--nz 12 --every 1 --snap 1 --h2-tables "$LIT" --h2-tol 1e-7 --h2-iteration midpoint_secant)
+bin/titan run eulerian --out "$work/split" --steps 2 "${args[@]}"
+bin/titan status "$work/split"
+bin/titan resume "$work/split" --steps 1 --every 1 --snap 1 --h2-tables "$LIT"
+bin/titan run eulerian --out "$work/full" --steps 3 "${args[@]}"
+for file in "$work/full/ck/"*.h5; do
+    h5diff -q "$file" "$work/split/ck/${file##*/}"
+done
+for file in h2_stages.csv conservation.csv; do
+    cmp "$work/full/$file" "$work/split/$file"
+done
+```
+
+The integrated solver also passed the smoke, H₂ transfer, workflow,
+solver and production (D1–D4) suites. The two table-dependent tests
+passed 53 field-reuse and 46 implicit stage assertions. The Python
+supervisor suite passed all 18 tests. The production suite exercises
+the standard solver configuration. The archived dense cloud and the
+cold restart above exercise the new option explicitly.
+
+```bash
+python3 -B -m unittest discover -s test -p 'test_supervisor.py'
+for tier in smoke h2 workflow solver production; do bin/titan test "$tier"; done
+for name in test_h2_reuse test_h2_stages; do
+    julia --startup-file=no --project=. -t1 --compiled-modules=existing -O1 "test/$name.jl" "$LIT"
+done
+```
