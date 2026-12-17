@@ -15,6 +15,7 @@ import tomllib
 from cloud_heat import M_SUN, powers
 from cloud_chemistry import measure
 from cloud_central_h2 import profile_terms
+from cloud_density import audit_gravity
 from cloud_prefix import continuation_step, file_digest, history, valid_advance
 from cloud_resolution import resolution
 from compare_cloud_forces import check_gravity, snapshot, through_radius
@@ -52,9 +53,15 @@ def centre(snap, step, dt, first):
                 endpoint_mixing_s=rates["mixing_s"],endpoint_total_s=rates["total_s"])
 
 
-def measures(snap, step, dt, bc, m0, face, group, *, central=False):
+def measures(snap, step, dt, bc, m0, face, group, *, central=False, mass_closure=False):
     f,s = snap.frame,snap.state
-    check_gravity(snap,bc["ext_halo"])
+    # The Newton mass row is an independent unknown. Separate force
+    # reconstruction from density closure when explicitly requested.
+    if mass_closure:
+        closure = audit_gravity(snap,bc["ext_halo"])
+    else:
+        check_gravity(snap,bc["ext_halo"])
+        closure = {}
     r = s["r"]
     # The Eulerian centre has exactly zero area. Its wall velocity
     # is a solved unknown, so report its residual independently.
@@ -88,10 +95,10 @@ def measures(snap, step, dt, bc, m0, face, group, *, central=False):
                 h2_loss_erg_s=budgets["h2_loss_erg_s"],h2_out_erg_s=budgets["h2_out_erg_s"],
                 peak_h2_share=max(loss)/cooling if cooling else None,
                 peak_h2_zone=loss.index(max(loss))+1 if cooling else None,
-                **(centre(snap,step,dt,profile[0]) if central else {}))
+                **(centre(snap,step,dt,profile[0]) if central else {}), **closure)
 
 
-def audit(runs,stop=None,*,lw=False,central=False):
+def audit(runs,stop=None,*,lw=False,central=False,mass_closure=False):
     origin = runs[0]
     initial = snapshot(origin,0)
     bc = tomllib.loads((origin/"boundary.toml").read_text())
@@ -129,7 +136,8 @@ def audit(runs,stop=None,*,lw=False,central=False):
             previous = clock
             pair = stages[2*(i-start-1):2*(i-start)]
             defect = verify_lines(pair,energy,dt,snap.config["solver"]["h2_coupling_tol"])
-            measurements = measures(snap,i,dt,bc,math.fsum(initial.mass),face,group,central=central)
+            measurements = measures(snap,i,dt,bc,math.fsum(initial.mass),face,group,
+                                    central=central,mass_closure=mass_closure)
             if lw:
                 values = endpoint(snap.frame,snap.state,dt,group,factor)
                 measurements.update({"lw_"+k:v for k,v in values.items()})
@@ -146,8 +154,10 @@ if __name__=="__main__":
     parser.add_argument("--stop",type=int)
     parser.add_argument("--lw",action="store_true",help="Include endpoint LW energy and unshielded rate")
     parser.add_argument("--central",action="store_true",help="Include central resolution and instantaneous H₂ rates")
+    parser.add_argument("--mass-closure",action="store_true",
+                        help="Require gravity from saved mass and report every step with a density-based discrepancy")
     args = parser.parse_args()
-    data = list(audit(args.runs,args.stop,lw=args.lw,central=args.central))
+    data = list(audit(args.runs,args.stop,lw=args.lw,central=args.central,mass_closure=args.mass_closure))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

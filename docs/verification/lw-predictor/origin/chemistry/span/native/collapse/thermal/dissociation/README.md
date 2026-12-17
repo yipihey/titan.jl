@@ -11,6 +11,10 @@ face forces sample different radii. At the smaller radius the initial
 pressure gradient is poorly represented. Agreement in the early central
 state does not establish late spatial convergence.
 
+The [100-shell gravity audit](forces/README.md) follows Run 76 through
+step 122 and measures the contribution of the enclosed mass residual
+to the exported acceleration.
+
 ## The Jeans length shrinks relative to the first sphere
 
 | Run 74 step | Central T (K) | Central density (g cm⁻³) | Local Jeans length / first radius | H nuclei in H₂ |
