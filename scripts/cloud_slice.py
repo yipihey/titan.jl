@@ -15,11 +15,20 @@ from cloud_prefix import INPUTS, collect, continuation_step, history, pinned_pro
 
 def slice_frames(source, dest, first, last, clocks):
     """Rebase binary offsets without unpacking or rounding any profile values."""
+    select_frames(source,dest,range(first,last+1),clocks)
+
+
+def select_frames(source,dest,steps,clocks):
+    """Copy an ordered subset, checking contiguity within every consecutive pair."""
+    steps=list(steps)
+    wanted=set(steps)
+    if not steps or steps!=sorted(wanted) or steps[0]<0:
+        raise ValueError("Expected increasing nonnegative steps")
     dest.mkdir()
     index = json.loads((source/"frames.json").read_bytes())
     col = index["scalars"].index("step")
-    frames = [f for f in index["frames"] if first<=f["s"][col]<=last]
-    if [f["s"][col] for f in frames]!=list(range(first,last+1)):
+    frames = [f for f in index["frames"] if f["s"][col] in wanted]
+    if [f["s"][col] for f in frames]!=steps:
         raise ValueError("Need one ordered profile for every checkpoint")
     index["frames"] = frames
     keys = index["scalars"]
@@ -28,8 +37,11 @@ def slice_frames(source, dest, first, last, clocks):
         if (s["time_s"],s.get("time_lo_s",0))!=clocks[s["step"]]:
             raise ValueError("Checkpoint and profile clocks differ")
     with (source/"frames.f32").open("rb") as src, (dest/"frames.f32").open("xb") as out:
-        src.seek(frames[0]["off"])
-        for f in frames:
+        for i,f in enumerate(frames):
+            if i==0 or steps[i]!=steps[i-1]+1:
+                if f["off"]<src.tell():
+                    raise ValueError("Overlapping binary profiles")
+                src.seek(f["off"])
             if src.tell()!=f["off"] or f["n"]<=0:
                 raise ValueError("Noncontiguous binary profiles")
             f["off"] = out.tell()

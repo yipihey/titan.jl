@@ -92,6 +92,10 @@ predictor.
 
 ### First five crossings in the matched refinement
 
+The [six-crossing comparison](stages/brackets/README.md) extends
+the clock test through 10¹¹ cm⁻³ and measures thermal and force
+profiles on both sides of each crossing.
+
 The [two-part clock comparison](stages/refinement.csv) checks every
 checkpoint from the initial state to the first 10¹⁰ cm⁻³ crossing on
 each path. It verifies identical initial fields, boundary, provenance
