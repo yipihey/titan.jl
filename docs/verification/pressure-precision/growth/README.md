@@ -135,9 +135,10 @@ individual calls in both stages from checkpoint 116. The experimental
 arm replaces just the iteration count used for timestep growth with
 the maximum count of any single Newton solve in the current attempt.
 All calls still count toward the reported work. Each arm must reach
-1.373186e14 s. Compare to both finer runs before drawing conclusions.
+1.373186e14 s. See the [per-solve measurements](coupling/README.md).
 
 ```bash
 julia --startup-file=no -t1 --compiled-modules=existing --project="$C" \
     test/probe_cloud_growth.jl --stages "$r" "$LIT" "$work/coupling" warm control individual ref8 ref16
+python3 -B test/check_cloud_growth.py --coupling "$r" "$work/coupling"
 ```

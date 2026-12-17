@@ -1,6 +1,7 @@
-"""Compare growth after a rejected time step with refinement at one clock."""
+"""Check timestep experiments against refined solutions at matched clocks."""
 from collections import Counter
 import csv
+from dataclasses import dataclass
 import math
 from pathlib import Path
 import subprocess
@@ -9,32 +10,96 @@ import tomllib
 
 from check_later_cloud_steps import measure, proposed, read, require
 from cloud_prefix import clock, file_digest, pinned_provenance, valid_advance
+from cloud_retry_cost import GAMMA, C2
 from compare_cloud_states import compare
 from native_collapse import verify_lines
 
-TARGET = 1.35e14
-START = "ck/ck_000000077.h5"
-SOURCE = "7f5e2e21ab743e1cb34aebf010ebac5f3a288393cf383a60368c1a250b013ad8"
+@dataclass(frozen=True)
+class Window:
+    start: int
+    digest: str
+    target: float
+    cases: tuple[str, ...]
+    trace: bool = False
+
+    @property
+    def checkpoint(self):
+        return f"ck/ck_{self.start:09d}.h5"
 
 
-def work(source,folder):
+GROWTH = Window(77,"7f5e2e21ab743e1cb34aebf010ebac5f3a288393cf383a60368c1a250b013ad8",
+                1.35e14,("control","hold","ref16","ref32"))
+COUPLING = Window(116,"88153ad32baf21e4ac55ee4e4453e57f6a7e1aa78aeccd1fada1e02dbf949fa4",
+                  1.373186e14,("control","individual","ref8","ref16"),True)
+
+
+def call_summary(calls,attempts,solver,stages):
+    """Reconcile individual gas solves, including both stages of discarded steps."""
+    weights = (("midpoint",GAMMA),("endpoint",C2))
+    retained = {(int(s["step"]),s["stage"]):s for s in stages}
+    linear = Counter()
+    cursor = 0
+    saved = []
+    for a in attempts:
+        step = int(a["step"])
+        accepted = float(a["emax"])<=1.2
+        for label,weight in weights:
+            start = cursor
+            last = 0
+            while cursor<len(calls):
+                row = calls[cursor]
+                if cursor>start and int(row["iteration"])==1:
+                    break
+                require((int(row["step"]),row["stage"])==(step,label)
+                        and float(row["dt"])==weight*float(a["dt"])
+                        and int(row["iteration"])==cursor-start+1
+                        and row["predicted"] in ("true","false")
+                        and row["converged"]=="true" and int(row["niters"])>=0
+                        and int(row["gmres_stage"])>=last,"Unmatched Newton call")
+                last = int(row["gmres_stage"])
+                cursor += 1
+            group = calls[start:cursor]
+            require(group and group[0]["predicted"]==group[-1]["predicted"]=="false",
+                    "Missing fresh gas solve")
+            linear[step] += last
+            if accepted:
+                stage = retained.pop((step,label))
+                require((len(group),sum(int(c["niters"]) for c in group),last,
+                         sum(c["predicted"]=="true" for c in group))==
+                        tuple(int(stage[k]) for k in ("solves","newton","gmres","predictions")),
+                        "Call counts differ from accepted stage")
+                saved.extend(group)
+    require(not retained and cursor==len(calls) and
+            linear=={int(s["step"]):int(s["gmres"]) for s in solver},"Unaccounted work")
+    return dict(calls=len(calls),accepted_calls=len(saved),
+                total_newton=sum(int(c["niters"]) for c in calls),
+                max_newton=max(int(c["niters"]) for c in calls),
+                max_accepted_newton=max(int(c["niters"]) for c in saved),
+                cauchy=sum(int(c["ncauchy"]) for c in calls))
+
+
+def work(source,folder,window=GROWTH):
     arm = folder.name
+    require(arm in ("warm",*window.cases),"Unknown replay case")
+    start = window.checkpoint
+    require(file_digest(source/start)==window.digest,"Wrong starting checkpoint")
     cfg = tomllib.loads((source/"config.toml").read_text())
     for name in ("config.toml","boundary.toml"):
         require((source/name).read_bytes()==(folder/name).read_bytes(),"Changed "+name)
-    subprocess.run(["h5diff","-q",source/START,folder/START],check=True)
+    subprocess.run(["h5diff","-q",source/start,folder/start],check=True)
     solver = read(folder/"solver.csv")
     energy = read(folder/"conservation.csv")
     estimates = read(folder/"attempts.csv")
     stages = read(folder/"h2_stages.csv")
     midpoints = read(folder/"radiation_midpoints.csv")
-    require([int(r["step"]) for r in solver]==list(range(78,78+len(solver))) and
+    first = window.start+1
+    require(solver and [int(r["step"]) for r in solver]==list(range(first,first+len(solver))) and
             len(energy)==len(solver) and len(stages)==2*len(solver),"Incomplete ledgers")
     require([float(r["dt"]) for r in estimates]==[float(r["dt_s"]) for r in midpoints]
             and all(r["retry"]=="false" for r in midpoints),"Unaccounted radiation attempt")
-    _,hi,_,lo = clock(source/START,precise=True)
+    _,hi,_,lo = clock(source/start,precise=True)
     previous = hi,lo
-    cap = (TARGET-hi-lo)/int(arm[3:]) if arm.startswith("ref") else math.inf
+    cap = (window.target-hi-lo)/int(arm[3:]) if arm.startswith("ref") else math.inf
     cost = []
     peaks = Counter()
     offset = 0
@@ -63,11 +128,14 @@ def work(source,folder):
         last = folder/f"ck/ck_{step:09d}.h5"
         if arm=="hold" and m["retries"]:
             require(proposed(last)<=m["dt_s"],"Grew immediately after error rejection")
-        if arm in ("control","warm") and step<=82:
+        # A replay target can shorten the final step. Compare the entire
+        # original prefix before the forced endpoint, including proposals.
+        if arm in ("control","warm") and now!=(window.target,0.):
             subprocess.run(["h5diff","-q",source/"ck"/last.name,last],check=True)
         verify_lines(stages[2*i:2*i+2],energy[i],m["dt_s"],cfg["solver"]["h2_coupling_tol"])
         cost.append(m)
-    require(offset==len(estimates) and (arm=="warm" or previous==(TARGET,0.)),"Unmatched time")
+    require(offset==len(estimates) and (len(cost)==1 if arm=="warm" else previous==(window.target,0.)),
+            "Unmatched time")
     def total(name):
         return math.fsum(float(row[name]) for row in energy)
     return last,dict(case=arm,steps=len(cost),attempts=offset,
@@ -81,13 +149,20 @@ def work(source,folder):
         max_lw_exposure=max(m["lw_exposure"] for m in cost),
         max_h2_defect=max(m["coupling"] for m in cost),
         escaped_erg=total("h2_escaped_erg"),imbalance=abs(total("imbalance")/total("flux_work")),
-        central_T=state["T"][0],central_rho=state["rho"][0],central_xH2=state["x_chem_2"][0])
+        central_T=state["T"][0],central_rho=state["rho"][0],central_xH2=state["x_chem_2"][0],
+        **(call_summary(read(folder/"calls.csv"),estimates,solver,stages) if window.trace else {}))
 
 
-def report(source,base):
-    require(file_digest(source/START)==SOURCE,"Wrong starting checkpoint")
-    work(source,base/"warm")
-    samples = [work(source,base/name) for name in ("control","hold","ref16","ref32")]
+def report(source,base,window=GROWTH):
+    work(source,base/"warm",window)
+    samples = [work(source,base/name,window) for name in window.cases]
+    if window.trace:
+        # At the first accepted step the policy affects only the next
+        # proposal. Verify identical physics before comparing the paths.
+        initial = f"ck/ck_{window.start+1:09d}.h5"
+        a,b = [base/case/initial for case in window.cases[:2]]
+        require(all(d["changed"]==0 for d in compare(a,b)) and proposed(a)<proposed(b),
+                "Expected identical initial solves and a larger individual proposal")
     fine,reference = samples[-1]
     for path,cost in samples:
         diffs = {d["field"]:d for d in compare(fine,path)}
@@ -138,8 +213,12 @@ def stage_limits(root):
 
 
 if __name__=="__main__":
-    rows = (list(stage_limits(Path(sys.argv[2]))) if sys.argv[1:2]==["--stages"]
-            else list(report(*map(Path,sys.argv[1:]))))
+    if sys.argv[1:2]==["--stages"]:
+        rows = list(stage_limits(Path(sys.argv[2])))
+    elif sys.argv[1:2]==["--coupling"]:
+        rows = list(report(*map(Path,sys.argv[2:]),window=COUPLING))
+    else:
+        rows = list(report(*map(Path,sys.argv[1:])))
     output = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     output.writeheader()
     output.writerows(rows)
