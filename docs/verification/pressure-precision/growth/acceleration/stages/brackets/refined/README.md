@@ -1,0 +1,33 @@
+# Third time resolution through 10⁸ cm⁻³
+
+[Crossings](phase.csv) · [Shell measurements](profiles.csv) · [Checkpoints and frames](pair8.tar.xz)
+
+Repeat the [paired comparison](../README.md) with Run 94 as control and
+Run 95 as trial. At 10⁷ cm⁻³ their central temperature pairs span
+137–144 and 139–142 K. At 10⁸ cm⁻³ the intervals are 386–404 and
+394–402 K. Both overlap, and at the latter crossing the mass-weighted
+temperatures inside face 65 also overlap at 491–511 and 493–503 K.
+The previous comparison used face 64. Compare integrated quantities
+only within each common sphere.
+
+At 10⁸ cm⁻³ the two finer runs still have disjoint sampled central
+fractions for hydrogen in H₂ (0.004014–0.004259 and 0.003850–0.003954)
+and deuterium in HD (0.004294–0.004590 and 0.004132–0.004259).
+The time offset spans −1,806 to +1,708 years. The brackets measure
+sampling at first crossing. They cannot settle temporal convergence
+of the chemistry or the sign of the time offset.
+
+Follow the parent setup for work, VIEWER and PYTHONPATH. All twelve
+saved states also passed the mobile comparison and download check.
+The largest relative difference in reconstructed density was 2.0 × 10⁻¹⁵.
+
+```bash
+set -eo pipefail
+d=docs/verification/pressure-precision/growth/acceleration/stages/brackets/refined
+(cd "$d" && shasum -a 256 -c archive.sha256)
+tar -xkf "$d/pair8.tar.xz" -C "$work"
+cmp "$work/pair8/phase.csv" "$d/phase.csv"
+python3 -B test/check_collapse_brackets.py "$work/pair8" | cmp - "$d/profiles.csv"
+python3 -B test/check_collapse_brackets.py --save "$RUN94" "$RUN95" 8 "$work/again" | cmp - "$d/profiles.csv"
+node test/explorer_hydrogen_crossings.cjs "$VIEWER" "$d/profiles.csv" run94 run95
+```

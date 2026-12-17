@@ -1,4 +1,4 @@
-// Check the first six nH crossings against HDF5 measurements in check_collapse_brackets.py.
+// Check saved nH crossings against HDF5 measurements in check_collapse_brackets.py.
 const assert=require("node:assert/strict");
 const {chromium}=require("playwright");
 const {read,download}=require("./explorer_numeric_csv.cjs");
@@ -17,11 +17,13 @@ const [base,table,first="run93",second="run94"]=process.argv.slice(2);
     const key=()=>page.locator("#key").innerText();
     const step=()=>page.evaluate(()=>RUNS[ST.run].frames[ST.i].s.step);
     assert.equal(await page.inputValue("#mtch"),"nH");
-    assert.equal(await step(),85);
-    assert((await key()).includes(second+" at step 126 (before nH crossing)"),await key());
     const refs=read(table);
+    const opening=refs.filter(r=>r.power===8);
+    assert.equal(opening.length,4);
+    assert.equal(await step(),opening[0].step);
+    assert((await key()).includes(second+" at step "+opening[2].step+" (before nH crossing)"),await key());
     let worst=0;
-    for (let p=6;p<=11;p++) {
+    for (const p of new Set(refs.map(r=>r.power))) {
       const target=10**p, expected=refs.filter(r=>r.power===p);
       assert.equal(expected.length,4);
       await page.fill("#crossNH",String(target));
@@ -67,6 +69,6 @@ const [base,table,first="run93",second="run94"]=process.argv.slice(2);
     assert(await page.isVisible("#crossRho"));
     assert(await page.isHidden("#crossNH"));
     assert.deepEqual(errors,[]);
-    console.log("Matched all 24 saved states. Largest nH relative error",worst);
+    console.log("Matched",refs.length,"saved states. Largest nH relative error",worst);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

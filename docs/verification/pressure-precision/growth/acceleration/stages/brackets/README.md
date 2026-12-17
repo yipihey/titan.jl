@@ -21,8 +21,8 @@ Run 95 repeats the [Run 93 command](../../../../exchange/surface/heat/closure/in
 with `--rtol 0.0003125` and a fresh output directory named
 `quarter`. The initial state and metadata match by h5diff. The
 provenance agrees after excluding these two arguments. The paired
-comparison here uses only Runs 93 and 94. For the next pair, use
-Runs 94 and 95 as control and trial in the final command below.
+comparison here uses only Runs 93 and 94. The [next refinement](refined/README.md)
+compares Runs 94 and 95 through 10⁸ cm⁻³.
 
 By 10¹¹ cm⁻³ the temperature pairs overlap at the centre and in the
 shared sphere. Run 94 reaches this density between 1,872 and 1,909
