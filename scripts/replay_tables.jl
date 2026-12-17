@@ -5,9 +5,17 @@ uses_cia(cfg) = hasproperty(cfg.microphysics,:cia_tables_sha256) &&
                 !isempty(cfg.microphysics.cia_tables_sha256)
 replay_tables(path,run::AbstractString) = replay_tables(path,Titan.load_config(joinpath(run,"config.toml")))
 
+# The historical reader only prepares the transfer subset. Use the
+# solver's own verified reader for the full thermodynamic spectrum.
+if isdefined(Titan.FreeEnergyEOS,:eos_parameters)
+    include(joinpath(pkgdir(Titan),"scripts","h2_inputs.jl"))
+end
+
 function replay_tables(path,cfg)
-    tables = Experiment.H2Inputs.load(path)
     m = cfg.microphysics
+    reader = hasproperty(m,:h2_spectrum) && m.h2_spectrum === :racppk ?
+        H2Inputs : Experiment.H2Inputs
+    tables = reader.load(path)
     tables.source_sha256 == m.h2_tables_sha256 || error("Line table manifest mismatch")
     if uses_cia(cfg)
         Experiment.CIAInputs.register(path,cfg,tables)

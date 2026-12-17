@@ -119,6 +119,8 @@ identical primitive inputs. It cannot estimate an accumulated bias
 since redshift 19. The substeps are much longer than neutral relaxation.
 No claim is made about the fast initial adjustment.
 
+The [managed spectrum test](managed.md) now verifies both choices
+against these trials with explicit checkpoint configuration.
 Use the full spectrum for a future comparison from initialization,
 with explicit input identity, restart checks and no mid-run changes.
 These trial checkpoints depend on the process-local level choice

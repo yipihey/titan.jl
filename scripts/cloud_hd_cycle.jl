@@ -43,7 +43,9 @@ function central_cycle(st,cfg,bc,L; rounding=nothing)
     T = st.T[1]
     sp = colliders(st,cfg,1)
     (;nH,nHp,nH2,nHe,nHep,nHepp,nD,nDp,nHD,ne) = sp
-    eq = Net.equilibrium_constants(T,nH2,nH,nHp,nHe,nHep,nHepp,ne)
+    par = hasproperty(cfg.microphysics,:h2_spectrum) ?
+        Titan.FreeEnergyEOS.eos_parameters(cfg.microphysics) : Net.DEFAULT_HSPAR
+    eq = Net.equilibrium_constants(T,nH2,nH,nHp,nHe,nHep,nHepp,ne;par)
     logHD = eq.lnK_H2_noexp - D0_HD_ERG/(K_BOLTZ*T)
     # Require the molecular availability guards to be inactive.
     gate = exp(-25*(T*1e-6)^2)
