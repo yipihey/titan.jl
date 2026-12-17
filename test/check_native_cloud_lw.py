@@ -60,6 +60,13 @@ def summarize(errors, corrections, dt, tol):
     component = next(int(r["component"]) for r in errors if r["family"]==winner)
     lw = families.pop("E3")
     require({float(r["theta"]) for r in corrections}=={0.5,1.}, "Incomplete Newton trace")
+    return dict(winner=winner, component=component, error=peak, lw_error=lw,
+                without_lw=max(families.values()), newton=len(corrections),
+                **stopping_counts(corrections,tol))
+
+
+def stopping_counts(corrections, tol):
+    """Include failed stage updates when supplied, even without a time estimate."""
     leading = alone = residual_only = 0
     for row in corrections:
         d,x,y,r,s = (float(row[k]) for k in ("dmax","lw","nonlw","residual","other"))
@@ -69,9 +76,7 @@ def summarize(errors, corrections, dt, tol):
         # Ordinary step convergence has this additional residual cap. The
         # quasi-static and rescue paths have separate tests in NewtonKrylov.
         residual_only += d<=tol and r>max(10*tol,1e-8)>=s
-    return dict(winner=winner, component=component, error=peak, lw_error=lw,
-                without_lw=max(families.values()), newton=len(corrections),
-                lw_largest=leading, lw_only_update=alone, lw_only_residual=residual_only)
+    return dict(lw_largest=leading, lw_only_update=alone, lw_only_residual=residual_only)
 
 
 def attempts(row, errors, corrections, tol):

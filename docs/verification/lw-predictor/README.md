@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In [seven exact replays of Runs 93, 94 and 96](control/README.md),
+density and infrared radiation set all ten completed timestep estimates.
+LW led 55 of 151 Newton updates but never exceeded the ordinary update
+tolerance alone. Holding the previous field has very little impact on
+cold gas and a large effect on hot core energy exchange at fixed gas state.
+
 At the [Run 95 HD transition](../z19-wide/three-body/hd-cycle/join/intersection/lw.md)
 the unshielded exposure summed over 29 accepted steps was 3.11 × 10⁻⁸
 under endpoint interpolation. The largest endpoint LW Newton weight
