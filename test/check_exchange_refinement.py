@@ -19,6 +19,10 @@ def measurements(original,candidate,folder,counts=(1,2,4,8),method="aligned"):
     # The instrumented step defines the comparison clock. Verify its
     # input, stage and work records against the original pinned branch.
     old,new = list(report(original,candidate))
+    if (folder/"input").is_dir():
+        for name in ("config.toml","boundary.toml","ck/ck_000000244.h5","ck/ck_000000245.h5"):
+            require(file_digest(folder/"input"/name)==file_digest(candidate/name),
+                    "Changed refinement input "+name)
     # The direct and managed runs omit the diagnostic instrumentation.
     # Use their exact state as reference, checking the trace separately.
     root = folder/"managed"
@@ -66,6 +70,9 @@ def measurements(original,candidate,folder,counts=(1,2,4,8),method="aligned"):
     if (folder/"direct245").is_dir():
         # Locate the exact clock, since the unmodified solver can retry.
         full = path(folder/"direct245",245)
+        identical(path(folder/"direct245",244),path(root,244))
+        if method=="direct" and 2 in counts:
+            identical(full,folder/"direct/bins-2/step-245.h5")
         cap_clock = clock(full,precise=True)[1::2]
         for n in counts:
             trial = folder/method/f"bins-{n}"
@@ -76,17 +83,42 @@ def measurements(original,candidate,folder,counts=(1,2,4,8),method="aligned"):
     return results,diffs
 
 
+def paired(folder,counts):
+    """Compare both selections at every common requested clock, including both clock words."""
+    for n in counts:
+        selected=[]
+        for method in ("aligned","direct"):
+            trial=folder/method/f"bins-{n}"
+            ends={}
+            for r in rows(trial/"steps.csv"):
+                ends[int(r["bin"])]=trial/f"step-{int(r['step'])}.h5"
+            require(set(ends)==set(range(1,n+1)),"Missing target clock")
+            selected.append(ends)
+        for i in range(1,n+1):
+            a,b=(ends[i] for ends in selected)
+            for item in compare(a,b):
+                yield dict(bins=n,target=i,**item)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sources",nargs=3,type=Path,metavar="INPUT")
     parser.add_argument("out",type=Path)
-    parser.add_argument("--method",choices=("aligned","direct"),default="aligned")
+    parser.add_argument("--method",choices=("aligned","direct","both"),default="aligned")
     parser.add_argument("--counts",nargs="+",type=int,default=[1,2,4,8])
     args=parser.parse_args()
     require(args.counts==sorted(set(args.counts)) and args.counts[0]==1,"Invalid bins")
-    data = measurements(*args.sources,counts=args.counts,method=args.method)
+    both=args.method=="both"
+    outputs={}
+    for method in (("aligned","direct") if both else (args.method,)):
+        steps,profiles=measurements(*args.sources,counts=args.counts,method=method)
+        prefix=method+"-" if both else ""
+        outputs[prefix+"steps"]=steps
+        outputs[prefix+"profiles"]=profiles
+    if both:
+        outputs["paired"]=list(paired(args.sources[2],args.counts))
     args.out.mkdir()
-    for name,items in zip(("steps","profiles"),data,strict=True):
+    for name,items in outputs.items():
         with (args.out/(name+".csv")).open("x") as stream:
             writer=csv.DictWriter(stream,items[0],lineterminator="\n")
             writer.writeheader()

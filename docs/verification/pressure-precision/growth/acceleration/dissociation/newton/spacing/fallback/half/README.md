@@ -9,7 +9,7 @@ with compensated exchange passed smoke, workflow, solver and production
 tests and the two-step Eulerian check. The initial direct comparison
 against the traced step failed exact equality. Independent processes
 using the regular run driver and the solver directly then produced
-**byte-for-byte equal numerical datasets** at the endpoint, including
+**identical HDF5 dataset and attribute values** at the endpoint, including
 both clock words. We use the uninstrumented managed run as the reference.
 
 The traced run agreed on all work counts, line and energy ledgers and
@@ -85,6 +85,9 @@ In the longer 513.541605 s comparison the original selection takes
 cases the first four accepted physical states agree exactly. This
 is an adaptive comparison. No convergence order follows from the
 requested subdivisions.
+
+The [full comparison](window/README.md) extends both methods to eight
+requested intervals, with checks at every shared target time.
 
 ## Reproduce
 
