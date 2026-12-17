@@ -1,5 +1,10 @@
 # Can weaker LW tolerances remove a protostellar retry?
 
+The [stage and refinement study](exchange/README.md) tests the same
+diagonal update in all shells, including a separate test for IR. It
+checks the angular moments and distinguishes residual size from
+the remaining precision of the energy density.
+
 [Chemistry and heating](thermal.csv) · [Newton solves](solves.csv) · [Gas tests](gas.csv) · [Timestep terms](errors.csv) · [Matched times](check/times.csv) · [Profiles](check/profiles.csv) · [Group budgets](check/groups.csv) · [Replay archive](lw426.tar.xz)
 
 ## What to control
