@@ -89,8 +89,7 @@ function central_cycle(st,cfg,bc,L; rounding=nothing)
 end
 
 function inspect_cycle(tables,root,pin,out,first,last; audit=false)
-    verify_cloud_inputs(root,pin,first,last)
-    ref,cfg,bc = Experiment.restore(root)
+    ref,cfg,bc = verified_replay_context(root,pin,first:last)
     replay_tables(tables,cfg)
     L = Experiment.check_layout(ref,cfg)
     mkdir(out)

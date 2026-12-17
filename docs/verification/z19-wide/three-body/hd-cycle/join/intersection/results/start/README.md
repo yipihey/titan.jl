@@ -1,5 +1,9 @@
 # Run 96 starts from the z = 19 gas
 
+The [continuous trajectory](continuous/README.md) crosses 2,000 K at
+step 437. It includes the molecular history through the neutral HD
+rate join and the verified crossing profiles through step 439.
+
 The [stage comparison](coupling/README.md) extends the work counts
 through step 312 and preserves the final checkpoint pair.
 

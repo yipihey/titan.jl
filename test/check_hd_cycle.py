@@ -12,7 +12,11 @@ def f32(value):
 
 def check(cycle,central,first=170,last=None):
     with cycle.open() as f, central.open() as g:
-        pairs = list(zip(csv.DictReader(f),csv.DictReader(g),strict=True))
+        check_rows(csv.DictReader(f),csv.DictReader(g),first,last)
+
+
+def check_rows(cycle,central,first,last):
+    pairs = list(zip(cycle,central,strict=True))
     if last is None:
         assert len(pairs)>=31  # original interval 170 through at least 200
     else:
