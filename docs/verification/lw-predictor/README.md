@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At [Run 93 step 245](../pressure-precision/growth/acceleration/dissociation/newton/spacing/fallback/README.md)
+LW ranked first at 397 of 474 linear iterations. It never failed
+the Newton stopping test alone. Removing its contribution at fixed
+fields clears none of the 100 failed gas checks. The [envelope
+experiments](../cloud-envelope/README.md) test changes in conservation
+arithmetic with the original radiation tolerances.
+
 On [Run 93 steps 148–186](../pressure-precision/growth/acceleration/dissociation/README.md)
 unshielded exposure exceeds 10⁻⁶ at 169. A one part per million
 field perturbation exceeds the heating tolerance by step 186.

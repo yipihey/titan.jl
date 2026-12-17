@@ -35,7 +35,7 @@ function record_stage_powers(dir,st,L,lines,res)
 end
 
 function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false,
-                       replay=nothing,radiation_budget=false)
+                       replay=nothing,radiation_budget=false,observe_step=nothing)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     @assert 0<=start<stop && first(bins)>=1 && all(>(0),diff(bins))
     @assert !final_only || (!control && bins==[1])
@@ -86,6 +86,9 @@ function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=fa
                     step=st.step
                     save_checkpoint(joinpath(dir,"step-$step.h5"),st,cfg)
                     radiation_budget && record_stage_powers(dir,st,L,lines,res)
+                    if observe_step !== nothing
+                        observe_step(dir,before,stage,st,cfg,L,lines,res)
+                    end
                     Experiment.append_row(joinpath(dir,"steps.csv"),
                         (;step,ref,bin,time_s=st.time,time_lo_s=st.time_lo,dt_s=res.dt_used,
                           cap,proposal=before.dt_next,newton=res.niters,gmres=nk.gmres_total-gm,

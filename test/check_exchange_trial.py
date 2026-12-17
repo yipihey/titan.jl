@@ -16,23 +16,33 @@ from compare_cloud_states import compare
 from native_collapse import verify_lines
 
 
-def cost(ledgers,prior,cfg):
+def cost(ledgers,prior,cfg,*,allow_be=False):
     events=read(ledgers/"solver.csv")
     lines=read(ledgers/"h2_stages.csv")
     energy=read(ledgers/"conservation.csv")
     radiation=read(ledgers/"radiation_budget.csv")
-    require(len(lines)==2*len(events),"Incomplete stage records")
+    stages=iter(lines)
     retained=0
-    for i,(e,b,r) in enumerate(zip(events,energy,radiation,strict=True)):
+    for e,b,r in zip(events,energy,radiation,strict=True):
         dt=float(e["dt_s"])
         now=float(e["time_s"]),float(e["time_lo_s"])
-        pair=lines[2*i:2*i+2]
-        require(e["step"]==b["step"] and e["mode"]=="trbdf2" and
-                all(s["step"]==e["step"] for s in pair) and
-                [s["stage"] for s in pair]==["midpoint","endpoint"] and
+        tr=e["mode"]=="trbdf2"
+        require(tr or (allow_be and e["mode"] in ("be","be_fallback")),"Unexpected integrator")
+        labels=["midpoint","endpoint"] if tr else ["endpoint"]
+        pair=[next(stages,None) for _ in labels]
+        require(e["step"]==b["step"] and
+                all(s and s["step"]==e["step"] for s in pair) and
+                [s["stage"] for s in pair]==labels and
                 sum(int(s["newton"]) for s in pair)==int(e["newton"]) and
                 valid_advance(prior,now,dt),"Inconsistent step")
-        verify_lines(pair,b,dt,cfg["solver"]["h2_coupling_tol"])
+        tol=cfg["solver"]["h2_coupling_tol"]
+        if tr:
+            verify_lines(pair,b,dt,tol)
+        else:
+            endpoint,=pair
+            require(all(0<=float(endpoint[k])<=tol for k in ("thermal","relative"))
+                    and all(dt*float(endpoint[k+"_erg_s"])==float(b["h2_"+k+"_erg"])
+                            for k in ("held","escaped")),"Incorrect backward Euler line budget")
         peak,gross,stored=(float(r[k]) for k in ("gross_erg","absolute_erg","energy_erg"))
         require(r["step"]==e["step"] and float(r["dt_s"])==dt and
                 0<=peak<=gross<math.inf and 0<stored<math.inf and
@@ -41,6 +51,7 @@ def cost(ledgers,prior,cfg):
                 "Energy ledger mismatch")
         prior=now
         retained+=sum(int(s["gmres"]) for s in pair)
+    require(next(stages,None) is None,"Additional stage records")
     total=sum(int(e["gmres"]) for e in events)
     return prior,dict(steps=len(events),linear=total,lost=total-retained,
                       transfers=sum(int(e["h2_transfers"]) for e in events),

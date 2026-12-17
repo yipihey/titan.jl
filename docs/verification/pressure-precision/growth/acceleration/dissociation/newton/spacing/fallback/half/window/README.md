@@ -10,6 +10,8 @@ These are checkpoint experiments. Neither changes the ongoing run.
 
 The [integrated solver replay](installation/README.md) checks all 25
 checkpoints and separates the continuum energy residuals by group.
+The [outer envelope tests](../../../../../../../../../cloud-envelope/README.md)
+isolate the isotope balance and the choice of gas energy zero.
 
 ## Work
 

@@ -73,7 +73,7 @@ def solution(root,trial,start,stop,count,*,control=True,final_only=False,replay=
     pinned_provenance(root,pin/"prefix.sha256",range(start,stop+1))
     keys=("time_s","time_lo_s","dt_s","newton","gmres","error_estimate","rejected_error","rejected_newton")
     refs={int(r["step"]):{k:float(r[k]) for k in keys}
-          for r in read(pin/"solver.csv") if r["mode"]=="trbdf2" and start<int(r["step"])<=stop}
+          for r in read(pin/"solver.csv") if (final_only or r["mode"]=="trbdf2") and start<int(r["step"])<=stop}
     if replay is not None:
         require(not control and not final_only,"Use a refined trial for adaptive clocks")
         end,=solution(root,replay,start,stop,1,control=False,final_only=True)

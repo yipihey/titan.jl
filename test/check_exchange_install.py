@@ -25,7 +25,7 @@ def spectrum(trial, budget):
             for i in range(6) for j,name in ((2,"absolute"),(3,"signed"))}
 
 
-def audit(archive, replay, counts, differences=None, *, powers=False):
+def audit(archive, replay, counts, differences=None, *, powers=False, baseline="direct"):
     root=archive/"managed"
     rad=tomllib.loads((root/"config.toml").read_text())["radiation"]
     require(rad["ngroups"]==6 and rad["edges_ev"][1:3]==[11.2,13.58993546844375],
@@ -34,7 +34,7 @@ def audit(archive, replay, counts, differences=None, *, powers=False):
     reference={k:float(v) for k,v in event.items() if k not in ("mode","next_limiter")}
     face=int(list(rows(root/"diagnostics.csv"))[-1]["j_surface"])-1
     for n in counts:
-        original = archive/"direct"/f"bins-{n}"
+        original = archive/baseline/f"bins-{n}"
         trial = replay/f"bins-{n}"
         summary,=verify_window(root,trial,244,245,n,{245:reference},{245:face},control=False)
         if differences is None:
@@ -55,7 +55,7 @@ def audit(archive, replay, counts, differences=None, *, powers=False):
                 for item in compare(original/name,trial/name):
                     differences.append(dict(bins=n,step=a["step"],**item))
         budget = list(rows(trial/"radiation_budget.csv"))
-        if n in (1,2):
+        if baseline=="direct" and n in (1,2):
             source = "managed" if n==1 else "direct245"
             prior, = rows(archive/source/"radiation_budget.csv")
             require(budget[0]==prior, f"Changed first radiation budget at {n} subdivisions")

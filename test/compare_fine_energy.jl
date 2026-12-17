@@ -58,4 +58,6 @@ function compare_fine_energy(lit,root)
     end
 end
 
-compare_fine_energy(ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    compare_fine_energy(ARGS...)
+end
