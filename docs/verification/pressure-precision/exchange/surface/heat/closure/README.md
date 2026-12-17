@@ -67,6 +67,8 @@ The half steps change the final central temperature by 0.143 K.
 The comparison tests one short discretized trajectory. Controller
 response, local chemistry accuracy, the shielding extrapolation
 and spatial convergence remain separate questions.
+The [second adaptive interval](later/README.md) tests hotter gas
+and records two retries in 14 trial steps.
 
 ## Reproduce
 
