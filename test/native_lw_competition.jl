@@ -1,4 +1,4 @@
-# Inspect the actual shielding and stiff reaction balance at saved Run 84 states.
+# Inspect actual shielding and stiff reaction balance at pinned cloud states.
 include("check_lw_competition.jl")
 using LinearAlgebra: BLAS
 

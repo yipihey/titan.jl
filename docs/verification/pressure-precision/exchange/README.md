@@ -79,6 +79,8 @@ No rates or thermodynamics were changed.
 The [stationary HD calculation](pool/README.md) follows Run 92 through
 step 151 and measures the current when all three paths share a common
 equilibrium ratio at fixed temperature and hydrogen composition.
+The [LW response](lw/README.md) tests the sensitivity of dissociation,
+heating and force through step 171.
 
 ## Work and memory
 

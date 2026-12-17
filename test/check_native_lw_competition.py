@@ -1,32 +1,44 @@
-"""Reconstruct the LW exposure using the Run 84 HDF5 states and both clocks."""
+"""Reconstruct LW exposure from Run 84 or a pinned cloud slice and both clocks."""
 import csv
 import math
 from pathlib import Path
 import sys
 
 from check_native_cloud_lw import read, require
-from cloud_prefix import clock_after, pinned_provenance
+from cloud_prefix import clock_after, pinned_provenance, recorded_span
 from compare_cloud_states import read as state, checkpoint_config
 from lw_budget import band
 
 
-def verify(root):
+def verify(root,sensitivity=None):
+    if sensitivity is not None:
+        pin = root/"pin"
+        first,last = recorded_span(pin,1)
+        pinned_provenance(root,pin/"prefix.sha256",range(first,last+1))
+        yield from inspect_interval(root,root,pin,sensitivity,range(first+1,last+1))
+        return
     steps = range(178,201)
     run = root/"hot200"
     parent = root/"z86-collapse"
     for path in (run,parent):
         pinned_provenance(path,root/"hot200.sha256",steps)
-    costs = {int(r["step"]):r for r in read(parent/"solver.csv")}
-    responses = read(root/"sensitivity/response.csv")
-    pairs = iter(read(root/"sensitivity/pairs.csv"))
-    previous,start,_ = state(parent/"ck/ck_000000177.h5",precise=True)
+    yield from inspect_interval(run,parent,parent,root/"sensitivity",steps,86)
+
+
+def inspect_interval(run,parent,ledger,sensitivity,steps,nz=None):
+    costs = {int(r["step"]):r for r in read(ledger/"solver.csv")}
+    responses = read(sensitivity/"response.csv")
+    pairs = iter(read(sensitivity/"pairs.csv"))
+    previous,start,old = state(parent/f"ck/ck_{steps.start-1:09d}.h5",precise=True)
+    if nz is None:
+        nz = len(old["T"])
     for n,response in zip(steps,responses,strict=True):
         header,clock,s = state(run/f"ck/ck_{n:09d}.h5",precise=True)
         cfg = checkpoint_config(header)
         group,c = band(cfg["radiation"]["edges_ev"])
         dt = float(response["dt"])
         require(group==3 and cfg["solver"]["newton_tol"]==1e-6 and int(response["step"])==n
-                and dt>0 and len(s["T"])==86 and s["r"][0]==0,"Unexpected state")
+                and dt>0 and len(s["T"])==nz and s["r"][0]==0 and s["r"]==old["r"],"Unexpected state")
         require(previous==header and clock_after(start,dt)==clock and dt==float(costs[n]["dt_s"])
                 and clock==(float(costs[n]["time_s"]),float(costs[n]["time_lo_s"])),
                 "Broken continuation")
@@ -67,7 +79,7 @@ def verify(root):
 
 
 if __name__=="__main__":
-    data = list(verify(Path(sys.argv[1])))
+    data = list(verify(*map(Path,sys.argv[1:])))
     out = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     out.writeheader()
     out.writerows(data)
