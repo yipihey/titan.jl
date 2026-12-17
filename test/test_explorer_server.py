@@ -1071,7 +1071,7 @@ kinetics="primordial_coupled"
                     parent=dict(step=3,file=file,sha256=hashlib.sha256(b"checkpoint").hexdigest()))
         (child/"provenance.json").write_text(json.dumps(meta))
         (child/"status.toml").write_text('state = "running"\nstep = 4\n')
-        config = b"[radiation]\ntransient_ir = true\nmatched_ir = true\n"
+        config = b"[radiation]\ntransient_ir = true\nmatched_ir = true\n[solver]\nprecond_lw = true\n"
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
         a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
@@ -1080,6 +1080,8 @@ kinetics="primordial_coupled"
         self.assertEqual((entry["parent_run"],entry["parent_step"]),("run11",3))
         self.assertTrue(entry["transient_ir"])
         self.assertTrue(entry["matched_ir"])
+        self.assertTrue(entry["precond_lw"])
+        self.assertIn("LW angular preconditioner",entry["label"])
         self.assertNotIn("/private",json.dumps(entry))
         self.assertNotIn("_branch",entry)
         for selection in ([b],[a,a,b]):
@@ -1091,6 +1093,7 @@ kinetics="primordial_coupled"
         (child/"config.toml").write_bytes(config+b"# changed")
         self.assertNotIn("transient_ir",catalog([a,b])[1])
         self.assertNotIn("matched_ir",catalog([a,b])[1])
+        self.assertNotIn("precond_lw",catalog([a,b])[1])
         meta["parent"]["file"] = "../"+file
         (child/"provenance.json").write_text(json.dumps(meta))
         self.assertNotIn("parent_run",catalog([a,b])[1])

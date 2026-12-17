@@ -498,12 +498,12 @@ class Run:
             self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
             self.frozen_version = self.version()
 
-    def geometry(self):
+    def geometry(self,inputs=None):
         if self.snapshot is not None:
             return self.snapshot.get("regular_sphere",False), self.snapshot.get("central_work")
         if not (self.managed or self.julia_output):
             return False,None
-        checkpoint,config = checkpoint_config(self.root)
+        checkpoint,config = checkpoint_config(self.root) if inputs is None else inputs
         mesh = config.get("mesh")
         sphere = (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
                   and mesh.get("regular_centre") is True)
@@ -536,7 +536,8 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
-        geometry = self.geometry()
+        inputs = checkpoint_config(self.root) if self.managed else None
+        geometry = self.geometry(inputs)
         sphere,work = geometry
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
                      profile_layout=profiles.LAYOUT, text_layout=profiles.TEXT_LAYOUT,
@@ -573,6 +574,10 @@ class Run:
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
+            _, config = inputs
+            if config.get("solver",{}).get("precond_lw") is True:
+                entry["precond_lw"] = True
+                recipe += " · LW angular preconditioner"
             transient_ir = matched_ir = False
             if args[0]=="branch" and isinstance(source.get("parent"),dict):
                 parent = source["parent"]
@@ -581,7 +586,6 @@ class Run:
                 if (type(step) is int and step>=0 and isinstance(digest,str) and len(digest)==64
                         and parent.get("file")==f"ck_{step:09d}.h5" and isinstance(parent.get("sha256"),str)):
                     entry["_branch"] = digest,step,parent["sha256"]
-                _, config = checkpoint_config(self.root)
                 radiation = config.get("radiation",{})
                 transient_ir = radiation.get("transient_ir") is True
                 matched_ir = transient_ir and radiation.get("matched_ir") is True

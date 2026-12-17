@@ -1,4 +1,5 @@
 """Matched early 101-shell states and work, separating first calls per process."""
+import argparse
 import csv
 import json
 import math
@@ -9,31 +10,55 @@ import tomllib
 
 from check_native_cloud_lw import read, require
 from cloud_prefix import continuation_step
-from compare_cloud_states import compare
+from compare_cloud_states import check_enabled, compare
+from run_lw_cloud import REVISION, SEGMENTS
 
 
-def costs(original,checked):
-    models = [(original,"f3655f905a305c94740e5b13b1698f3f278908e5"),
-              (checked,"204d15a431fc3f8ffcfcfba7ed44514495c27b09")]
-    segments = [("z101",1,34),("z101-1M",35,52),("z101-3M",53,65)]
-    for root,_ in models:
-        for (parent,_,last),(child,_,_) in zip(segments,segments[1:]):
-            require(continuation_step(root/parent,root/child)==last,"Different restart")
+def initial_states(original,checked,precond_lw):
     initial = "z101/ck/ck_000000000.h5"
-    subprocess.run(["h5diff","-q",original/initial,checked/initial],check=True)
-    for run,first,last in segments:
-        for name in ("Manifest.toml","config.toml","boundary.toml"):
-            require((original/run/name).read_bytes()==(checked/run/name).read_bytes(),
-                    "Different "+name)
-        end = run+f"/ck/ck_{last:09d}.h5"
-        fields = {r["field"]:r for r in compare(original/end,checked/end)}
+    for name in ("Manifest.toml","boundary.toml"):
+        require((original/"z101"/name).read_bytes()==(checked/"z101"/name).read_bytes(),
+                "Different "+name)
+    configs = [(root/"z101/config.toml").read_bytes() for root in (original,checked)]
+    if precond_lw:
+        check_enabled(*(tomllib.loads(x.decode()) for x in configs),"solver","precond_lw")
+        for group in ("/meta","/state"):
+            subprocess.run(["h5diff","-q",original/initial,checked/initial,group,group],check=True)
+        require(all(not r["changed"] for r in compare(original/initial,checked/initial,precond_lw=True)),
+                "Different initial state")
+    else:
+        require(configs[0]==configs[1],"Different config.toml")
+        subprocess.run(["h5diff","-q",original/initial,checked/initial],check=True)
+
+
+def costs(original,checked,*,precond_lw=False,segments=3):
+    gas = "204d15a431fc3f8ffcfcfba7ed44514495c27b09"
+    models = [(original,gas if precond_lw else "f3655f905a305c94740e5b13b1698f3f278908e5"),
+              (checked,REVISION if precond_lw else gas)]
+    initial_states(original,checked,precond_lw)
+    previous = {root:0 for root,_ in models}
+    for i,((run,target),reference_last) in enumerate(zip(SEGMENTS[:segments],(34,52,65))):
+        endpoints,states = {},{}
+        for root,revision in models:
+            segment = root/run
+            if i:
+                require(continuation_step(root/SEGMENTS[i-1][0],segment)==previous[root],"Different restart")
+            states[root] = status = tomllib.loads((segment/"status.toml").read_text())
+            provenance = json.loads((segment/"provenance.json").read_text())
+            last = status["step"]
+            require(provenance["git"]==revision and status["state"]=="target"
+                    and (status["time_s"],status["time_lo_s"])==(float(target),0.),
+                    "Unexpected endpoint")
+            if root==original or not precond_lw:
+                require(last==reference_last,"Different control step count")
+            endpoints[root] = segment/f"ck/ck_{last:09d}.h5"
+        fields = {r["field"]:r for r in compare(endpoints[original],endpoints[checked],precond_lw=precond_lw)}
         require(fields["T"]["entries"]==101 and fields["r"]["changed"]==0,"Wrong grid")
         for root,revision in models:
             segment = root/run
-            status = tomllib.loads((segment/"status.toml").read_text())
-            provenance = json.loads((segment/"provenance.json").read_text())
-            require(provenance["git"]==revision and status["state"]=="target"
-                    and status["step"]==last,"Unexpected endpoint")
+            status = states[root]
+            first,last = previous[root]+1,status["step"]
+            previous[root] = last
             rows = read(segment/"solver.csv")
             require([int(r["step"]) for r in rows]==list(range(first,last+1)) and
                     all(r["mode"]=="trbdf2" for r in rows),"Incomplete history")
@@ -48,7 +73,12 @@ def costs(original,checked):
 
 
 if __name__=="__main__":
-    rows = list(costs(*map(Path,sys.argv[1:])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--precond-lw",action="store_true")
+    parser.add_argument("--segments",type=int,choices=(1,2,3),default=3)
+    parser.add_argument("original",type=Path)
+    parser.add_argument("checked",type=Path)
+    rows = list(costs(**vars(parser.parse_args())))
     out = csv.DictWriter(sys.stdout,fieldnames=rows[-1],lineterminator="\n")
     out.writeheader()
     out.writerows(rows)
