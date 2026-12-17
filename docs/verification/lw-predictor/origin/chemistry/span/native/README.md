@@ -1,5 +1,10 @@
 # Does weak Lyman–Werner radiation slow the native cloud?
 
+**The answer changes later in collapse.** In the [three-body formation
+interval](collapse/README.md), LW alone exceeded the ordinary update
+criterion on 19 corrections at step 83. The comparison below covers
+the earlier, more dilute cloud.
+
 **Keep the native timestep and Newton tests.** Removing group 3 from
 the maximum of the recorded timestep errors changes zero of 88 estimates,
 including both rejections. Across 680 accepted Newton updates within

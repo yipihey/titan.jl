@@ -19,9 +19,11 @@ function observe(st,trial,nk,L,cfg,dt,theta,it,w,scale,trace,alpha,sc,dmax)
     rest = copy(nk.δ)
     wf = NK._row_weights(trial,L,trace)
     lw = residual = other = 0.0
+    peak = 1
     for i in eachindex(rest)
         j = mod1(i,L.neqn)
         val = abs(nk.R_try[i]) / (scale[i]>0 ? scale[i] : 1.) * wf[i]
+        val>max(residual,other) && (peak=i)
         if j==Titan.Residuals.idx_E(L,3) || j==Titan.Residuals.idx_F(L,3)
             x = alpha*rest[i]
             dx = j==Titan.Residuals.idx_E(L,3) ? abs(NK.posmap(x)-1) : abs(x)
@@ -34,10 +36,11 @@ function observe(st,trial,nk,L,cfg,dt,theta,it,w,scale,trace,alpha,sc,dmax)
     end
     nonlw = first(NK._measure_step_dmax(st,rest,w,L,trace,alpha,sc))
     @assert max(lw,nonlw)==dmax && isfinite(max(residual,other))
-    push!(corrections,(;step=st.step+1,dt,theta,it,alpha,dmax,lw,nonlw,residual,other))
+    push!(corrections,(;step=st.step+1,dt,theta,it,alpha,dmax,lw,nonlw,residual,other,
+        gmres_total=nk.gmres_total,block=cld(peak,L.neqn),row=mod1(peak,L.neqn)))
 end
 
-function install_observer(root)
+function install_observer(root; transform=identity)
     file,body = source_function(root,"solver/NewtonKrylov.jl","newton_solve!";
         supported=("a2e0c9d4702e22afa5bc983eeca52ca800cc3e832469c12299a7e31b69c984b7",))
     marker="copyto!(st, st_try)"
@@ -46,11 +49,11 @@ function install_observer(root)
     # The crease release uses the previous line search length.
     body=replace(body,r"(α_last, sc_it\)\s+Main.observe\(.*?,trace_x_weight,)α,"=>s"\1α_last,")
     @assert count("trace_x_weight,α_last,sc_it,dmax_acc)",body)==1
-    Base.include_string(NK,body,file)
+    Base.include_string(NK,transform(body),file)
     install_error_trace()
 end
 
-function replay(root,lit,out,mode="initial")
+function replay(root,lit,out,mode="initial",step="0",cap="Inf")
     nz = Experiment.TOML.parsefile(joinpath(root,"status.toml"))["nz"]
     @assert nz in (71,100)
     inner = nz==71 ? "53.855921754125774" : "0.03"
@@ -63,8 +66,22 @@ function replay(root,lit,out,mode="initial")
     elseif mode=="branch"
         Experiment.main(["branch",out,root,string(nz),"-1","default",inner,"256","5400",
                          "1","1","3.15576e13",lit,"","false"])
+    elseif mode=="step"
+        # Use the original proposed duration, including retries, unless
+        # explicitly testing a different proposal from the same checkpoint.
+        i = parse(Int,step)
+        path = joinpath(root,"ck","ck_"*lpad(string(i-1),9,'0')*".h5")
+        st,cfg = Experiment.load_checkpoint(path)
+        @assert st.step==i-1 && cfg==Experiment.load_config(joinpath(root,"config.toml"))
+        bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
+        tables = Experiment.H2Inputs.load(lit)
+        Experiment.CIAInputs.prepare(lit,cfg,tables)
+        lines = Experiment.H2Coupling(tables,nz)
+        prob = (;st,cfg,bc)
+        Experiment.initialize(out,prob)
+        Experiment.run(out,prob,1,5400.,1,1,3.15576e14;lines,dt_cap=parse(Float64,cap))
     else
-        error("Expected initial or branch")
+        error("Expected initial, branch or step")
     end
     for (rows,name) in ((history,"errors"),(corrections,"corrections"))
         for row in rows
@@ -72,5 +89,7 @@ function replay(root,lit,out,mode="initial")
         end
     end
 end
-install_observer(ARGS[1])
-Base.invokelatest(replay,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    install_observer(ARGS[1])
+    Base.invokelatest(replay,ARGS...)
+end
