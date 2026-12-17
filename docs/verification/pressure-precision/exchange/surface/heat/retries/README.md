@@ -44,6 +44,10 @@ tolerance and LW brings none. The columns `without_g1` to `without_g6`
 report these maxima. This is an attribution diagnostic. It cannot
 predict a new solution or justify dropping any term.
 
+The [coupled correction trial](../closure/README.md) reduces
+retained GMRES work at identical times while keeping every gas
+and line acceptance criterion active.
+
 The [heating sensitivity](../../README.md) already constrains LW
 accuracy before this interval. The [shielding range](../README.md)
 remains a physical limitation in these hotter shells.

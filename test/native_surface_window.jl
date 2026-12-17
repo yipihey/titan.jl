@@ -18,9 +18,10 @@ function record_surface(out,st,cfg,bc,L,n)
           has_protostar=Int(surf.has_protostar)))
 end
 
-function refine_window(lit,root,out,start,stop,n,bins;control=true)
+function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     @assert 0<=start<stop && first(bins)==1 && all(>(0),diff(bins))
+    @assert !final_only || (!control && bins==[1])
     pin=joinpath(root,"pin","prefix.sha256")
     verify_cloud_inputs(root,pin,start,stop)
     cfg=Titan.load_config(joinpath(root,"config.toml"))
@@ -38,17 +39,17 @@ function refine_window(lit,root,out,start,stop,n,bins;control=true)
         lines=H2Coupling(tables,st.nz)
         check_h2_mode(st,cfg,lines)
         record_surface(dir,st,cfg,bc,L,n)
-        for ref in start+1:stop
+        for ref in (final_only ? stop : start+1):stop
             expected=archived_cloud_state(root,cfg,ref)
             origin=_clock(st)
-            @assert Titan.State.clock_after(origin...,expected.dt)==_clock(expected)
+            @assert final_only || Titan.State.clock_after(origin...,expected.dt)==_clock(expected)
             for bin in 1:count
-                goal=Titan.State.clock_after(origin...,expected.dt*(bin/count))
+                goal=final_only ? _clock(expected) : Titan.State.clock_after(origin...,expected.dt*(bin/count))
                 @assert _clock(st)<goal
                 while _clock(st)<goal
                     before=copy(st)
                     gm,transfers=nk.gmres_total,lines.transfers
-                    cap=count==1 && control ? Inf : refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,true;balanced=true)
+                    cap=count==1 && control ? Inf : refinement_cap(_clock(st),goal,st.dt_next,cfg.solver.dt_min,true;balanced=!final_only)
                     timing=@timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
                     res=timing.value
                     @assert res.ok && res.mode===:trbdf2 && _clock(before)<_clock(st)<=goal

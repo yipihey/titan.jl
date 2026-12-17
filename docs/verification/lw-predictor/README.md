@@ -1,5 +1,14 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+On Run 92, [thermal sensitivity](../pressure-precision/exchange/surface/README.md)
+becomes important by step 192 even with little shielded dissociation.
+The [hot-core retry trace](../pressure-precision/exchange/surface/heat/retries/README.md)
+finds 81 failed gas checks in three steps. Suppressing the LW
+residual alone in the diagnostic clears none. A [coupled radiation
+correction](../pressure-precision/exchange/surface/heat/closure/README.md)
+cuts retained linear iterations from 272 to 133 in a matched-time
+experiment with the original tolerances.
+
 The [central pressure precision audit](../pressure-precision/README.md)
 compares three 101-shell solver histories. At three million years the
 first-face pressure force is unresolved, while pressure moments through

@@ -44,10 +44,11 @@ const corrections = NamedTuple[]
 # Called at a normal convergence exit, before final acceptance and
 # the next H₂ transfer. Keep the original solution if a guard fails.
 function test_groups!(st,old,nk,cfg,bc,L,dt,theta,sc,scale,weight,trace_weight,
-                      tol,cap,tr,dmax,iteration,guarded)
+                      tol,cap,tr,dmax,iteration,guarded;gate=nothing)
     cfg.mesh.mode==:eulerian && is_spherical(cfg.mesh) || error("Expected a fixed sphere")
     before = _line_snapshot(st,old,cfg,bc,L,dt,theta,nothing)
     original = before[:residual]
+    gate !== nothing && gate(before) && return weight,tr,dmax
     thermal = compute_scales(st,cfg;dt).rad_therm
     # For the guarded arm restrict each relative change to the present
     # dimensionless residual and demand non-increase on the full system.
@@ -69,7 +70,8 @@ function test_groups!(st,old,nk,cfg,bc,L,dt,theta,sc,scale,weight,trace_weight,
     same = thermal==sc.rad_therm==sc_new.rad_therm
     accepted = same && count>0 && proposed<start && dmax+change<=tol &&
                isfinite(merit) && merit<=cap && (!guarded || merit<=tr) &&
-               Titan.NewtonKrylov._admissible_convection(trial,L,cfg,sc_new,tol)
+               Titan.NewtonKrylov._admissible_convection(trial,L,cfg,sc_new,tol) &&
+               (gate === nothing || gate(after))
     push!(corrections,(;theta,dt,iteration,count,change,dmax,tol,tr,merit,cap,
                         same,start,proposed,accepted))
     if accepted

@@ -34,14 +34,17 @@ def bracket(samples,origin):
     return previous,None
 
 
-def schedule(steps,start,count,anchors):
+def schedule(steps,start,count,anchors,*,control=True,final_only=False):
     """Match solver proposals to all targets, including multi-step subdivisions."""
     n = start
     for ref,(left,right,dt) in anchors.items():
-        require(clock_after(left,dt)==right,"Reference is not a free step")
+        if final_only:
+            require(count==1 and not control and len(anchors)==1,"Expected a single target")
+        else:
+            require(clock_after(left,dt)==right,"Reference is not a free step")
         t = left
         for i in range(1,count+1):
-            goal = clock_after(left,dt*(i/count))
+            goal = right if final_only else clock_after(left,dt*(i/count))
             require(t<goal,"Unresolvable target")
             while t<goal:
                 r = next(steps,None)
@@ -51,14 +54,20 @@ def schedule(steps,start,count,anchors):
                 duration = r["dt_s"]
                 require(t<end<=goal and clock_after(t,duration)==end,"Incorrect solver clock")
                 require(0<duration<=min(r["proposal"],r["cap"]),"Step exceeds proposal or cap")
-                if count==1:
+                if count==1 and control:
                     require(n==ref and duration==dt and math.isinf(r["cap"]),"Control changed")
+                else:
+                    # Only the minimum is used. The final target may be many
+                    # proposals away and its distance may round upward.
+                    allowed=min(r["cap"],r["proposal"]) if final_only else r["cap"]
+                    require(math.isfinite(r["cap"]) and clock_after(t,allowed)<=goal,
+                            "Cap overshoots target")
                 yield ref,r,end==right
                 t = end
     require(next(steps,None) is None,"Unexpected step after target")
 
 
-def solution(root,trial,start,stop,count):
+def solution(root,trial,start,stop,count,*,control=True,final_only=False):
     if not __debug__:
         raise RuntimeError("Enable assertions for check_cloud_surface")
     pin=root/"pin"
@@ -75,10 +84,13 @@ def solution(root,trial,start,stop,count):
         right=(r["time_s"],r["time_lo_s"])
         anchors[n]=(left,right,r["dt_s"])
         left=right
+    if final_only:
+        anchors={stop:(origin,left,elapsed(origin,left))}
     with contextlib.redirect_stdout(io.StringIO()):
         check(trial,trial/"diagnostics.csv")
     samples=list(rows(trial/"surface.csv"))
-    require(samples[0]["step"]==start and samples[0]["edge"]==0,"Need an unflagged initial state")
+    require(samples[0]["step"]==start and (not control or samples[0]["edge"]==0),
+            "Unexpected initial state")
     faces=iter(rows(trial/"faces.csv"))
     surface_faces={int(r["step"]):int(r["j_surface"])-1 for r in rows(pin/"diagnostics.csv")}
     fixed=next(surface_faces[i] for i in anchors if surface_faces[i])
@@ -97,7 +109,7 @@ def solution(root,trial,start,stop,count):
     check_sample(samples[0],start,origin,initial)
     energies=rows(trial/"conservation.csv")
     stages=iter(read(trial/"lines.csv"))
-    data=schedule(rows(trial/"steps.csv"),start,count,anchors)
+    data=schedule(rows(trial/"steps.csv"),start,count,anchors,control=control,final_only=final_only)
     result=[]
     first,last=bracket(samples,origin)
     prior=initial
@@ -115,7 +127,7 @@ def solution(root,trial,start,stop,count):
         require([(int(x["step"]),x["stage"]) for x in pair]==[(step,"midpoint"),(step,"endpoint")],
                 "Wrong line stages")
         defect=verify_lines(pair,e,r["dt_s"],cfg["solver"]["h2_coupling_tol"])
-        if count==1:
+        if count==1 and control:
             subprocess.run(["h5diff","-q",root/f"ck/ck_{ref:09d}.h5",file],check=True)
             orig=refs[ref]
             require(all(orig[k]==r[k] for k in ("newton","gmres","error_estimate")) and
@@ -123,11 +135,11 @@ def solution(root,trial,start,stop,count):
                     "Solver decisions differ")
         totals.append((r,e,defect))
         if aligned:
-            _,stamp,control=state(root/f"ck/ck_{ref:09d}.h5",precise=True)
+            _,stamp,reference=state(root/f"ck/ck_{ref:09d}.h5",precise=True)
             require(clock==stamp,"Missed reference time")
             def difference(key,relative=False):
                 return max(abs(a-b)/(abs(b) if relative else 1)
-                           for a,b in zip(q[key],control[key],strict=True))
+                           for a,b in zip(q[key],reference[key],strict=True))
             mass=q["m"][fixed]/M_SUN
             duration=anchors[ref][2]
             result.append(dict(bins=count,reference=ref,step=step,elapsed_s=elapsed(origin,clock),

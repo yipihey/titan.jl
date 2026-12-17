@@ -13,7 +13,7 @@ class ClockTest(unittest.TestCase):
         for j,(duration,bin_id) in enumerate(((1,1),(1,1),(2,2)),191):
             hi,lo=clock_after(self.start,(1,2,4)[j-191]*self.dt/4)
             self.steps.append(dict(step=j,ref=191,bin=bin_id,time_s=hi,time_lo_s=lo,
-                                   dt_s=duration*self.dt/4,proposal=self.dt,cap=self.dt/2))
+                                   dt_s=duration*self.dt/4,proposal=self.dt,cap=self.dt/(4 if j==192 else 2)))
 
     def check(self):
         return list(schedule(iter(self.steps),190,2,self.anchors))
@@ -26,13 +26,22 @@ class ClockTest(unittest.TestCase):
         self.assertEqual(bracket(samples[:1],self.start),(self.dt/4,None))
 
     def test_invalid_replay(self):
-        for key,bad in (("cap",0.),("step",191),("bin",2),("time_lo_s",0.)):
+        for key,bad in (("cap",0.),("cap",self.dt),("step",191),("bin",2),("time_lo_s",0.)):
             old=self.steps[1][key]
             self.steps[1][key]=bad
             self.assertRaises(ValueError,self.check)
             self.steps[1][key]=old
         self.steps.pop()
         self.assertRaises(ValueError,self.check)
+
+    def test_single_final_target(self):
+        steps=[dict(r,ref=193,bin=1) for r in self.steps]
+        def run():
+            return list(schedule(iter(steps),190,1,{193:self.anchors[191]},
+                                 control=False,final_only=True))
+        self.assertEqual([end for _,_,end in run()],[False,False,True])
+        steps[1]["cap"]=self.dt
+        self.assertRaises(ValueError,run)
 
 
 if __name__=="__main__":
