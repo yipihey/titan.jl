@@ -76,6 +76,10 @@ state. It does not quantify the error from the rate inconsistency.
 See the [previous cycle tests](../../z19-ion-secant/newton/secant/turnover/chemistry/README.md).
 No rates or thermodynamics were changed.
 
+The [stationary HD calculation](pool/README.md) follows Run 92 through
+step 151 and measures the current when all three paths share a common
+equilibrium ratio at fixed temperature and hydrogen composition.
+
 ## Work and memory
 
 Nine sampled Run 92 status records between steps 130 and 141 show

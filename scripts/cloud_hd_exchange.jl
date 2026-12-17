@@ -18,15 +18,7 @@ function exchange_modes(a,b,c,d)
     (;equilibrium_Dp=a*d/product,equilibrium_HD=a*c/product,slow_s=1/slow,fast_s=1/fast)
 end
 
-function stationary_hd(a,b,c,d,e,f)
-    # Cofactors of the three-state rate matrix give positive weights.
-    # The extra pair e,f can sustain a current around the reaction cycle.
-    all(x -> isfinite(x) && x>=0, (e,f)) || error("Invalid neutral exchange rates")
-    D = b*d+(b+c)*f
-    Dp = a*(d+f)+e*d
-    HD = a*c+e*(b+c)
-    return HD/(D+Dp+HD)
-end
+include("hd_stationary.jl")
 
 function exchange_history(root,pin,out,last)
     verify_cloud_inputs(root,pin,0,last)
