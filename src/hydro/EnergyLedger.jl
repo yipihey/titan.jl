@@ -76,8 +76,8 @@ function _energy_components(st::SimState, cfg::TitanConfig, ext_halo)
         for g in 1:ng
             E_rad += _Wide(st.E[g,k]) * volume
         end
-        if !isempty(st.ir_lo)
-            E_rad += _Wide(st.ir_lo[k]) * volume
+        for g in axes(st.E_lo,1)
+            E_rad += _Wide(st.E_lo[g,k]) * volume
         end
     end
     (;E_int, E_kin, E_turb, E_rad, E_grav)

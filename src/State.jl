@@ -84,21 +84,33 @@ mutable struct SimState
     h2_pops::Matrix{Float64}       # optional H₂ ALI warm-start level populations (nh2lev × nz)
     # Half-chord means relative to the group 1 incident bath.
     ir_history::Matrix{Float64}
-    # Rounding remainder of the independently evolved group 1 energy
-    # density on a fixed transient IR grid. Empty in other modes.
-    ir_lo::Vector{Float64}
+    # Rounding remainders for the leading radiation groups, in E order.
+    # Zero rows without angular history, one for IR or all for exchange.
+    E_lo::Matrix{Float64}
     # Step controller state
     ctrl::StepControllerState
 end
 
 ir_shape(nz,cfg) = cfg.radiation.transient_ir ? (nz*(nz+1)÷2,4) : (0,0)
-ir_size(nz,cfg) = cfg.radiation.transient_ir ? nz : 0
+energy_shape(nz,cfg) = (cfg.radiation.compensated_exchange ? cfg.radiation.ngroups :
+                       Int(cfg.radiation.transient_ir), nz)
+
+# Keep the v2.2 diagnostic interface as a writable view, without a
+# second copy of the IR remainder that could diverge on restart.
+@inline function Base.getproperty(s::SimState, key::Symbol)
+    key === :ir_lo || return getfield(s,key)
+    lo = getfield(s,:E_lo)
+    isempty(lo) ? view(lo,1:0) : view(lo,1,:)
+end
+Base.propertynames(::SimState, private::Bool=false) = (fieldnames(SimState)..., :ir_lo)
 
 function check_ir_storage(st,cfg)
-    length(st.ir_lo)==ir_size(st.nz,cfg) || throw(DimensionMismatch("IR energy remainder"))
-    for k in eachindex(st.ir_lo)
-        E,lo = st.E[1,k],st.ir_lo[k]
-        isfinite(E) && isfinite(lo) && E+lo==E || error("Invalid IR energy remainder in shell $k")
+    size(st.E_lo)==energy_shape(st.nz,cfg) || throw(DimensionMismatch("Radiation energy remainders"))
+    size(st.E)==(st.ngroups,st.nz) && size(st.E_lo,1)<=st.ngroups ||
+        throw(DimensionMismatch("Radiation energy groups"))
+    for k in axes(st.E_lo,2), g in axes(st.E_lo,1)
+        E,lo = st.E[g,k],st.E_lo[g,k]
+        isfinite(E) && isfinite(lo) && E+lo==E || error("Invalid energy remainder in group $g shell $k")
     end
 end
 
@@ -135,7 +147,7 @@ function SimState(nz::Int, cfg::TitanConfig;
         zeros(Float64, ng, nz),
         zeros(Float64, ns, nz),
         Y_nuc,
-        zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)), zeros(ir_size(nz,cfg)),
+        zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)), zeros(energy_shape(nz,cfg)),
         StepControllerState(),
     )
 end
@@ -146,14 +158,14 @@ function Base.copy(s::SimState)
         s.step, s.time, s.time_lo, s.dt, s.dt_next,
         copy(s.r), copy(s.m), copy(s.u), copy(s.F), copy(s.w),
         copy(s.rho), copy(s.T), copy(s.E), copy(s.x_chem), copy(s.Y_nuc), copy(s.h2_pops),
-        copy(s.ir_history), copy(s.ir_lo), copy(s.ctrl),
+        copy(s.ir_history), copy(s.E_lo), copy(s.ctrl),
     )
 end
 
 function Base.copyto!(dst::SimState, src::SimState)
     dst.nz == src.nz && dst.ngroups == src.ngroups &&
         dst.nspecies == src.nspecies && dst.nnuc == src.nnuc &&
-        dst.nh2lev == src.nh2lev && length(dst.ir_lo)==length(src.ir_lo) ||
+        dst.nh2lev == src.nh2lev && size(dst.E_lo)==size(src.E_lo) ||
         error("SimState shape mismatch in copyto!")
     dst.step    = src.step
     dst.time    = src.time
@@ -172,7 +184,7 @@ function Base.copyto!(dst::SimState, src::SimState)
     copyto!(dst.Y_nuc, src.Y_nuc)
     copyto!(dst.h2_pops, src.h2_pops)
     copyto!(dst.ir_history, src.ir_history)
-    copyto!(dst.ir_lo, src.ir_lo)
+    copyto!(dst.E_lo, src.E_lo)
     copyto!(dst.ctrl, src.ctrl)
     return dst
 end
@@ -187,7 +199,7 @@ function Base.isequal(a::SimState, b::SimState)
            isequal(a.rho, b.rho) && isequal(a.T, b.T) &&
            isequal(a.E, b.E) && isequal(a.x_chem, b.x_chem) &&
            isequal(a.Y_nuc, b.Y_nuc) && isequal(a.h2_pops, b.h2_pops) &&
-           isequal(a.ir_history,b.ir_history) && isequal(a.ir_lo,b.ir_lo) && isequal(a.ctrl, b.ctrl)
+           isequal(a.ir_history,b.ir_history) && isequal(a.E_lo,b.E_lo) && isequal(a.ctrl, b.ctrl)
 end
 
 """

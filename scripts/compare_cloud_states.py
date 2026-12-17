@@ -5,6 +5,7 @@ The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
+With --compensated-exchange only radiation.compensated_exchange may be enabled.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
@@ -17,6 +18,7 @@ reference peak and is undefined when that peak is zero.
 For v2.2 transient IR, E and E_1 differences include the low part.
 Displayed endpoint energies are rounded and may coincide. ir_lo
 reports the low parts separately, zero for an older reference.
+For v2.3 all group energies include the low parts stored in E_lo.
 """
 import argparse
 import csv
@@ -36,7 +38,7 @@ def checkpoint_time(version,meta):
     t = float(meta["time"])
     if version=='"titan-v2.0"':
         lo = 0.
-    elif version in ('"titan-v2.1"', '"titan-v2.2"') and "time_lo" in meta:
+    elif version in ('"titan-v2.1"', '"titan-v2.2"', '"titan-v2.3"') and "time_lo" in meta:
         lo = float(meta["time_lo"])
     else:
         raise ValueError("Unknown checkpoint format or missing low clock")
@@ -74,15 +76,26 @@ def read(path, *, include_h2=True, precise=False):
         if name in ("E", "F", "x_chem", "Y_nuc"):
             for col in range(dims[1]):
                 data[f"{name}_{col+1}"] = values[col::dims[1]]
-    if version.strip()=='"titan-v2.2"' and checkpoint_config(config)["radiation"]["transient_ir"]:
+    # Config.jl omits the transient_ir key when the default is false.
+    radiation=checkpoint_config(config)["radiation"]
+    wide=version.strip()=='"titan-v2.3"'
+    if wide != radiation.get("compensated_exchange",False) or wide and not radiation.get("transient_ir"):
+        raise ValueError("Inconsistent compensated checkpoint")
+    if wide or version.strip()=='"titan-v2.2"' and radiation.get("transient_ir",False):
+        key="E_lo" if wide else "ir_lo"
         output = subprocess.check_output(
-            ["h5dump","-y","-m","%.17g","-d","/state/ir_lo",path], text=True)
+            ["h5dump","-y","-m","%.17g","-d","/state/"+key,path], text=True)
+        shape,=re.findall(r"DATASPACE  SIMPLE \{ \( ([0-9, ]+) \)",output)
+        expected=(len(data["E_1"]),radiation["ngroups"]) if wide else (len(data["E_1"]),)
         block, = re.findall(r"DATA \{\n(.*?)\n\s*\}", output, re.S)
         tail = list(map(float,block.split(",")))
-        if len(tail)!=len(data["E_1"]) or any(
-                not math.isfinite(lo) or E+lo!=E for E,lo in zip(data["E_1"],tail)):
-            raise ValueError("Invalid IR low parts")
-        data["ir_lo"] = tail
+        energy=data["E" if wide else "E_1"]
+        if tuple(map(int,shape.split(",")))!=expected or len(tail)!=len(energy) or any(
+                not math.isfinite(lo) or E+lo!=E for E,lo in zip(energy,tail)):
+            raise ValueError("Invalid radiation low parts")
+        data["radiation_lo" if wide else "ir_lo"] = tail
+        if wide:
+            data["ir_lo"]=tail[::expected[1]]
     return config, clock if precise else clock[0], data
 
 
@@ -158,13 +171,20 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False, transient_ir=False):
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False, transient_ir=False, compensated_exchange=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir))>1:
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,compensated_exchange))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
+    elif compensated_exchange:
+        base,control=checkpoint_config(cfg),checkpoint_config(other)
+        if base["radiation"].get("transient_ir") is not True or base["radiation"].get("compensated_exchange",False) is not False:
+            raise ValueError("Expected the original transient IR solver")
+        base["radiation"]["compensated_exchange"]=True
+        if base!=control or control["radiation"]["compensated_exchange"] is not True:
+            raise ValueError("Only compensated_exchange may be enabled")
     elif transient_ir:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if (base["radiation"].get("transient_ir",False) is not False
@@ -187,14 +207,24 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=Fal
     if "ir_lo" in a or "ir_lo" in b:
         for data in (a,b):
             data.setdefault("ir_lo", [0.] * len(data["E_1"]))
+            if "radiation_lo" not in data and ("radiation_lo" in a or "radiation_lo" in b):
+                width=len(data["E"])//len(data["ir_lo"])
+                data["radiation_lo"]=[0.]*len(data["E"])
+                data["radiation_lo"][::width]=data["ir_lo"]
     if a.keys() != b.keys():
         raise ValueError("Different group or species counts")
     pairs = list(outer_fields(a,b)) if split_core else [(name,a[name],b[name]) for name in a]
-    low = next(((x,y) for name,x,y in pairs if name=="ir_lo"),None)
+    tails = {name:(x,y) for name,x,y in pairs if name in ("ir_lo","radiation_lo")}
+    low = {"E":tails.get("ir_lo"),"E_1":tails.get("ir_lo")}
+    if "radiation_lo" in tails:
+        low["E"]=tails["radiation_lo"]
+        width=len(low["E"][0])//len(tails["ir_lo"][0])
+        for i in range(width):
+            low[f"E_{i+1}"]=tuple(t[i::width] for t in low["E"])
     for name,x,y in pairs:
         if len(x) != len(y):
             raise ValueError("Different shapes for "+name)
-        yield differences(clock[0], name, x, y, low if name in ("E","E_1") else None)
+        yield differences(clock[0], name, x, y, low.get(name))
 
 
 def differences(time, name, x, y, low=None):
@@ -224,6 +254,7 @@ if __name__ == "__main__":
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
+    control.add_argument("--compensated-exchange", action="store_true")
     control.add_argument("--transient-ir", action="store_true")
     control.add_argument("--momentum", action="store_true")
     control.add_argument("--split-core", action="store_true")
@@ -234,7 +265,8 @@ if __name__ == "__main__":
     writer = None
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
-                       no_convection=args.no_convection,transient_ir=args.transient_ir):
+                       no_convection=args.no_convection,transient_ir=args.transient_ir,
+                       compensated_exchange=args.compensated_exchange):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

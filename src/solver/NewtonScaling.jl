@@ -14,7 +14,7 @@ end
 @inline _posmap_inv(y::Float64)::Float64 = y >= 1.0 ? _posmap_inv_increment(y-1) : -_posmap_inv_increment(1/y-1)
 
 @inline _radiation_step(d,g,st) =
-    _linear_to_posmap_step(d; compensated=(g == 1 && !isempty(st.ir_lo)))
+    _linear_to_posmap_step(d; compensated=g <= size(st.E_lo,1))
 
 """
 Map linearized relative step `δ_lin = Δq / q₀` on a `posmap`-parameterized unknown (`E_g`, `Y_nuc`)

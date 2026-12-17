@@ -89,6 +89,57 @@ end
     @test isempty(SimState(8,bath_state(8,.1,0.,true).cfg).ir_lo)
 end
 
+@testset "Compensated continuum groups" begin
+    (;st,cfg,bc,radius) = bath_state(5,0.1,0.,true;edges=[0.01,0.02],transient_ir=true)
+    settings = Titan.Config.config_to_dict(cfg)
+    @test !haskey(settings["radiation"],"compensated_exchange")
+    settings["radiation"]["compensated_exchange"] = true
+    wide = Titan.Config.config_from_dict(settings)
+    @test wide != cfg
+    @test config_from_toml(config_to_toml(wide)) == wide
+    @test_throws DimensionMismatch Titan.State.check_ir_storage(st,wide)
+    settings["radiation"]["transient_ir"] = false
+    @test_throws ArgumentError validate_config(Titan.Config.config_from_dict(settings))
+    st.E_lo = zeros(size(st.E))
+    L = EqLayout(wide)
+    dt = radius/C_LIGHT
+    sc = compute_scales(st,wide;dt)
+    old = build_old_stage(st,wide)
+    s = copy(st)
+    k = 2
+    d = zeros(L.neqn*(st.nz+1))
+    for g in 1:3
+        e = st.E[g,k]
+        @test e > 0
+        d[(k-1)*L.neqn+idx_E(L,g)] = eps(e)/(4e)
+    end
+    apply_update!(s,d,sc,L)
+    @test s.E==st.E && !isequal(s,st)
+    @test iszero(st.E_lo)
+    hist = Titan.Trbdf2.combine_bdf2_old(st,s,wide;bc)
+    for g in 1:3
+        lo = s.E_lo[g,k]
+        @test lo ≈ eps(st.E[g,k])/4 rtol=4eps()
+        @test Titan.Residuals._ir_storage(s.E[g,k],lo,old.dV[k],old,k,g) == lo*old.dV[k]
+        gap = (hist.E[g,k]-st.E[g,k])+hist.ir.energy_lo[g,k]
+        @test gap ≈ (1+B_BDF)*lo rtol=4eps()
+    end
+    rad(a) = Titan.EnergyLedger._energy_components(a,wide,nothing).E_rad
+    @test Float64(rad(s)-rad(st)) ≈ sum(s.E_lo[:,k])*old.dV[k] rtol=8eps()*sum(old.dV)/old.dV[k]
+    mktempdir() do dir
+        file=joinpath(dir,"compensated.h5")
+        save_checkpoint(file,s,wide)
+        restored,c = load_checkpoint(file)
+        @test c==wide && isequal(restored,s)
+        h5open(file,"r+") do f
+            delete_object(f["state"],"E_lo")
+        end
+        @test_throws ErrorException load_checkpoint(file)
+        s.E_lo[3,k] = eps(s.E[3,k])
+        @test_throws ErrorException save_checkpoint(file,s,wide)
+    end
+end
+
 # Unit sphere with emission switched on, c = 1. Before t = 1 the
 # centre is shielded from boundary changes by light travel time.
 function turnon_tr(n,steps)

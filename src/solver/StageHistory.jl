@@ -224,11 +224,11 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
         st_n.r == st_g.r || throw(ArgumentError("Transient IR grid moved"))
         # V is identical at all stages. Extrapolate density directly
         # so the bath does not round away the BDF history increment.
-        tail = similar(st_n.ir_lo)
-        for k in 1:nz
-            E_s[1,k],tail[k] = TimeRays.extrapolate(st_n.E[1,k],st_n.ir_lo[k],
-                                                    st_g.E[1,k],st_g.ir_lo[k],B_BDF)
-            E_vol_s[1,k] = E_s[1,k]*dV_s[k]
+        tail = similar(st_n.E_lo)
+        for k in 1:nz, g in axes(tail,1)
+            E_s[g,k],tail[g,k] = TimeRays.extrapolate(st_n.E[g,k],st_n.E_lo[g,k],
+                                                      st_g.E[g,k],st_g.E_lo[g,k],B_BDF)
+            E_vol_s[g,k] = E_s[g,k]*dV_s[k]
         end
         history = TimeRays.extrapolate!(similar(st_n.ir_history),st_n.ir_history,st_g.ir_history,B_BDF)
         TimeRays.Stage(TimeRays.geometry(st_n.r),history,false,tail)

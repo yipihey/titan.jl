@@ -5,7 +5,7 @@ using ..NewtonKrylov: StepCheck, _final_merit, _admissible_convection
 _group_slope(storage,θ,dm,κ) = storage+θ*dm*(C_LIGHT*κ)
 
 function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
-                            include_ir=!isempty(trial.ir_lo))
+                            include_ir=!isempty(trial.E_lo))
     change = 0.0
     for k in 1:trial.nz
         # Preserve the combined-row correction. For a separate equation
@@ -24,14 +24,14 @@ function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
             energy = trial.E[g,k]
             energy>0 || continue
             shift = -rows[i]/slope
-            if g==1
-                # In transient IR the low word contributes to storage.
+            if g <= size(trial.E_lo,1)
+                # The low word contributes to storage.
                 # A shift below one ulp can still close the gas equation.
                 relative = abs(shift)/energy
                 relative<=room || continue
-                result = Base.TwicePrecision{Float64}(energy,trial.ir_lo[k])+shift
+                result = Base.TwicePrecision{Float64}(energy,trial.E_lo[g,k])+shift
                 isfinite(result.hi) && result.hi>0 && result.hi+result.lo==result.hi || continue
-                trial.E[g,k],trial.ir_lo[k] = result.hi,result.lo
+                trial.E[g,k],trial.E_lo[g,k] = result.hi,result.lo
             else
                 root = energy+shift
                 isfinite(root) && root>0 || continue
@@ -61,15 +61,15 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     trial = copy(st)
     # Reuse the trial storage if the IR-inclusive update fails. Only
     # retry when the original proposal would actually differ.
-    for include_ir in (isempty(st.ir_lo) ? (false,) : (true,false))
+    for include_ir in (isempty(st.E_lo) ? (false,) : (true,false))
         change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:cs],
                                     before[:kap_E],check.combined,nk.floor_mask,tol,tol-status.dmax;
                                     include_ir)
         result = _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,check,change)
         (result !== nothing || !include_ir) && return result
-        trial.ir_lo==st.ir_lo && view(trial.E,1,:)==view(st.E,1,:) && return nothing
+        view(trial.E_lo,1,:)==view(st.E_lo,1,:) && view(trial.E,1,:)==view(st.E,1,:) && return nothing
         copyto!(trial.E,st.E)
-        copyto!(trial.ir_lo,st.ir_lo)
+        copyto!(trial.E_lo,st.E_lo)
     end
     return nothing
 end
@@ -87,7 +87,7 @@ function _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,chec
     merit<=check.cap || return nothing
     _admissible_convection(trial,L,cfg,compute_scales(trial,cfg;dt),tol) || return nothing
     copyto!(st.E,trial.E)
-    copyto!(st.ir_lo,trial.ir_lo)
+    copyto!(st.E_lo,trial.E_lo)
     copyto!(nk.R_try,rows)
     after,(;status...,dmax=status.dmax+change,trueres=merit)
 end

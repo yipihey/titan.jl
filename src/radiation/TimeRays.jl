@@ -347,8 +347,10 @@ struct Stage
     grid::Geometry
     old::Matrix{Float64}
     snapshot::Bool
-    energy_lo::Vector{Float64}
+    energy_lo::Matrix{Float64}
 end
+
+Stage(grid,old,snapshot,lo::Vector{Float64}) = Stage(grid,old,snapshot,reshape(lo,1,:))
 
 @inline function extrapolate(o,ol,s,sl,factor)
     hi,lo = time_sum(s,-o)

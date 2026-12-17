@@ -20,6 +20,14 @@ using Titan.Residuals: _continuum_exchange
         # second-order terms from the product of the two low words.
         @test abs(corrected(x)-exact) <= 2eps(1.)*abs(exact)+8eps(1.)^2*η
         @test ForwardDiff.gradient(corrected,x)==ForwardDiff.gradient(direct,x)
+        # Absorption uses the full weighted endpoints even when a
+        # remainder by itself would disappear on addition to E.
+        lo,prior_lo = eps(E)/4,-eps(old)/4
+        tail = θ*lo + (1-θ)*prior_lo
+        wide(x) = _continuum_exchange(x[1],mean(x[2]),x[3],x[2],old,θ,tail)
+        reference = C_LIGHT*BigFloat(κ)*(θ*(BigFloat(E)+lo)+(1-θ)*(BigFloat(old)+prior_lo))-η
+        @test abs(wide(x)-reference) <= 2eps(1.)*abs(reference)+8eps(1.)^2*η
+        @test ForwardDiff.gradient(wide,x)==ForwardDiff.gradient(direct,x)
         @test _continuum_exchange(0.,mean(E),η,E,old,θ)==-η
     end
 end

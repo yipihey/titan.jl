@@ -742,8 +742,8 @@ end
     (v-value(v))+hi,tail
 end
 
-@inline function _ir_storage(E,lo,V,old,k)
-    change = (E-old.E[1,k]) + (lo-old.ir.energy_lo[k])
+@inline function _ir_storage(E,lo,V,old,k,g=1)
+    change = (E-old.E[g,k]) + (lo-old.ir.energy_lo[g,k])
     # Fixed grid at a solution. Keep the volume variation when
     # differentiating with respect to an off-constraint trial radius.
     change*old.dV[k] + E*(V-old.dV[k])
@@ -803,9 +803,9 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.T[j]   *= exp(α * δ[off + L.it])
             for g in 1:ng
                 d = α * δ[off + idx_E(L, g)]
-                if g == 1 && !isempty(st.ir_lo)
-                    Eg_new,lo = _ir_update(st.E[g,j],st.ir_lo[j],d)
-                    st.ir_lo[j] = Eg_new < underflow_guard ? 0.0 : lo
+                if g <= size(st.E_lo,1)
+                    Eg_new,lo = _ir_update(st.E[g,j],st.E_lo[g,j],d)
+                    st.E_lo[g,j] = Eg_new < underflow_guard ? 0.0 : lo
                 else
                     Eg_new = st.E[g, j] * posmap(d)
                 end
@@ -1026,7 +1026,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
         copy(kstar), GasStorage.(st.rho,dV,e_int), cfg.radiation.transient_ir ?
-            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.ir_lo)) : nothing,
+            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.E_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )
 end

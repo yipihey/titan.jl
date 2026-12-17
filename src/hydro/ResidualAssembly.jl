@@ -2,7 +2,7 @@
 # a spurious heat source of order one gas tolerance per shell. Recover
 # the low part of the stage average for the explicit product only.
 # Other material coefficients still use the represented stage state.
-@inline function _exchange_value(κ, mean, η, current, prior, θ)
+@inline function _exchange_value(κ, mean, η, current, prior, θ, tail=0.0)
     low = 0.0
     if θ != 1.0
         a, b = θ*current, (1.0-θ)*prior
@@ -13,16 +13,23 @@
         end
     end
     p = C_LIGHT*κ
-    fma(p,mean,-η) + fma(fma(C_LIGHT,κ,-p),mean,p*low)
+    fma(p,mean,-η) + fma(fma(C_LIGHT,κ,-p),mean,p*(low+tail))
 end
 
-@inline function _continuum_exchange(κ, mean, η, current, prior, θ)
-    y = _exchange_value(value(κ),value(mean),value(η),value(current),prior,θ)
+@inline function _continuum_exchange(κ, mean, η, current, prior, θ, tail=0.0)
+    y = _exchange_value(value(κ),value(mean),value(η),value(current),prior,θ,tail)
     mean isa Float64 && return y
     # As for gas storage, preserve the derivatives of the physical
     # expression. Differentiating the rounding error is inappropriate.
     x = C_LIGHT*κ*mean - η
     (x - value(x)) + y
+end
+
+# Add the stored endpoint remainders to the error of the high-word
+# stage average. Compute the identical absorption in both equations.
+@inline function _group_exchange(w,old,g,k,θ,compensated)
+    tail = compensated ? θ*w.E_lo[g,k] + (1-θ)*old.ir.energy_lo[g,k] : 0.0
+    _continuum_exchange(w.kap_E[g,k],w.Eθ[g,k],w.emiss[g,k],w.En[g,k],old.E[g,k],θ,tail)
 end
 
 # Radiation force work in the energy row, shared with the formal solver.
@@ -207,6 +214,10 @@ end
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
+    if cfg.radiation.compensated_exchange
+        size(st.E_lo)==(ng,nz) && old.ir !== nothing && size(old.ir.energy_lo)==(ng,nz) ||
+            throw(DimensionMismatch("Missing radiation remainders for compensated exchange"))
+    end
     ns   = L.ns
     ny   = L.ny
     neqn = L.neqn
@@ -239,8 +250,8 @@ end
             Tn[j] = st.T[j]   * exp(δ[off + L.it])
             for g in 1:ng
                 d = δ[off + idx_E(L,g)]
-                if g == 1 && old.ir !== nothing
-                    En[g,j],rws.ir_lo[j] = _ir_update(st.E[g,j],st.ir_lo[j],d)
+                if g <= size(st.E_lo,1)
+                    En[g,j],rws.E_lo[g,j] = _ir_update(st.E[g,j],st.E_lo[g,j],d)
                 else
                     En[g,j] = st.E[g,j] * posmap(d)
                 end
@@ -1104,7 +1115,7 @@ end
         if lrad
             if !use_rad_therm
                 for g in 1:ng
-                    rad_xch += _continuum_exchange(kap_E[g,k],Eθ[g,k],emiss[g,k],En[g,k],old.E[g,k],θ) * dmθ[k] -
+                    rad_xch += _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange) * dmθ[k] -
                                Λ_line[g, k] * dVθ[k]
                 end
             end
@@ -1232,12 +1243,12 @@ end
                 wk = work_f[k+1] - work_f[k]
                 wk = _force_work(wk,k,nz,dmθ,uθ,chi_mom,Fθ,g,bc)
 
-                xch_g = _continuum_exchange(kap_E[g,k],Eθ[g,k],emiss[g,k],En[g,k],old.E[g,k],θ) * dmθ[k] -
+                xch_g = _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange) * dmθ[k] -
                         Λ_line[g, k] * dVθ[k]
 
                 edge_div = edge * (Aθ[k+1]*uθ[k+1] - Aθ[k]*uθ[k])
-                storage = g == 1 && old.ir !== nothing ?
-                    _ir_storage(En[g,k],rws.ir_lo[k],dVn[k],old,k) :
+                storage = g <= size(st.E_lo,1) ?
+                    _ir_storage(En[g,k],rws.E_lo[g,k],dVn[k],old,k,g) :
                     En[g,k]*dVn[k] - old.E_vol[g,k]
                 rad_tr_g = storage / dt +
                            (Aθ[k + 1] * Fθ[g, k + 1] - Aθ[k] * Fθ[g, k]) +

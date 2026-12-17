@@ -18,6 +18,23 @@ class CloudStates(unittest.TestCase):
         meta["time_lo"]=str(2**-60)
         self.assertEqual(checkpoint_time('"titan-v2.1"',meta),(1.,2**-60))
         self.assertEqual(checkpoint_time('"titan-v2.2"',meta),(1.,2**-60))
+        self.assertEqual(checkpoint_time('"titan-v2.3"',meta),(1.,2**-60))
+
+    def test_all_group_remainders(self):
+        base='"[radiation]\ntransient_ir = true"'
+        trial=base[:-1]+'\ncompensated_exchange = true"'
+        a={"r":[0.,1.,2.],"E":[1.,2.,3.,4.],"E_1":[1.,3.],"E_2":[2.,4.],"ir_lo":[0.,2**-60]}
+        b=dict(a,radiation_lo=[0.,-2**-58,2**-60,0.])
+        def run(**flags):
+            with patch("compare_cloud_states.read",side_effect=[(base,(1.,0.),a),(trial,(1.,0.),b)]):
+                return {r["field"]:r for r in compare("a","b",**flags)}
+        with self.assertRaises(ValueError):
+            run()
+        out=run(compensated_exchange=True)
+        self.assertEqual(out["E_1"]["changed"],0)
+        self.assertEqual(out["E"]["max_abs_index"],2)
+        self.assertEqual(out["E_2"]["max_abs"],2**-58)
+        self.assertEqual(out["E_2"]["max_abs_index"],1)
 
     def test_ir_remainders(self):
         cfg = '"[radiation]\ntransient_ir = true"'

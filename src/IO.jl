@@ -8,9 +8,9 @@ module IO
 
 using HDF5
 using ..Config: TitanConfig, config_to_toml, config_from_toml, validate_config
-using ..State: SimState, StepControllerState, ir_shape, ir_size, check_ir_storage
+using ..State: SimState, StepControllerState, ir_shape, energy_shape, check_ir_storage
 
-const CHECKPOINT_FORMAT_VERSION = "titan-v2.2"
+const CHECKPOINT_FORMAT_VERSION = "titan-v2.3"
 
 """Write a self-describing HDF5 checkpoint containing primary state, controller, and TOML config."""
 function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig)
@@ -21,7 +21,7 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
     mkpath(dirname(abspath(path)))
     tmp = path * ".tmp"
     h5open(tmp, "w") do f
-        attrs(f)["format_version"] = CHECKPOINT_FORMAT_VERSION
+        attrs(f)["format_version"] = cfg.radiation.compensated_exchange ? CHECKPOINT_FORMAT_VERSION : "titan-v2.2"
         attrs(f)["config_toml"]    = config_to_toml(cfg)
 
         g_meta = create_group(f, "meta")
@@ -59,7 +59,11 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
 
         if cfg.radiation.transient_ir
             g_st["ir_history"] = state.ir_history
-            g_st["ir_lo"] = state.ir_lo
+            if cfg.radiation.compensated_exchange
+                g_st["E_lo"] = state.E_lo
+            else
+                g_st["ir_lo"] = vec(state.E_lo)
+            end
         end
 
         g_ctrl = create_group(f, "controller")
@@ -78,7 +82,7 @@ end
 function load_checkpoint(path::AbstractString)
     return h5open(path, "r") do f
         ver = read_attribute(f, "format_version")
-        ver in ("titan-v2.0", "titan-v2.1", CHECKPOINT_FORMAT_VERSION) ||
+        ver in ("titan-v2.0", "titan-v2.1", "titan-v2.2", CHECKPOINT_FORMAT_VERSION) ||
             error("Unsupported checkpoint format `$ver` (expected `$CHECKPOINT_FORMAT_VERSION`)")
         cfg = try
             config_from_toml(read_attribute(f, "config_toml"))
@@ -124,9 +128,18 @@ function load_checkpoint(path::AbstractString)
         size(ir)==ir_shape(nz,cfg) && all(isfinite,ir) || error("Invalid angular history")
         # Older checkpoints advanced just E. No previous lost increments
         # can be inferred from the separate angular solution.
-        has_lo = ver == CHECKPOINT_FORMAT_VERSION && cfg.radiation.transient_ir
+        wide = cfg.radiation.compensated_exchange
+        (ver == CHECKPOINT_FORMAT_VERSION) == wide == haskey(g_st,"E_lo") ||
+            error("Compensated exchange and checkpoint format disagree")
+        has_lo = ver == "titan-v2.2" && cfg.radiation.transient_ir
         haskey(g_st,"ir_lo")==has_lo || error("IR remainder and checkpoint format disagree")
-        ir_lo = has_lo ? Vector{Float64}(read(g_st["ir_lo"])) : zeros(ir_size(nz,cfg))
+        E_lo = if wide
+            Matrix{Float64}(read(g_st["E_lo"]))
+        elseif has_lo
+            reshape(Vector{Float64}(read(g_st["ir_lo"])),1,nz)
+        else
+            zeros(energy_shape(nz,cfg))
+        end
 
         g_ctrl = f["controller"]
         ctrl = StepControllerState(
@@ -142,7 +155,7 @@ function load_checkpoint(path::AbstractString)
             nz, ngroups, nspecies, nnuc, nh2lev,
             step, time, time_lo, dt, dt_next,
             r, m, u, F, w, rho, T, E, x_chem, Y_nuc, h2_pops,
-            ir, ir_lo, ctrl,
+            ir, E_lo, ctrl,
         )
         check_ir_storage(st,cfg)
         return (st, cfg)

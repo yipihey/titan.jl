@@ -1456,6 +1456,39 @@ The saved radiation configuration has both `transient_ir = true` and
 keys mean false. Neither option changes the chemistry, H₂ line transfer,
 other groups or the timestep controller.
 
+### Radiation energy precision
+
+The experimental setting `radiation.compensated_exchange = true`
+requires the fixed, transient IR grid. It is off in older runs.
+Use it in a new configuration before constructing the state. Each
+radiation group then carries a Float64 remainder in addition to the
+rounded energy density. The extra memory relative to transient IR
+alone is 8 × (groups − 1) × shells bytes per state. Opacity, emissivity,
+fluxes and the H₂ transfer still see the rounded field.
+
+When emission and absorption nearly cancel, the product of light
+speed, opacity and a lost energy increment can be important for the
+gas residual. The explicit absorption product includes the weighted
+remainder of both endpoints and the rounding error of their weighted
+mean. The derivative follows the smooth product, as in the original
+IR update. The low words also enter fixed-volume storage, BDF history,
+the thermal correction, the energy ledger and checkpoint continuation.
+The separate gas and total energy checks and all solver tolerances
+remain unchanged.
+
+The new mode writes `titan-v2.3` with `/state/E_lo` in the same
+layout as `/state/E`. Loaders reject missing or invalid low words.
+The older mode continues writing `titan-v2.2`. Use
+`scripts/compare_cloud_states.py --compensated-exchange BASE TRIAL`
+for equal-time profiles with only this switch changed. The residual
+budget in each accepted step measures the time integral of the absolute
+radiation equation defects before cancellation. Dividing by the final
+radiation energy in the same shell can produce a large ratio where
+exchange is stiff. Compare this diagnostic and the gas energy balance
+across timestep refinements before using a trial as a scientific result.
+
+### IR reconstruction
+
 For a fresh fixed cloud, `--reconstruct-ir` implies `--transient-ir`
 and can be combined with `--matched-ir`. This experimental option
 stores `reconstruct_ir = true` in the radiation configuration.

@@ -160,8 +160,8 @@ function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, 
                 e_l0 = max(b0[g] * Elte0_tot, 1.0e-250)
                 e_lp = max(bp[g] * Eltep_tot, 1.0e-250)
                 trial = max(st_0.E[g, k] * ((e_lp / e_l0) ^ w_lte), 1.0e-250)
-                if g == 1 && !isempty(st_p.ir_lo)
-                    st_p.ir_lo[k] = trial == st_0.E[g,k] ? st_0.ir_lo[k] : 0.0
+                if g <= size(st_p.E_lo,1)
+                    st_p.E_lo[g,k] = trial == st_0.E[g,k] ? st_0.E_lo[g,k] : 0.0
                 end
                 st_p.E[g,k] = trial
             end
@@ -221,7 +221,7 @@ function _check_ir(st,cfg,bc)
     n,edges = st.ngroups,cfg.radiation.edges_ev
     bath = A_RAD*t^4*planck_group_fracs!(zeros(n),t,n,edges)[1]
     dipole = (4/3)*A_RAD*t^4*planck_dB_group_fracs!(zeros(n),t,n,edges)[1]
-    iszero(st.ir_history) && iszero(st.ir_lo) && all(==(bath),view(st.E,1,:)) &&
+    iszero(st.ir_history) && iszero(st.E_lo) && all(==(bath),view(st.E,1,:)) &&
         all(j->st.F[1,j]==-st.u[j]*dipole,eachindex(st.u)) ||
         throw(ArgumentError("Transient IR requires an initially isotropic lab-frame bath"))
 end
