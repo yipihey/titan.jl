@@ -16,15 +16,25 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
                       angular_response::Union{Nothing,AngularResponse} = nothing,
                       precond_scale = nothing, row_precond_scale = nothing, kwargs...)
     extra = 0
-    if angular_response !== nothing && precond_scale === nothing && row_precond_scale === nothing
-        angular = _angular_factor(nk, L, angular_response)
-        if angular !== nothing
-            result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω; angular, kwargs...)
-            result.ok && return result
-            # Discard an unreliable direction and pay for the original
-            # solve. Both sets of iterations belong to this Newton step.
-            extra = result.iters
+    fresh = precond_scale === nothing && row_precond_scale === nothing
+    angular = nothing
+    if cfg.solver.precond_lw
+        angular_response === nothing || throw(ArgumentError("Supply only one angular preconditioner"))
+        if fresh
+            grid = get(kwargs,:u_grid_prescribed,nothing)
+            response = _lw_response(nk,st,old,sc,cfg,bc,L,dt,θ,grid)
+            nk.lw_factor = _angular_factor(nk,L,response)
         end
+        angular = nk.lw_factor
+    elseif fresh && angular_response !== nothing
+        angular = _angular_factor(nk, L, angular_response)
+    end
+    if angular !== nothing
+        result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
+                               angular, precond_scale, row_precond_scale, kwargs...)
+        result.ok && return result
+        # Recompute any unreliable direction through the ordinary band.
+        extra = result.iters
     end
     result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
                            precond_scale, row_precond_scale, kwargs...)
@@ -92,13 +102,15 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # Right precondition: z_k = D_s J_b^{-1} D_r v_k (with D_s = s_band ./ s_cur, D_r = cross-stage row ratio)
         if row_precond_scale === nothing
             solve!(view(Z, :, k), nk.penta, view(V, :, k))
-            angular === nothing || _correct_angular!(view(Z, :, k), nk, δ, angular)
         else
             @inbounds @simd for i in 1:n
                 w[i] = row_precond_scale[i] * V[i, k]
             end
             solve!(view(Z, :, k), nk.penta, w)
         end
+        # Apply the inverse in band coordinates, between the right-hand
+        # side and column transformations, even on a cross-stage reuse.
+        angular === nothing || _correct_angular!(view(Z, :, k), nk, δ, angular)
         if precond_scale !== nothing
             @inbounds @simd for i in 1:n
                 Z[i, k] *= precond_scale[i]

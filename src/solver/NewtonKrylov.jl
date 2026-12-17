@@ -92,6 +92,8 @@ mutable struct NKWorkspace
     n_band_reuse::Int
     gmres_total::Int
     next_limiter::Symbol
+    # Saved with the band, never with a physical checkpoint.
+    lw_factor::Union{Nothing,NamedTuple}
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -115,7 +117,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial,
+        false, 0.0, 0.0, 0, 0, 0, :initial, nothing,
     )
 end
 
@@ -151,6 +153,7 @@ const _BAND_FAST_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_FAST_CHUNK,Floa
 
 include("BandAssembly.jl")
 include("AngularPreconditioner.jl")
+include("LWResponse.jl")
 include("GMRES.jl")
 include("NewtonScaling.jl")
 # An already satisfied fixed-face equation has an exactly zero Newton

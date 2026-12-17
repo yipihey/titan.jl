@@ -92,6 +92,7 @@ Base.@kwdef struct SolverConfig
     gmres_max_iter::Int    = 40
     nchunks::Int           = 1             # deterministic chunk count for parallel sweeps
     precond_reuse_max::Int = 4             # max Shamanskii band-preconditioner reuses in GMRES (0 = rebuild every iter)
+    precond_lw::Bool       = false         # angular response of the LW group in the right preconditioner
     precond_first_order_lresp::Bool = true # 1st-order LResp in band preconditioner (exact 2nd-order kept in jv_ad!)
     precond_schur_nuc::Bool = true         # block-Schur elimination of passive Y_nuc rows in band preconditioner
 end
@@ -146,6 +147,12 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
     cfg.solver.precond_reuse_max >= 0 || error("solver.precond_reuse_max must be ≥ 0")
+    if cfg.solver.precond_lw
+        r = cfg.radiation
+        cfg.solver.use_krylov && r.enabled && r.ngroups==6 && Tuple(r.edges_ev)==Tuple(DEFAULT_MG6_EDGES_EV) &&
+            cfg.mesh.mode===:eulerian && cfg.mesh.geometry===:spherical && cfg.mesh.regular_centre &&
+            r.outer_bc===:cmb || throw(ArgumentError("LW preconditioning requires GMRES on a fixed spherical MG6 cloud"))
+    end
     if cfg.radiation.matched_ir
         r = cfg.radiation
         r.transient_ir && 0 <= r.flux_tie_lo < r.flux_tie_hi < Inf ||
@@ -185,6 +192,7 @@ function _struct_to_dict(s)
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
         s isa RadiationConfig && f in (:transient_ir, :matched_ir) && !getfield(s,f) && continue
+        s isa SolverConfig && f===:precond_lw && !s.precond_lw && continue
         d[String(f)] = _toml_val(getfield(s, f))
     end
     return d

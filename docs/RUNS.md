@@ -819,6 +819,33 @@ the line field fixed during the implicit operator measurements. Compare
 the full directional derivative to the GMRES path at the same input.
 The optional stacks sample the path used by GMRES.
 
+### LW response in an Eulerian cloud
+
+Set `precond_lw = true` in the solver table for a new experimental
+calculation. The default is false and omitted from serialized inputs
+so older input hashes are preserved. This option requires GMRES, a
+fixed spherical MG6 mesh with a regular centre, reflecting radiation
+at the origin and a CMB exterior. The single-solve option below is
+mutually exclusive with this setting.
+
+On fresh bands the solver differentiates the angular sweep with
+respect to the LW energy in each shell. It includes that contribution
+in the inverse used by GMRES. Retain this correction when reusing the
+same band, between the row and column transformations. The reduced
+matrix and its factorization are workspace data. A new workspace
+recomputes them. No radiation equation is removed. All Krylov products,
+time and Newton tolerances, gas energy and H₂ transfer checks remain
+in effect. The direction receives a direct residual check, with a
+second solve on the ordinary band if that check fails.
+
+For n shells this adds n angular sweeps and n band solves per fresh
+matrix, one extra band solve per linear iteration, and about 3n²
+Float64 values. The sweep work grows cubically with n. Compare warm
+wall time, peak memory and converged states over matching physical
+intervals before selecting this option. A lower iteration count alone
+cannot establish speed or accuracy. Use `test/test_lw_response.jl`
+to check the omitted derivative against the full Jacobian action.
+
 ### Angular response in an individual Newton solve
 
 For callers that have already differentiated a single radiation

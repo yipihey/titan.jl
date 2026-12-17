@@ -19,6 +19,7 @@ using Titan.ExplorerFrame
     include("test_cauchy_descent.jl")
     include("test_angular_preconditioner.jl")
     include("test_angular_gmres.jl")
+    include("test_lw_response.jl")
     include("test_simplex_rounding.jl")
 
     @testset "1. Scale-before-squaring GMRES & posmap E_g step dmax" begin
