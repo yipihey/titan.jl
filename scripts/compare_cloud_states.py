@@ -7,6 +7,7 @@ With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --matched-ir only radiation.matched_ir may be enabled on transient runs.
+With --precond-lw only solver.precond_lw may be enabled.
 With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
 Only positive faces and shells outside the sphere are compared in that mode.
@@ -160,11 +161,19 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
+def check_enabled(base,control,section,key):
+    """Require an explicit switch on and preserve the two original dictionaries."""
+    if (base[section].get(key,False) is not False or control[section].get(key) is not True):
+        raise ValueError("Expected a trial enabling "+key)
+    if {**base,section:{**base[section],key:True}} != control:
+        raise ValueError("Other inputs changed with "+key)
+
+
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
-            no_convection=False, transient_ir=False, matched_ir=False):
+            no_convection=False, transient_ir=False, matched_ir=False, precond_lw=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir))>1:
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir,precond_lw))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
@@ -173,12 +182,9 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=Fal
         key = "matched_ir" if matched_ir else "transient_ir"
         if matched_ir and any(c["radiation"].get("transient_ir") is not True for c in (base,control)):
             raise ValueError("Power matching requires two transient IR runs")
-        if (base["radiation"].get(key,False) is not False
-                or control["radiation"].get(key) is not True):
-            raise ValueError("Expected a trial enabling "+key)
-        base["radiation"][key] = True
-        if base != control:
-            raise ValueError("Other inputs changed with "+key)
+        check_enabled(base,control,"radiation",key)
+    elif precond_lw:
+        check_enabled(checkpoint_config(cfg),checkpoint_config(other),"solver","precond_lw")
     elif no_convection:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
@@ -232,6 +238,7 @@ if __name__ == "__main__":
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--transient-ir", action="store_true")
     control.add_argument("--matched-ir", action="store_true")
+    control.add_argument("--precond-lw", action="store_true")
     control.add_argument("--momentum", action="store_true")
     control.add_argument("--split-core", action="store_true")
     control.add_argument("--no-convection", action="store_true")
@@ -241,7 +248,8 @@ if __name__ == "__main__":
     writer = None
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
-                       no_convection=args.no_convection,transient_ir=args.transient_ir,matched_ir=args.matched_ir):
+                       no_convection=args.no_convection,transient_ir=args.transient_ir,matched_ir=args.matched_ir,
+                       precond_lw=args.precond_lw):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

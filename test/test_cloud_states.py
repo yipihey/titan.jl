@@ -45,6 +45,22 @@ class CloudStates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run(bad)
 
+    def test_lw_preconditioner_only(self):
+        def snap(flag="", tol=1e-6):
+            cfg = f'"[solver]\nnewton_tol = {tol}\n{flag}"'
+            return cfg, (0.,0.), {"r":[0.,1.]}
+
+        def run(base,trial):
+            with patch("compare_cloud_states.read", side_effect=[base,trial]):
+                return list(compare("a","b",precond_lw=True))
+
+        flag = "precond_lw = true"
+        self.assertEqual(run(snap(),snap(flag))[0]["changed"],0)
+        for a,b in ((snap(),snap()),(snap(flag),snap(flag)),(snap(),snap("precond_lw = 1")),
+                    (snap(),snap(flag,1e-4))):
+            with self.assertRaises(ValueError):
+                run(a,b)
+
     def test_matched_ir_only(self):
         def snap(enabled="", transient="true"):
             cfg = f'"[radiation]\ntransient_ir = {transient}\n{enabled}"'
