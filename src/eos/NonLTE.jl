@@ -19,8 +19,7 @@ function _h2_ep(T, nc; par::HSPar = DEFAULT_HSPAR)
     α3 = par.α_ub_H2^3
     kT = K_BOLTZ * T
     zp = zero(T); ep = zero(T)
-    Es = H2_BOUND_LEVELS.E
-    gs = H2_BOUND_LEVELS.g
+    Es, gs = _h2_levels(par)
     @inbounds for i in eachindex(Es)
         arg = -Es[i] / kT
         if pval(arg) > -700.0

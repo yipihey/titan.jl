@@ -10,7 +10,7 @@ full nuclear abundance vectors `Y_nuc` (H, He, C, N, O, Ne, Mg, Si, …, ⁵⁶N
 Key properties:
 - Single source of truth for both non-LTE kinetics (`delta_mu_ex`) and LTE equilibrium
   (`eos_lte`, `eos_full_ion`, `LteCache`), guaranteeing zero jump in the non-LTE → LTE limit.
-- Zero module-level mutable globals and zero ENV lookups.
+- Spectrum selection is explicit. Verified external levels are published once and shared read-only.
 - Arbitrary `(X, Y, Z)` energy zero offset `u_offset(X)` (cold H₂ + neutral He ground state).
 - Generalized heavy-ion moments `HeavyIons` supporting arbitrary `NucNet` cores (including
   O/Si/Ni pair-instability cores with relativistic `e±` pairs and `Γ₁ < 4/3`).

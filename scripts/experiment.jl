@@ -244,6 +244,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         "convection_enabled"=>cfg.convection.enabled,
         "h2_cooling"=>(lines !== nothing ? "coupled" : cfg.microphysics.kinetics == :primordial_coupled ? "analytic" : "off"),
         "h2_ali_requested"=>cfg.microphysics.include_h2_ali, "h2_ali_coupled"=>(lines !== nothing),
+        "h2_spectrum"=>string(cfg.microphysics.h2_spectrum),
         "h2_cia"=>!isempty(cfg.microphysics.cia_tables_sha256))
     function report(reason)
         if lines !== nothing
@@ -365,7 +366,10 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=29) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=30) || error("Unexpected experiment inputs")
+    h2_spectrum = length(args)>=30 && !isempty(args[30]) ? Symbol(args[30]) : nothing
+    isnothing(h2_spectrum) || (action=="run" && !isempty(args[13])) ||
+        error("H₂ spectrum selection requires a fresh cloud and H₂ tables")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -409,7 +413,7 @@ function main(args)
         branch(source,tol)
     else
         Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,support_msun,include_convection=!no_convection,
-            h2_tables=tables,rtol=tol>0 ? tol : nothing,
+            h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)

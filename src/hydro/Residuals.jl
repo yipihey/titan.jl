@@ -35,7 +35,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interf
                        electron_conduction_flux, inv_kappa_cond
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
-                       thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR,
+                       thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR, eos_parameters,
                        HeavyIons, empty_heavy_ions,
                        metal_comp_from_nuc, metal_comp_from_z, metal_ions_fixed_hhe, delta_mu_ex_7
 using ..LteCache: LTETable, get_lte_table, lte_eos
@@ -288,7 +288,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         ng_cr = (E_g !== nothing && !isempty(E_g) && cfg.radiation.enabled && cfg.radiation.ngroups > 0) ? cfg.radiation.ngroups : 0
         E_cr  = (E_g === nothing || isempty(E_g)) ? Float64[] : E_g
         edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
-        par = DEFAULT_HSPAR
+        par = eos_parameters(cfg.microphysics)
         α3_H  = par.α_ub_H^3
         α3_He = par.α_ub_He^3
         # Metals at the kinetic H/He state: `hi` carries their stage moments (inactive/empty at Z = 0).
@@ -296,7 +296,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
         mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
         if mcomp !== nothing
             hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
-                                      par = DEFAULT_HSPAR, mode = cfg.microphysics.metal_eos_mode)
+                                      par, mode = cfg.microphysics.metal_eos_mode)
             ne_c   = d.ne + hi.ne_I
             ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
             nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
@@ -329,7 +329,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c,
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
                                    cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi = hi)
         else
             ne_c   = d.ne
@@ -363,12 +363,15 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             cr_E_exc = cr_out.H.E_exc + cr_out.He1.E_exc + cr_out.He2.E_exc
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c,
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
                                    cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
         end
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), cr_out)
     end
+    # The fallback LTE cache assumes the legacy spectrum. Do not
+    # silently change the thermodynamics when species are missing.
+    cfg.microphysics.h2_spectrum === :racppk && throw(ArgumentError("RACPPK requires explicit chemical abundances"))
     u_lte, p_lte = if has_nuc
         eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
     else
@@ -417,13 +420,13 @@ function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
         ng_cr = (E_g !== nothing && !isempty(E_g) && cfg.radiation.enabled && cfg.radiation.ngroups > 0) ? cfg.radiation.ngroups : 0
         E_cr  = (E_g === nothing || isempty(E_g)) ? Float64[] : E_g
         edges_cr = ng_cr > 0 ? cfg.radiation.edges_ev : Float64[]
-        par = DEFAULT_HSPAR
+        par = eos_parameters(cfg.microphysics)
         α3_H  = par.α_ub_H^3
         α3_He = par.α_ub_He^3
         mcomp = _coupled_metal_comp(rho, cfg, has_nuc ? Y_nuc : nothing)
         if mcomp !== nothing
             hi = metal_ions_fixed_hhe(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp, d.ne, mcomp;
-                                      par = DEFAULT_HSPAR, mode = cfg.microphysics.metal_eos_mode)
+                                      par, mode = cfg.microphysics.metal_eos_mode)
             ne_c   = d.ne + hi.ne_I
             ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
             nc     = ne_pos + d.nH + d.nH2 + d.nHe + d.nHep + hi.n_I
@@ -444,7 +447,7 @@ function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
                                           nc = nc, α3_H = α3_H, α3_He = α3_He,
                                           dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c,
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
                                    cr_E_exc = crt.E_exc, cr_P_ub = crt.P_ub, hi = hi)
         else
             ne_c   = d.ne
@@ -466,12 +469,13 @@ function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
                                           nc = nc, α3_H = α3_H, α3_He = α3_He,
                                           dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
-                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c,
+                                   nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
                                    cr_E_exc = crt.E_exc, cr_P_ub = crt.P_ub)
         end
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), crt::CRTripletThermo{S_out})
     end
+    cfg.microphysics.h2_spectrum === :racppk && throw(ArgumentError("RACPPK requires explicit chemical abundances"))
     u_lte, p_lte = if has_nuc
         eos_lte_nuc(rho, Tgas, Y_nuc, NUC_ZZ, NUC_AA; precomp = nuc_pre, z0 = nuc_z0)
     else

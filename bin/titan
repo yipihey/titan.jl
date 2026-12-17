@@ -225,6 +225,8 @@ def launch(a):
         raise ValueError("--h2-tol requires --h2-tables and a value between zero and one")
     if a.h2_iteration and not a.h2_tables:
         raise ValueError("--h2-iteration requires --h2-tables")
+    if a.h2_spectrum and not a.h2_tables:
+        raise ValueError("--h2-spectrum requires --h2-tables")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
         raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
     cia = getattr(a, "cia", False)
@@ -331,6 +333,7 @@ def launch(a):
                 str(a.precond_lw).lower(),
                 str(a.correct_thermal_groups).lower(),
                 str(a.reconstruct_ir).lower(),
+                a.h2_spectrum or "",
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -407,11 +410,14 @@ def main():
                          help="Use existing Julia module caches without building new package images")
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
-        cmd.set_defaults(precond_lw=False, correct_thermal_groups=False)
+        cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None)
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")
             cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
+            cmd.add_argument("--h2-spectrum", choices=["dunham","racppk"],
+                             help="H₂ thermodynamic levels on a fresh cloud with --h2-tables "
+                                  "(default dunham, experimental racppk uses all 302 bound states)")
             cmd.add_argument("--precond-lw", action="store_true",
                              help="Use the Lyman–Werner angular response to accelerate GMRES on a fixed cloud")
         if name != "replay":

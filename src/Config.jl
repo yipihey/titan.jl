@@ -59,6 +59,7 @@ Base.@kwdef struct MicrophysicsConfig
     include_deuterium::Bool = true         # D, D⁺, HD inside PrimordialNet
     include_h2_ali::Bool   = false         # legacy when no levels and no input identifier
     h2_tables_sha256::String = ""           # SHA-256 of verified line and collision file manifest
+    h2_spectrum::Symbol = :dunham           # thermodynamic levels, independent of the transfer subset
     cia_tables_sha256::String = ""          # empty preserves historical clouds without binary continuum
     include_nucnet::Bool   = true          # CF88 + WFHZ78/Timmes nuclear burning through ⁵⁶Ni + ⁴He photodisintegration
     include_neutrinos::Bool = true         # Itoh+96 thermal neutrino cooling
@@ -132,8 +133,13 @@ function validate_config(cfg::TitanConfig)
     cfg.microphysics.opacity in (:constant, :powerlaw, :high_t, :stellar_z0, :multigroup_primordial) || error("Invalid microphysics.opacity: $(cfg.microphysics.opacity)")
     cfg.microphysics.kinetics in (:none, :lte, :primordial_coupled) || error("Invalid microphysics.kinetics: $(cfg.microphysics.kinetics)")
     cfg.microphysics.metal_eos_mode in (:exact, :spline) || error("Invalid microphysics.metal_eos_mode: $(cfg.microphysics.metal_eos_mode)")
+    m = cfg.microphysics
+    m.h2_spectrum in (:dunham,:racppk) || error("Unknown H₂ thermodynamic spectrum")
+    if m.h2_spectrum === :racppk
+        m.eos === :free_energy && m.kinetics === :primordial_coupled &&
+            !isempty(m.h2_tables_sha256) || error("RACPPK requires the coupled primordial EOS and H₂ tables")
+    end
     if !isempty(cfg.microphysics.cia_tables_sha256)
-        m = cfg.microphysics
         cfg.radiation.enabled && m.opacity === :multigroup_primordial &&
             m.kinetics === :primordial_coupled && !isempty(m.h2_tables_sha256) &&
             occursin(r"^[a-f0-9]{64}$",m.cia_tables_sha256) ||
@@ -206,6 +212,7 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
+        s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir) && !getfield(s,f) && continue
         s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups) && !getfield(s,f) && continue
         d[String(f)] = _toml_val(getfield(s, f))

@@ -217,7 +217,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     mcomp = _coupled_metal_comp(ρz, fl.cfg, fl.Y_nuc)
     hi_z = mcomp !== nothing ?
         metal_ions_fixed_hhe(ρz, Tz, sp_z.nH2, sp_z.nH, sp_z.nHp, sp_z.nHe, sp_z.nHep, sp_z.nHepp, sp_z.ne, mcomp;
-                             par = DEFAULT_HSPAR, mode = fl.cfg.microphysics.metal_eos_mode) :
+                             par = eos_parameters(fl.cfg.microphysics), mode = fl.cfg.microphysics.metal_eos_mode) :
         empty_heavy_ions(S)
     # Exact SAME _eval_eos_cr call (including CR excited-state energy, excluded-volume pressure & cumulative Lyman columns!)
     b_z = Vector{S}(undef, fl.ng_eff)
@@ -229,7 +229,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                                                N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                                straight_through = true)
         rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
-                             X = fl.X, Y = fl.Y, d_over_h = fl.d_over_h, hi = hi_z,
+                             X = fl.X, Y = fl.Y, d_over_h = fl.d_over_h, hi = hi_z, par = eos_parameters(fl.cfg.microphysics),
                              xDp, xHD, include_D = fl.inc_D,
                              N_H2_col = N_H2_z, dr = dr_z,
                              N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
@@ -251,7 +251,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                                        N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                        straight_through = true)
     rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
-                         X = fl.X, Y = fl.Y, d_over_h = fl.d_over_h, hi = hi_z,
+                         X = fl.X, Y = fl.Y, d_over_h = fl.d_over_h, hi = hi_z, par = eos_parameters(fl.cfg.microphysics),
                          xDp, xHD, include_D = fl.inc_D,
                          N_H2_col = N_H2_z, dr = dr_z,
                          N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
@@ -294,7 +294,7 @@ function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
     mcomp = _coupled_metal_comp(ρz, fl.cfg, Yz)
     hi_z = mcomp !== nothing ?
         metal_ions_fixed_hhe(ρz, Tz, sp_z.nH2, sp_z.nH, sp_z.nHp, sp_z.nHe, sp_z.nHep, sp_z.nHepp, sp_z.ne, mcomp;
-                             par = DEFAULT_HSPAR, mode = fl.cfg.microphysics.metal_eos_mode) :
+                             par = eos_parameters(fl.cfg.microphysics), mode = fl.cfg.microphysics.metal_eos_mode) :
         empty_heavy_ions(S)
     b_z = Vector{S}(undef, fl.ng_eff)
     planck_group_fracs!(b_z, Tz, fl.ng_eff, fl.edges)
@@ -305,7 +305,7 @@ function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
                                                N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                                straight_through = true)
         rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
-                             X = Xz, Y = Yhez, d_over_h = dohz, hi = hi_z,
+                             X = Xz, Y = Yhez, d_over_h = dohz, hi = hi_z, par = eos_parameters(fl.cfg.microphysics),
                              xDp, xHD, include_D = fl.inc_D,
                              N_H2_col = N_H2_z, dr = dr_z,
                              N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
@@ -315,7 +315,7 @@ function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
                                            N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                            straight_through = true)
         rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
-                             X = Xz, Y = Yhez, d_over_h = dohz, hi = hi_z,
+                             X = Xz, Y = Yhez, d_over_h = dohz, hi = hi_z, par = eos_parameters(fl.cfg.microphysics),
                              xDp, xHD, include_D = fl.inc_D,
                              N_H2_col = N_H2_z, dr = dr_z,
                              N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
@@ -1273,7 +1273,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
     mcomp = _coupled_metal_comp(d_k, cfg, Y_nuc_k)
     if mcomp !== nothing
         hi = metal_ions_fixed_hhe(d_k, T_k, sp.nH2, sp.nH, sp.nHp, sp.nHe, sp.nHep, sp.nHepp, sp.ne, mcomp;
-                                  par = DEFAULT_HSPAR, mode = cfg.microphysics.metal_eos_mode)
+                                  par = eos_parameters(cfg.microphysics), mode = cfg.microphysics.metal_eos_mode)
         ne_tot = sp.ne + hi.ne_I
         n_I_op = hi.n_I
         n_z2_I = (pval(hi.n_I_ion) > 1.0e-100 && pval(hi.S53_I) > 1.0e-100) ?
@@ -1289,7 +1289,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
     cr_S   = (cr_k !== nothing && !(S === Float64)) ? _lift_const_if_f64(S, cr_k) : cr_k
     rhs = primordial_rhs(d_k, T_k, xHp_k, xH2_k, xHep_k, xHepp_k,
                          E_rhs, b_g, pt_rhs;
-                         X = X_k, Y = Y_k, d_over_h = doh_k, hi = hi,
+                         X = X_k, Y = Y_k, d_over_h = doh_k, hi = hi, par = eos_parameters(cfg.microphysics),
                          xDp = xDp_k, xHD = xHD_k, include_D = inc_D,
                          N_H2_col = N_H2_k, dr = dr_k,
                          N_col_H = NcH_k, N_col_He1 = NcHe1_k, N_col_He2 = NcHe2_k,
@@ -1308,7 +1308,7 @@ function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                                  d_k, T_k, E_col, b_g,
                                  sp.nH, sp.nHp, sp.nH2, sp.nHe, sp.nHep, sp.nHepp,
                                  ne_tot, rhs.nHm, ot;
-                                 X = X_k, Y = Y_k, n_I = n_I_op, n_z2_I = n_z2_I,
+                                 X = X_k, Y = Y_k, n_I = n_I_op, n_z2_I = n_z2_I, par = eos_parameters(cfg.microphysics),
                                  N_H2_col = N_H2_k,
                                  lnK_Hm1 = rhs.lnK_Hm1,
                                  cr_trip = rhs.cr_trip,

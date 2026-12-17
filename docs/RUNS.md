@@ -169,6 +169,24 @@ budget and the shell thermal error after refreshing transport. The
 default is 1e−6. See the [coupling check](verification/h2/evolution/README.md)
 for definitions and limitations.
 
+On a fresh coupled primordial run, `--h2-spectrum racppk` selects
+the 302 bound levels from the verified H₂ states file for the free
+energy, molecular excitation and reverse rates. Line transfer still
+uses its 63 selected levels. HD currently shares the H₂ excitation
+sum, so this option also affects HD and leaves the independent
+isotope exchange fits unchanged. The default `dunham` uses the
+original 258 levels and preserves older configuration hashes.
+
+Use the same `--h2-tables` directory on resume. The checkpoint
+stores the selection and table manifest digest. Both resume and
+branch inherit them. Changing levels at a fixed temperature changes
+the stored energy, so compare fresh runs from the same initial data.
+The following check requires the external line and collision data.
+
+```sh
+julia --startup-file=no --project=. -t1 test/test_h2_spectrum.jl "$TABLES"
+```
+
 A fresh coupled cloud accepts `--h2-iteration secant` as an experiment.
 The default is `picard`, including for old checkpoints. Resume uses the
 saved method and requires the same tables. Both methods recompute line

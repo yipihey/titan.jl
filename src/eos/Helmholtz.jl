@@ -9,9 +9,12 @@ struct HSPar
     ε_rep_eV::Float64
     dc_H2::Float64; dc_H::Float64; dc_He::Float64
     α_ub_H::Float64; α_ub_He::Float64; α_ub_H2::Float64
+    # The equilibrium memo includes these parameters in its key.
+    h2_spectrum::Symbol
 end
 
-const DEFAULT_HSPAR = HSPar(
+HSPar(values::Vararg{Real,23}) = HSPar(values..., :dunham)
+const _neutral_parameters = (
     4.6, 3.25e4, 4.0, 0.5, 0.9,
     5.6, 1.8e4,  1.6, 0.5, 1.3,
     4.5, 4.0e4,  2.2, 0.5, 0.9,
@@ -20,6 +23,14 @@ const DEFAULT_HSPAR = HSPar(
     2.45, 1.85, 1.95,
     1.0, 1.0, 1.0,
 )
+const DEFAULT_HSPAR = HSPar(_neutral_parameters...)
+const _RACPPK_HSPAR = HSPar(_neutral_parameters..., :racppk)
+
+@inline function eos_parameters(m)
+    m.h2_spectrum === :dunham && return DEFAULT_HSPAR
+    m.h2_spectrum === :racppk && return _RACPPK_HSPAR
+    throw(ArgumentError("Unknown H₂ thermodynamic spectrum"))
+end
 
 @inline function _d_soft(T, d0, T0, c1, c2, dmin)
     t = T / T0
@@ -166,6 +177,31 @@ const H2_BOUND_LEVELS = let
     (E = Es, g = gs)
 end
 
+# Publish a verified external spectrum once. Never replace the original
+# arrays or change which spectrum an existing configuration selects.
+mutable struct _BoundStates
+    @atomic data::Union{Nothing,typeof(H2_BOUND_LEVELS)}
+end
+const _racppk = _BoundStates(nothing)
+
+function _register_racppk!(states)
+    length(states)==302 || error("Incomplete RACPPK spectrum")
+    levels = (E=[H_PLANCK*C_LIGHT*s.E for s in states], g=[s.g for s in states])
+    levels.E[1]==0 && all(s.g==(isodd(s.J) ? 3 : 1)*(2*s.J+1) for s in states) ||
+        error("Invalid RACPPK energy zero or spin weights")
+    old, installed = @atomicreplace _racppk.data nothing => levels
+    installed || old==levels || error("Conflicting RACPPK spectra")
+    nothing
+end
+
+@inline function _h2_levels(par::HSPar)
+    par.h2_spectrum === :dunham && return H2_BOUND_LEVELS
+    par.h2_spectrum === :racppk || throw(ArgumentError("Unknown H₂ thermodynamic spectrum"))
+    levels = @atomic _racppk.data
+    isnothing(levels) && error("Load verified H₂ tables before evaluating the RACPPK spectrum")
+    levels
+end
+
 const V_H2_UNIT = (4.0 * π / 3.0) * (1.48 * A_BOHR)^3
 
 """
@@ -193,8 +229,7 @@ function lnZ_H2(T, nc; par::HSPar = DEFAULT_HSPAR)
     kT = K_BOLTZ * T
     ub = -nc * α3 * V_H2_UNIT
     s = zero(T)
-    Es = H2_BOUND_LEVELS.E
-    gs = H2_BOUND_LEVELS.g
+    Es, gs = _h2_levels(par)
     @inbounds for i in eachindex(Es)
         arg = -Es[i] / kT
         pval(arg) > -700.0 && (s += gs[i] * exp(arg))

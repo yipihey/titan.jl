@@ -129,6 +129,7 @@ function build_abn02_state(;
     include_convection::Bool = false,
     include_h2_ali::Bool = false,
     h2_tables::Union{Nothing,H2Tables} = nothing,
+    h2_spectrum::Union{Nothing,Symbol} = nothing,
     include_nucnet::Bool = false,
     include_neutrinos::Bool = false,
     integrator::Symbol = :trbdf2,
@@ -186,6 +187,7 @@ function build_abn02_state(;
             include_deuterium = base_cfg.microphysics.include_deuterium,
             include_h2_ali    = ali,
             h2_tables_sha256  = sha,
+            h2_spectrum       = something(h2_spectrum,base_cfg.microphysics.h2_spectrum),
             cia_tables_sha256 = base_cfg.microphysics.cia_tables_sha256,
             include_nucnet    = include_nucnet,
             include_neutrinos = include_neutrinos,
@@ -420,7 +422,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, h2_tables=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -433,7 +435,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, mesh_mode, solver, h2_tables, core_cells, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

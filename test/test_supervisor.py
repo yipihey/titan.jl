@@ -74,6 +74,19 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertFalse(out.exists())
 
+    def test_spectrum_requires_fresh_verified_tables(self):
+        out = self.root / "cloud"
+        argv = ["titan","run","z19","--out",str(out),"--h2-spectrum","racppk"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+            cli.main()
+        self.assertFalse(out.exists())
+        for command in ("resume","branch"):
+            args = ["titan",command,str(out),"--h2-spectrum","racppk"]
+            if command=="branch":
+                args.extend(["--out",str(self.root/"branch")])
+            with patch.object(sys,"argv",args), patch.object(sys,"stderr",io.StringIO()), self.assertRaises(SystemExit):
+                cli.main()
+
     def test_line_iteration_requires_coupled_transfer(self):
         out = self.root / "unused"
         argv = ["titan", "run", "eulerian", "--out", str(out), "--nz", "12",

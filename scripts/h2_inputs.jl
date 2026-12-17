@@ -2,6 +2,7 @@
 module H2Inputs
 import SHA, TOML
 using Titan.Constants: H_PLANCK, C_LIGHT
+using Titan.FreeEnergyEOS: _register_racppk!
 using Titan.H2Levels: H2Model, H2Level, H2Transition, H2CollisionTable, H2Tables
 
 const TABLES = joinpath(@__DIR__, "..", "docs", "verification", "h2", "tables.toml")
@@ -16,13 +17,20 @@ function verified_paths(root)
 end
 
 function read_lines(dir)
+    # Both the line subset and the complete equilibrium sum come from
+    # these exact bytes. Check them again here to bind parsing to the hash.
+    path = "1H2__RACPPK.states"
+    data = read(joinpath(dir,path))
+    bytes2hex(SHA.sha256(data)) == TOML.parsefile(TABLES)["H2lines/"*path] ||
+        error("Changed H₂ spectrum")
     states = NamedTuple[]
-    for line in eachline(joinpath(dir,"1H2__RACPPK.states"))
+    for line in eachline(IOBuffer(data))
         s = split(line)
         J,v = parse(Int,s[4]),parse(Int,s[5])
-        v <= 2 && J <= 20 || continue
         push!(states,(;id=parse(Int,s[1]),v,J,E=parse(Float64,s[2]),g=parse(Float64,s[3])))
     end
+    _register_racppk!(states)
+    filter!(s->s.v<=2 && s.J<=20,states)
     sort!(states,by=s->s.E)
     levels = H2Level[H2Level(i,s.v,s.J,s.E,s.E*H_PLANCK*C_LIGHT,s.g,isodd(s.J))
                      for (i,s) in enumerate(states)]
