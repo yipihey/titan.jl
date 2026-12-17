@@ -49,7 +49,8 @@ async function verifyData(page) {
     ...(names.includes("time_lo_s") ? ["time_lo_s"] : []),
     ...([...gas].some(([k,v])=>times.has(k) && v.endpoint) ? gasKeys : []),
     ...([...linear.keys()].some(k=>times.has(k)) ? ["gmres_h2","gmres_outside_h2"] : []),
-    ...([...newton.keys()].some(k=>times.has(k)) ? ["h2_midpoint_newton","h2_endpoint_newton"] : [])]);
+    ...([...newton.keys()].some(k=>times.has(k)) ? ["h2_midpoint_newton","h2_endpoint_newton"] : []),
+    ...([...newton.keys()].some(k=>times.has(k) && linear.has(k)) ? ["gmres_per_h2_newton"] : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -81,8 +82,12 @@ async function verifyData(page) {
     if (keys.includes(gasKeys[0])) {
       const stages = Number.isFinite(gmres) && gas.get(step);
       const total = stages?.endpoint + (stages?.midpoint || 0);
-      const expected = total ? [stages.midpoint ?? "",stages.endpoint,total,+raw[names.indexOf("newton_iters")]/total] : ["","","",""];
+      const n = newton.get(step);
+      const retained = n?.endpoint + (n?.midpoint ?? 0);
+      const expected = total ? [stages.midpoint ?? "",stages.endpoint,total,retained ? retained/total : ""] : ["","","",""];
       assert.deepEqual(gasKeys.map(get),expected.map(String));
+      if (keys.includes("gmres_per_h2_newton"))
+        assert.equal(get("gmres_per_h2_newton"),total && retained && linear.get(step)<=gmres ? String(linear.get(step)/retained) : "");
     }
     const prev = i && records[i-1].split(",");
     const consecutive = prev && +prev[names.indexOf("step")]===step-1;
@@ -104,7 +109,7 @@ async function verifyData(page) {
         assert(await page.locator("#pv3").evaluate(v=>
           v.scrollHeight<=v.clientHeight+1 && v.scrollWidth<=v.clientWidth+1));
       }
-      assert(!((await page.textContent("#pv12")).includes("–")));
+      if (newton.has(k)) assert(!((await page.textContent("#pv12")).includes("–")));
       if (linear.has(k)) {
         assert.equal(await page.textContent("#pv13"),"step "+k+" · "+linear.get(k));
         assert.equal(await page.textContent("#pv14"),"step "+k+" · "+(counts.get(k)-linear.get(k)));
@@ -123,7 +128,15 @@ async function verifyData(page) {
             read("be",{h2_endpoint_solves:0}),read("be",{h2_midpoint_solves:2})];
   });
   const gap = [null,null];
-  assert.deepEqual(ratios,[[34,109/34],gap,[17,109/17],gap,gap,[17,null],gap,gap]);
+  assert.deepEqual(ratios,[[34,null],gap,[17,null],gap,gap,[17,null],gap,gap]);
+  // The accepted attempt includes three extra Newton iterations and the
+  // full GMRES counter includes ten iterations outside the saved stages.
+  assert.deepEqual(await page.evaluate(()=>{
+    const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:12,h2_endpoint_solves:2,h2_midpoint_solves:2,
+      h2_midpoint_newton:4,h2_endpoint_newton:5,h2_midpoint_gmres:20,h2_endpoint_gmres:25,gmres:55};
+    const [r] = parsePerf("step,t_s,dt_s,mode,newton_iters,time_lo_s\n2,2,1,trbdf2,12,0\n",[{s}]);
+    return [r.newton_per_h2_solve,r.gmres_per_h2_newton,r.gmres_outside_h2];
+  }),[9/4,5,10]);
   const breakdown = await page.evaluate(()=>{
     function read(mode,extra) {
       const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:12,h2_endpoint_solves:2,h2_endpoint_newton:5,...extra};
@@ -199,8 +212,11 @@ async function verifyCentralHistory(page) {
     assert(Number.isNaN(result.gmres_h2) && Number.isNaN(result.gmres_outside_h2));
   }
   const intervals=rows.map(r=>r[names.indexOf("dt_s")]);
-  const preceding=records.find(r=>+r.split(",")[0]===result.from_step);
-  if(preceding) intervals.unshift(+preceding.split(",")[names.indexOf("dt_s")]);
+  // A continuation begins with a handoff profile. Its duration is in
+  // frames.json even though perf.csv begins on the following step.
+  const from=meta.frames.find(f=>f.s[meta.scalars.indexOf("step")]===result.from_step);
+  const preceding=from?.s[meta.scalars.indexOf("dt_s")];
+  if(result.from_step>0 && preceding>0) intervals.unshift(preceding);
   const changes=intervals.slice(1).map((dt,i)=>(intervals[i]-dt)/intervals[i]);
   const nonzero=changes.filter(x=>x!==0);
   assert.equal(result.dt_comparisons,changes.length);
@@ -254,7 +270,7 @@ async function verifyInteraction(page,touch) {
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
     const derived = ["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","gmres_h2","gmres_outside_h2",
       "clock_increment_s","clock_minus_dt_s","h2_midpoint_solves","h2_endpoint_solves",
-      "h2_gas_solves","newton_per_h2_solve","h2_midpoint_newton","h2_endpoint_newton"];
+      "h2_gas_solves","newton_per_h2_solve","h2_midpoint_newton","h2_endpoint_newton","gmres_per_h2_newton"];
     const rows = [Object.keys(R.perf[0]).filter(k=>!derived.includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19,T_c:j===1200?291.6164:252};
@@ -348,6 +364,14 @@ async function verifyInteraction(page,touch) {
       if (candidate) await page.route(url,r=>r.fulfill({path:candidate,contentType:"text/html"}));
       await page.goto(url);
       await page.waitForFunction(()=>window.__ready);
+      const query = new URL(url).searchParams;
+      if (query.get("view")==="steps" && query.has("step")) {
+        assert.equal(await page.inputValue("#costStep"),query.get("step"));
+        if (newton.has(+query.get("step")) && linear.has(+query.get("step"))) {
+          assert(await page.isVisible("#pf15"));
+          assert((await page.textContent("#pv15")).startsWith("step "+query.get("step")+" · "));
+        }
+      }
       assert.match(await page.textContent("#retryNote"),/infrared positivity/);
       assert.deepEqual(await page.locator(".perf:has(#pv4) .key span").allTextContents(),
                        ["stage failure","accuracy test"]);
