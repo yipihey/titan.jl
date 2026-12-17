@@ -1,8 +1,8 @@
-"""Compare solver work, conservation and profiles at the two-word clock of step 635."""
+"""Compare solver work, conservation and profiles at a common Run 96 clock."""
+import argparse
 import math
 from decimal import localcontext
 from pathlib import Path
-import sys
 
 from check_native_surface_window import solution
 from cloud_ray_balance import balance, history, ray_grid, read
@@ -32,23 +32,30 @@ def angles(name, grid, path, step, stage):
     return dict(method=name,step=step,stage=stage,**error)
 
 
-def check(d, out):
+def check(d, out, *, recovery_stop=None):
+    stop = 635 if recovery_stop is None else recovery_stop
+    assert stop>633
     root=d/"r96"
     grid=ray_grid(root/"ck/ck_000000000.h5")
-    angular=[angles("original", grid, root/f"ck/ck_{n:09d}.h5", n, "step") for n in (633,634,635)]
+    angular=[angles("original", grid, root/f"ck/ck_{n:09d}.h5", n, "step") for n in range(633,stop+1)]
     def reference(name):
-        rows=[r for r in records(root/"pin"/name) if 633<int(r["step"])<=635]
-        assert [int(r["step"]) for r in rows]==[634,635]
+        rows=[r for r in records(root/"pin"/name) if 633<int(r["step"])<=stop]
+        assert [int(r["step"]) for r in rows]==list(range(634,stop+1))
         return rows
     work=[totals("original",reference("solver.csv"),reference("radiation_budget.csv"),
                  reference("conservation.csv"))]
-    files={"original":root/"ck/ck_000000635.h5"}
+    files={"original":root/f"ck/ck_{stop:09d}.h5"}
     windows=[]
-    for name, directory, bins, free in (("other","all",1,True),("ir","ir",1,True),
-                                        ("recovery","recovery",1,True),
-                                        ("half","refined",1,False),("quarter","refined",2,False)):
+    trials=(("other","all",1,True),("ir","ir",1,True),("recovery","recovery",1,True),
+            ("half","refined",1,False),("quarter","refined",2,False))
+    comparisons=(("original","other"),("original","ir"),("original","half"),("ir","recovery"),
+                 ("ir","half"),("half","quarter"))
+    if recovery_stop is not None:
+        trials=(("recovery","recovery",1,True),)
+        comparisons=(("original","recovery"),)
+    for name, directory, bins, free in trials:
         trial=d/directory/f"bins-{bins}"
-        checked=solution(root,trial,633,635,bins,control=False,final_only=free)
+        checked=solution(root,trial,633,stop,bins,control=False,final_only=free)
         windows.extend(dict(method=name,**row) for row in checked)
         steps=list(records(trial/"steps.csv"))
         for s in steps:
@@ -56,13 +63,12 @@ def check(d, out):
                 n=int(s["step"])
                 angular.append(angles(name,grid,trial/f"{stage}-{n}.h5",n,stage))
         assert len(steps)==sum(r["accepted"] for r in checked)
-        assert checked[-1]["reference"]==635
+        assert checked[-1]["reference"]==stop
         files[name]=trial/f"step-{steps[-1]['step']}.h5"
         work.append(totals(name,steps,list(records(trial/"radiation_budget.csv")),
                            list(records(trial/"conservation.csv"))))
     profiles=[]
-    for a,b in (("original","other"),("original","ir"),("original","half"),("ir","recovery"),
-                ("ir","half"),("half","quarter")):
+    for a,b in comparisons:
         profiles.extend(dict(base=a,trial=b,**row) for row in compare(files[a],files[b]))
     out.mkdir()
     for name,rows in (("windows",windows),("cost",work),("profiles",profiles),("angles",angular)):
@@ -72,6 +78,10 @@ def check(d, out):
 if __name__=="__main__":
     if not __debug__:
         raise ValueError("Enable assertions")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("d",type=Path)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--recovery-stop",type=int,help="Compare only the conditional IR trial against this original step")
     with localcontext() as ctx:
         ctx.prec=64
-        check(*map(Path,sys.argv[1:]))
+        check(**vars(parser.parse_args()))

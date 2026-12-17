@@ -1,12 +1,18 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At [Run 96 step 674](control/collapse/history/hot/retry/span/README.md)
+IR energy in shell 32 caused all four time-error rejections. The largest
+LW error was 5.86e-9 against a limit of 1.2. In a separate replay from
+633 to the time of 645, conditional IR recovery saved 71% of the linear
+iterations. IR flux convergence remains unresolved.
+
 At [Run 96 step 634](control/collapse/history/hot/retry/README.md)
 the LW rows led 105 of the 117 discarded linear iterations. The gas
 energy test still failed in all 25 calls after removing the LW term
 at fixed fields. An offline IR correction triggered by the existing
 gas check cut 206 linear iterations to 49 over the same physical
 interval. Further refinement exposed IR flux sensitivity near face
-32. Keep production accuracy unchanged pending a longer test.
+32. Keep production accuracy unchanged pending refinement.
 
 Across [eleven matched Run 96 steps](control/collapse/history/hot/README.md)
 lower LW weights saved 12 of 1,431 linear iterations and no Newton updates
