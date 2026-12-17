@@ -40,6 +40,7 @@ Base.@kwdef struct RadiationConfig
     flux_tie_lo::Float64   = 0.1           # lower optical-depth ramp for flux tie
     flux_tie_hi::Float64   = 1.0           # upper optical-depth ramp for flux tie
     transient_ir::Bool     = false        # experimental angular history for group 1 on a fixed sphere
+    reconstruct_ir::Bool   = false        # reconstruct intensity within each old half chord
     matched_ir::Bool       = false        # propagate moment power into outward group 1 rays
     lya_pressure::Bool     = false         # resonant Lyα force multiplier omitted (see docs/MISSING_PHYSICS.md)
     compton::Bool          = false         # Compton energy exchange
@@ -160,6 +161,8 @@ function validate_config(cfg::TitanConfig)
             cfg.mesh.mode===:eulerian && cfg.mesh.geometry===:spherical && cfg.mesh.regular_centre &&
             r.outer_bc===:cmb || throw(ArgumentError("LW preconditioning requires GMRES on a fixed spherical MG6 cloud"))
     end
+    cfg.radiation.reconstruct_ir && !cfg.radiation.transient_ir &&
+        throw(ArgumentError("Ray reconstruction requires transient IR"))
     if cfg.radiation.matched_ir
         r = cfg.radiation
         r.transient_ir && 0 <= r.flux_tie_lo < r.flux_tie_hi < Inf ||
@@ -198,7 +201,7 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
-        s isa RadiationConfig && f in (:transient_ir, :matched_ir) && !getfield(s,f) && continue
+        s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir) && !getfield(s,f) && continue
         s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups) && !getfield(s,f) && continue
         d[String(f)] = _toml_val(getfield(s, f))
     end
@@ -281,7 +284,8 @@ function Base.:(==)(a::TitanConfig, b::TitanConfig)
 end
 Base.:(==)(a::RadiationConfig, b::RadiationConfig) =
     a.enabled == b.enabled && a.ngroups == b.ngroups && a.edges_ev == b.edges_ev &&
-    a.transient_ir == b.transient_ir && a.matched_ir == b.matched_ir && a.t_cmb == b.t_cmb && a.outer_bc == b.outer_bc && a.slab_flux == b.slab_flux &&
+    a.transient_ir == b.transient_ir && a.reconstruct_ir == b.reconstruct_ir &&
+    a.matched_ir == b.matched_ir && a.t_cmb == b.t_cmb && a.outer_bc == b.outer_bc && a.slab_flux == b.slab_flux &&
     a.slab_tie == b.slab_tie && a.flux_tie_lo == b.flux_tie_lo &&
     a.flux_tie_hi == b.flux_tie_hi && a.lya_pressure == b.lya_pressure && a.compton == b.compton
 

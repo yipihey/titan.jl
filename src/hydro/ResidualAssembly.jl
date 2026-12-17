@@ -77,7 +77,8 @@ function _ir_advance!(w,stage,old,bath,dt,θ,χ::Vector{S},emit,sink,edge,cfg) w
     out = TimeRays.field(grid,trial)
     exits = cfg.radiation.matched_ir ? similar(out.outward) : nothing
     h = C_LIGHT*θ*dt
-    TimeRays.advance!(out,old,grid,χ,emit,h,0.;exits)
+    profile_bath = cfg.radiation.reconstruct_ir ? bath : nothing
+    TimeRays.advance!(out,old,grid,χ,emit,h,0.;exits,profile_bath)
     TimeRays.factors!(view(w.f_edd,1,:),stage.grid,out,bath)
     if exits !== nothing
         match = _match_ir!(w,stage.grid,out,exits,bath,h,χ,edge,cfg)

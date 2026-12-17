@@ -63,10 +63,56 @@ end
     @test ForwardDiff.derivative(response,x) ≈ (response(x+dx)-response(x-dx))/(2dx) rtol=10dx^2
 end
 
+# Integrate the two linear transport equations independently at high
+# precision. x is optical depth, y is chord length over light distance.
+function exact_profile(I,M,Q,x,y)
+    I,M,Q,x,y = BigFloat.((I,M,Q,x,y))
+    w(t) = iszero(t) ? one(t) : -expm1(-t)/t
+    v(t) = iszero(t) ? one(t)/2 : (1-w(t))/t
+    B = min(Q,M/v(x))
+    A = (M-B*v(x))/w(x)
+    a = x+y
+    kernel = exp(-x)*w(y)
+    ramp = iszero(x) ? v(a) : (w(a)-kernel)/x
+    exit = exp(-a)*I + Q*w(a) + y*(A*kernel+B*ramp)
+    Float64(exit),Float64((I-exit+Q+y*M)/a)
+end
+
+@testset "Transient ray reconstruction" begin
+    # Check roundoff against incident, stored and emitted intensity.
+    # Include vacuum, both sides of the series split and dark starts.
+    for x in (0.,1e-12,prevfloat(0.5),0.5,10.,1e4), y in (1e-9,1.,1e8),
+        (I,M,Q) in ((1.,0.,0.),(0.,0.,1.),(0.,1.,0.),(1.,2.,10.)), bath in (0.,0.125)
+        target,mean = exact_profile(I,M,Q,x,y)
+        ex,_,source,m,tail = Rays.reconstructed_segment(I-bath,M-bath,0.,Q-x*bath,x,y,bath)
+        # The factored formulas use fewer than 64 operations on this scale.
+        tol = 64eps()*max(I,M,Q)
+        @test abs(ex*(I-bath)+source+bath-target)<=tol
+        @test abs(m+tail+bath-mean)<=tol
+    end
+    function response(x)
+        grid = Rays.disk([0.,1.,2.])
+        old = Rays.isotropic(grid,[0.1,0.3])
+        out = Rays.field(grid,zeros(typeof(x),3,4))
+        Rays.advance!(out,old,grid,[x,0.2],[2x,0.1],1.,0.;profile_bath=0.1)
+        out.power_c[end]
+    end
+    # Second-order difference with balanced roundoff and truncation.
+    h = cbrt(eps())
+    for x in (0.1,1.)
+        @test ForwardDiff.derivative(response,x) ≈ (response(x+h)-response(x-h))/(2h) rtol=10h^2
+    end
+end
+
 @testset "Matched IR configuration and continuation" begin
     (;st,cfg,bc,E,radius) = bath_state(8,8.,-1e4,true;source_ratio=1.2,transient_ir=true)
     d = config_to_dict(cfg)
     @test !haskey(d["radiation"],"matched_ir")
+    @test !haskey(d["radiation"],"reconstruct_ir")
+    invalid = deepcopy(d)
+    invalid["radiation"]["transient_ir"] = false
+    invalid["radiation"]["reconstruct_ir"] = true
+    @test_throws ArgumentError config_from_dict(invalid)
     d["radiation"]["matched_ir"] = true
     matched = config_from_dict(d)
     @test cfg != matched
@@ -75,8 +121,9 @@ end
     d["radiation"]["transient_ir"] = true
     d["radiation"]["flux_tie_hi"] = matched.radiation.flux_tie_lo
     @test_throws ArgumentError config_from_dict(d)
-    for integrator in (:trbdf2,:be)
+    for integrator in (:trbdf2,:be), reconstruct in (false,true)
         options = config_to_dict(matched)
+        options["radiation"]["reconstruct_ir"] = reconstruct
         options["solver"]["integrator"] = String(integrator)
         c = config_from_dict(options)
         s = copy(st)
@@ -96,6 +143,7 @@ end
             save_checkpoint(file,s,c)
             restored,saved = load_checkpoint(file)
             @test saved == c && saved.radiation.matched_ir
+            @test saved.radiation.reconstruct_ir == reconstruct
             @test advance_step!(s,nk,c,bc,L).ok
             @test advance_step!(restored,work(),saved,bc,L).ok
             @test isequal(s,restored)

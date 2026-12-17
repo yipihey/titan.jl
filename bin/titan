@@ -208,7 +208,7 @@ def launch(a):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
     if a.correct_thermal_groups and not a.h2_tables:
         raise ValueError("--correct-thermal-groups requires --h2-tables")
-    if (a.transient_ir or a.matched_ir or a.precond_lw or a.correct_thermal_groups) and (
+    if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.precond_lw or a.correct_thermal_groups) and (
         a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
     ):
         raise ValueError("These radiation solver options require a fresh fixed eulerian or z19 cloud")
@@ -329,6 +329,7 @@ def launch(a):
                 str(a.matched_ir).lower(),
                 str(a.precond_lw).lower(),
                 str(a.correct_thermal_groups).lower(),
+                str(a.reconstruct_ir).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -403,7 +404,7 @@ def main():
         cmd = commands.add_parser(name)
         cmd.add_argument("--existing-cache", action="store_true",
                          help="Use existing Julia module caches without building new package images")
-        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False)
+        cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False)
         if name == "run":
@@ -419,6 +420,8 @@ def main():
         elif name == "run":
             cmd.add_argument("problem", choices=PROBLEMS)
             cmd.add_argument("--nz", type=int)
+            cmd.add_argument("--reconstruct-ir", action="store_true",
+                             help="Reconstruct the previous intensity on transient IR rays (experimental)")
             cmd.add_argument("--matched-ir", action="store_true",
                              help="Experimental transient IR with outward rays matched to face power")
             cmd.add_argument("--transient-ir", action="store_true",

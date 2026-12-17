@@ -1407,6 +1407,19 @@ The saved radiation configuration has both `transient_ir = true` and
 keys mean false. Neither option changes the chemistry, H₂ line transfer,
 other groups or the timestep controller.
 
+For a fresh fixed cloud, `--reconstruct-ir` implies `--transient-ir`
+and can be combined with `--matched-ir`. This experimental option
+stores `reconstruct_ir = true` in the radiation configuration.
+The default remains false, including for older checkpoints. A restart
+inherits the saved setting. Each half chord still stores one mean in
+each direction with its rounding tail. The solver uses the local
+stationary intensity profile consistent with that mean, limiting the
+reconstructed source if the inferred incoming intensity would be
+negative. The physical source in the new transport step is unchanged.
+This preserves a steady solution on a prescribed grid. Accuracy across
+moving fronts and under joint time and spatial refinement still needs
+verification.
+
 The implicit energy row uses lab-frame face power including advection,
 pressure work and the correction for a moving gas in the incident bath.
 Its first moment equation blends a thin ray constraint (weight w) and

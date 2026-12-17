@@ -365,7 +365,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=28) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=29) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -382,7 +382,8 @@ function main(args)
         error("Thermal group correction requires a fresh fixed cloud with H₂ tables")
     precond_lw && !(action=="run" && source in ("eulerian","z19") && mode in ("default","eulerian")) &&
         error("LW preconditioning requires a fresh fixed cloud")
-    transient_ir = matched_ir || (length(args)>=24 && parse(Bool,args[24]))
+    reconstruct_ir = length(args)>=29 && parse(Bool,args[29])
+    transient_ir = matched_ir || reconstruct_ir || (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
     isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
@@ -407,7 +408,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,support_msun,include_convection=!no_convection,
             h2_tables=tables,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

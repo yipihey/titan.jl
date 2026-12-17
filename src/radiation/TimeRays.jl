@@ -5,6 +5,7 @@ from the SAME constant isotropic field, including the emissivity minus
 extinction times that field. Gas properties are prescribed. No gas update.
 """
 module TimeRays
+using ForwardDiff: value
 using ..BezierVEF: bzcoef
 using ..MeshMotion: zone_volume
 using ..State: time_sum
@@ -104,6 +105,67 @@ end
     _store(m,retained*lo)
 end
 
+# The optional profile uses the same saved angular means. On a unit
+# half chord recover R' = B - xR with mean M = w(x)R(0) + v(x)B.
+# Choose B from the stage emission unless this requires negative total
+# incident intensity, in which case R(0) is dark. This changes only
+# the reconstruction of the previous mean. The stage still solves
+# I' + (x+y)I = Q + yR with its physical Q, including signed work.
+# w = integral exp(-t*u) du, v = integral (1-exp(-t*u))/t du
+# on u in [0,1]. Return 1-w separately to resolve small optical depths.
+# v(t) = sum (-t)^n/(n+2)!. At the solver's split of 1/2, the first
+# omitted value and derivative terms are below 9e-20 and 3e-18.
+const RAMP = ntuple(i->1/factorial(i+1),16)
+@inline function ray_weights(t)
+    if value(t)<0.5
+        # Differentiating (t*v)/t cancels the leading slope at small t.
+        v = evalpoly(-t,RAMP)
+        return one(t)-t*v,v,t*v
+    end
+    w = (one(t)-exp(-t))/t
+    w,(one(t)-w)/t,one(t)-w
+end
+
+# For nonnegative total mean and emission this gives a nonnegative
+# old profile. BDF extrapolations may be signed. The existing stage
+# tests still check the recovered physical endpoints.
+# Total intensity = bath + deviation. x=χL, y=L/(cΔt), Q=qL.
+function reconstructed_segment(I,old,lo,Q,x,y,bath)
+    a = x+y
+    w,v,_ = ray_weights(x)
+    _,_,by = ray_weights(y)
+    wa,va,_ = ray_weights(a)
+    e = exp(-x)
+    d = old-v*Q
+    absorbed = -expm1(-a)
+    # Both forms equal w(x)-exp(-x). Use the same small-depth
+    # split as the underlying ramp integral to avoid cancellation.
+    slope = x < 0.5 ? x*(w-v) : w-e
+    b = slope+e*by
+    if d+w*bath >= 0
+        # Old profile = stationary source + inferred incoming mode.
+        # y*g = exp(-x)*(1-exp(-y))/w, g = exp(-x)*w(y)/w.
+        yg = e*(-expm1(-y))/w
+        source = w*Q+yg*d
+        retained = (y/a)*(b/w)
+        # Keep small changes to long-lived means in the second word.
+        if retained>0.5
+            change = wa*I-((x+yg)/a)*d
+            mean,tail = _store(old,change+retained*lo)
+        else
+            mean,tail = _store(wa*I+v*Q+retained*d,retained*lo)
+        end
+    else
+        # No old incident mode. The old emissivity was limited by the
+        # available mean. Evaluate as positive terms for a dark start.
+        m = old+bath
+        q = Q+x*bath
+        source = wa*q + (y/a)*b*m/v - absorbed*bath
+        mean,tail = _store(old,wa*(I+bath)+(q-m/v)*va+(1-va/v)*lo)
+    end
+    exp(-a),absorbed,source,mean,tail
+end
+
 # At the inner end of a half chord let D be outgoing minus incoming.
 # Two successive formal solutions give the difference at the outer end.
 # Avoid subtraction of large outgoing and incoming intensities. In
@@ -121,8 +183,10 @@ Input and output angular fields must be distinct. Optional direct_c
 receives the naive face differences for a rounding-error comparison.
 Optional exits stores the outward intensity at the end of each half chord
 in the same convention as the incoming boundary (excess for an IR bath).
+Supply profile_bath to reconstruct the previous profile on each half
+chord using this isotropic background. The default uses constant means.
 """
-function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=nothing,exits=nothing)
+function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=nothing,exits=nothing,profile_bath=nothing)
     n = length(g.volume)
     0<h<Inf && isfinite(boundary) && length(chi)==length(emit)==n &&
         all(x->0<=x<Inf,chi) && all(isfinite,emit) || throw(ArgumentError("Invalid inputs"))
@@ -142,6 +206,7 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
         direct_c===out.power_c && throw(ArgumentError("Flux comparison aliases result"))
         fill!(direct_c,0.)
     end
+    profile_bath === nothing || 0<=profile_bath<Inf || throw(ArgumentError("Invalid IR background"))
     invh = inv(h)
     top = 0
     for j in 1:n
@@ -152,12 +217,21 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
             idx = top-(n-k)
             out.outward[idx] = I  # scratch until the returning beam arrives
             L = g.length[idx]
-            a = chi[k]+invh
-            S = (emit[k]+old.inward[idx]*invh)/a
-            incident = I
-            I,m,_,_,w,v = segment(I,S,a*L)
-            out.inward[idx],out.in_lo[idx] = store_mean(m,incident,w,v,
-                old.inward[idx],old.in_lo[idx],emit[k],chi[k],a,invh)
+            if profile_bath === nothing
+                a = chi[k]+invh
+                S = (emit[k]+old.inward[idx]*invh)/a
+                incident = I
+                I,m,_,_,w,v = segment(I,S,a*L)
+                out.inward[idx],out.in_lo[idx] = store_mean(m,incident,w,v,
+                    old.inward[idx],old.in_lo[idx],emit[k],chi[k],a,invh)
+            else
+                ex,b,source,m,lo = reconstructed_segment(I,old.inward[idx],old.in_lo[idx],
+                    emit[k]*L,chi[k]*L,L/h,profile_bath)
+                out.inward[idx],out.in_lo[idx] = m,lo
+                # Use the outward tail as scratch until the returning beam.
+                out.out_lo[idx] = source-b*I
+                I = ex*I+source
+            end
         end
         # Symmetry at the tangent point. An inward beam continues on
         # the same chord. There is no source or sink at the origin.
@@ -165,20 +239,28 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
         for k in j:n
             idx = top-(n-k)
             L = g.length[idx]
-            a = chi[k]+invh
-            S = (emit[k]+old.outward[idx]*invh)/a
-            incident = I
-            I,m,ex,weight,w,v = segment(I,S,a*L)
             incoming = out.outward[idx]
-            Sin = (emit[k]+old.inward[idx]*invh)/a
-            D = paired_difference(D,incoming,Sin,S,ex,weight)
+            if profile_bath === nothing
+                a = chi[k]+invh
+                S = (emit[k]+old.outward[idx]*invh)/a
+                incident = I
+                I,m,ex,weight,w,v = segment(I,S,a*L)
+                Sin = (emit[k]+old.inward[idx]*invh)/a
+                D = paired_difference(D,incoming,Sin,S,ex,weight)
+                out.outward[idx],out.out_lo[idx] = store_mean(m,incident,w,v,
+                    old.outward[idx],old.out_lo[idx],emit[k],chi[k],a,invh)
+            else
+                ex,b,source,m,lo = reconstructed_segment(I,old.outward[idx],old.out_lo[idx],
+                    emit[k]*L,chi[k]*L,L/h,profile_bath)
+                D = ex*(D+out.out_lo[idx])+(source-b*incoming)
+                I = ex*I+source
+                out.outward[idx],out.out_lo[idx] = m,lo
+            end
             out.power_c[k+1] += A*D
             exits === nothing || (exits[idx] = I)
             if direct_c !== nothing
                 direct_c[k+1] += A*(I-incoming)
             end
-            out.outward[idx],out.out_lo[idx] = store_mean(m,incident,w,v,
-                old.outward[idx],old.out_lo[idx],emit[k],chi[k],a,invh)
             di = (out.inward[idx]-old.inward[idx])+(out.in_lo[idx]-old.in_lo[idx])
             do_ = (out.outward[idx]-old.outward[idx])+(out.out_lo[idx]-old.out_lo[idx])
             out.change[k] += A*L*(di+do_)
