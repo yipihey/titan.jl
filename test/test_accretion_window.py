@@ -5,9 +5,26 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from cloud_accretion_window import intervals
+from check_surface_history import flow_history, R_SUN
 
 
 class AccretionTest(unittest.TestCase):
+    def test_larger_radius_on_both_moves(self):
+        grid=[0.,R_SUN,2*R_SUN]
+        # The diagnostic moves out, stays there and moves back in.
+        masses=[[0.,3.,5.],[0.,4.,7.],[0.,5.,9.],[0.,6.,11.]]
+        rows=[dict(j_surface=j+1,R_surface=float(j),M_surface=masses[i][j],
+                   time_s=float(i),time_lo_s=0.,dt_s=1.)
+              for i,j in enumerate((1,2,2,1))]
+        table=flow_history(rows,masses,grid,0,3)
+        self.assertEqual([r["through_face"] for r in table],[2,2,2])
+        self.assertEqual([r["flow_solar"] for r in table],[2.,2.,2.])
+        self.assertEqual([r["selection_solar"] for r in table],[2.,0.,-5.])
+        self.assertEqual(table[-1]["surface_growth"],3.)
+        rows[2]["R_surface"]=1.
+        with self.assertRaises(AssertionError):
+            flow_history(rows,masses,grid,0,3)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -37,14 +37,17 @@ def selection(snap):
     return low
 
 
-def support(root,model,events):
+def support(root,model,events,*,source=None):
     directory = root/model
-    diagnostic = list(records(directory/"diagnostics.csv"))
+    diagnostic = list(records((source or directory)/"diagnostics.csv"))
+    first=int(float(diagnostic[0]["step"]))
     halo = tomllib.loads((directory/"boundary.toml").read_text()).get("ext_halo")
     for i in sorted(events):
         snap = snapshot(directory,i)
         s,f = snap.state,snap.frame
-        d = diagnostic[i]
+        assert first<=i<first+len(diagnostic)
+        d = diagnostic[i-first]
+        assert float(d["step"])==i
         assert stamp(d,"time")==(snap.time,snap.time_lo) and float(d["T_c"])==s["T"][0]
         limits = selection(snap)
         j,edge,shock = (limits[k] for k in ("core","edge","shock"))

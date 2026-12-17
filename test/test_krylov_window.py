@@ -1,9 +1,15 @@
 """Selection and cost attribution for a continuous cloud replay."""
 import unittest
-from check_krylov_window import cold_start, selection
+from check_krylov_window import cold_start, interval, selection
 
 
 class AngularWork(unittest.TestCase):
+    def test_interval(self):
+        self.assertEqual(interval(589,597,594),(588,597,594))
+        for args in ((0,7,4),(589,597,590),(589,597,597),(589,597,598)):
+            with self.assertRaises(ValueError):
+                interval(*args)
+
     def setUp(self):
         self.row=dict(step=18,dt_s=5.,proposal_s=6.,cap_s=5.,gmres=12)
         self.choice=dict(step=18,id=72,group=2,family="F2",fraction=.55)

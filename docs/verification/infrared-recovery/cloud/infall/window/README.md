@@ -1,5 +1,8 @@
 # Which radiation group should the linear solver target?
 
+In the [hotter accretion replay](hot/README.md), the same method
+saved linear iterations but showed no elapsed time benefit.
+
 [Work and energy](work.csv) · [Group choices](selection.csv) ·
 [Equal-time profiles](matched.csv) · [Angular balance](balance.csv) ·
 [Restart](restart.csv) · [Inputs and results](cases.tar.xz)

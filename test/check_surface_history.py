@@ -1,7 +1,8 @@
-"""Independent Run 96 surface budget from records and bracketing HDF5 profiles.
+"""Independent surface budget from records and bracketing HDF5 profiles.
 
 python3 -B test/check_surface_history.py RUN OUTPUT
 Use the original run or the compact verification archive.
+For a cloud_slice with checkpoint zero, use --slice RUN OUTPUT FIRST LAST.
 """
 from fractions import Fraction
 import json
@@ -11,10 +12,10 @@ import sys
 import tomllib
 
 from cloud_centre import M_SUN
-from cloud_prefix import history, valid_advance
+from cloud_prefix import history, valid_advance, pinned_provenance
 from compare_cloud_forces import R_SUN
 from compare_cloud_states import checkpoint_config, read, shell_volume
-from compare_projection_window import save
+from compare_projection_window import records, save
 
 YEAR = 31557600
 START, END = 577, 1000
@@ -47,6 +48,8 @@ def check(root,out):
     # scalar difference is sufficient. Include endpoint controls.
     anchors = {START-1,START,END}
     for i in range(START+1,END+1):
+        # Regression property of the archived Run 96 interval only.
+        assert rows[i-1]["j_surface"]-rows[i]["j_surface"] in (0,1)
         if rows[i]["j_surface"]!=rows[i-1]["j_surface"]:
             anchors.update((i-1,i))
     grid = None
@@ -73,29 +76,64 @@ def check(root,out):
                 enclosed_solar=mass[i][j],density_integral_solar=gas/M_SUN,
                 relative_mass_difference=(gas-m[j])/m[j]))
 
-    # All Run 96 switches through 1000 are inward. The original face is
-    # therefore the common radius. Sum differences as exact rationals.
-    total = elapsed = Fraction()
-    ledger = []
-    for i in range(START+1,END+1):
-        a,b = rows[i-1:i+1]
-        j = int(a["j_surface"])-1
-        assert grid[j]/R_SUN==a["R_surface"]
-        assert b["j_surface"] in (j,j+1)
-        end = b["M_surface"] if b["j_surface"]==j+1 else mass[i][j]
-        flow = Fraction(end)-Fraction(a["M_surface"])
-        total += flow
-        elapsed += Fraction(b["dt_s"])
-        growth = Fraction(b["M_surface"])-Fraction(rows[START]["M_surface"])
-        ledger.append(dict(step=i,elapsed_s=float(elapsed),surface_start_step=START,surface_flow=float(total),
-            surface_shift=float(growth-total),surface_growth=float(growth),
-            surface_flow_radius=grid[j]/R_SUN,surface_inflow_rate=float(flow*YEAR/Fraction(b["dt_s"])),
-            through_face=j,flow_solar=float(flow),selection_solar=float(Fraction(b["M_surface"])-Fraction(end))))
-    assert float(elapsed)==math.fsum([*clock(rows[END]),*(-v for v in clock(rows[START]))])
+    ledger = flow_history(rows,mass,grid,START,END)
     out.mkdir()
     save(out/"surface.csv",ledger)
     save(out/"profiles.csv",profiles)
     print(len(ledger),"steps,",len(anchors),"profiles,",len(ledger)-sum(r["selection_solar"]==0 for r in ledger),"switches")
+
+
+def flow_history(rows,mass,grid,start,stop):
+    """Measure net accumulation inside the larger of the selected radii."""
+    total = elapsed = Fraction()
+    ledger = []
+    for i in range(start+1,stop+1):
+        a,b = rows[i-1],rows[i]
+        left,right = int(a["j_surface"])-1,int(b["j_surface"])-1
+        assert min(left,right)>0 and grid[left]/R_SUN==a["R_surface"] and grid[right]/R_SUN==b["R_surface"]
+        j = max(left,right)
+        initial = a["M_surface"] if left==j else mass[i-1][j]
+        end = b["M_surface"] if right==j else mass[i][j]
+        flow = Fraction(end)-Fraction(initial)
+        total += flow
+        elapsed += Fraction(b["dt_s"])
+        growth = Fraction(b["M_surface"])-Fraction(rows[start]["M_surface"])
+        shift = Fraction(b["M_surface"])-Fraction(a["M_surface"])-flow
+        ledger.append(dict(step=i,elapsed_s=float(elapsed),surface_start_step=start,surface_flow=float(total),
+            surface_shift=float(growth-total),surface_growth=float(growth),
+            surface_flow_radius=grid[j]/R_SUN,surface_inflow_rate=float(flow*YEAR/Fraction(b["dt_s"])),
+            through_face=j,flow_solar=float(flow),selection_solar=float(shift)))
+    assert float(elapsed)==math.fsum([*clock(rows[stop]),*(-v for v in clock(rows[start]))])
+    return ledger
+
+
+def check_slice(root,out,start,stop):
+    from check_spectrum_onset import support
+    pin=root/"pin"
+    diagnostic=list(records(pin/"diagnostics.csv"))
+    first=int(float(diagnostic[0]["step"]))
+    assert first<=start<stop and float(diagnostic[-1]["step"])==stop
+    pinned_provenance(root,pin/"prefix.sha256",range(first,stop+1))
+    keys=("dt_s","time_s","time_lo_s","j_surface","M_surface","R_surface")
+    rows,mass={},{}
+    grid=read(root/"ck/ck_000000000.h5")[2]["r"]
+    for i,d in enumerate(diagnostic,first):
+        assert float(d["step"])==i
+        if i<start:
+            continue
+        assert float(d["has_protostar"])==1
+        row=rows[i]={key:float(d[key]) for key in keys}
+        if i>start:
+            assert valid_advance(clock(rows[i-1]),clock(row),row["dt_s"])
+        _,t,s=read(root/"ck"/f"ck_{i:09d}.h5",precise=True)
+        assert t==clock(row) and grid==s["r"]
+        mass[i]=[x/M_SUN for x in s["m"]]
+    assert max(rows)==stop
+    checked=list(support(root.parent,root.name,{i:["accretion"] for i in rows},source=pin))
+    ledger=flow_history(rows,mass,grid,start,stop)
+    out.mkdir()
+    save(out/"support.csv",checked)
+    save(out/"surface.csv",ledger)
 
 
 def clock(row):
@@ -105,4 +143,7 @@ def clock(row):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
-    check(*map(Path,sys.argv[1:]))
+    if sys.argv[1]=="--slice":
+        check_slice(*map(Path,sys.argv[2:4]),*map(int,sys.argv[4:]))
+    else:
+        check(*map(Path,sys.argv[1:]))
