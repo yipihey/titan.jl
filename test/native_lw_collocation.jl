@@ -35,13 +35,15 @@ function install_midpoint(root; recouple=false)
             extrap = g==3 && k<nz ? 2 * st_g.E[g,k]-st_n.E[g,k] : st_g.E[g,k]
             extrap + efloor > 0 || return Inf
             lg = log(extrap + efloor)""")
-    modify(tr,"solver/H2Coupling.jl","_finish_ir!",
-        "c41d0df58ea8d2d8d25b31ad9d1528ed627b749b4b416abbdc05819208de0730",
+    coupling=("c41d0df58ea8d2d8d25b31ad9d1528ed627b749b4b416abbdc05819208de0730",
+              "f080bfca4137029618db4932ac0448f2a424352206373e6a31bd80db398f60ce")
+    modify(tr,"solver/H2Coupling.jl","_finish_ir!",coupling,
         "midpoint = _midpoint_defect(st,"=>"""
             diag = copy(st)
             diag.E[3,1:end-1] .= 2 .* st.E[3,1:end-1] .- old.E[3,1:end-1]
             midpoint = _midpoint_defect(diag,""")
-    file,stage=stage_source(root)
+    file,stage=source_function(root,"solver/H2Coupling.jl","_solve_stage!";
+        arguments="lines::H2Coupling",supported=coupling)
     before="result = newton_solve!(st,coupled,"
     after="if small && !predicted"
     @assert count(before,stage)==count(after,stage)==1

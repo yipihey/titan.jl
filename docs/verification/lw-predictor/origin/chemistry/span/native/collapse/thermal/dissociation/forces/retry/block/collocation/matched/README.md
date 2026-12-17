@@ -1,5 +1,8 @@
 # Independent LW test on Run 84
 
+The [gas energy follow-up](thermal/README.md) traces three premature
+Newton exits and repeats the split interval with a shell energy check.
+
 [Energy balances](balances.csv) · [Solution differences](results.csv) · [Archive](run84.tar.xz)
 
 The [100-shell study](../README.md) suggested a positive midpoint

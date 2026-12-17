@@ -34,5 +34,7 @@ function Experiment.radiation_budget(st,L,lines,res::NamedTuple)
     native
 end
 
-install_midpoint(ARGS[1];recouple=true)
-Base.invokelatest(matched_trial,ARGS...;split=true)
+if abspath(PROGRAM_FILE)==@__FILE__
+    install_midpoint(ARGS[1];recouple=true)
+    Base.invokelatest(matched_trial,ARGS...;split=true)
+end
