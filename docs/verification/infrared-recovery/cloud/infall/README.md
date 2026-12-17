@@ -1,5 +1,8 @@
 # Does reconstruction change the early collapse?
 
+The [comparison through surface detection](onset/README.md) continues
+both calculations through H₂ dissociation and the first surface flag.
+
 The [continuous linear solver trial](window/README.md) follows the
 conditional choice below over steps 490–501 and checks a restart.
 
