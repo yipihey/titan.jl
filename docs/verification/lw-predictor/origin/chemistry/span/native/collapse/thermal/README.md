@@ -3,6 +3,9 @@
 [Main collapse through step 135](history135.csv) · [Tighter through 189](history189.csv) ·
 [Equal-duration trials](replay.csv) · [Incremental archive](thermal.tar.xz)
 
+The [later infrared audit](dissociation/README.md) identifies a shell 2
+power violation in Run 74 at step 165 and tests a flux-matching method.
+
 ## Recommendation
 
 Keep the embedded timestep estimator unchanged. Density won in every

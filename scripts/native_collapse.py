@@ -13,6 +13,8 @@ import sys
 import tomllib
 
 from cloud_heat import M_SUN, powers
+from cloud_chemistry import measure
+from cloud_central_h2 import profile_terms
 from cloud_prefix import continuation_step, file_digest, history, valid_advance
 from cloud_resolution import resolution
 from compare_cloud_forces import check_gravity, snapshot, through_radius
@@ -37,7 +39,20 @@ def verify_lines(stages, energy, dt, tol):
     return max(defects)
 
 
-def measures(snap, step, dt, bc, m0, face, group):
+def centre(snap, step, dt, first):
+    """Endpoint quantities in the fixed sphere ending at the first interior face."""
+    f, s = snap.frame, snap.state
+    sample = measure(f,dict(step=step,t_s=snap.time,dt_s=dt),s,0)
+    rates = profile_terms(s,f["cv_Dmix"][0],sample["net"],sample["nH_tot"])
+    return dict(r1_cm=first["outer_cm"],mass1_g=snap.mass[0],u1_cm_s=s["u"][1],
+                jeans1_over_dr=first["jeans_over_dr"],mach1=f["cv_mach"][0],
+                tau1_group1=10**f["logtau_1"][0],T1_minus_T2=s["T"][0]-s["T"][1],
+                rho1_over_rho2=s["rho"][0]/s["rho"][1],x1_minus_x2=s["x_chem_2"][0]-s["x_chem_2"][1],
+                endpoint_chem_s=rates["chemistry_s"],endpoint_advection_s=rates["advection_s"],
+                endpoint_mixing_s=rates["mixing_s"],endpoint_total_s=rates["total_s"])
+
+
+def measures(snap, step, dt, bc, m0, face, group, *, central=False):
     f,s = snap.frame,snap.state
     check_gravity(snap,bc["ext_halo"])
     r = s["r"]
@@ -72,10 +87,11 @@ def measures(snap, step, dt, bc, m0, face, group):
                 positive_conv_erg_s=budgets["heating_erg_s"],
                 h2_loss_erg_s=budgets["h2_loss_erg_s"],h2_out_erg_s=budgets["h2_out_erg_s"],
                 peak_h2_share=max(loss)/cooling if cooling else None,
-                peak_h2_zone=loss.index(max(loss))+1 if cooling else None)
+                peak_h2_zone=loss.index(max(loss))+1 if cooling else None,
+                **(centre(snap,step,dt,profile[0]) if central else {}))
 
 
-def audit(runs,stop=None,*,lw=False):
+def audit(runs,stop=None,*,lw=False,central=False):
     origin = runs[0]
     initial = snapshot(origin,0)
     bc = tomllib.loads((origin/"boundary.toml").read_text())
@@ -113,7 +129,7 @@ def audit(runs,stop=None,*,lw=False):
             previous = clock
             pair = stages[2*(i-start-1):2*(i-start)]
             defect = verify_lines(pair,energy,dt,snap.config["solver"]["h2_coupling_tol"])
-            measurements = measures(snap,i,dt,bc,math.fsum(initial.mass),face,group)
+            measurements = measures(snap,i,dt,bc,math.fsum(initial.mass),face,group,central=central)
             if lw:
                 values = endpoint(snap.frame,snap.state,dt,group,factor)
                 measurements.update({"lw_"+k:v for k,v in values.items()})
@@ -129,8 +145,9 @@ if __name__=="__main__":
     parser.add_argument("runs",nargs="+",type=Path)
     parser.add_argument("--stop",type=int)
     parser.add_argument("--lw",action="store_true",help="Include endpoint LW energy and unshielded rate")
+    parser.add_argument("--central",action="store_true",help="Include central resolution and instantaneous H₂ rates")
     args = parser.parse_args()
-    data = list(audit(args.runs,args.stop,lw=args.lw))
+    data = list(audit(args.runs,args.stop,lw=args.lw,central=args.central))
     writer = csv.DictWriter(sys.stdout,fieldnames=data[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(data)

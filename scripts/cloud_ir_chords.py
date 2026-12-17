@@ -59,7 +59,7 @@ def integrate(rows, old, zone, nodes, *, incident=None, boundary=None, pressure=
         raise ValueError("Need annular means for pressure and fitted histories")
     n = len(rows)
     k = zone-1
-    if not (0<k<n and nodes>=0 and len(old)==n*(n+1)):
+    if not (0<=k<n and nodes>=0 and len(old)==n*(n+1)):
         raise ValueError("Invalid target, quadrature or history")
     r = [0.]+[s["r"] for s in rows]
     b = rows[k]["bath"]

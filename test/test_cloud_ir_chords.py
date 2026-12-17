@@ -19,7 +19,7 @@ class Chords(unittest.TestCase):
         self.old = [0.]*20
 
     def test_bath(self):
-        for zone in [2,3,4]:
+        for zone in [1,2,3,4]:
             left,right,J,previous = integrate(self.rows,self.old,zone,0)
             self.assertEqual((left,right,previous),(0.,0.,0.))
             self.assertAlmostEqual(J,1.,places=14)
@@ -44,8 +44,10 @@ class Chords(unittest.TestCase):
         for i,x in enumerate(self.rows):
             x["emit"] = .1*i
             x["chi"] = 2.**(4*i-5)
-        for zone in (2,3,4):
+        for zone in (1,2,3,4):
             left,right,J,prev = integrate(self.rows,old,zone,0)
+            if zone==1:
+                self.assertEqual(left,0.)
             x = self.rows[zone-1]
             lhs = (J-x["bath"])*(x["chi"]+1/x["h"])
             rhs = x["emit"]+prev/x["h"]+(left-right)/x["V"]

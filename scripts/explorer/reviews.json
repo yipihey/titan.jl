@@ -1,4 +1,5 @@
 {
+  "6c54f3837b00ceb876a4215cb26fa65252a8e77156f3a819718c818cc3426dd2": "From step 165, use this run for diagnostics only. Shell 2 exceeds the infrared power allowed by the recorded rays. By step 168 it also exceeds the continuous-angle bound. The central grid needs refinement.",
   "28e36ee03d90f5652a1799a0f9312fa7c64d3eb080e49f55aca1f76358418349": "Run 65 is a separate 199-shell test. Shell 138 cools below the radiation bath at step 83 while convection moves energy into hotter gas. The later evolution is unreliable.",
   "941324357492022524ae1fe754ffddabc70f88400827b37814c5dd632ac68b26": "Run 63 is experimental. At step 460 cancellation reverses the central net H₂ source. Check the abundance history. At step 595 shell 28 exports more infrared power than its recorded inputs allow. The radiation profile, shock resolution and stellar milestones remain unverified.",
   "96294716f6b1ca3280093b68bca817fb3bed2ffe78892c70c2c62b76d45bc984": "Diagnostic run. Central He⁺ stayed fixed from step 319 through 516 despite strong ionization. Both helium equations were frozen at step 458. Treat hot core temperatures, pressure and stellar milestones as provisional.",

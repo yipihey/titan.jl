@@ -79,14 +79,16 @@ def directional(data,old,gains,*,expected=None,exit_face=None,profile=None):
 
 def check_stage(data, old, link, *, expected=None, kind="constant"):
     profile = None if kind=="constant" else sources(data,old,chords,kind)
-    # In a native control no face applies a gain. Locate the same
-    # transition from the flux weights and leave the link gap empty.
+    # A control can begin before any face is moment-only. In that
+    # case probe the first interior face. Still test power in all shells.
+    if link is None and not all(0<=x["wt"]<=1 for x in data[:-1]):
+        raise ValueError("Invalid flux weight")
     k = (int(link["j"])-1 if link is not None else
-         max(i+1 for i,x in enumerate(data[:-1]) if x["wt"]==0))
-    if not 1<k<len(data):
-        raise ValueError("Need a transition outside the central pair")
+         max((i+1 for i,x in enumerate(data[:-1]) if x["wt"]==0),default=1))
+    if not 1<=k<len(data):
+        raise ValueError("Need an interior transition")
     left,right = data[k-1:k+1]
-    if not (left["wt"]==0 and all(r["wt"]>0 for r in data[k:-1])):
+    if not ((left["wt"]==0 or link is None and k==1) and all(r["wt"]>0 for r in data[k:-1])):
         raise ValueError("Expected the outermost moment-only face")
     gain,gap,gains = 1.,None,{}
     if link is not None:
@@ -113,7 +115,9 @@ def check_stage(data, old, link, *, expected=None, kind="constant"):
     # both face powers and incorporation of the link only on the right.
     peak = 0.
     for zone in range(k,min(len(data),k+2)+1):
-        x,y = data[zone-2:zone]
+        # There is no net ray or lab power through the zero-area origin.
+        x = data[zone-2] if zone>1 else dict(ray_c=0.,lab_c=0.)
+        y = data[zone-1]
         press = []
         pin,pout,mean,_ = integrate(data,old,zone,0,boundary=gains,pressure=press,profile=profile)
         inc = y.get("increment",float(link["increment"]) if link is not None and zone==k+1 else 0.)

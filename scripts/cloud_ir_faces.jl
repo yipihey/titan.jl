@@ -87,7 +87,19 @@ function face_probe(st,old,sink,L,cfg,bc,dt,theta,ok)
     end
 end
 
-function run_faces(tables,root,pin,out,step,bins)
+function run_faces(tables,root,pin,out,step,bins;start=nothing)
+    if start!==nothing
+        bins==[1] && 0<=start<step || error("Native history requires a contiguous control window")
+        verify_cloud_inputs(root,pin,start,step)
+        _,cfg,bc = Experiment.restore(root;exact_runtime=true)
+        s = archived_cloud_state(root,cfg,start)
+        goals = [_clock(archived_cloud_state(root,cfg,k)) for k in start+1:step]
+        face_out[] = mkdir(out)
+        record = (st,nk)->Experiment.append_row(joinpath(out,"ends.csv"),(;step=st.step,last=stage_id[]))
+        advance_window(tables,root,out,s,cfg,bc,goals,i->true;observe=record,allow_be=true)
+        verify_cloud_inputs(root,pin,start,step)
+        return
+    end
     verify_cloud_inputs(root,pin,step-1,step)
     face_out[] = out
     # Mark exactly which stage records belong to each accepted substep.
@@ -112,8 +124,11 @@ if matching || be_control
         profile_match[] in (:shape,:fit) || error("Expected shape or fit")
     end
 end
-opts = matching && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
+opts = !be_control && !isempty(ARGS) && startswith(first(ARGS),"--start=") ?
     (;start=parse(Int,split(popfirst!(ARGS),'=';limit=2)[2])) : (;)
+if !matching && haskey(opts,:start)
+    include("cloud_window_steps.jl")
+end
 if matching && !isempty(ARGS) && startswith(first(ARGS),"--schedule=")
     opts = (;opts...,schedule=split(popfirst!(ARGS),'=';limit=2)[2])
 end
