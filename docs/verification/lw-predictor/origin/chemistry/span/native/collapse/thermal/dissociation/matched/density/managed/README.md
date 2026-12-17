@@ -1,4 +1,4 @@
-# Runs 89–91 from the z = 19 cloud
+# Runs 89–92 from the z = 19 cloud
 
 [Costs and endpoint comparisons](costs.csv) · [Per-step audit](history.csv) · [Mobile test](live.jsonl) · [Run archive](managed.tar.xz)
 
@@ -89,6 +89,32 @@ over 3 Myr. This uses the most exposed shell at each sample and omits
 changes between samples. A small exposure alone cannot validate a
 heating or transport error. See the [hot shell tests](../README.md).
 
+## Active continuation past three million years
+
+[Run 92 steps 66–77](branch92.csv) · [Saved checkpoint hashes](pin92/prefix.sha256)
+
+The complete HDF5 checkpoint at step 65 matches Run 91. At step 77
+the clock reads 4,131,833.98 yr. The central temperature is 119.64 K,
+density 1.8573e-17 g cm⁻³ and H₂ fraction 0.0016951. The maximum
+unshielded rate sampled at that endpoint times the step is 1.86e-8.
+The normalized time error estimate is 1.0703, above the nominal
+target of one and within the existing acceptance limit of 1.2.
+The step spans 4.09 gas free-fall times at the final peak density.
+The [time subdivision study](../cold77/README.md) concerns a similar
+interval on a different trajectory. It does not certify Run 92.
+These records are a fixed prefix of an ongoing experiment. The
+checkpoint files remain in the managed run.
+
+For the original run directories under `trial`, verify the prefix and
+reproduce the table using the verification environment below.
+
+```bash
+python3 -B scripts/cloud_prefix.py "$trial/z101-collapse" 77 "$here/pin92" \
+    --parent "$trial/z101-3M"
+python3 -B scripts/native_collapse.py --stop 77 --lw --central --mass-closure \
+    "$trial"/{z101,z101-1M,z101-3M,z101-collapse} | sed -n '1p;67,$p' | cmp - "$here/branch92.csv"
+```
+
 ## Restart test
 
 [Work and energy at the restart](restart.csv)
@@ -113,6 +139,16 @@ and transferred 57,471 and 59,406 compressed bytes respectively.
 The test also compared the reconstructed performance history and
 frame metadata to whole requests at the same version. The public
 route was checked separately against the local files.
+
+The [Run 92 phone test](live92.jsonl) starts at the step 65 restart
+and follows the public viewer through steps 66 and 71. One frame
+uses byte planes alone. Two frames establish the constant frame size
+and enable differences between successive frames. The viewer reused
+53,732 and 107,464 bytes on the two updates. All three reconstructed
+buffers matched the local binary data. The energy panel cautions
+against inferring the shape of a [faint LW field](../stages/README.md)
+from convergence of the gas. The chemistry panel explains the limitation
+of a net dissociation estimate.
 
 ## Reproduce
 
@@ -178,3 +214,6 @@ viewer URL including the run query parameter.
 ```bash
 node test/explorer_cloud_live.cjs "$URL" "$work/trial/z101"
 ```
+
+For a completed segment pass its URL and directory with the final
+argument `--snapshot` to check one frame without waiting for refreshes.

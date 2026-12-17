@@ -1,4 +1,4 @@
-// node test/explorer_cloud_live.cjs URL_WITH_RUN MANAGED_RUN
+// node test/explorer_cloud_live.cjs URL_WITH_RUN MANAGED_RUN [--snapshot]
 // Keep the mobile viewer at its latest frame through two actual updates.
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
@@ -28,7 +28,8 @@ const digest=hash(fs.readFileSync(path.join(root,"provenance.json")));
     await p.goto(url);
     await p.waitForFunction(()=>window.__ready);
     let last=-1, previousBytes=0;
-    for (let i=0;i<3;i++) {
+    const samples=process.argv[4]==="--snapshot" ? 1 : 3;
+    for (let i=0;i<samples;i++) {
       if (i) await p.waitForFunction(prev=>{
         const {ST,RUNS}=window.__ex;
         return RUNS[ST.run].frames[ST.i].s.step>prev;
@@ -46,13 +47,21 @@ const digest=hash(fs.readFileSync(path.join(root,"provenance.json")));
       assert.equal(frame.provenance,digest);
       assert.equal(frame.index,frame.count-1);
       assert.equal(frame.fields,133);
+      const energy=p.locator("#sec_mg .prof").filter({hasText:"Radiation energy density E_g"});
+      assert.match(await energy.textContent(),/faint Lyman–Werner profile/);
+      assert.match(await p.evaluate(()=>window.__ex.RUNS[window.__ex.ST.run].desc.lw_fraction_per_step),
+                   /heating nor solver error/);
       // The writer may have advanced again. Only the observed prefix is fixed.
       const bytes=fs.readFileSync(path.join(root,"export","frames.f32")).subarray(0,frame.bytes);
       assert.equal(bytes.length,frame.bytes);
       assert.equal(hash(bytes),frame.sha256);
       const headers=profiles.get(frame.version);
-      assert.equal(headers["x-titan-layout"],"frame-delta-v1");
-      assert.equal(+headers["x-titan-stride"],frame.bytes/frame.count);
+      // A new segment starts with one checkpoint. The server enables
+      // delta coding only after observing two equal-size frames.
+      frame.layout=headers["x-titan-layout"];
+      assert.equal(frame.layout,frame.count===1 ? "byteplanes-v1" : "frame-delta-v1");
+      if (frame.count===1) assert.equal(headers["x-titan-stride"],undefined);
+      else assert.equal(+headers["x-titan-stride"],frame.bytes/frame.count);
       assert.equal(headers["content-encoding"],"gzip");
       frame.reused=Number(headers["x-titan-offset"]);
       frame.transferred=Number(headers["content-length"]);

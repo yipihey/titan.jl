@@ -772,7 +772,7 @@ function chemistryStep(s, n, x, rate) {
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
   return finite(ratio) ? ratio : NaN;
 }
-const lwStepNote = "Δt |R_LW| / n(H₂) estimates the magnitude of the fractional change in H₂ if the endpoint Lyman–Werner rate stayed fixed for the accepted step. It includes reverse reactions and excludes transport. Cancellation can hide fast reactions. This estimate cannot bound solver error. Missing data, zero H₂ and the initial frame leave gaps. " + chemicalPrecision;
+const lwStepNote = "Δt |R_LW| / n(H₂) estimates the fractional effect of the endpoint Lyman–Werner rate held fixed over the step. It includes reverse reactions and excludes transport. Cancellation can hide fast reactions. A small value bounds neither heating nor solver error. Missing data, zero H₂ and the initial frame leave gaps. " + chemicalPrecision;
 const G_CGS = 6.67430e-8, R_SUN_CM = 6.957e10, M_H_G = 1.6735575e-24;
 const contrastNote = "Δln is the natural log of inner over outer at each interior face. Positive means larger inside. Float32 profiles can hide small differences.";
 const contrastNotes = {
@@ -2401,6 +2401,8 @@ function syncX() {
 function gen(d) { return d.replace(/group 1 \([^)]+\)/, "group g").replace(/(_|,)1(?![0-9])/g, "$1g").replace(/ 1 /, " g ") }
 function panelDesc(R, P) {
   const seen = []; let gdone = false; for (const e of P.c) { const d = R.desc[e[0]]; if (!d || !R.fin.has(e[0])) continue; if (P.grp && /_\d$/.test(e[0])) { if (gdone) continue; gdone = true } const x = P.grp && /_\d$/.test(e[0]) ? gen(d) : d; if (!seen.includes(x)) seen.push(x) }
+  if (P.grp==="logE" && P.c.some(([k])=>R.fin.has(k) && R.desc[k]?.includes("(LW)")))
+    seen.push("A faint Lyman–Werner profile can remain uncertain even when the gas and H₂ have converged. Check the transport residuals before interpreting its shape.");
   return seen;
 }
 function groupNames(R) {
