@@ -1,5 +1,12 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At [Run 93 step 426](protostar/README.md) a one part per million
+field change strongly affects heating despite weak shielded
+photodissociation. The rejected attempt spent 103 linear iterations
+on repeated gas energy checks. The existing exchange and gas correction
+changes reach the next two steps' final time in 29 linear iterations
+with the original tolerances. The report also checks radiation errors.
+
 At [Run 93 step 245](../pressure-precision/growth/acceleration/dissociation/newton/spacing/fallback/README.md)
 LW ranked first at 397 of 474 linear iterations. It never failed
 the Newton stopping test alone. Removing its contribution at fixed

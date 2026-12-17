@@ -40,22 +40,25 @@ def measure(rows,call,nz,tol,phase):
                 **{f"group{g}":x for g,x in enumerate(terms,1)})
 
 
-def audit(original,trial):
+def single_retry(original,trial):
+    """Check one rejected trapezoid followed by two accepted stages."""
     event,=read(trial/"solver.csv")
     n=int(event["step"])
     pinned_provenance(original,original/"pin/prefix.sha256",[n-1,n])
     for name in ("solver.csv","conservation.csv","h2_stages.csv","radiation_budget.csv",
                  "radiation_midpoints.csv"):
-        root=original if name=="solver.csv" else trial
-        require(read(original/"pin"/name)==read(root/name),"Original ledger mismatch "+name)
+        expected=[row for row in read(original/"pin"/name) if row["step"]==event["step"]]
+        if name=="solver.csv":
+            # Only the wall time can differ. work() checks the replay.
+            actual=[row for row in read(original/name) if row["step"]==event["step"]]
+        else:
+            actual=read(trial/name)
+        require(expected and expected==actual,"Original ledger mismatch "+name)
     cfg=tomllib.loads((original/"config.toml").read_text())["solver"]
     status=tomllib.loads((trial/"status.toml").read_text())
-    tol=cfg["newton_tol"]
-    nz=status["nz"]
     calls=list(work(original,trial,newton_only=True))
     require(event["rejected_newton"]=="1" and event["rejected_error"]=="0" and
-            all(c["converged"]=="true" for c in calls) and
-            len(calls)==status["thermal_trials_this_process"],"Unexpected retry history")
+            all(c["converged"]=="true" for c in calls),"Unexpected retry history")
     limit=cfg["newton_max_iter"]
     mid,end=read(trial/"h2_stages.csv")
     dt=float(event["dt_s"])
@@ -68,6 +71,14 @@ def audit(original,trial):
     for stage,segment in ((mid,calls[limit:split]),(end,calls[split:])):
         require(sum(c["linear_work"] for c in segment)==int(stage["gmres"]) and
                 sum(int(c["niters"]) for c in segment)==int(stage["newton"]),"Stage mismatch")
+    return event,cfg,status,calls,limit,split
+
+
+def audit(original,trial):
+    event,cfg,status,calls,limit,_=single_retry(original,trial)
+    require(len(calls)==status["thermal_trials_this_process"],"Missing thermal trials")
+    tol=cfg["newton_tol"]
+    nz=status["nz"]
     rows=read(trial/"gates.csv")
     remaining=0
     passed=0
