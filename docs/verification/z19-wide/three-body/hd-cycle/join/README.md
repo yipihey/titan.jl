@@ -1,5 +1,9 @@
 # A 2,000 K reaction-rate discontinuity stalls Run 95
 
+The [later intersection experiment](intersection/README.md) checks the
+underlying rates and thermal balance. A separate [LW screen](intersection/lw.md)
+examines photodissociation and solver weights in the original run.
+
 [Decision and work table](compare.csv) · [Checkpoints, ledgers and diagnostic replay](hd450.tar.xz)
 
 Run 95 is a continuous 101-shell z19 calculation with timestep

@@ -201,10 +201,11 @@ def timestep_variation(anchor_dt,steps,*,limits=None):
                 log_variation=math.fsum(abs(math.log(x)) for x in ratios))
 
 
-def reference_window(prefix,start,stop):
+def reference_window(prefix,start,stop,*,slice_clock=None):
     original = []
+    anchor = (0,(0.,0.)) if slice_clock is None else (start,slice_clock)
     for row,c,rad,lines in zip(records(prefix/"solver.csv"),records(prefix/"conservation.csv"),
-                               records(prefix/"radiation_budget.csv"),budgets([prefix]),strict=True):
+                               records(prefix/"radiation_budget.csv"),budgets([prefix],anchor=anchor),strict=True):
         if start<int(row["step"])<=stop:
             original.append(dict(row,**{k:c[k] for k in ("dE_tot","flux_work","src_net","imbalance")},
                 transfers=row["h2_transfers"],reuses=row["h2_reuses"],

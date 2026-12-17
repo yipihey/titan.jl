@@ -31,9 +31,9 @@ def line_energy(mode,dt,stages,key):
     return dt*power
 
 
-def budgets(prefixes):
-    previous = (0.,0.)
-    step = 0
+def budgets(prefixes, *, anchor=(0,(0.,0.))):
+    """For a sliced ledger supply the checkpoint step and two-part clock before its first row."""
+    step,previous = anchor
     for p in prefixes:
         stages = records(p/"h2_stages.csv")
         sources = (records(p/(key+".csv")) for key in ("solver","conservation","radiation_budget"))

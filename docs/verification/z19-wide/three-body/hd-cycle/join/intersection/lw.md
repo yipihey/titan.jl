@@ -60,6 +60,27 @@ flux and onset of irradiation under time and mesh refinement.
 A fixed stellar age or a dissociation-only threshold misses
 [strong continuum exchange](../../../../../lw-predictor/protostar/README.md).
 
+For example, let δE and δF bound the unresolved field differences,
+τ be the stage duration, C the unshielded forward coefficient per
+unit LW energy density and x the current H₂ fraction. For fixed
+material and forward loss alone, the exact difference in survival
+is bounded by x τ C |δE| because the shielding factor is at most
+one and exp(−z) has slope magnitude at most one for z ≥ 0. A
+remaining absolute abundance allowance b therefore admits
+
+    |δE| ≤ b / (x τ C)
+
+for this channel when x τ C > 0. This automatically tightens the
+permitted *relative* field error as the radiation grows. At x = 0
+the test is vacuous and molecules forming during the stage must
+still be considered. Apply separate constraints using the change
+in specific heating rate times τ and acceleration times τ. Retain
+the full coupled chemistry test including reverse rates. In an
+optically thick cell the energy exchange may be large even for
+tiny δE. The estimated difference between two iterations alone
+does not guarantee a bound on the remaining error. Without such
+a bound, retain the full solve and use this screen offline.
+
 ## Reproduce
 
 Run from the verification checkout with Python 3.11+ and h5dump.
