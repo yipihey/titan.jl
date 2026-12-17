@@ -13,6 +13,7 @@ import sys
 import tomllib
 
 from cloud_heat import M_SUN, powers
+from cloud_line_budget import integrate_powers
 from cloud_chemistry import measure
 from cloud_central_h2 import profile_terms
 from cloud_density import audit_gravity
@@ -24,15 +25,11 @@ from force_window import G
 from lw_budget import band, endpoint, shares
 
 
-def verify_lines(stages, energy, dt, tol):
-    """Recover the step integral from the two independently logged H2 stages."""
-    gamma = 2-math.sqrt(2)
-    b = (1-gamma)**2/(gamma*(2-gamma))
-    c = (1-gamma)/(2-gamma)
+def verify_lines(stages, energy, dt, tol, *, mode="trbdf2"):
+    """Verify ordered stage powers and line closure for the accepted method."""
     for key in ("held","escaped"):
-        mid, end = [float(row[key+"_erg_s"]) for row in stages]
-        predicted = dt*(gamma*(1+b)*mid+c*end)
-        if not math.isfinite(predicted) or predicted!=float(energy["h2_"+key+"_erg"]):
+        predicted = integrate_powers(mode,dt,[float(row[key+"_erg_s"]) for row in stages])
+        if predicted!=float(energy["h2_"+key+"_erg"]):
             raise ValueError("H2 quadrature mismatch")
     defects = [float(row[k]) for row in stages for k in ("thermal","relative")]
     if not all(0<=x<=tol for x in defects):

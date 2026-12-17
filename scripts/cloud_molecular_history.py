@@ -2,7 +2,7 @@
 
 python3 -B scripts/cloud_molecular_history.py SEGMENT PIN_DIRECTORY
 Pass --crossings to report first saved brackets instead of all steps.
-This reads a handoff followed by complete TR-BDF2 checkpoints and profiles.
+This reads a handoff followed by complete TR-BDF2 or backward Euler checkpoints and profiles.
 """
 import argparse
 import csv
@@ -13,7 +13,7 @@ import tomllib
 
 from cloud_chemistry import binding, integrated, measure
 from cloud_heat import M_SUN
-from cloud_prefix import history, pinned_provenance, recorded_span, valid_advance
+from cloud_prefix import STAGES, history, pinned_provenance, recorded_span, valid_advance
 from compare_cloud_states import checkpoint_config, read, shell_volume
 from force_window import saved_frames
 from lw_budget import band, endpoint, shares
@@ -32,12 +32,13 @@ def samples(root,pin):
             and micro["include_deuterium"] and micro["include_h2_ali"]):
         raise ValueError("Expected the fixed primordial cloud with coupled line transfer")
     group,scale = band(cfg["radiation"]["edges_ev"])
-    def ledger(name,labels=(None,)):
-        ids = ((i,label) for i in range(first+1,last+1) for label in labels)
+    def ledger(name):
+        ids = ((i,None) for i in range(first+1,last+1))
         return history(pin/(name+".csv"),ids)[1]
     costs = ledger("solver")
     balances = ledger("conservation")
-    stages = ledger("h2_stages",("midpoint","endpoint"))
+    ids = ((int(r["step"]),label) for r in costs for label in STAGES[r["mode"]])
+    stages = iter(history(pin/"h2_stages.csv",ids)[1])
     linear = lost = transfers = 0
     wall = escaped = 0.
     for i,clock,frame in saved_frames(root,first,last,precise=True):
@@ -51,12 +52,13 @@ def samples(root,pin):
             j = i-first-1
             cost = costs[j]
             dt = float(cost["dt_s"])
-            if (cost["mode"]!="trbdf2" or not valid_advance(previous,stamp,dt)
+            if (not valid_advance(previous,stamp,dt)
                     or stamp!=(float(cost["time_s"]),float(cost["time_lo_s"])) or state["r"]!=grid):
                 raise ValueError("Unexpected step, changed grid or missing clock")
-            pair = stages[2*j:2*j+2]
-            defect = verify_lines(pair,balances[j],dt,cfg["solver"]["h2_coupling_tol"])
-            rejected = int(cost["gmres"])-sum(int(r["gmres"]) for r in pair)
+            mode = cost["mode"]
+            accepted = [next(stages) for _ in STAGES[mode]]
+            defect = verify_lines(accepted,balances[j],dt,cfg["solver"]["h2_coupling_tol"],mode=mode)
+            rejected = int(cost["gmres"])-sum(int(r["gmres"]) for r in accepted)
             if rejected<0 or rejected and not (int(cost["rejected_error"])+int(cost["rejected_newton"])):
                 raise ValueError("Unexplained linear work")
             linear += int(cost["gmres"])

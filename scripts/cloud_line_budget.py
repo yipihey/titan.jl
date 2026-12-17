@@ -14,21 +14,28 @@ from cloud_prefix import STAGES, valid_advance
 from cloud_boundary_work import records
 
 
-def line_energy(mode,dt,stages,key):
-    if [r["stage"] for r in stages]!=list(STAGES[mode]):
-        raise ValueError("Incorrect stage order")
+def integrate_powers(mode,dt,powers):
+    """Ordered H₂ stage powers in erg/s to accepted step energy in erg."""
+    if mode not in STAGES or len(powers)!=len(STAGES[mode]):
+        raise ValueError("Incorrect number of H₂ stages for integration method")
     if mode=="trbdf2":
         # Same evaluation order as _with_budget in H2Coupling.jl.
         gamma = 2.-math.sqrt(2.)
         b = (1-gamma)**2/(gamma*(2-gamma))
         c2 = (1-gamma)/(2-gamma)
-        a,bdf = (float(r[key]) for r in stages)
+        a,bdf = powers
         power = gamma*(1+b)*a + c2*bdf
     else:
-        power = float(stages[0][key])
+        power = powers[0]
     if not (0<dt<math.inf and math.isfinite(dt*power)):
         raise ValueError("Invalid line energy")
     return dt*power
+
+
+def line_energy(mode,dt,stages,key):
+    if [r["stage"] for r in stages]!=list(STAGES[mode]):
+        raise ValueError("Incorrect stage order")
+    return integrate_powers(mode,dt,[float(r[key]) for r in stages])
 
 
 def budgets(prefixes, *, anchor=(0,(0.,0.))):

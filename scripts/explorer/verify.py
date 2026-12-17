@@ -20,6 +20,8 @@ from urllib.request import urlopen
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import central_h2_budget as tracer
 from explorer_profiles import line_fields
+from cloud_line_budget import integrate_powers
+from cloud_prefix import STAGES
 
 SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
 ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
@@ -43,16 +45,14 @@ def record(rows, step):
 
 def check_stage_energy(stats, budget, parts):
     """Reproduce the solver's Float64 quadrature, including one-stage fallback."""
-    gamma = 2 - math.sqrt(2)
-    b = (1-gamma)**2 / (gamma*(2-gamma))
-    c = (1-gamma) / (2-gamma)
+    mode = stats["mode"]
+    if mode not in STAGES or set(parts)!=set(STAGES[mode]):
+        raise ValueError(f"Unexpected H₂ stages at step {stats['step']}")
     for kind in ("held", "escaped"):
         field = kind + "_erg_s"
-        power = float(parts["endpoint"][field])
-        if stats["mode"] == "trbdf2":
-            power = gamma*(1+b)*float(parts["midpoint"][field]) + c*power
-        energy = power*float(stats["dt_s"])
-        if not math.isfinite(energy) or energy != float(budget["h2_"+kind+"_erg"]):
+        powers = [float(parts[label][field]) for label in STAGES[mode]]
+        energy = integrate_powers(mode,float(stats["dt_s"]),powers)
+        if energy != float(budget["h2_"+kind+"_erg"]):
             raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
 
 

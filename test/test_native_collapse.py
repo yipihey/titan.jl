@@ -20,6 +20,18 @@ class LineEnergy(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_lines(self.stages,self.energy,4,1e-6)
 
+    def test_backward_euler(self):
+        end = [dict(self.stages[-1],held_erg_s=-3.)]
+        ledger = dict(h2_escaped_erg=4.,h2_held_erg=-6.)
+        for mode in ("be","be_fallback"):
+            self.assertEqual(verify_lines(end,ledger,2.,1e-6,mode=mode),1e-7)
+            for wrong in (self.stages,[],self.stages[:1]):
+                with self.assertRaises(ValueError):
+                    verify_lines(wrong,ledger,2.,1e-6,mode=mode)
+        for mode in ("unknown","trbdf2"):
+            with self.assertRaises(ValueError):
+                verify_lines(end,ledger,2.,1e-6,mode=mode)
+
     def test_bad_energy_or_defect(self):
         for field in self.energy:
             with self.assertRaises(ValueError):
