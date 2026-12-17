@@ -1,6 +1,9 @@
 import math
+from pathlib import Path
+import sys
 import unittest
 
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from check_hd_thermal import extent, janaf
 
 
@@ -38,3 +41,7 @@ class ThermalExchange(unittest.TestCase):
         self.assertAlmostEqual(logk,0.337)
         with self.assertRaises(ValueError):
             janaf(dict(row,HD_logK=0.310))
+
+
+if __name__=="__main__":
+    unittest.main()
