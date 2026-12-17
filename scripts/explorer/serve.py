@@ -575,9 +575,14 @@ class Run:
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
             _, config = inputs
+            solver = config.get("solver",{})
+            rtol = solver.get("dterr_rtol")
+            if type(rtol) in (float,int) and math.isfinite(rtol) and rtol>0:
+                entry["dterr_rtol"] = rtol
+                recipe += f" · time rtol {rtol}"
             for key,label in (("precond_lw","LW angular preconditioner"),
                               ("correct_thermal_groups","thermal group correction")):
-                if config.get("solver",{}).get(key) is True:
+                if solver.get(key) is True:
                     entry[key] = True
                     recipe += " · " + label
             if entry.get("correct_thermal_groups"):

@@ -1072,7 +1072,7 @@ kinetics="primordial_coupled"
         (child/"provenance.json").write_text(json.dumps(meta))
         (child/"status.toml").write_text('state = "running"\nstep = 4\n')
         config = (b"[radiation]\ntransient_ir = true\nmatched_ir = true\n"
-                  b"[solver]\nprecond_lw = true\ncorrect_thermal_groups = true\n")
+                  b"[solver]\ndterr_rtol = 0.00125\nprecond_lw = true\ncorrect_thermal_groups = true\n")
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
         a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
@@ -1085,6 +1085,8 @@ kinetics="primordial_coupled"
         self.assertIn("LW angular preconditioner",entry["label"])
         self.assertTrue(entry["correct_thermal_groups"])
         self.assertIn("thermal group correction",entry["label"])
+        self.assertEqual(entry["dterr_rtol"],.00125)
+        self.assertIn("time rtol 0.00125",entry["label"])
         self.assertNotIn("thermal_trials_this_process",entry)
         status = child/"status.toml"
         initial = status.read_text()
@@ -1109,6 +1111,7 @@ kinetics="primordial_coupled"
         self.assertNotIn("matched_ir",catalog([a,b])[1])
         self.assertNotIn("precond_lw",catalog([a,b])[1])
         self.assertNotIn("correct_thermal_groups",catalog([a,b])[1])
+        self.assertNotIn("dterr_rtol",catalog([a,b])[1])
         self.assertNotIn("thermal_trials_this_process",catalog([a,b])[1])
         meta["parent"]["file"] = "../"+file
         (child/"provenance.json").write_text(json.dumps(meta))
