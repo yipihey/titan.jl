@@ -37,7 +37,9 @@ rises from 4.57% to 5.94%. It occurs at face 1. Pressure plus
 radiation exceeds the weight there, but the velocity derivative
 including advection and changing dual mass is still inward.
 The accepted durations are 1.36–1.81 times the estimated sound
-crossing time of this inner region. Time refinement is needed.
+crossing time of this inner region. The [time refinement](time/README.md)
+reproduces the selected faces at all three clocks. The force
+imbalance persists on the quarter steps.
 
 The central uniform-gas Jeans wavelength spans 162 to 132 first
 shell widths. At the selected surface the local ratios are only
