@@ -8,6 +8,9 @@ take all steps without a retry and cost nearly the same. Both integrate
 the same 513.5416047238091 s of Run 93 from step 244 on 101 shells.
 These are checkpoint experiments. Neither changes the ongoing run.
 
+The [integrated solver replay](installation/README.md) checks all 25
+checkpoints and separates the continuum energy residuals by group.
+
 ## Work
 
 For each requested number of time intervals align the ends of those

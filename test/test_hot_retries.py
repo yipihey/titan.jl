@@ -1,9 +1,35 @@
 """Component tests for the hot-core Newton trace."""
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from check_exchange_install import spectrum
 from check_hot_retries import gas_checks, radiation_budget, isolated, GROUPS, GAMMA, B, C2
 
 
 class ThermalChecks(unittest.TestCase):
+    def test_group_identity_and_opposing_stages(self):
+        # The only active terms are LW in the last shell. Their signs
+        # oppose, so summing first must give the wrong gross residual.
+        a,b=GAMMA*(1+B),C2
+        ledger=[dict(step=245,dt_s=1.,shell=101,absolute_erg=a+b,gross_erg=a+b,signed_erg=a-b)]
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            file=root/"powers.csv"
+            with file.open("w") as out:
+                print("step,shell,group,tr_erg_s,bdf_erg_s",file=out)
+                for k in range(1,102):
+                    for g in range(1,7):
+                        x=int(k==101 and g==3)
+                        print(245,k,g,x,-x,sep=",",file=out)
+            measured=spectrum(root,ledger)
+            self.assertEqual(measured["g3_absolute_erg"],a+b)
+            self.assertEqual(measured["g3_signed_erg"],a-b)
+            self.assertEqual(measured["g4_absolute_erg"],0.)
+            text=file.read_text()
+            for broken in (text.replace("245,1,1,", "245,1,2,"),text+"245,101,6,0,0\n"):
+                file.write_text(broken)
+                self.assertRaises(ValueError,spectrum,root,ledger)
+
     def test_combined_and_separate_rows(self):
         base=dict.fromkeys(GROUPS,0.)
         base.update(call=3,k=1,acoustic=8.,temperature=10.,g2=9.)

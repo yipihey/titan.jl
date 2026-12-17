@@ -18,7 +18,24 @@ function record_surface(out,st,cfg,bc,L,n)
           has_protostar=Int(surf.has_protostar)))
 end
 
-function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false,replay=nothing)
+function record_stage_powers(dir,st,L,lines,res)
+    Experiment.append_row(joinpath(dir,"radiation_budget.csv"),
+                          Experiment.radiation_budget(st,L,lines,res))
+    # Preserve the accepted power residuals before the next step reuses
+    # the line workspace. No extra radiation or chemistry solve is needed.
+    file=joinpath(dir,"powers.csv")
+    first=!isfile(file)
+    open(file,"a") do io
+        first && println(io,"step,shell,group,tr_erg_s,bdf_erg_s")
+        for k in 1:st.nz, g in 1:L.ng
+            i=(k-1)*L.neqn+Titan.Residuals.idx_E(L,g)
+            println(io,st.step,',',k,',',g,',',lines.midpoint_rows[i],',',lines.endpoint_rows[i])
+        end
+    end
+end
+
+function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false,
+                       replay=nothing,radiation_budget=false)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     @assert 0<=start<stop && first(bins)>=1 && all(>(0),diff(bins))
     @assert !final_only || (!control && bins==[1])
@@ -68,6 +85,7 @@ function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=fa
                     energy=refinement_energy(before,stage,st,cfg,bc,res)
                     step=st.step
                     save_checkpoint(joinpath(dir,"step-$step.h5"),st,cfg)
+                    radiation_budget && record_stage_powers(dir,st,L,lines,res)
                     Experiment.append_row(joinpath(dir,"steps.csv"),
                         (;step,ref,bin,time_s=st.time,time_lo_s=st.time_lo,dt_s=res.dt_used,
                           cap,proposal=before.dt_next,newton=res.niters,gmres=nk.gmres_total-gm,

@@ -47,26 +47,34 @@ def isolated(cells,dt):
             for _,_,g,combined,_,gas,scale in cells) for i,key in enumerate(GROUPS)}
 
 
-def radiation_budget(mid,end,dt,budget):
+def integrated_groups(cells,dt,budget):
     """Reproduce Julia's linear accumulation order before comparing the CSV."""
     signed=absolute=paired=0.
     groups=[0.]*6
     peak=None
-    for a,b in zip(mid,end,strict=True):
+    net=[0.]*6
+    for shell,powers,combined_tr,combined_bdf in cells:
         gross=0.
-        for i,(x,y) in enumerate(zip(a[2],b[2],strict=True)):
+        for i,(x,y) in enumerate(powers):
             tr=dt*GAMMA*(1+B)*x
             last=dt*C2*y
             signed+=tr+last
+            net[i]+=tr+last
             amount=abs(tr)+abs(last)
             gross+=amount
             groups[i]+=amount
-            paired+=(abs(tr) if a[3] else 0.)+(abs(last) if b[3] else 0.)
+            paired+=(abs(tr) if combined_tr else 0.)+(abs(last) if combined_bdf else 0.)
         absolute+=gross
-        if a[1]==int(budget["shell"]):
+        if shell==int(budget["shell"]):
             peak=gross
     require(absolute>0 and (signed,absolute,peak)==tuple(float(budget[k]) for k in
             ("signed_erg","absolute_erg","gross_erg")),"Radiation quadrature mismatch")
+    return absolute,paired,groups,net
+
+
+def radiation_budget(mid,end,dt,budget):
+    cells=((a[1],zip(a[2],b[2],strict=True),a[3],b[3]) for a,b in zip(mid,end,strict=True))
+    absolute,paired,groups,_=integrated_groups(cells,dt,budget)
     return dict(absolute_erg=absolute,combined_share=paired/absolute,
                 optical_share=groups[1]/absolute,lw_share=groups[2]/absolute)
 
