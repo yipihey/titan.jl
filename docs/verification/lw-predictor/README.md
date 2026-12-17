@@ -1,5 +1,9 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+On [Run 93 steps 148–186](../pressure-precision/growth/acceleration/dissociation/README.md)
+unshielded exposure exceeds 10⁻⁶ at 169. A one part per million
+field perturbation exceeds the heating tolerance by step 186.
+
 Across [33 saved profiles](../pressure-precision/growth/acceleration/stages/history/window/exposure/README.md)
 the largest frozen net LW effect is 8.79 × 10⁻¹⁴ of local H₂ per
 step. The [six-step replay](../pressure-precision/growth/acceleration/stages/history/window/README.md)

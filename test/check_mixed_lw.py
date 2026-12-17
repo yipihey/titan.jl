@@ -14,13 +14,13 @@ from check_line_depths import K, M_H
 from lw_budget import band
 
 
-def columns(snap, *, extrapolate=False):
+def columns(snap, *, extrapolate=False, zones=100):
     """Yield shell, hydrogen density and inclusive outward H2 column."""
     s=snap.state
     r=s["r"]
-    assert len(r)==101 and r[0]==0
+    assert len(r)==zones+1 and r[0]==0
     column=0.
-    for i in reversed(range(100)):
+    for i in reversed(range(zones)):
         hydrogen=s["Y_nuc_1"][i]+2*s["Y_nuc_2"][i]
         temp=s["T"][i]
         assert r[i+1]>r[i] and 0<hydrogen<=1 and 10<=temp<math.inf

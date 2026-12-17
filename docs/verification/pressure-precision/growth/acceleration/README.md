@@ -1,5 +1,9 @@
 # Timing and repeated accuracy retries during cloud acceleration
 
+The [dissociation and surface measurements](dissociation/README.md)
+follow Run 93 through the first protostar flag and the change in
+thermal sensitivity to LW radiation.
+
 [Run 93 step records](retries.csv) · [Density clocks](phase.csv) · [Run 92 solver comparison](results.csv)
 
 ## Why the time controller retries
