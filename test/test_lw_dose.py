@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from check_lw_dose import measure, response, screen
+from check_lw_limits import endpoint_sensitivity
 
 
 def state(energy):
@@ -16,6 +17,23 @@ def state(energy):
 
 
 class Dose(unittest.TestCase):
+    def test_separate_energy_and_molecular_response(self):
+        snap=state(1.e-14)
+        for g in (1,2,4,5,6):
+            snap.state[f"E_{g}"]=[1.e-14]*100
+        snap.state["T"][0]=10001.
+        snap.state["E_3"][0]=1.e-12
+        snap.state["x_chem_2"][0]=.01
+        first=endpoint_sensitivity(snap,1.)
+        self.assertEqual(first["share_zone"],1)
+        self.assertAlmostEqual(first["max_share"],100/105)
+        self.assertGreater(first["absolute_xH2"],first["fit_absolute"])
+        self.assertEqual(first["absolute_K"],10001.)
+        self.assertEqual(first["absolute_xH2"],.01*first["exposure"])
+        second=endpoint_sensitivity(snap,2.)
+        self.assertEqual(second["absolute_xH2"],2*first["absolute_xH2"])
+        self.assertEqual(second["max_share"],first["max_share"])
+
     def test_extrapolation_visible(self):
         a,b=state(1.),state(1.)
         b.state["T"][0]=10001.

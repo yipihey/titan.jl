@@ -1,5 +1,9 @@
 # When can LW accuracy be relaxed?
 
+The [accretion check](accretion/README.md) measures the LW energy
+share and separates the chemical response inside the shielding
+fit range from the extrapolated response in the hot core.
+
 The [dense cloud replays](collapse/README.md) directly test reduced
 linear solver weights in Run 96. The cost stayed the same.
 
