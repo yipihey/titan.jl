@@ -62,9 +62,42 @@ independent of the choice between the two coarser solutions.
 
 The 15.7% reduction in linear work accompanies approximately twice
 the measured differences. The individual policy exceeds 0.5% in
-density. That is the nominal local time error scale, not a global
-accuracy guarantee. Keep the stage rule for now. The finer of the
-two capped replays must check how close this reference is to convergence.
+density. The nominal local time error scale does not guarantee global
+accuracy.
+
+## Second refinement
+
+The [finest replay](results.csv) takes 17 steps at a cap of one
+sixteenth of the interval. Its peak time estimate is 0.0413 or less.
+All four runs reach the same clock without retries.
+
+| Maximum difference from the finest replay | Control | Individual | First refinement |
+| --- | ---: | ---: | ---: |
+| Temperature (K) | 0.2309 | 0.4366 | 0.0405 |
+| Density, pointwise relative | 0.337% | 0.652% | 0.057% |
+| H₂ fraction, absolute | 0.001266 | 0.002390 | 0.000223 |
+| Radial velocity, absolute (cm s⁻¹) | 79.14 | 148.42 | 13.33 |
+| Integrated escaped line energy, relative | 0.0607% | 0.1078% | 0.0104% |
+
+The two refinements agree more closely than either coarse policy
+does with the finest replay. The remaining difference between them
+limits the precision of this comparison. Retain the production rule.
+In this interval the individual cap nearly doubles the density and
+abundance differences. The normalized LW time estimate stays below
+1.06e-13 across all four arms, so weakening its time error target
+would leave the limiting component unchanged.
+
+## Recheck the archive
+
+Restore `r="$work/post"` as in the [parent report](../README.md).
+Use a fresh work directory for the [four archived runs](coupling.tar.xz).
+
+```bash
+dir=docs/verification/pressure-precision/growth/coupling
+(cd "$dir" && shasum -a 256 -c archive.sha256)
+tar -xf "$dir/coupling.tar.xz" -C "$work"
+python3 -B test/check_cloud_growth.py --coupling "$r" "$work/coupling" | cmp - "$dir/results.csv"
+```
 
 Run the commands in the [parent report](../README.md) to repeat the
 experiment. The checker reconciles calls with both stage ledgers and
