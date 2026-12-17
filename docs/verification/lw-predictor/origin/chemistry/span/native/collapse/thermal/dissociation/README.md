@@ -1,5 +1,9 @@
 # Central H₂ reversal and an infrared transport failure
 
+The [integrated power-matching tests](matched/README.md) reproduce
+the work counts below with an opt-in native solver and compare a
+fresh calculation through three million years.
+
 These are the independent [71-shell](main.csv) and [100-shell](deep.csv)
 experiments started at z = 19 with the [native inputs](../../../README.md).
 Both grids start at zero. They use the same configuration, fixed halo,
