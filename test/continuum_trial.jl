@@ -3,7 +3,8 @@
 # path if the extra proposal fails. This affects the replay process only.
 include("continuum_stage.jl")
 
-function install_trial(;ir=false)
+function install_trial(;ir=false, recovery=false)
+    recovery && !ir && error("Recovery trial requires the infrared update")
     T=Titan.Trbdf2
     function source(name,sha)
         file=joinpath(pkgdir(Titan),"src","solver",name*".jl")
@@ -17,7 +18,8 @@ function install_trial(;ir=false)
     original=code[start:stop-1]*code[check:end]
     left=first(findfirst("        # Preserve",original))
     right=first(findfirst("        storage =",original))
-    trial=replace(original[1:left-1]*original[right:end],
+    # In recovery mode keep the solver's existing selection of gas rows.
+    trial=replace(recovery ? original : original[1:left-1]*original[right:end],
         "_thermal_proposal!"=>"_all_proposal!",
         "_correct_thermal_groups!"=>"_try_all!")
     if ir
@@ -48,6 +50,17 @@ function install_trial(;ir=false)
     body=code[firstline:lastline]
     marker="if !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)"
     @assert count(marker,body)==1
+    if recovery
+        # Offer the IR correction only inside the existing recovery path.
+        # A failed proposal has not touched the state. Keep the ordinary
+        # groups 2–6 retry available in that case.
+        call="_correct_thermal_groups!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status,check)"
+        @assert count(call,body)==1
+        candidate=replace(call,"_correct_thermal_groups!"=>"_try_all!")
+        hook=candidate*"\n            corrected === nothing && (corrected = "*call*")"
+        Base.include_string(T,replace(body,call=>hook),file)
+        return
+    end
     extra="""
     check = nk.step_check
     optional = check === nothing ? nothing :

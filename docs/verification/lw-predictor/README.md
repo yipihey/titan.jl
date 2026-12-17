@@ -1,5 +1,13 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+At [Run 96 step 634](control/collapse/history/hot/retry/README.md)
+the LW rows led 105 of the 117 discarded linear iterations. The gas
+energy test still failed in all 25 calls after removing the LW term
+at fixed fields. An offline IR correction triggered by the existing
+gas check cut 206 linear iterations to 49 over the same physical
+interval. Further refinement exposed IR flux sensitivity near face
+32. Keep production accuracy unchanged pending a longer test.
+
 Across [eleven matched Run 96 steps](control/collapse/history/hot/README.md)
 lower LW weights saved 12 of 1,431 linear iterations and no Newton updates
 or H₂ transfers. The hottest controller checks at 10,115 and 13,070 K
