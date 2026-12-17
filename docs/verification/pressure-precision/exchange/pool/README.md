@@ -52,6 +52,31 @@ paths, radiation and thermal feedback. In particular, the instantaneous
 24.57% exchange share cannot be interpreted as an abundance error.
 No kinetic or thermodynamic coefficient in Run 92 was changed.
 
+## What happens at higher density?
+
+[Central channels](later/center.csv) · [Neutral comparison](later/levels.csv) · [Exchange](later/exchange.csv) · [D pool](later/pool.csv) · [Sensitivity](later/sensitivity.csv)
+
+In the [next interval](../lw/README.md), the central neutral rate
+becomes positive at 153 while the total is still negative. At 171
+the neutral gain is 8.44965e13 and the exchange loss is 8.45010e13
+molecules cm⁻³ s⁻¹. The independently saved net is −4.5420e9.
+The HD loss is 18,604 times the magnitude of that net. Its share
+of the sum of absolute channel rates is close to −0.5 in the
+`hd-exchange` explorer view. The `h2-net` view gives −2.688e-5.
+This is a useful distinction when large terms cancel.
+
+The native stationary exchange loss is 8.45010e13 at this point.
+With consistent ratios, all six stationary tests yield a small
+exchange gain relative to that loss, from 2.06e9 to 4.42e9.
+The sign reversal applies to the frozen exchange subsystem. Changing
+one coefficient in the full calculation could also move the neutral
+rate rapidly. The idealized neutral relaxation time is 0.00425 s,
+about 1/153 million of the step, and the neutral equilibrium fraction
+is only 2.59e-6 above the saved xH₂. The dilute neutral reconstruction
+already differs from the saved neutral term by 1.06e-6 of forward
+plus reverse, more than the magnitude of the entire net source.
+Use the saved net and accepted tracer balance to interpret changes.
+
 ## Reproduce
 
 Use the [parent environment](../README.md) including C, LIT, levels
@@ -80,3 +105,17 @@ julia --startup-file=no -t1 --compiled-modules=existing --project="$C" -O1 test/
 For a fresh slice use `python3 -B scripts/cloud_slice.py "$R92" 137 151 "$work/repeat" --parent "$P92"`.
 The handoff checkpoint and next four checkpoints matched the parent
 archive byte for byte. Work and energy integrals start at step 137.
+
+For the second interval restore the [warm archive](../lw/README.md)
+into the same work directory and repeat with the following paths.
+
+```bash
+r="$work/warm"
+python3 -B scripts/cloud_chemistry.py "$r" 152 171 | cmp - "$pool/later/center.csv"
+python3 -B scripts/cloud_dissociation.py "$LIT" "$levels" "$pool/later/center.csv" \
+    --solver "$r/pin/solver.csv" --level-response | cmp - "$pool/later/levels.csv"
+julia --startup-file=no -t1 --compiled-modules=existing --project="$C" -O1 \
+    test/check_cloud_exchange.jl "$r" "$pool/later/center.csv" "$work/later-exchange.csv" "$work/later-pool.csv"
+for f in exchange pool; do cmp "$work/later-$f.csv" "$pool/later/$f.csv"; done
+python3 -B scripts/hd_pool.py "$pool/later/pool.csv" "$archive" | cmp - "$pool/later/sensitivity.csv"
+```
