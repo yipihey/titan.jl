@@ -17,6 +17,20 @@ def stage(energy, old, fraction, residual):
 
 
 class RadiationBudget(unittest.TestCase):
+    def test_stored_remainders_survive_stage_extrapolation(self):
+        tail=2.**-58
+        tr=stage(1.,1.,GAMMA,0.)
+        end=stage(1.,1.,C,0.)
+        for r,lo,increment in ((tr,tail,tail),(end,2*tail,2*tail-(tail+B*tail))):
+            storage=increment/r["stage_s"]
+            r.update(energy_tail=lo,storage=storage,loss=-storage)
+        result=balance(tr,end,1.,1.,1.,1.,1.,tails=(0.,2*tail))
+        self.assertEqual(result["measured"],-2*tail)
+        self.assertAlmostEqual(result["loss"]/tail,-2.)
+        for wrong in (0.,3*tail):
+            with self.assertRaises(ValueError):
+                balance(tr,end,1.,1.,1.,1.,1.,tails=(0.,wrong))
+
     def test_linear_decline(self):
         tr = stage(1-GAMMA,1.,GAMMA,0.)
         end = stage(0.,1-GAMMA+B*((1-GAMMA)-1),C,0.)

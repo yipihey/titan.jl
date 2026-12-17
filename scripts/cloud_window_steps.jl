@@ -31,8 +31,10 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
             res = timing.value
             res.ok && (res.mode==:trbdf2 || (allow_be && res.mode in (:be,:be_fallback))) && _clock(prev)<_clock(s)<=goal ||
                 error("Unusable step $(res.mode) after $(prev.step)")
-            control && !isequal(s,archived_cloud_state(root,cfg,start+i)) &&
+            if control && !isequal(s,archived_cloud_state(root,cfg,start+i))
+                save_checkpoint(joinpath(out,"diverged-$(s.step).h5"),s,cfg)
                 error("Control diverged at $(s.step)")
+            end
             (res.mode==:trbdf2) == !isnothing(res.h2.midpoint) || error("Inconsistent H2 stages")
             for balance in (res.h2.midpoint,res.h2.endpoint)
                 isnothing(balance) && continue

@@ -40,8 +40,8 @@ def trace(folder,steps):
     return dict(returns=len(calls),rounded_calls=len(counts),rounded_shells=sum(counts.values()))
 
 
-def profiles(left,right):
-    rows=list(compare(left,right))
+def profiles(left,right,**flags):
+    rows=list(compare(left,right,**flags))
     yield from rows
     shells,=(r["entries"] for r in rows if r["field"]=="rho")
     def rays(path):

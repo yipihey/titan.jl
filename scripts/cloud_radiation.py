@@ -21,22 +21,48 @@ B = (1-GAMMA)**2/(GAMMA*(2-GAMMA))
 C = (1-GAMMA)/(2-GAMMA)
 
 
-def balance(tr, end, before, after, dt, area, volume):
+def extrapolate(before,lo,mid,tail):
+    """Fixed-volume BDF extrapolation, retaining each two-sum remainder."""
+    delta=mid-before
+    rem=math.fsum((mid,-before,-delta))
+    high=mid+B*delta
+    err=math.fsum((mid,B*delta,-high))
+    low=tail+err+B*(rem+(tail-lo))
+    return high+low,math.fsum((high,low,-(high+low)))
+
+
+def balance(tr, end, before, after, dt, area, volume, *, tails=None):
     start = before*volume
     mid = tr["E"]*volume
     if end["E"] != after:
         raise ValueError("Wrong group endpoint")
+    if tails is not None:
+        initial,final=tails
+        if end.get("energy_tail")!=final or "energy_tail" not in tr:
+            raise ValueError("Missing or mismatched radiation remainder")
+        history=extrapolate(before,initial,tr["E"],tr["energy_tail"])
     for r, old, h in ((tr,start,GAMMA*dt),(end,mid+B*(mid-start),C*dt)):
+        if tails is not None:
+            prior,low=(before,initial) if r is tr else history
+            old=prior*volume
         if not all(map(math.isfinite,r.values())) or r["E"] < 0:
             raise ValueError("Invalid stage")
         if (r["old_erg"],r["area_cm2"],r["volume_cm3"],r["stage_s"]) != (old,area,volume,h):
             raise ValueError("Different geometry or history")
-        storage = (r["E"]*volume-old)/h/area
+        if tails is None:
+            storage = (r["E"]*volume-old)/h/area
+        else:
+            tail=r["energy_tail"]
+            if r["E"]+tail!=r["E"]:
+                raise ValueError("Invalid stage remainder")
+            storage = ((r["E"]-prior)+(tail-low))*volume/h/area
         if storage != r["storage"] or r["residual"]-storage != r["loss"]:
             raise ValueError("Inconsistent stage budget")
     def mean(key):
         return GAMMA*(1+B)*tr[key] + C*end[key]
     measured = (start-after*volume)/dt/area
+    if tails is not None:
+        measured=math.fsum((before,-after,initial,-final))*volume/dt/area
     loss, residual = mean("loss"), mean("residual")
     # Propagate the rounding in the extrapolated energy history as an
     # absolute flux. Near steady state the change itself can be exactly zero.
@@ -93,7 +119,12 @@ def check(root, path, *, details=False, trial=False):
                     row.update((name,float(v)) for name,v in row.items())
                     if (row["group"],row["time_s"],row["dt_s"],row["initial_E"]) != (g,time,dt,before):
                         raise ValueError("Different reference state")
-                result = balance(tr,end,before,after,dt,area,volume)
+                tails=None
+                if "radiation_lo" in b:
+                    tails=(a["radiation_lo"][g-1],b["radiation_lo"][g-1])
+                elif g==1 and "ir_lo" in b and "energy_tail" in tr:
+                    tails=(a["ir_lo"][0],b["ir_lo"][0])
+                result = balance(tr,end,before,after,dt,area,volume,tails=tails)
                 summary = dict(step=step,group=g,dt_s=dt,initial_E=before,stage_E=tr["E"],
                                final_E=after,last_mask=mask,**result)
                 if trial:

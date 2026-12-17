@@ -1,0 +1,96 @@
+"""Compare Run 98 at the same physical times with and without stored remainders."""
+import math
+from pathlib import Path
+import subprocess
+import sys
+
+from check_growth_window import trajectory
+from check_hot_proposal import targets
+from check_hot_recovery import audit, reference
+from check_thermal_grid import profiles
+from cloud_spectrum import check, checkpoint
+from compare_cloud_states import read, shell_volume, verify_same_start
+from compare_projection_window import records, reference_window, save, summary
+from refinement_cost import stamp
+
+
+def radiation(steps,folder):
+    """Check the denominator of each recorded peak against shell volume and energy."""
+    for row,r in zip(steps,records(folder/"radiation.csv"),strict=True):
+        step=row["step"]
+        _,_,state=read(folder/f"trial-{step}.h5")
+        k=int(r["shell"])-1
+        check(r["step"]==step and 0<=k<len(state["rho"]) and 1<=int(r["group"])<=6,
+              "Wrong radiation budget indices")
+        volume=shell_volume(*state["r"][k:k+2])
+        energy=volume*math.fsum(state[f"E_{g}"][k] for g in range(1,7))
+        stored,gross=float(r["energy_erg"]),float(r["gross_erg"])
+        # Both use the high parts. Allow one ulp per addition and the
+        # final product to cover the native six-term sequential sum.
+        check(abs(energy-stored)<=7*math.ulp(energy) and 0<stored<math.inf and
+              0<=gross<=float(r["absolute_erg"]) and gross/stored==float(r["relative"]),
+              "Inconsistent radiation budget")
+        yield dict(path=folder.name,**r)
+
+
+def verify(data,out,label,root,window):
+    first,last,n=window
+    prev,step,_=reference(root,window=window)
+    pin=root/"pin"
+    clock=stamp(next(iter(records(pin/"diagnostics.csv"))),"time")
+    original=reference_window(pin,first,last,slice_clock=clock)[n-first:n-first+2]
+    check(step==original[0] and original[0]["dt_s"]==original[1]["dt_s"],"Missing half step")
+    dt=2*float(step["dt_s"])
+    case=data/label
+    initial=case/"initial.h5"
+    verify_same_start(checkpoint(root,n),initial,compensated_exchange=True)
+    out.mkdir()
+    work=[]
+    budgets=[]
+    paths={}
+    for name in ("2","1","4","control"):
+        control=name=="control"
+        parts=2 if control else int(name)
+        grid=targets(stamp(prev,"time"),dt,parts)
+        folder=case/name
+        steps,end=trajectory(root,folder,n,prev,original,targets=grid,
+                             anchor=None if control else initial)
+        if control:
+            for k,(s,r) in enumerate(zip(steps,original,strict=True),n+1):
+                subprocess.run(["h5diff","-q",checkpoint(root,k),folder/f"trial-{k}.h5"],check=True)
+                check(all(s[key]==r[key] for key in ("gmres","rejected_newton","rejected_error","dt_s"))
+                      and s["err_est"]==r["error_estimate"] and s["accepted_newton"]==r["newton"],
+                      "Control decisions changed")
+        elif parts==2:
+            # Reload the first half with an empty Newton and line workspace.
+            half=folder/f"trial-{n+1}.h5"
+            restarted,final=trajectory(root,case/"restart",n+1,steps[0],original[1:],
+                                       anchor=half,targets=grid[1:])
+            check(len(restarted)==len(steps)-1,"Restart changed the number of steps")
+            for r in restarted:
+                file=f"trial-{r['step']}.h5"
+                subprocess.run(["h5diff","-q",folder/file,case/"restart"/file],check=True)
+            check(final.name==end.name,"Restart missed the endpoint")
+        row=summary(name,steps)
+        budgets.extend(radiation(steps,folder))
+        del row["wall_s"]
+        check(row["duration_s"]==dt,"Different elapsed times")
+        work.append(dict(row,thermal_trials=sum(int(r["thermal_trials"]) for r in steps),
+                         thermal_accepted=sum(int(r["thermal_accepted"]) for r in steps)))
+        paths[name]=end
+    save(out/"work.csv",work)
+    save(out/"radiation.csv",budgets)
+    pairs=[("control","2"),("control","1"),("1","2"),("2","4")]
+    save(out/"profiles.csv",(dict(reference=x,trial=y,**r) for x,y in pairs
+                             for r in profiles(paths[x],paths[y],compensated_exchange=x=="control")))
+
+
+if __name__=="__main__":
+    if not __debug__:
+        raise RuntimeError("Enable checkpoint assertions")
+    data,out=map(Path,sys.argv[1:])
+    out.mkdir()
+    late=(700,709,706)
+    save(out/"recovery.csv",audit(data,source="cloud",window=late))
+    verify(data,out/"late","late",data/"cloud",late)
+    verify(data,out/"early","early",data/"retry",(660,668,665))

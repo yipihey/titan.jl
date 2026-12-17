@@ -20,24 +20,27 @@ from compare_projection_window import records, reference_window, save, summary
 from refinement_cost import stamp
 
 
-def reference(root):
+def reference(root,*,window=(660,668,665)):
+    first_step,last_step,start=window
     pin=root/"pin"
-    pinned_provenance(root,pin/"prefix.sha256",range(660,669))
+    pinned_provenance(root,pin/"prefix.sha256",range(first_step,last_step+1))
     meta=json.loads((root/"provenance.json").read_text())
     check(meta["git"]=="c65077b53d199de2a43b4af495bbd7a31755e6ea","Unexpected reference")
     for name in SOURCES:
         path="src/solver/"+name
         check(file_digest(root/"source"/path)==meta["files"][path],"Different observer source")
     first=next(iter(records(pin/"diagnostics.csv")))
-    steps=reference_window(pin,660,668,slice_clock=stamp(first,"time"))
-    return steps[4],steps[5],int(float(first["nz"]))
+    steps=reference_window(pin,first_step,last_step,slice_clock=stamp(first,"time"))
+    i=start-first_step
+    check(0<i<len(steps),"Start must be inside the captured interval")
+    return steps[i-1],steps[i],int(float(first["nz"]))
 
 
-def verify_stage(data):
-    root=data/"retry"
-    prev,step,nz=reference(root)
+def verify_stage(data,*,source="retry",window=(660,668,665)):
+    root=data/source
+    prev,step,nz=reference(root,window=window)
     control=data/"control"
-    seq,_=trajectory(root,control,665,prev,[step])
+    seq,_=trajectory(root,control,window[2],prev,[step])
     row,=seq
     check(all(row[k]==step[k] for k in ("dt_s","rejected_newton","rejected_error","gmres")) and
           row["err_est"]==step["error_estimate"] and row["accepted_newton"]==step["newton"],
@@ -55,35 +58,46 @@ def verify_stage(data):
     check([(float(r["dt"]),float(r["theta"])) for r in calls]==durations,"Missing stage calls")
     updates=list(records(control/"updates.csv"))
     check(all(r["step"]==step["step"] for r in updates),"Mixed steps")
-    check(len(calls)==int(row["thermal_trials"]),"Expected correction after each solve")
     for stage,start,stop in ((mid,n,n+m),(end,n+m,len(calls))):
         check(sum(int(r["niters"]) for r in calls[start:stop])==int(stage["newton"]) and
               int(calls[stop-1]["gmres"])-int(calls[start-1]["gmres"])==int(stage["gmres"]),
               "Stage cost mismatch")
     check(int(calls[-1]["gmres"])==int(step["gmres"]),"Missing linear work")
     decisions=list(records(control/"decisions.csv"))
+    attempted={int(r["call"]) for r in decisions}
+    check(len(calls)==int(row["thermal_trials"]) and
+          set(range(1,n+1))<=attempted<=set(range(1,len(calls)+1)),
+          "Missing thermal trial on rejected stage")
     check(sum(r["reason"]=="accepted" for r in decisions)==int(row["thermal_accepted"]),
           "Missing accepted correction")
     gates=list(records(control/"gates.csv"))
     return cfg["newton_tol"],nz,calls,updates,decisions,gates,n,n+m
 
 
-def audit(data):
-    tol,nz,calls,updates,decisions,gates,n,split=verify_stage(data)
+def audit(data,**kwargs):
+    tol,nz,calls,updates,decisions,gates,n,split=verify_stage(data,**kwargs)
     start=0
-    groups=groupby(decisions,lambda r:int(r["call"]))
-    shells=groupby(gates,lambda r:int(r["call"]))
-    for i,(call,(num,pair),(k,rows)) in enumerate(zip(calls,groups,shells,strict=True),1):
-        check(i==int(call["call"])==num==k and call["converged"]=="true","Unexpected Newton exit")
-        rows=list(rows)
-        pair=list(pair)
+    def by_call(data):
+        ids=[int(r["call"]) for r in data]
+        check(ids==sorted(ids),"Out of order solver trace")
+        return {k:list(v) for k,v in groupby(data,lambda r:int(r["call"]))}
+    groups,shells=by_call(decisions),by_call(gates)
+    check(set(shells)==set(range(1,len(calls)+1)),"Incomplete solver trace")
+    for i,call in enumerate(calls,1):
+        check(i==int(call["call"]) and call["converged"]=="true","Unexpected Newton exit")
         stop=start+int(call["niters"])
         current=updates[start:stop]
         check(current[-1]["gmres_total"]==call["gmres"] and
               all(u["dt"]==call["dt"] and u["theta"]==call["theta"] for u in current),
               "Changed correction sequence")
         start=stop
+        rows,pair=shells[i],groups.get(i,[])
         raw=measure(rows[:nz],call,nz,tol,"before")
+        if not pair:
+            # The pinned solver returns before the first proposal only
+            # if the frozen combined-row mask has changed after Newton.
+            check(i>n and len(rows)==nz and raw["failures"],"Unexpected missing proposal")
+            continue
         check(raw["failures"] and len(rows)==(1+len(pair))*nz and
               [r["with_ir"] for r in pair] in (["true"],["true","false"]),"Incomplete thermal test")
         stage="failed_TR" if i<=n else "TR" if i<=split else "BDF"
