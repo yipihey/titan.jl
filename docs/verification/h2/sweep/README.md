@@ -1,5 +1,9 @@
 # Timing H₂ transfer on the same cloud states
 
+The [local population study](start/README.md) tests nine later profiles
+and a full Run 97 step, including the effects on the gas solve and
+the independent explorer reconstruction.
+
 For a later test including full hydrodynamic steps, see the
 [Run 63 ray comparison](../../z19-ion-secant/ray-support/README.md).
 

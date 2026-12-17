@@ -4,6 +4,7 @@ Usage: compare_cloud_states.py [--refine-time | --vary-diffusion | --momentum] R
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
 With --refine-lines only solver.h2_coupling_tol may change and must decrease.
+With --midpoint-secant only solver.h2_iteration may change from secant to midpoint_secant.
 With --reconstruct-ir only radiation.reconstruct_ir may be enabled on transient runs.
 With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
@@ -182,11 +183,11 @@ def verify_same_start(ref, trial, **flags):
 
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
             no_convection=False, transient_ir=False, matched_ir=False, precond_lw=False,
-            refine_lines=False, reconstruct_ir=False):
+            refine_lines=False, reconstruct_ir=False, midpoint_secant=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
     if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir,
-            precond_lw,refine_lines,reconstruct_ir))>1:
+            precond_lw,refine_lines,reconstruct_ir,midpoint_secant))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum or refine_lines:
         check_control(checkpoint_config(cfg), checkpoint_config(other),
@@ -199,6 +200,13 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=Fal
         check_enabled(base,control,"radiation",key)
     elif precond_lw:
         check_enabled(checkpoint_config(cfg),checkpoint_config(other),"solver","precond_lw")
+    elif midpoint_secant:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if base["solver"].get("h2_iteration")!="secant":
+            raise ValueError("Expected a secant reference")
+        base["solver"]["h2_iteration"]="midpoint_secant"
+        if base!=control:
+            raise ValueError("Only the H2 midpoint predictor may change")
     elif no_convection:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if base["convection"]["enabled"] is not True or control["convection"]["enabled"] is not False:
@@ -249,7 +257,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     control = parser.add_mutually_exclusive_group()
     for name in ("refine-time","refine-lines","vary-diffusion","transient-ir","matched-ir",
-                 "reconstruct-ir","precond-lw","momentum","split-core","no-convection"):
+                 "reconstruct-ir","precond-lw","momentum","split-core","no-convection","midpoint-secant"):
         control.add_argument("--"+name, action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)

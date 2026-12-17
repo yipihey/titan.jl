@@ -100,6 +100,21 @@ class CloudStates(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(snap(1e-7),refine_time=True)
 
+    def test_midpoint_secant_only(self):
+        def snap(method,tol=1e-6):
+            cfg=f'"[solver]\nh2_iteration = "{method}"\nh2_coupling_tol = {tol}"'
+            return cfg,(0.,0.),{"r":[0.,1.]}
+        def run(a,b,**flags):
+            with patch("compare_cloud_states.read",side_effect=[a,b]):
+                return list(compare("a","b",midpoint_secant=True,**flags))
+        base,trial=snap("secant"),snap("midpoint_secant")
+        self.assertEqual(run(base,trial)[0]["changed"],0)
+        for a,b in ((trial,base),(base,base),(base,snap("midpoint_secant",1e-7))):
+            with self.assertRaises(ValueError):
+                run(a,b)
+        with self.assertRaises(ValueError):
+            run(base,trial,refine_lines=True)
+
     def test_matched_ir_only(self):
         def snap(enabled="", transient="true"):
             cfg = f'"[radiation]\ntransient_ir = {transient}\n{enabled}"'
