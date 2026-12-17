@@ -15,6 +15,7 @@ is 1.51 × 10⁻¹⁶ rounded up.
 
 The [coupled replay](coupled/README.md) finds smaller flux differences
 with the one-segment reconstruction. They still grow on refinement.
+The [two-segment test](fit/README.md) finds similar remaining drift.
 
 ## Prescribed results
 
