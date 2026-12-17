@@ -379,6 +379,10 @@ A numerical stop carries no implication for stellar death.
   net heating to the neutral three-body term alone. Separate Float32
   rounding can give a magnitude slightly above unity. The same quantity
   is available in Structure, at the density peak and in CSV exports.
+- Use `?run=run92&view=hd-exchange&step=151` for the signed HD
+  exchange rate divided by that same sum of absolute rates. Negative
+  values indicate loss of H₂. The [stationary comparison](verification/pressure-precision/exchange/pool/README.md)
+  tests how conflicting equilibrium ratios can drive this exchange.
 - Open **Accepted steps and run cost** with `?run=run55&view=steps`
   or scroll down. The central temperature and density plots use
   every accepted step, even between sparse profiles. Clicking a

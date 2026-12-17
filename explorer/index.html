@@ -600,6 +600,8 @@ const PANELS = [
         ["h2_rate_hm", "H⁻", false, false, "--c3"], ["h2_rate_ion", "H₂⁺", false, false, "--c6"]] },
   { s: "struct", t: "Net H₂ rate / sum of absolute channel rates", cur: true, ref: 0,
     c: [["h2_net_fraction","signed fraction"]] },
+  { s: "struct", t: "HD exchange share of H₂ chemistry", cur: true, ref: 0,
+    c: [["h2_hd_share","signed rate fraction"]] },
   { s: "struct", t: "LW share of H₂ chemistry", log: true, cur: true,
     c: [["h2_lw_share","absolute rate fraction"]] },
   { s: "struct", t: "LW effect on H₂ per step", log: true, cur: true,
@@ -680,6 +682,7 @@ function parcelScales(f) {
 const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. HD exchange can offset most of this channel. The equation of state already includes binding energy. This term alone cannot determine total heating.";
 const chemicalPrecision = "Near chemical equilibrium, cancellation in the solver can even reverse the sign of a raw net rate. Check the abundance history, transport and accepted tracer balance before interpreting it.";
 const netFractionNote = "The independently stored net H₂ rate divided by the sum of the absolute rates of six channels. Positive means formation, negative means destruction. Each channel includes reverse reactions, so this ratio misses cancellation within channels. Missing rates or zero denominator leave a gap. " + chemicalPrecision;
+const hdShareNote = "H₂ production from exchange with D and D⁺ divided by the sum of the absolute rates of six H₂ channels. Negative means H₂ is lost to HD. Each channel includes reverse reactions. This instantaneous share can differ from the change over a step. Missing rates or a zero denominator leave a gap.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
 const D0_H2 = 4.478007 * 1.602176634e-12; // Titan.Constants, erg per molecule
 function specificPower(power, logrho) {
@@ -967,6 +970,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["lw_fraction_per_step"], note:lwStepNote};
   siteTracks[site+"_h2_net_fraction"] = {label:[label+" · net H₂ rate / sum of absolute channel rates",false],
     fields:["h2_net_fraction"],note:netFractionNote};
+  siteTracks[site+"_h2_hd_share"] = {label:[label+" · HD exchange share of H₂ chemistry",false],
+    fields:["h2_hd_share"],note:hdShareNote};
   siteTracks[site+"_h2_step_change"] = {label:[label+" · H₂ fraction change per step",false],
     fields:["h2_step_change"], note:hChangeNote};
   siteTracks[site+"_xH2"] = {label:[label+" · H₂ fraction",false], fields:["xH2"]};
@@ -1684,6 +1689,8 @@ async function loadRun(e, retry=true) {
       h2Channels.every(k=>rateKeys.includes(k));
     const deriveFraction = checkRates && !("h2_net_fraction" in desc);
     if (deriveFraction) desc.h2_net_fraction = netFractionNote;
+    const deriveHDShare = checkRates && !("h2_hd_share" in desc);
+    if (deriveHDShare) desc.h2_hd_share = hdShareNote;
     const deriveLW = checkRates && !("h2_lw_share" in desc);
     if (deriveLW) desc.h2_lw_share = lwShareNote;
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
@@ -1820,6 +1827,7 @@ async function loadRun(e, retry=true) {
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
       if (deriveFraction) f.h2_net_fraction = mapZones(f.h2_rate_net,(_,j)=>netFraction(f,j));
+      if (deriveHDShare) f.h2_hd_share = mapZones(f.h2_rate_hd,(rate,j)=>netFraction(f,j,rate));
       if (deriveLW) {
         f.h2_lw_share = mapZones(f.h2_rate_lw,(rate,j)=>netFraction(f,j,Math.abs(rate)));
         let peak = -Infinity;
@@ -4017,6 +4025,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["pressure-precision","centre_pressure_precision"],
     ["dissociation","destruction_mass"],["molecular","molecular_mass"],
     ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
+    ["hd-exchange","centre_h2_hd_share"],
     ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],
     ["radiation-scale","radiation_gross_per_h2"],
     ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));

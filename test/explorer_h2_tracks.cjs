@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
+const {download:downloadCSV} = require("./explorer_numeric_csv.cjs");
 
 function rows(path) {
   const [head,...body] = fs.readFileSync(path,"utf8").trim().split("\n");
@@ -23,6 +24,20 @@ function rows(path) {
       assert.equal(await page.inputValue("#ty"),"centre_h2_net_fraction");
       assert.match(await page.textContent("#chemNote"),/six channels/);
     }
+    if (new URL(url).searchParams.get("view")==="hd-exchange") {
+      assert.equal(await page.inputValue("#ty"),"centre_h2_hd_share");
+      assert.match(await page.textContent("#chemNote"),/Negative means H₂ is lost to HD/);
+      const query = new URL(url).searchParams;
+      const profile = await downloadCSV(page,"#profileCSV");
+      assert(profile.length>0);
+      for (const p of profile) {
+        if (query.has("step")) assert.equal(p.step,Number(query.get("step")));
+        const sum = ["hm","ion","neutral","electron","lw","hd"]
+          .reduce((s,k)=>s+Math.abs(p["h2_rate_"+k]),0);
+        assert.equal(p.h2_hd_share,sum>0 ? p.h2_rate_hd/sum : NaN);
+      }
+      console.log(profile.length,"HD exchange shares checked against profile channels");
+    }
     const [download] = await Promise.all([page.waitForEvent("download"),page.click("#trackCSV")]);
     const [header,...records] = fs.readFileSync(await download.path(),"utf8").trim().split("\r\n");
     const names = JSON.parse("["+header+"]");
@@ -33,7 +48,7 @@ function rows(path) {
     let count = 0;
     for (const [site,path] of [["centre",central],["peak",peak]]) {
       const samples = rows(path);
-      for (const field of ["xH2","neutral_over_hm","neutral_over_net","nH_tot","dt_over_chem","h2_net_fraction"]) {
+      for (const field of ["xH2","neutral_over_hm","neutral_over_net","nH_tot","dt_over_chem","h2_net_fraction","h2_hd_share"]) {
         const key = site+"_"+field;
         const col = names.indexOf(key);
         assert(col>=0,key);
@@ -55,6 +70,7 @@ function rows(path) {
           }
           const scale = [s.hm,s.ion,s.neutral,s.electron,s.lw,s.hd].reduce((sum,x)=>sum+Math.abs(x),0);
           const expected = field==="h2_net_fraction" ? (scale>0 ? s.net/scale : NaN) :
+            field==="h2_hd_share" ? (scale>0 ? s.hd/scale : NaN) :
             field==="xH2" ? Math.fround(s.xH2) :
             field==="neutral_over_hm" ? (s.hm>0 && s.neutral>0 ? s.neutral/s.hm : NaN) :
             s.net!==0 ? s.neutral/s.net : NaN;
@@ -111,13 +127,17 @@ function rows(path) {
       if (!Number.isNaN(netFraction(f,0))) return false;
       f.h2_rate_hd[0] = -4;
       f.h2_rate_neutral[0] = 4;
-      if (netFraction(f,0)!==0) return false;
+      if (netFraction(f,0)!==0 || netFraction(f,0,f.h2_rate_hd[0])!==-0.5) return false;
       f.h2_rate_net[0] = -1;
       if (netFraction(f,0)!==-1/8) return false;
       delete f.h2_rate_lw;
       return Number.isNaN(netFraction(f,0));
     }));
-    assert.equal(values.get(0)[names.indexOf("centre_dt_over_chem")],"");
+    // A continuation can start with an accepted parent step and its duration.
+    const [first,initial] = values.entries().next().value;
+    const ratio = initial[names.indexOf("centre_dt_over_chem")];
+    if (first===0 || !(Number(initial[names.indexOf("dt_s")])>0)) assert.equal(ratio,"");
+    else if (ratio!=="") assert(Number.isFinite(Number(ratio)) && Number(ratio)>=0);
     await page.selectOption("#ty","T_c");
     assert(!await page.isVisible("#chemNote"));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
