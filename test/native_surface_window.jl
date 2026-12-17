@@ -18,10 +18,11 @@ function record_surface(out,st,cfg,bc,L,n)
           has_protostar=Int(surf.has_protostar)))
 end
 
-function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false)
+function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=false,replay=nothing)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
-    @assert 0<=start<stop && first(bins)==1 && all(>(0),diff(bins))
+    @assert 0<=start<stop && first(bins)>=1 && all(>(0),diff(bins))
     @assert !final_only || (!control && bins==[1])
+    @assert replay===nothing || (!control && !final_only)
     pin=joinpath(root,"pin","prefix.sha256")
     verify_cloud_inputs(root,pin,start,stop)
     cfg=Titan.load_config(joinpath(root,"config.toml"))
@@ -40,7 +41,14 @@ function refine_window(lit,root,out,start,stop,n,bins;control=true,final_only=fa
         check_h2_mode(st,cfg,lines)
         record_surface(dir,st,cfg,bc,L,n)
         for ref in (final_only ? stop : start+1):stop
-            expected=archived_cloud_state(root,cfg,ref)
+            expected=if replay===nothing
+                archived_cloud_state(root,cfg,ref)
+            else
+                # Only use the recorded time and duration as subdivision targets.
+                target,model=Titan.load_checkpoint(joinpath(replay,"bins-1","step-$ref.h5"))
+                @assert model==cfg && target.step==ref && target.r==st.r
+                target
+            end
             origin=_clock(st)
             @assert final_only || Titan.State.clock_after(origin...,expected.dt)==_clock(expected)
             for bin in 1:count

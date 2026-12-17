@@ -86,7 +86,7 @@ for dir in closure repeat; do
 done
 ```
 
-For an independent adaptive test, restore [the longer interval](../work/README.md).
+For the [adaptive comparison](adaptive/README.md), restore [the longer interval](../work/README.md).
 Use only its final time as a target. No earlier output time constrains
 the controller.
 

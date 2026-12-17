@@ -73,10 +73,17 @@ if __name__=="__main__":
     tol=tomllib.loads((root/"config.toml").read_text())["solver"]["newton_tol"]
     require(not (trial/"capped/corrections.csv").exists(),"Correction in control")
     adaptive="--adaptive" in sys.argv[5:]
-    folder=trial if adaptive else trial/"corrected"
+    half="--halve" in sys.argv[5:]
+    folder=trial if adaptive or half else trial/"corrected"
     proposals=list(verify_corrections(read(folder/"corrections.csv"),tol))
     if "--proposals" in sys.argv[5:]:
         result=proposals
+    elif half:
+        replay=Path(sys.argv[sys.argv.index("--halve")+1])/"bins-1"
+        result=solution(root,trial/"bins-2",first,last,2,control=False,replay=replay)
+        for r in result:
+            fields=compare(replay/f"step-{r['reference']}.h5",trial/f"bins-2/step-{r['step']}.h5")
+            r.update({x["field"]+"_rel":x["relative_sup"] for x in fields if x["field"] in ("E_3","F_3")})
     elif adaptive:
         result=solution(root,trial/"bins-1",first,last,1,control=False,final_only=True)
     else:

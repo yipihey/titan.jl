@@ -42,6 +42,8 @@ class ClockTest(unittest.TestCase):
         self.assertEqual([end for _,_,end in run()],[False,False,True])
         steps[1]["cap"]=self.dt
         self.assertRaises(ValueError,run)
+        steps[1]["proposal"]=self.dt/4
+        self.assertTrue(run()[-1][-1])
 
 
 if __name__=="__main__":

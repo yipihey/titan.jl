@@ -57,9 +57,10 @@ def schedule(steps,start,count,anchors,*,control=True,final_only=False):
                 if count==1 and control:
                     require(n==ref and duration==dt and math.isinf(r["cap"]),"Control changed")
                 else:
-                    # Only the minimum is used. The final target may be many
-                    # proposals away and its distance may round upward.
-                    allowed=min(r["cap"],r["proposal"]) if final_only else r["cap"]
+                    # The solver uses the smaller of the cap and proposal.
+                    # Any target can be several proposals away. Its distance
+                    # rounded to a single Float64 can overshoot the clock.
+                    allowed=min(r["cap"],r["proposal"])
                     require(math.isfinite(r["cap"]) and clock_after(t,allowed)<=goal,
                             "Cap overshoots target")
                 yield ref,r,end==right
@@ -67,7 +68,7 @@ def schedule(steps,start,count,anchors,*,control=True,final_only=False):
     require(next(steps,None) is None,"Unexpected step after target")
 
 
-def solution(root,trial,start,stop,count,*,control=True,final_only=False):
+def solution(root,trial,start,stop,count,*,control=True,final_only=False,replay=None):
     if not __debug__:
         raise RuntimeError("Enable assertions for check_cloud_surface")
     pin=root/"pin"
@@ -75,6 +76,11 @@ def solution(root,trial,start,stop,count,*,control=True,final_only=False):
     keys=("time_s","time_lo_s","dt_s","newton","gmres","error_estimate","rejected_error","rejected_newton")
     refs={int(r["step"]):{k:float(r[k]) for k in keys}
           for r in read(pin/"solver.csv") if r["mode"]=="trbdf2" and start<int(r["step"])<=stop}
+    if replay is not None:
+        require(not control and not final_only,"Use a refined trial for adaptive clocks")
+        end,=solution(root,replay,start,stop,1,control=False,final_only=True)
+        stop=end["step"]
+        refs={int(r["step"]):r for r in rows(replay/"steps.csv")}
     base,origin,initial=state(root/f"ck/ck_{start:09d}.h5",precise=True)
     cfg=checkpoint_config(base)
     anchors={}
@@ -92,7 +98,8 @@ def solution(root,trial,start,stop,count,*,control=True,final_only=False):
     require(samples[0]["step"]==start and (not control or samples[0]["edge"]==0),
             "Unexpected initial state")
     faces=iter(rows(trial/"faces.csv"))
-    surface_faces={int(r["step"]):int(r["j_surface"])-1 for r in rows(pin/"diagnostics.csv")}
+    ledger=pin if replay is None else replay
+    surface_faces={int(r["step"]):int(r["j_surface"])-1 for r in rows(ledger/"diagnostics.csv")}
     fixed=next(surface_faces[i] for i in anchors if surface_faces[i])
     def check_sample(s,step,t,q):
         require((s["step"],s["time_s"],s["time_lo_s"])==(step,*t),"Surface clock disagrees")
@@ -135,7 +142,8 @@ def solution(root,trial,start,stop,count,*,control=True,final_only=False):
                     "Solver decisions differ")
         totals.append((r,e,defect))
         if aligned:
-            _,stamp,reference=state(root/f"ck/ck_{ref:09d}.h5",precise=True)
+            saved=root/f"ck/ck_{ref:09d}.h5" if replay is None else replay/f"step-{ref}.h5"
+            _,stamp,reference=state(saved,precise=True)
             require(clock==stamp,"Missed reference time")
             def difference(key,relative=False):
                 return max(abs(a-b)/(abs(b) if relative else 1)

@@ -37,16 +37,19 @@ function compare_closure(lit,root,out,start,stop)
     end
 end
 
-function adaptive_closure(lit,root,out,start,stop)
+function adaptive_closure(lit,root,out,start,stop,replay=nothing)
     active_trial[]=true
-    refine_window(lit,root,out,start,stop,35,[1];control=false,final_only=true)
+    direct=replay===nothing
+    refine_window(lit,root,out,start,stop,35,direct ? [1] : [2];control=false,final_only=direct,replay)
     for row in corrections
         Experiment.append_row(joinpath(out,"corrections.csv"),row)
     end
 end
 
 adaptive=first(ARGS)=="--adaptive"
-args=adaptive ? ARGS[2:end] : ARGS
-length(args)==5 || error("Expected [--adaptive] TABLES SLICE NEW_OUTPUT START STOP")
+half=first(ARGS)=="--halve"
+args=adaptive || half ? ARGS[2:end] : ARGS
+length(args)==(half ? 6 : 5) || error("Expected [--adaptive | --halve] TABLES SLICE NEW_OUTPUT START STOP [ADAPTIVE]")
 instrument_closure()
-Base.invokelatest(adaptive ? adaptive_closure : compare_closure,args[1:3]...,parse.(Int,args[4:5])...)
+Base.invokelatest(adaptive || half ? adaptive_closure : compare_closure,
+                  args[1:3]...,parse.(Int,args[4:5])...,args[6:end]...)

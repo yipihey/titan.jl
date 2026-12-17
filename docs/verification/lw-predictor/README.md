@@ -8,6 +8,9 @@ residual alone in the diagnostic clears none. A [coupled radiation
 correction](../pressure-precision/exchange/surface/heat/closure/README.md)
 cuts retained linear iterations from 272 to 133 in a matched-time
 experiment with the original tolerances.
+The [adaptive replay and refinement](../pressure-precision/exchange/surface/heat/closure/adaptive/refined/README.md)
+test the speed and accuracy of the correction over the next 41
+original steps. Both trials eliminate all 13 stage rejections.
 
 The [central pressure precision audit](../pressure-precision/README.md)
 compares three 101-shell solver histories. At three million years the
