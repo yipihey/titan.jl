@@ -15,11 +15,13 @@ from compare_cloud_states import compare
 def costs(original,checked):
     models = [(original,"f3655f905a305c94740e5b13b1698f3f278908e5"),
               (checked,"204d15a431fc3f8ffcfcfba7ed44514495c27b09")]
+    segments = [("z101",1,34),("z101-1M",35,52),("z101-3M",53,65)]
     for root,_ in models:
-        continuation_step(root/"z101",root/"z101-1M")
+        for (parent,_,last),(child,_,_) in zip(segments,segments[1:]):
+            require(continuation_step(root/parent,root/child)==last,"Different restart")
     initial = "z101/ck/ck_000000000.h5"
     subprocess.run(["h5diff","-q",original/initial,checked/initial],check=True)
-    for run,first,last in (("z101",1,34),("z101-1M",35,52)):
+    for run,first,last in segments:
         for name in ("Manifest.toml","config.toml","boundary.toml"):
             require((original/run/name).read_bytes()==(checked/run/name).read_bytes(),
                     "Different "+name)
