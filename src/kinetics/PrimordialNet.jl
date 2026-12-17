@@ -725,9 +725,15 @@ Three-body H₂ formation with He `2 H + He → H₂ + He` [cm⁶ s⁻¹]
                                        (1.609e-9 + zero(T))
 """`HD + H⁺ → H₂ + D⁺` [cm³ s⁻¹] (Gerlich 1982; Galli & Palla 2002; `10–10⁴ K`)."""
 @inline hd_k53(T) = 1.1e-9 * exp(-488.0 / T)
-"""`H₂ + D → HD + H` [cm³ s⁻¹] (Mielke et al. 2003; Clark et al. 2011; `10–10⁴ K`)."""
+# The two fits in Glover & Abel (2008), Table A1, reaction 37, differ
+# by 6% at 2000 K. Use their last intersection in the measured overlap
+# (Michael et al. 2004, 1166–2112 K). This minimizes the interval changed
+# while retaining both coefficients and a continuous rate with a slope change.
+const HD_K54_JOIN_K = 1862.606660650243
+
+"""`H₂ + D → HD + H` [cm³ s⁻¹]. The Arrhenius fit is extrapolated above 2112 K."""
 @inline function hd_k54(T)
-    if pval(T) <= 2000.0
+    if pval(T) <= HD_K54_JOIN_K
         l = log10(max(T, 10.0))
         return exp10(-56.4737 + l * (5.88886 + l * (7.19692 + l * (2.25069 + l * (-2.16903 + l * 0.317887)))))
     end

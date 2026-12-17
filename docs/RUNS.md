@@ -856,6 +856,26 @@ Compare profiles at common physical times and repeat with shorter
 steps before interpreting a speedup. Removing stage rejections can
 let the timestep grow appreciably.
 
+### Neutral HD formation in the intersection experiment
+
+This branch changes the switch between the two fits for H₂ + D → HD + H
+in [Glover & Abel, Table A1, reaction 37](https://arxiv.org/pdf/0803.1768#page=26).
+At 2,000 K the original switch produces a 6.007% drop. The later
+intersection at 1,862.606660650243 K lies inside the
+[shock tube range](https://kinetics.nist.gov/kinetics/Detail?id=2004MIC%2FSU432-437%3A1).
+Only rates above that intersection through 2,000 K inclusive change.
+The value is continuous to floating point precision. The derivative
+still changes abruptly and uses the polynomial at the intersection.
+Above 2,112 K the same high temperature extrapolation remains in use.
+
+Keep this experiment separate from production histories. Start the
+comparison before any shell enters the changed interval. A matching
+configuration alone cannot identify this change, so record the solver
+commit. The reverse reaction and the known inconsistency between the
+kinetic and thermal equilibrium ratios remain unresolved. The unit
+suite includes an independent high precision intersection check, rate
+and derivative tests, and comparisons with tabulated fit values.
+
 ### LW response in an Eulerian cloud
 
 Use `--precond-lw` on a fresh `bin/titan run eulerian` or

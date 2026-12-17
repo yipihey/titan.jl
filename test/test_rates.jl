@@ -19,6 +19,8 @@ using Titan.Residuals
 using Titan.NewtonKrylov
 using Titan.Trbdf2
 
+include("test_hd_rate.jl")
+
 @testset "Titan.jl v2 — Rate Tables, Atomic Models & Implicit Coupling Validation" begin
 
     # Published reference helpers (local; reference numbers are typed from the papers or read from the csv, never
