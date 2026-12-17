@@ -43,4 +43,4 @@ function compare_cloud(root,lit,out,steps...)
     end
 end
 
-compare_cloud(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && compare_cloud(ARGS...)

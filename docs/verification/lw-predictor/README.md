@@ -7,6 +7,10 @@ In a separate [cold collapse test](origin/chemistry/span/native/collapse/thermal
 time refinement improves the gas and H₂ results while the very weak
 LW profile remains unresolved.
 
+[Delaying the angular calculation](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/delayed/README.md)
+saved 2.2% across seven checkpoint pairs and no time on the four
+harder cases. It remains an offline test.
+
 In [later Run 88 replays](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/later/README.md)
 the corrected solver accepted the full step 151 proposal. Run 88
 rejected twice and advanced one quarter as far. The
