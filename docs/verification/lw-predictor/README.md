@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [native Eulerian cloud through one million years](origin/chemistry/span/native/README.md)
+includes two grids and a verified continuation. LW never determined the
+maximum in 88 timestep estimates or exceeded the ordinary Newton update
+tolerance alone in 680 corrections. Both time error retries came from density.
+Keep the native tolerances unchanged for these runs.
+
 The [100,000-year cloud test](origin/chemistry/span/README.md) uses
 outward LW sweeps to improve the joint solver's starting guess. On
 the same 28-step interval, full corrections fell from 637 to 204 with
