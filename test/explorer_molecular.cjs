@@ -5,7 +5,7 @@ const {read,download} = require("./explorer_numeric_csv.cjs");
 const [url,reference,candidate] = process.argv.slice(2);
 
 (async()=>{
-  const browser = await chromium.launch({channel:"chrome",args:["--disable-gpu","--renderer-process-limit=1"]});
+  const browser = await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1","--js-flags=--single-threaded"]});
   try {
     const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
     const errors = [];
@@ -16,6 +16,13 @@ const [url,reference,candidate] = process.argv.slice(2);
     await page.goto(target.href);
     await page.waitForFunction(()=>window.__ready);
     assert.equal(await page.inputValue("#ty"),"molecular_mass");
+    if (target.searchParams.has("step")) {
+      const selected=await page.evaluate(()=>{
+        const {ST,RUNS}=window.__ex;
+        return RUNS[ST.run].frames[ST.i].s.step;
+      });
+      assert.equal(selected,Number(target.searchParams.get("step")));
+    }
     for (const key of ["mass","radius","zones"]) {
       await page.selectOption("#ty","molecular_"+key,{timeout:3000});
       assert.match(await page.textContent("#chemNote"),/at least half the hydrogen nuclei/);
@@ -23,7 +30,8 @@ const [url,reference,candidate] = process.argv.slice(2);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     const history = new Map((await download(page,"#trackCSV")).map(r=>[r.step,r]));
-    const rows = read(reference);
+    const rows = read(reference).map(r=>"core_shells" in r ?
+      {...r,profile_zones:r.core_shells,profile_boundary_msun:r.core_msun,profile_boundary_cm:r.core_cm} : r);
     assert(rows.some(r=>r.profile_zones===0) && rows.some(r=>r.profile_zones>0));
     const round = x=>x===0 ? 0 : 10**Math.fround(Math.log10(x));
     for (const row of rows) {

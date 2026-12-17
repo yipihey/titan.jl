@@ -4008,6 +4008,10 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
+    ["dissociation","destruction_mass"],["molecular","molecular_mass"],
+    ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
+    ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],
+    ["radiation-scale","radiation_gross_per_h2"],
     ["energy-h2","step_imbalance_per_h2"]]).get(QS.get("view"));
   if (requested===ST.run && historyKey && RUNS[ST.run]?.scalars.includes(historyKey)) {
     const index = QS.has("step") ? RUNS[ST.run].frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : -1;
@@ -4016,20 +4020,6 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
   if (requested===ST.run && QS.get("view")==="contrasts") openFace("struct","face_dlnrhoT");
-  if (requested===ST.run && QS.get("view")==="dissociation" &&
-      RUNS[ST.run]?.scalars.includes("destruction_mass")) openStepTrack("destruction_mass");
-  if (requested===ST.run && QS.get("view")==="molecular" &&
-      RUNS[ST.run]?.scalars.includes("molecular_mass")) openStepTrack("molecular_mass");
-  if (requested===ST.run && QS.get("view")==="wave" &&
-      RUNS[ST.run]?.scalars.includes("max_shell_u")) openStepTrack("max_shell_u");
-  if (requested===ST.run && QS.get("view")==="hd" &&
-      RUNS[ST.run]?.scalars.includes("centre_hd_fractionation")) openStepTrack("centre_hd_fractionation");
-  if (requested===ST.run && QS.get("view")==="h2-net" &&
-      RUNS[ST.run]?.scalars.includes("centre_h2_net_fraction")) openStepTrack("centre_h2_net_fraction");
-  if (requested===ST.run && QS.get("view")==="line-step" &&
-      RUNS[ST.run]?.scalars.includes("centre_line_step")) openStepTrack("centre_line_step");
-  if (requested===ST.run && QS.get("view")==="radiation-scale" &&
-      RUNS[ST.run]?.scalars.includes("radiation_gross_per_h2")) openStepTrack("radiation_gross_per_h2");
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

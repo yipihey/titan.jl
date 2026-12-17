@@ -1,5 +1,8 @@
 # Can the central pressure force be represented?
 
+The [molecular core study](molecular/README.md) continues Run 92 to
+the first saved central H₂ fraction above one half.
+
 [Force measurements](moments.csv) · [Checkpoints and profiles](pressure.tar.xz) · [Mobile checks](mobile.jsonl)
 
 The innermost force in the 101-shell z = 19 trials can fluctuate even
