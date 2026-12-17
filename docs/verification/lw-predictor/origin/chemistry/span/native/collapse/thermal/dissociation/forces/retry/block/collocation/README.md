@@ -2,6 +2,10 @@
 
 [Cloud trajectories](work.csv) · [Stage checks](method.csv) · [Frozen responses](effects.csv) · [Experiment data](collocation.tar.xz)
 
+The [independent Run 84 replay](matched/README.md) exposed an
+accepted gas energy error despite passing the LW checks. Keep
+these methods experimental.
+
 The [previous experiment](../README.md) found negative intermediate
 energies on the rejected proposal at Run 76 step 134. Keep the original
 TR-BDF2 step and solve for the radiation seen by the gas. This is an

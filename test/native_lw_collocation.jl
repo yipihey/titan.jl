@@ -3,7 +3,7 @@
 # extrapolate is used only for the conserved history and error diagnostics.
 include("native_lw_be.jl")
 
-function install_midpoint(root)
+function install_midpoint(root; recouple=false)
     install_formal_guess()
     tr=Titan.Trbdf2
     function modify(mod,path,name,digest,pairs...)
@@ -45,9 +45,15 @@ function install_midpoint(root)
     before="result = newton_solve!(st,coupled,"
     after="if small && !predicted"
     @assert count(before,stage)==count(after,stage)==1
+    check = recouple ? """
+            if !Main.check_moments!(st,coupled,cfg,bc,dt,θ,u_grid_prescribed,iteration)
+                previous = nothing
+                continue
+            end
+        """ : "\n Main.verify_endpoint(st,coupled,cfg,bc,dt,θ,u_grid_prescribed,iteration)"
     code=replace(stage,
         before=>"iteration==1 && Main.start_collocation(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)\n"*before,
-        after=>after*"\n Main.verify_endpoint(st,coupled,cfg,bc,dt,θ,u_grid_prescribed,iteration)")
+        after=>after*"\n"*check)
     Base.include_string(tr,code,file)
 end
 
