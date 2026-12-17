@@ -30,9 +30,13 @@ def geometry(frame):
     return [0.]+[a["r"] for a in frame],[0.]+[a["u"] for a in frame]
 
 
-def tractions(hydro,L,R,low,high,rho,*,outer):
+def tractions(hydro,L,R,low,high,rho,*,outer,match_flux=False):
     """Tensor viscosity at fixed geometry, with the imposed surface traction."""
-    div=(FOUR*R**2*high-FOUR*L**2*low)/shell_volume(L,R)
+    # Python's pow(x, 2) can differ from x*x by one ulp, magnified at
+    # near-zero divergence. Match the Julia area products for the local
+    # identity only. Retain the independent powers for momentum and work.
+    l2,r2=(L*L,R*R) if match_flux else (L**2,R**2)
+    div=(FOUR*r2*high-FOUR*l2*low)/shell_volume(L,R)
     shear=(high-low)/(R-L)-.5*(high/R+(low/L if L else high/R))
     q=0.
     if div<0 and shear<0:
@@ -68,8 +72,10 @@ def audit(old,new,base,masses,halo,hydro,dt,loss=None,*,coupled=None,observe_fac
         assert all(abs(b[key]/ref[key]-1)<=64*EPS for key in ("H","D","He"))
         L,R=mid[k:k+2]
         low,high=v[k:k+2]
-        lo,hi,div,shear=tractions(hydro,L,R,low,high,.5*(a["rho"]+b["rho"]),outer=k+1==n)
-        for key,value in (("lo",lo),("hi",hi)):
+        args=hydro,L,R,low,high,.5*(a["rho"]+b["rho"])
+        lo,hi,_,_=tractions(*args,outer=k+1==n)
+        left,right,div,shear=tractions(*args,outer=k+1==n,match_flux=True)
+        for key,value in (("lo",left),("hi",right)):
             assert math.isclose(value,b[key],rel_tol=64*EPS),(k,key,value,b[key],div,shear,low,high)
         heat=dt*(b["lo"]*low-b["hi"]*high)
         assert heat==b["heat"] and heat>=0

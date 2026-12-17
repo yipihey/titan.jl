@@ -1,12 +1,54 @@
 """Test the LW stopping diagnostic where some corrections really are avoidable."""
+import csv
+import math
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
 from publish_ion_mesh import track_lw
+from check_ion_dynamics import tractions
+from check_front_prefix import study
+
+
+def compare_prefix(view,reference):
+    """Check the binary reduction against pre-existing raw-step reports."""
+    def rows(path):
+        with path.open() as f:
+            return list(csv.DictReader(f))
+    with tempfile.TemporaryDirectory() as root:
+        out=Path(root)/"sample"
+        study(view,100000.,out)
+        rms=rows(out/"rms.csv")
+        expected=rows(reference/"rms.csv")
+        assert len(rms)==18 and all(row in expected for row in rms)
+        peaks={(x["case"],x["k"]):x for x in rows(reference/"peaks.csv")}
+        inner=rows(out/"inner.csv")
+        assert len(inner)==40
+        for x in inner:
+            y=peaks[x["case"],x["k"]]
+            assert all(x[k]==y[k] for k in ("step","time","positive","u_max","u_min"))
+        trials=rows(reference/"attempts.csv")
+        for x in rows(out/"steps.csv"):
+            accepted=[r for r in trials if r["case"]==x["case"] and r["accepted"]=="True"]
+            rejected=[r for r in trials if r["case"]==x["case"] and r["accepted"]=="False"]
+            assert (len(accepted),len(rejected))==(int(x["count"]),int(x["rejected"]))
+            for key,field,series in (("work","above_target",accepted),("lw_largest","lw_largest",accepted),
+                                     ("lw_alone","lw_alone",accepted),("retry_above","above_target",rejected),
+                                     ("retry_lw_alone","lw_alone",rejected)):
+                assert sum(int(r[field]) for r in series)==int(x[key])
 
 
 class LWWork(unittest.TestCase):
+    def test_nearly_balanced_midpoint_fluxes(self):
+        # t8, step 458, shell 41. Compare to the two saved Julia stresses.
+        h=dict(cqvis=4/3,cq2=1.,av_zone=2.)
+        left,right,_,_=tractions(h,9313499598.403618,9572448743.582176,
+                                6257.607036814325,5907.681090810028,.08900807528130808,
+                                outer=False,match_flux=True)
+        for force,want in ((left,4.568253844338888e24),(right,4.444675702565779e24)):
+            self.assertTrue(math.isclose(force,want,rel_tol=64*sys.float_info.epsilon))
+
     def test_only_failing_equation(self):
         with tempfile.TemporaryDirectory() as root:
             run=Path(root)
@@ -32,4 +74,7 @@ class LWWork(unittest.TestCase):
 
 
 if __name__=="__main__":
-    unittest.main()
+    if len(sys.argv)==3 and __debug__:
+        compare_prefix(*map(Path,sys.argv[1:]))
+    else:
+        unittest.main()

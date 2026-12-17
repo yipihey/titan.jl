@@ -7,6 +7,9 @@ another equation or the face force still failed whenever LW failed.
 Changing only that test would have allowed zero earlier exits along
 these recorded paths.
 
+The [200,000 s comparison](late/README.md) extends the stopping test
+and finds a later central velocity reversal on the finer molecular grid.
+
 [Attempt ledger](attempts.csv) · [Radiation and chemistry](summary.csv) ·
 [Velocity extrema](peaks.csv) · [Face histories](history.csv) · [Spatial differences](rms.csv)
 

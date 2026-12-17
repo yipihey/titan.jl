@@ -27,3 +27,4 @@ for table in summary rms; do
     cmp "$d/$table.csv" "$out/compare/$table.csv"
 done
 python3 -B test/publish_ion_mesh.py "${inputs[@]}" "$out/view" --front
+python3 -B test/test_ion_lw_work.py "$out/view" "$d"

@@ -60,6 +60,26 @@ def bracket_rms(samples):
     return dict(after=values[-1],smallest=min(values),largest=max(values))
 
 
+def differences(brackets,comparisons):
+    """Compare original mass surfaces at all four bracketing time pairs."""
+    for l,r in comparisons:
+        for key in ("pressure","rho","T","h2","u","r"):
+            relative=key in ("pressure","rho","r")
+            pairs=[]
+            common=[]
+            for a,b,c,d in zip(*brackets[l],*brackets[r],strict=True):
+                assert all(math.isclose(z["mass"],a["mass"],rel_tol=64*EPS) for z in (b,c,d))
+                scale=d[key] if relative else 1.
+                distances=[abs(x[key]-y[key])/scale for x in (a,b) for y in (c,d)]
+                if 10<=d["k"]<=25:
+                    common.append(distances)
+                pairs.append(dict(left=l,right=r,key=key,relative=relative,k=d["k"],mass=d["mass"],
+                    after=distances[-1],smallest=min(distances),largest=max(distances)))
+            assert len(common)==16
+            yield (max(pairs,key=lambda x:x["after"]),
+                   dict(left=l,right=r,key=key,relative=relative,**bracket_rms(common)))
+
+
 def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None,m8=None,m4=None):
     _,cfg,_,_=source_data(source,boundary,260)
     tables=defaultdict(list)
@@ -131,27 +151,10 @@ def study(root,control,source,boundary,out,time,harmonic=None,t8=None,g8=None,m8
                for key in ("whole","energy","group","momentum","closure","absorption_cool")})
         tables["summary"].append(result)
         print(name,n,result["corrections"],result["lw_largest"],alone,flush=True)
-    for l,r in comparisons:
-        for key in ("pressure","rho","T","h2","u","r"):
-            relative=key in ("pressure","rho","r")
-            pairs=[]
-            common=[]
-            for a,b,c,d in zip(*brackets[l],*brackets[r],strict=True):
-                assert all(math.isclose(z["mass"],a["mass"],rel_tol=64*EPS) for z in (b,c,d))
-                scale=d[key] if relative else 1.
-                distances=[abs(x[key]-y[key])/scale for x in (a,b) for y in (c,d)]
-                if 10<=d["k"]<=25:
-                    common.append(distances)
-                pairs.append(dict(left=l,right=r,key=key,relative=relative,k=d["k"],mass=d["mass"],
-                    after=distances[-1],smallest=min(distances),largest=max(distances)))
-            tables["comparison"].append(max(pairs,key=lambda x:x["after"]))
-            if harmonic is not None or t8 is not None:
-                # Use the same original faces as the common-duration test.
-                # Measure sampling sensitivity by trying all four pairs
-                # of the two retained samples, without interpolating states.
-                assert len(common)==16
-                tables["rms"].append(dict(left=l,right=r,key=key,relative=relative,
-                                          **bracket_rms(common)))
+    for peak,rms in differences(brackets,comparisons):
+        tables["comparison"].append(peak)
+        if harmonic is not None or t8 is not None:
+            tables["rms"].append(rms)
     out.mkdir()
     for key,rows in tables.items():
         save(out/(key+".csv"),rows)

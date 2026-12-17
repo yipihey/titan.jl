@@ -1,5 +1,10 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+In [four moving-grid tests](../primordial-cell/stages/transport/lines/moving/turn/approach/paired/crossing/refined/clock/mesh/work/wave/reconstruction/motion/late/README.md)
+LW led 1,304 of 6,684 accepted-attempt corrections through the
+200,000 s bracket. It never failed alone, including in retries.
+Keep the ordinary stopping test on this evidence.
+
 On Run 92, [thermal sensitivity](../pressure-precision/exchange/surface/README.md)
 becomes important by step 192 even with little shielded dissociation.
 The [hot-core retry trace](../pressure-precision/exchange/surface/heat/retries/README.md)
