@@ -43,6 +43,26 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertIn("--existing-cache", json.loads((out / "events.jsonl").read_text())["args"])
 
+    def test_lw_preconditioner_is_a_fixed_cloud_option(self):
+        out = self.root / "cloud"
+        argv = ["titan", "run", "abn02", "--precond-lw", "--out", str(out)]
+        with patch.object(sys, "argv", argv), self.assertRaisesRegex(ValueError, "fixed"):
+            cli.main()
+        self.assertFalse(out.exists())
+        argv[2] = "z19"
+        def worker(script,*args):
+            self.assertEqual(args[26],"true")
+            self.assertEqual(args[25],"false")
+            (out / "status.toml").write_text('step=1\nstate="target"\n')
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(cli, "provenance", return_value=({"files": {}, "git":"test", "args":argv[1:]}, b"")),
+            patch.object(cli, "julia", worker),
+            patch.object(sys, "stdout", io.StringIO()),
+        ):
+            cli.main()
+        self.assertIn("--precond-lw", json.loads((out / "events.jsonl").read_text())["args"])
+
     def test_line_iteration_requires_coupled_transfer(self):
         out = self.root / "unused"
         argv = ["titan", "run", "eulerian", "--out", str(out), "--nz", "12",

@@ -206,8 +206,10 @@ def launch(a):
         raise ValueError("--alpha-t must be finite and nonnegative")
     if a.no_convection and (source != "z19" or a.alpha_t is not None):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
-    if (a.transient_ir or a.matched_ir) and (a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")):
-        raise ValueError("--transient-ir or --matched-ir requires a fresh fixed eulerian or z19 cloud")
+    if (a.transient_ir or a.matched_ir or a.precond_lw) and (
+        a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
+    ):
+        raise ValueError("--transient-ir, --matched-ir and --precond-lw require a fresh fixed eulerian or z19 cloud")
     if a.red_density and (a.command != "run" or source != "eulerian" or a.cloud_msun is None):
         raise ValueError("--red-density requires a fresh eulerian cloud and explicit --cloud-msun (e.g. 20000)")
     if a.cloud_msun is not None and (source not in ("z19", "eulerian") or
@@ -323,6 +325,7 @@ def launch(a):
                 str(a.transient_ir).lower(),
                 a.h2_iteration or "",
                 str(a.matched_ir).lower(),
+                str(a.precond_lw).lower(),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -399,8 +402,11 @@ def main():
                          help="Use existing Julia module caches without building new package images")
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
+        cmd.set_defaults(precond_lw=False)
         if name == "run":
             cmd.add_argument("--cia", action="store_true", help="Include v1 H₂ collision-induced continuum from --h2-tables")
+            cmd.add_argument("--precond-lw", action="store_true",
+                             help="Use the Lyman–Werner angular response to accelerate GMRES on a fixed cloud")
         if name != "replay":
             cmd.add_argument("--h2-tables", type=Path, help="Verified v1 data for experimental coupled H₂ transfer")
         if name == "replay":

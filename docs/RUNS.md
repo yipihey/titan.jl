@@ -821,6 +821,8 @@ The optional stacks sample the path used by GMRES.
 
 ### LW response in an Eulerian cloud
 
+Use `--precond-lw` on a fresh `bin/titan run eulerian` or
+`bin/titan run z19` command. Branches and restarts inherit this setting.
 Set `precond_lw = true` in the solver table for a new experimental
 calculation. The default is false and omitted from serialized inputs
 so older input hashes are preserved. This option requires GMRES, a

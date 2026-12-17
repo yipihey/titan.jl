@@ -361,7 +361,7 @@ end
 
 function main(args)
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
-    (length(args)==12 || 15<=length(args)<=26) || error("Unexpected experiment inputs")
+    (length(args)==12 || 15<=length(args)<=27) || error("Unexpected experiment inputs")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
@@ -371,6 +371,9 @@ function main(args)
     cia = length(args)>=21 && parse(Bool,args[21])
     cloud_msun = length(args)>=22 && !isempty(args[22]) ? parse(Float64,args[22]) : nothing
     matched_ir = length(args)>=26 && parse(Bool,args[26])
+    precond_lw = length(args)>=27 && parse(Bool,args[27])
+    precond_lw && !(action=="run" && source in ("eulerian","z19") && mode in ("default","eulerian")) &&
+        error("LW preconditioning requires a fresh fixed cloud")
     transient_ir = matched_ir || (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
     isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
@@ -401,9 +404,10 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia
+    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
+        precond_lw && (d["solver"]["precond_lw"] = true)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
         isempty(threshold) || (d["solver"]["h2_coupling_tol"] = parse(Float64,threshold))
         isempty(iteration) || (d["solver"]["h2_iteration"] = iteration)
