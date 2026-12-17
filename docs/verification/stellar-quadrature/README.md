@@ -1,5 +1,9 @@
 # Three stellar assertions depend on a radiation pressure quadrature error
 
+[Nested mesh tests](balance/README.md) separate the first-face pressure
+deficit from bulk contraction at fixed time. The Newtonian star's rms
+contraction decreases by a factor of about four per doubling of resolution.
+
 The full regression run on solver `c65077b5` stopped in the 100-zone
 benchmark suite. That suite passed 93 checks and failed three. Tests
 after it were not executed in this run. The isolated stellar cases
