@@ -1,5 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
+The [integrated solver](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/integrated/README.md)
+reproduces the prototype's iteration counts, gas temperature, chemistry
+and H₂ stage records on three selected steps. Warm steps took 9.65–10.03 s.
+The largest LW energy difference between implementations was 1.98e-11
+of peak. The new option defaults to off.
+
 The [angular response experiment](origin/chemistry/span/native/collapse/thermal/dissociation/matched/density/angles/README.md)
 retains native convergence criteria. Reusing the angular correction
 with the local matrix cut linear iterations from 3,406 to 79 across
