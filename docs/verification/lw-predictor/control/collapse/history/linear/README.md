@@ -37,7 +37,7 @@ p=docs/verification/lw-predictor/control/collapse/history/linear
 work=$(mktemp -d)
 (cd "$p" && shasum -a 256 -c inputs.sha256)
 tar -xJf "$p/cases.tar.xz" -C "$work"
-python3 -B test/check_lw_linear.py "$work/r96" "$work/trial" "$work/result"
+python3 -B test/check_lw_linear.py "$work/r96" "$work/trial" "$work/result" --history "$p/../endpoints.jsonl.gz"
 for f in work profiles exposure; do cmp "$p/$f.csv" "$work/result/$f.csv"; done
 ```
 

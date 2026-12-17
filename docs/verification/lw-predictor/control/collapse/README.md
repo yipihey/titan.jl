@@ -103,7 +103,7 @@ tar -xJf "$p/linear.tar.xz" -C "$work"
 s="$work/lw-limits"
 root="$s/r96"
 python3 -B test/check_lw_limits.py "$s" "$work/check" "$p/trace"
-python3 -B test/check_lw_linear.py "$root" "$work/linear" "$work/result"
+python3 -B test/check_lw_linear.py "$root" "$work/linear" "$work/result" --history "$p/history/endpoints.jsonl.gz"
 for f in steps estimates; do cmp "$p/$f.csv" "$work/check/$f.csv"; done
 for f in work profiles exposure; do cmp "$p/$f.csv" "$work/result/$f.csv"; done
 ```

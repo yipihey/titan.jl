@@ -1,32 +1,58 @@
 """Check full LW solves after changing the linear metric at a common physical clock."""
+import argparse
+import gzip
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 from check_growth_window import trajectory
 from check_mixed_lw import response
 from check_line_seed_window import snapshot
+from cloud_prefix import file_digest
 from compare_cloud_states import compare, read
 from compare_projection_window import records, save, summary
 from lw_budget import paired_peaks, band
 from refinement_cost import stamp
 
 
-def verify(root, folder, out):
+def match_history(root, steps, history):
+    """Tie both sides of each independent replay to the continuous history."""
+    needed = {i for step in steps for i in (step-1,step)}
+    with gzip.open(history,"rt") as stream:
+        header = json.loads(next(stream))
+        assert header["provenance"]==file_digest(root/"provenance.json")
+        for i in range(header["end"]+1):
+            record = json.loads(next(stream))
+            assert record["step"]==i
+            if i in needed:
+                assert record["sha256"]==file_digest(root/"ck"/f"ck_{i:09d}.h5")
+                needed.remove(i)
+        assert not stream.read() and not needed
+
+
+def verify(root, folder, out, history=None):
     provenance = json.loads((root/"provenance.json").read_text())
     assert provenance["git"]=="6607545c565d626c57a2536a90d3b4e5048c1388"
     assert provenance["threads"]=="1" and not (root/"changes.patch").stat().st_size
     work, profiles, exposure = [], [], []
-    rows = list(records(root/"solver.csv"))
-    assert rows
-    for j, (row, weights) in enumerate(zip(rows, records(folder/"weights.csv"), strict=True)):
+    # The first replay is warmed up. Its order can differ from the
+    # chronological order of the saved steps, so join by step number.
+    rows = {}
+    for row in records(root/"solver.csv"):
         i = int(row["step"])
+        assert i not in rows
+        rows[i] = row
+    assert rows
+    if history is not None:
+        match_history(root,rows,history)
+    for j, weights in enumerate(records(folder/"weights.csv")):
+        i = int(weights["step"])
+        row = rows.pop(i)
         anchor = root/"ck"/f"ck_{i-1:09d}.h5"
         reference = root/"ck"/f"ck_{i:09d}.h5"
         _, (t,lo), state = read(anchor, precise=True)
         initial = dict(time_s=t, time_lo_s=lo)
-        assert int(weights["step"])==i and int(weights["calls"])>0
+        assert int(weights["calls"])>0
         assert 0<int(weights["fewest"])<=int(weights["most"])<=2*len(state["T"])+1
         modes = ("warm", "control", "linear") if j==0 else ("control", "linear")
         for mode in modes:
@@ -56,6 +82,7 @@ def verify(root, folder, out):
             dt = float(row["dt_s"])
             exposure.append(dict(step=i,**peaks,dt_s=dt,unshielded_gap=dt*factor*peaks["max_abs"],
                                  shielded_gap=dt*rate))
+    assert not rows, "Missing linear trials"
     out.mkdir()
     save(out/"work.csv",work)
     save(out/"profiles.csv",profiles)
@@ -65,4 +92,7 @@ def verify(root, folder, out):
 if __name__=="__main__":
     if not __debug__:
         raise ValueError("Enable assertions")
-    verify(*map(Path,sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    for field in ("root","folder","out","--history"):
+        parser.add_argument(field,type=Path)
+    verify(**vars(parser.parse_args()))

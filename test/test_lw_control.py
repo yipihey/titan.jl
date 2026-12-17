@@ -1,4 +1,6 @@
-"""Regression tests for separate midpoint and full-step error decisions."""
+"""Regression tests for radiation error decisions and replay provenance."""
+import gzip
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -7,9 +9,49 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from check_ir_restart import complete_attempts
 from check_midpoint_groups import B, GAMMA, energies, save
+from check_lw_linear import match_history
+from check_lw_roundoff import curvature
+from cloud_prefix import file_digest
 
 
 class RadiationDecisions(unittest.TestCase):
+    def test_sub_ulp_radiation_change(self):
+        # Adding the offset first gives 1 at every stage. With just
+        # the final energy nonzero, the (1-gamma) factors cancel.
+        row = dict(before=0,mid=0,after=2.**-60,scale=1,weight=1,rtol=1,
+                   step=1,k=1,value=0,emax=1)
+        self.assertEqual(row["scale"]+row["after"],row["scale"])
+        result = curvature(row)
+        self.assertEqual(result["decimal"],row["after"]/3)
+        self.assertEqual(result["log1p"],result["decimal"])
+        self.assertEqual(curvature(dict(row,after=0))["log1p"],0)
+
+    def test_replay_requires_both_endpoints(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"ck").mkdir()
+            origin = root/"provenance.json"
+            origin.write_text("{}")
+            history = root/"history.gz"
+            with gzip.open(history,"wt") as f:
+                print(json.dumps(dict(end=2,provenance=file_digest(origin))),file=f)
+                for i in range(3):
+                    path = root/"ck"/f"ck_{i:09d}.h5"
+                    path.write_text(str(i))
+                    print(json.dumps(dict(step=i,sha256=file_digest(path))),file=f)
+            match_history(root,[2,1],history)
+            with self.assertRaises(AssertionError):
+                match_history(root,[3],history)
+            for i in range(3):
+                path = root/"ck"/f"ck_{i:09d}.h5"
+                path.write_text("other")
+                with self.assertRaises(AssertionError):
+                    match_history(root,[2,1],history)
+                path.write_text(str(i))
+            origin.write_text("other")
+            with self.assertRaises(AssertionError):
+                match_history(root,[2,1],history)
+
     def test_no_intergroup_cancellation(self):
         # LW dominates. Removing it by subtraction loses both unit terms.
         cell=[dict(tr_dt=GAMMA,shell=1,group=g,cs=1.,volume=1.,mass=1.,

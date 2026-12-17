@@ -1,6 +1,11 @@
 # Reducing the cost of weak Lyman–Werner radiation
 
-Across [375 consecutive Run 96 steps](control/collapse/history/README.md)
+Across [eight matched Run 96 probes](control/collapse/history/dense/README.md)
+lower LW weights inside GMRES saved two of 1,146 linear iterations.
+Keep the normal convergence checks. Central density set the time
+estimate even at the 2,000 K crossing.
+
+Across [470 consecutive Run 96 steps](control/collapse/history/README.md)
 the sum of peak shielded exposures was 2.45 × 10⁻⁸ per molecule under
 endpoint interpolation. The largest single step contributed 3.96 × 10⁻¹⁰.
 
