@@ -17,8 +17,10 @@ const times = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[
 const tails = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[meta.scalars.indexOf("time_lo_s")] ?? 0]));
 const low = row => names.includes("time_lo_s") ? Number(row[names.indexOf("time_lo_s")]) : 0;
 const [solver,...steps] = fs.readFileSync(path.join(dir,"solver.csv"),"utf8").trim().split("\n");
+const requests = new Map();
 const counts = new Map(steps.map(line=>{
   const row = line.split(","), get = name => +row[solver.split(",").indexOf(name)];
+  requests.set(get("step"),get("h2_transfers")+get("h2_reuses"));
   return [get("step"),get("time_s")===times.get(get("step")) ? get("gmres") : NaN];
 }));
 
@@ -50,7 +52,9 @@ async function verifyData(page) {
     ...([...gas].some(([k,v])=>times.has(k) && v.endpoint) ? gasKeys : []),
     ...([...linear.keys()].some(k=>times.has(k)) ? ["gmres_h2","gmres_outside_h2"] : []),
     ...([...newton.keys()].some(k=>times.has(k)) ? ["h2_midpoint_newton","h2_endpoint_newton"] : []),
-    ...([...newton.keys()].some(k=>times.has(k) && linear.has(k)) ? ["gmres_per_h2_newton"] : [])]);
+    ...([...newton.keys()].some(k=>times.has(k) && linear.has(k)) ? ["gmres_per_h2_newton"] : []),
+    ...([...newton.keys()].some(k=>times.has(k) && requests.get(k)>=2*(gas.get(k).midpoint?2:1)) ?
+       ["h2_unrefreshed_min"] : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -86,6 +90,12 @@ async function verifyData(page) {
       const retained = n?.endpoint + (n?.midpoint ?? 0);
       const expected = total ? [stages.midpoint ?? "",stages.endpoint,total,retained ? retained/total : ""] : ["","","",""];
       assert.deepEqual(gasKeys.map(get),expected.map(String));
+      if (keys.includes("h2_unrefreshed_min")) {
+        const nStages = stages?.midpoint ? 2 : 1;
+        const bound = total && retained && requests.get(step)>=2*nStages ?
+          String(Math.max(0,total+nStages-requests.get(step))) : "";
+        assert.equal(get("h2_unrefreshed_min"),bound);
+      }
       if (keys.includes("gmres_per_h2_newton"))
         assert.equal(get("gmres_per_h2_newton"),total && retained && linear.get(step)<=gmres ? String(linear.get(step)/retained) : "");
     }
@@ -102,6 +112,10 @@ async function verifyData(page) {
       await page.locator("#costStep").fill(String(k));
       await page.locator("#costStep").press("Tab");
       const {midpoint:m,endpoint:e} = gas.get(k);
+      if (keys.includes("h2_unrefreshed_min") && newton.has(k) && requests.get(k)>=4) {
+        assert(await page.isVisible("#pf16"));
+        assert.equal(await page.textContent("#pv16"),"step "+k+" · ≥ "+Math.max(0,m+e+2-requests.get(k)));
+      }
       assert.equal(await page.textContent("#pv11"),"step "+k+" · "+(m+e)+" · TR "+m+" + end "+e);
       if (newton.has(k)) {
         const {midpoint,endpoint} = newton.get(k);
@@ -137,6 +151,14 @@ async function verifyData(page) {
     const [r] = parsePerf("step,t_s,dt_s,mode,newton_iters,time_lo_s\n2,2,1,trbdf2,12,0\n",[{s}]);
     return [r.newton_per_h2_solve,r.gmres_per_h2_newton,r.gmres_outside_h2];
   }),[9/4,5,10]);
+  assert.deepEqual(await page.evaluate(()=>{
+    const sample = (h2_transfers,h2_reuses)=>{
+      const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:27,h2_endpoint_solves:3,h2_midpoint_solves:18,
+        h2_midpoint_newton:21,h2_endpoint_newton:6,h2_transfers,h2_reuses};
+      return parsePerf("step,t_s,dt_s,mode,newton_iters,time_lo_s\n2,2,1,trbdf2,27,0\n",[{s}])[0].h2_unrefreshed_min;
+    };
+    return [sample(5,2),sample(6,1),sample(25,2),sample(5),sample(2,1),sample(6,-1)];
+  }),[16,16,0,NaN,NaN,NaN]);
   const breakdown = await page.evaluate(()=>{
     function read(mode,extra) {
       const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:12,h2_endpoint_solves:2,h2_endpoint_newton:5,...extra};
@@ -270,7 +292,7 @@ async function verifyInteraction(page,touch) {
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
     const derived = ["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","gmres_h2","gmres_outside_h2",
       "clock_increment_s","clock_minus_dt_s","h2_midpoint_solves","h2_endpoint_solves",
-      "h2_gas_solves","newton_per_h2_solve","h2_midpoint_newton","h2_endpoint_newton","gmres_per_h2_newton"];
+      "h2_gas_solves","newton_per_h2_solve","h2_midpoint_newton","h2_endpoint_newton","gmres_per_h2_newton","h2_unrefreshed_min"];
     const rows = [Object.keys(R.perf[0]).filter(k=>!derived.includes(k)).join(",")];
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19,T_c:j===1200?291.6164:252};

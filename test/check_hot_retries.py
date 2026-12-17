@@ -138,17 +138,24 @@ def audit(root,trial):
                 niters=int(r["niters"]),gmres=linear,outcome=outcome,line=line,
                 merit_shell=exit_row["shell"],merit_row=exit_row["row"],merit=exit_row["value"],
                 gas=gas,gas_shell=zone,**omitted))
+        retained=held=0
         for stage,factor in (("midpoint",GAMMA),("endpoint",C2)):
             saved=lines[step,stage]
             kept=[r for r in result if r["stage"]==stage and r["dt"]==dt*factor]
+            retained+=len(kept)
+            held+=sum(r["outcome"]=="gas" for r in kept)
             require(len(kept)==int(saved["solves"]) and kept[-1]["outcome"]=="refresh" and
                     sum(r["niters"] for r in kept)==int(saved["newton"]) and
                     sum(r["gmres"] for r in kept)==int(saved["gmres"]),"Stage work mismatch")
         require(work==int(cost["gmres"]) and set(accepted)=={"midpoint","endpoint"},
                 "Missing linear work or final stages")
         budget=radiation_budget(accepted["midpoint"],accepted["endpoint"],dt,rad[step])
+        requests=sum(int(reference[step][k]) for k in ("h2_transfers","h2_reuses"))
+        bound=max(0,retained+2-requests)
+        require(requests>=4 and bound<=held,"Inconsistent H2 transfer counters")
         yield result,dict(step=step,attempt_retries=int(cost["rejected_newton"]),calls=len(result),
-                          gmres=work,failed_newton=failed,failed_gas=gas_retries,**budget)
+                          gmres=work,failed_newton=failed,failed_gas=gas_retries,
+                          retained_held=held,h2_unrefreshed_min=bound,**budget)
     require(pos==len(calls) and next(checks,None) is None,"Extra trace rows")
 
 

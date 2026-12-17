@@ -48,6 +48,27 @@ The [heating sensitivity](../../README.md) already constrains LW
 accuracy before this interval. The [shielding range](../README.md)
 remains a physical limitation in these hotter shells.
 
+## Explorer
+
+The Steps chart and CSV give a lower bound on gas solves without
+a subsequent H₂ refresh in **retained** stages. Each retained
+stage starts with one transfer request. Every successful gas
+check adds a request, including hits in the line cache. Subtract
+all requests from the number of retained solves plus the number
+of stages, with zero as the minimum possible count. Requests made
+on discarded attempts can only reduce this estimate. For steps
+202–204 the chart reports at least 8, 5 and 16. The trace counts
+9, 5 and 17. The missing two are explained by initial field requests
+in the two failed stages. Missing or inconsistent stage data leave
+gaps. The bound alone cannot identify which equation caused a retry.
+
+The live test compares the download with the solver and stage files
+at 375 and 1300 pixels. Run it on the same published step range.
+
+```bash
+node test/explorer_steps.cjs "$URL?run=run92&view=steps&step=204" "$R92"
+```
+
 ## Reproduce
 
 Restore [the hot interval](../README.md) with its environment. The
