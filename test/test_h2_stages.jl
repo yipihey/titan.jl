@@ -93,4 +93,23 @@ end
     @test result.ok && result.mode == :be
     @test recovery.ctrl.be_fallback_left == 0
     @test recovery.h2_pops == st.h2_pops && result.h2 == accepted.h2
+    @testset "No endpoint extrapolation on a single TR solve or BE recovery" begin
+        function first_step(method, fallback)
+            gas = copy(initial)
+            gas.ctrl.be_fallback_left = fallback
+            fresh = H2Coupling(tables,gas.nz)
+            next = advance_step!(gas,workspace(),controls(base;h2_iteration=method),bc,L;lines=fresh)
+            @test next.ok && next.mode == (fallback == 0 ? :trbdf2 : :be)
+            if fallback == 0
+                @test next.h2.midpoint.solves == 1
+            else
+                @test next.h2.midpoint === nothing
+            end
+            @test fresh.predictions == 0
+            (gas,next.h2,fresh.transfers)
+        end
+        for fallback in (0,1)
+            @test isequal(first_step("midpoint_secant",fallback),first_step("secant",fallback))
+        end
+    end
 end

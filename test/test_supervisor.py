@@ -82,6 +82,17 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertFalse(out.exists())
 
+    def test_midpoint_prediction_requires_fixed_cloud(self):
+        out = self.root / "unused"
+        argv = ["titan","run","z19","--out",str(out),"--h2-iteration","midpoint_secant"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+            cli.main()
+        for problem,extra in (("abn02",[]),("z19",["--mesh","adaptive"])):
+            args = argv[:2]+[problem]+argv[3:]+extra+["--h2-tables",str(self.root)]
+            with patch.object(sys,"argv",args), self.assertRaisesRegex(ValueError,"fixed"):
+                cli.main()
+        self.assertFalse(out.exists())
+
     def test_core_requires_a_fresh_log_grid(self):
         for problem,n in (("z19",0),("eulerian",12),("abn02",2)):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),

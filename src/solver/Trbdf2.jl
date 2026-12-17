@@ -310,12 +310,15 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
                     if old_s !== nothing
                         allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
+                        line_seed = get(res1,:line_seed,nothing)
                         res2 = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
-                                             u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
+                                             u_grid_prescribed = ug_step, trace_x_weight, underflow_guard, line_seed,
                                              allow_cross_stage_reuse = allow_csr)
                         st2_it     = res2.niters
                         st2_cauchy = res2.ncauchy
-                        if !res2.converged && allow_csr
+                        # Retry from the untouched TR state with fresh
+                        # transport and no preconditioner reuse.
+                        if !res2.converged && (allow_csr || line_seed !== nothing)
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;

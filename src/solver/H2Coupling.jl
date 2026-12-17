@@ -251,6 +251,15 @@ function _line_prediction(f,p,a)
     H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
 end
 
+# The converged TR transfer samples the gas at a fraction GAMMA/2
+# of the step. Extrapolate its material coefficients to the endpoint.
+# A rejected extrapolation must start with the ordinary endpoint sweep.
+function _endpoint_prediction(mid,initial)
+    p = GAMMA/2
+    trial = _line_prediction(mid,initial,(1-p)/p)
+    trial === mid ? nothing : trial
+end
+
 function _accept_ir!(st,old,sink,θ)
     old.ir === nothing && return true
     haskey(sink,:ir_shift) && sink[:ir_shift] === nothing && return false
@@ -308,7 +317,7 @@ function _finish_ir!(result,st,old,sink,L,dt,θ)
     result
 end
 
-function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,kwargs...)
+function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,line_seed=nothing,kwargs...)
     result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
     if result.converged && old.ir !== nothing
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
@@ -318,13 +327,19 @@ function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=noth
 end
 
 function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
-                       u_grid_prescribed=nothing,allow_cross_stage_reuse=false,kwargs...)
-    sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
-    field = _transfer!(lines,sink,cfg,bc)
+                       u_grid_prescribed=nothing,allow_cross_stage_reuse=false,line_seed=nothing,kwargs...)
+    gm_start, pred_start = nk.gmres_total, lines.predictions
+    predicted = line_seed !== nothing
+    if predicted
+        field = line_seed
+        lines.predictions += 1
+    else
+        sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+        field = _transfer!(lines,sink,cfg,bc)
+    end
+    initial = field
     niters = ncauchy = 0
     previous = nothing
-    predicted = false
-    gm_start, pred_start = nk.gmres_total, lines.predictions
     first_thermal = nothing
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
@@ -363,13 +378,20 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
             else
                 lines.midpoint = balance
                 lines.midpoint_rows = sink[:residual]
+                # Only predict if a TR refresh actually failed line closure.
+                # Otherwise a prediction would force a second endpoint gas
+                # solve even when one might suffice. The returned field lives
+                # only for this attempt, never in a checkpoint or a later step.
+                if cfg.solver.h2_iteration === :midpoint_secant && previous !== nothing
+                    return (;status...,line_seed=_endpoint_prediction(field,initial))
+                end
             end
             return status
         end
         # A predictor can never supply the accepted gas solve. Reserve
         # a full iteration after it using the freshly transferred field.
         predicted = false
-        if cfg.solver.h2_iteration === :secant
+        if cfg.solver.h2_iteration in (:secant,:midpoint_secant)
             fresh = field
             if !small && previous !== nothing && iteration+2 <= cfg.solver.newton_max_iter
                 weight = _line_secant_weight(defect,previous.defect)

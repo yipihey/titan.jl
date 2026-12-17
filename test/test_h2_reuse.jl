@@ -19,6 +19,13 @@ include("../scripts/h2_inputs.jl")
         trial = Titan.Config.config_from_dict(d)
         @test trial.solver.h2_iteration == :secant
         @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(trial)) == trial
+        d["solver"]["h2_iteration"] = "midpoint_secant"
+        trial = Titan.Config.config_from_dict(d)
+        @test trial.solver.h2_iteration == :midpoint_secant
+        @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(trial)) == trial
+        d["solver"]["integrator"] = "be"
+        @test_throws ArgumentError Titan.Config.config_from_dict(d)
+        d["solver"]["integrator"] = "trbdf2"
         d["solver"]["h2_iteration"] = "unknown"
         @test_throws ArgumentError Titan.Config.config_from_dict(d)
         field(b,j,r,a) = Titan.H2Lines.H2MaterialField(tables,fill(b,1,1),fill(j,1,1),[0.75],[r],[a])
@@ -33,6 +40,17 @@ include("../scripts/h2_inputs.jl")
             @test predict(f,p,a) === f
         end
         @test predict(f,field(0.25,3.,2.,Inf),1.) === f
+        # The TR field lives at gamma/2. Linear variation from zero
+        # recovers the endpoint, including absorption per mass.
+        t = Trbdf2.GAMMA/2
+        mid = field(0.5+0.25t,2+t,4.,4*(-2+t))
+        proposal = Trbdf2._endpoint_prediction(mid,f)
+        @test only(proposal.β) ≈ 0.75
+        @test only(proposal.J) ≈ 3.
+        @test only(proposal.absorbed) ≈ -4.
+        @test only(mid.J) == 2+t
+        @test isnothing(Trbdf2._endpoint_prediction(f,p)) # extrapolated J < 0
+        @test isnothing(Trbdf2._endpoint_prediction(p,f)) # extrapolated β < 0
     end
     @test Trbdf2._transfer!(lines,deepcopy(sink),cfg,bc) === baseline.field
     @test (lines.transfers,lines.reuses) == (1,1)

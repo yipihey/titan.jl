@@ -179,10 +179,22 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
+On a fresh Eulerian cloud, `--h2-iteration midpoint_secant` also
+estimates the first endpoint field from the start and converged
+trapezoidal midpoint of this attempt. The time fraction of the latter
+is p = (2 − √2)/2. For escape factors, mean intensities and absorption
+per unit mass, the estimate is F(p) + (1−p)(F(p)−F(0))/p. It uses
+the ordinary starting sweep when the midpoint closed on its first
+field, extrapolation failed or the solver fell back to backward Euler.
+The endpoint must still converge after a fresh formal transfer.
+This is experimental. Check signed line energy drift and convergence
+against `secant` at the same tolerance and physical time. The option
+does not set `--h2-tol` or change existing checkpoints.
+
 `status.toml` records `h2_iteration` and `h2_predictions_this_process`.
 The count includes attempted stages and resets at restart. A value of
-zero means no prediction was used. The method stores no history between
-stages. Run `julia --project=. test/test_h2_reuse.jl "$TABLES"` to test
+zero means no prediction was used. No prediction history carries over
+between steps. Run `julia --project=. test/test_h2_reuse.jl "$TABLES"` to test
 the coefficient checks and exact field reuse with the original data.
 
 Run `bin/titan test h2` without external tables. For an independent check with the v1 solver and data, see the

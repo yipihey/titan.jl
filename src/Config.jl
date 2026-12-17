@@ -85,7 +85,7 @@ Base.@kwdef struct SolverConfig
     newton_tol::Float64    = 1.0e-6        # relative step + residual tolerance
     newton_max_iter::Int   = 25
     h2_coupling_tol::Float64 = 1e-6         # default matches the production Newton tolerance
-    h2_iteration::Symbol   = :picard       # :picard or :secant for the outer radiation iteration
+    h2_iteration::Symbol   = :picard       # :picard, :secant or :midpoint_secant
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
     use_krylov::Bool       = true          # matrix-free GMRES with Ruiz-equilibrated band precond
@@ -139,7 +139,12 @@ function validate_config(cfg::TitanConfig)
             occursin(r"^[a-f0-9]{64}$",m.cia_tables_sha256) ||
             throw(ArgumentError("CIA requires coupled H₂, primordial multigroup opacity and a verified table manifest"))
     end
-    cfg.solver.h2_iteration in (:picard,:secant) || throw(ArgumentError("Invalid H₂ iteration"))
+    cfg.solver.h2_iteration in (:picard,:secant,:midpoint_secant) ||
+        throw(ArgumentError("Invalid H₂ iteration"))
+    if cfg.solver.h2_iteration === :midpoint_secant
+        cfg.mesh.mode === :eulerian && cfg.solver.integrator === :trbdf2 ||
+            throw(ArgumentError("H₂ midpoint prediction requires Eulerian TR-BDF2"))
+    end
     if !isempty(cfg.microphysics.h2_tables_sha256)
         cfg.microphysics.include_h2_ali && occursin(r"^[a-f0-9]{64}$",cfg.microphysics.h2_tables_sha256) ||
             throw(ArgumentError("Expected H₂ ALI and a SHA-256 table manifest"))

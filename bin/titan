@@ -208,7 +208,8 @@ def launch(a):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
     if a.correct_thermal_groups and not a.h2_tables:
         raise ValueError("--correct-thermal-groups requires --h2-tables")
-    if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.precond_lw or a.correct_thermal_groups) and (
+    if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.precond_lw or
+        a.correct_thermal_groups or a.h2_iteration == "midpoint_secant") and (
         a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
     ):
         raise ValueError("These radiation solver options require a fresh fixed eulerian or z19 cloud")
@@ -436,8 +437,9 @@ def main():
             cmd.add_argument("--no-convection", action="store_true",
                              help="Diagnostic z19 control without stellar convection for the entire run")
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
-            cmd.add_argument("--h2-iteration", choices=["picard", "secant"],
-                             help="Outer line iteration on fresh clouds (default picard, experimental secant)")
+            cmd.add_argument("--h2-iteration", choices=["picard", "secant", "midpoint_secant"],
+                             help="Line iteration on fresh clouds. Experimental midpoint_secant uses "
+                                  "the TR midpoint to estimate the endpoint on fixed grids.")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")
             cmd.add_argument("--inner-rsun", type=float, help="First positive radius in solar radii before optional core subdivision")
