@@ -1,5 +1,9 @@
 # Infrared recovery at the Run 96 timestep drop
 
+[Run 98](cloud/README.md) tests both options from the original cloud.
+The [stellar benchmark investigation](../stellar-quadrature/README.md)
+records separate limits on interpreting a later stellar outcome.
+
 At step 674 a failed Newton solve triggered a change of timestep.
 The smaller steps disturbed the angular field and produced four more
 rejections. An experimental numerical correction allowed a single
