@@ -45,6 +45,22 @@ class CloudStates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run(bad)
 
+    def test_matched_ir_only(self):
+        def snap(enabled="", transient="true"):
+            cfg = f'"[radiation]\ntransient_ir = {transient}\n{enabled}"'
+            return cfg, (0.,0.), {"r":[0.,1.]}
+
+        def run(base,trial):
+            with patch("compare_cloud_states.read", side_effect=[base,trial]):
+                return list(compare("a","b",matched_ir=True))
+
+        flag = "matched_ir = true"
+        self.assertEqual(run(snap(),snap(flag))[0]["changed"],0)
+        for a,b in ((snap(),snap()),(snap(flag),snap(flag)),(snap(),snap("matched_ir = 1")),
+                    (snap(),snap(flag+"\nflux_tie_hi = 2")),(snap("","false"),snap(flag,"false"))):
+            with self.assertRaises(ValueError):
+                run(a,b)
+
     def test_convection_only(self):
         def snap(enabled, alpha=1, w=0.):
             cfg = f'"[convection]\nenabled = {enabled}\nalpha_t = {alpha}"'

@@ -536,6 +536,7 @@ class Run:
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
+            transient_ir = matched_ir = False
             if args[0]=="branch" and isinstance(source.get("parent"),dict):
                 parent = source["parent"]
                 step = parent.get("step")
@@ -544,9 +545,9 @@ class Run:
                         and parent.get("file")==f"ck_{step:09d}.h5" and isinstance(parent.get("sha256"),str)):
                     entry["_branch"] = digest,step,parent["sha256"]
                 _, config = checkpoint_config(self.root)
-                if config.get("radiation",{}).get("transient_ir") is True:
-                    entry["transient_ir"] = True
-                    recipe += " · experimental time-dependent IR"
+                radiation = config.get("radiation",{})
+                transient_ir = radiation.get("transient_ir") is True
+                matched_ir = transient_ir and radiation.get("matched_ir") is True
             if args[0] == "run" and args[1] in ("z19", "eulerian", "abn02"):
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
@@ -557,12 +558,17 @@ class Run:
                         recipe += f" · {mass:,.0f} M☉ initial gas"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
-                if "--transient-ir" in args[2:]:
-                    recipe += " · experimental time-dependent IR"
-                    entry["transient_ir"] = True
+                matched_ir = "--matched-ir" in args[2:]
+                transient_ir = matched_ir or "--transient-ir" in args[2:]
                 if args[1]=="eulerian" and "--red-density" in args[2:]:
                     recipe += " · integrated red density"
                     entry["red_density"] = True
+            if transient_ir:
+                entry["transient_ir"] = True
+                recipe += " · experimental time-dependent IR"
+                if matched_ir:
+                    entry["matched_ir"] = True
+                    recipe += " with matched face power"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
             if isinstance(status.get("h2_cia"),bool):
                 entry["h2_cia"] = status["h2_cia"]

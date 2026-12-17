@@ -1031,7 +1031,7 @@ class Explorer(unittest.TestCase):
                     parent=dict(step=3,file=file,sha256=hashlib.sha256(b"checkpoint").hexdigest()))
         (child/"provenance.json").write_text(json.dumps(meta))
         (child/"status.toml").write_text('state = "running"\nstep = 4\n')
-        config = b"[radiation]\ntransient_ir = true\n"
+        config = b"[radiation]\ntransient_ir = true\nmatched_ir = true\n"
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
         a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
@@ -1039,6 +1039,7 @@ class Explorer(unittest.TestCase):
         entry = catalog([b,a])[0]
         self.assertEqual((entry["parent_run"],entry["parent_step"]),("run11",3))
         self.assertTrue(entry["transient_ir"])
+        self.assertTrue(entry["matched_ir"])
         self.assertNotIn("/private",json.dumps(entry))
         self.assertNotIn("_branch",entry)
         for selection in ([b],[a,a,b]):
@@ -1049,6 +1050,7 @@ class Explorer(unittest.TestCase):
             path.write_bytes(b"checkpoint")
         (child/"config.toml").write_bytes(config+b"# changed")
         self.assertNotIn("transient_ir",catalog([a,b])[1])
+        self.assertNotIn("matched_ir",catalog([a,b])[1])
         meta["parent"]["file"] = "../"+file
         (child/"provenance.json").write_text(json.dumps(meta))
         self.assertNotIn("parent_run",catalog([a,b])[1])
@@ -1056,10 +1058,13 @@ class Explorer(unittest.TestCase):
     def test_transient_label_is_explicit(self):
         path = self.run_dir/"provenance.json"
         meta = json.loads(path.read_bytes())
-        for flag in ([],["--transient-ir"]):
+        for flag in ([],["--transient-ir"],["--matched-ir"],["--matched-ir","--transient-ir"]):
             meta["args"] = ["run","eulerian",*flag]
             path.write_text(json.dumps(meta))
-            self.assertEqual("time-dependent IR" in self.entry()["label"],bool(flag))
+            entry = self.entry()
+            self.assertEqual(entry["label"].count("time-dependent IR"),int(bool(flag)))
+            self.assertEqual(bool(entry.get("matched_ir")),"--matched-ir" in flag)
+            self.assertEqual("matched face power" in entry["label"],"--matched-ir" in flag)
 
     def test_cloud_control_label_requires_saved_status(self):
         self.assertNotIn("convection off",self.entry()["label"])
