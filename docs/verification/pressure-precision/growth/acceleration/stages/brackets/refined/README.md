@@ -1,4 +1,4 @@
-# Third time resolution through 10⁸ cm⁻³
+# Third time resolution through 10⁹ cm⁻³
 
 [Crossings](phase.csv) · [Shell measurements](profiles.csv) · [Checkpoints and frames](pair8.tar.xz)
 
@@ -17,6 +17,13 @@ The time offset spans −1,806 to +1,708 years. The brackets measure
 sampling at first crossing. They cannot settle temporal convergence
 of the chemistry or the sign of the time offset.
 
+At [10⁹ cm⁻³](crossing9.csv) the H₂ and HD pairs overlap. The central
+temperature samples span 606.72–615.52 K and 616.16–620.15 K.
+The mass-weighted temperatures inside face 61 span 684–694 K and
+690–695 K. Run 95 reaches this density [156–672 years later](time9.csv).
+This additional crossing uses the original runs. The compact archive
+ends at 10⁸ cm⁻³.
+
 Follow the parent setup for work, VIEWER and PYTHONPATH. All twelve
 saved states also passed the mobile comparison and download check.
 The largest relative difference in reconstructed density was 2.0 × 10⁻¹⁵.
@@ -30,4 +37,8 @@ cmp "$work/pair8/phase.csv" "$d/phase.csv"
 python3 -B test/check_collapse_brackets.py "$work/pair8" | cmp - "$d/profiles.csv"
 python3 -B test/check_collapse_brackets.py --save "$RUN94" "$RUN95" 8 "$work/again" | cmp - "$d/profiles.csv"
 node test/explorer_hydrogen_crossings.cjs "$VIEWER" "$d/profiles.csv" run94 run95
+python3 -B test/check_collapse_brackets.py --save "$RUN94" "$RUN95" 9 "$work/through9" > "$work/all.csv"
+head -13 "$work/all.csv" | cmp - "$d/profiles.csv"
+{ head -1 "$work/all.csv"; tail -4 "$work/all.csv"; } | cmp - "$d/crossing9.csv"
+{ head -1 "$work/through9/phase.csv"; tail -1 "$work/through9/phase.csv"; } | cmp - "$d/time9.csv"
 ```
