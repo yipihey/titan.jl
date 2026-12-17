@@ -5,6 +5,7 @@ Use full checkpoint radii, gas densities and velocities, plus the Mach
 number exported by Titan. Zero mean speed gives no sound speed estimate.
 With --dissociation summarize the connected central region of net
 chemical destruction and the forces at its outer face.
+For a continuation supply --initial-root with the original step-zero run.
 """
 import argparse
 import csv
@@ -66,11 +67,12 @@ if __name__ == "__main__":
     parser.add_argument("run",type=Path)
     parser.add_argument("steps",nargs="+",type=int)
     parser.add_argument("--dissociation",action="store_true")
+    parser.add_argument("--initial-root",type=Path)
     args = parser.parse_args()
     evaluate = destruction if args.dissociation else resolution
     writer = None
     for step in args.steps:
-        for row in evaluate(step,snapshot(args.run,step)):
+        for row in evaluate(step,snapshot(args.run,step,initial_root=args.initial_root)):
             if writer is None:
                 writer = csv.DictWriter(sys.stdout,fieldnames=list(row),lineterminator="\n")
                 writer.writeheader()

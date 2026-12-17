@@ -29,12 +29,20 @@ end
 trial_replay(observe,root,manifest,out,first,last,n) =
     trial_replay(observe,root,manifest,out,first:last,n)
 function trial_replay(observe,root,manifest,out,steps,n;ir_snapshot=false)
-    latest,cfg,bc = Experiment.restore(root)
+    verify_cloud_inputs(root,manifest,steps)
+    # A cloud_slice has no mutable writer state. Use its last requested
+    # checkpoint for the grid check after verifying every requested digest.
+    if !isfile(joinpath(root,"latest.toml")) && isfile(joinpath(root,"pin","prefix.sha256"))
+        cfg = Titan.load_config(joinpath(root,"config.toml"))
+        latest = archived_cloud_state(root,cfg,last(steps))
+        bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
+    else
+        latest,cfg,bc = Experiment.restore(root)
+    end
     L = Experiment.check_layout(latest,cfg)
     !isempty(steps) && all(i -> 1 <= i <= latest.step,steps) && 1 <= n < latest.nz && L.ng > 0 &&
         cfg.convection.enabled && cfg.mesh.regular_centre && cfg.mesh.mode === :eulerian ||
         error("Expected a committed, fixed-grid radiation and convection interval")
-    verify_cloud_inputs(root,manifest,steps)
     mkdir(out)
     for step in steps
         s = archived_cloud_state(root,cfg,step)

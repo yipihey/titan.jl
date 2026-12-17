@@ -1,5 +1,9 @@
 # When can the faint Lyman–Werner field limit the solve?
 
+The [candidate surface interval](../surface/README.md) extends these
+measurements to 9,908 K. A one-part-per-million perturbation crosses
+the gas heating tolerance scale at step 192.
+
 [Steps 138–151](early.csv) · [Steps 152–171](later.csv) · [Cloud history](warm.csv) · [Saved continuation](warm.tar.xz) · [Early probes](early.tar.xz) · [Later probes](later.tar.xz)
 
 Run 92 heats from 1481.6 K to 2808.5 K at the centre over these

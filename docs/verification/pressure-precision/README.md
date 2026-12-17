@@ -6,6 +6,9 @@ The [timestep study](growth/README.md) identifies the equations
 responsible for retries and compares two controllers at the same clock.
 The [exchange study](exchange/README.md) follows the first maximum
 in molecular fraction, tests the reverse rates and checks HD exchange.
+The [candidate surface study](exchange/surface/README.md) follows
+the same calculation through step 193, separating mass flux from
+surface motion and checking pressure support and LW heating.
 
 [Force measurements](moments.csv) · [Checkpoints and profiles](pressure.tar.xz) · [Mobile checks](mobile.jsonl)
 
