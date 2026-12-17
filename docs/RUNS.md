@@ -392,6 +392,14 @@ A numerical stop carries no implication for stellar death.
   net heating to the neutral three-body term alone. Separate Float32
   rounding can give a magnitude slightly above unity. The same quantity
   is available in Structure, at the density peak and in CSV exports.
+- Use `?run=run95&view=lw-energy&step=451` to plot the largest local LW
+  fraction of radiation energy. The radial plot divides group 3 energy
+  by the sum over six groups in each shell. Missing energies leave a gap
+  in that shell and in the history maximum. The profile and history CSVs
+  export both quantities. Compare the energy fraction with the rate
+  in `view=lw-step`. A small energy fraction alone cannot establish the
+  effect on the chemistry or the gas energy. See the
+  [checkpoint checks](verification/z19-wide/three-body/hd-cycle/join/intersection/lw.md).
 - Use `?run=run92&view=lw-range&step=194` to count shells outside the
   10–10,000 K temperature range documented for H₂ self-shielding.
   Structure and profile CSVs give the individual flags. The count is

@@ -545,6 +545,7 @@ const PANELS = [
     c: [["stream_energy", "angular", false, false, "--run-a"], ["stream_scalar", "scalar", false, false, "--run-b"]] },
   { s: "mg", t: "IR · |scalar − angular energy| (erg cm⁻³)", log: true, abs: true, c: [["stream_difference"]] },
   { s: "mg", t: "IR · net radiation source (erg cm⁻³ s⁻¹)", ref: 0, c: [["stream_source"]] },
+  { s: "mg", t: "Lyman–Werner · fraction of radiation energy", log: true, c: [["lw_energy_fraction"]] },
   { s: "mg", t: "Lyman–Werner · |luminosity| (erg s⁻¹)", face: true, log: true, abs: true, leg: true,
     c: [["lw_power", "measured", false, false, "--run-a"], ["lw_required", "thin limit", false, false, "--run-b"]],
     none: "No nonzero powers on fully thin interior faces at this time." },
@@ -644,17 +645,29 @@ const siteTracks = {};
 const radiationNote = "Equilibrium radiation energy at the gas temperature divided by the evolved group sum, derived as (T_gas / T_rad)⁴. Unity means equal energy density. It does not establish spectral equilibrium.";
 const pressureNote = "Radial radiation pressure ratio (aT_gas⁴/3) / Σ f_g E_g. Derived from saved group energies and Eddington factors. Excludes gas and turbulent pressure. Missing groups leave a gap. This comparison does not identify the pressure used by a particular solver.";
 const A_RAD = 4 * 5.670374419e-5 / 2.99792458e10; // Titan.Constants, cgs
-function stressGroups(desc) {
+function energyGroups(desc) {
   const groups = new Set();
   for (const name of Object.keys(desc)) {
     const match = /^(?:logE|logTrad|f|L)_(\d+)$/.exec(name);
     if (match) groups.add(Number(match[1]));
   }
   for (let g=1; g<=groups.size; g++) {
-    if (!desc["logE_"+g]?.includes("[erg cm^-3]") ||
-        !desc["f_"+g]?.includes("P_"+g+"/E_"+g)) return 0;
+    if (!desc["logE_"+g]?.includes("[erg cm^-3]")) return 0;
   }
   return groups.size;
+}
+function stressGroups(desc) {
+  const n = energyGroups(desc);
+  for (let g=1; g<=n; g++) if (!desc["f_"+g]?.includes("P_"+g+"/E_"+g)) return 0;
+  return n;
+}
+function lwEnergyFraction(f) {
+  const groups = Array.from({length:6},(_,i)=>f["logE_"+(i+1)]);
+  return mapZones(f.logE_3,(lw,i)=>{
+    let total = 0;
+    for (const group of groups) total += 10**(group[i]-lw);
+    return finite(total) && total>=1 ? 1/total : NaN;
+  });
 }
 function radialStress(f,n,i) {
   let pressure=0;
@@ -1175,6 +1188,9 @@ couplingNotes.Mdot_flux_surface = "Instantaneous inward mass flux at the selecte
 couplingNotes.Mdot_flux_outer = "Instantaneous inward mass flux two faces outside the selected surface, limited to the last interior face. The mass equation uses the reconstructed density. Compare the estimate Mdot_surface at this same face, which averages adjacent densities.";
 const h2Channels = ["hm","ion","neutral","electron","lw","hd"].map(k=>"h2_rate_"+k);
 const lwShareNote = "Absolute net Lyman–Werner rate divided by the sum of the absolute net rates of all six H₂ channels. Includes reverse reactions. This instantaneous share cannot measure cumulative destruction or solver error. A missing rate or zero denominator leaves a gap. " + chemicalPrecision;
+const lwEnergyNote = "Local LW energy density divided by the sum over six radiation groups. Derived from the saved Float32 log energies. A small fraction can still affect gas heating or H₂ dissociation. Missing group energies leave gaps.";
+couplingTracks.lw_peak_energy_fraction = ["LW · peak fraction of radiation energy",true];
+couplingNotes.lw_peak_energy_fraction = "Largest local fraction in the profile. Requires valid energies in every shell. " + lwEnergyNote;
 couplingTracks.lw_peak_share = ["LW · largest H₂ rate share",true];
 couplingTracks.lw_centre_share = ["LW · central H₂ rate share",true];
 couplingNotes.lw_peak_share = "Maximum over shells with measured rates. " + lwShareNote;
@@ -1712,6 +1728,9 @@ async function loadRun(e, retry=true) {
     const checkLWFit = checkRates && desc.logE_3?.includes("(LW)") && desc.logT?.includes("T_gas [K]") &&
       !("lw_outside_fit" in desc) && !meta.scalars.includes("lw_outside_zones");
     if (checkLWFit) desc.lw_outside_fit = lwFitNote;
+    const deriveLWEnergy = desc.logE_3?.includes("(LW)") && energyGroups(desc)===6 &&
+      !("lw_energy_fraction" in desc) && !meta.scalars.includes("lw_peak_energy_fraction");
+    if (deriveLWEnergy) desc.lw_energy_fraction = lwEnergyNote;
     const deriveH = !("nH_tot" in desc) && ["logrho","logXH","logXD"].every(k => k in desc);
     if (deriveH) desc.nH_tot = hDensityNote;
     const deriveHm = !("hm_over_e" in desc) && "nH_tot" in desc &&
@@ -1850,6 +1869,10 @@ async function loadRun(e, retry=true) {
       if (checkLWFit) {
         const flags = f.lw_outside_fit = mapZones(f.logT,lwOutsideFit);
         s.lw_outside_zones = flags.some(finite) ? flags.reduce((n,x)=>n+Number(x===1),0) : NaN;
+      }
+      if (deriveLWEnergy) {
+        const share = f.lw_energy_fraction = lwEnergyFraction(f);
+        s.lw_peak_energy_fraction = share.reduce((a,b)=>Math.max(a,b));
       }
       if (deriveLW) {
         f.h2_lw_share = mapZones(f.h2_rate_lw,(rate,j)=>netFraction(f,j,Math.abs(rate)));
@@ -2003,6 +2026,7 @@ async function loadRun(e, retry=true) {
     if (deriveChemPeak && frames.some(fr=>fr.s.chem_zones>0)) derived.push(...chemKeys);
     if (deriveLWPeak && frames.some(fr=>fr.s.lw_step_zones>0)) derived.push(...lwStepKeys);
     if (checkLWFit) derived.push("lw_outside_zones");
+    if (deriveLWEnergy && frames.some(fr=>finite(fr.s.lw_peak_energy_fraction))) derived.push("lw_peak_energy_fraction");
     for (const {key} of peaks) if (frames.some(fr=>fr.s[key]>0)) derived.push(key);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
@@ -4112,6 +4136,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["chem-step","max_dt_over_chem"],["binding","centre_binding_over_lines"],
     ["lw-step","lw_peak_step"],
     ["lw-range","lw_outside_zones"],
+    ["lw-energy","lw_peak_energy_fraction"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],

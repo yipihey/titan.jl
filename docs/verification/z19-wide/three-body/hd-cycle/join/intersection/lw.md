@@ -81,6 +81,25 @@ tiny δE. The estimated difference between two iterations alone
 does not guarantee a bound on the remaining error. Without such
 a bound, retain the full solve and use this screen offline.
 
+## Explorer results
+
+Open `?run=run95&view=lw-energy&step=451` for the peak local energy
+fraction history. In each shell the browser computes the reciprocal of
+Σ 10^(log Eᵢ − log E₃) using all six saved group energies. The peak
+requires every shell to have complete data. The browser test checks
+all 3,030 values at 375 and 1,280 px, each exported history maximum
+and all 101 exported shells at step 451. The largest relative
+difference from the checkpoints was 2.642 × 10⁻⁶. The test sets its
+allowance from the Float32 spacing of the saved log energies.
+At 451 the live phone view showed 2.30484447 × 10⁻¹⁴ versus
+2.30484929 × 10⁻¹⁴ from the checkpoint. Refresh retained that step.
+
+Appending the last profile to a local replay reused 1,558,228 profile
+bytes and transferred 28,106 compressed bytes. The test checked the
+derived results against a fresh load after an append, scalar change,
+profile replacement and truncation. No extra bytes are stored for the
+new derived field.
+
 ## Reproduce
 
 Run from the verification checkout with Python 3.11+ and h5dump.
@@ -94,4 +113,7 @@ tar -xJf "$p/steps.tar.xz" -C "$tmp"
 python3 -B test/test_lw_slice.py
 python3 -B test/lw_slice.py "$tmp/steps" "$tmp/lw.csv"
 cmp "$p/lw.csv" "$tmp/lw.csv"
+# With Node, Playwright and Chrome available
+node test/explorer_lw_energy.cjs "$tmp/steps"
+node test/explorer_append.cjs "$tmp/steps/export"
 ```
