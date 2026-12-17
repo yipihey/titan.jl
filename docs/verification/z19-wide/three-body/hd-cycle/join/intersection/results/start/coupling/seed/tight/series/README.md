@@ -47,6 +47,23 @@ The original step 316 differs from these refined trials by up to
 both timestep and line tolerance. It cannot separate their errors.
 Keep the predictor experimental pending tests in other regimes.
 
+## Integrated solver
+
+With the solver option in `2c52f4c494a3ab910036167248af42a3a9b7c8ad`,
+both methods reproduce all nine prototype states exactly, including
+the two-part clock, populations and controller. The checks compare
+the state separately from the configuration, which now names the
+prediction method explicitly. The sequence and radiation CSVs match
+byte for byte on both the continuous and restarted paths. The compiled
+solver uses no verification hooks.
+
+The [second timing sample](integrated.csv) gives 247.74 s for secant
+and 217.87 s with prediction, a 12.1% reduction over the eight warm
+substeps. Cumulative allocations decrease from 4.82 to 4.42 GB.
+Process peak resident memory including startup was 3.18 and 3.10 GB.
+These memory figures include Julia. No steady-state memory saving
+can be inferred from two process peaks.
+
 ## Reproduce
 
 Use Python 3.11+ and the HDF5 command line tools. Extract archives
@@ -81,4 +98,16 @@ for mode in native mid; do
 done
 python3 -B test/check_line_seed_series.py "$dir" "$work/reference" "$dir/check"
 cmp "$p/profiles.csv" "$dir/check/profiles.csv"
+```
+
+Run the integrated check with IP pointing to the instantiated solver
+revision above. Use the extracted archive, LIT and thread settings
+from the preceding commands.
+
+```bash
+julia --startup-file=no -t1 --project="$IP" -e 'using Titan'
+for mode in native mid; do
+    julia --startup-file=no -t1 --compiled-modules=existing --project="$IP" \
+        test/line_seed_integrated.jl "$LIT" "$work" "$work/integrated-$mode" "$mode"
+done
 ```
