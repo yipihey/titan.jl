@@ -8,7 +8,7 @@ import sys
 import tomllib
 
 from check_later_cloud_steps import measure, proposed, read, require
-from cloud_prefix import clock, file_digest, valid_advance
+from cloud_prefix import clock, file_digest, pinned_provenance, valid_advance
 from compare_cloud_states import compare
 from native_collapse import verify_lines
 
@@ -98,8 +98,48 @@ def report(source,base):
             escaped_rel=abs(cost["escaped_erg"]/reference["escaped_erg"]-1))
 
 
+def stage_limits(root):
+    """Reconstruct the high-iteration branch of 3895325d on Run 92."""
+    pin = root/"pin"
+    require(pinned_provenance(root,pin/"prefix.sha256",range(112,126))==
+            "05e95979a7460697c68756a35d2742d6a385a586f3cf74bb05aba7772c9f3003",
+            "Expected Run 92")
+    solver = {int(r["step"]):r for r in read(pin/"solver.csv")}
+    stages = read(pin/"h2_stages.csv")
+    for step in range(113,126):
+        event = solver[step]
+        a,b = [r for r in stages if int(r["step"])==step]
+        require(event["mode"]=="trbdf2" and event["next_limiter"]=="controller"
+                and event["rejected_newton"]==event["rejected_error"]=="0"
+                and (a["stage"],b["stage"])==("midpoint","endpoint"),
+                "Unexpected controller branch")
+        solves = int(a["solves"])+int(b["solves"])
+        first,last = int(a["newton"]),int(b["newton"])
+        require(first+last==int(event["newton"]) and
+                int(a["gmres"])+int(b["gmres"])==int(event["gmres"]),
+                "Additional work outside the recorded stages")
+        error = float(event["error_estimate"])
+        prev = float(solver[step-1]["error_estimate"])
+        # With these preconditions the two Cauchy branches coincide.
+        require(max(first,last)>=16 and 0.15<=error<=1.2 and prev>0,
+                "Outside the high-iteration regime")
+        cap = max(16/max(first,last),1. if error<0.5 else 0.75)
+        controller = max(0.5,0.9*error**(-0.55)*prev**0.20)
+        dt = float(event["dt_s"])
+        actual = proposed(root/f"ck/ck_{step:09d}.h5")
+        # Allow for Julia vs Python power evaluation in the PI factor.
+        require(math.isclose(actual,dt*min(controller,cap),rel_tol=8*math.ulp(1.)),
+                "Stage rule does not reproduce the saved proposal")
+        if step<125:
+            require(actual==float(solver[step+1]["dt_s"]),"Next attempt changed duration")
+        yield dict(step=step,dt_s=dt,solves=solves,mid_newton=first,end_newton=last,
+                   mean_newton=(first+last)/solves,error=error,pi_factor=controller,
+                   work_cap=cap,cap_active=cap<controller,next_s=actual)
+
+
 if __name__=="__main__":
-    rows = list(report(*map(Path,sys.argv[1:])))
+    rows = (list(stage_limits(Path(sys.argv[2]))) if sys.argv[1:2]==["--stages"]
+            else list(report(*map(Path,sys.argv[1:]))))
     output = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     output.writeheader()
     output.writerows(rows)

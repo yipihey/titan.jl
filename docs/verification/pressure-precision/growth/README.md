@@ -57,6 +57,38 @@ closely. For this interval even the 17-step calculation used less linear
 work than the control. Retain the hold as a diagnostic pending checks
 during rapid molecular formation and at other spatial resolutions.
 
+## A different limit during molecular formation
+
+[Stage counts](limits.csv) · [Molecular history after step 117](extension.csv) · [Run 92 extension](post.tar.xz)
+
+From steps 113 through 125 the live trajectory had zero retries. The
+iteration cap controlled **all 13** saved timestep proposals. At step
+124 the error history alone suggested a factor of 1.0025. The actual
+factor was 0.75. At 125 the two factors were 1.272 and 1.0.
+
+The controller uses the larger of the two stage totals. In this interval
+the totals include multiple Newton solves against successive estimates
+of the H₂ line exchange. There were 12 such solves at step 113 and 19
+at step 125. The mean iterations per solve remained between 2.789 and
+3.063. This is why the displayed total of 53 Newton iterations at 125
+is compatible with an average of only 2.79 per solve. Stage ledgers
+alone cannot recover the slowest individual solve.
+
+For these steps both branches of the iteration rule use 16 divided by
+the larger stage total, limited to the range from 0.75 to 1 for error
+at least 0.5, and fixed at 1 for lower error. Each of those constants
+is inherited from the running solver. The checker restricts this
+reconstruction to the branch observed here. The reconstructed proposal
+agrees with every saved checkpoint, and the next accepted duration
+matches exactly through step 125. Relaxing LW time error alone cannot
+remove a cap imposed by accumulated solver work.
+
+By step 125 central xH₂ is 0.85377, central temperature 1145.19 K,
+and density 9.15e-13 g cm⁻³. The 53 complete central shells above
+half molecular contain 0.908 solar masses of gas. The peak unshielded
+LW forward rate times the step duration at this endpoint is 2.30e-8.
+These are the original Run 92 samples, separate from the replays.
+
 ## Reproduce
 
 Use the [parent setup](../README.md) including the extracted pressure
@@ -80,4 +112,32 @@ after a separate warmup step. Wall times will differ.
 julia --startup-file=no -t1 --compiled-modules=existing --project="$C" \
     test/probe_cloud_growth.jl "$p/angular" "$LIT" "$work/repeat-growth" warm control hold ref16 ref32
 python3 -B test/check_cloud_growth.py "$p/angular" "$work/repeat-growth"
+```
+
+For the second interval first restore the [molecular archive](../molecular/README.md)
+through 117. Use the same work directory. The extension supplies only
+the eight additional checkpoints and the updated profile and ledger prefix.
+
+```bash
+out=docs/verification/pressure-precision/growth
+tar -xf "$out/post.tar.xz" -C "$work"
+r="$work/post"
+cp -R "$work/molecular/ck/." "$r/ck/"
+cp "$work/molecular"/{Manifest.toml,boundary.toml,config.toml,provenance.json} "$r/"
+python3 -B test/check_cloud_growth.py --stages "$r" | cmp - "$out/limits.csv"
+python3 -B scripts/cloud_molecular_history.py "$r" "$r/pin" > "$work/full-post.csv"
+head -54 "$work/full-post.csv" | cmp - "$out/../molecular/run92.csv"
+{ head -1 "$work/full-post.csv"; tail -8 "$work/full-post.csv"; } | cmp - "$out/extension.csv"
+```
+
+To test the role of accumulated iterations independently, record
+individual calls in both stages from checkpoint 116. The experimental
+arm replaces just the iteration count used for timestep growth with
+the maximum count of any single Newton solve in the current attempt.
+All calls still count toward the reported work. Each arm must reach
+1.373186e14 s. Compare to both finer runs before drawing conclusions.
+
+```bash
+julia --startup-file=no -t1 --compiled-modules=existing --project="$C" \
+    test/probe_cloud_growth.jl --stages "$r" "$LIT" "$work/coupling" warm control individual ref8 ref16
 ```

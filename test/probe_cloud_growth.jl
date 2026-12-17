@@ -4,8 +4,27 @@ include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 
 const hold_after_error = Ref(false)
 const attempts = NamedTuple[]
+const calls = NamedTuple[]
+const individual = Ref(false)
+const peak = Ref(0)
 
-function instrument()
+function trace_calls(solver)
+    file=joinpath(solver,"H2Coupling.jl")
+    @assert Experiment.digest(file)=="f080bfca4137029618db4932ac0448f2a424352206373e6a31bd80db398f60ce"
+    src=read(file,String)
+    body=src[first(findfirst("function _solve_stage!(lines::H2Coupling",src)):first(findfirst("_with_budget(::Nothing",src))-1]
+    key="niters += result.niters"
+    @assert count(key,body)==1
+    hook="""
+        Main.peak[]=max(Main.peak[],result.niters)
+        push!(Main.calls,(;step=st.step+1,dt,stage=θ==1 ? :endpoint : :midpoint,
+            iteration,predicted,result.niters,result.ncauchy,result.converged,
+            gmres_stage=nk.gmres_total-gm_start))
+    """
+    Base.include_string(Titan.Trbdf2,replace(body,key=>hook*key),file)
+end
+
+function instrument(study)
     solver = joinpath(pkgdir(Titan),"src","solver")
     file = joinpath(solver,"ErrorControl.jl")
     @assert Experiment.digest(file)=="bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b"
@@ -32,26 +51,41 @@ function instrument()
     @assert Experiment.digest(file)=="7782985b424509e18fb6bdcc173a4928458abb74e37beb85528c386fb496537d"
     src=read(file,String)
     body=src[first(findfirst("function advance_step!(",src)):first(findfirst("export GAMMA",src))-1]
+    if study
+        trace_calls(solver)
+        # Reset on each attempted TR stage. Include both endpoint solves
+        # when the solver retries without cross-stage Jacobian reuse.
+        start="res1 = _solve_stage!(lines, st_g,"
+        effort="max_st_it  = max(res1.niters, st2_it)"
+        @assert count(start,body)==count(effort,body)==1
+        body=replace(body,start=>"Main.peak[]=0\n"*start,
+            effort=>effort*"\nif Main.individual[]; max_st_it=Main.peak[]; end")
+    end
     key="fac = if err > 0.0"
     @assert count(key,body)==1
     hook="if Main.hold_after_error[] && nrej_err>0; fac_max=min(1.0,fac_max); end\n"
     Base.include_string(Titan.Trbdf2,replace(body,key=>hook*key),file)
 end
 
-function replay(root,lit,out,arms...)
+function replay(study,root,lit,out,arms...)
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
-    start=joinpath(root,"ck","ck_000000077.h5")
-    @assert Experiment.digest(start)=="7f5e2e21ab743e1cb34aebf010ebac5f3a288393cf383a60368c1a250b013ad8"
+    start=joinpath(root,"ck",study ? "ck_000000116.h5" : "ck_000000077.h5")
+    @assert Experiment.digest(start)==(study ?
+        "88153ad32baf21e4ac55ee4e4453e57f6a7e1aa78aeccd1fada1e02dbf949fa4" :
+        "7f5e2e21ab743e1cb34aebf010ebac5f3a288393cf383a60368c1a250b013ad8")
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
     tables=Experiment.H2Inputs.load(lit)
     mkdir(out)
-    target=1.35e14
+    target=study ? 1.373186e14 : 1.35e14
     for arm in arms
-        @assert arm in ("warm","control","hold","ref16","ref32")
+        @assert arm in (study ? ("warm","control","individual","ref8","ref16") :
+                                ("warm","control","hold","ref16","ref32"))
         st,cfg=Experiment.load_checkpoint(start)
         @assert cfg==Titan.load_config(joinpath(root,"config.toml")) && cfg.solver.precond_lw
         Experiment.CIAInputs.prepare(lit,cfg,tables)
         hold_after_error[]=arm=="hold"
+        individual[]=arm=="individual"
+        empty!(calls)
         empty!(attempts)
         cap=startswith(arm,"ref") ? (target-st.time-st.time_lo)/parse(Int,arm[4:end]) : Inf
         prob=(;st,cfg,bc)
@@ -63,11 +97,15 @@ function replay(root,lit,out,arms...)
         for row in attempts
             Experiment.append_row(joinpath(dir,"attempts.csv"),row)
         end
-        @assert arm=="warm" ? st.step==78 : (st.time,st.time_lo)==(target,0.)
+        for row in calls
+            Experiment.append_row(joinpath(dir,"calls.csv"),row)
+        end
+        @assert arm=="warm" ? st.step==(study ? 117 : 78) : (st.time,st.time_lo)==(target,0.)
         println("Completed ",arm," at ",st.step)
         flush(stdout)
     end
 end
 
-instrument()
-Base.invokelatest(replay,ARGS...)
+study=first(ARGS)=="--stages"
+instrument(study)
+Base.invokelatest(replay,study,(study ? ARGS[2:end] : ARGS)...)
