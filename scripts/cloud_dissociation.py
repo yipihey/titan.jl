@@ -5,6 +5,8 @@ Use one location from cloud_chemistry.py. Keep the same forward rate and
 neglect nonideal corrections. Compare both H₂ level lists at fixed ground-state
 H, then isolate the effect of H excitation with the original H₂ levels.
 Add --solver SOLVER.csv for the local response at each accepted duration.
+Add --level-response to compare equilibrium molecular fractions at the
+same neutral inventory and temperature with identical atomic populations.
 """
 import argparse
 import csv
@@ -72,7 +74,7 @@ def neutral_mode(T,H,H2,He,K):
     return slope,atom_eq**2/K
 
 
-def predict(sample, eos, full, *, dt=None):
+def predict(sample, eos, full, *, dt=None, level_response=False):
     T = float(sample["T_K"])
     # Recover the atomic density from the independent H-collider column,
     # which is k_H(T) n(H)^3. This retains the same deuterium convention.
@@ -96,15 +98,24 @@ def predict(sample, eos, full, *, dt=None):
                 eos_error_over_gross=(gross-rev_a-observed)/(gross+rev_a),
                 reverse_ratio=b/a,Z_H=Z_H,reverse_excited_H=rev_excited,
                 excited_error_over_gross=(gross-rev_excited-observed)/(gross+rev_excited))
-    if dt is not None:
-        if not 0<dt<math.inf:
-            raise ValueError("Invalid step duration")
+    if dt is not None or level_response:
         He = float(sample["forward_He"])/forward(T,H,0.,1.)["forward_He"]
         K = dissociation_constant(T,a)*(Z_H/4)**2
         slope,eq = neutral_mode(T,H,H2,He,K)
+    if dt is not None:
+        if not 0<dt<math.inf:
+            raise ValueError("Invalid step duration")
         row.update(dt_s=dt,xH2=float(sample["xH2"]),xH2_eq=2*eq/float(sample["nH_tot"]),
                    dR_dH2_s=slope,relaxation_s=-1/slope if slope<0 else None,
                    dt_over_relaxation=-dt*slope if slope<0 else None)
+    if level_response:
+        # Compare roots, since a relative error in the difference of two
+        # nearly balanced rates diverges as the net approaches zero.
+        alt_K = dissociation_constant(T,b)*(Z_H/4)**2
+        _,alt = neutral_mode(T,H,H2,He,alt_K)
+        scale = 2/float(sample["nH_tot"])
+        row.update(xH2_eq=2*eq/float(sample["nH_tot"]),xH2_eq_full=scale*alt,
+                   delta_xH2_eq=scale*(alt-eq),delta_reverse_fraction=alt_K/K-1)
     return row
 
 
@@ -121,6 +132,8 @@ if __name__ == "__main__":
     for name in ("root","source","history"):
         parser.add_argument(name,type=Path)
     parser.add_argument("--solver",type=Path,help="Match solver.csv and include local neutral relaxation")
+    parser.add_argument("--level-response",action="store_true",
+                        help="Compare equilibrium roots at fixed T and neutral inventory")
     args = parser.parse_args()
     root,source,history = args.root,args.source,args.history
     full = read_states(root)
@@ -141,7 +154,7 @@ if __name__ == "__main__":
                 if float(stat["time_s"])!=float(row["time_s"]):
                     raise ValueError("Mismatched solver clock")
                 dt = float(stat["dt_s"])
-            rows.append(predict(row,eos,full,dt=dt))
+            rows.append(predict(row,eos,full,dt=dt,level_response=args.level_response))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

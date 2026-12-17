@@ -64,6 +64,26 @@ class Dissociation(unittest.TestCase):
         with self.assertRaises(ValueError):
             neutral_mode(T,H,M,-1.,1e8)
 
+    def test_level_response(self):
+        T,atoms,molecules = 1700.,1e11,1e12
+        # Some of the hydrogen is outside the reacting neutral pair.
+        total = 2*atoms+2*molecules
+        sample = dict(step=1,zone=1,T_K=T,nH_tot=total,xH2=2*molecules/total,
+                      neutral=0.,**forward(T,atoms,molecules,1e10))
+        levels = [(0.,1.)]
+        same = predict(sample,levels,levels,level_response=True)
+        self.assertEqual(same["delta_xH2_eq"],0.)
+        self.assertEqual(same["delta_reverse_fraction"],0.)
+        row = predict(sample,levels,[(0.,2.)],dt=1.,level_response=True)
+        self.assertEqual(row["delta_reverse_fraction"],-.5)
+        self.assertGreater(row["delta_xH2_eq"],0)
+        self.assertAlmostEqual(row["xH2_eq_full"]-row["xH2_eq"],row["delta_xH2_eq"])
+        for key,z in (("xH2_eq",1.),("xH2_eq_full",2.)):
+            m = row[key]*total/2
+            h = atoms+2*(molecules-m)
+            self.assertGreater(h,0)
+            self.assertAlmostEqual(h**2/m/dissociation_constant(T,z),1.)
+
     def test_endpoint_timescale(self):
         T,H,M,He = 1520.,1.2e11,6.5e12,1e12
         sample = dict(step=280,zone=1,T_K=T,nH_tot=H+2*M,xH2=2*M/(H+2*M),neutral=0.,

@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import cloud_prefix as prefix
+from cloud_slice import archive
 import red_momentum
 from check_cloud_convection import check_step
 from refinement_cost import check_proposals, check_reference, interval, interval_end, requested_target
@@ -52,6 +54,39 @@ class CloudPrefix(unittest.TestCase):
         mock = patch.object(prefix, "clock", clock)
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_archive_contiguous_subset(self):
+        export = self.run/"export"
+        export.mkdir()
+        meta = dict(fields=[["rho","density"]],scalars=["step","time_s","time_lo_s"],
+                    frames=[dict(n=1,off=4*i,s=[i,i,0]) for i in range(4)])
+        (export/"frames.json").write_text(json.dumps(meta))
+        (export/"frames.f32").write_bytes(bytes(range(16)))
+        (export/"perf.csv").write_text("step,t_s\n1,1\n2,2\n3,3\n4,")
+        with self.assertRaises(ValueError):
+            archive(self.run,1,2,self.out)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/"interval"
+            archive(self.run,1,2,out)
+            self.assertEqual(prefix.recorded_span(out/"pin",1),(1,2))
+            self.assertEqual((out/"pin/h2_stages.csv").read_text(),"step,stage\n2,endpoint\n")
+            self.assertEqual((out/"export/frames.f32").read_bytes(),bytes(range(4,12)))
+            index = json.loads((out/"export/frames.json").read_text())
+            self.assertEqual([f["off"] for f in index["frames"]],[0,4])
+            self.assertFalse((out/"latest.toml").exists())
+            with self.assertRaises(ValueError):
+                archive(self.run,1,2,out)
+            for error in ("clock","offset","truncated"):
+                bad = Path(tmp)/error
+                frames = meta["frames"]
+                frames[2]["s"][2] = 1e-30 if error=="clock" else 0
+                frames[2]["off"] = 7 if error=="offset" else 8
+                (export/"frames.json").write_text(json.dumps(meta))
+                if error=="truncated":
+                    (export/"frames.f32").write_bytes(bytes(range(11)))
+                with self.assertRaises(ValueError):
+                    archive(self.run,1,2,bad)
+                self.assertFalse(bad.exists())
 
     def test_midpoints_include_retries_and_allow_backward_euler(self):
         path = self.run/"radiation_midpoints.csv"
