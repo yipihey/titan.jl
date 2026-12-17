@@ -1,5 +1,8 @@
 # Does the weak LW band slow the moving grid through 200,000 s?
 
+The [full comparison](endpoint/README.md) now reaches the common
+endpoint at 280,078.95 s on all four grids.
+
 Changing only the LW energy stopping tolerance would have saved zero
 iterations along the recorded paths. These four [component experiments](../README.md)
 restart Run 69 at step 260. They include H₂ line transport, six continuum

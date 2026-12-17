@@ -8,7 +8,7 @@ import unittest
 
 from publish_ion_mesh import track_lw
 from check_ion_dynamics import tractions
-from check_front_prefix import study
+from check_front_prefix import require_endpoint, study
 
 
 def compare_prefix(view,reference):
@@ -40,6 +40,12 @@ def compare_prefix(view,reference):
 
 
 class LWWork(unittest.TestCase):
+    def test_exact_endpoint(self):
+        require_endpoint((2.,0.),2.,0)
+        for time,low,extra in ((2.,math.ulp(2.)/4,0),(2.,0.,8),(3.,0.,0)):
+            with self.assertRaises(ValueError):
+                require_endpoint((time,low),2.,extra)
+
     def test_nearly_balanced_midpoint_fluxes(self):
         # t8, step 458, shell 41. Compare to the two saved Julia stresses.
         h=dict(cqvis=4/3,cq2=1.,av_zone=2.)

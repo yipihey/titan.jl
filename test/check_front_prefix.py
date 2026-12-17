@@ -1,5 +1,6 @@
 """Measure the LW stopping test and inner motion on audited binary records."""
 import hashlib
+import json
 import math
 from pathlib import Path
 import struct
@@ -12,7 +13,12 @@ from cloud_prefix import valid_advance
 from report_ion_mesh import differences, parent_values
 
 
-def measure(bundle,route,name,cut):
+def require_endpoint(clock,target,remaining_bytes):
+    if clock!=(target,0.) or remaining_bytes:
+        raise ValueError("Expected the exact common endpoint with no later records")
+
+
+def measure(bundle,route,name,cut,*,endpoint=False):
     header=bundle.headers[route]
     data=memoryview(bundle.read(route))
     stride=bundle.strides[route]
@@ -62,6 +68,8 @@ def measure(bundle,route,name,cut):
         raise ValueError(f"{name} has not reached {cut} s")
     if len(steps)<2:
         raise ValueError("Missing lower sample")
+    if endpoint:
+        require_endpoint(now,cut,len(data)-offset-stride)
     digest=hashlib.sha256(header)
     digest.update(data[:offset+stride])
     totals={key:int(math.fsum(s[key] for s in steps))
@@ -85,19 +93,26 @@ def measure(bundle,route,name,cut):
 
 def study(view,cut,out):
     bundle=FrontBundle.open(view)
+    endpoint=cut is None
+    if endpoint:
+        cut=json.loads(bundle.meta)["target"]
     efforts,peaks,brackets=[],[],{}
     for route,name in zip(bundle.headers,bundle.cases,strict=True):
-        cost,inner,brackets[name]=measure(bundle,route,name,cut)
+        cost,inner,brackets[name]=measure(bundle,route,name,cut,endpoint=endpoint)
         efforts.append(cost)
         peaks.extend(inner)
     pairs=[("t8","g8"),("t8","m8"),("m4","m8")]
-    rms=[row for _,row in differences(brackets,pairs)]
+    worst,rms=zip(*differences(brackets,pairs),strict=True)
     out.mkdir()
     for name,rows in (("steps",efforts),("inner",peaks),("rms",rms)):
         save(out/(name+".csv"),rows)
+    if endpoint:
+        save(out/"worst.csv",worst)
+        save(out/"profiles.csv",[dict(case=name,**row) for name,(_,last) in brackets.items()
+                                 for row in last])
 
 
 if __name__=="__main__":
     if not __debug__ or len(sys.argv)!=4:
-        raise SystemExit("Expected FRONT_VIEW TIME_SECONDS NEW_DIRECTORY with assertions enabled")
-    study(Path(sys.argv[1]),float(sys.argv[2]),Path(sys.argv[3]))
+        raise SystemExit("Expected FRONT_VIEW TIME_SECONDS|endpoint NEW_DIRECTORY with assertions enabled")
+    study(Path(sys.argv[1]),None if sys.argv[2]=="endpoint" else float(sys.argv[2]),Path(sys.argv[3]))

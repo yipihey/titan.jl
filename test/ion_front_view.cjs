@@ -2,7 +2,7 @@
 const {chromium}=require("playwright")
 const assert=require("node:assert/strict")
 const fs=require("node:fs")
-const [base,history,shot]=process.argv.slice(2)
+const [base,history,shot,endpoint]=process.argv.slice(2)
 const labels={t8:"8× T",g8:"8× G",m4:"4× H₂",m8:"8× H₂"}
 function parse(text){
  const [header,...rows]=text.trim().split("\n")
@@ -63,6 +63,28 @@ async function run(browser,width){
    return series.map(s=>s.frames.length)
  })
  assert.equal(await page.locator("#motion").isVisible(),true)
+ if(endpoint){
+   const samples=await page.evaluate(()=>series.map(s=>{
+     const last=s.frames.at(-1)
+     if(last.time!==meta.target||last.time_lo!==0)throw Error("Incomplete comparison")
+     return Array.from({length:100},(_,j)=>parentSample(s,last,j+1))
+   }))
+   const rows=parse(fs.readFileSync(endpoint,"utf8"))
+   assert.equal(rows.length,400)
+   for(const [i,ref] of rows.entries()){
+     const grid=Math.floor(i/100),k=i%100,actual=samples[grid][k]
+     assert.equal(ref.case,Object.keys(labels)[grid])
+     assert.equal(+ref.k,k+1)
+     for(const key of ["mass","u"])assert.equal(actual[key],+ref[key])
+     // Each mean sums at most eight positive terms twice. Allow
+     // rounding in both sums and division against Python math.fsum.
+     for(const key of ["rho","pressure","T","h2"]){
+       const v=+ref[key]
+       assert(Math.abs(actual[key]-v)<=16*Number.EPSILON*Math.abs(v),ref.case+" "+ref.k+" "+key)
+     }
+   }
+   assert.match(await page.locator("#status").textContent(),/complete interval/)
+ }
  const audit=await page.evaluate(()=>series.map(s=>s.frames.map(h=>[h.work,h.lw_largest,h.lw_alone,h.retry_above,h.retry_lw_alone])))
  for(const [i,name] of Object.keys(labels).entries()){
    const rows=trials.filter(r=>r.case===name)
