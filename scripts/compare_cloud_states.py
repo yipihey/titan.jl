@@ -3,6 +3,8 @@
 Usage: compare_cloud_states.py [--refine-time | --vary-diffusion | --momentum] REFERENCE TRIAL > differences.csv
 The two checkpoints must share initial and boundary data (check run provenance).
 With --refine-time only solver.dterr_rtol may change and must decrease.
+With --refine-lines only solver.h2_coupling_tol may change and must decrease.
+With --reconstruct-ir only radiation.reconstruct_ir may be enabled on transient runs.
 With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
@@ -107,16 +109,16 @@ def checkpoint_frames(root, first, last):
         yield frame, step, state
 
 
-def check_control(base, trial, *, diffusion=False, momentum=False):
+def check_control(base, trial, *, diffusion=False, momentum=False, lines=False):
     """Allow exactly one declared, finite change. Preserve the input dictionaries."""
-    if diffusion and momentum:
+    if sum((diffusion,momentum,lines))>1:
         raise ValueError("Select only one control")
     if momentum:
         group,name = "radiation","flux_tie_hi"
     elif diffusion:
         group,name = "convection","alpha_t"
     else:
-        group,name = "solver","dterr_rtol"
+        group,name = "solver","h2_coupling_tol" if lines else "dterr_rtol"
     def split(config):
         controls = config[group].copy()
         value = controls.pop(name)
@@ -169,19 +171,30 @@ def check_enabled(base,control,section,key):
         raise ValueError("Other inputs changed with "+key)
 
 
+def verify_same_start(ref, trial, **flags):
+    """Allow a declared configuration change, keeping the entire restart state."""
+    if any(row["changed"] for row in compare(ref,trial,**flags)):
+        raise ValueError("Changed initial profiles")
+    for group in ("/state","/controller","/meta"):
+        subprocess.run(["h5diff","-q",ref,trial,group,group],check=True)
+
+
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
-            no_convection=False, transient_ir=False, matched_ir=False, precond_lw=False):
+            no_convection=False, transient_ir=False, matched_ir=False, precond_lw=False,
+            refine_lines=False, reconstruct_ir=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir,precond_lw))>1:
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir,
+            precond_lw,refine_lines,reconstruct_ir))>1:
         raise ValueError("Select only one control")
-    if refine_time or vary_diffusion or momentum:
-        check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
-    elif transient_ir or matched_ir:
+    if refine_time or vary_diffusion or momentum or refine_lines:
+        check_control(checkpoint_config(cfg), checkpoint_config(other),
+                      diffusion=vary_diffusion,momentum=momentum,lines=refine_lines)
+    elif transient_ir or matched_ir or reconstruct_ir:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
-        key = "matched_ir" if matched_ir else "transient_ir"
-        if matched_ir and any(c["radiation"].get("transient_ir") is not True for c in (base,control)):
-            raise ValueError("Power matching requires two transient IR runs")
+        key = "transient_ir" if transient_ir else "matched_ir" if matched_ir else "reconstruct_ir"
+        if not transient_ir and any(c["radiation"].get("transient_ir") is not True for c in (base,control)):
+            raise ValueError(f"{key} requires two transient IR runs")
         check_enabled(base,control,"radiation",key)
     elif precond_lw:
         check_enabled(checkpoint_config(cfg),checkpoint_config(other),"solver","precond_lw")
@@ -234,22 +247,15 @@ def differences(time, name, x, y, low=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     control = parser.add_mutually_exclusive_group()
-    control.add_argument("--refine-time", action="store_true")
-    control.add_argument("--vary-diffusion", action="store_true")
-    control.add_argument("--transient-ir", action="store_true")
-    control.add_argument("--matched-ir", action="store_true")
-    control.add_argument("--precond-lw", action="store_true")
-    control.add_argument("--momentum", action="store_true")
-    control.add_argument("--split-core", action="store_true")
-    control.add_argument("--no-convection", action="store_true")
+    for name in ("refine-time","refine-lines","vary-diffusion","transient-ir","matched-ir",
+                 "reconstruct-ir","precond-lw","momentum","split-core","no-convection"):
+        control.add_argument("--"+name, action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)
     args = parser.parse_args()
     writer = None
-    for row in compare(args.reference, args.trial, refine_time=args.refine_time,
-                       vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
-                       no_convection=args.no_convection,transient_ir=args.transient_ir,matched_ir=args.matched_ir,
-                       precond_lw=args.precond_lw):
+    flags = {k:v for k,v in vars(args).items() if v is True}
+    for row in compare(args.reference, args.trial, **flags):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

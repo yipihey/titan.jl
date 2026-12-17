@@ -61,21 +61,38 @@ class CloudStates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run(a,b)
 
+    def test_refine_lines_only(self):
+        def snap(tol, time_tol=.005):
+            cfg = f'"[solver]\nh2_coupling_tol = {tol}\ndterr_rtol = {time_tol}"'
+            return cfg, (0.,0.), {"r":[0.,1.]}
+
+        def run(trial, **flags):
+            with patch("compare_cloud_states.read", side_effect=[snap(1e-6),trial]):
+                return list(compare("a","b",refine_lines=True,**flags))
+
+        self.assertEqual(run(snap(1e-7))[0]["changed"],0)
+        for bad in (snap(1e-6),snap(1e-5),snap(0),snap("nan"),snap(1e-7,.001)):
+            with self.assertRaises(ValueError):
+                run(bad)
+        with self.assertRaises(ValueError):
+            run(snap(1e-7),refine_time=True)
+
     def test_matched_ir_only(self):
         def snap(enabled="", transient="true"):
             cfg = f'"[radiation]\ntransient_ir = {transient}\n{enabled}"'
             return cfg, (0.,0.), {"r":[0.,1.]}
 
-        def run(base,trial):
+        def run(base,trial,flag):
             with patch("compare_cloud_states.read", side_effect=[base,trial]):
-                return list(compare("a","b",matched_ir=True))
+                return list(compare("a","b",**{flag:True}))
 
-        flag = "matched_ir = true"
-        self.assertEqual(run(snap(),snap(flag))[0]["changed"],0)
-        for a,b in ((snap(),snap()),(snap(flag),snap(flag)),(snap(),snap("matched_ir = 1")),
-                    (snap(),snap(flag+"\nflux_tie_hi = 2")),(snap("","false"),snap(flag,"false"))):
-            with self.assertRaises(ValueError):
-                run(a,b)
+        for key in ("matched_ir","reconstruct_ir"):
+            flag = f"{key} = true"
+            self.assertEqual(run(snap(),snap(flag),key)[0]["changed"],0)
+            for a,b in ((snap(),snap()),(snap(flag),snap(flag)),(snap(),snap(f"{key} = 1")),
+                        (snap(),snap(flag+"\nflux_tie_hi = 2")),(snap("","false"),snap(flag,"false"))):
+                with self.assertRaises(ValueError):
+                    run(a,b,key)
 
     def test_convection_only(self):
         def snap(enabled, alpha=1, w=0.):

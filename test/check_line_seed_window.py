@@ -9,7 +9,7 @@ from check_growth_window import trajectory
 from check_line_seed import audit_step
 from check_lw_dose import measure
 from cloud_prefix import clock_after
-from compare_cloud_states import checkpoint_config, compare, read
+from compare_cloud_states import checkpoint_config, compare, read, verify_same_start
 from compare_projection_window import records, save, summary
 from refinement_cost import stamp
 
@@ -50,11 +50,20 @@ def inspect(trial, mode, anchor, previous, stop, goals):
                 lw_held=math.fsum(r["held"] for r in dose)), end
 
 
-def verify(root, i, folder, out):
+def verify(root, i, folder, out, reference=None):
     previous, stop = [r for r in records(root/"solver.csv") if int(r["step"]) in (i-1, i)]
-    anchor = root/"ck"/f"ck_{i-1:09d}.h5"
+    base = root/"ck"/f"ck_{i-1:09d}.h5"
     ends, costs, delta = {}, [], []
     for mode in ("native", "mid"):
+        anchor = base
+        if reference is not None:
+            # The tighter experiment must start from the same data and
+            # reproduce the independent single-step solve at this tolerance.
+            anchor = folder/mode/"initial.h5"
+            verify_same_start(base,anchor,refine_lines=True)
+            def tol(path):
+                return snapshot(path).config["solver"]["h2_coupling_tol"]
+            assert tol(anchor)==tol(base)/10
         for parts in (1, 2, 4):
             goals = [clock_after(stamp(previous,"time"), float(stop["dt_s"])*(j/parts))
                      for j in range(1, parts+1)]
@@ -62,8 +71,14 @@ def verify(root, i, folder, out):
             cost, end = inspect(trial, mode, anchor, previous, stop, goals)
             costs.append(cost)
             ends[mode,parts] = end
+            if reference is not None:
+                old = reference/mode/str(parts)/end.name
+                for diff in compare(old,end,refine_lines=True):
+                    delta.append(dict(reference=f"{mode}-{parts}-original",
+                                      case=f"{mode}-{parts}",**diff))
             if parts == 1:
-                other = folder/"seed"/f"{mode}-1-1"/end.name
+                other = (folder/"seed"/f"{mode}-1-1"/end.name if reference is None
+                         else reference/"tight"/f"{mode}-1-10"/end.name)
             elif parts == 2:
                 first, _ = records(trial/"sequence.csv")
                 _, other = inspect(folder/mode/"restart", mode, trial/f"trial-{i}.h5",
@@ -88,5 +103,5 @@ def verify(root, i, folder, out):
 if __name__ == "__main__":
     if not __debug__:
         raise ValueError("Enable assertions")
-    root, i, folder, out = sys.argv[1:]
-    verify(Path(root), int(i), Path(folder), Path(out))
+    root, i, folder, out, *extra = sys.argv[1:]
+    verify(Path(root), int(i), Path(folder), Path(out), *map(Path,extra))

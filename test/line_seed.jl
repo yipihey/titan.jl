@@ -69,6 +69,16 @@ function install_seed()
     Base.include_string(TR,body,file)
 end
 
+function line_tolerance(base,factor)
+    divisor=parse(Int,factor)
+    @assert divisor>=1
+    options=Titan.Config.config_to_dict(base)
+    options["solver"]["h2_coupling_tol"]/=divisor
+    cfg=Titan.Config.config_from_dict(options)
+    @assert (divisor==1)==(cfg==base)
+    cfg
+end
+
 function experiment(lit,root,out,number,arms...)
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
     i=parse(Int,number)
@@ -80,14 +90,11 @@ function experiment(lit,root,out,number,arms...)
     mkdir(out)
     for arm in arms
         seed,depth,factor=split(arm,"-")
-        @assert seed in ("native","mid","tr") && parse(Int,factor)>=1
+        @assert seed in ("native","mid","tr")
         seed_mode[]=Symbol(seed)
         memory[]=parse(Int,depth)
         @assert memory[]>0
-        options=Titan.Config.config_to_dict(base)
-        options["solver"]["h2_coupling_tol"]/=parse(Int,factor)
-        cfg=Titan.Config.config_from_dict(options)
-        @assert factor!="1" || cfg==base
+        cfg=line_tolerance(base,factor)
         empty!(records)
         empty!(starts)
         state=copy(initial)

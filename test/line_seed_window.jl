@@ -1,16 +1,22 @@
 # Isolate errors due to the H₂ starting field from time discretization.
 include("line_seed.jl")
 
-function seed_window(lit,root,out,number,mode)
+function seed_window(lit,root,out,number,mode,factor="1")
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
     @assert mode in ("mid","native")
     seed_mode[]=Symbol(mode)
     i=parse(Int,number)
-    cfg=Titan.load_config(joinpath(root,"config.toml"))
+    base=Titan.load_config(joinpath(root,"config.toml"))
+    cfg=line_tolerance(base,factor)
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
-    initial=archived_cloud_state(root,cfg,i-1)
-    stop=archived_cloud_state(root,cfg,i)
+    initial=archived_cloud_state(root,base,i-1)
+    stop=archived_cloud_state(root,base,i)
     mkdir(out)
+    if cfg!=base
+        save_checkpoint(joinpath(out,"initial.h5"),initial,cfg)
+        restored,options=Titan.load_checkpoint(joinpath(out,"initial.h5"))
+        @assert isequal(restored,initial) && options==cfg
+    end
     for parts in (1,2,4)
         goals=[Titan.State.clock_after(_clock(initial)...,stop.dt*(j/parts)) for j=1:parts]
         @assert last(goals)==_clock(stop)
@@ -31,7 +37,7 @@ function seed_window(lit,root,out,number,mode)
             state
         end
         state=run(string(parts),copy(initial),goals)
-        if parts==1 && mode=="native"
+        if parts==1 && mode=="native" && cfg==base
             @assert isequal(state,stop)
         elseif parts==2
             resumed=archived_trial(joinpath(out,"2"),cfg,i)

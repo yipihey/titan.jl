@@ -2,6 +2,10 @@
 
 [Work](cost.csv) · [State changes](changes.csv) · [Time refinement](refinement.csv) · [Profiles](profiles.csv) · [Trials](seed.tar.xz)
 
+With [tenfold tighter closure](tight/README.md) the four-step
+prediction used 37 transfers against 46 in the equally tight control.
+Its energy imbalance fell by a factor of 79 from the initial trial.
+
 Run 96 at [step 312](../README.md) spends most of its gas solves
 reconciling cooling with line transport. These are molecular line
 transfers, separate from LW photodissociation. The following trials
