@@ -1,5 +1,9 @@
 # Run 98 from z = 19
 
+The [comparison through 10¹⁸ cm⁻³](infall/README.md) follows
+both runs through step 520. It includes radial force checks and
+five individual restarts testing a choice of angular preconditioner.
+
 The [hot replay](../README.md) motivates a fresh comparison. Run 98
 starts from the same state as Run 97. Their physical inputs, tolerances
 and the experimental RACPPK molecular spectrum match. Run 98 enables

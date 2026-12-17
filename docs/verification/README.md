@@ -11,7 +11,7 @@ starts a separate comparison.
 |---|---|---|
 | 96 | `6607545c` | [Surface motion and gas inflow](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/accretion/README.md) after the first flag. The [LW response](lw-predictor/control/accretion/README.md) separates photodissociation from continuum heating. |
 | 97 | `82909445` | [Dissociation with 302 molecular levels](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/spectrum/README.md) compared at equal density and molecular fraction against Run 96. |
-| 98 | `c65077b5` | [Independent start](infrared-recovery/cloud/README.md) with the Run 97 physical inputs, IR reconstruction and thermal recovery. |
+| 98 | `c65077b5` | [Independent start](infrared-recovery/cloud/README.md) with the Run 97 physical inputs, IR reconstruction and thermal recovery. [Matched collapse and solver costs](infrared-recovery/cloud/infall/README.md) through 10¹⁸ cm⁻³. |
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The

@@ -71,8 +71,8 @@ def support(root,model,events):
             **audit_gravity(snap,halo),**forces)
 
 
-def compare(root,out):
-    events = {"dunham":{},"racppk":{}}
+def compare(root,out,models=("dunham","racppk")):
+    events = {model:{} for model in models}
     for r in records(out/"brackets.csv"):
         for model,column in zip(events,("base_step","trial_step"),strict=True):
             for i in (int(r[column])-1,int(r[column])):
