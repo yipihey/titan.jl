@@ -51,6 +51,38 @@ largest component is 2.11 × 10⁻⁸ against an acceptance limit of 1.2.
 This checks temporal accuracy on this interval only. LW energy still
 participates in gas balance and transport.
 
+## Molecular sensitivity to LW
+
+For each interval in [exposure.csv](exposure.csv), take its duration
+times the maximum forward dissociation rate per molecule over shells
+and both endpoints. Sum those maxima along a single trajectory.
+This bounds the direct exposure under linear interpolation of rates.
+It misses interior flashes and excludes reverse chemistry, changes
+to the shielding column in response to the field and gas feedback.
+The rates use Titan's inclusive outward H₂ column.
+
+| Schedule | All shells | Within 10–10,000 K at both endpoints |
+|---|---:|---:|
+| Managed, two halves | 4.807 × 10⁻⁷ | 6.678 × 10⁻¹² |
+| Trial, one step | 4.847 × 10⁻⁷ | 7.266 × 10⁻¹² |
+| Trial, two halves | 4.807 × 10⁻⁷ | 6.678 × 10⁻¹² |
+| Trial, four quarters | 4.787 × 10⁻⁷ | 6.396 × 10⁻¹² |
+
+Fourteen shells exceed the upper temperature of the shielding fit.
+The all-shell maximum at managed step 667 is in shell 10 at 37,551 K.
+With shielding removed from this rate estimate alone, the managed
+exposure sum reaches 1.41 × 10¹⁰. Verify the column geometry for an
+internal source before interpreting the evolution of a dissociation
+front. The local LW share of the radiation energy reaches 14.14%
+on the managed endpoints. The separate [heating probe](../../../../lw-predictor/control/accretion/README.md)
+tests why this matters even at small direct chemical loss.
+
+The columns absolute_xH2 and fit_absolute multiply the endpoint
+exposure by the H₂ fraction in the same shell before maximizing,
+respectively over all shells and within the temperature range.
+They estimate the absolute abundance sensitivity to changing the
+endpoint field by its entire magnitude at fixed gas conditions.
+
 ## Reproduction
 
 From the verification checkout with Bash, Python 3.11 and HDF5 tools,
@@ -66,7 +98,7 @@ w=$(mktemp -d)
 tar -xJf "$p/../results.tar.xz" -C "$w" retry rounded
 tar -xJf "$p/finer.tar.xz" -C "$w"
 python3 -B test/check_thermal_grid.py "$w" "$w/check"
-for n in work errors profiles; do cmp "$w/check/$n.csv" "$p/$n.csv"; done
+for n in work errors profiles exposure; do cmp "$w/check/$n.csv" "$p/$n.csv"; done
 ```
 
 To recompute the finer grids, replace the second extraction with

@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 from check_growth_window import trajectory
-from check_hot_proposal import targets
+from check_hot_proposal import exposures, targets
 from check_hot_recovery import reference
 from check_lw_cycle import estimates
 from cloud_ray_balance import history
@@ -52,6 +52,16 @@ def profiles(left,right):
     yield differences(rows[0]["time_s"],"ir_history",x,y,(a,b))
 
 
+def lw_history(root,name,steps,folder=None):
+    previous=checkpoint(root,665)
+    for r in steps:
+        k=int(r["step"])
+        path=checkpoint(root,k) if folder is None else folder/f"trial-{k}.h5"
+        row,=exposures(previous,{name:path},float(r["dt_s"]))
+        yield dict(step=k,**row)
+        previous=path
+
+
 def audit(data,out):
     root=data/"retry"
     prev,step,_=reference(root)
@@ -66,6 +76,7 @@ def audit(data,out):
                returns=None,rounded_calls=None,rounded_shells=None)]
     paths={}
     errors=[]
+    exposure=list(lw_history(root,"managed-2",original))
     for n in (1,2,4):
         folder=data/"rounded" if n==1 else data/"finer"/f"parts-{n}"
         grid=targets(stamp(prev,"time"),dt,n)
@@ -84,10 +95,12 @@ def audit(data,out):
         work.append(dict(row,accepted_gmres=row["gmres"],**trace(folder,steps)))
         paths[n]=end
         errors.extend(estimates(folder))
+        exposure.extend(lw_history(root,folder.name,steps,folder))
     for row in work:
         del row["wall_s"]
     save(out/"work.csv",work)
     save(out/"errors.csv",errors)
+    save(out/"exposure.csv",exposure)
     pairs=[("managed-2",checkpoint(root,667),2),("rounded",paths[1],2),("parts-2",paths[2],4)]
     save(out/"profiles.csv",(dict(reference=name,trial=f"parts-{n}",**row)
                               for name,path,n in pairs for row in profiles(path,paths[n])))
