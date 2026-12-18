@@ -1,5 +1,8 @@
 # Run 99 from Run 98 step 1059
 
+Follow the [same run through step 1131](../../../storage/run99/README.md)
+or inspect the [offline energy tests](../../../storage/README.md) at matching times.
+
 [24-step history](history.csv) · [Work and balances](cost.csv) ·
 [Process status at 1083](status.toml) · [LW exposure estimates](lw.csv) ·
 [Surface profiles](surface.csv) · [IR flux](flux99.csv) · [All groups](bands99.csv) ·

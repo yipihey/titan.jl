@@ -20,6 +20,12 @@ starts at Run 98 step 1059 with compensated radiation and density
 storage. It measures signed surface radiation against the CMB and
 identifies the helium ionization error behind the retry at step 1091.
 
+The [Run 99 history through step 1131](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/README.md)
+separates gas accretion from the change in mass when the detected
+surface crosses a grid face. [Gas energy and isotope transport](infrared-recovery/cloud/transfer/precision/ledger/storage/README.md)
+traces the growth in energy discrepancies on shorter timesteps and
+tests two changes to the arithmetic in offline replays.
+
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
 [exterior transport check](infrared-recovery/cycle/boundary/README.md)
