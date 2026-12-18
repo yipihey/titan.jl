@@ -447,6 +447,15 @@ A numerical stop carries no implication for stellar death.
   indicates unavailable data or, for the ratio, nonpositive line loss.
   The equation of state already includes the binding energy. A ratio
   above one cannot by itself establish that the gas heats up.
+- Use `?run=run102&view=h2-front&step=1652` to follow the inner boundary
+  of a molecular envelope. From a centre with fewer than half the hydrogen
+  nuclei bound in H₂, find the first shell at or above half. The history
+  export gives the number of shells inside it, the inner face radius in cm,
+  enclosed gas mass in solar masses and the outward increase in molecular
+  fraction. Missing data, a molecular centre or no crossing leave a gap.
+  These quantities use saved Float32 profiles. The boundary advances by
+  whole shells. Its speed alone cannot establish a shock. Use
+  `view=molecular` for a molecular region connected to the centre.
 - Use `?run=run60&view=h2-net` to see when chemical channels oppose
   one another. The signed fraction divides the separately saved net
   H₂ rate by the sum of absolute channel rates. Each channel already

@@ -1006,8 +1006,13 @@ const destructionNote = "From the centre, count consecutive shells reporting net
 const molecularLabels = {
   molecular_mass:["Molecular core · enclosed gas (M☉)",false],
   molecular_radius:["Molecular core · radius (cm)",false],
-  molecular_zones:["Molecular core · shell count",false]
+  molecular_zones:["Molecular core · shell count",false],
+  h2_front_mass:["H₂ envelope · enclosed gas (M☉)",false],
+  h2_front_radius:["H₂ envelope · inner radius (cm)",false],
+  h2_front_zones:["H₂ envelope · shells inside",false],
+  h2_front_jump:["H₂ envelope · fraction jump across inner face",false]
 };
+const frontNote = "Starting from a centre with less than half the H nuclei in H₂, find the first shell reaching half. Radius and enclosed gas mass use its inner face. The jump is the increase in molecular fraction between the two adjacent shells. Gaps mean no such crossing or missing data. The boundary moves in whole shells. This alone cannot identify a shock.";
 const molecularNote = "Count consecutive shells from the centre with at least half the hydrogen nuclei bound in H₂. Mass includes all gas inside the last qualifying outer face. Detached layers are excluded. Zero means the centre falls below half. Shell spacing and Float32 rounding of fractions and log coordinates limit precision. Incomplete profiles leave gaps.";
 function centralExtent(f, key, values, outside) {
   const result = (n,r,m)=>({[key+"_zones"]:n,[key+"_radius"]:r,[key+"_mass"]:m});
@@ -1023,8 +1028,12 @@ function destructionCore(f) {
   return centralExtent(f,"destruction",f.h2_rate_net,x=>x>=0);
 }
 function molecularCore(f) {
-  const x = f.xH2;
-  return centralExtent(f,"molecular",x?.every(v=>v>=0 && v<=1) ? x : null,v=>v<0.5);
+  const x = f.xH2?.every(v=>v>=0 && v<=1) ? f.xH2 : null;
+  const core = centralExtent(f,"molecular",x,v=>v<0.5);
+  const front = centralExtent(f,"h2_front",x,v=>v>=0.5);
+  const n = front.h2_front_zones;
+  if (n>0 && n<x.length) return {...core,...front,h2_front_jump:x[n]-x[n-1]};
+  return {...core,h2_front_mass:NaN,h2_front_radius:NaN,h2_front_zones:NaN,h2_front_jump:NaN};
 }
 const cloudLabels = {
   cloud_neutral_s:["Cloud · net neutral three-body rate (molecules s⁻¹)",false],
@@ -3443,7 +3452,7 @@ function drawTrack() {
   const destruction = Object.hasOwn(destructionLabels,yk);
   const molecular = Object.hasOwn(molecularLabels,yk);
   $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction && !molecular;
-  if (molecular) $("chemNote").textContent = molecularNote;
+  if (molecular) $("chemNote").textContent = yk.startsWith("h2_front_") ? frontNote : molecularNote;
   if (destruction) $("chemNote").textContent = destructionNote;
   if (formation || cloud) $("chemNote").textContent = cloudNote;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
@@ -4676,7 +4685,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
-    ["dissociation","destruction_mass"],["molecular","molecular_mass"],
+    ["dissociation","destruction_mass"],["molecular","molecular_mass"],["h2-front","h2_front_radius"],
     ["deuterium","surface_D_mass"],["deuterium-step","surface_D_fixed"],
     ["photosphere-step","L_ph_fixed"],
     ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
