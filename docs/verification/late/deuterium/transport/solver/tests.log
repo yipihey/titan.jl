@@ -1,0 +1,45 @@
+unit
+Graded van Leer flux | 1005   1005  0.3s
+Mass in the multicomponent isotope flux |  986    986  1.0s
+Trace isotope projection above the guard |   18     18  0.8s
+warm-workflow
+Exact managed continuation (log, balanced=false) |   21     21  1m11.0s
+Exact managed continuation (sinh, balanced=false) |   21     21  0.8s
+Exact managed continuation (log, balanced=true) |   21     21  0.9s
+Time and error bounds hold for direct callers |   25     25  1.2s
+smoke
+Sub-spacing energy increments |   13     13  2.8s
+Absorption near emission balance |  101    101  0.1s
+Fixed grid directions |   26     26  0.1s
+Rosseland derivative at the Wien edge |   60     60  0.1s
+Unscaled radiation residuals in a spectral step |   11     11  0.0s
+Turbulent transport coefficients |   27     27  0.1s
+Local eddy equilibrium and relaxation with no spatial transport |   40     40  0.0s
+Background radiation stress in buoyancy |    9      9  0.0s
+First law for a parcel with delayed excitation |   36     36  0.0s
+Turbulent diffusion transports w² on the same dual volumes as w |   48     48  0.6s
+Finite steps of turbulent diffusion and advection |   22     22  0.1s
+Turbulent power on staggered cells |  486    486  0.3s
+Radiation pressure work through an interior face |   78     78  0.0s
+Pressure at a shared face and tangent |   13     13  0.0s
+Streaming pressure in both flow directions |   12     12  0.0s
+Bounded energy on a stretched grid |   10     10  0.1s
+Returning intensity at a mirror |    5      5  0.0s
+Closed isotropic radiation and transparent cells |   48     48  0.0s
+One reflecting wall, one illuminating wall |   10     10  0.1s
+Nonuniform mirror derivatives |    8      8  0.2s
+Shielding by a reflecting boundary |   22     22  0.0s
+Avoid a final interval below the solver minimum |   15     15  0.0s
+Short physical steps at late epochs | 10013  10013  0.5s
+Red dotted ABN02 inflow |   36     36  0.3s
+Integrated red density | 1430   1430  0.4s
+Science workflow |  311    311  5.0s
+Profile only identified states |    9      9  0.2s
+solver
+v2-prod Solver, Exact Performance, Cold-Degenerate EOS/CR & Diagnostics Improvements | 12718  12718  9m56.7s
+production
+Production gates (V2_PRODUCTION_PLAN D1-D4) |  518    518  3m47.8s
+----------------------------------------------------------------------
+Ran 33 tests in 0.086s
+
+OK

@@ -1,5 +1,8 @@
 # Conservation of the isotope flux and Newton acceptance
 
+The [solver implementation and restart checks](solver/README.md)
+reproduce the archived stages and measure the cost of the new option.
+
 [Whole intervals](summary.csv) · [Direct Newton measurements](decisions.csv) ·
 [Profile differences](profiles.csv) · [Initial states](inputs.csv) ·
 [Source data](joint.tar.xz)

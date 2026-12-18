@@ -1,0 +1,4 @@
+scalars,n,species,temporary_bytes,reused_bytes,matrix_bytes,checked
+1,100,19,16464,48,15352,4343
+26,100,19,409680,48,399152,4343
+44,100,19,688208,48,675488,4343
