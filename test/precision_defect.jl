@@ -1,5 +1,7 @@
 # Replay Run 99 at the exact original and refined clocks. The optional
 # observer records the worst gas residual around the second pass.
+const save_intermediate=first(ARGS)=="--save-tr"
+save_intermediate && popfirst!(ARGS)
 const chord_modes = ("--chords","--reuse-chords","--interface-chords")
 if first(ARGS) in chord_modes
     include("ir_path_resolution.jl")
@@ -94,6 +96,8 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
         observe=isnothing(projection) ? nothing : track_projection(a,projection,
             joinpath(root,@sprintf("ck/ck_%09d.h5",start)),dir)
         function record_flux(stage,state,L,lines,res,budget)
+            # The intermediate state is for reconstructing material rates only.
+            save_intermediate && save_checkpoint(joinpath(dir,"tr-only-$(state.step).h5"),stage,cfg)
             probe_exchange && save_probe(dir,state,lines)
             for j in eachindex(state.r)
                 Experiment.append_row(joinpath(dir,"stage.csv"),

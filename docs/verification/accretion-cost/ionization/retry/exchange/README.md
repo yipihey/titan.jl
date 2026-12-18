@@ -1,5 +1,8 @@
 # How much does a large continuum residual move the radiation?
 
+The [atomic line analysis](atomic/README.md) separates photon occupations,
+level populations and arithmetic in the sensitive group 2 response.
+
 The [second correction](../README.md) took 108 linear iterations
 over 13,543.96 s. The largest local ratio in the explorer was 0.831.
 In this experiment the ratio is large because absorption is extremely
