@@ -66,7 +66,7 @@ def peaks(config,initial,flux,parts,*,interior=True):
                        outer_initial=energy[j]/bath if j<len(energy) and delta else None)
 
 
-def report(root,data,out,start,parts,*,span=2):
+def report(root,data,out,start,parts,*,span=2,compare_profiles=profiles):
     pin=root/"pin"
     diag=list(records(pin/"diagnostics.csv"))
     first=int(float(diag[0]["step"]))
@@ -109,14 +109,15 @@ def report(root,data,out,start,parts,*,span=2):
                                 peak_rss_bytes=max(int(s["peak_rss_bytes"]) for s in costs)))
         for left in ("managed",str(p//2)):
             if left in paths:
-                for row in profiles(paths[left],path):
+                for row in compare_profiles(paths[left],path):
                     delta.append(dict(left=left,right=p,**row))
         paths[str(p)]=path
     out.mkdir()
     save(out/"work.csv",work)
     save(out/"corrections.csv",diagnostics)
     save(out/"profiles.csv",delta)
-    save(out/"peak.csv",peaks(config,initial,flux,parts))
+    if len(parts)>1:
+        save(out/"peak.csv",peaks(config,initial,flux,parts))
     save(out/"flux.csv",(dict(face=j+1,r=r,**{f"{label}_{p}":flux[p][i][j]
                         for p in parts for i,label in enumerate(("mean","last"))})
                         for j,r in enumerate(initial["r"])))

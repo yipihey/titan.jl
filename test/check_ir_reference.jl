@@ -49,20 +49,7 @@ function front(out,sweep,w,geo,limit,bath,χ,q,edge,cfg)
     end
 end
 
-# For the chord-only test the entries inside an original shell are
-# path segments, not spherical shells. Do not form pressure factors or
-# use their intermediate face powers. Their lengths and volumes sum
-# to the original chord lengths and volume by construction.
-function chord_disk(r,counts,parent)
-    g=IR.disk(r)
-    n=length(parent)
-    starts=cumsum(counts) .- counts .+ 1
-    turn=starts[g.turn]
-    paths=[g.length[g.offset[i]+parent[j]]/counts[parent[j]]
-           for i in eachindex(turn) for j in turn[i]:n]
-    volume=g.volume[parent] ./ counts[parent]
-    IR.Disk(g.area,volume,paths,g.rings,turn,cumsum(n+1 .- turn) .- n)
-end
+include("../scripts/ir_chord_disk.jl")
 
 # Direct characteristics on the same piecewise-constant medium.
 # Resolve angle alone, chord history alone, or radius and angle together.

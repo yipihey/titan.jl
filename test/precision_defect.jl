@@ -1,7 +1,12 @@
 # Replay Run 99 at the exact original and refined clocks. The optional
 # observer records the worst gas residual around the second pass.
-include("../scripts/refine_cloud_step.jl")
-include("../scripts/verified_cloud.jl")
+if first(ARGS) in ("--chords","--reuse-chords")
+    include("ir_path_resolution.jl")
+    include("chord_trial.jl")
+else
+    include("../scripts/refine_cloud_step.jl")
+    include("../scripts/verified_cloud.jl")
+end
 include("../scripts/cloud_window_steps.jl")
 include("../scripts/cloud_gas_rows.jl")
 using LinearAlgebra: BLAS
@@ -38,11 +43,18 @@ function observe_passes()
     Base.include_string(Titan.Trbdf2,replace(src,marker=>extra),file)
 end
 
-function compare(lit,root,out,start,parts...;finish=start+2)
+function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing)
     stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:finish)
     s=archived_cloud_state(root,cfg,start)
     @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
     mkdir(out)
+    if chords!==nothing
+        prepare_chords(lit,s,cfg,bc,out,chords...)
+    end
+    Base.invokelatest(partitions,lit,root,out,start,finish,s,cfg,bc,stop,parts)
+end
+
+function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts)
     for p in parse.(Int,parts)
         dir=mkdir(joinpath(out,string(p)))
         empty!(events)
@@ -81,6 +93,15 @@ function verify(lit,root,second,out)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
+if first(ARGS) in ("--chords","--reuse-chords")
+    reuse=popfirst!(ARGS)=="--reuse-chords"
+    observe_passes()
+    bins=parse(Int,popfirst!(ARGS))
+    shape=popfirst!(ARGS)
+    @assert bins in (1,2,4,8,16) && shape in ("flat","profile")
+    Base.invokelatest(compare,ARGS[1:3]...,1396,ARGS[4:end]...;finish=1397,chords=(bins,shape,reuse))
+    exit()
+end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
 if first(ARGS) in ("--ir-reference","--ir-adjacent","--ir-prior")
     method=popfirst!(ARGS)[6:end]

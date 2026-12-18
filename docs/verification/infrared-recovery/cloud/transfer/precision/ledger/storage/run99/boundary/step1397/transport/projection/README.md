@@ -12,6 +12,10 @@ segments. No change to the running solver follows from these trials.
 [Input and result checksums](inputs.sha256) ·
 [Earlier equilibrium and pulse tests](../README.md)
 
+The [coupled chord refinement test](chords/README.md) checks both
+initial history choices and the memory cost of the finer paths. The
+time-averaged flux at face 33 remains sensitive to the step size.
+
 ## Direct spatial test
 
 Use the medium at Run 99 step 1396, a 54.5 K incident bath, and the

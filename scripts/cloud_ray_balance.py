@@ -48,12 +48,12 @@ def weights(radii):
     return shells
 
 
-def history(path,n):
+def history(path,n,*,segments=None):
     dump = subprocess.check_output(["h5dump","-y","-m","%.17g","-d","/state/ir_history",path],
                                   text=True)
     shape, = re.findall(r"DATASPACE  SIMPLE \{ \( ([0-9, ]+) \)",dump)
     block, = re.findall(r"DATA \{\n(.*?)\n\s*\}",dump,re.S)
-    size = n*(n+1)//2
+    size = n*(n+1)//2 if segments is None else segments
     if tuple(map(int,shape.split(","))) != (4,size):
         raise ValueError("Expected two directions and two low parts")
     # Round-trip the binary64 values before doing decimal arithmetic.
