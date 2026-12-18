@@ -66,6 +66,34 @@ The largest relative difference was 4.54 × 10⁻¹⁶. Longer calculations
 can amplify small differences. Keep the original revision of the
 launcher for resumes because the source contract includes `bin/titan`.
 
+## Experimental density storage
+
+For a fresh Eulerian calculation the Julia configuration accepts
+`HydroConfig(compensated_density=true)` or `compensated_density = true`
+under `[hydro]` in its TOML representation. The default is off. This
+option adds one Float64 per shell to the state. A log-density update
+can be a small fraction of the spacing of two neighbouring densities.
+Retain the rounding remainder when adding the increment and include
+it in both mass and internal energy storage, their TR-BDF2 history,
+and the independent energy sum. An increment smaller than one spacing
+can then accumulate across steps. The remainder comes solely from the
+update arithmetic. It cannot correct a failed continuity solve.
+
+The EOS and transport coefficients still use the rounded density.
+Momentum, composition, turbulent transport and the enclosed mass constraint
+still use ordinary precision. Moving grids would also need consistent
+volume and mesh prediction updates. No existing run enables this on
+resume. A checkpoint with this setting uses `titan-v2.4` and requires
+`/state/rho_lo` in g cm⁻³. The physical density for differencing is
+the two-word sum of `rho` and `rho_lo`. Difference each word separately
+before summing. For a comparison with the setting as the sole change,
+use `python3 scripts/compare_cloud_states.py --compensated-density BASE TRIAL`
+on equal-clock cloud checkpoints. Check the primary inputs, boundaries
+and solver revision separately.
+
+Run `julia --project=. test/test_density_storage.jl` for sub-spacing
+increments, differentiation, stage history, rollback and checkpoint tests.
+
 ## Choose a physical problem
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |

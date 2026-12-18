@@ -10,18 +10,22 @@ using HDF5
 using ..Config: TitanConfig, config_to_toml, config_from_toml, validate_config
 using ..State: SimState, StepControllerState, ir_shape, energy_shape, check_ir_storage
 
-const CHECKPOINT_FORMAT_VERSION = "titan-v2.3"
+using ..State: check_density_storage
+
+const CHECKPOINT_FORMAT_VERSION = "titan-v2.4"
 
 """Write a self-describing HDF5 checkpoint containing primary state, controller, and TOML config."""
 function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig)
     validate_config(cfg)
     check_ir_storage(state,cfg)
+    check_density_storage(state,cfg)
     size(state.ir_history)==ir_shape(state.nz,cfg) && all(isfinite,state.ir_history) ||
         error("Invalid angular history")
     mkpath(dirname(abspath(path)))
     tmp = path * ".tmp"
     h5open(tmp, "w") do f
-        attrs(f)["format_version"] = cfg.radiation.compensated_exchange ? CHECKPOINT_FORMAT_VERSION : "titan-v2.2"
+        attrs(f)["format_version"] = cfg.hydro.compensated_density ? CHECKPOINT_FORMAT_VERSION :
+                                    cfg.radiation.compensated_exchange ? "titan-v2.3" : "titan-v2.2"
         attrs(f)["config_toml"]    = config_to_toml(cfg)
 
         g_meta = create_group(f, "meta")
@@ -42,6 +46,7 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
         g_st["u"]   = state.u
         g_st["w"]   = state.w
         g_st["rho"] = state.rho
+        cfg.hydro.compensated_density && (g_st["rho_lo"] = state.rho_lo)
         g_st["T"]   = state.T
         if state.ngroups > 0
             g_st["F"] = state.F
@@ -82,7 +87,7 @@ end
 function load_checkpoint(path::AbstractString)
     return h5open(path, "r") do f
         ver = read_attribute(f, "format_version")
-        ver in ("titan-v2.0", "titan-v2.1", "titan-v2.2", CHECKPOINT_FORMAT_VERSION) ||
+        ver in ("titan-v2.0", "titan-v2.1", "titan-v2.2", "titan-v2.3", CHECKPOINT_FORMAT_VERSION) ||
             error("Unsupported checkpoint format `$ver` (expected `$CHECKPOINT_FORMAT_VERSION`)")
         cfg = try
             config_from_toml(read_attribute(f, "config_toml"))
@@ -115,6 +120,10 @@ function load_checkpoint(path::AbstractString)
         u   = Vector{Float64}(read(g_st["u"]))
         w   = Vector{Float64}(read(g_st["w"]))
         rho = Vector{Float64}(read(g_st["rho"]))
+        density = cfg.hydro.compensated_density
+        (ver==CHECKPOINT_FORMAT_VERSION)==density==haskey(g_st,"rho_lo") ||
+            error("Density storage and checkpoint format disagree")
+        rho_lo = density ? Vector{Float64}(read(g_st["rho_lo"])) : Float64[]
         T   = Vector{Float64}(read(g_st["T"]))
         F       = ngroups  > 0 ? Matrix{Float64}(read(g_st["F"]))       : zeros(Float64, 0, nz + 1)
         E       = ngroups  > 0 ? Matrix{Float64}(read(g_st["E"]))       : zeros(Float64, 0, nz)
@@ -129,9 +138,9 @@ function load_checkpoint(path::AbstractString)
         # Older checkpoints advanced just E. No previous lost increments
         # can be inferred from the separate angular solution.
         wide = cfg.radiation.compensated_exchange
-        (ver == CHECKPOINT_FORMAT_VERSION) == wide == haskey(g_st,"E_lo") ||
+        wide == haskey(g_st,"E_lo") && (density || (ver=="titan-v2.3")==wide) ||
             error("Compensated exchange and checkpoint format disagree")
-        has_lo = ver == "titan-v2.2" && cfg.radiation.transient_ir
+        has_lo = (density || ver=="titan-v2.2") && !wide && cfg.radiation.transient_ir
         haskey(g_st,"ir_lo")==has_lo || error("IR remainder and checkpoint format disagree")
         E_lo = if wide
             Matrix{Float64}(read(g_st["E_lo"]))
@@ -155,8 +164,9 @@ function load_checkpoint(path::AbstractString)
             nz, ngroups, nspecies, nnuc, nh2lev,
             step, time, time_lo, dt, dt_next,
             r, m, u, F, w, rho, T, E, x_chem, Y_nuc, h2_pops,
-            ir, E_lo, ctrl,
+            ir, E_lo, rho_lo, ctrl,
         )
+        check_density_storage(st,cfg)
         check_ir_storage(st,cfg)
         return (st, cfg)
     end

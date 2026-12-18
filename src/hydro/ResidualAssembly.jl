@@ -214,6 +214,7 @@ end
     nz   = st.nz
     nb   = nz + 1
     ng   = L.ng
+    length(st.rho_lo)==density_length(nz,cfg) || throw(DimensionMismatch("Density remainders"))
     if cfg.radiation.compensated_exchange
         size(st.E_lo)==(ng,nz) && old.ir !== nothing && size(old.ir.energy_lo)==(ng,nz) ||
             throw(DimensionMismatch("Missing radiation remainders for compensated exchange"))
@@ -246,7 +247,12 @@ end
             Fn[g, j] = st.F[g, j] + sc.s_F[g, j] * δ[off + idx_F(L, g)]
         end
         if j <= nz
-            dn[j] = _density_update(st.rho[j],δ[off + L.id])
+            if isempty(st.rho_lo)
+                dn[j] = _density_update(st.rho[j],δ[off + L.id])
+                rws.rho_lo[j] = 0.0
+            else
+                dn[j],rws.rho_lo[j] = _density_update(st.rho[j],st.rho_lo[j],δ[off + L.id])
+            end
             Tn[j] = st.T[j]   * exp(δ[off + L.it])
             for g in 1:ng
                 d = δ[off + idx_E(L,g)]
@@ -953,7 +959,7 @@ end
     # 6c. CONTINUITY EQUATION (ID) for k = 1..nz (and identity at nb)
     @inbounds for k in 1:nz
         off = (k - 1) * neqn
-        R[off + L.id] = _mass_storage(dn[k],dVn[k],old.gas[k]) / dt + dmdt[k + 1] - dmdt[k]
+        R[off + L.id] = _mass_storage(dn[k],dVn[k],old.gas[k],rws.rho_lo[k]) / dt + dmdt[k + 1] - dmdt[k]
     end
     R[(nb - 1) * neqn + L.id] = δ[(nb - 1) * neqn + L.id]
 
@@ -1135,7 +1141,7 @@ end
         cond_div = lcond ? (Aθ[k + 1] * F_cond[k + 1] - Aθ[k] * F_cond[k]) : zero(T)
         turb_xch = ltdc ? Q_gas[k] : zero(T)
 
-        R[off + L.it] = _internal_storage(dn[k],dVn[k],en[k],old.gas[k]) / dt +
+        R[off + L.it] = _internal_storage(dn[k],dVn[k],en[k],old.gas[k],rws.rho_lo[k]) / dt +
                         (dmdt[k + 1] * e_face[k + 1] - dmdt[k] * e_face[k]) +
                         pθ[k] * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) + av_heat[k] +
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
@@ -1159,7 +1165,7 @@ end
         # whose own quadratic correction is already included in kstar.
         if θ != 0.5
             for k in 1:nz
-                dm = _mass_storage(dn[k],dVn[k],old.gas[k])
+                dm = _mass_storage(dn[k],dVn[k],old.gas[k],rws.rho_lo[k])
                 q = binding_quadratic(k,rθ,mn,old.m,dm)
                 R[(k-1)*neqn+L.it] += (1-2θ)*q/dt
             end

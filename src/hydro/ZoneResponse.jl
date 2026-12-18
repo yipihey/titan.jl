@@ -1584,6 +1584,7 @@ struct _ResidWS{T,CR}
     dn::Vector{T}; Tn::Vector{T}
     En::Matrix{T}; Fn::Matrix{T}; xn::Matrix{T}; Yn::Matrix{T}
     E_lo::Matrix{Float64}
+    rho_lo::Vector{Float64}
     rθ::Vector{T}; uθ::Vector{T}; mθ::Vector{T}; wθ::Vector{T}
     Aθ::Vector{T}; ug::Vector{T}; ur::Vector{T}
     dVn::Vector{T}; dVθ::Vector{T}; dmn::Vector{T}; dmθ::Vector{T}
@@ -1621,7 +1622,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
         Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ns, nz), Matrix{T}(undef, ny_eff, nz),
-        Matrix{Float64}(undef, ng, nz),
+        Matrix{Float64}(undef, ng, nz), Vector{Float64}(undef,nz),
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),

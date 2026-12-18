@@ -9,7 +9,7 @@ module EnergyLedger
 
 using ..Constants: G_NEWTON, A_RAD
 using ..Config: TitanConfig
-using ..State: SimState
+using ..State: SimState, density_tail
 using ..MeshMotion: is_spherical, face_area, zone_volume
 using ..Gravity: outer_specific_energy, ExternalHalo, halo_potential, halo_mass, gr_factor
 using ..TDC: tdc_pturb
@@ -47,7 +47,7 @@ function _energy_components(st::SimState, cfg::TitanConfig, ext_halo)
         # Half the mass of each neighbouring shell belongs to the node.
         # The missing shell at either end has zero mass.
         volume = k <= nz ? zone_volume(st.r[k], st.r[k+1], sph) : 0.0
-        dm = k <= nz ? _Wide(st.rho[k]) * volume : _Wide(0.0)
+        dm = k <= nz ? _Wide(st.rho[k],density_tail(st,k)) * volume : _Wide(0.0)
         mass = (previous + dm) * 0.5
         previous = dm
         E_kin += mass * 0.5 * st.u[k] * st.u[k]

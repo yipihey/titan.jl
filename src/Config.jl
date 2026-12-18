@@ -26,6 +26,7 @@ Base.@kwdef struct HydroConfig
     cqvis::Float64         = 4.0 / 3.0     # stress-tensor coefficient (TITAN start*.f: 4/3)
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
     compatible_gravity_work::Bool = false  # experimental, fixed spherical Newtonian grid
+    compensated_density::Bool = false     # retain rounded increments in fixed-grid gas storage
     hydrostatic::Bool      = false         # drop du/dt in momentum row
 end
 
@@ -124,6 +125,8 @@ function validate_config(cfg::TitanConfig)
     0 <= cfg.convection.alpha_t < Inf || error("Invalid convection.alpha_t")
     cfg.mesh.geometry in (:planar, :spherical) || error("Invalid mesh.geometry: $(cfg.mesh.geometry)")
     cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
+    cfg.hydro.compensated_density && cfg.mesh.mode !== :eulerian &&
+        throw(ArgumentError("Density remainders require a fixed grid"))
     if cfg.hydro.compatible_gravity_work
         cfg.mesh.geometry == :spherical && cfg.mesh.mode == :eulerian &&
             cfg.mesh.regular_centre && cfg.mesh.inner_mass == 0 &&
@@ -216,6 +219,7 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
+        s isa HydroConfig && f === :compensated_density && !s.compensated_density && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue
         s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:h2_local_start) && !getfield(s,f) && continue

@@ -87,11 +87,25 @@ mutable struct SimState
     # Rounding remainders for the leading radiation groups, in E order.
     # Zero rows without angular history, one for IR or all for exchange.
     E_lo::Matrix{Float64}
+    # Unrounded part of density for the conserved storage products.
+    rho_lo::Vector{Float64}
     # Step controller state
     ctrl::StepControllerState
 end
 
 ir_shape(nz,cfg) = cfg.radiation.transient_ir ? (nz*(nz+1)÷2,4) : (0,0)
+density_length(nz,cfg) = cfg.hydro.compensated_density ? nz : 0
+@inline density_tail(st,k) = isempty(st.rho_lo) ? 0.0 : st.rho_lo[k]
+
+function check_density_storage(st,cfg)
+    length(st.rho_lo)==density_length(st.nz,cfg) || throw(DimensionMismatch("Density remainders"))
+    length(st.rho)==st.nz || throw(DimensionMismatch("Shell densities"))
+    for k in eachindex(st.rho_lo)
+        rho,lo = st.rho[k],st.rho_lo[k]
+        isfinite(rho) && rho>0 && isfinite(lo) && rho+lo==rho ||
+            error("Invalid density remainder in shell $k")
+    end
+end
 energy_shape(nz,cfg) = (cfg.radiation.compensated_exchange ? cfg.radiation.ngroups :
                        Int(cfg.radiation.transient_ir), nz)
 
@@ -148,6 +162,7 @@ function SimState(nz::Int, cfg::TitanConfig;
         zeros(Float64, ns, nz),
         Y_nuc,
         zeros(Float64, nh2lev, nz), zeros(ir_shape(nz,cfg)), zeros(energy_shape(nz,cfg)),
+        zeros(density_length(nz,cfg)),
         StepControllerState(),
     )
 end
@@ -158,14 +173,15 @@ function Base.copy(s::SimState)
         s.step, s.time, s.time_lo, s.dt, s.dt_next,
         copy(s.r), copy(s.m), copy(s.u), copy(s.F), copy(s.w),
         copy(s.rho), copy(s.T), copy(s.E), copy(s.x_chem), copy(s.Y_nuc), copy(s.h2_pops),
-        copy(s.ir_history), copy(s.E_lo), copy(s.ctrl),
+        copy(s.ir_history), copy(s.E_lo), copy(s.rho_lo), copy(s.ctrl),
     )
 end
 
 function Base.copyto!(dst::SimState, src::SimState)
     dst.nz == src.nz && dst.ngroups == src.ngroups &&
         dst.nspecies == src.nspecies && dst.nnuc == src.nnuc &&
-        dst.nh2lev == src.nh2lev && size(dst.E_lo)==size(src.E_lo) ||
+        dst.nh2lev == src.nh2lev && size(dst.E_lo)==size(src.E_lo) &&
+        length(dst.rho_lo)==length(src.rho_lo) ||
         error("SimState shape mismatch in copyto!")
     dst.step    = src.step
     dst.time    = src.time
@@ -185,6 +201,7 @@ function Base.copyto!(dst::SimState, src::SimState)
     copyto!(dst.h2_pops, src.h2_pops)
     copyto!(dst.ir_history, src.ir_history)
     copyto!(dst.E_lo, src.E_lo)
+    copyto!(dst.rho_lo, src.rho_lo)
     copyto!(dst.ctrl, src.ctrl)
     return dst
 end
@@ -196,7 +213,7 @@ function Base.isequal(a::SimState, b::SimState)
            isequal(a.dt, b.dt) && isequal(a.dt_next, b.dt_next) &&
            isequal(a.r, b.r) && isequal(a.m, b.m) && isequal(a.u, b.u) &&
            isequal(a.F, b.F) && isequal(a.w, b.w) &&
-           isequal(a.rho, b.rho) && isequal(a.T, b.T) &&
+           isequal(a.rho, b.rho) && isequal(a.rho_lo,b.rho_lo) && isequal(a.T, b.T) &&
            isequal(a.E, b.E) && isequal(a.x_chem, b.x_chem) &&
            isequal(a.Y_nuc, b.Y_nuc) && isequal(a.h2_pops, b.h2_pops) &&
            isequal(a.ir_history,b.ir_history) && isequal(a.E_lo,b.E_lo) && isequal(a.ctrl, b.ctrl)

@@ -27,6 +27,7 @@ using ForwardDiff: value
 using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_MAX_SLOTS, titan_slot, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
+using ..State: density_tail, density_length
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
 using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
@@ -722,6 +723,21 @@ end
     updated + updated*(d-value(d))
 end
 
+# Compensate the addition of a small log-density correction. The low
+# word tracks representational loss, not an estimate of the mass error.
+# exp and expm1 still have binary64 accuracy. Use the same factor-of-two
+# split as the one-word update so large decreases retain their scale.
+@inline function _density_update(rho,lo,d::Float64)
+    iszero(d) && return rho,lo
+    r = _Wide(rho,lo)
+    z = abs(d)<=log(2.) ? r+r*expm1(d) : r*exp(d)
+    z.hi,z.lo
+end
+@inline function _density_update(rho,lo,d::ForwardDiff.Dual)
+    hi,tail = _density_update(rho,lo,value(d))
+    hi+hi*(d-value(d)),tail
+end
+
 # Same positive map as posmap. Form the factor in two parts before
 # multiplication so a relative update smaller than eps(1)/2 survives.
 @inline function _ir_update(E,lo,d::Float64)
@@ -799,7 +815,11 @@ function apply_update!(st::SimState, δ::AbstractVector{Float64}, sc::NewtonScal
             st.w[j] += α * sc.s_w[j] * δ[off + L.iw]
         end
         if j <= nz
-            st.rho[j] = _density_update(st.rho[j],α * δ[off + L.id])
+            if isempty(st.rho_lo)
+                st.rho[j] = _density_update(st.rho[j],α * δ[off + L.id])
+            else
+                st.rho[j],st.rho_lo[j] = _density_update(st.rho[j],st.rho_lo[j],α * δ[off + L.id])
+            end
             st.T[j]   *= exp(α * δ[off + L.it])
             for g in 1:ng
                 d = α * δ[off + idx_E(L, g)]
@@ -841,8 +861,8 @@ struct GasStorage
     mass::_Wide
     internal::_Wide
 end
-@inline function GasStorage(rho::Float64,V::Float64,e::Float64)
-    m = _Wide(rho)*V
+@inline function GasStorage(rho::Float64,V::Float64,e::Float64,lo::Float64=0.)
+    m = _Wide(rho,lo)*V
     GasStorage(m,m*e)
 end
 
@@ -850,11 +870,11 @@ end
 # primal value so that the differentiated and scalar residuals agree.
 @inline _storage_delta(x::Float64,delta::_Wide) = Float64(delta)
 @inline _storage_delta(x::ForwardDiff.Dual,delta::_Wide) = (x-value(x))+Float64(delta)
-@inline function _mass_storage(rho,V,old::GasStorage)
-    _storage_delta(rho*V,_Wide(value(rho))*value(V)-old.mass)
+@inline function _mass_storage(rho,V,old::GasStorage,lo=0.)
+    _storage_delta(rho*V,_Wide(value(rho),lo)*value(V)-old.mass)
 end
-@inline function _internal_storage(rho,V,e,old::GasStorage)
-    _storage_delta(rho*V*e,_Wide(value(rho))*value(V)*value(e)-old.internal)
+@inline function _internal_storage(rho,V,e,old::GasStorage,lo=0.)
+    _storage_delta(rho*V*e,_Wide(value(rho),lo)*value(V)*value(e)-old.internal)
 end
 
 """Old-state conserved quantities passed into `residual!` (supports both BE/θ and TR-BDF2 BDF2 stage)."""
@@ -1025,7 +1045,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
-        copy(kstar), GasStorage.(st.rho,dV,e_int), cfg.radiation.transient_ir ?
+        copy(kstar), [GasStorage(st.rho[k],dV[k],e_int[k],density_tail(st,k)) for k in 1:nz], cfg.radiation.transient_ir ?
             TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.E_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )

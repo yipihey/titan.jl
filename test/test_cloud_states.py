@@ -9,6 +9,23 @@ from compare_cloud_states import check_control, compare, differences, checkpoint
 
 
 class CloudStates(unittest.TestCase):
+    def test_density_remainders(self):
+        old = '"[hydro]\n[ radiation ]"'
+        new = '"[hydro]\ncompensated_density = true\n[ radiation ]"'
+        a = dict(r=[0.,1.,2.],rho=[1.,1.])
+        b = dict(a,rho_lo=[0.,2**-59])
+        def run(**flags):
+            with patch("compare_cloud_states.read",side_effect=[(old,(1.,0.),a),(new,(1.,0.),b)]):
+                return {r["field"]:r for r in compare("a","b",**flags)}
+        with self.assertRaises(ValueError):
+            run()
+        result = run(compensated_density=True)
+        self.assertEqual(result["rho"]["max_abs"],2**-59)
+        self.assertEqual(result["rho"]["max_abs_index"],2)
+        self.assertEqual(checkpoint_time('"titan-v2.4"',dict(time=1,time_lo=0)),(1.,0.))
+        with self.assertRaises(ValueError):
+            run(compensated_density=True,refine_time=True)
+
     def test_checkpoint_time(self):
         meta = dict(time="1")
         self.assertEqual(checkpoint_time('"titan-v2.0"',meta),(1.,0.))

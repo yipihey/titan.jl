@@ -10,7 +10,7 @@ module Trbdf2
 
 using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
-using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage
+using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage, check_density_storage, density_tail
 import ..TimeRays
 using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
 using ..Gravity: binding_quadratic
@@ -212,6 +212,7 @@ end
 # A fresh cloud must have the same isotropic initial condition in both
 # representations. Do not synthesize angular data from a later moment.
 function _check_ir(st,cfg,bc)
+    check_density_storage(st,cfg)
     check_ir_storage(st,cfg)
     size(st.ir_history)==ir_shape(st.nz,cfg) || throw(DimensionMismatch("IR history"))
     cfg.radiation.transient_ir || return
