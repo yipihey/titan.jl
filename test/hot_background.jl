@@ -65,6 +65,18 @@ function measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe=nothing,verify_h
     end
 end
 
+function internal_faces(faces,row,sink,w,cfg)
+    # Save the angular solution before the history projection.
+    for j in 2:length(w.rθ)-1
+        area=w.Aθ[j]
+        angular=C_LIGHT*sink[:ir_power_c][j]/area
+        weight=Titan.Residuals._face_tie(w,1,j,cfg.radiation)
+        net=C_LIGHT*Titan.Residuals._ir_face_power(w,j,w.f_edd[1,j],weight,0.)/area
+        Experiment.append_row(faces,(;row.parts,row.seq,row.theta,face=j,r=w.rθ[j],
+            comoving=w.Fθ[1,j],net,angular,weight,ratio=w.Eθ[1,j-1]/row.bath))
+    end
+end
+
 function window_background(lit,root,dir,path,start,stop;beam_check=nothing)
     @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
     @assert start<stop
@@ -80,15 +92,7 @@ function window_background(lit,root,dir,path,start,stop;beam_check=nothing)
         surface_bands(bands,(;row.parts,row.seq),row,w,cfg)
         @assert iszero(row.band_edge) && w.ur==w.uθ
         isnothing(beam_check) || beam_check(row,sink,w,stage,bc,dt,cfg)
-        # Save the angular solution before the history projection.
-        for j in 2:length(w.rθ)-1
-            area=w.Aθ[j]
-            angular=C_LIGHT*sink[:ir_power_c][j]/area
-            weight=Titan.Residuals._face_tie(w,1,j,cfg.radiation)
-            net=C_LIGHT*Titan.Residuals._ir_face_power(w,j,w.f_edd[1,j],weight,0.)/area
-            Experiment.append_row(faces,(;row.parts,row.seq,row.theta,face=j,r=w.rθ[j],
-                comoving=w.Fθ[1,j],net,angular,weight,ratio=w.Eθ[1,j-1]/row.bath))
-        end
+        internal_faces(faces,row,sink,w,cfg)
     end
     for parts in (1,2,4)
         a=initial

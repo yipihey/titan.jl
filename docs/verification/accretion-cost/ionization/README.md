@@ -98,6 +98,9 @@ sensitivity separately from the controller's stage curvature.
 The [two-sided transport comparison](interface/README.md) follows
 the same initial state across the three intervals and checks whether
 the interior flux difference survives a change of angular matching.
+The [angular and radial tests](angular/README.md) isolate the incoming
+illumination, compare the stationary flux with an independent integral
+and repeat the first coupled step with finer angular sampling.
 
 The largest change in mean net IR flux occurs at the outer face of
 shell 32, face 33 counting the origin as face 1. At this location
