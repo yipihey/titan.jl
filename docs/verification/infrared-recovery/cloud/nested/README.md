@@ -3,6 +3,31 @@
 [Shared faces](shared.csv) · [Shell integrals](shells.csv) · [Totals](totals.csv)
 · [Initial histories and provenance](start.tar.xz)
 
+## Does a CMB floor matter during collapse?
+
+The [101-shell history](cmb.csv) covers every saved endpoint from
+step 0 through 420 (4.35428 Myr). Each row includes the checkpoint
+SHA-256. None of the 42,521 shell samples has gas colder than 54.5 K or
+angle-averaged IR energy below the incident bath. The coolest gas reaches
+104.503 K at step 159. Sum both words of the stored IR energy when
+subtracting the background. At step 1 the edge excess is just
+2.62 × 10⁻²¹ of the bath. This test cannot exclude deficits in individual
+directions or during Newton iterations. The separate [Run 99 boundary
+replay](../transfer/precision/ledger/storage/run99/boundary/through1308/mass/edge/README.md)
+measures net flux directly.
+
+Use the cloud101 run below through at least step 420. The small start
+archive covers only the beginning. The history can be checked while
+later steps are still being written.
+
+```bash
+w=$(mktemp -d)
+PYTHONPATH=test:scripts python3 -B test/check_cmb_history.py "$out/cloud101" 420 "$w/cmb.csv"
+cmp "$w/cmb.csv" docs/verification/infrared-recovery/cloud/nested/cmb.csv
+```
+
+## Grids and initial conditions
+
 Both clouds start at the origin with a static halo and a 20,000 solar
 mass gas inventory. The 202-shell run divides the central sphere into
 two equal radial intervals and divides the other 100 shells logarithmically.
