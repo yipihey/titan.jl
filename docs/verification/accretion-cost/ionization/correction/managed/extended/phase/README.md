@@ -79,6 +79,10 @@ linear interpolant of the trial still gives 1,009 cm/s. This is
 a timestep refinement from the state before the transition. Quadratic
 fits are sensitivity checks only. They need not preserve positivity.
 
+The [offline timing check](turbulence/README.md) compares two
+forecasts made before the stop and measures how much the inferred
+heat depends on when the snapshots were saved.
+
 The alignment table stores trial minus parent at the largest absolute
 difference in each field. Indexing starts at one for shells and faces.
 `exact` names the path with a saved state. `before_delta` and

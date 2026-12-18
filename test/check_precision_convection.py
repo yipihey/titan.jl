@@ -1,4 +1,4 @@
-"""Check the Run 99 transition at face 13 over a shared physical interval."""
+"""Check a turbulent stop at both stages and across timestep refinements."""
 from math import fsum, sqrt
 from pathlib import Path
 import struct
@@ -8,29 +8,29 @@ from check_compensated_exchange import check_control
 from check_growth_window import trajectory
 from check_thermal_grid import profiles
 from cloud_ledger_balance import consistent, rows
-from cloud_prefix import attributes, clock_after, pinned_provenance
+from cloud_prefix import attributes, clock_after, pinned_provenance, recorded_span
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read
 from compare_projection_window import records, save, summary
 from force_window import saved_frames
 from refinement_cost import stamp
 
-START, STOP, ZONE = 1103, 1104, 12
+START, ZONE = 1103, 12  # original Run 99 sample
 GAMMA = 2-sqrt(2)
 B = (1-GAMMA)**2/(GAMMA*(2-GAMMA))
 C = (1-GAMMA)/(2-GAMMA)
 
 
-def check_frames(root):
+def check_frames(root,start=START,face=ZONE+1):
     def single(x):
         return struct.unpack("f",struct.pack("f",x))[0]
-    for step,epoch,frame in saved_frames(root,START,STOP,precise=True):
+    for step,epoch,frame in saved_frames(root,start,start+1,precise=True):
         _,t,s = read(checkpoint(root,step),precise=True)
         check(t==epoch,"Changed frame time")
         for i,speed in enumerate(s["w"][1:-1]):
             check(frame["parcel_speed"][i]==single(speed) and
                   frame["cv_w"][i]==single((speed+s["w"][i])/2/1e5),"Wrong face or speed units")
-        yield dict(step=step,zone=ZONE,**{key:frame[key][ZONE-1] for key in
+        yield dict(step=step,zone=face-1,**{key:frame[key][face-2] for key in
                    ("cv_w","parcel_speed","parcel_buoyancy","parcel_flux")})
 
 
@@ -48,12 +48,13 @@ def forecast(old,b,a,model):
     return min(times,default=(float("inf"),None))
 
 
-def screen(root,first=1062,last=1131):
+def screen(root):
     # Only evaluate against the actual next endpoint. A shorter retry
     # gives no ground truth for the rest of the original proposal.
     pin=root/"pin"
-    check(1062<=first<=last,"Three preceding states required")
-    steps=range(first-3,last+1)
+    lo,hi = recorded_span(pin,1)
+    check(lo+3<=hi,"Three preceding states required")
+    steps=range(lo,hi+1)
     pinned_provenance(root,pin/"prefix.sha256",steps)
     dt={int(r["step"]):float(r["dt_s"]) for r in records(pin/"solver.csv")}
     speeds={}
@@ -72,26 +73,30 @@ def screen(root,first=1062,last=1131):
                        match=int(t<=dt[k] and j in stopped))
 
 
-def interval(root,path,stepsizes,data,original,previous):
+def interval(root,path,stepsizes,data,original,previous,*,face=ZONE+1):
     p=len(stepsizes)
+    start = int(previous["step"])
+    zone = face-1  # checkpoint velocity array uses zero-based face indices
+    check(int(original["step"])==start+1 and zone>0,"Expected a single interior-face interval")
     t = stamp(previous,"time")
     goals = []
     for h in stepsizes:
         t = clock_after(t,h)
         goals.append(t)
-    steps,last = trajectory(root,path,START,previous,[original],targets=goals)
+    steps,last = trajectory(root,path,start,previous,[original],targets=goals)
     check([float(r["dt_s"]) for r in steps]==stepsizes,"Unexpected accepted steps")
     if p==1:
         check_control(root,path,steps,[original])
     check(len(data)==2*p,"Incomplete stage trace")
-    cfg,_,s = read(checkpoint(root,START),precise=True)
+    cfg,_,s = read(checkpoint(root,start),precise=True)
+    check(zone<len(s["w"])-1 and s["w"][zone]>0,"Expected a moving interior face")
     zero = []
     live = [0.]
     for i,h in enumerate(stepsizes,1):
-        k = START+i
+        k = start+i
         elapsed0 = fsum(stepsizes[:i-1])
         tr,end = data[2*i-2:2*i]
-        check(tr["history"]==s["w"][ZONE] and tr["start"]==end["start"] and
+        check(tr["history"]==s["w"][zone] and tr["start"]==end["start"] and
               tr["finish"]==end["finish"],"Wrong old speed or stored energy")
         if i>1:
             check(tr["start"]==data[2*i-3]["finish"],"Discontinuous energy")
@@ -100,8 +105,8 @@ def interval(root,path,stepsizes,data,original,previous):
                 (end,1.,C*h,1.,"trial",elapsed0+h)):
             c,_,s = read(path/f"{name}-{k}.h5",precise=True)
             check(c==cfg and (r["i"],r["step"],r["j"],r["dt"],r["theta"],r["weight"])==
-                  (i,k,ZONE+1,dt,theta,weight),"Changed stage or solver settings")
-            speed = s["w"][ZONE]
+                  (i,k,face,dt,theta,weight),"Changed stage or solver settings")
+            speed = s["w"][zone]
             check(speed==r["speed"] and speed>=0 and r["v"]==theta*speed+(1-theta)*r["history"],
                   "Inconsistent stage speed")
             if speed==0:
@@ -145,36 +150,46 @@ def interval(root,path,stepsizes,data,original,previous):
     return result,summary(path.name,steps),last
 
 
-def report(root,folder,path,out):
+def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),predicted=True):
     pin=root/"pin"
+    first,last=recorded_span(pin,1)
+    check(first+3<=start+1<=last and parts and parts[0]==1 and
+          all(q==2*p for p,q in zip(parts,parts[1:])),"Expected successive halvings")
     events=list(screen(root))
-    previous,original=[s for s in records(pin/"solver.csv") if START<=int(s["step"])<=STOP]
+    previous,original=[s for s in records(pin/"solver.csv") if start<=int(s["step"])<=start+1]
     dt=float(original["dt_s"])
-    sizes={str(k):[dt/k]*k for k in (1,2,4,8,16)}
-    for model in ("linear","quadratic"):
-        event,=[r for r in events if r["step"]==STOP and r["model"]==model]
-        check(event["zone"]==ZONE and event["match"],"Unexpected first face to stop")
+    sizes={str(k):[dt/k]*k for k in parts}
+    for model in (("linear","quadratic") if predicted else ()):
+        event,=[r for r in events if r["step"]==start+1 and r["model"]==model]
+        check(event["zone"]==face-1 and event["match"],"Unexpected first face to stop")
         t=event["prediction_s"]
         sizes[model]=[t,dt-t]
     out.mkdir()
     save(out/"events.csv",events)
-    save(out/"frames.csv",check_frames(root))
+    save(out/"frames.csv",check_frames(root,start,face))
     totals,work,changes=[],[],[]
     endpoints={}
     for name,durations in sizes.items():
         group=list(rows(path/(name+".csv")))
         check(all(r["parts"]==len(durations) for r in group),"Unexpected stage grid")
-        result,cost,last=interval(root,folder/name,durations,group,original,previous)
+        result,cost,last=interval(root,folder/name,durations,group,original,previous,face=face)
         totals.append(dict(schedule=name,**result))
         work.append(cost)
         endpoints[name]=last
+    finest = str(parts[-1])
     for name in sizes:
-        if name!="16":
-            changes.extend(dict(schedule=name,**r) for r in profiles(endpoints["16"],endpoints[name]))
+        if name!=finest:
+            changes.extend(dict(schedule=name,**r) for r in profiles(endpoints[finest],endpoints[name]))
     save(out/"energy.csv",totals)
     save(out/"work.csv",work)
-    save(out/"profiles.csv",changes)
+    if changes:
+        save(out/"profiles.csv",changes)
 
 
 if __name__=="__main__":
-    report(*map(Path,sys.argv[1:]))
+    if sys.argv[1:2]==["--event"]:
+        start,face=map(int,sys.argv[2:4])
+        report(*map(Path,sys.argv[4:8]),start=start,face=face,
+               parts=tuple(map(int,sys.argv[8:])),predicted=False)
+    else:
+        report(*map(Path,sys.argv[1:]))

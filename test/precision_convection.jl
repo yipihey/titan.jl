@@ -70,16 +70,16 @@ function stage_data(st,old,cfg,bc,L,dt,theta,j)
     (;values,dm=copy(w.dmn))
 end
 
-function analyze(root,path,out,parts)
+function analyze(root,path,out,parts,start,j)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
-    stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),1103:1104)
+    stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:start+1)
     @assert cfg.hydro.compatible_gravity_work && cfg.convection.enabled
-    a=archived_cloud_state(root,cfg,1103)
+    a=archived_cloud_state(root,cfg,start)
     L=Experiment.check_layout(a,cfg)
-    j=13
+    @assert 2<=j<=a.nz && a.w[j]>0 && iszero(stop.w[j])
     energy(m,v)=sum(mass(m,i)*v[i]^2 for i in 2:a.nz)
     for i in 1:parts
-        step=1103+i
+        step=start+i
         tr,c=Titan.load_checkpoint(joinpath(path,"tr-only-$step.h5"))
         b,d=Titan.load_checkpoint(joinpath(path,"trial-$step.h5"))
         @assert cfg==c==d && b.step==step && a.r==tr.r==b.r
@@ -98,9 +98,15 @@ function analyze(root,path,out,parts)
     @assert _clock(a)==_clock(stop) && (parts!=1 || isequal(a,stop))
 end
 
+start,face = if first(ARGS)=="--event"
+    popfirst!(ARGS)
+    parse(Int,popfirst!(ARGS)),parse(Int,popfirst!(ARGS))
+else
+    1103,13  # original Run 99 replay
+end
 mkdir(ARGS[4])
 replay_tables(ARGS[1],ARGS[2])
 for k in ARGS[5:end]
     n=k in ("linear","quadratic") ? 2 : parse(Int,k)
-    analyze(ARGS[2],joinpath(ARGS[3],k),joinpath(ARGS[4],"$k.csv"),n)
+    analyze(ARGS[2],joinpath(ARGS[3],k),joinpath(ARGS[4],"$k.csv"),n,start,face)
 end
