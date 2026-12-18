@@ -10,6 +10,9 @@ that the physical formation temperature depends so strongly on resolution.
 [All 93 observations](onset.csv) · [Replay data](samples.tar.xz) ·
 [Checksums](inputs.sha256) · [Dissociation history](../README.md)
 
+See the [Run 102 timestep replay](controller/README.md) for the
+temperature and radiation error terms later in the collapse.
+
 ## Three relevant samples
 
 Face numbers below count shell outer edges, starting at 1. The solver's
