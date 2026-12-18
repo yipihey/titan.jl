@@ -163,7 +163,12 @@ end
             grid = (;v=points,widths,weights=ones(length(points)))
             for shift in ([0.,0.,0.],[0.,9.,-3.],[0.,-9.,3.]), first in 1:3
                 ray = (;first,shift)
-                active = H2Lines._ray_bins(ray,grid)
+                spans = fill(1:0,3)
+                active = H2Lines._ray_bins(ray,grid,spans)
+                @test active == H2Lines._ray_bins(ray,grid)
+                for k in first:3
+                    @test spans[k] == H2Lines._ray_bins((;first=k,shift),grid)
+                end
                 selected = findall(b->any(abs((b-leg*shift[k])/widths[k])<6
                                           for k in first:3 for leg in (-1,1)),points)
                 @test all(in(active),selected)
@@ -185,8 +190,8 @@ end
         coeff.α .= [1.0,-0.04]
         coeff.η .= [0.2,0.5]
         continuum = H2Lines.SpectralContinuum([0.2 0.0 -0.04; -0.1 0.3 0.1],fill(0.4,2,3))
-        nb = length(v)
-        for diagnostics in (false,true)
+        function compare_grid(grid,rays,diagnostics)
+            local nb = length(grid.v)
             work,full = H2ALIWorkspace(3,m_sub),H2ALIWorkspace(3,m_sub)
             scratch = (;I=fill(NaN,nb,2),D=fill(NaN,nb,2),Ic=fill(NaN,2),profile=fill(NaN,nb))
             H2Lines._formal!(work,coeff,m_sub,rays,grid,continuum,volume,scratch,diagnostics)
@@ -201,6 +206,17 @@ end
                 @test isequal(getproperty(work,name),getproperty(full,name))
             end
         end
+        static = H2Lines._rays([0.,1.,2.,3.],nothing,1)
+        for diagnostics in (false,true)
+            compare_grid(grid,rays,diagnostics)
+            # First illuminated after two intervening continuum segments.
+            # An inner contribution still heats the exterior on the way out.
+            compare_grid((;v=[8.,12.],widths,weights=[2.,2.]),static,diagnostics)
+            compare_grid((;v=[0.,3.,6.,9.,12.],widths,weights=[1.,2.,2.,2.,2.]),static,diagnostics)
+            # Include a completely empty ray, with no scratch initialization.
+            compare_grid((;v=[30.],widths,weights=[1.]),static,diagnostics)
+        end
+        nb = length(v)
         # Compare both population inputs directly with the final sweep.
         # The second case takes the shared unit-weight path on both legs.
         for factor in (1.0,eps()/128)

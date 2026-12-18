@@ -148,22 +148,40 @@ end
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool,
-               active=eachindex(grid.v))
+               spans=nothing)
     # Construct literal tags at the call sites. Passing Val(diagnostics)
     # here boxes the ray and grid arguments for dynamic dispatch.
     if diagnostics
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),active)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans)
     else
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),active)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans)
     end
 end
 
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},active) where diagnostics
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans) where diagnostics
     n = ws.nz
     inward = leg == -1
+    previous = 1:0
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
+        # Entering the cloud, bins outside the envelope have only seen
+        # continuum. Leaving it, population moments only need bins that
+        # can still hit a line. The final outward sweep must carry every
+        # line excess all the way to the surface for the energy ledger.
+        active = spans === nothing ? eachindex(grid.v) :
+                 spans[diagnostics && !inward ? ray.first : k]
+        if spans !== nothing && inward && active != previous
+            for i in eachindex(Ic)
+                if isempty(previous)
+                    fill!(view(I,active,i),Ic[i])
+                else
+                    fill!(view(I,first(active):first(previous)-1,i),Ic[i])
+                    fill!(view(I,last(previous)+1:last(active),i),Ic[i])
+                end
+            end
+            previous = active
+        end
         ds = ray.path[k]
         fraction = ray.area*ds/volume[k]
         if !(χc isa SpectralContinuum)
@@ -214,10 +232,12 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta
             ws.J_eff[i,k] += fraction*Je
+            if diagnostics || (inward && spans !== nothing)
+                Ic[i] = ec*base + S*qc
+            end
             if diagnostics
                 ws.Jbar[i,k] += fraction*J
                 ws.Lstar[i,k] += fraction*L
-                Ic[i] = ec*base + S*qc
                 # 4π directions, projected area of the annulus and dν/dv.
                 scale = 4π*ray.area*(tr.ν/C_LIGHT)
                 ws.Λ_cont[k] += scale*c*absorption/volume[k]
@@ -239,9 +259,11 @@ end
 # interval between extremes, including gaps and local continuum wings.
 # Expand from both ends of the sorted grid using the exact arithmetic
 # of the profile test. Computing shift ± 6*width can round differently.
-function _ray_bins(ray,grid)
+# Save the envelope for shells k through the surface, on both legs.
+# It can only grow as k decreases. The innermost entry covers the ray.
+function _ray_bins(ray,grid,spans=nothing)
     lo,hi = lastindex(grid.v)+1,firstindex(grid.v)-1
-    for k in ray.first:length(grid.widths)
+    for k in length(grid.widths):-1:ray.first
         shift = abs(ray.shift[k])
         width = grid.widths[k]
         while lo>firstindex(grid.v) && (grid.v[lo-1]+shift)/width > -_PROFILE_WIDTHS
@@ -250,6 +272,7 @@ function _ray_bins(ray,grid)
         while hi<lastindex(grid.v) && (grid.v[hi+1]-shift)/width < _PROFILE_WIDTHS
             hi += 1
         end
+        spans === nothing || (spans[k] = lo:hi)
     end
     lo:hi
 end
@@ -265,18 +288,16 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
         fill!(ws.luminosity,0.0)
     end
     (;I,D,Ic,profile) = scratch
+    spans = Vector{UnitRange{Int}}(undef,ws.nz)
     for ray in rays
-        active = _ray_bins(ray,grid)
+        active = _ray_bins(ray,grid,spans)
         isempty(active) && continue
-        for i in eachindex(coeff.bg)
-            @views fill!(I[active,i],coeff.bg[i])
-            diagnostics && fill!(view(D,active,i),0.0)
-        end
+        copyto!(Ic,coeff.bg)
         if diagnostics
-            copyto!(Ic,coeff.bg)
+            fill!(view(D,active,:),0.0)
         end
         for leg in (-1,1)
-            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,active)
+            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans)
         end
     end
     (!diagnostics || all(isfinite,ws.Jbar)) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||

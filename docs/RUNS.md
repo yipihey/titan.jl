@@ -319,6 +319,16 @@ signed line sources. The final sweep at the resulting populations
 recomputes both inputs along with `Jbar`, `Lstar`, continuum absorption
 and luminosity. Read these latter quantities only after the final sweep.
 
+Along an incoming ray, a velocity bin sees only the continuum until
+it first enters a line profile. For each transition the continuum is
+flat across that velocity grid. Propagate it once and copy its current
+intensity into bins as the range of possible line interactions grows.
+On the return leg, the population solve can drop bins beyond the
+remaining profiles. The final sweep follows the full ray range outward
+because line radiation can still escape or be absorbed by the continuum.
+Both legs use the existing Doppler profile test, including both signs of
+the projected velocity. No additional optical depth cutoff is used.
+
 Run `bin/titan test h2` without external tables. For an independent check with the v1 solver and data, see the
 [H₂ comparison and grid study](verification/h2/README.md). The
 [spin and transport check](verification/h2/iterated/README.md) explains
