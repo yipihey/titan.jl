@@ -8,7 +8,9 @@ run ID for a physical history. Every changed solver option in a replay
 starts a separate comparison.
 
 At the Run 99 mass crossing the [molecular-ion inventory](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/README.md)
-fails the trace assumption. The [boundary replay](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/edge/README.md)
+fails the trace assumption. [Finite-rate tests](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/finite/README.md)
+measure the force sensitivity and identify missing H₂⁺ radiation.
+The [boundary replay](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/edge/README.md)
 measures outward net radiation through the CMB. An [independent start](infrared-recovery/cloud/nested/README.md)
 checks the gas and IR background through step 420.
 

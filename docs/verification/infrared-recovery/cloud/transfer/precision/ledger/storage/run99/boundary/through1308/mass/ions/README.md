@@ -1,5 +1,9 @@
 # Molecular ions and pressure at the mass crossing
 
+The [finite-rate test](finite/README.md) recovers the pressure
+sensitivity with conserved molecular ions and six evolving radiation
+groups. Direct H₂⁺ continuum exchange remains unresolved.
+
 **Run 99 is a diagnostic trajectory.** The [production rate replay](species.csv)
 at step 1328 infers H₂⁺ consuming 56.259% of the central hydrogen nuclei
 in addition to those already assigned. H₂⁺ minus H⁻ would supply another
