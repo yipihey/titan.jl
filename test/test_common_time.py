@@ -5,6 +5,16 @@ from cloud_common_time import bracket, time, work
 
 
 class CommonTime(unittest.TestCase):
+    def test_exact_subdivision(self):
+        from check_adaptive_exchange import subdivide
+        t=2.0**46
+        # All the substeps are smaller than half a high-word spacing.
+        steps=[dict(time_s=t,time_lo_s=0.00390625,dt_s=0.00390625)]
+        self.assertEqual(subdivide((t,0.),steps,2),[(t,0.001953125),(t,0.00390625)])
+        steps[0]["time_lo_s"]=0.
+        with self.assertRaisesRegex(ValueError,"missed a parent clock"):
+            subdivide((t,0.),steps,2)
+
     def test_hydrogen_density_milestone(self):
         from cloud_spectrum import density_crossing
         cfg={"microphysics":{"x_primordial":0.75}}

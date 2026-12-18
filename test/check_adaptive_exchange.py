@@ -3,9 +3,9 @@
 The managed control must reproduce every archived state and all retry
 counts. The other schedules use only the final clock or explicit targets.
 """
+import argparse
 from pathlib import Path
 import subprocess
-import sys
 
 from check_accepted_exchange import audit as exchange
 from check_atomic_work import work
@@ -13,7 +13,7 @@ from check_growth_window import trajectory
 from check_precision_defect import fluxes, peaks
 from check_thermal_grid import profiles
 from cloud_common_time import history
-from cloud_prefix import pinned_provenance
+from cloud_prefix import clock_after, pinned_provenance
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read
 from compare_projection_window import reference_window, save, summary
@@ -44,7 +44,19 @@ def control(root,folder,ref,steps,costs):
                    extra_transfer=extra,wall_s=r["wall_s"])
 
 
-def compare(data,out,methods):
+def subdivide(start,steps,n):
+    """Reconstruct every target from accepted durations, preserving the low clock word."""
+    result=[]
+    t=start
+    for step in steps:
+        for _ in range(n):
+            t=clock_after(t,float(step["dt_s"])/n)
+            result.append(t)
+        check(t==stamp(step,"time"),"Subdivision missed a parent clock")
+    return result
+
+
+def compare(data,out,matched=False,parts=1):
     root=data/"span"
     pin=root/"pin"
     diag,costs=history(pin)
@@ -57,12 +69,26 @@ def compare(data,out,methods):
     out.mkdir()
     results,stages,errors=[],[],[]
     endpoints,flux={},{}
+    methods=["baseline","native"]
+    if matched:
+        methods.append("matched")
+    refinements=[n for n in (2,4) if n<=parts]
+    methods.extend(f"parts-{n}" for n in refinements)
+    targets_by_name={"matched":[stamp(r,"time") for r in ref]}
     for name in methods:
         folder=data/name
-        targets=[stamp(r,"time") for r in ref] if name=="matched" else None
+        targets=targets_by_name.get(name)
         steps,endpoints[name]=trajectory(root,folder,first,diag[0],ref,targets=targets)
         if name=="baseline":
             save(out/"control.csv",control(root,folder,ref,steps,costs))
+        if name=="native":
+            for n in refinements:
+                targets_by_name[f"parts-{n}"]=subdivide(stamp(diag[0],"time"),steps,n)
+        if targets is not None:
+            check([stamp(s,"time") for s in steps]==targets,"Unexpected intermediate steps")
+        if name=="parts-2":
+            final=endpoints[name]
+            subprocess.run(["h5diff","-q",final,folder/"restart"/final.name],check=True)
         verify=summary(name,steps)
         check(verify["duration_s"]==managed["duration_s"],"Duration mismatch")
         flux[name]=fluxes(initial,folder,steps)
@@ -81,8 +107,15 @@ def compare(data,out,methods):
     save(out/"bands.csv",stages)
     save(out/"local.csv",errors)
     pairs=[("baseline",n) for n in methods[1:]]
-    if "matched" in methods:
+    if matched:
         pairs.append(("native","matched"))
+    previous="native"
+    for n in refinements:
+        case=f"parts-{n}"
+        pairs.append((previous,case))
+        if matched:
+            pairs.append(("matched",case))
+        previous=case
     save(out/"profiles.csv",(dict(left=a,right=b,**row) for a,b in pairs
          for row in profiles(endpoints[a],endpoints[b])))
     save(out/"flux.csv",(row for pair in pairs for row in peaks(config,initial,flux,pair,interior=False)))
@@ -91,9 +124,9 @@ def compare(data,out,methods):
 if __name__=="__main__":
     if not __debug__:
         raise SystemExit("Enable assertions for this verification")
-    methods=("baseline","native")
-    if sys.argv[3:]==["--matched"]:
-        methods+=("matched",)
-    elif sys.argv[3:]:
-        raise SystemExit("Use ROOT OUT [--matched]")
-    compare(Path(sys.argv[1]),Path(sys.argv[2]),methods)
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("data",type=Path)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--matched",action="store_true")
+    parser.add_argument("--parts",type=int,choices=(1,2,4),default=1)
+    compare(**vars(parser.parse_args()))

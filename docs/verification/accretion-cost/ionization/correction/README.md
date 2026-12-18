@@ -7,6 +7,10 @@ This comparison uses separate solves starting at a single verified
 checkpoint. It tests the [same correction](../retry/exchange/atomic/solver/README.md)
 as the earlier experiment at step 1143. The live solver was unchanged.
 
+The [fixed-clock comparison](fixed/README.md) isolates the correction
+from the effect of longer steps. It also checks the restart and
+shows why the low energy error here needs further refinement tests.
+
 [Control and discarded work](control.csv) · [Totals](effort.csv) ·
 [Accepted gas checks](bands.csv) · [Local radiation residuals](local.csv) ·
 [Final states](profiles.csv) · [IR flux](flux.csv) ·
@@ -25,8 +29,10 @@ The fresh baseline workspace reproduced **all four checkpoints**
 including the radiation history and the controller under h5diff. The
 first step ran one extra H₂ transfer in place of one cache hit. The
 total request count was unchanged. The saved stage counts attribute
-35 of the first step's 552 linear iterations to the accepted attempt.
-The two discarded attempts consumed the other 517. The original solver
+35 of the first step's 552 linear iterations to its accepted H₂ stages.
+The other 517 fall outside those stages. This count includes rejected
+attempts and would include a discarded stage retry in the accepted
+attempt. The original solver
 accepted 6 of 86 local corrections on that step. Repeating the coupled
 solve can be expensive when a local correction fails the gas check.
 
