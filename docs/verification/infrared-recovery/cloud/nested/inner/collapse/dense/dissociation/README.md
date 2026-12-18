@@ -1,5 +1,8 @@
 # Timing and structure during H₂ dissociation
 
+The [subsequent protostar criterion check](formation/README.md)
+shows how the six-face search shifts the flag on the refined grid.
+
 At 10¹⁹ hydrogen nuclei cm⁻³ the refined cloud passes the threshold
 about **2.68 days earlier**. Comparing the central region at the same
 density reduces its temperature difference from 767 K to 13 K. The

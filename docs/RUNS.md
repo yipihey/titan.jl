@@ -1023,8 +1023,13 @@ and inflow in solar masses per year.
   enclosed mass also depend on face selection and time integration.
   Older exports retain their original fields. Use a separate export
   when replaying checkpoints with additional fields.
-- R_accretion_shock and M_enclosed_shock require the localized velocity
-  jump. NaN means unresolved. r_ph is the separate Rosseland photosphere.
+- R_accretion_shock and M_enclosed_shock mark a candidate sonic transition.
+  Titan checks the next six faces beyond the slow region. Refinement
+  shortens the search distance and smooth infall can meet the velocity
+  test. NaN means unresolved. Compare the explorer's central density and
+  H₂ criterion with has_protostar. In the [nested grid replay](verification/infrared-recovery/cloud/nested/inner/collapse/dense/dissociation/formation/README.md)
+  the two first passed 33 steps apart on Run 101.
+  r_ph is the separate Rosseland photosphere.
   L_ph, L_conv_ph and L_cond_ph are evaluated there.
 - logn_c is log10 of central density divided by hydrogen mass. The
   primordial_nH milestones additionally multiply by initial hydrogen mass

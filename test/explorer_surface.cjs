@@ -37,13 +37,19 @@ const [url,reference,rounding] = process.argv.slice(2);
     });
     assert.deepEqual(prior,[1,NaN,NaN,1,3,NaN]);
     assert.equal(await page.inputValue("#ty"),"has_protostar");
+    assert.deepEqual(await page.evaluate(()=>[
+      centralCriterion(-4,0), centralCriterion(-3,0.8), centralCriterion(-3.5,.25),
+      centralCriterion(-3,0), centralCriterion(-4,.3), centralCriterion(-2.5,NaN),
+      centralCriterion(-3.5,NaN)
+    ]),[NaN,NaN,NaN,1,0,1,NaN]);
     assert.equal(await page.inputValue("#tx"),"step");
     const rows = read(reference);
     const first = rows.find(r=>r.edge>0);
     assert(first.M_hydrostatic>0 && first.M_hydrostatic<0.0005);
     assert.equal(await page.evaluate(()=>RUNS[ST.run].frames[ST.i].s.step),first.step);
     assert((await page.textContent("#chips")).includes(first.M_hydrostatic.toExponential(2)+" M☉"));
-    for (const [key,pattern] of [["has_protostar",/sampled diagnostic/],
+    for (const [key,pattern] of [["has_protostar",/six-face search/],
+        ["central_criterion",/ambiguous Float32/],
         ["M_hydrostatic",/hydrostatic balance/],["M_surface",/change of face/],
         ["core_imbalance",/Float32/],["core_imbalance_face",/innermost face/],
         ["core_previous_extent",/previous step/],
@@ -68,6 +74,7 @@ const [url,reference,rounding] = process.argv.slice(2);
       for (const k of ["time_s","time_lo_s","M_hydrostatic","R_hydrostatic",
                         "M_surface","R_surface","Mdot_surface"]) assert.equal(h[k],r[k],r.step+" "+k);
       assert.equal(h.has_protostar,+(r.edge>0));
+      assert.equal(h.central_criterion,+(r.rho>=1e-3 || (r.rho>=1e-4 && r.xH2<.25)));
       assert.equal(h.j_hydrostatic,r.core+1);
       assert.equal(h.j_surface,r.edge+1);
     }

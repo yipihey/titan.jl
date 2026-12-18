@@ -11,9 +11,11 @@ def rows(path):
             yield {k: float(v) if v != "missing" else math.nan for k,v in row.items()}
 
 
-def surface_criteria(face, nz):
+def surface_criteria(face, nz, *, reach=6):
     # Reconstruct Titan's diagnostic from replayed fields. Face numbers
     # count shell outer edges, so the first interior face is 1 here.
+    if not isinstance(reach,int) or reach<1:
+        raise ValueError("Expected a positive face count")
     sub = 0
     for i in range(1,nz):
         f = face(i)
@@ -23,7 +25,7 @@ def surface_criteria(face, nz):
     rho = face(1)["rho"]
     sonic = 0
     if sub and rho >= 1e-5:
-        for i in range(sub+1,min(nz,sub+7)):
+        for i in range(sub+1,min(nz,sub+reach+1)):
             f = face(i)
             sound = min(f["cs_inner"],f["cs_outer"])
             if -f["u_cm_s"] >= sound:

@@ -339,7 +339,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <p id="origin" style="overflow-wrap:anywhere"></p>
       <p>Click a profile or enter a 1-based zone. Recorded profile values are Float32. The browser derives relative_momentum from the magnitude of the stored net divided by the magnitude of gravity. Values and CSV columns retain stored units, signs and base-10 logarithms. Empty CSV cells indicate missing values. Each history row represents a saved frame. Step diagnostics cover the single step ending at that frame, even when snapshots are sparse.</p>
       <p>At a fixed interior face, mom_net is the instantaneous rate of change of momentum divided by the mass M assigned to that face. M is half the sum of the two adjacent shell masses. The velocity rate is mom_net − (u/M) dM/dt. Inflow can change M enough to reverse the sign. The profiles give endpoint values, while a step average also depends on intermediate stages.</p>
-      <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and resolved shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
+      <p>Core means the contiguous Mach &lt; 0.1 region. It can exist before a protostar forms. The accreting surface and candidate shock have separate criteria. Central log density is log₁₀(ρ / m_H), without a hydrogen mass fraction.</p>
       <p>Energy imbalance equals ΔE + outward boundary work − net sources. The relative imbalance uses the largest magnitude among initial and final total energy, boundary work and net sources with a 10⁻³⁰ erg floor. Inspect the signed terms for cancellation.</p>
       <p>The step imbalance fraction uses the signed imbalance divided by |ΔE| + |outward work| + |net sources|. Missing terms or a zero denominator leave a gap. A magnitude near one means little cancellation at the scale of this step. Check the absolute energies and checkpoints before inferring a stalled solution.</p>
       <p>In coupled runs, the cumulative comparison sums recorded imbalances from the first frame through every accepted step, including unsampled steps. Its H₂ scale is the sum of absolute escaping energies per step. A gap invalidates later sums. A zero scale leaves the ratio undefined. Roundoff in the recorded energy ledger remains in these sums.</p>
@@ -1425,12 +1425,23 @@ function coreBalance(f, s, previous) {
   if (finite(viscosity)) s.core_viscosity_at_peak = viscosity/Math.abs(f.mom_gravity[j]);
 }
 const coreNote = "The Mach 0.1 core extends from the origin through consecutive interior faces with |u| below 0.1 times the inner shell sound speed. Slow flow alone cannot establish hydrostatic balance. Check pressure, radiation and gravity together.";
-const shockNote = "Titan flags a candidate accretion shock using inward sonic flow and a velocity jump near the slow core. The jump can span several shells. Check the force and velocity profiles and compare finer grids before inferring a physical shock.";
+// Evaluate both density branches using the saved central zone. A value
+// rounded to a threshold can lie on either side in the native checkpoint.
+function centralCriterion(rhoLog, xH2) {
+  if (!finite(rhoLog)) return NaN;
+  if (rhoLog > -3) return 1;
+  if (rhoLog < -4) return 0;
+  if (finite(xH2) && xH2 < 0.25 && rhoLog > -4) return 1;
+  if (finite(xH2) && xH2 > 0.25 && rhoLog < -3) return 0;
+  return NaN;
+}
+const shockNote = "Titan searches the next six faces beyond the slow region for inward sonic flow. The velocity change can span several shells of smooth infall. Compare finer grids and check force and velocity profiles before inferring a physical shock.";
 const surfaceNote = "The surface is usually one face inside the candidate shock. A dense core can also trigger the criterion without a detected shock. A change of face can change the enclosed mass abruptly.";
 for (const key of ["M_star","R_star","M_hydrostatic","R_hydrostatic"]) couplingNotes[key] = coreNote;
 for (const key of ["M_surface","R_surface"]) couplingNotes[key] = surfaceNote;
 for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] = shockNote;
-couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. " + surfaceNote;
+couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. The six-face search covers less distance on a finer grid and can delay the flag. Compare the central density and H₂ criterion. " + surfaceNote;
+couplingNotes.central_criterion = "Central density ≥ 10⁻³ g cm⁻³, or ≥ 10⁻⁴ g cm⁻³ with less than 25% of hydrogen nuclei in H₂. This part of the protostar test ignores flow. Gaps mark missing or ambiguous Float32 data.";
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
 // Compare full precision enclosed masses at a radius measured at both
 // ends of a step. A one-face retreat puts the old surface at today's
@@ -1843,6 +1854,7 @@ const SLAB = {
   core_viscosity_at_peak: ["Mach 0.1 core · artificial viscosity / |gravity| at peak imbalance", false],
   centre_h2_sum_ratio: ["Central H₂ · rounded channel sum / total", false],
   R_hydrostatic: ["Mach 0.1 core radius (R☉)", true], Mdot_surface: ["Estimated inflow outside surface (M☉ yr⁻¹)", false],
+  central_criterion: ["Central density and H₂ criterion (0 or 1)", false],
   Mdot_flux_surface: ["Mass flux at surface (M☉ yr⁻¹)", false],
   Mdot_flux_outer: ["Mass flux outside surface (M☉ yr⁻¹)", false],
   has_protostar: ["Protostar criterion (0 or 1)", false], R_surface: ["Accreting surface radius (R☉)", true], M_surface: ["Accreting surface mass (M☉)", true], R_accretion_shock: ["Candidate shock radius (R☉)", true], M_enclosed_shock: ["Mass inside candidate shock (M☉)", true], M_star: ["Mach 0.1 core mass (M☉)", true], R_star: ["Mach 0.1 core radius (R☉)", true], r_ph: ["Photosphere radius (R☉)", true], T_eff_lum: ["T_eff from L_ph and r_ph (K)", false],
@@ -2289,6 +2301,8 @@ async function loadRun(e, retry=true) {
           return finite(a) && finite(g) && g !== 0 ? a/Math.abs(g) : NaN;
         });
       }
+      if (finite(s.has_protostar) && !meta.scalars.includes("central_criterion"))
+        s.central_criterion = centralCriterion(f.logrho?.[0], f.xH2?.[0]);
       if (f.mom_pressure && f.mom_gravity && f.mom_radiation) {
         desc.static_imbalance = staticNote;
         coreBalance(f,s,frames.at(-1));
@@ -2337,6 +2351,7 @@ async function loadRun(e, retry=true) {
     if (work && frames.some(fr=>finite(fr.s.centre_gravity_drain))) derived.push(...workKeys);
     if (precision && frames.some(fr=>finite(fr.s.centre_pressure_precision))) derived.push("centre_pressure_precision");
     if (cloud) derived.push(...Object.keys(cloudLabels));
+    if (!meta.scalars.includes("central_criterion") && frames.some(fr=>finite(fr.s.central_criterion))) derived.push("central_criterion");
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.core_previous_extent))) derived.push("core_previous_extent");
