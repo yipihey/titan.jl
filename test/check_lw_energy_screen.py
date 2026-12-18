@@ -115,7 +115,7 @@ def run(path):
     assert all(r["gas_ok"]==r["original"] for r in data)
     assert all(not r["original"] and r["peak"]>tol for r in data if r["trial"]=="pulse")
     assert any(r["original"] and not r["total_ok"] for r in data)
-    with tarfile.open(REPORT/"replays.tar.gz") as archive:
+    with tarfile.open(REPORT/"replays.tar.xz") as archive:
         endpoints=[r for trial in ("warm","mixed","pulse")
                    for r in endpoint_test(archive,trial,data,factor)]
     assert len(endpoints)==8 and max(r["cumulative"] for r in endpoints)<tol

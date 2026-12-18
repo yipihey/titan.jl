@@ -17,7 +17,7 @@ out=$7
 root=docs/verification/lw-predictor
 r=docs/verification/z19-ion-secant/characteristics/coupled/restart
 mkdir "$out"
-tar -xzf "$root/replays.tar.gz" -C "$out"
+tar -xJf "$root/replays.tar.xz" -C "$out"
 "${j[@]}" scripts/pack_ir_coupled.jl unpack "$r/through230/cloud.h5" "$out/series"
 python3 -B test/test_guarded_lw.py "$run/config.toml" "$out/mixed"
 python3 -B test/test_lw_dose.py

@@ -12,7 +12,7 @@ mkdir "$out"
 bash test/verify_ion_refine.sh "$out/parent"
 mkdir "$out/recorded"
 (cd "$d" && shasum -a 256 -c archive.sha256)
-tar -xzf "$d/trials.tar.gz" -C "$out/recorded"
+tar -xJf "$d/trials.tar.xz" -C "$out/recorded"
 if [[ $# == 3 ]]; then
     j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$2")
     fresh="$out/fresh"

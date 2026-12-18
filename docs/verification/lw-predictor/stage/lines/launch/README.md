@@ -53,15 +53,15 @@ record. A branch starts a separate experiment.
 
 ## Check the outputs
 
-The [archive](runs.tar.gz) contains the three native checkpoints,
+The [archive](runs.tar.xz) contains the three native checkpoints,
 input configuration, boundary data, histories and binary explorer
 frames from each of the five paths. Its SHA-256 is
-`d3ac81619988cc1c63e9f10884cf256fbf9f6d22a11f743e5cc2faf420614326`. From the verification checkout run
+`541416d23e922fb015be7755206ced607c2c19dcd86e9041cb0d0980699e099b`. From the verification checkout run
 
 ```bash
 d=docs/verification/lw-predictor/stage/lines/launch
 mkdir "$OUT/launch"
-tar -xzf "$d/runs.tar.gz" -C "$OUT/launch"
+tar -xJf "$d/runs.tar.xz" -C "$OUT/launch"
 PYTHONPATH=test:scripts python3 -B test/check_line_launch.py "$OUT/launch" "$OUT/differences.csv"
 cmp "$d/differences.csv" "$OUT/differences.csv"
 ```

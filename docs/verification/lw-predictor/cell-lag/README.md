@@ -82,9 +82,9 @@ bash test/verify_lw_cell_lag.sh "$a" "$OUT/recorded"
 bash test/verify_lw_cell_lag.sh "$a" "$OUT/rebuilt" "$IV"
 ```
 
-The first command checks the [archived tables](trials.tar.gz) against
+The first command checks the [archived tables](trials.tar.xz) against
 the radiation fields, both clock words, prior direct exposure estimates,
 nuclear and charge inventories and [independent flux sums](../../primordial-cell/stages/README.md).
 The second regenerates all tables and requires identical output.
 Archive SHA-256 is
-`b319fc882eca1c4c7ca8e6bb8f36a31a7e7fe2551612489e4b621a45cef5357e`.
+`9e2c1cc9f1009edfda850e8e4d81b32fdea398fa21f168858df9d02a0a5a8920`.

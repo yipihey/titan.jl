@@ -19,7 +19,7 @@ then
     "${j[@]}" "$out/tight1" secant 10
     "${j[@]}" "$out/tight2" secant2 10
 else
-    tar -xzf "$d/steps.tar.gz" -C "$out"
+    tar -xJf "$d/steps.tar.xz" -C "$out"
 fi
 python3 -B test/check_native_line_depth.py "$out" "$out/results"
 for name in profiles energy

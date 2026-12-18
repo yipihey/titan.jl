@@ -136,7 +136,7 @@ bash test/verify_ion_refine.sh "$OUT/recorded"
 bash test/verify_ion_refine.sh "$OUT/recomputed" "$IV" "$a"
 ```
 
-The first command checks the [archive](trials.tar.gz) against the
+The first command checks the [archive](trials.tar.xz) against the
 [original local calculations](../README.md) and recomputes the two
 summary tables. It writes individual comparisons and charge supply
 ratios to the results directory. The second command additionally

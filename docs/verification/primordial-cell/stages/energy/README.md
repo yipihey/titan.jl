@@ -91,7 +91,7 @@ agree within 10⁻¹⁰ cm s⁻², while their means differ by 0.134 cm s⁻².
 Use Julia 1.12.6, the molecular inventory checkout at `113d3e39`
 as IV and the [assembled input series](../../../z19-ion-secant/characteristics/coupled/restart/transition/mixed/early292/README.md#reproduction)
 as a. Run from the verification checkout with fresh directories.
-The first command checks the [archive](trials.tar.gz), the second
+The first command checks the [archive](trials.tar.xz), the second
 also rebuilds the four experiments and compares every raw table.
 
 ```bash

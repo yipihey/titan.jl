@@ -10,7 +10,7 @@ d=docs/verification/lw-predictor
 out=$2
 mkdir "$out"
 mkdir "$out/base"
-tar -xzf "$d/replays.tar.gz" -C "$out/base" warm mixed pulse
+tar -xJf "$d/replays.tar.xz" -C "$out/base" warm mixed pulse
 if [[ $# == 3 ]]
 then
     live=$3

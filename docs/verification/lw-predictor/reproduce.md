@@ -17,11 +17,11 @@ at once. The following commands run sequentially.
 
 ## Check the archived data
 
-[The archive](replays.tar.gz) contains the warm, pulse and mixed
+[The archive](replays.tar.xz) contains the warm, pulse and mixed
 predictions and the ordinary mixed control, including the block,
 shell, decision and sensitivity tables, complete stage and checkpoint
 files, material and Newton logs and wall times. Its SHA-256 is
-`9456d13ec70736c1bd30636cb4839b2162376abf57ce272d46dcf0bdee78ff00`.
+`1b3924f5b213cb0121728c73ec1cc84e57a182bc6113ff91fa2a4eaa6aa41c23`.
 The original warm and pulse solutions are already in the verification
 repository. The script checks the records, compares matched profiles,
 replays angular histories and compares output tables. It also tests
@@ -43,13 +43,13 @@ bash test/verify_lw_predictor.sh "$S" "$LW" "${inputs[@]}" "$a"
 ```
 
 For the [exact reuse experiment](reuse.md), run these additional
-checks on the [cached trajectory](cached.tar.gz) and the control
+checks on the [cached trajectory](cached.tar.xz) and the control
 just unpacked. The comparator checks every stage dataset, decoded
 material vector, angular history, prediction and joint solve. It
 reconciles omitted calls with the observed work reduction.
 
 ```bash
-tar -xzf "$report/cached.tar.gz" -C "$a"
+tar -xJf "$report/cached.tar.xz" -C "$a"
 "${lj[@]}" test/test_reuse_frozen_ir.jl
 "${j[@]}" test/check_reuse_frozen_ir.jl "$a/control" "$a/cached"
 python3 -B test/check_reuse_frozen_ir.py "$r/transition/mixed/lw-trial/leg" \

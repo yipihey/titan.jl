@@ -8,11 +8,11 @@ export JULIA_IMAGE_THREADS=1 JULIA_CPU_THREADS=1
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 out=$2
 d=docs/verification/lw-predictor/cell-lag
-digest=b319fc882eca1c4c7ca8e6bb8f36a31a7e7fe2551612489e4b621a45cef5357e
-echo "$digest  $d/trials.tar.gz" | shasum -a 256 -c -
+digest=9e2c1cc9f1009edfda850e8e4d81b32fdea398fa21f168858df9d02a0a5a8920
+echo "$digest  $d/trials.tar.xz" | shasum -a 256 -c -
 mkdir "$out"
 mkdir "$out/recorded"
-tar -xzf "$d/trials.tar.gz" -C "$out/recorded"
+tar -xJf "$d/trials.tar.xz" -C "$out/recorded"
 if [[ $# == 3 ]]; then
     julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$3" \
         test/lw_cell_lag.jl "$1" "$out/fresh"

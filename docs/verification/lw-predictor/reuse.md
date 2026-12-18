@@ -94,5 +94,5 @@ savings overlap because both can avoid the same ray sweeps.
 The [reproduction instructions](reproduce.md) include an independent
 comparison against the ordinary predictor and a check of the
 [recorded transport](reuse/transport/intervals.csv). The
-[cached output archive](cached.tar.gz) has SHA-256
-`f173213db587a2e50182e344a29d087ab10ab99c41102f3da25f4bb550be01d0`.
+[cached output archive](cached.tar.xz) has SHA-256
+`828af5bba644f54b471f2b245a3913a5b2aa4a34bb5718564b5af884d6d19331`.

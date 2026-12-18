@@ -8,12 +8,12 @@ export JULIA_IMAGE_THREADS=1 JULIA_CPU_THREADS=1
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 out=$1
 d=docs/verification/primordial-cell/stages
-digest=86358a3d24a3cfe2459547fcfd4179abfd99c59182f173cc4486621896907c86
-echo "$digest  $d/refinement/trials.tar.gz" | shasum -a 256 -c -
+digest=d7a9aae2bd3c7c44d13e7ce7fc285eb8dae32b34a91de0a3add8151fd6d0a731
+echo "$digest  $d/refinement/trials.tar.xz" | shasum -a 256 -c -
 mkdir "$out"
 tar -xJf "$d/trials.tar.xz" -C "$out" candidate
 gzip -dc "$d/cells.csv.gz" > "$out/cells.csv"
-tar -xzf "$d/refinement/trials.tar.gz" -C "$out"
+tar -xJf "$d/refinement/trials.tar.xz" -C "$out"
 if [[ $# == 3 ]]; then
     j=(julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$2")
     "${j[@]}" test/ion_refine.jl "$3" "$out/cells.csv" "$out/new"

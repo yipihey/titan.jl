@@ -109,7 +109,7 @@ set -eo pipefail
 export PYTHONPATH=test:scripts
 q="$w/retry/chain"
 cp -R "$q/path" "$OUT/restored"
-tar -xzf "$q/updates.tar.gz" -C "$OUT/restored"
+tar -xJf "$q/updates.tar.xz" -C "$OUT/restored"
 python3 -B test/check_lw_chain.py "$OUT/restored" "$OUT/rows.csv"
 cmp "$q/rows.csv" "$OUT/rows.csv"
 "${j[@]}" test/check_stream_lw_chain.jl "${inputs[@]}" "$w/retry/full" "$series" \

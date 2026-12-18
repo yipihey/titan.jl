@@ -52,10 +52,10 @@ justifies promotion to a default.
 ## Reproduce
 
 Use the [parent setup](../README.md#reproduce), including the pinned
-Julia 1.12.6 environment. The [saved runs](steps.tar.gz) include the
+Julia 1.12.6 environment. The [saved runs](steps.tar.xz) include the
 two native Run 63 checkpoints, three trial checkpoints, energy ledgers
 and timing summaries. The archive SHA-256 is
-`5e283a527de5076680194a170d29d8e2b179d6f918402bbdcc79b87ad14b299f`.
+`c72d8b447c573f41fca76797748a944d51465440645ac9365a39686b37acb8be`.
 
 ```bash
 bash test/verify_native_line_depth.sh "$OUT/native-replay"
