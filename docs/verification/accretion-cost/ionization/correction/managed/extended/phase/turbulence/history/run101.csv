@@ -1,0 +1,5 @@
+model,at_mixing_scale,steps,stop_steps,stops,caps,beyond_accepted,zero,negative,moving
+linear,0,559,160,243,148,2,122,1,23
+linear,1,559,0,0,0,0,0,0,0
+quadratic,0,559,160,243,158,1,130,1,26
+quadratic,1,559,0,0,0,0,0,0,0

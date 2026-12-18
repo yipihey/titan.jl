@@ -48,6 +48,16 @@ def forecast(old,b,a,model):
     return min(times,default=(float("inf"),None))
 
 
+def forecasts(step,proposal,accepted,old,current,b,a):
+    stopped={j for j,(v,w) in enumerate(zip(old[-1],current,strict=True)) if v>0 and w==0}
+    for model in ("linear","quadratic"):
+        t,j=forecast(old,b,a,model)
+        yield dict(step=step,model=model,proposal_s=proposal,accepted_s=accepted,
+                   stops=len(stopped),zone=j,prediction_s=t if j is not None else None,
+                   would_cap=int(t<proposal),within_step=int(t<=accepted),
+                   match=int(t<=accepted and j in stopped))
+
+
 def screen(root):
     # Only evaluate against the actual next endpoint. A shorter retry
     # gives no ground truth for the rest of the original proposal.
@@ -64,13 +74,7 @@ def screen(root):
             continue
         proposal=float(attributes(checkpoint(root,k-1),"/meta/dt_next")[0])
         old=[speeds[j] for j in range(k-3,k)]
-        stopped=[j for j,(v,w) in enumerate(zip(old[-1],speeds[k],strict=True)) if v>0 and w==0]
-        for model in ("linear","quadratic"):
-            t,j=forecast(old,dt[k-2],dt[k-1],model)
-            yield dict(step=k,model=model,proposal_s=proposal,accepted_s=dt[k],
-                       stops=len(stopped),zone=j,prediction_s=t if j is not None else None,
-                       would_cap=int(t<proposal),within_step=int(t<=dt[k]),
-                       match=int(t<=dt[k] and j in stopped))
+        yield from forecasts(k,proposal,dt[k],old,speeds[k],dt[k-2],dt[k-1])
 
 
 def native_stepsizes(t,dt,p):

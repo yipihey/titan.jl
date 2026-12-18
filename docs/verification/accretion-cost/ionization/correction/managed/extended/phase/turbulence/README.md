@@ -30,7 +30,9 @@ establish 27 s accuracy. On 132 reference and 35 trial steps both
 forecasts would have shortened just the stopping proposal on each
 path. The 7,571 s proposal on Run 100 was already halved by a retry.
 These are two observations of the same event, with no estimate of
-false alarms in other regimes. The forecasts are offline only.
+false alarms in other regimes. The [longer history](history/README.md)
+checks 2,177 proposals, including the low-density startup. The
+forecasts are offline only.
 
 ## What an endpoint history misses
 
