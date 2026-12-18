@@ -597,7 +597,9 @@ class Run:
                     entry["thermal_accepted_this_process"] = accepted
                     entry["thermal_trials_this_process"] = trials
                     recipe += f" ({accepted}/{trials} accepted this process)"
-            transient_ir = matched_ir = False
+            radiation = config.get("radiation",{})
+            transient_ir = radiation.get("transient_ir") is True
+            matched_ir = transient_ir and radiation.get("matched_ir") is True
             if args[0]=="branch" and isinstance(source.get("parent"),dict):
                 parent = source["parent"]
                 step = parent.get("step")
@@ -605,9 +607,6 @@ class Run:
                 if (type(step) is int and step>=0 and isinstance(digest,str) and len(digest)==64
                         and parent.get("file")==f"ck_{step:09d}.h5" and isinstance(parent.get("sha256"),str)):
                     entry["_branch"] = digest,step,parent["sha256"]
-                radiation = config.get("radiation",{})
-                transient_ir = radiation.get("transient_ir") is True
-                matched_ir = transient_ir and radiation.get("matched_ir") is True
             if args[0] == "run" and args[1] in ("z19", "eulerian", "abn02"):
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
@@ -618,8 +617,9 @@ class Run:
                         recipe += f" · {mass:,.0f} M☉ initial gas"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
-                matched_ir = "--matched-ir" in args[2:]
-                transient_ir = matched_ir or "--transient-ir" in args[2:]
+                if "transient_ir" not in radiation:
+                    matched_ir = "--matched-ir" in args[2:]
+                    transient_ir = matched_ir or "--transient-ir" in args[2:] or "--reconstruct-ir" in args[2:]
                 if args[1]=="eulerian" and "--red-density" in args[2:]:
                     recipe += " · integrated red density"
                     entry["red_density"] = True
@@ -629,6 +629,16 @@ class Run:
                 if matched_ir:
                     entry["matched_ir"] = True
                     recipe += " with matched face power"
+                rings = radiation.get("ir_rings")
+                if type(rings) is int and rings>1:
+                    entry["ir_rings"] = rings
+                    recipe += f" · {rings} IR rings per interval"
+                if radiation.get("compensated_exchange") is True:
+                    entry["compensated_exchange"] = True
+                    recipe += " · compensated radiation exchange"
+            if config.get("hydro",{}).get("compensated_density") is True:
+                entry["compensated_density"] = True
+                recipe += " · compensated density"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
             if isinstance(status.get("h2_cia"),bool):
                 entry["h2_cia"] = status["h2_cia"]

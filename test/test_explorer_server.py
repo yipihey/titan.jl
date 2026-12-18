@@ -1102,7 +1102,8 @@ kinetics="primordial_coupled"
         (child/"provenance.json").write_text(json.dumps(meta))
         (child/"status.toml").write_text('state = "running"\nstep = 4\n')
         config = (b"[microphysics]\nx_primordial = 0.74\n"
-                  b"[radiation]\ntransient_ir = true\nmatched_ir = true\n"
+                  b"[hydro]\ncompensated_density = true\n"
+                  b"[radiation]\ntransient_ir = true\nmatched_ir = true\nir_rings = 2\ncompensated_exchange = true\n"
                   b"[solver]\ndterr_rtol = 0.00125\nprecond_lw = true\ncorrect_thermal_groups = true\n")
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
@@ -1112,6 +1113,11 @@ kinetics="primordial_coupled"
         self.assertEqual((entry["parent_run"],entry["parent_step"]),("run11",3))
         self.assertTrue(entry["transient_ir"])
         self.assertTrue(entry["matched_ir"])
+        self.assertEqual(entry["ir_rings"],2)
+        self.assertTrue(entry["compensated_exchange"])
+        self.assertTrue(entry["compensated_density"])
+        self.assertIn("compensated radiation exchange",entry["label"])
+        self.assertIn("compensated density",entry["label"])
         self.assertTrue(entry["precond_lw"])
         self.assertIn("LW angular preconditioner",entry["label"])
         self.assertTrue(entry["correct_thermal_groups"])
@@ -1141,6 +1147,8 @@ kinetics="primordial_coupled"
         (child/"config.toml").write_bytes(config+b"# changed")
         self.assertNotIn("transient_ir",catalog([a,b])[1])
         self.assertNotIn("matched_ir",catalog([a,b])[1])
+        for key in ("ir_rings","compensated_exchange","compensated_density"):
+            self.assertNotIn(key,catalog([a,b])[1])
         self.assertNotIn("precond_lw",catalog([a,b])[1])
         self.assertNotIn("correct_thermal_groups",catalog([a,b])[1])
         self.assertNotIn("dterr_rtol",catalog([a,b])[1])
