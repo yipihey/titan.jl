@@ -6,6 +6,11 @@ coupled comparison. Keep the current solver for the ongoing calculation.
 These tests use the [Run 100 history and geometry](../README.md).
 Neither the radiation pressure nor the gas state is solved again.
 
+The [restart experiment](window/README.md) keeps every strip that
+can reach a face during the chosen time interval. It removes the
+premature response seen below and measures the cost of rebuilding
+the field from stored shell coefficients.
+
 [Flux comparison](response.csv) · [Input sampling](slabs.csv) ·
 [Compression](compression.csv) · [Characteristic runs](paths.csv) ·
 [Pulse](pulse.csv) · [Moment runs](sweep.csv) ·

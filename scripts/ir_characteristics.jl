@@ -333,7 +333,7 @@ end
 # Their characteristic lengths are all h, so both their outgoing and
 # space-time integrals are affine in their input means. Collapse only
 # whole pieces strictly behind the cut. Rebuild for every new old
-# field or interval. Never use the reduced profile for the next step.
+# field or interval. Never propagate a reduced profile beyond its cut.
 mutable struct Exposure
     h::Float64
     input::Field{Float64}
@@ -347,31 +347,37 @@ function prepare!(prepared::Exposure,old::Field{Float64},h::Float64)
     compact.grid===old.grid && compact.spacing==old.spacing && compact!==old ||
         throw(ArgumentError("Mismatched exposure storage"))
     empty!(compact.pieces)
+    expose!(compact.pieces,compact.ends,old.pieces,old.ends,h)
+    prepared.h=h
+    prepared
+end
+
+# Append one or more directed segments, retaining the cut strip intact.
+function expose!(pieces,ends,source,stops,h)
     first=1
-    for (id,last) in enumerate(old.ends)
+    for (id,last) in enumerate(stops)
         i=first
-        while i<=last && old.pieces[i].stop<(h,0.)
+        while i<=last && source[i].stop<(h,0.)
             i+=1
         end
         # Preserve the exact split of the strip that straddles h.
         stop=min(i,last)
-        append!(compact.pieces,view(old.pieces,first:stop))
+        append!(pieces,view(source,first:stop))
         if stop<last
-            begin_tail=old.pieces[stop].stop
+            begin_tail=source[stop].stop
             point=begin_tail
             integral=0.
             for j in stop+1:last
-                p=old.pieces[j]
+                p=source[j]
                 integral+=span(p.stop,point)*p.mean
                 point=p.stop
             end
-            push!(compact.pieces,Piece(point,integral/span(point,begin_tail),0.))
+            push!(pieces,Piece(point,integral/span(point,begin_tail),0.))
         end
-        compact.ends[id]=length(compact.pieces)
+        ends[id]=length(pieces)
         first=last+1
     end
-    prepared.h=h
-    prepared
+    nothing
 end
 
 struct Trial{T}

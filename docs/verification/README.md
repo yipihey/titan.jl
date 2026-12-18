@@ -15,6 +15,9 @@ The [light travel tests](accretion-cost/ionization/angular/delay/README.md)
 trace the escaping infrared flux through the collapse history.
 The [pulse and compression tests](accretion-cost/ionization/angular/delay/memory/README.md)
 show why good agreement on smooth radiation alone can be misleading.
+The [radiation restart](accretion-cost/ionization/angular/delay/memory/window/README.md)
+reproduces all tested face fluxes on the prescribed history and
+measures the storage and reconstruction cost.
 
 At the Run 99 mass crossing the [molecular-ion inventory](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/README.md)
 fails the trace assumption. [Finite-rate tests](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/finite/README.md)

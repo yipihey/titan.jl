@@ -11,6 +11,14 @@ struct LightSlab
     q::Vector{Float64}
 end
 
+function write_light_slabs(f,history)
+    f["h"]=[x.h for x in history]
+    for key in (:χ,:q)
+        a=hcat((getproperty(x,key) for x in history)...)
+        f[string(key),chunk=size(a),shuffle=(),deflate=6]=a
+    end
+end
+
 function angular_digest(f)
     ctx=SHA2_256_CTX()
     for x in (f.ends,f.pieces,f.energy)
@@ -61,11 +69,7 @@ function write_stream(path,st,cfg,s,history,contract)
             f["angular_sha256"]=angular_digest(s.old)
             f["step"]=st.step
             f["bath"]=last(s.stages).bath
-            f["h"]=[x.h for x in history]
-            for key in (:χ,:q)
-                a=hcat((getproperty(x,key) for x in history)...)
-                f[string(key),chunk=size(a),shuffle=(),deflate=6]=a
-            end
+            write_light_slabs(f,history)
         end
         write(joinpath(folder,"sha256"),Experiment.digest(file)*"\n")
         mv(folder,path)

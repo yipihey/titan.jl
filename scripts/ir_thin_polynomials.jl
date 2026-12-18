@@ -7,7 +7,7 @@ function checked_source(name,digest)
     bytes2hex(sha256(text))==digest || error("Review the optical-depth expansions in $name")
     text
 end
-paths=checked_source("ir_characteristics.jl","fa15d39d2b00604bdb6a0f1da3c0c39f4b9c8011a3527e38d44387448a3eceb0")
+paths=checked_source("ir_characteristics.jl","3f3ca8915fe4b1280227fcfb84df3ad398dae3d6d7ebbaff80d0d89047368c02")
 weights=checked_source("ir_weights.jl","2b953f7be6d18642ff8aeb5476972a40706954b8d45ded540111495ff44649f0")
 # All four alternating series have decreasing terms here. The
 # largest first omitted coefficient is SECOND[6] = 1/(5! * 8).
