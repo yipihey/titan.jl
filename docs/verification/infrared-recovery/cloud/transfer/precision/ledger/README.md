@@ -73,6 +73,53 @@ At 54.5 K the lower LW edge of 11.2 eV is about 2385 kT. The thermal
 CMB has negligible direct LW intensity. The [hot core LW test](../matched.md)
 addresses radiation produced by the cloud.
 
+### Can a uniform floor replace the incident field?
+
+A constant background can be removed analytically from the unknown
+intensity. For a fixed isotropic bath B write I = B + D. The physical
+source for D is emission minus extinction times B, and the incoming
+boundary value of D is zero. Both signs of D are required. The transient
+IR sweep uses this representation. A floor would instead change the
+energy balance wherever the medium absorbs more than it emits.
+
+The [sphere check](../../../../../../../test/check_signed_cmb.jl)
+prescribes radius, extinction coefficient and bath intensity all equal
+to one. The source function is 1 + d. A ray travelling distance s from
+entry has D = d (1 − exp(−s)). Integrate the exact stationary profile
+over each half chord, then advance the reconstructed transient solution
+by 0.0001, 1 and 10000 light crossing times. A stationary solution must
+survive every choice of interval. The [45 cases](signed.csv) check
+both angular histories, zero change of stored energy, and balance of
+the integrated material source with net luminosity. This is a static
+transfer benchmark with prescribed coefficients and no gas update.
+
+The exact net luminosity divided by incident luminosity is the integral
+of 2μ d (1 − exp(−2μ)) over μ from 0 to 1, or d (1 + 3 exp(−2))/2.
+With d = −0.5 the ratios for 8, 32 and 128 shells are −0.353428,
+−0.351718 and −0.351522. The continuum limit is −0.351501.
+The positive case reverses the sign. At d = ±1e−11, the finest grid
+recovers ±7.03043e−12 against ±7.03003e−12 analytically. The exact
+bath yields zero. All 406 checks passed.
+
+The last column integrates the energy that clipping each shell to a
+minimum of B would add once, divided by the uniform bath energy in
+the entire sphere. It reaches 0.23636 on the 128-shell cool test.
+It is a counterexample to clipping, separate from the Run 98 measurements.
+No floor was applied in the solver.
+
+To reproduce, set T to the solver checkout at
+`d0c47ef65f60129d6f9c8893342c7efa6c802cb4`. The sweep used here is
+identical to the one at Run 98 revision `c65077b5`. Use Julia 1.12.6
+from the verification root with the solver environment instantiated.
+
+```bash
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+w=$(mktemp -d)
+a=docs/verification/infrared-recovery/cloud/transfer/precision/ledger
+julia --project="$T" --startup-file=no --compiled-modules=existing -t1 test/check_signed_cmb.jl "$w/signed.csv"
+cmp "$a/signed.csv" "$w/signed.csv"
+```
+
 ### Later surface check at step 969
 
 The [second replay](step969.csv) reproduced the complete saved state
@@ -137,6 +184,60 @@ as for step 790 below. Continue with the same w directory.
 ```bash
 julia --project="$J" --startup-file=no --compiled-modules=existing -t1 test/hot_background.jl --run98 "$LIT" "$w/surface" "$w/step969.csv" 969
 cmp "$a/step969.csv" "$w/step969.csv"
+```
+
+### Surface at step 1038
+
+An [exact replay](step1038.csv) from 1037 to 1038 again yields an
+outward net IR flux, +1.4600758251e−8 erg cm⁻² s⁻¹. The angular result
+differs by 1.15e−18 in those units. The net is 2.919e−11 of the
+incoming hemisphere. The [profiles](profiles1038.csv) give a minimum
+IR excess of 9.241e−12 of the bath and minimum gas temperature of
+262.84 K. Neither floor would be active at this endpoint. The hottest
+inner regions can be bright while the outer energy is nearly isotropic.
+Light from the first protostar flag had only 4.262 days to travel
+across a radius of 283.46 light years.
+
+Reproduce from the verification root with the same J, LIT, Python
+path and single-thread limits used for step 969. The
+[archived pair](surface1038.tar.xz) contains both endpoints of the step.
+
+```bash
+set -eo pipefail
+V=$PWD
+export PYTHONPATH=test:scripts
+c=$(mktemp -d)
+d=docs/verification/infrared-recovery/cloud/transfer/precision/ledger
+(cd "$d" && shasum -a 256 -c inputs.sha256)
+cp "$d/step1038.csv" "$c/"
+cd "$V"
+d=docs/verification/infrared-recovery/cloud/transfer/precision/ledger
+mkdir "$c/check"
+tar -xJf "$d/run98.tar.xz" -C "$c/check" sample
+tar -xJf "$d/surface1038.tar.xz" -C "$c/check"
+(cd "$c/check/surface" && shasum -a 256 -c inputs.sha256)
+(cd "$c/check/sample" && shasum -a 256 -c inputs.sha256)
+python3 -B - "$c/check" "$c" <<'PY'
+from pathlib import Path
+from shutil import copyfile
+import sys
+from check_hot_background import snapshot,fluxes,rows
+w,c=map(Path,sys.argv[1:])
+source,new=w/"sample",w/"surface"
+for name in ("boundary.toml","config.toml"):
+    assert (source/name).read_bytes()==(new/name).read_bytes()
+assert list(rows(source/"clocks.csv"))==list(rows(new/"clocks.csv"))[:801]
+for i in (0,576):
+    name=f"ck/ck_{i:09d}.h5"
+    copyfile(source/name,new/name)
+p=snapshot(new,w,steps=(0,576,1037,1038))
+r=fluxes(c/"step1038.csv",[1],p[-1])[-1]
+assert r["comoving"]==p[-1]["comoving"]
+print(p[-1],r["net"]/r["incident"],p[-1]["since_flag_s"]/86400)
+PY
+cmp "$d/profiles1038.csv" "$c/check/profiles.csv"
+julia --project="$J" --startup-file=no --compiled-modules=existing -t1 test/hot_background.jl --run98 "$LIT" "$c/check/surface" "$c/again.csv" 1038
+cmp "$d/step1038.csv" "$c/again.csv"
 ```
 
 ### Sign and scale controls
