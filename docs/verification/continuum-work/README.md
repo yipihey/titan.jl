@@ -79,9 +79,9 @@ flux difference grows from 3.15e−5 to 5.65e−5 of the finer peak.
 It occurs at face 33, radius 4.85139e12 cm. This is the time average
 of the comoving IR moment, excluding advection and pressure work.
 The endpoint flux difference grows there too. See also the
-[adaptive versus matched fluxes](peak.csv). The next transfer test
-should distinguish errors in the angular history at this face from
-errors in the moment flux. These comparisons do not prove convergence.
+[adaptive versus matched fluxes](peak.csv). The [face 33 analysis](face/README.md)
+attributes most of this change to the last adjustment of the angular
+history and checks the CMB boundary. These comparisons do not prove convergence.
 
 | Sum of absolute step imbalances (10³⁵ erg) | Reported | Wider gas storage |
 |---|---:|---:|
