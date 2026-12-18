@@ -574,7 +574,9 @@ const PANELS = [
   // convection and conduction
   { s: "cv", t: "L_conv and L_cond against L: |L| (L☉)", c: [["L", "radiative L", false, false, "--run-a"], ["L_conv", "convective", false, false, "--run-b"], ["L_cond", "conduction", false, false, "--c3"]], log: true, abs: true, leg: true, need: ["L_conv", "L_cond"] },
   { s: "cv", t: "Convective flux fraction F_conv / (F_rad + F_conv)", c: [["cv_Fconv_Ftot", "as used", false, false, "--run-a"]], ref: 0, cur: true },
-  { s: "cv", t: "TDC turbulent velocity w (km s⁻¹)", c: [["cv_w", "w", false, false, "--run-a"]], log: true, cur: true, none: "w = 0 everywhere in the range shown." },
+  { s: "cv", face:true, t: "Turbulent speed at the outer face (cm s⁻¹)", c: [["parcel_speed","w"]], ref:0, cur:true },
+  { s: "cv", face:true, t: "Buoyancy at the outer face (cm s⁻²)", c: [["parcel_buoyancy","before drag and transport"]], ref:0, cur:true },
+  { s: "cv", t: "Turbulent speed averaged over both faces (km s⁻¹)", c: [["cv_w", "mean w", false, false, "--run-a"]], log: true, cur: true, none: "w = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent pressure P_turb / p_gas", c: [["cv_PtP", "P_t/P", false, false, "--run-a"]], log: true, cur: true, none: "P_t/P = 0 everywhere in the range shown." },
   { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent exchange with gas (erg s⁻¹ per shell)", c: [["cv_Q","Q_gas"]], log: true, abs: true, cur: true, leg: true },
