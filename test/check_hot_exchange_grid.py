@@ -14,7 +14,9 @@ from compare_projection_window import save, summary
 from refinement_cost import remaining, stamp
 
 
-def report(data,out,*,polish=False,retry=None):
+def report(data,out,*,polish=False,retry=None,fine=False):
+    if fine:
+        check(retry==855 and polish,"Fine corrections are available from step 855")
     if retry is None:
         anchor,window = 706,(700,709,706)
         root,base_dir = data/"cloud",data/"late"
@@ -38,10 +40,11 @@ def report(data,out,*,polish=False,retry=None):
     out.mkdir()
     work,budgets,doses,faces,gaps = [],[],[],[],[]
     previous = {}
-    for n in ((1,2,4) if polish else (1,2,4,8)):
+    levels = (1,2,4,8,16) if fine else (1,2,4) if polish else (1,2,4,8)
+    for n in levels:
         grid = [clock_after(epoch,dt*(i/n)) for i in range(1,n+1)]
         name = str(n)
-        folder = trial_dir/name
+        folder = (data/f"fine-{n}" if fine and n>4 else trial_dir)/name
         steps,end = trajectory(root,folder,anchor,prev,original,targets=grid,anchor=start)
         stats = summary(name,steps)
         del stats["wall_s"]
@@ -121,4 +124,5 @@ if __name__=="__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--polish",action="store_true")
     parser.add_argument("--retry",type=int,choices=(855,858))
+    parser.add_argument("--fine",action="store_true")
     report(**vars(parser.parse_args()))

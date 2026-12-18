@@ -21,10 +21,10 @@ function polish!(st,old,nk,cfg,bc,L,dt,θ,sink,status)
     isnothing(result) ? (sink,status) : result
 end
 
-function trial_run(lit,root,samples,out)
+function trial_run(lit,root,samples,out;levels=(2,1,4))
     mkdir(out)
     bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
-    for parts in (2,1,4)
+    for parts in levels
         empty!(calls)
         dir = mkdir(joinpath(out,string(parts)))
         start,cfg = Titan.load_checkpoint(joinpath(samples,"initial.h5"))
@@ -40,7 +40,9 @@ end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     @assert Base.isprecompiled(Base.PkgId(Titan))
-    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)>=4
+    levels = length(ARGS)==4 ? (2,1,4) : parse.(Int,ARGS[5:end])
+    @assert all(ispow2,levels) && allunique(levels)
     install_probe(;apply=true)
-    Base.invokelatest(trial_run,ARGS...)
+    Base.invokelatest(trial_run,ARGS[1:4]...;levels)
 end
