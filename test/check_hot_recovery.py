@@ -36,7 +36,7 @@ def reference(root,*,window=(660,668,665)):
     return steps[i-1],steps[i],int(float(first["nz"]))
 
 
-def verify_stage(data,*,source="retry",window=(660,668,665)):
+def verify_stage(data,*,source="retry",window=(660,668,665),retry=True):
     root=data/source
     prev,step,nz=reference(root,window=window)
     control=data/"control"
@@ -47,11 +47,11 @@ def verify_stage(data,*,source="retry",window=(660,668,665)):
           "Changed step decisions")
     cfg=tomllib.loads((root/"config.toml").read_text())["solver"]
     dt=float(step["dt_s"])
-    check(int(step["rejected_newton"])==1 and int(step["rejected_error"])==0 and
-          float(row["proposal_s"])==dt*2,"Unexpected retry schedule")
+    check(int(step["rejected_newton"])==int(retry) and int(step["rejected_error"])==0 and
+          float(row["proposal_s"])==dt*(2 if retry else 1),"Unexpected retry schedule")
     stages=[r for r in records(root/"pin/h2_stages.csv") if r["step"]==step["step"]]
     mid,end=stages
-    n=cfg["newton_max_iter"]
+    n=cfg["newton_max_iter"] if retry else 0
     m=int(mid["solves"])
     durations=[(2*dt*GAMMA,.5)]*n+[(dt*GAMMA,.5)]*m+[(dt*C2,1.)]*int(end["solves"])
     calls=list(records(control/"returns.csv"))
@@ -59,8 +59,9 @@ def verify_stage(data,*,source="retry",window=(660,668,665)):
     updates=list(records(control/"updates.csv"))
     check(all(r["step"]==step["step"] for r in updates),"Mixed steps")
     for stage,start,stop in ((mid,n,n+m),(end,n+m,len(calls))):
+        previous=int(calls[start-1]["gmres"]) if start else 0
         check(sum(int(r["niters"]) for r in calls[start:stop])==int(stage["newton"]) and
-              int(calls[stop-1]["gmres"])-int(calls[start-1]["gmres"])==int(stage["gmres"]),
+              int(calls[stop-1]["gmres"])-previous==int(stage["gmres"]),
               "Stage cost mismatch")
     check(int(calls[-1]["gmres"])==int(step["gmres"]),"Missing linear work")
     decisions=list(records(control/"decisions.csv"))
