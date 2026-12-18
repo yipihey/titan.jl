@@ -4,7 +4,8 @@ include("burning_fixture.jl")
 include("observe_energy.jl")
 using Titan.Residuals: _internal_storage, _mass_storage
 
-function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines,idx)
+function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines,idx;
+                  shells=(1,2,3,4,18,20,29),bands=nothing)
     sink = _line_snapshot(st,old,cfg,bc,L,h,theta,nothing)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     @assert w.rθ==st.r && w.uθ==w.ur && w.dmθ==sink[:dm] && !haskey(sink,:h2_loss)
@@ -14,7 +15,7 @@ function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines
         @assert history==st.ir_history
         Experiment.append_row(flux,surface_row(sink,w,cfg,bc,L,n,i,theta,h*weight))
     end
-    for k in (1,2,3,4,18,20,29)
+    for k in shells
         E0 = anchor.e_int[k]
         off = (k-1)*L.neqn
         flow = w.dmdt
@@ -27,6 +28,12 @@ function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines
         exchange = sink[:gain][:,k]
         transport = sink[:transport][:,k]
         @assert exchange.-transport==groups
+        if !isnothing(bands)
+            for g in eachindex(groups)
+                Experiment.append_row(bands,(;n,i,j,k,g,exchange=exchange[g],
+                                              transport=transport[g],residual=groups[g]))
+            end
+        end
         line,actual = isempty(lines) ? (0.,0.) : lines[(idx,j,k)]
         massrow = sink[:residual][off+L.id]
         row = sink[:residual][off+L.it]+line
@@ -49,9 +56,8 @@ function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines
     end
 end
 
-function series(io,root,mode,n,initial,cfg,bc;flux=nothing)
+function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mode,string(n)),options...)
     cloud = mode=="cloud"
-    dir = joinpath(root,mode,string(n))
     lines = Dict{NTuple{3,Int},Tuple{Float64,Float64}}()
     if cloud
         for line in readlines(joinpath(dir,"held.csv"))[2:end]
@@ -72,10 +78,11 @@ function series(io,root,mode,n,initial,cfg,bc;flux=nothing)
         @assert _clock(b)==Titan.State.clock_after(_clock(a)...,b.dt)
         old = build_old_stage(a,cfg)
         hist = combine_bdf2_old(a,mid,cfg;bc,old_n=old)
-        snapshot(io,flux,mode,n,i,1,mid,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF,anchor,lines,idx)
-        snapshot(io,flux,mode,n,i,2,b,hist,cfg,bc,L,C2*b.dt,1.,1.,anchor,lines,idx)
+        snapshot(io,flux,mode,n,i,1,mid,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF,anchor,lines,idx;options...)
+        snapshot(io,flux,mode,n,i,2,b,hist,cfg,bc,L,C2*b.dt,1.,1.,anchor,lines,idx;options...)
         a=b
     end
+    a
 end
 
 function audit(root,out,lit...)
@@ -104,6 +111,8 @@ function audit(root,out,lit...)
     end
 end
 
-@assert Threads.nthreads()==BLAS.get_num_threads()==1
-observe_energy()
-Base.invokelatest(audit,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
+    observe_energy()
+    Base.invokelatest(audit,ARGS...)
+end

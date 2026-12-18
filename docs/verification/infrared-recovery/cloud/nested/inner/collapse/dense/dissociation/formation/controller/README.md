@@ -9,6 +9,10 @@ would leave this proposal unchanged.
 [Stage extrema](peaks.csv) · [Checkpoints and histories](replay.tar.xz) ·
 [Checksums](inputs.sha256)
 
+The [time refinement and energy audit](refinement/README.md) follows
+the same interval at three resolutions and checks heating on both
+sides of the molecular transition.
+
 ## Evidence
 
 The first 208 accepted advances of the branch, steps 1455–1662, span

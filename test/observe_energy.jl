@@ -36,7 +36,8 @@ function observe_energy()
     tags = ("# 6e. COMPATIBLE", "if line_loss !== nothing", gravity, "# 6f. MULTIGROUP",
             "R[off + ie] = rad_tr_g + xch_g")
     change_method(Titan.Residuals,"src/hydro/ResidualAssembly.jl",
-        ("7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",),
+        ("7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",
+         "06fbaf6cf12b5bf13a78d07d359762111a05490e7a4ec07f773ceb2fbbc220ad"),
         "@noinline function _residual_core!(", [tag=>code*tag for (tag,code) in
             zip(tags,(pre,row,before,after,rad))])
 end

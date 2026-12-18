@@ -15,7 +15,8 @@ from compare_cloud_states import read
 from compare_projection_window import records, save
 
 SHELLS = (1, 2, 3, 4, 18, 20, 29)
-STAGES = ((GAMMA, 1+(1-GAMMA)**2/(GAMMA*(2-GAMMA))), (C2, 1.))
+B_BDF = (1-GAMMA)**2/(GAMMA*(2-GAMMA))
+STAGES = ((GAMMA, 1+B_BDF), (C2, 1.))
 POWERS = ("advection pressure visc kinetic kin_adv history convection conduction "
           "turbulent nuclear neutrinos gravity radiation h2").split()
 
@@ -90,15 +91,16 @@ def integrate(mode,n,k,history,width):
                 left_reversals=sum(x*y<0 for x,y in zip(speeds,speeds[1:])),**flow)
 
 
-def audit(root, mode, n, block):
+def audit(root, mode, n, block, *, shells=SHELLS, folder=None, window=None, first=1495):
     cloud = mode=="cloud"
-    folder = root/mode/str(n)
+    folder = folder or root/mode/str(n)
     if cloud:
-        start = checkpoint(root/"window",1495)
-        stop = checkpoint(root/"window",1496)
+        window = window or root/"window"
+        start = checkpoint(window,first)
+        stop = checkpoint(window,first+1)
         target = read(stop,precise=True)[1]
         if n==1:
-            subprocess.run(["h5diff","-q",stop,folder/"trial-1496.h5"],check=True)
+            subprocess.run(["h5diff","-q",stop,folder/f"trial-{first+1}.h5"],check=True)
         steps = list(records(folder/"sequence.csv"))
         held = iter(rows(folder/"held.csv"))
     else:
@@ -107,9 +109,9 @@ def audit(root, mode, n, block):
                              float(attributes(start,"/meta/dt_next")[0])/32)
         steps = [r for r in records(root/mode/"steps.csv") if int(r["n"])==n]
     _, clock, old = read(start,precise=True,include_h2=cloud)
-    history = {k:[] for k in SHELLS}
+    history = {k:[] for k in shells}
     for i, step in enumerate(steps,1):
-        idx = 1495+i if cloud else i
+        idx = first+i if cloud else i
         dt = float(step["dt_s" if cloud else "dt_used"])
         check(int(step["step" if cloud else "i"])==idx and dt>0,"Missing step")
         losses = []
@@ -125,7 +127,7 @@ def audit(root, mode, n, block):
                     loss[k] = line
                     losses.append(factor*dt*weight*line["loss"])
             prior = None
-            for k in SHELLS:
+            for k in shells:
                 raw = next(block)
                 thermal = raw.pop("thermal")
                 r = {key:float(value) for key,value in raw.items() if key!="mode"}
