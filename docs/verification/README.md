@@ -11,6 +11,10 @@ The [independent 101-shell calculation through step 1024](accretion-cost/README.
 measures mass inflow at fixed radii against Run 99 over 6.92 days.
 The same checkpoints test faster H₂ population iteration, timed
 restarts and the effect of the Julia package image on reproducibility.
+The [light travel tests](accretion-cost/ionization/angular/delay/README.md)
+trace the escaping infrared flux through the collapse history.
+The [pulse and compression tests](accretion-cost/ionization/angular/delay/memory/README.md)
+show why good agreement on smooth radiation alone can be misleading.
 
 At the Run 99 mass crossing the [molecular-ion inventory](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/README.md)
 fails the trace assumption. [Finite-rate tests](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/finite/README.md)

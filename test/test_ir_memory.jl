@@ -39,6 +39,13 @@ end
     @test_throws ArgumentError CT.reduce_history!(a,0)
     CT.advance!(b,a,g,[0.],[0.],.125,0.;boundary=1.)
     @test_throws ErrorException CT.reduce_history!(b,1)
+    # One segment contains an illuminated interval and a dark one.
+    # Only that segment needs more than the requested single piece.
+    CT.advance!(b,a,g,[0.],[0.],.125,0.;boundary=1.)
+    CT.reduce_history!(b,1;reserve_fronts=true)
+    @test b.ends==[2,3]
+    @test CT.dark.(b.pieces)==[true,false,true]
+    @test integrate(b)≈b.energy
     # A central pulse cannot reach the surface by t=.75. The memory
     # reduction must preserve the gap on every annulus.
     geo=Rays.geometry([0.,.1,.3,.6,1.])

@@ -80,33 +80,40 @@ function verify(g,chi,q,bath,h,mid,sol)
     (;mismatch,low)
 end
 
-function run(path,out)
-    @assert Threads.nthreads()==BLAS.get_num_threads()==1 && !ispath(out)
+function periodic_inputs(visit,path)
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
     lines=readlines(path)
     names=Tuple(Symbol.(split(first(lines),',')))
     data=[NamedTuple{names}(Tuple(parse.(Float64,split(l,',')))) for l in lines[2:33]]
     @assert [a.k for a in data]==1:32 && all(a->a.chi>0,data)
     r=[0.;getproperty.(data,:r)]
     bath=only(unique(getproperty.(data,:bath)))
-    open(out,"w") do io
-        println(io,"source,rings,pieces,period,seconds,steps,segments,real,imag,mismatch,low")
-        for rings in (1,4,16), pieces in (1,4,16)
-            counts=[k>=30 ? pieces : 1 for k in 1:32]
-            parent=[k for k in eachindex(counts) for _ in 1:counts[k]]
-            g=chord_disk(Rays.disk(r,rings),counts,parent)
-            chi=[data[k].chi for k in parent]
-            for source in (30,32), period in (1,4,64), steps in (8,32,128,512,2048)
-                q=chi.*(parent.==source)
-                h=period*r[end]/steps
-                lag=cispi(-2/steps)
-                mid=(lag+cispi(-2*(1-GAMMA)/steps))/2
-                sol=response(g,chi,q,h,lag,mid)
-                v=verify(g,chi,q,bath,h,mid,sol)
-                println(io,join((source,rings,pieces,period,period*r[end]/C_LIGHT,steps,
-                    length(g.length),real(sol.flux),imag(sol.flux),v.mismatch,v.low),','))
-            end
+    for rings in (1,4,16), pieces in (1,4,16)
+        counts=[k>=30 ? pieces : 1 for k in 1:32]
+        parent=[k for k in eachindex(counts) for _ in 1:counts[k]]
+        g=chord_disk(Rays.disk(r,rings),counts,parent)
+        chi=[data[k].chi for k in parent]
+        for source in (30,32), period in (1,4,64), steps in (8,32,128,512,2048)
+            q=chi.*(parent.==source)
+            h=period*r[end]/steps
+            visit(g,chi,q,bath,h,source,rings,pieces,period,steps)
         end
     end
 end
 
-run(ARGS...)
+function run(path,out)
+    @assert !ispath(out)
+    open(out,"w") do io
+        println(io,"source,rings,pieces,period,seconds,steps,segments,real,imag,mismatch,low")
+        periodic_inputs(path) do g,chi,q,bath,h,source,rings,pieces,period,steps
+            lag=cispi(-2/steps)
+            mid=(lag+cispi(-2*(1-GAMMA)/steps))/2
+            sol=response(g,chi,q,h,lag,mid)
+            v=verify(g,chi,q,bath,h,mid,sol)
+            println(io,join((source,rings,pieces,period,h*steps/C_LIGHT,steps,
+                length(g.length),real(sol.flux),imag(sol.flux),v.mismatch,v.low),','))
+        end
+    end
+end
+
+abspath(PROGRAM_FILE)==(@__FILE__) && run(ARGS...)

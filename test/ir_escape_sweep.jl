@@ -6,12 +6,25 @@ using Titan.Trbdf2: GAMMA, B_BDF, C2
 import Titan.TimeRays as Rays
 include("../scripts/ir_chord_disk.jl")
 
-function propagate(data,r,bath,pieces,steps,cut)
+function escape_grid(r,pieces)
     # Limit the radial width, retaining every physical shell edge.
     dr=diff(r)
     counts=ceil.(Int,pieces .* (dr ./ maximum(dr)))
     parent=[k for k in eachindex(counts) for _ in 1:counts[k]]
-    grid=chord_disk(r,counts,parent)
+    chord_disk(r,counts,parent),parent
+end
+
+function escape_source(a,b,t,cut,parent)
+    chi=@. (1-t)*a.chi+t*b.chi
+    q=@. (1-t)*a.q+t*b.q
+    if cut && a.step>=360
+        q[1:90].=0.
+    end
+    chi[parent],q[parent]
+end
+
+function propagate(data,r,bath,pieces,steps,cut)
+    grid,parent=escape_grid(r,pieces)
     old=zeros(length(grid.length),4)
     stage,tr,bdf=similar(old),similar(old),similar(old)
     f=Rays.field(grid,stage)
@@ -19,12 +32,8 @@ function propagate(data,r,bath,pieces,steps,cut)
         dt=((b.time-a.time)+(b.lo-a.lo))/steps
         @assert dt>0
         function advance(h,prior,t)
-            chi=@. (1-t)*a.chi+t*b.chi
-            q=@. (1-t)*a.q+t*b.q
-            if cut && a.step>=360
-                q[1:90].=0.
-            end
-            Rays.advance!(f,Rays.field(grid,prior),grid,chi[parent],q[parent],C_LIGHT*h,0.;profile_bath=bath)
+            chi,q=escape_source(a,b,t,cut,parent)
+            Rays.advance!(f,Rays.field(grid,prior),grid,chi,q,C_LIGHT*h,0.;profile_bath=bath)
         end
         for j in 1:steps
             advance(dt*GAMMA/2,old,(j-1+GAMMA/2)/steps)
@@ -37,8 +46,8 @@ function propagate(data,r,bath,pieces,steps,cut)
     (;segments=length(grid.length),flux=C_LIGHT*f.power_c[end]/(4*sum(grid.area)))
 end
 
-function run(path,out)
-    @assert Threads.nthreads()==BLAS.get_num_threads()==1 && !ispath(out)
+function escape_inputs(path)
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
     lines=readlines(path)
     names=Tuple(Symbol.(split(first(lines),',')))
     values=[NamedTuple{names}(Tuple(parse.(Float64,split(l,',')))) for l in lines[2:end]]
@@ -52,6 +61,12 @@ function run(path,out)
     end
     start=only(filter(a->a.step==360,data))
     @assert last(data).step==1021 && C_LIGHT*(last(data).time-start.time)<r[end]-r[91]
+    data,r,bath
+end
+
+function run(path,out)
+    @assert !ispath(out)
+    data,r,bath=escape_inputs(path)
     open(out,"w") do io
         println(io,"pieces,steps,segments,flux,cut,early_leak")
         for p in (1,4,16,64), n in (1,2,4)
@@ -63,4 +78,4 @@ function run(path,out)
     end
 end
 
-run(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && run(ARGS...)

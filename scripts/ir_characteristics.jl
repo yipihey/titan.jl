@@ -387,8 +387,8 @@ end
 # Project two adjacent strips onto a line over their union. Preserve
 # the integral and the first spatial moment unless the new line would
 # introduce an extremum. Only the slope is then restricted.
+@inline dark(p)=iszero(p.mean) && iszero(p.half)
 @inline function pair(start,a,b)
-    dark(p)=iszero(p.mean) && iszero(p.half)
     dark(a)!=dark(b) && return Inf,b  # never move a front into a dark interval
     l,r=span(a.stop,start),span(b.stop,a.stop)
     L=l+r
@@ -408,11 +408,14 @@ end
     (l*left+r*right)*0.5,Piece(b.stop,m,s)
 end
 
-"""Reduce an accepted field in place, keeping at most capacity strips
-per directed segment. Failure invalidates the candidate, never the input
-to advance!. Do not apply this projection inside the nonlinear solve.
+"""Reduce an accepted field in place. By default capacity is a hard
+per-segment bound. With reserve_fronts=true it can grow to the number
+of alternating zero and nonzero intervals, the minimum needed to
+preserve their boundaries. This option has no fixed memory guarantee.
+Failure invalidates the candidate, never the input to advance!.
+Do not apply this projection inside the nonlinear solve.
 """
-function reduce_history!(f::Field{Float64},capacity::Int)
+function reduce_history!(f::Field{Float64},capacity::Int;reserve_fronts=false)
     capacity>0 || throw(ArgumentError("Need positive capacity"))
     pieces=f.pieces
     input=output=0
@@ -436,7 +439,11 @@ function reduce_history!(f::Field{Float64},capacity::Int)
                 end
                 start=pieces[j].stop
             end
-            chosen>0 || error("Insufficient capacity to preserve dark intervals")
+            if chosen==0
+                reserve_fronts && all(j->dark(pieces[j])!=dark(pieces[j+1]),first:output-1) &&
+                    continue
+                error("Insufficient capacity to preserve dark intervals")
+            end
             pieces[chosen]=merged
             for j in chosen+1:output-1
                 pieces[j]=pieces[j+1]

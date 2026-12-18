@@ -9,6 +9,10 @@ difference with the radiation sweep alone. All comparisons below
 keep the same 54.5 K background. These are diagnostic calculations.
 No saved state or live solver has been changed.
 
+The [follow-up](memory/README.md) tests two spatial moments per ray
+segment and the existing characteristic transport on the same history.
+It isolates an early response caused by merging illuminated intervals.
+
 [Shell contributions](shells.csv) · [Surface flux](escape.csv) ·
 [Sweeps](sweep.csv) · [Differences](differences.csv) ·
 [Source history](history.csv.xz) · [Checkpoint hashes](prefix.sha256) ·
