@@ -282,3 +282,40 @@ Raw records and saved states are in [0.2](level1.tar.xz),
 [0.1](level2.tar.xz), [0.05](level3.tar.xz) and
 [restart](restart.tar.xz). The [checksums](archive.sha256) identify
 the raw archives and the measured diagnostic and performance records.
+
+### Lossless storage
+
+The three level archives group files by table name and then by step
+number. This puts similar decimal records close together for XZ.
+The standard tar extraction commands still work. Compared with
+`b9539d19`, the three archives together fell from 99,558,804 to
+85,179,324 bytes. All 9,851 files matched byte for byte. The clock
+audit above reproduced the saved summaries and profile hashes at
+127, 256 and 512 steps, including the separate restart comparison.
+
+To apply the same
+packing to a future step archive, run from the verification checkout
+with Python 3.11 or later and choose a new output path.
+
+```bash
+python3 -B scripts/repack_steps.py "$OUT/source.tar.xz" "$OUT/packed.tar.xz"
+```
+
+The command uses one compression thread and temporary disk space for
+one uncompressed tar. It verifies the paths, file types, modes, sizes
+and SHA-256 digests of the extracted contents without parsing numbers.
+It rejects duplicate paths, links and sparse files. Keep the smaller
+verified archive and record its new archive checksum. The compressed
+byte stream can vary with the encoder version.
+
+To get the verification scripts without downloading every archive,
+use a sparse checkout. A full clone retains the previous copies.
+Select additional data directories when needed. Some optional solver
+rebuilds use historical commits and require fetching more history.
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse --single-branch \
+    --branch science-red-verification \
+    https://github.com/yipihey/titan.jl.git titan-verification
+git -C titan-verification sparse-checkout set scripts test
+```
