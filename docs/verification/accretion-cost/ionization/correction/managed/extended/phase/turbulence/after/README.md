@@ -31,6 +31,8 @@ ends 26,103 s after the common interval. Run 100 step 1587 starts
 1,105 s early. Neither run rejected an attempt for its time-error
 estimate here. Elapsed times include pauses. Use the counts for
 comparing work.
+The [longer comparison](through1670/README.md) follows the
+reference through step 1670 and verifies two live Run 102 updates.
 
 The covering absolute step imbalance divided by the sum of absolute
 energy change, boundary work and net sources was 1.19 × 10⁻⁶ for
