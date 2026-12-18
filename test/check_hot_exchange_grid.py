@@ -1,0 +1,67 @@
+"""Measure IR sensitivity on the shared clocks of nested Run 98 replays."""
+from pathlib import Path
+import sys
+
+from check_compensated_exchange import interval, radiation
+from check_growth_window import trajectory
+from check_thermal_grid import lw_history, profiles
+from cloud_prefix import clock_after
+from cloud_spectrum import check, checkpoint
+from compare_cloud_states import read, verify_same_start
+from compare_projection_window import save, summary
+from refinement_cost import remaining, stamp
+
+
+def report(data,out):
+    root = data/"cloud"
+    prev,original,dt = interval(root,(700,709,706))
+    start = data/"late"/"initial.h5"
+    verify_same_start(checkpoint(root,706),start,compensated_exchange=True)
+    _,epoch,initial = read(start,precise=True)
+    check(epoch==stamp(prev,"time"),"Invalid starting clock")
+    out.mkdir()
+    work,budgets,doses,faces,gaps = [],[],[],[],[]
+    previous = {}
+    for n in (1,2,4,8):
+        grid = [clock_after(epoch,dt*(i/n)) for i in range(1,n+1)]
+        name = str(n)
+        folder = data/"late"/name
+        steps,end = trajectory(root,folder,706,prev,original,targets=grid,anchor=start)
+        stats = summary(name,steps)
+        del stats["wall_s"]
+        durations = [float(row["dt_s"]) for row in steps]
+        check(stats["duration_s"]==dt and min(durations)>0,"Wrong interval")
+        work.append(dict(stats,min_dt=min(durations),max_dt=max(durations)))
+        budgets.extend(radiation(steps,folder))
+        doses.extend(lw_history(root,name,steps,folder,start=start))
+        files = {}
+        for row in steps:
+            step = int(row["step"])
+            path = folder/f"trial-{step}.h5"
+            _,clock,state = read(path,precise=True)
+            check(clock==stamp(row,"time") and clock not in files,"Invalid face clock")
+            elapsed = remaining(epoch,clock)
+            files[clock] = path
+            for j in (31,32,33,34):
+                i = j-1
+                f = state["F_1"][i]
+                r = state["r"]
+                faces.append(dict(parts=n,step=step,elapsed_s=elapsed,dt_s=row["dt_s"],
+                                  face=j,r_cm=r[i],outer_shell_light_s=(r[i+1]-r[i])/2.99792458e10,
+                                  flux=f,delta_from_start=f-initial["F_1"][i],
+                                  T_K=state["T"][i],energy=state["E_1"][i]))
+        check(files[grid[-1]]==end and all(t in files for t in grid),"Missing time")
+        for t in grid[1::2]:
+            check(t in previous,"Coarser grid missed a common clock")
+            for row in profiles(previous[t],files[t]):
+                gaps.append(dict(coarse=n//2,fine=n,elapsed_s=remaining(epoch,t),**row))
+        previous = files
+    for name,data in (("work",work),("radiation",budgets),("exposure",doses),
+                      ("faces",faces),("profiles",gaps)):
+        save(out/(name+".csv"),data)
+
+
+if __name__=="__main__":
+    if not __debug__:
+        raise RuntimeError("Enable checkpoint assertions")
+    report(*map(Path,sys.argv[1:]))
