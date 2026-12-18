@@ -26,6 +26,10 @@ surface crosses a grid face. [Gas energy and isotope transport](infrared-recover
 traces the growth in energy discrepancies on shorter timesteps and
 tests two changes to the arithmetic in offline replays.
 
+The [turbulent speed at step 1104](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/convection/README.md)
+reaches zero at one face. Seven replays compare time resolution and
+heat transport there, including two predictions from prior speeds.
+
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
 [exterior transport check](infrared-recovery/cycle/boundary/README.md)

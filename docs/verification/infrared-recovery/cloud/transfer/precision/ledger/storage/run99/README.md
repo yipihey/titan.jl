@@ -45,6 +45,9 @@ Agreement of two flux estimates does not establish spatial convergence.
 
 ## What caused the retries?
 
+The [time refinement study](convection/README.md) resolves the stop
+at face 13 and tests two ways to predict when it will occur.
+
 Only two of the 72 accepted steps required a second proposal. In each
 case one term exceeded the limit of 1.2. These are normalized timestep
 errors. They do not measure the cost of individual Newton solves.
