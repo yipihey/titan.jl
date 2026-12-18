@@ -5,7 +5,7 @@ using Titan.PrimordialNet: I_H2
 
 function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
                         through=nothing,allow_be=false,observe=nothing,initial_cap=Inf,balanced=false,
-                        next_cap=nothing,record_thermal=false)
+                        next_cap=nothing,record_thermal=false,observe_stage=nothing)
     L = Experiment.check_layout(s,cfg)
     nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(lit,root),s.nz)
@@ -43,6 +43,8 @@ function advance_window(lit,root,out,s,cfg,bc,goals,begin_interval;
             end
             budget = Experiment.radiation_budget(s,L,lines,res)
             b = refinement_energy(prev,stage,s,cfg,bc,res)
+            # The stage and held-field residuals are overwritten on the next step.
+            isnothing(observe_stage) || observe_stage(stage,s,L,lines,res,b)
             save_checkpoint(joinpath(out,"trial-$(s.step).h5"),s,cfg)
             isnothing(next_cap) || (limit = next_cap(prev,stage,s,res))
             isnothing(observe) || observe(s,nk)

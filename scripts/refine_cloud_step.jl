@@ -19,6 +19,20 @@
 # The diagnostic calls
 # are outside the timed solve. --shells includes --convection and records
 # each shell's convective heat from flux differences at the same stages.
+function append_stage_rows(out,step,n,i,seq,st,L,lines,res,ledger)
+    # Keep the actual thermal rows with their held line field.
+    # The stage populations cannot be recovered from an endpoint.
+    for k in 1:st.nz
+        j = (k-1)*L.neqn + L.it
+        Experiment.append_row(joinpath(out,"thermal.csv"),
+            (;step,bins=n,seq,k,tr=lines.midpoint_rows[j],bdf=lines.endpoint_rows[j]))
+    end
+    Experiment.append_row(joinpath(out,"stage-energy.csv"),
+        (;step,bins=n,bin=i,seq,res.dt_used,res.h2.held_erg,
+          tr_held_erg_s=res.h2.midpoint.held,bdf_held_erg_s=res.h2.endpoint.held,
+          res.h2.escaped_erg,ledger.imbalance,ledger.flux_work,ledger.src_net,ledger.dE_tot))
+end
+
 include("experiment.jl")
 include("replay_tables.jl")
 using Titan
@@ -245,17 +259,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     save_checkpoint(stem*"-end.h5",st,cfg)
                 end
                 if save_substeps || stage_records
-                    # Keep the actual thermal rows with their held line field.
-                    # The stage populations cannot be recovered from an endpoint.
-                    for k in 1:st.nz
-                        j = (k-1)*L.neqn + L.it
-                        Experiment.append_row(joinpath(out,"thermal.csv"),
-                            (;step,bins=n,seq,k,tr=lines.midpoint_rows[j],bdf=lines.endpoint_rows[j]))
-                    end
-                    Experiment.append_row(joinpath(out,"stage-energy.csv"),
-                        (;step,bins=n,bin=i,seq,res.dt_used,res.h2.held_erg,
-                          tr_held_erg_s=res.h2.midpoint.held,bdf_held_erg_s=res.h2.endpoint.held,
-                          res.h2.escaped_erg,ledger.imbalance,ledger.flux_work,ledger.src_net,ledger.dE_tot))
+                    append_stage_rows(out,step,n,i,seq,st,L,lines,res,ledger)
                 end
                 # Optional read-only diagnostic, outside the timed solve. The
                 # stage object is reused and must not be retained by the observer.

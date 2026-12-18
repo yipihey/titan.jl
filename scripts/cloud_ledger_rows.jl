@@ -56,7 +56,9 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
         off = (k-1)*L.neqn
         for g in 1:L.ng
             continuum[g,k] = (weight*dt)*rows[off+idx_E(L,g)]
-            stored[g,k] = if g==1 && old.ir !== nothing && hasproperty(st,:ir_lo)
+            stored[g,k] = if hasproperty(st,:E_lo) && g<=size(st.E_lo,1)
+                weight*Titan.Residuals._ir_storage(w.En[g,k],w.E_lo[g,k],w.dVn[k],old,k,g)
+            elseif g==1 && old.ir !== nothing && hasproperty(st,:ir_lo)
                 weight*Titan.Residuals._ir_storage(w.En[g,k],w.ir_lo[k],w.dVn[k],old,k)
             else
                 weight*(w.En[g,k]*w.dVn[k]-old.E_vol[g,k])
@@ -128,7 +130,7 @@ function audit_ledger(lit,root,pin,stages,out,steps)
         for k in 1:b.nz, g in 1:L.ng
             V = old.dV[k]
             E = b.E[g,k]
-            change = V*(g==1 ? ir_change(a,b,k) : E-a.E[g,k])
+            change = V*group_change(a,b,k,g)
             # The physical endpoint difference is measured before
             # multiplying by the volume. Compare with storage in rows.
             row = (;step,k,g,V,E,spacing=V*eps(E),change,angular=g==1 ? ray[k] : missing,
@@ -147,7 +149,14 @@ function audit_ledger(lit,root,pin,stages,out,steps)
 end
 
 ir_tail(state,k) = hasproperty(state,:ir_lo) ? state.ir_lo[k] : 0.
-ir_change(a,b,k) = (b.E[1,k]-a.E[1,k]) + (ir_tail(b,k)-ir_tail(a,k))
+function group_change(a,b,k,g)
+    delta = b.E[g,k]-a.E[g,k]
+    if hasproperty(a,:E_lo) && g<=size(a.E_lo,1)
+        return delta + (b.E_lo[g,k]-a.E_lo[g,k])
+    end
+    g==1 ? delta + (ir_tail(b,k)-ir_tail(a,k)) : delta
+end
+ir_change(a,b,k) = group_change(a,b,k,1)
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
     audit_ledger(ARGS[1:5]...,parse.(Int,ARGS[6:end]))

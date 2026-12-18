@@ -38,7 +38,9 @@ function trial_run(lit,root,samples,out)
     end
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-@assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
-install_probe(;apply=true)
-Base.invokelatest(trial_run,ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
+    install_probe(;apply=true)
+    Base.invokelatest(trial_run,ARGS...)
+end
