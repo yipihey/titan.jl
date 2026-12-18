@@ -46,10 +46,12 @@ def snapshot(sample, out, *, steps=(0,200,490,576,706,789,790,800)):
     return profiles
 
 
-def fluxes(path,parts,snap,*,intervals=1):
+def fluxes(path,parts,snap,*,counts=None):
     records = list(rows(path))
+    if counts is None:
+        counts = {n:n for n in parts}
     check([(r["parts"],r["seq"],r["theta"]) for r in records]==
-          [(n,i,h) for n in parts for i in range(1,n*intervals+1) for h in (.5,1.)],"Incomplete stages")
+          [(n,i,h) for n in parts for i in range(1,counts[n]+1) for h in (.5,1.)],"Incomplete stages")
     for r in records:
         check(r["T"]==54.5 and r["bath"]==A_RAD*54.5**4 and r["incident"]==C*r["bath"]/4,
               "Changed incident flux")

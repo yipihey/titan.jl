@@ -61,36 +61,6 @@ function spatial_test(save,s,cfg,w,geo,χ,q,bath,limit)
     end
 end
 
-# Reintegrate segment by segment, inserting jumps into the incoming
-# intensity itself. This path does not use the response matrix, W or T.
-function check_beams(g,history,h,bath,χ,q,b,trial)
-    n = length(χ)
-    defect = 0.
-    incoming = Inf
-    minimum_index = 0
-    for i in eachindex(g.turn)
-        t = g.turn[i]
-        x = 0.
-        for d in 1:2
-            cells = d==1 ? (n:-1:t) : (t:1:n)
-            for k in cells
-                l = g.offset[i]+k
-                x += d==1 ? -b[k+1] : k>t ? b[k] : 0.
-                if bath+x<incoming
-                    incoming,minimum_index = bath+x,k
-                end
-                L = g.length[l]
-                ex,_,source,m,lo = IR.reconstructed_segment(x,history[l,d],history[l,d+2],
-                                                            q[k]*L,χ[k]*L,L/h,bath)
-                x = ex*x+source
-                err = (trial[l,d]-m)+(trial[l,d+2]-lo)
-                defect = max(defect,abs(err)/(bath+abs(m)))
-            end
-        end
-    end
-    (;incoming,minimum_index,segment_error=defect)
-end
-
 function transport(w,geo,cfg,bath,χ,q,history,h;fixed=nothing)
     g = geo.disk
     n = length(χ)

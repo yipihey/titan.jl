@@ -82,7 +82,7 @@ def internal_flux(p,stages,faces,duration):
                    max_weight=max(x["weight"] for x in column))
 
 
-def report(root,data,out):
+def report(root,data,out,*,joint=False):
     pinned_provenance(root,root/"pin/prefix.sha256",range(START,END+1))
     states,costs = history(root/"pin")
     header,t0,s0 = read(checkpoint(root,START),precise=True)
@@ -95,7 +95,9 @@ def report(root,data,out):
           "Wrong grid, clock or boundary")
     bath = A_RAD*bc["T_rad_outer"]**4
     radius = s0["r"][-1]
-    surface = fluxes(data/"surface.csv",PARTS,dict(radius_cm=radius),intervals=END-START)
+    sequences = {p:list(records(data/str(p)/"sequence.csv")) for p in PARTS}
+    surface = fluxes(data/"surface.csv",PARTS,dict(radius_cm=radius),
+                     counts={p:len(seq) for p,seq in sequences.items()})
     bands = list(numeric_rows(data/"bands.csv"))
     check(len(bands)==6*len(surface) and cfg["radiation"]["edges_ev"][:2]==[0.7551,11.2],
           "Expected six bands and the standard LW edge")
@@ -124,36 +126,43 @@ def report(root,data,out):
                   "Unexpected face or stage")
     for p in PARTS:
         folder = data/str(p)
-        seq = list(records(folder/"sequence.csv"))
+        seq = sequences[p]
         timing = list(records(folder/"cost.csv"))
         peaks = list(records(folder/"peaks.csv"))
         stages = [s for s in surface if s["parts"]==p]
         edge = [s for s in bands if s["parts"]==p]
         inside = [x for x in faces if x["parts"]==p]
         integrals.extend(internal_flux(p,stages,inside,duration))
-        check(len(seq)==p*(END-START) and len(peaks)==13*len(seq),"Unexpected number of steps")
+        check(len(peaks)==13*len(seq),"Unexpected number of time error records")
         before,old = s0,t0
+        goal,goal_start = 1,t0
         for i,(row,cost) in enumerate(zip(seq,timing,strict=True),1):
             k = START+i
-            target = START+(i-1)//p+1
+            target = START+(goal-1)//p+1
             dt = float(row["dt_s"])
             ref = costs[target-1]
-            check(int(row["step"])==int(cost["step"])==k and int(row["goal"])==i
+            limit = clock_after(goal_start,float(ref["dt_s"])/p)
+            check(int(row["step"])==int(cost["step"])==k and int(row["goal"])==goal
                   and int(row["rejected_newton"])==int(row["rejected_error"])==0
-                  and dt==float(ref["dt_s"])/p, "Changed subdivision")
+                  and (dt==float(ref["dt_s"])/p or
+                       (joint and p==1 and dt==min(float(row["proposal_s"]),float(row["cap_s"])))),
+                  "Changed subdivision")
             mid,_,tr = read(folder/f"tr-{k}.h5",precise=True)
             end,t,s = read(folder/f"trial-{k}.h5",precise=True)
             check(mid==end==header and tr["r"]==s["r"]==s0["r"]
                   and t==clock(row)==clock_after(old,dt), "Config, grid or time mismatch")
-            if p==1:
+            if p==1 and not joint:
                 subprocess.run(["h5diff","-q",checkpoint(root,k),folder/f"trial-{k}.h5"],check=True)
                 check(row["err_est"]==ref["error_estimate"] and float(row["imbalance"])==ref["imbalance"]
                       and float(row["escaped_erg"])==ref["escape"],"Different replay")
-            if i%p==0:
+            check(old<t<=limit,"Crossed a subdivision")
+            if t==limit and goal%p==0:
                 check(t==clock(states[target]),"Changed endpoint")
                 if p>1:
                     comparisons.extend(agreement(target,p//2,previous[target],s,rtol))
                 previous[target] = s
+            if t==limit:
+                goal,goal_start = goal+1,t
             checks.append(controller(p,row,peaks[13*(i-1):13*i],(before,tr,s),rtol))
             pair = stages[2*i-2:2*i]
             for z,seconds in zip(pair,((1+B)*(GAMMA*dt),C2*dt),strict=True):
@@ -174,6 +183,7 @@ def report(root,data,out):
                 boundary.append(dict(parts=p,step=k,state=label,min_K=min(profile["T"]),
                                      min_excess=min(excess),outer_excess=excess[-1]))
             before,old = s,t
+        check(goal==p*(END-START)+1 and old==clock(states[END]),"Missing endpoint")
         budget = storage_stats(list(samples(root,folder,data/"wide",seq,start=START)))
         energy.append(dict(parts=p,**budget))
         def total(key):

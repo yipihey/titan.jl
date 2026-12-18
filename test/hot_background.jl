@@ -49,11 +49,15 @@ function surface_bands(bands,index,row,w,cfg)
     end
 end
 
-function measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe=nothing)
+function measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe=nothing,verify_history=false)
     old=build_old_stage(a,cfg)
     mid=combine_bdf2_old(a,tr,cfg;bc,old_n=old)
     for (st,o,dt,θ,weight) in ((tr,old,GAMMA*b.dt,.5,1+B_BDF),(b,mid,C2*b.dt,1.,1.))
         sink=_line_snapshot(st,o,cfg,bc,L,dt,θ,nothing)
+        if verify_history
+            field=Titan.TimeRays.endpoint!(similar(st.ir_history),o.ir,sink[:ir_trial],θ)
+            @assert isequal(field,st.ir_history)
+        end
         w=_resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
         row=surface_row(sink,w,cfg,bc,L,parts,seq,θ,weight*dt)
         Experiment.append_row(path,row)
@@ -61,7 +65,7 @@ function measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe=nothing)
     end
 end
 
-function window_background(lit,root,dir,path,start,stop)
+function window_background(lit,root,dir,path,start,stop;beam_check=nothing)
     @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
     @assert start<stop
     pin=joinpath(root,"pin","prefix.sha256")
@@ -75,6 +79,7 @@ function window_background(lit,root,dir,path,start,stop)
     function observe(row,sink,w,stage,bc,dt,cfg)
         surface_bands(bands,(;row.parts,row.seq),row,w,cfg)
         @assert iszero(row.band_edge) && w.ur==w.uθ
+        isnothing(beam_check) || beam_check(row,sink,w,stage,bc,dt,cfg)
         # Save the angular solution before the history projection.
         for j in 2:length(w.rθ)-1
             area=w.Aθ[j]
@@ -87,19 +92,25 @@ function window_background(lit,root,dir,path,start,stop)
     end
     for parts in (1,2,4)
         a=initial
-        for seq in 1:parts*(stop-start)
-            folder=joinpath(dir,string(parts))
+        folder=joinpath(dir,string(parts))
+        next=start+1
+        for seq in 1:countlines(joinpath(folder,"sequence.csv"))-1
             tr,c=Titan.load_checkpoint(joinpath(folder,"tr-$(start+seq).h5"))
             b,d=Titan.load_checkpoint(joinpath(folder,"trial-$(start+seq).h5"))
             @assert c==d==cfg && a.r==tr.r==b.r && b.step==start+seq
             @assert _clock(b)==Titan.State.clock_after(_clock(a)...,b.dt)
-            if seq%parts==0
-                target=archived_cloud_state(root,cfg,start+seq÷parts)
-                @assert _clock(b)==_clock(target) && (parts>1 || isequal(b,target))
+            target=archived_cloud_state(root,cfg,next)
+            @assert _clock(a)<_clock(b)<=_clock(target)
+            if _clock(b)==_clock(target)
+                if parts==1 && isnothing(beam_check)
+                    @assert isequal(b,target)
+                end
+                next+=1
             end
-            measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe)
+            measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe,verify_history=true)
             a=b
         end
+        @assert next==stop+1
     end
     verify_cloud_inputs(root,pin,start:stop)
 end

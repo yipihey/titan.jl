@@ -30,6 +30,41 @@ function response(g,T,faces,rows=faces)
     M[rows,faces]
 end
 
+# Response to paired changes of incident intensity. For a given ray
+# the nearer face (towards the origin) sees the direct jump less the
+# part that returns through the tangent. The interval between the two
+# faces has the same transmission in either direction. Compute this
+# difference *before* rounding the exponential near unity.
+function reciprocal_response(g,depth,T,faces;allrows=false)
+    n = length(g.volume)
+    lastface = last(faces)
+    m = allrows ? n+1 : lastface
+    cols = zeros(Int,m)
+    cols[faces] .= eachindex(faces)
+    result = zeros(eltype(T),allrows ? m : length(faces),length(faces))
+    for i in eachindex(g.turn)
+        t = g.turn[i]
+        τ = zero(eltype(T))
+        for j in t+1:lastface
+            τ += depth[g.offset[i]+j-1]
+            cj = cols[j]
+            !allrows && iszero(cj) && continue
+            x = -g.area[i]*expm1(-2τ)
+            for k in j:(iszero(cj) ? lastface : m)
+                k>j && (x *= T[g.offset[i]+k-1])
+                ck = cols[k]
+                if cj!=0 && (allrows || ck!=0)
+                    result[allrows ? k : ck,cj] += x
+                end
+                if k>j && ck!=0
+                    result[allrows ? j : cj,ck] += x
+                end
+            end
+        end
+    end
+    result
+end
+
 # Start afresh from the direct solution at each pressure iteration.
 # Keep the pre-correction prediction and the achieved power distinct.
 function apply_jumps(g,raw,power,T,W,b)
@@ -61,7 +96,8 @@ function apply_jumps(g,raw,power,T,W,b)
     trial,predicted
 end
 
-function match_power(w,geo,cfg,bath,χ::Vector{S},h,raw,dest;fixed=nothing,audit=false) where S
+function match_power(w,geo,cfg,bath,χ::Vector{S},h,raw,dest;
+                     fixed=nothing,audit=false,reciprocal=false) where S
     g = geo.disk
     n = length(χ)
     project(x) = S===Float64 ? value(x) : x
@@ -81,7 +117,7 @@ function match_power(w,geo,cfg,bath,χ::Vector{S},h,raw,dest;fixed=nothing,audit
         T = exp.(-depth)
         W = -expm1.(-depth) ./ depth
         norm = area[faces.-1]
-        M = response(g,T,faces) ./ norm
+        M = (reciprocal ? reciprocal_response(g,depth,T,faces) : response(g,T,faces)) ./ norm
         audit && (condition = cond(M))
         factor = lu(M)
         for iter in 1:8
@@ -104,4 +140,42 @@ function match_power(w,geo,cfg,bath,χ::Vector{S},h,raw,dest;fixed=nothing,audit
         mismatch = max(mismatch,abs(lab[j]-predicted[j]-area[j-1]*b[j])/area[j-1])
     end
     (;trial,predicted,lab,b,condition,pressure,mismatch,iterations,faces)
+end
+
+# Reintegrate segment by segment, inserting jumps into the incoming
+# intensity itself. This path does not use the response matrix, W or T.
+function check_beams(g,history,h,bath,χ,q,b,trial;power=nothing)
+    n = length(χ)
+    defect = 0.
+    incoming = Inf
+    minimum_index = 0
+    incoming_ray = zeros(n+1)
+    minimum_exit = Inf
+    for i in eachindex(g.turn)
+        t = g.turn[i]
+        x = 0.
+        for d in 1:2
+            cells = d==1 ? (n:-1:t) : (t:1:n)
+            for k in cells
+                l = g.offset[i]+k
+                x += d==1 ? -b[k+1] : k>t ? b[k] : 0.
+                if bath+x<incoming
+                    incoming,minimum_index = bath+x,k
+                end
+                d==1 && (incoming_ray[k+1]=x)
+                L = g.length[l]
+                ex,_,source,m,lo = IR.reconstructed_segment(x,history[l,d],history[l,d+2],
+                                                            q[k]*L,χ[k]*L,L/h,bath)
+                x = ex*x+source
+                minimum_exit = min(minimum_exit,bath+x)
+                if d==2 && power!==nothing
+                    power[k+1] += g.area[i]*(x-incoming_ray[k+1])
+                end
+                err = (trial[l,d]-m)+(trial[l,d+2]-lo)
+                defect = max(defect,abs(err)/(bath+abs(m)))
+            end
+        end
+    end
+    stats = (;incoming,minimum_index,segment_error=defect)
+    power===nothing ? stats : (;stats...,minimum_exit)
 end
