@@ -27,10 +27,10 @@ function peak_gas(s,L,dt,tol)
     findmax(ratio,eachindex(s[:dm]))
 end
 
-function observe_passes()
-    path=joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl")
+const second_pass_hash="884754e0e11c69137e3f7d2d53173d147f9765a61a9d49b7aaa1db60bf578637"
+function observe_passes(path=joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl"))
     file,src=pinned_method(path,"_thermal_candidate!";
-        supported=("884754e0e11c69137e3f7d2d53173d147f9765a61a9d49b7aaa1db60bf578637",))
+        supported=(second_pass_hash,))
     marker="sink = snapshot(trial)"
     @assert count(marker,src)==1
     extra="""
@@ -122,7 +122,27 @@ if first(ARGS) in chord_modes
     Base.invokelatest(compare,ARGS[1:3]...,1396,ARGS[4:end]...;finish=1397,chords=(bins,shape,reuse,interface))
     exit()
 end
-first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS)=="--closure"
+    # Isolate the earlier correction from unrelated changes on its branch.
+    popfirst!(ARGS)
+    path=abspath(popfirst!(ARGS))
+    @assert Experiment.digest(joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl"))==
+        "c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6"
+    @assert Experiment.digest(path)==second_pass_hash
+    Base.include(Titan.Trbdf2,path)
+    first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes(path))
+    @assert first(ARGS)=="--partition"
+elseif first(ARGS)=="--observe"
+    popfirst!(ARGS)
+    observe_passes()
+end
+if first(ARGS)=="--partition"
+    let (start,finish)=parse.(Int,ARGS[5:6])
+        @assert start<finish && length(ARGS)>=7
+        Base.invokelatest(compare,ARGS[2:4]...,start,ARGS[7:end]...;finish)
+    end
+    exit()
+end
 if first(ARGS) in ("--interface","--interface-factor")
     factor_ir=popfirst!(ARGS)=="--interface-factor"
     include("install_ir_interface.jl")

@@ -6,6 +6,7 @@ import sys
 import tomllib
 
 from check_hot_background import A_RAD
+from check_radiation_trace import GAMMA, C2
 from cloud_prefix import pinned_provenance
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read
@@ -48,21 +49,21 @@ def breakdown(root,data,*,retry=True):
     starts=records(data/"residuals.csv")
     gas=records(data/"closures.csv")
     if retry:
-        # This diagnostic covers a single reduction after exhausting
-        # the endpoint coupling loop, with or without a fresh retry.
+        # One reduction after exhausting the intermediate or endpoint
+        # coupling loop. The latter may include a fresh endpoint solve.
         check(int(managed["rejected_newton"])==1 and int(managed["rejected_error"])==0
               and managed["mode"]=="trbdf2","Expected one Newton retry")
         cap=tomllib.loads((root/"config.toml").read_text())["solver"]["newton_max_iter"]
-        n=next(i for i,s in enumerate(ends) if float(s["theta"])==1)
         rejected=len(ends)-int(midpoint["solves"])-int(endpoint["solves"])
-        check(0<n<=cap and rejected-n in (cap,2*cap),"Unexpected coupling budget")
-        stages=[("full_TR",n),("full_BDF",n+cap)]
+        n=next((i for i,s in enumerate(ends[:rejected]) if float(s["theta"])==1),rejected)
+        check(0<n<=cap and (n==rejected==cap or rejected-n in (cap,2*cap)),
+              "Unexpected coupling budget")
+        stages=[("full_TR",n)]
+        if n<rejected:
+            stages.append(("full_BDF",n+cap))
         if rejected-n==2*cap:
             stages.append(("fresh_BDF",rejected))
         stages.extend([("half_TR",rejected+int(midpoint["solves"])),("half_BDF",len(ends))])
-        for i,j in ((0,rejected),(n,rejected+int(midpoint["solves"]))):
-            check(float(ends[i]["dt"])==2*float(ends[j]["dt"]),
-                  "Unexpected step reduction")
     else:
         check(int(managed["rejected_newton"])==int(managed["rejected_error"])==0 and
               managed["mode"]=="trbdf2","Expected a single accepted TR-BDF2 attempt")
@@ -109,8 +110,10 @@ def breakdown(root,data,*,retry=True):
     accepted=dict(zip((s[0] for s in stages[-2:]),(midpoint,endpoint)))
     for name,last in stages:
         block=ends[prev:last]
-        check(len({s["dt"] for s in block})==1 and
-              all(float(s["theta"])==(.5 if name.endswith("TR") else 1.) for s in block),
+        duration=float(seq["dt_s"])*(2 if retry and prev<rejected else 1)
+        theta,factor=(.5,GAMMA) if name.endswith("TR") else (1.,C2)
+        check(block and all(float(s["dt"])==duration*factor and
+                            float(s["theta"])==theta for s in block),
               "Unexpected stage")
         work=int(block[-1]["gmres"])-(int(ends[prev-1]["gmres"]) if prev else 0)
         if name in accepted:
