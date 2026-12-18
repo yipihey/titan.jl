@@ -5,6 +5,8 @@ inward** and integrates **18.0% more species diffusivity** than four
 steps. Halving the timestep again from two to four steps still changes
 both integrals by about 5% relative to four. The local transport needs
 further resolution even when the final velocity is exactly zero.
+The [eight-step follow-up](crossing/README.md) tests whether timing
+the stop improves the heat and mixing estimates at lower cost.
 
 All three schedules start at the same checkpoint, use the same solver
 and advance 44,859.561525291014 s. This is an offline test of the

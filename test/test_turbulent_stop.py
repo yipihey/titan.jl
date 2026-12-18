@@ -6,9 +6,20 @@ from check_precision_convection import forecast, forecasts, native_stepsizes
 from cloud_prefix import clock_after
 from check_turbulent_stop import integrate
 from check_stop_history import ratios
+from check_stop_quadrature import integral
 
 
 class Stop(unittest.TestCase):
+    def test_stop_quadrature(self):
+        # The area of a unit triangle of duration 3 is 1.5. Any
+        # subdivision landing on its corner must preserve that area.
+        for grid in ([3.],[3.,4.],[.25,1.,2.5,3.,4.]):
+            self.assertAlmostEqual(integral(grid,3.),1.5)
+        self.assertGreater(integral([4.],3.),1.5)
+        self.assertGreater(integral([4.],1.),.5)
+        with self.assertRaises(ValueError):
+            integral([2.,2.],1.)
+
     def test_mixing_uses_mean_sound_speed(self):
         # Opposite bulk velocities, sound speeds of 2 and 4 km/s.
         obs=dict(u_left=-1.,mach_left=.5,u_right=1.,mach_right=.25)

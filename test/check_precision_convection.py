@@ -161,7 +161,8 @@ def interval(root,path,stepsizes,data,original,previous,*,face=ZONE+1):
     return result,summary(path.name,steps),last
 
 
-def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),native=False):
+def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),
+           native=False,predictions=True):
     pin=root/"pin"
     first,last=recorded_span(pin,1)
     check(first+3<=start+1<=last and parts and parts[0]==1 and
@@ -171,11 +172,11 @@ def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),nat
     dt=float(original["dt_s"])
     t0=stamp(previous,"time")
     sizes={str(k):native_stepsizes(t0,dt,k) if native else [dt/k]*k for k in parts}
-    for model in (() if native else ("linear","quadratic")):
+    for model in (("linear","quadratic") if predictions else ()):
         event,=[r for r in events if r["step"]==start+1 and r["model"]==model]
         check(event["zone"]==face-1 and event["match"],"Unexpected first face to stop")
         t=event["prediction_s"]
-        sizes[model]=[t,dt-t]
+        sizes[model]=[t,remaining(clock_after(t0,t),stamp(original,"time"))]
     out.mkdir()
     save(out/"events.csv",events)
     save(out/"frames.csv",check_frames(root,start,face))
@@ -201,7 +202,11 @@ def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),nat
 if __name__=="__main__":
     if sys.argv[1:2]==["--event"]:
         start,face=map(int,sys.argv[2:4])
+        schedules=sys.argv[8:]
+        predictions=schedules[-2:]==["linear","quadratic"]
+        if predictions:
+            schedules=schedules[:-2]
         report(*map(Path,sys.argv[4:8]),start=start,face=face,
-               parts=tuple(map(int,sys.argv[8:])),native=True)
+               parts=tuple(map(int,schedules)),native=True,predictions=predictions)
     else:
         report(*map(Path,sys.argv[1:]))
