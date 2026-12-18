@@ -26,9 +26,11 @@ function run_arithmetic(lit,root,input,out)
     end
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-@assert Threads.nthreads()==BLAS.get_num_threads()==1 && length(ARGS)==5
-@assert ARGS[1] in ("factored","both","fixed")
-ARGS[1] in ("both","fixed") && define_reference(;install=true)
-ARGS[1] in ("both","factored") && install_factored()
-Base.invokelatest(run_arithmetic,ARGS[2:end]...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1 && length(ARGS)==5
+    @assert ARGS[1] in ("factored","both","fixed")
+    ARGS[1] in ("both","fixed") && define_reference(;install=true)
+    ARGS[1] in ("both","factored") && install_factored()
+    Base.invokelatest(run_arithmetic,ARGS[2:end]...)
+end

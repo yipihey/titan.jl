@@ -2,12 +2,20 @@
 import math
 import unittest
 
-from check_hot_ledger import group_budget
+from check_hot_ledger import density_change, group_budget
 from check_envelope_energy import in_both_references
 from compare_cloud_states import shell_volume
 
 
 class HotLedger(unittest.TestCase):
+    def test_mass_tail(self):
+        a = dict(rho=[1.],r=[0.,1.])
+        b = dict(a,rho_lo=[2**-58])
+        self.assertEqual(density_change(a,b),shell_volume(0.,1.)*2**-58)
+        self.assertEqual(density_change(a,b),-density_change(b,a))
+        with self.assertRaises(ValueError):
+            density_change(a,dict(a,rho_lo=[]))
+
     def setUp(self):
         self.a = {"r":list(range(102)),"E":[1.]*606,"radiation_lo":[0.]*606}
         self.b = {key:values.copy() for key,values in self.a.items()}

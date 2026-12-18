@@ -24,6 +24,9 @@ function resolved_gas(stage,k,power,duration)
     (;actual,held=actual-stage.gas[k])
 end
 
+@inline stored_density(st,k) = hasproperty(st,:rho_lo) && !isempty(st.rho_lo) ?
+    _Wide(st.rho[k],st.rho_lo[k]) : _Wide(st.rho[k])
+
 function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal; binding_work=false)
     (;old,t,u,delta,temporal) = interval_terms(a,s,b,cfg,bc,L)
     dt1 = (1+B_BDF)*(GAMMA*b.dt)
@@ -53,11 +56,11 @@ function partition_step(out,id,a,s,b,cfg,bc,L,r,thermal; binding_work=false)
         tr_line += tr.held
         bdf_line += endpt.held
         V = old.dV[k]
-        dm = (_Wide(b.rho[k])-_Wide(a.rho[k]))*V
+        dm = (stored_density(b,k)-stored_density(a,k))*V
         mass_gap += dm
         local_gap = Float64(dm+(transport(k+1)-transport(k)))
-        energy = _Wide(b.rho[k])*V*u.energy[k]
-        change = Float64(energy-_Wide(a.rho[k])*V*old.e_int[k])
+        energy = stored_density(b,k)*V*u.energy[k]
+        change = Float64(energy-stored_density(a,k)*V*old.e_int[k])
         # Compare the actual rounded products with a wide endpoint
         # difference. The rest of store_gap comes from the stage history.
         first = old.dm[k]*old.e_int[k]

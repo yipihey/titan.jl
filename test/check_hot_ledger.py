@@ -35,16 +35,26 @@ def group_budget(cloud,rad,a,b):
     return gross
 
 
-def audit(data,tag,tables):
-    base = data/("late" if tag=="original" else tag)
-    stages = data/("polish-stage" if tag=="polish" else tag)
+def density_change(a,b):
+    """Integrate both density words exactly over the binary64 shell volumes."""
+    def densities(s):
+        tail = s.get("rho_lo",[0.]*len(s["rho"]))
+        return [Fraction(x)+Fraction(y) for x,y in zip(s["rho"],tail,strict=True)]
+    return sum((y-x)*Fraction(shell_volume(*a["r"][k:k+2]))
+               for k,(x,y) in enumerate(zip(densities(a),densities(b),strict=True)))
+
+
+def audit(data,tag,tables,*,trial=None):
+    base = trial if trial is not None else data/("late" if tag=="original" else tag)
+    stages = trial if trial is not None else data/("polish-stage" if tag=="polish" else tag)
     shifted = tag in ("fixed","both")
-    folder = data/(tag+"-budget")
+    folder = data/(tag+"-budget") if trial is None else trial.parent/"budget"
     terms,shells,scales,groups = (list(rows(folder/(key+".csv"))) for key in
                                    ("terms","shells","scales","groups"))
     check(len(terms)==7 and len(shells)==len(scales)==707 and len(groups)==4242,
           "Incomplete stage reconstruction")
-    config,epoch,initial = read(data/"late"/"initial.h5",precise=True)
+    start = data/"late" if trial is None else trial.parent
+    config,epoch,initial = read(start/"initial.h5",precise=True)
     cfg = checkpoint_config(config)
     tol = cfg["solver"]["newton_tol"]
     bc = tomllib.loads((data/"cloud"/"boundary.toml").read_text())
@@ -84,8 +94,7 @@ def audit(data,tag,tables):
             # Sum exact differences of the binary64 density samples before
             # the boundary term. Allow for the spherical area, two mass
             # products and the two TR-BDF2 weights in the solver.
-            stored = sum((Fraction(y)-Fraction(x))*Fraction(shell_volume(*a["r"][k:k+2]))
-                         for k,(x,y) in enumerate(zip(a["rho"],b["rho"],strict=True)))
+            stored = density_change(a,b)
             incoming = Fraction(s["dt_s"])*Fraction(inflow)
             consistent(float(stored-incoming),t["mass_gap_g"],float(abs(stored)+incoming),10)
             check(all(map(match,cloud)),"Changed group schedule")

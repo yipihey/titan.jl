@@ -18,7 +18,11 @@ function energy_shift(st,cfg)
         q,f,c,_ = Titan.Residuals._fixed_zero_probe(st.rho[k],st.T[k],cfg;args...)
         @assert p==q && cs==c && isfinite(e) && isfinite(f)
         error = BigFloat(f)+ref-e
-        delta = BigFloat(st.rho[k])*zone_volume(r,R,true)*error
+        density = BigFloat(st.rho[k])
+        if hasproperty(st,:rho_lo) && !isempty(st.rho_lo)
+            density += st.rho_lo[k]
+        end
+        delta = density*zone_volume(r,R,true)*error
         net += delta
         absolute += abs(Float64(delta))
         max_error = max(max_error,abs(Float64(error)))
@@ -30,8 +34,10 @@ function audit(lit,root,initial,data,out)
     start,cfg = load_checkpoint(initial)
     bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
     replay_tables(lit,cfg)
-    for mode in ("factored","both"), parts in (1,2,4)
-        dir = joinpath(data,mode,string(parts))
+    density = hasproperty(start,:rho_lo) && !isempty(start.rho_lo)
+    modes = density ? ("both",) : ("factored","both")
+    for mode in modes, parts in (1,2,4)
+        dir = joinpath(data,density ? "trial" : mode,string(parts))
         first = energy_shift(start,cfg)
         a = start
         records = numeric_table(joinpath(dir,"stage-energy.csv"))

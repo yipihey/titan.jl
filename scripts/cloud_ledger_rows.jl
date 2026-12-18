@@ -67,7 +67,9 @@ function ledger_stage(st,old,cfg,bc,L,dt,θ,weight)
         # Undo the thermalized row combination before summing the
         # separate gas and radiation rows.
         gas[k] = weight*dt*rows[off+L.it] - (therm[k] ? sum(view(continuum,:,k)) : 0.)
-        gas_storage[k] = weight * if hasproperty(old,:gas)
+        gas_storage[k] = weight * if hasproperty(w,:rho_lo)
+            Titan.Residuals._internal_storage(w.dn[k],w.dVn[k],w.en[k],old.gas[k],w.rho_lo[k])
+        elseif hasproperty(old,:gas)
             Titan.Residuals._internal_storage(w.dn[k],w.dVn[k],w.en[k],old.gas[k])
         else
             w.dmn[k]*w.en[k]-old.dm[k]*old.e_int[k]
