@@ -1,5 +1,9 @@
 # Run 98 surface radiation and envelope energy
 
+The [step 1043 and 1049 replays](retry/README.md) identify the
+gas energy checks behind the high iteration counts and test a
+change in radiation arithmetic with the same incident CMB.
+
 [Boundary replay](step790.csv) · [Profiles](profiles.csv) · [Uniform bath](uniform.csv) ·
 [Stage fluxes](background.csv) · [Outer ten shells](surface.csv) ·
 [Full ledger](summary.csv) · [Shells](zones.csv) · [Reference comparison](reference.csv)
