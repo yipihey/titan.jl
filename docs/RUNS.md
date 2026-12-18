@@ -1105,6 +1105,57 @@ compare the analysis tables before replacing an archived copy.
 Live export files and checkpoints have separate version and restart
 checks. Leave them in place.
 
+### Archive offline Julia trial records
+
+The thermal retry probe with `--store-trials` saves a separate
+`call-N.jls` for each captured solve. Consecutive records can share
+most of their contents. Keep numeric order and use a Zstandard
+window large enough to reach the previous record. A 32 MiB window
+(`--long=25`) covered several of these 3 MB records at once.
+
+For a completed probe, use a fresh absolute `$OUT` outside the probe
+directory. This example needs Python 3, tar, zstd and shasum. It leaves
+the originals in place. Run it separately for each probe. Keep the
+archive, checksum list and the original Julia environment together.
+
+```sh
+(
+    set -eu
+    mkdir "$OUT" "$OUT/restore"
+    cd "$PROBE"
+    python3 -B - <<'PY' > "$OUT/files"
+from pathlib import Path
+paths = sorted(Path(".").glob("call-*.jls"), key=lambda p: int(p.stem[5:]))
+if not paths or any(p.is_symlink() or not p.is_file() for p in paths):
+    raise SystemExit("Expected ordinary trial files")
+for p in paths:
+    print(p.name)
+PY
+    while read -r f; do shasum -a 256 "$f"; done < "$OUT/files" > "$OUT/debug-calls.sha256"
+    COPYFILE_DISABLE=1 tar -cf "$OUT/debug-calls.tar" -T "$OUT/files"
+    zstd --single-thread --long=25 -5 "$OUT/debug-calls.tar"
+    cd "$OUT/restore"
+    zstd -d ../debug-calls.tar.zst -o restored.tar
+    cmp restored.tar ../debug-calls.tar
+    tar -xf restored.tar
+    shasum -a 256 -c ../debug-calls.sha256
+)
+```
+
+The two uncompressed tar files and restore directory are temporary
+verification copies. To restore only the probes in a fresh directory,
+use `zstd -dc /path/to/debug-calls.tar.zst | tar -xkf -` and verify
+against the accompanying SHA-256 list. Deserialize only trusted data.
+Missing call numbers can occur in the source. Preserve them as gaps.
+
+Two local thermal probes ending at steps 195 and 245 had 108 saved
+records totaling 329,844,323 bytes. Their two compressed archives used
+12,090,043 bytes. All restored records matched the original SHA-256
+digests. Compression depends on the data. An independent sample of
+Run 100 checkpoints 1400–1499 took 18,896,479 bytes for a 26,932,224
+byte tar with the same settings. The sample archive was discarded
+after a byte comparison.
+
 ### Time refinement from a checkpoint
 
 Use a fresh directory and a physical interval in seconds. The following
