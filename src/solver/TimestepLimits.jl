@@ -109,7 +109,7 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
             dt_k < dt_c && (dt_c = dt_k)
         end
-        if st_1.nx >= 3
+        if st_1.nspecies >= 3
             dx_rec = max(st_n.x_chem[1, k] - st_1.x_chem[1, k],
                          st_n.x_chem[3, k] - st_1.x_chem[3, k])
             if dx_rec > 0.22
