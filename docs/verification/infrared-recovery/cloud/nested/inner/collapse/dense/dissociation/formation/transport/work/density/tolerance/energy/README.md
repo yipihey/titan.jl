@@ -53,10 +53,10 @@ and 20.09 seconds. Peak process RSS including compilation was 2.83,
 methods in separate processes. These three-step timing samples
 cannot establish a speedup.
 
-Keep the treatment experimental. The next tests should check the
-group 2 residual against emission and absorption separately and test
-the combined formulation with appreciable nuclear burning, including
-nonuniform isotopes, before any change to the live lineage.
+The [group 2 comparison](group2/README.md) separates absorption,
+emission and atomic line response. Keep the treatment experimental
+until the combined formulation is tested with appreciable nuclear
+burning and nonuniform isotopes.
 
 ## What changed
 

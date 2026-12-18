@@ -63,7 +63,7 @@ def summarize(data):
     groups = {}
     for r in records(data):
         name = r.pop("path")
-        check(name in ("control","split","paired"),"Unknown trial")
+        check(name in ("control","split","paired","group2"),"Unknown trial")
         row = {k:float(v) for k,v in r.items()}
         check(all(map(isfinite,row.values())),"Nonfinite comparison")
         check(row["reported"]==row["dE_tot"]+row["flux_work"]-row["src_net"],"Changed ledger")

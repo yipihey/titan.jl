@@ -2,7 +2,7 @@
 include("../scripts/cloud_gas_rows.jl")
 
 const losses = Dict{Float64,Vector{Float64}}()
-function observe_lines()
+function observe_lines(;before_refresh="")
     file,src = pinned_method(joinpath(pkgdir(Titan),"src/solver/H2Coupling.jl"),"_solve_stage!";
         arguments="lines::H2Coupling",
         supported=("e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721",))
@@ -11,6 +11,11 @@ function observe_lines()
     replacement="""status.converged || return status
                 Main.losses[θ] = sink[:h2_volume] .* sink[:h2_loss]
                 if θ == 1"""
+    if !isempty(before_refresh)
+        refresh = "field = _transfer!(lines,sink,cfg,bc;guess)"
+        @assert count(refresh,src)==1
+        src = replace(src,refresh=>before_refresh*"\n        "*refresh)
+    end
     Base.include_string(Titan.Trbdf2,replace(src,anchor=>replacement),file)
 end
 

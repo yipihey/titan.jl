@@ -11,7 +11,7 @@ function measure_split(lit,root,work,out,names)
     mkdir(out)
     for name in names
         dir = joinpath(work,name)
-        @assert name in ("control","split","paired")
+        @assert name in ("control","split","paired","group2")
         write_storage(dir,out,name,start,cfg,name!="control";both=true)
         held = numeric_table(joinpath(dir,"held.csv"))
         steps = unique(Int(x.step) for x in held)
