@@ -127,6 +127,10 @@ still contribute substantially to linear and nonlinear work.
 
 ## Reusing work in H₂ population iteration
 
+The [shell-by-shell comparison](wings/README.md) also skips continuum
+bins that cannot affect the remaining line moments. It checks both
+cloud grids and the accreting core, then replays three coupled steps.
+
 Only the external intensity and the effective escape coefficient
 enter statistical equilibrium. The population sweep now skips the
 two additional moments J̄ and Λ* until it computes the final field.

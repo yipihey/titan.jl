@@ -7,7 +7,10 @@ function install_population_sweep(project)
     before,after = joinpath(pkgdir(Titan),file),joinpath(project,file)
     Experiment.digest(before)=="0333910f7356e12a4d2ccca23e9cf5d6b5bead6e0c55800da4103405bc8ba255" ||
         error("Unexpected reference H₂ solver")
-    Experiment.digest(after)=="f837e72c35eb39209af610768bded5450d1acdfc1971c402a4bd551f319d11f8" ||
+    Experiment.digest(after) in (
+        "f837e72c35eb39209af610768bded5450d1acdfc1971c402a4bd551f319d11f8", # population moments
+        "834966b3039871115ec8c5664392283041c623c911dff90ab6e66a156125bc18", # plus shell envelopes
+    ) ||
         error("Unexpected candidate H₂ solver")
     src = read(after,String)
     marker = "@inline function _bins!"

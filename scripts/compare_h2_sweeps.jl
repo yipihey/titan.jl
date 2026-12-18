@@ -49,21 +49,29 @@ function ray_work(code,x,stats)
     grid = Titan.H2Lines._grid(x.T,x.u,2)
     rays = Titan.H2Lines._rays(x.r,x.u,1)
     length(grid.v)==stats.bins && length(rays)==stats.rays || error("Unexpected quadrature")
-    total = active = local_bins = 0
+    total = active = local_bins = population = diagnostic = 0
+    spans = Vector{UnitRange{Int}}(undef,length(x.T))
+    nested = applicable(code._ray_bins,first(rays),grid,spans)
     for ray in rays
-        bins = code._ray_bins(ray,grid)
+        bins = nested ? code._ray_bins(ray,grid,spans) : code._ray_bins(ray,grid)
         for leg in (-1,1), k in ray.first:length(x.T)
             total += stats.bins
             active += length(bins)
+            kept = nested ? spans[k] : bins
+            population += length(kept)
+            diagnostic += leg==1 ? length(bins) : length(kept)
+            if nested && k>ray.first
+                issubset(kept,spans[k-1]) || error("Inconsistent Doppler envelope")
+            end
             for b in eachindex(grid.v)
                 if abs((grid.v[b]-leg*ray.shift[k])/grid.widths[k]) < 6
-                    b in bins || error("Omitted a nonzero profile")
+                    b in bins && b in kept || error("Omitted a nonzero profile")
                     local_bins += 1
                 end
             end
         end
     end
-    (;total,active,local_bins)
+    nested ? (;total,active,local_bins,population,diagnostic) : (;total,active,local_bins)
 end
 
 function compare_runs(out,root,k,tables,reps,table_root,implementations)
