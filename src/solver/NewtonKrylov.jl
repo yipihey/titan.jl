@@ -622,6 +622,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 end
                 fb_eps_arg = (L.iw > 0 && cfg.convection.enabled) ? cfg.convection.fb_eps : -1.0
                 did_floor_proj = _apply_active_floor_projection!(nk, st, L, underflow_guard;
+                                                                 extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                                  fb_eps = fb_eps_arg, old = old,
                                                                  w_row = w_row, row_mer = row_mer,
                                                                  tol = tol, trueres = tr_assem)
@@ -761,6 +762,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
                 if _augment_active_floor_mask!(nk, st, L, underflow_guard;
+                                               extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                old = old, w_row = w_row, row_mer = row_mer,
                                                tol = tol, trueres = trueres)
                     used_reuse && continue

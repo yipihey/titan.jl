@@ -94,6 +94,56 @@ and solver revision separately.
 Run `julia --project=. test/test_density_storage.jl` for sub-spacing
 increments, differentiation, stage history, rollback and checkpoint tests.
 
+## Experimental isotope transport
+
+For an advecting cloud, `--balanced-isotopes` selects two numerical
+settings at initialization. The default remains the historical method.
+For a short comparison from this checkout with a precompiled environment,
+choose a fresh directory and run the following in Bash.
+
+```bash
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+w=$(mktemp -d)
+bin/titan run eulerian --out "$w/control" --nz 12 --steps 2 --every 1
+bin/titan run eulerian --out "$w/trial" --nz 12 --steps 2 --every 1 --balanced-isotopes
+python3 scripts/compare_cloud_states.py --balanced-isotopes \
+    "$w/control/ck/ck_000000001.h5" "$w/trial/ck/ck_000000001.h5"
+bin/titan resume "$w/trial" --steps 1
+```
+
+The comparison requires matching grids, two-part clocks and all other
+configuration fields. It reads molecular populations when present.
+Check the initial and boundary data separately. The two commands above
+use the same cloud recipe. This short test uses analytic H₂ cooling.
+For line transfer add identical verified table options to both runs.
+Resume reads the numerical settings from the checkpoint. Changing them
+on resume would invalidate the continuation.
+
+* `hydro.balanced_isotope_flux = true` reconstructs the 19 nuclear
+  abundances together. An inward extrapolation on widening shells can
+  give negative face abundances even from positive cells. Bounded
+  interpolation keeps each face within its two adjacent values. If
+  reconstructed gains and losses of baryon mass differ, reduce the
+  larger set to preserve the donor sum of AᵢYᵢ. Existing cell drift
+  remains visible. The setting requires a nuclear network and an
+  advecting mesh. It leaves the gas mass flux, chemistry, radiation,
+  mixing and reaction rates unchanged.
+* `solver.isotope_projection = "underflow"` keeps positive trace
+  isotopes in the Newton solve above the existing underflow guard.
+  The historical `"extended"` rule can freeze depleted species when
+  their weighted residual is small. Both the predictor and the
+  post-GMRES correction use the selected rule. The abundance weights,
+  positivity mapping and convergence thresholds stay the same.
+
+The Julia API allows the settings to be studied separately. Both
+defaults are omitted from serialized configurations to preserve old
+input hashes. Check the time resolution of burning, accepted residuals,
+species inventories and total energy before interpreting a solution.
+A bounded face does not establish a converged abundance evolution.
+The tests in `test/test_isotope_flux.jl` cover nonuniform grids,
+reversed flow, cross-species derivatives, mass sums and both active-set
+checks. The managed continuation test is in `bin/titan test workflow`.
+
 ## Choose a physical problem
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |

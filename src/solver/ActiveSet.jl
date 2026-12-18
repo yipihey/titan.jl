@@ -125,6 +125,7 @@ received a negative Krylov step `nk.δ[idx] < 0` (trying to step into the clampe
 add it to `nk.floor_mask` and return `true` so the step is re-solved in the exact feasible tangent subspace.
 """
 function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout, underflow_guard::Float64;
+                                     extended_isotopes::Bool = true,
                                      old::Union{Nothing,OldStageData} = nothing,
                                      w_row::Union{Nothing,Vector{Float64}} = nothing,
                                      row_mer::Union{Nothing,Vector{Float64}} = nothing,
@@ -170,7 +171,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                 fmask[idx] && continue
                 d = nk.δ[idx]
                 if _at_floor(st.Y_nuc[i, k], q_thr, d, nk.R0[idx],
-                        has_ext ? old.Y_nuc[i, k] : nothing, has_ext ? w_row[idx] : 0.0,
+                        has_ext && extended_isotopes ? old.Y_nuc[i, k] : nothing, has_ext ? w_row[idx] : 0.0,
                         has_ext ? row_mer[idx] : 0.0, res_cap, false, false)
                     fmask[idx] = true; added = true
                 end
@@ -206,6 +207,7 @@ function _regularize_inward_rtie_precond!(nk::NKWorkspace, st::SimState, L::EqLa
 end
 
 function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLayout, underflow_guard::Float64;
+                                         extended_isotopes::Bool = true,
                                          fb_eps::Float64 = -1.0,
                                          old::Union{Nothing,OldStageData} = nothing,
                                          w_row::Union{Nothing,Vector{Float64}} = nothing,
@@ -242,7 +244,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         has_cand && break
         if has_ny
             for i in 1:L.ny
-                if st.Y_nuc[i, k] <= q_thr || (has_ext && (w_row[off + L.iy0 + i] < 1.0 || old.Y_nuc[i, k] <= 0.0))
+                if st.Y_nuc[i, k] <= q_thr || (has_ext && extended_isotopes &&
+                        (w_row[off + L.iy0 + i] < 1.0 || old.Y_nuc[i, k] <= 0.0))
                     has_cand = true; break
                 end
             end
@@ -296,7 +299,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                     gd = nk.gdir[idx]
                     d_neg = (!isfinite(gd) && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
                     if _at_floor(st.Y_nuc[i, k], q_thr, gd, nk.R0[idx],
-                        has_ext ? old.Y_nuc[i, k] : nothing, has_ext ? w_row[idx] : 0.0,
+                        has_ext && extended_isotopes ? old.Y_nuc[i, k] : nothing, has_ext ? w_row[idx] : 0.0,
                         has_ext ? row_mer[idx] : 0.0, res_cap, true, d_neg)
                         fmask[idx] = true; n_proj += 1; n_added += 1
                     end

@@ -366,8 +366,11 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
 end
 
 function main(args)
+    balanced = !isempty(args) && last(args) == "--balanced-isotopes"
+    balanced && (args = args[1:end-1])
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
     (length(args)==12 || 15<=length(args)<=31) || error("Unexpected experiment inputs")
+    balanced && action!="run" && error("Isotope transport changes require a fresh run")
     local_start = length(args)>=31 && parse(Bool,args[31])
     h2_spectrum = length(args)>=30 && !isempty(args[30]) ? Symbol(args[30]) : nothing
     isnothing(h2_spectrum) || (action=="run" && !isempty(args[13])) ||
@@ -419,7 +422,7 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups || local_start
+    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups || local_start || balanced
         action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
@@ -430,6 +433,10 @@ function main(args)
         isempty(iteration) || (d["solver"]["h2_iteration"] = iteration)
         isempty(diffusion) || (d["convection"]["alpha_t"] = parse(Float64,diffusion))
         parse(Bool,gravity) && (d["hydro"]["compatible_gravity_work"] = true)
+        if balanced
+            d["hydro"]["balanced_isotope_flux"] = true
+            d["solver"]["isotope_projection"] = "underflow"
+        end
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
     end
     CIAInputs.prepare(path,prob.cfg,tables)

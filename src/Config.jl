@@ -27,6 +27,7 @@ Base.@kwdef struct HydroConfig
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
     compatible_gravity_work::Bool = false  # experimental, fixed spherical Newtonian grid
     compensated_density::Bool = false     # retain rounded increments in fixed-grid gas storage
+    balanced_isotope_flux::Bool = false  # bounded nuclear faces preserving the donor baryon sum
     hydrostatic::Bool      = false         # drop du/dt in momentum row
 end
 
@@ -101,6 +102,7 @@ Base.@kwdef struct SolverConfig
     correct_thermal_groups::Bool = false   # retry failed held-gas closure with a local radiation correction
     precond_first_order_lresp::Bool = true # 1st-order LResp in band preconditioner (exact 2nd-order kept in jv_ad!)
     precond_schur_nuc::Bool = true         # block-Schur elimination of passive Y_nuc rows in band preconditioner
+    isotope_projection::Symbol = :extended # :underflow keeps positive trace isotope rows active above the guard
 end
 
 Base.@kwdef struct OutputConfig
@@ -125,6 +127,13 @@ function validate_config(cfg::TitanConfig)
     0 <= cfg.convection.alpha_t < Inf || error("Invalid convection.alpha_t")
     cfg.mesh.geometry in (:planar, :spherical) || error("Invalid mesh.geometry: $(cfg.mesh.geometry)")
     cfg.mesh.mode in (:eulerian, :lagrangian, :prescribed, :adaptive) || error("Invalid mesh.mode: $(cfg.mesh.mode)")
+    cfg.solver.isotope_projection in (:extended,:underflow) ||
+        throw(ArgumentError("Unknown solver.isotope_projection"))
+    if cfg.hydro.balanced_isotope_flux || cfg.solver.isotope_projection === :underflow
+        cfg.microphysics.include_nucnet || throw(ArgumentError("Isotope transport requires the nuclear network"))
+        cfg.hydro.balanced_isotope_flux && cfg.mesh.mode === :lagrangian &&
+            throw(ArgumentError("A Lagrangian mesh has no advective isotope flux"))
+    end
     cfg.hydro.compensated_density && cfg.mesh.mode !== :eulerian &&
         throw(ArgumentError("Density remainders require a fixed grid"))
     if cfg.hydro.compatible_gravity_work
@@ -219,7 +228,8 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
-        s isa HydroConfig && f === :compensated_density && !s.compensated_density && continue
+        s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux) && !getfield(s,f) && continue
+        s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue
         s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:h2_local_start) && !getfield(s,f) && continue

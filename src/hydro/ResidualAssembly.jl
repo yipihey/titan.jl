@@ -1331,6 +1331,14 @@ end
         Ys_row = rws.row_z
         Yf_row = rws.row_f1
         fm_row = rws.row_f2
+        joint = cfg.hydro.balanced_isotope_flux
+        if joint
+            # Use the as-yet unwritten nuclear rows for the interior face
+            # values. Each species copies its own faces into Yf_row before
+            # overwriting that row. No temporary Dual matrix per assembly.
+            faces = view(reshape(R,neqn,nb),L.iy0+1:L.iy0+ny,1:nz)
+            balanced_faces!(faces,Yθ,rθ,rcθ,ur,nz)
+        end
         for i in 1:ny
             iy = idx_Y(L, i)
             @inbounds for k in 1:nz
@@ -1339,7 +1347,8 @@ end
             Yf_row[1] = Ys_row[1]
             fm_row[1] = zero(T)
             @inbounds for j in 2:nz
-                Yf_row[j] = cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz)
+                Yf_row[j] = joint ? R[(j-1)*neqn+iy] :
+                    cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz)
                 fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : zero(T)
             end
             Yf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?

@@ -6,6 +6,7 @@ With --refine-time only solver.dterr_rtol may change and must decrease.
 With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --compensated-density only hydro.compensated_density may be enabled.
+With --balanced-isotopes only the paired flux and isotope projection may change.
 With --compensated-exchange only radiation.compensated_exchange may be enabled.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --no-convection only convection.enabled may change from true to false.
@@ -32,6 +33,7 @@ import sys
 import tomllib
 
 from force_window import frames_for_steps
+from cloud_prefix import attributes
 
 FIELDS = ("r", "m", "rho", "T", "u", "w", "E", "F", "x_chem", "Y_nuc", "h2_pops")
 
@@ -50,7 +52,12 @@ def checkpoint_time(version,meta):
 
 
 def read(path, *, include_h2=True, precise=False):
-    """Require populations unless the caller identifies an analytic run."""
+    """Require populations by default. None follows the checkpoint level count."""
+    if include_h2 is None:
+        levels = int(attributes(path,"/meta/nh2lev")[0])
+        if levels<0:
+            raise ValueError("Invalid H2 level count")
+        include_h2 = levels>0
     fields = FIELDS if include_h2 else tuple(k for k in FIELDS if k != "h2_pops")
     args = ["h5dump", "-y", "-m", "%.17g", "-a", "/config_toml", "-a", "/format_version", "-g", "/meta"]
     for name in fields:
@@ -183,13 +190,25 @@ def outer_fields(a,b):
         yield name,x[width:],y[cells*width:]
 
 
-def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False, no_convection=False, transient_ir=False, compensated_exchange=False, compensated_density=False):
-    cfg, clock, a = read(ref,precise=True)
-    other, stop, b = read(trial,precise=True)
-    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,compensated_exchange,compensated_density))>1:
+def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
+            no_convection=False, transient_ir=False, compensated_exchange=False, compensated_density=False,
+            balanced_isotopes=False):
+    cfg, clock, a = read(ref,precise=True,include_h2=None if balanced_isotopes else True)
+    other, stop, b = read(trial,precise=True,include_h2=None if balanced_isotopes else True)
+    if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,
+            compensated_exchange,compensated_density,balanced_isotopes))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
+    elif balanced_isotopes:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if (base["hydro"].get("balanced_isotope_flux",False) is not False or
+                base["solver"].get("isotope_projection","extended")!="extended"):
+            raise ValueError("Expected original isotope transport in the reference")
+        base["hydro"]["balanced_isotope_flux"] = True
+        base["solver"]["isotope_projection"] = "underflow"
+        if base!=control or control["hydro"]["balanced_isotope_flux"] is not True:
+            raise ValueError("Expected only the paired isotope changes")
     elif compensated_density:
         base,control=checkpoint_config(cfg),checkpoint_config(other)
         if base["hydro"].get("compensated_density",False) is not False:
@@ -277,6 +296,7 @@ if __name__ == "__main__":
     control.add_argument("--refine-time", action="store_true")
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--compensated-density", action="store_true")
+    control.add_argument("--balanced-isotopes", action="store_true")
     control.add_argument("--compensated-exchange", action="store_true")
     control.add_argument("--transient-ir", action="store_true")
     control.add_argument("--momentum", action="store_true")
@@ -289,7 +309,8 @@ if __name__ == "__main__":
     for row in compare(args.reference, args.trial, refine_time=args.refine_time,
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
                        no_convection=args.no_convection,transient_ir=args.transient_ir,
-                       compensated_exchange=args.compensated_exchange,compensated_density=args.compensated_density):
+                       compensated_exchange=args.compensated_exchange,compensated_density=args.compensated_density,
+                       balanced_isotopes=args.balanced_isotopes):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

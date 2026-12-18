@@ -9,6 +9,21 @@ from compare_cloud_states import check_control, compare, differences, checkpoint
 
 
 class CloudStates(unittest.TestCase):
+    def test_isotope_pair(self):
+        old = '"[hydro]\n[solver]"'
+        new = '"[hydro]\nbalanced_isotope_flux = true\n[solver]\nisotope_projection = \'underflow\'"'
+        state = dict(r=[0.,1.,2.],Y_nuc_2=[1e-7,1e-10])
+        def run(left,right):
+            with patch("compare_cloud_states.read",side_effect=[(s,(1.,0.),state) for s in (left,right)]):
+                return list(compare("a","b",balanced_isotopes=True))
+        self.assertTrue(run(old,new))
+        for wrong in (old,new.replace("underflow","extended"),new.replace("true","false"),
+                      new.replace("[solver]","gravity = 'none'\n[solver]")):
+            with self.assertRaises(ValueError):
+                run(old,wrong)
+        with self.assertRaises(ValueError):
+            run(new,new)
+
     def test_density_remainders(self):
         old = '"[hydro]\n[ radiation ]"'
         new = '"[hydro]\ncompensated_density = true\n[ radiation ]"'

@@ -3,13 +3,14 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
-@testset "Exact managed continuation ($spacing)" for spacing in ("log","sinh")
+@testset "Exact managed continuation ($spacing, balanced=$balanced)" for (spacing,balanced) in (("log",false),("sinh",false),("log",true))
     mktempdir() do tmp
         function start(name,n)
             dir = joinpath(tmp,name)
             mkpath(dir)
             args = ["run",dir,"eulerian","12","0.02","default","0.03",string(n),"1e6","1","1","1e15"]
             spacing == "sinh" && append!(args,["","","false","","1",spacing])
+            balanced && push!(args,"--balanced-isotopes")
             Experiment.main(args)
             dir
         end
@@ -38,6 +39,9 @@ using .Experiment
         first_row = split(readlines(joinpath(split_dir,"conservation.csv"))[2],',')
         @test abs(parse(Float64, last(first_row))) < 1e-11
         @test before == read(joinpath(split_dir,"ck","ck_000000001.h5"))
+        restored = Experiment.restore(split_dir).cfg
+        @test restored.hydro.balanced_isotope_flux == balanced
+        @test restored.solver.isotope_projection == (balanced ? :underflow : :extended)
         @test isequal(Experiment.restore(cont).st,Experiment.restore(split_dir).st)
         @test length(readlines(joinpath(split_dir,"solver.csv")))==3
         @test read(joinpath(cont,"diagnostics.csv"))==read(joinpath(split_dir,"diagnostics.csv"))

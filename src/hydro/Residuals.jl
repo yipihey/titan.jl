@@ -1164,6 +1164,7 @@ end
 
 include("ZoneResponse.jl")
 include("IRPower.jl")
+include("IsotopeFlux.jl")
 include("ResidualAssembly.jl")
 """
     conduction_table_diagnostic(st, cfg; xHp_max = 0.99) -> Vector{NamedTuple}

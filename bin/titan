@@ -231,6 +231,8 @@ def launch(a):
         raise ValueError("--h2-spectrum requires --h2-tables")
     if a.compatible_gravity_work and (source not in ("eulerian", "z19") or a.mesh not in ("default","eulerian")):
         raise ValueError("Compatible gravity work requires the fixed Eulerian recipe")
+    if a.balanced_isotopes and (a.mesh == "lagrangian" or (a.mesh == "default" and source == "abn02")):
+        raise ValueError("A Lagrangian mesh has no advective isotope flux")
     cia = getattr(a, "cia", False)
     cia_manifest = ROOT / "docs/verification/h2/cia/tables.toml"
     if resume or branch:
@@ -337,6 +339,7 @@ def launch(a):
                 str(a.reconstruct_ir).lower(),
                 a.h2_spectrum or "",
                 str(a.h2_local_start).lower(),
+                *(["--balanced-isotopes"] if a.balanced_isotopes else []),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -414,6 +417,7 @@ def main():
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False)
+        cmd.set_defaults(balanced_isotopes=False)
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")
@@ -453,6 +457,8 @@ def main():
                                   "the TR midpoint to estimate the endpoint on fixed grids.")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")
+            cmd.add_argument("--balanced-isotopes", action="store_true",
+                             help="Experimental bounded isotope flux with underflow-only projection")
             cmd.add_argument("--inner-rsun", type=float, help="First positive radius in solar radii before optional core subdivision")
             cmd.add_argument("--spacing", choices=["log","sinh"],
                              help="Cloud faces from zero with a logarithmic exterior (default) or smooth sinh grading")

@@ -43,6 +43,26 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertIn("--existing-cache", json.loads((out / "events.jsonl").read_text())["args"])
 
+    def test_balanced_isotopes_requires_advection_and_records_the_flag(self):
+        out = self.root / "isotopes"
+        argv = ["titan","run","abn02","--balanced-isotopes","--out",str(out)]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"Lagrangian"):
+            cli.main()
+        self.assertFalse(out.exists())
+        argv[2] = "z19"
+        def worker(script,*args):
+            self.assertEqual(args[-1],"--balanced-isotopes")
+            (out / "status.toml").write_text('step=1\nstate="target"\n')
+        meta = {"files": {}, "git":"test", "args":argv[1:]}
+        with (
+            patch.object(sys,"argv",argv),
+            patch.object(cli,"provenance",return_value=(meta,b"")),
+            patch.object(cli,"julia",worker),
+            patch.object(sys,"stdout",io.StringIO()),
+        ):
+            cli.main()
+        self.assertIn("--balanced-isotopes",json.loads((out / "events.jsonl").read_text())["args"])
+
     def test_lw_preconditioner_is_a_fixed_cloud_option(self):
         out = self.root / "cloud"
         argv = ["titan", "run", "abn02", "--precond-lw", "--out", str(out)]
