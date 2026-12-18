@@ -85,12 +85,14 @@ def audit(data,nz,stride,start,stop,selected):
     return grid,result
 
 
-def compare(data,out,selected=False):
+def compare(data,out,selected=False,through=None):
     if not __debug__:
         raise RuntimeError("Run with assertions enabled")
     verify_inputs(data/"cloud101",data/"cloud137")
-    r,a = audit(data,101,1,561,604,selected)
-    s,b = audit(data,137,2,564,612,selected)
+    if through is not None and (selected or through<612):
+        raise ValueError("Extensions need complete checkpoints through at least step 612")
+    r,a = audit(data,101,1,561,through or 604,selected)
+    s,b = audit(data,137,2,564,through or 612,selected)
     assert r==s[1::2]
     save(out,a+b)
 
@@ -99,6 +101,7 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--selected",action="store_true",
                         help="Verify HDF5 inputs at both sides of each onset in the compact archive")
+    parser.add_argument("--through",type=int,help="Extend both full intervals through this step")
     parser.add_argument("data",type=Path)
     parser.add_argument("out",type=Path)
     compare(**vars(parser.parse_args()))

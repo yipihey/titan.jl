@@ -66,8 +66,10 @@ The synthetic test sets u = −r in units where the sound speed is one.
 It contains no velocity discontinuity. The coarse search flags a shock,
 the refined six-face search fails, and the twelve-face search flags it
 again. Widening the window therefore cannot serve as a validated shock
-detector. Keep the original records. A physical shock identification
-still needs moving-frame flux and entropy checks with refinement.
+detector. The [moving-frame comparison](transport/README.md) finds
+that the first sonic crossing retreats faster than the gas there at
+the early chemical threshold on both grids. The later dissipation
+still depends on resolution. Keep the original flags as diagnostics.
 
 ## Verification and replay
 
