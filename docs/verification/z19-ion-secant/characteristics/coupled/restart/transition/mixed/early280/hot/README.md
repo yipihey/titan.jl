@@ -160,6 +160,16 @@ from the full-step estimates on the adaptive series.
 
 ## Reproduction
 
+The six trials here and the [later three](../../early292/README.md)
+store the full stage logs as `stages.csv.xz`. Lossless XZ reduces
+20,586,386 bytes to 4,013,268. The verifier streams the original rows
+in call order from either format. Keep fresh runs in separate folders
+so there is only one version per trial. To inspect an ordinary CSV,
+use `xz -dc x4/stages.csv.xz > "$OUT/x4.csv"` from this directory.
+All nine files matched the original bytes after decompression. The
+guard, collapse, shell 14 and group midpoint tables also reproduced
+exactly. The checkpoints and their hashes are unchanged.
+
 Use the [mixed setup](../../README.md#reproduction) with the pinned
 one-thread Julia command and the release of the scripts containing
 these tables. Run from the repository root under Bash. Use fresh

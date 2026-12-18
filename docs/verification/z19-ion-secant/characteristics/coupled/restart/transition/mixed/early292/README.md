@@ -86,6 +86,10 @@ ends with 920,546 pieces in 398 slabs.
 
 ## Reproduction
 
+The leg and the two step refinements in `turn` use the same
+[compressed stage tables](../early280/hot/README.md#reproduction)
+as the earlier trials. The commands below read them directly.
+
 Use the [previous setup](../early280/README.md#reproduction)
 including the creation of `$OUT/to262`. Use the same single-thread
 command, inputs and fresh output paths. Rerun the integration in

@@ -6,6 +6,8 @@ would give zero residual for the recorded coefficients and transport.
 """
 from itertools import groupby
 from pathlib import Path
+import csv
+import lzma
 import math
 import sys
 
@@ -18,13 +20,18 @@ from compare_cloud_states import checkpoint_config
 
 
 def stages(path):
-    records=rows(path)
-    for call,block in groupby(records,key=lambda r:r["call"]):
-        cells=list(block)
-        assert len(cells)==500
-        for j,r in enumerate(cells):
-            assert int(r["shell"])==1+j//5 and int(r["group"])==2+j%5
-        yield int(call),cells
+    # Fresh experiments write ordinary CSV. Read saved XZ tables one
+    # call at a time, retaining the order of rejected attempts too.
+    packed = path.with_suffix(".csv.xz")
+    if packed.exists() and path.exists():
+        raise ValueError(f"Ambiguous stage records in {path.parent}")
+    with (lzma.open(packed,"rt",newline="") if packed.exists() else path.open(newline="")) as stream:
+        for call,block in groupby(csv.DictReader(stream),key=lambda r:r["call"]):
+            cells=list(block)
+            assert len(cells)==500
+            for j,r in enumerate(cells):
+                assert int(r["shell"])==1+j//5 and int(r["group"])==2+j%5
+            yield int(call),cells
 
 
 def attempts(folder,step):
