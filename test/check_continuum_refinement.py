@@ -120,11 +120,16 @@ def physical_peaks(initial,paths,parts,fluxes,locations):
 
 
 def analyze(root,data,out,finish):
+    return replay(root,data,out,finish,require_original=True)
+
+
+def replay(root,data,out,finish,*,require_original):
     parts = (1,2,4)
     # Verify solver clocks, restart from the midpoint, energy ledgers,
     # and profiles at the shared endpoint on all three schedules.
     paths,flux = report(root,data,out,finish-1,parts,span=1,observed=False)
-    subprocess.run(["h5diff","-q",paths["managed"],paths["1"]],check=True)
+    if require_original:
+        subprocess.run(["h5diff","-q",paths["managed"],paths["1"]],check=True)
     _,_,initial = read(checkpoint(root,finish-1),precise=True)
     peaks,limits,steps,weak,fluxes = [],[],[],[],{}
     for p in parts:
@@ -156,6 +161,7 @@ def analyze(root,data,out,finish):
     save(out/"steps.csv",steps)
     locations = {(r["k"],r["ledger_group"]) for r in peaks}
     save(out/"coupled.csv",physical_peaks(initial,paths,parts,fluxes,locations))
+    return paths,flux
 
 
 if __name__=="__main__":

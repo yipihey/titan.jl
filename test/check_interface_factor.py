@@ -11,6 +11,15 @@ from cloud_ledger_balance import rows
 from cloud_spectrum import check
 
 
+def factor_builds(factor,n):
+    builds = list(rows(factor/"factors.csv"))
+    check(builds and all(v["columns"]==n+v["active"] and
+                         2<=v["first"]<=v["last"]<=n and
+                         0<v["active"]<=v["last"]-v["first"]+1 and v["nonzero"]>0 and
+                         v["theta"] in (.5,1.) for v in builds),"Missing combined solve")
+    return builds
+
+
 def audit(root,parent,factor,out):
     source = checkpoint(root,1396)
     cfg,_,s = read(source,precise=True)
@@ -35,11 +44,7 @@ def audit(root,parent,factor,out):
         fields.extend(dict(steps=p,**v) for v in profiles(a,b))
         series = {k:v[p] for k,v in flux.items()}
         changes.extend(dict(steps=p,**v) for v in peaks(cfg,s,series,("lw","both"),interior=False))
-    builds = list(rows(factor/"factors.csv"))
-    check(builds and all(v["columns"]==len(grid)+v["active"] and
-                         2<=v["first"]<=v["last"]<=len(grid) and
-                         v["active"]>0 and v["nonzero"]>0 and
-                         v["theta"] in (.5,1.) for v in builds),"Missing combined solve")
+    builds = factor_builds(factor,len(grid))
     save(out/"work.csv",work)
     save(out/"fields.csv",fields)
     save(out/"flux.csv",changes)

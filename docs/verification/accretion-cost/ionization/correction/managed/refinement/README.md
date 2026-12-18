@@ -45,6 +45,9 @@ does not justify relaxing the production tolerances.
 The [pulse analysis at face 33](pulse/README.md) separates the
 adjustments at successive radiation stages and compares their
 effects with direct transport at fixed sources.
+The [two-sided replay](two-sided/README.md) tests whether matching
+both hemispheres improves time convergence and measures when the
+transmitted light reaches each exterior shell.
 
 ## Two ways to assess the error
 

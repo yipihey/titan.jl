@@ -1,4 +1,4 @@
-# Replay Run 99 at the exact original and refined clocks. The optional
+# Replay a verified window at the exact original and refined clocks. The optional
 # observer records the worst gas residual around the second pass.
 const save_intermediate=first(ARGS)=="--save-tr"
 save_intermediate && popfirst!(ARGS)
@@ -193,8 +193,10 @@ if first(ARGS) in ("--interface","--interface-factor")
     if factor_ir
         include("ir_interface_factor.jl")
         install_factor()
-        @assert first(ARGS)=="--single" && ARGS[5]=="1397"
-        Base.invokelatest(compare,ARGS[2:4]...,1396,ARGS[6:end]...;finish=1397)
+        @assert first(ARGS)=="--single" && length(ARGS)>=6
+        let finish=parse(Int,ARGS[5])
+            Base.invokelatest(compare,ARGS[2:4]...,finish-1,ARGS[6:end]...;finish)
+        end
         @assert !isempty(factor_probes)
         for row in factor_probes
             Experiment.append_row(joinpath(ARGS[4],"factors.csv"),row)
