@@ -26,7 +26,7 @@ end
 function extract_species(tables,root,levels,out,steps)
     @assert BLAS.get_num_threads()==Threads.nthreads()==1 && !ispath(out)
     mkdir(out)
-    models=spectra(levels)
+    models=levels=="--native" ? nothing : spectra(levels)
     pin=joinpath(root,"pin","prefix.sha256")
     latest,cfg,bc=verified_replay_context(root,pin,steps)
     @assert cfg.microphysics.h2_spectrum===:racppk && cfg.microphysics.include_deuterium
@@ -42,7 +42,9 @@ function extract_species(tables,root,levels,out,steps)
             row=molecule_row(st,cfg,w,sink,pt,k;endpoint)
             Experiment.append_row(joinpath(out,"species.csv"),(;row...,pressure=w.pθ[k],energy=w.eθ[k]))
             # Adjacent shells on both sides of all 18 interior core faces.
-            k<=19 && pressure_cases(joinpath(out,"cases.csv"),models,row,w,cfg,endpoint.sp.nD,endpoint.nn)
+            if !isnothing(models) && k<=19
+                pressure_cases(joinpath(out,"cases.csv"),models,row,w,cfg,endpoint.sp.nD,endpoint.nn)
+            end
         end
     end
     verify_cloud_inputs(root,pin,steps)

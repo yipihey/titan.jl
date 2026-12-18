@@ -76,6 +76,9 @@ In the closed test the largest net change of total radiation energy is
 
 ## Unresolved H₂⁺ radiation
 
+The [temperature history](range/README.md) brackets the first step
+above 32,000 K and checks the trace inventory on both sides.
+
 The kinetic association coefficient reaches its upper fit limit of
 32,000 K in **720 of 855** endpoints for each experiment. The v1
 source at `6e912d82`, julia/ChemRates.jl lines 98–99, has the same
