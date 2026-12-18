@@ -1,5 +1,8 @@
 # Is the microwave background driving the retries?
 
+The [full interval through step 1227](through1227/README.md) includes
+the original states on both sides of the coupling rejection.
+
 Keep the incoming 54.5 K field and solve for the signed difference in
 infrared intensity. The uniform part has zero flux in the fixed cloud
 frame. Along a ray with extinction χ and emissivity j, writing
