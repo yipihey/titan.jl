@@ -73,6 +73,10 @@ Exchange with HD removes comparable amounts. Other channels also
 contribute. Use the solver's full net source, especially where
 rounded channel totals nearly cancel.
 
+The [ion exchange analysis](ions/README.md) separates three opposing
+currents and measures the sensitivity of the net rates to one spacing
+of the stored H₂, HD and D⁺ fractions.
+
 The [neutral reaction cycle](../README.md#what-the-deuterium-cycle-does)
 remains inconsistent. At steps 546 and 548 the fitted exchange ratio
 divided by the ratio required by the association pairs ranges from
