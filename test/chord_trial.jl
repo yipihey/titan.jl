@@ -167,7 +167,7 @@ function reuse_sweep(w,stage,bath,dt,θ,χ::Vector{S},emit,sink,edge,cfg,layout)
     copy(chord_sweep(args...,buf))::Vector{S}
 end
 
-function install_chords(layout,reuse)
+function install_chords(layout,reuse,interface=false)
     dir=joinpath(pkgdir(Titan),"src")
     for (name,digest) in (("State.jl","453a0b41b53cd6ea8124c6ad276c6574bfccbc63acf62e87957b6c6b8d5eda7c"),
                          ("hydro/IRPower.jl","c5bfe8f81c49501a72289f6bc7f5cd9bebeabe12336abd1e0024e3f437d475a1"),
@@ -189,6 +189,11 @@ function install_chords(layout,reuse)
         ",edge,cfg) :"=>",edge,cfg,Main.CHORDS) :",
         ",sink,edge,cfg)\nend"=>",sink,edge,cfg,Main.CHORDS)\nend")
     @assert count("Main.CHORDS",sweep)==3
+    if interface
+        install_interface()
+        sweep=replace(sweep,"Main.chord_sweep("=>"Main.refined_sweep(")
+        return Base.include_string(Titan.Residuals,sweep,file)
+    end
     reuse && (sweep=replace(sweep,"Main.chord_sweep("=>"Main.reuse_sweep("))
     finish=replace(finish,"    sink[:ir_shift] = TimeRays."=>
         "    Main.match_pieces!(sink,h,Main.CHORDS)\n    sink[:ir_shift] = TimeRays.",
@@ -197,7 +202,7 @@ function install_chords(layout,reuse)
     Base.include_string(Titan.Residuals,sweep*finish,file)
 end
 
-function prepare_chords(lit,s,cfg,bc,out,bins,shape,reuse)
+function prepare_chords(lit,s,cfg,bc,out,bins,shape,reuse,interface=false)
     @assert s.nz==101 && s.step==1396 && cfg.radiation.reconstruct_ir && cfg.radiation.matched_ir
     replay_tables(lit,cfg)
     (;geo,χ,q,bath)=frozen_medium(s,cfg,bc)
@@ -219,7 +224,7 @@ function prepare_chords(lit,s,cfg,bc,out,bins,shape,reuse)
         @assert all(i->(bath+trial[i,d])+trial[i,d+2]>=0,span)
     end
     s.ir_history=trial
-    install_chords(layout,reuse)
+    install_chords(layout,reuse,interface)
     Base.invokelatest(Titan.save_checkpoint,joinpath(out,"initial.h5"),s,cfg)
     Experiment.append_row(joinpath(out,"layout.csv"),
         (;bins,shape,first=30,last=34,segments=size(trial,1),bath))

@@ -92,7 +92,21 @@ function window_storage(lit,data,out,mode,first_step=1494,last_step=1502)
     verify_cloud_inputs(root,pin,first_step:last_step)
 end
 
-if first(ARGS) in ("--window","--isotopes","--refine")
+function partition_storage(lit,root,data,out,start)
+    pin=joinpath(root,"pin","prefix.sha256")
+    _,cfg,_=verified_replay_context(root,pin,start:start+1)
+    initial=archived_cloud_state(root,cfg,start)
+    replay_tables(lit,cfg)
+    mkdir(out)
+    for p in (1,2,4)
+        write_storage(joinpath(data,string(p)),out,string(p),initial,cfg,false)
+    end
+    verify_cloud_inputs(root,pin,start:start+1)
+end
+
+if first(ARGS)=="--partitions"
+    partition_storage(ARGS[2:5]...,parse(Int,ARGS[6]))
+elseif first(ARGS) in ("--window","--isotopes","--refine")
     @assert length(ARGS) in (4,6)
     isotopes=first(ARGS)=="--isotopes"
     isotopes && define_reference()

@@ -5,7 +5,8 @@ IR flux from 44,609 to 108 erg cm⁻² s⁻¹ on the second timestep
 halving.** The new and old solutions still disagree by 841,519
 at face 33. The new rule takes more linear iterations and the
 single-segment history transmits some light too early. Keep it
-experimental pending a spatial convergence test on the coupled gas.
+experimental. The [coupled path refinement](paths/README.md) tests
+the history resolution in shells 30–34 at matched physical clocks.
 
 [Checksums](inputs.sha256) · [Trial archive](interface.tar.xz) ·
 [Work](work.csv) · [Differences](differences.csv) · [Energy](energy.csv) ·

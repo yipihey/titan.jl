@@ -1,8 +1,10 @@
 # Replay Run 99 at the exact original and refined clocks. The optional
 # observer records the worst gas residual around the second pass.
-if first(ARGS) in ("--chords","--reuse-chords")
+const chord_modes = ("--chords","--reuse-chords","--interface-chords")
+if first(ARGS) in chord_modes
     include("ir_path_resolution.jl")
     include("chord_trial.jl")
+    first(ARGS)=="--interface-chords" && include("ir_interface_chords.jl")
 else
     include("../scripts/refine_cloud_step.jl")
     include("../scripts/verified_cloud.jl")
@@ -109,20 +111,33 @@ function verify(lit,root,second,out)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
-if first(ARGS) in ("--chords","--reuse-chords")
-    reuse=popfirst!(ARGS)=="--reuse-chords"
+if first(ARGS) in chord_modes
+    mode=popfirst!(ARGS)
+    reuse=mode=="--reuse-chords"
+    interface=mode=="--interface-chords"
     observe_passes()
     bins=parse(Int,popfirst!(ARGS))
     shape=popfirst!(ARGS)
-    @assert bins in (1,2,4,8,16) && shape in ("flat","profile")
-    Base.invokelatest(compare,ARGS[1:3]...,1396,ARGS[4:end]...;finish=1397,chords=(bins,shape,reuse))
+    @assert bins in (1,2,4,8,16,32,64) && shape in ("flat","profile")
+    Base.invokelatest(compare,ARGS[1:3]...,1396,ARGS[4:end]...;finish=1397,chords=(bins,shape,reuse,interface))
     exit()
 end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
-if first(ARGS)=="--interface"
-    popfirst!(ARGS)
+if first(ARGS) in ("--interface","--interface-factor")
+    factor_ir=popfirst!(ARGS)=="--interface-factor"
     include("install_ir_interface.jl")
     install_interface()
+    if factor_ir
+        include("ir_interface_factor.jl")
+        install_factor()
+        @assert first(ARGS)=="--single" && ARGS[5]=="1397"
+        Base.invokelatest(compare,ARGS[2:4]...,1396,ARGS[6:end]...;finish=1397)
+        @assert !isempty(factor_probes)
+        for row in factor_probes
+            Experiment.append_row(joinpath(ARGS[4],"factors.csv"),row)
+        end
+        exit()
+    end
 end
 if first(ARGS) in ("--factored","--restored")
     # These process-local methods are strictly for verification. A trial

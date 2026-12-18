@@ -8,8 +8,9 @@ import Titan.TimeRays as IR
 
 # Homogeneous response to a unit change on one interface. At the
 # tangent the entire inward perturbation becomes the outward one.
-function response(g,T,faces)
-    m = last(faces)
+function response(g,T,faces,rows=faces)
+    m = last(rows)
+    @assert m>=last(faces)
     M = zeros(eltype(T),m,m)
     for j in faces, i in 1:(j-1)*g.rings
         a = g.area[i]
@@ -26,7 +27,7 @@ function response(g,T,faces)
         end
         M[j,j] += a
     end
-    M[faces,faces]
+    M[rows,faces]
 end
 
 # Start afresh from the direct solution at each pressure iteration.
