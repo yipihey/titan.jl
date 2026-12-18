@@ -14,11 +14,24 @@ from compare_projection_window import save, summary
 from refinement_cost import remaining, stamp
 
 
-def report(data,out,*,polish=False):
-    root = data/"cloud"
-    prev,original,dt = interval(root,(700,709,706))
-    start = data/"late"/"initial.h5"
-    verify_same_start(checkpoint(root,706),start,compensated_exchange=True)
+def report(data,out,*,polish=False,retry=None):
+    if retry is None:
+        anchor,window = 706,(700,709,706)
+        root,base_dir = data/"cloud",data/"late"
+        trial_dir = data/"polish" if polish else base_dir
+        start = base_dir/"initial.h5"
+        verify_same_start(checkpoint(root,anchor),start,compensated_exchange=True)
+    else:
+        check(polish,"The later retry archive contains correction trials")
+        anchor,window = retry,(852,860,retry)
+        root = data/"retry-input"
+        case = data/"retries"/str(anchor)
+        base_dir,trial_dir = case/"storage",data/f"closure-{anchor}"
+        start = base_dir/"initial.h5"
+        upgraded = case/"exchange"/"initial.h5"
+        verify_same_start(checkpoint(root,anchor),upgraded,compensated_exchange=True)
+        verify_same_start(upgraded,start,compensated_density=True)
+    prev,original,dt = interval(root,window)
     config,epoch,initial = read(start,precise=True)
     solver = checkpoint_config(config)["solver"]
     check(epoch==stamp(prev,"time"),"Invalid starting clock")
@@ -28,8 +41,8 @@ def report(data,out,*,polish=False):
     for n in ((1,2,4) if polish else (1,2,4,8)):
         grid = [clock_after(epoch,dt*(i/n)) for i in range(1,n+1)]
         name = str(n)
-        folder = data/("polish" if polish else "late")/name
-        steps,end = trajectory(root,folder,706,prev,original,targets=grid,anchor=start)
+        folder = trial_dir/name
+        steps,end = trajectory(root,folder,anchor,prev,original,targets=grid,anchor=start)
         stats = summary(name,steps)
         del stats["wall_s"]
         if polish:
@@ -57,13 +70,16 @@ def report(data,out,*,polish=False):
             check(i==len(calls),"Trailing stage")
             stats.update(calls=len(calls),taken=sum(r["outcome"]=="taken" for r in calls),
                          failed=sum(r["outcome"]=="failed" for r in calls))
-            base = data/"late"/name
-            baseline_steps = list(records(base/"sequence.csv"))
-            check([stamp(s,"time") for s in steps]==[stamp(s,"time") for s in baseline_steps]==grid,
-                  "Need matched accepted clocks")
-            baseline = base/f"trial-{706+n}.h5"
-            for row in profiles(baseline,end):
-                gaps.append(dict(coarse=n,fine=n,elapsed_s=dt,**row))
+            # The two later retries have direct reference runs only
+            # at one and two steps. Quarters refine the corrected pair.
+            if retry is None or n<=2:
+                base = base_dir/name
+                baseline_steps = list(records(base/"sequence.csv"))
+                check([stamp(s,"time") for s in steps]==[stamp(s,"time") for s in baseline_steps]==grid,
+                      "Need matched accepted clocks")
+                baseline = base/f"trial-{anchor+n}.h5"
+                for row in profiles(baseline,end):
+                    gaps.append(dict(coarse=n,fine=n,elapsed_s=dt,**row))
         durations = [float(row["dt_s"]) for row in steps]
         check(stats["duration_s"]==dt and min(durations)>0,"Wrong interval")
         work.append(dict(stats,min_dt=min(durations),max_dt=max(durations)))
@@ -104,4 +120,5 @@ if __name__=="__main__":
     parser.add_argument("data",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("--polish",action="store_true")
+    parser.add_argument("--retry",type=int,choices=(855,858))
     report(**vars(parser.parse_args()))
