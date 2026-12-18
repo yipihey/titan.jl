@@ -28,6 +28,9 @@ grew by 0.01625046 M☉ in 3,243,905.51 s. Accumulation accounts for
 0.01558629 M☉ and the signed switches for 0.00066417 M☉. Six inward
 and eight outward switches partly cancel.
 
+The [deuterium inventory](deuterium/README.md) applies the same
+comparison to the fuel inside the detected surface.
+
 ## Reproduce the comparison
 
 The [compressed measurements](surface.tar.xz) include the interval

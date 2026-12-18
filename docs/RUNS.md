@@ -1001,6 +1001,11 @@ and inflow in solar masses per year.
   up to rounding. Missing data or an unmatched radius leaves a gap.
   See the [Run 100 comparison](verification/accretion-cost/surface/README.md)
   for the effect of choosing the smaller radius instead.
+- Under **Nuclear burning**, inspect enclosed deuterium mass, mean
+  mass fraction and the contributions of fixed-radius evolution and
+  surface selection. The [checkpoint comparison](verification/accretion-cost/surface/deuterium/README.md)
+  explains the export uncertainties. The explorer derives these
+  histories from existing fields.
 - When present, Mdot_flux is the signed instantaneous spherical Eulerian
   mass flux through each outer face, positive inward. It uses the same
   upstream reconstruction and boundary flux as the mass equation.

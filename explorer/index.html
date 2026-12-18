@@ -75,9 +75,9 @@ input[type=number]::placeholder { color: var(--faint) }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 #sec_track .card .hd .val.formation { height: 4lh }
-#surfaceControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px }
+#surfaceControls, #fuelControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px }
 #trv.stepBudget { white-space: pre-line }
-#surfaceControls button { min-height: 44px; flex: 1 0 auto }
+#surfaceControls button, #fuelControls button { min-height: 44px; flex: 1 0 auto }
 #surfaceInspect { min-height: 44px; align-self: start }
 #surfaceControls button:disabled { opacity: .48; cursor: default }
 @media (max-width: 600px) { #nuv { height: 4lh } }
@@ -449,6 +449,13 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <section id="sec_nuc"><div class="sechead"><h2>Nuclear burning</h2><div class="key leg" id="nuckey"></div></div>
     <div class="card wide"><div class="hd"><h3>Luminosity by burning process (L☉), selected run</h3><div class="val" id="nuv"></div></div><canvas id="nuc" aria-label="Luminosity of each nuclear burning process"></canvas></div>
     <p class="note">Integrals of the network's own energy generation rate over the zones of the frame, split by process (pp, D, ³He, CNO, 3α, heavier). A process that produces nothing is a gap on the logarithmic axis.</p>
+    <div id="fuelControls" hidden>
+      <strong>Deuterium inside the protostar</strong>
+      <button type="button" data-fuel="surface_D_mass">Mass</button>
+      <button type="button" data-fuel="surface_D_fraction">Mean fraction</button>
+      <button type="button" data-fuel="surface_D_fixed">Fixed-radius change</button>
+      <button type="button" data-fuel="surface_D_shift">Change of face</button>
+    </div>
   </section>
 
   <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div><label>Inspect step <input type="number" id="costStep" step="1" inputmode="numeric"></label><button id="stepsCSV" disabled>Step CSV</button></div>
@@ -1450,7 +1457,77 @@ function surfaceInterval(a,b) {
   const left = mass(a), right = mass(b);
   const shift = (b.M_surface-right) - (a.M_surface-left);
   const rate = (right-left)*31557600/b.dt_s;
-  if (finite(rate) && finite(shift)) return {radius,rate,shift,flow:right-left};
+  if (finite(rate) && finite(shift)) return {radius,rate,shift,flow:right-left,left,right};
+}
+const fuelLabels = {
+  surface_D_mass:["Deuterium inside surface (M☉)",true],
+  surface_D_fraction:["Deuterium · mean mass fraction inside surface",true],
+  surface_D_error:["Deuterium · mass export uncertainty (M☉)",true],
+  surface_D_fixed:["Deuterium · change at fixed radius per step (M☉)",false],
+  surface_D_fixed_error:["Deuterium · fixed-radius export uncertainty (M☉)",true],
+  surface_D_shift:["Deuterium · change from selecting a new face (M☉)",false],
+  surface_D_shift_error:["Deuterium · face change export uncertainty (M☉)",false]
+};
+const fuelNote = "Deuterium includes every chemical form. Sum each shell’s D mass fraction times its gas mass from the origin to the detected surface. The mean divides this sum by the enclosed gas mass. Float32 logs limit precision. The uncertainty covers export rounding only.";
+const fuelStepNote = "The fixed-radius term compares D mass inside the larger surface radius at both ends of one step. It includes transport, mixing and reactions. The face term accounts for the remaining change. Missing steps, an unmatched radius or changes within export uncertainty leave gaps.";
+for (const key of Object.keys(fuelLabels))
+  couplingNotes[key] = (key.startsWith("surface_D_fixed") || key.startsWith("surface_D_shift") ? fuelStepNote+" " : "")+fuelNote;
+
+function enclosedDeuterium({f},face,radius,mass) {
+  const j=face-2;
+  if (!Number.isInteger(j) || j<0 || !(mass>0 && radius>0 && finite(mass) && finite(radius)) ||
+      f.logr_o[j]!==Math.fround(Math.log10(radius)) ||
+      f.logm_o[j]!==Math.fround(Math.log10(mass))) return;
+  let left=0, dleft=0, total=0, error=0, uniform=true;
+  for (let i=0;i<=j;i++) {
+    const m=f.logm_o[i], x=f.logXD[i];
+    if (!finite(m) || !finite(x) || x>0) return;
+    if (x!==f.logXD[0]) uniform=false;
+    // Use the full-precision surface or shock mass at the outer edge.
+    const right=i===j ? mass : 10**m;
+    const dright=i===j ? 0 : right*Math.expm1(logExportError(m));
+    const X=10**x, dX=X*Math.expm1(logExportError(x));
+    const dm=right-left, uncertainty=dleft+dright;
+    if (!(dm>uncertainty && X>0)) return;
+    total+=dm*X;
+    error+=dm*dX+uncertainty*(X+dX);
+    left=right;
+    dleft=dright;
+  }
+  // Avoid plotting summation noise as a change in a uniform profile.
+  const fraction=uniform ? 10**f.logXD[0] : total/mass;
+  if (total>0 && finite(total) && finite(error)) return {total,error,fraction};
+}
+function fuelHistory(frames) {
+  let previous;
+  for (let i=0;i<frames.length;i++) {
+    const frame=frames[i], b=frame.s;
+    for (const key of Object.keys(fuelLabels)) b[key]=NaN;
+    const current=b.has_protostar===1 && enclosedDeuterium(frame,b.j_surface,b.R_surface,b.M_surface);
+    if (!current) { previous=undefined; continue; }
+    b.surface_D_mass=current.total;
+    b.surface_D_fraction=current.fraction;
+    b.surface_D_error=current.error;
+    const prior=previous;
+    previous=current;
+    if (!prior) continue;
+    const a=frames[i-1].s, interval=surfaceInterval(a,b);
+    if (!interval) continue;
+    const {radius,left,right}=interval;
+    const old=a.R_surface===radius ? prior : enclosedDeuterium(frames[i-1],a.j_surface+1,radius,left);
+    const now=b.R_surface===radius ? current : enclosedDeuterium(frame,b.j_surface+1,radius,right);
+    if (!old || !now) continue;
+    const fixed=now.total-old.total;
+    b.surface_D_fixed_error=now.error+old.error;
+    if (Math.abs(fixed)>b.surface_D_fixed_error) b.surface_D_fixed=fixed;
+    if (a.R_surface===b.R_surface) {
+      b.surface_D_shift=b.surface_D_shift_error=0;
+    } else {
+      const shift=(current.total-now.total)-(prior.total-old.total);
+      b.surface_D_shift_error=a.R_surface===radius ? current.error+now.error : prior.error+old.error;
+      if (Math.abs(shift)>b.surface_D_shift_error) b.surface_D_shift=shift;
+    }
+  }
 }
 function fixedSurfaceChange(start,{s,f}) {
   // j_surface includes the origin. Array index zero is shell one's outer face.
@@ -1682,6 +1759,7 @@ const SLAB = {
   "@accretion":["Surface mass budget · cumulative (M☉)",false],
   "@accretion-step":["Surface mass budget · per step (M☉)",false],
   ...surfaceLabels,
+  ...fuelLabels,
   "@formation":["Three-body / net H₂ formation · selected run",false],
   "@depth":["H₂ optical depth · selected run",false],
   ...acousticLabels,
@@ -2215,6 +2293,12 @@ async function loadRun(e, retry=true) {
         Object.keys(surfaceLabels).every(k=>!meta.scalars.includes(k)) &&
         surfaceHistory(frames,e.central_work && desc.logm_o?.includes("[M_sun]") && desc.logr_o?.includes("[R_sun]"))) {
       for (const key of Object.keys(surfaceLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    }
+    if (e.regular_sphere===true && desc.logm_o?.includes("[M_sun]") &&
+        desc.logr_o?.includes("[R_sun]") && desc.logXD?.includes("mass fraction of D") &&
+        Object.keys(fuelLabels).every(k=>!meta.scalars.includes(k))) {
+      fuelHistory(frames);
+      for (const key of Object.keys(fuelLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     }
     if (frames.some(fr=>finite(fr.s.centre_h2_sum_ratio))) derived.push("centre_h2_sum_ratio");
     if (deriveLW) for (const key of ["lw_peak_share","lw_centre_share"])
@@ -3406,6 +3490,9 @@ function drawPhot() {
 }
 function drawNuc() {
   const R = RUNS[ST.run], has = R && R.scalars && NUC.some(([k]) => R.scalars.includes(k)); $("sec_nuc").classList.toggle("hid", !has); if (!has) return;
+  $("fuelControls").hidden=!R.scalars.includes("surface_D_mass");
+  for (const button of $("fuelControls").querySelectorAll("button"))
+    button.hidden=!R.scalars.includes(button.dataset.fuel);
   const ser = NUC.filter(([k]) => R.scalars.includes(k)).map(([k, lab, c]) => ({ k, lab, c: tok(c) }));
   if (R.scalars.includes("L_nuc")) ser.push({ k: "L_nuc", lab: "total", c: tok("--faint"), dash: 3, w: 1.3 });
   $("nuckey").innerHTML = ser.map(S => `<span><i class="sw${S.dash ? " dash" : ""}" style="background:${S.c};color:${S.c}"></i>${S.lab}</span>`).join("");
@@ -3963,6 +4050,8 @@ function openAccretion(perStep=false,step=null) {
 }
 $("accretionCompare").addEventListener("click",()=>openAccretion());
 $("surfaceInspect").addEventListener("click",()=>openStepTrack("@accretion-step"));
+for (const button of $("fuelControls").querySelectorAll("button"))
+  button.addEventListener("click",()=>openStepTrack(button.dataset.fuel));
 $("surfaceMode").addEventListener("click",()=>{
   $("ty").value = $("ty").value==="@accretion" ? "@accretion-step" : "@accretion";
   drawTrack();
@@ -4472,6 +4561,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
     ["dissociation","destruction_mass"],["molecular","molecular_mass"],
+    ["deuterium","surface_D_mass"],["deuterium-step","surface_D_fixed"],
     ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
     ["hd-exchange","centre_h2_hd_share"],
     ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],
