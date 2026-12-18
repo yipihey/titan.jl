@@ -1,0 +1,7 @@
+src/IO.jl
+src/hydro/ResidualAssembly.jl
+src/hydro/Residuals.jl
+src/hydro/ZoneResponse.jl
+src/kinetics/AtomSolve.jl
+src/kinetics/H2Formal.jl
+src/solver/ThermalClosure.jl
