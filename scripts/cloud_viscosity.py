@@ -1,9 +1,10 @@
 """Measure artificial viscosity at fixed spherical Eulerian endpoints.
 
-Usage: cloud_viscosity.py RUN VERIFIED_PREFIX VISCOSITY_REPLAY
+Usage: cloud_viscosity.py RUN VERIFIED_PREFIX VISCOSITY_REPLAY [--include-initial]
 Combine the work in momentum rows with the heat in energy rows. Independently
 reconstruct the stress from velocity divided by radius. No stage quadrature.
 """
+import argparse
 import csv
 from itertools import groupby
 import math
@@ -83,20 +84,25 @@ def summary(rows,diag,h):
                 core_share=inside(core),surface_share=inside(edge))
 
 
-def audit(root,prefix,replay):
+def audit(root,prefix,replay,*,include_initial=False):
     diag = [dict((k,float(r[k])) for k in
                  ("step","nz","j_hydrostatic","j_surface","has_protostar"))
             for r in records(prefix/"diagnostics.csv")]
-    if len(diag)<2 or diag[0]["step"]!=0:
-        raise ValueError("Expected a nonempty interval from the initial frame")
-    steps = range(1,len(diag))
+    if not diag or diag[0]["step"]<0 or not diag[0]["step"].is_integer():
+        raise ValueError("Expected a valid initial frame")
+    start = int(diag[0]["step"])
+    if any(r["step"]!=start+i for i,r in enumerate(diag)):
+        raise ValueError("Missing or unordered diagnostics")
+    steps = range(start+int(not include_initial),start+len(diag))
+    if not steps:
+        raise ValueError("No frames to check")
     pinned_provenance(root,prefix/"prefix.sha256",steps)
     with (root/"config.toml").open("rb") as source:
         h = tomllib.load(source)["hydro"]
     shells = records(replay/"shells.csv")
     groups = groupby(shells,lambda row:int(row["step"]))
     for step,(k,chunk),origin in zip(steps,groups,records(replay/"origin.csv"),strict=True):
-        if step!=k or diag[k]["step"]!=step:
+        if step!=k:
             raise ValueError("Missing or unordered endpoints")
         rows = [{name:float(x) for name,x in row.items()} for row in chunk]
         c = {key:float(x) for key,x in origin.items()}
@@ -105,12 +111,17 @@ def audit(root,prefix,replay):
                 c["first_cs"]!=rows[0]["cs"] or c["stress"]!=rows[0]["stress"] or
                 c["heat"]!=rows[0]["heat"]):
             raise ValueError("Inconsistent central boundary")
-        yield dict(**summary(rows,diag[k],h),origin_mach=c["u"]/c["first_cs"],
+        yield dict(**summary(rows,diag[k-start],h),origin_mach=c["u"]/c["first_cs"],
                    origin_mass_fraction=c["m"]/c["first_mass"])
 
 
 if __name__=="__main__":
-    for i,row in enumerate(audit(*map(Path,sys.argv[1:]))):
+    parser=argparse.ArgumentParser(description=__doc__)
+    for key in ("root","prefix","replay"):
+        parser.add_argument(key,type=Path)
+    parser.add_argument("--include-initial",action="store_true",
+                        help="Include the first saved state of a run or branch")
+    for i,row in enumerate(audit(**vars(parser.parse_args()))):
         if not i:
             writer = csv.DictWriter(sys.stdout,fieldnames=row,lineterminator="\n")
             writer.writeheader()

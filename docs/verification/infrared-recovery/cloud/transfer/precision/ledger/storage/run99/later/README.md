@@ -31,6 +31,9 @@ uses the same face even as the Mach-selected core changes. The size of
 the artificial viscosity term near the accretion shock warrants a spatial
 refinement test before interpreting that layer as hydrostatic.
 
+The [viscosity replay and spherical shock benchmark](../shock/README.md)
+locate the dissipation and separate timestep errors from mesh errors.
+
 ## Do the previous stopping predictions generalize?
 
 Across the [next 54 proposals](events.csv), both predictors from

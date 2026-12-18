@@ -1,11 +1,14 @@
 """Independent spherical stress, work and radial indexing checks."""
+import csv
 import math
 from pathlib import Path
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from cloud_viscosity import summary
+from cloud_viscosity import audit, summary
 
 
 class TestViscosity(unittest.TestCase):
@@ -63,6 +66,30 @@ class TestViscosity(unittest.TestCase):
         self.rows.pop()
         with self.assertRaises(ValueError):
             self.evaluate()
+
+    def test_branch_history(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"config.toml").write_text("[hydro]\n"+"".join(f"{k}={v}\n" for k,v in self.h.items()))
+            def write(name, data):
+                with (root/name).open("w") as stream:
+                    writer=csv.DictWriter(stream,fieldnames=data[0])
+                    writer.writeheader()
+                    writer.writerows(data)
+            write("diagnostics.csv",[dict(self.diag,step=i) for i in (42,43)])
+            for include in (False,True):
+                steps=range(42 if include else 43,44)
+                write("shells.csv",[dict(s,step=i) for i in steps for s in self.rows])
+                write("origin.csv",[dict(step=i,r=0,u=0,m=0,mass_flux=0,stress=0,heat=0,
+                                         first_mass=1,first_cs=1) for i in steps])
+                with patch("cloud_viscosity.pinned_provenance") as verify:
+                    result=list(audit(root,root,root,include_initial=include))
+                    verify.assert_called_once_with(root,root/"prefix.sha256",steps)
+                self.assertEqual([s["step"] for s in result],list(steps))
+            for steps in ((42,44),(43,42),(42,42)):
+                write("diagnostics.csv",[dict(self.diag,step=i) for i in steps])
+                with self.assertRaisesRegex(ValueError,"unordered diagnostics"):
+                    list(audit(root,root,root))
 
 
 if __name__=="__main__":

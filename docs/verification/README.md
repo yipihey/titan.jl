@@ -33,6 +33,10 @@ The [next 54 steps](infrared-recovery/cloud/transfer/precision/ledger/storage/ru
 test those predictions and trace the later retries to H₂ abundance
 and infall velocity.
 
+The [shock benchmark](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/shock/README.md)
+checks the viscous energy balance and the resolution of a spherical shock
+on subdivisions of the inner cloud grid.
+
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
 [exterior transport check](infrared-recovery/cycle/boundary/README.md)
