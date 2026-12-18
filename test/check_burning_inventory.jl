@@ -10,7 +10,7 @@ using Titan.Gravity: halo_mass, halo_potential, grav_accel, outer_specific_energ
 using Titan.EnergyLedger: _energy_components
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 include("burning_fixture.jl")
-include("graded_face.jl")
+include("balanced_faces.jl")
 
 # Trace radiation error weights on the same accepted states twice.
 # The only change between calls is a constant added to specific energy.
@@ -86,6 +86,8 @@ function sources(a,b,bc,dt,theta,mode)
     D = avg.(a.Y_nuc[2,:],b.Y_nuc[2,:])
     density_face = mode=="allfaces" ? graded_face : vanleer_face
     isotope_face = mode in ("bounded","allfaces") ? graded_face : vanleer_face
+    joint = mode in JOINT_TRIALS ?
+        balanced_faces!(similar(b.Y_nuc),avg.(a.Y_nuc,b.Y_nuc),r,centres,avg.(a.u,b.u),b.nz) : nothing
     advected = Float64[]
     violation = zeros(b.nz-1)
     negative = similar(violation)
@@ -93,7 +95,7 @@ function sources(a,b,bc,dt,theta,mode)
     for j in 2:b.nz
         v = avg(a.u[j],b.u[j])
         flux = face_area(r[j],true)*v*density_face(density,r,centres,v,j,b.nz)
-        value = isotope_face(D,r,centres,v,j,b.nz)
+        value = isnothing(joint) ? isotope_face(D,r,centres,v,j,b.nz) : joint[2,j]
         lo,hi = minmax(D[j-1],D[j])
         push!(advected,value)
         violation[j-1] = max(lo-value,value-hi,0.)
@@ -114,7 +116,7 @@ function quadratic(a,b)
     result
 end
 
-function step(row,a,mid,b,cfg,bc,faces_out,mode)
+function step(row,a,mid,b,cfg,bc,faces_out,mode,species_out)
     # dt weights include the contribution of the first stage to BDF history.
     tr = sources(a,mid,bc,GAMMA*b.dt,0.5,mode)
     be = sources(mid,b,bc,C2*b.dt,1.,mode)
@@ -124,6 +126,13 @@ function step(row,a,mid,b,cfg,bc,faces_out,mode)
     reactions = combined(:changes)
     stored = sum(tally(b,k).-tally(a,k) for k in 1:a.nz)
     gap = stored.-faces.-[0;reactions]
+    if !isnothing(species_out)
+        for j in eachindex(AA)
+            Experiment.append_row(species_out,(;n=Int(row.n),i=Int(row.i),j,
+                name=Titan.Composition.SPECIES[j],A=Int(AA[j]),stored=Float64(stored[j+1]),
+                inflow=Float64(faces[j+1]),reaction=Float64(reactions[j]),gap=Float64(gap[j+1])))
+        end
+    end
     # Independent count of net D destruction from channel energies,
     # with pp neutrino loss already removed in the heating diagnostic.
     dp = sum(energy[2,:])
@@ -167,7 +176,7 @@ function step(row,a,mid,b,cfg,bc,faces_out,mode)
       uncancelled,remaining=cfg.hydro.compatible_gravity_work ? ordinary.imbalance : ordinary.imbalance-uncancelled)
 end
 
-function audit(label,root,out)
+function audit(label,root,out,species)
     first_grid = minimum(parse.(Int,filter(s->isdir(joinpath(root,s)),readdir(root))))
     _,trial = Titan.load_checkpoint(joinpath(root,string(first_grid),"end-1.h5"))
     (;st,cfg,bc) = fixture(label,trial.hydro.compatible_gravity_work)
@@ -180,6 +189,8 @@ function audit(label,root,out)
     header,data... = readlines(joinpath(root,"energy.csv"))
     fields = Tuple(Symbol.(split(header,',')))
     faces_out = first(splitext(out))*"-faces.csv"
+    species_out = species ? first(splitext(out))*"-species.csv" : nothing
+    @assert !species || !ispath(species_out)
     @assert !isempty(data) && !ispath(out) && !ispath(faces_out)
     for entry in data
         row = NamedTuple{fields}(Tuple(parse.(Float64,split(entry,','))))
@@ -190,15 +201,17 @@ function audit(label,root,out)
         mid = load(joinpath(dir,"tr-$i.h5"))
         @assert b.step==a.step+1==st.step+i
         @assert (b.time,b.time_lo)==Titan.State.clock_after(a.time,a.time_lo,b.dt)
-        result = step(row,a,mid,b,cfg,bc,faces_out,basename(root))
+        result = step(row,a,mid,b,cfg,bc,faces_out,basename(root),species_out)
         Experiment.append_row(out,result)
         println(result)
     end
 end
 
+species = first(ARGS)=="--species"
+species && popfirst!(ARGS)
 @assert Threads.nthreads()==BLAS.get_num_threads()==1 && length(ARGS)>=3
 controller_probe()
 label,root = ARGS[1:2]
 for mode in ARGS[3:end]
-    Base.invokelatest(audit,label,joinpath(root,mode),joinpath(root,mode*".csv"))
+    Base.invokelatest(audit,label,joinpath(root,mode),joinpath(root,mode*".csv"),species)
 end

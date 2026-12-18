@@ -8,7 +8,7 @@ include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 include("isotope_arithmetic.jl")
 include("../scripts/cloud_refinement.jl")
 include("burning_fixture.jl")
-include("graded_face.jl")
+include("balanced_faces.jl")
 
 function replay(label,out,parts,compatible)
     (;st,cfg,bc) = fixture(label,compatible)
@@ -62,7 +62,7 @@ end
 @assert Threads.nthreads()==BLAS.get_num_threads()==1 && length(ARGS)>=4
 mode,label,out = ARGS[1:3]
 parts = parse.(Int,ARGS[4:end])
-@assert mode in ("native","paired","restored","gravity","combined","bounded","allfaces") && all(ispow2,parts) && allunique(parts)
+@assert mode in ("native","paired","restored","gravity","combined","bounded","allfaces","balanced","guard") && all(ispow2,parts) && allunique(parts)
 mkdir(out)
 if mode in ("paired","restored","combined")
     define_reference(;install=true)
@@ -78,4 +78,6 @@ if mode in ("restored","combined")
             "ρk * (eint_z[k] + Main.E0_H*cfg.microphysics.x_primordial/Main.Titan.Constants.M_H)"])
 end
 mode in ("bounded","allfaces") && install_graded(mode=="allfaces")
-Base.invokelatest(replay,label,out,parts,mode in ("gravity","combined","bounded","allfaces"))
+mode in ("balanced","guard") && install_balanced()
+mode=="guard" && isotope_projection()
+Base.invokelatest(replay,label,out,parts,mode in ("gravity","combined","bounded","allfaces","balanced","guard"))

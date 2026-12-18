@@ -15,6 +15,8 @@ MODES = ("native","paired","gravity","combined")
 LEVELS = (1,2,4,8)
 FINER = (16,32)
 GRADED = ("bounded","allfaces")
+JOINT = ("balanced","refined","guard","guardfine")
+COMPATIBLE = ("gravity","finer",*GRADED,*JOINT)
 
 
 def inspect(path,mode):
@@ -31,7 +33,7 @@ def inspect(path,mode):
     endpoints = {}
     totals,spatial = [],[]
     detail = []
-    levels = LEVELS+FINER if mode in GRADED else FINER if mode=="finer" else LEVELS
+    levels = LEVELS+FINER if mode in GRADED else FINER if mode in ("finer","refined","guardfine") else LEVELS
     for n in levels:
         sequence = [r for r in steps if int(r["n"])==n]
         check(sequence,"Empty replay")
@@ -71,7 +73,7 @@ def inspect(path,mode):
             goal += int(clock==target)
             controller = float(r["err_est"])
             check(isfinite(controller) and controller>=0,"Invalid error estimate")
-            if mode in ("native","gravity","finer",*GRADED):
+            if mode in ("native",*COMPATIBLE):
                 check(s["original_error"]==controller and s["ordinary_imbalance"]==s["imbalance"],
                       "Unmodified control did not reproduce")
             # The two D counts use different operation orders for
@@ -91,7 +93,7 @@ def inspect(path,mode):
         for j,series in history.items():
             summed = {key:fsum(r[key] for r in series) for key in ("work","transport","dp_inner","dp_outer","negative")}
             outside = max(r["outside"] for r in series)
-            if mode in GRADED:
+            if mode in (*GRADED,*JOINT):
                 check(outside==0,"D reconstruction outside adjacent states")
             spatial.append(dict(mode=mode,n=n,face=j,r_cm=state["r"][j-1],
                                 outside=outside,min_D=min(min(r["D_tr"],r["D_bdf"]) for r in series),
@@ -114,14 +116,14 @@ def inspect(path,mode):
           and next(faces,None) is None,
           "Unexpected rows")
     settings = checkpoint_config(config)
-    check(settings["hydro"].pop("compatible_gravity_work",False)==(mode in ("gravity","combined","finer",*GRADED)),
+    check(settings["hydro"].pop("compatible_gravity_work",False)==(mode in ("combined",*COMPATIBLE)),
           "Wrong gravity work mode")
     return totals,detail,settings,endpoints,spatial
 
 
 def trace(path,mode):
     """Find which accepted isotope equations carry the measured discrepancy."""
-    check(mode in ("gravity",*GRADED),"Unknown tracer mode")
+    check(mode in ("gravity","balanced",*GRADED),"Unknown tracer mode")
     record = iter(rows(path/f"{mode}-rows.csv"))
     faces = iter(r for r in rows(path/f"{mode}-faces.csv") if r["n"]==8)
     for step in rows(path/f"{mode}.csv"):
