@@ -144,3 +144,41 @@ julia --project="$T" --startup-file=no --compiled-modules=existing -t1 \
   test/parcel_absorption.jl "$LIT" "$cloud" "$hot" "$w/fresh"
 for f in "$w/fresh/"*/*.csv; do cmp "$f" "$p/source/${f#"$w/fresh/"}"; done
 ```
+
+## Explorer comparison
+
+In the convection panels, `parcel_cp` and `parcel_delta` infer the
+coefficients actually used by the solver. They do not apply the
+sphere estimate. The former divides the signed heat flux by the
+product of mean density, mean temperature, face speed and fractional
+temperature contrast. The transport coefficient is one. The latter
+divides the linear density deficit by the temperature contrast.
+Missing inputs and zero denominators leave gaps.
+
+At 375 × 812 the browser test compares these fields against arithmetic
+means of independent solver outputs at the archived states. The
+comparison allows for rounding the exported logarithms, speed, flux
+and contrasts to Float32. It also checks the selected face, CSV export,
+zone tracking and absence of horizontal overflow. With Playwright
+and Chrome installed, run after the first reproduction block.
+
+```bash
+python3 -B - "$cloud/export" "$hot/export" "$p/source" <<'PY'
+from pathlib import Path
+import runpy,sys,threading,subprocess
+viewer=runpy.run_path("scripts/explorer/serve.py")
+info=runpy.run_path("bin/titan")["info"]
+cloud,hot,samples=map(Path,sys.argv[1:])
+with viewer["server"]([cloud,hot],0,info) as server:
+    t=threading.Thread(target=server.serve_forever,daemon=True)
+    t.start()
+    try:
+        for run,kind,step,zone in [(1,"cold",105,136),(2,"hot",1308,21)]:
+            url=f"http://127.0.0.1:{server.server_port}/?run=run{run}"
+            subprocess.run(["node","test/explorer_parcel_response.cjs",url,
+                            samples/kind/"zones.csv",str(step),str(zone)],check=True)
+    finally:
+        server.shutdown()
+        t.join()
+PY
+```

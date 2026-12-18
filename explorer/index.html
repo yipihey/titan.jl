@@ -585,6 +585,8 @@ const PANELS = [
   { s: "cv", face:true, t: "Linear parcel acceleration scales (cm s⁻²)", log:true, abs:true, leg:true, cur:true,
     c: [["parcel_pressure_scale","D × pressure acceleration",false,false,"--run-a"], ["parcel_gravity_scale","D × |gravity|",false,false,"--run-b"]] },
   { s: "cv", face:true, t: "Parcel temperature excess ΔT/T", c: [["parcel_theta","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Inferred parcel heat capacity (erg g⁻¹ K⁻¹)", c: [["parcel_cp","outer face"]], log:true, abs:true, leg:true, cur:true },
+  { s: "cv", face:true, t: "Inferred parcel expansion coefficient δ", c: [["parcel_delta","outer face"]], log:true, abs:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Parcel rates at the outer face (s⁻¹)", c: [["parcel_renewal","crossing",false,false,"--run-a"],["parcel_radiative","radiative",false,false,"--run-b"]], log:true, leg:true, cur:true, need:["parcel_renewal","parcel_radiative"] },
   { s: "cv", face:true, t: "Turbulent travel (half mixing lengths)", c: [["parcel_crossings","since first frame"]], log:true, ref:1, leg:true, cur:true },
   { s: "cv", face:true, t: "Warm parcel · ΔP_rad (LTE) / P_gas at outer face", c: [["parcel_q_inner","inner shell",false,false,"--run-a"], ["parcel_q_outer","outer shell",false,false,"--run-b"]], log:true, ref:1, leg:true, cur:true, need:["parcel_q_inner","parcel_q_outer"] },
@@ -689,6 +691,25 @@ function radialStress(f,n,i) {
   return finite(pressure) ? pressure : NaN;
 }
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+const parcelResponseNotes = {
+  parcel_cp: "Inferred face cₚ [erg g⁻¹ K⁻¹] from Fconv / (ρ T w θ), with unit transport coefficient, θ = ΔT/T and separate two-shell means of density and temperature. Includes the model’s equilibrium radiation response. Zero speed, zero contrast or missing samples leave a gap. Uses Float32 profiles.",
+  parcel_delta: "Expansion coefficient δ inferred from the linear parcel density deficit divided by θ = ΔT/T at the outer face. Unity is the ideal gas value at fixed composition. Zero contrast or missing samples leave a gap. Uses Float32 profiles."
+};
+function parcelResponse(f) {
+  const parcel_delta = mapZones(f.parcel_theta,(theta,k)=>{
+    const delta = f.parcel_deficit[k]/theta;
+    return k+1<f.logT.length && finite(theta) && finite(delta) ? delta : NaN;
+  });
+  const parcel_cp = mapZones(f.parcel_theta,(theta,k)=>{
+    const w = f.parcel_speed[k];
+    if (!(w>0 && finite(w) && theta!==0 && finite(theta))) return NaN;
+    const rho = (10**f.logrho[k]+10**f.logrho[k+1])/2;
+    const T = (10**f.logT[k]+10**f.logT[k+1])/2;
+    const cp = f.parcel_flux[k]/(rho*T*w*theta);
+    return finite(rho*T) && finite(cp) ? cp : NaN;
+  });
+  return {parcel_cp,parcel_delta};
+}
 const parcelNotes = {
   parcel_to_cooler: "Positive means convection carries heat toward cooler gas. Negative means toward hotter gas. Multiply the outward flux by the sign of the inner minus outer temperature. Equal Float32 log temperatures leave a gap. This comparison alone cannot establish instability.",
   parcel_over_thermal: "Convective heat flux divided by positive turbulent speed gives a signed enthalpy contrast in erg cm⁻³. Divide by the two-shell mean of ρ k_B T / m_H for scale. Unity is a reference, not a physical bound. Positive means outward. Missing or nonpositive speed leaves a gap.",
@@ -1886,6 +1907,9 @@ async function loadRun(e, retry=true) {
     const deriveParcels = desc.parcel_speed?.includes("[cm/s]") && desc.parcel_flux?.includes("[erg cm⁻² s⁻¹]") &&
       desc.logT?.includes("[K]") && desc.logrho?.includes("[g cm^-3]") && Object.keys(parcelNotes).every(k=>!(k in desc));
     if (deriveParcels) Object.assign(desc,parcelNotes);
+    const deriveResponse = deriveParcels && desc.parcel_theta?.includes("Linear parcel temperature excess") &&
+      desc.parcel_deficit?.includes("Linear density deficit") && Object.keys(parcelResponseNotes).every(k=>!(k in desc));
+    if (deriveResponse) Object.assign(desc,parcelResponseNotes);
     const deriveTravel = !("parcel_crossings" in desc) && desc.parcel_renewal?.includes("2w/ℓ [s⁻¹]") &&
       !!desc.logr_o && ["step","time_s","dt_s"].every(k=>meta.scalars.includes(k));
     if (deriveTravel) desc.parcel_crossings = travelNote;
@@ -2017,6 +2041,7 @@ async function loadRun(e, retry=true) {
       }
       if (deriveLineHeat) f.line_heating = mapZones(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
       if (deriveParcels) Object.assign(f,parcelScales(f));
+      if (deriveResponse) Object.assign(f,parcelResponse(f));
       if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
       if (deriveAccel) Object.assign(f,parcelAccelerations(f));
       if (deriveBinding) f.h2_binding = mapZones(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
