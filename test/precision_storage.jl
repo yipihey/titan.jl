@@ -2,9 +2,9 @@
 # The comparison also freezes Y as an independent sensitivity check.
 include("check_hot_thermo.jl")
 
-function write_storage(dir,out,name,start,config,shifted;both=false,managed=false)
+function write_storage(dir,out,name,start,config,shifted;both=false,managed=false,precisions=(128,192))
     ledger=managed ? joinpath(dir,"pin","solver.csv") : joinpath(dir,"sequence.csv")
-    for bits in (128,192)
+    for bits in precisions
         setprecision(BigFloat,bits) do
             path=joinpath(out,"$name-$bits.csv")
             a=sample(start,config,start,shifted || both)
@@ -71,19 +71,28 @@ function endpoint_gaps(lit,root,data,out,finish)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
-if first(ARGS)=="--window"
-    lit,data,out=ARGS[2:4]
+function window_storage(lit,data,out,isotopes)
     root=joinpath(data,"window")
     pin=joinpath(root,"pin","prefix.sha256")
     _,cfg,_=verified_replay_context(root,pin,1494:1502)
     initial=archived_cloud_state(root,cfg,1494)
     replay_tables(lit,cfg)
     mkdir(out)
-    write_storage(root,out,"managed",initial,cfg,false;managed=true)
-    for name in ("adaptive","matched")
-        write_storage(joinpath(data,name),out,name,initial,cfg,false)
+    if !isotopes
+        write_storage(root,out,"managed",initial,cfg,false;managed=true)
+    end
+    names=isotopes ? ("matched","factored","restored") : ("adaptive","matched")
+    for name in names
+        precisions=isotopes ? (128,192,256) : (128,192)
+        write_storage(joinpath(data,name),out,name,initial,cfg,name=="restored";both=isotopes,precisions)
     end
     verify_cloud_inputs(root,pin,1494:1502)
+end
+
+if first(ARGS) in ("--window","--isotopes")
+    isotopes=first(ARGS)=="--isotopes"
+    isotopes && define_reference()
+    Base.invokelatest(window_storage,ARGS[2:4]...,isotopes)
 elseif first(ARGS)=="--difference"
     define_reference()
     Base.invokelatest(endpoint_gaps,ARGS[2:5]...,parse(Int,ARGS[6]))

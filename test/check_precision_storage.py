@@ -23,7 +23,7 @@ START = 1059
 TRIALS = ("factored", "shifted", "paired", "restored", "corrected")
 
 
-def samples(root,folder,probes,steps,*,start=START,name=None,managed=False):
+def samples(root,folder,probes,steps,*,start=START,name=None,managed=False,precisions=(128,192)):
     cfg,clock,initial = read(checkpoint(root,start),precise=True)
     bc = tomllib.loads((root/"boundary.toml").read_text())
     params = tomllib.loads((root/"config.toml").read_text())
@@ -33,7 +33,7 @@ def samples(root,folder,probes,steps,*,start=START,name=None,managed=False):
     if name is None:
         name=folder.name
     shifted=name in TRIALS and name!="factored"
-    tables = [rows(probes/f"{name}-{bits}.csv") for bits in (128,192)]
+    tables = [rows(probes/f"{name}-{bits}.csv") for bits in precisions]
     pairs = iter(zip(*tables,strict=True))
     prev = initial
     for row in steps:

@@ -1,5 +1,8 @@
 # Why did Run 99 reject step 1495?
 
+The [isotope inventory and energy comparison](isotopes/README.md)
+tests the arithmetic behind the measured conservation differences.
+
 The [trace](stages.csv) reproduces the full HDF5 endpoint after
 starting with step 1494 and the controller's proposal. All 43 Newton
 solves converged. The first endpoint exhausted the 25-call coupling

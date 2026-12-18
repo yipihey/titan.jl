@@ -116,6 +116,18 @@ if first(ARGS) in ("--chords","--reuse-chords")
     exit()
 end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS) in ("--factored","--restored")
+    # These process-local methods are strictly for verification. A trial
+    # checkpoint does not encode the energy convention or isotope algebra.
+    include("isotope_arithmetic.jl")
+    flag=popfirst!(ARGS)
+    @assert first(ARGS) in ("--single","--matched","--adaptive") && basename(ARGS[4])==flag[3:end]
+    install_factored()
+    if flag=="--restored"
+        define_reference(;install=true)
+        restore_error_reference()
+    end
+end
 if first(ARGS) in ("--adaptive","--matched")
     @assert length(ARGS)==6
     schedule=Symbol(ARGS[1][3:end])
@@ -137,18 +149,6 @@ if first(ARGS) in ("--ir-reference","--ir-adjacent","--ir-prior")
     @assert first(ARGS)=="--single" && basename(ARGS[4])==method
     include("ir_reference.jl")
     install_reference(Symbol(method,"_input"))
-end
-if first(ARGS) in ("--factored","--restored")
-    # These process-local methods are strictly for verification. A trial
-    # checkpoint does not encode the energy convention or isotope algebra.
-    include("isotope_arithmetic.jl")
-    flag=popfirst!(ARGS)
-    @assert first(ARGS)=="--single" && basename(ARGS[4])==flag[3:end]
-    install_factored()
-    if flag=="--restored"
-        define_reference(;install=true)
-        restore_error_reference()
-    end
 end
 if first(ARGS) in ("--single","--retry-pair")
     let finish=parse(Int,ARGS[5])
