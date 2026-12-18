@@ -318,7 +318,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                         need_opac = need_opac)::CRTripletSummary{S_out}
+                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups)::CRTripletSummary{S_out}
             else
                 solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                  E_cr, ng_cr, edges_cr;
@@ -352,7 +352,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                         need_opac = need_opac)::CRTripletSummary{S_out}
+                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups)::CRTripletSummary{S_out}
             else
                 solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                  E_cr, ng_cr, edges_cr;

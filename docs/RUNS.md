@@ -962,9 +962,14 @@ whose separate gas equation fails the same check. The choice of
 equation depends on the stage duration. A shorter stage can switch
 to a separate gas equation while absorption still makes the gas
 sensitive to small group errors. Separate gas rows passing the check
-are left alone. The slope uses
-the existing storage and absorption terms with frozen transport and
-opacity. Masked entries and nonpositive roots are skipped.
+are left alone. The slope uses storage and absorption with frozen
+transport and opacity. For combined shells with a compact atomic
+summary (up to eight groups), include −θ V ∂Λ/∂E for stimulated
+emission and absorption at fixed level populations and escape factors.
+The reverse two-photon rate has twice the logarithmic response of
+a single-photon rate. Both passes reuse the initial atomic slopes.
+The full residual recomputes the populations and transport. Masked
+entries, nonpositive slopes and nonpositive roots are skipped.
 
 If a first correction leaves the gas equation outside tolerance,
 Titan recomputes the residual with the same held H₂ field and applies

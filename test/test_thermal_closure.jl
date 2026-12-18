@@ -3,6 +3,31 @@ using Titan.Config: TitanConfig, SolverConfig, MicrophysicsConfig, config_to_dic
                     config_from_dict, validate_config
 using Titan.Residuals: EqLayout, idx_E
 using Titan.State: SimState
+import ForwardDiff
+
+@testset "Atomic line response at fixed populations" begin
+    MA = Titan.ModelAtom
+    edges = collect(Float64,Titan.Constants.DEFAULT_MG6_EDGES_EV)
+    T = 1.0e4
+    E = fill(1.,6)
+    args = (T,1.e6,1.e9,1.e6,1.e8,1.e5,1.e3)
+    summary(e,track) = MA.solve_cr_triplet_summary(args...,e,6,edges;track_line_slope=track)
+    a,b = summary(E,false),summary(E,true)
+    @test a.line_slope === nothing
+    @test a.buf == b.buf
+    @test all(isfinite,b.line_slope) && any(<(0),b.line_slope)
+    for seed in (0.,1.)
+        D = [ForwardDiff.Dual(e,seed) for e in E]
+        # Copy the first buffer before the next temporary ring allocation.
+        raw = copy(summary(D,false).buf)
+        tracked = summary(D,true)
+        @test isequal(raw,tracked.buf)
+        @test tracked.line_slope ≈ b.line_slope
+    end
+    # Zero gas element and no radiation give a zero direct slope.
+    @test MA.solve_cr_triplet_summary(T,1.,0.,0.,0.,0.,0.,zeros(6),6,edges;
+                                      track_line_slope=true).line_slope == zeros(6)
+end
 
 @testset "Local radiation correction inside the gas check" begin
     TR = Titan.Trbdf2
@@ -27,6 +52,20 @@ using Titan.State: SimState
     mask[idx_E(L,3)] = true
     # With h=V and cκ=1 the TR slope is 1.5 and the BDF slope is 2.
     h = Titan.MeshMotion.zone_volume(0.,1.,true)
+    @testset "Combined rows include the signed direct atomic response" begin
+        slopes=zeros(L.ng,2)
+        slopes[2,1]=-1/h
+        slopes[4,1]=3/h
+        for θ in (0.5,1.)
+            trial=copy(st)
+            rows[idx_E(L,2)] = rows[idx_E(L,4)] = 0.125
+            TR._thermal_proposal!(trial,L,h,θ,rows,dm,cs,κ,[true,false],mask,0.5,0.25;
+                                  line_slope=slopes)
+            @test trial.E[2,1] ≈ 1-0.125/(1+2θ)
+            @test trial.E[4,1] == 1.0 # Nonpositive total slope
+        end
+        fill!(rows,0.)
+    end
     @testset "One residual refresh within the joint correction budget" begin
         # The frozen slope is 2. A coupled slope of 3/2 leaves a quarter
         # of the residual per pass. At tolerance 0.2 the energy bound

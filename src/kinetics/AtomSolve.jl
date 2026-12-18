@@ -94,11 +94,16 @@ end
 struct CRTripletSummary{S}
     ng::Int
     buf::Vector{S}
+    # Optional primal-only diagonal for a trial energy correction.
+    # The residual and its derivatives always use the full line powers.
+    line_slope::Union{Nothing,Vector{Float64}}
 end
+CRTripletSummary{S}(ng,buf) where {S} = CRTripletSummary{S}(ng,buf,nothing)
 
 @inline function Base.getproperty(cr::CRTripletSummary{S}, sym::Symbol) where {S}
     sym === :ng  && return getfield(cr, :ng)
     sym === :buf && return getfield(cr, :buf)
+    sym === :line_slope && return getfield(cr, :line_slope)
     buf = getfield(cr, :buf)
     sym === :H   && return CRAtomSummary{S}(buf, 0)
     sym === :He1 && return CRAtomSummary{S}(buf, CR_ATOM_SUM_LEN)
@@ -327,15 +332,16 @@ function solve_atom_qss_summary!(dest_buf::Vector, dest_off::Int,
                                  cr::CRAtom, T, ne, n_bound, n_ion,
                                  E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector;
                                  N_col = zero(T), nc = zero(T), α3::Float64 = 1.0,
-                                 dmu_nonub = zero(T), need_opac::Bool = true)
+                                 dmu_nonub = zero(T), need_opac::Bool = true, line_slope = nothing)
+    line_slope === nothing || length(line_slope)==cr.ng || throw(DimensionMismatch("Atomic line slope"))
     return _solve_atom_qss_impl(Val(true), dest_buf, dest_off, cr, T, ne, n_bound, n_ion, E_g, r_sc_g, inv_norm_g,
-                                N_col, nc, α3, dmu_nonub, need_opac)
+                                N_col, nc, α3, dmu_nonub, need_opac, line_slope)
 end
 
 function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
                               cr::CRAtom, T, ne, n_bound, n_ion,
                               E_g::AbstractVector, r_sc_g::AbstractVector, inv_norm_g::AbstractVector,
-                              N_col, nc, α3::Float64, dmu_nonub, need_opac::Bool) where {Summary}
+                              N_col, nc, α3::Float64, dmu_nonub, need_opac::Bool, line_slope=nothing) where {Summary}
     S = promote_type(typeof(T), typeof(ne), typeof(n_bound), typeof(n_ion),
                      eltype(E_g), typeof(N_col), typeof(nc), typeof(dmu_nonub), Float64)
     N  = cr.N
@@ -410,7 +416,7 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
             if Summary
                 fbuf = wsf.out_sh
                 n1f = _solve_atom_qss_impl(Val(true), fbuf, 0, cr, pval(Ts), pval(nes), pval(nb), pval(ni_), E_f, r_f, in_f,
-                                           pval(Ncol), pval(ncs), α3, pval(dm), need_opac)
+                                           pval(Ncol), pval(ncs), α3, pval(dm), need_opac, line_slope)
                 _write_lifted_atom_summary!(dest_buf::Vector{S}, dest_off, fbuf, 0)
                 return S(n1f)
             end
@@ -670,8 +676,16 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
                 x  = ln.ΔE / kT
                 dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
                 om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-                nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
+                boltz = _exp_neg_safe(dx)
+                nbar = r_sc_g[g] * boltz / om
                 w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+                if line_slope !== nothing
+                    # Hold populations and escape fixed. Differentiate
+                    # stimulated emission and absorption even at E_g=0.
+                    docc = pval(inv_norm_g[g])*pval(boltz)/pval(om)
+                    diff = pval(n_lev[ln.u])-pval(n_lev[ln.l])*ln.g_ratio*pval(w_ul)
+                    line_slope[g] += ln.ΔE*pval(bA)*diff*docc
+                end
                 dL = ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
                 Λ_bb_g[g] += dL
                 Λ_bb_tot  += dL
@@ -684,7 +698,17 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
                 g = tp.g_mid
                 dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
                 rg = r_sc_g[g]
-                rev = pval(rg) > 0.0 ? (tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub) * (rg * rg) * _exp_neg_safe(dx2)) : zero(S)
+                rev = zero(S)
+                if pval(rg) > 0.0
+                    factor = tp.g_ratio * _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                    boltz = _exp_neg_safe(dx2)
+                    rev = factor * (rg * rg) * boltz
+                    if line_slope !== nothing
+                        # Reverse two-photon rate is quadratic in E_g.
+                        coeff = pval(factor)*pval(boltz)
+                        line_slope[g] -= tp.ΔE*tp.A2*pval(n_lev[tp.l])*coeff*(2*pval(rg))*pval(inv_norm_g[g])
+                    end
+                end
                 dL = tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
                 Λ_bb_g[g] += dL
                 Λ_bb_tot  += dL
@@ -864,7 +888,7 @@ function solve_cr_triplet_summary(T, ne, nH, nHp, nHe, nHep, nHepp,
                                   N_col_H = nothing, N_col_He1 = nothing, N_col_He2 = nothing,
                                   nc = zero(T), α3_H::Float64 = 1.0, α3_He::Float64 = 1.0,
                                   dmu_H = zero(T), dmu_He1 = zero(T), dmu_He2 = zero(T),
-                                  need_opac::Bool = true)
+                                  need_opac::Bool = true, track_line_slope::Bool = false)
     cr_H_m, cr_He1_m, cr_He2_m = get_cr_atoms(ng, edges_ev)
     S = promote_type(typeof(T), typeof(ne), typeof(nH), typeof(nHp), typeof(nHe),
                      typeof(nHep), typeof(nHepp), eltype(E_g), typeof(dr), typeof(nc), Float64)
@@ -890,13 +914,14 @@ function solve_cr_triplet_summary(T, ne, nH, nHp, nHe, nHep, nHepp,
     nc_He1 = N_col_He1 === nothing ? (nHe  * dr) : N_col_He1
 
     buf = _alloc_cr_sum_buf(S)
+    line_slope = track_line_slope && need_opac ? zeros(ng_eff) : nothing
     solve_atom_qss_summary!(buf, 0, cr_H_m, T, ne, nH, nHp, E_g, r_sc_g, inv_norm_g;
-                            N_col = nc_H, nc = nc, α3 = α3_H, dmu_nonub = dmu_H, need_opac = need_opac)
+                            N_col = nc_H, nc = nc, α3 = α3_H, dmu_nonub = dmu_H, need_opac, line_slope)
     nHep_1s = solve_atom_qss_summary!(buf, 2 * CR_ATOM_SUM_LEN, cr_He2_m, T, ne, nHep, nHepp, E_g, r_sc_g, inv_norm_g;
-                                      N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, need_opac = need_opac)
+                                      N_col = nc_He2, nc = nc, α3 = α3_He, dmu_nonub = dmu_He2, need_opac, line_slope)
     solve_atom_qss_summary!(buf, CR_ATOM_SUM_LEN, cr_He1_m, T, ne, nHe, nHep_1s, E_g, r_sc_g, inv_norm_g;
-                            N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, need_opac = need_opac)
-    return CRTripletSummary{S}(ng_eff, buf)
+                            N_col = nc_He1, nc = nc, α3 = α3_He, dmu_nonub = dmu_He1, need_opac, line_slope)
+    return CRTripletSummary{S}(ng_eff, buf, line_slope)
 end
 
 struct CRTripletThermo{S}

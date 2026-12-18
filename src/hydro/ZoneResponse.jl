@@ -91,7 +91,7 @@ _strip_dual(x::AbstractArray{<:Number}) = Float64[_strip_dual(z) for z in x]
     @inbounds for i in 1:CR_TRIPLET_SUM_LEN
         buf[i] = Float64(value(cr.buf[i]))
     end
-    return CRTripletSummary{Float64}(cr.ng, buf)
+    return CRTripletSummary{Float64}(cr.ng, buf, cr.line_slope)
 end
 function _strip_dual(a::CRAtomResult)
     return CRAtomResult{Float64}(
@@ -122,7 +122,7 @@ _lift_const(::Type{T}, x::AbstractArray{<:AbstractFloat}) where {T} = T[convert(
     @inbounds for i in 1:CR_TRIPLET_SUM_LEN
         buf[i] = convert(T, cr.buf[i])
     end
-    return CRTripletSummary{T}(cr.ng, buf)
+    return CRTripletSummary{T}(cr.ng, buf, cr.line_slope)
 end
 function _lift_const(::Type{T}, a::CRAtomResult{Float64}) where {T}
     return CRAtomResult{T}(
@@ -699,7 +699,7 @@ end
     @inbounds for i in 1:CR_TRIPLET_SUM_LEN
         buf[i] = _proj_dual(Dsub, cr.buf[i], lanes)
     end
-    return CRTripletSummary{Dsub}(cr.ng, buf)
+    return CRTripletSummary{Dsub}(cr.ng, buf, cr.line_slope)
 end
 function _proj_any(::Type{Dsub}, a::CRAtomResult, lanes::NTuple{K,Int}) where {Dsub,K}
     return CRAtomResult{Dsub}(
@@ -746,7 +746,7 @@ end
     @inbounds for i in 1:CR_TRIPLET_SUM_LEN
         buf[i] = _scat_dual(T, cr.buf[i], inv_map)
     end
-    return CRTripletSummary{T}(cr.ng, buf)
+    return CRTripletSummary{T}(cr.ng, buf, cr.line_slope)
 end
 function _scat_any(::Type{T}, a::CRAtomResult, inv_map::NTuple{C,Int}) where {T,C}
     return CRAtomResult{T}(

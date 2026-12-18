@@ -5,7 +5,7 @@ using ..NewtonKrylov: StepCheck, _final_merit, _admissible_convection
 _group_slope(storage,θ,dm,κ) = storage+θ*dm*(C_LIGHT*κ)
 
 function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
-                            include_ir=!isempty(trial.E_lo))
+                            include_ir=!isempty(trial.E_lo),line_slope=nothing)
     change = 0.0
     for k in 1:trial.nz
         # Preserve the combined-row correction. For a separate equation
@@ -14,12 +14,18 @@ function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
         if !combined[k] && _gas_row_closed(rows[(k-1)*L.neqn+L.it],dm[k],cs[k],dt,tol)
             continue
         end
-        storage = zone_volume(trial.r[k],trial.r[k+1],true)/dt
-        # The slope holds emissivity, opacity, transport and work fixed.
+        volume = zone_volume(trial.r[k],trial.r[k+1],true)
+        storage = volume/dt
         for g in (include_ir ? 1 : 2):L.ng
             i = (k-1)*L.neqn+idx_E(L,g)
             mask[i] && continue
             slope = _group_slope(storage,θ,dm[k],κ[g,k])
+            # A combined thermal row hides the line response from the
+            # gas correction. The radiation row contains -V Λ(Eθ).
+            # Freeze populations, continuum coefficients and transport.
+            if combined[k] && line_slope !== nothing
+                slope -= θ*volume*line_slope[g,k]
+            end
             isfinite(slope) && slope>0 || continue
             energy = trial.E[g,k]
             energy>0 || continue
@@ -64,7 +70,8 @@ function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include
         room = (tol-dmax-change)/(1+change)
         room>0 || return nothing
         step = _thermal_proposal!(trial,L,dt,θ,sink[:residual],sink[:dm],sink[:cs],
-                                  sink[:kap_E],before[:rad_therm],mask,tol,room;include_ir)
+                                  sink[:kap_E],before[:rad_therm],mask,tol,room;include_ir,
+                                  line_slope=get(before,:line_slope,nothing))
         step>0 || return nothing
         change += (1+change)*step
         dmax+change<=tol || return nothing

@@ -495,7 +495,7 @@ end
                 if cr_k isa CRTripletSummary{T} && T !== Float64
                     zb = rws.cr_bufs[k]
                     copyto!(zb, cr_k.buf)
-                    rws.cr_trips[k] = CRTripletSummary{T}(cr_k.ng, zb)
+                    rws.cr_trips[k] = CRTripletSummary{T}(cr_k.ng, zb, cr_k.line_slope)
                 else
                     rws.cr_trips[k] = cr_k
                 end
@@ -517,7 +517,7 @@ end
                 if cr_θ isa CRTripletSummary{T} && T !== Float64
                     zb = rws.cr_bufs[k]
                     copyto!(zb, cr_θ.buf)
-                    rws.cr_trips[k] = CRTripletSummary{T}(cr_θ.ng, zb)
+                    rws.cr_trips[k] = CRTripletSummary{T}(cr_θ.ng, zb, cr_θ.line_slope)
                 else
                     rws.cr_trips[k] = cr_θ
                 end
@@ -531,6 +531,19 @@ end
 
     _sink!(diag_out, :cs, csθ); _sink!(diag_out, :p_gas, pθ); _sink!(diag_out, :e_int, eθ); _sink!(diag_out, :P_turb, Ptθ)
     _sink!(diag_out, :dm, dmθ)
+    # Copy only the direct atomic derivatives for the held-gas check.
+    # The full atom path above the summary group limit retains the
+    # original continuum-only proposal. All groups enter the residual.
+    if diag_out !== nothing && cfg.solver.correct_thermal_groups && reuse_cr && ng <= CR_SUMMARY_MAXG
+        slopes = zeros(ng,nz)
+        for k in 1:nz
+            trip = rws.cr_trips[k]
+            if trip !== nothing && trip.line_slope !== nothing
+                slopes[:,k] .= trip.line_slope
+            end
+        end
+        diag_out[:line_slope] = slopes
+    end
 
     # --- 3. Artificial viscosity: TITAN tensor stress qf, momentum force and compatible viscous heating ---
     # Port of TITAN `viscous` as in popiii-proto (julia/TitanResid.jl; heating in the compatible ECOMPAT form of
