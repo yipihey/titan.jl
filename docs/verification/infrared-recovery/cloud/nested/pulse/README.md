@@ -14,6 +14,7 @@ inversion begins much earlier, between steps 82 and 83 at about 128 K.
 | 104 | 56.01 | 186.54 | −0.736 | +0.575 | +3.66 × 10⁻⁸ |
 | 105 | 53.25 | 188.85 | −0.757 | +0.593 | −2.62 × 10⁻⁸ |
 | 108 | 45.47 | 195.40 | −0.813 | +0.640 | −1.25 × 10⁻⁷ |
+| 133 | 9.74 | 226.40 | −0.905 | +0.735 | −1.73 × 10⁻⁷ |
 
 Rates are instantaneous erg g⁻¹ s⁻¹. Positive convection heats and
 positive H₂ loss cools. The latter includes the return from absorption
@@ -29,6 +30,15 @@ group energy. A lower bound on that energy would have no effect in these
 states. A gas temperature floor would supply unaccounted energy while
 the convective flux continues. See the [outer radiation balance](../../transfer/precision/ledger/storage/run99/boundary/README.md)
 for a separate check during early accretion.
+
+I paused the 202-shell diagnostic at the first saved temperature below
+10 K. Step 132 still had 10.40 K. At 133 the inferred capacity exceeds
+the equilibrium estimate by 1.23%. The IR excess in the coldest shell
+is the largest in the entire profile. Its gas temperature has left
+the range of the HD cooling fits in `src/kinetics/PrimordialNet.jl`,
+which evaluate the coefficients at 10 K below that point. This is a
+record of a failed refinement test. It should not be used as a physical
+prediction of gas temperature or molecular abundances.
 
 ## Why examine the convective response?
 
@@ -91,7 +101,8 @@ an excursion. These runs do not establish spatial convergence.
 ## Reproduction
 
 From the verification checkout with Python 3.12 and HDF5 tools.
-The [archive](states.tar.xz) retains the emitted profiles, pinned histories
+The [archive](states.tar.xz) and [extension through 133](extension.tar.xz)
+retain the emitted profiles, pinned histories
 and selected HDF5 snapshots. Logarithmic profile data use Float32. Sample
 temperatures and radiation contrasts use the checkpoints.
 
@@ -102,6 +113,7 @@ g=docs/verification/infrared-recovery/cloud/nested/pulse
 w=$(mktemp -d)
 (cd "$g" && shasum -a 256 -c inputs.sha256)
 tar -xJf "$g/states.tar.xz" -C "$w"
+tar -xJf "$g/extension.tar.xz" -C "$w"
 python3 -B test/check_nested_pulse.py "$w/review" "$w/out"
 python3 -B test/check_pulse_capacity.py "$w/review/matched202" "$w/out/matched202-samples.csv" "$w/out/capacity.csv"
 python3 -B test/plot_nested_pulse.py "$w/out/matched202.csv" > "$w/out/pulse.svg"
