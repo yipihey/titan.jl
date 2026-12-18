@@ -90,6 +90,9 @@ that radiation actually equilibrates in a parcel. Substituting the
 neutral value in just the flux would leave the other derivatives and
 driving rates inconsistent.
 
+The [parcel absorption benchmark](absorption/README.md) compares
+the radiative response of these same shells with the accreting core.
+
 ### Resolution
 
 On 101 shells, steps 49 and 50 bracket the fine-grid crossing in time.

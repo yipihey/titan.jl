@@ -40,6 +40,8 @@ The [101 and 202 shell starts](infrared-recovery/cloud/nested/README.md)
 match the pressure fit at a common radius and refine the central sphere.
 The [cold shell on the finer grid](infrared-recovery/cloud/nested/pulse/README.md)
 shows how convection and H₂ exchange behave as the gas crosses 54.5 K.
+The [local radiation test](infrared-recovery/cloud/nested/pulse/absorption/README.md)
+estimates how much of an equilibrium change the parcel could sustain.
 The [radiation boundary and retry audit](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/README.md)
 compares incident and net flux and traces the cost of step 1197.
 The [second continuum correction](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/correction/README.md)
