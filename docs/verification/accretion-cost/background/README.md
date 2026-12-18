@@ -7,6 +7,10 @@ hemisphere still dominates the scale of the problem. Its magnitude is
 inward at 2.94748 km s⁻¹. Using the raw comoving flux of 0.02623 alone
 would overstate the escaping signal by six orders of magnitude.
 
+The [light travel calculation](../ionization/angular/delay/README.md)
+estimates where the net IR signal originated at step 1021 and checks
+the effect of resolving its travel through the outer shells.
+
 [Results](summary.csv) · [All endpoints and checkpoint hashes](survey.tar.xz) ·
 [Checksums](inputs.sha256) · [Stage comparison](../../late/deuterium/transport/solver/arithmetic/energy/README.md)
 

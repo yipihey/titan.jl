@@ -2,8 +2,9 @@
 # path segments, not spherical shells. Do not form pressure factors or
 # use their intermediate face powers. Their lengths and volumes sum
 # to the original chord lengths and volume by construction.
-function chord_disk(r,counts,parent)
-    g=Titan.TimeRays.disk(r)
+chord_disk(r,counts,parent) = chord_disk(Titan.TimeRays.disk(r),counts,parent)
+
+function chord_disk(g::Titan.TimeRays.Disk,counts,parent)
     n=length(parent)
     starts=cumsum(counts) .- counts .+ 1
     turn=starts[g.turn]

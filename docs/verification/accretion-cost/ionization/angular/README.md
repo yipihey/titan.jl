@@ -7,6 +7,10 @@ transition to transparent gas much deeper inside, resolving the angular
 distribution and the radial gradient matters more than the incident
 intensity. The two tests below separate these effects.
 
+The [travel time tests](delay/README.md) trace the signal reaching
+the cloud edge and measure the phase and amplitude of an imposed
+variation at the inner transition to transparent gas.
+
 [Illumination](illumination.csv) · [Uniform spheres](uniform.csv) ·
 [Reference](reference.csv) · [Static differences](static_errors.csv) ·
 [Transition](transition.csv) · [Solver work](work.csv) ·
