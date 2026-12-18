@@ -14,6 +14,22 @@ include("../scripts/cloud_gas_rows.jl")
 using LinearAlgebra: BLAS
 using Titan.Residuals: idx_E
 const events=NamedTuple[]
+const probe_low=first(ARGS)=="--remainders"
+const probe_material=first(ARGS)=="--components"
+const probe_exchange=probe_material || first(ARGS)=="--exchange"
+if probe_low || probe_exchange
+    popfirst!(ARGS)
+    @assert first(ARGS)=="--closure"
+    include(probe_low ? "remainder_solve.jl" : "accepted_exchange.jl")
+end
+
+function install_stage_probe(extra)
+    file,src=pinned_method(joinpath(pkgdir(Titan),"src/solver/H2Coupling.jl"),"_solve_stage!";
+        arguments="lines::H2Coupling",supported=("e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721",))
+    marker="status = _finish_ir!(status,st,old,sink,L,dt,θ)"
+    @assert count(marker,src)==1
+    Base.include_string(Titan.Trbdf2,replace(src,marker=>extra*"\n            "*marker),file)
+end
 
 function peak_gas(s,L,dt,tol)
     function ratio(k)
@@ -62,6 +78,7 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
     for p in parse.(Int,parts)
         dir=schedule==:partition ? mkdir(joinpath(out,string(p))) : out
         empty!(events)
+        probe_low && empty!(audits)
         goals=if schedule==:matched
             [_clock(archived_cloud_state(root,cfg,k)) for k in start+1:finish]
         elseif schedule==:adaptive
@@ -77,6 +94,7 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
         observe=isnothing(projection) ? nothing : track_projection(a,projection,
             joinpath(root,@sprintf("ck/ck_%09d.h5",start)),dir)
         function record_flux(stage,state,L,lines,res,budget)
+            probe_exchange && save_probe(dir,state,lines)
             for j in eachindex(state.r)
                 Experiment.append_row(joinpath(dir,"stage.csv"),
                     (;step=state.step,face=j,r=state.r[j],tr=stage.F[1,j],endpoint=state.F[1,j]))
@@ -85,6 +103,11 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
         advance_window(lit,root,dir,a,cfg,bc,goals,_->false;record_thermal=true,observe_stage=record_flux,observe)
         for row in events
             Experiment.append_row(joinpath(dir,"defect.csv"),row)
+        end
+        if probe_low
+            for row in audits
+                Experiment.append_row(joinpath(dir,"remainders.csv"),row)
+            end
         end
         if p==2
             # Restore a saved intermediate state with a fresh workspace
@@ -130,8 +153,10 @@ if first(ARGS)=="--closure"
         "c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6"
     @assert Experiment.digest(path)==second_pass_hash
     Base.include(Titan.Trbdf2,path)
+    probe_low && install_stage_probe("sink,status = Main.low_solve(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)")
+    probe_exchange && install_stage_probe("Main.capture_exchange(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)")
     first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes(path))
-    @assert first(ARGS)=="--partition"
+    @assert first(ARGS) in ("--partition","--adaptive")
 elseif first(ARGS)=="--observe"
     popfirst!(ARGS)
     observe_passes()

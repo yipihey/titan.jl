@@ -66,7 +66,7 @@ def peaks(config,initial,flux,parts,*,interior=True):
                        outer_initial=energy[j]/bath if j<len(energy) and delta else None)
 
 
-def report(root,data,out,start,parts,*,span=2,compare_profiles=profiles):
+def report(root,data,out,start,parts,*,span=2,compare_profiles=profiles,observed=True):
     pin=root/"pin"
     diag=list(records(pin/"diagnostics.csv"))
     first=int(float(diag[0]["step"]))
@@ -114,7 +114,12 @@ def report(root,data,out,start,parts,*,span=2,compare_profiles=profiles):
         paths[str(p)]=path
     out.mkdir()
     save(out/"work.csv",work)
-    save(out/"corrections.csv",diagnostics)
+    if observed:
+        save(out/"corrections.csv",diagnostics)
+    else:
+        # No observer on intermediate corrections. Do not report a zero count.
+        save(out/"timing.csv",({k:r[k] for k in ("parts","max_error","compile_s","peak_rss_bytes")}
+                               for r in diagnostics))
     save(out/"profiles.csv",delta)
     if len(parts)>1:
         save(out/"peak.csv",peaks(config,initial,flux,parts))

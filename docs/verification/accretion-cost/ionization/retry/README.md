@@ -84,6 +84,11 @@ convergence. Keep the change experimental pending further refinement
 of group 2 energy exchange and the [interior flux](../angular/README.md).
 The continuous trajectory is unchanged.
 
+The [accepted-stage experiment](exchange/README.md) resolves the
+group 2 residual into explicit absorption and atomic line response,
+tests a correction to the stored remainders and extends the timestep
+comparison to quarters.
+
 ## Reproduction
 
 From the verification checkout with Python 3.12, assertions enabled
