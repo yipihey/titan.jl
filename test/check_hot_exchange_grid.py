@@ -14,6 +14,33 @@ from compare_projection_window import save, summary
 from refinement_cost import remaining, stamp
 
 
+def check_calls(folder,solver,steps,stats):
+    calls = list(records(folder/"calls.csv"))
+    # With secant iteration, every successful stage has one
+    # initial transfer plus one per post-gas correction attempt.
+    check(solver["h2_iteration"]=="secant" and
+          stats["rejected_newton"]==stats["rejected_error"]==0,
+          "Need a trace of rejected or predicted stages")
+    check(len(calls)==stats["transfers"]+stats["reuses"]-2*len(steps) and all(
+        0<=float(r["change"])<=solver["newton_tol"] and
+        r["outcome"] in ("taken","failed","mode","unchanged") and
+        (float(r["change"])>0)==(r["outcome"] in ("taken","failed"))
+        for r in calls),"Invalid correction log")
+    i = 0
+    for step in steps:
+        before = i
+        for theta,factor in ((0.5,GAMMA),(1.,C2)):
+            j = i
+            while i<len(calls) and float(calls[i]["θ"])==theta:
+                check(float(calls[i]["dt"])==factor*float(step["dt_s"]),"Wrong stage clock")
+                i += 1
+            check(i>j,"Missing correction stage")
+        check(i-before+2==int(step["transfers"])+int(step["reuses"]),"Wrong transfer count")
+    check(i==len(calls),"Trailing stage")
+    stats.update(calls=len(calls),taken=sum(r["outcome"]=="taken" for r in calls),
+                 failed=sum(r["outcome"]=="failed" for r in calls))
+
+
 def report(data,out,*,polish=False,retry=None,fine=False):
     if fine:
         check(retry==855 and polish,"Fine corrections are available from step 855")
@@ -49,30 +76,7 @@ def report(data,out,*,polish=False,retry=None,fine=False):
         stats = summary(name,steps)
         del stats["wall_s"]
         if polish:
-            calls = list(records(folder/"calls.csv"))
-            # With secant iteration, every successful stage has one
-            # initial transfer plus one per post-gas correction attempt.
-            check(solver["h2_iteration"]=="secant" and
-                  stats["rejected_newton"]==stats["rejected_error"]==0,
-                  "Need a trace of rejected or predicted stages")
-            check(len(calls)==stats["transfers"]+stats["reuses"]-2*len(steps) and all(
-                0<=float(r["change"])<=solver["newton_tol"] and
-                r["outcome"] in ("taken","failed","mode","unchanged") and
-                (float(r["change"])>0)==(r["outcome"] in ("taken","failed"))
-                for r in calls),"Invalid correction log")
-            i = 0
-            for step in steps:
-                before = i
-                for theta,factor in ((0.5,GAMMA),(1.,C2)):
-                    j = i
-                    while i<len(calls) and float(calls[i]["θ"])==theta:
-                        check(float(calls[i]["dt"])==factor*float(step["dt_s"]),"Wrong stage clock")
-                        i += 1
-                    check(i>j,"Missing correction stage")
-                check(i-before+2==int(step["transfers"])+int(step["reuses"]),"Wrong transfer count")
-            check(i==len(calls),"Trailing stage")
-            stats.update(calls=len(calls),taken=sum(r["outcome"]=="taken" for r in calls),
-                         failed=sum(r["outcome"]=="failed" for r in calls))
+            check_calls(folder,solver,steps,stats)
             # The two later retries have direct reference runs only
             # at one and two steps. Quarters refine the corrected pair.
             if retry is None or n<=2:
