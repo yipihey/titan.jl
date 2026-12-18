@@ -1,5 +1,9 @@
 # IR transport near the flux peak at Run 98 step 1042
 
+The [coupled angular trials](coupled/README.md) refine the same
+quadrature inside the solver and compare the resulting surface CMB
+balance with the flux in the hot interior.
+
 **The local IR flux derivative remains unresolved.** On the same
 656.378244 s interval, a single coupled step predicts that the outward
 comoving flux at face 32 increases by 37,270 erg cm⁻² s⁻¹. Sixteen
