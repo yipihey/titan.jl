@@ -34,13 +34,15 @@ def report(root, data, out):
         steps, _ = trajectory(root,folder,START,first,original,targets=goals)
         if p==1:
             check_control(root,folder,steps,original)
-        check(len(steps)==len(goals) and all(float(r["dt_s"])==float(original[i//p]["dt_s"])/p
-              for i,r in enumerate(steps)),"Unexpected adaptive step on prescribed grid")
+        # Targets cap proposals. The controller can take several steps
+        # to reach one target, so use the verified time, never a file index.
+        by_time = {stamp(r,"time"):r for r in steps}
+        check(all(t in by_time for t in goals),"Missing refinement target")
         costs = list(records(folder/"cost.csv"))
         work.append(dict(summary(p,steps),rss_bytes=max(int(r["peak_rss_bytes"]) for r in costs),
                          compile_s=fsum(float(r["compile_s"]) for r in costs)))
         for k,t in enumerate(controls,1):
-            states[p,k] = folder/f"trial-{START+p*k}.h5"
+            states[p,k] = folder/f"trial-{by_time[t]['step']}.h5"
             if p>1:
                 for row in profiles(states[p//2,k],states[p,k]):
                     changes.append(dict(coarse=p//2,fine=p,reference_step=START+k,elapsed_s=remaining(initial,t),**row))
@@ -55,7 +57,7 @@ def report(root, data, out):
             orders.append(dict(field=key,summary=mode,coarse_abs=a["max_abs"],fine_abs=b["max_abs"],
                                coarse_step=a["reference_step"],fine_step=b["reference_step"],
                                fine_index=b["max_abs_index"],fine_relative_sup=b["relative_sup"],
-                               order=log2(a["max_abs"]/b["max_abs"]) if min(a["max_abs"],b["max_abs"])>0 else None))
+                               log2_ratio=log2(a["max_abs"]/b["max_abs"]) if min(a["max_abs"],b["max_abs"])>0 else None))
     out.mkdir()
     save(out/"grids.csv",work)
     save(out/"changes.csv",changes)

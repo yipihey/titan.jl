@@ -31,12 +31,14 @@ function surface_row(sink,w,cfg,bc,L,parts,seq,θ,seconds)
         energy=lab*seconds,defect=(lab-formal)*seconds)
 end
 
-function background(lit,data,path;control=false,step=790)
+function background(lit,data,path;control=false,step=790,observe=nothing)
     @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
     root=control ? data : joinpath(data,"cloud")
     if control
         @assert step>0
-        verify_cloud_inputs(root,joinpath(root,"inputs.sha256"),step-1:step)
+        manifest = isfile(joinpath(root,"pin","prefix.sha256")) ?
+            joinpath(root,"pin","prefix.sha256") : joinpath(root,"inputs.sha256")
+        verify_cloud_inputs(root,manifest,step-1:step)
     end
     source=control ? joinpath(root,@sprintf("ck/ck_%09d.h5",step-1)) : joinpath(data,"late","initial.h5")
     initial,cfg=Titan.load_checkpoint(source)
@@ -49,7 +51,9 @@ function background(lit,data,path;control=false,step=790)
         for (st,o,dt,θ,weight) in ((tr,old,GAMMA*b.dt,.5,1+B_BDF),(b,mid,C2*b.dt,1.,1.))
             sink=_line_snapshot(st,o,cfg,bc,L,dt,θ,nothing)
             w=_resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
-            Experiment.append_row(path,surface_row(sink,w,cfg,bc,L,parts,seq,θ,weight*dt))
+            row=surface_row(sink,w,cfg,bc,L,parts,seq,θ,weight*dt)
+            Experiment.append_row(path,row)
+            isnothing(observe) || observe(row,sink,w,o.ir,bc,dt,cfg)
         end
     end
     if control

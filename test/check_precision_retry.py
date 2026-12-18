@@ -1,0 +1,55 @@
+"""Reconstruct the error estimates from the rejected and accepted stage samples."""
+from math import log, sqrt, ulp
+from pathlib import Path
+import sys
+import tomllib
+
+from cloud_prefix import pinned_provenance
+from cloud_spectrum import check, checkpoint
+from compare_cloud_states import read
+from compare_projection_window import records
+
+
+def audit(root, path):
+    pin = root/"pin"
+    pinned_provenance(root,pin/"prefix.sha256",range(1090,1092))
+    rtol = tomllib.loads((root/"config.toml").read_text())["solver"]["dterr_rtol"]
+    solve, = records(pin/"solver.csv")
+    checks = list(records(pin/"radiation_midpoints.csv"))
+    check(solve["rejected_error"]=="1" and solve["rejected_newton"]=="0" and len(checks)==2
+          and all(r["retry"]=="false" for r in checks),"Wrong retry")
+    old,end = [read(checkpoint(root,k))[2] for k in (1090,1091)]
+    gamma = 2-sqrt(2)
+    peaks = list(records(path))
+    families = {"T","rho","u","w","x","y","E"} | {f"E{i}" for i in range(1,7)}
+    check(len(peaks)==2*len(families),"Wrong number of error records")
+    for i,stage in enumerate(checks):
+        block = {r["family"]:r for r in peaks if r["dt"]==stage["dt_s"]}
+        check(set(block)==families and all(r["step"]=="1091" and float(r["rtol"])==rtol
+              and float(r["limit"])==1.2 and r["emax"]==block["x"]["value"] for r in block.values()),
+              "Changed estimator controls or peak")
+        check((block["x"]["k"],block["x"]["component"])==("6","3") and
+              (float(block["x"]["value"])>1.2)==(i==0),"Expected He+ to limit the proposal")
+        if i:
+            check(stage["dt_s"]==solve["dt_s"] and block["x"]["value"]==solve["error_estimate"],
+                  "Managed error mismatch")
+        for name,r in block.items():
+            check(0<=float(r["value"])<=float(r["emax"]),"Invalid maximum")
+            if name in ("u","w","y"):
+                continue
+            field = ("x_chem_"+r["component"] if name=="x" else
+                     "E_"+r["component"] if name.startswith("E") else name)
+            k = int(r["k"])-1
+            check(float(r["before"])==old[field][k] and (not i or float(r["after"])==end[field][k]),
+                  "Mismatched endpoint")
+            a,b,c = [log(float(r[t])+float(r["scale"])) for t in ("before","mid","after")]
+            factor = float(r["weight"])*(1-gamma)/(3*rtol)
+            estimate = factor*abs((c-b)/(1-gamma)-(b-a)/gamma)
+            # One ulp per log across math libraries, with the middle log
+            # used twice. Allow for reciprocal multiplication in Julia.
+            bound = factor*((ulp(c)+ulp(b))/(1-gamma)+(ulp(b)+ulp(a))/gamma)
+            check(abs(estimate-float(r["value"]))<=bound+8*ulp(estimate),"Changed curvature")
+
+
+if __name__=="__main__":
+    audit(*map(Path,sys.argv[1:]))
