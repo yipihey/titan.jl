@@ -54,4 +54,10 @@ function hot_ledger(lit,root,initial,reference,stages,out,levels)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
-hot_ledger(ARGS[1:6]...,parse.(Int,ARGS[7:end]))
+if first(ARGS) in ("--factored","--both","--fixed")
+    include("isotope_arithmetic.jl")
+    arm = popfirst!(ARGS)
+    arm in ("--both","--fixed") && define_reference(;install=true)
+    arm in ("--factored","--both") && install_factored()
+end
+Base.invokelatest(hot_ledger,ARGS[1:6]...,parse.(Int,ARGS[7:end]))

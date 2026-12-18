@@ -30,7 +30,8 @@ end
 
 function define_reference(;install=false)
     file=joinpath(pkgdir(Titan),"src/hydro/Residuals.jl")
-    @assert Experiment.digest(file)=="45fa558b8aa3b8a812ea7cb7bf402efc5d496474893c2893b22d0950162807e6"
+    @assert Experiment.digest(file) in ("45fa558b8aa3b8a812ea7cb7bf402efc5d496474893c2893b22d0950162807e6",
+                                         "ea8e879dc680e604e686217d4d2d5dbfc45a69804d3c11c586374f3de9dfb6b2")
     source=read(file,String)
     names=install ? ("_eval_eos_cr","_eval_eos_cr_thermo") : ("_eval_eos_cr",)
     for name in names

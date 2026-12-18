@@ -6,6 +6,7 @@ from pathlib import Path
 import tomllib
 
 from check_refined_balance import check_terms
+from check_envelope_energy import in_both_references, isotope_changes
 from cloud_ledger_balance import consistent, rows
 from cloud_prefix import clock_after
 from cloud_binding import CHI_H, M_H
@@ -35,8 +36,9 @@ def group_budget(cloud,rad,a,b):
 
 
 def audit(data,tag,tables):
-    base = data/("late" if tag=="original" else "polish")
-    stages = data/tag if tag=="original" else data/"polish-stage"
+    base = data/("late" if tag=="original" else tag)
+    stages = data/("polish-stage" if tag=="polish" else tag)
+    shifted = tag in ("fixed","both")
     folder = data/(tag+"-budget")
     terms,shells,scales,groups = (list(rows(folder/(key+".csv"))) for key in
                                    ("terms","shells","scales","groups"))
@@ -116,7 +118,11 @@ def audit(data,tag,tables):
                     zone[q+"_normalized"] = gas/limit
                     zone[q+"_total"] = total
                 zone["net"] = fsum((zone["tr_total"],zone["bdf_total"]))
-                zone["shifted_net"] = zone["net"]-zone["reference_shift"]
+                zone["original_net"],zone["shifted_net"] = in_both_references(
+                    zone["net"],cell["mass_gap_g"],reference,shifted)
+                zone["isotope_change"] = isotope_changes(initial,b,k)
+                zone["isotopes_changed"] = sum(initial[f"Y_nuc_{i}"][k]!=b[f"Y_nuc_{i}"][k]
+                                               for i in range(1,20))
                 zones.append(zone)
             j += 1
             a,old = b,clock
@@ -125,19 +131,32 @@ def audit(data,tag,tables):
         peak = max(range(101),key=lambda k:abs(by_shell[k]))
         def add(key):
             return fsum(t[key] for t in selected)
+        base_values,shifted_values = zip(*(in_both_references(
+            t["imbalance"],t["mass_gap_g"],reference,shifted) for t in selected))
+        # Sort by magnitude of the signed sum in each shell. The
+        # cumulative 90% measure is descriptive and never a solver gate.
+        shell_order = sorted(range(101),key=lambda k:abs(by_shell[k]),reverse=True)
+        thermal_abs = fsum(map(abs,by_shell))
+        count = next(k for k in range(1,102)
+                     if fsum(abs(by_shell[i]) for i in shell_order[:k])>=0.9*thermal_abs)
         yield dict(mode=tag,parts=n,**{k:add(k) for k in MEASURES},
                    gross=fsum(abs(t["imbalance"]) for t in selected),
                    inflow_g=dt*inflow,mass_reference=add("mass_gap_g")*reference,
-                   shifted_imbalance=add("imbalance")-add("mass_gap_g")*reference,
-                   shifted_gross=fsum(abs(t["imbalance"]-reference*t["mass_gap_g"]) for t in selected),
+                   original_imbalance=fsum(base_values),original_gross=fsum(map(abs,base_values)),
+                   shifted_imbalance=fsum(shifted_values),shifted_gross=fsum(map(abs,shifted_values)),
+                   outer_changed=sum(z["isotopes_changed"] for z in zones if z["k"]==101),
+                   max_isotope_change=max(abs(z["isotope_change"]) for z in zones),
+                   sum_abs_by_shell=thermal_abs,shells_90pct=count,
+                   outer_ten_net=fsum(by_shell[-10:]),outer_ten_abs=fsum(map(abs,by_shell[-10:])),
                    peak_shell=peak+1,peak_net=by_shell[peak],net_thermal=fsum(by_shell),
                    max_gas_ratio=max(abs(z[q+"_normalized"]) for z in zones for q in ("tr","bdf")))
 
 
-def report(data,out):
+def report(data,out,*,arithmetic=False):
     out.mkdir()
     zones = []
-    save(out/"summary.csv",(r for tag in ("original","polish") for r in audit(data,tag,zones)))
+    tags = ("original","polish","factored","both") if arithmetic else ("original","polish")
+    save(out/"summary.csv",(r for tag in tags for r in audit(data,tag,zones)))
     save(out/"zones.csv",zones)
 
 
@@ -145,4 +164,5 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data",type=Path)
     parser.add_argument("out",type=Path)
+    parser.add_argument("--arithmetic",action="store_true")
     report(**vars(parser.parse_args()))
