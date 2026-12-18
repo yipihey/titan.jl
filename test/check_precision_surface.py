@@ -9,8 +9,29 @@ from cloud_ledger_balance import consistent, rows
 from cloud_prefix import pinned_provenance
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read
-from compare_projection_window import save
+from compare_projection_window import records, save
 from refinement_cost import stamp
+
+
+def check_estimator(root, path, last, s):
+    """Compare the per-band trace against the managed step and both checkpoints."""
+    solver, = (r for r in records(root/"pin/solver.csv") if int(r["step"])==last)
+    before = read(checkpoint(root,last-1))[2]
+    terms = list(records(path))
+    by_name = {r["family"]:r for r in terms}
+    check(len(terms)==len(by_name) and len(s["T"])==101, "Expected one complete cloud step")
+    peak = max(float(r["value"]) for r in terms)
+    check(peak==float(solver["error_estimate"]) and all(int(r["step"])==last and
+          float(r["dt"])==float(solver["dt_s"]) and float(r["emax"])==peak for r in terms),
+          "Replay does not reproduce the managed error")
+    for g in range(1,7):
+        group,edge = (by_name[f"{name}{g}"] for name in ("group","outer"))
+        check(int(edge["k"])==101 and 0<=float(edge["value"])<=float(group["value"]),
+              "Inconsistent edge and group errors")
+        for row in (group,edge):
+            i = int(row["k"])-1
+            check(int(row["component"])==g and float(row["before"])==before[f"E_{g}"][i]
+                  and float(row["after"])==s[f"E_{g}"][i], "Radiation history mismatch")
 
 
 def report(root, clocks, data, out, start=1059):
@@ -75,6 +96,8 @@ def report(root, clocks, data, out, start=1059):
             consistent(r["incident"],C*background/4,C*background/4,8)
             correction = bc["u_outer"]*(background+r["pressure"])
             consistent(r["comoving"]+correction,r["net"],abs(r["comoving"])+abs(correction),5)
+    if (data/"errors.csv").is_file():
+        check_estimator(root,data/"errors.csv",last,s)
     save(out,profiles)
 
 

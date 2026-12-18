@@ -19,7 +19,9 @@ function finish_error(step,dt,rtol,emax,limit)
     empty!(peaks)
 end
 
-function install_error_trace()
+function install_error_trace(;observer=track)
+    callback = nameof(observer)
+    getfield(Main,callback) === observer || error("Expected a named Main observer")
     src = read(joinpath(pkgdir(Titan),"src","solver","ErrorControl.jl"),String)
     bytes2hex(sha256(src))=="bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b" ||
         error("Unrecognized estimator")
@@ -33,7 +35,7 @@ function install_error_trace()
         marker = family in ("rho","T") ? "emax = max(emax, e_rho, e_T)" : "emax = max(emax, e_$family)"
         sub = component=="0" ? idx : "$component,$idx"
         args = join(("$state.$var[$sub]" for state in ("st_n","st_g","st_1")),",")
-        hook = "Main.track(:$family,$idx,$component,e_$family,$weight,$scale,$args)"
+        hook = "Main.$callback(:$family,$idx,$component,e_$family,$weight,$scale,$args)"
         count(marker,src)==1 || error("Changed error reduction")
         src = replace(src,marker=>hook*"\n"*marker)
     end

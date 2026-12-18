@@ -49,4 +49,4 @@ function audit(lit,root,out,last="1083")
     background(lit,root,joinpath(out,"flux99.csv");control=true,step,observe=annuli)
 end
 
-audit(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && audit(ARGS...)

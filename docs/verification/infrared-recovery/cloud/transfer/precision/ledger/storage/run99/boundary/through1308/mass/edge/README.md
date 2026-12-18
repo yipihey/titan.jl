@@ -36,6 +36,26 @@ total for matter coupling. The [cool sphere](../../../../../../README.md#can-a-u
 demonstrates why clipping can inject energy. The [earlier failed gas
 check](../../README.md) identifies the dominant residual in that retry.
 
+## Which error controls step 1328?
+
+The [native timestep estimator](errors.csv) reports 0.3080662423,
+identical to the managed value. Gas temperature in shell 20 gives the
+maximum. It rises from 11,515 to 11,674 K in 7429.48 s. The largest
+IR term is 0.001004 in shell 51. The largest Lyman–Werner term is
+1.307 × 10⁻⁶ in shell 20. All six outer-shell radiation contributions
+are zero at the precision of the estimator. This result concerns
+the step controller. It cannot establish how much linear solver work
+is required to obtain an accepted state.
+
+The estimator uses log energies with a shared additive scale of 5%
+of total radiation energy, not the fractional change in each tiny
+departure from the background. The Newton correction test separately
+scales weak groups against 10⁻¹⁰ of total energy. These scales affect
+error weighting only. Neither sets a minimum physical radiation field.
+The replay records the native maxima separately for each radiation
+band and retains a second copy of each band term at the outer shell.
+It reproduces the uninstrumented flux and annulus tables byte for byte.
+
 ## Reproduction
 
 Run the [parent archive check](../README.md#reproduction) first.
@@ -53,7 +73,7 @@ w=$(mktemp -d)
 tar -xJf "$g/states.tar.xz" -C "$w"
 tar -xOf "$d/run98.tar.xz" sample/clocks.csv >"$w/flag.csv"
 julia --project="$T" --startup-file=no --compiled-modules=existing -t1 \
-    test/precision_annuli.jl "$LIT" "$w/mass" "$w/edge" 1328
+    test/precision_boundary_error.jl "$LIT" "$w/mass" "$w/edge" 1328
 python3 -B test/check_precision_surface.py "$w/mass" "$w/flag.csv" "$w/edge" "$w/edge/bath.csv" 1308
-for f in "$w/edge/"*.csv; do cmp "$f" "$g/edge/${f##*/}"; done
+for f in "$g/edge/"*.csv; do cmp "$f" "$w/edge/${f##*/}"; done
 ```
