@@ -310,6 +310,15 @@ zero means no prediction was used. No prediction history carries over
 between steps. Run `julia --project=. test/test_h2_reuse.jl "$TABLES"` to test
 the coefficient checks and exact field reuse with the original data.
 
+During H₂ population iteration, the formal solution updates the two
+inputs to statistical equilibrium, `J_eff` and `β_eff`. For profiles
+where both transmission weights round to one, every transition has
+the same frequency sum for `β_eff` at that crossing. The solver sums
+the quadrature weights times the profile once and retains the separate
+signed line sources. The final sweep at the resulting populations
+recomputes both inputs along with `Jbar`, `Lstar`, continuum absorption
+and luminosity. Read these latter quantities only after the final sweep.
+
 Run `bin/titan test h2` without external tables. For an independent check with the v1 solver and data, see the
 [H₂ comparison and grid study](verification/h2/README.md). The
 [spin and transport check](verification/h2/iterated/README.md) explains

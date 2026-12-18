@@ -108,8 +108,10 @@ end
     maxpath isa Float64 && abs(c) <= _UNIT_ROUNDING &&
     abs(α*maxpath+c) <= _UNIT_ROUNDING
 
+# Only J_eff and β_eff enter the population solve. Compute the other
+# two moments with the final populations on the diagnostic pass.
 @inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
-                        ::Val{diagnostics},::Val{unit}) where {diagnostics,unit}
+                        ::Val{diagnostics},::Val{unit},unit_beta) where {diagnostics,unit}
     J = L = beta = Je = 0.0
     @inbounds for b in lo:hi
         ϕ = profile[b]
@@ -122,15 +124,15 @@ end
         external = incident*q + S*w
         avg = external + j*w
         wt = Δv*ϕ
-        J += wt*avg
+        diagnostics && (J += wt*avg)
         if a > 0
-            L += wt*(a*w)
-            beta += wt*(q+c*w)
+            diagnostics && (L += wt*(a*w))
+            unit || (beta += wt*(q+c*w))
             Je += wt*external
         else
             # No positive local opacity to split off. Use ordinary
             # Lambda iteration for this part of the profile.
-            beta += wt
+            unit || (beta += wt)
             Je += wt*avg
         end
         if diagnostics
@@ -140,7 +142,7 @@ end
             absorption += Δv*Davg
         end
     end
-    J,L,beta,Je,power,absorption
+    J,L,unit ? unit_beta : beta,Je,power,absorption
 end
 
 # The ALI iterations and the final luminosity sweep have different inner
@@ -173,13 +175,17 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
         # The shifted Gaussian has contiguous support on the sorted
         # velocity grid. Find it once for the entire transition table.
         lo,hi = last(active)+1,last(active)
-        peak = 0.0
+        unit_beta = peak = 0.0
         for b in active
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
             profile[b] = abs(x) < _PROFILE_WIDTHS ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
             if profile[b] != 0
                 if !diagnostics
                     peak = max(peak,profile[b])
+                    # In the unit case q = 1 and |c*w| ≤ eps()/8, so
+                    # q+c*w rounds to 1. Both opacity branches add
+                    # the same term in the same order for every line.
+                    unit_beta += grid.weights[b]*profile[b]
                 end
                 lo = min(lo,b)
                 hi = b
@@ -200,17 +206,17 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             if !diagnostics && _unit_profile(α,c,maxpath)
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true))
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true),unit_beta)
             else
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false))
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
-            ws.Jbar[i,k] += fraction*J
-            ws.Lstar[i,k] += fraction*L
             ws.β_eff[i,k] += fraction*beta
             ws.J_eff[i,k] += fraction*Je
             if diagnostics
+                ws.Jbar[i,k] += fraction*J
+                ws.Lstar[i,k] += fraction*L
                 Ic[i] = ec*base + S*qc
                 # 4π directions, projected area of the annulus and dν/dv.
                 scale = 4π*ray.area*(tr.ν/C_LIGHT)
@@ -249,10 +255,12 @@ function _ray_bins(ray,grid)
 end
 
 function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
-    for x in (ws.Jbar,ws.Lstar,ws.β_eff,ws.J_eff)
+    for x in (ws.β_eff,ws.J_eff)
         fill!(x,0.0)
     end
     if diagnostics
+        fill!(ws.Jbar,0.0)
+        fill!(ws.Lstar,0.0)
         fill!(ws.Λ_cont,0.0)
         fill!(ws.luminosity,0.0)
     end
@@ -271,6 +279,6 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
             _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,active)
         end
     end
-    all(isfinite,ws.Jbar) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||
+    (!diagnostics || all(isfinite,ws.Jbar)) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||
         error("Nonfinite H₂ intensity or diagonal response")
 end

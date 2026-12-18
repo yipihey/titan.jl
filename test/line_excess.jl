@@ -45,19 +45,23 @@ end
     @test !unit(-nextfloat(h),0.,1.)
     @test !unit(0.,0.,Inf)
     # Use the ordinary bin loop as a bitwise control. Compare both
-    # intensity and all four angular moments, including gain, underflow,
+    # intensity and both population inputs, including gain, underflow,
     # spontaneous emission and nonzero continuum.
     profile = [nextfloat(0.),0.01,0.125,0.5,0.25,0.15]
     weights = [0.25,0.5,0.5,0.5,0.5,0.25]
     for c in (-h,-h/2,0.,h/2,h), α in (-2h,-h,0.,nextfloat(0.),h,2h)
         unit(α,c,2maximum(profile)) || continue
-        function result(shortcut)
+        function result(shortcut,diagnostic=Val(false))
             I = reshape([0.,1.,3.,0.5,5.,7.],:,1)
-            moments = H2Lines._bins!(I,nothing,1,1,6,profile,weights,2.,α,0.3,c,
-                0.2,1.,1.,0.5,1.,0.,0.,Val(false),shortcut)
+            moments = H2Lines._bins!(I,zeros(6,1),1,1,6,profile,weights,2.,α,0.3,c,
+                0.2,1.,1.,0.5,1.,0.,0.,diagnostic,shortcut,foldl(+,profile .* weights))
             (I,moments)
         end
         @test isequal(result(Val(false)),result(Val(true)))
+        fast = result(Val(true))
+        full = result(Val(false),Val(true))
+        @test isequal(fast[1],full[1])
+        @test isequal(fast[2][3:4],full[2][3:4])
     end
 end
 

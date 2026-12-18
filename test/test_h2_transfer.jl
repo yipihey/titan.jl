@@ -201,6 +201,22 @@ end
                 @test isequal(getproperty(work,name),getproperty(full,name))
             end
         end
+        # Compare both population inputs directly with the final sweep.
+        # The second case takes the shared unit-weight path on both legs.
+        for factor in (1.0,eps()/128)
+            thin = H2Lines.SpectralContinuum(factor .* continuum.χ,continuum.jν)
+            lines = merge(coeff,(;α=factor .* coeff.α))
+            work = H2ALIWorkspace(3,m_sub)
+            scratch = (;I=zeros(nb,2),D=zeros(nb,2),Ic=zeros(2),profile=zeros(nb))
+            fill!(work.Jbar,NaN)
+            fill!(work.Lstar,NaN)
+            H2Lines._formal!(work,lines,m_sub,rays,grid,thin,volume,scratch,false)
+            @test all(isnan,work.Jbar) && all(isnan,work.Lstar)
+            beta,J = copy(work.β_eff),copy(work.J_eff)
+            H2Lines._formal!(work,lines,m_sub,rays,grid,thin,volume,scratch,true)
+            @test isequal(beta,work.β_eff) && isequal(J,work.J_eff)
+            @test all(isfinite,work.Jbar) && all(isfinite,work.Lstar)
+        end
     end
     @testset "Doppler-shifted excess outside the local line profile" begin
         # One outward ray carrying excess at seven local Doppler widths.
