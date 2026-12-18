@@ -12,6 +12,9 @@ The [eight-step comparison](grid.md) follows the IR flux and
 angular history at every shared time.
 The [coupled correction replay](polish.md) reduces the continuum
 residual sharply while leaving the IR time discrepancy in place.
+The [CMB and envelope audit](ledger/README.md) reconstructs the
+moving outer flux on Run 98 and separates radiation errors from gas
+energy and isotope rounding in the massive outer shells.
 
 ## Where the linear work went
 
